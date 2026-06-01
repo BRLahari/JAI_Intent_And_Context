@@ -83,6 +83,82 @@ class WorkspaceRunMetricRead(WorkspaceReadSchema):
     metadata_json: dict[str, Any] | None = None
 
 
+class WorkspaceRunEventRead(WorkspaceReadSchema):
+    id: uuid.UUID
+    run_id: uuid.UUID
+    sequence: int
+    event_type: str
+    actor: str | None = None
+    summary: str | None = None
+    payload_json: dict[str, Any] | None = None
+    created_at: datetime.datetime
+
+
+class WorkspaceGuardrailCheckRead(WorkspaceReadSchema):
+    id: uuid.UUID
+    run_id: uuid.UUID
+    name: str
+    status: str
+    detail: str | None = None
+    metadata_json: dict[str, Any] | None = None
+    created_at: datetime.datetime
+
+
+class WorkspaceGuardrailEventRead(WorkspaceReadSchema):
+    id: uuid.UUID
+    run_id: uuid.UUID
+    check_id: uuid.UUID | None = None
+    status: str
+    message: str
+    created_at: datetime.datetime
+
+
+class WorkspaceEvidenceSourceRead(WorkspaceReadSchema):
+    id: uuid.UUID
+    run_id: uuid.UUID
+    name: str
+    source_type: str
+    freshness: str | None = None
+    confidence: float | None = None
+    metadata_json: dict[str, Any] | None = None
+    created_at: datetime.datetime
+
+
+class WorkspaceApprovalRequestRead(WorkspaceReadSchema):
+    id: uuid.UUID
+    run_id: uuid.UUID
+    title: str
+    description: str | None = None
+    status: str
+    recommended_action: str | None = None
+    created_at: datetime.datetime
+    resolved_at: datetime.datetime | None = None
+
+
+class WorkspaceMemoryEntryRead(WorkspaceReadSchema):
+    id: uuid.UUID
+    run_id: uuid.UUID
+    scope: str
+    key: str
+    value: str
+    reason: str | None = None
+    expires_at: datetime.datetime | None = None
+    created_at: datetime.datetime
+
+
+class WorkspaceMessageSummary(WorkspaceReadSchema):
+    flow_id: uuid.UUID
+    session_id: str
+    message_count: int
+    first_message_at: datetime.datetime | None = None
+    last_message_at: datetime.datetime | None = None
+
+
+class WorkspaceTraceSummary(WorkspaceReadSchema):
+    trace_id: uuid.UUID
+    has_trace: bool = True
+
+
 class WorkspaceRunSummary(WorkspaceReadSchema):
     id: uuid.UUID
     flow_id: uuid.UUID
@@ -108,6 +184,15 @@ class WorkspaceRunDetail(WorkspaceRunSummary):
     stages: list[WorkspaceRunStageRead] = Field(default_factory=list)
     tool_choices: list[WorkspaceToolChoiceRead] = Field(default_factory=list)
     metrics: list[WorkspaceRunMetricRead] = Field(default_factory=list)
+    events: list[WorkspaceRunEventRead] = Field(default_factory=list)
+    guardrail_checks: list[WorkspaceGuardrailCheckRead] = Field(default_factory=list)
+    guardrail_events: list[WorkspaceGuardrailEventRead] = Field(default_factory=list)
+    evidence_sources: list[WorkspaceEvidenceSourceRead] = Field(default_factory=list)
+    approval_requests: list[WorkspaceApprovalRequestRead] = Field(default_factory=list)
+    memory_entries: list[WorkspaceMemoryEntryRead] = Field(default_factory=list)
+    stage_summary: dict[str, int] = Field(default_factory=dict)
+    message_summary: WorkspaceMessageSummary | None = None
+    trace_summary: WorkspaceTraceSummary | None = None
 
 
 class WorkspaceErrorResponse(WorkspaceReadSchema):
