@@ -1,4 +1,5 @@
-from uuid import uuid4
+from datetime import datetime, timezone
+from uuid import UUID, uuid4
 
 import pytest
 from fastapi import FastAPI, HTTPException, status
@@ -6,13 +7,29 @@ from fastapi.testclient import TestClient
 from langflow.api.router import router
 from langflow.api.v1 import workspace_router
 from langflow.services.auth.utils import get_current_active_user
+from langflow.services.database.models.flow.model import Flow
+from langflow.services.database.models.user.model import User
+from langflow.services.database.models.workspace import (
+    WorkspaceApprovalRequest,
+    WorkspaceEvidenceSource,
+    WorkspaceGuardrailCheck,
+    WorkspaceGuardrailEvent,
+    WorkspaceMemoryEntry,
+    WorkspaceOpsMetric,
+    WorkspaceRun,
+    WorkspaceRunEvent,
+    WorkspaceRunStage,
+    WorkspaceToolChoice,
+)
 from langflow.services.workspace.schemas import (
     WorkspaceRunDetail,
     WorkspaceRunDisplayInfo,
     WorkspaceRunStatus,
     WorkspaceStageStatus,
 )
+from lfx.services.deps import injectable_session_scope
 from pydantic import ValidationError
+from sqlmodel.ext.asyncio.session import AsyncSession
 
 
 async def _current_user_override():
@@ -21,6 +38,145 @@ async def _current_user_override():
 
 async def _permission_denied_override():
     raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Forbidden")
+
+
+def _workspace_test_app(*, current_user: User, session: AsyncSession) -> FastAPI:
+    app = FastAPI()
+
+    async def current_user_override():
+        return current_user
+
+    async def session_override():
+        yield session
+
+    app.dependency_overrides[get_current_active_user] = current_user_override
+    app.dependency_overrides[injectable_session_scope] = session_override
+    app.include_router(router)
+    return app
+
+
+@pytest.fixture
+def current_user() -> User:
+    return User(
+        id=uuid4(),
+        username="workspace-current-user",
+        password="not-used",  # noqa: S106
+        is_active=True,
+    )
+
+
+@pytest.fixture
+def another_user() -> User:
+    return User(
+        id=uuid4(),
+        username="workspace-another-user",
+        password="not-used",  # noqa: S106
+        is_active=True,
+    )
+
+
+async def _persist(session: AsyncSession, *records):
+    for record in records:
+        session.add(record)
+    await session.commit()
+    for record in records:
+        await session.refresh(record)
+
+
+def _flow_for_user(user: User, *, name: str) -> Flow:
+    return Flow(
+        name=name,
+        description="Workspace test flow",
+        data={"nodes": [], "edges": []},
+        user_id=user.id,
+    )
+
+
+@pytest.fixture
+async def owned_flow(async_session: AsyncSession, current_user: User) -> Flow:
+    flow = _flow_for_user(current_user, name="workspace-owned-flow")
+    await _persist(async_session, current_user, flow)
+    return flow
+
+
+@pytest.fixture
+async def foreign_flow(async_session: AsyncSession, another_user: User) -> Flow:
+    flow = _flow_for_user(another_user, name="workspace-foreign-flow")
+    await _persist(async_session, another_user, flow)
+    return flow
+
+
+def _workspace_run(flow: Flow, *, created_by: UUID | None, title: str = "Workspace run") -> WorkspaceRun:
+    now = datetime(2026, 1, 1, 12, 0, tzinfo=timezone.utc)
+    return WorkspaceRun(
+        flow_id=flow.id,
+        session_id="workspace-session",
+        title=title,
+        status=WorkspaceRunStatus.RUNNING,
+        tenant_id="tenant-a",
+        environment="prod",
+        scope="tenant",
+        created_by=created_by,
+        created_at=now,
+        updated_at=now,
+        started_at=now,
+        metadata_json={
+            "agentName": "Revenue agent",
+            "agentPath": "Agents / Revenue",
+            "traceEvents": [{"name": "trace-start"}],
+            "memoryLedger": [{"key": "customer", "value": "acme"}],
+            "opsEvalMetrics": [{"name": "accuracy", "value": 0.99}],
+            "latencySamples": [{"p95": 120}],
+        },
+    )
+
+
+@pytest.fixture
+async def workspace_run(async_session: AsyncSession, owned_flow: Flow, current_user: User) -> WorkspaceRun:
+    run = _workspace_run(owned_flow, created_by=current_user.id)
+    await _persist(async_session, run)
+    return run
+
+
+@pytest.fixture
+async def foreign_workspace_run(async_session: AsyncSession, foreign_flow: Flow, another_user: User) -> WorkspaceRun:
+    run = _workspace_run(foreign_flow, created_by=another_user.id, title="Foreign workspace run")
+    await _persist(async_session, run)
+    return run
+
+
+@pytest.fixture
+async def workspace_run_with_related_records(
+    async_session: AsyncSession,
+    workspace_run: WorkspaceRun,
+) -> WorkspaceRun:
+    stage = WorkspaceRunStage(
+        run_id=workspace_run.id,
+        label="Plan",
+        status=WorkspaceStageStatus.ACTIVE,
+        position=1,
+    )
+    tool_choice = WorkspaceToolChoice(run_id=workspace_run.id, name="search", reason="Need evidence", selected=True)
+    metric = WorkspaceOpsMetric(run_id=workspace_run.id, name="p95", value=120, unit="ms")
+    event = WorkspaceRunEvent(run_id=workspace_run.id, sequence=1, event_type="stage.started", actor="agent")
+    guardrail_check = WorkspaceGuardrailCheck(run_id=workspace_run.id, name="PII", status="pass")
+    guardrail_event = WorkspaceGuardrailEvent(run_id=workspace_run.id, status="pass", message="PII check passed")
+    evidence_source = WorkspaceEvidenceSource(run_id=workspace_run.id, name="CRM", source_type="database")
+    approval_request = WorkspaceApprovalRequest(run_id=workspace_run.id, title="Approve action", status="PENDING")
+    memory_entry = WorkspaceMemoryEntry(run_id=workspace_run.id, scope="flow", key="customer", value="acme")
+    await _persist(
+        async_session,
+        stage,
+        tool_choice,
+        metric,
+        event,
+        guardrail_check,
+        guardrail_event,
+        evidence_source,
+        approval_request,
+        memory_entry,
+    )
+    return workspace_run
 
 
 def test_workspace_router_is_registered_under_api_v1():
@@ -135,3 +291,178 @@ def test_workspace_run_detail_validates_and_serializes_frontend_shape():
     assert payload["display"]["environmentChipText"] == "prod"
     assert payload["metadataJson"] == {"source": "test"}
     assert payload["stages"][0]["runId"] == str(user_id)
+
+
+def test_get_workspace_run_detail_returns_owned_run(
+    async_session: AsyncSession,
+    current_user: User,
+    workspace_run: WorkspaceRun,
+):
+    app = _workspace_test_app(current_user=current_user, session=async_session)
+
+    response = TestClient(app).get(f"/api/v1/workspace/runs/{workspace_run.id}")
+
+    assert response.status_code == 200
+    assert response.json()["id"] == str(workspace_run.id)
+
+
+def test_get_workspace_run_detail_missing_run_returns_not_found(
+    async_session: AsyncSession,
+    current_user: User,
+):
+    app = _workspace_test_app(current_user=current_user, session=async_session)
+
+    response = TestClient(app).get(f"/api/v1/workspace/runs/{uuid4()}")
+
+    assert response.status_code == 404
+    assert response.json() == {"detail": "Run not found"}
+
+
+def test_get_workspace_run_detail_foreign_flow_returns_not_found_without_leaking_existence(
+    async_session: AsyncSession,
+    current_user: User,
+    foreign_workspace_run: WorkspaceRun,
+):
+    app = _workspace_test_app(current_user=current_user, session=async_session)
+
+    response = TestClient(app).get(f"/api/v1/workspace/runs/{foreign_workspace_run.id}")
+
+    assert response.status_code == 404
+    assert response.json() == {"detail": "Run not found"}
+
+
+def test_get_workspace_run_detail_response_contains_frontend_required_fields(
+    async_session: AsyncSession,
+    current_user: User,
+    workspace_run_with_related_records: WorkspaceRun,
+):
+    app = _workspace_test_app(current_user=current_user, session=async_session)
+
+    response = TestClient(app).get(f"/api/v1/workspace/runs/{workspace_run_with_related_records.id}")
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert {
+        "id",
+        "title",
+        "runDisplayId",
+        "agentName",
+        "agentPath",
+        "environment",
+        "scope",
+        "tenant",
+        "startedAt",
+        "initiatedBy",
+        "status",
+        "currentStep",
+        "totalSteps",
+        "display",
+        "stages",
+        "plan",
+        "toolChoices",
+        "metrics",
+        "approval",
+        "uncertainty",
+        "evidence",
+        "guardrails",
+        "trace",
+        "events",
+        "guardrailChecks",
+        "guardrailEvents",
+        "evidenceSources",
+        "traceEvents",
+        "memoryLedger",
+        "opsEvalMetrics",
+        "latencySamples",
+    }.issubset(payload)
+    assert payload["stages"]
+    assert payload["toolChoices"]
+    assert payload["metrics"]
+    assert payload["events"]
+    assert payload["guardrailChecks"]
+    assert payload["guardrailEvents"]
+    assert payload["evidenceSources"]
+    assert payload["traceEvents"] == [{"name": "trace-start"}]
+    assert payload["memoryLedger"] == [{"key": "customer", "value": "acme"}]
+    assert payload["opsEvalMetrics"] == [{"name": "accuracy", "value": 0.99}]
+    assert payload["latencySamples"] == [{"p95": 120}]
+
+
+@pytest.fixture
+async def workspace_run_with_missing_optional_fields(async_session: AsyncSession, owned_flow: Flow) -> WorkspaceRun:
+    now = datetime(2026, 1, 1, 12, 0, tzinfo=timezone.utc)
+    run = WorkspaceRun(
+        flow_id=owned_flow.id,
+        title="",
+        status=WorkspaceRunStatus.PENDING,
+        tenant_id=None,
+        environment=None,
+        scope=None,
+        created_by=None,
+        created_at=now,
+        updated_at=now,
+        started_at=None,
+        metadata_json=None,
+    )
+    await _persist(async_session, run)
+    return run
+
+
+def test_get_workspace_run_detail_missing_optional_fields_use_safe_fallbacks(
+    async_session: AsyncSession,
+    current_user: User,
+    workspace_run_with_missing_optional_fields: WorkspaceRun,
+):
+    app = _workspace_test_app(current_user=current_user, session=async_session)
+
+    response = TestClient(app).get(f"/api/v1/workspace/runs/{workspace_run_with_missing_optional_fields.id}")
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["title"] == "Untitled run"
+    assert payload["agentName"] == "—"
+    assert payload["agentPath"] == "—"
+    assert payload["tenant"] == "—"
+    assert payload["initiatedBy"] == "—"
+    assert payload["display"]["environmentChipText"] == "—"
+    assert payload["display"]["scopeChipText"] == "—"
+    assert payload["display"]["tenantChipText"] == "—"
+    assert payload["display"]["topBarTitle"] == "Untitled run"
+    assert payload["display"]["runHeaderChipValues"]["path"] == "—"
+    assert payload["stages"] == []
+    assert payload["plan"] == []
+    assert payload["toolChoices"] == []
+    assert payload["metrics"] == []
+    assert payload["events"] == []
+    assert payload["guardrailChecks"] == []
+    assert payload["guardrailEvents"] == []
+    assert payload["evidenceSources"] == []
+    assert payload["traceEvents"] == []
+    assert payload["memoryLedger"] == []
+    assert payload["opsEvalMetrics"] == []
+    assert payload["latencySamples"] == []
+
+
+def test_get_workspace_run_detail_response_status_is_frontend_lifecycle_value(
+    async_session: AsyncSession,
+    current_user: User,
+    workspace_run: WorkspaceRun,
+):
+    app = _workspace_test_app(current_user=current_user, session=async_session)
+
+    response = TestClient(app).get(f"/api/v1/workspace/runs/{workspace_run.id}")
+
+    assert response.status_code == 200
+    assert response.json()["status"] in {"PENDING", "RUNNING", "BLOCKED", "COMPLETED", "FAILED"}
+
+
+def test_get_workspace_run_detail_invalid_uuid_path_returns_validation_error(
+    async_session: AsyncSession,
+    current_user: User,
+):
+    app = _workspace_test_app(current_user=current_user, session=async_session)
+
+    response = TestClient(app).get("/api/v1/workspace/runs/not-a-uuid")
+
+    assert response.status_code == 422
+    assert response.json()["detail"][0]["type"] == "uuid_parsing"
