@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+import base64
+import json
 from collections import Counter
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
+from uuid import UUID
 
 from fastapi import HTTPException
+from sqlalchemy import or_
 from sqlmodel import col, select
 
 from langflow.services.database.models.flow.model import Flow
@@ -30,28 +34,51 @@ from langflow.services.workspace.schemas import (
     WorkspaceGuardrailEventRead,
     WorkspaceMemoryEntryRead,
     WorkspaceMessageSummary,
+    WorkspaceRunCreate,
     WorkspaceRunDetail,
     WorkspaceRunDisplayInfo,
     WorkspaceRunEventRead,
+    WorkspaceRunListResponse,
     WorkspaceRunMetricRead,
     WorkspaceRunPlanStep,
     WorkspaceRunStageRead,
+    WorkspaceRunStatus,
+    WorkspaceRunSummary,
+    WorkspaceRunUpdate,
     WorkspaceToolChoiceRead,
     WorkspaceTraceSummary,
 )
 
 if TYPE_CHECKING:
-    from uuid import UUID
-
     from sqlmodel.ext.asyncio.session import AsyncSession
 
     from langflow.services.database.models.user.model import User
 
 _RUN_NOT_FOUND = "Run not found"
+_INVALID_CURSOR = "Invalid cursor"
 
 
 def _run_not_found() -> HTTPException:
     return HTTPException(status_code=404, detail=_RUN_NOT_FOUND)
+
+
+def _invalid_cursor() -> HTTPException:
+    return HTTPException(status_code=400, detail=_INVALID_CURSOR)
+
+
+def _encode_run_cursor(run: WorkspaceRun) -> str:
+    payload = {"created_at": run.created_at.isoformat(), "id": str(run.id)}
+    return base64.urlsafe_b64encode(json.dumps(payload, separators=(",", ":")).encode()).decode()
+
+
+def _decode_run_cursor(cursor: str) -> tuple[datetime, UUID]:
+    try:
+        payload = json.loads(base64.urlsafe_b64decode(cursor.encode()).decode())
+        created_at = datetime.fromisoformat(payload["created_at"])
+        run_id = UUID(payload["id"])
+    except (KeyError, TypeError, ValueError, json.JSONDecodeError) as exc:
+        raise _invalid_cursor() from exc
+    return created_at, run_id
 
 
 async def _get_user_flow_or_404(session: AsyncSession, current_user: User, flow_id: UUID) -> Flow:
@@ -67,6 +94,121 @@ async def _get_user_flow_or_404(session: AsyncSession, current_user: User, flow_
 
 class WorkspaceRunService:
     """Read service for Agent Workspace run data."""
+
+    @staticmethod
+    def _build_run_summary(run: WorkspaceRun) -> WorkspaceRunSummary:
+        return WorkspaceRunSummary(
+            id=run.id,
+            flow_id=run.flow_id,
+            session_id=run.session_id,
+            trace_id=run.trace_id,
+            title=run.title or "Untitled run",
+            status=run.status,
+            tenant_id=run.tenant_id,
+            environment=run.environment,
+            scope=run.scope,
+            created_by=run.created_by,
+            parent_run_id=run.parent_run_id,
+            created_at=run.created_at,
+            updated_at=run.updated_at,
+            started_at=run.started_at,
+            completed_at=run.completed_at,
+            failed_at=run.failed_at,
+        )
+
+    @staticmethod
+    async def list_runs(
+        session: AsyncSession,
+        current_user: User,
+        flow_id: UUID,
+        q: str | None = None,
+        status: str | None = None,
+        limit: int = 20,
+        cursor: str | None = None,
+    ) -> WorkspaceRunListResponse:
+        """Return a cursor-paginated list of runs for a flow owned by the current user."""
+        await _get_user_flow_or_404(session, current_user, flow_id)
+
+        stmt = select(WorkspaceRun).where(WorkspaceRun.flow_id == flow_id)
+        if q:
+            stmt = stmt.where(col(WorkspaceRun.title).ilike(f"%{q}%"))
+        if status:
+            stmt = stmt.where(WorkspaceRun.status == WorkspaceRunStatus(status.upper()))
+        if cursor:
+            cursor_created_at, cursor_id = _decode_run_cursor(cursor)
+            stmt = stmt.where(
+                or_(
+                    WorkspaceRun.created_at < cursor_created_at,
+                    (WorkspaceRun.created_at == cursor_created_at) & (col(WorkspaceRun.id) < cursor_id),
+                )
+            )
+
+        runs = (
+            await session.exec(
+                stmt.order_by(col(WorkspaceRun.created_at).desc(), col(WorkspaceRun.id).desc()).limit(limit + 1)
+            )
+        ).all()
+        page = list(runs[:limit])
+        next_cursor = _encode_run_cursor(page[-1]) if len(runs) > limit and page else None
+        return WorkspaceRunListResponse(
+            items=[WorkspaceRunService._build_run_summary(run) for run in page],
+            next_cursor=next_cursor,
+        )
+
+    @staticmethod
+    async def create_run(
+        session: AsyncSession,
+        current_user: User,
+        flow_id: UUID,
+        payload: WorkspaceRunCreate,
+    ) -> WorkspaceRunSummary:
+        """Create a workspace run for a flow owned by the current user."""
+        await _get_user_flow_or_404(session, current_user, flow_id)
+        now = datetime.now(timezone.utc)
+        run = WorkspaceRun(
+            flow_id=flow_id,
+            session_id=payload.session_id,
+            trace_id=payload.trace_id,
+            title=payload.title,
+            status=payload.status,
+            tenant_id=payload.tenant_id,
+            environment=payload.environment,
+            scope=payload.scope,
+            created_by=current_user.id,
+            parent_run_id=payload.parent_run_id,
+            created_at=now,
+            updated_at=now,
+            started_at=payload.started_at,
+            completed_at=payload.completed_at,
+            failed_at=payload.failed_at,
+            metadata_json=payload.metadata_json,
+        )
+        session.add(run)
+        await session.commit()
+        await session.refresh(run)
+        return WorkspaceRunService._build_run_summary(run)
+
+    @staticmethod
+    async def update_run(
+        session: AsyncSession,
+        current_user: User,
+        run_id: UUID,
+        payload: WorkspaceRunUpdate,
+    ) -> WorkspaceRunSummary:
+        """Update a workspace run after verifying flow ownership."""
+        run = (await session.exec(select(WorkspaceRun).where(WorkspaceRun.id == run_id))).first()
+        if run is None:
+            raise _run_not_found()
+
+        await _get_user_flow_or_404(session, current_user, run.flow_id)
+        update_data = payload.model_dump(exclude_unset=True)
+        for field, value in update_data.items():
+            setattr(run, field, value)
+        run.updated_at = datetime.now(timezone.utc)
+        session.add(run)
+        await session.commit()
+        await session.refresh(run)
+        return WorkspaceRunService._build_run_summary(run)
 
     @staticmethod
     async def get_run_detail(session: AsyncSession, current_user: User, run_id: UUID) -> WorkspaceRunDetail:
