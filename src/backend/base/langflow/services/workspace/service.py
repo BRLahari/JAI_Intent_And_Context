@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections import Counter
 from datetime import datetime, timezone
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from fastapi import HTTPException
 from sqlmodel import col, select
@@ -34,6 +34,7 @@ from langflow.services.workspace.schemas import (
     WorkspaceRunDisplayInfo,
     WorkspaceRunEventRead,
     WorkspaceRunMetricRead,
+    WorkspaceRunPlanStep,
     WorkspaceRunStageRead,
     WorkspaceToolChoiceRead,
     WorkspaceTraceSummary,
@@ -160,7 +161,7 @@ class WorkspaceRunService:
             flow_id=run.flow_id,
             session_id=run.session_id,
             trace_id=run.trace_id,
-            title=run.title,
+            title=run.title or "Untitled run",
             status=run.status,
             tenant_id=run.tenant_id,
             environment=run.environment,
@@ -172,8 +173,24 @@ class WorkspaceRunService:
             started_at=run.started_at,
             completed_at=run.completed_at,
             failed_at=run.failed_at,
-            display=WorkspaceRunService._build_display_info(run, stages, approval_requests, metrics),
-            metadata_json=run.metadata_json,
+            display=WorkspaceRunService._build_display_info(run, stages, approval_requests, metrics, events),
+            run_display_id=WorkspaceRunService._format_run_display_id(run.id),
+            agent_name=WorkspaceRunService._metadata_text(run.metadata_json, "agent_name", "agentName"),
+            agent_path=WorkspaceRunService._metadata_text(run.metadata_json, "agent_path", "agentPath"),
+            tenant=run.tenant_id or "—",
+            initiated_by=str(run.created_by) if run.created_by else "—",
+            current_step=WorkspaceRunService._current_step(stages),
+            total_steps=len(stages),
+            plan=[
+                WorkspaceRunPlanStep(id=stage.id, index=stage.position, label=stage.label, status=stage.status)
+                for stage in stages
+            ],
+            approval=WorkspaceRunService._build_approval(approval_requests),
+            uncertainty=WorkspaceRunService._metadata_dict(run.metadata_json, "uncertainty"),
+            evidence=WorkspaceRunService._metadata_dict(run.metadata_json, "evidence"),
+            guardrails=WorkspaceRunService._build_guardrails(guardrail_checks),
+            trace=WorkspaceRunService._metadata_dict(run.metadata_json, "trace"),
+            metadata_json={},
             stages=[WorkspaceRunStageRead.model_validate(stage, from_attributes=True) for stage in stages],
             tool_choices=[
                 WorkspaceToolChoiceRead.model_validate(choice, from_attributes=True) for choice in tool_choices
@@ -196,6 +213,12 @@ class WorkspaceRunService:
             memory_entries=[
                 WorkspaceMemoryEntryRead.model_validate(entry, from_attributes=True) for entry in memory_entries
             ],
+            trace_events=WorkspaceRunService._metadata_list(run.metadata_json, "trace_events", "traceEvents"),
+            memory_ledger=WorkspaceRunService._metadata_list(run.metadata_json, "memory_ledger", "memoryLedger"),
+            ops_eval_metrics=WorkspaceRunService._metadata_list(
+                run.metadata_json, "ops_eval_metrics", "opsEvalMetrics"
+            ),
+            latency_samples=WorkspaceRunService._metadata_list(run.metadata_json, "latency_samples", "latencySamples"),
             stage_summary=WorkspaceRunService._build_stage_summary(stages),
             message_summary=message_summary,
             trace_summary=trace_summary,
@@ -221,40 +244,153 @@ class WorkspaceRunService:
         stages: list[WorkspaceRunStage],
         approval_requests: list[WorkspaceApprovalRequest],
         metrics: list[WorkspaceOpsMetric],
+        events: list[WorkspaceRunEvent],
     ) -> WorkspaceRunDisplayInfo:
         """Build frontend-oriented display metadata without exposing raw child payloads."""
         pending_approvals = sum(1 for request in approval_requests if request.status.upper() == "PENDING")
-        metrics_text = {
-            metric.name: f"{metric.value:g}{f' {metric.unit}' if metric.unit else ''}"
-            for metric in metrics
-            if metric.name
-        }
         stage_summary = WorkspaceRunService._build_stage_summary(stages)
         active_count = stage_summary.get("ACTIVE", 0)
         completed_count = stage_summary.get("DONE", 0)
+        total_count = len(stages)
+        agent_path = WorkspaceRunService._metadata_text(run.metadata_json, "agent_path", "agentPath")
 
         return WorkspaceRunDisplayInfo(
-            environment_chip_text=run.environment,
-            scope_chip_text=run.scope,
+            environment_chip_text=run.environment or "—",
+            scope_chip_text=run.scope or "—",
             scope_locked=run.scope is not None,
-            tenant_chip_text=run.tenant_id,
-            top_bar_title=run.title,
+            tenant_chip_text=run.tenant_id or "—",
+            top_bar_title=run.title or "Untitled run",
             status_text=run.status,
             progress_letters=[stage.label[:1].upper() for stage in stages if stage.label],
-            metrics_text=metrics_text,
-            approvals_text=f"{pending_approvals} pending" if pending_approvals else None,
+            metrics_text=WorkspaceRunService._build_metrics_text(
+                metrics=metrics,
+                event_count=len(events),
+                completed_count=completed_count,
+                total_count=total_count,
+                started_at=run.started_at,
+                completed_at=run.completed_at,
+            ),
+            approvals_text=f"{pending_approvals} pending" if pending_approvals else "—",
             unread_notifications_count=active_count,
             run_header_chip_values={
                 "runId": WorkspaceRunService._format_run_display_id(run.id),
-                "status": run.status.value,
-                **(
-                    {"startedAt": started_at}
-                    if (started_at := WorkspaceRunService._format_started_at(run.started_at))
-                    else {}
-                ),
-                "stagesComplete": str(completed_count),
+                "path": agent_path,
             },
         )
+
+    @staticmethod
+    def _metadata_text(metadata: dict[str, Any] | None, *keys: str) -> str:
+        """Return an allowlisted frontend display value from run metadata."""
+        if not metadata:
+            return "—"
+        for key in keys:
+            value = metadata.get(key)
+            if isinstance(value, str) and value:
+                return value
+        return "—"
+
+    @staticmethod
+    def _metadata_dict(metadata: dict[str, Any] | None, *keys: str) -> dict[str, Any]:
+        """Return an allowlisted frontend object from run metadata."""
+        if not metadata:
+            return {}
+        for key in keys:
+            value = metadata.get(key)
+            if isinstance(value, dict):
+                return value
+        return {}
+
+    @staticmethod
+    def _metadata_list(metadata: dict[str, Any] | None, *keys: str) -> list[Any]:
+        """Return an allowlisted frontend array from run metadata."""
+        if not metadata:
+            return []
+        for key in keys:
+            value = metadata.get(key)
+            if isinstance(value, list):
+                return value
+        return []
+
+    @staticmethod
+    def _metric_value(metrics: list[WorkspaceOpsMetric], *names: str) -> str:
+        wanted = {name.lower() for name in names}
+        for metric in metrics:
+            if metric.name.lower() in wanted:
+                return f"{metric.value:g}{f' {metric.unit}' if metric.unit else ''}"
+        return "—"
+
+    @staticmethod
+    def _format_elapsed(started_at: datetime | None, completed_at: datetime | None) -> str:
+        if started_at is None:
+            return "—"
+        end = completed_at or datetime.now(timezone.utc)
+        if started_at.tzinfo is None:
+            started_at = started_at.replace(tzinfo=timezone.utc)
+        if end.tzinfo is None:
+            end = end.replace(tzinfo=timezone.utc)
+        elapsed_seconds = max(0, int((end - started_at).total_seconds()))
+        minutes, seconds = divmod(elapsed_seconds, 60)
+        return f"{minutes}m {seconds}s" if minutes else f"{seconds}s"
+
+    @staticmethod
+    def _build_metrics_text(
+        *,
+        metrics: list[WorkspaceOpsMetric],
+        event_count: int,
+        completed_count: int,
+        total_count: int,
+        started_at: datetime | None,
+        completed_at: datetime | None,
+    ) -> dict[str, str]:
+        step_text = f"{completed_count}/{total_count}" if total_count else "—"
+        return {
+            "step": step_text,
+            "elapsed": WorkspaceRunService._format_elapsed(started_at, completed_at),
+            "events": str(event_count),
+            "p95": WorkspaceRunService._metric_value(metrics, "p95", "p95_ms", "latency_p95", "latency_p95_ms"),
+            "tokens": WorkspaceRunService._metric_value(metrics, "tokens", "token_count", "total_tokens"),
+            "cost": WorkspaceRunService._metric_value(metrics, "cost", "cost_usd", "total_cost"),
+        }
+
+    @staticmethod
+    def _current_step(stages: list[WorkspaceRunStage]) -> int:
+        for index, stage in enumerate(stages, start=1):
+            if stage.status.value in {"ACTIVE", "BLOCKED"}:
+                return index
+        completed_count = sum(1 for stage in stages if stage.status.value == "DONE")
+        return min(completed_count + 1, len(stages)) if stages else 0
+
+    @staticmethod
+    def _build_approval(approval_requests: list[WorkspaceApprovalRequest]) -> dict[str, Any]:
+        pending_requests = [request for request in approval_requests if request.status.upper() == "PENDING"]
+        if not pending_requests:
+            return {}
+        request = pending_requests[0]
+        return {
+            "id": str(request.id),
+            "pendingCount": len(pending_requests),
+            "title": request.title,
+            "description": request.description or "—",
+            "recommendedAction": request.recommended_action or "review",
+        }
+
+    @staticmethod
+    def _build_guardrails(guardrail_checks: list[WorkspaceGuardrailCheck]) -> dict[str, Any]:
+        if not guardrail_checks:
+            return {}
+        failed_count = sum(1 for check in guardrail_checks if check.status.lower() == "failed")
+        warning_count = sum(1 for check in guardrail_checks if check.status.lower() in {"warn", "warning"})
+        if failed_count:
+            status = "failed"
+        elif warning_count:
+            status = "warning"
+        else:
+            status = "pass"
+        return {
+            "passed": len(guardrail_checks) - failed_count - warning_count,
+            "total": len(guardrail_checks),
+            "status": status,
+        }
 
     @staticmethod
     def _build_stage_summary(stages: list[WorkspaceRunStage]) -> dict[str, int]:
