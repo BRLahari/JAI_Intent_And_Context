@@ -1,15 +1,26 @@
 from uuid import uuid4
 
-from fastapi import FastAPI
+import pytest
+from fastapi import FastAPI, HTTPException, status
 from fastapi.testclient import TestClient
 from langflow.api.router import router
 from langflow.api.v1 import workspace_router
+from langflow.services.auth.utils import get_current_active_user
 from langflow.services.workspace.schemas import (
     WorkspaceRunDetail,
     WorkspaceRunDisplayInfo,
     WorkspaceRunStatus,
     WorkspaceStageStatus,
 )
+from pydantic import ValidationError
+
+
+async def _current_user_override():
+    return object()
+
+
+async def _permission_denied_override():
+    raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Forbidden")
 
 
 def test_workspace_router_is_registered_under_api_v1():
@@ -18,11 +29,32 @@ def test_workspace_router_is_registered_under_api_v1():
     assert "/api/v1/workspace" in paths
 
     app = FastAPI()
+    app.dependency_overrides[get_current_active_user] = _current_user_override
     app.include_router(router)
     response = TestClient(app).get("/api/v1/workspace")
 
     assert response.status_code == 200
     assert response.json() == {"status": "ok"}
+
+
+def test_workspace_registration_check_requires_authentication():
+    app = FastAPI()
+    app.dependency_overrides[get_current_active_user] = _permission_denied_override
+    app.include_router(router)
+
+    response = TestClient(app).get("/api/v1/workspace")
+
+    assert response.status_code == 403
+
+
+def test_workspace_unknown_route_returns_not_found():
+    app = FastAPI()
+    app.dependency_overrides[get_current_active_user] = _current_user_override
+    app.include_router(router)
+
+    response = TestClient(app).get("/api/v1/workspace/not-found")
+
+    assert response.status_code == 404
 
 
 def test_workspace_router_uses_expected_prefix_and_tags():
@@ -40,6 +72,18 @@ def test_workspace_run_status_values_are_frontend_compatible_strings():
     ]
     assert WorkspaceRunStatus("RUNNING") is WorkspaceRunStatus.RUNNING
     assert [status.value for status in WorkspaceStageStatus] == ["DONE", "ACTIVE", "PENDING", "BLOCKED"]
+
+
+def test_workspace_run_detail_rejects_invalid_status():
+    with pytest.raises(ValidationError):
+        WorkspaceRunDetail(
+            id=uuid4(),
+            flow_id=uuid4(),
+            title="Invalid status run",
+            status="UNKNOWN",
+            created_at="2026-01-01T00:00:00Z",
+            updated_at="2026-01-01T00:00:01Z",
+        )
 
 
 def test_workspace_run_detail_validates_and_serializes_frontend_shape():
