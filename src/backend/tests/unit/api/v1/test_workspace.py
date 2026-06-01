@@ -111,6 +111,7 @@ def _workspace_run(flow: Flow, *, created_by: UUID | None, title: str = "Workspa
     return WorkspaceRun(
         flow_id=flow.id,
         session_id="workspace-session",
+        trace_id=uuid4(),
         title=title,
         status=WorkspaceRunStatus.RUNNING,
         tenant_id="tenant-a",
@@ -123,8 +124,8 @@ def _workspace_run(flow: Flow, *, created_by: UUID | None, title: str = "Workspa
         metadata_json={
             "agentName": "Revenue agent",
             "agentPath": "Agents / Revenue",
-            "traceEvents": [{"name": "trace-start"}],
-            "memoryLedger": [{"key": "customer", "value": "acme"}],
+            "traceEvents": [{"name": "trace-start", "payload": {"secret": "hidden"}, "prompt": "hidden"}],
+            "memoryLedger": [{"key": "customer", "value": "acme", "secret": "hidden"}],
             "opsEvalMetrics": [{"name": "accuracy", "value": 0.99}],
             "latencySamples": [{"p95": 120}],
         },
@@ -156,12 +157,30 @@ async def workspace_run_with_related_records(
         status=WorkspaceStageStatus.ACTIVE,
         position=1,
     )
-    tool_choice = WorkspaceToolChoice(run_id=workspace_run.id, name="search", reason="Need evidence", selected=True)
-    metric = WorkspaceOpsMetric(run_id=workspace_run.id, name="p95", value=120, unit="ms")
-    event = WorkspaceRunEvent(run_id=workspace_run.id, sequence=1, event_type="stage.started", actor="agent")
-    guardrail_check = WorkspaceGuardrailCheck(run_id=workspace_run.id, name="PII", status="pass")
+    tool_choice = WorkspaceToolChoice(
+        run_id=workspace_run.id,
+        name="search",
+        reason="Need evidence",
+        selected=True,
+        metadata_json={"tool_payload": {"secret": "hidden"}},
+    )
+    metric = WorkspaceOpsMetric(
+        run_id=workspace_run.id, name="p95", value=120, unit="ms", metadata_json={"raw": "hidden"}
+    )
+    event = WorkspaceRunEvent(
+        run_id=workspace_run.id,
+        sequence=1,
+        event_type="stage.started",
+        actor="agent",
+        payload_json={"tool_payload": {"secret": "hidden"}},
+    )
+    guardrail_check = WorkspaceGuardrailCheck(
+        run_id=workspace_run.id, name="PII", status="pass", metadata_json={"prompt": "hidden"}
+    )
     guardrail_event = WorkspaceGuardrailEvent(run_id=workspace_run.id, status="pass", message="PII check passed")
-    evidence_source = WorkspaceEvidenceSource(run_id=workspace_run.id, name="CRM", source_type="database")
+    evidence_source = WorkspaceEvidenceSource(
+        run_id=workspace_run.id, name="CRM", source_type="database", metadata_json={"credentials": "hidden"}
+    )
     approval_request = WorkspaceApprovalRequest(run_id=workspace_run.id, title="Approve action", status="PENDING")
     memory_entry = WorkspaceMemoryEntry(run_id=workspace_run.id, scope="flow", key="customer", value="acme")
     await _persist(
@@ -382,8 +401,16 @@ def test_get_workspace_run_detail_response_contains_frontend_required_fields(
     assert payload["guardrailChecks"]
     assert payload["guardrailEvents"]
     assert payload["evidenceSources"]
+    assert payload["trace"] == {"traceId": str(workspace_run_with_related_records.trace_id), "hasTrace": True}
     assert payload["traceEvents"] == [{"name": "trace-start"}]
     assert payload["memoryLedger"] == [{"key": "customer", "value": "acme"}]
+    assert "metadataJson" not in payload["stages"][0]
+    assert "metadataJson" not in payload["toolChoices"][0]
+    assert "metadataJson" not in payload["metrics"][0]
+    assert "payloadJson" not in payload["events"][0]
+    assert "metadataJson" not in payload["guardrailChecks"][0]
+    assert "metadataJson" not in payload["evidenceSources"][0]
+    assert "value" not in payload["memoryEntries"][0]
     assert payload["opsEvalMetrics"] == [{"name": "accuracy", "value": 0.99}]
     assert payload["latencySamples"] == [{"p95": 120}]
 

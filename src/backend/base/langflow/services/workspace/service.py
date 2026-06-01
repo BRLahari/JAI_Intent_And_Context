@@ -56,11 +56,8 @@ def _run_not_found() -> HTTPException:
 
 async def _get_user_flow_or_404(session: AsyncSession, current_user: User, flow_id: UUID) -> Flow:
     """Return a flow only when it belongs to the current user."""
-    try:
-        stmt = select(Flow).where(Flow.id == flow_id).where(Flow.user_id == current_user.id)
-        flow = (await session.exec(stmt)).first()
-    except Exception as exc:
-        raise _run_not_found() from exc
+    stmt = select(Flow).where(Flow.id == flow_id).where(Flow.user_id == current_user.id)
+    flow = (await session.exec(stmt)).first()
 
     if flow is None:
         raise _run_not_found()
@@ -153,8 +150,10 @@ class WorkspaceRunService:
             )
 
         trace_summary = None
+        trace = {}
         if run.trace_id:
             trace_summary = WorkspaceTraceSummary(trace_id=run.trace_id, has_trace=True)
+            trace = trace_summary.model_dump(mode="json", by_alias=True)
 
         return WorkspaceRunDetail(
             id=run.id,
@@ -189,7 +188,7 @@ class WorkspaceRunService:
             uncertainty=WorkspaceRunService._metadata_dict(run.metadata_json, "uncertainty"),
             evidence=WorkspaceRunService._metadata_dict(run.metadata_json, "evidence"),
             guardrails=WorkspaceRunService._build_guardrails(guardrail_checks),
-            trace=WorkspaceRunService._metadata_dict(run.metadata_json, "trace"),
+            trace=trace,
             metadata_json={},
             stages=[WorkspaceRunStageRead.model_validate(stage, from_attributes=True) for stage in stages],
             tool_choices=[
@@ -291,25 +290,68 @@ class WorkspaceRunService:
 
     @staticmethod
     def _metadata_dict(metadata: dict[str, Any] | None, *keys: str) -> dict[str, Any]:
-        """Return an allowlisted frontend object from run metadata."""
+        """Return an allowlisted, sanitized frontend object from run metadata."""
         if not metadata:
             return {}
         for key in keys:
             value = metadata.get(key)
             if isinstance(value, dict):
-                return value
+                sanitized = WorkspaceRunService._sanitize_public_metadata(value)
+                return sanitized if isinstance(sanitized, dict) else {}
         return {}
 
     @staticmethod
     def _metadata_list(metadata: dict[str, Any] | None, *keys: str) -> list[Any]:
-        """Return an allowlisted frontend array from run metadata."""
+        """Return an allowlisted, sanitized frontend array from run metadata."""
         if not metadata:
             return []
         for key in keys:
             value = metadata.get(key)
             if isinstance(value, list):
-                return value
+                sanitized = WorkspaceRunService._sanitize_public_metadata(value)
+                return sanitized if isinstance(sanitized, list) else []
         return []
+
+    @staticmethod
+    def _sanitize_public_metadata(value: Any) -> Any:
+        """Drop raw payload and secret-like metadata before serializing a run detail response."""
+        blocked_keys = {
+            "apikey",
+            "authorization",
+            "credential",
+            "credentials",
+            "developermessage",
+            "hiddenreasoning",
+            "input",
+            "inputs",
+            "output",
+            "outputs",
+            "password",
+            "payload",
+            "prompt",
+            "prompts",
+            "raw",
+            "rawpayload",
+            "reasoning",
+            "secret",
+            "secrets",
+            "systemprompt",
+            "thoughts",
+            "token",
+            "tokens",
+            "toolpayload",
+        }
+        if isinstance(value, dict):
+            return {
+                key: WorkspaceRunService._sanitize_public_metadata(child)
+                for key, child in value.items()
+                if key.lower().replace("_", "").replace("-", "") not in blocked_keys
+            }
+        if isinstance(value, list):
+            return [WorkspaceRunService._sanitize_public_metadata(item) for item in value]
+        if isinstance(value, str | int | float | bool) or value is None:
+            return value
+        return str(value)
 
     @staticmethod
     def _metric_value(metrics: list[WorkspaceOpsMetric], *names: str) -> str:
