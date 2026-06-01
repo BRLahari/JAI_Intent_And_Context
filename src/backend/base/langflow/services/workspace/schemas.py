@@ -187,6 +187,41 @@ class WorkspaceRunSummary(WorkspaceReadSchema):
     display: WorkspaceRunDisplayInfo | None = None
 
 
+class WorkspaceRunCreate(WorkspaceReadSchema):
+    session_id: str | None = None
+    trace_id: uuid.UUID | None = None
+    title: str = "Untitled run"
+    status: WorkspaceRunStatus = WorkspaceRunStatus.PENDING
+    tenant_id: str | None = None
+    environment: str | None = None
+    scope: str | None = None
+    parent_run_id: uuid.UUID | None = None
+    started_at: datetime.datetime | None = None
+    completed_at: datetime.datetime | None = None
+    failed_at: datetime.datetime | None = None
+    metadata_json: dict[str, Any] | None = None
+
+
+class WorkspaceRunUpdate(WorkspaceReadSchema):
+    session_id: str | None = None
+    trace_id: uuid.UUID | None = None
+    title: str | None = None
+    status: WorkspaceRunStatus | None = None
+    tenant_id: str | None = None
+    environment: str | None = None
+    scope: str | None = None
+    parent_run_id: uuid.UUID | None = None
+    started_at: datetime.datetime | None = None
+    completed_at: datetime.datetime | None = None
+    failed_at: datetime.datetime | None = None
+    metadata_json: dict[str, Any] | None = None
+
+
+class WorkspaceRunListResponse(WorkspaceReadSchema):
+    items: list[WorkspaceRunSummary]
+    next_cursor: str | None = None
+
+
 class WorkspaceRunPlanStep(WorkspaceReadSchema):
     id: uuid.UUID
     index: int

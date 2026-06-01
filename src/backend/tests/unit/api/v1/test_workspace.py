@@ -493,3 +493,153 @@ def test_get_workspace_run_detail_invalid_uuid_path_returns_validation_error(
 
     assert response.status_code == 422
     assert response.json()["detail"][0]["type"] == "uuid_parsing"
+
+
+async def test_list_workspace_runs_returns_owned_flow_runs_with_cursor(
+    async_session: AsyncSession,
+    current_user: User,
+    owned_flow: Flow,
+):
+    runs = []
+    for index in range(3):
+        run = _workspace_run(owned_flow, created_by=current_user.id, title=f"Workspace page run {index}")
+        run.created_at = datetime(2026, 1, index + 1, 12, 0, tzinfo=timezone.utc)
+        run.updated_at = run.created_at
+        runs.append(run)
+    async_session.add_all(runs)
+    await async_session.commit()
+
+    app = _workspace_test_app(current_user=current_user, session=async_session)
+    response = TestClient(app).get(f"/api/v1/workspace/flows/{owned_flow.id}/runs", params={"limit": 2})
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert [item["title"] for item in payload["items"]] == ["Workspace page run 2", "Workspace page run 1"]
+    assert payload["nextCursor"]
+
+    next_response = TestClient(app).get(
+        f"/api/v1/workspace/flows/{owned_flow.id}/runs",
+        params={"limit": 2, "cursor": payload["nextCursor"]},
+    )
+
+    assert next_response.status_code == 200
+    next_payload = next_response.json()
+    assert [item["title"] for item in next_payload["items"]] == ["Workspace page run 0"]
+    assert next_payload["nextCursor"] is None
+
+
+async def test_list_workspace_runs_filters_by_query_and_status(
+    async_session: AsyncSession,
+    current_user: User,
+    owned_flow: Flow,
+):
+    matching_run = _workspace_run(owned_flow, created_by=current_user.id, title="Revenue investigation")
+    matching_run.status = WorkspaceRunStatus.COMPLETED
+    other_run = _workspace_run(owned_flow, created_by=current_user.id, title="Support investigation")
+    other_run.status = WorkspaceRunStatus.RUNNING
+    async_session.add_all([matching_run, other_run])
+    await async_session.commit()
+
+    app = _workspace_test_app(current_user=current_user, session=async_session)
+    response = TestClient(app).get(
+        f"/api/v1/workspace/flows/{owned_flow.id}/runs",
+        params={"q": "Revenue", "status": "completed"},
+    )
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert [item["id"] for item in payload["items"]] == [str(matching_run.id)]
+
+
+async def test_list_workspace_runs_foreign_flow_returns_not_found_without_leaking_existence(
+    async_session: AsyncSession,
+    current_user: User,
+    foreign_flow: Flow,
+):
+    app = _workspace_test_app(current_user=current_user, session=async_session)
+
+    response = TestClient(app).get(f"/api/v1/workspace/flows/{foreign_flow.id}/runs")
+
+    assert response.status_code == 404
+    assert response.json() == {"detail": "Run not found"}
+
+
+async def test_create_workspace_run_persists_owned_flow_run(
+    async_session: AsyncSession,
+    current_user: User,
+    owned_flow: Flow,
+):
+    app = _workspace_test_app(current_user=current_user, session=async_session)
+
+    response = TestClient(app).post(
+        f"/api/v1/workspace/flows/{owned_flow.id}/runs",
+        json={"title": "Created workspace run", "status": "PENDING", "sessionId": "created-session"},
+    )
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["flowId"] == str(owned_flow.id)
+    assert payload["createdBy"] == str(current_user.id)
+    assert payload["title"] == "Created workspace run"
+    assert payload["status"] == "PENDING"
+    assert payload["sessionId"] == "created-session"
+
+    stored = await async_session.get(WorkspaceRun, UUID(payload["id"]))
+    assert stored is not None
+    assert stored.created_by == current_user.id
+
+
+async def test_create_workspace_run_foreign_flow_returns_not_found_without_leaking_existence(
+    async_session: AsyncSession,
+    current_user: User,
+    foreign_flow: Flow,
+):
+    app = _workspace_test_app(current_user=current_user, session=async_session)
+
+    response = TestClient(app).post(
+        f"/api/v1/workspace/flows/{foreign_flow.id}/runs",
+        json={"title": "Forbidden workspace run"},
+    )
+
+    assert response.status_code == 404
+    assert response.json() == {"detail": "Run not found"}
+
+
+async def test_update_workspace_run_updates_owned_run(
+    async_session: AsyncSession,
+    current_user: User,
+    workspace_run: WorkspaceRun,
+):
+    app = _workspace_test_app(current_user=current_user, session=async_session)
+
+    response = TestClient(app).patch(
+        f"/api/v1/workspace/runs/{workspace_run.id}",
+        json={"title": "Updated workspace run", "status": "COMPLETED", "completedAt": "2026-01-02T12:00:00Z"},
+    )
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["id"] == str(workspace_run.id)
+    assert payload["title"] == "Updated workspace run"
+    assert payload["status"] == "COMPLETED"
+    assert payload["completedAt"] == "2026-01-02T12:00:00"
+
+    await async_session.refresh(workspace_run)
+    assert workspace_run.title == "Updated workspace run"
+    assert workspace_run.status is WorkspaceRunStatus.COMPLETED
+
+
+async def test_update_workspace_run_foreign_flow_returns_not_found_without_leaking_existence(
+    async_session: AsyncSession,
+    current_user: User,
+    foreign_workspace_run: WorkspaceRun,
+):
+    app = _workspace_test_app(current_user=current_user, session=async_session)
+
+    response = TestClient(app).patch(
+        f"/api/v1/workspace/runs/{foreign_workspace_run.id}",
+        json={"title": "Forbidden update"},
+    )
+
+    assert response.status_code == 404
+    assert response.json() == {"detail": "Run not found"}

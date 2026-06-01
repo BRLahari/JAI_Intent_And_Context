@@ -1,11 +1,18 @@
 """Workspace API surface for Agent Workspace endpoints."""
 
+from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Query
 
 from langflow.api.utils import CurrentActiveUser, DbSession
-from langflow.services.workspace.schemas import WorkspaceRunDetail
+from langflow.services.workspace.schemas import (
+    WorkspaceRunCreate,
+    WorkspaceRunDetail,
+    WorkspaceRunListResponse,
+    WorkspaceRunSummary,
+    WorkspaceRunUpdate,
+)
 from langflow.services.workspace.service import WorkspaceRunService
 
 router = APIRouter(prefix="/workspace", tags=["Workspace"])
@@ -15,6 +22,50 @@ router = APIRouter(prefix="/workspace", tags=["Workspace"])
 def workspace_import_health(_current_user: CurrentActiveUser) -> dict[str, str]:
     """Authenticated registration check until business endpoints are added."""
     return {"status": "ok"}
+
+
+@router.get("/flows/{flow_id}/runs", response_model=WorkspaceRunListResponse)  # noqa: FAST001
+async def list_workspace_runs(
+    session: DbSession,
+    current_user: CurrentActiveUser,
+    flow_id: UUID,
+    q: str | None = None,
+    status: str | None = None,
+    limit: Annotated[int, Query(ge=1, le=100)] = 20,
+    cursor: str | None = None,
+) -> WorkspaceRunListResponse:
+    """Return runs for a flow owned by the current user."""
+    return await WorkspaceRunService.list_runs(
+        session=session,
+        current_user=current_user,
+        flow_id=flow_id,
+        q=q,
+        status=status,
+        limit=limit,
+        cursor=cursor,
+    )
+
+
+@router.post("/flows/{flow_id}/runs", response_model=WorkspaceRunSummary)  # noqa: FAST001
+async def create_workspace_run(
+    session: DbSession,
+    current_user: CurrentActiveUser,
+    flow_id: UUID,
+    payload: WorkspaceRunCreate,
+) -> WorkspaceRunSummary:
+    """Create a run for a flow owned by the current user."""
+    return await WorkspaceRunService.create_run(session, current_user, flow_id, payload)
+
+
+@router.patch("/runs/{run_id}", response_model=WorkspaceRunSummary)  # noqa: FAST001
+async def update_workspace_run(
+    session: DbSession,
+    current_user: CurrentActiveUser,
+    run_id: UUID,
+    payload: WorkspaceRunUpdate,
+) -> WorkspaceRunSummary:
+    """Update a workspace run owned by the current user."""
+    return await WorkspaceRunService.update_run(session, current_user, run_id, payload)
 
 
 @router.get("/runs/{run_id}", response_model=WorkspaceRunDetail)  # noqa: FAST001
