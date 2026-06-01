@@ -260,8 +260,117 @@ The top bar controls run and execution context for the workspace content area, n
 
 ### Backend API surface
 - Added a versioned Agent Workspace router at `/api/v1/workspace`.
-- The router currently exposes only a hidden, authenticated import/registration health response; business endpoints are intentionally deferred to later phases.
 - Future Agent Workspace APIs should remain under the `/api/v1/workspace` prefix.
+
+#### `GET /api/v1/workspace/runs/{run_id}`
+
+Returns the frontend-ready Agent Workspace run detail payload for one run that belongs to the current active user. The route is authenticated and must resolve the caller through the current active user dependency before exposing run state.
+
+**Request**
+
+- Authentication: required; caller must be the current active user.
+- Path parameters:
+  - `run_id: UUID` — workspace run identifier.
+
+**Responses**
+
+- `200 OK`: returns `WorkspaceRunDetail`.
+- `404 Not Found`: returned when the run does not exist or is not authorized for the current user. The not-authorized case intentionally uses the same missing-run response so the API does not leak cross-user run existence.
+- `422 Unprocessable Entity`: returned by FastAPI/Pydantic path validation when `run_id` is not a valid UUID path value. The validation detail includes a UUID parsing error for invalid UUID strings.
+
+**`WorkspaceRunDetail` response schema**
+
+The API serializes fields with frontend camelCase aliases. The exact top-level response shape is:
+
+```ts
+type WorkspaceRunDetail = {
+  id: string; // UUID
+  flowId: string; // UUID
+  sessionId: string | null;
+  traceId: string | null; // UUID
+  title: string;
+  status: "PENDING" | "RUNNING" | "BLOCKED" | "COMPLETED" | "FAILED";
+  tenantId: string | null;
+  environment: string | null;
+  scope: string | null;
+  createdBy: string | null; // UUID
+  parentRunId: string | null; // UUID
+  createdAt: string; // ISO datetime
+  updatedAt: string; // ISO datetime
+  startedAt: string | null; // ISO datetime
+  completedAt: string | null; // ISO datetime
+  failedAt: string | null; // ISO datetime
+  display: WorkspaceRunDisplayInfo | null;
+  runDisplayId: string;
+  agentName: string;
+  agentPath: string;
+  tenant: string;
+  initiatedBy: string;
+  currentStep: number;
+  totalSteps: number;
+  plan: WorkspaceRunPlanStep[];
+  approval: Record<string, unknown>;
+  uncertainty: Record<string, unknown>;
+  evidence: Record<string, unknown>;
+  guardrails: Record<string, unknown>;
+  trace: Record<string, unknown>;
+  metadataJson: Record<string, unknown>;
+  stages: WorkspaceRunStageRead[];
+  toolChoices: WorkspaceToolChoiceRead[];
+  metrics: WorkspaceRunMetricRead[];
+  events: WorkspaceRunEventRead[];
+  guardrailChecks: WorkspaceGuardrailCheckRead[];
+  guardrailEvents: WorkspaceGuardrailEventRead[];
+  evidenceSources: WorkspaceEvidenceSourceRead[];
+  approvalRequests: WorkspaceApprovalRequestRead[];
+  memoryEntries: WorkspaceMemoryEntryRead[];
+  traceEvents: Record<string, unknown>[];
+  memoryLedger: Record<string, unknown>[];
+  opsEvalMetrics: Record<string, unknown>[];
+  latencySamples: Record<string, unknown>[];
+  stageSummary: Record<string, number>;
+  messageSummary: WorkspaceMessageSummary | null;
+  traceSummary: WorkspaceTraceSummary | null;
+};
+```
+
+The frontend-required camelCase fields include `runDisplayId`, `agentName`, `agentPath`, `startedAt`, `initiatedBy`, `currentStep`, `totalSteps`, `toolChoices`, `guardrailChecks`, `guardrailEvents`, `evidenceSources`, `traceEvents`, `memoryLedger`, `opsEvalMetrics`, and `latencySamples`.
+
+**Display object schema**
+
+`display`, when present, is serialized as:
+
+```ts
+type WorkspaceRunDisplayInfo = {
+  environmentChipText: string;
+  scopeChipText: string;
+  scopeLocked: boolean;
+  tenantChipText: string;
+  topBarTitle: string;
+  statusText: "PENDING" | "RUNNING" | "BLOCKED" | "COMPLETED" | "FAILED";
+  progressLetters: string[];
+  metricsText: {
+    step: string;
+    elapsed: string;
+    events: string;
+    p95: string;
+    tokens: string;
+    cost: string;
+  };
+  approvalsText: string;
+  unreadNotificationsCount: number;
+  runHeaderChipValues: {
+    runId: string;
+    path: string;
+  };
+};
+```
+
+The display contract explicitly includes `environmentChipText`, `scopeChipText`, `scopeLocked`, `tenantChipText`, `topBarTitle`, `statusText`, `metricsText.step`, `metricsText.elapsed`, `metricsText.events`, `metricsText.p95`, `metricsText.tokens`, `metricsText.cost`, `approvalsText`, `unreadNotificationsCount`, `runHeaderChipValues.runId`, and `runHeaderChipValues.path`.
+
+**Trace and sensitive-data boundary**
+
+The run detail endpoint returns trace summaries and references only. It must not expose raw trace payloads, hidden prompts, secrets, credentials, hidden reasoning, or raw tool payloads in the `trace`, `traceEvents`, `events`, or related summary fields.
 
 ### Backend service and schema scaffolding
 - Added the `langflow.services.workspace` package as the home for workspace service code and frontend-compatible read schemas.
