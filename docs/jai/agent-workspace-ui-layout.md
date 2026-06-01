@@ -260,7 +260,7 @@ The top bar controls run and execution context for the workspace content area, n
 
 ### Backend API surface
 - Added a versioned Agent Workspace router at `/api/v1/workspace`.
-- The router currently exposes only a hidden import/registration health response; business endpoints are intentionally deferred to later phases.
+- The router currently exposes only a hidden, authenticated import/registration health response; business endpoints are intentionally deferred to later phases.
 - Future Agent Workspace APIs should remain under the `/api/v1/workspace` prefix.
 
 ### Backend service and schema scaffolding
@@ -274,6 +274,11 @@ The top bar controls run and execution context for the workspace content area, n
 - No Alembic migration was added in this phase; persistence rollout remains deferred until the migration pattern and product scope are confirmed.
 
 ### Backend tests added
-- Added unit coverage for router import/registration at `/api/v1/workspace`.
-- Added schema validation coverage for frontend-compatible workspace statuses and `WorkspaceRunDetail` serialization.
+- Added unit coverage for authenticated router import/registration at `/api/v1/workspace`, permission-denied handling, and unknown workspace route handling.
+- Added schema validation coverage for frontend-compatible workspace statuses, invalid status rejection, and `WorkspaceRunDetail` serialization.
 - Added model construction coverage for `WorkspaceRun` and `WorkspaceRunEvent`, including required run indexes.
+
+### Review and verification follow-up
+- Reviewed the Phase 0 backend skeleton for route registration, authentication posture, frontend-compatible schema contracts, and SQLModel construction safety.
+- Tightened the hidden workspace registration check so it depends on the current active user before any future workspace endpoint exposes run-related state.
+- Re-ran the focused backend workspace tests after documentation updates and kept the known Phase 0 persistence limitation unchanged: no Alembic migration is included yet.
