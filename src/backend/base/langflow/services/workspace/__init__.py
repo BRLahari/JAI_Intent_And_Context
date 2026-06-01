@@ -1,25 +1,41 @@
 """Workspace service package."""
 
 from .schemas import (
+    WorkspaceApprovalRequestRead,
     WorkspaceErrorResponse,
+    WorkspaceEvidenceSourceRead,
+    WorkspaceGuardrailCheckRead,
+    WorkspaceGuardrailEventRead,
+    WorkspaceMemoryEntryRead,
+    WorkspaceMessageSummary,
     WorkspaceRunDetail,
     WorkspaceRunDisplayInfo,
+    WorkspaceRunEventRead,
     WorkspaceRunMetricRead,
     WorkspaceRunStageRead,
     WorkspaceRunStatus,
     WorkspaceRunSummary,
     WorkspaceStageStatus,
     WorkspaceToolChoiceRead,
+    WorkspaceTraceSummary,
 )
 
 __all__ = [
+    "WorkspaceApprovalRequestRead",
     "WorkspaceErrorResponse",
+    "WorkspaceEvidenceSourceRead",
+    "WorkspaceGuardrailCheckRead",
+    "WorkspaceGuardrailEventRead",
+    "WorkspaceMemoryEntryRead",
+    "WorkspaceMessageSummary",
     "WorkspaceRunDetail",
     "WorkspaceRunDisplayInfo",
+    "WorkspaceRunEventRead",
     "WorkspaceRunMetricRead",
     "WorkspaceRunStageRead",
     "WorkspaceRunStatus",
     "WorkspaceRunSummary",
     "WorkspaceStageStatus",
     "WorkspaceToolChoiceRead",
+    "WorkspaceTraceSummary",
 ]

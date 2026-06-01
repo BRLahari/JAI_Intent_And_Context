@@ -27,6 +27,7 @@ def test_workspace_router_is_registered_under_api_v1():
     paths = {route.path for route in router.routes}
 
     assert "/api/v1/workspace" in paths
+    assert "/api/v1/workspace/runs/{run_id}" in paths
 
     app = FastAPI()
     app.dependency_overrides[get_current_active_user] = _current_user_override
