@@ -13,6 +13,19 @@ from .traces.model import SpanTable, TraceTable
 from .transactions import TransactionTable
 from .user import User
 from .variable import Variable
+from .workspace import (
+    WorkspaceApprovalRequest,
+    WorkspaceEvidenceSource,
+    WorkspaceGuardrailCheck,
+    WorkspaceGuardrailEvent,
+    WorkspaceMemoryEntry,
+    WorkspaceOpsMetric,
+    WorkspaceRun,
+    WorkspaceRunAttachment,
+    WorkspaceRunEvent,
+    WorkspaceRunStage,
+    WorkspaceToolChoice,
+)
 
 __all__ = [
     "ApiKey",
@@ -32,4 +45,15 @@ __all__ = [
     "TransactionTable",
     "User",
     "Variable",
+    "WorkspaceApprovalRequest",
+    "WorkspaceEvidenceSource",
+    "WorkspaceGuardrailCheck",
+    "WorkspaceGuardrailEvent",
+    "WorkspaceMemoryEntry",
+    "WorkspaceOpsMetric",
+    "WorkspaceRun",
+    "WorkspaceRunAttachment",
+    "WorkspaceRunEvent",
+    "WorkspaceRunStage",
+    "WorkspaceToolChoice",
 ]

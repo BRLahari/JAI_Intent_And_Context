@@ -255,3 +255,25 @@ The top bar controls run and execution context for the workspace content area, n
 - Backend stream/run control wiring remains TODO.
 - Result visualization card remains mock/static until backend result APIs are connected.
 - This pass validates layout behavior via unit/integration tests; viewport matrix smoke and full e2e require dedicated Playwright coverage for this page route.
+
+## Phase 0: Backend Workspace Skeleton
+
+### Backend API surface
+- Added a versioned Agent Workspace router at `/api/v1/workspace`.
+- The router currently exposes only a hidden import/registration health response; business endpoints are intentionally deferred to later phases.
+- Future Agent Workspace APIs should remain under the `/api/v1/workspace` prefix.
+
+### Backend service and schema scaffolding
+- Added the `langflow.services.workspace` package as the home for workspace service code and frontend-compatible read schemas.
+- Added string enum contracts for run status (`PENDING`, `RUNNING`, `BLOCKED`, `COMPLETED`, `FAILED`) and stage status (`DONE`, `ACTIVE`, `PENDING`, `BLOCKED`).
+- Added read-schema placeholders for run summaries/details, display metadata, stages, tool choices, metrics, and API error responses.
+
+### Database model scaffolding
+- Added workspace SQLModel table skeletons under `langflow.services.database.models.workspace` for runs, events, stages, tool choices, attachments, guardrail records, evidence, approvals, memory, and ops metrics.
+- `WorkspaceRun` includes indexed flow/session/trace/tenant/creator/parent fields, timezone-aware timestamp defaults, frontend-compatible enum storage, JSON metadata, and the Phase 0 composite indexes.
+- No Alembic migration was added in this phase; persistence rollout remains deferred until the migration pattern and product scope are confirmed.
+
+### Backend tests added
+- Added unit coverage for router import/registration at `/api/v1/workspace`.
+- Added schema validation coverage for frontend-compatible workspace statuses and `WorkspaceRunDetail` serialization.
+- Added model construction coverage for `WorkspaceRun` and `WorkspaceRunEvent`, including required run indexes.
