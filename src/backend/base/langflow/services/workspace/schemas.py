@@ -37,18 +37,33 @@ class WorkspaceReadSchema(SQLModel):
     model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True, from_attributes=True)
 
 
+def _default_run_metrics_text() -> dict[str, str]:
+    return {
+        "step": "—",
+        "elapsed": "—",
+        "events": "—",
+        "p95": "—",
+        "tokens": "—",
+        "cost": "—",
+    }
+
+
+def _default_run_header_chip_values() -> dict[str, str]:
+    return {"runId": "—", "path": "—"}
+
+
 class WorkspaceRunDisplayInfo(WorkspaceReadSchema):
-    environment_chip_text: str | None = None
-    scope_chip_text: str | None = None
-    scope_locked: bool | None = None
-    tenant_chip_text: str | None = None
-    top_bar_title: str | None = None
-    status_text: WorkspaceRunStatus | None = None
+    environment_chip_text: str = "—"
+    scope_chip_text: str = "—"
+    scope_locked: bool = False
+    tenant_chip_text: str = "—"
+    top_bar_title: str = "Untitled run"
+    status_text: WorkspaceRunStatus = WorkspaceRunStatus.PENDING
     progress_letters: list[str] = Field(default_factory=list)
-    metrics_text: dict[str, str] = Field(default_factory=dict)
-    approvals_text: str | None = None
-    unread_notifications_count: int | None = None
-    run_header_chip_values: dict[str, str] = Field(default_factory=dict)
+    metrics_text: dict[str, str] = Field(default_factory=_default_run_metrics_text)
+    approvals_text: str = "—"
+    unread_notifications_count: int = 0
+    run_header_chip_values: dict[str, str] = Field(default_factory=_default_run_header_chip_values)
 
 
 class WorkspaceRunStageRead(WorkspaceReadSchema):
@@ -164,7 +179,7 @@ class WorkspaceRunSummary(WorkspaceReadSchema):
     flow_id: uuid.UUID
     session_id: str | None = None
     trace_id: uuid.UUID | None = None
-    title: str
+    title: str = "Untitled run"
     status: WorkspaceRunStatus
     tenant_id: str | None = None
     environment: str | None = None
@@ -179,8 +194,28 @@ class WorkspaceRunSummary(WorkspaceReadSchema):
     display: WorkspaceRunDisplayInfo | None = None
 
 
+class WorkspaceRunPlanStep(WorkspaceReadSchema):
+    id: uuid.UUID
+    index: int
+    label: str
+    status: WorkspaceStageStatus
+
+
 class WorkspaceRunDetail(WorkspaceRunSummary):
-    metadata_json: dict[str, Any] | None = None
+    run_display_id: str = "—"
+    agent_name: str = "—"
+    agent_path: str = "—"
+    tenant: str = "—"
+    initiated_by: str = "—"
+    current_step: int = 0
+    total_steps: int = 0
+    plan: list[WorkspaceRunPlanStep] = Field(default_factory=list)
+    approval: dict[str, Any] = Field(default_factory=dict)
+    uncertainty: dict[str, Any] = Field(default_factory=dict)
+    evidence: dict[str, Any] = Field(default_factory=dict)
+    guardrails: dict[str, Any] = Field(default_factory=dict)
+    trace: dict[str, Any] = Field(default_factory=dict)
+    metadata_json: dict[str, Any] = Field(default_factory=dict)
     stages: list[WorkspaceRunStageRead] = Field(default_factory=list)
     tool_choices: list[WorkspaceToolChoiceRead] = Field(default_factory=list)
     metrics: list[WorkspaceRunMetricRead] = Field(default_factory=list)
@@ -190,6 +225,10 @@ class WorkspaceRunDetail(WorkspaceRunSummary):
     evidence_sources: list[WorkspaceEvidenceSourceRead] = Field(default_factory=list)
     approval_requests: list[WorkspaceApprovalRequestRead] = Field(default_factory=list)
     memory_entries: list[WorkspaceMemoryEntryRead] = Field(default_factory=list)
+    trace_events: list[dict[str, Any]] = Field(default_factory=list)
+    memory_ledger: list[dict[str, Any]] = Field(default_factory=list)
+    ops_eval_metrics: list[dict[str, Any]] = Field(default_factory=list)
+    latency_samples: list[dict[str, Any]] = Field(default_factory=list)
     stage_summary: dict[str, int] = Field(default_factory=dict)
     message_summary: WorkspaceMessageSummary | None = None
     trace_summary: WorkspaceTraceSummary | None = None
