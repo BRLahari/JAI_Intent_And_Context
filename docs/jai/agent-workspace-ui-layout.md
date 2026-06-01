@@ -314,7 +314,7 @@ type WorkspaceRunDetail = {
   evidence: Record<string, unknown>;
   guardrails: Record<string, unknown>;
   trace: Record<string, unknown>;
-  metadataJson: Record<string, unknown>;
+  metadataJson: Record<string, unknown>; // intentionally empty; raw run metadata is not exposed
   stages: WorkspaceRunStageRead[];
   toolChoices: WorkspaceToolChoiceRead[];
   metrics: WorkspaceRunMetricRead[];
@@ -370,7 +370,7 @@ The display contract explicitly includes `environmentChipText`, `scopeChipText`,
 
 **Trace and sensitive-data boundary**
 
-The run detail endpoint returns trace summaries and references only. It must not expose raw trace payloads, hidden prompts, secrets, credentials, hidden reasoning, or raw tool payloads in the `trace`, `traceEvents`, `events`, or related summary fields.
+The run detail endpoint returns trace summaries and references only. It does not expose raw trace payloads, hidden prompts, secrets, credentials, hidden reasoning, or raw tool payloads in the `trace`, `traceEvents`, `events`, or related summary fields. Child read schemas intentionally omit raw JSON payload fields such as stage/tool/metric/check/source `metadataJson`, event `payloadJson`, and memory-entry `value`; run-level `metadataJson` is returned as an empty object while allowlisted display arrays are sanitized before serialization.
 
 ### Backend service and schema scaffolding
 - Added the `langflow.services.workspace` package as the home for workspace service code and frontend-compatible read schemas.
@@ -384,7 +384,7 @@ The run detail endpoint returns trace summaries and references only. It must not
 
 ### Backend tests added
 - Added unit coverage for authenticated router import/registration at `/api/v1/workspace`, permission-denied handling, and unknown workspace route handling.
-- Added schema validation coverage for frontend-compatible workspace statuses, invalid status rejection, and `WorkspaceRunDetail` serialization.
+- Added schema validation coverage for frontend-compatible workspace statuses, invalid status rejection, and `WorkspaceRunDetail` serialization, including the no-raw-payload/no-secret boundary for run detail responses.
 - Added model construction coverage for `WorkspaceRun` and `WorkspaceRunEvent`, including required run indexes.
 
 ### Review and verification follow-up

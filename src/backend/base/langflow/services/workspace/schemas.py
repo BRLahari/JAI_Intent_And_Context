@@ -74,7 +74,6 @@ class WorkspaceRunStageRead(WorkspaceReadSchema):
     position: int
     started_at: datetime.datetime | None = None
     completed_at: datetime.datetime | None = None
-    metadata_json: dict[str, Any] | None = None
 
 
 class WorkspaceToolChoiceRead(WorkspaceReadSchema):
@@ -84,7 +83,6 @@ class WorkspaceToolChoiceRead(WorkspaceReadSchema):
     reason: str | None = None
     score: float | None = None
     selected: bool = False
-    metadata_json: dict[str, Any] | None = None
 
 
 class WorkspaceRunMetricRead(WorkspaceReadSchema):
@@ -95,7 +93,6 @@ class WorkspaceRunMetricRead(WorkspaceReadSchema):
     unit: str | None = None
     status: str | None = None
     recorded_at: datetime.datetime
-    metadata_json: dict[str, Any] | None = None
 
 
 class WorkspaceRunEventRead(WorkspaceReadSchema):
@@ -105,7 +102,6 @@ class WorkspaceRunEventRead(WorkspaceReadSchema):
     event_type: str
     actor: str | None = None
     summary: str | None = None
-    payload_json: dict[str, Any] | None = None
     created_at: datetime.datetime
 
 
@@ -115,7 +111,6 @@ class WorkspaceGuardrailCheckRead(WorkspaceReadSchema):
     name: str
     status: str
     detail: str | None = None
-    metadata_json: dict[str, Any] | None = None
     created_at: datetime.datetime
 
 
@@ -135,7 +130,6 @@ class WorkspaceEvidenceSourceRead(WorkspaceReadSchema):
     source_type: str
     freshness: str | None = None
     confidence: float | None = None
-    metadata_json: dict[str, Any] | None = None
     created_at: datetime.datetime
 
 
@@ -155,7 +149,6 @@ class WorkspaceMemoryEntryRead(WorkspaceReadSchema):
     run_id: uuid.UUID
     scope: str
     key: str
-    value: str
     reason: str | None = None
     expires_at: datetime.datetime | None = None
     created_at: datetime.datetime
