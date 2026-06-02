@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 import datetime  # noqa: TC003
-import uuid  # noqa: TC003
+import uuid
 from enum import Enum
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, model_validator
 from pydantic.alias_generators import to_camel
 from sqlmodel import Field, SQLModel
 
@@ -204,19 +204,42 @@ class WorkspaceRunMessageRead(WorkspaceReadSchema):
     id: uuid.UUID
     flow_id: uuid.UUID | None = None
     session_id: str
+    timestamp: datetime.datetime
+    actor: str | None = None
     sender: str
     sender_name: str
     text: str
     files: list[str] = Field(default_factory=list)
+    error: bool = False
+    edit: bool = False
     category: str = "message"
-    timestamp: datetime.datetime
     content_blocks: list[dict[str, Any]] = Field(default_factory=list)
     session_metadata: dict[str, Any] | None = None
+
+    @model_validator(mode="after")
+    def default_actor_from_sender(self):
+        """Populate the frontend actor field from legacy MessageTable sender values when omitted."""
+        if self.actor:
+            return self
+        sender = self.sender.strip().lower()
+        if sender in {"user", "human"}:
+            self.actor = "user"
+        elif sender in {"ai", "assistant", "bot", "machine"}:
+            self.actor = "assistant"
+        elif sender == "tool":
+            self.actor = "tool"
+        else:
+            self.actor = sender or None
+        return self
 
 
 class WorkspaceRunMessageListResponse(WorkspaceReadSchema):
     items: list[WorkspaceRunMessageRead] = Field(default_factory=list)
     next_cursor: str | None = None
+
+
+class WorkspaceRunMessageCreateResponse(WorkspaceRunMessageRead):
+    """Response payload returned after a workspace run message is created."""
 
 
 class WorkspaceRunAttachmentRead(WorkspaceReadSchema):
@@ -228,6 +251,11 @@ class WorkspaceRunAttachmentRead(WorkspaceReadSchema):
     purpose: str | None = None
     evidence_scope_id: uuid.UUID | None = None
     created_at: datetime.datetime
+
+
+class WorkspaceRunStreamEvent(WorkspaceReadSchema):
+    event: str
+    data: dict[str, Any] = Field(default_factory=dict)
 
 
 class WorkspaceWriteSchema(BaseModel):
@@ -259,8 +287,8 @@ class WorkspaceRunUpdate(WorkspaceWriteSchema):
 class WorkspaceRunMessageCreate(WorkspaceWriteSchema):
     text: str = Field(min_length=1, max_length=10_000)
     files: list[str] = Field(default_factory=list, max_length=20)
-    category: str = Field(default="message", max_length=255)
-    content_blocks: list[dict[str, Any]] = Field(default_factory=list, max_length=50)
+    evidence_scope_id: uuid.UUID | None = None
+    agent_name: str | None = Field(default=None, max_length=255)
 
 
 class WorkspaceRunPlanStep(WorkspaceReadSchema):

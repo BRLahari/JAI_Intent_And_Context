@@ -13,8 +13,8 @@ from langflow.services.workspace.schemas import (
     WorkspaceRunDetail,
     WorkspaceRunListResponse,
     WorkspaceRunMessageCreate,
+    WorkspaceRunMessageCreateResponse,
     WorkspaceRunMessageListResponse,
-    WorkspaceRunMessageRead,
     WorkspaceRunSummary,
     WorkspaceRunUpdate,
 )
@@ -108,13 +108,13 @@ async def list_workspace_run_messages(
     )
 
 
-@router.post("/runs/{run_id}/messages", response_model=WorkspaceRunMessageRead)  # noqa: FAST001
+@router.post("/runs/{run_id}/messages", response_model=WorkspaceRunMessageCreateResponse)  # noqa: FAST001
 async def send_workspace_run_message(
     session: DbSession,
     current_user: CurrentActiveUser,
     run_id: UUID,
     payload: WorkspaceRunMessageCreate,
-) -> WorkspaceRunMessageRead:
+) -> WorkspaceRunMessageCreateResponse:
     """Persist a user message for a workspace run owned by the current user."""
     return await WorkspaceRunService.send_run_message(session, current_user, run_id, payload)
 
