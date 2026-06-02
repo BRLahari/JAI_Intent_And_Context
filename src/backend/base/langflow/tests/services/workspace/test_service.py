@@ -12,6 +12,7 @@ from langflow.services.database.models.message.model import MessageTable
 from langflow.services.database.models.traces.model import SpanStatus, SpanTable, SpanType, TraceTable
 from langflow.services.database.models.user.model import User
 from langflow.services.database.models.workspace import (
+    WorkspaceEvidenceScope,
     WorkspaceEvidenceSource,
     WorkspaceGuardrailCheck,
     WorkspaceGuardrailEvent,
@@ -646,6 +647,142 @@ async def test_run_trace_guardrails_evidence_and_scope_read_methods(db: AsyncSes
     assert evidence.summary == {"status": "ready"}
     assert [source.name for source in evidence.sources] == ["Policy"]
     assert [(scope.scope, scope.tenant_id, scope.run_count) for scope in scopes.items] == [("billing", "tenant-1", 1)]
+
+
+@pytest.mark.asyncio
+async def test_get_run_evidence_redacts_restricted_source_names(db: AsyncSession, user: User, flow: Flow) -> None:
+    run = await _create_run(db, flow_id=flow.id, created_by=user.id, title="Evidence redaction")
+    public_source = WorkspaceEvidenceSource(
+        run_id=run.id,
+        name="Public policy",
+        source_type="document",
+        freshness="fresh",
+        confidence=0.95,
+        metadata_json={"documentId": "doc-1", "rawToolInput": "hidden"},
+    )
+    restricted_source = WorkspaceEvidenceSource(
+        run_id=run.id,
+        name="Restricted contract",
+        source_type="document",
+        freshness="stale",
+        confidence=0.5,
+        metadata_json={"restricted": True, "documentId": "doc-2", "token": "hidden"},
+    )
+    db.add(public_source)
+    db.add(restricted_source)
+    await db.commit()
+
+    evidence = await WorkspaceRunService.get_run_evidence(db, user, run.id)
+
+    assert [source.name for source in evidence.evidence_sources] == ["Public policy", "[REDACTED]"]
+    assert [source.name_redacted for source in evidence.evidence_sources] == [False, True]
+    assert evidence.evidence_sources[0].metadata_ == {"documentId": "doc-1"}
+    assert evidence.evidence_sources[1].metadata_ == {"documentId": "doc-2"}
+    assert evidence.confidence == 0.95
+    assert [source.confidence for source in evidence.evidence_sources] == [0.95, 0.5]
+    assert [source.freshness for source in evidence.evidence_sources] == ["fresh", "stale"]
+
+
+@pytest.mark.asyncio
+async def test_get_run_evidence_empty_state_returns_arrays_and_freshness(
+    db: AsyncSession, user: User, flow: Flow
+) -> None:
+    run = await _create_run(db, flow_id=flow.id, created_by=user.id, title="Empty evidence")
+
+    evidence = await WorkspaceRunService.get_run_evidence(db, user, run.id)
+
+    assert evidence.summary == {}
+    assert evidence.evidence_sources == []
+    assert evidence.sources == []
+    assert evidence.confidence is None
+    assert evidence.freshness is None
+    assert evidence.model_dump(mode="json", by_alias=True)["evidenceSources"] == []
+
+
+@pytest.mark.asyncio
+async def test_list_evidence_scopes_filters_by_current_user_and_tenant_permission(
+    db: AsyncSession, user: User, foreign_user: User, flow: Flow
+) -> None:
+    object.__setattr__(user, "tenant_id", "tenant-allowed")
+    db.add(
+        WorkspaceEvidenceScope(
+            flow_id=flow.id,
+            user_id=user.id,
+            tenant_id="tenant-allowed",
+            scope="allowed-user-scope",
+        )
+    )
+    db.add(
+        WorkspaceEvidenceScope(
+            flow_id=flow.id,
+            user_id=None,
+            tenant_id="tenant-allowed",
+            scope="allowed-shared-scope",
+        )
+    )
+    db.add(
+        WorkspaceEvidenceScope(
+            flow_id=flow.id,
+            user_id=foreign_user.id,
+            tenant_id="tenant-allowed",
+            scope="foreign-user-scope",
+        )
+    )
+    db.add(
+        WorkspaceEvidenceScope(
+            flow_id=flow.id,
+            user_id=user.id,
+            tenant_id="tenant-denied",
+            scope="denied-tenant-scope",
+        )
+    )
+    await _create_run(
+        db,
+        flow_id=flow.id,
+        created_by=user.id,
+        title="Allowed run scope",
+        tenant_id="tenant-allowed",
+    )
+    allowed_run = (await db.exec(select(WorkspaceRun).where(WorkspaceRun.title == "Allowed run scope"))).one()
+    allowed_run.scope = "run-scope"
+    await _create_run(
+        db,
+        flow_id=flow.id,
+        created_by=foreign_user.id,
+        title="Foreign run scope",
+        tenant_id="tenant-allowed",
+    )
+    foreign_run = (await db.exec(select(WorkspaceRun).where(WorkspaceRun.title == "Foreign run scope"))).one()
+    foreign_run.scope = "foreign-run-scope"
+    db.add(allowed_run)
+    db.add(foreign_run)
+    await db.commit()
+
+    scopes = await WorkspaceRunService.list_evidence_scopes(db, user, flow.id, tenant_id="tenant-allowed")
+    denied_scopes = await WorkspaceRunService.list_evidence_scopes(db, user, flow.id, tenant_id="tenant-denied")
+
+    assert [(item.scope, item.tenant_id, item.run_count) for item in scopes.items] == [
+        ("allowed-shared-scope", "tenant-allowed", 0),
+        ("allowed-user-scope", "tenant-allowed", 0),
+        ("run-scope", "tenant-allowed", 1),
+    ]
+    assert denied_scopes.items == []
+
+
+@pytest.mark.asyncio
+async def test_get_run_evidence_enforces_run_access(
+    db: AsyncSession, user: User, foreign_user: User, foreign_flow: Flow
+) -> None:
+    foreign_run = await _create_run(
+        db,
+        flow_id=foreign_flow.id,
+        created_by=foreign_user.id,
+        title="Foreign evidence run",
+    )
+    db.add(WorkspaceEvidenceSource(run_id=foreign_run.id, name="Hidden", source_type="document"))
+    await db.commit()
+
+    await _assert_not_found(WorkspaceRunService.get_run_evidence(db, user, foreign_run.id))
 
 
 @pytest.mark.asyncio

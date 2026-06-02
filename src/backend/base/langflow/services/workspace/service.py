@@ -19,6 +19,7 @@ from langflow.services.database.models.flow.model import Flow
 from langflow.services.database.models.message.model import MessageTable
 from langflow.services.database.models.workspace import (
     WorkspaceApprovalRequest,
+    WorkspaceEvidenceScope,
     WorkspaceEvidenceSource,
     WorkspaceGuardrailCheck,
     WorkspaceGuardrailEvent,
@@ -35,6 +36,7 @@ from langflow.services.workspace.schemas import (
     WorkspaceApprovalRequestRead,
     WorkspaceEvidenceScopeListResponse,
     WorkspaceEvidenceScopeRead,
+    WorkspaceEvidenceSourceItem,
     WorkspaceEvidenceSourceRead,
     WorkspaceGuardrailCheckRead,
     WorkspaceGuardrailEventRead,
@@ -121,6 +123,23 @@ _WORKSPACE_STREAM_EVENT_ALIASES = {
     "ops.updated": "ops.metric.updated",
     "completed": "run.completed",
     "failed": "run.failed",
+}
+_PUBLIC_EVIDENCE_SOURCE_TYPES = {"document", "policy", "public_document", "knowledge_base", "web"}
+_EVIDENCE_REDACTED_NAME = "[REDACTED]"
+_SAFE_EVIDENCE_METADATA_KEYS = {
+    "documentid",
+    "sourceid",
+    "chunkid",
+    "page",
+    "section",
+    "uri",
+    "url",
+    "domain",
+    "title",
+    "score",
+    "rank",
+    "freshness",
+    "confidence",
 }
 _SENSITIVE_WORKSPACE_EVENT_KEY_PARTS = (
     "secret",
@@ -1082,39 +1101,139 @@ class WorkspaceRunService:
         )
 
     @staticmethod
+    def _server_tenant_id(current_user: User) -> str | None:
+        """Return the trusted tenant identifier from server-side user state."""
+        return next(
+            (
+                str(value)
+                for attr in ("tenant_id", "workspace_id", "organization_id")
+                if (value := getattr(current_user, attr, None)) is not None
+            ),
+            None,
+        )
+
+    @staticmethod
+    def _tenant_filter_is_allowed(current_user: User, tenant_id: str | None) -> bool:
+        """Validate client tenant filters against server-side user permissions."""
+        if tenant_id is None or getattr(current_user, "is_superuser", False):
+            return True
+        server_tenant_id = WorkspaceRunService._server_tenant_id(current_user)
+        return server_tenant_id is None or tenant_id == server_tenant_id
+
+    @staticmethod
+    def _safe_evidence_metadata(metadata: dict[str, Any] | None) -> dict[str, Any]:
+        """Return evidence metadata that is safe for API clients."""
+        return _safe_trace_metadata(metadata, _SAFE_EVIDENCE_METADATA_KEYS)
+
+    @staticmethod
+    def _can_view_evidence_source_name(current_user: User, source: WorkspaceEvidenceSource) -> bool:
+        """Apply a server-side allowlist/permission rule before exposing source names."""
+        if getattr(current_user, "is_superuser", False):
+            return True
+
+        metadata = source.metadata_json or {}
+        restricted = bool(
+            metadata.get("restricted") or metadata.get("restricted_name") or metadata.get("name_restricted")
+        )
+        visibility = str(metadata.get("visibility") or metadata.get("access") or "").strip().lower()
+        if restricted or visibility in {"restricted", "private", "confidential"}:
+            return False
+        return source.source_type.strip().lower() in _PUBLIC_EVIDENCE_SOURCE_TYPES
+
+    @staticmethod
+    def _build_evidence_source_item(current_user: User, source: WorkspaceEvidenceSource) -> WorkspaceEvidenceSourceItem:
+        name_is_visible = WorkspaceRunService._can_view_evidence_source_name(current_user, source)
+        return WorkspaceEvidenceSourceItem(
+            id=source.id,
+            run_id=source.run_id,
+            name=source.name if name_is_visible else _EVIDENCE_REDACTED_NAME,
+            name_redacted=not name_is_visible,
+            source_type=source.source_type,
+            confidence=source.confidence,
+            freshness=source.freshness,
+            metadata=WorkspaceRunService._safe_evidence_metadata(source.metadata_json),
+            created_at=source.created_at,
+        )
+
+    @staticmethod
+    def _derive_evidence_freshness(sources: list[WorkspaceEvidenceSource]) -> str | None:
+        for source in sources:
+            if source.freshness:
+                return source.freshness
+        return None
+
+    @staticmethod
+    def _derive_evidence_confidence(sources: list[WorkspaceEvidenceSource]) -> float | None:
+        confidence_values = [source.confidence for source in sources if source.confidence is not None]
+        if not confidence_values:
+            return None
+        return max(confidence_values)
+
+    @staticmethod
     async def get_run_evidence(session: AsyncSession, current_user: User, run_id: UUID) -> WorkspaceRunEvidenceResponse:
         """Return evidence summary and sources for a workspace run owned by the current user."""
         run = await WorkspaceRunService._verify_run_access(session, current_user, run_id, require_run_ownership=True)
-        sources = (
-            await session.exec(
-                select(WorkspaceEvidenceSource)
-                .where(WorkspaceEvidenceSource.run_id == run_id)
-                .order_by(WorkspaceEvidenceSource.created_at)
-            )
-        ).all()
+        sources = list(
+            (
+                await session.exec(
+                    select(WorkspaceEvidenceSource)
+                    .where(WorkspaceEvidenceSource.run_id == run.id)
+                    .order_by(WorkspaceEvidenceSource.created_at)
+                )
+            ).all()
+        )
+        evidence_sources = [WorkspaceRunService._build_evidence_source_item(current_user, source) for source in sources]
         return WorkspaceRunEvidenceResponse(
             summary=WorkspaceRunService._metadata_dict(run.metadata_json, "evidence"),
-            sources=[WorkspaceEvidenceSourceRead.model_validate(source, from_attributes=True) for source in sources],
+            evidence_sources=evidence_sources,
+            sources=evidence_sources,
+            confidence=WorkspaceRunService._derive_evidence_confidence(sources),
+            freshness=WorkspaceRunService._derive_evidence_freshness(sources),
         )
 
     @staticmethod
     async def list_evidence_scopes(
         session: AsyncSession, current_user: User, flow_id: UUID, tenant_id: str | None = None
     ) -> WorkspaceEvidenceScopeListResponse:
-        """Return evidence scopes observed on runs for a flow owned by the current user."""
+        """Return evidence scopes available to the current user for an owned flow."""
         await WorkspaceRunService._verify_flow_access(session, current_user, flow_id)
-        stmt = select(WorkspaceRun.scope, WorkspaceRun.tenant_id, func.count(WorkspaceRun.id)).where(
+        if not WorkspaceRunService._tenant_filter_is_allowed(current_user, tenant_id):
+            return WorkspaceEvidenceScopeListResponse(items=[])
+
+        server_tenant_id = WorkspaceRunService._server_tenant_id(current_user)
+        effective_tenant_id = tenant_id if tenant_id is not None else server_tenant_id
+
+        scope_counts: dict[tuple[str, str | None], int] = {}
+        persisted_stmt = select(WorkspaceEvidenceScope).where(WorkspaceEvidenceScope.flow_id == flow_id)
+        if not getattr(current_user, "is_superuser", False):
+            persisted_stmt = persisted_stmt.where(
+                or_(WorkspaceEvidenceScope.user_id == current_user.id, WorkspaceEvidenceScope.user_id.is_(None))
+            )
+        if effective_tenant_id is not None:
+            persisted_stmt = persisted_stmt.where(WorkspaceEvidenceScope.tenant_id == effective_tenant_id)
+        persisted_scopes = (await session.exec(persisted_stmt.order_by(WorkspaceEvidenceScope.scope))).all()
+        for scope in persisted_scopes:
+            if scope.scope:
+                scope_counts.setdefault((scope.scope, scope.tenant_id), 0)
+
+        run_stmt = select(WorkspaceRun.scope, WorkspaceRun.tenant_id, func.count(WorkspaceRun.id)).where(
             WorkspaceRun.flow_id == flow_id
         )
-        if tenant_id is not None:
-            stmt = stmt.where(WorkspaceRun.tenant_id == tenant_id)
-        stmt = stmt.where(WorkspaceRun.scope.is_not(None)).group_by(WorkspaceRun.scope, WorkspaceRun.tenant_id)
-        rows = (await session.exec(stmt)).all()
+        if not getattr(current_user, "is_superuser", False):
+            run_stmt = run_stmt.where(WorkspaceRun.created_by == current_user.id)
+        if effective_tenant_id is not None:
+            run_stmt = run_stmt.where(WorkspaceRun.tenant_id == effective_tenant_id)
+        run_stmt = run_stmt.where(WorkspaceRun.scope.is_not(None)).group_by(WorkspaceRun.scope, WorkspaceRun.tenant_id)
+        rows = (await session.exec(run_stmt)).all()
+        for scope, row_tenant_id, count in rows:
+            if scope:
+                key = (scope, row_tenant_id)
+                scope_counts[key] = scope_counts.get(key, 0) + int(count)
+
         return WorkspaceEvidenceScopeListResponse(
             items=[
                 WorkspaceEvidenceScopeRead(scope=scope, tenant_id=row_tenant_id, run_count=count)
-                for scope, row_tenant_id, count in rows
-                if scope
+                for (scope, row_tenant_id), count in sorted(scope_counts.items())
             ]
         )
 

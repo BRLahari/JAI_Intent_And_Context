@@ -241,9 +241,27 @@ class WorkspaceRunGuardrailsResponse(WorkspaceReadSchema):
     events: list[WorkspaceGuardrailEventRead] = Field(default_factory=list)
 
 
-class WorkspaceRunEvidenceResponse(WorkspaceReadSchema):
+class WorkspaceEvidenceSourceItem(WorkspaceReadSchema):
+    id: uuid.UUID
+    run_id: uuid.UUID
+    name: str | None = None
+    name_redacted: bool = False
+    source_type: str
+    confidence: float | None = None
+    freshness: str | None = None
+    metadata_: dict[str, Any] = Field(default_factory=dict, alias="metadata")
+    created_at: datetime.datetime
+
+
+class WorkspaceEvidenceResponse(WorkspaceReadSchema):
     summary: dict[str, Any] = Field(default_factory=dict)
-    sources: list[WorkspaceEvidenceSourceRead] = Field(default_factory=list)
+    evidence_sources: list[WorkspaceEvidenceSourceItem] = Field(default_factory=list)
+    confidence: float | None = None
+    freshness: str | None = None
+
+
+class WorkspaceRunEvidenceResponse(WorkspaceEvidenceResponse):
+    sources: list[WorkspaceEvidenceSourceItem] = Field(default_factory=list)
 
 
 class WorkspaceEvidenceScopeRead(WorkspaceReadSchema):

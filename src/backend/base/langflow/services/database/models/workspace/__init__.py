@@ -1,5 +1,6 @@
 from .model import (
     WorkspaceApprovalRequest,
+    WorkspaceEvidenceScope,
     WorkspaceEvidenceSource,
     WorkspaceGuardrailCheck,
     WorkspaceGuardrailEvent,
@@ -14,6 +15,7 @@ from .model import (
 
 __all__ = [
     "WorkspaceApprovalRequest",
+    "WorkspaceEvidenceScope",
     "WorkspaceEvidenceSource",
     "WorkspaceGuardrailCheck",
     "WorkspaceGuardrailEvent",
