@@ -8,15 +8,21 @@ from sse_starlette.sse import EventSourceResponse
 
 from langflow.api.utils import CurrentActiveUser, DbSession
 from langflow.services.workspace.schemas import (
+    WorkspaceEvidenceScopeListResponse,
     WorkspaceRunAttachmentRead,
     WorkspaceRunCreate,
     WorkspaceRunDetail,
+    WorkspaceRunEventListResponse,
+    WorkspaceRunEvidenceResponse,
+    WorkspaceRunGuardrailsResponse,
     WorkspaceRunListResponse,
     WorkspaceRunMessageCreate,
     WorkspaceRunMessageCreateResponse,
     WorkspaceRunMessageListResponse,
     WorkspaceRunSummary,
+    WorkspaceRunTraceResponse,
     WorkspaceRunUpdate,
+    WorkspaceTraceSummary,
 )
 from langflow.services.workspace.service import WorkspaceRunService
 
@@ -138,6 +144,79 @@ async def _attach_workspace_run_upload(
     )
 
 
+@router.get("/runs/{run_id}/events", response_model=WorkspaceRunEventListResponse)  # noqa: FAST001
+async def list_workspace_run_events(
+    session: DbSession,
+    current_user: CurrentActiveUser,
+    run_id: UUID,
+    level: Annotated[list[str] | None, Query()] = None,
+    event_type: Annotated[list[str] | None, Query()] = None,
+    limit: Annotated[int, Query(ge=1, le=100)] = 50,
+    cursor: Annotated[str | None, Query()] = None,
+) -> WorkspaceRunEventListResponse:
+    """Return paginated workspace run events for a run owned by the current user."""
+    return await WorkspaceRunService.list_run_events(
+        session=session,
+        current_user=current_user,
+        run_id=run_id,
+        level=",".join(level) if level else None,
+        event_type=",".join(event_type) if event_type else None,
+        limit=limit,
+        cursor=cursor,
+    )
+
+
+@router.get("/runs/{run_id}/trace/summary", response_model=WorkspaceTraceSummary)  # noqa: FAST001
+async def get_workspace_run_trace_summary(
+    session: DbSession,
+    current_user: CurrentActiveUser,
+    run_id: UUID,
+) -> WorkspaceTraceSummary:
+    """Return trace summary metadata for a workspace run owned by the current user."""
+    return await WorkspaceRunService.get_run_trace_summary(session, current_user, run_id)
+
+
+@router.get("/runs/{run_id}/trace", response_model=WorkspaceRunTraceResponse)  # noqa: FAST001
+async def get_workspace_run_trace(
+    session: DbSession,
+    current_user: CurrentActiveUser,
+    run_id: UUID,
+) -> WorkspaceRunTraceResponse:
+    """Return trace metadata for a workspace run owned by the current user."""
+    return await WorkspaceRunService.get_run_trace(session, current_user, run_id)
+
+
+@router.get("/runs/{run_id}/guardrails", response_model=WorkspaceRunGuardrailsResponse)  # noqa: FAST001
+async def get_workspace_run_guardrails(
+    session: DbSession,
+    current_user: CurrentActiveUser,
+    run_id: UUID,
+) -> WorkspaceRunGuardrailsResponse:
+    """Return guardrail data for a workspace run owned by the current user."""
+    return await WorkspaceRunService.get_run_guardrails(session, current_user, run_id)
+
+
+@router.get("/runs/{run_id}/evidence", response_model=WorkspaceRunEvidenceResponse)  # noqa: FAST001
+async def get_workspace_run_evidence(
+    session: DbSession,
+    current_user: CurrentActiveUser,
+    run_id: UUID,
+) -> WorkspaceRunEvidenceResponse:
+    """Return evidence data for a workspace run owned by the current user."""
+    return await WorkspaceRunService.get_run_evidence(session, current_user, run_id)
+
+
+@router.get("/flows/{flow_id}/evidence-scopes", response_model=WorkspaceEvidenceScopeListResponse)  # noqa: FAST001
+async def list_workspace_evidence_scopes(
+    session: DbSession,
+    current_user: CurrentActiveUser,
+    flow_id: UUID,
+    tenant_id: Annotated[str | None, Query(max_length=255)] = None,
+) -> WorkspaceEvidenceScopeListResponse:
+    """Return evidence scopes for a flow owned by the current user."""
+    return await WorkspaceRunService.list_evidence_scopes(session, current_user, flow_id, tenant_id)
+
+
 @router.post("/runs/{run_id}/attachments", response_model=WorkspaceRunAttachmentRead)  # noqa: FAST001
 async def attach_workspace_run_attachment(
     session: DbSession,
@@ -158,6 +237,7 @@ async def attach_workspace_run_attachment(
     )
 
 
+@router.get("/runs/{run_id}/events/stream")
 @router.get("/runs/{run_id}/stream")
 async def stream_workspace_run_events(
     session: DbSession,
