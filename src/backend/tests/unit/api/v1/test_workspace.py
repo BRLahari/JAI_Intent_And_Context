@@ -35,6 +35,7 @@ from langflow.services.workspace.schemas import (
 )
 from lfx.services.deps import injectable_session_scope
 from pydantic import ValidationError
+from sqlalchemy import func
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
@@ -943,17 +944,96 @@ async def test_attach_workspace_run_file_persists_attachment(
 
     assert response.status_code == 200
     payload = response.json()
-    assert payload["runId"] == str(workspace_run.id)
-    assert payload["name"] == "note.txt"
-    assert payload["purpose"] == "evidence"
-    assert payload["evidenceScopeId"] == str(evidence_scope_id)
+    assert payload == {
+        "id": payload["id"],
+        "filename": "note.txt",
+        "mimeType": "text/plain",
+        "sizeBytes": 5,
+        "createdAt": payload["createdAt"],
+    }
     assert saved_files["flow_id"] == str(workspace_run.flow_id)
     assert saved_files["data"] == b"hello"
 
     stored = await async_session.get(WorkspaceRunAttachment, UUID(payload["id"]))
     assert stored is not None
+    assert stored.metadata_json["size_bytes"] == 5
     assert stored.metadata_json["purpose"] == "evidence"
     assert stored.metadata_json["evidence_scope_id"] == str(evidence_scope_id)
+    assert stored.metadata_json["storage"]["stored_name"] == saved_files["file_name"]
+
+
+async def test_attach_workspace_run_attachment_persists_attachment(
+    async_session: AsyncSession,
+    current_user: User,
+    workspace_run: WorkspaceRun,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    async def save_file(*, flow_id: str, file_name: str, data: bytes):
+        assert flow_id == str(workspace_run.flow_id)
+        assert file_name.endswith("_receipt.pdf")
+        assert data == b"pdf-bytes"
+
+    monkeypatch.setattr(
+        "langflow.services.deps.get_settings_service",
+        lambda: SimpleNamespace(settings=SimpleNamespace(max_file_size_upload=1)),
+    )
+    monkeypatch.setattr("langflow.services.deps.get_storage_service", lambda: SimpleNamespace(save_file=save_file))
+
+    app = _workspace_test_app(current_user=current_user, session=async_session)
+    response = TestClient(app).post(
+        f"/api/v1/workspace/runs/{workspace_run.id}/attachments",
+        files={"file": ("receipt.pdf", b"pdf-bytes", "application/pdf")},
+    )
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["id"]
+    assert payload["filename"] == "receipt.pdf"
+    assert payload["mimeType"] == "application/pdf"
+    assert payload["sizeBytes"] == 9
+    assert payload["createdAt"]
+
+    stored = await async_session.get(WorkspaceRunAttachment, UUID(payload["id"]))
+    assert stored is not None
+    assert stored.run_id == workspace_run.id
+    assert stored.name == "receipt.pdf"
+    assert stored.content_type == "application/pdf"
+    assert stored.uri is not None
+    assert stored.metadata_json["size_bytes"] == 9
+    assert stored.metadata_json["purpose"] is None
+    assert stored.metadata_json["evidence_scope_id"] is None
+    assert stored.metadata_json["storage"]["flow_id"] == str(workspace_run.flow_id)
+
+
+async def test_attach_workspace_run_attachment_foreign_created_by_returns_not_found_before_storage(
+    async_session: AsyncSession,
+    current_user: User,
+    foreign_owned_workspace_run_on_owned_flow: WorkspaceRun,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    storage_called = False
+
+    async def save_file(**_kwargs):  # pragma: no cover - must not be called
+        nonlocal storage_called
+        storage_called = True
+
+    monkeypatch.setattr(
+        "langflow.services.deps.get_settings_service",
+        lambda: SimpleNamespace(settings=SimpleNamespace(max_file_size_upload=1)),
+    )
+    monkeypatch.setattr("langflow.services.deps.get_storage_service", lambda: SimpleNamespace(save_file=save_file))
+
+    app = _workspace_test_app(current_user=current_user, session=async_session)
+    response = TestClient(app).post(
+        f"/api/v1/workspace/runs/{foreign_owned_workspace_run_on_owned_flow.id}/attachments",
+        files={"file": ("secret.txt", b"do-not-read", "text/plain")},
+    )
+
+    assert response.status_code == 404
+    assert response.json() == {"detail": "Run not found"}
+    assert storage_called is False
+    attachment_count = (await async_session.exec(select(func.count()).select_from(WorkspaceRunAttachment))).one()
+    assert attachment_count == 0
 
 
 async def test_stream_workspace_run_events_returns_sanitized_sse(

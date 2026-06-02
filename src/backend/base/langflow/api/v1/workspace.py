@@ -119,6 +119,45 @@ async def send_workspace_run_message(
     return await WorkspaceRunService.send_run_message(session, current_user, run_id, payload)
 
 
+async def _attach_workspace_run_upload(
+    *,
+    session: DbSession,
+    current_user: CurrentActiveUser,
+    run_id: UUID,
+    upload_file: UploadFile,
+    purpose: str | None,
+    evidence_scope_id: UUID | None,
+) -> WorkspaceRunAttachmentRead:
+    return await WorkspaceRunService.attach_run_file(
+        session=session,
+        current_user=current_user,
+        run_id=run_id,
+        upload_file=upload_file,
+        purpose=purpose,
+        evidence_scope_id=evidence_scope_id,
+    )
+
+
+@router.post("/runs/{run_id}/attachments", response_model=WorkspaceRunAttachmentRead)  # noqa: FAST001
+async def attach_workspace_run_attachment(
+    session: DbSession,
+    current_user: CurrentActiveUser,
+    run_id: UUID,
+    upload_file: Annotated[UploadFile, File(alias="file")],
+    purpose: Annotated[str | None, Form(max_length=255)] = None,
+    evidence_scope_id: Annotated[UUID | None, Form()] = None,
+) -> WorkspaceRunAttachmentRead:
+    """Attach an uploaded file to a workspace run owned by the current user."""
+    return await _attach_workspace_run_upload(
+        session=session,
+        current_user=current_user,
+        run_id=run_id,
+        upload_file=upload_file,
+        purpose=purpose,
+        evidence_scope_id=evidence_scope_id,
+    )
+
+
 @router.post("/runs/{run_id}/files", response_model=WorkspaceRunAttachmentRead)  # noqa: FAST001
 async def attach_workspace_run_file(
     session: DbSession,
@@ -129,7 +168,7 @@ async def attach_workspace_run_file(
     evidence_scope_id: Annotated[UUID | None, Form()] = None,
 ) -> WorkspaceRunAttachmentRead:
     """Attach an uploaded file to a workspace run owned by the current user."""
-    return await WorkspaceRunService.attach_run_file(
+    return await _attach_workspace_run_upload(
         session=session,
         current_user=current_user,
         run_id=run_id,

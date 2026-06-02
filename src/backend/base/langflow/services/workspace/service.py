@@ -3,11 +3,9 @@
 from __future__ import annotations
 
 import base64
-import hashlib
 import json
 from collections import Counter
 from datetime import datetime, timezone
-from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol
 from uuid import UUID, uuid4
 
@@ -31,6 +29,7 @@ from langflow.services.database.models.workspace import (
     WorkspaceRunStage,
     WorkspaceToolChoice,
 )
+from langflow.services.workspace.attachments import WorkspaceAttachmentStorageAdapter
 from langflow.services.workspace.schemas import (
     WorkspaceApprovalRequestRead,
     WorkspaceEvidenceSourceRead,
@@ -650,17 +649,12 @@ class WorkspaceRunService:
     @staticmethod
     def _build_attachment_read(attachment: WorkspaceRunAttachment) -> WorkspaceRunAttachmentRead:
         metadata = attachment.metadata_json or {}
-        evidence_scope_id = None
-        if metadata.get("evidence_scope_id"):
-            evidence_scope_id = UUID(str(metadata["evidence_scope_id"]))
+        size_bytes = metadata.get("size_bytes")
         return WorkspaceRunAttachmentRead(
             id=attachment.id,
-            run_id=attachment.run_id,
-            name=attachment.name,
-            content_type=attachment.content_type,
-            uri=attachment.uri,
-            purpose=metadata.get("purpose") if isinstance(metadata.get("purpose"), str) else None,
-            evidence_scope_id=evidence_scope_id,
+            filename=attachment.name,
+            mime_type=attachment.content_type,
+            size_bytes=int(size_bytes) if isinstance(size_bytes, int | float | str) else 0,
             created_at=attachment.created_at,
         )
 
@@ -839,19 +833,23 @@ class WorkspaceRunService:
             )
 
         storage_service = get_storage_service()
-        safe_filename = Path(upload_file.filename or hashlib.sha256(file_content).hexdigest()).name
-        timestamp = datetime.now(tz=timezone.utc).astimezone().strftime("%Y-%m-%d_%H-%M-%S")
-        stored_name = f"workspace-run-{run.id}-{timestamp}_{safe_filename}"
-        await storage_service.save_file(flow_id=str(run.flow_id), file_name=stored_name, data=file_content)
+        storage_result = await WorkspaceAttachmentStorageAdapter(storage_service).save_attachment(
+            flow_id=run.flow_id,
+            run_id=run.id,
+            filename=upload_file.filename,
+            content=file_content,
+        )
+        safe_filename = storage_result.metadata["original_filename"]
         attachment = WorkspaceRunAttachment(
             run_id=run.id,
             name=safe_filename,
             content_type=upload_file.content_type,
-            uri=f"{run.flow_id}/{stored_name}",
+            uri=storage_result.uri,
             metadata_json={
-                **({"purpose": purpose} if purpose else {}),
-                **({"evidence_scope_id": str(evidence_scope_id)} if evidence_scope_id else {}),
-                "size": len(file_content),
+                "size_bytes": len(file_content),
+                "purpose": purpose,
+                "evidence_scope_id": str(evidence_scope_id) if evidence_scope_id else None,
+                "storage": storage_result.metadata,
             },
         )
         run.updated_at = datetime.now(timezone.utc)
