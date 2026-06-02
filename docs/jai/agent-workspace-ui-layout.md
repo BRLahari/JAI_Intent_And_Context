@@ -544,6 +544,265 @@ The display contract explicitly includes `environmentChipText`, `scopeChipText`,
 
 The run detail endpoint returns trace summaries and references only. It does not expose raw trace payloads, hidden prompts, secrets, credentials, hidden reasoning, or raw tool payloads in the `trace`, `traceEvents`, `events`, or related summary fields. Child read schemas intentionally omit raw JSON payload fields such as stage/tool/metric/check/source `metadataJson`, event `payloadJson`, and memory-entry `value`; run-level `metadataJson` is returned as an empty object while allowlisted display arrays are sanitized before serialization.
 
+
+#### `GET /api/v1/workspace/runs/{run_id}/messages`
+
+Returns cursor-paginated conversation messages for one workspace run that belongs to and was created by the current active user.
+
+**Request**
+
+- Authentication: required; caller must resolve through the current active user dependency.
+- Ownership: `run_id` must identify a run whose flow belongs to the caller and whose `createdBy` matches the caller. Missing runs, runs attached to foreign flows, and runs created by another user all return the same `404 Not Found` response so the API does not reveal foreign resource existence.
+- Path parameters:
+  - `run_id: UUID` — workspace run identifier.
+- Query parameters:
+  - `orderBy: "timestamp" | null` — optional ordering field. `timestamp` is the only supported value; omitted/null defaults to timestamp ordering.
+  - `limit: number` — optional page size, default `50`, minimum `1`, maximum `100` at the route layer. The service also caps direct callers at `100`.
+  - `cursor: string | null` — optional opaque message cursor from the previous page. Cursors encode the last returned message timestamp and ID and must be treated as opaque by clients.
+
+**Responses**
+
+- `200 OK`: returns `WorkspaceRunMessageListResponse`. Runs without a workspace `sessionId` return an empty page.
+- `400 Bad Request`: returned when `cursor` cannot be decoded as a valid message cursor. The service detail is `"Invalid cursor"`.
+- `404 Not Found`: returned when the run does not exist or is not authorized for the current user. Foreign-resource cases intentionally use the same missing-run response.
+- `422 Unprocessable Entity`: returned by FastAPI/Pydantic query/path validation for invalid UUID path values or route-level `limit` bounds, and by the service when `orderBy` is any value other than `timestamp`.
+
+**`WorkspaceRunMessageListResponse` response schema**
+
+The API serializes fields with frontend camelCase aliases:
+
+```ts
+type WorkspaceRunMessageListResponse = {
+  items: WorkspaceRunMessageRead[];
+  nextCursor: string | null; // schema field: next_cursor
+};
+
+type WorkspaceRunMessageRead = {
+  id: string; // UUID
+  flowId: string | null; // UUID, schema field: flow_id
+  sessionId: string;
+  timestamp: string; // ISO datetime
+  actor: "user" | "assistant" | "tool" | string | null;
+  sender: string;
+  senderName: string;
+  text: string;
+  files: string[];
+  error: boolean;
+  edit: boolean;
+  category: string;
+  contentBlocks: Record<string, unknown>[];
+  sessionMetadata: Record<string, unknown> | null;
+};
+```
+
+**Validation and security notes**
+
+- Message records are selected only by the verified run's `flowId` and `sessionId`; messages from other flows or sessions are not included even if a cursor is reused.
+- Message actor is normalized for frontend rendering from persisted sender fields (`user`/`human` → `user`, `tool`/`function` → `tool`, otherwise `assistant`).
+- `contentBlocks` and `sessionMetadata` are sanitized before serialization so sensitive public-metadata keys are not exposed through the message list.
+
+#### `POST /api/v1/workspace/runs/{run_id}/messages`
+
+Persists a user-authored continuation message for one workspace run and records a sanitized `message.created` workspace event.
+
+**Request**
+
+- Authentication: required; caller must resolve through the current active user dependency.
+- Ownership: `run_id` must identify a run whose flow belongs to the caller and whose `createdBy` matches the caller. Missing runs, runs attached to foreign flows, and runs created by another user all return `404 Not Found`.
+- Path parameters:
+  - `run_id: UUID` — workspace run identifier.
+- Body:
+
+```ts
+type WorkspaceRunMessageCreate = {
+  text: string; // required, 1..10,000 chars after string trimming
+  files?: string[]; // default [], max 20 entries
+  evidenceScopeId?: string | null; // UUID, schema field: evidence_scope_id
+  agentName?: string | null; // accepted for shape compatibility, max 255 chars
+};
+```
+
+Unknown body fields are rejected by the write schema. If the run does not yet have a `sessionId`, the backend creates one before persisting the message.
+
+**Run status and execution behavior**
+
+- `PENDING` and `BLOCKED` runs move to `RUNNING` when the message is accepted.
+- `COMPLETED` and `FAILED` runs reject messages with `409 Conflict` unless a continuation adapter explicitly permits terminal-run continuation. The default adapter does not continue terminal runs.
+- The response's `executionMetadata.executionContinued` is currently `false`; accepting the message persists state and emits the event but does not claim that execution resumed.
+
+**Responses**
+
+- `200 OK`: returns `WorkspaceRunMessageCreateResponse`.
+- `404 Not Found`: returned when the run does not exist or is not authorized for the current user. Foreign-resource cases intentionally use the same missing-run response.
+- `409 Conflict`: returned when a terminal run cannot accept a continuation message.
+- `422 Unprocessable Entity`: returned by FastAPI/Pydantic path/body validation for invalid UUIDs, missing/blank/too-long `text`, more than 20 files, invalid `evidenceScopeId`, too-long `agentName`, or unknown body fields.
+
+**`WorkspaceRunMessageCreateResponse` response schema**
+
+The response extends `WorkspaceRunMessageRead` with execution metadata:
+
+```ts
+type WorkspaceRunMessageCreateResponse = WorkspaceRunMessageRead & {
+  executionMetadata: {
+    run_id: string; // UUID
+    run_status: "PENDING" | "RUNNING" | "BLOCKED" | "COMPLETED" | "FAILED";
+    previous_run_status: "PENDING" | "RUNNING" | "BLOCKED" | "COMPLETED" | "FAILED";
+    event_id: string; // UUID of the persisted workspace event
+    event_sequence: number;
+    continuation_requested: boolean;
+    execution_continued: boolean;
+  };
+};
+```
+
+`executionMetadata` currently uses the service's persisted snake_case keys inside the metadata object.
+
+**Validation and security notes**
+
+- The persisted workspace event payload is intentionally summary-only: `message_id`, `flow_id`, `session_id`, `workspace_run_id`, `files_count`, `evidence_scope_id`, and `text_length`.
+- The `message.created` event does not include raw message text, file contents, hidden prompts, credentials, hidden reasoning, or raw tool payloads.
+- Response message metadata is sanitized the same way as message-list payloads.
+
+#### `POST /api/v1/workspace/runs/{run_id}/attachments`
+
+Uploads a file and attaches the stored artifact to one workspace run owned by the current active user. The sibling `/api/v1/workspace/runs/{run_id}/files` route uses the same backend handler and response shape; the `/attachments` route is the Agent Workspace attachment contract.
+
+**Request**
+
+- Authentication: required; caller must resolve through the current active user dependency.
+- Ownership: `run_id` must identify a run whose flow belongs to the caller and whose `createdBy` matches the caller. Missing runs, runs attached to foreign flows, and runs created by another user all return `404 Not Found`.
+- Content type: `multipart/form-data`.
+- Path parameters:
+  - `run_id: UUID` — workspace run identifier.
+- Form fields:
+  - `file: UploadFile` — required file part. The form alias must be `file`.
+  - `purpose: string | null` — optional form field, maximum `255` chars.
+  - `evidenceScopeId: UUID | null` — optional form field, schema field `evidence_scope_id`.
+
+**Responses**
+
+- `200 OK`: returns `WorkspaceRunAttachmentRead`.
+- `404 Not Found`: returned when the run does not exist or is not authorized for the current user. Foreign-resource cases intentionally use the same missing-run response.
+- `413 Payload Too Large`: returned when `UploadFile.size` or the bytes actually read exceed `settings.max_file_size_upload` in MB.
+- `422 Unprocessable Entity`: returned by FastAPI/Pydantic multipart/path/form validation for missing `file`, invalid UUID path/form values, too-long `purpose`, or malformed multipart input.
+
+**`WorkspaceRunAttachmentRead` response schema**
+
+```ts
+type WorkspaceRunAttachmentRead = {
+  id: string; // UUID
+  filename: string;
+  mimeType: string | null; // schema field: mime_type
+  sizeBytes: number; // schema field: size_bytes
+  createdAt: string; // ISO datetime, schema field: created_at
+};
+```
+
+**Validation and security notes**
+
+- The storage adapter strips path components from the client filename before storage and response serialization.
+- The public response does not include the storage URI, storage metadata, raw file bytes, credentials, hidden prompts, hidden reasoning, or raw tool payloads.
+- Attachment metadata persisted for backend use may include size, purpose, evidence scope, and storage details, but those fields are intentionally not exposed by `WorkspaceRunAttachmentRead`.
+
+#### `GET /api/v1/workspace/runs/{run_id}/stream`
+
+Streams sanitized workspace run events for one workspace run owned by the current active user. The implemented backend route is `/api/v1/workspace/runs/{run_id}/events/stream`; frontend callers that use the shorter `/stream` contract should be wired only after the router exposes that alias.
+
+**Request**
+
+- Authentication: required; caller must resolve through the current active user dependency before the SSE response is created.
+- Ownership: `run_id` must identify a run whose flow belongs to the caller and whose `createdBy` matches the caller. Missing runs, runs attached to foreign flows, and runs created by another user all return `404 Not Found` before a stream is opened.
+- Path parameters:
+  - `run_id: UUID` — workspace run identifier.
+- Headers:
+  - Clients should send `Accept: text/event-stream`.
+
+**Responses**
+
+- `200 OK`: returns an SSE stream with `text/event-stream` content.
+- `404 Not Found`: returned before streaming starts when the run does not exist or is not authorized for the current user. Foreign-resource cases intentionally use the same missing-run response.
+- `422 Unprocessable Entity`: returned by FastAPI/Pydantic path validation when `run_id` is not a valid UUID path value.
+
+**Stream response headers**
+
+- `Cache-Control: no-cache`
+- `X-Accel-Buffering: no`
+
+**Stream event envelope shape**
+
+Each yielded SSE item sets the SSE `event` field to the normalized event name and the SSE `data` field to a compact JSON envelope:
+
+```ts
+type WorkspaceRunStreamEnvelope = {
+  event:
+    | "run.created"
+    | "run.status.updated"
+    | "run.stage.updated"
+    | "message.created"
+    | "trace.event.created"
+    | "guardrail.check.updated"
+    | "approval.created"
+    | "approval.resolved"
+    | "memory.entry.created"
+    | "ops.metric.updated"
+    | "run.completed"
+    | "run.failed";
+  run_id: string; // UUID
+  timestamp: string; // ISO datetime
+  payload: Record<string, unknown>;
+};
+```
+
+The first event is always a `run.created` snapshot for the verified run:
+
+```ts
+type WorkspaceRunCreatedStreamPayload = {
+  id: string;
+  flow_id: string;
+  session_id: string | null;
+  trace_id: string | null;
+  title: string;
+  status: "PENDING" | "RUNNING" | "BLOCKED" | "COMPLETED" | "FAILED";
+  tenant_id: string | null;
+  environment: string | null;
+  scope: string | null;
+  created_by: string | null;
+  parent_run_id: string | null;
+  created_at: string;
+  updated_at: string;
+  started_at: string | null;
+  completed_at: string | null;
+  failed_at: string | null;
+  metadata: Record<string, unknown>;
+};
+```
+
+Persisted events then stream in ascending `sequence`/`createdAt` order. Persisted event envelopes use this payload shape:
+
+```ts
+type WorkspacePersistedRunEventStreamPayload = {
+  id: string; // event UUID
+  sequence: number;
+  event_type: string; // original persisted event type
+  actor: string | null;
+  summary: string | null;
+  payload: Record<string, unknown>;
+  original_event?: string; // present when an unsupported event type is normalized to trace.event.created
+};
+```
+
+**Event normalization**
+
+Supported event names are passed through after normalizing case/separators. Known aliases such as `stage.updated`, `status.update`, `trace_event`, `guardrail.updated`, `metric.update`, `completed`, and `failed` map to the supported workspace event names above. Unknown event names stream as `trace.event.created` and include `original_event` in the persisted event payload.
+
+**Redaction and stream security guarantees**
+
+- Stream access is authorized before returning `EventSourceResponse`, so unauthorized callers receive an ordinary HTTP error instead of a partial stream.
+- Every stream envelope is recursively redacted immediately before serialization.
+- Sensitive key names are masked with `"[REDACTED]"` when they contain secret, credential, token, API key, password, private/hidden prompt, reasoning, raw tool payload/input/output, tool input, or tool output markers. The raw/tool/input-output detector also catches mixed key styles such as `raw_tool_input`, `rawToolOutput`, and `rawToolPayload`.
+- Redaction applies to the initial run metadata snapshot and to each persisted event payload, including nested dicts, lists, and tuples.
+- The stream contract does not expose hidden prompts, credentials, raw tool payloads, hidden reasoning, raw attachment contents, or unsanitized trace payloads.
+
 ### Backend service and schema scaffolding
 - Added the `langflow.services.workspace` package as the home for workspace service code and frontend-compatible read schemas.
 - Added string enum contracts for run status (`PENDING`, `RUNNING`, `BLOCKED`, `COMPLETED`, `FAILED`) and stage status (`DONE`, `ACTIVE`, `PENDING`, `BLOCKED`).
