@@ -157,6 +157,25 @@ class WorkspaceEvidenceSource(SQLModel, table=True):  # type: ignore[call-arg]
     created_at: datetime = Field(default_factory=_utc_now, sa_column=Column(DateTime(timezone=True), nullable=False))
 
 
+class WorkspaceEvidenceScope(SQLModel, table=True):  # type: ignore[call-arg]
+    """Server-authorized evidence scope available to a workspace user."""
+
+    __tablename__ = "workspace_evidence_scope"
+    __table_args__ = (
+        Index("ix_workspace_evidence_scope_flow_tenant_scope", "flow_id", "tenant_id", "scope"),
+        Index("ix_workspace_evidence_scope_user_tenant", "user_id", "tenant_id"),
+    )
+
+    id: UUID = Field(default_factory=uuid4, primary_key=True)
+    flow_id: UUID = Field(index=True, nullable=False)
+    user_id: UUID | None = Field(default=None, index=True, nullable=True)
+    tenant_id: str | None = Field(default=None, index=True, nullable=True)
+    scope: str = Field(nullable=False, index=True)
+    metadata_json: dict[str, Any] | None = Field(default=None, sa_column=Column(JSON, nullable=True))
+    created_at: datetime = Field(default_factory=_utc_now, sa_column=Column(DateTime(timezone=True), nullable=False))
+    updated_at: datetime = Field(default_factory=_utc_now, sa_column=Column(DateTime(timezone=True), nullable=False))
+
+
 class WorkspaceApprovalRequest(SQLModel, table=True):  # type: ignore[call-arg]
     __tablename__ = "workspace_approval_request"
 
