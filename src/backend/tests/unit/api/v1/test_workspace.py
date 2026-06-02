@@ -1,4 +1,5 @@
 from datetime import datetime, timezone
+from types import SimpleNamespace
 from uuid import UUID, uuid4
 
 import pytest
@@ -8,6 +9,7 @@ from langflow.api.router import router
 from langflow.api.v1 import workspace_router
 from langflow.services.auth.utils import get_current_active_user
 from langflow.services.database.models.flow.model import Flow
+from langflow.services.database.models.message.model import MessageTable
 from langflow.services.database.models.user.model import User
 from langflow.services.database.models.workspace import (
     WorkspaceApprovalRequest,
@@ -17,6 +19,7 @@ from langflow.services.database.models.workspace import (
     WorkspaceMemoryEntry,
     WorkspaceOpsMetric,
     WorkspaceRun,
+    WorkspaceRunAttachment,
     WorkspaceRunEvent,
     WorkspaceRunStage,
     WorkspaceToolChoice,
@@ -463,7 +466,9 @@ def test_get_workspace_run_detail_response_contains_frontend_required_fields(
 
 
 @pytest.fixture
-async def workspace_run_with_missing_optional_fields(async_session: AsyncSession, owned_flow: Flow) -> WorkspaceRun:
+async def workspace_run_with_missing_optional_fields(
+    async_session: AsyncSession, owned_flow: Flow, current_user: User
+) -> WorkspaceRun:
     now = datetime(2026, 1, 1, 12, 0, tzinfo=timezone.utc)
     run = WorkspaceRun(
         flow_id=owned_flow.id,
@@ -472,7 +477,7 @@ async def workspace_run_with_missing_optional_fields(async_session: AsyncSession
         tenant_id=None,
         environment=None,
         scope=None,
-        created_by=None,
+        created_by=current_user.id,
         created_at=now,
         updated_at=now,
         started_at=None,
@@ -497,7 +502,7 @@ def test_get_workspace_run_detail_missing_optional_fields_use_safe_fallbacks(
     assert payload["agentName"] == "—"
     assert payload["agentPath"] == "—"
     assert payload["tenant"] == "—"
-    assert payload["initiatedBy"] == "—"
+    assert payload["initiatedBy"] == str(current_user.id)
     assert payload["display"]["environmentChipText"] == "—"
     assert payload["display"]["scopeChipText"] == "—"
     assert payload["display"]["tenantChipText"] == "—"
@@ -727,3 +732,160 @@ async def test_update_workspace_run_foreign_created_by_on_owned_flow_returns_not
 
     await async_session.refresh(foreign_owned_workspace_run_on_owned_flow)
     assert foreign_owned_workspace_run_on_owned_flow.title == "Foreign owned workspace run"
+
+
+async def test_list_workspace_run_messages_returns_owned_run_messages(
+    async_session: AsyncSession,
+    current_user: User,
+    workspace_run: WorkspaceRun,
+):
+    older = MessageTable(
+        flow_id=workspace_run.flow_id,
+        session_id=workspace_run.session_id,
+        sender="User",
+        sender_name="workspace-current-user",
+        text="First workspace message",
+        files=[],
+        category="message",
+        timestamp=datetime(2026, 1, 1, 12, 1, tzinfo=timezone.utc),
+        content_blocks=[],
+        session_metadata={"workspace_run_id": str(workspace_run.id), "user_id": str(current_user.id)},
+    )
+    newer = MessageTable(
+        flow_id=workspace_run.flow_id,
+        session_id=workspace_run.session_id,
+        sender="Machine",
+        sender_name="Agent",
+        text="Second workspace message",
+        files=[],
+        category="message",
+        timestamp=datetime(2026, 1, 1, 12, 2, tzinfo=timezone.utc),
+        content_blocks=[],
+        session_metadata={"workspace_run_id": str(workspace_run.id), "user_id": str(current_user.id)},
+    )
+    await _persist(async_session, older, newer)
+
+    app = _workspace_test_app(current_user=current_user, session=async_session)
+    response = TestClient(app).get(f"/api/v1/workspace/runs/{workspace_run.id}/messages")
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert [message["text"] for message in payload["items"]] == [
+        "First workspace message",
+        "Second workspace message",
+    ]
+    assert payload["items"][0]["sessionMetadata"]["workspace_run_id"] == str(workspace_run.id)
+
+
+async def test_send_workspace_run_message_persists_owned_run_message(
+    async_session: AsyncSession,
+    current_user: User,
+    workspace_run: WorkspaceRun,
+):
+    app = _workspace_test_app(current_user=current_user, session=async_session)
+
+    response = TestClient(app).post(
+        f"/api/v1/workspace/runs/{workspace_run.id}/messages",
+        json={"text": "Continue the investigation", "files": ["evidence.txt"]},
+    )
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["text"] == "Continue the investigation"
+    assert payload["sender"] == "User"
+    assert payload["files"] == ["evidence.txt"]
+
+    stored = await async_session.get(MessageTable, UUID(payload["id"]))
+    assert stored is not None
+    assert stored.flow_id == workspace_run.flow_id
+    assert stored.session_id == workspace_run.session_id
+    assert stored.session_metadata["workspace_run_id"] == str(workspace_run.id)
+
+
+async def test_send_workspace_run_message_foreign_created_by_returns_not_found_without_leaking_existence(
+    async_session: AsyncSession,
+    current_user: User,
+    foreign_owned_workspace_run_on_owned_flow: WorkspaceRun,
+):
+    app = _workspace_test_app(current_user=current_user, session=async_session)
+
+    response = TestClient(app).post(
+        f"/api/v1/workspace/runs/{foreign_owned_workspace_run_on_owned_flow.id}/messages",
+        json={"text": "Forbidden same-flow message"},
+    )
+
+    assert response.status_code == 404
+    assert response.json() == {"detail": "Run not found"}
+
+
+async def test_attach_workspace_run_file_persists_attachment(
+    async_session: AsyncSession,
+    current_user: User,
+    workspace_run: WorkspaceRun,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    saved_files: dict[str, object] = {}
+
+    async def save_file(*, flow_id: str, file_name: str, data: bytes):
+        saved_files["flow_id"] = flow_id
+        saved_files["file_name"] = file_name
+        saved_files["data"] = data
+
+    monkeypatch.setattr(
+        "langflow.services.deps.get_settings_service",
+        lambda: SimpleNamespace(settings=SimpleNamespace(max_file_size_upload=1)),
+    )
+    monkeypatch.setattr("langflow.services.deps.get_storage_service", lambda: SimpleNamespace(save_file=save_file))
+
+    app = _workspace_test_app(current_user=current_user, session=async_session)
+    evidence_scope_id = uuid4()
+    response = TestClient(app).post(
+        f"/api/v1/workspace/runs/{workspace_run.id}/files",
+        data={"purpose": "evidence", "evidence_scope_id": str(evidence_scope_id)},
+        files={"file": ("note.txt", b"hello", "text/plain")},
+    )
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["runId"] == str(workspace_run.id)
+    assert payload["name"] == "note.txt"
+    assert payload["purpose"] == "evidence"
+    assert payload["evidenceScopeId"] == str(evidence_scope_id)
+    assert saved_files["flow_id"] == str(workspace_run.flow_id)
+    assert saved_files["data"] == b"hello"
+
+    stored = await async_session.get(WorkspaceRunAttachment, UUID(payload["id"]))
+    assert stored is not None
+    assert stored.metadata_json["purpose"] == "evidence"
+    assert stored.metadata_json["evidence_scope_id"] == str(evidence_scope_id)
+
+
+async def test_stream_workspace_run_events_returns_sanitized_sse(
+    async_session: AsyncSession,
+    current_user: User,
+    workspace_run_with_related_records: WorkspaceRun,
+):
+    app = _workspace_test_app(current_user=current_user, session=async_session)
+
+    response = TestClient(app).get(f"/api/v1/workspace/runs/{workspace_run_with_related_records.id}/events/stream")
+
+    assert response.status_code == 200
+    body = response.text
+    assert "event: workspace.run.event" in body
+    assert "workspace.run.snapshot.end" in body
+    assert "payloadJson" not in body
+
+
+async def test_stream_workspace_run_events_foreign_created_by_returns_not_found_without_leaking_existence(
+    async_session: AsyncSession,
+    current_user: User,
+    foreign_owned_workspace_run_on_owned_flow: WorkspaceRun,
+):
+    app = _workspace_test_app(current_user=current_user, session=async_session)
+
+    response = TestClient(app).get(
+        f"/api/v1/workspace/runs/{foreign_owned_workspace_run_on_owned_flow.id}/events/stream"
+    )
+
+    assert response.status_code == 404
+    assert response.json() == {"detail": "Run not found"}

@@ -3,13 +3,15 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
 from collections import Counter
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from uuid import UUID, uuid4
 
-from fastapi import HTTPException
+from fastapi import HTTPException, UploadFile
 from sqlalchemy import or_
 from sqlmodel import col, select
 
@@ -24,6 +26,7 @@ from langflow.services.database.models.workspace import (
     WorkspaceMemoryEntry,
     WorkspaceOpsMetric,
     WorkspaceRun,
+    WorkspaceRunAttachment,
     WorkspaceRunEvent,
     WorkspaceRunStage,
     WorkspaceToolChoice,
@@ -35,12 +38,16 @@ from langflow.services.workspace.schemas import (
     WorkspaceGuardrailEventRead,
     WorkspaceMemoryEntryRead,
     WorkspaceMessageSummary,
+    WorkspaceRunAttachmentRead,
     WorkspaceRunCreate,
     WorkspaceRunDetail,
     WorkspaceRunDisplayInfo,
     WorkspaceRunEventRead,
     WorkspaceRunListItem,
     WorkspaceRunListResponse,
+    WorkspaceRunMessageCreate,
+    WorkspaceRunMessageListResponse,
+    WorkspaceRunMessageRead,
     WorkspaceRunMetricRead,
     WorkspaceRunPlanStep,
     WorkspaceRunStageRead,
@@ -52,6 +59,8 @@ from langflow.services.workspace.schemas import (
 )
 
 if TYPE_CHECKING:
+    from collections.abc import AsyncIterator
+
     from sqlmodel.ext.asyncio.session import AsyncSession
 
     from langflow.services.database.models.user.model import User
@@ -86,6 +95,25 @@ def _decode_run_cursor(cursor: str) -> tuple[datetime, UUID]:
     return created_at, run_id
 
 
+def _encode_message_cursor(message: MessageTable) -> str:
+    payload = {"timestamp": message.timestamp.isoformat(), "id": str(message.id)}
+    return base64.urlsafe_b64encode(json.dumps(payload, separators=(",", ":")).encode()).decode()
+
+
+def _decode_message_cursor(cursor: str) -> tuple[datetime, UUID]:
+    try:
+        payload = json.loads(base64.urlsafe_b64decode(cursor.encode()).decode())
+        timestamp = datetime.fromisoformat(payload["timestamp"])
+        message_id = UUID(payload["id"])
+    except (KeyError, TypeError, ValueError, json.JSONDecodeError) as exc:
+        raise _invalid_cursor() from exc
+    return timestamp, message_id
+
+
+def _serialize_sse_event(event: str, data: dict[str, Any]) -> str:
+    return f"event: {event}\ndata: {json.dumps(data, default=str, separators=(',', ':'))}\n\n"
+
+
 class WorkspaceRunService:
     """Read service for Agent Workspace run data."""
 
@@ -116,6 +144,13 @@ class WorkspaceRunService:
         if run is None:
             raise _run_not_found()
         return run
+
+    @staticmethod
+    async def verify_owned_run_access(session: AsyncSession, current_user: User, run_id: UUID) -> WorkspaceRun:
+        """Return a run only when the flow and run are owned by the current user."""
+        return await WorkspaceRunService._verify_run_access(
+            session, current_user, run_id, require_run_ownership=True
+        )
 
     @staticmethod
     def _normalize_datetime(value: datetime) -> datetime:
@@ -521,6 +556,198 @@ class WorkspaceRunService:
             message_summary=message_summary,
             trace_summary=trace_summary,
         )
+
+    @staticmethod
+    def _build_message_read(message: MessageTable) -> WorkspaceRunMessageRead:
+        """Return a frontend-compatible message record for a workspace run."""
+        return WorkspaceRunMessageRead(
+            id=message.id,
+            flow_id=message.flow_id,
+            session_id=message.session_id,
+            sender=message.sender,
+            sender_name=message.sender_name,
+            text=message.text,
+            files=message.files or [],
+            category=message.category,
+            timestamp=message.timestamp,
+            content_blocks=WorkspaceRunService._sanitize_public_metadata(message.content_blocks or []),
+            session_metadata=WorkspaceRunService._sanitize_public_metadata(message.session_metadata),
+        )
+
+    @staticmethod
+    def _build_attachment_read(attachment: WorkspaceRunAttachment) -> WorkspaceRunAttachmentRead:
+        metadata = attachment.metadata_json or {}
+        evidence_scope_id = None
+        if metadata.get("evidence_scope_id"):
+            evidence_scope_id = UUID(str(metadata["evidence_scope_id"]))
+        return WorkspaceRunAttachmentRead(
+            id=attachment.id,
+            run_id=attachment.run_id,
+            name=attachment.name,
+            content_type=attachment.content_type,
+            uri=attachment.uri,
+            purpose=metadata.get("purpose") if isinstance(metadata.get("purpose"), str) else None,
+            evidence_scope_id=evidence_scope_id,
+            created_at=attachment.created_at,
+        )
+
+    @staticmethod
+    async def list_run_messages(
+        session: AsyncSession,
+        current_user: User,
+        run_id: UUID,
+        order_by: str | None = "timestamp",
+        limit: int = 50,
+        cursor: str | None = None,
+    ) -> WorkspaceRunMessageListResponse:
+        """Return cursor-paginated messages for a workspace run owned by the current user."""
+        run = await WorkspaceRunService._verify_run_access(session, current_user, run_id, require_run_ownership=True)
+        if not run.session_id:
+            return WorkspaceRunMessageListResponse(items=[], next_cursor=None)
+
+        order_value = order_by or "timestamp"
+        descending = order_value.startswith("-") or order_value.lower() in {"created_at_desc", "timestamp_desc"}
+        normalized_order = order_value.removeprefix("-")
+        if normalized_order not in {"timestamp", "created_at", "timestamp_desc", "created_at_desc"}:
+            raise HTTPException(status_code=422, detail="Invalid order_by value. Allowed: timestamp, -timestamp")
+
+        stmt = (
+            select(MessageTable)
+            .where(MessageTable.flow_id == run.flow_id)
+            .where(MessageTable.session_id == run.session_id)
+        )
+        if cursor:
+            cursor_timestamp, cursor_id = _decode_message_cursor(cursor)
+            cursor_timestamp = WorkspaceRunService._normalize_datetime(cursor_timestamp)
+            if descending:
+                stmt = stmt.where(
+                    or_(
+                        MessageTable.timestamp < cursor_timestamp,
+                        (MessageTable.timestamp == cursor_timestamp) & (col(MessageTable.id) < cursor_id),
+                    )
+                )
+            else:
+                stmt = stmt.where(
+                    or_(
+                        MessageTable.timestamp > cursor_timestamp,
+                        (MessageTable.timestamp == cursor_timestamp) & (col(MessageTable.id) > cursor_id),
+                    )
+                )
+
+        timestamp_col = col(MessageTable.timestamp)
+        id_col = col(MessageTable.id)
+        ordering = (timestamp_col.desc(), id_col.desc()) if descending else (timestamp_col.asc(), id_col.asc())
+        messages = (await session.exec(stmt.order_by(*ordering).limit(limit + 1))).all()
+        page = list(messages[:limit])
+        next_cursor = _encode_message_cursor(page[-1]) if len(messages) > limit and page else None
+        return WorkspaceRunMessageListResponse(
+            items=[WorkspaceRunService._build_message_read(message) for message in page],
+            next_cursor=next_cursor,
+        )
+
+    @staticmethod
+    async def send_run_message(
+        session: AsyncSession,
+        current_user: User,
+        run_id: UUID,
+        payload: WorkspaceRunMessageCreate,
+    ) -> WorkspaceRunMessageRead:
+        """Persist a user message for a workspace run owned by the current user."""
+        run = await WorkspaceRunService._verify_run_access(session, current_user, run_id, require_run_ownership=True)
+        if not run.session_id:
+            run.session_id = WorkspaceRunService._make_session_id(run.id)
+
+        message = MessageTable(
+            text=payload.text,
+            sender="User",
+            sender_name=current_user.username or "User",
+            session_id=run.session_id,
+            flow_id=run.flow_id,
+            files=payload.files,
+            content_blocks=payload.content_blocks,
+            category=payload.category,
+            session_metadata={
+                "workspace_run_id": str(run.id),
+                "user_id": str(current_user.id),
+                **({"tenant_id": run.tenant_id} if run.tenant_id else {}),
+            },
+        )
+        run.updated_at = datetime.now(timezone.utc)
+        session.add(run)
+        await aadd_messagetables([message], session)
+        await session.refresh(message)
+        return WorkspaceRunService._build_message_read(message)
+
+    @staticmethod
+    async def attach_run_file(
+        session: AsyncSession,
+        current_user: User,
+        run_id: UUID,
+        upload_file: UploadFile,
+        purpose: str | None,
+        evidence_scope_id: UUID | None,
+    ) -> WorkspaceRunAttachmentRead:
+        """Persist an uploaded file and attach it to a workspace run owned by the current user."""
+        run = await WorkspaceRunService._verify_run_access(session, current_user, run_id, require_run_ownership=True)
+        from langflow.services.deps import get_settings_service, get_storage_service
+
+        settings_service = get_settings_service()
+        max_file_size_upload = settings_service.settings.max_file_size_upload
+        if upload_file.size is not None and upload_file.size > max_file_size_upload * 1024 * 1024:
+            raise HTTPException(
+                status_code=413,
+                detail=f"File size is larger than the maximum file size {max_file_size_upload}MB.",
+            )
+
+        file_content = await upload_file.read()
+        if len(file_content) > max_file_size_upload * 1024 * 1024:
+            raise HTTPException(
+                status_code=413,
+                detail=f"File size is larger than the maximum file size {max_file_size_upload}MB.",
+            )
+
+        storage_service = get_storage_service()
+        safe_filename = Path(upload_file.filename or hashlib.sha256(file_content).hexdigest()).name
+        timestamp = datetime.now(tz=timezone.utc).astimezone().strftime("%Y-%m-%d_%H-%M-%S")
+        stored_name = f"workspace-run-{run.id}-{timestamp}_{safe_filename}"
+        await storage_service.save_file(flow_id=str(run.flow_id), file_name=stored_name, data=file_content)
+        attachment = WorkspaceRunAttachment(
+            run_id=run.id,
+            name=safe_filename,
+            content_type=upload_file.content_type,
+            uri=f"{run.flow_id}/{stored_name}",
+            metadata_json={
+                **({"purpose": purpose} if purpose else {}),
+                **({"evidence_scope_id": str(evidence_scope_id)} if evidence_scope_id else {}),
+                "size": len(file_content),
+            },
+        )
+        run.updated_at = datetime.now(timezone.utc)
+        session.add(run)
+        session.add(attachment)
+        await session.commit()
+        await session.refresh(attachment)
+        return WorkspaceRunService._build_attachment_read(attachment)
+
+    @staticmethod
+    async def stream_run_events(
+        session: AsyncSession,
+        current_user: User,
+        run_id: UUID,
+    ) -> AsyncIterator[str]:
+        """Yield sanitized server-sent events for a workspace run owned by the current user."""
+        await WorkspaceRunService._verify_run_access(session, current_user, run_id, require_run_ownership=True)
+        events = (
+            await session.exec(
+                select(WorkspaceRunEvent)
+                .where(WorkspaceRunEvent.run_id == run_id)
+                .order_by(WorkspaceRunEvent.sequence, WorkspaceRunEvent.created_at)
+            )
+        ).all()
+        for event in events:
+            event_read = WorkspaceRunEventRead.model_validate(event, from_attributes=True)
+            yield _serialize_sse_event("workspace.run.event", event_read.model_dump(mode="json", by_alias=True))
+        yield _serialize_sse_event("workspace.run.snapshot.end", {"runId": str(run_id)})
 
     @staticmethod
     def _format_run_display_id(run_id: UUID) -> str:

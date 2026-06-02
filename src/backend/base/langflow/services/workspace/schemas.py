@@ -200,6 +200,36 @@ class WorkspaceRunListResponse(WorkspaceReadSchema):
     next_cursor: str | None = None
 
 
+class WorkspaceRunMessageRead(WorkspaceReadSchema):
+    id: uuid.UUID
+    flow_id: uuid.UUID | None = None
+    session_id: str
+    sender: str
+    sender_name: str
+    text: str
+    files: list[str] = Field(default_factory=list)
+    category: str = "message"
+    timestamp: datetime.datetime
+    content_blocks: list[dict[str, Any]] = Field(default_factory=list)
+    session_metadata: dict[str, Any] | None = None
+
+
+class WorkspaceRunMessageListResponse(WorkspaceReadSchema):
+    items: list[WorkspaceRunMessageRead] = Field(default_factory=list)
+    next_cursor: str | None = None
+
+
+class WorkspaceRunAttachmentRead(WorkspaceReadSchema):
+    id: uuid.UUID
+    run_id: uuid.UUID
+    name: str
+    content_type: str | None = None
+    uri: str | None = None
+    purpose: str | None = None
+    evidence_scope_id: uuid.UUID | None = None
+    created_at: datetime.datetime
+
+
 class WorkspaceWriteSchema(BaseModel):
     """Base write schema that accepts frontend camelCase fields and rejects unknown input."""
 
@@ -224,6 +254,13 @@ class WorkspaceRunUpdate(WorkspaceWriteSchema):
     scope_locked: bool | None = None
     pinned: bool | None = None
     metadata: dict[str, Any] | None = None
+
+
+class WorkspaceRunMessageCreate(WorkspaceWriteSchema):
+    text: str = Field(min_length=1, max_length=10_000)
+    files: list[str] = Field(default_factory=list, max_length=20)
+    category: str = Field(default="message", max_length=255)
+    content_blocks: list[dict[str, Any]] = Field(default_factory=list, max_length=50)
 
 
 class WorkspaceRunPlanStep(WorkspaceReadSchema):
