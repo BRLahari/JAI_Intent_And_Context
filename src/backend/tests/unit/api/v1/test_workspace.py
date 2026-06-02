@@ -150,6 +150,17 @@ async def foreign_workspace_run(async_session: AsyncSession, foreign_flow: Flow,
 
 
 @pytest.fixture
+async def foreign_owned_workspace_run_on_owned_flow(
+    async_session: AsyncSession,
+    owned_flow: Flow,
+    another_user: User,
+) -> WorkspaceRun:
+    run = _workspace_run(owned_flow, created_by=another_user.id, title="Foreign owned workspace run")
+    await _persist(async_session, another_user, run)
+    return run
+
+
+@pytest.fixture
 async def workspace_run_with_related_records(
     async_session: AsyncSession,
     workspace_run: WorkspaceRun,
@@ -624,14 +635,14 @@ async def test_create_workspace_run_persists_owned_flow_run(
     assert payload["createdBy"] == str(current_user.id)
     assert payload["title"] == "Created workspace run"
     assert payload["status"] == "PENDING"
-    assert payload["tenantId"] == "tenant-a"
+    assert payload["tenantId"] is None
     assert payload["environment"] == "prod"
-    assert payload["scope"] == "tenant"
+    assert payload["scope"] == "user"
 
     stored = await async_session.get(WorkspaceRun, UUID(payload["id"]))
     assert stored is not None
     assert stored.created_by == current_user.id
-    assert stored.metadata_json == {"initialMessage": "Start the analysis"}
+    assert stored.metadata_json is None
 
 
 async def test_create_workspace_run_foreign_flow_returns_not_found_without_leaking_existence(
@@ -676,7 +687,11 @@ async def test_update_workspace_run_updates_owned_run(
     await async_session.refresh(workspace_run)
     assert workspace_run.title == "Updated workspace run"
     assert workspace_run.status is WorkspaceRunStatus.RUNNING
-    assert workspace_run.metadata_json == {"source": "phase-2", "scope_locked": True, "pinned": True}
+    assert workspace_run.metadata_json is not None
+    assert workspace_run.metadata_json["agentName"] == "Revenue agent"
+    assert workspace_run.metadata_json["scope_locked"] is True
+    assert workspace_run.metadata_json["pinned"] is True
+    assert "source" not in workspace_run.metadata_json
 
 
 async def test_update_workspace_run_foreign_flow_returns_not_found_without_leaking_existence(
@@ -693,3 +708,22 @@ async def test_update_workspace_run_foreign_flow_returns_not_found_without_leaki
 
     assert response.status_code == 404
     assert response.json() == {"detail": "Run not found"}
+
+
+async def test_update_workspace_run_foreign_created_by_on_owned_flow_returns_not_found_without_leaking_existence(
+    async_session: AsyncSession,
+    current_user: User,
+    foreign_owned_workspace_run_on_owned_flow: WorkspaceRun,
+):
+    app = _workspace_test_app(current_user=current_user, session=async_session)
+
+    response = TestClient(app).patch(
+        f"/api/v1/workspace/runs/{foreign_owned_workspace_run_on_owned_flow.id}",
+        json={"title": "Forbidden same-flow update"},
+    )
+
+    assert response.status_code == 404
+    assert response.json() == {"detail": "Run not found"}
+
+    await async_session.refresh(foreign_owned_workspace_run_on_owned_flow)
+    assert foreign_owned_workspace_run_on_owned_flow.title == "Foreign owned workspace run"

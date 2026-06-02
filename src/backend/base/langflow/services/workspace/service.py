@@ -99,14 +99,19 @@ class WorkspaceRunService:
         return flow
 
     @staticmethod
-    async def _verify_run_access(session: AsyncSession, current_user: User, run_id: UUID) -> WorkspaceRun:
-        """Return a run only when its flow belongs to the current user."""
+    async def _verify_run_access(
+        session: AsyncSession, current_user: User, run_id: UUID, *, require_run_ownership: bool = False
+    ) -> WorkspaceRun:
+        """Return a run only when the current user is allowed to access it."""
         stmt = (
             select(WorkspaceRun)
             .join(Flow, WorkspaceRun.flow_id == Flow.id)
             .where(WorkspaceRun.id == run_id)
             .where(Flow.user_id == current_user.id)
         )
+        if require_run_ownership:
+            stmt = stmt.where(WorkspaceRun.created_by == current_user.id)
+
         run = (await session.exec(stmt)).first()
         if run is None:
             raise _run_not_found()
@@ -350,7 +355,7 @@ class WorkspaceRunService:
         payload: WorkspaceRunUpdate,
     ) -> WorkspaceRunSummary:
         """Update safe display fields for a workspace run after verifying ownership."""
-        run = await WorkspaceRunService._verify_run_access(session, current_user, run_id)
+        run = await WorkspaceRunService._verify_run_access(session, current_user, run_id, require_run_ownership=True)
         update_data = payload.model_dump(exclude_unset=True)
 
         if "title" in update_data:
