@@ -200,13 +200,16 @@ class WorkspaceRunListResponse(WorkspaceReadSchema):
     next_cursor: str | None = None
 
 
-class WorkspaceRunEventListItem(WorkspaceRunEventRead):
+class WorkspaceRunEventItem(WorkspaceRunEventRead):
     level: str | None = None
     payload: dict[str, Any] = Field(default_factory=dict)
 
 
+WorkspaceRunEventListItem = WorkspaceRunEventItem
+
+
 class WorkspaceRunEventListResponse(WorkspaceReadSchema):
-    items: list[WorkspaceRunEventListItem] = Field(default_factory=list)
+    items: list[WorkspaceRunEventItem] = Field(default_factory=list)
     next_cursor: str | None = None
 
 
@@ -215,7 +218,7 @@ class WorkspaceRunTraceResponse(WorkspaceReadSchema):
     trace_id: uuid.UUID | None = None
     trace: dict[str, Any] = Field(default_factory=dict)
     trace_events: list[dict[str, Any]] = Field(default_factory=list)
-    events: list[WorkspaceRunEventListItem] = Field(default_factory=list)
+    events: list[WorkspaceRunEventItem] = Field(default_factory=list)
     summary: WorkspaceTraceSummary | None = None
 
 

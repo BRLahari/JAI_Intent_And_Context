@@ -125,6 +125,12 @@ def test_workspace_run_read_handlers_route_to_service(
     assert called[-1][1][3] == "tenant-1"
 
 
+def test_list_workspace_run_events_rejects_invalid_limit(workspace_client: TestClient) -> None:
+    response = workspace_client.get(f"/workspace/runs/{uuid4()}/events?limit=0")
+
+    assert response.status_code == 422
+
+
 def test_stream_workspace_run_events_routes_to_service(
     workspace_client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -44,7 +44,7 @@ from langflow.services.workspace.schemas import (
     WorkspaceRunCreate,
     WorkspaceRunDetail,
     WorkspaceRunDisplayInfo,
-    WorkspaceRunEventListItem,
+    WorkspaceRunEventItem,
     WorkspaceRunEventListResponse,
     WorkspaceRunEventRead,
     WorkspaceRunEvidenceResponse,
@@ -195,7 +195,7 @@ def _decode_message_cursor(cursor: str) -> tuple[datetime, UUID]:
 
 
 def _encode_event_cursor(event: WorkspaceRunEvent) -> str:
-    payload = {"sequence": event.sequence, "created_at": event.created_at.isoformat(), "id": str(event.id)}
+    payload = {"created_at": event.created_at.isoformat(), "sequence": event.sequence, "id": str(event.id)}
     return base64.urlsafe_b64encode(json.dumps(payload, separators=(",", ":")).encode()).decode()
 
 
@@ -768,8 +768,8 @@ class WorkspaceRunService:
         return str(level) if level is not None else None
 
     @staticmethod
-    def _build_event_list_item(event: WorkspaceRunEvent) -> WorkspaceRunEventListItem:
-        return WorkspaceRunEventListItem(
+    def _build_event_list_item(event: WorkspaceRunEvent) -> WorkspaceRunEventItem:
+        return WorkspaceRunEventItem(
             id=event.id,
             run_id=event.run_id,
             sequence=event.sequence,
@@ -800,32 +800,26 @@ class WorkspaceRunService:
         stmt = (
             select(WorkspaceRunEvent)
             .where(WorkspaceRunEvent.run_id == run_id)
-            .order_by(WorkspaceRunEvent.sequence, WorkspaceRunEvent.created_at, WorkspaceRunEvent.id)
+            .order_by(WorkspaceRunEvent.created_at, WorkspaceRunEvent.sequence, WorkspaceRunEvent.id)
         )
         if event_types:
             stmt = stmt.where(func.lower(WorkspaceRunEvent.event_type).in_(event_types))
+        if levels:
+            stmt = stmt.where(func.lower(WorkspaceRunEvent.payload_json["level"].as_string()).in_(levels))
         if cursor:
             sequence, created_at, event_id = _decode_event_cursor(cursor)
+            created_at = WorkspaceRunService._normalize_datetime(created_at)
             stmt = stmt.where(
                 or_(
-                    WorkspaceRunEvent.sequence > sequence,
-                    (WorkspaceRunEvent.sequence == sequence) & (WorkspaceRunEvent.created_at > created_at),
-                    (WorkspaceRunEvent.sequence == sequence)
-                    & (WorkspaceRunEvent.created_at == created_at)
+                    WorkspaceRunEvent.created_at > created_at,
+                    (WorkspaceRunEvent.created_at == created_at) & (WorkspaceRunEvent.sequence > sequence),
+                    (WorkspaceRunEvent.created_at == created_at)
+                    & (WorkspaceRunEvent.sequence == sequence)
                     & (WorkspaceRunEvent.id > event_id),
                 )
             )
 
-        # Fetch extra rows when filtering by payload level because the DB column is JSON-backed and portable
-        # SQL filtering differs between supported databases.
-        rows = (
-            await session.exec(stmt.limit(normalized_limit + 1 if not levels else _MAX_WORKSPACE_LIST_LIMIT + 1))
-        ).all()
-        if levels:
-            rows = [
-                event for event in rows if (WorkspaceRunService._event_payload_level(event) or "").lower() in levels
-            ]
-
+        rows = (await session.exec(stmt.limit(normalized_limit + 1))).all()
         items = rows[:normalized_limit]
         next_cursor = _encode_event_cursor(items[-1]) if len(rows) > normalized_limit and items else None
         return WorkspaceRunEventListResponse(
