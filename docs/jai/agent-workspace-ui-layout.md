@@ -273,7 +273,7 @@ Returns a cursor-paginated run list for one flow owned by the current active use
   - `flow_id: UUID` — flow identifier whose workspace runs should be listed. The flow must belong to the current active user.
 - Query parameters:
   - `q: string | null` — optional case-insensitive search term matched against the run title and allowlisted agent-name metadata.
-  - `status: string | null` — optional comma-separated lifecycle status filter. Values are normalized case-insensitively to the frontend lifecycle enum.
+  - `status: string | string[] | null` — optional lifecycle status filter. The API accepts comma-separated values (`RUNNING,COMPLETED`) and repeated query values after the app middleware normalizes comma-separated lists. Values are normalized case-insensitively to the frontend lifecycle enum.
   - `limit: number` — optional page size, default `20`, minimum `1`, maximum `100`.
   - `cursor: string | null` — optional opaque cursor returned by the previous page.
 
@@ -436,13 +436,13 @@ The patch response preserves the sensitive-data boundary: it does not expose raw
 
 #### `GET /api/v1/workspace/runs/{run_id}`
 
-Returns the frontend-ready Agent Workspace run detail payload for one run that belongs to the current active user. The route is authenticated and must resolve the caller through the current active user dependency before exposing run state.
+Returns the frontend-ready Agent Workspace run detail payload for one run that belongs to and was created by the current active user. The route is authenticated and must resolve the caller through the current active user dependency before exposing run state.
 
 **Request**
 
 - Authentication: required; caller must be the current active user.
 - Path parameters:
-  - `run_id: UUID` — workspace run identifier.
+  - `run_id: UUID` — workspace run identifier. The run must belong to a flow owned by the current user and must have been created by the current user.
 
 **Responses**
 
