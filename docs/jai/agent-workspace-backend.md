@@ -100,3 +100,108 @@ Phase 4 backend coverage includes tests for:
 - empty evidence arrays;
 - current-user and tenant-filtered evidence scopes;
 - access enforcement for all run-scoped endpoints.
+
+## Phase 5: Approvals, branch, and export
+
+Phase 5 keeps the Agent Workspace API under `/api/v1/workspace`. All run-scoped endpoints verify that the run belongs to the current user's owned flow and that the current user created the workspace run before returning or mutating data. Approval resolution additionally joins the approval to its run before applying the same ownership checks, so foreign approvals are reported as `404 Run not found` without disclosing whether the approval exists.
+
+### Approvals
+
+`GET /api/v1/workspace/runs/{run_id}/approvals`
+
+The approvals endpoint returns the approval requests for an accessible workspace run, ordered newest first. The response shape is:
+
+- `items`: approval request records containing:
+  - `id`
+  - `runId`
+  - `title`
+  - `description`
+  - `status`
+  - `recommendedAction`
+  - `createdAt`
+  - `resolvedAt`
+  - `resolvedBy`
+  - `resolutionComment`
+
+Empty approval states return `items: []`.
+
+### Resolve approval
+
+`POST /api/v1/workspace/approvals/{approval_id}/resolve`
+
+Request body:
+
+```json
+{
+  "action": "approve",
+  "comment": "Approved for finance leadership channel."
+}
+```
+
+Allowed `action` values are `approve`, `deny`, and `review`. The server maps them to `APPROVED`, `DENIED`, and `REVIEWED`, persists `resolvedAt`, `resolvedBy`, and `resolutionComment`, and writes an `approval.resolved` `WorkspaceRunEvent` with a redacted audit payload. If the resolved approval is the last pending approval for a `BLOCKED` run, the service unblocks the run by moving it to `RUNNING` and writes a `run.status.updated` event. Already-resolved approvals return `409`.
+
+Invalid actions are rejected by request validation. Foreign approvals, approvals on foreign flows, and approvals attached to runs created by another user all return `404 Run not found`.
+
+### Branch workspace run
+
+`POST /api/v1/workspace/runs/{run_id}/branch`
+
+Request body:
+
+```json
+{
+  "title": "Q3 revenue analysis - branch",
+  "from_message_id": null,
+  "copy_evidence_scope": true,
+  "copy_memory_scope": true,
+  "copy_tool_choices": false,
+  "initial_message": null
+}
+```
+
+Camel-case aliases are also accepted by the API (`fromMessageId`, `copyEvidenceScope`, `copyMemoryScope`, `copyToolChoices`, and `initialMessage`). The service verifies source-run access, validates that an optional branch boundary message belongs to the source run conversation, and creates a new `WorkspaceRun` with:
+
+- `parentRunId` set to the source run id;
+- `flowId`, `tenantId`, `environment`, and `scope` copied from trusted source-run fields server-side;
+- `createdBy` set to the current user;
+- `status` initialized to `PENDING`.
+
+Branching does not mutate the source run. Evidence sources, memory entries, and tool choices are copied only when the matching request flag is enabled and the server-side copy policy allows it. Branch creation writes `run.branched` on the source run and `run.branch.created` on the child run. Foreign source runs return `404 Run not found` and do not create a child run.
+
+### Export workspace run
+
+`GET /api/v1/workspace/runs/{run_id}/export`
+
+Query parameters:
+
+| Name | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `format` | string | `json` | Allowed values are `json` and `markdown`. Invalid formats return `422`. |
+| `include_trace` | boolean | `false` | Includes sanitized trace summary and trace timeline only when the server-side trace export policy allows it. |
+| `include_evidence` | boolean | `true` | Includes sanitized evidence summary and source references only when the evidence export policy allows it. |
+| `include_memory` | boolean | `false` | Memory is excluded by default and included only when requested and the memory export policy allows it. |
+| `include_ops` | boolean | `true` | Includes sanitized ops metrics only when the ops export policy allows it. |
+
+JSON exports return a structured object with `run`, `messages`, `audit`, and any permitted optional sections: `trace`, `evidence`, `memory`, and `opsMetrics`. Markdown exports render the same redacted export data as a downloadable `text/markdown` response.
+
+Exports compose existing workspace adapters for messages, trace, evidence, metadata sanitization, and event-payload redaction. They do not serialize raw database rows. Sensitive fields such as secrets, credentials, tokens, private prompts, hidden reasoning, and raw tool payloads are redacted or omitted before the response is returned. Every successful export writes a `run.exported` audit event with the selected format and included section list.
+
+### Verification
+
+Phase 5 backend coverage includes tests for:
+
+- approval list access scoped to the current user's run;
+- approval approve and deny resolution status updates;
+- approval resolution audit events;
+- invalid approval action validation;
+- foreign approval `404` behavior without existence leaks;
+- branch child creation with `parentRunId`;
+- source-run immutability during branching;
+- branch copy-flag behavior for evidence, memory, and tool choices;
+- foreign branch `404` behavior without child creation;
+- JSON export expected sections;
+- default memory exclusion and permission-gated memory inclusion;
+- export permission gating for trace, evidence, and ops sections;
+- export audit events;
+- recursive redaction of sensitive export values;
+- empty export shapes for runs without optional data.
