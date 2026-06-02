@@ -243,7 +243,7 @@
   "store.emptyCreatedAction": "created",
   "store.emptyLikedAction": "liked",
   "store.emptyNoItems": "There are no {{type}} with the selected filters.",
-  "page.welcomeTitle": "Welcome to Langflow",
+  "page.welcomeTitle": "Welcome to JAI",
   "page.welcomeDescription": "Your new favorite way to ship Agents",
   "page.githubDescription": "Follow development, star the repo, and shape the future.",
   "page.discordDescription": "Join builders, ask questions, and show off your agents",

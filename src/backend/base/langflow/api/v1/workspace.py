@@ -1,0 +1,369 @@
+"""Workspace API surface for Agent Workspace endpoints."""
+
+from typing import Annotated
+from uuid import UUID
+
+from fastapi import APIRouter, File, Form, Query, Response, UploadFile
+from sse_starlette.sse import EventSourceResponse
+
+from langflow.api.utils import CurrentActiveUser, DbSession
+from langflow.services.workspace.schemas import (
+    WorkspaceApprovalRequestListResponse,
+    WorkspaceApprovalRequestRead,
+    WorkspaceApprovalRequestResolve,
+    WorkspaceEvidenceScopeListResponse,
+    WorkspaceMemoryRollbackRequest,
+    WorkspaceMemoryRollbackResponse,
+    WorkspaceRunAttachmentRead,
+    WorkspaceRunBranchCreate,
+    WorkspaceRunCreate,
+    WorkspaceRunDetail,
+    WorkspaceRunEventListResponse,
+    WorkspaceRunEvidenceResponse,
+    WorkspaceRunGuardrailsResponse,
+    WorkspaceRunListResponse,
+    WorkspaceRunMemoryExportResponse,
+    WorkspaceRunMemoryResponse,
+    WorkspaceRunMessageCreate,
+    WorkspaceRunMessageCreateResponse,
+    WorkspaceRunMessageListResponse,
+    WorkspaceRunOpsResponse,
+    WorkspaceRunSummary,
+    WorkspaceRunUpdate,
+    WorkspaceTraceResponse,
+    WorkspaceTraceSummaryResponse,
+)
+from langflow.services.workspace.service import WorkspaceRunService
+
+router = APIRouter(prefix="/workspace", tags=["Workspace"])
+
+
+@router.get("", include_in_schema=False)
+def workspace_import_health(_current_user: CurrentActiveUser) -> dict[str, str]:
+    """Authenticated registration check until business endpoints are added."""
+    return {"status": "ok"}
+
+
+@router.get("/flows/{flow_id}/runs", response_model=WorkspaceRunListResponse)  # noqa: FAST001
+async def list_workspace_runs(
+    session: DbSession,
+    current_user: CurrentActiveUser,
+    flow_id: UUID,
+    q: str | None = None,
+    status: Annotated[list[str] | None, Query()] = None,
+    limit: Annotated[int, Query(ge=1, le=100)] = 20,
+    cursor: str | None = None,
+) -> WorkspaceRunListResponse:
+    """Return runs for a flow owned by the current user.
+
+    The app middleware splits comma-separated query parameters into repeated values,
+    so accept a list here and normalize it back to the service-level
+    comma-separated status filter contract.
+    """
+    return await WorkspaceRunService.list_runs(
+        session=session,
+        current_user=current_user,
+        flow_id=flow_id,
+        q=q,
+        status=",".join(status) if status else None,
+        limit=limit,
+        cursor=cursor,
+    )
+
+
+@router.post("/flows/{flow_id}/runs", response_model=WorkspaceRunSummary)  # noqa: FAST001
+async def create_workspace_run(
+    session: DbSession,
+    current_user: CurrentActiveUser,
+    flow_id: UUID,
+    payload: WorkspaceRunCreate,
+) -> WorkspaceRunSummary:
+    """Create a run for a flow owned by the current user."""
+    return await WorkspaceRunService.create_run(session, current_user, flow_id, payload)
+
+
+@router.post("/runs/{run_id}/branch", response_model=WorkspaceRunSummary)  # noqa: FAST001
+async def branch_workspace_run(
+    session: DbSession,
+    current_user: CurrentActiveUser,
+    run_id: UUID,
+    payload: WorkspaceRunBranchCreate,
+) -> WorkspaceRunSummary:
+    """Create a child workspace run from a run owned by the current user."""
+    return await WorkspaceRunService.branch_run(session, current_user, run_id, payload)
+
+
+@router.patch("/runs/{run_id}", response_model=WorkspaceRunSummary)  # noqa: FAST001
+async def update_workspace_run(
+    session: DbSession,
+    current_user: CurrentActiveUser,
+    run_id: UUID,
+    payload: WorkspaceRunUpdate,
+) -> WorkspaceRunSummary:
+    """Update a workspace run owned by the current user."""
+    return await WorkspaceRunService.update_run(session, current_user, run_id, payload)
+
+
+@router.get("/runs/{run_id}", response_model=WorkspaceRunDetail)  # noqa: FAST001
+async def get_workspace_run_detail(
+    session: DbSession,
+    current_user: CurrentActiveUser,
+    run_id: UUID,
+) -> WorkspaceRunDetail:
+    """Return a workspace run detail payload for a run owned by the current user."""
+    return await WorkspaceRunService.get_run_detail(session, current_user, run_id)
+
+
+@router.get("/runs/{run_id}/export", response_model=None)
+async def export_workspace_run(
+    session: DbSession,
+    current_user: CurrentActiveUser,
+    run_id: UUID,
+    export_format: Annotated[str, Query(alias="format")] = "json",
+    include_trace: Annotated[bool, Query()] = False,  # noqa: FBT002
+    include_evidence: Annotated[bool, Query()] = True,  # noqa: FBT002
+    include_memory: Annotated[bool, Query()] = False,  # noqa: FBT002
+    include_ops: Annotated[bool, Query()] = True,  # noqa: FBT002
+) -> dict | Response:
+    """Export a workspace run using the frontend-safe structured export contract."""
+    export = await WorkspaceRunService.export_run(
+        session=session,
+        current_user=current_user,
+        run_id=run_id,
+        format=export_format,
+        include_trace=include_trace,
+        include_evidence=include_evidence,
+        include_memory=include_memory,
+        include_ops=include_ops,
+    )
+    if isinstance(export, str):
+        return Response(
+            content=export,
+            media_type="text/markdown; charset=utf-8",
+            headers={"Content-Disposition": f"attachment; filename=workspace-run-{run_id}.md"},
+        )
+    return export.model_dump(mode="json", by_alias=True, exclude_none=True)
+
+
+@router.get("/runs/{run_id}/memory", response_model=WorkspaceRunMemoryResponse)  # noqa: FAST001
+async def get_workspace_run_memory(
+    session: DbSession,
+    current_user: CurrentActiveUser,
+    run_id: UUID,
+) -> WorkspaceRunMemoryResponse:
+    """Return memory entries for a workspace run owned by the current user."""
+    return await WorkspaceRunService.get_run_memory(session, current_user, run_id)
+
+
+@router.get("/runs/{run_id}/memory/export", response_model=WorkspaceRunMemoryExportResponse)  # noqa: FAST001
+async def export_workspace_run_memory(
+    session: DbSession,
+    current_user: CurrentActiveUser,
+    run_id: UUID,
+    format: Annotated[str, Query(alias="format")] = "json",  # noqa: A002
+) -> WorkspaceRunMemoryExportResponse:
+    """Export memory entries for a workspace run owned by the current user."""
+    return await WorkspaceRunService.export_run_memory(session, current_user, run_id, format)
+
+
+@router.post(
+    "/runs/{run_id}/memory/{memory_entry_id}/rollback",
+    response_model=WorkspaceMemoryRollbackResponse,  # noqa: FAST001
+)
+async def rollback_workspace_run_memory_entry(
+    session: DbSession,
+    current_user: CurrentActiveUser,
+    run_id: UUID,
+    memory_entry_id: UUID,
+    payload: WorkspaceMemoryRollbackRequest,
+) -> WorkspaceMemoryRollbackResponse:
+    """Rollback a memory entry for a workspace run owned by the current user."""
+    return await WorkspaceRunService.rollback_memory_entry(session, current_user, run_id, memory_entry_id, payload)
+
+
+@router.get("/runs/{run_id}/ops", response_model=WorkspaceRunOpsResponse)  # noqa: FAST001
+async def get_workspace_run_ops(
+    session: DbSession,
+    current_user: CurrentActiveUser,
+    run_id: UUID,
+) -> WorkspaceRunOpsResponse:
+    """Return ops metrics for a workspace run owned by the current user."""
+    return await WorkspaceRunService.get_run_ops(session, current_user, run_id)
+
+
+@router.get("/runs/{run_id}/messages", response_model=WorkspaceRunMessageListResponse)  # noqa: FAST001
+async def list_workspace_run_messages(
+    session: DbSession,
+    current_user: CurrentActiveUser,
+    run_id: UUID,
+    order_by: str | None = "timestamp",
+    limit: Annotated[int, Query(ge=1, le=100)] = 50,
+    cursor: str | None = None,
+) -> WorkspaceRunMessageListResponse:
+    """Return messages for a workspace run owned by the current user."""
+    return await WorkspaceRunService.list_run_messages(
+        session=session,
+        current_user=current_user,
+        run_id=run_id,
+        order_by=order_by,
+        limit=limit,
+        cursor=cursor,
+    )
+
+
+@router.post("/runs/{run_id}/messages", response_model=WorkspaceRunMessageCreateResponse)  # noqa: FAST001
+async def send_workspace_run_message(
+    session: DbSession,
+    current_user: CurrentActiveUser,
+    run_id: UUID,
+    payload: WorkspaceRunMessageCreate,
+) -> WorkspaceRunMessageCreateResponse:
+    """Persist a user message for a workspace run owned by the current user."""
+    return await WorkspaceRunService.send_run_message(session, current_user, run_id, payload)
+
+
+async def _attach_workspace_run_upload(
+    *,
+    session: DbSession,
+    current_user: CurrentActiveUser,
+    run_id: UUID,
+    upload_file: UploadFile,
+    purpose: str | None,
+    evidence_scope_id: UUID | None,
+) -> WorkspaceRunAttachmentRead:
+    return await WorkspaceRunService.attach_run_file(
+        session=session,
+        current_user=current_user,
+        run_id=run_id,
+        upload_file=upload_file,
+        purpose=purpose,
+        evidence_scope_id=evidence_scope_id,
+    )
+
+
+@router.get("/runs/{run_id}/approvals", response_model=WorkspaceApprovalRequestListResponse)  # noqa: FAST001
+async def list_workspace_run_approvals(
+    session: DbSession,
+    current_user: CurrentActiveUser,
+    run_id: UUID,
+) -> WorkspaceApprovalRequestListResponse:
+    """Return approvals for a workspace run owned by the current user."""
+    return await WorkspaceRunService.list_run_approvals(session, current_user, run_id)
+
+
+@router.post("/approvals/{approval_id}/resolve", response_model=WorkspaceApprovalRequestRead)  # noqa: FAST001
+async def resolve_workspace_approval(
+    session: DbSession,
+    current_user: CurrentActiveUser,
+    approval_id: UUID,
+    payload: WorkspaceApprovalRequestResolve,
+) -> WorkspaceApprovalRequestRead:
+    """Resolve an approval for a workspace run owned by the current user."""
+    return await WorkspaceRunService.resolve_approval(session, current_user, approval_id, payload)
+
+
+@router.get("/runs/{run_id}/events", response_model=WorkspaceRunEventListResponse)  # noqa: FAST001
+async def list_workspace_run_events(
+    session: DbSession,
+    current_user: CurrentActiveUser,
+    run_id: UUID,
+    level: Annotated[list[str] | None, Query()] = None,
+    event_type: Annotated[list[str] | None, Query()] = None,
+    limit: Annotated[int, Query(ge=1, le=100)] = 100,
+    cursor: Annotated[str | None, Query()] = None,
+) -> WorkspaceRunEventListResponse:
+    """Return paginated workspace run events for a run owned by the current user."""
+    return await WorkspaceRunService.list_run_events(
+        session=session,
+        current_user=current_user,
+        run_id=run_id,
+        level=",".join(level) if level else None,
+        event_type=",".join(event_type) if event_type else None,
+        limit=limit,
+        cursor=cursor,
+    )
+
+
+@router.get("/runs/{run_id}/trace/summary", response_model=WorkspaceTraceSummaryResponse)  # noqa: FAST001
+async def get_workspace_run_trace_summary(
+    session: DbSession,
+    current_user: CurrentActiveUser,
+    run_id: UUID,
+) -> WorkspaceTraceSummaryResponse:
+    """Return trace summary metadata for a workspace run owned by the current user."""
+    return await WorkspaceRunService.get_run_trace_summary(session, current_user, run_id)
+
+
+@router.get("/runs/{run_id}/trace", response_model=WorkspaceTraceResponse)  # noqa: FAST001
+async def get_workspace_run_trace(
+    session: DbSession,
+    current_user: CurrentActiveUser,
+    run_id: UUID,
+) -> WorkspaceTraceResponse:
+    """Return trace metadata for a workspace run owned by the current user."""
+    return await WorkspaceRunService.get_run_trace(session, current_user, run_id)
+
+
+@router.get("/runs/{run_id}/guardrails", response_model=WorkspaceRunGuardrailsResponse)  # noqa: FAST001
+async def get_workspace_run_guardrails(
+    session: DbSession,
+    current_user: CurrentActiveUser,
+    run_id: UUID,
+) -> WorkspaceRunGuardrailsResponse:
+    """Return guardrail data for a workspace run owned by the current user."""
+    return await WorkspaceRunService.get_run_guardrails(session, current_user, run_id)
+
+
+@router.get("/runs/{run_id}/evidence", response_model=WorkspaceRunEvidenceResponse)  # noqa: FAST001
+async def get_workspace_run_evidence(
+    session: DbSession,
+    current_user: CurrentActiveUser,
+    run_id: UUID,
+) -> WorkspaceRunEvidenceResponse:
+    """Return evidence data for a workspace run owned by the current user."""
+    return await WorkspaceRunService.get_run_evidence(session, current_user, run_id)
+
+
+@router.get("/evidence-scopes", response_model=WorkspaceEvidenceScopeListResponse)  # noqa: FAST001
+async def list_workspace_evidence_scopes(
+    session: DbSession,
+    current_user: CurrentActiveUser,
+    flow_id: Annotated[UUID | None, Query()] = None,
+    tenant_id: Annotated[str | None, Query(max_length=255)] = None,
+) -> WorkspaceEvidenceScopeListResponse:
+    """Return evidence scopes available to the current user.
+
+    ``tenant_id`` is only a server-validated filter; it never expands access.
+    """
+    return await WorkspaceRunService.list_evidence_scopes(session, current_user, flow_id, tenant_id)
+
+
+@router.post("/runs/{run_id}/attachments", response_model=WorkspaceRunAttachmentRead)  # noqa: FAST001
+async def attach_workspace_run_attachment(
+    session: DbSession,
+    current_user: CurrentActiveUser,
+    run_id: UUID,
+    upload_file: Annotated[UploadFile, File(alias="file")],
+    purpose: Annotated[str | None, Form(max_length=255)] = None,
+    evidence_scope_id: Annotated[UUID | None, Form()] = None,
+) -> WorkspaceRunAttachmentRead:
+    """Attach an uploaded file to a workspace run owned by the current user."""
+    return await _attach_workspace_run_upload(
+        session=session,
+        current_user=current_user,
+        run_id=run_id,
+        upload_file=upload_file,
+        purpose=purpose,
+        evidence_scope_id=evidence_scope_id,
+    )
+
+
+@router.get("/runs/{run_id}/events/stream")
+@router.get("/runs/{run_id}/stream")
+async def stream_workspace_run_events(
+    session: DbSession,
+    current_user: CurrentActiveUser,
+    run_id: UUID,
+) -> EventSourceResponse:
+    """Stream sanitized workspace run events for a run owned by the current user."""
+    return await WorkspaceRunService.stream_run_events_response(session, current_user, run_id)

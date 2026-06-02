@@ -1,0 +1,2033 @@
+from __future__ import annotations
+
+import json
+from datetime import datetime, timedelta, timezone
+from typing import TYPE_CHECKING
+from uuid import UUID, uuid4
+
+import pytest
+from fastapi import HTTPException
+from langflow.services.database.models.flow.model import Flow
+from langflow.services.database.models.message.model import MessageTable
+from langflow.services.database.models.traces.model import SpanStatus, SpanTable, SpanType, TraceTable
+from langflow.services.database.models.user.model import User
+from langflow.services.database.models.workspace import (
+    WorkspaceApprovalRequest,
+    WorkspaceEvidenceScope,
+    WorkspaceEvidenceSource,
+    WorkspaceGuardrailCheck,
+    WorkspaceGuardrailEvent,
+    WorkspaceMemoryEntry,
+    WorkspaceOpsMetric,
+    WorkspaceRun,
+    WorkspaceRunEvent,
+    WorkspaceRunStage,
+    WorkspaceToolChoice,
+)
+from langflow.services.workspace.schemas import (
+    WorkspaceApprovalRequestResolve,
+    WorkspaceRunBranchCreate,
+    WorkspaceRunCreate,
+    WorkspaceRunExport,
+    WorkspaceRunStatus,
+    WorkspaceRunUpdate,
+    WorkspaceStageStatus,
+)
+from langflow.services.workspace.service import WorkspaceRunService, redact_workspace_event_payload
+from pydantic import ValidationError
+from sqlalchemy import event
+from sqlalchemy.ext.asyncio import create_async_engine
+from sqlalchemy.pool import StaticPool
+from sqlmodel import SQLModel, select
+from sqlmodel.ext.asyncio.session import AsyncSession
+
+if TYPE_CHECKING:
+    from sqlalchemy.ext.asyncio import AsyncEngine
+
+_TEST_PASSWORD = "hashed"  # noqa: S105  # pragma: allowlist secret
+
+
+def _create_sqlite_engine() -> AsyncEngine:
+    engine = create_async_engine(
+        "sqlite+aiosqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+
+    @event.listens_for(engine.sync_engine, "connect")
+    def _enable_fk(dbapi_connection, _connection_record):
+        cursor = dbapi_connection.cursor()
+        cursor.execute("PRAGMA foreign_keys=ON")
+        cursor.close()
+
+    return engine
+
+
+@pytest.fixture(name="db_engine")
+def db_engine_fixture() -> AsyncEngine:
+    return _create_sqlite_engine()
+
+
+@pytest.fixture(name="db")
+async def db_fixture(db_engine: AsyncEngine):
+    async with db_engine.begin() as conn:
+        await conn.run_sync(SQLModel.metadata.create_all)
+    async with AsyncSession(db_engine, expire_on_commit=False) as session:
+        yield session
+    async with db_engine.begin() as conn:
+        await conn.run_sync(SQLModel.metadata.drop_all)
+    await db_engine.dispose()
+
+
+async def _create_user(db: AsyncSession, username: str) -> User:
+    user = User(username=username, password=_TEST_PASSWORD, is_active=True)
+    db.add(user)
+    await db.commit()
+    await db.refresh(user)
+    return user
+
+
+@pytest.fixture
+async def user(db: AsyncSession) -> User:
+    return await _create_user(db, "workspace-user")
+
+
+@pytest.fixture
+async def foreign_user(db: AsyncSession) -> User:
+    return await _create_user(db, "foreign-workspace-user")
+
+
+async def _create_flow(db: AsyncSession, user: User, name: str = "workspace-flow") -> Flow:
+    flow = Flow(name=name, user_id=user.id, data={"nodes": [], "edges": []})
+    db.add(flow)
+    await db.commit()
+    await db.refresh(flow)
+    return flow
+
+
+@pytest.fixture
+async def flow(db: AsyncSession, user: User) -> Flow:
+    return await _create_flow(db, user)
+
+
+@pytest.fixture
+async def foreign_flow(db: AsyncSession, foreign_user: User) -> Flow:
+    return await _create_flow(db, foreign_user, name="foreign-workspace-flow")
+
+
+async def _create_run(
+    db: AsyncSession,
+    *,
+    flow_id: UUID,
+    created_by: UUID,
+    title: str,
+    status: WorkspaceRunStatus = WorkspaceRunStatus.PENDING,
+    created_at: datetime | None = None,
+    tenant_id: str | None = None,
+    environment: str | None = None,
+    scope: str | None = None,
+    metadata_json: dict | None = None,
+    session_id: str | None = None,
+) -> WorkspaceRun:
+    run = WorkspaceRun(
+        flow_id=flow_id,
+        session_id=f"session-{uuid4()}" if session_id is None else session_id,
+        title=title,
+        status=status,
+        tenant_id=tenant_id,
+        environment=environment,
+        scope=scope,
+        metadata_json=metadata_json,
+        created_by=created_by,
+        created_at=created_at or datetime.now(timezone.utc),
+        updated_at=created_at or datetime.now(timezone.utc),
+    )
+    db.add(run)
+    await db.commit()
+    await db.refresh(run)
+    return run
+
+
+async def _create_message(
+    db: AsyncSession,
+    *,
+    flow_id: UUID,
+    session_id: str,
+    text: str,
+    sender: str = "User",
+    sender_name: str = "User",
+    timestamp: datetime | None = None,
+) -> MessageTable:
+    message = MessageTable(
+        flow_id=flow_id,
+        session_id=session_id,
+        text=text,
+        sender=sender,
+        sender_name=sender_name,
+        timestamp=timestamp or datetime.now(timezone.utc),
+        files=[],
+        content_blocks=[],
+        category="message",
+    )
+    db.add(message)
+    await db.commit()
+    await db.refresh(message)
+    return message
+
+
+async def _assert_not_found(coro) -> None:
+    with pytest.raises(HTTPException) as exc_info:
+        await coro
+    assert exc_info.value.status_code == 404
+    assert exc_info.value.detail == "Run not found"
+
+
+@pytest.mark.asyncio
+async def test_list_runs_returns_only_current_users_runs(
+    db: AsyncSession, user: User, foreign_user: User, flow: Flow
+) -> None:
+    owned_run = await _create_run(db, flow_id=flow.id, created_by=user.id, title="Visible run")
+    await _create_run(db, flow_id=flow.id, created_by=foreign_user.id, title="Hidden run")
+
+    response = await WorkspaceRunService.list_runs(db, user, flow.id)
+
+    assert [item.id for item in response.items] == [owned_run.id]
+    assert response.next_cursor is None
+
+
+@pytest.mark.asyncio
+async def test_list_runs_q_filters_by_title(db: AsyncSession, user: User, flow: Flow) -> None:
+    matching = await _create_run(db, flow_id=flow.id, created_by=user.id, title="Quarterly research plan")
+    await _create_run(db, flow_id=flow.id, created_by=user.id, title="Daily support triage")
+
+    response = await WorkspaceRunService.list_runs(db, user, flow.id, q="research")
+
+    assert [item.id for item in response.items] == [matching.id]
+
+
+@pytest.mark.parametrize(
+    ("status", "expected"),
+    [
+        (None, []),
+        ("", []),
+        ("all", []),
+        ("active", [WorkspaceRunStatus.RUNNING]),
+        ("pending", [WorkspaceRunStatus.PENDING, WorkspaceRunStatus.BLOCKED]),
+        ("failed", [WorkspaceRunStatus.FAILED]),
+        ("running, COMPLETED", [WorkspaceRunStatus.RUNNING, WorkspaceRunStatus.COMPLETED]),
+    ],
+)
+def test_parse_status_filter_supports_frontend_aliases_and_exact_statuses(
+    status: str | None, expected: list[WorkspaceRunStatus]
+) -> None:
+    assert WorkspaceRunService._parse_status_filter(status) == expected
+
+
+def test_parse_status_filter_rejects_invalid_values() -> None:
+    with pytest.raises(HTTPException) as exc_info:
+        WorkspaceRunService._parse_status_filter("not-a-status")
+
+    assert exc_info.value.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_list_runs_status_filters_comma_separated_statuses(db: AsyncSession, user: User, flow: Flow) -> None:
+    now = datetime.now(timezone.utc)
+    running = await _create_run(
+        db,
+        flow_id=flow.id,
+        created_by=user.id,
+        title="Running run",
+        status=WorkspaceRunStatus.RUNNING,
+        created_at=now,
+    )
+    completed = await _create_run(
+        db,
+        flow_id=flow.id,
+        created_by=user.id,
+        title="Completed run",
+        status=WorkspaceRunStatus.COMPLETED,
+        created_at=now - timedelta(minutes=1),
+    )
+    await _create_run(
+        db,
+        flow_id=flow.id,
+        created_by=user.id,
+        title="Failed run",
+        status=WorkspaceRunStatus.FAILED,
+        created_at=now - timedelta(minutes=2),
+    )
+
+    response = await WorkspaceRunService.list_runs(db, user, flow.id, status="RUNNING, COMPLETED")
+
+    assert [item.id for item in response.items] == [running.id, completed.id]
+
+
+@pytest.mark.asyncio
+async def test_list_runs_pagination_fetches_limit_plus_one_and_returns_next_cursor(
+    db: AsyncSession, user: User, flow: Flow, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    now = datetime.now(timezone.utc)
+    newest = await _create_run(db, flow_id=flow.id, created_by=user.id, title="Newest", created_at=now)
+    middle = await _create_run(
+        db, flow_id=flow.id, created_by=user.id, title="Middle", created_at=now - timedelta(minutes=1)
+    )
+    oldest = await _create_run(
+        db, flow_id=flow.id, created_by=user.id, title="Oldest", created_at=now - timedelta(minutes=2)
+    )
+    original_exec = db.exec
+    captured_statements = []
+
+    async def exec_spy(statement, *args, **kwargs):
+        captured_statements.append(statement)
+        return await original_exec(statement, *args, **kwargs)
+
+    monkeypatch.setattr(db, "exec", exec_spy)
+
+    first_page = await WorkspaceRunService.list_runs(db, user, flow.id, limit=2)
+
+    assert [item.id for item in first_page.items] == [newest.id, middle.id]
+    assert first_page.next_cursor is not None
+    list_sql = str(captured_statements[-1].compile(compile_kwargs={"literal_binds": True}))
+    assert "LIMIT 3" in list_sql
+
+    second_page = await WorkspaceRunService.list_runs(db, user, flow.id, limit=2, cursor=first_page.next_cursor)
+    assert [item.id for item in second_page.items] == [oldest.id]
+    assert second_page.next_cursor is None
+
+
+@pytest.mark.asyncio
+async def test_create_run_succeeds_for_owned_flow(db: AsyncSession, user: User, flow: Flow) -> None:
+    response = await WorkspaceRunService.create_run(
+        db,
+        user,
+        flow.id,
+        WorkspaceRunCreate(title="Owned flow run", initial_message=None, environment="dev", scope="global"),
+    )
+
+    assert response.flow_id == flow.id
+    assert response.title == "Owned flow run"
+    assert response.status is WorkspaceRunStatus.PENDING
+    assert response.created_by == user.id
+    assert response.scope == "user"
+    assert response.session_id == f"workspace-run-{response.id}"
+
+
+@pytest.mark.asyncio
+async def test_create_run_persists_initial_message_with_generated_session(
+    db: AsyncSession, user: User, flow: Flow
+) -> None:
+    response = await WorkspaceRunService.create_run(
+        db,
+        user,
+        flow.id,
+        WorkspaceRunCreate(title="Initial message run", initial_message="Start the analysis"),
+    )
+
+    message = (
+        await db.exec(
+            select(MessageTable)
+            .where(MessageTable.flow_id == flow.id)
+            .where(MessageTable.session_id == response.session_id)
+        )
+    ).first()
+
+    assert message is not None
+    assert message.text == "Start the analysis"
+    assert message.sender == "User"
+    assert message.session_metadata == {
+        "workspace_run_id": str(response.id),
+        "user_id": str(user.id),
+    }
+
+
+@pytest.mark.asyncio
+async def test_create_run_returns_404_for_foreign_flow(db: AsyncSession, user: User, foreign_flow: Flow) -> None:
+    await _assert_not_found(
+        WorkspaceRunService.create_run(db, user, foreign_flow.id, WorkspaceRunCreate(title="Foreign flow run"))
+    )
+
+
+@pytest.mark.asyncio
+async def test_create_run_overrides_client_tenant_id_with_server_derived_tenant(
+    db: AsyncSession, user: User, flow: Flow
+) -> None:
+    object.__setattr__(user, "tenant_id", "server-tenant")
+
+    response = await WorkspaceRunService.create_run(
+        db,
+        user,
+        flow.id,
+        WorkspaceRunCreate(title="Tenant test", tenant_id="client-tenant"),
+    )
+
+    assert response.tenant_id == "server-tenant"
+
+
+@pytest.mark.asyncio
+async def test_update_title_succeeds_for_owned_run(db: AsyncSession, user: User, flow: Flow) -> None:
+    run = await _create_run(db, flow_id=flow.id, created_by=user.id, title="Old title")
+
+    response = await WorkspaceRunService.update_run(db, user, run.id, WorkspaceRunUpdate(title="New title"))
+
+    assert response.id == run.id
+    assert response.title == "New title"
+
+
+@pytest.mark.asyncio
+async def test_branch_run_creates_child_without_mutating_source_and_does_not_copy_scopes_by_default(
+    db: AsyncSession, user: User, flow: Flow
+) -> None:
+    source = await _create_run(
+        db,
+        flow_id=flow.id,
+        created_by=user.id,
+        title="Source",
+        tenant_id="trusted-tenant",
+        environment="prod",
+        scope="team",
+        metadata_json={"pinned": True, "rawToolPayload": {"token": "do-not-copy"}},
+    )
+    original_source = source.model_dump()
+    db.add(WorkspaceEvidenceSource(run_id=source.id, name="Policy", source_type="document"))
+    db.add(WorkspaceMemoryEntry(run_id=source.id, scope="team", key="region", value="west"))
+    db.add(WorkspaceToolChoice(run_id=source.id, name="search", metadata_json={"raw": "do-not-copy"}))
+    await db.commit()
+
+    child = await WorkspaceRunService.branch_run(db, user, source.id, WorkspaceRunBranchCreate(title="Child"))
+    refreshed_source = await db.get(WorkspaceRun, source.id)
+
+    assert child.parent_run_id == source.id
+    assert child.flow_id == source.flow_id
+    assert child.tenant_id == "trusted-tenant"
+    assert child.environment == "prod"
+    assert child.scope == "team"
+    assert child.created_by == user.id
+    assert child.session_id == f"workspace-run-{child.id}"
+    assert refreshed_source is not None
+    assert refreshed_source.model_dump() == original_source
+    assert (
+        await db.exec(select(WorkspaceEvidenceSource).where(WorkspaceEvidenceSource.run_id == child.id))
+    ).all() == []
+    assert (await db.exec(select(WorkspaceMemoryEntry).where(WorkspaceMemoryEntry.run_id == child.id))).all() == []
+    assert (await db.exec(select(WorkspaceToolChoice).where(WorkspaceToolChoice.run_id == child.id))).all() == []
+
+
+@pytest.mark.asyncio
+async def test_branch_run_copies_requested_scopes_with_sanitized_metadata_and_audit_events(
+    db: AsyncSession, user: User, flow: Flow
+) -> None:
+    source = await _create_run(db, flow_id=flow.id, created_by=user.id, title="Source")
+    boundary = await _create_message(db, flow_id=flow.id, session_id=source.session_id, text="Branch here")
+    db.add(
+        WorkspaceEvidenceSource(
+            run_id=source.id,
+            name="Policy",
+            source_type="document",
+            metadata_json={"documentId": "doc-1", "rawToolPayload": {"token": "secret"}},
+        )
+    )
+    db.add(WorkspaceMemoryEntry(run_id=source.id, scope="team", key="region", value="west", reason="selected"))
+    db.add(
+        WorkspaceToolChoice(
+            run_id=source.id,
+            name="search",
+            reason="useful",
+            score=0.9,
+            selected=True,
+            metadata_json={"rawToolPayload": "secret"},
+        )
+    )
+    await db.commit()
+
+    child = await WorkspaceRunService.branch_run(
+        db,
+        user,
+        source.id,
+        WorkspaceRunBranchCreate(
+            title="Child",
+            from_message_id=boundary.id,
+            copy_evidence_scope=True,
+            copy_memory_scope=True,
+            copy_tool_choices=True,
+            initial_message="Continue from here",
+        ),
+    )
+
+    evidence = (await db.exec(select(WorkspaceEvidenceSource).where(WorkspaceEvidenceSource.run_id == child.id))).one()
+    memory = (await db.exec(select(WorkspaceMemoryEntry).where(WorkspaceMemoryEntry.run_id == child.id))).one()
+    tool = (await db.exec(select(WorkspaceToolChoice).where(WorkspaceToolChoice.run_id == child.id))).one()
+    initial_message = (
+        await db.exec(
+            select(MessageTable)
+            .where(MessageTable.flow_id == child.flow_id)
+            .where(MessageTable.session_id == child.session_id)
+        )
+    ).one()
+    source_event = (await db.exec(select(WorkspaceRunEvent).where(WorkspaceRunEvent.run_id == source.id))).one()
+    child_event = (await db.exec(select(WorkspaceRunEvent).where(WorkspaceRunEvent.run_id == child.id))).one()
+
+    assert evidence.name == "Policy"
+    assert evidence.metadata_json == {"documentId": "doc-1"}
+    assert memory.value == "west"
+    assert memory.reason == "selected"
+    assert tool.name == "search"
+    assert tool.selected is True
+    assert tool.metadata_json is None
+    assert initial_message.text == "Continue from here"
+    assert source_event.event_type == "run.branched"
+    assert source_event.summary == "Created child run from source run"
+    assert child_event.event_type == "run.branch.created"
+    assert child_event.summary == "Created as branch of source run"
+    assert source_event.payload_json == child_event.payload_json
+    assert source_event.payload_json["from_message_id"] == str(boundary.id)
+    assert source_event.payload_json["copied"] == {"evidence_sources": 1, "memory_entries": 1, "tool_choices": 1}
+
+
+@pytest.mark.asyncio
+async def test_rollback_memory_entry_appends_rollback_record_without_mutating_source(
+    db: AsyncSession, user: User, flow: Flow
+) -> None:
+    run = await _create_run(db, flow_id=flow.id, created_by=user.id, title="Run")
+    trace_event_id = uuid4()
+    source_entry = WorkspaceMemoryEntry(
+        run_id=run.id,
+        scope="team",
+        key="region",
+        value="west",
+        operation="write",
+        rollback_allowed=True,
+        trace_event_id=trace_event_id,
+        reason="selected",
+        metadata_json={"source": "user"},
+    )
+    db.add(source_entry)
+    await db.commit()
+    await db.refresh(source_entry)
+
+    response = await WorkspaceRunService.rollback_memory_entry(db, user, run.id, source_entry.id)
+
+    entries = (
+        await db.exec(
+            select(WorkspaceMemoryEntry)
+            .where(WorkspaceMemoryEntry.run_id == run.id)
+            .order_by(WorkspaceMemoryEntry.created_at, WorkspaceMemoryEntry.id)
+        )
+    ).all()
+    event = (await db.exec(select(WorkspaceRunEvent).where(WorkspaceRunEvent.run_id == run.id))).one()
+
+    assert response.run_id == run.id
+    assert response.memory_entry_id == source_entry.id
+    assert response.rolled_back is True
+    assert len(entries) == 2
+    assert entries[0].id == source_entry.id
+    assert entries[0].operation == "write"
+    assert entries[0].rollback_allowed is True
+    assert entries[0].metadata_json == {"source": "user"}
+    rollback_entry = entries[1]
+    assert rollback_entry.operation == "rollback"
+    assert rollback_entry.rollback_allowed is False
+    assert rollback_entry.trace_event_id == trace_event_id
+    assert rollback_entry.rolled_back_entry_id == source_entry.id
+    assert rollback_entry.scope == source_entry.scope
+    assert rollback_entry.key == source_entry.key
+    assert rollback_entry.value == source_entry.value
+    assert rollback_entry.metadata_json == {"source_memory_entry_id": str(source_entry.id)}
+    assert event.event_type == "memory.rollback.created"
+    assert event.payload_json == {
+        "memory_entry_id": str(source_entry.id),
+        "rollback_entry_id": str(rollback_entry.id),
+        "reason": f"Rollback of memory entry {source_entry.id}",
+    }
+
+
+@pytest.mark.asyncio
+async def test_get_run_memory_returns_ordered_redacted_ledger_rows(db: AsyncSession, user: User, flow: Flow) -> None:
+    run = await _create_run(db, flow_id=flow.id, created_by=user.id, title="Run")
+    older = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    newer = datetime(2026, 1, 2, tzinfo=timezone.utc)
+    entries = [
+        WorkspaceMemoryEntry(
+            run_id=run.id,
+            scope="user",
+            key="preferred_currency",
+            value="USD",
+            operation="write",
+            rollback_allowed=True,
+            reason="user stated",
+            created_at=newer,
+        ),
+        WorkspaceMemoryEntry(
+            run_id=run.id,
+            scope="user",
+            key="api_key",
+            value="secret-value",
+            operation="write",
+            rollback_allowed=False,
+            metadata_json={"sensitive": True},
+            created_at=older,
+        ),
+    ]
+    db.add_all(entries)
+    await db.commit()
+
+    response = await WorkspaceRunService.get_run_memory(db, user, run.id)
+
+    assert [item.key for item in response.items] == ["api_key", "preferred_currency"]
+    assert response.items[0].value is None
+    assert response.items[0].redacted_value == "[REDACTED]"
+    assert response.items[1].value == "USD"
+    assert response.items[1].redacted_value is None
+
+
+@pytest.mark.asyncio
+async def test_rollback_memory_entry_rejects_not_allowed_entry(db: AsyncSession, user: User, flow: Flow) -> None:
+    run = await _create_run(db, flow_id=flow.id, created_by=user.id, title="Run")
+    source_entry = WorkspaceMemoryEntry(
+        run_id=run.id,
+        scope="user",
+        key="region",
+        value="west",
+        operation="write",
+        rollback_allowed=False,
+    )
+    db.add(source_entry)
+    await db.commit()
+    await db.refresh(source_entry)
+
+    with pytest.raises(HTTPException) as exc_info:
+        await WorkspaceRunService.rollback_memory_entry(db, user, run.id, source_entry.id)
+
+    assert exc_info.value.status_code == 400
+    rollback_count = len(
+        (await db.exec(select(WorkspaceMemoryEntry).where(WorkspaceMemoryEntry.run_id == run.id))).all()
+    )
+    assert rollback_count == 1
+
+
+@pytest.mark.asyncio
+async def test_rollback_memory_entry_hides_entries_from_other_runs(db: AsyncSession, user: User, flow: Flow) -> None:
+    run = await _create_run(db, flow_id=flow.id, created_by=user.id, title="Run")
+    other_run = await _create_run(db, flow_id=flow.id, created_by=user.id, title="Other run")
+    other_entry = WorkspaceMemoryEntry(
+        run_id=other_run.id,
+        scope="user",
+        key="region",
+        value="west",
+        operation="write",
+        rollback_allowed=True,
+    )
+    db.add(other_entry)
+    await db.commit()
+    await db.refresh(other_entry)
+
+    await _assert_not_found(WorkspaceRunService.rollback_memory_entry(db, user, run.id, other_entry.id))
+
+
+@pytest.mark.asyncio
+async def test_rollback_memory_entry_enforces_tenant_scope_permission(db: AsyncSession, user: User, flow: Flow) -> None:
+    object.__setattr__(user, "tenant_id", "tenant-denied")
+    run = await _create_run(
+        db,
+        flow_id=flow.id,
+        created_by=user.id,
+        title="Run",
+        tenant_id="tenant-allowed",
+    )
+    entry = WorkspaceMemoryEntry(
+        run_id=run.id,
+        scope="tenant",
+        key="shared_region",
+        value="west",
+        operation="write",
+        rollback_allowed=True,
+    )
+    db.add(entry)
+    await db.commit()
+    await db.refresh(entry)
+
+    with pytest.raises(HTTPException) as exc_info:
+        await WorkspaceRunService.rollback_memory_entry(db, user, run.id, entry.id)
+
+    assert exc_info.value.status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_get_run_memory_requires_elevated_permission_for_tenant_scope(
+    db: AsyncSession, user: User, flow: Flow
+) -> None:
+    object.__setattr__(user, "tenant_id", "tenant-a")
+    run = await _create_run(db, flow_id=flow.id, created_by=user.id, title="Run", tenant_id="tenant-a")
+    db.add(
+        WorkspaceMemoryEntry(
+            run_id=run.id,
+            scope="tenant",
+            key="shared_region",
+            value="west",
+            operation="write",
+        )
+    )
+    await db.commit()
+
+    with pytest.raises(HTTPException) as exc_info:
+        await WorkspaceRunService.get_run_memory(db, user, run.id)
+
+    assert exc_info.value.status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_get_run_memory_allows_tenant_scope_with_matching_tenant_and_permission(
+    db: AsyncSession, user: User, flow: Flow
+) -> None:
+    object.__setattr__(user, "tenant_id", "tenant-a")
+    object.__setattr__(user, "permissions", ["workspace_memory.read_tenant"])
+    run = await _create_run(db, flow_id=flow.id, created_by=user.id, title="Run", tenant_id="tenant-a")
+    db.add(
+        WorkspaceMemoryEntry(
+            run_id=run.id,
+            scope="tenant",
+            key="shared_region",
+            value="west",
+            operation="write",
+        )
+    )
+    await db.commit()
+
+    response = await WorkspaceRunService.get_run_memory(db, user, run.id)
+
+    assert response.items[0].key == "shared_region"
+    assert response.items[0].value == "west"
+
+
+@pytest.mark.asyncio
+async def test_rollback_memory_entry_denies_tenant_scope_without_elevated_permission(
+    db: AsyncSession, user: User, flow: Flow
+) -> None:
+    object.__setattr__(user, "tenant_id", "tenant-a")
+    run = await _create_run(db, flow_id=flow.id, created_by=user.id, title="Run", tenant_id="tenant-a")
+    entry = WorkspaceMemoryEntry(
+        run_id=run.id,
+        scope="tenant",
+        key="shared_region",
+        value="west",
+        operation="write",
+        rollback_allowed=True,
+    )
+    db.add(entry)
+    await db.commit()
+    await db.refresh(entry)
+
+    with pytest.raises(HTTPException) as exc_info:
+        await WorkspaceRunService.rollback_memory_entry(db, user, run.id, entry.id)
+
+    assert exc_info.value.status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_rollback_memory_entry_allows_tenant_scope_with_rollback_permission(
+    db: AsyncSession, user: User, flow: Flow
+) -> None:
+    object.__setattr__(user, "tenant_id", "tenant-a")
+    object.__setattr__(user, "permissions", ["workspace_memory.rollback_tenant"])
+    run = await _create_run(db, flow_id=flow.id, created_by=user.id, title="Run", tenant_id="tenant-a")
+    entry = WorkspaceMemoryEntry(
+        run_id=run.id,
+        scope="tenant",
+        key="shared_region",
+        value="west",
+        operation="write",
+        rollback_allowed=True,
+    )
+    db.add(entry)
+    await db.commit()
+    await db.refresh(entry)
+
+    response = await WorkspaceRunService.rollback_memory_entry(db, user, run.id, entry.id)
+
+    assert response.memory_entry_id == entry.id
+    assert response.scope == "tenant"
+
+
+async def _export_full_run_with_memory(db: AsyncSession, user: User, run_id: UUID) -> WorkspaceRunExport:
+    response = await WorkspaceRunService.export_run(
+        db,
+        user,
+        run_id,
+        format="json",
+        include_trace=False,
+        include_evidence=False,
+        include_memory=True,
+        include_ops=False,
+    )
+    assert isinstance(response, WorkspaceRunExport)
+    return response
+
+
+@pytest.mark.asyncio
+async def test_export_run_redacts_restricted_memory(db: AsyncSession, user: User, flow: Flow) -> None:
+    run = await _create_run(
+        db,
+        flow_id=flow.id,
+        created_by=user.id,
+        title="Run",
+        metadata_json={"allow_memory_export": True},
+    )
+    db.add(
+        WorkspaceMemoryEntry(
+            run_id=run.id,
+            scope="user",
+            key="private_note",
+            value="do not export",
+            metadata_json={"restricted": True},
+        )
+    )
+    await db.commit()
+
+    response = await _export_full_run_with_memory(db, user, run.id)
+
+    assert response.memory is not None
+    assert response.memory[0].value is None
+    assert response.memory[0].redacted_value == "[REDACTED]"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("key", ["token", "raw_tool_payload"])
+async def test_export_run_redacts_sensitive_memory_keys(db: AsyncSession, user: User, flow: Flow, key: str) -> None:
+    run = await _create_run(
+        db,
+        flow_id=flow.id,
+        created_by=user.id,
+        title="Run",
+        metadata_json={"allow_memory_export": True},
+    )
+    db.add(WorkspaceMemoryEntry(run_id=run.id, scope="user", key=key, value="do not export"))
+    await db.commit()
+
+    response = await _export_full_run_with_memory(db, user, run.id)
+
+    assert response.memory is not None
+    assert response.memory[0].value is None
+    assert response.memory[0].redacted_value == "[REDACTED]"
+
+
+@pytest.mark.asyncio
+async def test_export_run_keeps_unrestricted_memory_sanitized(db: AsyncSession, user: User, flow: Flow) -> None:
+    run = await _create_run(
+        db,
+        flow_id=flow.id,
+        created_by=user.id,
+        title="Run",
+        metadata_json={"allow_memory_export": True},
+    )
+    db.add(
+        WorkspaceMemoryEntry(
+            run_id=run.id,
+            scope="user",
+            key="preferred_currency",
+            value="USD",
+            metadata_json={"raw_tool_payload": {"token": "do not export"}},
+        )
+    )
+    await db.commit()
+
+    response = await _export_full_run_with_memory(db, user, run.id)
+
+    assert response.memory is not None
+    assert response.memory[0].value == "USD"
+    assert response.memory[0].redacted_value is None
+    assert "metadataJson" not in response.memory[0].model_dump(by_alias=True)
+
+
+@pytest.mark.asyncio
+async def test_memory_export_and_run_export_use_consistent_shapes(db: AsyncSession, user: User, flow: Flow) -> None:
+    run = await _create_run(
+        db,
+        flow_id=flow.id,
+        created_by=user.id,
+        title="Run",
+        metadata_json={"allow_memory_export": True},
+    )
+    db.add(
+        WorkspaceMemoryEntry(
+            run_id=run.id,
+            scope="user",
+            key="preferred_currency",
+            value="USD",
+            rollback_allowed=True,
+        )
+    )
+    await db.commit()
+
+    run_export = await _export_full_run_with_memory(db, user, run.id)
+    memory_export = await WorkspaceRunService.export_run_memory(db, user, run.id)
+
+    assert run_export.memory is not None
+    assert run_export.memory[0].model_dump(by_alias=True) == memory_export.memory[0].model_dump(by_alias=True)
+
+
+@pytest.mark.asyncio
+async def test_export_run_memory_section_requires_tenant_entry_export_permission(
+    db: AsyncSession, user: User, flow: Flow
+) -> None:
+    object.__setattr__(user, "tenant_id", "tenant-a")
+    run = await _create_run(
+        db,
+        flow_id=flow.id,
+        created_by=user.id,
+        title="Run",
+        tenant_id="tenant-a",
+        metadata_json={"allow_memory_export": True},
+    )
+    db.add(WorkspaceMemoryEntry(run_id=run.id, scope="tenant", key="shared_region", value="west"))
+    await db.commit()
+
+    with pytest.raises(HTTPException) as exc_info:
+        await _export_full_run_with_memory(db, user, run.id)
+
+    assert exc_info.value.status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_export_run_memory_requires_tenant_export_permission_for_tenant_scope(
+    db: AsyncSession, user: User, flow: Flow
+) -> None:
+    object.__setattr__(user, "tenant_id", "tenant-a")
+    run = await _create_run(
+        db,
+        flow_id=flow.id,
+        created_by=user.id,
+        title="Run",
+        tenant_id="tenant-a",
+        scope="tenant",
+        metadata_json={"allow_memory_export": True},
+    )
+    db.add(WorkspaceMemoryEntry(run_id=run.id, scope="tenant", key="shared_region", value="west"))
+    await db.commit()
+
+    with pytest.raises(HTTPException) as exc_info:
+        await WorkspaceRunService.export_run_memory(db, user, run.id)
+
+    assert exc_info.value.status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_export_run_memory_allows_tenant_scope_with_export_permission(
+    db: AsyncSession, user: User, flow: Flow
+) -> None:
+    object.__setattr__(user, "tenant_id", "tenant-a")
+    object.__setattr__(user, "permissions", ["workspace_memory.export_tenant"])
+    run = await _create_run(
+        db,
+        flow_id=flow.id,
+        created_by=user.id,
+        title="Run",
+        tenant_id="tenant-a",
+        scope="tenant",
+        metadata_json={"allow_memory_export": True},
+    )
+    db.add(WorkspaceMemoryEntry(run_id=run.id, scope="tenant", key="shared_region", value="west"))
+    await db.commit()
+
+    response = await WorkspaceRunService.export_run_memory(db, user, run.id)
+
+    assert response.memory[0].key == "shared_region"
+    assert response.memory[0].value == "west"
+
+
+@pytest.mark.asyncio
+async def test_export_run_memory_sanitizes_and_audits(db: AsyncSession, user: User, flow: Flow) -> None:
+    run = await _create_run(
+        db,
+        flow_id=flow.id,
+        created_by=user.id,
+        title="Run",
+        metadata_json={"allow_memory_export": True},
+    )
+    entry = WorkspaceMemoryEntry(
+        run_id=run.id,
+        scope="user",
+        key="preferred_currency",
+        value="USD",
+        operation="write",
+        rollback_allowed=True,
+        metadata_json={"raw_tool_input": "secret"},
+    )
+    db.add(entry)
+    await db.commit()
+
+    response = await WorkspaceRunService.export_run_memory(db, user, run.id)
+    event = (await db.exec(select(WorkspaceRunEvent).where(WorkspaceRunEvent.run_id == run.id))).one()
+
+    assert response.run_id == run.id
+    assert response.memory[0].value == "USD"
+    assert event.event_type == "memory.exported"
+    assert event.payload_json == {"format": "json", "entry_count": 1, "sanitized": True}
+
+
+@pytest.mark.asyncio
+async def test_export_run_memory_rejects_unsupported_format(db: AsyncSession, user: User, flow: Flow) -> None:
+    run = await _create_run(
+        db,
+        flow_id=flow.id,
+        created_by=user.id,
+        title="Run",
+        metadata_json={"allow_memory_export": True},
+    )
+
+    with pytest.raises(HTTPException) as exc_info:
+        await WorkspaceRunService.export_run_memory(db, user, run.id, "csv")
+
+    assert exc_info.value.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_get_run_ops_maps_persisted_metrics_without_inferring_status(
+    db: AsyncSession, user: User, flow: Flow
+) -> None:
+    run = await _create_run(db, flow_id=flow.id, created_by=user.id, title="Run")
+    first = datetime(2026, 1, 1, 14, 22, 8, tzinfo=timezone.utc)
+    second = datetime(2026, 1, 1, 14, 22, 9, tzinfo=timezone.utc)
+    metrics = [
+        WorkspaceOpsMetric(
+            run_id=run.id,
+            name="answer.faithfulness",
+            value=0.94,
+            status="frontend-custom-tone",
+            recorded_at=first,
+            metadata_json={"type": "eval", "threshold": 0.85},
+        ),
+        WorkspaceOpsMetric(
+            run_id=run.id,
+            name="loop_detector",
+            value=0,
+            status="ignored-for-tone",
+            recorded_at=first,
+            metadata_json={"type": "signal", "label": "Loop detector", "displayValue": "quiet", "tone": "success"},
+        ),
+        WorkspaceOpsMetric(run_id=run.id, name="latency_p50_ms", value=210, recorded_at=first),
+        WorkspaceOpsMetric(run_id=run.id, name="latency_p95_ms", value=370, recorded_at=first),
+        WorkspaceOpsMetric(
+            run_id=run.id,
+            name="regression_open_count",
+            value=3,
+            recorded_at=second,
+            metadata_json={"trendPoints": [34, 21, 13]},
+        ),
+    ]
+    db.add_all(metrics)
+    await db.commit()
+
+    response = await WorkspaceRunService.get_run_ops(db, user, run.id)
+
+    assert len(response.items) == 5
+    assert response.ops_eval_metrics[0].status == "frontend-custom-tone"
+    assert response.ops_eval_metrics[0].score == 0.94
+    assert response.ops_eval_metrics[0].threshold == 0.85
+    assert response.ops_signals[0].label == "Loop detector"
+    assert response.ops_signals[0].value == "quiet"
+    assert response.ops_signals[0].tone == "success"
+    assert response.latency_samples[0].p50_ms == 210
+    assert response.latency_samples[0].p95_ms == 370
+    assert response.regression_watch.open_count == 3
+    assert response.regression_watch.trend_points == [34, 21, 13]
+    assert response.computed_at == second
+
+
+@pytest.mark.asyncio
+async def test_get_run_ops_returns_empty_arrays_without_metrics(db: AsyncSession, user: User, flow: Flow) -> None:
+    run = await _create_run(db, flow_id=flow.id, created_by=user.id, title="Run")
+
+    response = await WorkspaceRunService.get_run_ops(db, user, run.id)
+
+    assert response.items == []
+    assert response.ops_eval_metrics == []
+    assert response.ops_signals == []
+    assert response.latency_samples == []
+    assert response.regression_watch.open_count == 0
+    assert response.computed_at is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("flag", "helper_name"),
+    [
+        ("copy_evidence_scope", "_can_copy_evidence_scope"),
+        ("copy_memory_scope", "_can_copy_memory_scope"),
+        ("copy_tool_choices", "_can_copy_tool_choices"),
+    ],
+)
+async def test_branch_run_rejects_restricted_copy_before_child_is_persisted(
+    db: AsyncSession, user: User, flow: Flow, monkeypatch: pytest.MonkeyPatch, flag: str, helper_name: str
+) -> None:
+    source = await _create_run(db, flow_id=flow.id, created_by=user.id, title="Source")
+    monkeypatch.setattr(WorkspaceRunService, helper_name, lambda *_args: False)
+
+    with pytest.raises(HTTPException) as exc_info:
+        await WorkspaceRunService.branch_run(db, user, source.id, WorkspaceRunBranchCreate(**{flag: True}))
+
+    assert exc_info.value.status_code == 403
+    children = (await db.exec(select(WorkspaceRun).where(WorkspaceRun.parent_run_id == source.id))).all()
+    assert children == []
+
+
+@pytest.mark.asyncio
+async def test_branch_run_rejects_invalid_or_foreign_boundary_messages(
+    db: AsyncSession, user: User, flow: Flow
+) -> None:
+    source = await _create_run(db, flow_id=flow.id, created_by=user.id, title="Source")
+    other_run = await _create_run(db, flow_id=flow.id, created_by=user.id, title="Other")
+    foreign_message = await _create_message(db, flow_id=flow.id, session_id=other_run.session_id, text="Foreign")
+
+    await _assert_not_found(
+        WorkspaceRunService.branch_run(db, user, source.id, WorkspaceRunBranchCreate(from_message_id=uuid4()))
+    )
+    await _assert_not_found(
+        WorkspaceRunService.branch_run(
+            db, user, source.id, WorkspaceRunBranchCreate(from_message_id=foreign_message.id)
+        )
+    )
+
+
+@pytest.mark.asyncio
+async def test_branch_run_returns_404_for_foreign_source(
+    db: AsyncSession, user: User, foreign_user: User, foreign_flow: Flow
+) -> None:
+    source = await _create_run(db, flow_id=foreign_flow.id, created_by=foreign_user.id, title="Foreign")
+
+    await _assert_not_found(WorkspaceRunService.branch_run(db, user, source.id, WorkspaceRunBranchCreate()))
+
+
+@pytest.mark.asyncio
+async def test_update_forbidden_fields_are_rejected_by_write_schema() -> None:
+    forbidden_fields = {
+        "tenant_id": "tenant-1",
+        "created_by": str(uuid4()),
+        "flow_id": str(uuid4()),
+        "session_id": "session-1",
+        "trace_id": str(uuid4()),
+    }
+
+    for field_name, value in forbidden_fields.items():
+        with pytest.raises(ValidationError) as exc_info:
+            WorkspaceRunUpdate.model_validate({field_name: value})
+        errors = exc_info.value.errors()
+        assert errors[0]["type"] == "extra_forbidden"
+        assert errors[0]["loc"] == (field_name,)
+
+
+@pytest.mark.asyncio
+async def test_update_foreign_run_returns_404(
+    db: AsyncSession, user: User, foreign_user: User, foreign_flow: Flow
+) -> None:
+    foreign_run = await _create_run(db, flow_id=foreign_flow.id, created_by=foreign_user.id, title="Foreign run")
+
+    await _assert_not_found(WorkspaceRunService.update_run(db, user, foreign_run.id, WorkspaceRunUpdate(title="Nope")))
+
+
+@pytest.mark.asyncio
+async def test_get_run_detail_serializes_frontend_response_shape(db: AsyncSession, user: User, flow: Flow) -> None:
+    run = await _create_run(
+        db,
+        flow_id=flow.id,
+        created_by=user.id,
+        title="Frontend contract run",
+        status=WorkspaceRunStatus.RUNNING,
+        tenant_id="tenant-1",
+        environment="production",
+        scope="finance",
+        metadata_json={
+            "agentName": "finance-agent",
+            "agentPath": "finance-agent → chart-agent",
+            "uncertainty": {"level": "low", "confidence": 0.98, "reasons": []},
+            "evidence": {"warehouse": "analytics"},
+            "traceEvents": [{"id": "trace-event-1", "message": "Started"}],
+            "memoryLedger": [{"id": "memory-ledger-1", "key": "region", "value": "west"}],
+            "opsEvalMetrics": [{"id": "eval-1", "name": "accuracy", "score": 0.99}],
+            "latencySamples": [{"timestamp": "2026-01-01T00:00:00Z", "p95Ms": 120}],
+        },
+    )
+    now = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    db.add_all(
+        [
+            WorkspaceRunStage(
+                run_id=run.id, label="Plan", status=WorkspaceStageStatus.DONE, position=1, completed_at=now
+            ),
+            WorkspaceApprovalRequest(
+                run_id=run.id,
+                title="Review query",
+                description="Approve the generated query",
+                status="PENDING",
+                recommended_action="review",
+                created_at=now,
+            ),
+            WorkspaceRunEvent(
+                run_id=run.id,
+                sequence=1,
+                event_type="run.started",
+                actor="assistant",
+                summary="Started",
+                created_at=now,
+            ),
+            WorkspaceEvidenceSource(
+                run_id=run.id, name="Analytics warehouse", source_type="table", freshness="1h", confidence=0.99
+            ),
+            WorkspaceMemoryEntry(
+                run_id=run.id, scope="user", key="region", value="west", reason="User preference", created_at=now
+            ),
+            WorkspaceOpsMetric(run_id=run.id, name="latency_p95_ms", value=120, unit="ms", recorded_at=now),
+        ]
+    )
+    await db.commit()
+
+    detail = await WorkspaceRunService.get_run_detail(db, user, run.id)
+    payload = detail.model_dump(mode="json", by_alias=True)
+
+    assert {
+        "id",
+        "title",
+        "runDisplayId",
+        "agentName",
+        "agentPath",
+        "environment",
+        "scope",
+        "tenant",
+        "startedAt",
+        "initiatedBy",
+        "status",
+        "currentStep",
+        "totalSteps",
+        "stages",
+        "plan",
+        "toolChoices",
+        "metrics",
+        "approval",
+        "uncertainty",
+        "evidence",
+        "guardrails",
+        "trace",
+        "events",
+        "guardrailChecks",
+        "guardrailEvents",
+        "evidenceSources",
+        "traceEvents",
+        "memoryLedger",
+        "opsEvalMetrics",
+        "latencySamples",
+    }.issubset(payload)
+    assert payload["status"] in {"PENDING", "RUNNING", "BLOCKED", "COMPLETED", "FAILED"}
+    assert payload["stages"]
+    assert payload["approvalRequests"]
+    assert payload["events"]
+    assert payload["evidenceSources"]
+    assert payload["memoryEntries"]
+    assert payload["metrics"]
+    for key in ("toolChoices", "guardrailChecks", "guardrailEvents"):
+        assert payload[key] == []
+
+
+@pytest.mark.asyncio
+async def test_get_run_detail_foreign_created_by_on_owned_flow_returns_404(
+    db: AsyncSession, user: User, foreign_user: User, flow: Flow
+) -> None:
+    foreign_created_run = await _create_run(
+        db, flow_id=flow.id, created_by=foreign_user.id, title="Foreign-created run"
+    )
+
+    await _assert_not_found(WorkspaceRunService.get_run_detail(db, user, foreign_created_run.id))
+
+
+@pytest.mark.asyncio
+async def test_empty_list_returns_exact_empty_payload(db: AsyncSession, user: User, flow: Flow) -> None:
+    response = await WorkspaceRunService.list_runs(db, user, flow.id)
+
+    assert response.model_dump(mode="json") == {"items": [], "next_cursor": None}
+
+
+@pytest.mark.asyncio
+async def test_list_run_events_filters_paginates_and_redacts_payloads(db: AsyncSession, user: User, flow: Flow) -> None:
+    run = await _create_run(db, flow_id=flow.id, created_by=user.id, title="Event run")
+    base_time = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    first = WorkspaceRunEvent(
+        run_id=run.id,
+        sequence=1,
+        event_type="trace.event.created",
+        actor="assistant",
+        summary="Warning trace",
+        payload_json={"level": "warning", "safe": "ok", "token": "secret-token"},
+        created_at=base_time,
+    )
+    second = WorkspaceRunEvent(
+        run_id=run.id,
+        sequence=2,
+        event_type="message.created",
+        actor="user",
+        summary="Message",
+        payload_json={"level": "info"},
+        created_at=base_time + timedelta(seconds=1),
+    )
+    third = WorkspaceRunEvent(
+        run_id=run.id,
+        sequence=3,
+        event_type="trace.event.created",
+        actor="assistant",
+        summary="Error trace",
+        payload_json={"level": "error"},
+        created_at=base_time + timedelta(seconds=2),
+    )
+    db.add(first)
+    db.add(second)
+    db.add(third)
+    await db.commit()
+
+    first_page = await WorkspaceRunService.list_run_events(
+        db, user, run.id, level="warning,error", event_type="trace.event.created", limit=1
+    )
+    second_page = await WorkspaceRunService.list_run_events(
+        db,
+        user,
+        run.id,
+        level="warning,error",
+        event_type="trace.event.created",
+        limit=1,
+        cursor=first_page.next_cursor,
+    )
+
+    assert [item.sequence for item in first_page.items] == [1]
+    assert first_page.items[0].level == "warning"
+    assert first_page.items[0].payload["token"] == "[REDACTED]"  # noqa: S105
+    assert first_page.next_cursor is not None
+    assert [item.sequence for item in second_page.items] == [3]
+    assert second_page.next_cursor is None
+
+
+@pytest.mark.asyncio
+async def test_list_run_events_returns_404_for_foreign_run(
+    db: AsyncSession, user: User, foreign_user: User, foreign_flow: Flow
+) -> None:
+    foreign_run = await _create_run(db, flow_id=foreign_flow.id, created_by=foreign_user.id, title="Foreign event run")
+    db.add(
+        WorkspaceRunEvent(
+            run_id=foreign_run.id,
+            sequence=1,
+            event_type="trace.event.created",
+            payload_json={"level": "error", "token": "foreign-secret"},
+        )
+    )
+    await db.commit()
+
+    await _assert_not_found(WorkspaceRunService.list_run_events(db, user, foreign_run.id))
+
+
+@pytest.mark.asyncio
+async def test_all_trace_read_methods_return_404_for_foreign_run(
+    db: AsyncSession, user: User, foreign_user: User, foreign_flow: Flow
+) -> None:
+    foreign_run = await _create_run(db, flow_id=foreign_flow.id, created_by=foreign_user.id, title="Foreign trace run")
+    foreign_run.trace_id = uuid4()
+    db.add(foreign_run)
+    await db.commit()
+
+    await _assert_not_found(WorkspaceRunService.get_run_trace(db, user, foreign_run.id))
+    await _assert_not_found(WorkspaceRunService.get_run_trace_summary(db, user, foreign_run.id))
+
+
+@pytest.mark.asyncio
+async def test_run_trace_returns_empty_arrays_when_trace_is_missing(db: AsyncSession, user: User, flow: Flow) -> None:
+    run = await _create_run(db, flow_id=flow.id, created_by=user.id, title="Missing trace")
+    run.trace_id = uuid4()
+    db.add(
+        WorkspaceRunEvent(
+            run_id=run.id,
+            sequence=1,
+            event_type="trace.event.created",
+            actor="assistant",
+            summary="Trace metadata only",
+            payload_json={"level": "warning", "rawPrompt": "hidden"},
+        )
+    )
+    db.add(run)
+    await db.commit()
+
+    trace = await WorkspaceRunService.get_run_trace(db, user, run.id)
+
+    assert trace.trace_id == run.trace_id
+    assert trace.lanes == []
+    assert trace.segments == []
+    assert trace.retry_groups == []
+    assert trace.raw_events == []
+
+
+@pytest.mark.asyncio
+async def test_run_trace_returns_empty_arrays_when_run_has_no_trace_id(
+    db: AsyncSession, user: User, flow: Flow
+) -> None:
+    run = await _create_run(db, flow_id=flow.id, created_by=user.id, title="No trace")
+
+    trace = await WorkspaceRunService.get_run_trace(db, user, run.id)
+
+    assert trace.model_dump(mode="json") == {
+        "trace_id": None,
+        "lanes": [],
+        "segments": [],
+        "raw_events": [],
+        "retry_groups": [],
+    }
+
+
+@pytest.mark.asyncio
+async def test_run_trace_summary_returns_compact_timeline_without_raw_payload_fields(
+    db: AsyncSession, user: User, flow: Flow
+) -> None:
+    run = await _create_run(db, flow_id=flow.id, created_by=user.id, title="Summary trace")
+    trace_id = uuid4()
+    run.trace_id = trace_id
+    db.add(TraceTable(id=trace_id, name="Summary trace", flow_id=flow.id, session_id=run.session_id))
+    db.add(
+        WorkspaceRunEvent(
+            run_id=run.id,
+            sequence=1,
+            event_type="message.created",
+            actor="user",
+            summary="User started run",
+            payload_json={"level": "info", "rawToolPayload": "hidden"},
+        )
+    )
+    db.add(
+        WorkspaceRunEvent(
+            run_id=run.id,
+            sequence=2,
+            event_type="trace.event.created",
+            actor="assistant",
+            summary="Assistant continued run",
+            payload_json={"status": "ok", "token": "hidden"},
+        )
+    )
+    db.add(run)
+    await db.commit()
+
+    summary = await WorkspaceRunService.get_run_trace_summary(db, user, run.id)
+
+    assert summary.replay_available is True
+    assert summary.handoff == {"from": "user", "to": "assistant"}
+    assert summary.timeline == [
+        {
+            "sequence": 1,
+            "event_type": "message.created",
+            "actor": "user",
+            "summary": "User started run",
+            "created_at": summary.timeline[0]["created_at"],
+            "level": "info",
+            "status": None,
+        },
+        {
+            "sequence": 2,
+            "event_type": "trace.event.created",
+            "actor": "assistant",
+            "summary": "Assistant continued run",
+            "created_at": summary.timeline[1]["created_at"],
+            "level": None,
+            "status": "ok",
+        },
+    ]
+    assert all("payload" not in item and "metadata" not in item for item in summary.timeline)
+
+
+@pytest.mark.asyncio
+async def test_run_trace_guardrails_evidence_and_scope_read_methods(db: AsyncSession, user: User, flow: Flow) -> None:
+    trace_id = uuid4()
+    run = await _create_run(db, flow_id=flow.id, created_by=user.id, title="Derived data", tenant_id="tenant-1")
+    run.trace_id = trace_id
+    run.scope = "billing"
+    run.metadata_json = {
+        "evidence": {"status": "ready", "raw": "hidden"},
+    }
+    trace_row = TraceTable(id=trace_id, name="Workspace trace", flow_id=flow.id, session_id=run.session_id)
+    span = SpanTable(
+        trace_id=trace_id,
+        name="Call safe tool",
+        span_type=SpanType.TOOL,
+        status=SpanStatus.OK,
+        inputs={"prompt": "do not expose"},
+        outputs={"toolPayload": "do not expose"},
+        attributes={"retryGroupId": "group-1", "attempt": 1, "rawToolInput": "hidden"},
+    )
+    trace_event = WorkspaceRunEvent(
+        run_id=run.id,
+        sequence=1,
+        event_type="trace.event.created",
+        actor="assistant",
+        summary="Safe trace event",
+        payload_json={"level": "info", "retryGroupId": "group-1", "attempt": 1, "rawToolPayload": "hidden"},
+    )
+    guardrail_check = WorkspaceGuardrailCheck(run_id=run.id, name="PII", status="warning", detail="Review")
+    guardrail_event = WorkspaceGuardrailEvent(
+        run_id=run.id, check_id=guardrail_check.id, status="warning", message="PII"
+    )
+    evidence_source = WorkspaceEvidenceSource(
+        run_id=run.id, name="Policy", source_type="document", freshness="fresh", confidence=0.9
+    )
+    db.add(run)
+    db.add(trace_row)
+    db.add(span)
+    db.add(trace_event)
+    db.add(guardrail_check)
+    db.add(guardrail_event)
+    db.add(evidence_source)
+    await db.commit()
+
+    trace = await WorkspaceRunService.get_run_trace(db, user, run.id)
+    trace_summary = await WorkspaceRunService.get_run_trace_summary(db, user, run.id)
+    guardrails = await WorkspaceRunService.get_run_guardrails(db, user, run.id)
+    evidence = await WorkspaceRunService.get_run_evidence(db, user, run.id)
+    scopes = await WorkspaceRunService.list_evidence_scopes(db, user, flow.id, tenant_id="tenant-1")
+
+    assert trace.trace_id == trace_id
+    assert trace.lanes == [{"id": "lane:tool", "label": "Tool", "span_type": "tool", "span_count": 1}]
+    assert trace.segments[0]["name"] == "Call safe tool"
+    assert "inputs" not in trace.segments[0]
+    assert "outputs" not in trace.segments[0]
+    assert "rawToolInput" not in trace.segments[0]["metadata"]
+    assert trace.raw_events[0]["metadata"] == {"level": "info", "retryGroupId": "group-1", "attempt": 1}
+    assert trace.retry_groups == [
+        {
+            "id": "group-1",
+            "attempt_count": 1,
+            "attempts": ["1"],
+            "segment_ids": [str(span.id)],
+            "event_ids": [str(trace_event.id)],
+        }
+    ]
+    assert trace_summary.timeline == [
+        {
+            "sequence": 1,
+            "event_type": "trace.event.created",
+            "actor": "assistant",
+            "summary": "Safe trace event",
+            "created_at": trace_summary.timeline[0]["created_at"],
+            "level": "info",
+            "status": None,
+        }
+    ]
+    assert trace_summary.replay_available is True
+    assert guardrails.summary == {"passed": 0, "total": 1, "status": "warning"}
+    assert [check.name for check in guardrails.checks] == ["PII"]
+    assert [event.message for event in guardrails.events] == ["PII"]
+    assert evidence.summary == {"status": "ready"}
+    assert [source.name for source in evidence.sources] == ["Policy"]
+    assert [(scope.scope, scope.tenant_id, scope.run_count) for scope in scopes.items] == [("billing", "tenant-1", 1)]
+
+
+@pytest.mark.asyncio
+async def test_get_run_evidence_redacts_restricted_source_names(db: AsyncSession, user: User, flow: Flow) -> None:
+    run = await _create_run(db, flow_id=flow.id, created_by=user.id, title="Evidence redaction")
+    public_source = WorkspaceEvidenceSource(
+        run_id=run.id,
+        name="Public policy",
+        source_type="document",
+        freshness="fresh",
+        confidence=0.95,
+        metadata_json={"documentId": "doc-1", "rawToolInput": "hidden"},
+    )
+    restricted_source = WorkspaceEvidenceSource(
+        run_id=run.id,
+        name="Restricted contract",
+        source_type="document",
+        freshness="stale",
+        confidence=0.5,
+        metadata_json={"restricted": True, "documentId": "doc-2", "token": "hidden"},
+    )
+    db.add(public_source)
+    db.add(restricted_source)
+    await db.commit()
+
+    evidence = await WorkspaceRunService.get_run_evidence(db, user, run.id)
+
+    assert [source.name for source in evidence.evidence_sources] == ["Public policy", "[REDACTED]"]
+    assert [source.name_redacted for source in evidence.evidence_sources] == [False, True]
+    assert evidence.evidence_sources[0].metadata_ == {"documentId": "doc-1"}
+    assert evidence.evidence_sources[1].metadata_ == {"documentId": "doc-2"}
+    assert evidence.confidence == 0.95
+    assert [source.confidence for source in evidence.evidence_sources] == [0.95, 0.5]
+    assert [source.freshness for source in evidence.evidence_sources] == ["fresh", "stale"]
+
+
+@pytest.mark.asyncio
+async def test_get_run_evidence_empty_state_returns_arrays_and_freshness(
+    db: AsyncSession, user: User, flow: Flow
+) -> None:
+    run = await _create_run(db, flow_id=flow.id, created_by=user.id, title="Empty evidence")
+
+    evidence = await WorkspaceRunService.get_run_evidence(db, user, run.id)
+
+    assert evidence.summary == {}
+    assert evidence.evidence_sources == []
+    assert evidence.sources == []
+    assert evidence.confidence is None
+    assert evidence.freshness is None
+    assert evidence.model_dump(mode="json", by_alias=True)["evidenceSources"] == []
+
+
+@pytest.mark.asyncio
+async def test_list_evidence_scopes_filters_by_current_user_and_tenant_permission(
+    db: AsyncSession, user: User, foreign_user: User, flow: Flow
+) -> None:
+    object.__setattr__(user, "tenant_id", "tenant-allowed")
+    db.add(
+        WorkspaceEvidenceScope(
+            flow_id=flow.id,
+            user_id=user.id,
+            tenant_id="tenant-allowed",
+            scope="allowed-user-scope",
+        )
+    )
+    db.add(
+        WorkspaceEvidenceScope(
+            flow_id=flow.id,
+            user_id=None,
+            tenant_id="tenant-allowed",
+            scope="allowed-shared-scope",
+        )
+    )
+    db.add(
+        WorkspaceEvidenceScope(
+            flow_id=flow.id,
+            user_id=foreign_user.id,
+            tenant_id="tenant-allowed",
+            scope="foreign-user-scope",
+        )
+    )
+    db.add(
+        WorkspaceEvidenceScope(
+            flow_id=flow.id,
+            user_id=user.id,
+            tenant_id="tenant-denied",
+            scope="denied-tenant-scope",
+        )
+    )
+    await _create_run(
+        db,
+        flow_id=flow.id,
+        created_by=user.id,
+        title="Allowed run scope",
+        tenant_id="tenant-allowed",
+    )
+    allowed_run = (await db.exec(select(WorkspaceRun).where(WorkspaceRun.title == "Allowed run scope"))).one()
+    allowed_run.scope = "run-scope"
+    await _create_run(
+        db,
+        flow_id=flow.id,
+        created_by=foreign_user.id,
+        title="Foreign run scope",
+        tenant_id="tenant-allowed",
+    )
+    foreign_run = (await db.exec(select(WorkspaceRun).where(WorkspaceRun.title == "Foreign run scope"))).one()
+    foreign_run.scope = "foreign-run-scope"
+    db.add(allowed_run)
+    db.add(foreign_run)
+    await db.commit()
+
+    scopes = await WorkspaceRunService.list_evidence_scopes(db, user, flow.id, tenant_id="tenant-allowed")
+    denied_scopes = await WorkspaceRunService.list_evidence_scopes(db, user, flow.id, tenant_id="tenant-denied")
+
+    assert [(item.scope, item.tenant_id, item.run_count) for item in scopes.items] == [
+        ("allowed-shared-scope", "tenant-allowed", 0),
+        ("allowed-user-scope", "tenant-allowed", 0),
+        ("run-scope", "tenant-allowed", 1),
+    ]
+    assert denied_scopes.items == []
+
+
+@pytest.mark.asyncio
+async def test_list_evidence_scopes_can_list_owned_scopes_without_flow_filter(
+    db: AsyncSession, user: User, flow: Flow
+) -> None:
+    other_flow = await _create_flow(db, user, name="other-workspace-flow")
+
+    first_run = await _create_run(
+        db,
+        flow_id=flow.id,
+        created_by=user.id,
+        title="First scoped run",
+        tenant_id="tenant-allowed",
+    )
+    first_run.scope = "first-scope"
+    second_run = await _create_run(
+        db,
+        flow_id=other_flow.id,
+        created_by=user.id,
+        title="Second scoped run",
+        tenant_id="tenant-allowed",
+    )
+    second_run.scope = "second-scope"
+    db.add(first_run)
+    db.add(second_run)
+    await db.commit()
+
+    scopes = await WorkspaceRunService.list_evidence_scopes(db, user, tenant_id="tenant-allowed")
+
+    assert [(item.scope, item.tenant_id, item.run_count) for item in scopes.items] == [
+        ("first-scope", "tenant-allowed", 1),
+        ("second-scope", "tenant-allowed", 1),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_get_run_evidence_enforces_run_access(
+    db: AsyncSession, user: User, foreign_user: User, foreign_flow: Flow
+) -> None:
+    foreign_run = await _create_run(
+        db,
+        flow_id=foreign_flow.id,
+        created_by=foreign_user.id,
+        title="Foreign evidence run",
+    )
+    db.add(WorkspaceEvidenceSource(run_id=foreign_run.id, name="Hidden", source_type="document"))
+    await db.commit()
+
+    await _assert_not_found(WorkspaceRunService.get_run_evidence(db, user, foreign_run.id))
+
+
+@pytest.mark.asyncio
+async def test_list_run_messages_returns_empty_for_run_without_session(
+    db: AsyncSession, user: User, flow: Flow
+) -> None:
+    run = await _create_run(db, flow_id=flow.id, created_by=user.id, title="No session", session_id="")
+
+    response = await WorkspaceRunService.list_run_messages(db, user, run.id)
+
+    assert response.model_dump(mode="json") == {"items": [], "next_cursor": None}
+
+
+@pytest.mark.asyncio
+async def test_list_run_messages_filters_by_run_flow_and_session_and_maps_actor(
+    db: AsyncSession, user: User, flow: Flow
+) -> None:
+    run = await _create_run(db, flow_id=flow.id, created_by=user.id, title="Message run", session_id="run-session")
+    now = datetime.now(timezone.utc)
+    user_message = await _create_message(
+        db, flow_id=flow.id, session_id="run-session", text="Start", timestamp=now, sender="User", sender_name="Ada"
+    )
+    assistant_message = await _create_message(
+        db,
+        flow_id=flow.id,
+        session_id="run-session",
+        text="Done",
+        timestamp=now + timedelta(seconds=1),
+        sender="Machine",
+        sender_name="Workspace Agent",
+    )
+    tool_message = await _create_message(
+        db,
+        flow_id=flow.id,
+        session_id="run-session",
+        text="Tool output",
+        timestamp=now + timedelta(seconds=2),
+        sender="Tool",
+        sender_name="Search",
+    )
+    await _create_message(db, flow_id=flow.id, session_id="other-session", text="Wrong session")
+    await _create_message(db, flow_id=uuid4(), session_id="run-session", text="Wrong flow")
+
+    response = await WorkspaceRunService.list_run_messages(db, user, run.id)
+
+    assert [item.id for item in response.items] == [user_message.id, assistant_message.id, tool_message.id]
+    assert [item.actor for item in response.items] == ["user", "assistant", "tool"]
+    assert response.items[0].sender == "User"
+    assert response.items[0].sender_name == "Ada"
+    assert response.next_cursor is None
+
+
+@pytest.mark.asyncio
+async def test_list_run_messages_paginates_with_timestamp_cursor(db: AsyncSession, user: User, flow: Flow) -> None:
+    run = await _create_run(db, flow_id=flow.id, created_by=user.id, title="Paged messages", session_id="paged")
+    now = datetime.now(timezone.utc)
+    first = await _create_message(db, flow_id=flow.id, session_id="paged", text="First", timestamp=now)
+    second = await _create_message(
+        db, flow_id=flow.id, session_id="paged", text="Second", timestamp=now + timedelta(seconds=1)
+    )
+    third = await _create_message(
+        db, flow_id=flow.id, session_id="paged", text="Third", timestamp=now + timedelta(seconds=2)
+    )
+
+    first_page = await WorkspaceRunService.list_run_messages(db, user, run.id, limit=2)
+    second_page = await WorkspaceRunService.list_run_messages(db, user, run.id, limit=2, cursor=first_page.next_cursor)
+
+    assert [item.id for item in first_page.items] == [first.id, second.id]
+    assert first_page.next_cursor is not None
+    assert [item.id for item in second_page.items] == [third.id]
+    assert second_page.next_cursor is None
+
+
+@pytest.mark.asyncio
+async def test_list_run_messages_rejects_unknown_order_by(db: AsyncSession, user: User, flow: Flow) -> None:
+    run = await _create_run(db, flow_id=flow.id, created_by=user.id, title="Invalid order", session_id="ordered")
+
+    with pytest.raises(HTTPException) as exc_info:
+        await WorkspaceRunService.list_run_messages(db, user, run.id, order_by="sender")
+
+    assert exc_info.value.status_code == 422
+    assert exc_info.value.detail == "Invalid order_by value. Allowed: timestamp"
+
+
+@pytest.mark.asyncio
+async def test_list_run_messages_rejects_malformed_cursor(db: AsyncSession, user: User, flow: Flow) -> None:
+    run = await _create_run(db, flow_id=flow.id, created_by=user.id, title="Bad cursor", session_id="cursor")
+
+    with pytest.raises(HTTPException) as exc_info:
+        await WorkspaceRunService.list_run_messages(db, user, run.id, cursor="not-a-cursor")
+
+    assert exc_info.value.status_code == 400
+    assert exc_info.value.detail == "Invalid cursor"
+
+
+@pytest.mark.asyncio
+async def test_list_run_messages_caps_direct_service_limit(
+    db: AsyncSession, user: User, flow: Flow, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run = await _create_run(db, flow_id=flow.id, created_by=user.id, title="Limit cap", session_id="cap")
+    original_exec = db.exec
+    captured_statements = []
+
+    async def exec_spy(statement, *args, **kwargs):
+        captured_statements.append(statement)
+        return await original_exec(statement, *args, **kwargs)
+
+    monkeypatch.setattr(db, "exec", exec_spy)
+
+    await WorkspaceRunService.list_run_messages(db, user, run.id, limit=500)
+
+    list_sql = str(captured_statements[-1].compile(compile_kwargs={"literal_binds": True}))
+    assert "LIMIT 101" in list_sql
+
+
+@pytest.mark.asyncio
+async def test_stream_run_events_starts_with_run_created_and_normalizes_existing_events(
+    db: AsyncSession, user: User, flow: Flow
+) -> None:
+    run = await _create_run(
+        db,
+        flow_id=flow.id,
+        created_by=user.id,
+        title="Streamed run",
+        status=WorkspaceRunStatus.RUNNING,
+    )
+    event = WorkspaceRunEvent(
+        run_id=run.id,
+        sequence=1,
+        event_type="stage.updated",
+        actor="assistant",
+        summary="Planning started",
+        payload_json={"stage": "plan"},
+    )
+    db.add(event)
+    await db.commit()
+    await db.refresh(event)
+
+    generator = WorkspaceRunService.stream_run_events(session=db, run=run)
+    run_created = await anext(generator)
+    stage_updated = await anext(generator)
+
+    run_created_payload = json.loads(run_created["data"])
+    stage_updated_payload = json.loads(stage_updated["data"])
+
+    assert run_created["event"] == "run.created"
+    assert run_created_payload["event"] == "run.created"
+    assert run_created_payload["run_id"] == str(run.id)
+    assert run_created_payload["payload"]["title"] == "Streamed run"
+    assert stage_updated["event"] == "run.stage.updated"
+    assert stage_updated_payload["event"] == "run.stage.updated"
+    assert stage_updated_payload["run_id"] == str(run.id)
+    assert stage_updated_payload["payload"]["payload"] == {"stage": "plan"}
+
+
+@pytest.mark.asyncio
+async def test_stream_run_events_response_verifies_ownership_before_returning_response(
+    db: AsyncSession, user: User, foreign_user: User, flow: Flow
+) -> None:
+    run = await _create_run(db, flow_id=flow.id, created_by=foreign_user.id, title="Foreign run")
+
+    await _assert_not_found(WorkspaceRunService.stream_run_events_response(db, user, run.id))
+
+
+@pytest.mark.asyncio
+async def test_stream_run_events_redacts_sensitive_payloads(db: AsyncSession, user: User, flow: Flow) -> None:
+    run = await _create_run(
+        db,
+        flow_id=flow.id,
+        created_by=user.id,
+        title="Secret stream",
+        status=WorkspaceRunStatus.RUNNING,
+    )
+    run.metadata_json = {
+        "scope_locked": True,
+        "scopeLocked": True,
+        "pinned": True,
+        "api_key": "sk-test",
+        "credentials": {"username": "ada", "password": "pw-test"},
+        "privatePrompt": "private instructions",
+        "hiddenReasoning": "chain of thought",
+        "rawToolPayload": {"query": "secret"},
+        "prompt": "raw prompt metadata",
+        "output": "raw output metadata",
+        "rawPromptMetadata": {"messages": ["private prompt"]},
+        "rawOutputMetadata": {"text": "private output"},
+        "nested": {"safe": "value", "secret": "nested-secret"},
+    }
+    event = WorkspaceRunEvent(
+        run_id=run.id,
+        sequence=1,
+        event_type="message.created",
+        payload_json={
+            "token": "tok-test",
+            "nested": {"raw_tool_input": {"query": "secret"}, "safe": "value"},
+            "items": [{"password": "pw-test"}],
+        },
+    )
+    db.add(run)
+    db.add(event)
+    await db.commit()
+    await db.refresh(run)
+
+    generator = WorkspaceRunService.stream_run_events(session=db, run=run)
+    run_created = json.loads((await anext(generator))["data"])
+    message_created = json.loads((await anext(generator))["data"])
+
+    assert run_created["payload"]["metadata"] == {
+        "scope_locked": True,
+        "scopeLocked": True,
+        "pinned": True,
+        "nested": {"safe": "value"},
+    }
+    event_payload = message_created["payload"]["payload"]
+    assert event_payload["token"] == "[REDACTED]"  # noqa: S105
+    assert event_payload["nested"]["raw_tool_input"] == "[REDACTED]"
+    assert event_payload["nested"]["safe"] == "value"
+    assert event_payload["items"][0]["password"] == "[REDACTED]"  # noqa: S105
+
+
+def test_redact_workspace_event_payload_masks_sensitive_keys_recursively() -> None:
+    payload = {
+        "safe": "value",
+        "credentials": {"username": "ada", "password": "pw"},
+        "privatePrompt": "hidden",
+        "rawToolOutput": "raw",
+        "children": [{"apiKey": "key", "note": "ok"}],
+    }
+
+    assert redact_workspace_event_payload(payload) == {
+        "safe": "value",
+        "credentials": "[REDACTED]",
+        "privatePrompt": "[REDACTED]",
+        "rawToolOutput": "[REDACTED]",
+        "children": [{"apiKey": "[REDACTED]", "note": "ok"}],
+    }
+
+
+async def _create_approval(
+    db: AsyncSession,
+    *,
+    run_id: UUID,
+    title: str = "Approve external action",
+    status: str = "PENDING",
+) -> WorkspaceApprovalRequest:
+    approval = WorkspaceApprovalRequest(run_id=run_id, title=title, status=status)
+    db.add(approval)
+    await db.commit()
+    await db.refresh(approval)
+    return approval
+
+
+@pytest.mark.asyncio
+async def test_list_run_approvals_returns_empty_list(db: AsyncSession, user: User, flow: Flow) -> None:
+    run = await _create_run(db, flow_id=flow.id, created_by=user.id, title="No approvals")
+
+    response = await WorkspaceRunService.list_run_approvals(db, user, run.id)
+
+    assert response.items == []
+
+
+@pytest.mark.asyncio
+async def test_list_run_approvals_returns_current_users_approvals(db: AsyncSession, user: User, flow: Flow) -> None:
+    run = await _create_run(db, flow_id=flow.id, created_by=user.id, title="Visible approvals")
+    approval = await _create_approval(db, run_id=run.id)
+
+    response = await WorkspaceRunService.list_run_approvals(db, user, run.id)
+
+    assert [item.id for item in response.items] == [approval.id]
+
+
+@pytest.mark.asyncio
+async def test_list_run_approvals_hides_foreign_run_approvals(
+    db: AsyncSession, user: User, foreign_user: User, flow: Flow
+) -> None:
+    run = await _create_run(db, flow_id=flow.id, created_by=foreign_user.id, title="Foreign approvals")
+    await _create_approval(db, run_id=run.id)
+
+    await _assert_not_found(WorkspaceRunService.list_run_approvals(db, user, run.id))
+
+
+@pytest.mark.parametrize(
+    ("action", "expected_status"),
+    [("approve", "APPROVED"), ("deny", "DENIED"), ("review", "REVIEWED")],
+)
+@pytest.mark.asyncio
+async def test_resolve_approval_persists_resolution_and_audit_event(
+    db: AsyncSession, user: User, flow: Flow, action: str, expected_status: str
+) -> None:
+    run = await _create_run(db, flow_id=flow.id, created_by=user.id, title=f"{action} approval")
+    approval = await _create_approval(db, run_id=run.id)
+
+    response = await WorkspaceRunService.resolve_approval(
+        db, user, approval.id, WorkspaceApprovalRequestResolve(action=action, comment="Reviewed by owner")
+    )
+
+    assert response.status == expected_status
+    assert response.resolved_by == user.id
+    assert response.resolved_at is not None
+    assert response.resolution_comment == "Reviewed by owner"
+    event = (await db.exec(select(WorkspaceRunEvent).where(WorkspaceRunEvent.run_id == run.id))).one()
+    assert event.event_type == "approval.resolved"
+    assert event.payload_json == {
+        "approval_id": str(approval.id),
+        "action": action,
+        "status": expected_status,
+        "resolved_by": str(user.id),
+        "comment": "Reviewed by owner",
+    }
+
+
+@pytest.mark.asyncio
+async def test_resolve_approval_unblocks_blocked_run_after_last_pending_approval(
+    db: AsyncSession, user: User, flow: Flow
+) -> None:
+    run = await _create_run(
+        db, flow_id=flow.id, created_by=user.id, title="Blocked approval", status=WorkspaceRunStatus.BLOCKED
+    )
+    approval = await _create_approval(db, run_id=run.id)
+
+    await WorkspaceRunService.resolve_approval(db, user, approval.id, WorkspaceApprovalRequestResolve(action="approve"))
+
+    await db.refresh(run)
+    assert run.status == WorkspaceRunStatus.RUNNING
+    events = (
+        await db.exec(
+            select(WorkspaceRunEvent).where(WorkspaceRunEvent.run_id == run.id).order_by(WorkspaceRunEvent.sequence)
+        )
+    ).all()
+    assert [(event.sequence, event.event_type) for event in events] == [
+        (1, "approval.resolved"),
+        (2, "run.status.updated"),
+    ]
+    assert events[1].payload_json == {"previous_status": "BLOCKED", "status": "RUNNING"}
+
+
+@pytest.mark.asyncio
+async def test_resolve_approval_hides_foreign_approval(
+    db: AsyncSession, user: User, foreign_user: User, flow: Flow
+) -> None:
+    run = await _create_run(db, flow_id=flow.id, created_by=foreign_user.id, title="Foreign approval")
+    approval = await _create_approval(db, run_id=run.id)
+
+    await _assert_not_found(
+        WorkspaceRunService.resolve_approval(db, user, approval.id, WorkspaceApprovalRequestResolve(action="approve"))
+    )

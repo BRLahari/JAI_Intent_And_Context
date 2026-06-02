@@ -1,0 +1,2887 @@
+"""Workspace run detail service."""
+
+from __future__ import annotations
+
+import base64
+import json
+from collections import Counter
+from datetime import datetime, timezone
+from typing import TYPE_CHECKING, Any, Protocol
+from uuid import UUID, uuid4
+
+from fastapi import HTTPException, UploadFile
+from sqlalchemy import func, or_
+from sqlmodel import col, select
+from sse_starlette.sse import EventSourceResponse
+
+from langflow.memory import aadd_messagetables
+from langflow.services.database.models.flow.model import Flow
+from langflow.services.database.models.message.model import MessageTable
+from langflow.services.database.models.workspace import (
+    WorkspaceApprovalRequest,
+    WorkspaceEvidenceScope,
+    WorkspaceEvidenceSource,
+    WorkspaceGuardrailCheck,
+    WorkspaceGuardrailEvent,
+    WorkspaceMemoryEntry,
+    WorkspaceOpsMetric,
+    WorkspaceRun,
+    WorkspaceRunAttachment,
+    WorkspaceRunEvent,
+    WorkspaceRunStage,
+    WorkspaceToolChoice,
+)
+from langflow.services.workspace.attachments import WorkspaceAttachmentStorageAdapter
+from langflow.services.workspace.schemas import (
+    WorkspaceApprovalRequestListResponse,
+    WorkspaceApprovalRequestRead,
+    WorkspaceApprovalRequestResolve,
+    WorkspaceEvidenceScopeListResponse,
+    WorkspaceEvidenceScopeRead,
+    WorkspaceEvidenceSourceItem,
+    WorkspaceEvidenceSourceRead,
+    WorkspaceGuardrailCheckRead,
+    WorkspaceGuardrailEventRead,
+    WorkspaceLatencySample,
+    WorkspaceMemoryEntryRead,
+    WorkspaceMemoryLedgerEntryRead,
+    WorkspaceMemoryRollbackRequest,
+    WorkspaceMemoryRollbackResponse,
+    WorkspaceMessageSummary,
+    WorkspaceOpsEvalMetric,
+    WorkspaceOpsMetricRead,
+    WorkspaceOpsSignal,
+    WorkspaceRegressionWatch,
+    WorkspaceRunAttachmentRead,
+    WorkspaceRunBranchCreate,
+    WorkspaceRunCreate,
+    WorkspaceRunDetail,
+    WorkspaceRunDisplayInfo,
+    WorkspaceRunEventItem,
+    WorkspaceRunEventListResponse,
+    WorkspaceRunEventRead,
+    WorkspaceRunEvidenceResponse,
+    WorkspaceRunExport,
+    WorkspaceRunExportAuditMetadata,
+    WorkspaceRunExportEvidence,
+    WorkspaceRunExportMemoryEntry,
+    WorkspaceRunExportMessage,
+    WorkspaceRunExportOpsMetric,
+    WorkspaceRunExportTrace,
+    WorkspaceRunGuardrailsResponse,
+    WorkspaceRunListItem,
+    WorkspaceRunListResponse,
+    WorkspaceRunMemoryExportResponse,
+    WorkspaceRunMemoryResponse,
+    WorkspaceRunMessageCreate,
+    WorkspaceRunMessageCreateResponse,
+    WorkspaceRunMessageListResponse,
+    WorkspaceRunMessageRead,
+    WorkspaceRunMetricRead,
+    WorkspaceRunOpsResponse,
+    WorkspaceRunPlanStep,
+    WorkspaceRunStageRead,
+    WorkspaceRunStatus,
+    WorkspaceRunSummary,
+    WorkspaceRunUpdate,
+    WorkspaceToolChoiceRead,
+    WorkspaceTraceResponse,
+    WorkspaceTraceSummary,
+    WorkspaceTraceSummaryResponse,
+)
+
+if TYPE_CHECKING:
+    from collections.abc import AsyncIterator
+
+    from sqlmodel.ext.asyncio.session import AsyncSession
+
+    from langflow.services.database.models.user.model import User
+
+_RUN_NOT_FOUND = "Run not found"
+_INVALID_CURSOR = "Invalid cursor"
+_SECONDS_PER_MINUTE = 60
+_MINUTES_PER_HOUR = 60
+_HOURS_PER_DAY = 24
+_DEFAULT_MESSAGE_LIST_LIMIT = 50
+_DEFAULT_EVENT_LIST_LIMIT = 100
+_MAX_WORKSPACE_LIST_LIMIT = 100
+_MIN_HANDOFF_ACTORS = 2
+_TERMINAL_RUN_STATUSES = {WorkspaceRunStatus.COMPLETED, WorkspaceRunStatus.FAILED}
+_RESUMABLE_RUN_STATUSES = {WorkspaceRunStatus.PENDING, WorkspaceRunStatus.BLOCKED}
+_SSE_REDACTED_VALUE = "[REDACTED]"
+_SUPPORTED_WORKSPACE_STREAM_EVENTS = {
+    "run.created",
+    "run.branched",
+    "run.branch.created",
+    "run.status.updated",
+    "run.stage.updated",
+    "message.created",
+    "trace.event.created",
+    "guardrail.check.updated",
+    "approval.created",
+    "approval.resolved",
+    "memory.entry.created",
+    "ops.metric.updated",
+    "run.completed",
+    "run.failed",
+}
+_WORKSPACE_STREAM_EVENT_ALIASES = {
+    "created": "run.created",
+    "run_created": "run.created",
+    "workspace.run.created": "run.created",
+    "status.updated": "run.status.updated",
+    "status.update": "run.status.updated",
+    "status_update": "run.status.updated",
+    "run.updated": "run.status.updated",
+    "stage.updated": "run.stage.updated",
+    "stage.update": "run.stage.updated",
+    "stage_update": "run.stage.updated",
+    "trace.created": "trace.event.created",
+    "trace.event": "trace.event.created",
+    "trace_event": "trace.event.created",
+    "guardrail.updated": "guardrail.check.updated",
+    "guardrail.check.update": "guardrail.check.updated",
+    "guardrail_check_updated": "guardrail.check.updated",
+    "metric.updated": "ops.metric.updated",
+    "metric.update": "ops.metric.updated",
+    "ops.updated": "ops.metric.updated",
+    "completed": "run.completed",
+    "failed": "run.failed",
+}
+_PUBLIC_EVIDENCE_SOURCE_TYPES = {"document", "policy", "public_document", "knowledge_base", "web"}
+_EVIDENCE_REDACTED_NAME = "[REDACTED]"
+_SAFE_EVIDENCE_METADATA_KEYS = {
+    "documentid",
+    "sourceid",
+    "chunkid",
+    "page",
+    "section",
+    "uri",
+    "url",
+    "domain",
+    "title",
+    "score",
+    "rank",
+    "freshness",
+    "confidence",
+}
+_SENSITIVE_WORKSPACE_EVENT_KEY_PARTS = (
+    "secret",
+    "credential",
+    "token",
+    "apikey",
+    "password",
+    "privateprompt",
+    "hiddenprompt",
+    "reasoning",
+    "rawtoolpayload",
+    "rawtoolinput",
+    "rawtoolinputs",
+    "rawtooloutput",
+    "rawtooloutputs",
+    "toolinput",
+    "toolinputs",
+    "tooloutput",
+    "tooloutputs",
+)
+_TENANT_MEMORY_SCOPE = "tenant"
+_TRUSTED_TENANT_ID_ATTRS = ("tenant_id", "workspace_id", "organization_id")
+_TENANT_MEMORY_ROLE_ATTRS = ("role", "roles", "groups")
+_TENANT_MEMORY_PERMISSION_ATTRS = ("permissions", "permission", "scopes", "scope", "capabilities", "capability")
+_TENANT_MEMORY_ELEVATED_ROLES = {
+    "admin",
+    "owner",
+    "tenant_admin",
+    "tenant-admin",
+    "workspace_admin",
+    "workspace-admin",
+    "organization_admin",
+    "organization-admin",
+    "org_admin",
+    "org-admin",
+    "memory_admin",
+    "memory-admin",
+}
+_TENANT_MEMORY_READ_PERMISSIONS = {
+    "tenant:read",
+    "tenant_memory:read",
+    "memory:tenant:read",
+    "workspace:tenant_memory:read",
+    "workspace.memory.tenant.read",
+    "workspace_memory:tenant:read",
+    "workspace_memory.read_tenant",
+}
+_TENANT_MEMORY_ROLLBACK_PERMISSIONS = _TENANT_MEMORY_READ_PERMISSIONS | {
+    "tenant:rollback",
+    "tenant_memory:rollback",
+    "memory:tenant:rollback",
+    "workspace:tenant_memory:rollback",
+    "workspace.memory.tenant.rollback",
+    "workspace_memory:tenant:rollback",
+    "workspace_memory.rollback_tenant",
+}
+_TENANT_MEMORY_EXPORT_PERMISSIONS = _TENANT_MEMORY_READ_PERMISSIONS | {
+    "tenant:export",
+    "tenant_memory:export",
+    "memory:tenant:export",
+    "workspace:tenant_memory:export",
+    "workspace.memory.tenant.export",
+    "workspace_memory:tenant:export",
+    "workspace_memory.export_tenant",
+}
+_TENANT_MEMORY_READ_PERMISSIONS = (
+    _TENANT_MEMORY_READ_PERMISSIONS | _TENANT_MEMORY_ROLLBACK_PERMISSIONS | _TENANT_MEMORY_EXPORT_PERMISSIONS
+)
+_TENANT_MEMORY_READ_FLAGS = ("can_read_tenant_memory", "can_manage_tenant_memory")
+_TENANT_MEMORY_ROLLBACK_FLAGS = ("can_rollback_tenant_memory", "can_manage_tenant_memory")
+_TENANT_MEMORY_EXPORT_FLAGS = ("can_export_tenant_memory", "can_manage_tenant_memory")
+
+
+class WorkspaceRunContinuationAdapter(Protocol):
+    """Narrow adapter for products that can resume terminal workspace runs."""
+
+    def can_continue_terminal_run(self, run: WorkspaceRun, payload: WorkspaceRunMessageCreate) -> bool:
+        """Return whether a terminal run can accept a continuation message."""
+        ...
+
+
+class NoopWorkspaceRunContinuationAdapter:
+    """Default adapter: accept messages for active runs without pretending execution resumes."""
+
+    def can_continue_terminal_run(self, run: WorkspaceRun, payload: WorkspaceRunMessageCreate) -> bool:  # noqa: ARG002
+        return False
+
+
+def _run_not_found() -> HTTPException:
+    return HTTPException(status_code=404, detail=_RUN_NOT_FOUND)
+
+
+def _invalid_cursor() -> HTTPException:
+    return HTTPException(status_code=400, detail=_INVALID_CURSOR)
+
+
+def _encode_run_cursor(run: WorkspaceRun) -> str:
+    payload = {"created_at": run.created_at.isoformat(), "id": str(run.id)}
+    return base64.urlsafe_b64encode(json.dumps(payload, separators=(",", ":")).encode()).decode()
+
+
+def _decode_run_cursor(cursor: str) -> tuple[datetime, UUID]:
+    try:
+        payload = json.loads(base64.urlsafe_b64decode(cursor.encode()).decode())
+        created_at = datetime.fromisoformat(payload["created_at"])
+        run_id = UUID(payload["id"])
+    except (KeyError, TypeError, ValueError, json.JSONDecodeError) as exc:
+        raise _invalid_cursor() from exc
+    return created_at, run_id
+
+
+def _encode_message_cursor(message: MessageTable) -> str:
+    payload = {"timestamp": message.timestamp.isoformat(), "id": str(message.id)}
+    return base64.urlsafe_b64encode(json.dumps(payload, separators=(",", ":")).encode()).decode()
+
+
+def _decode_message_cursor(cursor: str) -> tuple[datetime, UUID]:
+    try:
+        payload = json.loads(base64.urlsafe_b64decode(cursor.encode()).decode())
+        timestamp = datetime.fromisoformat(payload["timestamp"])
+        message_id = UUID(payload["id"])
+    except (KeyError, TypeError, ValueError, json.JSONDecodeError) as exc:
+        raise _invalid_cursor() from exc
+    return timestamp, message_id
+
+
+def _encode_event_cursor(event: WorkspaceRunEvent) -> str:
+    payload = {"created_at": event.created_at.isoformat(), "sequence": event.sequence, "id": str(event.id)}
+    return base64.urlsafe_b64encode(json.dumps(payload, separators=(",", ":")).encode()).decode()
+
+
+def _decode_event_cursor(cursor: str) -> tuple[int, datetime, UUID]:
+    try:
+        payload = json.loads(base64.urlsafe_b64decode(cursor.encode()).decode())
+        sequence = int(payload["sequence"])
+        created_at = datetime.fromisoformat(payload["created_at"])
+        event_id = UUID(payload["id"])
+    except (KeyError, TypeError, ValueError, json.JSONDecodeError) as exc:
+        raise _invalid_cursor() from exc
+    return sequence, created_at, event_id
+
+
+def _normalize_sensitive_key(key: str) -> str:
+    return "".join(character for character in key.lower() if character.isalnum())
+
+
+def _is_sensitive_workspace_event_key(key: str) -> bool:
+    normalized_key = _normalize_sensitive_key(key)
+    if any(part in normalized_key for part in _SENSITIVE_WORKSPACE_EVENT_KEY_PARTS):
+        return True
+    return (
+        "raw" in normalized_key
+        and "tool" in normalized_key
+        and any(part in normalized_key for part in ("input", "output", "payload"))
+    )
+
+
+def redact_workspace_event_payload(payload: Any) -> Any:
+    """Recursively mask sensitive workspace stream payload values."""
+    if isinstance(payload, dict):
+        return {
+            key: (
+                _SSE_REDACTED_VALUE
+                if _is_sensitive_workspace_event_key(str(key))
+                else redact_workspace_event_payload(value)
+            )
+            for key, value in payload.items()
+        }
+    if isinstance(payload, list):
+        return [redact_workspace_event_payload(item) for item in payload]
+    if isinstance(payload, tuple):
+        return [redact_workspace_event_payload(item) for item in payload]
+    return payload
+
+
+def _normalize_workspace_stream_event_name(event_name: str | None) -> str:
+    raw_event_name = (event_name or "").strip()
+    if raw_event_name in _SUPPORTED_WORKSPACE_STREAM_EVENTS:
+        return raw_event_name
+    normalized_event_name = raw_event_name.lower().replace("-", ".").replace("_", ".")
+    if normalized_event_name in _SUPPORTED_WORKSPACE_STREAM_EVENTS:
+        return normalized_event_name
+    if normalized_event_name.startswith("workspace.run."):
+        normalized_event_name = normalized_event_name.removeprefix("workspace.run.")
+        if normalized_event_name in _SUPPORTED_WORKSPACE_STREAM_EVENTS:
+            return normalized_event_name
+    return _WORKSPACE_STREAM_EVENT_ALIASES.get(normalized_event_name, "trace.event.created")
+
+
+def _safe_trace_metadata_value(value: Any) -> Any:
+    if isinstance(value, UUID):
+        return str(value)
+    if isinstance(value, datetime):
+        return _utc_isoformat(value)
+    if isinstance(value, str | int | float | bool) or value is None:
+        return value
+    return str(value)
+
+
+def _safe_trace_metadata(source: dict[str, Any] | None, allowed_keys: set[str]) -> dict[str, Any]:
+    if not source:
+        return {}
+    redacted = redact_workspace_event_payload(source)
+    safe: dict[str, Any] = {}
+    for key, value in redacted.items():
+        normalized_key = _normalize_sensitive_key(str(key))
+        if normalized_key not in allowed_keys or _is_sensitive_workspace_event_key(str(key)):
+            continue
+        safe[str(key)] = _safe_trace_metadata_value(value)
+    return safe
+
+
+def _span_identifier(span: Any) -> str:
+    return str(span.id)
+
+
+def _span_type_value(span: Any) -> str:
+    span_type = getattr(span, "span_type", None)
+    return str(getattr(span_type, "value", span_type) or "chain")
+
+
+def _span_status_value(span: Any) -> str:
+    status = getattr(span, "status", None)
+    return str(getattr(status, "value", status) or "unset")
+
+
+def _span_timestamp(value: datetime | None) -> str | None:
+    return _utc_isoformat(value) if value else None
+
+
+def map_trace_to_workspace_lanes(spans: list[Any]) -> list[dict[str, Any]]:
+    """Map trace spans into safe workspace lane records without prompt/tool payloads."""
+    lane_counts: Counter[str] = Counter(_span_type_value(span) for span in spans)
+    return [
+        {
+            "id": f"lane:{span_type}",
+            "label": span_type.replace("_", " ").title(),
+            "span_type": span_type,
+            "span_count": lane_counts[span_type],
+        }
+        for span_type in sorted(lane_counts)
+    ]
+
+
+def map_trace_to_workspace_segments(spans: list[Any]) -> list[dict[str, Any]]:
+    """Map trace spans into safe timeline segments, excluding inputs, outputs, prompts, and tool payloads."""
+    allowed_metadata = {"attempt", "retry", "retrygroup", "retrygroupid", "maxattempts"}
+    earliest_timestamp = datetime.min.replace(tzinfo=timezone.utc)
+    ordered_spans = sorted(
+        spans, key=lambda span: (getattr(span, "start_time", None) or earliest_timestamp, str(span.id))
+    )
+    return [
+        {
+            "id": _span_identifier(span),
+            "lane_id": f"lane:{_span_type_value(span)}",
+            "parent_id": str(span.parent_span_id) if getattr(span, "parent_span_id", None) else None,
+            "name": str(getattr(span, "name", "")),
+            "span_type": _span_type_value(span),
+            "status": _span_status_value(span),
+            "start_time": _span_timestamp(getattr(span, "start_time", None)),
+            "end_time": _span_timestamp(getattr(span, "end_time", None)),
+            "duration_ms": getattr(span, "latency_ms", 0),
+            "metadata": _safe_trace_metadata(getattr(span, "attributes", None), allowed_metadata),
+        }
+        for span in ordered_spans
+    ]
+
+
+def map_transactions_to_workspace_events(events: list[WorkspaceRunEvent]) -> list[dict[str, Any]]:
+    """Map workspace run events into the safe normalized trace timeline source."""
+    safe_metadata_keys = {"level", "status", "stage", "attempt", "retry", "retrygroup", "retrygroupid", "maxattempts"}
+    return [
+        {
+            "id": str(event.id),
+            "sequence": event.sequence,
+            "event_type": event.event_type,
+            "actor": event.actor,
+            "summary": event.summary,
+            "created_at": _utc_isoformat(event.created_at),
+            "metadata": _safe_trace_metadata(event.payload_json, safe_metadata_keys),
+        }
+        for event in sorted(events, key=lambda item: (item.created_at, item.sequence, str(item.id)))
+    ]
+
+
+def _workspace_sse_payload(envelope: dict[str, Any]) -> dict[str, str]:
+    redacted_envelope = redact_workspace_event_payload(envelope)
+    return {
+        "event": str(redacted_envelope["event"]),
+        "data": json.dumps(redacted_envelope, default=str, separators=(",", ":")),
+    }
+
+
+def _utc_isoformat(value: datetime | None = None) -> str:
+    timestamp = value or datetime.now(timezone.utc)
+    if timestamp.tzinfo is None:
+        timestamp = timestamp.replace(tzinfo=timezone.utc)
+    return timestamp.astimezone(timezone.utc).isoformat()
+
+
+class WorkspaceRunService:
+    """Read service for Agent Workspace run data."""
+
+    @staticmethod
+    async def _verify_flow_access(session: AsyncSession, current_user: User, flow_id: UUID) -> Flow:
+        """Return a flow only when it belongs to the current user."""
+        stmt = select(Flow).where(Flow.id == flow_id).where(Flow.user_id == current_user.id)
+        flow = (await session.exec(stmt)).first()
+        if flow is None:
+            raise _run_not_found()
+        return flow
+
+    @staticmethod
+    async def _verify_run_access(
+        session: AsyncSession, current_user: User, run_id: UUID, *, require_run_ownership: bool = False
+    ) -> WorkspaceRun:
+        """Return a run only when the current user is allowed to access it."""
+        stmt = (
+            select(WorkspaceRun)
+            .join(Flow, WorkspaceRun.flow_id == Flow.id)
+            .where(WorkspaceRun.id == run_id)
+            .where(Flow.user_id == current_user.id)
+        )
+        if require_run_ownership:
+            stmt = stmt.where(WorkspaceRun.created_by == current_user.id)
+
+        run = (await session.exec(stmt)).first()
+        if run is None:
+            raise _run_not_found()
+        return run
+
+    @staticmethod
+    async def verify_owned_run_access(session: AsyncSession, current_user: User, run_id: UUID) -> WorkspaceRun:
+        """Return a run only when the flow and run are owned by the current user."""
+        return await WorkspaceRunService._verify_run_access(session, current_user, run_id, require_run_ownership=True)
+
+    @staticmethod
+    def _normalize_datetime(value: datetime) -> datetime:
+        """Normalize stored timestamps to timezone-aware UTC datetimes."""
+        if value.tzinfo is None:
+            return value.replace(tzinfo=timezone.utc)
+        return value.astimezone(timezone.utc)
+
+    @staticmethod
+    def _format_time_label(created_at: datetime | None, started_at: datetime | None = None) -> str:
+        """Return a compact relative time label for a run timestamp."""
+        reference_time = started_at or created_at
+        if reference_time is None:
+            return "now"
+        elapsed = datetime.now(timezone.utc) - WorkspaceRunService._normalize_datetime(reference_time)
+        total_seconds = max(0, int(elapsed.total_seconds()))
+        if total_seconds < _SECONDS_PER_MINUTE:
+            return "now"
+        minutes = total_seconds // _SECONDS_PER_MINUTE
+        if minutes < _MINUTES_PER_HOUR:
+            return f"{minutes}m"
+        hours = minutes // _MINUTES_PER_HOUR
+        if hours < _HOURS_PER_DAY:
+            return f"{hours}h"
+        days = hours // _HOURS_PER_DAY
+        if days == 1:
+            return "yest"
+        return f"{days}d"
+
+    @staticmethod
+    def _run_time_label(run: WorkspaceRun) -> str:
+        return WorkspaceRunService._format_time_label(run.created_at, run.started_at)
+
+    @staticmethod
+    def _make_session_id(run_id: UUID | None = None) -> str:
+        """Generate a MessageTable-compatible session identifier for a workspace run."""
+        return f"workspace-run-{run_id or uuid4()}"
+
+    @staticmethod
+    def _build_run_list_item(run: WorkspaceRun) -> WorkspaceRunListItem:
+        return WorkspaceRunListItem(
+            id=run.id,
+            title=run.title or "Untitled run",
+            agent_name=WorkspaceRunService._metadata_text(run.metadata_json, "agent_name", "agentName"),
+            status=run.status,
+            time_label=WorkspaceRunService._format_time_label(run.created_at, run.started_at),
+        )
+
+    @staticmethod
+    def _build_run_summary(run: WorkspaceRun) -> WorkspaceRunSummary:
+        return WorkspaceRunSummary(
+            id=run.id,
+            flow_id=run.flow_id,
+            session_id=run.session_id,
+            trace_id=run.trace_id,
+            title=run.title or "Untitled run",
+            status=run.status,
+            tenant_id=run.tenant_id,
+            environment=run.environment,
+            scope=run.scope,
+            created_by=run.created_by,
+            parent_run_id=run.parent_run_id,
+            created_at=run.created_at,
+            updated_at=run.updated_at,
+            started_at=run.started_at,
+            completed_at=run.completed_at,
+            failed_at=run.failed_at,
+        )
+
+    @staticmethod
+    def _parse_status_filter(status: str | None) -> list[WorkspaceRunStatus]:
+        """Parse comma-separated enum statuses and frontend aliases into run statuses."""
+        if not status:
+            return []
+        aliases = {
+            "active": [WorkspaceRunStatus.RUNNING],
+            "pending": [WorkspaceRunStatus.PENDING, WorkspaceRunStatus.BLOCKED],
+            "failed": [WorkspaceRunStatus.FAILED],
+        }
+        statuses: list[WorkspaceRunStatus] = []
+        invalid: list[str] = []
+        for raw_value in status.split(","):
+            value = raw_value.strip()
+            if not value:
+                continue
+            normalized_value = value.lower()
+            if normalized_value == "all":
+                return []
+            if normalized_value in aliases:
+                statuses.extend(aliases[normalized_value])
+                continue
+            try:
+                statuses.append(WorkspaceRunStatus(value.upper()))
+            except ValueError:
+                invalid.append(value)
+        if invalid:
+            allowed = ", ".join(member.value for member in WorkspaceRunStatus)
+            raise HTTPException(
+                status_code=422, detail=f"Invalid status filter: {', '.join(invalid)}. Allowed: {allowed}"
+            )
+        return statuses
+
+    @staticmethod
+    def _safe_metadata_updates(update_data: dict[str, Any]) -> dict[str, Any]:
+        """Return only mutable display flags allowed in workspace run metadata."""
+        safe_updates = {key: update_data[key] for key in ("scope_locked", "pinned") if key in update_data}
+        metadata = update_data.get("metadata")
+        if isinstance(metadata, dict):
+            safe_updates.update(
+                {key: metadata[key] for key in ("scope_locked", "scopeLocked", "pinned") if key in metadata}
+            )
+        return safe_updates
+
+    @staticmethod
+    def _derive_tenant_and_scope(current_user: User, payload: WorkspaceRunCreate) -> tuple[str | None, str | None]:
+        """Derive tenant/scope values from trusted server-side identity when available."""
+        tenant_id = next(
+            (
+                str(value)
+                for attr in _TRUSTED_TENANT_ID_ATTRS
+                if (value := getattr(current_user, attr, None)) is not None
+            ),
+            None,
+        )
+        scope = payload.scope if payload.scope == "user" else "user"
+        return tenant_id, scope
+
+    @staticmethod
+    def _user_sender_name(current_user: User) -> str:
+        """Return the best available human-readable name for a message sender."""
+        for attr in ("name", "full_name", "username"):
+            value = getattr(current_user, attr, None)
+            if isinstance(value, str) and value.strip():
+                return value.strip()
+        return "User"
+
+    @staticmethod
+    def _workspace_message_session_metadata(
+        *,
+        run: WorkspaceRun,
+        current_user: User,
+        evidence_scope_id: UUID | None = None,
+    ) -> dict[str, str]:
+        """Build workspace-safe metadata linking the message to trusted server-side context."""
+        return {
+            "workspace_run_id": str(run.id),
+            "user_id": str(current_user.id),
+            **({"evidence_scope_id": str(evidence_scope_id)} if evidence_scope_id else {}),
+        }
+
+    @staticmethod
+    def _build_workspace_message(
+        *,
+        current_user: User,
+        run: WorkspaceRun,
+        text: str,
+        files: list[str] | None = None,
+        evidence_scope_id: UUID | None = None,
+    ) -> MessageTable:
+        """Build a MessageTable row using the workspace message persistence contract."""
+        if not run.session_id:
+            run.session_id = WorkspaceRunService._make_session_id(run.id)
+        return MessageTable(
+            text=text,
+            sender="User",
+            sender_name=WorkspaceRunService._user_sender_name(current_user),
+            session_id=run.session_id,
+            flow_id=run.flow_id,
+            files=files or [],
+            content_blocks=[],
+            category="message",
+            session_metadata=WorkspaceRunService._workspace_message_session_metadata(
+                run=run,
+                current_user=current_user,
+                evidence_scope_id=evidence_scope_id,
+            ),
+        )
+
+    @staticmethod
+    async def _create_initial_message(
+        session: AsyncSession,
+        current_user: User,
+        flow_id: UUID,
+        run: WorkspaceRun,
+        initial_message: str,
+    ) -> None:
+        """Persist an initial workspace message through the existing MessageTable write helper."""
+        message = WorkspaceRunService._build_workspace_message(
+            current_user=current_user,
+            run=run,
+            text=initial_message,
+        )
+        message.flow_id = flow_id
+        await aadd_messagetables([message], session)
+
+    @staticmethod
+    async def list_runs(
+        session: AsyncSession,
+        current_user: User,
+        flow_id: UUID,
+        q: str | None = None,
+        status: str | None = None,
+        limit: int = 20,
+        cursor: str | None = None,
+    ) -> WorkspaceRunListResponse:
+        """Return a cursor-paginated list of runs for a flow owned by the current user."""
+        await WorkspaceRunService._verify_flow_access(session, current_user, flow_id)
+
+        stmt = (
+            select(WorkspaceRun)
+            .where(WorkspaceRun.flow_id == flow_id)
+            .where(WorkspaceRun.created_by == current_user.id)
+        )
+        if q:
+            query = f"%{q}%"
+            stmt = stmt.where(
+                or_(
+                    col(WorkspaceRun.title).ilike(query),
+                    col(WorkspaceRun.metadata_json)["agent_name"].as_string().ilike(query),
+                    col(WorkspaceRun.metadata_json)["agentName"].as_string().ilike(query),
+                )
+            )
+        statuses = WorkspaceRunService._parse_status_filter(status)
+        if statuses:
+            stmt = stmt.where(col(WorkspaceRun.status).in_(statuses))
+        if cursor:
+            cursor_created_at, cursor_id = _decode_run_cursor(cursor)
+            cursor_created_at = WorkspaceRunService._normalize_datetime(cursor_created_at)
+            stmt = stmt.where(
+                or_(
+                    WorkspaceRun.created_at < cursor_created_at,
+                    (WorkspaceRun.created_at == cursor_created_at) & (col(WorkspaceRun.id) < cursor_id),
+                )
+            )
+
+        runs = (
+            await session.exec(
+                stmt.order_by(col(WorkspaceRun.created_at).desc(), col(WorkspaceRun.id).desc()).limit(limit + 1)
+            )
+        ).all()
+        page = list(runs[:limit])
+        next_cursor = _encode_run_cursor(page[-1]) if len(runs) > limit and page else None
+        return WorkspaceRunListResponse(
+            items=[WorkspaceRunService._build_run_list_item(run) for run in page],
+            next_cursor=next_cursor,
+        )
+
+    @staticmethod
+    async def create_run(
+        session: AsyncSession,
+        current_user: User,
+        flow_id: UUID,
+        payload: WorkspaceRunCreate,
+    ) -> WorkspaceRunSummary:
+        """Create a workspace run for a flow owned by the current user."""
+        await WorkspaceRunService._verify_flow_access(session, current_user, flow_id)
+        now = datetime.now(timezone.utc)
+        run_id = uuid4()
+        tenant_id, scope = WorkspaceRunService._derive_tenant_and_scope(current_user, payload)
+        run = WorkspaceRun(
+            id=run_id,
+            flow_id=flow_id,
+            title=payload.title,
+            status=WorkspaceRunStatus.PENDING,
+            tenant_id=tenant_id,
+            environment=payload.environment,
+            scope=scope,
+            created_by=current_user.id,
+            session_id=WorkspaceRunService._make_session_id(run_id),
+            created_at=now,
+            updated_at=now,
+            metadata_json=None,
+        )
+        session.add(run)
+        await session.flush()
+        if payload.initial_message:
+            await WorkspaceRunService._create_initial_message(
+                session, current_user, flow_id, run, payload.initial_message
+            )
+        else:
+            await session.commit()
+        await session.refresh(run)
+        return WorkspaceRunService._build_run_summary(run)
+
+    @staticmethod
+    def _can_copy_evidence_scope(current_user: User, source_run: WorkspaceRun) -> bool:  # noqa: ARG004
+        """Return whether evidence may be copied from an owned source run."""
+        return True
+
+    @staticmethod
+    def _can_copy_memory_scope(current_user: User, source_run: WorkspaceRun) -> bool:  # noqa: ARG004
+        """Return whether memory values may be copied from an owned source run."""
+        return True
+
+    @staticmethod
+    def _can_copy_tool_choices(current_user: User, source_run: WorkspaceRun) -> bool:  # noqa: ARG004
+        """Return whether tool choices may be copied from an owned source run."""
+        return True
+
+    @staticmethod
+    def _require_branch_copy_permission(*, allowed: bool, resource: str) -> None:
+        """Reject a restricted branch copy without persisting a partially copied child run."""
+        if not allowed:
+            raise HTTPException(status_code=403, detail=f"Copying {resource} is not permitted")
+
+    @staticmethod
+    async def _verify_branch_boundary_message(
+        session: AsyncSession, source_run: WorkspaceRun, from_message_id: UUID | None
+    ) -> None:
+        """Validate that a branch boundary message belongs to the source run conversation."""
+        if from_message_id is None:
+            return
+        message = (
+            await session.exec(
+                select(MessageTable)
+                .where(MessageTable.id == from_message_id)
+                .where(MessageTable.flow_id == source_run.flow_id)
+                .where(MessageTable.session_id == source_run.session_id)
+            )
+        ).first()
+        if message is None:
+            raise _run_not_found()
+
+    @staticmethod
+    async def branch_run(
+        session: AsyncSession,
+        current_user: User,
+        source_run_id: UUID,
+        payload: WorkspaceRunBranchCreate,
+    ) -> WorkspaceRunSummary:
+        """Create a child run from an owned source without mutating the source record."""
+        source_run = await WorkspaceRunService.verify_owned_run_access(session, current_user, source_run_id)
+        await WorkspaceRunService._verify_branch_boundary_message(session, source_run, payload.from_message_id)
+
+        if payload.copy_evidence_scope:
+            WorkspaceRunService._require_branch_copy_permission(
+                allowed=WorkspaceRunService._can_copy_evidence_scope(current_user, source_run),
+                resource="evidence scope",
+            )
+        if payload.copy_memory_scope:
+            WorkspaceRunService._require_branch_copy_permission(
+                allowed=WorkspaceRunService._can_copy_memory_scope(current_user, source_run),
+                resource="memory scope",
+            )
+        if payload.copy_tool_choices:
+            WorkspaceRunService._require_branch_copy_permission(
+                allowed=WorkspaceRunService._can_copy_tool_choices(current_user, source_run),
+                resource="tool choices",
+            )
+
+        child_id = uuid4()
+        now = datetime.now(timezone.utc)
+        child_run = WorkspaceRun(
+            id=child_id,
+            flow_id=source_run.flow_id,
+            session_id=WorkspaceRunService._make_session_id(child_id),
+            title=payload.title,
+            status=WorkspaceRunStatus.PENDING,
+            tenant_id=source_run.tenant_id,
+            environment=source_run.environment,
+            scope=source_run.scope,
+            created_by=current_user.id,
+            parent_run_id=source_run.id,
+            created_at=now,
+            updated_at=now,
+            metadata_json=(
+                WorkspaceRunService._safe_metadata_updates({"metadata": source_run.metadata_json or {}}) or None
+            ),
+        )
+        session.add(child_run)
+        await session.flush()
+
+        copied_counts = {"evidence_sources": 0, "memory_entries": 0, "tool_choices": 0}
+        if payload.copy_evidence_scope:
+            evidence_sources = (
+                await session.exec(
+                    select(WorkspaceEvidenceSource).where(WorkspaceEvidenceSource.run_id == source_run.id)
+                )
+            ).all()
+            for source in evidence_sources:
+                session.add(
+                    WorkspaceEvidenceSource(
+                        run_id=child_run.id,
+                        name=source.name,
+                        source_type=source.source_type,
+                        freshness=source.freshness,
+                        confidence=source.confidence,
+                        metadata_json=WorkspaceRunService._safe_evidence_metadata(source.metadata_json) or None,
+                    )
+                )
+            copied_counts["evidence_sources"] = len(evidence_sources)
+
+        if payload.copy_memory_scope:
+            memory_entries = (
+                await session.exec(select(WorkspaceMemoryEntry).where(WorkspaceMemoryEntry.run_id == source_run.id))
+            ).all()
+            for entry in memory_entries:
+                session.add(
+                    WorkspaceMemoryEntry(
+                        run_id=child_run.id,
+                        scope=entry.scope,
+                        key=entry.key,
+                        value=entry.value,
+                        operation=entry.operation,
+                        rollback_allowed=entry.rollback_allowed,
+                        trace_event_id=entry.trace_event_id,
+                        rolled_back_entry_id=entry.rolled_back_entry_id,
+                        reason=entry.reason,
+                        expires_at=entry.expires_at,
+                        metadata_json=entry.metadata_json,
+                    )
+                )
+            copied_counts["memory_entries"] = len(memory_entries)
+
+        if payload.copy_tool_choices:
+            tool_choices = (
+                await session.exec(select(WorkspaceToolChoice).where(WorkspaceToolChoice.run_id == source_run.id))
+            ).all()
+            for choice in tool_choices:
+                session.add(
+                    WorkspaceToolChoice(
+                        run_id=child_run.id,
+                        name=choice.name,
+                        reason=choice.reason,
+                        score=choice.score,
+                        selected=choice.selected,
+                    )
+                )
+            copied_counts["tool_choices"] = len(tool_choices)
+
+        audit_payload = redact_workspace_event_payload(
+            {
+                "source_run_id": str(source_run.id),
+                "child_run_id": str(child_run.id),
+                "from_message_id": str(payload.from_message_id) if payload.from_message_id else None,
+                "copied": copied_counts,
+            }
+        )
+        session.add(
+            WorkspaceRunEvent(
+                run_id=source_run.id,
+                sequence=await WorkspaceRunService._next_event_sequence(session, source_run.id),
+                event_type="run.branched",
+                actor="user",
+                summary="Created child run from source run",
+                payload_json=audit_payload,
+            )
+        )
+        session.add(
+            WorkspaceRunEvent(
+                run_id=child_run.id,
+                sequence=await WorkspaceRunService._next_event_sequence(session, child_run.id),
+                event_type="run.branch.created",
+                actor="user",
+                summary="Created as branch of source run",
+                payload_json=audit_payload,
+            )
+        )
+
+        if payload.initial_message:
+            await WorkspaceRunService._create_initial_message(
+                session, current_user, child_run.flow_id, child_run, payload.initial_message
+            )
+        else:
+            await session.commit()
+        await session.refresh(child_run)
+        return WorkspaceRunService._build_run_summary(child_run)
+
+    @staticmethod
+    async def update_run(
+        session: AsyncSession,
+        current_user: User,
+        run_id: UUID,
+        payload: WorkspaceRunUpdate,
+    ) -> WorkspaceRunSummary:
+        """Update safe display fields for a workspace run after verifying ownership."""
+        run = await WorkspaceRunService._verify_run_access(session, current_user, run_id, require_run_ownership=True)
+        update_data = payload.model_dump(exclude_unset=True)
+
+        if "title" in update_data:
+            run.title = update_data["title"]
+
+        metadata_updates = WorkspaceRunService._safe_metadata_updates(update_data)
+        if metadata_updates:
+            run.metadata_json = {**(run.metadata_json or {}), **metadata_updates}
+
+        run.updated_at = datetime.now(timezone.utc)
+        session.add(run)
+        await session.commit()
+        await session.refresh(run)
+        return WorkspaceRunService._build_run_summary(run)
+
+    @staticmethod
+    async def get_run_detail(session: AsyncSession, current_user: User, run_id: UUID) -> WorkspaceRunDetail:
+        """Return a run detail payload after verifying flow and run ownership."""
+        run = await WorkspaceRunService._verify_run_access(session, current_user, run_id, require_run_ownership=True)
+
+        stages = (
+            await session.exec(
+                select(WorkspaceRunStage)
+                .where(WorkspaceRunStage.run_id == run_id)
+                .order_by(WorkspaceRunStage.position, WorkspaceRunStage.started_at)
+            )
+        ).all()
+        tool_choices = (
+            await session.exec(
+                select(WorkspaceToolChoice)
+                .where(WorkspaceToolChoice.run_id == run_id)
+                .order_by(col(WorkspaceToolChoice.created_at).desc())
+            )
+        ).all()
+        events = (
+            await session.exec(
+                select(WorkspaceRunEvent)
+                .where(WorkspaceRunEvent.run_id == run_id)
+                .order_by(WorkspaceRunEvent.sequence, WorkspaceRunEvent.created_at)
+            )
+        ).all()
+        guardrail_checks = (
+            await session.exec(
+                select(WorkspaceGuardrailCheck)
+                .where(WorkspaceGuardrailCheck.run_id == run_id)
+                .order_by(WorkspaceGuardrailCheck.created_at)
+            )
+        ).all()
+        guardrail_events = (
+            await session.exec(
+                select(WorkspaceGuardrailEvent)
+                .where(WorkspaceGuardrailEvent.run_id == run_id)
+                .order_by(WorkspaceGuardrailEvent.created_at)
+            )
+        ).all()
+        evidence_sources = (
+            await session.exec(
+                select(WorkspaceEvidenceSource)
+                .where(WorkspaceEvidenceSource.run_id == run_id)
+                .order_by(WorkspaceEvidenceSource.created_at)
+            )
+        ).all()
+        approval_requests = (
+            await session.exec(
+                select(WorkspaceApprovalRequest)
+                .where(WorkspaceApprovalRequest.run_id == run_id)
+                .order_by(col(WorkspaceApprovalRequest.created_at).desc())
+            )
+        ).all()
+        memory_entries = (
+            await session.exec(
+                select(WorkspaceMemoryEntry)
+                .where(WorkspaceMemoryEntry.run_id == run_id)
+                .order_by(col(WorkspaceMemoryEntry.created_at).desc())
+            )
+        ).all()
+        metrics = (
+            await session.exec(
+                select(WorkspaceOpsMetric)
+                .where(WorkspaceOpsMetric.run_id == run_id)
+                .order_by(col(WorkspaceOpsMetric.recorded_at).desc())
+            )
+        ).all()
+
+        message_summary = None
+        if run.session_id:
+            message_summary = await WorkspaceRunService._get_message_summary(
+                session=session,
+                flow_id=run.flow_id,
+                session_id=run.session_id,
+            )
+
+        trace_summary = None
+        trace = {}
+        if run.trace_id:
+            trace_summary = WorkspaceTraceSummary(trace_id=run.trace_id, has_trace=True)
+            trace = trace_summary.model_dump(mode="json", by_alias=True)
+
+        return WorkspaceRunDetail(
+            id=run.id,
+            flow_id=run.flow_id,
+            session_id=run.session_id,
+            trace_id=run.trace_id,
+            title=run.title or "Untitled run",
+            status=run.status,
+            tenant_id=run.tenant_id,
+            environment=run.environment,
+            scope=run.scope,
+            created_by=run.created_by,
+            parent_run_id=run.parent_run_id,
+            created_at=run.created_at,
+            updated_at=run.updated_at,
+            started_at=run.started_at,
+            completed_at=run.completed_at,
+            failed_at=run.failed_at,
+            display=WorkspaceRunService._build_display_info(run, stages, approval_requests, metrics, events),
+            run_display_id=WorkspaceRunService._format_run_display_id(run.id),
+            agent_name=WorkspaceRunService._metadata_text(run.metadata_json, "agent_name", "agentName"),
+            agent_path=WorkspaceRunService._metadata_text(run.metadata_json, "agent_path", "agentPath"),
+            tenant=run.tenant_id or "—",
+            initiated_by=str(run.created_by) if run.created_by else "—",
+            current_step=WorkspaceRunService._current_step(stages),
+            total_steps=len(stages),
+            plan=[
+                WorkspaceRunPlanStep(id=stage.id, index=stage.position, label=stage.label, status=stage.status)
+                for stage in stages
+            ],
+            approval=WorkspaceRunService._build_approval(approval_requests),
+            uncertainty=WorkspaceRunService._metadata_dict(run.metadata_json, "uncertainty"),
+            evidence=WorkspaceRunService._metadata_dict(run.metadata_json, "evidence"),
+            guardrails=WorkspaceRunService._build_guardrails(guardrail_checks),
+            trace=trace,
+            metadata_json={},
+            stages=[WorkspaceRunStageRead.model_validate(stage, from_attributes=True) for stage in stages],
+            tool_choices=[
+                WorkspaceToolChoiceRead.model_validate(choice, from_attributes=True) for choice in tool_choices
+            ],
+            metrics=[WorkspaceRunMetricRead.model_validate(metric, from_attributes=True) for metric in metrics],
+            events=[WorkspaceRunEventRead.model_validate(event, from_attributes=True) for event in events],
+            guardrail_checks=[
+                WorkspaceGuardrailCheckRead.model_validate(check, from_attributes=True) for check in guardrail_checks
+            ],
+            guardrail_events=[
+                WorkspaceGuardrailEventRead.model_validate(event, from_attributes=True) for event in guardrail_events
+            ],
+            evidence_sources=[
+                WorkspaceEvidenceSourceRead.model_validate(source, from_attributes=True) for source in evidence_sources
+            ],
+            approval_requests=[
+                WorkspaceApprovalRequestRead.model_validate(request, from_attributes=True)
+                for request in approval_requests
+            ],
+            memory_entries=[
+                WorkspaceMemoryEntryRead.model_validate(entry, from_attributes=True) for entry in memory_entries
+            ],
+            trace_events=WorkspaceRunService._metadata_list(run.metadata_json, "trace_events", "traceEvents"),
+            memory_ledger=WorkspaceRunService._metadata_list(run.metadata_json, "memory_ledger", "memoryLedger"),
+            ops_eval_metrics=WorkspaceRunService._metadata_list(
+                run.metadata_json, "ops_eval_metrics", "opsEvalMetrics"
+            ),
+            latency_samples=WorkspaceRunService._metadata_list(run.metadata_json, "latency_samples", "latencySamples"),
+            stage_summary=WorkspaceRunService._build_stage_summary(stages),
+            message_summary=message_summary,
+            trace_summary=trace_summary,
+        )
+
+    @staticmethod
+    def _parse_optional_csv_filter(value: str | None) -> set[str]:
+        if not value:
+            return set()
+        return {entry.strip().lower() for entry in value.split(",") if entry.strip()}
+
+    @staticmethod
+    def _event_payload_level(event: WorkspaceRunEvent) -> str | None:
+        payload = event.payload_json or {}
+        level = payload.get("level") if isinstance(payload, dict) else None
+        return str(level) if level is not None else None
+
+    @staticmethod
+    def _build_event_list_item(event: WorkspaceRunEvent) -> WorkspaceRunEventItem:
+        return WorkspaceRunEventItem(
+            id=event.id,
+            run_id=event.run_id,
+            sequence=event.sequence,
+            event_type=event.event_type,
+            actor=event.actor,
+            summary=event.summary,
+            level=WorkspaceRunService._event_payload_level(event),
+            payload=redact_workspace_event_payload(event.payload_json or {}),
+            created_at=event.created_at,
+        )
+
+    @staticmethod
+    async def list_run_events(
+        session: AsyncSession,
+        current_user: User,
+        run_id: UUID,
+        level: str | None = None,
+        event_type: str | None = None,
+        limit: int = _DEFAULT_EVENT_LIST_LIMIT,
+        cursor: str | None = None,
+    ) -> WorkspaceRunEventListResponse:
+        """Return paginated, redacted events for a workspace run owned by the current user."""
+        await WorkspaceRunService._verify_run_access(session, current_user, run_id, require_run_ownership=True)
+        normalized_limit = min(max(1, limit), _MAX_WORKSPACE_LIST_LIMIT)
+        event_types = WorkspaceRunService._parse_optional_csv_filter(event_type)
+        levels = WorkspaceRunService._parse_optional_csv_filter(level)
+
+        stmt = (
+            select(WorkspaceRunEvent)
+            .where(WorkspaceRunEvent.run_id == run_id)
+            .order_by(WorkspaceRunEvent.created_at, WorkspaceRunEvent.sequence, WorkspaceRunEvent.id)
+        )
+        if event_types:
+            stmt = stmt.where(func.lower(WorkspaceRunEvent.event_type).in_(event_types))
+        if levels:
+            stmt = stmt.where(func.lower(WorkspaceRunEvent.payload_json["level"].as_string()).in_(levels))
+        if cursor:
+            sequence, created_at, event_id = _decode_event_cursor(cursor)
+            created_at = WorkspaceRunService._normalize_datetime(created_at)
+            stmt = stmt.where(
+                or_(
+                    WorkspaceRunEvent.created_at > created_at,
+                    (WorkspaceRunEvent.created_at == created_at) & (WorkspaceRunEvent.sequence > sequence),
+                    (WorkspaceRunEvent.created_at == created_at)
+                    & (WorkspaceRunEvent.sequence == sequence)
+                    & (WorkspaceRunEvent.id > event_id),
+                )
+            )
+
+        rows = (await session.exec(stmt.limit(normalized_limit + 1))).all()
+        items = rows[:normalized_limit]
+        next_cursor = _encode_event_cursor(items[-1]) if len(rows) > normalized_limit and items else None
+        return WorkspaceRunEventListResponse(
+            items=[WorkspaceRunService._build_event_list_item(event) for event in items],
+            next_cursor=next_cursor,
+        )
+
+    @staticmethod
+    def _empty_trace_response(trace_id: UUID | None = None) -> WorkspaceTraceResponse:
+        return WorkspaceTraceResponse(trace_id=trace_id, lanes=[], segments=[], raw_events=[], retry_groups=[])
+
+    @staticmethod
+    async def _workspace_trace_events(session: AsyncSession, run_id: UUID) -> list[WorkspaceRunEvent]:
+        return (
+            await session.exec(
+                select(WorkspaceRunEvent)
+                .where(WorkspaceRunEvent.run_id == run_id)
+                .order_by(WorkspaceRunEvent.created_at, WorkspaceRunEvent.sequence, WorkspaceRunEvent.id)
+            )
+        ).all()
+
+    @staticmethod
+    def _build_workspace_retry_groups(
+        segments: list[dict[str, Any]], raw_events: list[dict[str, Any]]
+    ) -> list[dict[str, Any]]:
+        grouped: dict[str, dict[str, Any]] = {}
+        for segment in segments:
+            metadata = segment.get("metadata") if isinstance(segment.get("metadata"), dict) else {}
+            group_id = metadata.get("retry_group_id") or metadata.get("retryGroupId") or metadata.get("retrygroupid")
+            if not group_id:
+                continue
+            group = grouped.setdefault(
+                str(group_id), {"id": str(group_id), "attempts": [], "event_ids": [], "segment_ids": []}
+            )
+            group["segment_ids"].append(segment["id"])
+            if metadata.get("attempt") is not None:
+                group["attempts"].append(metadata["attempt"])
+
+        for event in raw_events:
+            metadata = event.get("metadata") if isinstance(event.get("metadata"), dict) else {}
+            group_id = metadata.get("retry_group_id") or metadata.get("retryGroupId") or metadata.get("retrygroupid")
+            if not group_id:
+                continue
+            group = grouped.setdefault(
+                str(group_id), {"id": str(group_id), "attempts": [], "event_ids": [], "segment_ids": []}
+            )
+            group["event_ids"].append(event["id"])
+            if metadata.get("attempt") is not None:
+                group["attempts"].append(metadata["attempt"])
+
+        retry_groups = []
+        for group in grouped.values():
+            attempts = sorted({str(attempt) for attempt in group["attempts"]})
+            retry_groups.append(
+                {
+                    "id": group["id"],
+                    "attempt_count": len(attempts) or len(group["segment_ids"]) or len(group["event_ids"]),
+                    "attempts": attempts,
+                    "segment_ids": group["segment_ids"],
+                    "event_ids": group["event_ids"],
+                }
+            )
+        return sorted(retry_groups, key=lambda group: group["id"])
+
+    @staticmethod
+    async def get_run_trace(session: AsyncSession, current_user: User, run_id: UUID) -> WorkspaceTraceResponse:
+        """Return safe trace lanes, segments, events, and retry groups after verifying run ownership."""
+        run = await WorkspaceRunService._verify_run_access(session, current_user, run_id, require_run_ownership=True)
+        if not run.trace_id:
+            return WorkspaceRunService._empty_trace_response()
+
+        from langflow.services.database.models.traces.model import SpanTable, TraceTable
+
+        trace_stmt = select(TraceTable).where(TraceTable.id == run.trace_id).where(TraceTable.flow_id == run.flow_id)
+        trace = (await session.exec(trace_stmt)).first()
+        if trace is None:
+            return WorkspaceRunService._empty_trace_response(run.trace_id)
+
+        trace_events = await WorkspaceRunService._workspace_trace_events(session, run.id)
+        raw_events = map_transactions_to_workspace_events(trace_events)
+
+        spans = (
+            await session.exec(
+                select(SpanTable).where(SpanTable.trace_id == trace.id).order_by(SpanTable.start_time, SpanTable.id)
+            )
+        ).all()
+        lanes = map_trace_to_workspace_lanes(spans)
+        segments = map_trace_to_workspace_segments(spans)
+        return WorkspaceTraceResponse(
+            trace_id=trace.id,
+            lanes=lanes,
+            segments=segments,
+            raw_events=raw_events,
+            retry_groups=WorkspaceRunService._build_workspace_retry_groups(segments, raw_events),
+        )
+
+    @staticmethod
+    async def get_run_trace_summary(
+        session: AsyncSession, current_user: User, run_id: UUID
+    ) -> WorkspaceTraceSummaryResponse:
+        """Return a compact, payload-free trace summary for a workspace run owned by the current user."""
+        run = await WorkspaceRunService._verify_run_access(session, current_user, run_id, require_run_ownership=True)
+        replay_available = False
+        if run.trace_id:
+            from langflow.services.database.models.traces.model import TraceTable
+
+            trace_stmt = (
+                select(TraceTable.id).where(TraceTable.id == run.trace_id).where(TraceTable.flow_id == run.flow_id)
+            )
+            replay_available = (await session.exec(trace_stmt)).first() is not None
+
+        trace_events = await WorkspaceRunService._workspace_trace_events(session, run.id)
+        events = map_transactions_to_workspace_events(trace_events)
+        timeline = [
+            {
+                "sequence": event["sequence"],
+                "event_type": event["event_type"],
+                "actor": event["actor"],
+                "summary": event["summary"],
+                "created_at": event["created_at"],
+                "level": event["metadata"].get("level"),
+                "status": event["metadata"].get("status"),
+            }
+            for event in events[:_MAX_WORKSPACE_LIST_LIMIT]
+        ]
+        actors = [event["actor"] for event in events if event.get("actor")]
+        handoff = (
+            {"from": actors[-2], "to": actors[-1]}
+            if len(actors) >= _MIN_HANDOFF_ACTORS and actors[-2] != actors[-1]
+            else {}
+        )
+        return WorkspaceTraceSummaryResponse(
+            timeline=timeline,
+            handoff=handoff,
+            replay_available=replay_available,
+        )
+
+    @staticmethod
+    async def get_run_guardrails(
+        session: AsyncSession, current_user: User, run_id: UUID
+    ) -> WorkspaceRunGuardrailsResponse:
+        """Return guardrail checks and events for a workspace run owned by the current user."""
+        await WorkspaceRunService._verify_run_access(session, current_user, run_id, require_run_ownership=True)
+        checks = (
+            await session.exec(
+                select(WorkspaceGuardrailCheck)
+                .where(WorkspaceGuardrailCheck.run_id == run_id)
+                .order_by(WorkspaceGuardrailCheck.created_at)
+            )
+        ).all()
+        events = (
+            await session.exec(
+                select(WorkspaceGuardrailEvent)
+                .where(WorkspaceGuardrailEvent.run_id == run_id)
+                .order_by(WorkspaceGuardrailEvent.created_at)
+            )
+        ).all()
+        return WorkspaceRunGuardrailsResponse(
+            summary=WorkspaceRunService._build_guardrails(checks),
+            checks=[WorkspaceGuardrailCheckRead.model_validate(check, from_attributes=True) for check in checks],
+            events=[WorkspaceGuardrailEventRead.model_validate(event, from_attributes=True) for event in events],
+        )
+
+    @staticmethod
+    def _server_tenant_id(current_user: User) -> str | None:
+        """Return the trusted tenant identifier from server-side user state."""
+        return next(
+            (
+                str(value)
+                for attr in _TRUSTED_TENANT_ID_ATTRS
+                if (value := getattr(current_user, attr, None)) is not None
+            ),
+            None,
+        )
+
+    @staticmethod
+    def _identity_values_from_attrs(current_user: User, attrs: tuple[str, ...]) -> set[str]:
+        """Return normalized role/permission values from server-attached user identity attributes."""
+        values: set[str] = set()
+        for attr in attrs:
+            value = getattr(current_user, attr, None)
+            if value is None:
+                continue
+            if isinstance(value, str):
+                values.update(item.strip().lower() for item in value.replace(",", " ").split() if item.strip())
+                continue
+            if isinstance(value, dict):
+                values.update(str(key).strip().lower() for key, enabled in value.items() if enabled)
+                values.update(
+                    str(item).strip().lower() for item in value.values() if isinstance(item, str) and item.strip()
+                )
+                continue
+            if isinstance(value, list | tuple | set | frozenset):
+                values.update(str(item).strip().lower() for item in value if str(item).strip())
+                continue
+            values.add(str(value).strip().lower())
+        return values
+
+    @staticmethod
+    def _has_tenant_memory_capability(current_user: User, *, permissions: set[str], flags: tuple[str, ...]) -> bool:
+        """Return whether the server identity grants elevated tenant-memory authority."""
+        if getattr(current_user, "is_superuser", False):
+            return True
+        if any(bool(getattr(current_user, flag, False)) for flag in flags):
+            return True
+        roles = WorkspaceRunService._identity_values_from_attrs(current_user, _TENANT_MEMORY_ROLE_ATTRS)
+        if roles & _TENANT_MEMORY_ELEVATED_ROLES:
+            return True
+        user_permissions = WorkspaceRunService._identity_values_from_attrs(
+            current_user, _TENANT_MEMORY_PERMISSION_ATTRS
+        )
+        return bool(user_permissions & permissions)
+
+    @staticmethod
+    def _run_is_owned_by_user(current_user: User, run: WorkspaceRun) -> bool:
+        """Return whether the run was created by the current authenticated user."""
+        return run.created_by is not None and str(run.created_by) == str(current_user.id)
+
+    @staticmethod
+    def _scope_is_tenant(scope: str | None) -> bool:
+        """Return whether a memory scope is tenant-scoped."""
+        return (scope or "").strip().lower() == _TENANT_MEMORY_SCOPE
+
+    @staticmethod
+    def _tenant_matches_run(current_user: User, run: WorkspaceRun) -> bool:
+        """Return whether trusted server-side tenant identity matches the run tenant."""
+        if getattr(current_user, "is_superuser", False):
+            return True
+        server_tenant_id = WorkspaceRunService._server_tenant_id(current_user)
+        return bool(run.tenant_id and server_tenant_id and server_tenant_id == run.tenant_id)
+
+    @staticmethod
+    def _can_access_tenant_memory_scope(
+        current_user: User, run: WorkspaceRun, *, permissions: set[str], flags: tuple[str, ...]
+    ) -> bool:
+        """Return whether tenant-scoped memory is visible for this trusted identity."""
+        return WorkspaceRunService._tenant_matches_run(
+            current_user, run
+        ) and WorkspaceRunService._has_tenant_memory_capability(current_user, permissions=permissions, flags=flags)
+
+    @staticmethod
+    def _tenant_filter_is_allowed(current_user: User, tenant_id: str | None) -> bool:
+        """Validate client tenant filters against server-side user permissions."""
+        if tenant_id is None or getattr(current_user, "is_superuser", False):
+            return True
+        server_tenant_id = WorkspaceRunService._server_tenant_id(current_user)
+        return server_tenant_id is None or tenant_id == server_tenant_id
+
+    @staticmethod
+    def _safe_evidence_metadata(metadata: dict[str, Any] | None) -> dict[str, Any]:
+        """Return evidence metadata that is safe for API clients."""
+        return _safe_trace_metadata(metadata, _SAFE_EVIDENCE_METADATA_KEYS)
+
+    @staticmethod
+    def _can_view_evidence_source_name(current_user: User, source: WorkspaceEvidenceSource) -> bool:
+        """Apply a server-side allowlist/permission rule before exposing source names."""
+        if getattr(current_user, "is_superuser", False):
+            return True
+
+        metadata = source.metadata_json or {}
+        restricted = bool(
+            metadata.get("restricted") or metadata.get("restricted_name") or metadata.get("name_restricted")
+        )
+        visibility = str(metadata.get("visibility") or metadata.get("access") or "").strip().lower()
+        if restricted or visibility in {"restricted", "private", "confidential"}:
+            return False
+        return source.source_type.strip().lower() in _PUBLIC_EVIDENCE_SOURCE_TYPES
+
+    @staticmethod
+    def _build_evidence_source_item(current_user: User, source: WorkspaceEvidenceSource) -> WorkspaceEvidenceSourceItem:
+        name_is_visible = WorkspaceRunService._can_view_evidence_source_name(current_user, source)
+        return WorkspaceEvidenceSourceItem(
+            id=source.id,
+            run_id=source.run_id,
+            name=source.name if name_is_visible else _EVIDENCE_REDACTED_NAME,
+            name_redacted=not name_is_visible,
+            source_type=source.source_type,
+            confidence=source.confidence,
+            freshness=source.freshness,
+            metadata=WorkspaceRunService._safe_evidence_metadata(source.metadata_json),
+            created_at=source.created_at,
+        )
+
+    @staticmethod
+    def _derive_evidence_freshness(sources: list[WorkspaceEvidenceSource]) -> str | None:
+        for source in sources:
+            if source.freshness:
+                return source.freshness
+        return None
+
+    @staticmethod
+    def _derive_evidence_confidence(sources: list[WorkspaceEvidenceSource]) -> float | None:
+        confidence_values = [source.confidence for source in sources if source.confidence is not None]
+        if not confidence_values:
+            return None
+        return max(confidence_values)
+
+    @staticmethod
+    async def get_run_evidence(session: AsyncSession, current_user: User, run_id: UUID) -> WorkspaceRunEvidenceResponse:
+        """Return evidence summary and sources for a workspace run owned by the current user."""
+        run = await WorkspaceRunService._verify_run_access(session, current_user, run_id, require_run_ownership=True)
+        sources = list(
+            (
+                await session.exec(
+                    select(WorkspaceEvidenceSource)
+                    .where(WorkspaceEvidenceSource.run_id == run.id)
+                    .order_by(WorkspaceEvidenceSource.created_at)
+                )
+            ).all()
+        )
+        evidence_sources = [WorkspaceRunService._build_evidence_source_item(current_user, source) for source in sources]
+        return WorkspaceRunEvidenceResponse(
+            summary=WorkspaceRunService._metadata_dict(run.metadata_json, "evidence"),
+            evidence_sources=evidence_sources,
+            sources=evidence_sources,
+            confidence=WorkspaceRunService._derive_evidence_confidence(sources),
+            freshness=WorkspaceRunService._derive_evidence_freshness(sources),
+        )
+
+    @staticmethod
+    async def list_evidence_scopes(
+        session: AsyncSession, current_user: User, flow_id: UUID | None = None, tenant_id: str | None = None
+    ) -> WorkspaceEvidenceScopeListResponse:
+        """Return server-authorized evidence scopes for owned flows.
+
+        A client-provided tenant filter can only narrow results after the
+        current user's server-side tenant permissions are checked.
+        """
+        if flow_id is not None:
+            await WorkspaceRunService._verify_flow_access(session, current_user, flow_id)
+        if not WorkspaceRunService._tenant_filter_is_allowed(current_user, tenant_id):
+            return WorkspaceEvidenceScopeListResponse(items=[])
+
+        server_tenant_id = WorkspaceRunService._server_tenant_id(current_user)
+        effective_tenant_id = tenant_id if tenant_id is not None else server_tenant_id
+
+        scope_counts: dict[tuple[str, str | None], int] = {}
+        persisted_stmt = select(WorkspaceEvidenceScope).join(Flow, WorkspaceEvidenceScope.flow_id == Flow.id)
+        if flow_id is not None:
+            persisted_stmt = persisted_stmt.where(WorkspaceEvidenceScope.flow_id == flow_id)
+        if not getattr(current_user, "is_superuser", False):
+            persisted_stmt = persisted_stmt.where(
+                Flow.user_id == current_user.id,
+                or_(WorkspaceEvidenceScope.user_id == current_user.id, WorkspaceEvidenceScope.user_id.is_(None)),
+            )
+        if effective_tenant_id is not None:
+            persisted_stmt = persisted_stmt.where(WorkspaceEvidenceScope.tenant_id == effective_tenant_id)
+        persisted_scopes = (await session.exec(persisted_stmt.order_by(WorkspaceEvidenceScope.scope))).all()
+        for scope in persisted_scopes:
+            if scope.scope:
+                scope_counts.setdefault((scope.scope, scope.tenant_id), 0)
+
+        run_stmt = select(WorkspaceRun.scope, WorkspaceRun.tenant_id, func.count(WorkspaceRun.id)).join(
+            Flow, WorkspaceRun.flow_id == Flow.id
+        )
+        if flow_id is not None:
+            run_stmt = run_stmt.where(WorkspaceRun.flow_id == flow_id)
+        if not getattr(current_user, "is_superuser", False):
+            run_stmt = run_stmt.where(Flow.user_id == current_user.id, WorkspaceRun.created_by == current_user.id)
+        if effective_tenant_id is not None:
+            run_stmt = run_stmt.where(WorkspaceRun.tenant_id == effective_tenant_id)
+        run_stmt = run_stmt.where(WorkspaceRun.scope.is_not(None)).group_by(WorkspaceRun.scope, WorkspaceRun.tenant_id)
+        rows = (await session.exec(run_stmt)).all()
+        for scope, row_tenant_id, count in rows:
+            if scope:
+                key = (scope, row_tenant_id)
+                scope_counts[key] = scope_counts.get(key, 0) + int(count)
+
+        return WorkspaceEvidenceScopeListResponse(
+            items=[
+                WorkspaceEvidenceScopeRead(scope=scope, tenant_id=row_tenant_id, run_count=count)
+                for (scope, row_tenant_id), count in sorted(scope_counts.items())
+            ]
+        )
+
+    @staticmethod
+    def _derive_message_actor(sender: str, sender_name: str) -> str:
+        """Map legacy MessageTable sender fields to the workspace frontend actor contract."""
+        sender_values = {sender.strip().lower(), sender_name.strip().lower()}
+        if sender_values & {"tool", "function"}:
+            return "tool"
+        if sender_values & {"user", "human"}:
+            return "user"
+        return "assistant"
+
+    @staticmethod
+    def _build_message_read(message: MessageTable) -> WorkspaceRunMessageRead:
+        """Return a frontend-compatible message record for a workspace run."""
+        return WorkspaceRunMessageRead(
+            id=message.id,
+            flow_id=message.flow_id,
+            session_id=message.session_id,
+            sender=message.sender,
+            sender_name=message.sender_name,
+            actor=WorkspaceRunService._derive_message_actor(message.sender, message.sender_name),
+            text=message.text,
+            files=message.files or [],
+            error=message.error,
+            edit=message.edit,
+            category=message.category,
+            timestamp=message.timestamp,
+            content_blocks=WorkspaceRunService._sanitize_public_metadata(message.content_blocks or []),
+            session_metadata=WorkspaceRunService._sanitize_public_metadata(message.session_metadata),
+        )
+
+    @staticmethod
+    def _build_attachment_read(attachment: WorkspaceRunAttachment) -> WorkspaceRunAttachmentRead:
+        metadata = attachment.metadata_json or {}
+        size_bytes = metadata.get("size_bytes")
+        return WorkspaceRunAttachmentRead(
+            id=attachment.id,
+            filename=attachment.name,
+            mime_type=attachment.content_type,
+            size_bytes=int(size_bytes) if isinstance(size_bytes, int | float | str) else 0,
+            created_at=attachment.created_at,
+        )
+
+    @staticmethod
+    async def list_run_messages(
+        session: AsyncSession,
+        current_user: User,
+        run_id: UUID,
+        order_by: str | None = "timestamp",
+        limit: int | None = _DEFAULT_MESSAGE_LIST_LIMIT,
+        cursor: str | None = None,
+    ) -> WorkspaceRunMessageListResponse:
+        """Return cursor-paginated messages for an accessible workspace run."""
+        run = await WorkspaceRunService._verify_run_access(session, current_user, run_id, require_run_ownership=True)
+        if not run.session_id:
+            return WorkspaceRunMessageListResponse(items=[], next_cursor=None)
+
+        if (order_by or "timestamp") != "timestamp":
+            raise HTTPException(status_code=422, detail="Invalid order_by value. Allowed: timestamp")
+
+        page_limit = _DEFAULT_MESSAGE_LIST_LIMIT if limit is None else min(limit, _MAX_WORKSPACE_LIST_LIMIT)
+        if page_limit < 1:
+            raise HTTPException(status_code=422, detail="limit must be greater than or equal to 1")
+
+        stmt = (
+            select(MessageTable)
+            .where(MessageTable.flow_id == run.flow_id)
+            .where(MessageTable.session_id == run.session_id)
+        )
+        if cursor:
+            cursor_timestamp, cursor_id = _decode_message_cursor(cursor)
+            cursor_timestamp = WorkspaceRunService._normalize_datetime(cursor_timestamp)
+            stmt = stmt.where(
+                or_(
+                    MessageTable.timestamp > cursor_timestamp,
+                    (MessageTable.timestamp == cursor_timestamp) & (col(MessageTable.id) > cursor_id),
+                )
+            )
+
+        messages = (
+            await session.exec(
+                stmt.order_by(col(MessageTable.timestamp).asc(), col(MessageTable.id).asc()).limit(page_limit + 1)
+            )
+        ).all()
+        page = list(messages[:page_limit])
+        next_cursor = _encode_message_cursor(page[-1]) if len(messages) > page_limit and page else None
+        return WorkspaceRunMessageListResponse(
+            items=[WorkspaceRunService._build_message_read(message) for message in page],
+            next_cursor=next_cursor,
+        )
+
+    @staticmethod
+    async def _next_event_sequence(session: AsyncSession, run_id: UUID) -> int:
+        """Return the next append-only event sequence for a workspace run."""
+        result = await session.exec(
+            select(func.coalesce(func.max(WorkspaceRunEvent.sequence), 0)).where(WorkspaceRunEvent.run_id == run_id)
+        )
+        return int(result.one()) + 1
+
+    @staticmethod
+    def _can_export_trace(current_user: User, run: WorkspaceRun) -> bool:  # noqa: ARG004
+        """Return whether the current user may export sanitized trace summaries."""
+        return True
+
+    @staticmethod
+    def _can_export_evidence(current_user: User, run: WorkspaceRun) -> bool:  # noqa: ARG004
+        """Return whether the current user may export sanitized evidence references."""
+        return True
+
+    @staticmethod
+    def _can_export_memory(current_user: User, run: WorkspaceRun) -> bool:
+        """Return whether the current owner may export sanitized memory values for a run."""
+        if not WorkspaceRunService._run_is_owned_by_user(current_user, run):
+            return False
+
+        metadata = run.metadata_json or {}
+        export_policy = metadata.get("export") if isinstance(metadata.get("export"), dict) else {}
+        export_allowed = bool(
+            metadata.get("allow_memory_export")
+            or metadata.get("allowMemoryExport")
+            or export_policy.get("allow_memory")
+            or export_policy.get("allowMemory")
+        )
+        if not export_allowed:
+            return False
+
+        if not WorkspaceRunService._scope_is_tenant(run.scope):
+            return True
+
+        return WorkspaceRunService._can_access_tenant_memory_scope(
+            current_user,
+            run,
+            permissions=_TENANT_MEMORY_EXPORT_PERMISSIONS,
+            flags=_TENANT_MEMORY_EXPORT_FLAGS,
+        )
+
+    @staticmethod
+    def _can_export_ops(current_user: User, run: WorkspaceRun) -> bool:  # noqa: ARG004
+        """Return whether the current user may export sanitized ops metrics."""
+        return True
+
+    @staticmethod
+    def _build_export_message(message: MessageTable) -> WorkspaceRunExportMessage:
+        read = WorkspaceRunService._build_message_read(message)
+        return WorkspaceRunExportMessage(
+            id=read.id,
+            timestamp=read.timestamp,
+            actor=read.actor,
+            text=read.text,
+            error=read.error,
+            category=read.category,
+            content_blocks=read.content_blocks,
+        )
+
+    @staticmethod
+    def _build_export_memory_entry(
+        current_user: User, run: WorkspaceRun, entry: WorkspaceMemoryEntry
+    ) -> WorkspaceRunExportMemoryEntry:
+        ledger_entry = WorkspaceRunService._build_memory_ledger_entry(current_user, run, entry)
+        return WorkspaceRunExportMemoryEntry.model_validate(ledger_entry.model_dump())
+
+    @staticmethod
+    def _build_export_ops_metric(metric: WorkspaceOpsMetric) -> WorkspaceRunExportOpsMetric:
+        return WorkspaceRunExportOpsMetric(
+            id=metric.id,
+            name=metric.name,
+            value=metric.value,
+            unit=metric.unit,
+            status=metric.status,
+            recorded_at=metric.recorded_at,
+        )
+
+    @staticmethod
+    def _memory_scope_requires_tenant_permission(entry: WorkspaceMemoryEntry) -> bool:
+        """Return whether the memory row carries tenant-scoped data."""
+        return WorkspaceRunService._scope_is_tenant(entry.scope)
+
+    @staticmethod
+    def _can_read_memory_scope(current_user: User, run: WorkspaceRun, scope: str | None) -> bool:
+        """Return whether an owned run's memory scope is readable by this server identity."""
+        if not WorkspaceRunService._run_is_owned_by_user(current_user, run):
+            return False
+        if not WorkspaceRunService._scope_is_tenant(scope):
+            return True
+        return WorkspaceRunService._can_access_tenant_memory_scope(
+            current_user,
+            run,
+            permissions=_TENANT_MEMORY_READ_PERMISSIONS,
+            flags=_TENANT_MEMORY_READ_FLAGS,
+        )
+
+    @staticmethod
+    def _can_rollback_memory_scope(current_user: User, run: WorkspaceRun, entry: WorkspaceMemoryEntry) -> bool:
+        """Return whether an owned run's memory entry can be rolled back by this server identity."""
+        if not WorkspaceRunService._run_is_owned_by_user(current_user, run):
+            return False
+        if not WorkspaceRunService._can_read_memory_scope(current_user, run, entry.scope):
+            return False
+        if not WorkspaceRunService._memory_scope_requires_tenant_permission(entry):
+            return True
+        return WorkspaceRunService._can_access_tenant_memory_scope(
+            current_user,
+            run,
+            permissions=_TENANT_MEMORY_ROLLBACK_PERMISSIONS,
+            flags=_TENANT_MEMORY_ROLLBACK_FLAGS,
+        )
+
+    @staticmethod
+    def _can_access_memory_entry_scope(current_user: User, run: WorkspaceRun, entry: WorkspaceMemoryEntry) -> bool:
+        """Return whether the current user can view a memory row's scope."""
+        return WorkspaceRunService._can_read_memory_scope(current_user, run, entry.scope)
+
+    @staticmethod
+    def _require_memory_scope_read_access(current_user: User, run: WorkspaceRun, scope: str | None) -> None:
+        """Reject scoped memory reads without leaking foreign-run existence."""
+        if not WorkspaceRunService._run_is_owned_by_user(current_user, run):
+            raise _run_not_found()
+        if not WorkspaceRunService._can_read_memory_scope(current_user, run, scope):
+            raise HTTPException(status_code=403, detail="Memory scope access is not permitted")
+
+    @staticmethod
+    def _require_memory_entry_scope_access(current_user: User, run: WorkspaceRun, entry: WorkspaceMemoryEntry) -> None:
+        """Reject a scoped memory read when tenant permissions are insufficient."""
+        WorkspaceRunService._require_memory_scope_read_access(current_user, run, entry.scope)
+
+    @staticmethod
+    def _require_memory_entry_rollback_access(
+        current_user: User, run: WorkspaceRun, entry: WorkspaceMemoryEntry
+    ) -> None:
+        """Reject scoped memory rollback without leaking foreign-run or foreign-entry existence."""
+        if not WorkspaceRunService._run_is_owned_by_user(current_user, run):
+            raise _run_not_found()
+        if not WorkspaceRunService._can_rollback_memory_scope(current_user, run, entry):
+            raise HTTPException(status_code=403, detail="Memory rollback is not permitted for this scope")
+
+    @staticmethod
+    def _require_memory_entry_export_access(current_user: User, run: WorkspaceRun, entry: WorkspaceMemoryEntry) -> None:
+        """Reject scoped memory export without leaking foreign-run existence."""
+        if not WorkspaceRunService._run_is_owned_by_user(current_user, run):
+            raise _run_not_found()
+        if not WorkspaceRunService._can_export_memory(current_user, run):
+            raise HTTPException(status_code=403, detail="Memory export is not allowed for this run")
+        if WorkspaceRunService._memory_scope_requires_tenant_permission(
+            entry
+        ) and not WorkspaceRunService._can_access_tenant_memory_scope(
+            current_user,
+            run,
+            permissions=_TENANT_MEMORY_EXPORT_PERMISSIONS,
+            flags=_TENANT_MEMORY_EXPORT_FLAGS,
+        ):
+            raise HTTPException(status_code=403, detail="Memory export is not permitted for this scope")
+
+    @staticmethod
+    def _safe_memory_value(value: str) -> str:
+        """Return a string memory value with raw payload-like structures sanitized."""
+        sanitized = WorkspaceRunService._sanitize_public_metadata(redact_workspace_event_payload(value))
+        return str(sanitized)
+
+    @staticmethod
+    def _memory_entry_is_restricted(entry: WorkspaceMemoryEntry) -> bool:
+        """Return whether a memory row should be represented with a redacted value."""
+        metadata = entry.metadata_json or {}
+        sanitized_metadata = WorkspaceRunService._sanitize_public_metadata(redact_workspace_event_payload(metadata))
+        metadata_dict = sanitized_metadata if isinstance(sanitized_metadata, dict) else {}
+        visibility = str(metadata_dict.get("visibility") or metadata_dict.get("access") or "").strip().lower()
+        classification = str(metadata_dict.get("classification") or metadata_dict.get("data_classification") or "")
+        classification = classification.strip().lower()
+        return bool(
+            metadata_dict.get("sensitive")
+            or metadata_dict.get("restricted")
+            or metadata_dict.get("restricted_value")
+            or metadata_dict.get("value_restricted")
+            or visibility in {"restricted", "private", "confidential"}
+            or classification in {"restricted", "private", "confidential", "secret"}
+            or entry.scope.strip().lower() in {"restricted", "private", "sensitive"}
+            or _is_sensitive_workspace_event_key(entry.key)
+        )
+
+    @staticmethod
+    def _build_memory_ledger_entry(
+        current_user: User,
+        run: WorkspaceRun,
+        entry: WorkspaceMemoryEntry,
+        *,
+        include_restricted_values: bool = False,
+    ) -> WorkspaceMemoryLedgerEntryRead:
+        """Build a frontend ledger row with scoped access and value redaction applied."""
+        WorkspaceRunService._require_memory_entry_scope_access(current_user, run, entry)
+        restricted = WorkspaceRunService._memory_entry_is_restricted(entry)
+        value = (
+            None
+            if restricted and not include_restricted_values
+            else WorkspaceRunService._safe_memory_value(entry.value)
+        )
+        return WorkspaceMemoryLedgerEntryRead(
+            id=entry.id,
+            scope=entry.scope,
+            operation=entry.operation,
+            key=entry.key,
+            value=value,
+            redacted_value=_SSE_REDACTED_VALUE if value is None else None,
+            reason=entry.reason,
+            expires_at=entry.expires_at,
+            rollback_allowed=entry.rollback_allowed,
+            created_at=entry.created_at,
+            trace_event_id=entry.trace_event_id,
+        )
+
+    @staticmethod
+    def _safe_metric_metadata(metric: WorkspaceOpsMetric) -> dict[str, Any]:
+        """Return metric metadata without raw prompts, payloads, credentials, or tool IO."""
+        metadata = WorkspaceRunService._sanitize_public_metadata(redact_workspace_event_payload(metric.metadata_json))
+        return metadata if isinstance(metadata, dict) else {}
+
+    @staticmethod
+    def _metric_metadata_text(metadata: dict[str, Any], *keys: str) -> str | None:
+        for key in keys:
+            value = metadata.get(key)
+            if value is not None:
+                return str(value)
+        return None
+
+    @staticmethod
+    def _metric_metadata_float(metadata: dict[str, Any], *keys: str) -> float | None:
+        for key in keys:
+            value = metadata.get(key)
+            if value is None:
+                continue
+            try:
+                return float(value)
+            except (TypeError, ValueError):
+                continue
+        return None
+
+    @staticmethod
+    def _is_latency_metric_name(name: str) -> bool:
+        normalized = name.lower().replace("-", "_").replace(".", "_")
+        return normalized in {
+            "p50",
+            "p50_ms",
+            "latency_p50",
+            "latency_p50_ms",
+            "p95",
+            "p95_ms",
+            "latency_p95",
+            "latency_p95_ms",
+        }
+
+    @staticmethod
+    def _build_ops_eval_metrics(metrics: list[WorkspaceOpsMetric]) -> list[WorkspaceOpsEvalMetric]:
+        eval_metrics: list[WorkspaceOpsEvalMetric] = []
+        for metric in metrics:
+            metadata = WorkspaceRunService._safe_metric_metadata(metric)
+            kind = str(metadata.get("kind") or metadata.get("type") or metadata.get("category") or "").lower()
+            threshold = WorkspaceRunService._metric_metadata_float(
+                metadata, "threshold", "target", "min_score", "minScore"
+            )
+            if threshold is None and kind not in {"eval", "evaluation", "eval_metric", "ops_eval"}:
+                continue
+            eval_metrics.append(
+                WorkspaceOpsEvalMetric(
+                    id=metric.id,
+                    name=WorkspaceRunService._metric_metadata_text(metadata, "display_name", "displayName", "name")
+                    or metric.name,
+                    score=metric.value,
+                    threshold=threshold if threshold is not None else 1.0,
+                    status=metric.status or "",
+                )
+            )
+        return eval_metrics
+
+    @staticmethod
+    def _build_ops_signals(metrics: list[WorkspaceOpsMetric]) -> list[WorkspaceOpsSignal]:
+        signals: list[WorkspaceOpsSignal] = []
+        allowed_tones = {"default", "success", "warning"}
+        for metric in metrics:
+            metadata = WorkspaceRunService._safe_metric_metadata(metric)
+            kind = str(metadata.get("kind") or metadata.get("type") or metadata.get("category") or "").lower()
+            if kind not in {"signal", "ops_signal", "anomaly", "loop_signal"}:
+                continue
+            tone = WorkspaceRunService._metric_metadata_text(metadata, "tone")
+            signals.append(
+                WorkspaceOpsSignal(
+                    id=metric.id,
+                    label=WorkspaceRunService._metric_metadata_text(metadata, "label", "display_name", "displayName")
+                    or metric.name,
+                    value=WorkspaceRunService._metric_metadata_text(metadata, "display_value", "displayValue", "value")
+                    or f"{metric.value:g}{f' {metric.unit}' if metric.unit else ''}",
+                    tone=tone if tone in allowed_tones else None,
+                )
+            )
+        return signals
+
+    @staticmethod
+    def _build_latency_samples(metrics: list[WorkspaceOpsMetric]) -> list[WorkspaceLatencySample]:
+        samples_by_timestamp: dict[datetime, dict[str, float]] = {}
+        for metric in metrics:
+            metadata = WorkspaceRunService._safe_metric_metadata(metric)
+            p50 = WorkspaceRunService._metric_metadata_float(metadata, "p50_ms", "p50Ms", "p50")
+            p95 = WorkspaceRunService._metric_metadata_float(metadata, "p95_ms", "p95Ms", "p95")
+            if p50 is not None and p95 is not None:
+                samples_by_timestamp[metric.recorded_at] = {"p50": p50, "p95": p95}
+                continue
+            normalized_name = metric.name.lower().replace("-", "_").replace(".", "_")
+            if not WorkspaceRunService._is_latency_metric_name(metric.name):
+                continue
+            sample = samples_by_timestamp.setdefault(metric.recorded_at, {})
+            if normalized_name in {"p50", "p50_ms", "latency_p50", "latency_p50_ms"}:
+                sample["p50"] = metric.value
+            elif normalized_name in {"p95", "p95_ms", "latency_p95", "latency_p95_ms"}:
+                sample["p95"] = metric.value
+        return [
+            WorkspaceLatencySample(timestamp=timestamp, p50_ms=values["p50"], p95_ms=values["p95"])
+            for timestamp, values in sorted(samples_by_timestamp.items())
+            if "p50" in values and "p95" in values
+        ]
+
+    @staticmethod
+    def _build_regression_watch(metrics: list[WorkspaceOpsMetric]) -> WorkspaceRegressionWatch:
+        watch = WorkspaceRegressionWatch()
+        for metric in metrics:
+            metadata = WorkspaceRunService._safe_metric_metadata(metric)
+            kind = str(metadata.get("kind") or metadata.get("type") or metadata.get("category") or "").lower()
+            normalized_name = metric.name.lower().replace("-", "_").replace(".", "_")
+            if kind not in {"regression", "regression_watch"} and normalized_name not in {
+                "regression_open_count",
+                "regression_open",
+            }:
+                continue
+            trend_points = metadata.get("trend_points") or metadata.get("trendPoints") or []
+            if not isinstance(trend_points, list):
+                trend_points = []
+            watch = WorkspaceRegressionWatch(
+                open_count=int(
+                    WorkspaceRunService._metric_metadata_float(metadata, "open_count", "openCount") or metric.value
+                ),
+                label=WorkspaceRunService._metric_metadata_text(metadata, "label") or watch.label,
+                trend_points=[float(point) for point in trend_points if isinstance(point, int | float)],
+            )
+        return watch
+
+    @staticmethod
+    def _json_scalar(value: Any) -> Any:
+        if isinstance(value, dict):
+            return {str(key): WorkspaceRunService._json_scalar(child) for key, child in value.items()}
+        if isinstance(value, list):
+            return [WorkspaceRunService._json_scalar(item) for item in value]
+        if value is None or isinstance(value, str | int | float | bool):
+            return value
+        return str(value)
+
+    @staticmethod
+    def _render_export_markdown(export: WorkspaceRunExport) -> str:
+        data = export.model_dump(mode="json", by_alias=True, exclude_none=True)
+        lines = [f"# {data['run']['title']}", "", "## Run summary"]
+        for key, value in data["run"].items():
+            lines.append(f"- **{key}**: {WorkspaceRunService._json_scalar(value)}")
+        lines.extend(["", "## Messages"])
+        messages = data.get("messages", [])
+        if messages:
+            lines.extend(
+                f"- **{message.get('actor') or 'message'}** ({message.get('timestamp')}): {message.get('text', '')}"
+                for message in messages
+            )
+        else:
+            lines.append("No messages.")
+        for section_name in ("trace", "evidence", "memory", "opsMetrics"):
+            if section_name not in data:
+                continue
+            title = "Ops metrics" if section_name == "opsMetrics" else section_name.replace("_", " ").title()
+            lines.extend(
+                ["", f"## {title}", "```json", json.dumps(data[section_name], indent=2, sort_keys=True), "```"]
+            )
+        lines.extend(["", "## Audit", "```json", json.dumps(data["audit"], indent=2, sort_keys=True), "```"])
+        return "\n".join(lines) + "\n"
+
+    @staticmethod
+    async def export_run(
+        session: AsyncSession,
+        current_user: User,
+        run_id: UUID,
+        *,
+        format: str,  # noqa: A002
+        include_trace: bool,
+        include_evidence: bool,
+        include_memory: bool,
+        include_ops: bool,
+    ) -> WorkspaceRunExport | str:
+        """Generate a frontend-safe run export after verifying owned-run access."""
+        normalized_format = format.strip().lower()
+        if normalized_format not in {"json", "markdown"}:
+            raise HTTPException(status_code=422, detail="Invalid export format. Allowed: json, markdown")
+
+        run = await WorkspaceRunService.verify_owned_run_access(session, current_user, run_id)
+        messages: list[WorkspaceRunExportMessage] = []
+        if run.session_id:
+            message_rows = (
+                await session.exec(
+                    select(MessageTable)
+                    .where(MessageTable.flow_id == run.flow_id)
+                    .where(MessageTable.session_id == run.session_id)
+                    .order_by(col(MessageTable.timestamp).asc(), col(MessageTable.id).asc())
+                )
+            ).all()
+            messages = [WorkspaceRunService._build_export_message(message) for message in message_rows]
+
+        included_sections = ["run", "messages"]
+        export = WorkspaceRunExport(
+            run=WorkspaceRunService._build_run_summary(run),
+            messages=messages,
+            audit=WorkspaceRunExportAuditMetadata(
+                generated_at=datetime.now(timezone.utc),
+                format=normalized_format,
+                included_sections=[],
+            ),
+        )
+
+        if include_trace and WorkspaceRunService._can_export_trace(current_user, run):
+            trace_summary = await WorkspaceRunService.get_run_trace_summary(session, current_user, run.id)
+            trace = await WorkspaceRunService.get_run_trace(session, current_user, run.id)
+            export.trace = WorkspaceRunExportTrace(
+                summary=trace_summary,
+                trace_id=trace.trace_id,
+                lanes=trace.lanes,
+                segments=trace.segments,
+                events=trace.raw_events,
+                retry_groups=trace.retry_groups,
+            )
+            included_sections.append("trace")
+
+        if include_evidence and WorkspaceRunService._can_export_evidence(current_user, run):
+            evidence = await WorkspaceRunService.get_run_evidence(session, current_user, run.id)
+            export.evidence = WorkspaceRunExportEvidence(
+                summary=evidence.summary,
+                sources=evidence.sources,
+                confidence=evidence.confidence,
+                freshness=evidence.freshness,
+            )
+            included_sections.append("evidence")
+
+        if include_memory:
+            if not WorkspaceRunService._can_export_memory(current_user, run):
+                raise HTTPException(status_code=403, detail="Memory export is not allowed for this run")
+            memory_rows = (
+                await session.exec(
+                    select(WorkspaceMemoryEntry)
+                    .where(WorkspaceMemoryEntry.run_id == run.id)
+                    .order_by(col(WorkspaceMemoryEntry.created_at).desc(), col(WorkspaceMemoryEntry.id).desc())
+                )
+            ).all()
+            for entry in memory_rows:
+                WorkspaceRunService._require_memory_entry_export_access(current_user, run, entry)
+            export.memory = [
+                WorkspaceRunService._build_export_memory_entry(current_user, run, entry) for entry in memory_rows
+            ]
+            included_sections.append("memory")
+
+        if include_ops and WorkspaceRunService._can_export_ops(current_user, run):
+            metric_rows = (
+                await session.exec(
+                    select(WorkspaceOpsMetric)
+                    .where(WorkspaceOpsMetric.run_id == run.id)
+                    .order_by(col(WorkspaceOpsMetric.recorded_at).desc(), col(WorkspaceOpsMetric.id).desc())
+                )
+            ).all()
+            export.ops_metrics = [WorkspaceRunService._build_export_ops_metric(metric) for metric in metric_rows]
+            included_sections.append("ops_metrics")
+
+        export.audit.included_sections = included_sections
+        session.add(
+            WorkspaceRunEvent(
+                run_id=run.id,
+                sequence=await WorkspaceRunService._next_event_sequence(session, run.id),
+                event_type="run.exported",
+                actor="user",
+                summary="Workspace run exported",
+                payload_json=redact_workspace_event_payload(
+                    {"format": normalized_format, "included_sections": included_sections}
+                ),
+            )
+        )
+        await session.commit()
+
+        if normalized_format == "markdown":
+            return WorkspaceRunService._render_export_markdown(export)
+        return export
+
+    @staticmethod
+    async def get_run_memory(session: AsyncSession, current_user: User, run_id: UUID) -> WorkspaceRunMemoryResponse:
+        """Return scoped, redacted memory ledger rows for a workspace run owned by the current user."""
+        run = await WorkspaceRunService.verify_owned_run_access(session, current_user, run_id)
+        entries = (
+            await session.exec(
+                select(WorkspaceMemoryEntry)
+                .where(WorkspaceMemoryEntry.run_id == run.id)
+                .order_by(col(WorkspaceMemoryEntry.created_at).asc(), col(WorkspaceMemoryEntry.id).asc())
+            )
+        ).all()
+        return WorkspaceRunMemoryResponse(
+            items=[WorkspaceRunService._build_memory_ledger_entry(current_user, run, entry) for entry in entries]
+        )
+
+    @staticmethod
+    async def rollback_memory_entry(
+        session: AsyncSession,
+        current_user: User,
+        run_id: UUID,
+        memory_entry_id: UUID,
+        payload: WorkspaceMemoryRollbackRequest | None = None,
+    ) -> WorkspaceMemoryRollbackResponse:
+        """Append a rollback record for a workspace memory entry owned by the current user."""
+        run = await WorkspaceRunService.verify_owned_run_access(session, current_user, run_id)
+        entry = (
+            await session.exec(
+                select(WorkspaceMemoryEntry)
+                .where(WorkspaceMemoryEntry.id == memory_entry_id)
+                .where(WorkspaceMemoryEntry.run_id == run.id)
+            )
+        ).first()
+        if entry is None:
+            raise _run_not_found()
+        if not entry.rollback_allowed:
+            raise HTTPException(status_code=400, detail="Memory entry rollback is not allowed")
+        WorkspaceRunService._require_memory_entry_rollback_access(current_user, run, entry)
+
+        reason = payload.reason if payload is not None else f"Rollback of memory entry {entry.id}"
+        rollback_entry = WorkspaceMemoryEntry(
+            run_id=run.id,
+            scope=entry.scope,
+            key=entry.key,
+            value=entry.value,
+            operation="rollback",
+            rollback_allowed=False,
+            trace_event_id=entry.trace_event_id,
+            rolled_back_entry_id=entry.id,
+            reason=reason,
+            expires_at=entry.expires_at,
+            metadata_json=WorkspaceRunService._sanitize_public_metadata(
+                redact_workspace_event_payload({"source_memory_entry_id": str(entry.id)})
+            ),
+        )
+        session.add(rollback_entry)
+        session.add(
+            WorkspaceRunEvent(
+                run_id=run.id,
+                sequence=await WorkspaceRunService._next_event_sequence(session, run.id),
+                event_type="memory.rollback.created",
+                actor="user",
+                summary="Workspace memory rollback created",
+                payload_json=redact_workspace_event_payload(
+                    {
+                        "memory_entry_id": str(memory_entry_id),
+                        "rollback_entry_id": str(rollback_entry.id),
+                        "reason": reason,
+                    }
+                ),
+            )
+        )
+        await session.commit()
+        await session.refresh(rollback_entry)
+        ledger_entry = WorkspaceRunService._build_memory_ledger_entry(current_user, run, rollback_entry)
+        return WorkspaceMemoryRollbackResponse(
+            **ledger_entry.model_dump(),
+            run_id=run.id,
+            memory_entry_id=memory_entry_id,
+        )
+
+    @staticmethod
+    async def export_run_memory(
+        session: AsyncSession, current_user: User, run_id: UUID, export_format: str = "json"
+    ) -> WorkspaceRunMemoryExportResponse:
+        """Export sanitized memory ledger rows for a workspace run owned by the current user."""
+        normalized_format = export_format.strip().lower()
+        if normalized_format != "json":
+            raise HTTPException(status_code=422, detail="Invalid export format. Allowed: json")
+
+        run = await WorkspaceRunService.verify_owned_run_access(session, current_user, run_id)
+        if not WorkspaceRunService._can_export_memory(current_user, run):
+            raise HTTPException(status_code=403, detail="Memory export is not allowed for this run")
+
+        entries = (
+            await session.exec(
+                select(WorkspaceMemoryEntry)
+                .where(WorkspaceMemoryEntry.run_id == run.id)
+                .order_by(col(WorkspaceMemoryEntry.created_at).asc(), col(WorkspaceMemoryEntry.id).asc())
+            )
+        ).all()
+        for entry in entries:
+            WorkspaceRunService._require_memory_entry_export_access(current_user, run, entry)
+        memory = [WorkspaceRunService._build_memory_ledger_entry(current_user, run, entry) for entry in entries]
+        session.add(
+            WorkspaceRunEvent(
+                run_id=run.id,
+                sequence=await WorkspaceRunService._next_event_sequence(session, run.id),
+                event_type="memory.exported",
+                actor="user",
+                summary="Workspace run memory exported",
+                payload_json=redact_workspace_event_payload(
+                    {
+                        "format": normalized_format,
+                        "entry_count": len(memory),
+                        "sanitized": True,
+                    }
+                ),
+            )
+        )
+        await session.commit()
+        return WorkspaceRunMemoryExportResponse(run_id=run.id, memory=memory)
+
+    @staticmethod
+    async def get_run_ops(session: AsyncSession, current_user: User, run_id: UUID) -> WorkspaceRunOpsResponse:
+        """Return structured ops metrics for a workspace run owned by the current user."""
+        await WorkspaceRunService.verify_owned_run_access(session, current_user, run_id)
+        metrics = list(
+            (
+                await session.exec(
+                    select(WorkspaceOpsMetric)
+                    .where(WorkspaceOpsMetric.run_id == run_id)
+                    .order_by(col(WorkspaceOpsMetric.recorded_at).asc(), col(WorkspaceOpsMetric.id).asc())
+                )
+            ).all()
+        )
+        return WorkspaceRunOpsResponse(
+            items=[WorkspaceOpsMetricRead.model_validate(metric, from_attributes=True) for metric in metrics],
+            ops_eval_metrics=WorkspaceRunService._build_ops_eval_metrics(metrics),
+            ops_signals=WorkspaceRunService._build_ops_signals(metrics),
+            latency_samples=WorkspaceRunService._build_latency_samples(metrics),
+            regression_watch=WorkspaceRunService._build_regression_watch(metrics),
+            computed_at=max((metric.recorded_at for metric in metrics), default=None),
+        )
+
+    @staticmethod
+    async def list_run_approvals(
+        session: AsyncSession, current_user: User, run_id: UUID
+    ) -> WorkspaceApprovalRequestListResponse:
+        """Return approvals for a workspace run owned by the current user."""
+        await WorkspaceRunService.verify_owned_run_access(session, current_user, run_id)
+        approvals = (
+            await session.exec(
+                select(WorkspaceApprovalRequest)
+                .where(WorkspaceApprovalRequest.run_id == run_id)
+                .order_by(col(WorkspaceApprovalRequest.created_at).desc())
+            )
+        ).all()
+        return WorkspaceApprovalRequestListResponse(
+            items=[
+                WorkspaceApprovalRequestRead.model_validate(approval, from_attributes=True) for approval in approvals
+            ]
+        )
+
+    @staticmethod
+    async def resolve_approval(
+        session: AsyncSession,
+        current_user: User,
+        approval_id: UUID,
+        payload: WorkspaceApprovalRequestResolve,
+    ) -> WorkspaceApprovalRequestRead:
+        """Resolve an approval only when its run is owned by the current user."""
+        approval_and_run = (
+            await session.exec(
+                select(WorkspaceApprovalRequest, WorkspaceRun)
+                .join(WorkspaceRun, WorkspaceApprovalRequest.run_id == WorkspaceRun.id)
+                .join(Flow, WorkspaceRun.flow_id == Flow.id)
+                .where(WorkspaceApprovalRequest.id == approval_id)
+                .where(Flow.user_id == current_user.id)
+                .where(WorkspaceRun.created_by == current_user.id)
+            )
+        ).first()
+        if approval_and_run is None:
+            raise _run_not_found()
+        approval, run = approval_and_run
+        if approval.status.upper() != "PENDING":
+            raise HTTPException(status_code=409, detail="Approval request has already been resolved")
+
+        now = datetime.now(timezone.utc)
+        status_by_action = {"approve": "APPROVED", "deny": "DENIED", "review": "REVIEWED"}
+        approval.status = status_by_action[payload.action]
+        approval.resolved_at = now
+        approval.resolved_by = current_user.id
+        approval.resolution_comment = payload.comment
+        session.add(approval)
+        session.add(
+            WorkspaceRunEvent(
+                run_id=run.id,
+                sequence=await WorkspaceRunService._next_event_sequence(session, run.id),
+                event_type="approval.resolved",
+                actor="user",
+                summary=f"Approval resolved as {approval.status}",
+                payload_json=redact_workspace_event_payload(
+                    {
+                        "approval_id": str(approval.id),
+                        "action": payload.action,
+                        "status": approval.status,
+                        "resolved_by": str(current_user.id),
+                        "comment": payload.comment,
+                    }
+                ),
+            )
+        )
+
+        pending_approval = (
+            await session.exec(
+                select(WorkspaceApprovalRequest.id)
+                .where(WorkspaceApprovalRequest.run_id == run.id)
+                .where(WorkspaceApprovalRequest.status == "PENDING")
+                .where(WorkspaceApprovalRequest.id != approval.id)
+                .limit(1)
+            )
+        ).first()
+        if pending_approval is None and run.status == WorkspaceRunStatus.BLOCKED:
+            previous_status = run.status
+            run.status = WorkspaceRunStatus.RUNNING
+            run.updated_at = now
+            session.add(run)
+            session.add(
+                WorkspaceRunEvent(
+                    run_id=run.id,
+                    sequence=await WorkspaceRunService._next_event_sequence(session, run.id),
+                    event_type="run.status.updated",
+                    actor="system",
+                    summary=f"Run status changed from {previous_status.value} to {run.status.value}",
+                    payload_json=redact_workspace_event_payload(
+                        {"previous_status": previous_status.value, "status": run.status.value}
+                    ),
+                )
+            )
+
+        await session.commit()
+        await session.refresh(approval)
+        return WorkspaceApprovalRequestRead.model_validate(approval, from_attributes=True)
+
+    @staticmethod
+    def _build_message_created_event_payload(
+        *,
+        message: MessageTable,
+        run: WorkspaceRun,
+        payload: WorkspaceRunMessageCreate,
+    ) -> dict[str, Any]:
+        """Return a redacted, workspace-safe event payload for message creation."""
+        return WorkspaceRunService._sanitize_public_metadata(
+            {
+                "message_id": str(message.id),
+                "flow_id": str(run.flow_id),
+                "session_id": run.session_id,
+                "workspace_run_id": str(run.id),
+                "files_count": len(payload.files),
+                "evidence_scope_id": str(payload.evidence_scope_id) if payload.evidence_scope_id else None,
+                "text_length": len(payload.text),
+            }
+        )
+
+    @staticmethod
+    async def send_run_message(
+        session: AsyncSession,
+        current_user: User,
+        run_id: UUID,
+        payload: WorkspaceRunMessageCreate,
+        continuation_adapter: WorkspaceRunContinuationAdapter | None = None,
+    ) -> WorkspaceRunMessageCreateResponse:
+        """Accept and persist a user message for a workspace run owned by the current user."""
+        run = await WorkspaceRunService._verify_run_access(session, current_user, run_id, require_run_ownership=True)
+        continuation_adapter = continuation_adapter or NoopWorkspaceRunContinuationAdapter()
+        terminal_continuation_allowed = False
+        if run.status in _TERMINAL_RUN_STATUSES:
+            terminal_continuation_allowed = continuation_adapter.can_continue_terminal_run(run, payload)
+            if not terminal_continuation_allowed:
+                raise HTTPException(
+                    status_code=409,
+                    detail="Cannot send messages to a completed or failed workspace run",
+                )
+
+        if not run.session_id:
+            run.session_id = WorkspaceRunService._make_session_id(run.id)
+
+        message = WorkspaceRunService._build_workspace_message(
+            current_user=current_user,
+            run=run,
+            text=payload.text,
+            files=payload.files,
+            evidence_scope_id=payload.evidence_scope_id,
+        )
+
+        previous_status = run.status
+        if run.status in _RESUMABLE_RUN_STATUSES:
+            run.status = WorkspaceRunStatus.RUNNING
+        run.updated_at = datetime.now(timezone.utc)
+
+        session.add(message)
+        session.add(run)
+        await session.flush()
+
+        event = WorkspaceRunEvent(
+            run_id=run.id,
+            sequence=await WorkspaceRunService._next_event_sequence(session, run.id),
+            event_type="message.created",
+            actor="user",
+            summary=f"User message accepted ({len(payload.text)} chars, {len(payload.files)} files)",
+            payload_json=WorkspaceRunService._build_message_created_event_payload(
+                message=message,
+                run=run,
+                payload=payload,
+            ),
+        )
+        session.add(event)
+        await session.commit()
+        await session.refresh(run)
+        await session.refresh(message)
+        await session.refresh(event)
+
+        response = WorkspaceRunMessageCreateResponse.model_validate(WorkspaceRunService._build_message_read(message))
+        response.execution_metadata = {
+            "run_id": str(run.id),
+            "run_status": run.status.value,
+            "previous_run_status": previous_status.value,
+            "event_id": str(event.id),
+            "event_sequence": event.sequence,
+            "continuation_requested": terminal_continuation_allowed,
+            "execution_continued": False,
+        }
+        return response
+
+    @staticmethod
+    async def attach_run_file(
+        session: AsyncSession,
+        current_user: User,
+        run_id: UUID,
+        upload_file: UploadFile,
+        purpose: str | None,
+        evidence_scope_id: UUID | None,
+    ) -> WorkspaceRunAttachmentRead:
+        """Persist an uploaded file and attach it to a workspace run owned by the current user."""
+        run = await WorkspaceRunService._verify_run_access(session, current_user, run_id, require_run_ownership=True)
+        from langflow.services.deps import get_settings_service, get_storage_service
+
+        settings_service = get_settings_service()
+        max_file_size_upload = settings_service.settings.max_file_size_upload
+        if upload_file.size is not None and upload_file.size > max_file_size_upload * 1024 * 1024:
+            raise HTTPException(
+                status_code=413,
+                detail=f"File size is larger than the maximum file size {max_file_size_upload}MB.",
+            )
+
+        file_content = await upload_file.read()
+        if len(file_content) > max_file_size_upload * 1024 * 1024:
+            raise HTTPException(
+                status_code=413,
+                detail=f"File size is larger than the maximum file size {max_file_size_upload}MB.",
+            )
+
+        storage_service = get_storage_service()
+        storage_result = await WorkspaceAttachmentStorageAdapter(storage_service).save_attachment(
+            flow_id=run.flow_id,
+            run_id=run.id,
+            filename=upload_file.filename,
+            content=file_content,
+        )
+        safe_filename = storage_result.metadata["original_filename"]
+        attachment = WorkspaceRunAttachment(
+            run_id=run.id,
+            name=safe_filename,
+            content_type=upload_file.content_type,
+            uri=storage_result.uri,
+            metadata_json={
+                "size_bytes": len(file_content),
+                "purpose": purpose,
+                "evidence_scope_id": str(evidence_scope_id) if evidence_scope_id else None,
+                "storage": storage_result.metadata,
+            },
+        )
+        run.updated_at = datetime.now(timezone.utc)
+        session.add(run)
+        session.add(attachment)
+        await session.commit()
+        await session.refresh(attachment)
+        return WorkspaceRunService._build_attachment_read(attachment)
+
+    @staticmethod
+    async def stream_run_events_response(
+        session: AsyncSession,
+        current_user: User,
+        run_id: UUID,
+    ) -> EventSourceResponse:
+        """Return an SSE response after verifying the user can run-access the workspace run."""
+        run = await WorkspaceRunService._verify_run_access(session, current_user, run_id, require_run_ownership=True)
+        return EventSourceResponse(
+            WorkspaceRunService.stream_run_events(session=session, run=run),
+            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        )
+
+    @staticmethod
+    async def stream_run_events(
+        session: AsyncSession,
+        run: WorkspaceRun,
+    ) -> AsyncIterator[dict[str, str]]:
+        """Yield redacted SSE envelopes for the initial run snapshot and persisted run events."""
+        yield _workspace_sse_payload(WorkspaceRunService._build_run_created_stream_envelope(run))
+
+        events = (
+            await session.exec(
+                select(WorkspaceRunEvent)
+                .where(WorkspaceRunEvent.run_id == run.id)
+                .order_by(WorkspaceRunEvent.sequence, WorkspaceRunEvent.created_at)
+            )
+        ).all()
+        for event in events:
+            yield _workspace_sse_payload(WorkspaceRunService._build_run_event_stream_envelope(event))
+
+    @staticmethod
+    def _build_run_created_stream_envelope(run: WorkspaceRun) -> dict[str, Any]:
+        return {
+            "event": "run.created",
+            "run_id": str(run.id),
+            "timestamp": _utc_isoformat(run.created_at),
+            "payload": {
+                "id": str(run.id),
+                "flow_id": str(run.flow_id),
+                "session_id": run.session_id,
+                "trace_id": str(run.trace_id) if run.trace_id else None,
+                "title": run.title,
+                "status": run.status.value if isinstance(run.status, WorkspaceRunStatus) else str(run.status),
+                "tenant_id": run.tenant_id,
+                "environment": run.environment,
+                "scope": run.scope,
+                "created_by": str(run.created_by) if run.created_by else None,
+                "parent_run_id": str(run.parent_run_id) if run.parent_run_id else None,
+                "created_at": _utc_isoformat(run.created_at),
+                "updated_at": _utc_isoformat(run.updated_at),
+                "started_at": _utc_isoformat(run.started_at) if run.started_at else None,
+                "completed_at": _utc_isoformat(run.completed_at) if run.completed_at else None,
+                "failed_at": _utc_isoformat(run.failed_at) if run.failed_at else None,
+                "metadata": WorkspaceRunService._sanitize_public_metadata(
+                    redact_workspace_event_payload(run.metadata_json or {})
+                ),
+            },
+        }
+
+    @staticmethod
+    def _build_run_event_stream_envelope(event: WorkspaceRunEvent) -> dict[str, Any]:
+        normalized_event = _normalize_workspace_stream_event_name(event.event_type)
+        payload = {
+            "id": str(event.id),
+            "sequence": event.sequence,
+            "event_type": event.event_type,
+            "actor": event.actor,
+            "summary": event.summary,
+            "payload": event.payload_json or {},
+        }
+        if normalized_event == "trace.event.created" and event.event_type not in _SUPPORTED_WORKSPACE_STREAM_EVENTS:
+            payload["original_event"] = event.event_type
+        return {
+            "event": normalized_event,
+            "run_id": str(event.run_id),
+            "timestamp": _utc_isoformat(event.created_at),
+            "payload": payload,
+        }
+
+    @staticmethod
+    def _format_run_display_id(run_id: UUID) -> str:
+        """Return a compact, stable display ID for a workspace run."""
+        return f"RUN-{str(run_id).split('-', maxsplit=1)[0].upper()}"
+
+    @staticmethod
+    def _format_started_at(started_at: datetime | None) -> str | None:
+        """Return an ISO-8601 UTC start timestamp for display metadata."""
+        if started_at is None:
+            return None
+        if started_at.tzinfo is None:
+            started_at = started_at.replace(tzinfo=timezone.utc)
+        return started_at.astimezone(timezone.utc).isoformat()
+
+    @staticmethod
+    def _build_display_info(
+        run: WorkspaceRun,
+        stages: list[WorkspaceRunStage],
+        approval_requests: list[WorkspaceApprovalRequest],
+        metrics: list[WorkspaceOpsMetric],
+        events: list[WorkspaceRunEvent],
+    ) -> WorkspaceRunDisplayInfo:
+        """Build frontend-oriented display metadata without exposing raw child payloads."""
+        pending_approvals = sum(1 for request in approval_requests if request.status.upper() == "PENDING")
+        stage_summary = WorkspaceRunService._build_stage_summary(stages)
+        active_count = stage_summary.get("ACTIVE", 0)
+        completed_count = stage_summary.get("DONE", 0)
+        total_count = len(stages)
+        agent_path = WorkspaceRunService._metadata_text(run.metadata_json, "agent_path", "agentPath")
+
+        return WorkspaceRunDisplayInfo(
+            environment_chip_text=run.environment or "—",
+            scope_chip_text=run.scope or "—",
+            scope_locked=run.scope is not None,
+            tenant_chip_text=run.tenant_id or "—",
+            top_bar_title=run.title or "Untitled run",
+            status_text=run.status,
+            progress_letters=[stage.label[:1].upper() for stage in stages if stage.label],
+            metrics_text=WorkspaceRunService._build_metrics_text(
+                metrics=metrics,
+                event_count=len(events),
+                completed_count=completed_count,
+                total_count=total_count,
+                started_at=run.started_at,
+                completed_at=run.completed_at,
+            ),
+            approvals_text=f"{pending_approvals} pending" if pending_approvals else "—",
+            unread_notifications_count=active_count,
+            run_header_chip_values={
+                "runId": WorkspaceRunService._format_run_display_id(run.id),
+                "path": agent_path,
+            },
+        )
+
+    @staticmethod
+    def _metadata_text(metadata: dict[str, Any] | None, *keys: str) -> str:
+        """Return an allowlisted frontend display value from run metadata."""
+        if not metadata:
+            return "—"
+        for key in keys:
+            value = metadata.get(key)
+            if isinstance(value, str) and value:
+                return value
+        return "—"
+
+    @staticmethod
+    def _metadata_dict(metadata: dict[str, Any] | None, *keys: str) -> dict[str, Any]:
+        """Return an allowlisted, sanitized frontend object from run metadata."""
+        if not metadata:
+            return {}
+        for key in keys:
+            value = metadata.get(key)
+            if isinstance(value, dict):
+                sanitized = WorkspaceRunService._sanitize_public_metadata(value)
+                return sanitized if isinstance(sanitized, dict) else {}
+        return {}
+
+    @staticmethod
+    def _metadata_list(metadata: dict[str, Any] | None, *keys: str) -> list[Any]:
+        """Return an allowlisted, sanitized frontend array from run metadata."""
+        if not metadata:
+            return []
+        for key in keys:
+            value = metadata.get(key)
+            if isinstance(value, list):
+                sanitized = WorkspaceRunService._sanitize_public_metadata(value)
+                return sanitized if isinstance(sanitized, list) else []
+        return []
+
+    @staticmethod
+    def _sanitize_public_metadata(value: Any) -> Any:
+        """Drop raw payload and secret-like metadata before serializing a run detail response."""
+        blocked_keys = {
+            "apikey",
+            "authorization",
+            "credential",
+            "credentials",
+            "developermessage",
+            "hiddenreasoning",
+            "input",
+            "inputs",
+            "output",
+            "outputs",
+            "password",
+            "payload",
+            "prompt",
+            "prompts",
+            "raw",
+            "rawpayload",
+            "rawpromptmetadata",
+            "rawoutputmetadata",
+            "reasoning",
+            "secret",
+            "secrets",
+            "systemprompt",
+            "thoughts",
+            "token",
+            "tokens",
+            "toolpayload",
+            "privateprompt",
+            "hiddenprompt",
+            "rawtoolpayload",
+            "rawtoolinput",
+            "rawtoolinputs",
+            "rawtooloutput",
+            "rawtooloutputs",
+            "toolinput",
+            "toolinputs",
+            "tooloutput",
+            "tooloutputs",
+        }
+        if isinstance(value, dict):
+            return {
+                key: WorkspaceRunService._sanitize_public_metadata(child)
+                for key, child in value.items()
+                if key.lower().replace("_", "").replace("-", "") not in blocked_keys
+            }
+        if isinstance(value, list):
+            return [WorkspaceRunService._sanitize_public_metadata(item) for item in value]
+        if isinstance(value, str | int | float | bool) or value is None:
+            return value
+        return str(value)
+
+    @staticmethod
+    def _metric_value(metrics: list[WorkspaceOpsMetric], *names: str) -> str:
+        wanted = {name.lower() for name in names}
+        for metric in metrics:
+            if metric.name.lower() in wanted:
+                return f"{metric.value:g}{f' {metric.unit}' if metric.unit else ''}"
+        return "—"
+
+    @staticmethod
+    def _format_elapsed(started_at: datetime | None, completed_at: datetime | None) -> str:
+        if started_at is None:
+            return "—"
+        end = completed_at or datetime.now(timezone.utc)
+        if started_at.tzinfo is None:
+            started_at = started_at.replace(tzinfo=timezone.utc)
+        if end.tzinfo is None:
+            end = end.replace(tzinfo=timezone.utc)
+        elapsed_seconds = max(0, int((end - started_at).total_seconds()))
+        minutes, seconds = divmod(elapsed_seconds, 60)
+        return f"{minutes}m {seconds}s" if minutes else f"{seconds}s"
+
+    @staticmethod
+    def _build_metrics_text(
+        *,
+        metrics: list[WorkspaceOpsMetric],
+        event_count: int,
+        completed_count: int,
+        total_count: int,
+        started_at: datetime | None,
+        completed_at: datetime | None,
+    ) -> dict[str, str]:
+        step_text = f"{completed_count}/{total_count}" if total_count else "—"
+        return {
+            "step": step_text,
+            "elapsed": WorkspaceRunService._format_elapsed(started_at, completed_at),
+            "events": str(event_count),
+            "p95": WorkspaceRunService._metric_value(metrics, "p95", "p95_ms", "latency_p95", "latency_p95_ms"),
+            "tokens": WorkspaceRunService._metric_value(metrics, "tokens", "token_count", "total_tokens"),
+            "cost": WorkspaceRunService._metric_value(metrics, "cost", "cost_usd", "total_cost"),
+        }
+
+    @staticmethod
+    def _current_step(stages: list[WorkspaceRunStage]) -> int:
+        for index, stage in enumerate(stages, start=1):
+            if stage.status.value in {"ACTIVE", "BLOCKED"}:
+                return index
+        completed_count = sum(1 for stage in stages if stage.status.value == "DONE")
+        return min(completed_count + 1, len(stages)) if stages else 0
+
+    @staticmethod
+    def _build_approval(approval_requests: list[WorkspaceApprovalRequest]) -> dict[str, Any]:
+        pending_requests = [request for request in approval_requests if request.status.upper() == "PENDING"]
+        if not pending_requests:
+            return {}
+        request = pending_requests[0]
+        return {
+            "id": str(request.id),
+            "pendingCount": len(pending_requests),
+            "title": request.title,
+            "description": request.description or "—",
+            "recommendedAction": request.recommended_action or "review",
+        }
+
+    @staticmethod
+    def _build_guardrails(guardrail_checks: list[WorkspaceGuardrailCheck]) -> dict[str, Any]:
+        if not guardrail_checks:
+            return {}
+        failed_count = sum(1 for check in guardrail_checks if check.status.lower() == "failed")
+        warning_count = sum(1 for check in guardrail_checks if check.status.lower() in {"warn", "warning"})
+        if failed_count:
+            status = "failed"
+        elif warning_count:
+            status = "warning"
+        else:
+            status = "pass"
+        return {
+            "passed": len(guardrail_checks) - failed_count - warning_count,
+            "total": len(guardrail_checks),
+            "status": status,
+        }
+
+    @staticmethod
+    def _build_stage_summary(stages: list[WorkspaceRunStage]) -> dict[str, int]:
+        """Return counts of stages by frontend lifecycle status."""
+        return dict(Counter(stage.status.value for stage in stages))
+
+    @staticmethod
+    async def _get_message_summary(session: AsyncSession, flow_id: UUID, session_id: str) -> WorkspaceMessageSummary:
+        """Read message metadata for a flow/session pair without returning message payloads."""
+        stmt = (
+            select(MessageTable.timestamp)
+            .where(MessageTable.flow_id == flow_id)
+            .where(MessageTable.session_id == session_id)
+            .order_by(MessageTable.timestamp)
+        )
+        message_timestamps = (await session.exec(stmt)).all()
+        message_count = len(message_timestamps)
+
+        return WorkspaceMessageSummary(
+            flow_id=flow_id,
+            session_id=session_id,
+            message_count=message_count,
+            first_message_at=message_timestamps[0] if message_count else None,
+            last_message_at=message_timestamps[-1] if message_count else None,
+        )

@@ -1,0 +1,533 @@
+# Agent Workspace Backend APIs
+
+## API mount, authentication, and non-disclosure
+
+The workspace router has the local prefix `/workspace` and is included in the versioned API router, so the public mount point is `/api/v1/workspace`. Every route requires `CurrentActiveUser`, including the schema-hidden registration check at `GET /api/v1/workspace`.
+
+Workspace reads and writes do not disclose foreign resources:
+
+- Flow-scoped operations require the flow to belong to the current active user.
+- Run-scoped operations require the run's flow to belong to the current active user. The public run APIs also require `WorkspaceRun.created_by` to match the current user.
+- Approval resolution joins the approval to its run and owning flow before mutation.
+- Memory rollback verifies the owned run first and then verifies that the memory entry belongs to that run.
+- Foreign flows, runs, approvals, and memory entries return `404 Run not found` or an equivalent non-leaking not-found response rather than revealing whether the resource exists.
+- The optional `tenant_id` evidence-scope filter and client-supplied run context never expand access. Tenant and scope access are derived or validated from trusted server-side identity.
+
+## Implemented route inventory
+
+All currently implemented routes are listed below. Detailed Phase 4–6 behavior remains documented in the later sections.
+
+| Method | Route | Purpose |
+| --- | --- | --- |
+| `GET` | `/api/v1/workspace` | Schema-hidden authenticated router registration check. |
+| `GET` | `/api/v1/workspace/flows/{flow_id}/runs` | List runs for an owned flow. |
+| `POST` | `/api/v1/workspace/flows/{flow_id}/runs` | Create a run for an owned flow. |
+| `POST` | `/api/v1/workspace/runs/{run_id}/branch` | Create a child run from an owned source run. |
+| `PATCH` | `/api/v1/workspace/runs/{run_id}` | Update safe mutable fields on an owned run. |
+| `GET` | `/api/v1/workspace/runs/{run_id}` | Return frontend-ready run detail. |
+| `GET` | `/api/v1/workspace/runs/{run_id}/export` | Export a sanitized run as JSON or Markdown. |
+| `GET` | `/api/v1/workspace/runs/{run_id}/memory` | Return the sanitized memory ledger. |
+| `GET` | `/api/v1/workspace/runs/{run_id}/memory/export` | Export the sanitized memory ledger. |
+| `POST` | `/api/v1/workspace/runs/{run_id}/memory/{memory_entry_id}/rollback` | Append a memory rollback ledger entry. |
+| `GET` | `/api/v1/workspace/runs/{run_id}/ops` | Return persisted and frontend-mapped ops metrics. |
+| `GET` | `/api/v1/workspace/runs/{run_id}/messages` | List messages from the run's reused `MessageTable` session. |
+| `POST` | `/api/v1/workspace/runs/{run_id}/messages` | Persist a user message in the reused `MessageTable` session. |
+| `GET` | `/api/v1/workspace/runs/{run_id}/approvals` | List approval requests. |
+| `POST` | `/api/v1/workspace/approvals/{approval_id}/resolve` | Resolve an approval request. |
+| `GET` | `/api/v1/workspace/runs/{run_id}/events` | List redacted persisted workspace events. |
+| `GET` | `/api/v1/workspace/runs/{run_id}/trace/summary` | Return compact trace summary data. |
+| `GET` | `/api/v1/workspace/runs/{run_id}/trace` | Return sanitized trace detail. |
+| `GET` | `/api/v1/workspace/runs/{run_id}/guardrails` | Return guardrail checks, events, and summary. |
+| `GET` | `/api/v1/workspace/runs/{run_id}/evidence` | Return sanitized evidence data. |
+| `GET` | `/api/v1/workspace/evidence-scopes` | List server-authorized evidence scopes. |
+| `POST` | `/api/v1/workspace/runs/{run_id}/attachments` | Store and attach an uploaded file. |
+| `GET` | `/api/v1/workspace/runs/{run_id}/stream` | Stream sanitized SSE envelopes. |
+| `GET` | `/api/v1/workspace/runs/{run_id}/events/stream` | Alias for the sanitized SSE stream. |
+
+## Phase 1–3: Run lifecycle, messages, attachments, and streaming
+
+### Run status compatibility
+
+Workspace runs persist and return uppercase frontend-compatible lifecycle enum values:
+
+- `PENDING`
+- `RUNNING`
+- `BLOCKED`
+- `COMPLETED`
+- `FAILED`
+
+Workspace stages use the separate uppercase values `DONE`, `ACTIVE`, `PENDING`, and `BLOCKED`.
+
+The run list endpoint accepts exact run-status values case-insensitively and also accepts frontend aliases. Comma-separated values and repeated `status` query parameters are both supported. The mapping is:
+
+| Filter value | Effective statuses |
+| --- | --- |
+| `active` | `RUNNING` |
+| `pending` | `PENDING`, `BLOCKED` |
+| `failed` | `FAILED` |
+| `all` | No status restriction. |
+| Exact enum value such as `running` or `COMPLETED` | The corresponding uppercase enum value. |
+
+Unknown filter values return `422` and list the allowed enum statuses.
+
+### List runs
+
+`GET /api/v1/workspace/flows/{flow_id}/runs`
+
+| Name | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `q` | string | `null` | Optional title search. |
+| `status` | string or repeated string | `null` | Optional exact statuses or compatibility aliases. |
+| `limit` | integer | `20` | Must be between `1` and `100`. |
+| `cursor` | string | `null` | Cursor returned by a previous response. |
+
+The endpoint lists only runs for an owned flow and returns `items` plus `nextCursor`.
+
+### Create a run
+
+`POST /api/v1/workspace/flows/{flow_id}/runs`
+
+The JSON body accepts `title`, `initialMessage`, `tenantId`, `environment`, and `scope`. The created run starts in `PENDING`. Client context is not authoritative: trusted server-side identity overrides tenant context, and scope is currently constrained to the safe user scope unless trusted service logic allows otherwise.
+
+When `initialMessage` is present, creation persists that text through the existing `MessageTable` write helper and gives the run a generated workspace session id.
+
+### Update a run
+
+`PATCH /api/v1/workspace/runs/{run_id}`
+
+The update schema accepts `title`, `status`, `scopeLocked`, `pinned`, and safe metadata display flags. Unknown or protected fields are rejected with `422`; the route does not allow arbitrary ownership, tenant, scope, or execution-context mutation.
+
+### Run detail
+
+`GET /api/v1/workspace/runs/{run_id}`
+
+The detail response is a frontend-ready aggregate. It includes the run summary and display fields plus persisted stages, tool choices, metrics, events, guardrails, evidence, approvals, memory entries, safe trace summary data, message summary data, and derived frontend sections such as plan, stage summary, memory ledger, ops evaluation metrics, and latency samples.
+
+### Messages and existing `MessageTable` session reuse
+
+`GET /api/v1/workspace/runs/{run_id}/messages`
+
+| Name | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `order_by` | string | `timestamp` | Only `timestamp` is accepted. |
+| `limit` | integer | `50` | Must be between `1` and `100`. |
+| `cursor` | string | `null` | Timestamp-and-id cursor returned by a previous response. |
+
+The message list returns `items` and `nextCursor`, ordered by `MessageTable.timestamp` and `MessageTable.id`. It queries the existing message table by both the run's `flow_id` and `session_id`. A run without a session returns an empty list.
+
+`POST /api/v1/workspace/runs/{run_id}/messages`
+
+The send endpoint accepts a user message body with `text`, optional `files`, and optional `evidenceScopeId`. It persists a regular `MessageTable` row rather than creating a workspace-specific message table. If needed, it generates a `workspace-{run_id}` session id and reuses that session for later messages. Workspace-safe session metadata records `workspace_run_id`, the trusted `user_id`, and optional `evidence_scope_id`.
+
+Sending a message appends a redacted `message.created` workspace event. `PENDING` and `BLOCKED` runs transition to `RUNNING`. Completed and failed runs return `409` unless a configured continuation adapter explicitly allows a terminal continuation.
+
+### Attachments and existing file storage
+
+`POST /api/v1/workspace/runs/{run_id}/attachments`
+
+The multipart form accepts:
+
+| Name | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `file` | upload | yes | Stored file bytes. |
+| `purpose` | string | no | Optional metadata, maximum 255 characters. |
+| `evidence_scope_id` | UUID | no | Optional metadata link. |
+
+The service enforces the existing `max_file_size_upload` setting both before and after reading the upload. It reuses Langflow's existing storage service through `WorkspaceAttachmentStorageAdapter`; it does not introduce a separate attachment blob store. The adapter strips path components from the original filename, stores the bytes under the owning flow with a name shaped like `workspace-run-{run_id}-{timestamp}_{safe_filename}`, and persists a `WorkspaceRunAttachment` metadata row with the stable flow-scoped URI. The response intentionally exposes only safe metadata: attachment id, filename, MIME type, byte size, and creation time.
+
+### SSE streams and payload redaction
+
+`GET /api/v1/workspace/runs/{run_id}/stream`
+
+`GET /api/v1/workspace/runs/{run_id}/events/stream`
+
+Both paths call the same owned-run SSE implementation. The response disables proxy buffering and caching, emits an initial `run.created` snapshot, then emits persisted `WorkspaceRunEvent` rows in sequence order. Known event names and aliases are normalized to frontend event names; unknown persisted events are exposed as safe `trace.event.created` envelopes with their original event type retained as metadata.
+
+Before serialization, SSE envelopes are recursively redacted. Values under sensitive keys are replaced with `[REDACTED]`; this includes keys related to secrets, credentials, tokens, API keys, passwords, private or hidden prompts, reasoning, and raw tool inputs, outputs, or payloads. Run metadata is also passed through the public-metadata sanitizer before serialization.
+
+### Provisional behavior TODOs
+
+- **TODO — remove or redefine the registration check.** `GET /api/v1/workspace` is schema-hidden and currently returns `{ "status": "ok" }` after active-user authentication. It remains an import/registration health check even though business endpoints now exist. The targeted workspace API suite passed, but it does not currently include a dedicated assertion for this schema-hidden route.
+- **TODO — connect SSE to live event publication if live tailing is required.** The two SSE paths are implemented and tested for routing, ownership checks, initial snapshots, persisted-event normalization, and recursive sensitive-payload redaction. The current generator emits the existing persisted event snapshot and then completes; it is not yet a long-lived subscription to future event inserts.
+- **TODO — wire a production continuation adapter if terminal-run continuation is required.** Message persistence and resumable `PENDING`/`BLOCKED` transitions are implemented. The default adapter intentionally refuses terminal continuation, and the response reports `executionContinued: false` because actual execution resumption is not performed by this service.
+
+## Phase 4: Trace, events, guardrails, and evidence
+
+All Agent Workspace backend APIs are mounted under `/api/v1/workspace` and require the current active user. Run-scoped APIs verify the workspace run through the owning flow and the run creator before returning data, so foreign runs are reported as `404 Run not found` without disclosing whether the run exists.
+
+### Events
+
+`GET /api/v1/workspace/runs/{run_id}/events`
+
+Query parameters:
+
+| Name | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `level` | string | `null` | Optional comma-separated or repeated filter. Matched against the normalized event payload `level`. |
+| `event_type` | string | `null` | Optional comma-separated or repeated filter. |
+| `limit` | integer | `100` | Must be between `1` and `100`. |
+| `cursor` | string | `null` | Cursor returned by a previous response. |
+
+The endpoint returns `items` and `nextCursor`. Events are ordered by `createdAt`, `sequence`, and `id`. Event payloads are recursively redacted before serialization; sensitive keys such as tokens, credentials, private prompts, hidden reasoning, and raw tool payloads are replaced with `[REDACTED]`.
+
+### Trace
+
+`GET /api/v1/workspace/runs/{run_id}/trace`
+
+The trace endpoint verifies run ownership, then maps the run's `trace_id` to existing monitor trace/span rows when available. The response contains:
+
+- `traceId`
+- `lanes`
+- `segments`
+- `rawEvents`
+- `retryGroups`
+
+If a run has no trace, or if its referenced trace row is unavailable for the run's flow, the endpoint returns the same response shape with empty arrays. Trace lanes and segments intentionally omit raw span inputs, outputs, prompts, and tool payloads. Only allowlisted retry and status metadata is exposed.
+
+### Trace summary
+
+`GET /api/v1/workspace/runs/{run_id}/trace/summary`
+
+The trace summary endpoint returns compact inspector-ready data:
+
+- `timeline`: payload-free event summaries derived from workspace run events.
+- `handoff`: the last actor handoff when it can be safely derived.
+- `replayAvailable`: `true` only when the run references an existing trace row for the same flow.
+
+This endpoint never returns raw event payloads.
+
+### Guardrails
+
+`GET /api/v1/workspace/runs/{run_id}/guardrails`
+
+The guardrails endpoint returns:
+
+- `checks`: persisted guardrail checks for the run.
+- `events`: persisted guardrail events for the run.
+- `summary`: `{ passed, total, status }` where `status` is `passed`, `warning`, or `failed`.
+
+Guardrail reads use the same run ownership verification as the rest of the run-scoped workspace APIs.
+
+### Evidence
+
+`GET /api/v1/workspace/runs/{run_id}/evidence`
+
+The evidence endpoint returns:
+
+- `summary`: run metadata evidence summary.
+- `evidenceSources`: safe source records.
+- `sources`: compatibility alias for `evidenceSources`.
+- `confidence`: the highest available confidence value for the run.
+- `freshness`: the first available freshness value for the run.
+
+Evidence source names are visible only when server-side evidence visibility rules allow them. Restricted, private, confidential, or otherwise non-public source names are returned as `[REDACTED]` with `nameRedacted: true`. Metadata is allowlisted to provenance fields such as document IDs, chunk IDs, page/section references, URL/domain, score, freshness, and confidence.
+
+Empty evidence states return empty arrays, not `null`.
+
+### Evidence scopes
+
+`GET /api/v1/workspace/evidence-scopes`
+
+Query parameters:
+
+| Name | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `flow_id` | UUID | `null` | Optional owned-flow filter. |
+| `tenant_id` | string | `null` | Optional tenant filter. The server validates this against the current user's trusted tenant state before applying it. |
+
+The evidence scopes endpoint returns scopes available to the current user across owned flows, or for a single owned flow when `flow_id` is provided. Client-provided `tenant_id` values never expand access; they only narrow results after server-side validation. Shared scopes (`user_id = null`) and current-user scopes are included, while foreign-user scopes and denied tenants are excluded.
+
+### Verification
+
+Phase 4 backend coverage includes tests for:
+
+- redacted run events;
+- event `event_type` and `level` filters;
+- trace `404` behavior for foreign runs;
+- empty trace structures;
+- compact trace timelines;
+- guardrail `passed`, `warning`, and `failed` summaries;
+- restricted evidence source names;
+- empty evidence arrays;
+- current-user and tenant-filtered evidence scopes;
+- access enforcement for all run-scoped endpoints.
+
+## Phase 5: Approvals, branch, and export
+
+Phase 5 keeps the Agent Workspace API under `/api/v1/workspace`. All run-scoped endpoints verify that the run belongs to the current user's owned flow and that the current user created the workspace run before returning or mutating data. Approval resolution additionally joins the approval to its run before applying the same ownership checks, so foreign approvals are reported as `404 Run not found` without disclosing whether the approval exists.
+
+### Approvals
+
+`GET /api/v1/workspace/runs/{run_id}/approvals`
+
+The approvals endpoint returns the approval requests for an accessible workspace run, ordered newest first. The response shape is:
+
+- `items`: approval request records containing:
+  - `id`
+  - `runId`
+  - `title`
+  - `description`
+  - `status`
+  - `recommendedAction`
+  - `createdAt`
+  - `resolvedAt`
+  - `resolvedBy`
+  - `resolutionComment`
+
+Empty approval states return `items: []`.
+
+### Resolve approval
+
+`POST /api/v1/workspace/approvals/{approval_id}/resolve`
+
+Request body:
+
+```json
+{
+  "action": "approve",
+  "comment": "Approved for finance leadership channel."
+}
+```
+
+Allowed `action` values are `approve`, `deny`, and `review`. The server maps them to `APPROVED`, `DENIED`, and `REVIEWED`, persists `resolvedAt`, `resolvedBy`, and `resolutionComment`, and writes an `approval.resolved` `WorkspaceRunEvent` with a redacted audit payload. If the resolved approval is the last pending approval for a `BLOCKED` run, the service unblocks the run by moving it to `RUNNING` and writes a `run.status.updated` event. Already-resolved approvals return `409`.
+
+Invalid actions are rejected by request validation. Foreign approvals, approvals on foreign flows, and approvals attached to runs created by another user all return `404 Run not found`.
+
+### Branch workspace run
+
+`POST /api/v1/workspace/runs/{run_id}/branch`
+
+Request body:
+
+```json
+{
+  "title": "Q3 revenue analysis - branch",
+  "from_message_id": null,
+  "copy_evidence_scope": true,
+  "copy_memory_scope": true,
+  "copy_tool_choices": false,
+  "initial_message": null
+}
+```
+
+Camel-case aliases are also accepted by the API (`fromMessageId`, `copyEvidenceScope`, `copyMemoryScope`, `copyToolChoices`, and `initialMessage`). The service verifies source-run access, validates that an optional branch boundary message belongs to the source run conversation, and creates a new `WorkspaceRun` with:
+
+- `parentRunId` set to the source run id;
+- `flowId`, `tenantId`, `environment`, and `scope` copied from trusted source-run fields server-side;
+- `createdBy` set to the current user;
+- `status` initialized to `PENDING`.
+
+Branching does not mutate the source run. Evidence sources, memory entries, and tool choices are copied only when the matching request flag is enabled and the server-side copy policy allows it. Branch creation writes `run.branched` on the source run and `run.branch.created` on the child run. Foreign source runs return `404 Run not found` and do not create a child run.
+
+### Export workspace run
+
+`GET /api/v1/workspace/runs/{run_id}/export`
+
+Query parameters:
+
+| Name | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `format` | string | `json` | Allowed values are `json` and `markdown`. Invalid formats return `422`. |
+| `include_trace` | boolean | `false` | Includes sanitized trace summary and trace timeline only when the server-side trace export policy allows it. |
+| `include_evidence` | boolean | `true` | Includes sanitized evidence summary and source references only when the evidence export policy allows it. |
+| `include_memory` | boolean | `false` | Memory is excluded by default and included only when requested and the memory export policy allows it. |
+| `include_ops` | boolean | `true` | Includes sanitized ops metrics only when the ops export policy allows it. |
+
+JSON exports return a structured object with `run`, `messages`, `audit`, and any permitted optional sections: `trace`, `evidence`, `memory`, and `opsMetrics`. Markdown exports render the same redacted export data as a downloadable `text/markdown` response.
+
+Exports compose existing workspace adapters for messages, trace, evidence, metadata sanitization, and event-payload redaction. They do not serialize raw database rows. Sensitive fields such as secrets, credentials, tokens, private prompts, hidden reasoning, and raw tool payloads are redacted or omitted before the response is returned. Every successful export writes a `run.exported` audit event with the selected format and included section list.
+
+### Verification
+
+Phase 5 backend coverage includes tests for:
+
+- approval list access scoped to the current user's run;
+- approval approve and deny resolution status updates;
+- approval resolution audit events;
+- invalid approval action validation;
+- foreign approval `404` behavior without existence leaks;
+- branch child creation with `parentRunId`;
+- source-run immutability during branching;
+- branch copy-flag behavior for evidence, memory, and tool choices;
+- foreign branch `404` behavior without child creation;
+- JSON export expected sections;
+- default memory exclusion and permission-gated memory inclusion;
+- export permission gating for trace, evidence, and ops sections;
+- export audit events;
+- recursive redaction of sensitive export values;
+- empty export shapes for runs without optional data.
+
+## Phase 6: Memory and Ops
+
+Phase 6 keeps the Agent Workspace API under `/api/v1/workspace`. Run-scoped memory and ops endpoints first verify that the workspace run belongs to a flow owned by the current user and that the run was created by the current user. Endpoints that also address a memory entry join the entry back to the verified run before mutating it. Foreign resources must not disclose existence: foreign runs, entries attached to another run, entries on a foreign flow, and entries owned by another user return `404 Run not found` or an equivalent non-leaking not-found response.
+
+### Memory ledger
+
+`GET /api/v1/workspace/runs/{run_id}/memory`
+
+The memory ledger endpoint returns append-only memory rows for an accessible workspace run, ordered by creation time and id. The response shape is:
+
+- `items`: memory ledger rows containing:
+  - `id`
+  - `scope`
+  - `operation`
+  - `key`
+  - `value`
+  - `redactedValue`
+  - `reason`
+  - `expiry`
+  - `rollbackAllowed`
+  - `createdAt`
+  - `traceEventId`
+
+Ownership and scope behavior:
+
+- The run must pass the standard run ownership check before any rows are loaded.
+- User and non-tenant scopes are readable for the run owner.
+- Tenant-scoped rows require a matching trusted tenant plus an elevated tenant-memory read permission or server-side tenant-memory read flag.
+- Scope checks only narrow access after the run is verified; client-provided values never expand memory visibility.
+
+Redaction behavior:
+
+- Restricted memory values are returned with `value: null` and `redactedValue: "[REDACTED]"`.
+- A row is restricted when its metadata marks it as sensitive, restricted, private, confidential, or secret; when its scope is restricted/private/sensitive; or when its key is a sensitive key such as a secret, token, credential, private prompt, hidden reasoning, or raw tool payload field.
+- Non-restricted values are still sanitized before serialization so raw payload-like structures and sensitive nested values are not emitted.
+
+Empty memory states return `items: []`.
+
+### Roll back memory entry
+
+`POST /api/v1/workspace/runs/{run_id}/memory/{memory_entry_id}/rollback`
+
+Request body:
+
+```json
+{
+  "reason": "Remove stale account-preference memory before rerun."
+}
+```
+
+The API requires this request body. The `reason` field is required by the request schema and must be a non-empty string no longer than 10,000 characters; missing bodies or blank reasons return `422`.
+
+Rollback behavior:
+
+- The service verifies run ownership, then verifies that `memory_entry_id` belongs to the verified run.
+- The source memory entry must have `rollbackAllowed: true`; otherwise the request returns `400`.
+- Tenant-scoped rollbacks require the tenant rollback permission or server-side tenant rollback flag in addition to read access.
+- Rollback never edits or deletes the original memory entry. It creates a new append-only ledger record with `operation: "rollback"`, `rolledBack: true`, `memoryEntryId` set to the source entry, `rollbackAllowed: false`, and the supplied `reason`.
+- The rollback response is the newly-created ledger row, with the same value redaction rules used by the memory ledger endpoint.
+
+Audit behavior:
+
+- Each successful rollback writes a `memory.rollback.created` `WorkspaceRunEvent` on the run.
+- The audit payload records the source memory entry id, rollback entry id, and reason after workspace event redaction.
+
+Foreign runs, entries from another run, entries on a foreign flow, or entries attached to a run created by another user return `404 Run not found` or an equivalent non-leaking not-found response.
+
+### Export memory ledger
+
+`GET /api/v1/workspace/runs/{run_id}/memory/export`
+
+Query parameters:
+
+| Name | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `format` | string | `json` | Only `json` is supported. Unsupported formats return `422`. |
+
+The endpoint exports sanitized memory ledger rows for an accessible workspace run. The response contains:
+
+- `runId`
+- `format`
+- `memory`: exported memory ledger rows using the same safe ledger shape as the memory read endpoint.
+
+Export permission behavior:
+
+- The run must pass the standard run ownership check.
+- Memory export must be explicitly allowed by trusted run metadata, such as `allow_memory_export`, `allowMemoryExport`, `export.allow_memory`, or `export.allowMemory`.
+- Tenant-scoped runs and tenant-scoped memory rows require a matching trusted tenant plus the tenant memory export permission or server-side tenant export flag.
+
+Redaction behavior:
+
+- Restricted values are not disclosed in exports. They use the same `value: null` and `redactedValue: "[REDACTED]"` representation as the memory ledger endpoint.
+- Exported rows are sanitized before serialization and do not expose raw database rows, raw tool payloads, credentials, tokens, private prompts, or hidden reasoning.
+
+Audit behavior:
+
+- Each successful memory export writes a `memory.exported` `WorkspaceRunEvent` on the run.
+- The audit payload includes the requested format, exported entry count, and `sanitized: true`, with event-payload redaction applied.
+
+Foreign runs and foreign memory resources return `404 Run not found` or an equivalent non-leaking not-found response.
+
+### Ops metrics
+
+`GET /api/v1/workspace/runs/{run_id}/ops`
+
+The ops endpoint returns persisted operational metrics for an accessible workspace run. The response shape is:
+
+- `items`: raw safe metric records containing `id`, `runId`, `name`, `value`, `unit`, `status`, and `recordedAt`.
+- `opsEvalMetrics`: frontend-ready evaluation metrics containing `id`, `name`, `score`, `threshold`, and `status`.
+- `opsSignals`: frontend-ready signals containing `id`, `label`, `value`, and `tone`.
+- `latencySamples`: latency samples containing `timestamp`, `p50Ms`, and `p95Ms`.
+- `regressionWatch`: regression summary containing `openCount`, `label`, and `trendPoints`.
+- `computedAt`: the latest metric `recordedAt` timestamp, or `null` when no metrics exist.
+
+When a run has no metrics, the endpoint returns empty arrays for `items`, `opsEvalMetrics`, `opsSignals`, and `latencySamples`; `regressionWatch.openCount` is `0`; and `computedAt` is `null`.
+
+Metric mapping behavior:
+
+- Evaluation metrics are built from persisted metrics whose sanitized metadata marks them as eval/evaluation metrics or provides a threshold. The persisted `metric.status` is returned directly as the evaluation metric `status`; the service does not infer or overwrite the returned status, so status-driven frontend tone comes from the stored metric status.
+- Ops signals are built from metrics whose sanitized metadata marks them as signal/anomaly/loop-signal metrics. The returned signal `tone` comes from sanitized metric metadata and is included only for allowed tones (`default`, `success`, or `warning`).
+- Latency samples are built from metrics that provide p50 and p95 latency values by metadata or latency metric names.
+- Regression watch is built from persisted regression metrics such as open regression counts and trend points.
+
+Foreign runs return `404 Run not found` or an equivalent non-leaking not-found response.
+
+### Verification
+
+Phase 6 backend coverage includes tests for:
+
+- memory ledger ordering and restricted-value redaction;
+- memory ledger empty-state responses;
+- tenant-scope read denial without elevated permission and read success for matching elevated tenant identities;
+- tenant-scope rollback and export permissions;
+- rollback append-only ledger creation without source-entry mutation;
+- rollback audit events;
+- rollback rejection for entries that are not rollbackable;
+- `404` behavior for rollback entries from other runs without existence leaks;
+- memory export permission gating;
+- memory export restricted-value sanitization and audit events;
+- unsupported memory export format validation;
+- ops metric mapping for `opsEvalMetrics`, `opsSignals`, `latencySamples`, `regressionWatch`, and `computedAt`;
+- empty ops arrays when no metrics exist;
+- direct use of persisted `metric.status` for returned evaluation status and status-driven tone.
+
+## Workspace migrations and indexes
+
+Workspace persistence is represented by four Alembic migrations:
+
+1. `b4f2d8c9a1e7_add_workspace_evidence_scope_table.py` adds `workspace_evidence_scope` with per-column indexes for `flow_id`, `scope`, `tenant_id`, and `user_id`, plus composite indexes for `(flow_id, tenant_id, scope)` and `(user_id, tenant_id)`.
+2. `c7a8e91f4b2d_add_workspace_approval_resolution_fields.py` adds `resolved_by` and `resolution_comment` to `workspace_approval_request`.
+3. `a4f9c2d8e1b3_add_workspace_memory_rollback_fields.py` adds memory-ledger rollback fields and indexes for `(run_id, operation, created_at)` and `rolled_back_entry_id`.
+4. `e7c4b1a9d2f6_add_workspace_tables.py` creates any missing core workspace tables and indexes idempotently. This consolidation migration defines `workspace_run`, `workspace_run_event`, `workspace_run_stage`, `workspace_tool_choice`, `workspace_run_attachment`, `workspace_guardrail_check`, `workspace_guardrail_event`, `workspace_evidence_source`, `workspace_approval_request`, `workspace_memory_entry`, and `workspace_ops_metric`.
+
+Important `workspace_run` lookup indexes cover `flow_id`, `session_id`, `trace_id`, `tenant_id`, `created_by`, `parent_run_id`, `(flow_id, created_at)`, `(tenant_id, created_at)`, `parent_run_id` lookup, `status`, and `(created_by, created_at)`. Related tables have run-id indexes, while status-bearing guardrail, approval, and ops tables also index status. Guardrail events index `check_id`; evidence scopes and memory rollback rows retain the specialized composite indexes described above.
+
+## Developer verification commands
+
+Run the targeted workspace suites from the repository root:
+
+```bash
+uv run pytest src/backend/base/langflow/tests/api/v1/test_workspace.py
+uv run pytest src/backend/base/langflow/tests/services/workspace/test_service.py
+uv run pytest src/backend/base/langflow/tests/services/workspace/test_schemas.py
+uv run pytest src/backend/base/langflow/tests/services/database/models/workspace/test_model.py
+uv run pytest src/backend/base/langflow/tests/services/database/models/workspace/test_migration.py
+```
+
+For a single full workspace backend pass, run:
+
+```bash
+uv run pytest src/backend/base/langflow/tests/services/database/models/workspace/test_model.py src/backend/base/langflow/tests/services/database/models/workspace/test_migration.py src/backend/base/langflow/tests/services/workspace/test_schemas.py src/backend/base/langflow/tests/services/workspace/test_service.py src/backend/base/langflow/tests/api/v1/test_workspace.py
+```
+
+The combined workspace backend pass currently covers 108 tests across API routing, service behavior, schema contracts, model indexes, and migration coverage.
