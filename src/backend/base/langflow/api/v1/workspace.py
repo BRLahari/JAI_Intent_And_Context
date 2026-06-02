@@ -12,6 +12,7 @@ from langflow.services.workspace.schemas import (
     WorkspaceApprovalRequestRead,
     WorkspaceApprovalRequestResolve,
     WorkspaceEvidenceScopeListResponse,
+    WorkspaceMemoryRollbackResponse,
     WorkspaceRunAttachmentRead,
     WorkspaceRunBranchCreate,
     WorkspaceRunCreate,
@@ -20,9 +21,12 @@ from langflow.services.workspace.schemas import (
     WorkspaceRunEvidenceResponse,
     WorkspaceRunGuardrailsResponse,
     WorkspaceRunListResponse,
+    WorkspaceRunMemoryExportResponse,
+    WorkspaceRunMemoryResponse,
     WorkspaceRunMessageCreate,
     WorkspaceRunMessageCreateResponse,
     WorkspaceRunMessageListResponse,
+    WorkspaceRunOpsResponse,
     WorkspaceRunSummary,
     WorkspaceRunUpdate,
     WorkspaceTraceResponse,
@@ -138,6 +142,51 @@ async def export_workspace_run(
             headers={"Content-Disposition": f"attachment; filename=workspace-run-{run_id}.md"},
         )
     return export.model_dump(mode="json", by_alias=True, exclude_none=True)
+
+
+@router.get("/runs/{run_id}/memory", response_model=WorkspaceRunMemoryResponse)  # noqa: FAST001
+async def get_workspace_run_memory(
+    session: DbSession,
+    current_user: CurrentActiveUser,
+    run_id: UUID,
+) -> WorkspaceRunMemoryResponse:
+    """Return memory entries for a workspace run owned by the current user."""
+    return await WorkspaceRunService.get_run_memory(session, current_user, run_id)
+
+
+@router.get("/runs/{run_id}/memory/export", response_model=WorkspaceRunMemoryExportResponse)  # noqa: FAST001
+async def export_workspace_run_memory(
+    session: DbSession,
+    current_user: CurrentActiveUser,
+    run_id: UUID,
+    format: Annotated[str, Query(alias="format")] = "json",  # noqa: A002
+) -> WorkspaceRunMemoryExportResponse:
+    """Export memory entries for a workspace run owned by the current user."""
+    return await WorkspaceRunService.export_run_memory(session, current_user, run_id, format)
+
+
+@router.post(
+    "/runs/{run_id}/memory/{memory_entry_id}/rollback",
+    response_model=WorkspaceMemoryRollbackResponse,  # noqa: FAST001
+)
+async def rollback_workspace_run_memory_entry(
+    session: DbSession,
+    current_user: CurrentActiveUser,
+    run_id: UUID,
+    memory_entry_id: UUID,
+) -> WorkspaceMemoryRollbackResponse:
+    """Rollback a memory entry for a workspace run owned by the current user."""
+    return await WorkspaceRunService.rollback_memory_entry(session, current_user, run_id, memory_entry_id)
+
+
+@router.get("/runs/{run_id}/ops", response_model=WorkspaceRunOpsResponse)  # noqa: FAST001
+async def get_workspace_run_ops(
+    session: DbSession,
+    current_user: CurrentActiveUser,
+    run_id: UUID,
+) -> WorkspaceRunOpsResponse:
+    """Return ops metrics for a workspace run owned by the current user."""
+    return await WorkspaceRunService.get_run_ops(session, current_user, run_id)
 
 
 @router.get("/runs/{run_id}/messages", response_model=WorkspaceRunMessageListResponse)  # noqa: FAST001
