@@ -196,3 +196,86 @@ def test_workspace_run_branch_create_accepts_camel_case_and_rejects_unknown_fiel
 
     with pytest.raises(ValidationError):
         WorkspaceRunBranchCreate.model_validate({"initialMessage": "x" * 10_001})
+
+
+def test_workspace_memory_phase_6_schemas_use_frontend_aliases_and_validate_rollback_reason():
+    from langflow.services.workspace.schemas import (
+        WorkspaceMemoryExportMetadata,
+        WorkspaceMemoryExportResponse,
+        WorkspaceMemoryLedgerEntryRead,
+        WorkspaceMemoryLedgerResponse,
+        WorkspaceMemoryRollbackRequest,
+    )
+
+    entry_id = uuid4()
+    trace_event_id = uuid4()
+    entry = WorkspaceMemoryLedgerEntryRead(
+        id=entry_id,
+        scope="session",
+        operation="rollback",
+        key="preferred_currency",
+        value=None,
+        redacted_value="[REDACTED]",
+        reason="User requested rollback",
+        expires_at="2026-01-02T00:00:00Z",
+        rollback_allowed=False,
+        created_at="2026-01-01T00:00:00Z",
+        trace_event_id=trace_event_id,
+    )
+
+    payload = WorkspaceMemoryLedgerResponse(items=[entry]).model_dump(by_alias=True)
+
+    assert payload["items"][0]["id"] == entry_id
+    assert payload["items"][0]["redactedValue"] == "[REDACTED]"
+    assert payload["items"][0]["expiry"].isoformat().startswith("2026-01-02T00:00:00")
+    assert "expiresAt" not in payload["items"][0]
+    assert payload["items"][0]["rollbackAllowed"] is False
+    assert payload["items"][0]["traceEventId"] == trace_event_id
+
+    export_payload = WorkspaceMemoryExportResponse(
+        metadata=WorkspaceMemoryExportMetadata(
+            generated_at="2026-01-01T00:00:00Z",
+            entry_count=1,
+            included_fields=["id", "scope", "key", "redactedValue"],
+        ),
+        items=[entry],
+    ).model_dump(by_alias=True)
+    assert export_payload["metadata"]["sanitized"] is True
+    assert export_payload["metadata"]["entryCount"] == 1
+    assert export_payload["items"][0]["value"] is None
+
+    assert WorkspaceMemoryRollbackRequest.model_validate({"reason": "  undo accidental write  "}).reason == (
+        "undo accidental write"
+    )
+    with pytest.raises(ValidationError):
+        WorkspaceMemoryRollbackRequest.model_validate({"reason": "   "})
+    with pytest.raises(ValidationError):
+        WorkspaceMemoryRollbackRequest.model_validate({"reason": "x" * 10_001})
+
+
+def test_workspace_ops_phase_6_schemas_return_metric_status_directly():
+    from langflow.services.workspace.schemas import (
+        WorkspaceLatencySample,
+        WorkspaceOpsEvalMetric,
+        WorkspaceOpsResponse,
+        WorkspaceOpsSignal,
+        WorkspaceRegressionWatch,
+    )
+
+    payload = WorkspaceOpsResponse(
+        eval_metrics=[WorkspaceOpsEvalMetric(id="ops-1", name="tone.formal", score=0.91, threshold=0.8, status="pass")],
+        signals=[WorkspaceOpsSignal(id="sig-1", label="Loop detector", value="quiet", tone="success")],
+        latency_samples=[WorkspaceLatencySample(timestamp="14:22:08", p50_ms=210, p95_ms=370)],
+        regression_watch=WorkspaceRegressionWatch(open_count=3, trend_points=[34, 30, 28, 24, 19, 12, 8]),
+    ).model_dump(by_alias=True)
+
+    assert payload["evalMetrics"][0] == {
+        "id": "ops-1",
+        "name": "tone.formal",
+        "score": 0.91,
+        "threshold": 0.8,
+        "status": "pass",
+    }
+    assert payload["signals"][0]["tone"] == "success"
+    assert payload["latencySamples"][0] == {"timestamp": "14:22:08", "p50Ms": 210.0, "p95Ms": 370.0}
+    assert payload["regressionWatch"]["openCount"] == 3
