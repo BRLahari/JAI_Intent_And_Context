@@ -34,7 +34,7 @@ from langflow.services.workspace.schemas import (
     WorkspaceRunUpdate,
     WorkspaceStageStatus,
 )
-from langflow.services.workspace.service import WorkspaceRunService
+from langflow.services.workspace.service import redact_workspace_event_payload
 from lfx.services.deps import injectable_session_scope
 from pydantic import ValidationError
 from sqlalchemy import func
@@ -819,6 +819,47 @@ async def test_list_workspace_run_messages_foreign_run_returns_not_found(
     assert response.json() == {"detail": "Run not found"}
 
 
+async def test_list_workspace_run_messages_foreign_created_by_returns_not_found_without_leaking_existence(
+    async_session: AsyncSession,
+    current_user: User,
+    foreign_owned_workspace_run_on_owned_flow: WorkspaceRun,
+):
+    app = _workspace_test_app(current_user=current_user, session=async_session)
+
+    response = TestClient(app).get(f"/api/v1/workspace/runs/{foreign_owned_workspace_run_on_owned_flow.id}/messages")
+
+    assert response.status_code == 404
+    assert response.json() == {"detail": "Run not found"}
+
+
+async def test_list_workspace_run_messages_without_session_returns_empty_state(
+    async_session: AsyncSession,
+    current_user: User,
+    workspace_run: WorkspaceRun,
+):
+    workspace_run.session_id = None
+    await _persist(async_session, workspace_run)
+    app = _workspace_test_app(current_user=current_user, session=async_session)
+
+    response = TestClient(app).get(f"/api/v1/workspace/runs/{workspace_run.id}/messages")
+
+    assert response.status_code == 200
+    assert response.json() == {"items": [], "nextCursor": None}
+
+
+async def test_list_workspace_run_messages_rejects_invalid_order_by(
+    async_session: AsyncSession,
+    current_user: User,
+    workspace_run: WorkspaceRun,
+):
+    app = _workspace_test_app(current_user=current_user, session=async_session)
+
+    response = TestClient(app).get(f"/api/v1/workspace/runs/{workspace_run.id}/messages", params={"order_by": "sender"})
+
+    assert response.status_code == 422
+    assert response.json() == {"detail": "Invalid order_by value. Allowed: timestamp"}
+
+
 async def test_send_workspace_run_message_persists_owned_run_message(
     async_session: AsyncSession,
     current_user: User,
@@ -957,53 +998,6 @@ async def test_send_workspace_run_message_foreign_created_by_returns_not_found_w
     assert response.json() == {"detail": "Run not found"}
 
 
-async def test_attach_workspace_run_file_persists_attachment(
-    async_session: AsyncSession,
-    current_user: User,
-    workspace_run: WorkspaceRun,
-    monkeypatch: pytest.MonkeyPatch,
-):
-    saved_files: dict[str, object] = {}
-
-    async def save_file(*, flow_id: str, file_name: str, data: bytes):
-        saved_files["flow_id"] = flow_id
-        saved_files["file_name"] = file_name
-        saved_files["data"] = data
-
-    monkeypatch.setattr(
-        "langflow.services.deps.get_settings_service",
-        lambda: SimpleNamespace(settings=SimpleNamespace(max_file_size_upload=1)),
-    )
-    monkeypatch.setattr("langflow.services.deps.get_storage_service", lambda: SimpleNamespace(save_file=save_file))
-
-    app = _workspace_test_app(current_user=current_user, session=async_session)
-    evidence_scope_id = uuid4()
-    response = TestClient(app).post(
-        f"/api/v1/workspace/runs/{workspace_run.id}/files",
-        data={"purpose": "evidence", "evidence_scope_id": str(evidence_scope_id)},
-        files={"file": ("note.txt", b"hello", "text/plain")},
-    )
-
-    assert response.status_code == 200
-    payload = response.json()
-    assert payload == {
-        "id": payload["id"],
-        "filename": "note.txt",
-        "mimeType": "text/plain",
-        "sizeBytes": 5,
-        "createdAt": payload["createdAt"],
-    }
-    assert saved_files["flow_id"] == str(workspace_run.flow_id)
-    assert saved_files["data"] == b"hello"
-
-    stored = await async_session.get(WorkspaceRunAttachment, UUID(payload["id"]))
-    assert stored is not None
-    assert stored.metadata_json["size_bytes"] == 5
-    assert stored.metadata_json["purpose"] == "evidence"
-    assert stored.metadata_json["evidence_scope_id"] == str(evidence_scope_id)
-    assert stored.metadata_json["storage"]["stored_name"] == saved_files["file_name"]
-
-
 async def test_attach_workspace_run_attachment_persists_attachment(
     async_session: AsyncSession,
     current_user: User,
@@ -1078,37 +1072,6 @@ async def test_attach_workspace_run_attachment_foreign_created_by_returns_not_fo
     assert attachment_count == 0
 
 
-async def test_attach_workspace_run_file_foreign_created_by_returns_not_found_before_storage(
-    async_session: AsyncSession,
-    current_user: User,
-    foreign_owned_workspace_run_on_owned_flow: WorkspaceRun,
-    monkeypatch: pytest.MonkeyPatch,
-):
-    storage_called = False
-
-    async def save_file(**_kwargs):  # pragma: no cover - must not be called
-        nonlocal storage_called
-        storage_called = True
-
-    monkeypatch.setattr(
-        "langflow.services.deps.get_settings_service",
-        lambda: SimpleNamespace(settings=SimpleNamespace(max_file_size_upload=1)),
-    )
-    monkeypatch.setattr("langflow.services.deps.get_storage_service", lambda: SimpleNamespace(save_file=save_file))
-
-    app = _workspace_test_app(current_user=current_user, session=async_session)
-    response = TestClient(app).post(
-        f"/api/v1/workspace/runs/{foreign_owned_workspace_run_on_owned_flow.id}/files",
-        files={"file": ("secret.txt", b"do-not-read", "text/plain")},
-    )
-
-    assert response.status_code == 404
-    assert response.json() == {"detail": "Run not found"}
-    assert storage_called is False
-    attachment_count = (await async_session.exec(select(func.count()).select_from(WorkspaceRunAttachment))).one()
-    assert attachment_count == 0
-
-
 async def test_stream_workspace_run_events_returns_sanitized_sse(
     async_session: AsyncSession,
     current_user: User,
@@ -1116,7 +1079,7 @@ async def test_stream_workspace_run_events_returns_sanitized_sse(
 ):
     app = _workspace_test_app(current_user=current_user, session=async_session)
 
-    response = TestClient(app).get(f"/api/v1/workspace/runs/{workspace_run_with_related_records.id}/events/stream")
+    response = TestClient(app).get(f"/api/v1/workspace/runs/{workspace_run_with_related_records.id}/stream")
 
     assert response.status_code == 200
     assert response.headers["content-type"].startswith("text/event-stream")
@@ -1132,29 +1095,33 @@ async def test_stream_workspace_run_events_returns_sanitized_sse(
     assert all(payload["timestamp"] for payload in payloads)
 
 
-def test_workspace_public_metadata_redaction_removes_sensitive_fields_recursively():
+def test_workspace_event_payload_redaction_masks_sensitive_fields_recursively():
     payload = {
         "visible": "keep",
-        "prompt": "remove",
+        "hiddenPrompt": "remove",
         "nested": {
+            "api_key": "remove",
             "token": "remove",
             "safe": "keep",
             "items": [
                 {"secret": "remove", "label": "keep"},
-                {"raw_payload": "remove", "count": 3},
+                {"raw_tool_payload": "remove", "count": 3},
             ],
         },
     }
 
-    redacted = WorkspaceRunService._sanitize_public_metadata(payload)
+    redacted = redact_workspace_event_payload(payload)
 
     assert redacted == {
         "visible": "keep",
+        "hiddenPrompt": "[REDACTED]",
         "nested": {
+            "api_key": "[REDACTED]",
+            "token": "[REDACTED]",
             "safe": "keep",
             "items": [
-                {"label": "keep"},
-                {"count": 3},
+                {"secret": "[REDACTED]", "label": "keep"},
+                {"raw_tool_payload": "[REDACTED]", "count": 3},
             ],
         },
     }
@@ -1167,9 +1134,7 @@ async def test_stream_workspace_run_events_foreign_created_by_returns_not_found_
 ):
     app = _workspace_test_app(current_user=current_user, session=async_session)
 
-    response = TestClient(app).get(
-        f"/api/v1/workspace/runs/{foreign_owned_workspace_run_on_owned_flow.id}/events/stream"
-    )
+    response = TestClient(app).get(f"/api/v1/workspace/runs/{foreign_owned_workspace_run_on_owned_flow.id}/stream")
 
     assert response.status_code == 404
     assert response.json() == {"detail": "Run not found"}

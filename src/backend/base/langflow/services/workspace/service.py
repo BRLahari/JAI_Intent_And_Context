@@ -784,7 +784,7 @@ class WorkspaceRunService:
         cursor: str | None = None,
     ) -> WorkspaceRunMessageListResponse:
         """Return cursor-paginated messages for an accessible workspace run."""
-        run = await WorkspaceRunService._verify_run_access(session, current_user, run_id)
+        run = await WorkspaceRunService._verify_run_access(session, current_user, run_id, require_run_ownership=True)
         if not run.session_id:
             return WorkspaceRunMessageListResponse(items=[], next_cursor=None)
 
