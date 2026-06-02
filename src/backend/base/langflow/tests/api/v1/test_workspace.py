@@ -153,7 +153,8 @@ def test_get_workspace_run_detail_returns_frontend_response_shape(
         "latencySamples",
     ):
         assert payload[key] == []
- 
+
+
 def test_list_workspace_runs_preserves_repeated_status_filters(
     workspace_client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:

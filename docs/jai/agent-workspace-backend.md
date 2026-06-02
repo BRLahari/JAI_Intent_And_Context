@@ -143,7 +143,7 @@ The service enforces the existing `max_file_size_upload` setting both before and
 
 Both paths call the same owned-run SSE implementation. The response disables proxy buffering and caching, emits an initial `run.created` snapshot, then emits persisted `WorkspaceRunEvent` rows in sequence order. Known event names and aliases are normalized to frontend event names; unknown persisted events are exposed as safe `trace.event.created` envelopes with their original event type retained as metadata.
 
-Before serialization, SSE envelopes are recursively redacted. Values under sensitive keys are replaced with `[REDACTED]`; this includes keys related to secrets, credentials, tokens, API keys, passwords, private or hidden prompts, reasoning, and raw tool inputs, outputs, or payloads. Run metadata is also sanitized through the public-metadata allowlist.
+Before serialization, SSE envelopes are recursively redacted. Values under sensitive keys are replaced with `[REDACTED]`; this includes keys related to secrets, credentials, tokens, API keys, passwords, private or hidden prompts, reasoning, and raw tool inputs, outputs, or payloads. Run metadata is also passed through the public-metadata sanitizer before serialization.
 
 ### Provisional behavior TODOs
 
@@ -519,7 +519,15 @@ Run the targeted workspace suites from the repository root:
 ```bash
 uv run pytest src/backend/base/langflow/tests/api/v1/test_workspace.py
 uv run pytest src/backend/base/langflow/tests/services/workspace/test_service.py
+uv run pytest src/backend/base/langflow/tests/services/workspace/test_schemas.py
 uv run pytest src/backend/base/langflow/tests/services/database/models/workspace/test_model.py
+uv run pytest src/backend/base/langflow/tests/services/database/models/workspace/test_migration.py
 ```
 
-These commands currently pass locally with 11 API tests, 80 service tests, and 3 model tests respectively.
+For a single full workspace backend pass, run:
+
+```bash
+uv run pytest src/backend/base/langflow/tests/services/database/models/workspace/test_model.py src/backend/base/langflow/tests/services/database/models/workspace/test_migration.py src/backend/base/langflow/tests/services/workspace/test_schemas.py src/backend/base/langflow/tests/services/workspace/test_service.py src/backend/base/langflow/tests/api/v1/test_workspace.py
+```
+
+The combined workspace backend pass currently covers 108 tests across API routing, service behavior, schema contracts, model indexes, and migration coverage.
