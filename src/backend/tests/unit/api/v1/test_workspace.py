@@ -1563,27 +1563,26 @@ def test_export_workspace_run_omits_memory_by_default(
     assert "memory" not in payload["audit"]["includedSections"]
 
 
-async def test_export_run_omits_memory_when_requested_but_unauthorized(
+async def test_export_run_rejects_memory_when_requested_but_unauthorized(
     async_session: AsyncSession,
     current_user: User,
     workspace_run_with_related_records: WorkspaceRun,
 ):
     from langflow.services.workspace.service import WorkspaceRunService
 
-    export = await WorkspaceRunService.export_run(
-        async_session,
-        current_user,
-        workspace_run_with_related_records.id,
-        format="json",
-        include_trace=False,
-        include_evidence=False,
-        include_memory=True,
-        include_ops=False,
-    )
+    with pytest.raises(HTTPException) as exc_info:
+        await WorkspaceRunService.export_run(
+            async_session,
+            current_user,
+            workspace_run_with_related_records.id,
+            format="json",
+            include_trace=False,
+            include_evidence=False,
+            include_memory=True,
+            include_ops=False,
+        )
 
-    payload = export.model_dump(mode="json", by_alias=True, exclude_none=True)
-    assert "memory" not in payload
-    assert payload["audit"]["includedSections"] == ["run", "messages"]
+    assert exc_info.value.status_code == 403
 
 
 async def test_export_run_includes_memory_only_when_requested_and_authorized(
@@ -1593,6 +1592,8 @@ async def test_export_run_includes_memory_only_when_requested_and_authorized(
 ):
     from langflow.services.workspace.service import WorkspaceRunService
 
+    object.__setattr__(current_user, "tenant_id", workspace_run_with_related_records.tenant_id)
+    object.__setattr__(current_user, "permissions", ["workspace_memory.export_tenant"])
     workspace_run_with_related_records.metadata_json = {
         **(workspace_run_with_related_records.metadata_json or {}),
         "allowMemoryExport": True,
@@ -1618,6 +1619,8 @@ async def test_export_run_includes_memory_only_when_requested_and_authorized(
             "scope": "flow",
             "key": "customer",
             "value": "acme",
+            "operation": "write",
+            "rollbackAllowed": False,
             "createdAt": payload["memory"][0]["createdAt"],
         }
     ]
@@ -1668,7 +1671,7 @@ async def test_export_run_persists_sanitized_audit_event(
         format="json",
         include_trace=False,
         include_evidence=True,
-        include_memory=True,
+        include_memory=False,
         include_ops=True,
     )
 
