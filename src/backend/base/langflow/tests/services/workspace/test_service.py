@@ -7,6 +7,7 @@ from uuid import UUID, uuid4
 import pytest
 from fastapi import HTTPException
 from langflow.services.database.models.flow.model import Flow
+from langflow.services.database.models.message.model import MessageTable
 from langflow.services.database.models.user.model import User
 from langflow.services.database.models.workspace import WorkspaceRun
 from langflow.services.workspace.schemas import WorkspaceRunCreate, WorkspaceRunStatus, WorkspaceRunUpdate
@@ -15,7 +16,7 @@ from pydantic import ValidationError
 from sqlalchemy import event
 from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.pool import StaticPool
-from sqlmodel import SQLModel
+from sqlmodel import SQLModel, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 if TYPE_CHECKING:
@@ -232,6 +233,34 @@ async def test_create_run_succeeds_for_owned_flow(db: AsyncSession, user: User, 
 
 
 @pytest.mark.asyncio
+async def test_create_run_persists_initial_message_with_generated_session(
+    db: AsyncSession, user: User, flow: Flow
+) -> None:
+    response = await WorkspaceRunService.create_run(
+        db,
+        user,
+        flow.id,
+        WorkspaceRunCreate(title="Initial message run", initial_message="Start the analysis"),
+    )
+
+    message = (
+        await db.exec(
+            select(MessageTable)
+            .where(MessageTable.flow_id == flow.id)
+            .where(MessageTable.session_id == response.session_id)
+        )
+    ).first()
+
+    assert message is not None
+    assert message.text == "Start the analysis"
+    assert message.sender == "User"
+    assert message.session_metadata == {
+        "workspace_run_id": str(response.id),
+        "user_id": str(user.id),
+    }
+
+
+@pytest.mark.asyncio
 async def test_create_run_returns_404_for_foreign_flow(db: AsyncSession, user: User, foreign_flow: Flow) -> None:
     await _assert_not_found(
         WorkspaceRunService.create_run(db, user, foreign_flow.id, WorkspaceRunCreate(title="Foreign flow run"))
@@ -289,6 +318,17 @@ async def test_update_foreign_run_returns_404(
     foreign_run = await _create_run(db, flow_id=foreign_flow.id, created_by=foreign_user.id, title="Foreign run")
 
     await _assert_not_found(WorkspaceRunService.update_run(db, user, foreign_run.id, WorkspaceRunUpdate(title="Nope")))
+
+
+@pytest.mark.asyncio
+async def test_get_run_detail_foreign_created_by_on_owned_flow_returns_404(
+    db: AsyncSession, user: User, foreign_user: User, flow: Flow
+) -> None:
+    foreign_created_run = await _create_run(
+        db, flow_id=flow.id, created_by=foreign_user.id, title="Foreign-created run"
+    )
+
+    await _assert_not_found(WorkspaceRunService.get_run_detail(db, user, foreign_created_run.id))
 
 
 @pytest.mark.asyncio

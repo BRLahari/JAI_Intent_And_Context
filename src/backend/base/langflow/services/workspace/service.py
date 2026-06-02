@@ -373,8 +373,8 @@ class WorkspaceRunService:
 
     @staticmethod
     async def get_run_detail(session: AsyncSession, current_user: User, run_id: UUID) -> WorkspaceRunDetail:
-        """Return a run detail payload after verifying flow ownership."""
-        run = await WorkspaceRunService._verify_run_access(session, current_user, run_id)
+        """Return a run detail payload after verifying flow and run ownership."""
+        run = await WorkspaceRunService._verify_run_access(session, current_user, run_id, require_run_ownership=True)
 
         stages = (
             await session.exec(
