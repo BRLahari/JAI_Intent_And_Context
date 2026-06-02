@@ -376,6 +376,7 @@ async def test_empty_list_returns_exact_empty_payload(db: AsyncSession, user: Us
 @pytest.mark.asyncio
 async def test_list_run_events_filters_paginates_and_redacts_payloads(db: AsyncSession, user: User, flow: Flow) -> None:
     run = await _create_run(db, flow_id=flow.id, created_by=user.id, title="Event run")
+    base_time = datetime(2026, 1, 1, tzinfo=timezone.utc)
     first = WorkspaceRunEvent(
         run_id=run.id,
         sequence=1,
@@ -383,6 +384,7 @@ async def test_list_run_events_filters_paginates_and_redacts_payloads(db: AsyncS
         actor="assistant",
         summary="Warning trace",
         payload_json={"level": "warning", "safe": "ok", "token": "secret-token"},
+        created_at=base_time,
     )
     second = WorkspaceRunEvent(
         run_id=run.id,
@@ -391,6 +393,7 @@ async def test_list_run_events_filters_paginates_and_redacts_payloads(db: AsyncS
         actor="user",
         summary="Message",
         payload_json={"level": "info"},
+        created_at=base_time + timedelta(seconds=1),
     )
     third = WorkspaceRunEvent(
         run_id=run.id,
@@ -399,6 +402,7 @@ async def test_list_run_events_filters_paginates_and_redacts_payloads(db: AsyncS
         actor="assistant",
         summary="Error trace",
         payload_json={"level": "error"},
+        created_at=base_time + timedelta(seconds=2),
     )
     db.add(first)
     db.add(second)
@@ -424,6 +428,24 @@ async def test_list_run_events_filters_paginates_and_redacts_payloads(db: AsyncS
     assert first_page.next_cursor is not None
     assert [item.sequence for item in second_page.items] == [3]
     assert second_page.next_cursor is None
+
+
+@pytest.mark.asyncio
+async def test_list_run_events_returns_404_for_foreign_run(
+    db: AsyncSession, user: User, foreign_user: User, foreign_flow: Flow
+) -> None:
+    foreign_run = await _create_run(db, flow_id=foreign_flow.id, created_by=foreign_user.id, title="Foreign event run")
+    db.add(
+        WorkspaceRunEvent(
+            run_id=foreign_run.id,
+            sequence=1,
+            event_type="trace.event.created",
+            payload_json={"level": "error", "token": "foreign-secret"},
+        )
+    )
+    await db.commit()
+
+    await _assert_not_found(WorkspaceRunService.list_run_events(db, user, foreign_run.id))
 
 
 @pytest.mark.asyncio
