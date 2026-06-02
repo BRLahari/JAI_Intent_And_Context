@@ -1,0 +1,298 @@
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+from typing import TYPE_CHECKING
+from uuid import UUID, uuid4
+
+import pytest
+from fastapi import HTTPException
+from langflow.services.database.models.flow.model import Flow
+from langflow.services.database.models.user.model import User
+from langflow.services.database.models.workspace import WorkspaceRun
+from langflow.services.workspace.schemas import WorkspaceRunCreate, WorkspaceRunStatus, WorkspaceRunUpdate
+from langflow.services.workspace.service import WorkspaceRunService
+from pydantic import ValidationError
+from sqlalchemy import event
+from sqlalchemy.ext.asyncio import create_async_engine
+from sqlalchemy.pool import StaticPool
+from sqlmodel import SQLModel
+from sqlmodel.ext.asyncio.session import AsyncSession
+
+if TYPE_CHECKING:
+    from sqlalchemy.ext.asyncio import AsyncEngine
+
+_TEST_PASSWORD = "hashed"  # noqa: S105  # pragma: allowlist secret
+
+
+def _create_sqlite_engine() -> AsyncEngine:
+    engine = create_async_engine(
+        "sqlite+aiosqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+
+    @event.listens_for(engine.sync_engine, "connect")
+    def _enable_fk(dbapi_connection, _connection_record):
+        cursor = dbapi_connection.cursor()
+        cursor.execute("PRAGMA foreign_keys=ON")
+        cursor.close()
+
+    return engine
+
+
+@pytest.fixture(name="db_engine")
+def db_engine_fixture() -> AsyncEngine:
+    return _create_sqlite_engine()
+
+
+@pytest.fixture(name="db")
+async def db_fixture(db_engine: AsyncEngine):
+    async with db_engine.begin() as conn:
+        await conn.run_sync(SQLModel.metadata.create_all)
+    async with AsyncSession(db_engine, expire_on_commit=False) as session:
+        yield session
+    async with db_engine.begin() as conn:
+        await conn.run_sync(SQLModel.metadata.drop_all)
+    await db_engine.dispose()
+
+
+async def _create_user(db: AsyncSession, username: str) -> User:
+    user = User(username=username, password=_TEST_PASSWORD, is_active=True)
+    db.add(user)
+    await db.commit()
+    await db.refresh(user)
+    return user
+
+
+@pytest.fixture
+async def user(db: AsyncSession) -> User:
+    return await _create_user(db, "workspace-user")
+
+
+@pytest.fixture
+async def foreign_user(db: AsyncSession) -> User:
+    return await _create_user(db, "foreign-workspace-user")
+
+
+async def _create_flow(db: AsyncSession, user: User, name: str = "workspace-flow") -> Flow:
+    flow = Flow(name=name, user_id=user.id, data={"nodes": [], "edges": []})
+    db.add(flow)
+    await db.commit()
+    await db.refresh(flow)
+    return flow
+
+
+@pytest.fixture
+async def flow(db: AsyncSession, user: User) -> Flow:
+    return await _create_flow(db, user)
+
+
+@pytest.fixture
+async def foreign_flow(db: AsyncSession, foreign_user: User) -> Flow:
+    return await _create_flow(db, foreign_user, name="foreign-workspace-flow")
+
+
+async def _create_run(
+    db: AsyncSession,
+    *,
+    flow_id: UUID,
+    created_by: UUID,
+    title: str,
+    status: WorkspaceRunStatus = WorkspaceRunStatus.PENDING,
+    created_at: datetime | None = None,
+    tenant_id: str | None = None,
+) -> WorkspaceRun:
+    run = WorkspaceRun(
+        flow_id=flow_id,
+        session_id=f"session-{uuid4()}",
+        title=title,
+        status=status,
+        tenant_id=tenant_id,
+        created_by=created_by,
+        created_at=created_at or datetime.now(timezone.utc),
+        updated_at=created_at or datetime.now(timezone.utc),
+    )
+    db.add(run)
+    await db.commit()
+    await db.refresh(run)
+    return run
+
+
+async def _assert_not_found(coro) -> None:
+    with pytest.raises(HTTPException) as exc_info:
+        await coro
+    assert exc_info.value.status_code == 404
+    assert exc_info.value.detail == "Run not found"
+
+
+@pytest.mark.asyncio
+async def test_list_runs_returns_only_current_users_runs(
+    db: AsyncSession, user: User, foreign_user: User, flow: Flow
+) -> None:
+    owned_run = await _create_run(db, flow_id=flow.id, created_by=user.id, title="Visible run")
+    await _create_run(db, flow_id=flow.id, created_by=foreign_user.id, title="Hidden run")
+
+    response = await WorkspaceRunService.list_runs(db, user, flow.id)
+
+    assert [item.id for item in response.items] == [owned_run.id]
+    assert response.next_cursor is None
+
+
+@pytest.mark.asyncio
+async def test_list_runs_q_filters_by_title(db: AsyncSession, user: User, flow: Flow) -> None:
+    matching = await _create_run(db, flow_id=flow.id, created_by=user.id, title="Quarterly research plan")
+    await _create_run(db, flow_id=flow.id, created_by=user.id, title="Daily support triage")
+
+    response = await WorkspaceRunService.list_runs(db, user, flow.id, q="research")
+
+    assert [item.id for item in response.items] == [matching.id]
+
+
+@pytest.mark.asyncio
+async def test_list_runs_status_filters_comma_separated_statuses(db: AsyncSession, user: User, flow: Flow) -> None:
+    now = datetime.now(timezone.utc)
+    running = await _create_run(
+        db,
+        flow_id=flow.id,
+        created_by=user.id,
+        title="Running run",
+        status=WorkspaceRunStatus.RUNNING,
+        created_at=now,
+    )
+    completed = await _create_run(
+        db,
+        flow_id=flow.id,
+        created_by=user.id,
+        title="Completed run",
+        status=WorkspaceRunStatus.COMPLETED,
+        created_at=now - timedelta(minutes=1),
+    )
+    await _create_run(
+        db,
+        flow_id=flow.id,
+        created_by=user.id,
+        title="Failed run",
+        status=WorkspaceRunStatus.FAILED,
+        created_at=now - timedelta(minutes=2),
+    )
+
+    response = await WorkspaceRunService.list_runs(db, user, flow.id, status="RUNNING, COMPLETED")
+
+    assert [item.id for item in response.items] == [running.id, completed.id]
+
+
+@pytest.mark.asyncio
+async def test_list_runs_pagination_fetches_limit_plus_one_and_returns_next_cursor(
+    db: AsyncSession, user: User, flow: Flow, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    now = datetime.now(timezone.utc)
+    newest = await _create_run(db, flow_id=flow.id, created_by=user.id, title="Newest", created_at=now)
+    middle = await _create_run(
+        db, flow_id=flow.id, created_by=user.id, title="Middle", created_at=now - timedelta(minutes=1)
+    )
+    oldest = await _create_run(
+        db, flow_id=flow.id, created_by=user.id, title="Oldest", created_at=now - timedelta(minutes=2)
+    )
+    original_exec = db.exec
+    captured_statements = []
+
+    async def exec_spy(statement, *args, **kwargs):
+        captured_statements.append(statement)
+        return await original_exec(statement, *args, **kwargs)
+
+    monkeypatch.setattr(db, "exec", exec_spy)
+
+    first_page = await WorkspaceRunService.list_runs(db, user, flow.id, limit=2)
+
+    assert [item.id for item in first_page.items] == [newest.id, middle.id]
+    assert first_page.next_cursor is not None
+    list_sql = str(captured_statements[-1].compile(compile_kwargs={"literal_binds": True}))
+    assert "LIMIT 3" in list_sql
+
+    second_page = await WorkspaceRunService.list_runs(db, user, flow.id, limit=2, cursor=first_page.next_cursor)
+    assert [item.id for item in second_page.items] == [oldest.id]
+    assert second_page.next_cursor is None
+
+
+@pytest.mark.asyncio
+async def test_create_run_succeeds_for_owned_flow(db: AsyncSession, user: User, flow: Flow) -> None:
+    response = await WorkspaceRunService.create_run(
+        db,
+        user,
+        flow.id,
+        WorkspaceRunCreate(title="Owned flow run", initial_message=None, environment="dev", scope="global"),
+    )
+
+    assert response.flow_id == flow.id
+    assert response.title == "Owned flow run"
+    assert response.status is WorkspaceRunStatus.PENDING
+    assert response.created_by == user.id
+    assert response.scope == "user"
+    assert response.session_id == f"workspace-run-{response.id}"
+
+
+@pytest.mark.asyncio
+async def test_create_run_returns_404_for_foreign_flow(db: AsyncSession, user: User, foreign_flow: Flow) -> None:
+    await _assert_not_found(
+        WorkspaceRunService.create_run(db, user, foreign_flow.id, WorkspaceRunCreate(title="Foreign flow run"))
+    )
+
+
+@pytest.mark.asyncio
+async def test_create_run_overrides_client_tenant_id_with_server_derived_tenant(
+    db: AsyncSession, user: User, flow: Flow
+) -> None:
+    object.__setattr__(user, "tenant_id", "server-tenant")
+
+    response = await WorkspaceRunService.create_run(
+        db,
+        user,
+        flow.id,
+        WorkspaceRunCreate(title="Tenant test", tenant_id="client-tenant"),
+    )
+
+    assert response.tenant_id == "server-tenant"
+
+
+@pytest.mark.asyncio
+async def test_update_title_succeeds_for_owned_run(db: AsyncSession, user: User, flow: Flow) -> None:
+    run = await _create_run(db, flow_id=flow.id, created_by=user.id, title="Old title")
+
+    response = await WorkspaceRunService.update_run(db, user, run.id, WorkspaceRunUpdate(title="New title"))
+
+    assert response.id == run.id
+    assert response.title == "New title"
+
+
+@pytest.mark.asyncio
+async def test_update_forbidden_fields_are_rejected_by_write_schema() -> None:
+    forbidden_fields = {
+        "tenant_id": "tenant-1",
+        "created_by": str(uuid4()),
+        "flow_id": str(uuid4()),
+        "session_id": "session-1",
+        "trace_id": str(uuid4()),
+    }
+
+    for field_name, value in forbidden_fields.items():
+        with pytest.raises(ValidationError) as exc_info:
+            WorkspaceRunUpdate.model_validate({field_name: value})
+        errors = exc_info.value.errors()
+        assert errors[0]["type"] == "extra_forbidden"
+        assert errors[0]["loc"] == (field_name,)
+
+
+@pytest.mark.asyncio
+async def test_update_foreign_run_returns_404(
+    db: AsyncSession, user: User, foreign_user: User, foreign_flow: Flow
+) -> None:
+    foreign_run = await _create_run(db, flow_id=foreign_flow.id, created_by=foreign_user.id, title="Foreign run")
+
+    await _assert_not_found(WorkspaceRunService.update_run(db, user, foreign_run.id, WorkspaceRunUpdate(title="Nope")))
+
+
+@pytest.mark.asyncio
+async def test_empty_list_returns_exact_empty_payload(db: AsyncSession, user: User, flow: Flow) -> None:
+    response = await WorkspaceRunService.list_runs(db, user, flow.id)
+
+    assert response.model_dump(mode="json") == {"items": [], "next_cursor": None}
