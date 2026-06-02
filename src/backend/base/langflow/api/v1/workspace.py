@@ -3,7 +3,7 @@
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, File, Form, Query, UploadFile
+from fastapi import APIRouter, File, Form, Query, Response, UploadFile
 from sse_starlette.sse import EventSourceResponse
 
 from langflow.api.utils import CurrentActiveUser, DbSession
@@ -107,6 +107,37 @@ async def get_workspace_run_detail(
 ) -> WorkspaceRunDetail:
     """Return a workspace run detail payload for a run owned by the current user."""
     return await WorkspaceRunService.get_run_detail(session, current_user, run_id)
+
+
+@router.get("/runs/{run_id}/export", response_model=None)
+async def export_workspace_run(
+    session: DbSession,
+    current_user: CurrentActiveUser,
+    run_id: UUID,
+    export_format: Annotated[str, Query(alias="format")] = "json",
+    include_trace: Annotated[bool, Query()] = False,  # noqa: FBT002
+    include_evidence: Annotated[bool, Query()] = True,  # noqa: FBT002
+    include_memory: Annotated[bool, Query()] = False,  # noqa: FBT002
+    include_ops: Annotated[bool, Query()] = True,  # noqa: FBT002
+) -> dict | Response:
+    """Export a workspace run using the frontend-safe structured export contract."""
+    export = await WorkspaceRunService.export_run(
+        session=session,
+        current_user=current_user,
+        run_id=run_id,
+        format=export_format,
+        include_trace=include_trace,
+        include_evidence=include_evidence,
+        include_memory=include_memory,
+        include_ops=include_ops,
+    )
+    if isinstance(export, str):
+        return Response(
+            content=export,
+            media_type="text/markdown; charset=utf-8",
+            headers={"Content-Disposition": f"attachment; filename=workspace-run-{run_id}.md"},
+        )
+    return export.model_dump(mode="json", by_alias=True, exclude_none=True)
 
 
 @router.get("/runs/{run_id}/messages", response_model=WorkspaceRunMessageListResponse)  # noqa: FAST001

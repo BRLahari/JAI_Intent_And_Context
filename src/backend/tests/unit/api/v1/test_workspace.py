@@ -1138,3 +1138,275 @@ async def test_stream_workspace_run_events_foreign_created_by_returns_not_found_
 
     assert response.status_code == 404
     assert response.json() == {"detail": "Run not found"}
+
+
+def _export_payload(response):
+    assert response.status_code == 200
+    return response.json()
+
+
+def test_export_workspace_run_json_returns_expected_safe_sections(
+    async_session: AsyncSession,
+    current_user: User,
+    workspace_run_with_related_records: WorkspaceRun,
+):
+    app = _workspace_test_app(current_user=current_user, session=async_session)
+
+    response = TestClient(app).get(f"/api/v1/workspace/runs/{workspace_run_with_related_records.id}/export")
+
+    payload = _export_payload(response)
+    assert set(payload) == {"run", "messages", "audit", "evidence", "opsMetrics"}
+    assert payload["run"]["id"] == str(workspace_run_with_related_records.id)
+    assert payload["messages"] == []
+    assert payload["evidence"]["sources"][0]["name"] == "[REDACTED]"
+    assert "metadataJson" not in payload["opsMetrics"][0]
+    assert payload["audit"]["eventType"] == "run.exported"
+    assert payload["audit"]["format"] == "json"
+    assert payload["audit"]["includedSections"] == ["run", "messages", "evidence", "ops_metrics"]
+
+
+def test_export_workspace_run_markdown_uses_same_redacted_data(
+    async_session: AsyncSession,
+    current_user: User,
+    workspace_run_with_related_records: WorkspaceRun,
+):
+    app = _workspace_test_app(current_user=current_user, session=async_session)
+
+    response = TestClient(app).get(
+        f"/api/v1/workspace/runs/{workspace_run_with_related_records.id}/export", params={"format": "markdown"}
+    )
+
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/markdown")
+    assert response.headers["content-disposition"].endswith(f"workspace-run-{workspace_run_with_related_records.id}.md")
+    assert "# Workspace run" in response.text
+    assert "## Evidence" in response.text
+    assert "hidden" not in response.text
+    assert "credentials" not in response.text
+
+
+def test_export_workspace_run_invalid_format_returns_validation_error(
+    async_session: AsyncSession,
+    current_user: User,
+    workspace_run: WorkspaceRun,
+):
+    app = _workspace_test_app(current_user=current_user, session=async_session)
+
+    response = TestClient(app).get(f"/api/v1/workspace/runs/{workspace_run.id}/export", params={"format": "csv"})
+
+    assert response.status_code == 422
+    assert response.json()["detail"] == "Invalid export format. Allowed: json, markdown"
+
+
+def test_export_workspace_run_foreign_run_returns_not_found_without_leaking_existence(
+    async_session: AsyncSession,
+    current_user: User,
+    foreign_workspace_run: WorkspaceRun,
+):
+    app = _workspace_test_app(current_user=current_user, session=async_session)
+
+    response = TestClient(app).get(f"/api/v1/workspace/runs/{foreign_workspace_run.id}/export")
+
+    assert response.status_code == 404
+    assert response.json() == {"detail": "Run not found"}
+
+
+def test_export_workspace_run_omits_memory_by_default(
+    async_session: AsyncSession,
+    current_user: User,
+    workspace_run_with_related_records: WorkspaceRun,
+):
+    app = _workspace_test_app(current_user=current_user, session=async_session)
+
+    payload = _export_payload(
+        TestClient(app).get(f"/api/v1/workspace/runs/{workspace_run_with_related_records.id}/export")
+    )
+
+    assert "memory" not in payload
+    assert "memory" not in payload["audit"]["includedSections"]
+
+
+async def test_export_run_omits_memory_when_requested_but_unauthorized(
+    async_session: AsyncSession,
+    current_user: User,
+    workspace_run_with_related_records: WorkspaceRun,
+):
+    from langflow.services.workspace.service import WorkspaceRunService
+
+    export = await WorkspaceRunService.export_run(
+        async_session,
+        current_user,
+        workspace_run_with_related_records.id,
+        format="json",
+        include_trace=False,
+        include_evidence=False,
+        include_memory=True,
+        include_ops=False,
+    )
+
+    payload = export.model_dump(mode="json", by_alias=True, exclude_none=True)
+    assert "memory" not in payload
+    assert payload["audit"]["includedSections"] == ["run", "messages"]
+
+
+async def test_export_run_includes_memory_only_when_requested_and_authorized(
+    async_session: AsyncSession,
+    current_user: User,
+    workspace_run_with_related_records: WorkspaceRun,
+):
+    from langflow.services.workspace.service import WorkspaceRunService
+
+    workspace_run_with_related_records.metadata_json = {
+        **(workspace_run_with_related_records.metadata_json or {}),
+        "allowMemoryExport": True,
+    }
+    async_session.add(workspace_run_with_related_records)
+    await async_session.commit()
+
+    export = await WorkspaceRunService.export_run(
+        async_session,
+        current_user,
+        workspace_run_with_related_records.id,
+        format="json",
+        include_trace=False,
+        include_evidence=False,
+        include_memory=True,
+        include_ops=False,
+    )
+
+    payload = export.model_dump(mode="json", by_alias=True, exclude_none=True)
+    assert payload["memory"] == [
+        {
+            "id": payload["memory"][0]["id"],
+            "scope": "flow",
+            "key": "customer",
+            "value": "acme",
+            "createdAt": payload["memory"][0]["createdAt"],
+        }
+    ]
+    assert "memory" in payload["audit"]["includedSections"]
+
+
+async def test_export_run_enforces_trace_evidence_and_ops_section_permissions(
+    async_session: AsyncSession,
+    current_user: User,
+    workspace_run_with_related_records: WorkspaceRun,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    from langflow.services.workspace.service import WorkspaceRunService
+
+    monkeypatch.setattr(WorkspaceRunService, "_can_export_trace", staticmethod(lambda _user, _run: False))
+    monkeypatch.setattr(WorkspaceRunService, "_can_export_evidence", staticmethod(lambda _user, _run: False))
+    monkeypatch.setattr(WorkspaceRunService, "_can_export_ops", staticmethod(lambda _user, _run: False))
+
+    export = await WorkspaceRunService.export_run(
+        async_session,
+        current_user,
+        workspace_run_with_related_records.id,
+        format="json",
+        include_trace=True,
+        include_evidence=True,
+        include_memory=False,
+        include_ops=True,
+    )
+
+    payload = export.model_dump(mode="json", by_alias=True, exclude_none=True)
+    assert "trace" not in payload
+    assert "evidence" not in payload
+    assert "opsMetrics" not in payload
+    assert payload["audit"]["includedSections"] == ["run", "messages"]
+
+
+async def test_export_run_persists_sanitized_audit_event(
+    async_session: AsyncSession,
+    current_user: User,
+    workspace_run_with_related_records: WorkspaceRun,
+):
+    from langflow.services.workspace.service import WorkspaceRunService
+
+    await WorkspaceRunService.export_run(
+        async_session,
+        current_user,
+        workspace_run_with_related_records.id,
+        format="json",
+        include_trace=False,
+        include_evidence=True,
+        include_memory=True,
+        include_ops=True,
+    )
+
+    event = (
+        await async_session.exec(
+            select(WorkspaceRunEvent)
+            .where(WorkspaceRunEvent.run_id == workspace_run_with_related_records.id)
+            .where(WorkspaceRunEvent.event_type == "run.exported")
+        )
+    ).one()
+    assert event.payload_json == {"format": "json", "included_sections": ["run", "messages", "evidence", "ops_metrics"]}
+    assert "memory" not in event.payload_json["included_sections"]
+
+
+async def test_export_run_recursively_redacts_nested_sensitive_payloads(
+    async_session: AsyncSession,
+    current_user: User,
+    workspace_run: WorkspaceRun,
+):
+    from langflow.services.workspace.service import WorkspaceRunService
+
+    workspace_run.metadata_json = {
+        "evidence": {
+            "visible": "ok",
+            "nested": {
+                "secret": "hidden",
+                "credentials": "hidden",
+                "privatePrompt": "hidden",
+                "hiddenReasoning": "hidden",
+                "rawToolPayload": {"token": "hidden"},
+            },
+        }
+    }
+    async_session.add(workspace_run)
+    await async_session.commit()
+
+    export = await WorkspaceRunService.export_run(
+        async_session,
+        current_user,
+        workspace_run.id,
+        format="json",
+        include_trace=False,
+        include_evidence=True,
+        include_memory=False,
+        include_ops=False,
+    )
+
+    payload = export.model_dump(mode="json", by_alias=True, exclude_none=True)
+    assert payload["evidence"]["summary"] == {"visible": "ok", "nested": {}}
+    serialized = json.dumps(payload)
+    assert "hidden" not in serialized
+    assert "privatePrompt" not in serialized
+    assert "rawToolPayload" not in serialized
+
+
+async def test_export_run_empty_state_export(
+    async_session: AsyncSession,
+    current_user: User,
+    workspace_run_with_missing_optional_fields: WorkspaceRun,
+):
+    from langflow.services.workspace.service import WorkspaceRunService
+
+    export = await WorkspaceRunService.export_run(
+        async_session,
+        current_user,
+        workspace_run_with_missing_optional_fields.id,
+        format="json",
+        include_trace=False,
+        include_evidence=True,
+        include_memory=False,
+        include_ops=True,
+    )
+
+    payload = export.model_dump(mode="json", by_alias=True, exclude_none=True)
+    assert payload["run"]["title"] == "Untitled run"
+    assert payload["messages"] == []
+    assert payload["evidence"] == {"summary": {}, "sources": []}
+    assert payload["opsMetrics"] == []
