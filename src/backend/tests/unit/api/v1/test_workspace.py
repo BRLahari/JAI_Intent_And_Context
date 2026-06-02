@@ -670,6 +670,50 @@ async def test_get_workspace_run_memory_redacts_sensitive_value(
     _assert_response_does_not_expose_sensitive_strings(payload)
 
 
+async def test_get_workspace_run_memory_tenant_scope_requires_elevated_permission(
+    async_session: AsyncSession,
+    current_user: User,
+    workspace_run: WorkspaceRun,
+):
+    workspace_run.scope = "tenant"
+    tenant_entry = WorkspaceMemoryEntry(
+        run_id=workspace_run.id,
+        scope="tenant",
+        key="tenant_preference",
+        value="acme-enterprise",
+    )
+    await _persist(async_session, workspace_run, tenant_entry)
+    app = _workspace_test_app(current_user=current_user, session=async_session)
+
+    response = TestClient(app).get(f"/api/v1/workspace/runs/{workspace_run.id}/memory")
+
+    assert response.status_code == 403
+    assert response.json() == {"detail": "Memory scope access is not permitted"}
+
+
+async def test_get_workspace_run_memory_tenant_scope_allows_matching_elevated_user(
+    async_session: AsyncSession,
+    current_user: User,
+    workspace_run: WorkspaceRun,
+):
+    object.__setattr__(current_user, "tenant_id", "tenant-a")
+    object.__setattr__(current_user, "permissions", ["workspace:tenant_memory:read"])
+    workspace_run.scope = "tenant"
+    tenant_entry = WorkspaceMemoryEntry(
+        run_id=workspace_run.id,
+        scope="tenant",
+        key="tenant_preference",
+        value="acme-enterprise",
+    )
+    await _persist(async_session, workspace_run, tenant_entry)
+    app = _workspace_test_app(current_user=current_user, session=async_session)
+
+    response = TestClient(app).get(f"/api/v1/workspace/runs/{workspace_run.id}/memory")
+
+    assert response.status_code == 200
+    assert response.json()["items"][0]["value"] == "acme-enterprise"
+
+
 async def test_get_workspace_run_memory_foreign_run_returns_not_found_without_leaking_existence(
     async_session: AsyncSession,
     current_user: User,
@@ -812,6 +856,29 @@ async def test_rollback_workspace_memory_invalid_body_returns_validation_error(
     response = TestClient(app).post(
         f"/api/v1/workspace/runs/{workspace_run.id}/memory/{memory_entry.id}/rollback",
         json={"reason": ""},
+    )
+
+    assert response.status_code == 422
+
+
+async def test_rollback_workspace_memory_missing_body_returns_validation_error(
+    async_session: AsyncSession,
+    current_user: User,
+    workspace_run: WorkspaceRun,
+):
+    memory_entry = WorkspaceMemoryEntry(
+        run_id=workspace_run.id,
+        scope="user",
+        key="preferred_customer",
+        value="acme",
+        operation="write",
+        rollback_allowed=True,
+    )
+    await _persist(async_session, memory_entry)
+    app = _workspace_test_app(current_user=current_user, session=async_session)
+
+    response = TestClient(app).post(
+        f"/api/v1/workspace/runs/{workspace_run.id}/memory/{memory_entry.id}/rollback",
     )
 
     assert response.status_code == 422

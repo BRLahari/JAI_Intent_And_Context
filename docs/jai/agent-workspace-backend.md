@@ -256,7 +256,7 @@ Request body:
 }
 ```
 
-The `reason` field is required by the request schema and must be a non-empty string no longer than 10,000 characters. Service callers that omit the body receive a generated fallback reason, but API clients should always send an explicit reason.
+The API requires this request body. The `reason` field is required by the request schema and must be a non-empty string no longer than 10,000 characters; missing bodies or blank reasons return `422`.
 
 Rollback behavior:
 
@@ -337,7 +337,8 @@ Phase 6 backend coverage includes tests for:
 
 - memory ledger ordering and restricted-value redaction;
 - memory ledger empty-state responses;
-- tenant-scope read, rollback, and export permissions;
+- tenant-scope read denial without elevated permission and read success for matching elevated tenant identities;
+- tenant-scope rollback and export permissions;
 - rollback append-only ledger creation without source-entry mutation;
 - rollback audit events;
 - rollback rejection for entries that are not rollbackable;

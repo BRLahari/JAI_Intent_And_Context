@@ -175,7 +175,7 @@ async def rollback_workspace_run_memory_entry(
     current_user: CurrentActiveUser,
     run_id: UUID,
     memory_entry_id: UUID,
-    payload: WorkspaceMemoryRollbackRequest | None = None,
+    payload: WorkspaceMemoryRollbackRequest,
 ) -> WorkspaceMemoryRollbackResponse:
     """Rollback a memory entry for a workspace run owned by the current user."""
     return await WorkspaceRunService.rollback_memory_entry(session, current_user, run_id, memory_entry_id, payload)
