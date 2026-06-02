@@ -42,11 +42,16 @@ from langflow.services.workspace.schemas import (
     WorkspaceEvidenceSourceRead,
     WorkspaceGuardrailCheckRead,
     WorkspaceGuardrailEventRead,
+    WorkspaceLatencySample,
     WorkspaceMemoryEntryRead,
+    WorkspaceMemoryLedgerEntryRead,
     WorkspaceMemoryRollbackRequest,
     WorkspaceMemoryRollbackResponse,
     WorkspaceMessageSummary,
+    WorkspaceOpsEvalMetric,
     WorkspaceOpsMetricRead,
+    WorkspaceOpsSignal,
+    WorkspaceRegressionWatch,
     WorkspaceRunAttachmentRead,
     WorkspaceRunBranchCreate,
     WorkspaceRunCreate,
@@ -1619,6 +1624,218 @@ class WorkspaceRunService:
         )
 
     @staticmethod
+    def _memory_scope_requires_tenant_permission(entry: WorkspaceMemoryEntry) -> bool:
+        """Return whether the memory row carries tenant-scoped data."""
+        return entry.scope.strip().lower() == "tenant"
+
+    @staticmethod
+    def _can_access_memory_entry_scope(current_user: User, run: WorkspaceRun, entry: WorkspaceMemoryEntry) -> bool:
+        """Return whether the current user can view or mutate a memory row's scope."""
+        if getattr(current_user, "is_superuser", False):
+            return True
+        if not WorkspaceRunService._memory_scope_requires_tenant_permission(entry):
+            return True
+        if not run.tenant_id:
+            return True
+        server_tenant_id = WorkspaceRunService._server_tenant_id(current_user)
+        return server_tenant_id is None or server_tenant_id == run.tenant_id
+
+    @staticmethod
+    def _require_memory_entry_scope_access(current_user: User, run: WorkspaceRun, entry: WorkspaceMemoryEntry) -> None:
+        """Reject a scoped memory operation when tenant permissions are insufficient."""
+        if not WorkspaceRunService._can_access_memory_entry_scope(current_user, run, entry):
+            raise HTTPException(status_code=403, detail="Memory scope access is not permitted")
+
+    @staticmethod
+    def _safe_memory_value(value: str) -> str:
+        """Return a string memory value with raw payload-like structures sanitized."""
+        sanitized = WorkspaceRunService._sanitize_public_metadata(redact_workspace_event_payload(value))
+        return str(sanitized)
+
+    @staticmethod
+    def _memory_entry_is_restricted(entry: WorkspaceMemoryEntry) -> bool:
+        """Return whether a memory row should be represented with a redacted value."""
+        metadata = entry.metadata_json or {}
+        sanitized_metadata = WorkspaceRunService._sanitize_public_metadata(redact_workspace_event_payload(metadata))
+        metadata_dict = sanitized_metadata if isinstance(sanitized_metadata, dict) else {}
+        visibility = str(metadata_dict.get("visibility") or metadata_dict.get("access") or "").strip().lower()
+        classification = str(metadata_dict.get("classification") or metadata_dict.get("data_classification") or "")
+        classification = classification.strip().lower()
+        return bool(
+            metadata_dict.get("sensitive")
+            or metadata_dict.get("restricted")
+            or metadata_dict.get("restricted_value")
+            or metadata_dict.get("value_restricted")
+            or visibility in {"restricted", "private", "confidential"}
+            or classification in {"restricted", "private", "confidential", "secret"}
+            or entry.scope.strip().lower() in {"restricted", "private", "sensitive"}
+            or _is_sensitive_workspace_event_key(entry.key)
+        )
+
+    @staticmethod
+    def _build_memory_ledger_entry(
+        current_user: User,
+        run: WorkspaceRun,
+        entry: WorkspaceMemoryEntry,
+        *,
+        include_restricted_values: bool = False,
+    ) -> WorkspaceMemoryLedgerEntryRead:
+        """Build a frontend ledger row with scoped access and value redaction applied."""
+        WorkspaceRunService._require_memory_entry_scope_access(current_user, run, entry)
+        restricted = WorkspaceRunService._memory_entry_is_restricted(entry)
+        value = (
+            None
+            if restricted and not include_restricted_values
+            else WorkspaceRunService._safe_memory_value(entry.value)
+        )
+        return WorkspaceMemoryLedgerEntryRead(
+            id=entry.id,
+            scope=entry.scope,
+            operation=entry.operation,
+            key=entry.key,
+            value=value,
+            redacted_value=_SSE_REDACTED_VALUE if value is None else None,
+            reason=entry.reason,
+            expires_at=entry.expires_at,
+            rollback_allowed=entry.rollback_allowed,
+            created_at=entry.created_at,
+            trace_event_id=entry.trace_event_id,
+        )
+
+    @staticmethod
+    def _safe_metric_metadata(metric: WorkspaceOpsMetric) -> dict[str, Any]:
+        """Return metric metadata without raw prompts, payloads, credentials, or tool IO."""
+        metadata = WorkspaceRunService._sanitize_public_metadata(redact_workspace_event_payload(metric.metadata_json))
+        return metadata if isinstance(metadata, dict) else {}
+
+    @staticmethod
+    def _metric_metadata_text(metadata: dict[str, Any], *keys: str) -> str | None:
+        for key in keys:
+            value = metadata.get(key)
+            if value is not None:
+                return str(value)
+        return None
+
+    @staticmethod
+    def _metric_metadata_float(metadata: dict[str, Any], *keys: str) -> float | None:
+        for key in keys:
+            value = metadata.get(key)
+            if value is None:
+                continue
+            try:
+                return float(value)
+            except (TypeError, ValueError):
+                continue
+        return None
+
+    @staticmethod
+    def _is_latency_metric_name(name: str) -> bool:
+        normalized = name.lower().replace("-", "_").replace(".", "_")
+        return normalized in {
+            "p50",
+            "p50_ms",
+            "latency_p50",
+            "latency_p50_ms",
+            "p95",
+            "p95_ms",
+            "latency_p95",
+            "latency_p95_ms",
+        }
+
+    @staticmethod
+    def _build_ops_eval_metrics(metrics: list[WorkspaceOpsMetric]) -> list[WorkspaceOpsEvalMetric]:
+        eval_metrics: list[WorkspaceOpsEvalMetric] = []
+        for metric in metrics:
+            metadata = WorkspaceRunService._safe_metric_metadata(metric)
+            kind = str(metadata.get("kind") or metadata.get("type") or metadata.get("category") or "").lower()
+            threshold = WorkspaceRunService._metric_metadata_float(
+                metadata, "threshold", "target", "min_score", "minScore"
+            )
+            if threshold is None and kind not in {"eval", "evaluation", "eval_metric", "ops_eval"}:
+                continue
+            eval_metrics.append(
+                WorkspaceOpsEvalMetric(
+                    id=metric.id,
+                    name=WorkspaceRunService._metric_metadata_text(metadata, "display_name", "displayName", "name")
+                    or metric.name,
+                    score=metric.value,
+                    threshold=threshold if threshold is not None else 1.0,
+                    status=metric.status or "",
+                )
+            )
+        return eval_metrics
+
+    @staticmethod
+    def _build_ops_signals(metrics: list[WorkspaceOpsMetric]) -> list[WorkspaceOpsSignal]:
+        signals: list[WorkspaceOpsSignal] = []
+        allowed_tones = {"default", "success", "warning"}
+        for metric in metrics:
+            metadata = WorkspaceRunService._safe_metric_metadata(metric)
+            kind = str(metadata.get("kind") or metadata.get("type") or metadata.get("category") or "").lower()
+            if kind not in {"signal", "ops_signal", "anomaly", "loop_signal"}:
+                continue
+            tone = WorkspaceRunService._metric_metadata_text(metadata, "tone")
+            signals.append(
+                WorkspaceOpsSignal(
+                    id=metric.id,
+                    label=WorkspaceRunService._metric_metadata_text(metadata, "label", "display_name", "displayName")
+                    or metric.name,
+                    value=WorkspaceRunService._metric_metadata_text(metadata, "display_value", "displayValue", "value")
+                    or f"{metric.value:g}{f' {metric.unit}' if metric.unit else ''}",
+                    tone=tone if tone in allowed_tones else None,
+                )
+            )
+        return signals
+
+    @staticmethod
+    def _build_latency_samples(metrics: list[WorkspaceOpsMetric]) -> list[WorkspaceLatencySample]:
+        samples_by_timestamp: dict[datetime, dict[str, float]] = {}
+        for metric in metrics:
+            metadata = WorkspaceRunService._safe_metric_metadata(metric)
+            p50 = WorkspaceRunService._metric_metadata_float(metadata, "p50_ms", "p50Ms", "p50")
+            p95 = WorkspaceRunService._metric_metadata_float(metadata, "p95_ms", "p95Ms", "p95")
+            if p50 is not None and p95 is not None:
+                samples_by_timestamp[metric.recorded_at] = {"p50": p50, "p95": p95}
+                continue
+            normalized_name = metric.name.lower().replace("-", "_").replace(".", "_")
+            if not WorkspaceRunService._is_latency_metric_name(metric.name):
+                continue
+            sample = samples_by_timestamp.setdefault(metric.recorded_at, {})
+            if normalized_name in {"p50", "p50_ms", "latency_p50", "latency_p50_ms"}:
+                sample["p50"] = metric.value
+            elif normalized_name in {"p95", "p95_ms", "latency_p95", "latency_p95_ms"}:
+                sample["p95"] = metric.value
+        return [
+            WorkspaceLatencySample(timestamp=timestamp, p50_ms=values["p50"], p95_ms=values["p95"])
+            for timestamp, values in sorted(samples_by_timestamp.items())
+            if "p50" in values and "p95" in values
+        ]
+
+    @staticmethod
+    def _build_regression_watch(metrics: list[WorkspaceOpsMetric]) -> WorkspaceRegressionWatch:
+        watch = WorkspaceRegressionWatch()
+        for metric in metrics:
+            metadata = WorkspaceRunService._safe_metric_metadata(metric)
+            kind = str(metadata.get("kind") or metadata.get("type") or metadata.get("category") or "").lower()
+            normalized_name = metric.name.lower().replace("-", "_").replace(".", "_")
+            if kind not in {"regression", "regression_watch"} and normalized_name not in {
+                "regression_open_count",
+                "regression_open",
+            }:
+                continue
+            trend_points = metadata.get("trend_points") or metadata.get("trendPoints") or []
+            if not isinstance(trend_points, list):
+                trend_points = []
+            watch = WorkspaceRegressionWatch(
+                open_count=int(
+                    WorkspaceRunService._metric_metadata_float(metadata, "open_count", "openCount") or metric.value
+                ),
+                label=WorkspaceRunService._metric_metadata_text(metadata, "label") or watch.label,
+                trend_points=[float(point) for point in trend_points if isinstance(point, int | float)],
+            )
+        return watch
+
+    @staticmethod
     def _json_scalar(value: Any) -> Any:
         if isinstance(value, dict):
             return {str(key): WorkspaceRunService._json_scalar(child) for key, child in value.items()}
@@ -1760,17 +1977,17 @@ class WorkspaceRunService:
 
     @staticmethod
     async def get_run_memory(session: AsyncSession, current_user: User, run_id: UUID) -> WorkspaceRunMemoryResponse:
-        """Return memory entries for a workspace run owned by the current user without exposing values."""
-        await WorkspaceRunService.verify_owned_run_access(session, current_user, run_id)
+        """Return scoped, redacted memory ledger rows for a workspace run owned by the current user."""
+        run = await WorkspaceRunService.verify_owned_run_access(session, current_user, run_id)
         entries = (
             await session.exec(
                 select(WorkspaceMemoryEntry)
-                .where(WorkspaceMemoryEntry.run_id == run_id)
-                .order_by(col(WorkspaceMemoryEntry.created_at).desc(), col(WorkspaceMemoryEntry.id).desc())
+                .where(WorkspaceMemoryEntry.run_id == run.id)
+                .order_by(col(WorkspaceMemoryEntry.created_at).asc(), col(WorkspaceMemoryEntry.id).asc())
             )
         ).all()
         return WorkspaceRunMemoryResponse(
-            items=[WorkspaceMemoryEntryRead.model_validate(entry, from_attributes=True) for entry in entries]
+            items=[WorkspaceRunService._build_memory_ledger_entry(current_user, run, entry) for entry in entries]
         )
 
     @staticmethod
@@ -1792,7 +2009,11 @@ class WorkspaceRunService:
         ).first()
         if entry is None:
             raise _run_not_found()
+        if not entry.rollback_allowed:
+            raise HTTPException(status_code=400, detail="Memory entry rollback is not allowed")
+        WorkspaceRunService._require_memory_entry_scope_access(current_user, run, entry)
 
+        reason = payload.reason if payload is not None else f"Rollback of memory entry {entry.id}"
         rollback_entry = WorkspaceMemoryEntry(
             run_id=run.id,
             scope=entry.scope,
@@ -1802,49 +2023,46 @@ class WorkspaceRunService:
             rollback_allowed=False,
             trace_event_id=entry.trace_event_id,
             rolled_back_entry_id=entry.id,
-            reason=payload.reason if payload is not None else f"Rollback of memory entry {entry.id}",
+            reason=reason,
             expires_at=entry.expires_at,
-            metadata_json={"source_memory_entry_id": str(entry.id)},
+            metadata_json=WorkspaceRunService._sanitize_public_metadata(
+                redact_workspace_event_payload({"source_memory_entry_id": str(entry.id)})
+            ),
         )
         session.add(rollback_entry)
         session.add(
             WorkspaceRunEvent(
                 run_id=run.id,
                 sequence=await WorkspaceRunService._next_event_sequence(session, run.id),
-                event_type="memory.rolled_back",
+                event_type="memory.rollback.created",
                 actor="user",
-                summary="Workspace memory entry rolled back",
+                summary="Workspace memory rollback created",
                 payload_json=redact_workspace_event_payload(
-                    {"memory_entry_id": str(memory_entry_id), "rollback_entry_id": str(rollback_entry.id)}
+                    {
+                        "memory_entry_id": str(memory_entry_id),
+                        "rollback_entry_id": str(rollback_entry.id),
+                        "reason": reason,
+                    }
                 ),
             )
         )
         await session.commit()
         await session.refresh(rollback_entry)
+        ledger_entry = WorkspaceRunService._build_memory_ledger_entry(current_user, run, rollback_entry)
         return WorkspaceMemoryRollbackResponse(
-            id=rollback_entry.id,
+            **ledger_entry.model_dump(),
             run_id=run.id,
             memory_entry_id=memory_entry_id,
-            scope=rollback_entry.scope,
-            operation=rollback_entry.operation,
-            key=rollback_entry.key,
-            value=None,
-            redacted_value=_SSE_REDACTED_VALUE,
-            reason=rollback_entry.reason,
-            expires_at=rollback_entry.expires_at,
-            rollback_allowed=rollback_entry.rollback_allowed,
-            created_at=rollback_entry.created_at,
-            trace_event_id=rollback_entry.trace_event_id,
         )
 
     @staticmethod
     async def export_run_memory(
         session: AsyncSession, current_user: User, run_id: UUID, export_format: str = "json"
     ) -> WorkspaceRunMemoryExportResponse:
-        """Export memory entries for a workspace run using the Phase 6 memory export contract."""
+        """Export sanitized memory ledger rows for a workspace run owned by the current user."""
         normalized_format = export_format.strip().lower()
         if normalized_format != "json":
-            raise HTTPException(status_code=400, detail="Unsupported export format")
+            raise HTTPException(status_code=422, detail="Invalid export format. Allowed: json")
 
         run = await WorkspaceRunService.verify_owned_run_access(session, current_user, run_id)
         if not WorkspaceRunService._can_export_memory(current_user, run):
@@ -1854,9 +2072,10 @@ class WorkspaceRunService:
             await session.exec(
                 select(WorkspaceMemoryEntry)
                 .where(WorkspaceMemoryEntry.run_id == run.id)
-                .order_by(col(WorkspaceMemoryEntry.created_at).desc(), col(WorkspaceMemoryEntry.id).desc())
+                .order_by(col(WorkspaceMemoryEntry.created_at).asc(), col(WorkspaceMemoryEntry.id).asc())
             )
         ).all()
+        memory = [WorkspaceRunService._build_memory_ledger_entry(current_user, run, entry) for entry in entries]
         session.add(
             WorkspaceRunEvent(
                 run_id=run.id,
@@ -1864,28 +2083,38 @@ class WorkspaceRunService:
                 event_type="memory.exported",
                 actor="user",
                 summary="Workspace run memory exported",
-                payload_json=redact_workspace_event_payload({"format": normalized_format}),
+                payload_json=redact_workspace_event_payload(
+                    {
+                        "format": normalized_format,
+                        "entry_count": len(memory),
+                        "sanitized": True,
+                    }
+                ),
             )
         )
         await session.commit()
-        return WorkspaceRunMemoryExportResponse(
-            run_id=run.id,
-            memory=[WorkspaceRunService._build_export_memory_entry(entry) for entry in entries],
-        )
+        return WorkspaceRunMemoryExportResponse(run_id=run.id, memory=memory)
 
     @staticmethod
     async def get_run_ops(session: AsyncSession, current_user: User, run_id: UUID) -> WorkspaceRunOpsResponse:
-        """Return ops metrics for a workspace run owned by the current user."""
+        """Return structured ops metrics for a workspace run owned by the current user."""
         await WorkspaceRunService.verify_owned_run_access(session, current_user, run_id)
-        metrics = (
-            await session.exec(
-                select(WorkspaceOpsMetric)
-                .where(WorkspaceOpsMetric.run_id == run_id)
-                .order_by(col(WorkspaceOpsMetric.recorded_at).desc(), col(WorkspaceOpsMetric.id).desc())
-            )
-        ).all()
+        metrics = list(
+            (
+                await session.exec(
+                    select(WorkspaceOpsMetric)
+                    .where(WorkspaceOpsMetric.run_id == run_id)
+                    .order_by(col(WorkspaceOpsMetric.recorded_at).asc(), col(WorkspaceOpsMetric.id).asc())
+                )
+            ).all()
+        )
         return WorkspaceRunOpsResponse(
-            items=[WorkspaceOpsMetricRead.model_validate(metric, from_attributes=True) for metric in metrics]
+            items=[WorkspaceOpsMetricRead.model_validate(metric, from_attributes=True) for metric in metrics],
+            ops_eval_metrics=WorkspaceRunService._build_ops_eval_metrics(metrics),
+            ops_signals=WorkspaceRunService._build_ops_signals(metrics),
+            latency_samples=WorkspaceRunService._build_latency_samples(metrics),
+            regression_watch=WorkspaceRunService._build_regression_watch(metrics),
+            computed_at=max((metric.recorded_at for metric in metrics), default=None),
         )
 
     @staticmethod
