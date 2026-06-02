@@ -8,6 +8,9 @@ from sse_starlette.sse import EventSourceResponse
 
 from langflow.api.utils import CurrentActiveUser, DbSession
 from langflow.services.workspace.schemas import (
+    WorkspaceApprovalRequestListResponse,
+    WorkspaceApprovalRequestRead,
+    WorkspaceApprovalRequestResolve,
     WorkspaceEvidenceScopeListResponse,
     WorkspaceRunAttachmentRead,
     WorkspaceRunCreate,
@@ -142,6 +145,27 @@ async def _attach_workspace_run_upload(
         purpose=purpose,
         evidence_scope_id=evidence_scope_id,
     )
+
+
+@router.get("/runs/{run_id}/approvals", response_model=WorkspaceApprovalRequestListResponse)  # noqa: FAST001
+async def list_workspace_run_approvals(
+    session: DbSession,
+    current_user: CurrentActiveUser,
+    run_id: UUID,
+) -> WorkspaceApprovalRequestListResponse:
+    """Return approvals for a workspace run owned by the current user."""
+    return await WorkspaceRunService.list_run_approvals(session, current_user, run_id)
+
+
+@router.post("/approvals/{approval_id}/resolve", response_model=WorkspaceApprovalRequestRead)  # noqa: FAST001
+async def resolve_workspace_approval(
+    session: DbSession,
+    current_user: CurrentActiveUser,
+    approval_id: UUID,
+    payload: WorkspaceApprovalRequestResolve,
+) -> WorkspaceApprovalRequestRead:
+    """Resolve an approval for a workspace run owned by the current user."""
+    return await WorkspaceRunService.resolve_approval(session, current_user, approval_id, payload)
 
 
 @router.get("/runs/{run_id}/events", response_model=WorkspaceRunEventListResponse)  # noqa: FAST001

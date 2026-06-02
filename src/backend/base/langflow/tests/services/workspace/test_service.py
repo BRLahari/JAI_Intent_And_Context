@@ -12,6 +12,7 @@ from langflow.services.database.models.message.model import MessageTable
 from langflow.services.database.models.traces.model import SpanStatus, SpanTable, SpanType, TraceTable
 from langflow.services.database.models.user.model import User
 from langflow.services.database.models.workspace import (
+    WorkspaceApprovalRequest,
     WorkspaceEvidenceScope,
     WorkspaceEvidenceSource,
     WorkspaceGuardrailCheck,
@@ -19,7 +20,12 @@ from langflow.services.database.models.workspace import (
     WorkspaceRun,
     WorkspaceRunEvent,
 )
-from langflow.services.workspace.schemas import WorkspaceRunCreate, WorkspaceRunStatus, WorkspaceRunUpdate
+from langflow.services.workspace.schemas import (
+    WorkspaceApprovalRequestResolve,
+    WorkspaceRunCreate,
+    WorkspaceRunStatus,
+    WorkspaceRunUpdate,
+)
 from langflow.services.workspace.service import WorkspaceRunService, redact_workspace_event_payload
 from pydantic import ValidationError
 from sqlalchemy import event
@@ -1000,3 +1006,113 @@ def test_redact_workspace_event_payload_masks_sensitive_keys_recursively() -> No
         "rawToolOutput": "[REDACTED]",
         "children": [{"apiKey": "[REDACTED]", "note": "ok"}],
     }
+
+
+async def _create_approval(
+    db: AsyncSession,
+    *,
+    run_id: UUID,
+    title: str = "Approve external action",
+    status: str = "PENDING",
+) -> WorkspaceApprovalRequest:
+    approval = WorkspaceApprovalRequest(run_id=run_id, title=title, status=status)
+    db.add(approval)
+    await db.commit()
+    await db.refresh(approval)
+    return approval
+
+
+@pytest.mark.asyncio
+async def test_list_run_approvals_returns_empty_list(db: AsyncSession, user: User, flow: Flow) -> None:
+    run = await _create_run(db, flow_id=flow.id, created_by=user.id, title="No approvals")
+
+    response = await WorkspaceRunService.list_run_approvals(db, user, run.id)
+
+    assert response.items == []
+
+
+@pytest.mark.asyncio
+async def test_list_run_approvals_returns_current_users_approvals(db: AsyncSession, user: User, flow: Flow) -> None:
+    run = await _create_run(db, flow_id=flow.id, created_by=user.id, title="Visible approvals")
+    approval = await _create_approval(db, run_id=run.id)
+
+    response = await WorkspaceRunService.list_run_approvals(db, user, run.id)
+
+    assert [item.id for item in response.items] == [approval.id]
+
+
+@pytest.mark.asyncio
+async def test_list_run_approvals_hides_foreign_run_approvals(
+    db: AsyncSession, user: User, foreign_user: User, flow: Flow
+) -> None:
+    run = await _create_run(db, flow_id=flow.id, created_by=foreign_user.id, title="Foreign approvals")
+    await _create_approval(db, run_id=run.id)
+
+    await _assert_not_found(WorkspaceRunService.list_run_approvals(db, user, run.id))
+
+
+@pytest.mark.parametrize(
+    ("action", "expected_status"),
+    [("approve", "APPROVED"), ("deny", "DENIED"), ("review", "REVIEWED")],
+)
+@pytest.mark.asyncio
+async def test_resolve_approval_persists_resolution_and_audit_event(
+    db: AsyncSession, user: User, flow: Flow, action: str, expected_status: str
+) -> None:
+    run = await _create_run(db, flow_id=flow.id, created_by=user.id, title=f"{action} approval")
+    approval = await _create_approval(db, run_id=run.id)
+
+    response = await WorkspaceRunService.resolve_approval(
+        db, user, approval.id, WorkspaceApprovalRequestResolve(action=action, comment="Reviewed by owner")
+    )
+
+    assert response.status == expected_status
+    assert response.resolved_by == user.id
+    assert response.resolved_at is not None
+    assert response.resolution_comment == "Reviewed by owner"
+    event = (await db.exec(select(WorkspaceRunEvent).where(WorkspaceRunEvent.run_id == run.id))).one()
+    assert event.event_type == "approval.resolved"
+    assert event.payload_json == {
+        "approval_id": str(approval.id),
+        "action": action,
+        "status": expected_status,
+        "resolved_by": str(user.id),
+        "comment": "Reviewed by owner",
+    }
+
+
+@pytest.mark.asyncio
+async def test_resolve_approval_unblocks_blocked_run_after_last_pending_approval(
+    db: AsyncSession, user: User, flow: Flow
+) -> None:
+    run = await _create_run(
+        db, flow_id=flow.id, created_by=user.id, title="Blocked approval", status=WorkspaceRunStatus.BLOCKED
+    )
+    approval = await _create_approval(db, run_id=run.id)
+
+    await WorkspaceRunService.resolve_approval(db, user, approval.id, WorkspaceApprovalRequestResolve(action="approve"))
+
+    await db.refresh(run)
+    assert run.status == WorkspaceRunStatus.RUNNING
+    events = (
+        await db.exec(
+            select(WorkspaceRunEvent).where(WorkspaceRunEvent.run_id == run.id).order_by(WorkspaceRunEvent.sequence)
+        )
+    ).all()
+    assert [(event.sequence, event.event_type) for event in events] == [
+        (1, "approval.resolved"),
+        (2, "run.status.updated"),
+    ]
+    assert events[1].payload_json == {"previous_status": "BLOCKED", "status": "RUNNING"}
+
+
+@pytest.mark.asyncio
+async def test_resolve_approval_hides_foreign_approval(
+    db: AsyncSession, user: User, foreign_user: User, flow: Flow
+) -> None:
+    run = await _create_run(db, flow_id=flow.id, created_by=foreign_user.id, title="Foreign approval")
+    approval = await _create_approval(db, run_id=run.id)
+
+    await _assert_not_found(
+        WorkspaceRunService.resolve_approval(db, user, approval.id, WorkspaceApprovalRequestResolve(action="approve"))
+    )

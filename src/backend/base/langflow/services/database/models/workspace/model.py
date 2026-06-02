@@ -187,6 +187,8 @@ class WorkspaceApprovalRequest(SQLModel, table=True):  # type: ignore[call-arg]
     recommended_action: str | None = Field(default=None, nullable=True)
     created_at: datetime = Field(default_factory=_utc_now, sa_column=Column(DateTime(timezone=True), nullable=False))
     resolved_at: datetime | None = Field(default=None, sa_column=Column(DateTime(timezone=True), nullable=True))
+    resolved_by: UUID | None = Field(default=None, nullable=True)
+    resolution_comment: str | None = Field(default=None, sa_column=Column(Text, nullable=True))
 
 
 class WorkspaceMemoryEntry(SQLModel, table=True):  # type: ignore[call-arg]

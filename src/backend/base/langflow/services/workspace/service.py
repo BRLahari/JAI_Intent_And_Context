@@ -33,7 +33,9 @@ from langflow.services.database.models.workspace import (
 )
 from langflow.services.workspace.attachments import WorkspaceAttachmentStorageAdapter
 from langflow.services.workspace.schemas import (
+    WorkspaceApprovalRequestListResponse,
     WorkspaceApprovalRequestRead,
+    WorkspaceApprovalRequestResolve,
     WorkspaceEvidenceScopeListResponse,
     WorkspaceEvidenceScopeRead,
     WorkspaceEvidenceSourceItem,
@@ -1334,6 +1336,106 @@ class WorkspaceRunService:
             select(func.coalesce(func.max(WorkspaceRunEvent.sequence), 0)).where(WorkspaceRunEvent.run_id == run_id)
         )
         return int(result.one()) + 1
+
+    @staticmethod
+    async def list_run_approvals(
+        session: AsyncSession, current_user: User, run_id: UUID
+    ) -> WorkspaceApprovalRequestListResponse:
+        """Return approvals for a workspace run owned by the current user."""
+        await WorkspaceRunService.verify_owned_run_access(session, current_user, run_id)
+        approvals = (
+            await session.exec(
+                select(WorkspaceApprovalRequest)
+                .where(WorkspaceApprovalRequest.run_id == run_id)
+                .order_by(col(WorkspaceApprovalRequest.created_at).desc())
+            )
+        ).all()
+        return WorkspaceApprovalRequestListResponse(
+            items=[
+                WorkspaceApprovalRequestRead.model_validate(approval, from_attributes=True) for approval in approvals
+            ]
+        )
+
+    @staticmethod
+    async def resolve_approval(
+        session: AsyncSession,
+        current_user: User,
+        approval_id: UUID,
+        payload: WorkspaceApprovalRequestResolve,
+    ) -> WorkspaceApprovalRequestRead:
+        """Resolve an approval only when its run is owned by the current user."""
+        approval_and_run = (
+            await session.exec(
+                select(WorkspaceApprovalRequest, WorkspaceRun)
+                .join(WorkspaceRun, WorkspaceApprovalRequest.run_id == WorkspaceRun.id)
+                .join(Flow, WorkspaceRun.flow_id == Flow.id)
+                .where(WorkspaceApprovalRequest.id == approval_id)
+                .where(Flow.user_id == current_user.id)
+                .where(WorkspaceRun.created_by == current_user.id)
+            )
+        ).first()
+        if approval_and_run is None:
+            raise _run_not_found()
+        approval, run = approval_and_run
+        if approval.status.upper() != "PENDING":
+            raise HTTPException(status_code=409, detail="Approval request has already been resolved")
+
+        now = datetime.now(timezone.utc)
+        status_by_action = {"approve": "APPROVED", "deny": "DENIED", "review": "REVIEWED"}
+        approval.status = status_by_action[payload.action]
+        approval.resolved_at = now
+        approval.resolved_by = current_user.id
+        approval.resolution_comment = payload.comment
+        session.add(approval)
+        session.add(
+            WorkspaceRunEvent(
+                run_id=run.id,
+                sequence=await WorkspaceRunService._next_event_sequence(session, run.id),
+                event_type="approval.resolved",
+                actor="user",
+                summary=f"Approval resolved as {approval.status}",
+                payload_json=redact_workspace_event_payload(
+                    {
+                        "approval_id": str(approval.id),
+                        "action": payload.action,
+                        "status": approval.status,
+                        "resolved_by": str(current_user.id),
+                        "comment": payload.comment,
+                    }
+                ),
+            )
+        )
+
+        pending_approval = (
+            await session.exec(
+                select(WorkspaceApprovalRequest.id)
+                .where(WorkspaceApprovalRequest.run_id == run.id)
+                .where(WorkspaceApprovalRequest.status == "PENDING")
+                .where(WorkspaceApprovalRequest.id != approval.id)
+                .limit(1)
+            )
+        ).first()
+        if pending_approval is None and run.status == WorkspaceRunStatus.BLOCKED:
+            previous_status = run.status
+            run.status = WorkspaceRunStatus.RUNNING
+            run.updated_at = now
+            session.add(run)
+            session.add(
+                WorkspaceRunEvent(
+                    run_id=run.id,
+                    sequence=await WorkspaceRunService._next_event_sequence(session, run.id),
+                    event_type="run.status.updated",
+                    actor="system",
+                    summary=f"Run status changed from {previous_status.value} to {run.status.value}",
+                    payload_json=redact_workspace_event_payload(
+                        {"previous_status": previous_status.value, "status": run.status.value}
+                    ),
+                )
+            )
+
+        await session.commit()
+        await session.refresh(approval)
+        return WorkspaceApprovalRequestRead.model_validate(approval, from_attributes=True)
 
     @staticmethod
     def _build_message_created_event_payload(
