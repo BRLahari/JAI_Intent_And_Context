@@ -71,6 +71,8 @@ _INVALID_CURSOR = "Invalid cursor"
 _SECONDS_PER_MINUTE = 60
 _MINUTES_PER_HOUR = 60
 _HOURS_PER_DAY = 24
+_DEFAULT_MESSAGE_LIST_LIMIT = 50
+_MAX_WORKSPACE_LIST_LIMIT = 100
 
 
 def _run_not_found() -> HTTPException:
@@ -557,6 +559,16 @@ class WorkspaceRunService:
         )
 
     @staticmethod
+    def _derive_message_actor(sender: str, sender_name: str) -> str:
+        """Map legacy MessageTable sender fields to the workspace frontend actor contract."""
+        sender_values = {sender.strip().lower(), sender_name.strip().lower()}
+        if sender_values & {"tool", "function"}:
+            return "tool"
+        if sender_values & {"user", "human"}:
+            return "user"
+        return "assistant"
+
+    @staticmethod
     def _build_message_read(message: MessageTable) -> WorkspaceRunMessageRead:
         """Return a frontend-compatible message record for a workspace run."""
         return WorkspaceRunMessageRead(
@@ -565,6 +577,7 @@ class WorkspaceRunService:
             session_id=message.session_id,
             sender=message.sender,
             sender_name=message.sender_name,
+            actor=WorkspaceRunService._derive_message_actor(message.sender, message.sender_name),
             text=message.text,
             files=message.files or [],
             error=message.error,
@@ -598,19 +611,20 @@ class WorkspaceRunService:
         current_user: User,
         run_id: UUID,
         order_by: str | None = "timestamp",
-        limit: int = 50,
+        limit: int | None = _DEFAULT_MESSAGE_LIST_LIMIT,
         cursor: str | None = None,
     ) -> WorkspaceRunMessageListResponse:
-        """Return cursor-paginated messages for a workspace run owned by the current user."""
-        run = await WorkspaceRunService._verify_run_access(session, current_user, run_id, require_run_ownership=True)
+        """Return cursor-paginated messages for an accessible workspace run."""
+        run = await WorkspaceRunService._verify_run_access(session, current_user, run_id)
         if not run.session_id:
             return WorkspaceRunMessageListResponse(items=[], next_cursor=None)
 
-        order_value = order_by or "timestamp"
-        descending = order_value.startswith("-") or order_value.lower() in {"created_at_desc", "timestamp_desc"}
-        normalized_order = order_value.removeprefix("-")
-        if normalized_order not in {"timestamp", "created_at", "timestamp_desc", "created_at_desc"}:
-            raise HTTPException(status_code=422, detail="Invalid order_by value. Allowed: timestamp, -timestamp")
+        if (order_by or "timestamp") != "timestamp":
+            raise HTTPException(status_code=422, detail="Invalid order_by value. Allowed: timestamp")
+
+        page_limit = _DEFAULT_MESSAGE_LIST_LIMIT if limit is None else min(limit, _MAX_WORKSPACE_LIST_LIMIT)
+        if page_limit < 1:
+            raise HTTPException(status_code=422, detail="limit must be greater than or equal to 1")
 
         stmt = (
             select(MessageTable)
@@ -620,27 +634,20 @@ class WorkspaceRunService:
         if cursor:
             cursor_timestamp, cursor_id = _decode_message_cursor(cursor)
             cursor_timestamp = WorkspaceRunService._normalize_datetime(cursor_timestamp)
-            if descending:
-                stmt = stmt.where(
-                    or_(
-                        MessageTable.timestamp < cursor_timestamp,
-                        (MessageTable.timestamp == cursor_timestamp) & (col(MessageTable.id) < cursor_id),
-                    )
+            stmt = stmt.where(
+                or_(
+                    MessageTable.timestamp > cursor_timestamp,
+                    (MessageTable.timestamp == cursor_timestamp) & (col(MessageTable.id) > cursor_id),
                 )
-            else:
-                stmt = stmt.where(
-                    or_(
-                        MessageTable.timestamp > cursor_timestamp,
-                        (MessageTable.timestamp == cursor_timestamp) & (col(MessageTable.id) > cursor_id),
-                    )
-                )
+            )
 
-        timestamp_col = col(MessageTable.timestamp)
-        id_col = col(MessageTable.id)
-        ordering = (timestamp_col.desc(), id_col.desc()) if descending else (timestamp_col.asc(), id_col.asc())
-        messages = (await session.exec(stmt.order_by(*ordering).limit(limit + 1))).all()
-        page = list(messages[:limit])
-        next_cursor = _encode_message_cursor(page[-1]) if len(messages) > limit and page else None
+        messages = (
+            await session.exec(
+                stmt.order_by(col(MessageTable.timestamp).asc(), col(MessageTable.id).asc()).limit(page_limit + 1)
+            )
+        ).all()
+        page = list(messages[:page_limit])
+        next_cursor = _encode_message_cursor(page[-1]) if len(messages) > page_limit and page else None
         return WorkspaceRunMessageListResponse(
             items=[WorkspaceRunService._build_message_read(message) for message in page],
             next_cursor=next_cursor,
