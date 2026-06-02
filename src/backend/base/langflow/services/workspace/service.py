@@ -184,6 +184,57 @@ _SENSITIVE_WORKSPACE_EVENT_KEY_PARTS = (
     "tooloutput",
     "tooloutputs",
 )
+_TENANT_MEMORY_SCOPE = "tenant"
+_TRUSTED_TENANT_ID_ATTRS = ("tenant_id", "workspace_id", "organization_id")
+_TENANT_MEMORY_ROLE_ATTRS = ("role", "roles", "groups")
+_TENANT_MEMORY_PERMISSION_ATTRS = ("permissions", "permission", "scopes", "scope", "capabilities", "capability")
+_TENANT_MEMORY_ELEVATED_ROLES = {
+    "admin",
+    "owner",
+    "tenant_admin",
+    "tenant-admin",
+    "workspace_admin",
+    "workspace-admin",
+    "organization_admin",
+    "organization-admin",
+    "org_admin",
+    "org-admin",
+    "memory_admin",
+    "memory-admin",
+}
+_TENANT_MEMORY_READ_PERMISSIONS = {
+    "tenant:read",
+    "tenant_memory:read",
+    "memory:tenant:read",
+    "workspace:tenant_memory:read",
+    "workspace.memory.tenant.read",
+    "workspace_memory:tenant:read",
+    "workspace_memory.read_tenant",
+}
+_TENANT_MEMORY_ROLLBACK_PERMISSIONS = _TENANT_MEMORY_READ_PERMISSIONS | {
+    "tenant:rollback",
+    "tenant_memory:rollback",
+    "memory:tenant:rollback",
+    "workspace:tenant_memory:rollback",
+    "workspace.memory.tenant.rollback",
+    "workspace_memory:tenant:rollback",
+    "workspace_memory.rollback_tenant",
+}
+_TENANT_MEMORY_EXPORT_PERMISSIONS = _TENANT_MEMORY_READ_PERMISSIONS | {
+    "tenant:export",
+    "tenant_memory:export",
+    "memory:tenant:export",
+    "workspace:tenant_memory:export",
+    "workspace.memory.tenant.export",
+    "workspace_memory:tenant:export",
+    "workspace_memory.export_tenant",
+}
+_TENANT_MEMORY_READ_PERMISSIONS = (
+    _TENANT_MEMORY_READ_PERMISSIONS | _TENANT_MEMORY_ROLLBACK_PERMISSIONS | _TENANT_MEMORY_EXPORT_PERMISSIONS
+)
+_TENANT_MEMORY_READ_FLAGS = ("can_read_tenant_memory", "can_manage_tenant_memory")
+_TENANT_MEMORY_ROLLBACK_FLAGS = ("can_rollback_tenant_memory", "can_manage_tenant_memory")
+_TENANT_MEMORY_EXPORT_FLAGS = ("can_export_tenant_memory", "can_manage_tenant_memory")
 
 
 class WorkspaceRunContinuationAdapter(Protocol):
@@ -556,7 +607,7 @@ class WorkspaceRunService:
         tenant_id = next(
             (
                 str(value)
-                for attr in ("tenant_id", "workspace_id", "organization_id")
+                for attr in _TRUSTED_TENANT_ID_ATTRS
                 if (value := getattr(current_user, attr, None)) is not None
             ),
             None,
@@ -1314,11 +1365,76 @@ class WorkspaceRunService:
         return next(
             (
                 str(value)
-                for attr in ("tenant_id", "workspace_id", "organization_id")
+                for attr in _TRUSTED_TENANT_ID_ATTRS
                 if (value := getattr(current_user, attr, None)) is not None
             ),
             None,
         )
+
+    @staticmethod
+    def _identity_values_from_attrs(current_user: User, attrs: tuple[str, ...]) -> set[str]:
+        """Return normalized role/permission values from server-attached user identity attributes."""
+        values: set[str] = set()
+        for attr in attrs:
+            value = getattr(current_user, attr, None)
+            if value is None:
+                continue
+            if isinstance(value, str):
+                values.update(item.strip().lower() for item in value.replace(",", " ").split() if item.strip())
+                continue
+            if isinstance(value, dict):
+                values.update(str(key).strip().lower() for key, enabled in value.items() if enabled)
+                values.update(
+                    str(item).strip().lower() for item in value.values() if isinstance(item, str) and item.strip()
+                )
+                continue
+            if isinstance(value, list | tuple | set | frozenset):
+                values.update(str(item).strip().lower() for item in value if str(item).strip())
+                continue
+            values.add(str(value).strip().lower())
+        return values
+
+    @staticmethod
+    def _has_tenant_memory_capability(current_user: User, *, permissions: set[str], flags: tuple[str, ...]) -> bool:
+        """Return whether the server identity grants elevated tenant-memory authority."""
+        if getattr(current_user, "is_superuser", False):
+            return True
+        if any(bool(getattr(current_user, flag, False)) for flag in flags):
+            return True
+        roles = WorkspaceRunService._identity_values_from_attrs(current_user, _TENANT_MEMORY_ROLE_ATTRS)
+        if roles & _TENANT_MEMORY_ELEVATED_ROLES:
+            return True
+        user_permissions = WorkspaceRunService._identity_values_from_attrs(
+            current_user, _TENANT_MEMORY_PERMISSION_ATTRS
+        )
+        return bool(user_permissions & permissions)
+
+    @staticmethod
+    def _run_is_owned_by_user(current_user: User, run: WorkspaceRun) -> bool:
+        """Return whether the run was created by the current authenticated user."""
+        return run.created_by is not None and str(run.created_by) == str(current_user.id)
+
+    @staticmethod
+    def _scope_is_tenant(scope: str | None) -> bool:
+        """Return whether a memory scope is tenant-scoped."""
+        return (scope or "").strip().lower() == _TENANT_MEMORY_SCOPE
+
+    @staticmethod
+    def _tenant_matches_run(current_user: User, run: WorkspaceRun) -> bool:
+        """Return whether trusted server-side tenant identity matches the run tenant."""
+        if getattr(current_user, "is_superuser", False):
+            return True
+        server_tenant_id = WorkspaceRunService._server_tenant_id(current_user)
+        return bool(run.tenant_id and server_tenant_id and server_tenant_id == run.tenant_id)
+
+    @staticmethod
+    def _can_access_tenant_memory_scope(
+        current_user: User, run: WorkspaceRun, *, permissions: set[str], flags: tuple[str, ...]
+    ) -> bool:
+        """Return whether tenant-scoped memory is visible for this trusted identity."""
+        return WorkspaceRunService._tenant_matches_run(
+            current_user, run
+        ) and WorkspaceRunService._has_tenant_memory_capability(current_user, permissions=permissions, flags=flags)
 
     @staticmethod
     def _tenant_filter_is_allowed(current_user: User, tenant_id: str | None) -> bool:
@@ -1565,16 +1681,29 @@ class WorkspaceRunService:
 
     @staticmethod
     def _can_export_memory(current_user: User, run: WorkspaceRun) -> bool:
-        """Return whether sensitive memory values may be disclosed in run exports."""
-        if getattr(current_user, "is_superuser", False):
-            return True
+        """Return whether the current owner may export sanitized memory values for a run."""
+        if not WorkspaceRunService._run_is_owned_by_user(current_user, run):
+            return False
+
         metadata = run.metadata_json or {}
         export_policy = metadata.get("export") if isinstance(metadata.get("export"), dict) else {}
-        return bool(
+        export_allowed = bool(
             metadata.get("allow_memory_export")
             or metadata.get("allowMemoryExport")
             or export_policy.get("allow_memory")
             or export_policy.get("allowMemory")
+        )
+        if not export_allowed:
+            return False
+
+        if not WorkspaceRunService._scope_is_tenant(run.scope):
+            return True
+
+        return WorkspaceRunService._can_access_tenant_memory_scope(
+            current_user,
+            run,
+            permissions=_TENANT_MEMORY_EXPORT_PERMISSIONS,
+            flags=_TENANT_MEMORY_EXPORT_FLAGS,
         )
 
     @staticmethod
@@ -1626,25 +1755,82 @@ class WorkspaceRunService:
     @staticmethod
     def _memory_scope_requires_tenant_permission(entry: WorkspaceMemoryEntry) -> bool:
         """Return whether the memory row carries tenant-scoped data."""
-        return entry.scope.strip().lower() == "tenant"
+        return WorkspaceRunService._scope_is_tenant(entry.scope)
+
+    @staticmethod
+    def _can_read_memory_scope(current_user: User, run: WorkspaceRun, scope: str | None) -> bool:
+        """Return whether an owned run's memory scope is readable by this server identity."""
+        if not WorkspaceRunService._run_is_owned_by_user(current_user, run):
+            return False
+        if not WorkspaceRunService._scope_is_tenant(scope):
+            return True
+        return WorkspaceRunService._can_access_tenant_memory_scope(
+            current_user,
+            run,
+            permissions=_TENANT_MEMORY_READ_PERMISSIONS,
+            flags=_TENANT_MEMORY_READ_FLAGS,
+        )
+
+    @staticmethod
+    def _can_rollback_memory_scope(current_user: User, run: WorkspaceRun, entry: WorkspaceMemoryEntry) -> bool:
+        """Return whether an owned run's memory entry can be rolled back by this server identity."""
+        if not WorkspaceRunService._run_is_owned_by_user(current_user, run):
+            return False
+        if not WorkspaceRunService._can_read_memory_scope(current_user, run, entry.scope):
+            return False
+        if not WorkspaceRunService._memory_scope_requires_tenant_permission(entry):
+            return True
+        return WorkspaceRunService._can_access_tenant_memory_scope(
+            current_user,
+            run,
+            permissions=_TENANT_MEMORY_ROLLBACK_PERMISSIONS,
+            flags=_TENANT_MEMORY_ROLLBACK_FLAGS,
+        )
 
     @staticmethod
     def _can_access_memory_entry_scope(current_user: User, run: WorkspaceRun, entry: WorkspaceMemoryEntry) -> bool:
-        """Return whether the current user can view or mutate a memory row's scope."""
-        if getattr(current_user, "is_superuser", False):
-            return True
-        if not WorkspaceRunService._memory_scope_requires_tenant_permission(entry):
-            return True
-        if not run.tenant_id:
-            return True
-        server_tenant_id = WorkspaceRunService._server_tenant_id(current_user)
-        return server_tenant_id is None or server_tenant_id == run.tenant_id
+        """Return whether the current user can view a memory row's scope."""
+        return WorkspaceRunService._can_read_memory_scope(current_user, run, entry.scope)
+
+    @staticmethod
+    def _require_memory_scope_read_access(current_user: User, run: WorkspaceRun, scope: str | None) -> None:
+        """Reject scoped memory reads without leaking foreign-run existence."""
+        if not WorkspaceRunService._run_is_owned_by_user(current_user, run):
+            raise _run_not_found()
+        if not WorkspaceRunService._can_read_memory_scope(current_user, run, scope):
+            raise HTTPException(status_code=403, detail="Memory scope access is not permitted")
 
     @staticmethod
     def _require_memory_entry_scope_access(current_user: User, run: WorkspaceRun, entry: WorkspaceMemoryEntry) -> None:
-        """Reject a scoped memory operation when tenant permissions are insufficient."""
-        if not WorkspaceRunService._can_access_memory_entry_scope(current_user, run, entry):
-            raise HTTPException(status_code=403, detail="Memory scope access is not permitted")
+        """Reject a scoped memory read when tenant permissions are insufficient."""
+        WorkspaceRunService._require_memory_scope_read_access(current_user, run, entry.scope)
+
+    @staticmethod
+    def _require_memory_entry_rollback_access(
+        current_user: User, run: WorkspaceRun, entry: WorkspaceMemoryEntry
+    ) -> None:
+        """Reject scoped memory rollback without leaking foreign-run or foreign-entry existence."""
+        if not WorkspaceRunService._run_is_owned_by_user(current_user, run):
+            raise _run_not_found()
+        if not WorkspaceRunService._can_rollback_memory_scope(current_user, run, entry):
+            raise HTTPException(status_code=403, detail="Memory rollback is not permitted for this scope")
+
+    @staticmethod
+    def _require_memory_entry_export_access(current_user: User, run: WorkspaceRun, entry: WorkspaceMemoryEntry) -> None:
+        """Reject scoped memory export without leaking foreign-run existence."""
+        if not WorkspaceRunService._run_is_owned_by_user(current_user, run):
+            raise _run_not_found()
+        if not WorkspaceRunService._can_export_memory(current_user, run):
+            raise HTTPException(status_code=403, detail="Memory export is not allowed for this run")
+        if WorkspaceRunService._memory_scope_requires_tenant_permission(
+            entry
+        ) and not WorkspaceRunService._can_access_tenant_memory_scope(
+            current_user,
+            run,
+            permissions=_TENANT_MEMORY_EXPORT_PERMISSIONS,
+            flags=_TENANT_MEMORY_EXPORT_FLAGS,
+        ):
+            raise HTTPException(status_code=403, detail="Memory export is not permitted for this scope")
 
     @staticmethod
     def _safe_memory_value(value: str) -> str:
@@ -1934,7 +2120,9 @@ class WorkspaceRunService:
             )
             included_sections.append("evidence")
 
-        if include_memory and WorkspaceRunService._can_export_memory(current_user, run):
+        if include_memory:
+            if not WorkspaceRunService._can_export_memory(current_user, run):
+                raise HTTPException(status_code=403, detail="Memory export is not allowed for this run")
             memory_rows = (
                 await session.exec(
                     select(WorkspaceMemoryEntry)
@@ -1942,6 +2130,8 @@ class WorkspaceRunService:
                     .order_by(col(WorkspaceMemoryEntry.created_at).desc(), col(WorkspaceMemoryEntry.id).desc())
                 )
             ).all()
+            for entry in memory_rows:
+                WorkspaceRunService._require_memory_entry_export_access(current_user, run, entry)
             export.memory = [WorkspaceRunService._build_export_memory_entry(entry) for entry in memory_rows]
             included_sections.append("memory")
 
@@ -2011,7 +2201,7 @@ class WorkspaceRunService:
             raise _run_not_found()
         if not entry.rollback_allowed:
             raise HTTPException(status_code=400, detail="Memory entry rollback is not allowed")
-        WorkspaceRunService._require_memory_entry_scope_access(current_user, run, entry)
+        WorkspaceRunService._require_memory_entry_rollback_access(current_user, run, entry)
 
         reason = payload.reason if payload is not None else f"Rollback of memory entry {entry.id}"
         rollback_entry = WorkspaceMemoryEntry(
@@ -2075,6 +2265,8 @@ class WorkspaceRunService:
                 .order_by(col(WorkspaceMemoryEntry.created_at).asc(), col(WorkspaceMemoryEntry.id).asc())
             )
         ).all()
+        for entry in entries:
+            WorkspaceRunService._require_memory_entry_export_access(current_user, run, entry)
         memory = [WorkspaceRunService._build_memory_ledger_entry(current_user, run, entry) for entry in entries]
         session.add(
             WorkspaceRunEvent(

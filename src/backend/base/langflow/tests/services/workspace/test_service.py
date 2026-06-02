@@ -625,6 +625,149 @@ async def test_rollback_memory_entry_enforces_tenant_scope_permission(db: AsyncS
 
 
 @pytest.mark.asyncio
+async def test_get_run_memory_requires_elevated_permission_for_tenant_scope(
+    db: AsyncSession, user: User, flow: Flow
+) -> None:
+    object.__setattr__(user, "tenant_id", "tenant-a")
+    run = await _create_run(db, flow_id=flow.id, created_by=user.id, title="Run", tenant_id="tenant-a")
+    db.add(
+        WorkspaceMemoryEntry(
+            run_id=run.id,
+            scope="tenant",
+            key="shared_region",
+            value="west",
+            operation="write",
+        )
+    )
+    await db.commit()
+
+    with pytest.raises(HTTPException) as exc_info:
+        await WorkspaceRunService.get_run_memory(db, user, run.id)
+
+    assert exc_info.value.status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_get_run_memory_allows_tenant_scope_with_matching_tenant_and_permission(
+    db: AsyncSession, user: User, flow: Flow
+) -> None:
+    object.__setattr__(user, "tenant_id", "tenant-a")
+    object.__setattr__(user, "permissions", ["workspace_memory.read_tenant"])
+    run = await _create_run(db, flow_id=flow.id, created_by=user.id, title="Run", tenant_id="tenant-a")
+    db.add(
+        WorkspaceMemoryEntry(
+            run_id=run.id,
+            scope="tenant",
+            key="shared_region",
+            value="west",
+            operation="write",
+        )
+    )
+    await db.commit()
+
+    response = await WorkspaceRunService.get_run_memory(db, user, run.id)
+
+    assert response.items[0].key == "shared_region"
+    assert response.items[0].value == "west"
+
+
+@pytest.mark.asyncio
+async def test_rollback_memory_entry_denies_tenant_scope_without_elevated_permission(
+    db: AsyncSession, user: User, flow: Flow
+) -> None:
+    object.__setattr__(user, "tenant_id", "tenant-a")
+    run = await _create_run(db, flow_id=flow.id, created_by=user.id, title="Run", tenant_id="tenant-a")
+    entry = WorkspaceMemoryEntry(
+        run_id=run.id,
+        scope="tenant",
+        key="shared_region",
+        value="west",
+        operation="write",
+        rollback_allowed=True,
+    )
+    db.add(entry)
+    await db.commit()
+    await db.refresh(entry)
+
+    with pytest.raises(HTTPException) as exc_info:
+        await WorkspaceRunService.rollback_memory_entry(db, user, run.id, entry.id)
+
+    assert exc_info.value.status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_rollback_memory_entry_allows_tenant_scope_with_rollback_permission(
+    db: AsyncSession, user: User, flow: Flow
+) -> None:
+    object.__setattr__(user, "tenant_id", "tenant-a")
+    object.__setattr__(user, "permissions", ["workspace_memory.rollback_tenant"])
+    run = await _create_run(db, flow_id=flow.id, created_by=user.id, title="Run", tenant_id="tenant-a")
+    entry = WorkspaceMemoryEntry(
+        run_id=run.id,
+        scope="tenant",
+        key="shared_region",
+        value="west",
+        operation="write",
+        rollback_allowed=True,
+    )
+    db.add(entry)
+    await db.commit()
+    await db.refresh(entry)
+
+    response = await WorkspaceRunService.rollback_memory_entry(db, user, run.id, entry.id)
+
+    assert response.memory_entry_id == entry.id
+    assert response.scope == "tenant"
+
+
+@pytest.mark.asyncio
+async def test_export_run_memory_requires_tenant_export_permission_for_tenant_scope(
+    db: AsyncSession, user: User, flow: Flow
+) -> None:
+    object.__setattr__(user, "tenant_id", "tenant-a")
+    run = await _create_run(
+        db,
+        flow_id=flow.id,
+        created_by=user.id,
+        title="Run",
+        tenant_id="tenant-a",
+        scope="tenant",
+        metadata_json={"allow_memory_export": True},
+    )
+    db.add(WorkspaceMemoryEntry(run_id=run.id, scope="tenant", key="shared_region", value="west"))
+    await db.commit()
+
+    with pytest.raises(HTTPException) as exc_info:
+        await WorkspaceRunService.export_run_memory(db, user, run.id)
+
+    assert exc_info.value.status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_export_run_memory_allows_tenant_scope_with_export_permission(
+    db: AsyncSession, user: User, flow: Flow
+) -> None:
+    object.__setattr__(user, "tenant_id", "tenant-a")
+    object.__setattr__(user, "permissions", ["workspace_memory.export_tenant"])
+    run = await _create_run(
+        db,
+        flow_id=flow.id,
+        created_by=user.id,
+        title="Run",
+        tenant_id="tenant-a",
+        scope="tenant",
+        metadata_json={"allow_memory_export": True},
+    )
+    db.add(WorkspaceMemoryEntry(run_id=run.id, scope="tenant", key="shared_region", value="west"))
+    await db.commit()
+
+    response = await WorkspaceRunService.export_run_memory(db, user, run.id)
+
+    assert response.memory[0].key == "shared_region"
+    assert response.memory[0].value == "west"
+
+
+@pytest.mark.asyncio
 async def test_export_run_memory_sanitizes_and_audits(db: AsyncSession, user: User, flow: Flow) -> None:
     run = await _create_run(
         db,
