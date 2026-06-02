@@ -7,12 +7,13 @@ import json
 from collections import Counter
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from fastapi import HTTPException
 from sqlalchemy import or_
 from sqlmodel import col, select
 
+from langflow.memory import aadd_messagetables
 from langflow.services.database.models.flow.model import Flow
 from langflow.services.database.models.message.model import MessageTable
 from langflow.services.database.models.workspace import (
@@ -85,24 +86,46 @@ def _decode_run_cursor(cursor: str) -> tuple[datetime, UUID]:
     return created_at, run_id
 
 
-async def _get_user_flow_or_404(session: AsyncSession, current_user: User, flow_id: UUID) -> Flow:
-    """Return a flow only when it belongs to the current user."""
-    stmt = select(Flow).where(Flow.id == flow_id).where(Flow.user_id == current_user.id)
-    flow = (await session.exec(stmt)).first()
-
-    if flow is None:
-        raise _run_not_found()
-
-    return flow
-
-
 class WorkspaceRunService:
     """Read service for Agent Workspace run data."""
 
     @staticmethod
-    def _run_time_label(run: WorkspaceRun) -> str:
-        reference_time = run.updated_at or run.created_at
-        elapsed = datetime.now(timezone.utc) - reference_time
+    async def _verify_flow_access(session: AsyncSession, current_user: User, flow_id: UUID) -> Flow:
+        """Return a flow only when it belongs to the current user."""
+        stmt = select(Flow).where(Flow.id == flow_id).where(Flow.user_id == current_user.id)
+        flow = (await session.exec(stmt)).first()
+        if flow is None:
+            raise _run_not_found()
+        return flow
+
+    @staticmethod
+    async def _verify_run_access(session: AsyncSession, current_user: User, run_id: UUID) -> WorkspaceRun:
+        """Return a run only when its flow belongs to the current user."""
+        stmt = (
+            select(WorkspaceRun)
+            .join(Flow, WorkspaceRun.flow_id == Flow.id)
+            .where(WorkspaceRun.id == run_id)
+            .where(Flow.user_id == current_user.id)
+        )
+        run = (await session.exec(stmt)).first()
+        if run is None:
+            raise _run_not_found()
+        return run
+
+    @staticmethod
+    def _normalize_datetime(value: datetime) -> datetime:
+        """Normalize stored timestamps to timezone-aware UTC datetimes."""
+        if value.tzinfo is None:
+            return value.replace(tzinfo=timezone.utc)
+        return value.astimezone(timezone.utc)
+
+    @staticmethod
+    def _format_time_label(created_at: datetime | None, started_at: datetime | None = None) -> str:
+        """Return a compact relative time label for a run timestamp."""
+        reference_time = started_at or created_at
+        if reference_time is None:
+            return "now"
+        elapsed = datetime.now(timezone.utc) - WorkspaceRunService._normalize_datetime(reference_time)
         total_seconds = max(0, int(elapsed.total_seconds()))
         if total_seconds < _SECONDS_PER_MINUTE:
             return "now"
@@ -118,13 +141,22 @@ class WorkspaceRunService:
         return f"{days}d"
 
     @staticmethod
+    def _run_time_label(run: WorkspaceRun) -> str:
+        return WorkspaceRunService._format_time_label(run.created_at, run.started_at)
+
+    @staticmethod
+    def _make_session_id(run_id: UUID | None = None) -> str:
+        """Generate a MessageTable-compatible session identifier for a workspace run."""
+        return f"workspace-run-{run_id or uuid4()}"
+
+    @staticmethod
     def _build_run_list_item(run: WorkspaceRun) -> WorkspaceRunListItem:
         return WorkspaceRunListItem(
             id=run.id,
             title=run.title or "Untitled run",
             agent_name=WorkspaceRunService._metadata_text(run.metadata_json, "agent_name", "agentName"),
             status=run.status,
-            time_label=WorkspaceRunService._run_time_label(run),
+            time_label=WorkspaceRunService._format_time_label(run.created_at, run.started_at),
         )
 
     @staticmethod
@@ -149,6 +181,79 @@ class WorkspaceRunService:
         )
 
     @staticmethod
+    def _parse_status_filter(status: str | None) -> list[WorkspaceRunStatus]:
+        """Parse a comma-separated status filter into WorkspaceRunStatus values."""
+        if not status:
+            return []
+        statuses: list[WorkspaceRunStatus] = []
+        invalid: list[str] = []
+        for raw_value in status.split(","):
+            value = raw_value.strip().upper()
+            if not value:
+                continue
+            try:
+                statuses.append(WorkspaceRunStatus(value))
+            except ValueError:
+                invalid.append(raw_value.strip())
+        if invalid:
+            allowed = ", ".join(member.value for member in WorkspaceRunStatus)
+            raise HTTPException(
+                status_code=422, detail=f"Invalid status filter: {', '.join(invalid)}. Allowed: {allowed}"
+            )
+        return statuses
+
+    @staticmethod
+    def _safe_metadata_updates(update_data: dict[str, Any]) -> dict[str, Any]:
+        """Return only mutable display flags allowed in workspace run metadata."""
+        safe_updates = {key: update_data[key] for key in ("scope_locked", "pinned") if key in update_data}
+        metadata = update_data.get("metadata")
+        if isinstance(metadata, dict):
+            safe_updates.update(
+                {key: metadata[key] for key in ("scope_locked", "scopeLocked", "pinned") if key in metadata}
+            )
+        return safe_updates
+
+    @staticmethod
+    def _derive_tenant_and_scope(current_user: User, payload: WorkspaceRunCreate) -> tuple[str | None, str | None]:
+        """Derive tenant/scope values from trusted server-side identity when available."""
+        tenant_id = next(
+            (
+                str(value)
+                for attr in ("tenant_id", "workspace_id", "organization_id")
+                if (value := getattr(current_user, attr, None)) is not None
+            ),
+            None,
+        )
+        scope = payload.scope if payload.scope == "user" else "user"
+        return tenant_id, scope
+
+    @staticmethod
+    async def _create_initial_message(
+        session: AsyncSession,
+        current_user: User,
+        flow_id: UUID,
+        run: WorkspaceRun,
+        initial_message: str,
+    ) -> None:
+        """Persist an initial workspace message through the existing MessageTable write helper."""
+        message = MessageTable(
+            text=initial_message,
+            sender="User",
+            sender_name=current_user.username or "User",
+            session_id=run.session_id,
+            flow_id=flow_id,
+            files=[],
+            content_blocks=[],
+            category="message",
+            session_metadata={
+                "workspace_run_id": str(run.id),
+                "user_id": str(current_user.id),
+                **({"tenant_id": run.tenant_id} if run.tenant_id else {}),
+            },
+        )
+        await aadd_messagetables([message], session)
+
+    @staticmethod
     async def list_runs(
         session: AsyncSession,
         current_user: User,
@@ -159,15 +264,28 @@ class WorkspaceRunService:
         cursor: str | None = None,
     ) -> WorkspaceRunListResponse:
         """Return a cursor-paginated list of runs for a flow owned by the current user."""
-        await _get_user_flow_or_404(session, current_user, flow_id)
+        await WorkspaceRunService._verify_flow_access(session, current_user, flow_id)
 
-        stmt = select(WorkspaceRun).where(WorkspaceRun.flow_id == flow_id)
+        stmt = (
+            select(WorkspaceRun)
+            .where(WorkspaceRun.flow_id == flow_id)
+            .where(WorkspaceRun.created_by == current_user.id)
+        )
         if q:
-            stmt = stmt.where(col(WorkspaceRun.title).ilike(f"%{q}%"))
-        if status:
-            stmt = stmt.where(WorkspaceRun.status == WorkspaceRunStatus(status.upper()))
+            query = f"%{q}%"
+            stmt = stmt.where(
+                or_(
+                    col(WorkspaceRun.title).ilike(query),
+                    col(WorkspaceRun.metadata_json)["agent_name"].as_string().ilike(query),
+                    col(WorkspaceRun.metadata_json)["agentName"].as_string().ilike(query),
+                )
+            )
+        statuses = WorkspaceRunService._parse_status_filter(status)
+        if statuses:
+            stmt = stmt.where(col(WorkspaceRun.status).in_(statuses))
         if cursor:
             cursor_created_at, cursor_id = _decode_run_cursor(cursor)
+            cursor_created_at = WorkspaceRunService._normalize_datetime(cursor_created_at)
             stmt = stmt.where(
                 or_(
                     WorkspaceRun.created_at < cursor_created_at,
@@ -195,22 +313,32 @@ class WorkspaceRunService:
         payload: WorkspaceRunCreate,
     ) -> WorkspaceRunSummary:
         """Create a workspace run for a flow owned by the current user."""
-        await _get_user_flow_or_404(session, current_user, flow_id)
+        await WorkspaceRunService._verify_flow_access(session, current_user, flow_id)
         now = datetime.now(timezone.utc)
+        run_id = uuid4()
+        tenant_id, scope = WorkspaceRunService._derive_tenant_and_scope(current_user, payload)
         run = WorkspaceRun(
+            id=run_id,
             flow_id=flow_id,
             title=payload.title,
             status=WorkspaceRunStatus.PENDING,
-            tenant_id=payload.tenant_id,
+            tenant_id=tenant_id,
             environment=payload.environment,
-            scope=payload.scope,
+            scope=scope,
             created_by=current_user.id,
+            session_id=WorkspaceRunService._make_session_id(run_id),
             created_at=now,
             updated_at=now,
-            metadata_json={"initialMessage": payload.initial_message} if payload.initial_message else None,
+            metadata_json=None,
         )
         session.add(run)
-        await session.commit()
+        await session.flush()
+        if payload.initial_message:
+            await WorkspaceRunService._create_initial_message(
+                session, current_user, flow_id, run, payload.initial_message
+            )
+        else:
+            await session.commit()
         await session.refresh(run)
         return WorkspaceRunService._build_run_summary(run)
 
@@ -221,21 +349,17 @@ class WorkspaceRunService:
         run_id: UUID,
         payload: WorkspaceRunUpdate,
     ) -> WorkspaceRunSummary:
-        """Update a workspace run after verifying flow ownership."""
-        run = (await session.exec(select(WorkspaceRun).where(WorkspaceRun.id == run_id))).first()
-        if run is None:
-            raise _run_not_found()
-
-        await _get_user_flow_or_404(session, current_user, run.flow_id)
+        """Update safe display fields for a workspace run after verifying ownership."""
+        run = await WorkspaceRunService._verify_run_access(session, current_user, run_id)
         update_data = payload.model_dump(exclude_unset=True)
-        metadata_updates = update_data.pop("metadata", None)
-        if metadata_updates is not None:
-            run.metadata_json = metadata_updates
-        metadata_flags = {key: update_data.pop(key) for key in ("scope_locked", "pinned") if key in update_data}
-        if metadata_flags:
-            run.metadata_json = {**(run.metadata_json or {}), **metadata_flags}
-        for field, value in update_data.items():
-            setattr(run, field, value)
+
+        if "title" in update_data:
+            run.title = update_data["title"]
+
+        metadata_updates = WorkspaceRunService._safe_metadata_updates(update_data)
+        if metadata_updates:
+            run.metadata_json = {**(run.metadata_json or {}), **metadata_updates}
+
         run.updated_at = datetime.now(timezone.utc)
         session.add(run)
         await session.commit()
@@ -245,11 +369,7 @@ class WorkspaceRunService:
     @staticmethod
     async def get_run_detail(session: AsyncSession, current_user: User, run_id: UUID) -> WorkspaceRunDetail:
         """Return a run detail payload after verifying flow ownership."""
-        run = (await session.exec(select(WorkspaceRun).where(WorkspaceRun.id == run_id))).first()
-        if run is None:
-            raise _run_not_found()
-
-        await _get_user_flow_or_404(session, current_user, run.flow_id)
+        run = await WorkspaceRunService._verify_run_access(session, current_user, run_id)
 
         stages = (
             await session.exec(
