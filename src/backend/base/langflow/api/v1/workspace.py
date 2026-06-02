@@ -151,7 +151,7 @@ async def list_workspace_run_events(
     run_id: UUID,
     level: Annotated[list[str] | None, Query()] = None,
     event_type: Annotated[list[str] | None, Query()] = None,
-    limit: Annotated[int, Query(ge=1, le=100)] = 50,
+    limit: Annotated[int, Query(ge=1, le=100)] = 100,
     cursor: Annotated[str | None, Query()] = None,
 ) -> WorkspaceRunEventListResponse:
     """Return paginated workspace run events for a run owned by the current user."""
@@ -206,14 +206,17 @@ async def get_workspace_run_evidence(
     return await WorkspaceRunService.get_run_evidence(session, current_user, run_id)
 
 
-@router.get("/flows/{flow_id}/evidence-scopes", response_model=WorkspaceEvidenceScopeListResponse)  # noqa: FAST001
+@router.get("/evidence-scopes", response_model=WorkspaceEvidenceScopeListResponse)  # noqa: FAST001
 async def list_workspace_evidence_scopes(
     session: DbSession,
     current_user: CurrentActiveUser,
-    flow_id: UUID,
+    flow_id: Annotated[UUID | None, Query()] = None,
     tenant_id: Annotated[str | None, Query(max_length=255)] = None,
 ) -> WorkspaceEvidenceScopeListResponse:
-    """Return evidence scopes for a flow owned by the current user."""
+    """Return evidence scopes available to the current user.
+
+    ``tenant_id`` is only a server-validated filter; it never expands access.
+    """
     return await WorkspaceRunService.list_evidence_scopes(session, current_user, flow_id, tenant_id)
 
 

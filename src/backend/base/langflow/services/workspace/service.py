@@ -82,6 +82,7 @@ _SECONDS_PER_MINUTE = 60
 _MINUTES_PER_HOUR = 60
 _HOURS_PER_DAY = 24
 _DEFAULT_MESSAGE_LIST_LIMIT = 50
+_DEFAULT_EVENT_LIST_LIMIT = 100
 _MAX_WORKSPACE_LIST_LIMIT = 100
 _MIN_HANDOFF_ACTORS = 2
 _TERMINAL_RUN_STATUSES = {WorkspaceRunStatus.COMPLETED, WorkspaceRunStatus.FAILED}
@@ -905,7 +906,7 @@ class WorkspaceRunService:
         run_id: UUID,
         level: str | None = None,
         event_type: str | None = None,
-        limit: int = _DEFAULT_MESSAGE_LIST_LIMIT,
+        limit: int = _DEFAULT_EVENT_LIST_LIMIT,
         cursor: str | None = None,
     ) -> WorkspaceRunEventListResponse:
         """Return paginated, redacted events for a workspace run owned by the current user."""
@@ -1193,10 +1194,15 @@ class WorkspaceRunService:
 
     @staticmethod
     async def list_evidence_scopes(
-        session: AsyncSession, current_user: User, flow_id: UUID, tenant_id: str | None = None
+        session: AsyncSession, current_user: User, flow_id: UUID | None = None, tenant_id: str | None = None
     ) -> WorkspaceEvidenceScopeListResponse:
-        """Return evidence scopes available to the current user for an owned flow."""
-        await WorkspaceRunService._verify_flow_access(session, current_user, flow_id)
+        """Return server-authorized evidence scopes for owned flows.
+
+        A client-provided tenant filter can only narrow results after the
+        current user's server-side tenant permissions are checked.
+        """
+        if flow_id is not None:
+            await WorkspaceRunService._verify_flow_access(session, current_user, flow_id)
         if not WorkspaceRunService._tenant_filter_is_allowed(current_user, tenant_id):
             return WorkspaceEvidenceScopeListResponse(items=[])
 
@@ -1204,10 +1210,13 @@ class WorkspaceRunService:
         effective_tenant_id = tenant_id if tenant_id is not None else server_tenant_id
 
         scope_counts: dict[tuple[str, str | None], int] = {}
-        persisted_stmt = select(WorkspaceEvidenceScope).where(WorkspaceEvidenceScope.flow_id == flow_id)
+        persisted_stmt = select(WorkspaceEvidenceScope).join(Flow, WorkspaceEvidenceScope.flow_id == Flow.id)
+        if flow_id is not None:
+            persisted_stmt = persisted_stmt.where(WorkspaceEvidenceScope.flow_id == flow_id)
         if not getattr(current_user, "is_superuser", False):
             persisted_stmt = persisted_stmt.where(
-                or_(WorkspaceEvidenceScope.user_id == current_user.id, WorkspaceEvidenceScope.user_id.is_(None))
+                Flow.user_id == current_user.id,
+                or_(WorkspaceEvidenceScope.user_id == current_user.id, WorkspaceEvidenceScope.user_id.is_(None)),
             )
         if effective_tenant_id is not None:
             persisted_stmt = persisted_stmt.where(WorkspaceEvidenceScope.tenant_id == effective_tenant_id)
@@ -1216,11 +1225,13 @@ class WorkspaceRunService:
             if scope.scope:
                 scope_counts.setdefault((scope.scope, scope.tenant_id), 0)
 
-        run_stmt = select(WorkspaceRun.scope, WorkspaceRun.tenant_id, func.count(WorkspaceRun.id)).where(
-            WorkspaceRun.flow_id == flow_id
+        run_stmt = select(WorkspaceRun.scope, WorkspaceRun.tenant_id, func.count(WorkspaceRun.id)).join(
+            Flow, WorkspaceRun.flow_id == Flow.id
         )
+        if flow_id is not None:
+            run_stmt = run_stmt.where(WorkspaceRun.flow_id == flow_id)
         if not getattr(current_user, "is_superuser", False):
-            run_stmt = run_stmt.where(WorkspaceRun.created_by == current_user.id)
+            run_stmt = run_stmt.where(Flow.user_id == current_user.id, WorkspaceRun.created_by == current_user.id)
         if effective_tenant_id is not None:
             run_stmt = run_stmt.where(WorkspaceRun.tenant_id == effective_tenant_id)
         run_stmt = run_stmt.where(WorkspaceRun.scope.is_not(None)).group_by(WorkspaceRun.scope, WorkspaceRun.tenant_id)

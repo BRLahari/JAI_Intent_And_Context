@@ -770,6 +770,40 @@ async def test_list_evidence_scopes_filters_by_current_user_and_tenant_permissio
 
 
 @pytest.mark.asyncio
+async def test_list_evidence_scopes_can_list_owned_scopes_without_flow_filter(
+    db: AsyncSession, user: User, flow: Flow
+) -> None:
+    other_flow = await _create_flow(db, user, name="other-workspace-flow")
+
+    first_run = await _create_run(
+        db,
+        flow_id=flow.id,
+        created_by=user.id,
+        title="First scoped run",
+        tenant_id="tenant-allowed",
+    )
+    first_run.scope = "first-scope"
+    second_run = await _create_run(
+        db,
+        flow_id=other_flow.id,
+        created_by=user.id,
+        title="Second scoped run",
+        tenant_id="tenant-allowed",
+    )
+    second_run.scope = "second-scope"
+    db.add(first_run)
+    db.add(second_run)
+    await db.commit()
+
+    scopes = await WorkspaceRunService.list_evidence_scopes(db, user, tenant_id="tenant-allowed")
+
+    assert [(item.scope, item.tenant_id, item.run_count) for item in scopes.items] == [
+        ("first-scope", "tenant-allowed", 1),
+        ("second-scope", "tenant-allowed", 1),
+    ]
+
+
+@pytest.mark.asyncio
 async def test_get_run_evidence_enforces_run_access(
     db: AsyncSession, user: User, foreign_user: User, foreign_flow: Flow
 ) -> None:
