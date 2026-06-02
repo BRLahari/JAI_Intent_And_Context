@@ -46,6 +46,7 @@ from langflow.services.workspace.schemas import (
     WorkspaceRunListItem,
     WorkspaceRunListResponse,
     WorkspaceRunMessageCreate,
+    WorkspaceRunMessageCreateResponse,
     WorkspaceRunMessageListResponse,
     WorkspaceRunMessageRead,
     WorkspaceRunMetricRead,
@@ -148,9 +149,7 @@ class WorkspaceRunService:
     @staticmethod
     async def verify_owned_run_access(session: AsyncSession, current_user: User, run_id: UUID) -> WorkspaceRun:
         """Return a run only when the flow and run are owned by the current user."""
-        return await WorkspaceRunService._verify_run_access(
-            session, current_user, run_id, require_run_ownership=True
-        )
+        return await WorkspaceRunService._verify_run_access(session, current_user, run_id, require_run_ownership=True)
 
     @staticmethod
     def _normalize_datetime(value: datetime) -> datetime:
@@ -568,6 +567,8 @@ class WorkspaceRunService:
             sender_name=message.sender_name,
             text=message.text,
             files=message.files or [],
+            error=message.error,
+            edit=message.edit,
             category=message.category,
             timestamp=message.timestamp,
             content_blocks=WorkspaceRunService._sanitize_public_metadata(message.content_blocks or []),
@@ -651,7 +652,7 @@ class WorkspaceRunService:
         current_user: User,
         run_id: UUID,
         payload: WorkspaceRunMessageCreate,
-    ) -> WorkspaceRunMessageRead:
+    ) -> WorkspaceRunMessageCreateResponse:
         """Persist a user message for a workspace run owned by the current user."""
         run = await WorkspaceRunService._verify_run_access(session, current_user, run_id, require_run_ownership=True)
         if not run.session_id:
@@ -664,19 +665,21 @@ class WorkspaceRunService:
             session_id=run.session_id,
             flow_id=run.flow_id,
             files=payload.files,
-            content_blocks=payload.content_blocks,
-            category=payload.category,
+            content_blocks=[],
+            category="message",
             session_metadata={
                 "workspace_run_id": str(run.id),
                 "user_id": str(current_user.id),
                 **({"tenant_id": run.tenant_id} if run.tenant_id else {}),
+                **({"evidence_scope_id": str(payload.evidence_scope_id)} if payload.evidence_scope_id else {}),
+                **({"agent_name": payload.agent_name} if payload.agent_name else {}),
             },
         )
         run.updated_at = datetime.now(timezone.utc)
         session.add(run)
         await aadd_messagetables([message], session)
         await session.refresh(message)
-        return WorkspaceRunService._build_message_read(message)
+        return WorkspaceRunMessageCreateResponse.model_validate(WorkspaceRunService._build_message_read(message))
 
     @staticmethod
     async def attach_run_file(
