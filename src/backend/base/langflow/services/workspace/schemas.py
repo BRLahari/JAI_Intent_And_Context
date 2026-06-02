@@ -359,6 +359,17 @@ class WorkspaceRunCreate(WorkspaceWriteSchema):
     scope: str | None = Field(default=None, max_length=255)
 
 
+class WorkspaceRunBranchCreate(WorkspaceWriteSchema):
+    """Request payload for creating a child run from an existing workspace run."""
+
+    title: str = Field(default="Untitled run", min_length=1, max_length=255)
+    from_message_id: uuid.UUID | None = None
+    copy_evidence_scope: bool = False
+    copy_memory_scope: bool = False
+    copy_tool_choices: bool = False
+    initial_message: str | None = Field(default=None, max_length=10_000)
+
+
 class WorkspaceRunUpdate(WorkspaceWriteSchema):
     title: str | None = Field(default=None, min_length=1, max_length=255)
     scope_locked: bool | None = None

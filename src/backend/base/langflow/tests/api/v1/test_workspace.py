@@ -201,3 +201,63 @@ def test_resolve_workspace_approval_rejects_invalid_action(workspace_client: Tes
     response = workspace_client.post(f"/workspace/approvals/{uuid4()}/resolve", json={"action": "skip"})
 
     assert response.status_code == 422
+
+
+def test_branch_workspace_run_routes_camel_case_payload_to_service(
+    workspace_client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source_run_id = uuid4()
+    child_run_id = uuid4()
+    flow_id = uuid4()
+    boundary_id = uuid4()
+    now = datetime.now(timezone.utc)
+    captured: dict[str, object] = {}
+
+    async def fake_branch_run(session, current_user, route_run_id, payload):
+        captured["session"] = session
+        captured["current_user"] = current_user
+        captured["run_id"] = route_run_id
+        captured["payload"] = payload
+        return {
+            "id": child_run_id,
+            "flowId": flow_id,
+            "sessionId": f"workspace-run-{child_run_id}",
+            "title": payload.title,
+            "status": "PENDING",
+            "parentRunId": route_run_id,
+            "createdAt": now,
+            "updatedAt": now,
+        }
+
+    monkeypatch.setattr(WorkspaceRunService, "branch_run", fake_branch_run)
+
+    response = workspace_client.post(
+        f"/workspace/runs/{source_run_id}/branch",
+        json={
+            "title": "Child run",
+            "fromMessageId": str(boundary_id),
+            "copyEvidenceScope": True,
+            "copyMemoryScope": True,
+            "copyToolChoices": True,
+            "initialMessage": "Continue here",
+        },
+    )
+
+    assert response.status_code == 200
+    assert response.json()["parentRunId"] == str(source_run_id)
+    assert captured["run_id"] == source_run_id
+    payload = captured["payload"]
+    assert payload.from_message_id == boundary_id
+    assert payload.copy_evidence_scope is True
+    assert payload.copy_memory_scope is True
+    assert payload.copy_tool_choices is True
+    assert payload.initial_message == "Continue here"
+
+
+def test_branch_workspace_run_rejects_unknown_client_context_fields(workspace_client: TestClient) -> None:
+    response = workspace_client.post(
+        f"/workspace/runs/{uuid4()}/branch",
+        json={"tenantId": "client-tenant", "environment": "client-env", "scope": "client-scope"},
+    )
+
+    assert response.status_code == 422

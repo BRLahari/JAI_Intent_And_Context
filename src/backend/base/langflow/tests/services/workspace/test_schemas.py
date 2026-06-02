@@ -2,6 +2,7 @@ from uuid import uuid4
 
 import pytest
 from langflow.services.workspace.schemas import (
+    WorkspaceRunBranchCreate,
     WorkspaceRunDetail,
     WorkspaceRunDisplayInfo,
     WorkspaceRunMessageCreate,
@@ -169,3 +170,29 @@ def test_workspace_run_stream_event_serializes_event_data_with_aliases():
     assert payload["event"] == "workspace.run.event"
     assert "runId" in payload["data"]
     assert payload["data"]["summary"] == "Stage completed"
+
+
+def test_workspace_run_branch_create_accepts_camel_case_and_rejects_unknown_fields():
+    message_id = uuid4()
+    payload = WorkspaceRunBranchCreate.model_validate(
+        {
+            "title": "Branched run",
+            "fromMessageId": str(message_id),
+            "copyEvidenceScope": True,
+            "copyMemoryScope": True,
+            "copyToolChoices": True,
+            "initialMessage": "Continue safely",
+        }
+    )
+
+    assert payload.from_message_id == message_id
+    assert payload.copy_evidence_scope is True
+    assert payload.copy_memory_scope is True
+    assert payload.copy_tool_choices is True
+    assert payload.initial_message == "Continue safely"
+
+    with pytest.raises(ValidationError):
+        WorkspaceRunBranchCreate.model_validate({"tenantId": "client-controlled"})
+
+    with pytest.raises(ValidationError):
+        WorkspaceRunBranchCreate.model_validate({"initialMessage": "x" * 10_001})

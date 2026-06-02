@@ -17,11 +17,14 @@ from langflow.services.database.models.workspace import (
     WorkspaceEvidenceSource,
     WorkspaceGuardrailCheck,
     WorkspaceGuardrailEvent,
+    WorkspaceMemoryEntry,
     WorkspaceRun,
     WorkspaceRunEvent,
+    WorkspaceToolChoice,
 )
 from langflow.services.workspace.schemas import (
     WorkspaceApprovalRequestResolve,
+    WorkspaceRunBranchCreate,
     WorkspaceRunCreate,
     WorkspaceRunStatus,
     WorkspaceRunUpdate,
@@ -117,6 +120,9 @@ async def _create_run(
     status: WorkspaceRunStatus = WorkspaceRunStatus.PENDING,
     created_at: datetime | None = None,
     tenant_id: str | None = None,
+    environment: str | None = None,
+    scope: str | None = None,
+    metadata_json: dict | None = None,
     session_id: str | None = None,
 ) -> WorkspaceRun:
     run = WorkspaceRun(
@@ -125,6 +131,9 @@ async def _create_run(
         title=title,
         status=status,
         tenant_id=tenant_id,
+        environment=environment,
+        scope=scope,
+        metadata_json=metadata_json,
         created_by=created_by,
         created_at=created_at or datetime.now(timezone.utc),
         updated_at=created_at or datetime.now(timezone.utc),
@@ -334,6 +343,166 @@ async def test_update_title_succeeds_for_owned_run(db: AsyncSession, user: User,
 
     assert response.id == run.id
     assert response.title == "New title"
+
+
+@pytest.mark.asyncio
+async def test_branch_run_creates_child_without_mutating_source_and_does_not_copy_scopes_by_default(
+    db: AsyncSession, user: User, flow: Flow
+) -> None:
+    source = await _create_run(
+        db,
+        flow_id=flow.id,
+        created_by=user.id,
+        title="Source",
+        tenant_id="trusted-tenant",
+        environment="prod",
+        scope="team",
+        metadata_json={"pinned": True, "rawToolPayload": {"token": "do-not-copy"}},
+    )
+    original_source = source.model_dump()
+    db.add(WorkspaceEvidenceSource(run_id=source.id, name="Policy", source_type="document"))
+    db.add(WorkspaceMemoryEntry(run_id=source.id, scope="team", key="region", value="west"))
+    db.add(WorkspaceToolChoice(run_id=source.id, name="search", metadata_json={"raw": "do-not-copy"}))
+    await db.commit()
+
+    child = await WorkspaceRunService.branch_run(db, user, source.id, WorkspaceRunBranchCreate(title="Child"))
+    refreshed_source = await db.get(WorkspaceRun, source.id)
+
+    assert child.parent_run_id == source.id
+    assert child.flow_id == source.flow_id
+    assert child.tenant_id == "trusted-tenant"
+    assert child.environment == "prod"
+    assert child.scope == "team"
+    assert child.created_by == user.id
+    assert child.session_id == f"workspace-run-{child.id}"
+    assert refreshed_source is not None
+    assert refreshed_source.model_dump() == original_source
+    assert (
+        await db.exec(select(WorkspaceEvidenceSource).where(WorkspaceEvidenceSource.run_id == child.id))
+    ).all() == []
+    assert (await db.exec(select(WorkspaceMemoryEntry).where(WorkspaceMemoryEntry.run_id == child.id))).all() == []
+    assert (await db.exec(select(WorkspaceToolChoice).where(WorkspaceToolChoice.run_id == child.id))).all() == []
+
+
+@pytest.mark.asyncio
+async def test_branch_run_copies_requested_scopes_with_sanitized_metadata_and_audit_events(
+    db: AsyncSession, user: User, flow: Flow
+) -> None:
+    source = await _create_run(db, flow_id=flow.id, created_by=user.id, title="Source")
+    boundary = await _create_message(db, flow_id=flow.id, session_id=source.session_id, text="Branch here")
+    db.add(
+        WorkspaceEvidenceSource(
+            run_id=source.id,
+            name="Policy",
+            source_type="document",
+            metadata_json={"documentId": "doc-1", "rawToolPayload": {"token": "secret"}},
+        )
+    )
+    db.add(WorkspaceMemoryEntry(run_id=source.id, scope="team", key="region", value="west", reason="selected"))
+    db.add(
+        WorkspaceToolChoice(
+            run_id=source.id,
+            name="search",
+            reason="useful",
+            score=0.9,
+            selected=True,
+            metadata_json={"rawToolPayload": "secret"},
+        )
+    )
+    await db.commit()
+
+    child = await WorkspaceRunService.branch_run(
+        db,
+        user,
+        source.id,
+        WorkspaceRunBranchCreate(
+            title="Child",
+            from_message_id=boundary.id,
+            copy_evidence_scope=True,
+            copy_memory_scope=True,
+            copy_tool_choices=True,
+            initial_message="Continue from here",
+        ),
+    )
+
+    evidence = (await db.exec(select(WorkspaceEvidenceSource).where(WorkspaceEvidenceSource.run_id == child.id))).one()
+    memory = (await db.exec(select(WorkspaceMemoryEntry).where(WorkspaceMemoryEntry.run_id == child.id))).one()
+    tool = (await db.exec(select(WorkspaceToolChoice).where(WorkspaceToolChoice.run_id == child.id))).one()
+    initial_message = (
+        await db.exec(
+            select(MessageTable)
+            .where(MessageTable.flow_id == child.flow_id)
+            .where(MessageTable.session_id == child.session_id)
+        )
+    ).one()
+    source_event = (await db.exec(select(WorkspaceRunEvent).where(WorkspaceRunEvent.run_id == source.id))).one()
+    child_event = (await db.exec(select(WorkspaceRunEvent).where(WorkspaceRunEvent.run_id == child.id))).one()
+
+    assert evidence.name == "Policy"
+    assert evidence.metadata_json == {"documentId": "doc-1"}
+    assert memory.value == "west"
+    assert memory.reason == "selected"
+    assert tool.name == "search"
+    assert tool.selected is True
+    assert tool.metadata_json is None
+    assert initial_message.text == "Continue from here"
+    assert source_event.event_type == "run.branched"
+    assert source_event.summary == "Created child run from source run"
+    assert child_event.event_type == "run.branch.created"
+    assert child_event.summary == "Created as branch of source run"
+    assert source_event.payload_json == child_event.payload_json
+    assert source_event.payload_json["from_message_id"] == str(boundary.id)
+    assert source_event.payload_json["copied"] == {"evidence_sources": 1, "memory_entries": 1, "tool_choices": 1}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("flag", "helper_name"),
+    [
+        ("copy_evidence_scope", "_can_copy_evidence_scope"),
+        ("copy_memory_scope", "_can_copy_memory_scope"),
+        ("copy_tool_choices", "_can_copy_tool_choices"),
+    ],
+)
+async def test_branch_run_rejects_restricted_copy_before_child_is_persisted(
+    db: AsyncSession, user: User, flow: Flow, monkeypatch: pytest.MonkeyPatch, flag: str, helper_name: str
+) -> None:
+    source = await _create_run(db, flow_id=flow.id, created_by=user.id, title="Source")
+    monkeypatch.setattr(WorkspaceRunService, helper_name, lambda *_args: False)
+
+    with pytest.raises(HTTPException) as exc_info:
+        await WorkspaceRunService.branch_run(db, user, source.id, WorkspaceRunBranchCreate(**{flag: True}))
+
+    assert exc_info.value.status_code == 403
+    children = (await db.exec(select(WorkspaceRun).where(WorkspaceRun.parent_run_id == source.id))).all()
+    assert children == []
+
+
+@pytest.mark.asyncio
+async def test_branch_run_rejects_invalid_or_foreign_boundary_messages(
+    db: AsyncSession, user: User, flow: Flow
+) -> None:
+    source = await _create_run(db, flow_id=flow.id, created_by=user.id, title="Source")
+    other_run = await _create_run(db, flow_id=flow.id, created_by=user.id, title="Other")
+    foreign_message = await _create_message(db, flow_id=flow.id, session_id=other_run.session_id, text="Foreign")
+
+    await _assert_not_found(
+        WorkspaceRunService.branch_run(db, user, source.id, WorkspaceRunBranchCreate(from_message_id=uuid4()))
+    )
+    await _assert_not_found(
+        WorkspaceRunService.branch_run(
+            db, user, source.id, WorkspaceRunBranchCreate(from_message_id=foreign_message.id)
+        )
+    )
+
+
+@pytest.mark.asyncio
+async def test_branch_run_returns_404_for_foreign_source(
+    db: AsyncSession, user: User, foreign_user: User, foreign_flow: Flow
+) -> None:
+    source = await _create_run(db, flow_id=foreign_flow.id, created_by=foreign_user.id, title="Foreign")
+
+    await _assert_not_found(WorkspaceRunService.branch_run(db, user, source.id, WorkspaceRunBranchCreate()))
 
 
 @pytest.mark.asyncio
