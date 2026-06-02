@@ -262,6 +262,178 @@ The top bar controls run and execution context for the workspace content area, n
 - Added a versioned Agent Workspace router at `/api/v1/workspace`.
 - Future Agent Workspace APIs should remain under the `/api/v1/workspace` prefix.
 
+#### `GET /api/v1/workspace/flows/{flow_id}/runs`
+
+Returns a cursor-paginated run list for one flow owned by the current active user. This endpoint powers the sidebar run list and exposes only sanitized list metadata.
+
+**Request**
+
+- Authentication: required; caller must resolve through the current active user dependency.
+- Path parameters:
+  - `flow_id: UUID` — flow identifier whose workspace runs should be listed. The flow must belong to the current active user.
+- Query parameters:
+  - `q: string | null` — optional case-insensitive search term matched against the run title and allowlisted agent-name metadata.
+  - `status: string | null` — optional comma-separated lifecycle status filter. Values are normalized case-insensitively to the frontend lifecycle enum.
+  - `limit: number` — optional page size, default `20`, minimum `1`, maximum `100`.
+  - `cursor: string | null` — optional opaque cursor returned by the previous page.
+
+**Supported statuses**
+
+`status` accepts any comma-separated subset of:
+
+- `RUNNING`
+- `PENDING`
+- `BLOCKED`
+- `COMPLETED`
+- `FAILED`
+
+Invalid status values return `422 Unprocessable Entity` and include the allowed status list in the validation detail.
+
+**Frontend filter mapping**
+
+The sidebar filter chips should map to API status filters as follows:
+
+- `active` → `RUNNING`
+- `pending` → `PENDING,BLOCKED`
+- `failed` → `FAILED`
+
+Completed runs can be fetched with `status=COMPLETED` when a completed/history view needs them.
+
+**Responses**
+
+- `200 OK`: returns `WorkspaceRunListResponse`.
+- `400 Bad Request`: returned when `cursor` cannot be decoded as a valid workspace run cursor.
+- `404 Not Found`: returned when the flow does not exist or is not authorized for the current user. The not-authorized case intentionally uses the same missing-run response so the API does not leak cross-user flow or run existence.
+- `422 Unprocessable Entity`: returned by FastAPI/Pydantic query/path validation, including invalid UUID path values, invalid `limit`, or invalid status filters.
+
+**`WorkspaceRunListResponse` response schema**
+
+The schema field is `next_cursor`, serialized to the frontend as `nextCursor` by the API's camelCase aliasing:
+
+```ts
+type WorkspaceRunListResponse = {
+  items: Array<{
+    id: string; // UUID
+    title: string;
+    agentName: string;
+    status: "PENDING" | "RUNNING" | "BLOCKED" | "COMPLETED" | "FAILED";
+    timeLabel: string;
+  }>;
+  nextCursor: string | null; // schema field: next_cursor
+};
+```
+
+Empty state response:
+
+```json
+{
+  "items": [],
+  "nextCursor": null
+}
+```
+
+The list response does not expose raw secrets, prompts, hidden reasoning, credentials, raw tool payloads, or raw metadata payloads.
+
+#### `POST /api/v1/workspace/flows/{flow_id}/runs`
+
+Creates a new pending workspace run for one flow owned by the current active user.
+
+**Request**
+
+- Authentication: required; caller must resolve through the current active user dependency.
+- Path parameters:
+  - `flow_id: UUID` — flow identifier for the run. The flow must belong to the current active user.
+- Body:
+
+```ts
+type WorkspaceRunCreate = {
+  title?: string; // default: "Untitled run", 1..255 chars when provided
+  initialMessage?: string | null; // max 10,000 chars; accepted for persistence only, not echoed by this endpoint
+  tenantId?: string | null; // accepted for shape compatibility but not trusted for persistence
+  environment?: string | null; // max 255 chars
+  scope?: string | null; // server currently persists "user" scope only
+};
+```
+
+Unknown body fields are rejected by the write schema. The server derives tenant and scope from trusted server-side identity: tenant is read from current-user tenant/workspace/organization attributes when available, and client-supplied `tenantId` is not trusted; scope is persisted as `user` unless the client already supplied `user`.
+
+**Initial-message behavior**
+
+When `initialMessage` is present, the backend persists it as the first user message for the generated workspace run session, with session metadata linking the message to the workspace run and current user. The create response does not echo the initial message and does not expose hidden prompts or any raw prompt/tool payload data.
+
+**Responses**
+
+- `200 OK`: returns `WorkspaceRunSummary` for the created run.
+- `404 Not Found`: returned when the flow does not exist or is not authorized for the current user. The not-authorized case intentionally uses the same missing-run response so the API does not leak cross-user flow existence.
+- `422 Unprocessable Entity`: returned by FastAPI/Pydantic path/body validation.
+
+**`WorkspaceRunSummary` response schema**
+
+```ts
+type WorkspaceRunSummary = {
+  id: string; // UUID
+  flowId: string; // UUID
+  sessionId: string | null;
+  traceId: string | null; // UUID
+  title: string;
+  status: "PENDING" | "RUNNING" | "BLOCKED" | "COMPLETED" | "FAILED";
+  tenantId: string | null;
+  environment: string | null;
+  scope: string | null;
+  createdBy: string | null; // UUID
+  parentRunId: string | null; // UUID
+  createdAt: string; // ISO datetime
+  updatedAt: string; // ISO datetime
+  startedAt: string | null; // ISO datetime
+  completedAt: string | null; // ISO datetime
+  failedAt: string | null; // ISO datetime
+  display: WorkspaceRunDisplayInfo | null;
+};
+```
+
+New runs start as `PENDING`, receive a generated `sessionId`, and return only the sanitized summary fields above.
+
+#### `PATCH /api/v1/workspace/runs/{run_id}`
+
+Updates safe display-level fields for one workspace run owned by the current active user.
+
+**Request**
+
+- Authentication: required; caller must resolve through the current active user dependency.
+- Path parameters:
+  - `run_id: UUID` — workspace run identifier. The run must belong to a flow owned by the current user and must have been created by the current user.
+- Body:
+
+```ts
+type WorkspaceRunUpdate = {
+  title?: string | null; // 1..255 chars when provided
+  scopeLocked?: boolean | null;
+  pinned?: boolean | null;
+  metadata?: Record<string, unknown> | null;
+};
+```
+
+Safe mutable fields are limited to:
+
+- `title`
+- `scopeLocked` / stored `scope_locked`
+- `pinned`
+- `metadata.scope_locked`
+- `metadata.scopeLocked`
+- `metadata.pinned`
+
+The `metadata` object is not a generic raw-metadata write surface: only the allowlisted display flags above are copied into run metadata, and unrelated metadata keys are ignored.
+
+Forbidden immutable fields include run identity, ownership, tenancy, execution state, and timestamps: `id`, `flowId`, `sessionId`, `traceId`, `status`, `tenantId`, `environment`, `scope`, `createdBy`, `parentRunId`, `createdAt`, `updatedAt`, `startedAt`, `completedAt`, and `failedAt`. Unknown top-level fields are rejected by the write schema.
+
+**Responses**
+
+- `200 OK`: returns the updated `WorkspaceRunSummary`.
+- `404 Not Found`: returned when the run does not exist, belongs to a foreign flow, or belongs to an owned flow but was created by another user. These foreign-resource cases intentionally use the same missing-run response so the API does not leak cross-user run existence.
+- `422 Unprocessable Entity`: returned by FastAPI/Pydantic path/body validation, including attempts to send forbidden immutable fields as unknown top-level body fields.
+
+The patch response preserves the sensitive-data boundary: it does not expose raw secrets, prompts, hidden reasoning, credentials, raw tool payloads, or arbitrary raw metadata payloads.
+
 #### `GET /api/v1/workspace/runs/{run_id}`
 
 Returns the frontend-ready Agent Workspace run detail payload for one run that belongs to the current active user. The route is authenticated and must resolve the caller through the current active user dependency before exposing run state.
