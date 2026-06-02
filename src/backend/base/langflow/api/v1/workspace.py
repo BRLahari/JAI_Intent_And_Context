@@ -3,13 +3,18 @@
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, File, Form, Query, UploadFile
+from fastapi.responses import StreamingResponse
 
 from langflow.api.utils import CurrentActiveUser, DbSession
 from langflow.services.workspace.schemas import (
+    WorkspaceRunAttachmentRead,
     WorkspaceRunCreate,
     WorkspaceRunDetail,
     WorkspaceRunListResponse,
+    WorkspaceRunMessageCreate,
+    WorkspaceRunMessageListResponse,
+    WorkspaceRunMessageRead,
     WorkspaceRunSummary,
     WorkspaceRunUpdate,
 )
@@ -81,3 +86,68 @@ async def get_workspace_run_detail(
 ) -> WorkspaceRunDetail:
     """Return a workspace run detail payload for a run owned by the current user."""
     return await WorkspaceRunService.get_run_detail(session, current_user, run_id)
+
+
+@router.get("/runs/{run_id}/messages", response_model=WorkspaceRunMessageListResponse)  # noqa: FAST001
+async def list_workspace_run_messages(
+    session: DbSession,
+    current_user: CurrentActiveUser,
+    run_id: UUID,
+    order_by: str | None = "timestamp",
+    limit: Annotated[int, Query(ge=1, le=100)] = 50,
+    cursor: str | None = None,
+) -> WorkspaceRunMessageListResponse:
+    """Return messages for a workspace run owned by the current user."""
+    return await WorkspaceRunService.list_run_messages(
+        session=session,
+        current_user=current_user,
+        run_id=run_id,
+        order_by=order_by,
+        limit=limit,
+        cursor=cursor,
+    )
+
+
+@router.post("/runs/{run_id}/messages", response_model=WorkspaceRunMessageRead)  # noqa: FAST001
+async def send_workspace_run_message(
+    session: DbSession,
+    current_user: CurrentActiveUser,
+    run_id: UUID,
+    payload: WorkspaceRunMessageCreate,
+) -> WorkspaceRunMessageRead:
+    """Persist a user message for a workspace run owned by the current user."""
+    return await WorkspaceRunService.send_run_message(session, current_user, run_id, payload)
+
+
+@router.post("/runs/{run_id}/files", response_model=WorkspaceRunAttachmentRead)  # noqa: FAST001
+async def attach_workspace_run_file(
+    session: DbSession,
+    current_user: CurrentActiveUser,
+    run_id: UUID,
+    upload_file: Annotated[UploadFile, File(alias="file")],
+    purpose: Annotated[str | None, Form(max_length=255)] = None,
+    evidence_scope_id: Annotated[UUID | None, Form()] = None,
+) -> WorkspaceRunAttachmentRead:
+    """Attach an uploaded file to a workspace run owned by the current user."""
+    return await WorkspaceRunService.attach_run_file(
+        session=session,
+        current_user=current_user,
+        run_id=run_id,
+        upload_file=upload_file,
+        purpose=purpose,
+        evidence_scope_id=evidence_scope_id,
+    )
+
+
+@router.get("/runs/{run_id}/events/stream")
+async def stream_workspace_run_events(
+    session: DbSession,
+    current_user: CurrentActiveUser,
+    run_id: UUID,
+) -> StreamingResponse:
+    """Stream sanitized workspace run events for a run owned by the current user."""
+    await WorkspaceRunService.verify_owned_run_access(session, current_user, run_id)
+    return StreamingResponse(
+        WorkspaceRunService.stream_run_events(session, current_user, run_id),
+        media_type="text/event-stream",
+    )
