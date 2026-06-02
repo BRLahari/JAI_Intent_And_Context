@@ -62,6 +62,38 @@ def test_list_workspace_runs_preserves_comma_separated_status_filter(
     assert captured_status["value"] == "RUNNING,COMPLETED"
 
 
+def test_list_workspace_runs_preserves_repeated_status_filters(
+    workspace_client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    captured_status: dict[str, str | None] = {}
+
+    async def fake_list_runs(**kwargs):
+        captured_status["value"] = kwargs["status"]
+        return WorkspaceRunListResponse(items=[], next_cursor=None)
+
+    monkeypatch.setattr(WorkspaceRunService, "list_runs", fake_list_runs)
+
+    response = workspace_client.get(f"/workspace/flows/{uuid4()}/runs?status=active&status=FAILED")
+
+    assert response.status_code == 200
+    assert response.json() == {"items": [], "nextCursor": None}
+    assert captured_status["value"] == "active,FAILED"
+
+
+def test_list_workspace_runs_returns_422_for_invalid_status(
+    workspace_client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def fake_list_runs(**kwargs):
+        WorkspaceRunService._parse_status_filter(kwargs["status"])
+        return WorkspaceRunListResponse(items=[], next_cursor=None)
+
+    monkeypatch.setattr(WorkspaceRunService, "list_runs", fake_list_runs)
+
+    response = workspace_client.get(f"/workspace/flows/{uuid4()}/runs?status=not-a-status")
+
+    assert response.status_code == 422
+
+
 def test_workspace_run_read_handlers_route_to_service(
     workspace_client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:

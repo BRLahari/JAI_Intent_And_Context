@@ -202,6 +202,31 @@ async def test_list_runs_q_filters_by_title(db: AsyncSession, user: User, flow: 
     assert [item.id for item in response.items] == [matching.id]
 
 
+@pytest.mark.parametrize(
+    ("status", "expected"),
+    [
+        (None, []),
+        ("", []),
+        ("all", []),
+        ("active", [WorkspaceRunStatus.RUNNING]),
+        ("pending", [WorkspaceRunStatus.PENDING, WorkspaceRunStatus.BLOCKED]),
+        ("failed", [WorkspaceRunStatus.FAILED]),
+        ("running, COMPLETED", [WorkspaceRunStatus.RUNNING, WorkspaceRunStatus.COMPLETED]),
+    ],
+)
+def test_parse_status_filter_supports_frontend_aliases_and_exact_statuses(
+    status: str | None, expected: list[WorkspaceRunStatus]
+) -> None:
+    assert WorkspaceRunService._parse_status_filter(status) == expected
+
+
+def test_parse_status_filter_rejects_invalid_values() -> None:
+    with pytest.raises(HTTPException) as exc_info:
+        WorkspaceRunService._parse_status_filter("not-a-status")
+
+    assert exc_info.value.status_code == 422
+
+
 @pytest.mark.asyncio
 async def test_list_runs_status_filters_comma_separated_statuses(db: AsyncSession, user: User, flow: Flow) -> None:
     now = datetime.now(timezone.utc)

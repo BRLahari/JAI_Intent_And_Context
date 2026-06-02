@@ -570,19 +570,30 @@ class WorkspaceRunService:
 
     @staticmethod
     def _parse_status_filter(status: str | None) -> list[WorkspaceRunStatus]:
-        """Parse a comma-separated status filter into WorkspaceRunStatus values."""
+        """Parse comma-separated enum statuses and frontend aliases into run statuses."""
         if not status:
             return []
+        aliases = {
+            "active": [WorkspaceRunStatus.RUNNING],
+            "pending": [WorkspaceRunStatus.PENDING, WorkspaceRunStatus.BLOCKED],
+            "failed": [WorkspaceRunStatus.FAILED],
+        }
         statuses: list[WorkspaceRunStatus] = []
         invalid: list[str] = []
         for raw_value in status.split(","):
-            value = raw_value.strip().upper()
+            value = raw_value.strip()
             if not value:
                 continue
+            normalized_value = value.lower()
+            if normalized_value == "all":
+                return []
+            if normalized_value in aliases:
+                statuses.extend(aliases[normalized_value])
+                continue
             try:
-                statuses.append(WorkspaceRunStatus(value))
+                statuses.append(WorkspaceRunStatus(value.upper()))
             except ValueError:
-                invalid.append(raw_value.strip())
+                invalid.append(value)
         if invalid:
             allowed = ", ".join(member.value for member in WorkspaceRunStatus)
             raise HTTPException(
