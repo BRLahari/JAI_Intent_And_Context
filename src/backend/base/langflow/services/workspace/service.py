@@ -834,8 +834,13 @@ class WorkspaceRunService:
                         scope=entry.scope,
                         key=entry.key,
                         value=entry.value,
+                        operation=entry.operation,
+                        rollback_allowed=entry.rollback_allowed,
+                        trace_event_id=entry.trace_event_id,
+                        rolled_back_entry_id=entry.rolled_back_entry_id,
                         reason=entry.reason,
                         expires_at=entry.expires_at,
+                        metadata_json=entry.metadata_json,
                     )
                 )
             copied_counts["memory_entries"] = len(memory_entries)
@@ -1591,8 +1596,13 @@ class WorkspaceRunService:
             scope=entry.scope,
             key=entry.key,
             value=str(WorkspaceRunService._sanitize_public_metadata(entry.value)),
+            operation=entry.operation,
+            rollback_allowed=entry.rollback_allowed,
+            trace_event_id=entry.trace_event_id,
+            rolled_back_entry_id=entry.rolled_back_entry_id,
             reason=entry.reason,
             expires_at=entry.expires_at,
+            metadata_json=WorkspaceRunService._sanitize_public_metadata(entry.metadata_json),
             created_at=entry.created_at,
         )
 
@@ -1766,7 +1776,7 @@ class WorkspaceRunService:
     async def rollback_memory_entry(
         session: AsyncSession, current_user: User, run_id: UUID, memory_entry_id: UUID
     ) -> WorkspaceMemoryRollbackResponse:
-        """Remove a memory entry from a workspace run owned by the current user."""
+        """Append a rollback record for a workspace memory entry owned by the current user."""
         run = await WorkspaceRunService.verify_owned_run_access(session, current_user, run_id)
         entry = (
             await session.exec(
@@ -1778,7 +1788,20 @@ class WorkspaceRunService:
         if entry is None:
             raise _run_not_found()
 
-        await session.delete(entry)
+        rollback_entry = WorkspaceMemoryEntry(
+            run_id=run.id,
+            scope=entry.scope,
+            key=entry.key,
+            value=entry.value,
+            operation="rollback",
+            rollback_allowed=False,
+            trace_event_id=entry.trace_event_id,
+            rolled_back_entry_id=entry.id,
+            reason=f"Rollback of memory entry {entry.id}",
+            expires_at=entry.expires_at,
+            metadata_json={"source_memory_entry_id": str(entry.id)},
+        )
+        session.add(rollback_entry)
         session.add(
             WorkspaceRunEvent(
                 run_id=run.id,
@@ -1786,7 +1809,9 @@ class WorkspaceRunService:
                 event_type="memory.rolled_back",
                 actor="user",
                 summary="Workspace memory entry rolled back",
-                payload_json=redact_workspace_event_payload({"memory_entry_id": str(memory_entry_id)}),
+                payload_json=redact_workspace_event_payload(
+                    {"memory_entry_id": str(memory_entry_id), "rollback_entry_id": str(rollback_entry.id)}
+                ),
             )
         )
         await session.commit()
