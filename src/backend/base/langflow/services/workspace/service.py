@@ -38,6 +38,7 @@ from langflow.services.workspace.schemas import (
     WorkspaceRunDetail,
     WorkspaceRunDisplayInfo,
     WorkspaceRunEventRead,
+    WorkspaceRunListItem,
     WorkspaceRunListResponse,
     WorkspaceRunMetricRead,
     WorkspaceRunPlanStep,
@@ -56,6 +57,9 @@ if TYPE_CHECKING:
 
 _RUN_NOT_FOUND = "Run not found"
 _INVALID_CURSOR = "Invalid cursor"
+_SECONDS_PER_MINUTE = 60
+_MINUTES_PER_HOUR = 60
+_HOURS_PER_DAY = 24
 
 
 def _run_not_found() -> HTTPException:
@@ -94,6 +98,34 @@ async def _get_user_flow_or_404(session: AsyncSession, current_user: User, flow_
 
 class WorkspaceRunService:
     """Read service for Agent Workspace run data."""
+
+    @staticmethod
+    def _run_time_label(run: WorkspaceRun) -> str:
+        reference_time = run.updated_at or run.created_at
+        elapsed = datetime.now(timezone.utc) - reference_time
+        total_seconds = max(0, int(elapsed.total_seconds()))
+        if total_seconds < _SECONDS_PER_MINUTE:
+            return "now"
+        minutes = total_seconds // _SECONDS_PER_MINUTE
+        if minutes < _MINUTES_PER_HOUR:
+            return f"{minutes}m"
+        hours = minutes // _MINUTES_PER_HOUR
+        if hours < _HOURS_PER_DAY:
+            return f"{hours}h"
+        days = hours // _HOURS_PER_DAY
+        if days == 1:
+            return "yest"
+        return f"{days}d"
+
+    @staticmethod
+    def _build_run_list_item(run: WorkspaceRun) -> WorkspaceRunListItem:
+        return WorkspaceRunListItem(
+            id=run.id,
+            title=run.title or "Untitled run",
+            agent_name=WorkspaceRunService._metadata_text(run.metadata_json, "agent_name", "agentName"),
+            status=run.status,
+            time_label=WorkspaceRunService._run_time_label(run),
+        )
 
     @staticmethod
     def _build_run_summary(run: WorkspaceRun) -> WorkspaceRunSummary:
@@ -151,7 +183,7 @@ class WorkspaceRunService:
         page = list(runs[:limit])
         next_cursor = _encode_run_cursor(page[-1]) if len(runs) > limit and page else None
         return WorkspaceRunListResponse(
-            items=[WorkspaceRunService._build_run_summary(run) for run in page],
+            items=[WorkspaceRunService._build_run_list_item(run) for run in page],
             next_cursor=next_cursor,
         )
 
@@ -167,21 +199,15 @@ class WorkspaceRunService:
         now = datetime.now(timezone.utc)
         run = WorkspaceRun(
             flow_id=flow_id,
-            session_id=payload.session_id,
-            trace_id=payload.trace_id,
             title=payload.title,
-            status=payload.status,
+            status=WorkspaceRunStatus.PENDING,
             tenant_id=payload.tenant_id,
             environment=payload.environment,
             scope=payload.scope,
             created_by=current_user.id,
-            parent_run_id=payload.parent_run_id,
             created_at=now,
             updated_at=now,
-            started_at=payload.started_at,
-            completed_at=payload.completed_at,
-            failed_at=payload.failed_at,
-            metadata_json=payload.metadata_json,
+            metadata_json={"initialMessage": payload.initial_message} if payload.initial_message else None,
         )
         session.add(run)
         await session.commit()
@@ -202,6 +228,12 @@ class WorkspaceRunService:
 
         await _get_user_flow_or_404(session, current_user, run.flow_id)
         update_data = payload.model_dump(exclude_unset=True)
+        metadata_updates = update_data.pop("metadata", None)
+        if metadata_updates is not None:
+            run.metadata_json = metadata_updates
+        metadata_flags = {key: update_data.pop(key) for key in ("scope_locked", "pinned") if key in update_data}
+        if metadata_flags:
+            run.metadata_json = {**(run.metadata_json or {}), **metadata_flags}
         for field, value in update_data.items():
             setattr(run, field, value)
         run.updated_at = datetime.now(timezone.utc)
