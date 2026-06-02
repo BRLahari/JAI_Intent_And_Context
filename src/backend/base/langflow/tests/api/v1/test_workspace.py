@@ -70,11 +70,11 @@ def test_workspace_run_read_handlers_route_to_service(
 
     async def fake_get_run_trace(*args):
         called.append(("get_run_trace", args, {}))
-        return {"runId": str(run_id), "traceId": None, "trace": {}, "traceEvents": [], "events": [], "summary": None}
+        return {"traceId": None, "lanes": [], "segments": [], "rawEvents": [], "retryGroups": []}
 
     async def fake_get_run_trace_summary(*args):
         called.append(("get_run_trace_summary", args, {}))
-        return {"traceId": str(uuid4()), "hasTrace": True}
+        return {"timeline": [], "handoff": {}, "replayAvailable": False}
 
     async def fake_get_run_guardrails(*args):
         called.append(("get_run_guardrails", args, {}))

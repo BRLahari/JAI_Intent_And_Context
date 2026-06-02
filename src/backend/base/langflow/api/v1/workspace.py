@@ -20,9 +20,9 @@ from langflow.services.workspace.schemas import (
     WorkspaceRunMessageCreateResponse,
     WorkspaceRunMessageListResponse,
     WorkspaceRunSummary,
-    WorkspaceRunTraceResponse,
     WorkspaceRunUpdate,
-    WorkspaceTraceSummary,
+    WorkspaceTraceResponse,
+    WorkspaceTraceSummaryResponse,
 )
 from langflow.services.workspace.service import WorkspaceRunService
 
@@ -166,22 +166,22 @@ async def list_workspace_run_events(
     )
 
 
-@router.get("/runs/{run_id}/trace/summary", response_model=WorkspaceTraceSummary)  # noqa: FAST001
+@router.get("/runs/{run_id}/trace/summary", response_model=WorkspaceTraceSummaryResponse)  # noqa: FAST001
 async def get_workspace_run_trace_summary(
     session: DbSession,
     current_user: CurrentActiveUser,
     run_id: UUID,
-) -> WorkspaceTraceSummary:
+) -> WorkspaceTraceSummaryResponse:
     """Return trace summary metadata for a workspace run owned by the current user."""
     return await WorkspaceRunService.get_run_trace_summary(session, current_user, run_id)
 
 
-@router.get("/runs/{run_id}/trace", response_model=WorkspaceRunTraceResponse)  # noqa: FAST001
+@router.get("/runs/{run_id}/trace", response_model=WorkspaceTraceResponse)  # noqa: FAST001
 async def get_workspace_run_trace(
     session: DbSession,
     current_user: CurrentActiveUser,
     run_id: UUID,
-) -> WorkspaceRunTraceResponse:
+) -> WorkspaceTraceResponse:
     """Return trace metadata for a workspace run owned by the current user."""
     return await WorkspaceRunService.get_run_trace(session, current_user, run_id)
 

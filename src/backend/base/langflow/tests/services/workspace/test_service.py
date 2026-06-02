@@ -9,6 +9,7 @@ import pytest
 from fastapi import HTTPException
 from langflow.services.database.models.flow.model import Flow
 from langflow.services.database.models.message.model import MessageTable
+from langflow.services.database.models.traces.model import SpanStatus, SpanTable, SpanType, TraceTable
 from langflow.services.database.models.user.model import User
 from langflow.services.database.models.workspace import (
     WorkspaceEvidenceSource,
@@ -449,15 +450,146 @@ async def test_list_run_events_returns_404_for_foreign_run(
 
 
 @pytest.mark.asyncio
+async def test_all_trace_read_methods_return_404_for_foreign_run(
+    db: AsyncSession, user: User, foreign_user: User, foreign_flow: Flow
+) -> None:
+    foreign_run = await _create_run(db, flow_id=foreign_flow.id, created_by=foreign_user.id, title="Foreign trace run")
+    foreign_run.trace_id = uuid4()
+    db.add(foreign_run)
+    await db.commit()
+
+    await _assert_not_found(WorkspaceRunService.get_run_trace(db, user, foreign_run.id))
+    await _assert_not_found(WorkspaceRunService.get_run_trace_summary(db, user, foreign_run.id))
+
+
+@pytest.mark.asyncio
+async def test_run_trace_returns_empty_arrays_when_trace_is_missing(db: AsyncSession, user: User, flow: Flow) -> None:
+    run = await _create_run(db, flow_id=flow.id, created_by=user.id, title="Missing trace")
+    run.trace_id = uuid4()
+    db.add(
+        WorkspaceRunEvent(
+            run_id=run.id,
+            sequence=1,
+            event_type="trace.event.created",
+            actor="assistant",
+            summary="Trace metadata only",
+            payload_json={"level": "warning", "rawPrompt": "hidden"},
+        )
+    )
+    db.add(run)
+    await db.commit()
+
+    trace = await WorkspaceRunService.get_run_trace(db, user, run.id)
+
+    assert trace.trace_id == run.trace_id
+    assert trace.lanes == []
+    assert trace.segments == []
+    assert trace.retry_groups == []
+    assert trace.raw_events == []
+
+
+@pytest.mark.asyncio
+async def test_run_trace_returns_empty_arrays_when_run_has_no_trace_id(
+    db: AsyncSession, user: User, flow: Flow
+) -> None:
+    run = await _create_run(db, flow_id=flow.id, created_by=user.id, title="No trace")
+
+    trace = await WorkspaceRunService.get_run_trace(db, user, run.id)
+
+    assert trace.model_dump(mode="json") == {
+        "trace_id": None,
+        "lanes": [],
+        "segments": [],
+        "raw_events": [],
+        "retry_groups": [],
+    }
+
+
+@pytest.mark.asyncio
+async def test_run_trace_summary_returns_compact_timeline_without_raw_payload_fields(
+    db: AsyncSession, user: User, flow: Flow
+) -> None:
+    run = await _create_run(db, flow_id=flow.id, created_by=user.id, title="Summary trace")
+    trace_id = uuid4()
+    run.trace_id = trace_id
+    db.add(TraceTable(id=trace_id, name="Summary trace", flow_id=flow.id, session_id=run.session_id))
+    db.add(
+        WorkspaceRunEvent(
+            run_id=run.id,
+            sequence=1,
+            event_type="message.created",
+            actor="user",
+            summary="User started run",
+            payload_json={"level": "info", "rawToolPayload": "hidden"},
+        )
+    )
+    db.add(
+        WorkspaceRunEvent(
+            run_id=run.id,
+            sequence=2,
+            event_type="trace.event.created",
+            actor="assistant",
+            summary="Assistant continued run",
+            payload_json={"status": "ok", "token": "hidden"},
+        )
+    )
+    db.add(run)
+    await db.commit()
+
+    summary = await WorkspaceRunService.get_run_trace_summary(db, user, run.id)
+
+    assert summary.replay_available is True
+    assert summary.handoff == {"from": "user", "to": "assistant"}
+    assert summary.timeline == [
+        {
+            "sequence": 1,
+            "event_type": "message.created",
+            "actor": "user",
+            "summary": "User started run",
+            "created_at": summary.timeline[0]["created_at"],
+            "level": "info",
+            "status": None,
+        },
+        {
+            "sequence": 2,
+            "event_type": "trace.event.created",
+            "actor": "assistant",
+            "summary": "Assistant continued run",
+            "created_at": summary.timeline[1]["created_at"],
+            "level": None,
+            "status": "ok",
+        },
+    ]
+    assert all("payload" not in item and "metadata" not in item for item in summary.timeline)
+
+
+@pytest.mark.asyncio
 async def test_run_trace_guardrails_evidence_and_scope_read_methods(db: AsyncSession, user: User, flow: Flow) -> None:
     trace_id = uuid4()
     run = await _create_run(db, flow_id=flow.id, created_by=user.id, title="Derived data", tenant_id="tenant-1")
     run.trace_id = trace_id
     run.scope = "billing"
     run.metadata_json = {
-        "traceEvents": [{"span": "safe", "rawPayload": "hidden"}],
         "evidence": {"status": "ready", "raw": "hidden"},
     }
+    trace_row = TraceTable(id=trace_id, name="Workspace trace", flow_id=flow.id, session_id=run.session_id)
+    span = SpanTable(
+        trace_id=trace_id,
+        name="Call safe tool",
+        span_type=SpanType.TOOL,
+        status=SpanStatus.OK,
+        inputs={"prompt": "do not expose"},
+        outputs={"toolPayload": "do not expose"},
+        attributes={"retryGroupId": "group-1", "attempt": 1, "rawToolInput": "hidden"},
+    )
+    trace_event = WorkspaceRunEvent(
+        run_id=run.id,
+        sequence=1,
+        event_type="trace.event.created",
+        actor="assistant",
+        summary="Safe trace event",
+        payload_json={"level": "info", "retryGroupId": "group-1", "attempt": 1, "rawToolPayload": "hidden"},
+    )
     guardrail_check = WorkspaceGuardrailCheck(run_id=run.id, name="PII", status="warning", detail="Review")
     guardrail_event = WorkspaceGuardrailEvent(
         run_id=run.id, check_id=guardrail_check.id, status="warning", message="PII"
@@ -466,6 +598,9 @@ async def test_run_trace_guardrails_evidence_and_scope_read_methods(db: AsyncSes
         run_id=run.id, name="Policy", source_type="document", freshness="fresh", confidence=0.9
     )
     db.add(run)
+    db.add(trace_row)
+    db.add(span)
+    db.add(trace_event)
     db.add(guardrail_check)
     db.add(guardrail_event)
     db.add(evidence_source)
@@ -478,8 +613,33 @@ async def test_run_trace_guardrails_evidence_and_scope_read_methods(db: AsyncSes
     scopes = await WorkspaceRunService.list_evidence_scopes(db, user, flow.id, tenant_id="tenant-1")
 
     assert trace.trace_id == trace_id
-    assert trace.trace_events == [{"span": "safe"}]
-    assert trace_summary.trace_id == trace_id
+    assert trace.lanes == [{"id": "lane:tool", "label": "Tool", "span_type": "tool", "span_count": 1}]
+    assert trace.segments[0]["name"] == "Call safe tool"
+    assert "inputs" not in trace.segments[0]
+    assert "outputs" not in trace.segments[0]
+    assert "rawToolInput" not in trace.segments[0]["metadata"]
+    assert trace.raw_events[0]["metadata"] == {"level": "info", "retryGroupId": "group-1", "attempt": 1}
+    assert trace.retry_groups == [
+        {
+            "id": "group-1",
+            "attempt_count": 1,
+            "attempts": ["1"],
+            "segment_ids": [str(span.id)],
+            "event_ids": [str(trace_event.id)],
+        }
+    ]
+    assert trace_summary.timeline == [
+        {
+            "sequence": 1,
+            "event_type": "trace.event.created",
+            "actor": "assistant",
+            "summary": "Safe trace event",
+            "created_at": trace_summary.timeline[0]["created_at"],
+            "level": "info",
+            "status": None,
+        }
+    ]
+    assert trace_summary.replay_available is True
     assert guardrails.summary == {"passed": 0, "total": 1, "status": "warning"}
     assert [check.name for check in guardrails.checks] == ["PII"]
     assert [event.message for event in guardrails.events] == ["PII"]
