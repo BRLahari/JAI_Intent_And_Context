@@ -1725,21 +1725,11 @@ class WorkspaceRunService:
         )
 
     @staticmethod
-    def _build_export_memory_entry(entry: WorkspaceMemoryEntry) -> WorkspaceRunExportMemoryEntry:
-        return WorkspaceRunExportMemoryEntry(
-            id=entry.id,
-            scope=entry.scope,
-            key=entry.key,
-            value=str(WorkspaceRunService._sanitize_public_metadata(entry.value)),
-            operation=entry.operation,
-            rollback_allowed=entry.rollback_allowed,
-            trace_event_id=entry.trace_event_id,
-            rolled_back_entry_id=entry.rolled_back_entry_id,
-            reason=entry.reason,
-            expires_at=entry.expires_at,
-            metadata_json=WorkspaceRunService._sanitize_public_metadata(entry.metadata_json),
-            created_at=entry.created_at,
-        )
+    def _build_export_memory_entry(
+        current_user: User, run: WorkspaceRun, entry: WorkspaceMemoryEntry
+    ) -> WorkspaceRunExportMemoryEntry:
+        ledger_entry = WorkspaceRunService._build_memory_ledger_entry(current_user, run, entry)
+        return WorkspaceRunExportMemoryEntry.model_validate(ledger_entry.model_dump())
 
     @staticmethod
     def _build_export_ops_metric(metric: WorkspaceOpsMetric) -> WorkspaceRunExportOpsMetric:
@@ -2132,7 +2122,9 @@ class WorkspaceRunService:
             ).all()
             for entry in memory_rows:
                 WorkspaceRunService._require_memory_entry_export_access(current_user, run, entry)
-            export.memory = [WorkspaceRunService._build_export_memory_entry(entry) for entry in memory_rows]
+            export.memory = [
+                WorkspaceRunService._build_export_memory_entry(current_user, run, entry) for entry in memory_rows
+            ]
             included_sections.append("memory")
 
         if include_ops and WorkspaceRunService._can_export_ops(current_user, run):
