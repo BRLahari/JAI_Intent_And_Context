@@ -35,6 +35,7 @@ from langflow.services.workspace.schemas import (
 )
 from lfx.services.deps import injectable_session_scope
 from pydantic import ValidationError
+from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 
@@ -800,6 +801,101 @@ async def test_send_workspace_run_message_persists_owned_run_message(
     assert stored.flow_id == workspace_run.flow_id
     assert stored.session_id == workspace_run.session_id
     assert stored.session_metadata["workspace_run_id"] == str(workspace_run.id)
+
+
+async def test_send_workspace_run_message_creates_session_event_and_resumes_blocked_run(
+    async_session: AsyncSession,
+    current_user: User,
+    workspace_run: WorkspaceRun,
+):
+    workspace_run.session_id = None
+    workspace_run.status = WorkspaceRunStatus.BLOCKED
+    before_update = workspace_run.updated_at
+    await _persist(async_session, workspace_run)
+    app = _workspace_test_app(current_user=current_user, session=async_session)
+    evidence_scope_id = uuid4()
+
+    response = TestClient(app).post(
+        f"/api/v1/workspace/runs/{workspace_run.id}/messages",
+        json={
+            "text": "Continue with safe details",
+            "files": ["evidence.txt"],
+            "evidenceScopeId": str(evidence_scope_id),
+            "agentName": "ignored client value",
+        },
+    )
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["sessionId"].startswith(f"workspace-run-{workspace_run.id}")
+    assert payload["sessionMetadata"] == {
+        "workspace_run_id": str(workspace_run.id),
+        "user_id": str(current_user.id),
+        "evidence_scope_id": str(evidence_scope_id),
+    }
+    assert payload["executionMetadata"] == {
+        "run_id": str(workspace_run.id),
+        "run_status": WorkspaceRunStatus.RUNNING.value,
+        "previous_run_status": WorkspaceRunStatus.BLOCKED.value,
+        "event_id": payload["executionMetadata"]["event_id"],
+        "event_sequence": 1,
+        "continuation_requested": False,
+        "execution_continued": False,
+    }
+
+    await async_session.refresh(workspace_run)
+    assert workspace_run.session_id == payload["sessionId"]
+    assert workspace_run.status == WorkspaceRunStatus.RUNNING
+    assert workspace_run.updated_at > before_update
+
+    stored = await async_session.get(MessageTable, UUID(payload["id"]))
+    assert stored is not None
+    assert stored.sender == "User"
+    assert stored.sender_name == current_user.username
+    assert stored.flow_id == workspace_run.flow_id
+    assert stored.session_id == workspace_run.session_id
+    assert stored.files == ["evidence.txt"]
+    assert stored.session_metadata == payload["sessionMetadata"]
+
+    events = (
+        await async_session.exec(select(WorkspaceRunEvent).where(WorkspaceRunEvent.run_id == workspace_run.id))
+    ).all()
+    assert len(events) == 1
+    event = events[0]
+    assert event.event_type == "message.created"
+    assert event.actor == "user"
+    assert "Continue with" not in (event.summary or "")
+    assert event.payload_json == {
+        "message_id": payload["id"],
+        "flow_id": str(workspace_run.flow_id),
+        "session_id": workspace_run.session_id,
+        "workspace_run_id": str(workspace_run.id),
+        "files_count": 1,
+        "evidence_scope_id": str(evidence_scope_id),
+        "text_length": len("Continue with safe details"),
+    }
+
+
+async def test_send_workspace_run_message_rejects_terminal_run_without_continuation(
+    async_session: AsyncSession,
+    current_user: User,
+    workspace_run: WorkspaceRun,
+):
+    workspace_run.status = WorkspaceRunStatus.COMPLETED
+    await _persist(async_session, workspace_run)
+    app = _workspace_test_app(current_user=current_user, session=async_session)
+
+    response = TestClient(app).post(
+        f"/api/v1/workspace/runs/{workspace_run.id}/messages",
+        json={"text": "Do not accept"},
+    )
+
+    assert response.status_code == 409
+    assert response.json() == {"detail": "Cannot send messages to a completed or failed workspace run"}
+    messages = (
+        await async_session.exec(select(MessageTable).where(MessageTable.session_id == workspace_run.session_id))
+    ).all()
+    assert messages == []
 
 
 async def test_send_workspace_run_message_foreign_created_by_returns_not_found_without_leaking_existence(

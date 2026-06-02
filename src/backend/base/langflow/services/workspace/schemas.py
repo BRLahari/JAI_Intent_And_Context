@@ -241,6 +241,8 @@ class WorkspaceRunMessageListResponse(WorkspaceReadSchema):
 class WorkspaceRunMessageCreateResponse(WorkspaceRunMessageRead):
     """Response payload returned after a workspace run message is created."""
 
+    execution_metadata: dict[str, Any] = Field(default_factory=dict)
+
 
 class WorkspaceRunAttachmentRead(WorkspaceReadSchema):
     id: uuid.UUID

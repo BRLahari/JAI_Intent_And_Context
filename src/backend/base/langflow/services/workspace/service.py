@@ -8,11 +8,11 @@ import json
 from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Protocol
 from uuid import UUID, uuid4
 
 from fastapi import HTTPException, UploadFile
-from sqlalchemy import or_
+from sqlalchemy import func, or_
 from sqlmodel import col, select
 
 from langflow.memory import aadd_messagetables
@@ -73,6 +73,23 @@ _MINUTES_PER_HOUR = 60
 _HOURS_PER_DAY = 24
 _DEFAULT_MESSAGE_LIST_LIMIT = 50
 _MAX_WORKSPACE_LIST_LIMIT = 100
+_TERMINAL_RUN_STATUSES = {WorkspaceRunStatus.COMPLETED, WorkspaceRunStatus.FAILED}
+_RESUMABLE_RUN_STATUSES = {WorkspaceRunStatus.PENDING, WorkspaceRunStatus.BLOCKED}
+
+
+class WorkspaceRunContinuationAdapter(Protocol):
+    """Narrow adapter for products that can resume terminal workspace runs."""
+
+    def can_continue_terminal_run(self, run: WorkspaceRun, payload: WorkspaceRunMessageCreate) -> bool:
+        """Return whether a terminal run can accept a continuation message."""
+        ...
+
+
+class NoopWorkspaceRunContinuationAdapter:
+    """Default adapter: accept messages for active runs without pretending execution resumes."""
+
+    def can_continue_terminal_run(self, run: WorkspaceRun, payload: WorkspaceRunMessageCreate) -> bool:  # noqa: ARG002
+        return False
 
 
 def _run_not_found() -> HTTPException:
@@ -269,6 +286,57 @@ class WorkspaceRunService:
         return tenant_id, scope
 
     @staticmethod
+    def _user_sender_name(current_user: User) -> str:
+        """Return the best available human-readable name for a message sender."""
+        for attr in ("name", "full_name", "username"):
+            value = getattr(current_user, attr, None)
+            if isinstance(value, str) and value.strip():
+                return value.strip()
+        return "User"
+
+    @staticmethod
+    def _workspace_message_session_metadata(
+        *,
+        run: WorkspaceRun,
+        current_user: User,
+        evidence_scope_id: UUID | None = None,
+    ) -> dict[str, str]:
+        """Build workspace-safe metadata linking the message to trusted server-side context."""
+        return {
+            "workspace_run_id": str(run.id),
+            "user_id": str(current_user.id),
+            **({"evidence_scope_id": str(evidence_scope_id)} if evidence_scope_id else {}),
+        }
+
+    @staticmethod
+    def _build_workspace_message(
+        *,
+        current_user: User,
+        run: WorkspaceRun,
+        text: str,
+        files: list[str] | None = None,
+        evidence_scope_id: UUID | None = None,
+    ) -> MessageTable:
+        """Build a MessageTable row using the workspace message persistence contract."""
+        if not run.session_id:
+            run.session_id = WorkspaceRunService._make_session_id(run.id)
+        return MessageTable(
+            text=text,
+            sender="User",
+            sender_name=WorkspaceRunService._user_sender_name(current_user),
+            session_id=run.session_id,
+            flow_id=run.flow_id,
+            files=files or [],
+            content_blocks=[],
+            category="message",
+            session_metadata=WorkspaceRunService._workspace_message_session_metadata(
+                run=run,
+                current_user=current_user,
+                evidence_scope_id=evidence_scope_id,
+            ),
+        )
+
+    @staticmethod
     async def _create_initial_message(
         session: AsyncSession,
         current_user: User,
@@ -277,21 +345,12 @@ class WorkspaceRunService:
         initial_message: str,
     ) -> None:
         """Persist an initial workspace message through the existing MessageTable write helper."""
-        message = MessageTable(
+        message = WorkspaceRunService._build_workspace_message(
+            current_user=current_user,
+            run=run,
             text=initial_message,
-            sender="User",
-            sender_name=current_user.username or "User",
-            session_id=run.session_id,
-            flow_id=flow_id,
-            files=[],
-            content_blocks=[],
-            category="message",
-            session_metadata={
-                "workspace_run_id": str(run.id),
-                "user_id": str(current_user.id),
-                **({"tenant_id": run.tenant_id} if run.tenant_id else {}),
-            },
         )
+        message.flow_id = flow_id
         await aadd_messagetables([message], session)
 
     @staticmethod
@@ -654,39 +713,102 @@ class WorkspaceRunService:
         )
 
     @staticmethod
+    async def _next_event_sequence(session: AsyncSession, run_id: UUID) -> int:
+        """Return the next append-only event sequence for a workspace run."""
+        result = await session.exec(
+            select(func.coalesce(func.max(WorkspaceRunEvent.sequence), 0)).where(WorkspaceRunEvent.run_id == run_id)
+        )
+        return int(result.one()) + 1
+
+    @staticmethod
+    def _build_message_created_event_payload(
+        *,
+        message: MessageTable,
+        run: WorkspaceRun,
+        payload: WorkspaceRunMessageCreate,
+    ) -> dict[str, Any]:
+        """Return a redacted, workspace-safe event payload for message creation."""
+        return WorkspaceRunService._sanitize_public_metadata(
+            {
+                "message_id": str(message.id),
+                "flow_id": str(run.flow_id),
+                "session_id": run.session_id,
+                "workspace_run_id": str(run.id),
+                "files_count": len(payload.files),
+                "evidence_scope_id": str(payload.evidence_scope_id) if payload.evidence_scope_id else None,
+                "text_length": len(payload.text),
+            }
+        )
+
+    @staticmethod
     async def send_run_message(
         session: AsyncSession,
         current_user: User,
         run_id: UUID,
         payload: WorkspaceRunMessageCreate,
+        continuation_adapter: WorkspaceRunContinuationAdapter | None = None,
     ) -> WorkspaceRunMessageCreateResponse:
-        """Persist a user message for a workspace run owned by the current user."""
+        """Accept and persist a user message for a workspace run owned by the current user."""
         run = await WorkspaceRunService._verify_run_access(session, current_user, run_id, require_run_ownership=True)
+        continuation_adapter = continuation_adapter or NoopWorkspaceRunContinuationAdapter()
+        terminal_continuation_allowed = False
+        if run.status in _TERMINAL_RUN_STATUSES:
+            terminal_continuation_allowed = continuation_adapter.can_continue_terminal_run(run, payload)
+            if not terminal_continuation_allowed:
+                raise HTTPException(
+                    status_code=409,
+                    detail="Cannot send messages to a completed or failed workspace run",
+                )
+
         if not run.session_id:
             run.session_id = WorkspaceRunService._make_session_id(run.id)
 
-        message = MessageTable(
+        message = WorkspaceRunService._build_workspace_message(
+            current_user=current_user,
+            run=run,
             text=payload.text,
-            sender="User",
-            sender_name=current_user.username or "User",
-            session_id=run.session_id,
-            flow_id=run.flow_id,
             files=payload.files,
-            content_blocks=[],
-            category="message",
-            session_metadata={
-                "workspace_run_id": str(run.id),
-                "user_id": str(current_user.id),
-                **({"tenant_id": run.tenant_id} if run.tenant_id else {}),
-                **({"evidence_scope_id": str(payload.evidence_scope_id)} if payload.evidence_scope_id else {}),
-                **({"agent_name": payload.agent_name} if payload.agent_name else {}),
-            },
+            evidence_scope_id=payload.evidence_scope_id,
         )
+
+        previous_status = run.status
+        if run.status in _RESUMABLE_RUN_STATUSES:
+            run.status = WorkspaceRunStatus.RUNNING
         run.updated_at = datetime.now(timezone.utc)
+
+        session.add(message)
         session.add(run)
-        await aadd_messagetables([message], session)
+        await session.flush()
+
+        event = WorkspaceRunEvent(
+            run_id=run.id,
+            sequence=await WorkspaceRunService._next_event_sequence(session, run.id),
+            event_type="message.created",
+            actor="user",
+            summary=f"User message accepted ({len(payload.text)} chars, {len(payload.files)} files)",
+            payload_json=WorkspaceRunService._build_message_created_event_payload(
+                message=message,
+                run=run,
+                payload=payload,
+            ),
+        )
+        session.add(event)
+        await session.commit()
+        await session.refresh(run)
         await session.refresh(message)
-        return WorkspaceRunMessageCreateResponse.model_validate(WorkspaceRunService._build_message_read(message))
+        await session.refresh(event)
+
+        response = WorkspaceRunMessageCreateResponse.model_validate(WorkspaceRunService._build_message_read(message))
+        response.execution_metadata = {
+            "run_id": str(run.id),
+            "run_status": run.status.value,
+            "previous_run_status": previous_status.value,
+            "event_id": str(event.id),
+            "event_sequence": event.sequence,
+            "continuation_requested": terminal_continuation_allowed,
+            "execution_continued": False,
+        }
+        return response
 
     @staticmethod
     async def attach_run_file(
