@@ -33,6 +33,8 @@ from langflow.services.database.models.workspace import (
 from langflow.services.workspace.attachments import WorkspaceAttachmentStorageAdapter
 from langflow.services.workspace.schemas import (
     WorkspaceApprovalRequestRead,
+    WorkspaceEvidenceScopeListResponse,
+    WorkspaceEvidenceScopeRead,
     WorkspaceEvidenceSourceRead,
     WorkspaceGuardrailCheckRead,
     WorkspaceGuardrailEventRead,
@@ -42,7 +44,11 @@ from langflow.services.workspace.schemas import (
     WorkspaceRunCreate,
     WorkspaceRunDetail,
     WorkspaceRunDisplayInfo,
+    WorkspaceRunEventListItem,
+    WorkspaceRunEventListResponse,
     WorkspaceRunEventRead,
+    WorkspaceRunEvidenceResponse,
+    WorkspaceRunGuardrailsResponse,
     WorkspaceRunListItem,
     WorkspaceRunListResponse,
     WorkspaceRunMessageCreate,
@@ -54,6 +60,7 @@ from langflow.services.workspace.schemas import (
     WorkspaceRunStageRead,
     WorkspaceRunStatus,
     WorkspaceRunSummary,
+    WorkspaceRunTraceResponse,
     WorkspaceRunUpdate,
     WorkspaceToolChoiceRead,
     WorkspaceTraceSummary,
@@ -185,6 +192,22 @@ def _decode_message_cursor(cursor: str) -> tuple[datetime, UUID]:
     except (KeyError, TypeError, ValueError, json.JSONDecodeError) as exc:
         raise _invalid_cursor() from exc
     return timestamp, message_id
+
+
+def _encode_event_cursor(event: WorkspaceRunEvent) -> str:
+    payload = {"sequence": event.sequence, "created_at": event.created_at.isoformat(), "id": str(event.id)}
+    return base64.urlsafe_b64encode(json.dumps(payload, separators=(",", ":")).encode()).decode()
+
+
+def _decode_event_cursor(cursor: str) -> tuple[int, datetime, UUID]:
+    try:
+        payload = json.loads(base64.urlsafe_b64decode(cursor.encode()).decode())
+        sequence = int(payload["sequence"])
+        created_at = datetime.fromisoformat(payload["created_at"])
+        event_id = UUID(payload["id"])
+    except (KeyError, TypeError, ValueError, json.JSONDecodeError) as exc:
+        raise _invalid_cursor() from exc
+    return sequence, created_at, event_id
 
 
 def _normalize_sensitive_key(key: str) -> str:
@@ -730,6 +753,176 @@ class WorkspaceRunService:
             stage_summary=WorkspaceRunService._build_stage_summary(stages),
             message_summary=message_summary,
             trace_summary=trace_summary,
+        )
+
+    @staticmethod
+    def _parse_optional_csv_filter(value: str | None) -> set[str]:
+        if not value:
+            return set()
+        return {entry.strip().lower() for entry in value.split(",") if entry.strip()}
+
+    @staticmethod
+    def _event_payload_level(event: WorkspaceRunEvent) -> str | None:
+        payload = event.payload_json or {}
+        level = payload.get("level") if isinstance(payload, dict) else None
+        return str(level) if level is not None else None
+
+    @staticmethod
+    def _build_event_list_item(event: WorkspaceRunEvent) -> WorkspaceRunEventListItem:
+        return WorkspaceRunEventListItem(
+            id=event.id,
+            run_id=event.run_id,
+            sequence=event.sequence,
+            event_type=event.event_type,
+            actor=event.actor,
+            summary=event.summary,
+            level=WorkspaceRunService._event_payload_level(event),
+            payload=redact_workspace_event_payload(event.payload_json or {}),
+            created_at=event.created_at,
+        )
+
+    @staticmethod
+    async def list_run_events(
+        session: AsyncSession,
+        current_user: User,
+        run_id: UUID,
+        level: str | None = None,
+        event_type: str | None = None,
+        limit: int = _DEFAULT_MESSAGE_LIST_LIMIT,
+        cursor: str | None = None,
+    ) -> WorkspaceRunEventListResponse:
+        """Return paginated, redacted events for a workspace run owned by the current user."""
+        await WorkspaceRunService._verify_run_access(session, current_user, run_id, require_run_ownership=True)
+        normalized_limit = min(max(1, limit), _MAX_WORKSPACE_LIST_LIMIT)
+        event_types = WorkspaceRunService._parse_optional_csv_filter(event_type)
+        levels = WorkspaceRunService._parse_optional_csv_filter(level)
+
+        stmt = (
+            select(WorkspaceRunEvent)
+            .where(WorkspaceRunEvent.run_id == run_id)
+            .order_by(WorkspaceRunEvent.sequence, WorkspaceRunEvent.created_at, WorkspaceRunEvent.id)
+        )
+        if event_types:
+            stmt = stmt.where(func.lower(WorkspaceRunEvent.event_type).in_(event_types))
+        if cursor:
+            sequence, created_at, event_id = _decode_event_cursor(cursor)
+            stmt = stmt.where(
+                or_(
+                    WorkspaceRunEvent.sequence > sequence,
+                    (WorkspaceRunEvent.sequence == sequence) & (WorkspaceRunEvent.created_at > created_at),
+                    (WorkspaceRunEvent.sequence == sequence)
+                    & (WorkspaceRunEvent.created_at == created_at)
+                    & (WorkspaceRunEvent.id > event_id),
+                )
+            )
+
+        # Fetch extra rows when filtering by payload level because the DB column is JSON-backed and portable
+        # SQL filtering differs between supported databases.
+        rows = (
+            await session.exec(stmt.limit(normalized_limit + 1 if not levels else _MAX_WORKSPACE_LIST_LIMIT + 1))
+        ).all()
+        if levels:
+            rows = [
+                event for event in rows if (WorkspaceRunService._event_payload_level(event) or "").lower() in levels
+            ]
+
+        items = rows[:normalized_limit]
+        next_cursor = _encode_event_cursor(items[-1]) if len(rows) > normalized_limit and items else None
+        return WorkspaceRunEventListResponse(
+            items=[WorkspaceRunService._build_event_list_item(event) for event in items],
+            next_cursor=next_cursor,
+        )
+
+    @staticmethod
+    async def get_run_trace(session: AsyncSession, current_user: User, run_id: UUID) -> WorkspaceRunTraceResponse:
+        """Return trace metadata and trace events for a workspace run owned by the current user."""
+        run = await WorkspaceRunService._verify_run_access(session, current_user, run_id, require_run_ownership=True)
+        events_response = await WorkspaceRunService.list_run_events(
+            session=session,
+            current_user=current_user,
+            run_id=run_id,
+            event_type="trace.event.created",
+            limit=_MAX_WORKSPACE_LIST_LIMIT,
+        )
+        trace_summary = WorkspaceTraceSummary(trace_id=run.trace_id, has_trace=True) if run.trace_id else None
+        return WorkspaceRunTraceResponse(
+            run_id=run.id,
+            trace_id=run.trace_id,
+            trace=trace_summary.model_dump(mode="json", by_alias=True) if trace_summary else {},
+            trace_events=WorkspaceRunService._metadata_list(run.metadata_json, "trace_events", "traceEvents"),
+            events=events_response.items,
+            summary=trace_summary,
+        )
+
+    @staticmethod
+    async def get_run_trace_summary(session: AsyncSession, current_user: User, run_id: UUID) -> WorkspaceTraceSummary:
+        """Return the trace summary for a workspace run owned by the current user."""
+        run = await WorkspaceRunService._verify_run_access(session, current_user, run_id, require_run_ownership=True)
+        if not run.trace_id:
+            raise HTTPException(status_code=404, detail="Trace not found")
+        return WorkspaceTraceSummary(trace_id=run.trace_id, has_trace=True)
+
+    @staticmethod
+    async def get_run_guardrails(
+        session: AsyncSession, current_user: User, run_id: UUID
+    ) -> WorkspaceRunGuardrailsResponse:
+        """Return guardrail checks and events for a workspace run owned by the current user."""
+        await WorkspaceRunService._verify_run_access(session, current_user, run_id, require_run_ownership=True)
+        checks = (
+            await session.exec(
+                select(WorkspaceGuardrailCheck)
+                .where(WorkspaceGuardrailCheck.run_id == run_id)
+                .order_by(WorkspaceGuardrailCheck.created_at)
+            )
+        ).all()
+        events = (
+            await session.exec(
+                select(WorkspaceGuardrailEvent)
+                .where(WorkspaceGuardrailEvent.run_id == run_id)
+                .order_by(WorkspaceGuardrailEvent.created_at)
+            )
+        ).all()
+        return WorkspaceRunGuardrailsResponse(
+            summary=WorkspaceRunService._build_guardrails(checks),
+            checks=[WorkspaceGuardrailCheckRead.model_validate(check, from_attributes=True) for check in checks],
+            events=[WorkspaceGuardrailEventRead.model_validate(event, from_attributes=True) for event in events],
+        )
+
+    @staticmethod
+    async def get_run_evidence(session: AsyncSession, current_user: User, run_id: UUID) -> WorkspaceRunEvidenceResponse:
+        """Return evidence summary and sources for a workspace run owned by the current user."""
+        run = await WorkspaceRunService._verify_run_access(session, current_user, run_id, require_run_ownership=True)
+        sources = (
+            await session.exec(
+                select(WorkspaceEvidenceSource)
+                .where(WorkspaceEvidenceSource.run_id == run_id)
+                .order_by(WorkspaceEvidenceSource.created_at)
+            )
+        ).all()
+        return WorkspaceRunEvidenceResponse(
+            summary=WorkspaceRunService._metadata_dict(run.metadata_json, "evidence"),
+            sources=[WorkspaceEvidenceSourceRead.model_validate(source, from_attributes=True) for source in sources],
+        )
+
+    @staticmethod
+    async def list_evidence_scopes(
+        session: AsyncSession, current_user: User, flow_id: UUID, tenant_id: str | None = None
+    ) -> WorkspaceEvidenceScopeListResponse:
+        """Return evidence scopes observed on runs for a flow owned by the current user."""
+        await WorkspaceRunService._verify_flow_access(session, current_user, flow_id)
+        stmt = select(WorkspaceRun.scope, WorkspaceRun.tenant_id, func.count(WorkspaceRun.id)).where(
+            WorkspaceRun.flow_id == flow_id
+        )
+        if tenant_id is not None:
+            stmt = stmt.where(WorkspaceRun.tenant_id == tenant_id)
+        stmt = stmt.where(WorkspaceRun.scope.is_not(None)).group_by(WorkspaceRun.scope, WorkspaceRun.tenant_id)
+        rows = (await session.exec(stmt)).all()
+        return WorkspaceEvidenceScopeListResponse(
+            items=[
+                WorkspaceEvidenceScopeRead(scope=scope, tenant_id=row_tenant_id, run_count=count)
+                for scope, row_tenant_id, count in rows
+                if scope
+            ]
         )
 
     @staticmethod

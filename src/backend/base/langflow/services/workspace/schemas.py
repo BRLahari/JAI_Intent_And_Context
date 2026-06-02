@@ -200,6 +200,46 @@ class WorkspaceRunListResponse(WorkspaceReadSchema):
     next_cursor: str | None = None
 
 
+class WorkspaceRunEventListItem(WorkspaceRunEventRead):
+    level: str | None = None
+    payload: dict[str, Any] = Field(default_factory=dict)
+
+
+class WorkspaceRunEventListResponse(WorkspaceReadSchema):
+    items: list[WorkspaceRunEventListItem] = Field(default_factory=list)
+    next_cursor: str | None = None
+
+
+class WorkspaceRunTraceResponse(WorkspaceReadSchema):
+    run_id: uuid.UUID
+    trace_id: uuid.UUID | None = None
+    trace: dict[str, Any] = Field(default_factory=dict)
+    trace_events: list[dict[str, Any]] = Field(default_factory=list)
+    events: list[WorkspaceRunEventListItem] = Field(default_factory=list)
+    summary: WorkspaceTraceSummary | None = None
+
+
+class WorkspaceRunGuardrailsResponse(WorkspaceReadSchema):
+    summary: dict[str, Any] = Field(default_factory=dict)
+    checks: list[WorkspaceGuardrailCheckRead] = Field(default_factory=list)
+    events: list[WorkspaceGuardrailEventRead] = Field(default_factory=list)
+
+
+class WorkspaceRunEvidenceResponse(WorkspaceReadSchema):
+    summary: dict[str, Any] = Field(default_factory=dict)
+    sources: list[WorkspaceEvidenceSourceRead] = Field(default_factory=list)
+
+
+class WorkspaceEvidenceScopeRead(WorkspaceReadSchema):
+    scope: str
+    tenant_id: str | None = None
+    run_count: int = 0
+
+
+class WorkspaceEvidenceScopeListResponse(WorkspaceReadSchema):
+    items: list[WorkspaceEvidenceScopeRead] = Field(default_factory=list)
+
+
 class WorkspaceRunMessageRead(WorkspaceReadSchema):
     id: uuid.UUID
     flow_id: uuid.UUID | None = None

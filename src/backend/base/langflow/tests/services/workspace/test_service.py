@@ -10,7 +10,13 @@ from fastapi import HTTPException
 from langflow.services.database.models.flow.model import Flow
 from langflow.services.database.models.message.model import MessageTable
 from langflow.services.database.models.user.model import User
-from langflow.services.database.models.workspace import WorkspaceRun, WorkspaceRunEvent
+from langflow.services.database.models.workspace import (
+    WorkspaceEvidenceSource,
+    WorkspaceGuardrailCheck,
+    WorkspaceGuardrailEvent,
+    WorkspaceRun,
+    WorkspaceRunEvent,
+)
 from langflow.services.workspace.schemas import WorkspaceRunCreate, WorkspaceRunStatus, WorkspaceRunUpdate
 from langflow.services.workspace.service import WorkspaceRunService, redact_workspace_event_payload
 from pydantic import ValidationError
@@ -365,6 +371,99 @@ async def test_empty_list_returns_exact_empty_payload(db: AsyncSession, user: Us
     response = await WorkspaceRunService.list_runs(db, user, flow.id)
 
     assert response.model_dump(mode="json") == {"items": [], "next_cursor": None}
+
+
+@pytest.mark.asyncio
+async def test_list_run_events_filters_paginates_and_redacts_payloads(db: AsyncSession, user: User, flow: Flow) -> None:
+    run = await _create_run(db, flow_id=flow.id, created_by=user.id, title="Event run")
+    first = WorkspaceRunEvent(
+        run_id=run.id,
+        sequence=1,
+        event_type="trace.event.created",
+        actor="assistant",
+        summary="Warning trace",
+        payload_json={"level": "warning", "safe": "ok", "token": "secret-token"},
+    )
+    second = WorkspaceRunEvent(
+        run_id=run.id,
+        sequence=2,
+        event_type="message.created",
+        actor="user",
+        summary="Message",
+        payload_json={"level": "info"},
+    )
+    third = WorkspaceRunEvent(
+        run_id=run.id,
+        sequence=3,
+        event_type="trace.event.created",
+        actor="assistant",
+        summary="Error trace",
+        payload_json={"level": "error"},
+    )
+    db.add(first)
+    db.add(second)
+    db.add(third)
+    await db.commit()
+
+    first_page = await WorkspaceRunService.list_run_events(
+        db, user, run.id, level="warning,error", event_type="trace.event.created", limit=1
+    )
+    second_page = await WorkspaceRunService.list_run_events(
+        db,
+        user,
+        run.id,
+        level="warning,error",
+        event_type="trace.event.created",
+        limit=1,
+        cursor=first_page.next_cursor,
+    )
+
+    assert [item.sequence for item in first_page.items] == [1]
+    assert first_page.items[0].level == "warning"
+    assert first_page.items[0].payload["token"] == "[REDACTED]"  # noqa: S105
+    assert first_page.next_cursor is not None
+    assert [item.sequence for item in second_page.items] == [3]
+    assert second_page.next_cursor is None
+
+
+@pytest.mark.asyncio
+async def test_run_trace_guardrails_evidence_and_scope_read_methods(db: AsyncSession, user: User, flow: Flow) -> None:
+    trace_id = uuid4()
+    run = await _create_run(db, flow_id=flow.id, created_by=user.id, title="Derived data", tenant_id="tenant-1")
+    run.trace_id = trace_id
+    run.scope = "billing"
+    run.metadata_json = {
+        "traceEvents": [{"span": "safe", "rawPayload": "hidden"}],
+        "evidence": {"status": "ready", "raw": "hidden"},
+    }
+    guardrail_check = WorkspaceGuardrailCheck(run_id=run.id, name="PII", status="warning", detail="Review")
+    guardrail_event = WorkspaceGuardrailEvent(
+        run_id=run.id, check_id=guardrail_check.id, status="warning", message="PII"
+    )
+    evidence_source = WorkspaceEvidenceSource(
+        run_id=run.id, name="Policy", source_type="document", freshness="fresh", confidence=0.9
+    )
+    db.add(run)
+    db.add(guardrail_check)
+    db.add(guardrail_event)
+    db.add(evidence_source)
+    await db.commit()
+
+    trace = await WorkspaceRunService.get_run_trace(db, user, run.id)
+    trace_summary = await WorkspaceRunService.get_run_trace_summary(db, user, run.id)
+    guardrails = await WorkspaceRunService.get_run_guardrails(db, user, run.id)
+    evidence = await WorkspaceRunService.get_run_evidence(db, user, run.id)
+    scopes = await WorkspaceRunService.list_evidence_scopes(db, user, flow.id, tenant_id="tenant-1")
+
+    assert trace.trace_id == trace_id
+    assert trace.trace_events == [{"span": "safe"}]
+    assert trace_summary.trace_id == trace_id
+    assert guardrails.summary == {"passed": 0, "total": 1, "status": "warning"}
+    assert [check.name for check in guardrails.checks] == ["PII"]
+    assert [event.message for event in guardrails.events] == ["PII"]
+    assert evidence.summary == {"status": "ready"}
+    assert [source.name for source in evidence.sources] == ["Policy"]
+    assert [(scope.scope, scope.tenant_id, scope.run_count) for scope in scopes.items] == [("billing", "tenant-1", 1)]
 
 
 @pytest.mark.asyncio

@@ -57,6 +57,74 @@ def test_list_workspace_runs_preserves_comma_separated_status_filter(
     assert captured_status["value"] == "RUNNING,COMPLETED"
 
 
+def test_workspace_run_read_handlers_route_to_service(
+    workspace_client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    flow_id = uuid4()
+    run_id = uuid4()
+    called: list[tuple[str, tuple[object, ...], dict[str, object]]] = []
+
+    async def fake_list_run_events(**kwargs):
+        called.append(("list_run_events", (), kwargs))
+        return {"items": [], "nextCursor": None}
+
+    async def fake_get_run_trace(*args):
+        called.append(("get_run_trace", args, {}))
+        return {"runId": str(run_id), "traceId": None, "trace": {}, "traceEvents": [], "events": [], "summary": None}
+
+    async def fake_get_run_trace_summary(*args):
+        called.append(("get_run_trace_summary", args, {}))
+        return {"traceId": str(uuid4()), "hasTrace": True}
+
+    async def fake_get_run_guardrails(*args):
+        called.append(("get_run_guardrails", args, {}))
+        return {"summary": {}, "checks": [], "events": []}
+
+    async def fake_get_run_evidence(*args):
+        called.append(("get_run_evidence", args, {}))
+        return {"summary": {}, "sources": []}
+
+    async def fake_list_evidence_scopes(*args):
+        called.append(("list_evidence_scopes", args, {}))
+        return {"items": []}
+
+    monkeypatch.setattr(WorkspaceRunService, "list_run_events", fake_list_run_events)
+    monkeypatch.setattr(WorkspaceRunService, "get_run_trace", fake_get_run_trace)
+    monkeypatch.setattr(WorkspaceRunService, "get_run_trace_summary", fake_get_run_trace_summary)
+    monkeypatch.setattr(WorkspaceRunService, "get_run_guardrails", fake_get_run_guardrails)
+    monkeypatch.setattr(WorkspaceRunService, "get_run_evidence", fake_get_run_evidence)
+    monkeypatch.setattr(WorkspaceRunService, "list_evidence_scopes", fake_list_evidence_scopes)
+
+    responses = [
+        workspace_client.get(
+            f"/workspace/runs/{run_id}/events?level=warn,error&event_type=trace.event.created&limit=10&cursor=abc"
+        ),
+        workspace_client.get(f"/workspace/runs/{run_id}/trace"),
+        workspace_client.get(f"/workspace/runs/{run_id}/trace/summary"),
+        workspace_client.get(f"/workspace/runs/{run_id}/guardrails"),
+        workspace_client.get(f"/workspace/runs/{run_id}/evidence"),
+        workspace_client.get(f"/workspace/flows/{flow_id}/evidence-scopes?tenant_id=tenant-1"),
+    ]
+
+    assert [response.status_code for response in responses] == [200, 200, 200, 200, 200, 200]
+    assert [entry[0] for entry in called] == [
+        "list_run_events",
+        "get_run_trace",
+        "get_run_trace_summary",
+        "get_run_guardrails",
+        "get_run_evidence",
+        "list_evidence_scopes",
+    ]
+    events_kwargs = called[0][2]
+    assert events_kwargs["run_id"] == run_id
+    assert events_kwargs["level"] == "warn,error"
+    assert events_kwargs["event_type"] == "trace.event.created"
+    assert events_kwargs["limit"] == 10
+    assert events_kwargs["cursor"] == "abc"
+    assert called[-1][1][2] == flow_id
+    assert called[-1][1][3] == "tenant-1"
+
+
 def test_stream_workspace_run_events_routes_to_service(
     workspace_client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
