@@ -9,15 +9,34 @@ import pytest
 from fastapi import FastAPI
 from fastapi.responses import Response
 from fastapi.testclient import TestClient
+from langflow.api.router import router as api_router
 from langflow.api.v1.workspace import router as workspace_router
 from langflow.services.auth.utils import get_current_active_user
 from langflow.services.workspace.schemas import (
     WorkspaceApprovalRequestListResponse,
     WorkspaceApprovalRequestRead,
+    WorkspaceRunDetail,
     WorkspaceRunListResponse,
+    WorkspaceRunStatus,
 )
 from langflow.services.workspace.service import WorkspaceRunService
 from lfx.services.deps import injectable_session_scope
+
+
+@pytest.fixture
+def workspace_api_client() -> TestClient:
+    app = FastAPI()
+
+    async def fake_current_user():
+        return SimpleNamespace(id=uuid4(), username="workspace-user")
+
+    async def fake_session():
+        return SimpleNamespace()
+
+    app.dependency_overrides[get_current_active_user] = fake_current_user
+    app.dependency_overrides[injectable_session_scope] = fake_session
+    app.include_router(api_router)
+    return TestClient(app)
 
 
 @pytest.fixture
@@ -60,6 +79,80 @@ def test_list_workspace_runs_preserves_comma_separated_status_filter(
     assert response.status_code == 200
     assert response.json() == {"items": [], "nextCursor": None}
     assert captured_status["value"] == "RUNNING,COMPLETED"
+
+
+def test_get_workspace_run_detail_returns_frontend_response_shape(
+    workspace_api_client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run_id = uuid4()
+    flow_id = uuid4()
+    now = datetime.now(timezone.utc)
+
+    async def fake_get_run_detail(_session, _current_user, route_run_id):
+        assert route_run_id == run_id
+        return WorkspaceRunDetail(
+            id=run_id,
+            flow_id=flow_id,
+            title="Frontend contract run",
+            status=WorkspaceRunStatus.PENDING,
+            created_at=now,
+            updated_at=now,
+        )
+
+    monkeypatch.setattr(WorkspaceRunService, "get_run_detail", fake_get_run_detail)
+
+    response = workspace_api_client.get(f"/api/v1/workspace/runs/{run_id}")
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert {
+        "id",
+        "title",
+        "runDisplayId",
+        "agentName",
+        "agentPath",
+        "environment",
+        "scope",
+        "tenant",
+        "startedAt",
+        "initiatedBy",
+        "status",
+        "currentStep",
+        "totalSteps",
+        "stages",
+        "plan",
+        "toolChoices",
+        "metrics",
+        "approval",
+        "uncertainty",
+        "evidence",
+        "guardrails",
+        "trace",
+        "events",
+        "guardrailChecks",
+        "guardrailEvents",
+        "evidenceSources",
+        "traceEvents",
+        "memoryLedger",
+        "opsEvalMetrics",
+        "latencySamples",
+    }.issubset(payload)
+    assert payload["status"] in {"PENDING", "RUNNING", "BLOCKED", "COMPLETED", "FAILED"}
+    for key in (
+        "stages",
+        "plan",
+        "toolChoices",
+        "metrics",
+        "events",
+        "guardrailChecks",
+        "guardrailEvents",
+        "evidenceSources",
+        "traceEvents",
+        "memoryLedger",
+        "opsEvalMetrics",
+        "latencySamples",
+    ):
+        assert payload[key] == []
 
 
 def test_workspace_run_read_handlers_route_to_service(

@@ -21,6 +21,7 @@ from langflow.services.database.models.workspace import (
     WorkspaceOpsMetric,
     WorkspaceRun,
     WorkspaceRunEvent,
+    WorkspaceRunStage,
     WorkspaceToolChoice,
 )
 from langflow.services.workspace.schemas import (
@@ -29,6 +30,7 @@ from langflow.services.workspace.schemas import (
     WorkspaceRunCreate,
     WorkspaceRunStatus,
     WorkspaceRunUpdate,
+    WorkspaceStageStatus,
 )
 from langflow.services.workspace.service import WorkspaceRunService, redact_workspace_event_payload
 from pydantic import ValidationError
@@ -955,6 +957,107 @@ async def test_update_foreign_run_returns_404(
     foreign_run = await _create_run(db, flow_id=foreign_flow.id, created_by=foreign_user.id, title="Foreign run")
 
     await _assert_not_found(WorkspaceRunService.update_run(db, user, foreign_run.id, WorkspaceRunUpdate(title="Nope")))
+
+
+@pytest.mark.asyncio
+async def test_get_run_detail_serializes_frontend_response_shape(db: AsyncSession, user: User, flow: Flow) -> None:
+    run = await _create_run(
+        db,
+        flow_id=flow.id,
+        created_by=user.id,
+        title="Frontend contract run",
+        status=WorkspaceRunStatus.RUNNING,
+        tenant_id="tenant-1",
+        environment="production",
+        scope="finance",
+        metadata_json={
+            "agentName": "finance-agent",
+            "agentPath": "finance-agent → chart-agent",
+            "uncertainty": {"level": "low", "confidence": 0.98, "reasons": []},
+            "evidence": {"warehouse": "analytics"},
+            "traceEvents": [{"id": "trace-event-1", "message": "Started"}],
+            "memoryLedger": [{"id": "memory-ledger-1", "key": "region", "value": "west"}],
+            "opsEvalMetrics": [{"id": "eval-1", "name": "accuracy", "score": 0.99}],
+            "latencySamples": [{"timestamp": "2026-01-01T00:00:00Z", "p95Ms": 120}],
+        },
+    )
+    now = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    db.add_all(
+        [
+            WorkspaceRunStage(
+                run_id=run.id, label="Plan", status=WorkspaceStageStatus.DONE, position=1, completed_at=now
+            ),
+            WorkspaceApprovalRequest(
+                run_id=run.id,
+                title="Review query",
+                description="Approve the generated query",
+                status="PENDING",
+                recommended_action="review",
+                created_at=now,
+            ),
+            WorkspaceRunEvent(
+                run_id=run.id,
+                sequence=1,
+                event_type="run.started",
+                actor="assistant",
+                summary="Started",
+                created_at=now,
+            ),
+            WorkspaceEvidenceSource(
+                run_id=run.id, name="Analytics warehouse", source_type="table", freshness="1h", confidence=0.99
+            ),
+            WorkspaceMemoryEntry(
+                run_id=run.id, scope="user", key="region", value="west", reason="User preference", created_at=now
+            ),
+            WorkspaceOpsMetric(run_id=run.id, name="latency_p95_ms", value=120, unit="ms", recorded_at=now),
+        ]
+    )
+    await db.commit()
+
+    detail = await WorkspaceRunService.get_run_detail(db, user, run.id)
+    payload = detail.model_dump(mode="json", by_alias=True)
+
+    assert {
+        "id",
+        "title",
+        "runDisplayId",
+        "agentName",
+        "agentPath",
+        "environment",
+        "scope",
+        "tenant",
+        "startedAt",
+        "initiatedBy",
+        "status",
+        "currentStep",
+        "totalSteps",
+        "stages",
+        "plan",
+        "toolChoices",
+        "metrics",
+        "approval",
+        "uncertainty",
+        "evidence",
+        "guardrails",
+        "trace",
+        "events",
+        "guardrailChecks",
+        "guardrailEvents",
+        "evidenceSources",
+        "traceEvents",
+        "memoryLedger",
+        "opsEvalMetrics",
+        "latencySamples",
+    }.issubset(payload)
+    assert payload["status"] in {"PENDING", "RUNNING", "BLOCKED", "COMPLETED", "FAILED"}
+    assert payload["stages"]
+    assert payload["approvalRequests"]
+    assert payload["events"]
+    assert payload["evidenceSources"]
+    assert payload["memoryEntries"]
+    assert payload["metrics"]
+    for key in ("toolChoices", "guardrailChecks", "guardrailEvents"):
+        assert payload[key] == []
 
 
 @pytest.mark.asyncio
