@@ -60,10 +60,11 @@ from langflow.services.workspace.schemas import (
     WorkspaceRunStageRead,
     WorkspaceRunStatus,
     WorkspaceRunSummary,
-    WorkspaceRunTraceResponse,
     WorkspaceRunUpdate,
     WorkspaceToolChoiceRead,
+    WorkspaceTraceResponse,
     WorkspaceTraceSummary,
+    WorkspaceTraceSummaryResponse,
 )
 
 if TYPE_CHECKING:
@@ -80,6 +81,7 @@ _MINUTES_PER_HOUR = 60
 _HOURS_PER_DAY = 24
 _DEFAULT_MESSAGE_LIST_LIMIT = 50
 _MAX_WORKSPACE_LIST_LIMIT = 100
+_MIN_HANDOFF_ACTORS = 2
 _TERMINAL_RUN_STATUSES = {WorkspaceRunStatus.COMPLETED, WorkspaceRunStatus.FAILED}
 _RESUMABLE_RUN_STATUSES = {WorkspaceRunStatus.PENDING, WorkspaceRunStatus.BLOCKED}
 _SSE_REDACTED_VALUE = "[REDACTED]"
@@ -255,6 +257,102 @@ def _normalize_workspace_stream_event_name(event_name: str | None) -> str:
         if normalized_event_name in _SUPPORTED_WORKSPACE_STREAM_EVENTS:
             return normalized_event_name
     return _WORKSPACE_STREAM_EVENT_ALIASES.get(normalized_event_name, "trace.event.created")
+
+
+def _safe_trace_metadata_value(value: Any) -> Any:
+    if isinstance(value, UUID):
+        return str(value)
+    if isinstance(value, datetime):
+        return _utc_isoformat(value)
+    if isinstance(value, str | int | float | bool) or value is None:
+        return value
+    return str(value)
+
+
+def _safe_trace_metadata(source: dict[str, Any] | None, allowed_keys: set[str]) -> dict[str, Any]:
+    if not source:
+        return {}
+    redacted = redact_workspace_event_payload(source)
+    safe: dict[str, Any] = {}
+    for key, value in redacted.items():
+        normalized_key = _normalize_sensitive_key(str(key))
+        if normalized_key not in allowed_keys or _is_sensitive_workspace_event_key(str(key)):
+            continue
+        safe[str(key)] = _safe_trace_metadata_value(value)
+    return safe
+
+
+def _span_identifier(span: Any) -> str:
+    return str(span.id)
+
+
+def _span_type_value(span: Any) -> str:
+    span_type = getattr(span, "span_type", None)
+    return str(getattr(span_type, "value", span_type) or "chain")
+
+
+def _span_status_value(span: Any) -> str:
+    status = getattr(span, "status", None)
+    return str(getattr(status, "value", status) or "unset")
+
+
+def _span_timestamp(value: datetime | None) -> str | None:
+    return _utc_isoformat(value) if value else None
+
+
+def map_trace_to_workspace_lanes(spans: list[Any]) -> list[dict[str, Any]]:
+    """Map trace spans into safe workspace lane records without prompt/tool payloads."""
+    lane_counts: Counter[str] = Counter(_span_type_value(span) for span in spans)
+    return [
+        {
+            "id": f"lane:{span_type}",
+            "label": span_type.replace("_", " ").title(),
+            "span_type": span_type,
+            "span_count": lane_counts[span_type],
+        }
+        for span_type in sorted(lane_counts)
+    ]
+
+
+def map_trace_to_workspace_segments(spans: list[Any]) -> list[dict[str, Any]]:
+    """Map trace spans into safe timeline segments, excluding inputs, outputs, prompts, and tool payloads."""
+    allowed_metadata = {"attempt", "retry", "retrygroup", "retrygroupid", "maxattempts"}
+    earliest_timestamp = datetime.min.replace(tzinfo=timezone.utc)
+    ordered_spans = sorted(
+        spans, key=lambda span: (getattr(span, "start_time", None) or earliest_timestamp, str(span.id))
+    )
+    return [
+        {
+            "id": _span_identifier(span),
+            "lane_id": f"lane:{_span_type_value(span)}",
+            "parent_id": str(span.parent_span_id) if getattr(span, "parent_span_id", None) else None,
+            "name": str(getattr(span, "name", "")),
+            "span_type": _span_type_value(span),
+            "status": _span_status_value(span),
+            "start_time": _span_timestamp(getattr(span, "start_time", None)),
+            "end_time": _span_timestamp(getattr(span, "end_time", None)),
+            "duration_ms": getattr(span, "latency_ms", 0),
+            "metadata": _safe_trace_metadata(getattr(span, "attributes", None), allowed_metadata),
+        }
+        for span in ordered_spans
+    ]
+
+
+def map_transactions_to_workspace_events(events: list[WorkspaceRunEvent]) -> list[dict[str, Any]]:
+    """Map workspace run events into the safe normalized trace timeline source."""
+    safe_metadata_keys = {"level", "status", "stage", "attempt", "retry", "retrygroup", "retrygroupid", "maxattempts"}
+    return [
+        {
+            "id": str(event.id),
+            "sequence": event.sequence,
+            "event_type": event.event_type,
+            "actor": event.actor,
+            "summary": event.summary,
+            "created_at": _utc_isoformat(event.created_at),
+            "metadata": _safe_trace_metadata(event.payload_json, safe_metadata_keys),
+        }
+        for event in sorted(events, key=lambda item: (item.created_at, item.sequence, str(item.id)))
+    ]
 
 
 def _workspace_sse_payload(envelope: dict[str, Any]) -> dict[str, str]:
@@ -828,33 +926,134 @@ class WorkspaceRunService:
         )
 
     @staticmethod
-    async def get_run_trace(session: AsyncSession, current_user: User, run_id: UUID) -> WorkspaceRunTraceResponse:
-        """Return trace metadata and trace events for a workspace run owned by the current user."""
+    def _empty_trace_response(trace_id: UUID | None = None) -> WorkspaceTraceResponse:
+        return WorkspaceTraceResponse(trace_id=trace_id, lanes=[], segments=[], raw_events=[], retry_groups=[])
+
+    @staticmethod
+    async def _workspace_trace_events(session: AsyncSession, run_id: UUID) -> list[WorkspaceRunEvent]:
+        return (
+            await session.exec(
+                select(WorkspaceRunEvent)
+                .where(WorkspaceRunEvent.run_id == run_id)
+                .order_by(WorkspaceRunEvent.created_at, WorkspaceRunEvent.sequence, WorkspaceRunEvent.id)
+            )
+        ).all()
+
+    @staticmethod
+    def _build_workspace_retry_groups(
+        segments: list[dict[str, Any]], raw_events: list[dict[str, Any]]
+    ) -> list[dict[str, Any]]:
+        grouped: dict[str, dict[str, Any]] = {}
+        for segment in segments:
+            metadata = segment.get("metadata") if isinstance(segment.get("metadata"), dict) else {}
+            group_id = metadata.get("retry_group_id") or metadata.get("retryGroupId") or metadata.get("retrygroupid")
+            if not group_id:
+                continue
+            group = grouped.setdefault(
+                str(group_id), {"id": str(group_id), "attempts": [], "event_ids": [], "segment_ids": []}
+            )
+            group["segment_ids"].append(segment["id"])
+            if metadata.get("attempt") is not None:
+                group["attempts"].append(metadata["attempt"])
+
+        for event in raw_events:
+            metadata = event.get("metadata") if isinstance(event.get("metadata"), dict) else {}
+            group_id = metadata.get("retry_group_id") or metadata.get("retryGroupId") or metadata.get("retrygroupid")
+            if not group_id:
+                continue
+            group = grouped.setdefault(
+                str(group_id), {"id": str(group_id), "attempts": [], "event_ids": [], "segment_ids": []}
+            )
+            group["event_ids"].append(event["id"])
+            if metadata.get("attempt") is not None:
+                group["attempts"].append(metadata["attempt"])
+
+        retry_groups = []
+        for group in grouped.values():
+            attempts = sorted({str(attempt) for attempt in group["attempts"]})
+            retry_groups.append(
+                {
+                    "id": group["id"],
+                    "attempt_count": len(attempts) or len(group["segment_ids"]) or len(group["event_ids"]),
+                    "attempts": attempts,
+                    "segment_ids": group["segment_ids"],
+                    "event_ids": group["event_ids"],
+                }
+            )
+        return sorted(retry_groups, key=lambda group: group["id"])
+
+    @staticmethod
+    async def get_run_trace(session: AsyncSession, current_user: User, run_id: UUID) -> WorkspaceTraceResponse:
+        """Return safe trace lanes, segments, events, and retry groups after verifying run ownership."""
         run = await WorkspaceRunService._verify_run_access(session, current_user, run_id, require_run_ownership=True)
-        events_response = await WorkspaceRunService.list_run_events(
-            session=session,
-            current_user=current_user,
-            run_id=run_id,
-            event_type="trace.event.created",
-            limit=_MAX_WORKSPACE_LIST_LIMIT,
-        )
-        trace_summary = WorkspaceTraceSummary(trace_id=run.trace_id, has_trace=True) if run.trace_id else None
-        return WorkspaceRunTraceResponse(
-            run_id=run.id,
-            trace_id=run.trace_id,
-            trace=trace_summary.model_dump(mode="json", by_alias=True) if trace_summary else {},
-            trace_events=WorkspaceRunService._metadata_list(run.metadata_json, "trace_events", "traceEvents"),
-            events=events_response.items,
-            summary=trace_summary,
+        if not run.trace_id:
+            return WorkspaceRunService._empty_trace_response()
+
+        from langflow.services.database.models.traces.model import SpanTable, TraceTable
+
+        trace_stmt = select(TraceTable).where(TraceTable.id == run.trace_id).where(TraceTable.flow_id == run.flow_id)
+        trace = (await session.exec(trace_stmt)).first()
+        if trace is None:
+            return WorkspaceRunService._empty_trace_response(run.trace_id)
+
+        trace_events = await WorkspaceRunService._workspace_trace_events(session, run.id)
+        raw_events = map_transactions_to_workspace_events(trace_events)
+
+        spans = (
+            await session.exec(
+                select(SpanTable).where(SpanTable.trace_id == trace.id).order_by(SpanTable.start_time, SpanTable.id)
+            )
+        ).all()
+        lanes = map_trace_to_workspace_lanes(spans)
+        segments = map_trace_to_workspace_segments(spans)
+        return WorkspaceTraceResponse(
+            trace_id=trace.id,
+            lanes=lanes,
+            segments=segments,
+            raw_events=raw_events,
+            retry_groups=WorkspaceRunService._build_workspace_retry_groups(segments, raw_events),
         )
 
     @staticmethod
-    async def get_run_trace_summary(session: AsyncSession, current_user: User, run_id: UUID) -> WorkspaceTraceSummary:
-        """Return the trace summary for a workspace run owned by the current user."""
+    async def get_run_trace_summary(
+        session: AsyncSession, current_user: User, run_id: UUID
+    ) -> WorkspaceTraceSummaryResponse:
+        """Return a compact, payload-free trace summary for a workspace run owned by the current user."""
         run = await WorkspaceRunService._verify_run_access(session, current_user, run_id, require_run_ownership=True)
-        if not run.trace_id:
-            raise HTTPException(status_code=404, detail="Trace not found")
-        return WorkspaceTraceSummary(trace_id=run.trace_id, has_trace=True)
+        replay_available = False
+        if run.trace_id:
+            from langflow.services.database.models.traces.model import TraceTable
+
+            trace_stmt = (
+                select(TraceTable.id).where(TraceTable.id == run.trace_id).where(TraceTable.flow_id == run.flow_id)
+            )
+            replay_available = (await session.exec(trace_stmt)).first() is not None
+
+        trace_events = await WorkspaceRunService._workspace_trace_events(session, run.id)
+        events = map_transactions_to_workspace_events(trace_events)
+        timeline = [
+            {
+                "sequence": event["sequence"],
+                "event_type": event["event_type"],
+                "actor": event["actor"],
+                "summary": event["summary"],
+                "created_at": event["created_at"],
+                "level": event["metadata"].get("level"),
+                "status": event["metadata"].get("status"),
+            }
+            for event in events[:_MAX_WORKSPACE_LIST_LIMIT]
+        ]
+        actors = [event["actor"] for event in events if event.get("actor")]
+        handoff = (
+            {"from": actors[-2], "to": actors[-1]}
+            if len(actors) >= _MIN_HANDOFF_ACTORS and actors[-2] != actors[-1]
+            else {}
+        )
+        return WorkspaceTraceSummaryResponse(
+            timeline=timeline,
+            handoff=handoff,
+            replay_available=replay_available,
+        )
 
     @staticmethod
     async def get_run_guardrails(

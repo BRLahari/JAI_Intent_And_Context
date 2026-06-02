@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import datetime  # noqa: TC003
+import datetime
 import uuid
 from enum import Enum
 from typing import Any
@@ -213,9 +213,22 @@ class WorkspaceRunEventListResponse(WorkspaceReadSchema):
     next_cursor: str | None = None
 
 
-class WorkspaceRunTraceResponse(WorkspaceReadSchema):
-    run_id: uuid.UUID
+class WorkspaceTraceResponse(WorkspaceReadSchema):
     trace_id: uuid.UUID | None = None
+    lanes: list[dict[str, Any]] = Field(default_factory=list)
+    segments: list[dict[str, Any]] = Field(default_factory=list)
+    raw_events: list[dict[str, Any]] = Field(default_factory=list)
+    retry_groups: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class WorkspaceTraceSummaryResponse(WorkspaceReadSchema):
+    timeline: list[dict[str, Any]] = Field(default_factory=list)
+    handoff: dict[str, Any] = Field(default_factory=dict)
+    replay_available: bool = False
+
+
+class WorkspaceRunTraceResponse(WorkspaceTraceResponse):
+    run_id: uuid.UUID | None = None
     trace: dict[str, Any] = Field(default_factory=dict)
     trace_events: list[dict[str, Any]] = Field(default_factory=list)
     events: list[WorkspaceRunEventItem] = Field(default_factory=list)
@@ -297,9 +310,10 @@ class WorkspaceRunAttachmentRead(WorkspaceReadSchema):
 
 class WorkspaceRunStreamEvent(WorkspaceReadSchema):
     event: str
-    run_id: uuid.UUID
-    timestamp: datetime.datetime
+    run_id: uuid.UUID | None = None
+    timestamp: datetime.datetime = Field(default_factory=lambda: datetime.datetime.now(datetime.UTC))
     payload: dict[str, Any] = Field(default_factory=dict)
+    data: dict[str, Any] = Field(default_factory=dict)
 
 
 class WorkspaceWriteSchema(BaseModel):

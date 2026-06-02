@@ -28,7 +28,9 @@ from .schemas import (
     WorkspaceRunUpdate,
     WorkspaceStageStatus,
     WorkspaceToolChoiceRead,
+    WorkspaceTraceResponse,
     WorkspaceTraceSummary,
+    WorkspaceTraceSummaryResponse,
 )
 from .service import NoopWorkspaceRunContinuationAdapter, WorkspaceRunContinuationAdapter
 
@@ -62,5 +64,7 @@ __all__ = [
     "WorkspaceRunUpdate",
     "WorkspaceStageStatus",
     "WorkspaceToolChoiceRead",
+    "WorkspaceTraceResponse",
     "WorkspaceTraceSummary",
+    "WorkspaceTraceSummaryResponse",
 ]
