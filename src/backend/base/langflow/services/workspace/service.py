@@ -53,6 +53,13 @@ from langflow.services.workspace.schemas import (
     WorkspaceRunEventListResponse,
     WorkspaceRunEventRead,
     WorkspaceRunEvidenceResponse,
+    WorkspaceRunExport,
+    WorkspaceRunExportAuditMetadata,
+    WorkspaceRunExportEvidence,
+    WorkspaceRunExportMemoryEntry,
+    WorkspaceRunExportMessage,
+    WorkspaceRunExportOpsMetric,
+    WorkspaceRunExportTrace,
     WorkspaceRunGuardrailsResponse,
     WorkspaceRunListItem,
     WorkspaceRunListResponse,
@@ -1531,6 +1538,211 @@ class WorkspaceRunService:
         return int(result.one()) + 1
 
     @staticmethod
+    def _can_export_trace(current_user: User, run: WorkspaceRun) -> bool:  # noqa: ARG004
+        """Return whether the current user may export sanitized trace summaries."""
+        return True
+
+    @staticmethod
+    def _can_export_evidence(current_user: User, run: WorkspaceRun) -> bool:  # noqa: ARG004
+        """Return whether the current user may export sanitized evidence references."""
+        return True
+
+    @staticmethod
+    def _can_export_memory(current_user: User, run: WorkspaceRun) -> bool:
+        """Return whether sensitive memory values may be disclosed in run exports."""
+        if getattr(current_user, "is_superuser", False):
+            return True
+        metadata = run.metadata_json or {}
+        export_policy = metadata.get("export") if isinstance(metadata.get("export"), dict) else {}
+        return bool(
+            metadata.get("allow_memory_export")
+            or metadata.get("allowMemoryExport")
+            or export_policy.get("allow_memory")
+            or export_policy.get("allowMemory")
+        )
+
+    @staticmethod
+    def _can_export_ops(current_user: User, run: WorkspaceRun) -> bool:  # noqa: ARG004
+        """Return whether the current user may export sanitized ops metrics."""
+        return True
+
+    @staticmethod
+    def _build_export_message(message: MessageTable) -> WorkspaceRunExportMessage:
+        read = WorkspaceRunService._build_message_read(message)
+        return WorkspaceRunExportMessage(
+            id=read.id,
+            timestamp=read.timestamp,
+            actor=read.actor,
+            text=read.text,
+            error=read.error,
+            category=read.category,
+            content_blocks=read.content_blocks,
+        )
+
+    @staticmethod
+    def _build_export_memory_entry(entry: WorkspaceMemoryEntry) -> WorkspaceRunExportMemoryEntry:
+        return WorkspaceRunExportMemoryEntry(
+            id=entry.id,
+            scope=entry.scope,
+            key=entry.key,
+            value=str(WorkspaceRunService._sanitize_public_metadata(entry.value)),
+            reason=entry.reason,
+            expires_at=entry.expires_at,
+            created_at=entry.created_at,
+        )
+
+    @staticmethod
+    def _build_export_ops_metric(metric: WorkspaceOpsMetric) -> WorkspaceRunExportOpsMetric:
+        return WorkspaceRunExportOpsMetric(
+            id=metric.id,
+            name=metric.name,
+            value=metric.value,
+            unit=metric.unit,
+            status=metric.status,
+            recorded_at=metric.recorded_at,
+        )
+
+    @staticmethod
+    def _json_scalar(value: Any) -> Any:
+        if isinstance(value, dict):
+            return {str(key): WorkspaceRunService._json_scalar(child) for key, child in value.items()}
+        if isinstance(value, list):
+            return [WorkspaceRunService._json_scalar(item) for item in value]
+        if value is None or isinstance(value, str | int | float | bool):
+            return value
+        return str(value)
+
+    @staticmethod
+    def _render_export_markdown(export: WorkspaceRunExport) -> str:
+        data = export.model_dump(mode="json", by_alias=True, exclude_none=True)
+        lines = [f"# {data['run']['title']}", "", "## Run summary"]
+        for key, value in data["run"].items():
+            lines.append(f"- **{key}**: {WorkspaceRunService._json_scalar(value)}")
+        lines.extend(["", "## Messages"])
+        messages = data.get("messages", [])
+        if messages:
+            lines.extend(
+                f"- **{message.get('actor') or 'message'}** ({message.get('timestamp')}): {message.get('text', '')}"
+                for message in messages
+            )
+        else:
+            lines.append("No messages.")
+        for section_name in ("trace", "evidence", "memory", "opsMetrics"):
+            if section_name not in data:
+                continue
+            title = "Ops metrics" if section_name == "opsMetrics" else section_name.replace("_", " ").title()
+            lines.extend(
+                ["", f"## {title}", "```json", json.dumps(data[section_name], indent=2, sort_keys=True), "```"]
+            )
+        lines.extend(["", "## Audit", "```json", json.dumps(data["audit"], indent=2, sort_keys=True), "```"])
+        return "\n".join(lines) + "\n"
+
+    @staticmethod
+    async def export_run(
+        session: AsyncSession,
+        current_user: User,
+        run_id: UUID,
+        *,
+        format: str,  # noqa: A002
+        include_trace: bool,
+        include_evidence: bool,
+        include_memory: bool,
+        include_ops: bool,
+    ) -> WorkspaceRunExport | str:
+        """Generate a frontend-safe run export after verifying owned-run access."""
+        normalized_format = format.strip().lower()
+        if normalized_format not in {"json", "markdown"}:
+            raise HTTPException(status_code=422, detail="Invalid export format. Allowed: json, markdown")
+
+        run = await WorkspaceRunService.verify_owned_run_access(session, current_user, run_id)
+        messages: list[WorkspaceRunExportMessage] = []
+        if run.session_id:
+            message_rows = (
+                await session.exec(
+                    select(MessageTable)
+                    .where(MessageTable.flow_id == run.flow_id)
+                    .where(MessageTable.session_id == run.session_id)
+                    .order_by(col(MessageTable.timestamp).asc(), col(MessageTable.id).asc())
+                )
+            ).all()
+            messages = [WorkspaceRunService._build_export_message(message) for message in message_rows]
+
+        included_sections = ["run", "messages"]
+        export = WorkspaceRunExport(
+            run=WorkspaceRunService._build_run_summary(run),
+            messages=messages,
+            audit=WorkspaceRunExportAuditMetadata(
+                generated_at=datetime.now(timezone.utc),
+                format=normalized_format,
+                included_sections=[],
+            ),
+        )
+
+        if include_trace and WorkspaceRunService._can_export_trace(current_user, run):
+            trace_summary = await WorkspaceRunService.get_run_trace_summary(session, current_user, run.id)
+            trace = await WorkspaceRunService.get_run_trace(session, current_user, run.id)
+            export.trace = WorkspaceRunExportTrace(
+                summary=trace_summary,
+                trace_id=trace.trace_id,
+                lanes=trace.lanes,
+                segments=trace.segments,
+                events=trace.raw_events,
+                retry_groups=trace.retry_groups,
+            )
+            included_sections.append("trace")
+
+        if include_evidence and WorkspaceRunService._can_export_evidence(current_user, run):
+            evidence = await WorkspaceRunService.get_run_evidence(session, current_user, run.id)
+            export.evidence = WorkspaceRunExportEvidence(
+                summary=evidence.summary,
+                sources=evidence.sources,
+                confidence=evidence.confidence,
+                freshness=evidence.freshness,
+            )
+            included_sections.append("evidence")
+
+        if include_memory and WorkspaceRunService._can_export_memory(current_user, run):
+            memory_rows = (
+                await session.exec(
+                    select(WorkspaceMemoryEntry)
+                    .where(WorkspaceMemoryEntry.run_id == run.id)
+                    .order_by(col(WorkspaceMemoryEntry.created_at).desc(), col(WorkspaceMemoryEntry.id).desc())
+                )
+            ).all()
+            export.memory = [WorkspaceRunService._build_export_memory_entry(entry) for entry in memory_rows]
+            included_sections.append("memory")
+
+        if include_ops and WorkspaceRunService._can_export_ops(current_user, run):
+            metric_rows = (
+                await session.exec(
+                    select(WorkspaceOpsMetric)
+                    .where(WorkspaceOpsMetric.run_id == run.id)
+                    .order_by(col(WorkspaceOpsMetric.recorded_at).desc(), col(WorkspaceOpsMetric.id).desc())
+                )
+            ).all()
+            export.ops_metrics = [WorkspaceRunService._build_export_ops_metric(metric) for metric in metric_rows]
+            included_sections.append("ops_metrics")
+
+        export.audit.included_sections = included_sections
+        session.add(
+            WorkspaceRunEvent(
+                run_id=run.id,
+                sequence=await WorkspaceRunService._next_event_sequence(session, run.id),
+                event_type="run.exported",
+                actor="user",
+                summary="Workspace run exported",
+                payload_json=redact_workspace_event_payload(
+                    {"format": normalized_format, "included_sections": included_sections}
+                ),
+            )
+        )
+        await session.commit()
+
+        if normalized_format == "markdown":
+            return WorkspaceRunService._render_export_markdown(export)
+        return export
+
+    @staticmethod
     async def list_run_approvals(
         session: AsyncSession, current_user: User, run_id: UUID
     ) -> WorkspaceApprovalRequestListResponse:
@@ -1970,6 +2182,17 @@ class WorkspaceRunService:
             "token",
             "tokens",
             "toolpayload",
+            "privateprompt",
+            "hiddenprompt",
+            "rawtoolpayload",
+            "rawtoolinput",
+            "rawtoolinputs",
+            "rawtooloutput",
+            "rawtooloutputs",
+            "toolinput",
+            "toolinputs",
+            "tooloutput",
+            "tooloutputs",
         }
         if isinstance(value, dict):
             return {

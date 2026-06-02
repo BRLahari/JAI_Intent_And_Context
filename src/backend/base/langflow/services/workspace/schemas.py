@@ -429,6 +429,68 @@ class WorkspaceRunDetail(WorkspaceRunSummary):
     trace_summary: WorkspaceTraceSummary | None = None
 
 
+class WorkspaceRunExportMessage(WorkspaceReadSchema):
+    id: uuid.UUID
+    timestamp: datetime.datetime
+    actor: str | None = None
+    text: str
+    error: bool = False
+    category: str = "message"
+    content_blocks: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class WorkspaceRunExportTrace(WorkspaceReadSchema):
+    summary: WorkspaceTraceSummaryResponse = Field(default_factory=WorkspaceTraceSummaryResponse)
+    trace_id: uuid.UUID | None = None
+    lanes: list[dict[str, Any]] = Field(default_factory=list)
+    segments: list[dict[str, Any]] = Field(default_factory=list)
+    events: list[dict[str, Any]] = Field(default_factory=list)
+    retry_groups: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class WorkspaceRunExportEvidence(WorkspaceReadSchema):
+    summary: dict[str, Any] = Field(default_factory=dict)
+    sources: list[WorkspaceEvidenceSourceItem] = Field(default_factory=list)
+    confidence: float | None = None
+    freshness: str | None = None
+
+
+class WorkspaceRunExportMemoryEntry(WorkspaceReadSchema):
+    id: uuid.UUID
+    scope: str
+    key: str
+    value: str
+    reason: str | None = None
+    expires_at: datetime.datetime | None = None
+    created_at: datetime.datetime
+
+
+class WorkspaceRunExportOpsMetric(WorkspaceReadSchema):
+    id: uuid.UUID
+    name: str
+    value: float
+    unit: str | None = None
+    status: str | None = None
+    recorded_at: datetime.datetime
+
+
+class WorkspaceRunExportAuditMetadata(WorkspaceReadSchema):
+    event_type: str = "run.exported"
+    generated_at: datetime.datetime
+    format: Literal["json", "markdown"]
+    included_sections: list[str] = Field(default_factory=list)
+
+
+class WorkspaceRunExport(WorkspaceReadSchema):
+    run: WorkspaceRunSummary
+    messages: list[WorkspaceRunExportMessage] = Field(default_factory=list)
+    audit: WorkspaceRunExportAuditMetadata
+    trace: WorkspaceRunExportTrace | None = None
+    evidence: WorkspaceRunExportEvidence | None = None
+    memory: list[WorkspaceRunExportMemoryEntry] | None = None
+    ops_metrics: list[WorkspaceRunExportOpsMetric] | None = None
+
+
 class WorkspaceErrorResponse(WorkspaceReadSchema):
     detail: str
     code: str | None = None
