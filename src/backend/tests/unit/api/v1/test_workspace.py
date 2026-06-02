@@ -22,9 +22,12 @@ from langflow.services.database.models.workspace import (
     WorkspaceToolChoice,
 )
 from langflow.services.workspace.schemas import (
+    WorkspaceRunCreate,
     WorkspaceRunDetail,
     WorkspaceRunDisplayInfo,
+    WorkspaceRunListItem,
     WorkspaceRunStatus,
+    WorkspaceRunUpdate,
     WorkspaceStageStatus,
 )
 from lfx.services.deps import injectable_session_scope
@@ -312,6 +315,39 @@ def test_workspace_run_detail_validates_and_serializes_frontend_shape():
     assert payload["stages"][0]["runId"] == str(user_id)
 
 
+def test_workspace_phase_2_schemas_reject_forbidden_fields():
+    with pytest.raises(ValidationError):
+        WorkspaceRunCreate(session_id="client-owned")
+
+    with pytest.raises(ValidationError):
+        WorkspaceRunUpdate(tenant_id="tenant-a")
+
+    with pytest.raises(ValidationError):
+        WorkspaceRunUpdate(flow_id=uuid4())
+
+    with pytest.raises(ValidationError):
+        WorkspaceRunUpdate(trace_id=uuid4())
+
+
+def test_workspace_run_list_item_serializes_camel_case_aliases():
+    run_id = uuid4()
+    payload = WorkspaceRunListItem(
+        id=run_id,
+        title="Revenue investigation",
+        agent_name="Revenue agent",
+        status=WorkspaceRunStatus.RUNNING,
+        time_label="2m",
+    ).model_dump(mode="json", by_alias=True)
+
+    assert payload == {
+        "id": str(run_id),
+        "title": "Revenue investigation",
+        "agentName": "Revenue agent",
+        "status": "RUNNING",
+        "timeLabel": "2m",
+    }
+
+
 def test_get_workspace_run_detail_returns_owned_run(
     async_session: AsyncSession,
     current_user: User,
@@ -573,7 +609,13 @@ async def test_create_workspace_run_persists_owned_flow_run(
 
     response = TestClient(app).post(
         f"/api/v1/workspace/flows/{owned_flow.id}/runs",
-        json={"title": "Created workspace run", "status": "PENDING", "sessionId": "created-session"},
+        json={
+            "title": "Created workspace run",
+            "initialMessage": "Start the analysis",
+            "tenantId": "tenant-a",
+            "environment": "prod",
+            "scope": "tenant",
+        },
     )
 
     assert response.status_code == 200
@@ -582,11 +624,14 @@ async def test_create_workspace_run_persists_owned_flow_run(
     assert payload["createdBy"] == str(current_user.id)
     assert payload["title"] == "Created workspace run"
     assert payload["status"] == "PENDING"
-    assert payload["sessionId"] == "created-session"
+    assert payload["tenantId"] == "tenant-a"
+    assert payload["environment"] == "prod"
+    assert payload["scope"] == "tenant"
 
     stored = await async_session.get(WorkspaceRun, UUID(payload["id"]))
     assert stored is not None
     assert stored.created_by == current_user.id
+    assert stored.metadata_json == {"initialMessage": "Start the analysis"}
 
 
 async def test_create_workspace_run_foreign_flow_returns_not_found_without_leaking_existence(
@@ -614,19 +659,24 @@ async def test_update_workspace_run_updates_owned_run(
 
     response = TestClient(app).patch(
         f"/api/v1/workspace/runs/{workspace_run.id}",
-        json={"title": "Updated workspace run", "status": "COMPLETED", "completedAt": "2026-01-02T12:00:00Z"},
+        json={
+            "title": "Updated workspace run",
+            "scopeLocked": True,
+            "pinned": True,
+            "metadata": {"source": "phase-2"},
+        },
     )
 
     assert response.status_code == 200
     payload = response.json()
     assert payload["id"] == str(workspace_run.id)
     assert payload["title"] == "Updated workspace run"
-    assert payload["status"] == "COMPLETED"
-    assert payload["completedAt"] == "2026-01-02T12:00:00"
+    assert payload["status"] == "RUNNING"
 
     await async_session.refresh(workspace_run)
     assert workspace_run.title == "Updated workspace run"
-    assert workspace_run.status is WorkspaceRunStatus.COMPLETED
+    assert workspace_run.status is WorkspaceRunStatus.RUNNING
+    assert workspace_run.metadata_json == {"source": "phase-2", "scope_locked": True, "pinned": True}
 
 
 async def test_update_workspace_run_foreign_flow_returns_not_found_without_leaking_existence(

@@ -7,7 +7,7 @@ import uuid  # noqa: TC003
 from enum import Enum
 from typing import Any
 
-from pydantic import ConfigDict
+from pydantic import BaseModel, ConfigDict
 from pydantic.alias_generators import to_camel
 from sqlmodel import Field, SQLModel
 
@@ -187,39 +187,43 @@ class WorkspaceRunSummary(WorkspaceReadSchema):
     display: WorkspaceRunDisplayInfo | None = None
 
 
-class WorkspaceRunCreate(WorkspaceReadSchema):
-    session_id: str | None = None
-    trace_id: uuid.UUID | None = None
-    title: str = "Untitled run"
-    status: WorkspaceRunStatus = WorkspaceRunStatus.PENDING
-    tenant_id: str | None = None
-    environment: str | None = None
-    scope: str | None = None
-    parent_run_id: uuid.UUID | None = None
-    started_at: datetime.datetime | None = None
-    completed_at: datetime.datetime | None = None
-    failed_at: datetime.datetime | None = None
-    metadata_json: dict[str, Any] | None = None
-
-
-class WorkspaceRunUpdate(WorkspaceReadSchema):
-    session_id: str | None = None
-    trace_id: uuid.UUID | None = None
-    title: str | None = None
-    status: WorkspaceRunStatus | None = None
-    tenant_id: str | None = None
-    environment: str | None = None
-    scope: str | None = None
-    parent_run_id: uuid.UUID | None = None
-    started_at: datetime.datetime | None = None
-    completed_at: datetime.datetime | None = None
-    failed_at: datetime.datetime | None = None
-    metadata_json: dict[str, Any] | None = None
+class WorkspaceRunListItem(WorkspaceReadSchema):
+    id: uuid.UUID
+    title: str
+    agent_name: str = "—"
+    status: WorkspaceRunStatus
+    time_label: str
 
 
 class WorkspaceRunListResponse(WorkspaceReadSchema):
-    items: list[WorkspaceRunSummary]
+    items: list[WorkspaceRunListItem] = Field(default_factory=list)
     next_cursor: str | None = None
+
+
+class WorkspaceWriteSchema(BaseModel):
+    """Base write schema that accepts frontend camelCase fields and rejects unknown input."""
+
+    model_config = ConfigDict(
+        alias_generator=to_camel,
+        populate_by_name=True,
+        extra="forbid",
+        str_strip_whitespace=True,
+    )
+
+
+class WorkspaceRunCreate(WorkspaceWriteSchema):
+    title: str = Field(default="Untitled run", min_length=1, max_length=255)
+    initial_message: str | None = Field(default=None, max_length=10_000)
+    tenant_id: str | None = Field(default=None, max_length=255)
+    environment: str | None = Field(default=None, max_length=255)
+    scope: str | None = Field(default=None, max_length=255)
+
+
+class WorkspaceRunUpdate(WorkspaceWriteSchema):
+    title: str | None = Field(default=None, min_length=1, max_length=255)
+    scope_locked: bool | None = None
+    pinned: bool | None = None
+    metadata: dict[str, Any] | None = None
 
 
 class WorkspaceRunPlanStep(WorkspaceReadSchema):
