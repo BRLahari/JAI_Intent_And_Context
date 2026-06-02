@@ -205,3 +205,146 @@ Phase 5 backend coverage includes tests for:
 - export audit events;
 - recursive redaction of sensitive export values;
 - empty export shapes for runs without optional data.
+
+## Phase 6: Memory and Ops
+
+Phase 6 keeps the Agent Workspace API under `/api/v1/workspace`. Run-scoped memory and ops endpoints first verify that the workspace run belongs to a flow owned by the current user and that the run was created by the current user. Endpoints that also address a memory entry join the entry back to the verified run before mutating it. Foreign resources must not disclose existence: foreign runs, entries attached to another run, entries on a foreign flow, and entries owned by another user return `404 Run not found` or an equivalent non-leaking not-found response.
+
+### Memory ledger
+
+`GET /api/v1/workspace/runs/{run_id}/memory`
+
+The memory ledger endpoint returns append-only memory rows for an accessible workspace run, ordered by creation time and id. The response shape is:
+
+- `items`: memory ledger rows containing:
+  - `id`
+  - `scope`
+  - `operation`
+  - `key`
+  - `value`
+  - `redactedValue`
+  - `reason`
+  - `expiry`
+  - `rollbackAllowed`
+  - `createdAt`
+  - `traceEventId`
+
+Ownership and scope behavior:
+
+- The run must pass the standard run ownership check before any rows are loaded.
+- User and non-tenant scopes are readable for the run owner.
+- Tenant-scoped rows require a matching trusted tenant plus an elevated tenant-memory read permission or server-side tenant-memory read flag.
+- Scope checks only narrow access after the run is verified; client-provided values never expand memory visibility.
+
+Redaction behavior:
+
+- Restricted memory values are returned with `value: null` and `redactedValue: "[REDACTED]"`.
+- A row is restricted when its metadata marks it as sensitive, restricted, private, confidential, or secret; when its scope is restricted/private/sensitive; or when its key is a sensitive key such as a secret, token, credential, private prompt, hidden reasoning, or raw tool payload field.
+- Non-restricted values are still sanitized before serialization so raw payload-like structures and sensitive nested values are not emitted.
+
+Empty memory states return `items: []`.
+
+### Roll back memory entry
+
+`POST /api/v1/workspace/runs/{run_id}/memory/{memory_entry_id}/rollback`
+
+Request body:
+
+```json
+{
+  "reason": "Remove stale account-preference memory before rerun."
+}
+```
+
+The `reason` field is required by the request schema and must be a non-empty string no longer than 10,000 characters. Service callers that omit the body receive a generated fallback reason, but API clients should always send an explicit reason.
+
+Rollback behavior:
+
+- The service verifies run ownership, then verifies that `memory_entry_id` belongs to the verified run.
+- The source memory entry must have `rollbackAllowed: true`; otherwise the request returns `400`.
+- Tenant-scoped rollbacks require the tenant rollback permission or server-side tenant rollback flag in addition to read access.
+- Rollback never edits or deletes the original memory entry. It creates a new append-only ledger record with `operation: "rollback"`, `rolledBack: true`, `memoryEntryId` set to the source entry, `rollbackAllowed: false`, and the supplied `reason`.
+- The rollback response is the newly-created ledger row, with the same value redaction rules used by the memory ledger endpoint.
+
+Audit behavior:
+
+- Each successful rollback writes a `memory.rollback.created` `WorkspaceRunEvent` on the run.
+- The audit payload records the source memory entry id, rollback entry id, and reason after workspace event redaction.
+
+Foreign runs, entries from another run, entries on a foreign flow, or entries attached to a run created by another user return `404 Run not found` or an equivalent non-leaking not-found response.
+
+### Export memory ledger
+
+`GET /api/v1/workspace/runs/{run_id}/memory/export`
+
+Query parameters:
+
+| Name | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `format` | string | `json` | Only `json` is supported. Unsupported formats return `422`. |
+
+The endpoint exports sanitized memory ledger rows for an accessible workspace run. The response contains:
+
+- `runId`
+- `format`
+- `memory`: exported memory ledger rows using the same safe ledger shape as the memory read endpoint.
+
+Export permission behavior:
+
+- The run must pass the standard run ownership check.
+- Memory export must be explicitly allowed by trusted run metadata, such as `allow_memory_export`, `allowMemoryExport`, `export.allow_memory`, or `export.allowMemory`.
+- Tenant-scoped runs and tenant-scoped memory rows require a matching trusted tenant plus the tenant memory export permission or server-side tenant export flag.
+
+Redaction behavior:
+
+- Restricted values are not disclosed in exports. They use the same `value: null` and `redactedValue: "[REDACTED]"` representation as the memory ledger endpoint.
+- Exported rows are sanitized before serialization and do not expose raw database rows, raw tool payloads, credentials, tokens, private prompts, or hidden reasoning.
+
+Audit behavior:
+
+- Each successful memory export writes a `memory.exported` `WorkspaceRunEvent` on the run.
+- The audit payload includes the requested format, exported entry count, and `sanitized: true`, with event-payload redaction applied.
+
+Foreign runs and foreign memory resources return `404 Run not found` or an equivalent non-leaking not-found response.
+
+### Ops metrics
+
+`GET /api/v1/workspace/runs/{run_id}/ops`
+
+The ops endpoint returns persisted operational metrics for an accessible workspace run. The response shape is:
+
+- `items`: raw safe metric records containing `id`, `runId`, `name`, `value`, `unit`, `status`, and `recordedAt`.
+- `opsEvalMetrics`: frontend-ready evaluation metrics containing `id`, `name`, `score`, `threshold`, and `status`.
+- `opsSignals`: frontend-ready signals containing `id`, `label`, `value`, and `tone`.
+- `latencySamples`: latency samples containing `timestamp`, `p50Ms`, and `p95Ms`.
+- `regressionWatch`: regression summary containing `openCount`, `label`, and `trendPoints`.
+- `computedAt`: the latest metric `recordedAt` timestamp, or `null` when no metrics exist.
+
+When a run has no metrics, the endpoint returns empty arrays for `items`, `opsEvalMetrics`, `opsSignals`, and `latencySamples`; `regressionWatch.openCount` is `0`; and `computedAt` is `null`.
+
+Metric mapping behavior:
+
+- Evaluation metrics are built from persisted metrics whose sanitized metadata marks them as eval/evaluation metrics or provides a threshold. The persisted `metric.status` is returned directly as the evaluation metric `status`; the service does not infer or overwrite the returned status, so status-driven frontend tone comes from the stored metric status.
+- Ops signals are built from metrics whose sanitized metadata marks them as signal/anomaly/loop-signal metrics. The returned signal `tone` comes from sanitized metric metadata and is included only for allowed tones (`default`, `success`, or `warning`).
+- Latency samples are built from metrics that provide p50 and p95 latency values by metadata or latency metric names.
+- Regression watch is built from persisted regression metrics such as open regression counts and trend points.
+
+Foreign runs return `404 Run not found` or an equivalent non-leaking not-found response.
+
+### Verification
+
+Phase 6 backend coverage includes tests for:
+
+- memory ledger ordering and restricted-value redaction;
+- memory ledger empty-state responses;
+- tenant-scope read, rollback, and export permissions;
+- rollback append-only ledger creation without source-entry mutation;
+- rollback audit events;
+- rollback rejection for entries that are not rollbackable;
+- `404` behavior for rollback entries from other runs without existence leaks;
+- memory export permission gating;
+- memory export restricted-value sanitization and audit events;
+- unsupported memory export format validation;
+- ops metric mapping for `opsEvalMetrics`, `opsSignals`, `latencySamples`, `regressionWatch`, and `computedAt`;
+- empty ops arrays when no metrics exist;
+- direct use of persisted `metric.status` for returned evaluation status and status-driven tone.
