@@ -43,7 +43,9 @@ from langflow.services.workspace.schemas import (
     WorkspaceGuardrailCheckRead,
     WorkspaceGuardrailEventRead,
     WorkspaceMemoryEntryRead,
+    WorkspaceMemoryRollbackResponse,
     WorkspaceMessageSummary,
+    WorkspaceOpsMetricRead,
     WorkspaceRunAttachmentRead,
     WorkspaceRunBranchCreate,
     WorkspaceRunCreate,
@@ -63,11 +65,14 @@ from langflow.services.workspace.schemas import (
     WorkspaceRunGuardrailsResponse,
     WorkspaceRunListItem,
     WorkspaceRunListResponse,
+    WorkspaceRunMemoryExportResponse,
+    WorkspaceRunMemoryResponse,
     WorkspaceRunMessageCreate,
     WorkspaceRunMessageCreateResponse,
     WorkspaceRunMessageListResponse,
     WorkspaceRunMessageRead,
     WorkspaceRunMetricRead,
+    WorkspaceRunOpsResponse,
     WorkspaceRunPlanStep,
     WorkspaceRunStageRead,
     WorkspaceRunStatus,
@@ -1741,6 +1746,102 @@ class WorkspaceRunService:
         if normalized_format == "markdown":
             return WorkspaceRunService._render_export_markdown(export)
         return export
+
+    @staticmethod
+    async def get_run_memory(session: AsyncSession, current_user: User, run_id: UUID) -> WorkspaceRunMemoryResponse:
+        """Return memory entries for a workspace run owned by the current user without exposing values."""
+        await WorkspaceRunService.verify_owned_run_access(session, current_user, run_id)
+        entries = (
+            await session.exec(
+                select(WorkspaceMemoryEntry)
+                .where(WorkspaceMemoryEntry.run_id == run_id)
+                .order_by(col(WorkspaceMemoryEntry.created_at).desc(), col(WorkspaceMemoryEntry.id).desc())
+            )
+        ).all()
+        return WorkspaceRunMemoryResponse(
+            items=[WorkspaceMemoryEntryRead.model_validate(entry, from_attributes=True) for entry in entries]
+        )
+
+    @staticmethod
+    async def rollback_memory_entry(
+        session: AsyncSession, current_user: User, run_id: UUID, memory_entry_id: UUID
+    ) -> WorkspaceMemoryRollbackResponse:
+        """Remove a memory entry from a workspace run owned by the current user."""
+        run = await WorkspaceRunService.verify_owned_run_access(session, current_user, run_id)
+        entry = (
+            await session.exec(
+                select(WorkspaceMemoryEntry)
+                .where(WorkspaceMemoryEntry.id == memory_entry_id)
+                .where(WorkspaceMemoryEntry.run_id == run.id)
+            )
+        ).first()
+        if entry is None:
+            raise _run_not_found()
+
+        await session.delete(entry)
+        session.add(
+            WorkspaceRunEvent(
+                run_id=run.id,
+                sequence=await WorkspaceRunService._next_event_sequence(session, run.id),
+                event_type="memory.rolled_back",
+                actor="user",
+                summary="Workspace memory entry rolled back",
+                payload_json=redact_workspace_event_payload({"memory_entry_id": str(memory_entry_id)}),
+            )
+        )
+        await session.commit()
+        return WorkspaceMemoryRollbackResponse(run_id=run.id, memory_entry_id=memory_entry_id)
+
+    @staticmethod
+    async def export_run_memory(
+        session: AsyncSession, current_user: User, run_id: UUID, export_format: str = "json"
+    ) -> WorkspaceRunMemoryExportResponse:
+        """Export memory entries for a workspace run using the Phase 6 memory export contract."""
+        normalized_format = export_format.strip().lower()
+        if normalized_format != "json":
+            raise HTTPException(status_code=400, detail="Unsupported export format")
+
+        run = await WorkspaceRunService.verify_owned_run_access(session, current_user, run_id)
+        if not WorkspaceRunService._can_export_memory(current_user, run):
+            raise HTTPException(status_code=403, detail="Memory export is not allowed for this run")
+
+        entries = (
+            await session.exec(
+                select(WorkspaceMemoryEntry)
+                .where(WorkspaceMemoryEntry.run_id == run.id)
+                .order_by(col(WorkspaceMemoryEntry.created_at).desc(), col(WorkspaceMemoryEntry.id).desc())
+            )
+        ).all()
+        session.add(
+            WorkspaceRunEvent(
+                run_id=run.id,
+                sequence=await WorkspaceRunService._next_event_sequence(session, run.id),
+                event_type="memory.exported",
+                actor="user",
+                summary="Workspace run memory exported",
+                payload_json=redact_workspace_event_payload({"format": normalized_format}),
+            )
+        )
+        await session.commit()
+        return WorkspaceRunMemoryExportResponse(
+            run_id=run.id,
+            memory=[WorkspaceRunService._build_export_memory_entry(entry) for entry in entries],
+        )
+
+    @staticmethod
+    async def get_run_ops(session: AsyncSession, current_user: User, run_id: UUID) -> WorkspaceRunOpsResponse:
+        """Return ops metrics for a workspace run owned by the current user."""
+        await WorkspaceRunService.verify_owned_run_access(session, current_user, run_id)
+        metrics = (
+            await session.exec(
+                select(WorkspaceOpsMetric)
+                .where(WorkspaceOpsMetric.run_id == run_id)
+                .order_by(col(WorkspaceOpsMetric.recorded_at).desc(), col(WorkspaceOpsMetric.id).desc())
+            )
+        ).all()
+        return WorkspaceRunOpsResponse(
+            items=[WorkspaceOpsMetricRead.model_validate(metric, from_attributes=True) for metric in metrics]
+        )
 
     @staticmethod
     async def list_run_approvals(

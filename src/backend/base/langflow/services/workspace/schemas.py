@@ -160,6 +160,30 @@ class WorkspaceMemoryEntryRead(WorkspaceReadSchema):
     created_at: datetime.datetime
 
 
+class WorkspaceRunMemoryResponse(WorkspaceReadSchema):
+    items: list[WorkspaceMemoryEntryRead] = Field(default_factory=list)
+
+
+class WorkspaceMemoryRollbackResponse(WorkspaceReadSchema):
+    run_id: uuid.UUID
+    memory_entry_id: uuid.UUID
+    rolled_back: bool = True
+
+
+class WorkspaceOpsMetricRead(WorkspaceReadSchema):
+    id: uuid.UUID
+    run_id: uuid.UUID
+    name: str
+    value: float
+    unit: str | None = None
+    status: str | None = None
+    recorded_at: datetime.datetime
+
+
+class WorkspaceRunOpsResponse(WorkspaceReadSchema):
+    items: list[WorkspaceOpsMetricRead] = Field(default_factory=list)
+
+
 class WorkspaceMessageSummary(WorkspaceReadSchema):
     flow_id: uuid.UUID
     session_id: str
@@ -489,6 +513,12 @@ class WorkspaceRunExport(WorkspaceReadSchema):
     evidence: WorkspaceRunExportEvidence | None = None
     memory: list[WorkspaceRunExportMemoryEntry] | None = None
     ops_metrics: list[WorkspaceRunExportOpsMetric] | None = None
+
+
+class WorkspaceRunMemoryExportResponse(WorkspaceReadSchema):
+    run_id: uuid.UUID
+    format: Literal["json"] = "json"
+    memory: list[WorkspaceRunExportMemoryEntry] = Field(default_factory=list)
 
 
 class WorkspaceErrorResponse(WorkspaceReadSchema):
