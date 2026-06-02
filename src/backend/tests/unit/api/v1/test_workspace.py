@@ -1,3 +1,4 @@
+import json
 from datetime import datetime, timezone
 from types import SimpleNamespace
 from uuid import UUID, uuid4
@@ -33,6 +34,7 @@ from langflow.services.workspace.schemas import (
     WorkspaceRunUpdate,
     WorkspaceStageStatus,
 )
+from langflow.services.workspace.service import WorkspaceRunService
 from lfx.services.deps import injectable_session_scope
 from pydantic import ValidationError
 from sqlalchemy import func
@@ -736,10 +738,11 @@ async def test_update_workspace_run_foreign_created_by_on_owned_flow_returns_not
     assert foreign_owned_workspace_run_on_owned_flow.title == "Foreign owned workspace run"
 
 
-async def test_list_workspace_run_messages_returns_owned_run_messages(
+async def test_list_workspace_run_messages_returns_only_run_flow_and_session_messages(
     async_session: AsyncSession,
     current_user: User,
     workspace_run: WorkspaceRun,
+    foreign_flow: Flow,
 ):
     older = MessageTable(
         flow_id=workspace_run.flow_id,
@@ -765,7 +768,31 @@ async def test_list_workspace_run_messages_returns_owned_run_messages(
         content_blocks=[],
         session_metadata={"workspace_run_id": str(workspace_run.id), "user_id": str(current_user.id)},
     )
-    await _persist(async_session, older, newer)
+    same_flow_different_session = MessageTable(
+        flow_id=workspace_run.flow_id,
+        session_id="other-workspace-session",
+        sender="User",
+        sender_name="workspace-current-user",
+        text="Wrong session workspace message",
+        files=[],
+        category="message",
+        timestamp=datetime(2026, 1, 1, 12, 3, tzinfo=timezone.utc),
+        content_blocks=[],
+        session_metadata={"workspace_run_id": str(uuid4()), "user_id": str(current_user.id)},
+    )
+    same_session_different_flow = MessageTable(
+        flow_id=foreign_flow.id,
+        session_id=workspace_run.session_id,
+        sender="User",
+        sender_name="workspace-current-user",
+        text="Wrong flow workspace message",
+        files=[],
+        category="message",
+        timestamp=datetime(2026, 1, 1, 12, 4, tzinfo=timezone.utc),
+        content_blocks=[],
+        session_metadata={"workspace_run_id": str(uuid4()), "user_id": str(current_user.id)},
+    )
+    await _persist(async_session, older, newer, same_flow_different_session, same_session_different_flow)
 
     app = _workspace_test_app(current_user=current_user, session=async_session)
     response = TestClient(app).get(f"/api/v1/workspace/runs/{workspace_run.id}/messages")
@@ -777,6 +804,19 @@ async def test_list_workspace_run_messages_returns_owned_run_messages(
         "Second workspace message",
     ]
     assert payload["items"][0]["sessionMetadata"]["workspace_run_id"] == str(workspace_run.id)
+
+
+async def test_list_workspace_run_messages_foreign_run_returns_not_found(
+    async_session: AsyncSession,
+    current_user: User,
+    foreign_workspace_run: WorkspaceRun,
+):
+    app = _workspace_test_app(current_user=current_user, session=async_session)
+
+    response = TestClient(app).get(f"/api/v1/workspace/runs/{foreign_workspace_run.id}/messages")
+
+    assert response.status_code == 404
+    assert response.json() == {"detail": "Run not found"}
 
 
 async def test_send_workspace_run_message_persists_owned_run_message(
@@ -877,12 +917,14 @@ async def test_send_workspace_run_message_creates_session_event_and_resumes_bloc
     }
 
 
+@pytest.mark.parametrize("terminal_status", [WorkspaceRunStatus.COMPLETED, WorkspaceRunStatus.FAILED])
 async def test_send_workspace_run_message_rejects_terminal_run_without_continuation(
     async_session: AsyncSession,
     current_user: User,
     workspace_run: WorkspaceRun,
+    terminal_status: WorkspaceRunStatus,
 ):
-    workspace_run.status = WorkspaceRunStatus.COMPLETED
+    workspace_run.status = terminal_status
     await _persist(async_session, workspace_run)
     app = _workspace_test_app(current_user=current_user, session=async_session)
 
@@ -1036,6 +1078,37 @@ async def test_attach_workspace_run_attachment_foreign_created_by_returns_not_fo
     assert attachment_count == 0
 
 
+async def test_attach_workspace_run_file_foreign_created_by_returns_not_found_before_storage(
+    async_session: AsyncSession,
+    current_user: User,
+    foreign_owned_workspace_run_on_owned_flow: WorkspaceRun,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    storage_called = False
+
+    async def save_file(**_kwargs):  # pragma: no cover - must not be called
+        nonlocal storage_called
+        storage_called = True
+
+    monkeypatch.setattr(
+        "langflow.services.deps.get_settings_service",
+        lambda: SimpleNamespace(settings=SimpleNamespace(max_file_size_upload=1)),
+    )
+    monkeypatch.setattr("langflow.services.deps.get_storage_service", lambda: SimpleNamespace(save_file=save_file))
+
+    app = _workspace_test_app(current_user=current_user, session=async_session)
+    response = TestClient(app).post(
+        f"/api/v1/workspace/runs/{foreign_owned_workspace_run_on_owned_flow.id}/files",
+        files={"file": ("secret.txt", b"do-not-read", "text/plain")},
+    )
+
+    assert response.status_code == 404
+    assert response.json() == {"detail": "Run not found"}
+    assert storage_called is False
+    attachment_count = (await async_session.exec(select(func.count()).select_from(WorkspaceRunAttachment))).one()
+    assert attachment_count == 0
+
+
 async def test_stream_workspace_run_events_returns_sanitized_sse(
     async_session: AsyncSession,
     current_user: User,
@@ -1046,10 +1119,45 @@ async def test_stream_workspace_run_events_returns_sanitized_sse(
     response = TestClient(app).get(f"/api/v1/workspace/runs/{workspace_run_with_related_records.id}/events/stream")
 
     assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/event-stream")
     body = response.text
-    assert "event: workspace.run.event" in body
-    assert "workspace.run.snapshot.end" in body
+    assert "event: run.created" in body
+    assert "event: trace.event.created" in body
     assert "payloadJson" not in body
+
+    data_lines = [line.removeprefix("data: ") for line in body.splitlines() if line.startswith("data: ")]
+    assert data_lines
+    payloads = [json.loads(line) for line in data_lines]
+    assert all(payload["run_id"] == str(workspace_run_with_related_records.id) for payload in payloads)
+    assert all(payload["timestamp"] for payload in payloads)
+
+
+def test_workspace_public_metadata_redaction_removes_sensitive_fields_recursively():
+    payload = {
+        "visible": "keep",
+        "prompt": "remove",
+        "nested": {
+            "token": "remove",
+            "safe": "keep",
+            "items": [
+                {"secret": "remove", "label": "keep"},
+                {"raw_payload": "remove", "count": 3},
+            ],
+        },
+    }
+
+    redacted = WorkspaceRunService._sanitize_public_metadata(payload)
+
+    assert redacted == {
+        "visible": "keep",
+        "nested": {
+            "safe": "keep",
+            "items": [
+                {"label": "keep"},
+                {"count": 3},
+            ],
+        },
+    }
 
 
 async def test_stream_workspace_run_events_foreign_created_by_returns_not_found_without_leaking_existence(
