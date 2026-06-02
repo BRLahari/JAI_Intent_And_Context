@@ -102,10 +102,11 @@ async def _create_run(
     status: WorkspaceRunStatus = WorkspaceRunStatus.PENDING,
     created_at: datetime | None = None,
     tenant_id: str | None = None,
+    session_id: str | None = None,
 ) -> WorkspaceRun:
     run = WorkspaceRun(
         flow_id=flow_id,
-        session_id=f"session-{uuid4()}",
+        session_id=f"session-{uuid4()}" if session_id is None else session_id,
         title=title,
         status=status,
         tenant_id=tenant_id,
@@ -117,6 +118,33 @@ async def _create_run(
     await db.commit()
     await db.refresh(run)
     return run
+
+
+async def _create_message(
+    db: AsyncSession,
+    *,
+    flow_id: UUID,
+    session_id: str,
+    text: str,
+    sender: str = "User",
+    sender_name: str = "User",
+    timestamp: datetime | None = None,
+) -> MessageTable:
+    message = MessageTable(
+        flow_id=flow_id,
+        session_id=session_id,
+        text=text,
+        sender=sender,
+        sender_name=sender_name,
+        timestamp=timestamp or datetime.now(timezone.utc),
+        files=[],
+        content_blocks=[],
+        category="message",
+    )
+    db.add(message)
+    await db.commit()
+    await db.refresh(message)
+    return message
 
 
 async def _assert_not_found(coro) -> None:
@@ -336,3 +364,116 @@ async def test_empty_list_returns_exact_empty_payload(db: AsyncSession, user: Us
     response = await WorkspaceRunService.list_runs(db, user, flow.id)
 
     assert response.model_dump(mode="json") == {"items": [], "next_cursor": None}
+
+
+@pytest.mark.asyncio
+async def test_list_run_messages_returns_empty_for_run_without_session(
+    db: AsyncSession, user: User, flow: Flow
+) -> None:
+    run = await _create_run(db, flow_id=flow.id, created_by=user.id, title="No session", session_id="")
+
+    response = await WorkspaceRunService.list_run_messages(db, user, run.id)
+
+    assert response.model_dump(mode="json") == {"items": [], "next_cursor": None}
+
+
+@pytest.mark.asyncio
+async def test_list_run_messages_filters_by_run_flow_and_session_and_maps_actor(
+    db: AsyncSession, user: User, flow: Flow
+) -> None:
+    run = await _create_run(db, flow_id=flow.id, created_by=user.id, title="Message run", session_id="run-session")
+    now = datetime.now(timezone.utc)
+    user_message = await _create_message(
+        db, flow_id=flow.id, session_id="run-session", text="Start", timestamp=now, sender="User", sender_name="Ada"
+    )
+    assistant_message = await _create_message(
+        db,
+        flow_id=flow.id,
+        session_id="run-session",
+        text="Done",
+        timestamp=now + timedelta(seconds=1),
+        sender="Machine",
+        sender_name="Workspace Agent",
+    )
+    tool_message = await _create_message(
+        db,
+        flow_id=flow.id,
+        session_id="run-session",
+        text="Tool output",
+        timestamp=now + timedelta(seconds=2),
+        sender="Tool",
+        sender_name="Search",
+    )
+    await _create_message(db, flow_id=flow.id, session_id="other-session", text="Wrong session")
+    await _create_message(db, flow_id=uuid4(), session_id="run-session", text="Wrong flow")
+
+    response = await WorkspaceRunService.list_run_messages(db, user, run.id)
+
+    assert [item.id for item in response.items] == [user_message.id, assistant_message.id, tool_message.id]
+    assert [item.actor for item in response.items] == ["user", "assistant", "tool"]
+    assert response.items[0].sender == "User"
+    assert response.items[0].sender_name == "Ada"
+    assert response.next_cursor is None
+
+
+@pytest.mark.asyncio
+async def test_list_run_messages_paginates_with_timestamp_cursor(db: AsyncSession, user: User, flow: Flow) -> None:
+    run = await _create_run(db, flow_id=flow.id, created_by=user.id, title="Paged messages", session_id="paged")
+    now = datetime.now(timezone.utc)
+    first = await _create_message(db, flow_id=flow.id, session_id="paged", text="First", timestamp=now)
+    second = await _create_message(
+        db, flow_id=flow.id, session_id="paged", text="Second", timestamp=now + timedelta(seconds=1)
+    )
+    third = await _create_message(
+        db, flow_id=flow.id, session_id="paged", text="Third", timestamp=now + timedelta(seconds=2)
+    )
+
+    first_page = await WorkspaceRunService.list_run_messages(db, user, run.id, limit=2)
+    second_page = await WorkspaceRunService.list_run_messages(db, user, run.id, limit=2, cursor=first_page.next_cursor)
+
+    assert [item.id for item in first_page.items] == [first.id, second.id]
+    assert first_page.next_cursor is not None
+    assert [item.id for item in second_page.items] == [third.id]
+    assert second_page.next_cursor is None
+
+
+@pytest.mark.asyncio
+async def test_list_run_messages_rejects_unknown_order_by(db: AsyncSession, user: User, flow: Flow) -> None:
+    run = await _create_run(db, flow_id=flow.id, created_by=user.id, title="Invalid order", session_id="ordered")
+
+    with pytest.raises(HTTPException) as exc_info:
+        await WorkspaceRunService.list_run_messages(db, user, run.id, order_by="sender")
+
+    assert exc_info.value.status_code == 422
+    assert exc_info.value.detail == "Invalid order_by value. Allowed: timestamp"
+
+
+@pytest.mark.asyncio
+async def test_list_run_messages_rejects_malformed_cursor(db: AsyncSession, user: User, flow: Flow) -> None:
+    run = await _create_run(db, flow_id=flow.id, created_by=user.id, title="Bad cursor", session_id="cursor")
+
+    with pytest.raises(HTTPException) as exc_info:
+        await WorkspaceRunService.list_run_messages(db, user, run.id, cursor="not-a-cursor")
+
+    assert exc_info.value.status_code == 400
+    assert exc_info.value.detail == "Invalid cursor"
+
+
+@pytest.mark.asyncio
+async def test_list_run_messages_caps_direct_service_limit(
+    db: AsyncSession, user: User, flow: Flow, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run = await _create_run(db, flow_id=flow.id, created_by=user.id, title="Limit cap", session_id="cap")
+    original_exec = db.exec
+    captured_statements = []
+
+    async def exec_spy(statement, *args, **kwargs):
+        captured_statements.append(statement)
+        return await original_exec(statement, *args, **kwargs)
+
+    monkeypatch.setattr(db, "exec", exec_spy)
+
+    await WorkspaceRunService.list_run_messages(db, user, run.id, limit=500)
+
+    list_sql = str(captured_statements[-1].compile(compile_kwargs={"literal_binds": True}))
+    assert "LIMIT 101" in list_sql
