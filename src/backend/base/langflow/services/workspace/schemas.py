@@ -206,7 +206,7 @@ class WorkspaceMemoryExportResponse(WorkspaceReadSchema):
 
 
 class WorkspaceRunMemoryResponse(WorkspaceReadSchema):
-    items: list[WorkspaceMemoryEntryRead] = Field(default_factory=list)
+    items: list[WorkspaceMemoryLedgerEntryRead] = Field(default_factory=list)
 
 
 class WorkspaceOpsMetricRead(WorkspaceReadSchema):
@@ -217,10 +217,6 @@ class WorkspaceOpsMetricRead(WorkspaceReadSchema):
     unit: str | None = None
     status: str | None = None
     recorded_at: datetime.datetime
-
-
-class WorkspaceRunOpsResponse(WorkspaceReadSchema):
-    items: list[WorkspaceOpsMetricRead] = Field(default_factory=list)
 
 
 class WorkspaceOpsEvalMetric(WorkspaceReadSchema):
@@ -248,6 +244,15 @@ class WorkspaceRegressionWatch(WorkspaceReadSchema):
     open_count: int = 0
     label: str = "open vs last release"
     trend_points: list[float] = Field(default_factory=list)
+
+
+class WorkspaceRunOpsResponse(WorkspaceReadSchema):
+    items: list[WorkspaceOpsMetricRead] = Field(default_factory=list)
+    ops_eval_metrics: list[WorkspaceOpsEvalMetric] = Field(default_factory=list)
+    ops_signals: list[WorkspaceOpsSignal] = Field(default_factory=list)
+    latency_samples: list[WorkspaceLatencySample] = Field(default_factory=list)
+    regression_watch: WorkspaceRegressionWatch = Field(default_factory=WorkspaceRegressionWatch)
+    computed_at: datetime.datetime | None = None
 
 
 class WorkspaceOpsResponse(WorkspaceReadSchema):
@@ -600,7 +605,7 @@ class WorkspaceRunExport(WorkspaceReadSchema):
 class WorkspaceRunMemoryExportResponse(WorkspaceReadSchema):
     run_id: uuid.UUID
     format: Literal["json"] = "json"
-    memory: list[WorkspaceRunExportMemoryEntry] = Field(default_factory=list)
+    memory: list[WorkspaceMemoryLedgerEntryRead] = Field(default_factory=list)
 
 
 class WorkspaceErrorResponse(WorkspaceReadSchema):

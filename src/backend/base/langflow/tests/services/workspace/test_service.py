@@ -18,6 +18,7 @@ from langflow.services.database.models.workspace import (
     WorkspaceGuardrailCheck,
     WorkspaceGuardrailEvent,
     WorkspaceMemoryEntry,
+    WorkspaceOpsMetric,
     WorkspaceRun,
     WorkspaceRunEvent,
     WorkspaceToolChoice,
@@ -504,11 +505,236 @@ async def test_rollback_memory_entry_appends_rollback_record_without_mutating_so
     assert rollback_entry.key == source_entry.key
     assert rollback_entry.value == source_entry.value
     assert rollback_entry.metadata_json == {"source_memory_entry_id": str(source_entry.id)}
-    assert event.event_type == "memory.rolled_back"
+    assert event.event_type == "memory.rollback.created"
     assert event.payload_json == {
         "memory_entry_id": str(source_entry.id),
         "rollback_entry_id": str(rollback_entry.id),
+        "reason": f"Rollback of memory entry {source_entry.id}",
     }
+
+
+@pytest.mark.asyncio
+async def test_get_run_memory_returns_ordered_redacted_ledger_rows(db: AsyncSession, user: User, flow: Flow) -> None:
+    run = await _create_run(db, flow_id=flow.id, created_by=user.id, title="Run")
+    older = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    newer = datetime(2026, 1, 2, tzinfo=timezone.utc)
+    entries = [
+        WorkspaceMemoryEntry(
+            run_id=run.id,
+            scope="user",
+            key="preferred_currency",
+            value="USD",
+            operation="write",
+            rollback_allowed=True,
+            reason="user stated",
+            created_at=newer,
+        ),
+        WorkspaceMemoryEntry(
+            run_id=run.id,
+            scope="user",
+            key="api_key",
+            value="secret-value",
+            operation="write",
+            rollback_allowed=False,
+            metadata_json={"sensitive": True},
+            created_at=older,
+        ),
+    ]
+    db.add_all(entries)
+    await db.commit()
+
+    response = await WorkspaceRunService.get_run_memory(db, user, run.id)
+
+    assert [item.key for item in response.items] == ["api_key", "preferred_currency"]
+    assert response.items[0].value is None
+    assert response.items[0].redacted_value == "[REDACTED]"
+    assert response.items[1].value == "USD"
+    assert response.items[1].redacted_value is None
+
+
+@pytest.mark.asyncio
+async def test_rollback_memory_entry_rejects_not_allowed_entry(db: AsyncSession, user: User, flow: Flow) -> None:
+    run = await _create_run(db, flow_id=flow.id, created_by=user.id, title="Run")
+    source_entry = WorkspaceMemoryEntry(
+        run_id=run.id,
+        scope="user",
+        key="region",
+        value="west",
+        operation="write",
+        rollback_allowed=False,
+    )
+    db.add(source_entry)
+    await db.commit()
+    await db.refresh(source_entry)
+
+    with pytest.raises(HTTPException) as exc_info:
+        await WorkspaceRunService.rollback_memory_entry(db, user, run.id, source_entry.id)
+
+    assert exc_info.value.status_code == 400
+    rollback_count = len(
+        (await db.exec(select(WorkspaceMemoryEntry).where(WorkspaceMemoryEntry.run_id == run.id))).all()
+    )
+    assert rollback_count == 1
+
+
+@pytest.mark.asyncio
+async def test_rollback_memory_entry_hides_entries_from_other_runs(db: AsyncSession, user: User, flow: Flow) -> None:
+    run = await _create_run(db, flow_id=flow.id, created_by=user.id, title="Run")
+    other_run = await _create_run(db, flow_id=flow.id, created_by=user.id, title="Other run")
+    other_entry = WorkspaceMemoryEntry(
+        run_id=other_run.id,
+        scope="user",
+        key="region",
+        value="west",
+        operation="write",
+        rollback_allowed=True,
+    )
+    db.add(other_entry)
+    await db.commit()
+    await db.refresh(other_entry)
+
+    await _assert_not_found(WorkspaceRunService.rollback_memory_entry(db, user, run.id, other_entry.id))
+
+
+@pytest.mark.asyncio
+async def test_rollback_memory_entry_enforces_tenant_scope_permission(db: AsyncSession, user: User, flow: Flow) -> None:
+    object.__setattr__(user, "tenant_id", "tenant-denied")
+    run = await _create_run(
+        db,
+        flow_id=flow.id,
+        created_by=user.id,
+        title="Run",
+        tenant_id="tenant-allowed",
+    )
+    entry = WorkspaceMemoryEntry(
+        run_id=run.id,
+        scope="tenant",
+        key="shared_region",
+        value="west",
+        operation="write",
+        rollback_allowed=True,
+    )
+    db.add(entry)
+    await db.commit()
+    await db.refresh(entry)
+
+    with pytest.raises(HTTPException) as exc_info:
+        await WorkspaceRunService.rollback_memory_entry(db, user, run.id, entry.id)
+
+    assert exc_info.value.status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_export_run_memory_sanitizes_and_audits(db: AsyncSession, user: User, flow: Flow) -> None:
+    run = await _create_run(
+        db,
+        flow_id=flow.id,
+        created_by=user.id,
+        title="Run",
+        metadata_json={"allow_memory_export": True},
+    )
+    entry = WorkspaceMemoryEntry(
+        run_id=run.id,
+        scope="user",
+        key="preferred_currency",
+        value="USD",
+        operation="write",
+        rollback_allowed=True,
+        metadata_json={"raw_tool_input": "secret"},
+    )
+    db.add(entry)
+    await db.commit()
+
+    response = await WorkspaceRunService.export_run_memory(db, user, run.id)
+    event = (await db.exec(select(WorkspaceRunEvent).where(WorkspaceRunEvent.run_id == run.id))).one()
+
+    assert response.run_id == run.id
+    assert response.memory[0].value == "USD"
+    assert event.event_type == "memory.exported"
+    assert event.payload_json == {"format": "json", "entry_count": 1, "sanitized": True}
+
+
+@pytest.mark.asyncio
+async def test_export_run_memory_rejects_unsupported_format(db: AsyncSession, user: User, flow: Flow) -> None:
+    run = await _create_run(
+        db,
+        flow_id=flow.id,
+        created_by=user.id,
+        title="Run",
+        metadata_json={"allow_memory_export": True},
+    )
+
+    with pytest.raises(HTTPException) as exc_info:
+        await WorkspaceRunService.export_run_memory(db, user, run.id, "csv")
+
+    assert exc_info.value.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_get_run_ops_maps_persisted_metrics_without_inferring_status(
+    db: AsyncSession, user: User, flow: Flow
+) -> None:
+    run = await _create_run(db, flow_id=flow.id, created_by=user.id, title="Run")
+    first = datetime(2026, 1, 1, 14, 22, 8, tzinfo=timezone.utc)
+    second = datetime(2026, 1, 1, 14, 22, 9, tzinfo=timezone.utc)
+    metrics = [
+        WorkspaceOpsMetric(
+            run_id=run.id,
+            name="answer.faithfulness",
+            value=0.94,
+            status="frontend-custom-tone",
+            recorded_at=first,
+            metadata_json={"type": "eval", "threshold": 0.85},
+        ),
+        WorkspaceOpsMetric(
+            run_id=run.id,
+            name="loop_detector",
+            value=0,
+            status="ignored-for-tone",
+            recorded_at=first,
+            metadata_json={"type": "signal", "label": "Loop detector", "displayValue": "quiet", "tone": "success"},
+        ),
+        WorkspaceOpsMetric(run_id=run.id, name="latency_p50_ms", value=210, recorded_at=first),
+        WorkspaceOpsMetric(run_id=run.id, name="latency_p95_ms", value=370, recorded_at=first),
+        WorkspaceOpsMetric(
+            run_id=run.id,
+            name="regression_open_count",
+            value=3,
+            recorded_at=second,
+            metadata_json={"trendPoints": [34, 21, 13]},
+        ),
+    ]
+    db.add_all(metrics)
+    await db.commit()
+
+    response = await WorkspaceRunService.get_run_ops(db, user, run.id)
+
+    assert len(response.items) == 5
+    assert response.ops_eval_metrics[0].status == "frontend-custom-tone"
+    assert response.ops_eval_metrics[0].score == 0.94
+    assert response.ops_eval_metrics[0].threshold == 0.85
+    assert response.ops_signals[0].label == "Loop detector"
+    assert response.ops_signals[0].value == "quiet"
+    assert response.ops_signals[0].tone == "success"
+    assert response.latency_samples[0].p50_ms == 210
+    assert response.latency_samples[0].p95_ms == 370
+    assert response.regression_watch.open_count == 3
+    assert response.regression_watch.trend_points == [34, 21, 13]
+    assert response.computed_at == second
+
+
+@pytest.mark.asyncio
+async def test_get_run_ops_returns_empty_arrays_without_metrics(db: AsyncSession, user: User, flow: Flow) -> None:
+    run = await _create_run(db, flow_id=flow.id, created_by=user.id, title="Run")
+
+    response = await WorkspaceRunService.get_run_ops(db, user, run.id)
+
+    assert response.items == []
+    assert response.ops_eval_metrics == []
+    assert response.ops_signals == []
+    assert response.latency_samples == []
+    assert response.regression_watch.open_count == 0
+    assert response.computed_at is None
 
 
 @pytest.mark.asyncio
