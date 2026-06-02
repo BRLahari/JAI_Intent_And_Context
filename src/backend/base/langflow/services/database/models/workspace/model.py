@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 from typing import Any
 from uuid import UUID, uuid4
 
-from sqlalchemy import DateTime, Index
+from sqlalchemy import Boolean, DateTime, Index, String
 from sqlalchemy import Enum as SQLEnum
 from sqlmodel import JSON, Column, Field, SQLModel, Text
 
@@ -193,14 +193,26 @@ class WorkspaceApprovalRequest(SQLModel, table=True):  # type: ignore[call-arg]
 
 class WorkspaceMemoryEntry(SQLModel, table=True):  # type: ignore[call-arg]
     __tablename__ = "workspace_memory_entry"
+    __table_args__ = (
+        Index("ix_workspace_memory_entry_run_operation_created_at", "run_id", "operation", "created_at"),
+        Index("ix_workspace_memory_entry_rolled_back_entry_id", "rolled_back_entry_id"),
+    )
 
     id: UUID = Field(default_factory=uuid4, primary_key=True)
     run_id: UUID = Field(index=True, nullable=False)
     scope: str = Field(nullable=False, index=True)
     key: str = Field(nullable=False)
     value: str = Field(sa_column=Column(Text, nullable=False))
+    operation: str = Field(default="write", sa_column=Column(String, nullable=False, server_default="write"))
+    rollback_allowed: bool = Field(
+        default=False,
+        sa_column=Column(Boolean, nullable=False, server_default="false"),
+    )
+    trace_event_id: UUID | None = Field(default=None, nullable=True)
+    rolled_back_entry_id: UUID | None = Field(default=None, nullable=True)
     reason: str | None = Field(default=None, sa_column=Column(Text, nullable=True))
     expires_at: datetime | None = Field(default=None, sa_column=Column(DateTime(timezone=True), nullable=True))
+    metadata_json: dict[str, Any] | None = Field(default=None, sa_column=Column(JSON, nullable=True))
     created_at: datetime = Field(default_factory=_utc_now, sa_column=Column(DateTime(timezone=True), nullable=False))
 
 

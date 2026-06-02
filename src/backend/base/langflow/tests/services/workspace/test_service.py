@@ -456,6 +456,62 @@ async def test_branch_run_copies_requested_scopes_with_sanitized_metadata_and_au
 
 
 @pytest.mark.asyncio
+async def test_rollback_memory_entry_appends_rollback_record_without_mutating_source(
+    db: AsyncSession, user: User, flow: Flow
+) -> None:
+    run = await _create_run(db, flow_id=flow.id, created_by=user.id, title="Run")
+    trace_event_id = uuid4()
+    source_entry = WorkspaceMemoryEntry(
+        run_id=run.id,
+        scope="team",
+        key="region",
+        value="west",
+        operation="write",
+        rollback_allowed=True,
+        trace_event_id=trace_event_id,
+        reason="selected",
+        metadata_json={"source": "user"},
+    )
+    db.add(source_entry)
+    await db.commit()
+    await db.refresh(source_entry)
+
+    response = await WorkspaceRunService.rollback_memory_entry(db, user, run.id, source_entry.id)
+
+    entries = (
+        await db.exec(
+            select(WorkspaceMemoryEntry)
+            .where(WorkspaceMemoryEntry.run_id == run.id)
+            .order_by(WorkspaceMemoryEntry.created_at, WorkspaceMemoryEntry.id)
+        )
+    ).all()
+    event = (await db.exec(select(WorkspaceRunEvent).where(WorkspaceRunEvent.run_id == run.id))).one()
+
+    assert response.run_id == run.id
+    assert response.memory_entry_id == source_entry.id
+    assert response.rolled_back is True
+    assert len(entries) == 2
+    assert entries[0].id == source_entry.id
+    assert entries[0].operation == "write"
+    assert entries[0].rollback_allowed is True
+    assert entries[0].metadata_json == {"source": "user"}
+    rollback_entry = entries[1]
+    assert rollback_entry.operation == "rollback"
+    assert rollback_entry.rollback_allowed is False
+    assert rollback_entry.trace_event_id == trace_event_id
+    assert rollback_entry.rolled_back_entry_id == source_entry.id
+    assert rollback_entry.scope == source_entry.scope
+    assert rollback_entry.key == source_entry.key
+    assert rollback_entry.value == source_entry.value
+    assert rollback_entry.metadata_json == {"source_memory_entry_id": str(source_entry.id)}
+    assert event.event_type == "memory.rolled_back"
+    assert event.payload_json == {
+        "memory_entry_id": str(source_entry.id),
+        "rollback_entry_id": str(rollback_entry.id),
+    }
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("flag", "helper_name"),
     [
