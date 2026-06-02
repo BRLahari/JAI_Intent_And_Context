@@ -94,6 +94,11 @@ def _drop_table(table_name: str, conn) -> None:
 def upgrade() -> None:
     conn = op.get_bind()
 
+    # Earlier phase migrations are additive and intentionally no-op when the
+    # base workspace tables are absent. This consolidation migration creates
+    # the final first-release table shape for fresh databases, while the
+    # trailing index pass below also repairs indexes on pre-existing dev/test
+    # tables that may have been created outside Alembic.
     if not migration.table_exists("workspace_run", conn):
         op.create_table(
             "workspace_run",
@@ -270,6 +275,10 @@ def upgrade() -> None:
             sa.PrimaryKeyConstraint("id"),
         )
         _create_indexes("workspace_ops_metric", conn)
+
+    for table_name in _TABLE_INDEXES:
+        if migration.table_exists(table_name, conn):
+            _create_indexes(table_name, conn)
 
 
 def downgrade() -> None:
