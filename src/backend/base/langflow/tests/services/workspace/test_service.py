@@ -1755,7 +1755,21 @@ async def test_stream_run_events_redacts_sensitive_payloads(db: AsyncSession, us
         title="Secret stream",
         status=WorkspaceRunStatus.RUNNING,
     )
-    run.metadata_json = {"api_key": "sk-test", "nested": {"safe": "value"}}
+    run.metadata_json = {
+        "scope_locked": True,
+        "scopeLocked": True,
+        "pinned": True,
+        "api_key": "sk-test",
+        "credentials": {"username": "ada", "password": "pw-test"},
+        "privatePrompt": "private instructions",
+        "hiddenReasoning": "chain of thought",
+        "rawToolPayload": {"query": "secret"},
+        "prompt": "raw prompt metadata",
+        "output": "raw output metadata",
+        "rawPromptMetadata": {"messages": ["private prompt"]},
+        "rawOutputMetadata": {"text": "private output"},
+        "nested": {"safe": "value", "secret": "nested-secret"},
+    }
     event = WorkspaceRunEvent(
         run_id=run.id,
         sequence=1,
@@ -1775,7 +1789,12 @@ async def test_stream_run_events_redacts_sensitive_payloads(db: AsyncSession, us
     run_created = json.loads((await anext(generator))["data"])
     message_created = json.loads((await anext(generator))["data"])
 
-    assert run_created["payload"]["metadata"]["api_key"] == "[REDACTED]"
+    assert run_created["payload"]["metadata"] == {
+        "scope_locked": True,
+        "scopeLocked": True,
+        "pinned": True,
+        "nested": {"safe": "value"},
+    }
     event_payload = message_created["payload"]["payload"]
     assert event_payload["token"] == "[REDACTED]"  # noqa: S105
     assert event_payload["nested"]["raw_tool_input"] == "[REDACTED]"

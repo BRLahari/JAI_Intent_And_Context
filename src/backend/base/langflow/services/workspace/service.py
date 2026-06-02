@@ -2611,7 +2611,9 @@ class WorkspaceRunService:
                 "started_at": _utc_isoformat(run.started_at) if run.started_at else None,
                 "completed_at": _utc_isoformat(run.completed_at) if run.completed_at else None,
                 "failed_at": _utc_isoformat(run.failed_at) if run.failed_at else None,
-                "metadata": run.metadata_json or {},
+                "metadata": WorkspaceRunService._sanitize_public_metadata(
+                    redact_workspace_event_payload(run.metadata_json or {})
+                ),
             },
         }
 
@@ -2744,6 +2746,8 @@ class WorkspaceRunService:
             "prompts",
             "raw",
             "rawpayload",
+            "rawpromptmetadata",
+            "rawoutputmetadata",
             "reasoning",
             "secret",
             "secrets",
