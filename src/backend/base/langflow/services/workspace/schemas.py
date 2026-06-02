@@ -561,19 +561,8 @@ class WorkspaceRunExportEvidence(WorkspaceReadSchema):
     freshness: str | None = None
 
 
-class WorkspaceRunExportMemoryEntry(WorkspaceReadSchema):
-    id: uuid.UUID
-    scope: str
-    key: str
-    value: str
-    operation: str = "write"
-    rollback_allowed: bool = False
-    trace_event_id: uuid.UUID | None = None
-    rolled_back_entry_id: uuid.UUID | None = None
-    reason: str | None = None
-    expires_at: datetime.datetime | None = None
-    metadata_json: dict[str, Any] | None = None
-    created_at: datetime.datetime
+class WorkspaceRunExportMemoryEntry(WorkspaceMemoryLedgerEntryRead):
+    """Safe memory-ledger row included in a full workspace run export."""
 
 
 class WorkspaceRunExportOpsMetric(WorkspaceReadSchema):

@@ -570,19 +570,30 @@ class WorkspaceRunService:
 
     @staticmethod
     def _parse_status_filter(status: str | None) -> list[WorkspaceRunStatus]:
-        """Parse a comma-separated status filter into WorkspaceRunStatus values."""
+        """Parse comma-separated enum statuses and frontend aliases into run statuses."""
         if not status:
             return []
+        aliases = {
+            "active": [WorkspaceRunStatus.RUNNING],
+            "pending": [WorkspaceRunStatus.PENDING, WorkspaceRunStatus.BLOCKED],
+            "failed": [WorkspaceRunStatus.FAILED],
+        }
         statuses: list[WorkspaceRunStatus] = []
         invalid: list[str] = []
         for raw_value in status.split(","):
-            value = raw_value.strip().upper()
+            value = raw_value.strip()
             if not value:
                 continue
+            normalized_value = value.lower()
+            if normalized_value == "all":
+                return []
+            if normalized_value in aliases:
+                statuses.extend(aliases[normalized_value])
+                continue
             try:
-                statuses.append(WorkspaceRunStatus(value))
+                statuses.append(WorkspaceRunStatus(value.upper()))
             except ValueError:
-                invalid.append(raw_value.strip())
+                invalid.append(value)
         if invalid:
             allowed = ", ".join(member.value for member in WorkspaceRunStatus)
             raise HTTPException(
@@ -1725,21 +1736,11 @@ class WorkspaceRunService:
         )
 
     @staticmethod
-    def _build_export_memory_entry(entry: WorkspaceMemoryEntry) -> WorkspaceRunExportMemoryEntry:
-        return WorkspaceRunExportMemoryEntry(
-            id=entry.id,
-            scope=entry.scope,
-            key=entry.key,
-            value=str(WorkspaceRunService._sanitize_public_metadata(entry.value)),
-            operation=entry.operation,
-            rollback_allowed=entry.rollback_allowed,
-            trace_event_id=entry.trace_event_id,
-            rolled_back_entry_id=entry.rolled_back_entry_id,
-            reason=entry.reason,
-            expires_at=entry.expires_at,
-            metadata_json=WorkspaceRunService._sanitize_public_metadata(entry.metadata_json),
-            created_at=entry.created_at,
-        )
+    def _build_export_memory_entry(
+        current_user: User, run: WorkspaceRun, entry: WorkspaceMemoryEntry
+    ) -> WorkspaceRunExportMemoryEntry:
+        ledger_entry = WorkspaceRunService._build_memory_ledger_entry(current_user, run, entry)
+        return WorkspaceRunExportMemoryEntry.model_validate(ledger_entry.model_dump())
 
     @staticmethod
     def _build_export_ops_metric(metric: WorkspaceOpsMetric) -> WorkspaceRunExportOpsMetric:
@@ -2132,7 +2133,9 @@ class WorkspaceRunService:
             ).all()
             for entry in memory_rows:
                 WorkspaceRunService._require_memory_entry_export_access(current_user, run, entry)
-            export.memory = [WorkspaceRunService._build_export_memory_entry(entry) for entry in memory_rows]
+            export.memory = [
+                WorkspaceRunService._build_export_memory_entry(current_user, run, entry) for entry in memory_rows
+            ]
             included_sections.append("memory")
 
         if include_ops and WorkspaceRunService._can_export_ops(current_user, run):
@@ -2608,7 +2611,9 @@ class WorkspaceRunService:
                 "started_at": _utc_isoformat(run.started_at) if run.started_at else None,
                 "completed_at": _utc_isoformat(run.completed_at) if run.completed_at else None,
                 "failed_at": _utc_isoformat(run.failed_at) if run.failed_at else None,
-                "metadata": run.metadata_json or {},
+                "metadata": WorkspaceRunService._sanitize_public_metadata(
+                    redact_workspace_event_payload(run.metadata_json or {})
+                ),
             },
         }
 
@@ -2741,6 +2746,8 @@ class WorkspaceRunService:
             "prompts",
             "raw",
             "rawpayload",
+            "rawpromptmetadata",
+            "rawoutputmetadata",
             "reasoning",
             "secret",
             "secrets",

@@ -28,6 +28,7 @@ from langflow.services.workspace.schemas import (
     WorkspaceApprovalRequestResolve,
     WorkspaceRunBranchCreate,
     WorkspaceRunCreate,
+    WorkspaceRunExport,
     WorkspaceRunStatus,
     WorkspaceRunUpdate,
     WorkspaceStageStatus,
@@ -202,6 +203,31 @@ async def test_list_runs_q_filters_by_title(db: AsyncSession, user: User, flow: 
     response = await WorkspaceRunService.list_runs(db, user, flow.id, q="research")
 
     assert [item.id for item in response.items] == [matching.id]
+
+
+@pytest.mark.parametrize(
+    ("status", "expected"),
+    [
+        (None, []),
+        ("", []),
+        ("all", []),
+        ("active", [WorkspaceRunStatus.RUNNING]),
+        ("pending", [WorkspaceRunStatus.PENDING, WorkspaceRunStatus.BLOCKED]),
+        ("failed", [WorkspaceRunStatus.FAILED]),
+        ("running, COMPLETED", [WorkspaceRunStatus.RUNNING, WorkspaceRunStatus.COMPLETED]),
+    ],
+)
+def test_parse_status_filter_supports_frontend_aliases_and_exact_statuses(
+    status: str | None, expected: list[WorkspaceRunStatus]
+) -> None:
+    assert WorkspaceRunService._parse_status_filter(status) == expected
+
+
+def test_parse_status_filter_rejects_invalid_values() -> None:
+    with pytest.raises(HTTPException) as exc_info:
+        WorkspaceRunService._parse_status_filter("not-a-status")
+
+    assert exc_info.value.status_code == 422
 
 
 @pytest.mark.asyncio
@@ -720,6 +746,145 @@ async def test_rollback_memory_entry_allows_tenant_scope_with_rollback_permissio
 
     assert response.memory_entry_id == entry.id
     assert response.scope == "tenant"
+
+
+async def _export_full_run_with_memory(db: AsyncSession, user: User, run_id: UUID) -> WorkspaceRunExport:
+    response = await WorkspaceRunService.export_run(
+        db,
+        user,
+        run_id,
+        format="json",
+        include_trace=False,
+        include_evidence=False,
+        include_memory=True,
+        include_ops=False,
+    )
+    assert isinstance(response, WorkspaceRunExport)
+    return response
+
+
+@pytest.mark.asyncio
+async def test_export_run_redacts_restricted_memory(db: AsyncSession, user: User, flow: Flow) -> None:
+    run = await _create_run(
+        db,
+        flow_id=flow.id,
+        created_by=user.id,
+        title="Run",
+        metadata_json={"allow_memory_export": True},
+    )
+    db.add(
+        WorkspaceMemoryEntry(
+            run_id=run.id,
+            scope="user",
+            key="private_note",
+            value="do not export",
+            metadata_json={"restricted": True},
+        )
+    )
+    await db.commit()
+
+    response = await _export_full_run_with_memory(db, user, run.id)
+
+    assert response.memory is not None
+    assert response.memory[0].value is None
+    assert response.memory[0].redacted_value == "[REDACTED]"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("key", ["token", "raw_tool_payload"])
+async def test_export_run_redacts_sensitive_memory_keys(db: AsyncSession, user: User, flow: Flow, key: str) -> None:
+    run = await _create_run(
+        db,
+        flow_id=flow.id,
+        created_by=user.id,
+        title="Run",
+        metadata_json={"allow_memory_export": True},
+    )
+    db.add(WorkspaceMemoryEntry(run_id=run.id, scope="user", key=key, value="do not export"))
+    await db.commit()
+
+    response = await _export_full_run_with_memory(db, user, run.id)
+
+    assert response.memory is not None
+    assert response.memory[0].value is None
+    assert response.memory[0].redacted_value == "[REDACTED]"
+
+
+@pytest.mark.asyncio
+async def test_export_run_keeps_unrestricted_memory_sanitized(db: AsyncSession, user: User, flow: Flow) -> None:
+    run = await _create_run(
+        db,
+        flow_id=flow.id,
+        created_by=user.id,
+        title="Run",
+        metadata_json={"allow_memory_export": True},
+    )
+    db.add(
+        WorkspaceMemoryEntry(
+            run_id=run.id,
+            scope="user",
+            key="preferred_currency",
+            value="USD",
+            metadata_json={"raw_tool_payload": {"token": "do not export"}},
+        )
+    )
+    await db.commit()
+
+    response = await _export_full_run_with_memory(db, user, run.id)
+
+    assert response.memory is not None
+    assert response.memory[0].value == "USD"
+    assert response.memory[0].redacted_value is None
+    assert "metadataJson" not in response.memory[0].model_dump(by_alias=True)
+
+
+@pytest.mark.asyncio
+async def test_memory_export_and_run_export_use_consistent_shapes(db: AsyncSession, user: User, flow: Flow) -> None:
+    run = await _create_run(
+        db,
+        flow_id=flow.id,
+        created_by=user.id,
+        title="Run",
+        metadata_json={"allow_memory_export": True},
+    )
+    db.add(
+        WorkspaceMemoryEntry(
+            run_id=run.id,
+            scope="user",
+            key="preferred_currency",
+            value="USD",
+            rollback_allowed=True,
+        )
+    )
+    await db.commit()
+
+    run_export = await _export_full_run_with_memory(db, user, run.id)
+    memory_export = await WorkspaceRunService.export_run_memory(db, user, run.id)
+
+    assert run_export.memory is not None
+    assert run_export.memory[0].model_dump(by_alias=True) == memory_export.memory[0].model_dump(by_alias=True)
+
+
+@pytest.mark.asyncio
+async def test_export_run_memory_section_requires_tenant_entry_export_permission(
+    db: AsyncSession, user: User, flow: Flow
+) -> None:
+    object.__setattr__(user, "tenant_id", "tenant-a")
+    run = await _create_run(
+        db,
+        flow_id=flow.id,
+        created_by=user.id,
+        title="Run",
+        tenant_id="tenant-a",
+        metadata_json={"allow_memory_export": True},
+    )
+    db.add(WorkspaceMemoryEntry(run_id=run.id, scope="tenant", key="shared_region", value="west"))
+    await db.commit()
+
+    with pytest.raises(HTTPException) as exc_info:
+        await _export_full_run_with_memory(db, user, run.id)
+
+    assert exc_info.value.status_code == 403
 
 
 @pytest.mark.asyncio
@@ -1693,7 +1858,21 @@ async def test_stream_run_events_redacts_sensitive_payloads(db: AsyncSession, us
         title="Secret stream",
         status=WorkspaceRunStatus.RUNNING,
     )
-    run.metadata_json = {"api_key": "sk-test", "nested": {"safe": "value"}}
+    run.metadata_json = {
+        "scope_locked": True,
+        "scopeLocked": True,
+        "pinned": True,
+        "api_key": "sk-test",
+        "credentials": {"username": "ada", "password": "pw-test"},
+        "privatePrompt": "private instructions",
+        "hiddenReasoning": "chain of thought",
+        "rawToolPayload": {"query": "secret"},
+        "prompt": "raw prompt metadata",
+        "output": "raw output metadata",
+        "rawPromptMetadata": {"messages": ["private prompt"]},
+        "rawOutputMetadata": {"text": "private output"},
+        "nested": {"safe": "value", "secret": "nested-secret"},
+    }
     event = WorkspaceRunEvent(
         run_id=run.id,
         sequence=1,
@@ -1713,7 +1892,12 @@ async def test_stream_run_events_redacts_sensitive_payloads(db: AsyncSession, us
     run_created = json.loads((await anext(generator))["data"])
     message_created = json.loads((await anext(generator))["data"])
 
-    assert run_created["payload"]["metadata"]["api_key"] == "[REDACTED]"
+    assert run_created["payload"]["metadata"] == {
+        "scope_locked": True,
+        "scopeLocked": True,
+        "pinned": True,
+        "nested": {"safe": "value"},
+    }
     event_payload = message_created["payload"]["payload"]
     assert event_payload["token"] == "[REDACTED]"  # noqa: S105
     assert event_payload["nested"]["raw_tool_input"] == "[REDACTED]"
