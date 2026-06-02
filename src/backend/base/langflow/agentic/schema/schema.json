@@ -2,7 +2,7 @@
     "nudges": [
       {
         "id": "welcomeNudge",
-        "display_text": "Welcome to Langflow Assistant!",
+        "display_text": "Welcome to JAI Assistant!",
         "description": "Let’s help you start building your first Langflow app.",
         "type": "route",
         "trigger": {
