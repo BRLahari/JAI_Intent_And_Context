@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING
 from uuid import UUID, uuid4
@@ -9,9 +10,9 @@ from fastapi import HTTPException
 from langflow.services.database.models.flow.model import Flow
 from langflow.services.database.models.message.model import MessageTable
 from langflow.services.database.models.user.model import User
-from langflow.services.database.models.workspace import WorkspaceRun
+from langflow.services.database.models.workspace import WorkspaceRun, WorkspaceRunEvent
 from langflow.services.workspace.schemas import WorkspaceRunCreate, WorkspaceRunStatus, WorkspaceRunUpdate
-from langflow.services.workspace.service import WorkspaceRunService
+from langflow.services.workspace.service import WorkspaceRunService, redact_workspace_event_payload
 from pydantic import ValidationError
 from sqlalchemy import event
 from sqlalchemy.ext.asyncio import create_async_engine
@@ -477,3 +478,107 @@ async def test_list_run_messages_caps_direct_service_limit(
 
     list_sql = str(captured_statements[-1].compile(compile_kwargs={"literal_binds": True}))
     assert "LIMIT 101" in list_sql
+
+
+@pytest.mark.asyncio
+async def test_stream_run_events_starts_with_run_created_and_normalizes_existing_events(
+    db: AsyncSession, user: User, flow: Flow
+) -> None:
+    run = await _create_run(
+        db,
+        flow_id=flow.id,
+        created_by=user.id,
+        title="Streamed run",
+        status=WorkspaceRunStatus.RUNNING,
+    )
+    event = WorkspaceRunEvent(
+        run_id=run.id,
+        sequence=1,
+        event_type="stage.updated",
+        actor="assistant",
+        summary="Planning started",
+        payload_json={"stage": "plan"},
+    )
+    db.add(event)
+    await db.commit()
+    await db.refresh(event)
+
+    generator = WorkspaceRunService.stream_run_events(session=db, run=run)
+    run_created = await anext(generator)
+    stage_updated = await anext(generator)
+
+    run_created_payload = json.loads(run_created["data"])
+    stage_updated_payload = json.loads(stage_updated["data"])
+
+    assert run_created["event"] == "run.created"
+    assert run_created_payload["event"] == "run.created"
+    assert run_created_payload["run_id"] == str(run.id)
+    assert run_created_payload["payload"]["title"] == "Streamed run"
+    assert stage_updated["event"] == "run.stage.updated"
+    assert stage_updated_payload["event"] == "run.stage.updated"
+    assert stage_updated_payload["run_id"] == str(run.id)
+    assert stage_updated_payload["payload"]["payload"] == {"stage": "plan"}
+
+
+@pytest.mark.asyncio
+async def test_stream_run_events_response_verifies_ownership_before_returning_response(
+    db: AsyncSession, user: User, foreign_user: User, flow: Flow
+) -> None:
+    run = await _create_run(db, flow_id=flow.id, created_by=foreign_user.id, title="Foreign run")
+
+    await _assert_not_found(WorkspaceRunService.stream_run_events_response(db, user, run.id))
+
+
+@pytest.mark.asyncio
+async def test_stream_run_events_redacts_sensitive_payloads(db: AsyncSession, user: User, flow: Flow) -> None:
+    run = await _create_run(
+        db,
+        flow_id=flow.id,
+        created_by=user.id,
+        title="Secret stream",
+        status=WorkspaceRunStatus.RUNNING,
+    )
+    run.metadata_json = {"api_key": "sk-test", "nested": {"safe": "value"}}
+    event = WorkspaceRunEvent(
+        run_id=run.id,
+        sequence=1,
+        event_type="message.created",
+        payload_json={
+            "token": "tok-test",
+            "nested": {"raw_tool_input": {"query": "secret"}, "safe": "value"},
+            "items": [{"password": "pw-test"}],
+        },
+    )
+    db.add(run)
+    db.add(event)
+    await db.commit()
+    await db.refresh(run)
+
+    generator = WorkspaceRunService.stream_run_events(session=db, run=run)
+    run_created = json.loads((await anext(generator))["data"])
+    message_created = json.loads((await anext(generator))["data"])
+
+    assert run_created["payload"]["metadata"]["api_key"] == "[REDACTED]"
+    event_payload = message_created["payload"]["payload"]
+    assert event_payload["token"] == "[REDACTED]"  # noqa: S105
+    assert event_payload["nested"]["raw_tool_input"] == "[REDACTED]"
+    assert event_payload["nested"]["safe"] == "value"
+    assert event_payload["items"][0]["password"] == "[REDACTED]"  # noqa: S105
+
+
+def test_redact_workspace_event_payload_masks_sensitive_keys_recursively() -> None:
+    payload = {
+        "safe": "value",
+        "credentials": {"username": "ada", "password": "pw"},
+        "privatePrompt": "hidden",
+        "rawToolOutput": "raw",
+        "children": [{"apiKey": "key", "note": "ok"}],
+    }
+
+    assert redact_workspace_event_payload(payload) == {
+        "safe": "value",
+        "credentials": "[REDACTED]",
+        "privatePrompt": "[REDACTED]",
+        "rawToolOutput": "[REDACTED]",
+        "children": [{"apiKey": "[REDACTED]", "note": "ok"}],
+    }

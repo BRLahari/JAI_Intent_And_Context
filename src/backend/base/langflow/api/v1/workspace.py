@@ -4,7 +4,7 @@ from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, File, Form, Query, UploadFile
-from fastapi.responses import StreamingResponse
+from sse_starlette.sse import EventSourceResponse
 
 from langflow.api.utils import CurrentActiveUser, DbSession
 from langflow.services.workspace.schemas import (
@@ -183,10 +183,6 @@ async def stream_workspace_run_events(
     session: DbSession,
     current_user: CurrentActiveUser,
     run_id: UUID,
-) -> StreamingResponse:
+) -> EventSourceResponse:
     """Stream sanitized workspace run events for a run owned by the current user."""
-    await WorkspaceRunService.verify_owned_run_access(session, current_user, run_id)
-    return StreamingResponse(
-        WorkspaceRunService.stream_run_events(session, current_user, run_id),
-        media_type="text/event-stream",
-    )
+    return await WorkspaceRunService.stream_run_events_response(session, current_user, run_id)

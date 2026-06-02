@@ -12,6 +12,7 @@ from uuid import UUID, uuid4
 from fastapi import HTTPException, UploadFile
 from sqlalchemy import func, or_
 from sqlmodel import col, select
+from sse_starlette.sse import EventSourceResponse
 
 from langflow.memory import aadd_messagetables
 from langflow.services.database.models.flow.model import Flow
@@ -74,6 +75,63 @@ _DEFAULT_MESSAGE_LIST_LIMIT = 50
 _MAX_WORKSPACE_LIST_LIMIT = 100
 _TERMINAL_RUN_STATUSES = {WorkspaceRunStatus.COMPLETED, WorkspaceRunStatus.FAILED}
 _RESUMABLE_RUN_STATUSES = {WorkspaceRunStatus.PENDING, WorkspaceRunStatus.BLOCKED}
+_SSE_REDACTED_VALUE = "[REDACTED]"
+_SUPPORTED_WORKSPACE_STREAM_EVENTS = {
+    "run.created",
+    "run.status.updated",
+    "run.stage.updated",
+    "message.created",
+    "trace.event.created",
+    "guardrail.check.updated",
+    "approval.created",
+    "approval.resolved",
+    "memory.entry.created",
+    "ops.metric.updated",
+    "run.completed",
+    "run.failed",
+}
+_WORKSPACE_STREAM_EVENT_ALIASES = {
+    "created": "run.created",
+    "run_created": "run.created",
+    "workspace.run.created": "run.created",
+    "status.updated": "run.status.updated",
+    "status.update": "run.status.updated",
+    "status_update": "run.status.updated",
+    "run.updated": "run.status.updated",
+    "stage.updated": "run.stage.updated",
+    "stage.update": "run.stage.updated",
+    "stage_update": "run.stage.updated",
+    "trace.created": "trace.event.created",
+    "trace.event": "trace.event.created",
+    "trace_event": "trace.event.created",
+    "guardrail.updated": "guardrail.check.updated",
+    "guardrail.check.update": "guardrail.check.updated",
+    "guardrail_check_updated": "guardrail.check.updated",
+    "metric.updated": "ops.metric.updated",
+    "metric.update": "ops.metric.updated",
+    "ops.updated": "ops.metric.updated",
+    "completed": "run.completed",
+    "failed": "run.failed",
+}
+_SENSITIVE_WORKSPACE_EVENT_KEY_PARTS = (
+    "secret",
+    "credential",
+    "token",
+    "apikey",
+    "password",
+    "privateprompt",
+    "hiddenprompt",
+    "reasoning",
+    "rawtoolpayload",
+    "rawtoolinput",
+    "rawtoolinputs",
+    "rawtooloutput",
+    "rawtooloutputs",
+    "toolinput",
+    "toolinputs",
+    "tooloutput",
+    "tooloutputs",
+)
 
 
 class WorkspaceRunContinuationAdapter(Protocol):
@@ -129,8 +187,66 @@ def _decode_message_cursor(cursor: str) -> tuple[datetime, UUID]:
     return timestamp, message_id
 
 
-def _serialize_sse_event(event: str, data: dict[str, Any]) -> str:
-    return f"event: {event}\ndata: {json.dumps(data, default=str, separators=(',', ':'))}\n\n"
+def _normalize_sensitive_key(key: str) -> str:
+    return "".join(character for character in key.lower() if character.isalnum())
+
+
+def _is_sensitive_workspace_event_key(key: str) -> bool:
+    normalized_key = _normalize_sensitive_key(key)
+    if any(part in normalized_key for part in _SENSITIVE_WORKSPACE_EVENT_KEY_PARTS):
+        return True
+    return (
+        "raw" in normalized_key
+        and "tool" in normalized_key
+        and any(part in normalized_key for part in ("input", "output", "payload"))
+    )
+
+
+def redact_workspace_event_payload(payload: Any) -> Any:
+    """Recursively mask sensitive workspace stream payload values."""
+    if isinstance(payload, dict):
+        return {
+            key: (
+                _SSE_REDACTED_VALUE
+                if _is_sensitive_workspace_event_key(str(key))
+                else redact_workspace_event_payload(value)
+            )
+            for key, value in payload.items()
+        }
+    if isinstance(payload, list):
+        return [redact_workspace_event_payload(item) for item in payload]
+    if isinstance(payload, tuple):
+        return [redact_workspace_event_payload(item) for item in payload]
+    return payload
+
+
+def _normalize_workspace_stream_event_name(event_name: str | None) -> str:
+    raw_event_name = (event_name or "").strip()
+    if raw_event_name in _SUPPORTED_WORKSPACE_STREAM_EVENTS:
+        return raw_event_name
+    normalized_event_name = raw_event_name.lower().replace("-", ".").replace("_", ".")
+    if normalized_event_name in _SUPPORTED_WORKSPACE_STREAM_EVENTS:
+        return normalized_event_name
+    if normalized_event_name.startswith("workspace.run."):
+        normalized_event_name = normalized_event_name.removeprefix("workspace.run.")
+        if normalized_event_name in _SUPPORTED_WORKSPACE_STREAM_EVENTS:
+            return normalized_event_name
+    return _WORKSPACE_STREAM_EVENT_ALIASES.get(normalized_event_name, "trace.event.created")
+
+
+def _workspace_sse_payload(envelope: dict[str, Any]) -> dict[str, str]:
+    redacted_envelope = redact_workspace_event_payload(envelope)
+    return {
+        "event": str(redacted_envelope["event"]),
+        "data": json.dumps(redacted_envelope, default=str, separators=(",", ":")),
+    }
+
+
+def _utc_isoformat(value: datetime | None = None) -> str:
+    timestamp = value or datetime.now(timezone.utc)
+    if timestamp.tzinfo is None:
+        timestamp = timestamp.replace(tzinfo=timezone.utc)
+    return timestamp.astimezone(timezone.utc).isoformat()
 
 
 class WorkspaceRunService:
@@ -860,24 +976,82 @@ class WorkspaceRunService:
         return WorkspaceRunService._build_attachment_read(attachment)
 
     @staticmethod
-    async def stream_run_events(
+    async def stream_run_events_response(
         session: AsyncSession,
         current_user: User,
         run_id: UUID,
-    ) -> AsyncIterator[str]:
-        """Yield sanitized server-sent events for a workspace run owned by the current user."""
-        await WorkspaceRunService._verify_run_access(session, current_user, run_id, require_run_ownership=True)
+    ) -> EventSourceResponse:
+        """Return an SSE response after verifying the user can run-access the workspace run."""
+        run = await WorkspaceRunService._verify_run_access(session, current_user, run_id, require_run_ownership=True)
+        return EventSourceResponse(
+            WorkspaceRunService.stream_run_events(session=session, run=run),
+            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        )
+
+    @staticmethod
+    async def stream_run_events(
+        session: AsyncSession,
+        run: WorkspaceRun,
+    ) -> AsyncIterator[dict[str, str]]:
+        """Yield redacted SSE envelopes for the initial run snapshot and persisted run events."""
+        yield _workspace_sse_payload(WorkspaceRunService._build_run_created_stream_envelope(run))
+
         events = (
             await session.exec(
                 select(WorkspaceRunEvent)
-                .where(WorkspaceRunEvent.run_id == run_id)
+                .where(WorkspaceRunEvent.run_id == run.id)
                 .order_by(WorkspaceRunEvent.sequence, WorkspaceRunEvent.created_at)
             )
         ).all()
         for event in events:
-            event_read = WorkspaceRunEventRead.model_validate(event, from_attributes=True)
-            yield _serialize_sse_event("workspace.run.event", event_read.model_dump(mode="json", by_alias=True))
-        yield _serialize_sse_event("workspace.run.snapshot.end", {"runId": str(run_id)})
+            yield _workspace_sse_payload(WorkspaceRunService._build_run_event_stream_envelope(event))
+
+    @staticmethod
+    def _build_run_created_stream_envelope(run: WorkspaceRun) -> dict[str, Any]:
+        return {
+            "event": "run.created",
+            "run_id": str(run.id),
+            "timestamp": _utc_isoformat(run.created_at),
+            "payload": {
+                "id": str(run.id),
+                "flow_id": str(run.flow_id),
+                "session_id": run.session_id,
+                "trace_id": str(run.trace_id) if run.trace_id else None,
+                "title": run.title,
+                "status": run.status.value if isinstance(run.status, WorkspaceRunStatus) else str(run.status),
+                "tenant_id": run.tenant_id,
+                "environment": run.environment,
+                "scope": run.scope,
+                "created_by": str(run.created_by) if run.created_by else None,
+                "parent_run_id": str(run.parent_run_id) if run.parent_run_id else None,
+                "created_at": _utc_isoformat(run.created_at),
+                "updated_at": _utc_isoformat(run.updated_at),
+                "started_at": _utc_isoformat(run.started_at) if run.started_at else None,
+                "completed_at": _utc_isoformat(run.completed_at) if run.completed_at else None,
+                "failed_at": _utc_isoformat(run.failed_at) if run.failed_at else None,
+                "metadata": run.metadata_json or {},
+            },
+        }
+
+    @staticmethod
+    def _build_run_event_stream_envelope(event: WorkspaceRunEvent) -> dict[str, Any]:
+        normalized_event = _normalize_workspace_stream_event_name(event.event_type)
+        payload = {
+            "id": str(event.id),
+            "sequence": event.sequence,
+            "event_type": event.event_type,
+            "actor": event.actor,
+            "summary": event.summary,
+            "payload": event.payload_json or {},
+        }
+        if normalized_event == "trace.event.created" and event.event_type not in _SUPPORTED_WORKSPACE_STREAM_EVENTS:
+            payload["original_event"] = event.event_type
+        return {
+            "event": normalized_event,
+            "run_id": str(event.run_id),
+            "timestamp": _utc_isoformat(event.created_at),
+            "payload": payload,
+        }
 
     @staticmethod
     def _format_run_display_id(run_id: UUID) -> str:

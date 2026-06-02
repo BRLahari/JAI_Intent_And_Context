@@ -6,6 +6,7 @@ from uuid import uuid4
 
 import pytest
 from fastapi import FastAPI
+from fastapi.responses import Response
 from fastapi.testclient import TestClient
 from langflow.api.v1.workspace import router as workspace_router
 from langflow.services.auth.utils import get_current_active_user
@@ -54,3 +55,24 @@ def test_list_workspace_runs_preserves_comma_separated_status_filter(
     assert response.status_code == 200
     assert response.json() == {"items": [], "nextCursor": None}
     assert captured_status["value"] == "RUNNING,COMPLETED"
+
+
+def test_stream_workspace_run_events_routes_to_service(
+    workspace_client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run_id = uuid4()
+    called: dict[str, object] = {}
+
+    async def fake_stream_run_events_response(session, current_user, route_run_id):
+        called["session"] = session
+        called["current_user"] = current_user
+        called["run_id"] = route_run_id
+        return Response("", media_type="text/event-stream")
+
+    monkeypatch.setattr(WorkspaceRunService, "stream_run_events_response", fake_stream_run_events_response)
+
+    response = workspace_client.get(f"/workspace/runs/{run_id}/events/stream")
+
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/event-stream")
+    assert called["run_id"] == run_id
