@@ -103,7 +103,7 @@ def test_workspace_run_read_handlers_route_to_service(
         workspace_client.get(f"/workspace/runs/{run_id}/trace/summary"),
         workspace_client.get(f"/workspace/runs/{run_id}/guardrails"),
         workspace_client.get(f"/workspace/runs/{run_id}/evidence"),
-        workspace_client.get(f"/workspace/flows/{flow_id}/evidence-scopes?tenant_id=tenant-1"),
+        workspace_client.get(f"/workspace/evidence-scopes?flow_id={flow_id}&tenant_id=tenant-1"),
     ]
 
     assert [response.status_code for response in responses] == [200, 200, 200, 200, 200, 200]
