@@ -246,12 +246,9 @@ class WorkspaceRunMessageCreateResponse(WorkspaceRunMessageRead):
 
 class WorkspaceRunAttachmentRead(WorkspaceReadSchema):
     id: uuid.UUID
-    run_id: uuid.UUID
-    name: str
-    content_type: str | None = None
-    uri: str | None = None
-    purpose: str | None = None
-    evidence_scope_id: uuid.UUID | None = None
+    filename: str
+    mime_type: str | None = None
+    size_bytes: int
     created_at: datetime.datetime
 
 
