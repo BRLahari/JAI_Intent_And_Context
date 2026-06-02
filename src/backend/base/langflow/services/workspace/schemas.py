@@ -5,7 +5,7 @@ from __future__ import annotations
 import datetime
 import uuid
 from enum import Enum
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, model_validator
 from pydantic.alias_generators import to_camel
@@ -142,6 +142,12 @@ class WorkspaceApprovalRequestRead(WorkspaceReadSchema):
     recommended_action: str | None = None
     created_at: datetime.datetime
     resolved_at: datetime.datetime | None = None
+    resolved_by: uuid.UUID | None = None
+    resolution_comment: str | None = None
+
+
+class WorkspaceApprovalRequestListResponse(WorkspaceReadSchema):
+    items: list[WorkspaceApprovalRequestRead] = Field(default_factory=list)
 
 
 class WorkspaceMemoryEntryRead(WorkspaceReadSchema):
@@ -358,6 +364,11 @@ class WorkspaceRunUpdate(WorkspaceWriteSchema):
     scope_locked: bool | None = None
     pinned: bool | None = None
     metadata: dict[str, Any] | None = None
+
+
+class WorkspaceApprovalRequestResolve(WorkspaceWriteSchema):
+    action: Literal["approve", "deny", "review"]
+    comment: str | None = Field(default=None, max_length=10_000)
 
 
 class WorkspaceRunMessageCreate(WorkspaceWriteSchema):

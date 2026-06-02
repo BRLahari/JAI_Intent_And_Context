@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import datetime, timezone
 from types import SimpleNamespace
 from urllib.parse import urlencode
 from uuid import uuid4
@@ -10,7 +11,11 @@ from fastapi.responses import Response
 from fastapi.testclient import TestClient
 from langflow.api.v1.workspace import router as workspace_router
 from langflow.services.auth.utils import get_current_active_user
-from langflow.services.workspace.schemas import WorkspaceRunListResponse
+from langflow.services.workspace.schemas import (
+    WorkspaceApprovalRequestListResponse,
+    WorkspaceApprovalRequestRead,
+    WorkspaceRunListResponse,
+)
 from langflow.services.workspace.service import WorkspaceRunService
 from lfx.services.deps import injectable_session_scope
 
@@ -150,3 +155,49 @@ def test_stream_workspace_run_events_routes_to_service(
     assert response.status_code == 200
     assert response.headers["content-type"].startswith("text/event-stream")
     assert called["run_id"] == run_id
+
+
+def test_workspace_approval_handlers_route_to_service(
+    workspace_client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run_id = uuid4()
+    approval_id = uuid4()
+    now = datetime.now(timezone.utc)
+    called: list[tuple[str, object]] = []
+
+    async def fake_list_run_approvals(_session, _current_user, route_run_id):
+        called.append(("list", route_run_id))
+        return WorkspaceApprovalRequestListResponse(items=[])
+
+    async def fake_resolve_approval(_session, current_user, route_approval_id, payload):
+        called.append(("resolve", (route_approval_id, payload.action, payload.comment)))
+        return WorkspaceApprovalRequestRead(
+            id=route_approval_id,
+            run_id=run_id,
+            title="Approval",
+            status="APPROVED",
+            created_at=now,
+            resolved_at=now,
+            resolved_by=current_user.id,
+            resolution_comment=payload.comment,
+        )
+
+    monkeypatch.setattr(WorkspaceRunService, "list_run_approvals", fake_list_run_approvals)
+    monkeypatch.setattr(WorkspaceRunService, "resolve_approval", fake_resolve_approval)
+
+    list_response = workspace_client.get(f"/workspace/runs/{run_id}/approvals")
+    resolve_response = workspace_client.post(
+        f"/workspace/approvals/{approval_id}/resolve", json={"action": "approve", "comment": "Looks good"}
+    )
+
+    assert list_response.status_code == 200
+    assert list_response.json() == {"items": []}
+    assert resolve_response.status_code == 200
+    assert resolve_response.json()["resolvedBy"] is not None
+    assert called == [("list", run_id), ("resolve", (approval_id, "approve", "Looks good"))]
+
+
+def test_resolve_workspace_approval_rejects_invalid_action(workspace_client: TestClient) -> None:
+    response = workspace_client.post(f"/workspace/approvals/{uuid4()}/resolve", json={"action": "skip"})
+
+    assert response.status_code == 422
