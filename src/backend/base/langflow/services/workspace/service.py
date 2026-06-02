@@ -43,6 +43,7 @@ from langflow.services.workspace.schemas import (
     WorkspaceGuardrailCheckRead,
     WorkspaceGuardrailEventRead,
     WorkspaceMemoryEntryRead,
+    WorkspaceMemoryRollbackRequest,
     WorkspaceMemoryRollbackResponse,
     WorkspaceMessageSummary,
     WorkspaceOpsMetricRead,
@@ -1774,7 +1775,11 @@ class WorkspaceRunService:
 
     @staticmethod
     async def rollback_memory_entry(
-        session: AsyncSession, current_user: User, run_id: UUID, memory_entry_id: UUID
+        session: AsyncSession,
+        current_user: User,
+        run_id: UUID,
+        memory_entry_id: UUID,
+        payload: WorkspaceMemoryRollbackRequest | None = None,
     ) -> WorkspaceMemoryRollbackResponse:
         """Append a rollback record for a workspace memory entry owned by the current user."""
         run = await WorkspaceRunService.verify_owned_run_access(session, current_user, run_id)
@@ -1797,7 +1802,7 @@ class WorkspaceRunService:
             rollback_allowed=False,
             trace_event_id=entry.trace_event_id,
             rolled_back_entry_id=entry.id,
-            reason=f"Rollback of memory entry {entry.id}",
+            reason=payload.reason if payload is not None else f"Rollback of memory entry {entry.id}",
             expires_at=entry.expires_at,
             metadata_json={"source_memory_entry_id": str(entry.id)},
         )
@@ -1815,7 +1820,22 @@ class WorkspaceRunService:
             )
         )
         await session.commit()
-        return WorkspaceMemoryRollbackResponse(run_id=run.id, memory_entry_id=memory_entry_id)
+        await session.refresh(rollback_entry)
+        return WorkspaceMemoryRollbackResponse(
+            id=rollback_entry.id,
+            run_id=run.id,
+            memory_entry_id=memory_entry_id,
+            scope=rollback_entry.scope,
+            operation=rollback_entry.operation,
+            key=rollback_entry.key,
+            value=None,
+            redacted_value=_SSE_REDACTED_VALUE,
+            reason=rollback_entry.reason,
+            expires_at=rollback_entry.expires_at,
+            rollback_allowed=rollback_entry.rollback_allowed,
+            created_at=rollback_entry.created_at,
+            trace_event_id=rollback_entry.trace_event_id,
+        )
 
     @staticmethod
     async def export_run_memory(

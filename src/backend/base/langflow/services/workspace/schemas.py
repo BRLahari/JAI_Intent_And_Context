@@ -164,14 +164,49 @@ class WorkspaceMemoryEntryRead(WorkspaceReadSchema):
     created_at: datetime.datetime
 
 
+class WorkspaceMemoryLedgerEntryRead(WorkspaceReadSchema):
+    """Frontend Phase 6 memory-ledger row with camelCase and legacy expiry aliases."""
+
+    id: uuid.UUID
+    scope: str
+    operation: str
+    key: str
+    value: str | None = None
+    redacted_value: str | None = None
+    reason: str | None = None
+    expires_at: datetime.datetime | None = Field(default=None, alias="expiry")
+    rollback_allowed: bool = False
+    created_at: datetime.datetime
+    trace_event_id: uuid.UUID | None = None
+
+
+class WorkspaceMemoryLedgerResponse(WorkspaceReadSchema):
+    items: list[WorkspaceMemoryLedgerEntryRead] = Field(default_factory=list)
+
+
+class WorkspaceMemoryRollbackResponse(WorkspaceMemoryLedgerEntryRead):
+    """Ledger row created by a Phase 6 memory rollback operation."""
+
+    run_id: uuid.UUID | None = None
+    memory_entry_id: uuid.UUID | None = None
+    rolled_back: bool = True
+
+
+class WorkspaceMemoryExportMetadata(WorkspaceReadSchema):
+    generated_at: datetime.datetime
+    format: Literal["json"] = "json"
+    entry_count: int = 0
+    sanitized: bool = True
+    included_fields: list[str] = Field(default_factory=list)
+
+
+class WorkspaceMemoryExportResponse(WorkspaceReadSchema):
+    metadata_: WorkspaceMemoryExportMetadata = Field(alias="metadata")
+    items: list[WorkspaceMemoryLedgerEntryRead] = Field(default_factory=list)
+
+
 class WorkspaceRunMemoryResponse(WorkspaceReadSchema):
     items: list[WorkspaceMemoryEntryRead] = Field(default_factory=list)
-
-
-class WorkspaceMemoryRollbackResponse(WorkspaceReadSchema):
-    run_id: uuid.UUID
-    memory_entry_id: uuid.UUID
-    rolled_back: bool = True
 
 
 class WorkspaceOpsMetricRead(WorkspaceReadSchema):
@@ -186,6 +221,40 @@ class WorkspaceOpsMetricRead(WorkspaceReadSchema):
 
 class WorkspaceRunOpsResponse(WorkspaceReadSchema):
     items: list[WorkspaceOpsMetricRead] = Field(default_factory=list)
+
+
+class WorkspaceOpsEvalMetric(WorkspaceReadSchema):
+    id: uuid.UUID | str
+    name: str
+    score: float
+    threshold: float
+    status: str
+
+
+class WorkspaceOpsSignal(WorkspaceReadSchema):
+    id: uuid.UUID | str
+    label: str
+    value: str
+    tone: Literal["default", "success", "warning"] | None = None
+
+
+class WorkspaceLatencySample(WorkspaceReadSchema):
+    timestamp: datetime.datetime | str
+    p50_ms: float
+    p95_ms: float
+
+
+class WorkspaceRegressionWatch(WorkspaceReadSchema):
+    open_count: int = 0
+    label: str = "open vs last release"
+    trend_points: list[float] = Field(default_factory=list)
+
+
+class WorkspaceOpsResponse(WorkspaceReadSchema):
+    eval_metrics: list[WorkspaceOpsEvalMetric] = Field(default_factory=list)
+    signals: list[WorkspaceOpsSignal] = Field(default_factory=list)
+    latency_samples: list[WorkspaceLatencySample] = Field(default_factory=list)
+    regression_watch: WorkspaceRegressionWatch = Field(default_factory=WorkspaceRegressionWatch)
 
 
 class WorkspaceMessageSummary(WorkspaceReadSchema):
@@ -408,6 +477,10 @@ class WorkspaceRunUpdate(WorkspaceWriteSchema):
 class WorkspaceApprovalRequestResolve(WorkspaceWriteSchema):
     action: Literal["approve", "deny", "review"]
     comment: str | None = Field(default=None, max_length=10_000)
+
+
+class WorkspaceMemoryRollbackRequest(WorkspaceWriteSchema):
+    reason: str = Field(min_length=1, max_length=10_000)
 
 
 class WorkspaceRunMessageCreate(WorkspaceWriteSchema):
