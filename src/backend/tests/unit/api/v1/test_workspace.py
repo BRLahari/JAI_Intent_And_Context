@@ -219,6 +219,69 @@ async def workspace_run_with_related_records(
     return workspace_run
 
 
+SENSITIVE_WORKSPACE_RESPONSE_STRINGS = (
+    "sk-secret-workspace-api-key",
+    "db-password-private",
+    "system prompt private",
+    "chain of thought should stay hidden",
+    "raw tool payload secret",
+    "private prompt text",
+)
+
+
+def _assert_response_does_not_expose_sensitive_strings(payload) -> None:
+    serialized = json.dumps(payload, default=str)
+    for sensitive_value in SENSITIVE_WORKSPACE_RESPONSE_STRINGS:
+        assert sensitive_value not in serialized
+
+
+def _sensitive_memory_entries(run_id: UUID) -> list[WorkspaceMemoryEntry]:
+    return [
+        WorkspaceMemoryEntry(
+            run_id=run_id,
+            scope="user",
+            key="api_key",
+            value="sk-secret-workspace-api-key",
+            metadata_json={"sensitive": True},
+        ),
+        WorkspaceMemoryEntry(
+            run_id=run_id,
+            scope="user",
+            key="database_credentials",
+            value="db-password-private",
+            metadata_json={"visibility": "private"},
+        ),
+        WorkspaceMemoryEntry(
+            run_id=run_id,
+            scope="user",
+            key="prompt",
+            value="system prompt private",
+            metadata_json={"classification": "confidential"},
+        ),
+        WorkspaceMemoryEntry(
+            run_id=run_id,
+            scope="user",
+            key="hidden_reasoning",
+            value="chain of thought should stay hidden",
+            metadata_json={"restricted": True},
+        ),
+        WorkspaceMemoryEntry(
+            run_id=run_id,
+            scope="user",
+            key="raw_tool_payload",
+            value="raw tool payload secret",
+            metadata_json={"restricted_value": True},
+        ),
+        WorkspaceMemoryEntry(
+            run_id=run_id,
+            scope="user",
+            key="private_prompt",
+            value="private prompt text",
+            metadata_json={"value_restricted": True},
+        ),
+    ]
+
+
 def test_workspace_router_is_registered_under_api_v1():
     paths = {route.path for route in router.routes}
 
@@ -549,6 +612,418 @@ def test_get_workspace_run_detail_invalid_uuid_path_returns_validation_error(
 
     assert response.status_code == 422
     assert response.json()["detail"][0]["type"] == "uuid_parsing"
+
+
+async def test_get_workspace_run_memory_returns_ledger_for_owned_run(
+    async_session: AsyncSession,
+    current_user: User,
+    workspace_run: WorkspaceRun,
+):
+    visible_entry = WorkspaceMemoryEntry(
+        run_id=workspace_run.id,
+        scope="user",
+        key="preferred_customer",
+        value="acme",
+        operation="write",
+        rollback_allowed=True,
+    )
+    await _persist(async_session, visible_entry)
+    app = _workspace_test_app(current_user=current_user, session=async_session)
+
+    response = TestClient(app).get(f"/api/v1/workspace/runs/{workspace_run.id}/memory")
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["items"] == [
+        {
+            "id": str(visible_entry.id),
+            "scope": "user",
+            "operation": "write",
+            "key": "preferred_customer",
+            "value": "acme",
+            "redactedValue": None,
+            "reason": None,
+            "expiry": None,
+            "rollbackAllowed": True,
+            "createdAt": payload["items"][0]["createdAt"],
+            "traceEventId": None,
+        }
+    ]
+
+
+async def test_get_workspace_run_memory_redacts_sensitive_value(
+    async_session: AsyncSession,
+    current_user: User,
+    workspace_run: WorkspaceRun,
+):
+    sensitive_entries = _sensitive_memory_entries(workspace_run.id)
+    await _persist(async_session, *sensitive_entries)
+    app = _workspace_test_app(current_user=current_user, session=async_session)
+
+    response = TestClient(app).get(f"/api/v1/workspace/runs/{workspace_run.id}/memory")
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert len(payload["items"]) == len(sensitive_entries)
+    assert all(item["value"] is None for item in payload["items"])
+    assert all(item["redactedValue"] == "[REDACTED]" for item in payload["items"])
+    _assert_response_does_not_expose_sensitive_strings(payload)
+
+
+async def test_get_workspace_run_memory_foreign_run_returns_not_found_without_leaking_existence(
+    async_session: AsyncSession,
+    current_user: User,
+    foreign_workspace_run: WorkspaceRun,
+):
+    sensitive_entry = WorkspaceMemoryEntry(
+        run_id=foreign_workspace_run.id,
+        scope="user",
+        key="private_prompt",
+        value="private prompt text",
+        metadata_json={"restricted": True},
+    )
+    await _persist(async_session, sensitive_entry)
+    app = _workspace_test_app(current_user=current_user, session=async_session)
+
+    response = TestClient(app).get(f"/api/v1/workspace/runs/{foreign_workspace_run.id}/memory")
+
+    assert response.status_code == 404
+    assert response.json() == {"detail": "Run not found"}
+    _assert_response_does_not_expose_sensitive_strings(response.json())
+
+
+async def test_rollback_workspace_memory_allowed_entry_creates_rollback_event(
+    async_session: AsyncSession,
+    current_user: User,
+    workspace_run: WorkspaceRun,
+):
+    memory_entry = WorkspaceMemoryEntry(
+        run_id=workspace_run.id,
+        scope="user",
+        key="preferred_customer",
+        value="acme",
+        operation="write",
+        rollback_allowed=True,
+    )
+    await _persist(async_session, memory_entry)
+    app = _workspace_test_app(current_user=current_user, session=async_session)
+
+    response = TestClient(app).post(
+        f"/api/v1/workspace/runs/{workspace_run.id}/memory/{memory_entry.id}/rollback",
+        json={"reason": "Undo stale customer memory"},
+    )
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["runId"] == str(workspace_run.id)
+    assert payload["memoryEntryId"] == str(memory_entry.id)
+    assert payload["rolledBack"] is True
+    assert payload["operation"] == "rollback"
+    assert payload["key"] == "preferred_customer"
+    assert payload["value"] == "acme"
+    assert payload["reason"] == "Undo stale customer memory"
+
+    events = (
+        await async_session.exec(
+            select(WorkspaceRunEvent)
+            .where(WorkspaceRunEvent.run_id == workspace_run.id)
+            .where(WorkspaceRunEvent.event_type == "memory.rollback.created")
+        )
+    ).all()
+    assert len(events) == 1
+    assert events[0].payload_json == {
+        "memory_entry_id": str(memory_entry.id),
+        "rollback_entry_id": payload["id"],
+        "reason": "Undo stale customer memory",
+    }
+
+
+async def test_rollback_workspace_memory_not_allowed_returns_bad_request_or_forbidden(
+    async_session: AsyncSession,
+    current_user: User,
+    workspace_run: WorkspaceRun,
+):
+    memory_entry = WorkspaceMemoryEntry(
+        run_id=workspace_run.id,
+        scope="user",
+        key="preferred_customer",
+        value="acme",
+        operation="write",
+        rollback_allowed=False,
+    )
+    await _persist(async_session, memory_entry)
+    app = _workspace_test_app(current_user=current_user, session=async_session)
+
+    response = TestClient(app).post(
+        f"/api/v1/workspace/runs/{workspace_run.id}/memory/{memory_entry.id}/rollback",
+        json={"reason": "Undo stale customer memory"},
+    )
+
+    assert response.status_code in {400, 403}
+    assert response.json()["detail"] in {
+        "Memory entry rollback is not allowed",
+        "Memory rollback is not permitted for this scope",
+    }
+
+
+async def test_rollback_workspace_memory_foreign_entry_returns_not_found_without_leaking_existence(
+    async_session: AsyncSession,
+    current_user: User,
+    foreign_owned_workspace_run_on_owned_flow: WorkspaceRun,
+):
+    foreign_entry = WorkspaceMemoryEntry(
+        run_id=foreign_owned_workspace_run_on_owned_flow.id,
+        scope="user",
+        key="raw_tool_payload",
+        value="raw tool payload secret",
+        operation="write",
+        rollback_allowed=True,
+        metadata_json={"restricted": True},
+    )
+    await _persist(async_session, foreign_entry)
+    app = _workspace_test_app(current_user=current_user, session=async_session)
+
+    response = TestClient(app).post(
+        f"/api/v1/workspace/runs/{foreign_owned_workspace_run_on_owned_flow.id}/memory/{foreign_entry.id}/rollback",
+        json={"reason": "Should not reveal foreign entry"},
+    )
+
+    assert response.status_code == 404
+    assert response.json() == {"detail": "Run not found"}
+    _assert_response_does_not_expose_sensitive_strings(response.json())
+
+
+async def test_rollback_workspace_memory_invalid_body_returns_validation_error(
+    async_session: AsyncSession,
+    current_user: User,
+    workspace_run: WorkspaceRun,
+):
+    memory_entry = WorkspaceMemoryEntry(
+        run_id=workspace_run.id,
+        scope="user",
+        key="preferred_customer",
+        value="acme",
+        operation="write",
+        rollback_allowed=True,
+    )
+    await _persist(async_session, memory_entry)
+    app = _workspace_test_app(current_user=current_user, session=async_session)
+
+    response = TestClient(app).post(
+        f"/api/v1/workspace/runs/{workspace_run.id}/memory/{memory_entry.id}/rollback",
+        json={"reason": ""},
+    )
+
+    assert response.status_code == 422
+
+
+async def test_export_workspace_memory_redacts_restricted_values(
+    async_session: AsyncSession,
+    current_user: User,
+    workspace_run: WorkspaceRun,
+):
+    workspace_run.scope = "user"
+    workspace_run.metadata_json = {**(workspace_run.metadata_json or {}), "allow_memory_export": True}
+    sensitive_entries = _sensitive_memory_entries(workspace_run.id)
+    await _persist(async_session, workspace_run, *sensitive_entries)
+    app = _workspace_test_app(current_user=current_user, session=async_session)
+
+    response = TestClient(app).get(f"/api/v1/workspace/runs/{workspace_run.id}/memory/export")
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["runId"] == str(workspace_run.id)
+    assert payload["format"] == "json"
+    assert len(payload["memory"]) == len(sensitive_entries)
+    assert all(item["value"] is None for item in payload["memory"])
+    assert all(item["redactedValue"] == "[REDACTED]" for item in payload["memory"])
+    _assert_response_does_not_expose_sensitive_strings(payload)
+
+
+async def test_export_workspace_memory_writes_audit_event(
+    async_session: AsyncSession,
+    current_user: User,
+    workspace_run: WorkspaceRun,
+):
+    workspace_run.scope = "user"
+    workspace_run.metadata_json = {**(workspace_run.metadata_json or {}), "allow_memory_export": True}
+    memory_entry = WorkspaceMemoryEntry(
+        run_id=workspace_run.id,
+        scope="user",
+        key="preferred_customer",
+        value="acme",
+        operation="write",
+        rollback_allowed=True,
+    )
+    await _persist(async_session, workspace_run, memory_entry)
+    app = _workspace_test_app(current_user=current_user, session=async_session)
+
+    response = TestClient(app).get(f"/api/v1/workspace/runs/{workspace_run.id}/memory/export")
+
+    assert response.status_code == 200
+    event = (
+        await async_session.exec(
+            select(WorkspaceRunEvent)
+            .where(WorkspaceRunEvent.run_id == workspace_run.id)
+            .where(WorkspaceRunEvent.event_type == "memory.exported")
+        )
+    ).one()
+    assert event.actor == "user"
+    assert event.payload_json == {"format": "json", "entry_count": 1, "sanitized": True}
+
+
+async def test_export_workspace_memory_unsupported_format_returns_validation_error(
+    async_session: AsyncSession,
+    current_user: User,
+    workspace_run: WorkspaceRun,
+):
+    workspace_run.scope = "user"
+    workspace_run.metadata_json = {**(workspace_run.metadata_json or {}), "allow_memory_export": True}
+    await _persist(async_session, workspace_run)
+    app = _workspace_test_app(current_user=current_user, session=async_session)
+
+    response = TestClient(app).get(
+        f"/api/v1/workspace/runs/{workspace_run.id}/memory/export",
+        params={"format": "csv"},
+    )
+
+    assert response.status_code == 422
+    assert response.json() == {"detail": "Invalid export format. Allowed: json"}
+
+
+async def test_get_workspace_run_ops_returns_eval_metrics_with_statuses(
+    async_session: AsyncSession,
+    current_user: User,
+    workspace_run: WorkspaceRun,
+):
+    first_recorded_at = datetime(2026, 1, 1, 14, 22, 8, tzinfo=timezone.utc)
+    second_recorded_at = datetime(2026, 1, 1, 14, 22, 9, tzinfo=timezone.utc)
+    metrics = [
+        WorkspaceOpsMetric(
+            run_id=workspace_run.id,
+            name="answer.faithfulness",
+            value=0.94,
+            status="pass",
+            recorded_at=first_recorded_at,
+            metadata_json={"type": "eval", "threshold": 0.85},
+        ),
+        WorkspaceOpsMetric(
+            run_id=workspace_run.id,
+            name="loop_detector",
+            value=0,
+            status="ignored-for-tone",
+            recorded_at=first_recorded_at,
+            metadata_json={"type": "signal", "label": "Loop detector", "displayValue": "quiet", "tone": "success"},
+        ),
+        WorkspaceOpsMetric(run_id=workspace_run.id, name="latency_p50_ms", value=210, recorded_at=first_recorded_at),
+        WorkspaceOpsMetric(run_id=workspace_run.id, name="latency_p95_ms", value=370, recorded_at=first_recorded_at),
+        WorkspaceOpsMetric(
+            run_id=workspace_run.id,
+            name="regression_open_count",
+            value=3,
+            recorded_at=second_recorded_at,
+            metadata_json={"trendPoints": [34, 21, 13]},
+        ),
+    ]
+    await _persist(async_session, *metrics)
+    app = _workspace_test_app(current_user=current_user, session=async_session)
+
+    response = TestClient(app).get(f"/api/v1/workspace/runs/{workspace_run.id}/ops")
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert len(payload["items"]) == 5
+    assert payload["opsEvalMetrics"] == [
+        {
+            "id": str(metrics[0].id),
+            "name": "answer.faithfulness",
+            "score": 0.94,
+            "threshold": 0.85,
+            "status": "pass",
+        }
+    ]
+    assert payload["opsSignals"] == [
+        {"id": str(metrics[1].id), "label": "Loop detector", "value": "quiet", "tone": "success"}
+    ]
+    assert payload["latencySamples"] == [
+        {"timestamp": payload["latencySamples"][0]["timestamp"], "p50Ms": 210.0, "p95Ms": 370.0}
+    ]
+    assert payload["regressionWatch"] == {
+        "openCount": 3,
+        "label": "open vs last release",
+        "trendPoints": [34.0, 21.0, 13.0],
+    }
+    assert payload["computedAt"] == second_recorded_at.replace(tzinfo=None).isoformat()
+
+
+async def test_get_workspace_run_ops_returns_empty_arrays_without_metrics(
+    async_session: AsyncSession,
+    current_user: User,
+    workspace_run: WorkspaceRun,
+):
+    app = _workspace_test_app(current_user=current_user, session=async_session)
+
+    response = TestClient(app).get(f"/api/v1/workspace/runs/{workspace_run.id}/ops")
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["items"] == []
+    assert payload["opsEvalMetrics"] == []
+    assert payload["opsSignals"] == []
+    assert payload["latencySamples"] == []
+    assert payload["regressionWatch"] == {"openCount": 0, "label": "open vs last release", "trendPoints": []}
+    assert payload["computedAt"] is None
+
+
+async def test_get_workspace_run_ops_foreign_run_returns_not_found_without_leaking_existence(
+    async_session: AsyncSession,
+    current_user: User,
+    foreign_workspace_run: WorkspaceRun,
+):
+    metric = WorkspaceOpsMetric(
+        run_id=foreign_workspace_run.id,
+        name="private_prompt_eval",
+        value=0.2,
+        status="private prompt text",
+        metadata_json={"type": "eval", "threshold": 0.8, "rawToolPayload": "raw tool payload secret"},
+    )
+    await _persist(async_session, metric)
+    app = _workspace_test_app(current_user=current_user, session=async_session)
+
+    response = TestClient(app).get(f"/api/v1/workspace/runs/{foreign_workspace_run.id}/ops")
+
+    assert response.status_code == 404
+    assert response.json() == {"detail": "Run not found"}
+    _assert_response_does_not_expose_sensitive_strings(response.json())
+
+
+async def test_get_workspace_run_ops_uses_metric_status_not_metric_name_for_tone(
+    async_session: AsyncSession,
+    current_user: User,
+    workspace_run: WorkspaceRun,
+):
+    metric = WorkspaceOpsMetric(
+        run_id=workspace_run.id,
+        name="warning_named_metric",
+        value=0.98,
+        status="pass",
+        metadata_json={"type": "eval", "threshold": 0.9},
+    )
+    await _persist(async_session, metric)
+    app = _workspace_test_app(current_user=current_user, session=async_session)
+
+    response = TestClient(app).get(f"/api/v1/workspace/runs/{workspace_run.id}/ops")
+
+    assert response.status_code == 200
+    assert response.json()["opsEvalMetrics"] == [
+        {
+            "id": str(metric.id),
+            "name": "warning_named_metric",
+            "score": 0.98,
+            "threshold": 0.9,
+            "status": "pass",
+        }
+    ]
 
 
 async def test_list_workspace_runs_returns_owned_flow_runs_with_cursor(
