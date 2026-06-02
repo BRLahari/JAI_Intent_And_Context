@@ -252,7 +252,7 @@ The top bar controls run and execution context for the workspace content area, n
 
 ### Known limitations
 - UI still uses `MOCK_AGENT_WORKSPACE_RUN` for workspace run payloads.
-- Backend stream/run control wiring remains TODO.
+- Backend run messages, attachments, and SSE stream routes are implemented under `/api/v1/workspace`.
 - Result visualization card remains mock/static until backend result APIs are connected.
 - This pass validates layout behavior via unit/integration tests; viewport matrix smoke and full e2e require dedicated Playwright coverage for this page route.
 
@@ -665,7 +665,7 @@ type WorkspaceRunMessageCreateResponse = WorkspaceRunMessageRead & {
 
 #### `POST /api/v1/workspace/runs/{run_id}/attachments`
 
-Uploads a file and attaches the stored artifact to one workspace run owned by the current active user. The sibling `/api/v1/workspace/runs/{run_id}/files` route uses the same backend handler and response shape; the `/attachments` route is the Agent Workspace attachment contract.
+Uploads a file and attaches the stored artifact to one workspace run owned by the current active user. The `/attachments` route is the Agent Workspace attachment contract.
 
 **Request**
 
@@ -706,7 +706,7 @@ type WorkspaceRunAttachmentRead = {
 
 #### `GET /api/v1/workspace/runs/{run_id}/stream`
 
-Streams sanitized workspace run events for one workspace run owned by the current active user. The implemented backend route is `/api/v1/workspace/runs/{run_id}/events/stream`; frontend callers that use the shorter `/stream` contract should be wired only after the router exposes that alias.
+Streams sanitized workspace run events for one workspace run owned by the current active user.
 
 **Request**
 

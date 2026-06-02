@@ -254,7 +254,9 @@ class WorkspaceRunAttachmentRead(WorkspaceReadSchema):
 
 class WorkspaceRunStreamEvent(WorkspaceReadSchema):
     event: str
-    data: dict[str, Any] = Field(default_factory=dict)
+    run_id: uuid.UUID
+    timestamp: datetime.datetime
+    payload: dict[str, Any] = Field(default_factory=dict)
 
 
 class WorkspaceWriteSchema(BaseModel):

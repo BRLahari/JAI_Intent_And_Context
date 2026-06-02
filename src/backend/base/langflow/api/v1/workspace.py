@@ -158,27 +158,7 @@ async def attach_workspace_run_attachment(
     )
 
 
-@router.post("/runs/{run_id}/files", response_model=WorkspaceRunAttachmentRead)  # noqa: FAST001
-async def attach_workspace_run_file(
-    session: DbSession,
-    current_user: CurrentActiveUser,
-    run_id: UUID,
-    upload_file: Annotated[UploadFile, File(alias="file")],
-    purpose: Annotated[str | None, Form(max_length=255)] = None,
-    evidence_scope_id: Annotated[UUID | None, Form()] = None,
-) -> WorkspaceRunAttachmentRead:
-    """Attach an uploaded file to a workspace run owned by the current user."""
-    return await _attach_workspace_run_upload(
-        session=session,
-        current_user=current_user,
-        run_id=run_id,
-        upload_file=upload_file,
-        purpose=purpose,
-        evidence_scope_id=evidence_scope_id,
-    )
-
-
-@router.get("/runs/{run_id}/events/stream")
+@router.get("/runs/{run_id}/stream")
 async def stream_workspace_run_events(
     session: DbSession,
     current_user: CurrentActiveUser,
