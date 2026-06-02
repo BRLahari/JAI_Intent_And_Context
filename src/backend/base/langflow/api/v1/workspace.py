@@ -13,6 +13,7 @@ from langflow.services.workspace.schemas import (
     WorkspaceApprovalRequestResolve,
     WorkspaceEvidenceScopeListResponse,
     WorkspaceRunAttachmentRead,
+    WorkspaceRunBranchCreate,
     WorkspaceRunCreate,
     WorkspaceRunDetail,
     WorkspaceRunEventListResponse,
@@ -74,6 +75,17 @@ async def create_workspace_run(
 ) -> WorkspaceRunSummary:
     """Create a run for a flow owned by the current user."""
     return await WorkspaceRunService.create_run(session, current_user, flow_id, payload)
+
+
+@router.post("/runs/{run_id}/branch", response_model=WorkspaceRunSummary)  # noqa: FAST001
+async def branch_workspace_run(
+    session: DbSession,
+    current_user: CurrentActiveUser,
+    run_id: UUID,
+    payload: WorkspaceRunBranchCreate,
+) -> WorkspaceRunSummary:
+    """Create a child workspace run from a run owned by the current user."""
+    return await WorkspaceRunService.branch_run(session, current_user, run_id, payload)
 
 
 @router.patch("/runs/{run_id}", response_model=WorkspaceRunSummary)  # noqa: FAST001

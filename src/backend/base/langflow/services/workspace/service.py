@@ -45,6 +45,7 @@ from langflow.services.workspace.schemas import (
     WorkspaceMemoryEntryRead,
     WorkspaceMessageSummary,
     WorkspaceRunAttachmentRead,
+    WorkspaceRunBranchCreate,
     WorkspaceRunCreate,
     WorkspaceRunDetail,
     WorkspaceRunDisplayInfo,
@@ -92,6 +93,8 @@ _RESUMABLE_RUN_STATUSES = {WorkspaceRunStatus.PENDING, WorkspaceRunStatus.BLOCKE
 _SSE_REDACTED_VALUE = "[REDACTED]"
 _SUPPORTED_WORKSPACE_STREAM_EVENTS = {
     "run.created",
+    "run.branched",
+    "run.branch.created",
     "run.status.updated",
     "run.stage.updated",
     "message.created",
@@ -699,6 +702,185 @@ class WorkspaceRunService:
             await session.commit()
         await session.refresh(run)
         return WorkspaceRunService._build_run_summary(run)
+
+    @staticmethod
+    def _can_copy_evidence_scope(current_user: User, source_run: WorkspaceRun) -> bool:  # noqa: ARG004
+        """Return whether evidence may be copied from an owned source run."""
+        return True
+
+    @staticmethod
+    def _can_copy_memory_scope(current_user: User, source_run: WorkspaceRun) -> bool:  # noqa: ARG004
+        """Return whether memory values may be copied from an owned source run."""
+        return True
+
+    @staticmethod
+    def _can_copy_tool_choices(current_user: User, source_run: WorkspaceRun) -> bool:  # noqa: ARG004
+        """Return whether tool choices may be copied from an owned source run."""
+        return True
+
+    @staticmethod
+    def _require_branch_copy_permission(*, allowed: bool, resource: str) -> None:
+        """Reject a restricted branch copy without persisting a partially copied child run."""
+        if not allowed:
+            raise HTTPException(status_code=403, detail=f"Copying {resource} is not permitted")
+
+    @staticmethod
+    async def _verify_branch_boundary_message(
+        session: AsyncSession, source_run: WorkspaceRun, from_message_id: UUID | None
+    ) -> None:
+        """Validate that a branch boundary message belongs to the source run conversation."""
+        if from_message_id is None:
+            return
+        message = (
+            await session.exec(
+                select(MessageTable)
+                .where(MessageTable.id == from_message_id)
+                .where(MessageTable.flow_id == source_run.flow_id)
+                .where(MessageTable.session_id == source_run.session_id)
+            )
+        ).first()
+        if message is None:
+            raise _run_not_found()
+
+    @staticmethod
+    async def branch_run(
+        session: AsyncSession,
+        current_user: User,
+        source_run_id: UUID,
+        payload: WorkspaceRunBranchCreate,
+    ) -> WorkspaceRunSummary:
+        """Create a child run from an owned source without mutating the source record."""
+        source_run = await WorkspaceRunService.verify_owned_run_access(session, current_user, source_run_id)
+        await WorkspaceRunService._verify_branch_boundary_message(session, source_run, payload.from_message_id)
+
+        if payload.copy_evidence_scope:
+            WorkspaceRunService._require_branch_copy_permission(
+                allowed=WorkspaceRunService._can_copy_evidence_scope(current_user, source_run),
+                resource="evidence scope",
+            )
+        if payload.copy_memory_scope:
+            WorkspaceRunService._require_branch_copy_permission(
+                allowed=WorkspaceRunService._can_copy_memory_scope(current_user, source_run),
+                resource="memory scope",
+            )
+        if payload.copy_tool_choices:
+            WorkspaceRunService._require_branch_copy_permission(
+                allowed=WorkspaceRunService._can_copy_tool_choices(current_user, source_run),
+                resource="tool choices",
+            )
+
+        child_id = uuid4()
+        now = datetime.now(timezone.utc)
+        child_run = WorkspaceRun(
+            id=child_id,
+            flow_id=source_run.flow_id,
+            session_id=WorkspaceRunService._make_session_id(child_id),
+            title=payload.title,
+            status=WorkspaceRunStatus.PENDING,
+            tenant_id=source_run.tenant_id,
+            environment=source_run.environment,
+            scope=source_run.scope,
+            created_by=current_user.id,
+            parent_run_id=source_run.id,
+            created_at=now,
+            updated_at=now,
+            metadata_json=(
+                WorkspaceRunService._safe_metadata_updates({"metadata": source_run.metadata_json or {}}) or None
+            ),
+        )
+        session.add(child_run)
+        await session.flush()
+
+        copied_counts = {"evidence_sources": 0, "memory_entries": 0, "tool_choices": 0}
+        if payload.copy_evidence_scope:
+            evidence_sources = (
+                await session.exec(
+                    select(WorkspaceEvidenceSource).where(WorkspaceEvidenceSource.run_id == source_run.id)
+                )
+            ).all()
+            for source in evidence_sources:
+                session.add(
+                    WorkspaceEvidenceSource(
+                        run_id=child_run.id,
+                        name=source.name,
+                        source_type=source.source_type,
+                        freshness=source.freshness,
+                        confidence=source.confidence,
+                        metadata_json=WorkspaceRunService._safe_evidence_metadata(source.metadata_json) or None,
+                    )
+                )
+            copied_counts["evidence_sources"] = len(evidence_sources)
+
+        if payload.copy_memory_scope:
+            memory_entries = (
+                await session.exec(select(WorkspaceMemoryEntry).where(WorkspaceMemoryEntry.run_id == source_run.id))
+            ).all()
+            for entry in memory_entries:
+                session.add(
+                    WorkspaceMemoryEntry(
+                        run_id=child_run.id,
+                        scope=entry.scope,
+                        key=entry.key,
+                        value=entry.value,
+                        reason=entry.reason,
+                        expires_at=entry.expires_at,
+                    )
+                )
+            copied_counts["memory_entries"] = len(memory_entries)
+
+        if payload.copy_tool_choices:
+            tool_choices = (
+                await session.exec(select(WorkspaceToolChoice).where(WorkspaceToolChoice.run_id == source_run.id))
+            ).all()
+            for choice in tool_choices:
+                session.add(
+                    WorkspaceToolChoice(
+                        run_id=child_run.id,
+                        name=choice.name,
+                        reason=choice.reason,
+                        score=choice.score,
+                        selected=choice.selected,
+                    )
+                )
+            copied_counts["tool_choices"] = len(tool_choices)
+
+        audit_payload = redact_workspace_event_payload(
+            {
+                "source_run_id": str(source_run.id),
+                "child_run_id": str(child_run.id),
+                "from_message_id": str(payload.from_message_id) if payload.from_message_id else None,
+                "copied": copied_counts,
+            }
+        )
+        session.add(
+            WorkspaceRunEvent(
+                run_id=source_run.id,
+                sequence=await WorkspaceRunService._next_event_sequence(session, source_run.id),
+                event_type="run.branched",
+                actor="user",
+                summary="Created child run from source run",
+                payload_json=audit_payload,
+            )
+        )
+        session.add(
+            WorkspaceRunEvent(
+                run_id=child_run.id,
+                sequence=await WorkspaceRunService._next_event_sequence(session, child_run.id),
+                event_type="run.branch.created",
+                actor="user",
+                summary="Created as branch of source run",
+                payload_json=audit_payload,
+            )
+        )
+
+        if payload.initial_message:
+            await WorkspaceRunService._create_initial_message(
+                session, current_user, child_run.flow_id, child_run, payload.initial_message
+            )
+        else:
+            await session.commit()
+        await session.refresh(child_run)
+        return WorkspaceRunService._build_run_summary(child_run)
 
     @staticmethod
     async def update_run(
