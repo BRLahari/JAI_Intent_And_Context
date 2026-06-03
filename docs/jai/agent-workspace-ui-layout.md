@@ -36,9 +36,100 @@ The top bar controls run and execution context for the workspace content area, n
 - Clicking **New run** creates a local Agent Workspace session shell in the sidebar immediately.
 - The local shell is prompt-ready and intentionally has no `runId` while the user is composing.
 - A persisted `workspace_run` is created and bound to that local session later, on first execution or first message.
-- First-message promotion sends the selected local `sessionId` and the initial prompt to `POST /api/v1/workspace/flows/{flow_id}/runs`, then updates the same sidebar item with the returned `runId` and status.
+- First-message promotion sends the selected local `sessionId` and the initial prompt to the mode-specific create-run route, then updates the same sidebar item with the returned `runId` and status. Owner/private flows use `POST /api/v1/workspace/flows/{flow_id}/runs`; shared/public flows use `POST /api/v1/workspace/shared/flows/{source_flow_id}/runs` and never send the backend-derived virtual flow id.
 - If promotion fails, the local shell stays selected with no `runId`, the prompt remains retryable, and the UI shows an error without creating a replacement session.
 - This keeps sidebar navigation responsive while preserving a stable session id once backend schema support is available.
+
+## Shared/public workspace route identity
+
+The UI distinguishes owner/private workspace identity from shared/public workspace identity:
+
+- Owner/private workspace APIs use the real owned `flow_id` in `/api/v1/workspace/flows/{flow_id}/...`. Existing owner/private behavior is unchanged.
+- Shared/public workspace APIs use the public `source_flow_id` from the page URL in `/api/v1/workspace/shared/flows/{source_flow_id}/...`. The backend derives the virtual workspace persistence flow id from `current_user.id + source_flow_id`.
+- The client must never send or persist the virtual flow id as authority. Do not put it in route params, mutation payloads, local storage, session storage, Zustand stores, query keys, or hidden form state as the workspace id.
+- Shared session and run queries are isolated by the authenticated user's identity plus the public `source_flow_id`; different signed-in users opening the same public flow must not share sidebar sessions or run state.
+- Anonymous/AUTO_LOGIN fallback visitors are local-only for shared persistence. If shared list/create/rename/delete returns the explicit identity-gate response, keep the Default Session/local shells in memory and do not fall back to owner/private `/flows/{flow_id}` endpoints for the public source flow.
+- Private, foreign, missing, or non-public source flows must navigate away or show a generic unavailable state based on the existing non-leaking backend errors; the UI should not distinguish “private but exists” from “not found.”
+
+### Shared workspace request examples
+
+#### Session list
+
+Owner/private mode keeps using the real owned flow id:
+
+```ts
+await api.get(`/api/v1/workspace/flows/${flowId}/sessions`, {
+  params: { limit: 20, status: ["RUNNING"] },
+});
+```
+
+Shared/public mode uses the source flow id from the URL and lets the backend derive the virtual namespace:
+
+```ts
+await api.get(`/api/v1/workspace/shared/flows/${sourceFlowId}/sessions`, {
+  params: { limit: 20, status: ["RUNNING"] },
+});
+```
+
+The shared query cache key should be keyed by `sourceFlowId`, filters, and authenticated-user context when available; it must not be keyed by a virtual flow id from a previous response.
+
+#### First-run creation and binding
+
+The local sidebar shell is created before a run exists. On first prompt submission in shared/public mode, send the shell's stable `sessionId` with the prompt to the shared create-run endpoint:
+
+```ts
+const response = await createSharedWorkspaceRun({
+  sourceFlowId,
+  sessionId: selectedSession.id,
+  title: selectedSession.title,
+  initialMessage: trimmedPrompt,
+});
+
+replaceSession(selectedSession.id, {
+  runId: response.id,
+  status: response.status,
+  isLocalShell: false,
+});
+```
+
+The returned `response.id` is the run id to bind to the existing sidebar item. It is not a replacement for `sourceFlowId`, and the client still uses `/shared/flows/${sourceFlowId}/...` for future shared session list, rename, delete, and create-run requests. Owner/private first-run promotion remains on `POST /api/v1/workspace/flows/{flow_id}/runs` with the same `sessionId` binding behavior.
+
+#### Rename
+
+Owner/private session rename uses the owned flow id:
+
+```ts
+await api.patch(`/api/v1/workspace/flows/${flowId}/sessions/${sessionId}`, {
+  title: nextTitle,
+});
+```
+
+Shared/public session rename uses `sourceFlowId`; optimistic UI rollback should restore the previous title if the shared mutation fails or is identity-gated:
+
+```ts
+await api.patch(
+  `/api/v1/workspace/shared/flows/${sourceFlowId}/sessions/${sessionId}`,
+  { title: nextTitle },
+);
+```
+
+#### Delete
+
+Owner/private session delete uses the owned flow id:
+
+```ts
+await api.delete(`/api/v1/workspace/flows/${flowId}/sessions/${sessionId}`);
+```
+
+Shared/public session delete uses `sourceFlowId`; optimistic UI rollback should restore the removed row and previous selection if the shared mutation fails or is identity-gated:
+
+```ts
+await api.delete(
+  `/api/v1/workspace/shared/flows/${sourceFlowId}/sessions/${sessionId}`,
+);
+```
+
+Deleting Default Session keeps the stable Default Session row locally in both modes. In shared/public mode, any persisted clearing happens only inside the authenticated user's virtual namespace derived from `current_user.id + source_flow_id`.
 
 ## Phase 2: RunSidebar JAI Layout Refactor
 
@@ -846,5 +937,5 @@ Supported event names are passed through after normalizing case/separators. Know
 - **Delete on Default Session means clear/reset.** The action clears or resets session state and selects Default Session instead of removing the Default Session row.
 - **Every non-default session exposes rename and delete controls.** Rename opens an inline title editor; delete removes or delegates removal for that row while preserving the current sidebar layout.
 - **Local sessions are managed locally.** Local, unpersisted session shells are renamed and deleted by `AgentWorkspacePage` state so `RunSidebar` only renders inline controls and routes actions through callbacks.
-- **Persisted sessions are parent-owned.** Persisted session rename/delete actions are delegated to parent callbacks where backend query hooks, mutation loading state, and error alerts can be owned outside `RunSidebar`.
+- **Persisted sessions are parent-owned.** Persisted session rename/delete actions are delegated to parent callbacks where backend query hooks, mutation loading state, and error alerts can be owned outside `RunSidebar`. Shared/public persisted-session callbacks use `source_flow_id` routes and treat AUTO_LOGIN/anonymous identity-gate failures as local-only persistence failures, not as permission to call owner/private routes.
 - **Selected session deletion falls back to Default Session.** Removing the currently selected non-default session resets `selectedSessionId` to Default Session and clears `selectedRunId` so the main panel remains prompt-ready.
