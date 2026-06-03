@@ -14,6 +14,7 @@ from sqlalchemy import delete, func, or_
 from sqlmodel import col, select
 from sse_starlette.sse import EventSourceResponse
 
+from langflow.memory import aadd_messagetables
 from langflow.services.database.models.flow.model import Flow
 from langflow.services.database.models.message.model import MessageTable
 from langflow.services.database.models.workspace import (
@@ -818,15 +819,15 @@ class WorkspaceRunService:
         run: WorkspaceRun,
         initial_message: str,
     ) -> MessageTable:
-        """Persist an initial workspace message in the caller's active transaction."""
+        """Persist and return a refreshed initial workspace message."""
         message = WorkspaceRunService._build_workspace_message(
             current_user=current_user,
             run=run,
             text=initial_message,
         )
         message.flow_id = flow_id
-        session.add(message)
-        await session.flush()
+        await aadd_messagetables([message], session)
+        await session.refresh(message)
         return message
 
     @staticmethod
@@ -1160,7 +1161,7 @@ class WorkspaceRunService:
         await session.flush()
 
         if payload.initial_message:
-            message = await WorkspaceRunService._create_initial_message(
+            initial_message = await WorkspaceRunService._create_initial_message(
                 session, current_user, flow_id, run, payload.initial_message
             )
             initial_message_payload = WorkspaceRunMessageCreate(text=payload.initial_message)
@@ -1172,7 +1173,7 @@ class WorkspaceRunService:
                     actor="user",
                     summary=f"Initial user message accepted ({len(payload.initial_message)} chars, 0 files)",
                     payload_json=WorkspaceRunService._build_message_created_event_payload(
-                        message=message,
+                        message=initial_message,
                         run=run,
                         payload=initial_message_payload,
                     ),
@@ -2823,8 +2824,8 @@ class WorkspaceRunService:
         return WorkspaceRunService._sanitize_public_metadata(
             {
                 "message_id": str(message.id),
-                "flow_id": str(run.flow_id),
-                "session_id": run.session_id,
+                "flow_id": str(message.flow_id),
+                "session_id": message.session_id,
                 "workspace_run_id": str(run.id),
                 "files_count": len(payload.files),
                 "evidence_scope_id": str(payload.evidence_scope_id) if payload.evidence_scope_id else None,
