@@ -17,6 +17,15 @@ const mockCreateSharedWorkspaceRun = jest.fn();
 const mockRenameSharedWorkspaceSession = jest.fn();
 const mockDeleteSharedWorkspaceSession = jest.fn();
 const mockGetSharedWorkspaceSessions = jest.fn();
+const mockUsePostCreateWorkspaceRun = jest.fn(() => ({
+  mutateAsync: mockCreateWorkspaceRun,
+}));
+const mockUsePostCreateSharedWorkspaceRun = jest.fn(() => ({
+  mutateAsync: mockCreateSharedWorkspaceRun,
+}));
+const mockUseGetSharedWorkspaceSessions = jest.fn(() => ({
+  refetch: mockGetSharedWorkspaceSessions,
+}));
 const mockGetCookie = jest.fn();
 const mockSetCookie = jest.fn();
 
@@ -45,16 +54,15 @@ jest.mock("@/controllers/API/queries/workspace", () => ({
   useDeleteSharedWorkspaceSession: () => ({
     mutateAsync: mockDeleteSharedWorkspaceSession,
   }),
-  useGetSharedWorkspaceSessions: () => ({
-    refetch: mockGetSharedWorkspaceSessions,
-  }),
+  useGetSharedWorkspaceSessions: (...args: unknown[]) =>
+    mockUseGetSharedWorkspaceSessions(...args),
   usePatchRenameSharedWorkspaceSession: () => ({
     mutateAsync: mockRenameSharedWorkspaceSession,
   }),
-  usePostCreateSharedWorkspaceRun: () => ({
-    mutateAsync: mockCreateSharedWorkspaceRun,
-  }),
-  usePostCreateWorkspaceRun: () => ({ mutateAsync: mockCreateWorkspaceRun }),
+  usePostCreateSharedWorkspaceRun: (...args: unknown[]) =>
+    mockUsePostCreateSharedWorkspaceRun(...args),
+  usePostCreateWorkspaceRun: (...args: unknown[]) =>
+    mockUsePostCreateWorkspaceRun(...args),
 }));
 
 jest.mock("@/customization/hooks/use-custom-navigate", () => ({
@@ -117,11 +125,23 @@ const publicFlow = {
   },
 };
 
+const createDeferred = <T,>() => {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((promiseResolve) => {
+    resolve = promiseResolve;
+  });
+  return { promise, resolve };
+};
+
 const findSessionButton = async (title: string) => {
-  const sessions = await screen.findAllByTestId("workspace-session-item");
-  const session = sessions.find((item) => within(item).queryByText(title));
-  if (!session) throw new Error(`Session ${title} not found`);
-  return session;
+  let session: HTMLElement | undefined;
+  await waitFor(() => {
+    session = screen
+      .getAllByTestId("workspace-session-item")
+      .find((item) => within(item).queryByText(title));
+    expect(session).toBeDefined();
+  });
+  return session!;
 };
 
 const getSessionButton = (title: string) => {
@@ -175,6 +195,12 @@ describe("AgentWorkspacePage", () => {
     });
 
     expect(mockNavigate).not.toHaveBeenCalled();
+    expect(mockUseGetSharedWorkspaceSessions).toHaveBeenCalledWith(
+      { sourceFlowId: "flow-1" },
+      { enabled: false, retry: false },
+    );
+    expect(mockUsePostCreateSharedWorkspaceRun).toHaveBeenCalled();
+    expect(mockUsePostCreateWorkspaceRun).not.toHaveBeenCalled();
     expect(mockGetSharedWorkspaceSessions).toHaveBeenCalled();
 
     await waitFor(() => {
@@ -197,6 +223,46 @@ describe("AgentWorkspacePage", () => {
     expect(topBar).toBeInTheDocument();
     expect(topBar?.parentElement).toBe(rightColumn);
     expect(layoutRow.firstElementChild).toBe(sidebar);
+  });
+
+  it("shows Default Session in public mode before and after shared session list resolution", async () => {
+    const sharedSessions = createDeferred<{
+      data: { items: Array<Record<string, unknown>> };
+    }>();
+    mockGetSharedWorkspaceSessions.mockReturnValueOnce(sharedSessions.promise);
+
+    render(<AgentWorkspacePage />);
+
+    expect(await findSessionButton("Default Session")).toHaveAttribute(
+      "aria-current",
+      "true",
+    );
+
+    sharedSessions.resolve({
+      data: {
+        items: [
+          {
+            id: "persisted-session",
+            title: "Persisted shared session",
+            hasMessages: true,
+            runId: "run-persisted-1",
+            status: "RUNNING",
+            agentName: "Revenue agent",
+            updatedAt: "2026-01-03T12:00:00Z",
+            timeLabel: "2m",
+            isDefault: false,
+          },
+        ],
+      },
+    });
+
+    await findSessionButton("Persisted shared session");
+    expect(getSessionButton("Default Session")).toHaveAttribute(
+      "aria-current",
+      "true",
+    );
+    expect(mockUsePostCreateWorkspaceRun).not.toHaveBeenCalled();
+    expect(mockCreateWorkspaceRun).not.toHaveBeenCalled();
   });
 
   it("maps shared sessions and selects the backend default session first", async () => {
@@ -235,6 +301,7 @@ describe("AgentWorkspacePage", () => {
       expect(mockGetSharedWorkspaceSessions).toHaveBeenCalled();
     });
 
+    await findSessionButton("Recent persisted session");
     const sessions = await screen.findAllByTestId("workspace-session-item");
     expect(
       within(sessions[0]).getByText("Default Session"),
@@ -268,6 +335,7 @@ describe("AgentWorkspacePage", () => {
 
     render(<AgentWorkspacePage />);
 
+    await findSessionButton("Recent persisted session");
     const sessions = await screen.findAllByTestId("workspace-session-item");
     expect(
       within(sessions[0]).getByText("Default Session"),
@@ -415,6 +483,7 @@ describe("AgentWorkspacePage", () => {
     expect(
       screen.queryByTestId("empty-workspace-session"),
     ).not.toBeInTheDocument();
+    expect(mockUsePostCreateWorkspaceRun).not.toHaveBeenCalled();
     expect(mockCreateWorkspaceRun).not.toHaveBeenCalled();
   });
 
@@ -853,6 +922,8 @@ describe("AgentWorkspacePage", () => {
     await waitFor(() => {
       expect(mockNavigate).toHaveBeenCalledWith("/");
     });
+    expect(mockUsePostCreateWorkspaceRun).not.toHaveBeenCalled();
+    expect(mockCreateWorkspaceRun).not.toHaveBeenCalled();
   });
 
   it("redirects to home when flow has no inputs and outputs", async () => {
