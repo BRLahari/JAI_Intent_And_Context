@@ -480,10 +480,8 @@ class WorkspaceSessionRenameRequest(WorkspaceWriteSchema):
 
     title: str = Field(min_length=1, max_length=255)
 
-
 MAX_SESSION_ID_LENGTH = 255
 SESSION_ID_PATTERN = re.compile(r"^[A-Za-z0-9_.:-]+$")
-
 
 class WorkspaceRunCreate(WorkspaceWriteSchema):
     title: str = Field(default="Untitled run", min_length=1, max_length=255)
