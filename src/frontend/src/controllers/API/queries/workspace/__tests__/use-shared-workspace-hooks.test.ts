@@ -78,6 +78,10 @@ describe("shared workspace hooks", () => {
       "/api/v1/workspace/shared/flows/source-flow-1/sessions",
       { params: { limit: 10 } },
     );
+    expect(mockApiGet).not.toHaveBeenCalledWith(
+      "/api/v1/workspace/flows/source-flow-1/sessions",
+      expect.anything(),
+    );
     expect(result).toEqual(sessions);
   });
 
@@ -106,6 +110,10 @@ describe("shared workspace hooks", () => {
         initialMessage: "Start run",
       },
     );
+    expect(mockApiPost).not.toHaveBeenCalledWith(
+      "/api/v1/workspace/flows/source-flow-1/runs",
+      expect.anything(),
+    );
     expect(mockInvalidateQueries).toHaveBeenCalledWith({
       queryKey: ["useGetSharedWorkspaceSessions", "source-flow-1"],
     });
@@ -127,6 +135,10 @@ describe("shared workspace hooks", () => {
       "/api/v1/workspace/shared/flows/source-flow-1/sessions/session-1",
       { title: "Renamed" },
     );
+    expect(mockApiPatch).not.toHaveBeenCalledWith(
+      "/api/v1/workspace/flows/source-flow-1/sessions/session-1",
+      expect.anything(),
+    );
     expect(result).toEqual(renamedSession);
   });
 
@@ -142,5 +154,26 @@ describe("shared workspace hooks", () => {
     expect(mockApiDelete).toHaveBeenCalledWith(
       "/api/v1/workspace/shared/flows/source-flow-1/sessions/session-1",
     );
+    expect(mockApiDelete).not.toHaveBeenCalledWith(
+      "/api/v1/workspace/flows/source-flow-1/sessions/session-1",
+    );
+  });
+
+  it("forwards shared API gate failures without calling owner workspace endpoints", async () => {
+    const authError = { response: { status: 401 } };
+    mockApiGet.mockRejectedValue(authError);
+
+    const query = useGetSharedWorkspaceSessions({
+      sourceFlowId: "source-flow-1",
+    });
+
+    await expect(query.refetch()).rejects.toEqual(authError);
+    expect(mockApiGet).toHaveBeenCalledWith(
+      "/api/v1/workspace/shared/flows/source-flow-1/sessions",
+      { params: {} },
+    );
+    expect(mockApiPost).not.toHaveBeenCalled();
+    expect(mockApiPatch).not.toHaveBeenCalled();
+    expect(mockApiDelete).not.toHaveBeenCalled();
   });
 });

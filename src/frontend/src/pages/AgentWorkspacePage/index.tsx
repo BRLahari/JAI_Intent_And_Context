@@ -15,7 +15,6 @@ import {
   useGetSharedWorkspaceSessions,
   usePatchRenameSharedWorkspaceSession,
   usePostCreateSharedWorkspaceRun,
-  usePostCreateWorkspaceRun,
   type WorkspaceSessionListItem,
 } from "@/controllers/API/queries/workspace";
 import { useCustomNavigate } from "@/customization/hooks/use-custom-navigate";
@@ -161,7 +160,6 @@ export default function AgentWorkspacePage() {
   const { id } = useParams();
   const navigate = useCustomNavigate();
   const { mutateAsync: getFlow } = useGetFlow();
-  const { mutateAsync: createWorkspaceRun } = usePostCreateWorkspaceRun();
   const { mutateAsync: createSharedWorkspaceRun } =
     usePostCreateSharedWorkspaceRun();
   const { mutateAsync: renameSharedWorkspaceSession } =
@@ -348,15 +346,44 @@ export default function AgentWorkspacePage() {
           return navigate("/");
         if (mounted && requestRef.current === requestId) {
           const isSharedFlow = flow.access_type === "PUBLIC";
-          let persistedSharedSessions: WorkspaceSidebarSessionItem[] = [];
+          setIsSharedWorkspaceFlow(isSharedFlow);
+          setCurrentFlow(flow);
+          document.title = `${flow.name} · Agent Workspace`;
+
+          syncWorkspaceSessions((currentSessions) => {
+            if (currentSessions.length > 0) {
+              return currentSessions;
+            }
+
+            const defaultSession = createDefaultSession(flow.name);
+            setSelectedSessionId(defaultSession.id);
+            setSelectedRunId(defaultSession.runId);
+            return [defaultSession];
+          });
+          setIsLoading(false);
 
           if (isSharedFlow) {
             try {
               const sharedSessionsResult = await getSharedWorkspaceSessions();
-              persistedSharedSessions =
+              const persistedSharedSessions =
                 sharedSessionsResult.data?.items.map(
                   mapSharedWorkspaceSession,
                 ) ?? [];
+
+              if (mounted && requestRef.current === requestId) {
+                const initialSessions = buildInitialWorkspaceSessions(
+                  persistedSharedSessions,
+                  flow.name,
+                );
+                const initialSession = initialSessions.find(
+                  isDefaultWorkspaceSession,
+                );
+                if (initialSession) {
+                  setSelectedSessionId(initialSession.id);
+                  setSelectedRunId(initialSession.runId);
+                  setWorkspaceSessions(initialSessions);
+                }
+              }
             } catch (error) {
               // Shared session persistence requires a real authenticated identity.
               // Public visitors gated by unauthenticated/AUTO_LOGIN fallback keep
@@ -367,29 +394,6 @@ export default function AgentWorkspacePage() {
               }
             }
           }
-
-          setIsSharedWorkspaceFlow(isSharedFlow);
-          setCurrentFlow(flow);
-          document.title = `${flow.name} · Agent Workspace`;
-          syncWorkspaceSessions((currentSessions) => {
-            if (currentSessions.length > 0) {
-              return currentSessions;
-            }
-
-            const initialSessions = buildInitialWorkspaceSessions(
-              persistedSharedSessions,
-              flow.name,
-            );
-            const initialSession = initialSessions.find(
-              isDefaultWorkspaceSession,
-            );
-            if (!initialSession) {
-              return currentSessions;
-            }
-            setSelectedSessionId(initialSession.id);
-            setSelectedRunId(initialSession.runId);
-            return initialSessions;
-          });
         }
       } catch {
         navigate("/");
@@ -594,15 +598,14 @@ export default function AgentWorkspacePage() {
           // the local shell and initial message to the same workspace_run.
           initialMessage: trimmedPrompt,
         };
-        const response = isSharedWorkspaceFlow
-          ? await createSharedWorkspaceRun({
-              sourceFlowId: id,
-              ...createRunPayload,
-            })
-          : await createWorkspaceRun({
-              flowId: id,
-              ...createRunPayload,
-            });
+        if (!isSharedWorkspaceFlow) {
+          throw new Error("Shared workspace run creation is unavailable.");
+        }
+
+        const response = await createSharedWorkspaceRun({
+          sourceFlowId: id,
+          ...createRunPayload,
+        });
 
         // Local UI shells are intentionally ephemeral: they become persisted
         // workspace_run sessions only on the first execution/message promotion.
@@ -648,7 +651,6 @@ export default function AgentWorkspacePage() {
     },
     [
       createSharedWorkspaceRun,
-      createWorkspaceRun,
       id,
       isSharedWorkspaceFlow,
       selectedSession,
