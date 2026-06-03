@@ -10,6 +10,7 @@ import AgentWorkspacePage from "../index";
 const mockNavigate = jest.fn();
 const mockSetCurrentFlow = jest.fn();
 const mockSetClientId = jest.fn();
+const mockSetErrorData = jest.fn();
 const mockGetFlow = jest.fn();
 const mockCreateWorkspaceRun = jest.fn();
 const mockGetCookie = jest.fn();
@@ -60,6 +61,16 @@ jest.mock("@/stores/utilityStore", () => ({
   ) =>
     selector({
       setClientId: mockSetClientId,
+    }),
+}));
+
+jest.mock("@/stores/alertStore", () => ({
+  __esModule: true,
+  default: (
+    selector: (state: { setErrorData: typeof mockSetErrorData }) => unknown,
+  ) =>
+    selector({
+      setErrorData: mockSetErrorData,
     }),
 }));
 
@@ -239,6 +250,102 @@ describe("AgentWorkspacePage", () => {
     expect(
       screen.queryByTestId("empty-workspace-session"),
     ).not.toBeInTheDocument();
+  });
+
+  it("keeps a failed local-session promotion retryable", async () => {
+    mockCreateWorkspaceRun.mockRejectedValueOnce(
+      new Error("Network unavailable"),
+    );
+    render(<AgentWorkspacePage />);
+
+    const defaultSession = await findSessionButton("Default Session");
+    const textarea = screen.getByRole("textbox", {
+      name: "Continue run prompt",
+    }) as HTMLTextAreaElement;
+
+    fireEvent.change(textarea, { target: { value: "Start workspace run" } });
+    fireEvent.click(screen.getByRole("button", { name: /send/i }));
+
+    await waitFor(() => {
+      expect(mockSetErrorData).toHaveBeenCalledWith({
+        title: "Unable to start workspace run",
+        list: ["Network unavailable"],
+      });
+    });
+
+    expect(defaultSession).toBeInTheDocument();
+    expect(defaultSession).toHaveAttribute("aria-current", "true");
+    expect(defaultSession).not.toHaveAttribute("data-run-id");
+    expect(screen.getByTestId("empty-workspace-session")).toBeInTheDocument();
+    expect(textarea.value).toBe("Start workspace run");
+
+    mockCreateWorkspaceRun.mockResolvedValueOnce({
+      id: "run-created-after-retry",
+      sessionId: "default-workspace-session",
+      status: "RUNNING",
+      title: "Default Session",
+    });
+    fireEvent.click(screen.getByRole("button", { name: /send/i }));
+
+    await waitFor(() => {
+      expect(defaultSession).toHaveAttribute(
+        "data-run-id",
+        "run-created-after-retry",
+      );
+    });
+    await waitFor(() => {
+      expect(
+        (
+          screen.getByRole("textbox", {
+            name: "Continue run prompt",
+          }) as HTMLTextAreaElement
+        ).value,
+      ).toBe("");
+    });
+  });
+
+  it("ignores duplicate in-flight promotions for the selected local session", async () => {
+    let resolveCreateRun: (value: {
+      id: string;
+      sessionId: string;
+      status: string;
+      title: string;
+    }) => void;
+    mockCreateWorkspaceRun.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveCreateRun = resolve;
+        }),
+    );
+
+    render(<AgentWorkspacePage />);
+
+    await findSessionButton("Default Session");
+    const textarea = screen.getByRole("textbox", {
+      name: "Continue run prompt",
+    });
+
+    fireEvent.change(textarea, { target: { value: "Start workspace run" } });
+    fireEvent.click(screen.getByRole("button", { name: /send/i }));
+    fireEvent.click(screen.getByRole("button", { name: /send/i }));
+
+    await waitFor(() => {
+      expect(mockCreateWorkspaceRun).toHaveBeenCalledTimes(1);
+    });
+
+    resolveCreateRun!({
+      id: "run-created-1",
+      sessionId: "default-workspace-session",
+      status: "RUNNING",
+      title: "Default Session",
+    });
+
+    await waitFor(() => {
+      expect(getSessionButton("Default Session")).toHaveAttribute(
+        "data-run-id",
+        "run-created-1",
+      );
+    });
   });
 
   it("continues an already-bound session without creating a duplicate workspace run", async () => {
