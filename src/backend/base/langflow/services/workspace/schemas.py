@@ -308,6 +308,20 @@ class WorkspaceRunListResponse(WorkspaceReadSchema):
     next_cursor: str | None = None
 
 
+class WorkspaceSessionListItem(WorkspaceReadSchema):
+    id: str
+    title: str
+    agent_name: str = "—"
+    status: WorkspaceRunStatus
+    time_label: str
+    run_id: uuid.UUID
+
+
+class WorkspaceSessionListResponse(WorkspaceReadSchema):
+    items: list[WorkspaceSessionListItem] = Field(default_factory=list)
+    next_cursor: str | None = None
+
+
 class WorkspaceRunEventItem(WorkspaceRunEventRead):
     level: str | None = None
     payload: dict[str, Any] = Field(default_factory=dict)

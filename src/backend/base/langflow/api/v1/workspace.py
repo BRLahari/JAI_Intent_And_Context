@@ -30,6 +30,7 @@ from langflow.services.workspace.schemas import (
     WorkspaceRunOpsResponse,
     WorkspaceRunSummary,
     WorkspaceRunUpdate,
+    WorkspaceSessionListResponse,
     WorkspaceTraceResponse,
     WorkspaceTraceSummaryResponse,
 )
@@ -61,6 +62,28 @@ async def list_workspace_runs(
     comma-separated status filter contract.
     """
     return await WorkspaceRunService.list_runs(
+        session=session,
+        current_user=current_user,
+        flow_id=flow_id,
+        q=q,
+        status=",".join(status) if status else None,
+        limit=limit,
+        cursor=cursor,
+    )
+
+
+@router.get("/flows/{flow_id}/sessions", response_model=WorkspaceSessionListResponse)  # noqa: FAST001
+async def list_workspace_sessions(
+    session: DbSession,
+    current_user: CurrentActiveUser,
+    flow_id: UUID,
+    q: str | None = None,
+    status: Annotated[list[str] | None, Query()] = None,
+    limit: Annotated[int, Query(ge=1, le=100)] = 20,
+    cursor: str | None = None,
+) -> WorkspaceSessionListResponse:
+    """Return sessions for a flow owned by the current user."""
+    return await WorkspaceRunService.list_sessions(
         session=session,
         current_user=current_user,
         flow_id=flow_id,

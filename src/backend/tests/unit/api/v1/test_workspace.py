@@ -1162,6 +1162,41 @@ async def test_list_workspace_runs_foreign_flow_returns_not_found_without_leakin
     assert response.json() == {"detail": "Run not found"}
 
 
+async def test_list_workspace_sessions_matches_run_list_filters_and_status_normalization(
+    async_session: AsyncSession,
+    current_user: User,
+    owned_flow: Flow,
+):
+    matching_run = _workspace_run(owned_flow, created_by=current_user.id, title="Revenue session")
+    matching_run.session_id = "workspace-session-revenue"
+    matching_run.status = WorkspaceRunStatus.COMPLETED
+    other_run = _workspace_run(owned_flow, created_by=current_user.id, title="Support session")
+    other_run.session_id = "workspace-session-support"
+    other_run.status = WorkspaceRunStatus.FAILED
+    async_session.add_all([matching_run, other_run])
+    await async_session.commit()
+
+    app = _workspace_test_app(current_user=current_user, session=async_session)
+    response = TestClient(app).get(
+        f"/api/v1/workspace/flows/{owned_flow.id}/sessions",
+        params=[("q", "Revenue"), ("status", "completed"), ("status", "running")],
+    )
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["items"] == [
+        {
+            "id": "workspace-session-revenue",
+            "title": "Revenue session",
+            "agentName": "Revenue agent",
+            "status": "COMPLETED",
+            "timeLabel": "152d",
+            "runId": str(matching_run.id),
+        }
+    ]
+    assert payload["nextCursor"] is None
+
+
 async def test_create_workspace_run_persists_owned_flow_run(
     async_session: AsyncSession,
     current_user: User,
