@@ -1,25 +1,40 @@
 # AgentWorkspacePage
 
-JAI Agent Workspace prototype for `/workspace/:id/`.
+JAI Agent Workspace for `/workspace/:id/`.
 
-## Current status
+## Current session contract
 
-- This page is intentionally implemented as a prototype UI.
-- It currently renders mock data from `MOCK_AGENT_WORKSPACE_RUN`.
-- No real backend run execution is implemented here yet.
+The workspace is session-first. A visitor always has a visible session target before
+any backend-backed run exists, and persistence depends on whether Langflow can
+associate the visitor with a real authenticated identity.
 
-## Integration roadmap (TODO)
+- **Default Session starts local.** The default session is a stable local shell that
+  exists until the user submits the first prompt. It gives the UI a durable selected
+  session without creating backend state prematurely.
+- **New run creates a local shell.** Starting a new run resets the composer and
+  creates another local shell rather than immediately creating a persisted session.
+- **First prompt promotes the shell.** When the user sends the first prompt from a
+  local shell, the frontend promotes that shell through the shared workspace run
+  creation path. The resulting backend run/session identity replaces the local
+  shell identity for subsequent session operations.
+- **Authenticated sessions persist through shared workspace APIs.** Persisted
+  session lists and session details come from the shared workspace session APIs
+  when the backend can resolve a real authenticated user identity.
+- **Public and `AUTO_LOGIN` visitors stay ephemeral.** Visitors without a real
+  authenticated identity, including public fallback and `AUTO_LOGIN` fallback
+  flows, remain local-only. Their session shells and messages are ephemeral UI
+  state and should not be treated as durable backend records.
+- **Delete resets and cleans up.** Deleting the Default Session resets it to a fresh
+  local shell. Deleting a promoted/persisted session also archives or deletes the
+  backend session state through the shared workspace backend APIs before the UI
+  returns to the fresh Default Session.
 
-Future iterations should replace mock state with production contracts and streaming behavior:
+## Deferred integration work
 
-1. Run stream integration (live run updates/events).
-2. Approval workflow integration (human-in-the-loop actions).
-3. Evidence provenance integration (traceable source attribution).
-4. Guardrail telemetry integration (policy/eval runtime signals).
-5. Trace events integration (timeline/raw/retry/guardrail event stream).
-6. Prompt continuation integration (submit follow-up prompts to active run).
+The current contract intentionally leaves several production behaviors as follow-up
+work when their backend and UX contracts are ready:
 
-## Notes
-
-- Keep backend untouched while this prototype evolves.
-- Preserve typed interfaces and explicit TODO markers where integrations will connect.
+1. Live run streaming for token/status/event updates.
+2. Approval workflows for human-in-the-loop actions.
+3. Attachment upload, preview, retention, and provenance handling.
+4. Follow-up continuation against an active or completed promoted session.
