@@ -13,6 +13,10 @@ const mockSetClientId = jest.fn();
 const mockSetErrorData = jest.fn();
 const mockGetFlow = jest.fn();
 const mockCreateWorkspaceRun = jest.fn();
+const mockCreateSharedWorkspaceRun = jest.fn();
+const mockRenameSharedWorkspaceSession = jest.fn();
+const mockDeleteSharedWorkspaceSession = jest.fn();
+const mockGetSharedWorkspaceSessions = jest.fn();
 const mockGetCookie = jest.fn();
 const mockSetCookie = jest.fn();
 
@@ -38,6 +42,18 @@ jest.mock("@/controllers/API/queries/flows/use-get-flow", () => ({
 }));
 
 jest.mock("@/controllers/API/queries/workspace", () => ({
+  useDeleteSharedWorkspaceSession: () => ({
+    mutateAsync: mockDeleteSharedWorkspaceSession,
+  }),
+  useGetSharedWorkspaceSessions: () => ({
+    refetch: mockGetSharedWorkspaceSessions,
+  }),
+  usePatchRenameSharedWorkspaceSession: () => ({
+    mutateAsync: mockRenameSharedWorkspaceSession,
+  }),
+  usePostCreateSharedWorkspaceRun: () => ({
+    mutateAsync: mockCreateSharedWorkspaceRun,
+  }),
   usePostCreateWorkspaceRun: () => ({ mutateAsync: mockCreateWorkspaceRun }),
 }));
 
@@ -127,10 +143,19 @@ describe("AgentWorkspacePage", () => {
     mockGetCookie.mockReturnValue("existing-client-id");
     mockGetFlow.mockResolvedValue(publicFlow);
     mockCreateWorkspaceRun.mockResolvedValue({
+      id: "private-run-created-1",
+      sessionId: "default-workspace-session",
+      status: "RUNNING",
+      title: "Default Session",
+    });
+    mockCreateSharedWorkspaceRun.mockResolvedValue({
       id: "run-created-1",
       sessionId: "default-workspace-session",
       status: "RUNNING",
       title: "Default Session",
+    });
+    mockGetSharedWorkspaceSessions.mockResolvedValue({
+      data: { items: [] },
     });
     mockGetInputsAndOutputs.mockReturnValue({
       inputs: [{ id: "in-1" }],
@@ -148,6 +173,7 @@ describe("AgentWorkspacePage", () => {
     });
 
     expect(mockNavigate).not.toHaveBeenCalled();
+    expect(mockGetSharedWorkspaceSessions).toHaveBeenCalled();
 
     await waitFor(() => {
       expect(
@@ -224,7 +250,7 @@ describe("AgentWorkspacePage", () => {
   });
 
   it("promotes the selected local session to a persisted workspace run on first prompt", async () => {
-    mockCreateWorkspaceRun.mockResolvedValueOnce({
+    mockCreateSharedWorkspaceRun.mockResolvedValueOnce({
       id: "run-created-from-local-session",
       sessionId: "local-workspace-session-generated-client-id",
       status: "RUNNING",
@@ -261,8 +287,8 @@ describe("AgentWorkspacePage", () => {
     fireEvent.click(screen.getByRole("button", { name: /send/i }));
 
     await waitFor(() => {
-      expect(mockCreateWorkspaceRun).toHaveBeenCalledWith({
-        flowId: "flow-1",
+      expect(mockCreateSharedWorkspaceRun).toHaveBeenCalledWith({
+        sourceFlowId: "flow-1",
         sessionId: "local-workspace-session-generated-client-id",
         title: "Renamed local session",
         initialMessage: "Start workspace run",
@@ -279,10 +305,11 @@ describe("AgentWorkspacePage", () => {
     expect(
       screen.queryByTestId("empty-workspace-session"),
     ).not.toBeInTheDocument();
+    expect(mockCreateWorkspaceRun).not.toHaveBeenCalled();
   });
 
   it("keeps a failed local-session promotion retryable", async () => {
-    mockCreateWorkspaceRun.mockRejectedValueOnce(
+    mockCreateSharedWorkspaceRun.mockRejectedValueOnce(
       new Error("Network unavailable"),
     );
     render(<AgentWorkspacePage />);
@@ -296,8 +323,8 @@ describe("AgentWorkspacePage", () => {
     fireEvent.click(screen.getByRole("button", { name: /send/i }));
 
     await waitFor(() => {
-      expect(mockCreateWorkspaceRun).toHaveBeenCalledWith({
-        flowId: "flow-1",
+      expect(mockCreateSharedWorkspaceRun).toHaveBeenCalledWith({
+        sourceFlowId: "flow-1",
         sessionId: "default-workspace-session",
         title: "Default Session",
         initialMessage: "Start workspace run",
@@ -316,7 +343,7 @@ describe("AgentWorkspacePage", () => {
     expect(screen.getByTestId("empty-workspace-session")).toBeInTheDocument();
     expect(textarea.value).toBe("Start workspace run");
 
-    mockCreateWorkspaceRun.mockResolvedValueOnce({
+    mockCreateSharedWorkspaceRun.mockResolvedValueOnce({
       id: "run-created-after-retry",
       sessionId: "default-workspace-session",
       status: "RUNNING",
@@ -348,7 +375,7 @@ describe("AgentWorkspacePage", () => {
       status: string;
       title: string;
     }) => void;
-    mockCreateWorkspaceRun.mockImplementationOnce(
+    mockCreateSharedWorkspaceRun.mockImplementationOnce(
       () =>
         new Promise((resolve) => {
           resolveCreateRun = resolve;
@@ -367,7 +394,7 @@ describe("AgentWorkspacePage", () => {
     fireEvent.click(screen.getByRole("button", { name: /send/i }));
 
     await waitFor(() => {
-      expect(mockCreateWorkspaceRun).toHaveBeenCalledTimes(1);
+      expect(mockCreateSharedWorkspaceRun).toHaveBeenCalledTimes(1);
     });
 
     resolveCreateRun!({
@@ -397,7 +424,7 @@ describe("AgentWorkspacePage", () => {
     fireEvent.click(screen.getByRole("button", { name: /send/i }));
 
     await waitFor(() => {
-      expect(mockCreateWorkspaceRun).toHaveBeenCalledTimes(1);
+      expect(mockCreateSharedWorkspaceRun).toHaveBeenCalledTimes(1);
     });
     await waitFor(() => {
       expect(getSessionButton("Default Session")).toHaveAttribute(
@@ -414,7 +441,7 @@ describe("AgentWorkspacePage", () => {
     );
     fireEvent.click(screen.getByRole("button", { name: /send/i }));
 
-    expect(mockCreateWorkspaceRun).toHaveBeenCalledTimes(1);
+    expect(mockCreateSharedWorkspaceRun).toHaveBeenCalledTimes(1);
     expect(getSessionButton("Default Session")).toHaveAttribute(
       "aria-current",
       "true",

@@ -10,7 +10,14 @@ import { v4 as uuid } from "uuid";
 import AlertDisplayArea from "@/alerts/displayArea";
 import { useGetConfig } from "@/controllers/API/queries/config/use-get-config";
 import { useGetFlow } from "@/controllers/API/queries/flows/use-get-flow";
-import { usePostCreateWorkspaceRun } from "@/controllers/API/queries/workspace";
+import {
+  useDeleteSharedWorkspaceSession,
+  useGetSharedWorkspaceSessions,
+  usePatchRenameSharedWorkspaceSession,
+  usePostCreateSharedWorkspaceRun,
+  usePostCreateWorkspaceRun,
+  type WorkspaceSessionListItem,
+} from "@/controllers/API/queries/workspace";
 import { useCustomNavigate } from "@/customization/hooks/use-custom-navigate";
 import useAlertStore from "@/stores/alertStore";
 import { useDarkStore } from "@/stores/darkStore";
@@ -90,12 +97,35 @@ const createDefaultSession = (
   isDefault: true,
 });
 
+const mapSharedWorkspaceSession = (
+  session: WorkspaceSessionListItem,
+): WorkspaceSidebarSessionItem => ({
+  id: session.id,
+  title: session.title,
+  agentName: session.agentName,
+  timeLabel: session.timeLabel,
+  status: session.status ?? "PENDING",
+  runId: session.runId ?? undefined,
+  isLocalShell: false,
+  isDefault: session.isDefault,
+});
+
 export default function AgentWorkspacePage() {
   useGetConfig({});
   const { id } = useParams();
   const navigate = useCustomNavigate();
   const { mutateAsync: getFlow } = useGetFlow();
   const { mutateAsync: createWorkspaceRun } = usePostCreateWorkspaceRun();
+  const { mutateAsync: createSharedWorkspaceRun } =
+    usePostCreateSharedWorkspaceRun();
+  const { mutateAsync: renameSharedWorkspaceSession } =
+    usePatchRenameSharedWorkspaceSession();
+  const { mutateAsync: deleteSharedWorkspaceSession } =
+    useDeleteSharedWorkspaceSession();
+  const { refetch: getSharedWorkspaceSessions } = useGetSharedWorkspaceSessions(
+    { sourceFlowId: id ?? "" },
+    { enabled: false, retry: false },
+  );
   const setCurrentFlow = useFlowsManagerStore((state) => state.setCurrentFlow);
   const setClientId = useUtilityStore((state) => state.setClientId);
   const setErrorData = useAlertStore((state) => state.setErrorData);
@@ -107,6 +137,7 @@ export default function AgentWorkspacePage() {
   const [selectedSessionId, setSelectedSessionId] = useState<string>();
   const [selectedRunId, setSelectedRunId] = useState<string>();
   const [isCreatingLocalRun, setIsCreatingLocalRun] = useState(false);
+  const [isSharedWorkspaceFlow, setIsSharedWorkspaceFlow] = useState(false);
   const [workspaceSessions, setWorkspaceSessions] = useState<
     WorkspaceSidebarSessionItem[]
   >([]);
@@ -259,6 +290,7 @@ export default function AgentWorkspacePage() {
     const initializeWorkspace = async () => {
       setIsLoading(true);
       try {
+        setIsSharedWorkspaceFlow(false);
         if (!id) return navigate("/");
         const flow = await getFlow({ id, public: true });
         if (!flow) return navigate("/");
@@ -269,6 +301,23 @@ export default function AgentWorkspacePage() {
         )
           return navigate("/");
         if (mounted && requestRef.current === requestId) {
+          const isSharedFlow = flow.access_type === "PUBLIC";
+          let persistedSharedSessions: WorkspaceSidebarSessionItem[] = [];
+
+          if (isSharedFlow) {
+            try {
+              const sharedSessionsResult = await getSharedWorkspaceSessions();
+              persistedSharedSessions =
+                sharedSessionsResult.data?.items.map(
+                  mapSharedWorkspaceSession,
+                ) ?? [];
+            } catch {
+              // Shared session persistence requires a real authenticated identity.
+              // Public visitors without one keep using local ephemeral sessions.
+            }
+          }
+
+          setIsSharedWorkspaceFlow(isSharedFlow);
           setCurrentFlow(flow);
           document.title = `${flow.name} · Agent Workspace`;
           syncWorkspaceSessions((currentSessions) => {
@@ -276,10 +325,14 @@ export default function AgentWorkspacePage() {
               return currentSessions;
             }
 
-            const defaultSession = createDefaultSession(flow.name);
-            setSelectedSessionId(defaultSession.id);
-            setSelectedRunId(undefined);
-            return [defaultSession];
+            const initialSessions =
+              persistedSharedSessions.length > 0
+                ? persistedSharedSessions
+                : [createDefaultSession(flow.name)];
+            const initialSession = initialSessions[0];
+            setSelectedSessionId(initialSession.id);
+            setSelectedRunId(initialSession.runId);
+            return initialSessions;
           });
         }
       } catch {
@@ -345,6 +398,14 @@ export default function AgentWorkspacePage() {
           return;
         }
 
+        if (isSharedWorkspaceFlow && id) {
+          await renameSharedWorkspaceSession({
+            sourceFlowId: id,
+            sessionId,
+            title: nextTitle,
+          });
+        }
+
         // Persisted session renames belong here so RunSidebar stays mutation-state agnostic.
         syncWorkspaceSessions((currentSessions) =>
           currentSessions.map((session) =>
@@ -367,7 +428,14 @@ export default function AgentWorkspacePage() {
         });
       }
     },
-    [setErrorData, syncWorkspaceSessions, workspaceSessions],
+    [
+      id,
+      isSharedWorkspaceFlow,
+      renameSharedWorkspaceSession,
+      setErrorData,
+      syncWorkspaceSessions,
+      workspaceSessions,
+    ],
   );
 
   const handleDeleteSession = useCallback(
@@ -396,6 +464,8 @@ export default function AgentWorkspacePage() {
         return;
       }
 
+      const previousSessions = workspaceSessions;
+
       if (sessionToDelete.isLocalShell && !sessionToDelete.runId) {
         syncWorkspaceSessions((currentSessions) =>
           currentSessions.filter((session) => session.id !== sessionId),
@@ -405,6 +475,22 @@ export default function AgentWorkspacePage() {
         syncWorkspaceSessions((currentSessions) =>
           currentSessions.filter((session) => session.id !== sessionId),
         );
+
+        try {
+          if (isSharedWorkspaceFlow && id) {
+            await deleteSharedWorkspaceSession({
+              sourceFlowId: id,
+              sessionId,
+            });
+          }
+        } catch (error) {
+          setWorkspaceSessions(previousSessions);
+          setErrorData({
+            title: "Unable to delete session",
+            list: [error instanceof Error ? error.message : "Try again."],
+          });
+          return;
+        }
       }
 
       if (selectedSessionId === sessionId) {
@@ -412,7 +498,15 @@ export default function AgentWorkspacePage() {
         setSelectedRunId(undefined);
       }
     },
-    [selectedSessionId, syncWorkspaceSessions, workspaceSessions],
+    [
+      deleteSharedWorkspaceSession,
+      id,
+      isSharedWorkspaceFlow,
+      selectedSessionId,
+      setErrorData,
+      syncWorkspaceSessions,
+      workspaceSessions,
+    ],
   );
 
   const handleSubmitPrompt = useCallback(
@@ -435,14 +529,22 @@ export default function AgentWorkspacePage() {
 
       pendingPromotionSessionIdsRef.current.add(promotingSession.id);
       try {
-        const response = await createWorkspaceRun({
-          flowId: id,
+        const createRunPayload = {
           sessionId: promotingSession.id,
           title: promotingSession.title,
           // The first prompt is sent with create-run so backend persistence can bind
           // the local shell and initial message to the same workspace_run.
           initialMessage: trimmedPrompt,
-        });
+        };
+        const response = isSharedWorkspaceFlow
+          ? await createSharedWorkspaceRun({
+              sourceFlowId: id,
+              ...createRunPayload,
+            })
+          : await createWorkspaceRun({
+              flowId: id,
+              ...createRunPayload,
+            });
 
         // Local UI shells are intentionally ephemeral: they become persisted
         // workspace_run sessions only on the first execution/message promotion.
@@ -487,8 +589,10 @@ export default function AgentWorkspacePage() {
       }
     },
     [
+      createSharedWorkspaceRun,
       createWorkspaceRun,
       id,
+      isSharedWorkspaceFlow,
       selectedSession,
       setErrorData,
       syncWorkspaceSessions,
