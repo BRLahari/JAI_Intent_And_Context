@@ -99,6 +99,138 @@ def test_create_shared_workspace_run_rejects_client_virtual_flow_id(
     assert response.status_code == 422
 
 
+def test_create_shared_workspace_run_routes_source_flow_id_and_current_user_to_service(
+    workspace_client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _patch_workspace_auto_login(monkeypatch, enabled=True)
+    source_flow_id = uuid4()
+    run_id = uuid4()
+    now = datetime.now(timezone.utc)
+    captured: dict[str, object] = {}
+
+    async def fake_create_shared_run(**kwargs):
+        captured.update(kwargs)
+        return {
+            "id": run_id,
+            "flowId": uuid4(),
+            "sessionId": f"workspace-run-{run_id}",
+            "title": kwargs["payload"].title,
+            "status": "PENDING",
+            "tenantId": "trusted-server-tenant",
+            "scope": "user",
+            "createdBy": kwargs["current_user"].id,
+            "createdAt": now,
+            "updatedAt": now,
+        }
+
+    monkeypatch.setattr(WorkspaceRunService, "create_shared_run", fake_create_shared_run)
+
+    response = workspace_client.post(
+        f"/workspace/shared/flows/{source_flow_id}/runs",
+        headers={"Authorization": "Bearer explicit-token"},
+        json={"title": "Shared run", "tenantId": "client-tenant", "scope": "client-scope"},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["id"] == str(run_id)
+    assert captured["source_flow_id"] == source_flow_id
+    assert str(captured["current_user"].id) == response.json()["createdBy"]
+    assert captured["payload"].tenant_id == "client-tenant"
+    assert captured["payload"].scope == "client-scope"
+
+
+@pytest.mark.parametrize(
+    ("method", "path_template", "json_body"),
+    [
+        ("get", "/workspace/shared/flows/{source_flow_id}/sessions", None),
+        ("post", "/workspace/shared/flows/{source_flow_id}/runs", {"title": "Run"}),
+        ("patch", "/workspace/shared/flows/{source_flow_id}/sessions/session-1", {"title": "Rename"}),
+        ("delete", "/workspace/shared/flows/{source_flow_id}/sessions/session-1", None),
+    ],
+)
+def test_shared_workspace_source_flow_id_must_be_well_formed_uuid(
+    workspace_client: TestClient,
+    method: str,
+    path_template: str,
+    json_body: dict[str, str] | None,
+) -> None:
+    response = workspace_client.request(
+        method.upper(),
+        path_template.format(source_flow_id="not-a-uuid"),
+        headers={"Authorization": "Bearer explicit-token"},
+        json=json_body,
+    )
+
+    assert response.status_code == 422
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "json_body"),
+    [
+        ("get", "/workspace/shared/flows//sessions", None),
+        ("post", "/workspace/shared/flows//runs", {"title": "Run"}),
+        ("patch", "/workspace/shared/flows//sessions/session-1", {"title": "Rename"}),
+        ("delete", "/workspace/shared/flows//sessions/session-1", None),
+    ],
+)
+def test_shared_workspace_source_flow_id_is_required_by_route(
+    workspace_client: TestClient,
+    method: str,
+    path: str,
+    json_body: dict[str, str] | None,
+) -> None:
+    response = workspace_client.request(
+        method.upper(), path, headers={"Authorization": "Bearer explicit-token"}, json=json_body
+    )
+
+    assert response.status_code in {404, 405}
+
+
+@pytest.mark.parametrize(
+    ("method", "path_template", "service_name", "json_body"),
+    [
+        (
+            "patch",
+            "/workspace/shared/flows/{source_flow_id}/sessions/session-1",
+            "rename_shared_session",
+            {"title": "Rename"},
+        ),
+        ("delete", "/workspace/shared/flows/{source_flow_id}/sessions/session-1", "delete_shared_session", None),
+    ],
+)
+def test_shared_workspace_session_mutations_route_to_shared_service_methods(
+    workspace_client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+    method: str,
+    path_template: str,
+    service_name: str,
+    json_body: dict[str, str] | None,
+) -> None:
+    _patch_workspace_auto_login(monkeypatch, enabled=True)
+    source_flow_id = uuid4()
+    captured: dict[str, object] = {}
+
+    async def fake_rename_shared_session(**kwargs):
+        captured.update(kwargs)
+        return WorkspaceSessionListItem(id=kwargs["session_id"], title=kwargs["payload"].title, has_messages=True)
+
+    async def fake_delete_shared_session(**kwargs):
+        captured.update(kwargs)
+
+    monkeypatch.setattr(WorkspaceRunService, service_name, locals()[f"fake_{service_name}"])
+
+    response = workspace_client.request(
+        method.upper(),
+        path_template.format(source_flow_id=source_flow_id),
+        headers={"Authorization": "Bearer explicit-token"},
+        json=json_body,
+    )
+
+    assert response.status_code == (200 if method == "patch" else 204)
+    assert captured["source_flow_id"] == source_flow_id
+    assert captured["session_id"] == "session-1"
+
+
 def _patch_workspace_auto_login(monkeypatch: pytest.MonkeyPatch, *, enabled: bool) -> None:
     monkeypatch.setattr(
         "langflow.api.v1.workspace.get_settings_service",

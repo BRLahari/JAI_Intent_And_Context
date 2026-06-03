@@ -29,12 +29,17 @@ from langflow.services.workspace.schemas import (
     WorkspaceRunBranchCreate,
     WorkspaceRunCreate,
     WorkspaceRunExport,
+    WorkspaceRunMessageCreate,
     WorkspaceRunStatus,
     WorkspaceRunUpdate,
     WorkspaceSessionRenameRequest,
     WorkspaceStageStatus,
 )
-from langflow.services.workspace.service import WorkspaceRunService, redact_workspace_event_payload
+from langflow.services.workspace.service import (
+    WorkspaceRunService,
+    compute_virtual_flow_id,
+    redact_workspace_event_payload,
+)
 from pydantic import ValidationError
 from sqlalchemy import event
 from sqlalchemy.ext.asyncio import create_async_engine
@@ -1177,6 +1182,337 @@ async def test_create_run_overrides_client_tenant_id_with_server_derived_tenant(
     )
 
     assert response.tenant_id == "server-tenant"
+
+
+@pytest.mark.asyncio
+async def test_shared_public_source_flow_uses_per_user_virtual_flow_ids(
+    db: AsyncSession, user: User, foreign_user: User, public_flow: Flow
+) -> None:
+    user_run = await WorkspaceRunService.create_shared_run(
+        db,
+        user,
+        public_flow.id,
+        WorkspaceRunCreate(title="User A shared run", initial_message="A starts"),
+    )
+    foreign_run = await WorkspaceRunService.create_shared_run(
+        db,
+        foreign_user,
+        public_flow.id,
+        WorkspaceRunCreate(title="User B shared run", initial_message="B starts"),
+    )
+
+    user_virtual_flow_id = compute_virtual_flow_id(user.id, public_flow.id)
+    foreign_virtual_flow_id = compute_virtual_flow_id(foreign_user.id, public_flow.id)
+
+    assert user_virtual_flow_id != foreign_virtual_flow_id
+    assert user_run.flow_id == user_virtual_flow_id
+    assert foreign_run.flow_id == foreign_virtual_flow_id
+    assert user_run.flow_id != public_flow.id
+    assert foreign_run.flow_id != public_flow.id
+
+    persisted = (await db.exec(select(WorkspaceRun).where(WorkspaceRun.id.in_([user_run.id, foreign_run.id])))).all()
+    assert {run.id: (run.flow_id, run.created_by, run.metadata_json) for run in persisted} == {
+        user_run.id: (user_virtual_flow_id, user.id, {"source_flow_id": str(public_flow.id)}),
+        foreign_run.id: (foreign_virtual_flow_id, foreign_user.id, {"source_flow_id": str(public_flow.id)}),
+    }
+
+
+@pytest.mark.asyncio
+async def test_shared_public_source_flow_session_lists_are_isolated_per_user(
+    db: AsyncSession, user: User, foreign_user: User, public_flow: Flow
+) -> None:
+    user_virtual_flow_id = compute_virtual_flow_id(user.id, public_flow.id)
+    foreign_virtual_flow_id = compute_virtual_flow_id(foreign_user.id, public_flow.id)
+    user_run = await _create_run(
+        db,
+        flow_id=user_virtual_flow_id,
+        created_by=user.id,
+        title="A run session",
+        session_id="shared-run-session-a",
+        metadata_json={"source_flow_id": str(public_flow.id)},
+    )
+    await _create_message(
+        db,
+        flow_id=user_virtual_flow_id,
+        session_id="shared-message-session-a",
+        text="A message-only session",
+        session_metadata={"user_id": str(user.id)},
+    )
+    foreign_run = await _create_run(
+        db,
+        flow_id=foreign_virtual_flow_id,
+        created_by=foreign_user.id,
+        title="B run session",
+        session_id="shared-run-session-b",
+        metadata_json={"source_flow_id": str(public_flow.id)},
+    )
+    await _create_message(
+        db,
+        flow_id=foreign_virtual_flow_id,
+        session_id="shared-message-session-b",
+        text="B message-only session",
+        session_metadata={"user_id": str(foreign_user.id)},
+    )
+    await _create_run(
+        db,
+        flow_id=user_virtual_flow_id,
+        created_by=foreign_user.id,
+        title="Wrong creator in A namespace",
+        session_id="wrong-creator-in-a-namespace",
+        metadata_json={"source_flow_id": str(public_flow.id)},
+    )
+    await _create_message(
+        db,
+        flow_id=user_virtual_flow_id,
+        session_id="wrong-message-user-in-a-namespace",
+        text="Wrong metadata user in A namespace",
+        session_metadata={"user_id": str(foreign_user.id)},
+    )
+
+    user_sessions = await WorkspaceRunService.list_shared_sessions(db, user, public_flow.id)
+    foreign_sessions = await WorkspaceRunService.list_shared_sessions(db, foreign_user, public_flow.id)
+
+    assert {item.id for item in user_sessions.items} == {
+        "default-session",
+        "shared-run-session-a",
+        "shared-message-session-a",
+    }
+    assert {item.id for item in foreign_sessions.items} == {
+        "default-session",
+        "shared-run-session-b",
+        "shared-message-session-b",
+    }
+    assert next(item for item in user_sessions.items if item.id == "shared-run-session-a").run_id == user_run.id
+    assert next(item for item in foreign_sessions.items if item.id == "shared-run-session-b").run_id == foreign_run.id
+
+
+@pytest.mark.asyncio
+async def test_user_cannot_read_update_bind_or_branch_another_users_shared_run(
+    db: AsyncSession, user: User, foreign_user: User, public_flow: Flow
+) -> None:
+    foreign_run = await WorkspaceRunService.create_shared_run(
+        db,
+        foreign_user,
+        public_flow.id,
+        WorkspaceRunCreate(title="B shared run", initial_message="B private message"),
+    )
+
+    operations = [
+        WorkspaceRunService.get_run_detail(db, user, foreign_run.id),
+        WorkspaceRunService.update_run(db, user, foreign_run.id, WorkspaceRunUpdate(title="Stolen")),
+        WorkspaceRunService.list_run_messages(db, user, foreign_run.id),
+        WorkspaceRunService.send_run_message(db, user, foreign_run.id, WorkspaceRunMessageCreate(text="Bind me")),
+        WorkspaceRunService.branch_run(db, user, foreign_run.id, WorkspaceRunBranchCreate(title="Forked")),
+    ]
+
+    for operation in operations:
+        await _assert_not_found(operation)
+
+    refreshed = await db.get(WorkspaceRun, foreign_run.id)
+    assert refreshed is not None
+    assert refreshed.title == "B shared run"
+    messages = (
+        await db.exec(
+            select(MessageTable)
+            .where(MessageTable.flow_id == foreign_run.flow_id)
+            .where(MessageTable.session_id == foreign_run.session_id)
+        )
+    ).all()
+    assert [message.text for message in messages] == ["B private message"]
+
+
+@pytest.mark.asyncio
+async def test_user_cannot_rename_or_delete_another_users_shared_sessions(
+    db: AsyncSession, user: User, foreign_user: User, public_flow: Flow
+) -> None:
+    foreign_run = await WorkspaceRunService.create_shared_run(
+        db,
+        foreign_user,
+        public_flow.id,
+        WorkspaceRunCreate(title="B shared session", session_id="b-shared-session", initial_message="Keep me"),
+    )
+
+    with pytest.raises(HTTPException) as exc_info:
+        await WorkspaceRunService.rename_shared_session(
+            db, user, public_flow.id, "b-shared-session", WorkspaceSessionRenameRequest(title="A takeover")
+        )
+    assert exc_info.value.status_code == 404
+    assert exc_info.value.detail == "Run not found"
+
+    await WorkspaceRunService.delete_shared_session(db, user, public_flow.id, "b-shared-session")
+
+    refreshed = await db.get(WorkspaceRun, foreign_run.id)
+    message = (
+        await db.exec(
+            select(MessageTable)
+            .where(MessageTable.flow_id == foreign_run.flow_id)
+            .where(MessageTable.session_id == "b-shared-session")
+        )
+    ).one()
+    assert refreshed is not None
+    assert refreshed.title == "B shared session"
+    assert refreshed.metadata_json == {"source_flow_id": str(public_flow.id)}
+    assert message.text == "Keep me"
+    assert message.session_metadata == {"workspace_run_id": str(foreign_run.id), "user_id": str(foreign_user.id)}
+
+
+@pytest.mark.asyncio
+async def test_shared_source_flow_must_exist_and_be_public_without_leaking_private_owner(
+    db: AsyncSession, user: User, foreign_flow: Flow
+) -> None:
+    for source_flow_id in (foreign_flow.id, uuid4()):
+        with pytest.raises(HTTPException) as exc_info:
+            await WorkspaceRunService.create_shared_run(
+                db,
+                user,
+                source_flow_id,
+                WorkspaceRunCreate(title="Rejected shared run"),
+            )
+        assert exc_info.value.status_code == 404
+        assert exc_info.value.detail == "Run not found"
+
+
+@pytest.mark.asyncio
+async def test_owner_private_workspace_endpoints_still_accept_real_owned_flow_id(
+    db: AsyncSession, user: User, flow: Flow
+) -> None:
+    created = await WorkspaceRunService.create_run(
+        db,
+        user,
+        flow.id,
+        WorkspaceRunCreate(title="Owned private run", initial_message="Owned message"),
+    )
+    sessions = await WorkspaceRunService.list_sessions(db, user, flow.id)
+    renamed = await WorkspaceRunService.rename_session(
+        db, user, flow.id, created.session_id, WorkspaceSessionRenameRequest(title="Renamed private session")
+    )
+    detail = await WorkspaceRunService.get_run_detail(db, user, created.id)
+
+    assert created.flow_id == flow.id
+    assert created.created_by == user.id
+    assert {item.id for item in sessions.items} == {"default-session", created.session_id}
+    assert renamed.title == "Renamed private session"
+    assert detail.id == created.id
+
+    await WorkspaceRunService.delete_session(db, user, flow.id, created.session_id)
+    after_delete = await WorkspaceRunService.list_sessions(db, user, flow.id)
+    assert [item.id for item in after_delete.items] == ["default-session"]
+
+
+@pytest.mark.asyncio
+async def test_shared_rename_delete_scope_by_virtual_flow_id_and_current_user_metadata(
+    db: AsyncSession, user: User, foreign_user: User, public_flow: Flow
+) -> None:
+    user_virtual_flow_id = compute_virtual_flow_id(user.id, public_flow.id)
+    foreign_virtual_flow_id = compute_virtual_flow_id(foreign_user.id, public_flow.id)
+    user_run = await _create_run(
+        db,
+        flow_id=user_virtual_flow_id,
+        created_by=user.id,
+        title="A run title",
+        session_id="run-backed-shared-scope",
+        metadata_json={"source_flow_id": str(public_flow.id)},
+    )
+    foreign_same_session_run = await _create_run(
+        db,
+        flow_id=foreign_virtual_flow_id,
+        created_by=foreign_user.id,
+        title="B run title",
+        session_id="run-backed-shared-scope",
+        metadata_json={"source_flow_id": str(public_flow.id)},
+    )
+    owned_message = await _create_message(
+        db,
+        flow_id=user_virtual_flow_id,
+        session_id="message-only-shared-scope",
+        text="A scoped message",
+        session_metadata={"user_id": str(user.id)},
+    )
+    foreign_same_virtual_message = await _create_message(
+        db,
+        flow_id=user_virtual_flow_id,
+        session_id="message-only-shared-scope",
+        text="B forged same virtual flow message",
+        session_metadata={"user_id": str(foreign_user.id)},
+    )
+    foreign_virtual_message = await _create_message(
+        db,
+        flow_id=foreign_virtual_flow_id,
+        session_id="message-only-shared-scope",
+        text="B virtual namespace message",
+        session_metadata={"user_id": str(foreign_user.id)},
+    )
+
+    renamed_run = await WorkspaceRunService.rename_shared_session(
+        db, user, public_flow.id, "run-backed-shared-scope", WorkspaceSessionRenameRequest(title="A renamed run")
+    )
+    renamed_message = await WorkspaceRunService.rename_shared_session(
+        db, user, public_flow.id, "message-only-shared-scope", WorkspaceSessionRenameRequest(title="A renamed message")
+    )
+    await WorkspaceRunService.delete_shared_session(db, user, public_flow.id, "run-backed-shared-scope")
+    await WorkspaceRunService.delete_shared_session(db, user, public_flow.id, "message-only-shared-scope")
+
+    await db.refresh(user_run)
+    await db.refresh(foreign_same_session_run)
+    await db.refresh(foreign_same_virtual_message)
+    await db.refresh(foreign_virtual_message)
+
+    assert renamed_run.run_id == user_run.id
+    assert renamed_message.id == "message-only-shared-scope"
+    assert user_run.title == "A renamed run"
+    assert user_run.metadata_json["archived"] is True
+    assert foreign_same_session_run.title == "B run title"
+    assert foreign_same_session_run.metadata_json == {"source_flow_id": str(public_flow.id)}
+    assert await db.get(MessageTable, owned_message.id) is None
+    assert foreign_same_virtual_message.text == "B forged same virtual flow message"
+    assert foreign_same_virtual_message.session_metadata == {"user_id": str(foreign_user.id)}
+    assert foreign_virtual_message.text == "B virtual namespace message"
+    assert foreign_virtual_message.session_metadata == {"user_id": str(foreign_user.id)}
+
+
+@pytest.mark.asyncio
+async def test_tenant_and_scope_are_derived_from_current_user_not_client_payload(
+    db: AsyncSession, user: User, public_flow: Flow, flow: Flow
+) -> None:
+    object.__setattr__(user, "tenant_id", "trusted-user-tenant")
+
+    owned = await WorkspaceRunService.create_run(
+        db,
+        user,
+        flow.id,
+        WorkspaceRunCreate(
+            title="Owned derived context",
+            tenant_id="client-tenant",
+            environment="client-env",
+            scope="client-scope",
+        ),
+    )
+    shared = await WorkspaceRunService.create_shared_run(
+        db,
+        user,
+        public_flow.id,
+        WorkspaceRunCreate(
+            title="Shared derived context",
+            tenant_id="client-tenant",
+            environment="client-env",
+            scope="client-scope",
+        ),
+    )
+    user_scope = await WorkspaceRunService.create_run(
+        db,
+        user,
+        flow.id,
+        WorkspaceRunCreate(title="Explicit user scope", tenant_id="client-tenant", scope="user"),
+    )
+
+    assert owned.tenant_id == "trusted-user-tenant"
+    assert owned.environment == "client-env"
+    assert owned.scope == "user"
+    assert shared.tenant_id == "trusted-user-tenant"
+    assert shared.environment == "client-env"
+    assert shared.scope == "user"
+    assert user_scope.tenant_id == "trusted-user-tenant"
+    assert user_scope.scope == "user"
 
 
 @pytest.mark.asyncio
