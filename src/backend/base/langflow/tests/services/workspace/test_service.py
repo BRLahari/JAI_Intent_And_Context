@@ -810,6 +810,35 @@ async def test_create_run_persists_initial_message_with_generated_session(
 
 
 @pytest.mark.asyncio
+async def test_create_run_persists_client_session_id(db: AsyncSession, user: User, flow: Flow) -> None:
+    response = await WorkspaceRunService.create_run(
+        db,
+        user,
+        flow.id,
+        WorkspaceRunCreate(
+            title="Existing session run",
+            initial_message="Continue this session",
+            session_id="existing_session-123",
+        ),
+    )
+
+    run = await db.get(WorkspaceRun, response.id)
+    message = (
+        await db.exec(
+            select(MessageTable)
+            .where(MessageTable.flow_id == flow.id)
+            .where(MessageTable.session_id == "existing_session-123")
+        )
+    ).first()
+
+    assert response.session_id == "existing_session-123"
+    assert run is not None
+    assert run.session_id == "existing_session-123"
+    assert message is not None
+    assert message.text == "Continue this session"
+
+
+@pytest.mark.asyncio
 async def test_create_run_returns_404_for_foreign_flow(db: AsyncSession, user: User, foreign_flow: Flow) -> None:
     await _assert_not_found(
         WorkspaceRunService.create_run(db, user, foreign_flow.id, WorkspaceRunCreate(title="Foreign flow run"))

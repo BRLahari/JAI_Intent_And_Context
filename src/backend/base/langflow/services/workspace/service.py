@@ -1099,6 +1099,7 @@ class WorkspaceRunService:
         now = datetime.now(timezone.utc)
         run_id = uuid4()
         tenant_id, scope = WorkspaceRunService._derive_tenant_and_scope(current_user, payload)
+        session_id = payload.session_id or WorkspaceRunService._make_session_id(run_id)
         run = WorkspaceRun(
             id=run_id,
             flow_id=flow_id,
@@ -1108,7 +1109,7 @@ class WorkspaceRunService:
             environment=payload.environment,
             scope=scope,
             created_by=current_user.id,
-            session_id=WorkspaceRunService._make_session_id(run_id),
+            session_id=session_id,
             created_at=now,
             updated_at=now,
             metadata_json=None,
