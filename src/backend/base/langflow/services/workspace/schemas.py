@@ -309,15 +309,22 @@ class WorkspaceRunListResponse(WorkspaceReadSchema):
 
 
 class WorkspaceSessionListItem(WorkspaceReadSchema):
+    """Frontend list row for an Agent Workspace conversation session."""
+
     id: str
-    title: str
+    title: str = "Default Session"
+    has_messages: bool = False
+    run_id: uuid.UUID | None = None
+    status: WorkspaceRunStatus | None = None
     agent_name: str = "—"
-    status: WorkspaceRunStatus
-    time_label: str
-    run_id: uuid.UUID
+    updated_at: datetime.datetime | None = None
+    time_label: str = "—"
+    is_default: bool = False
 
 
 class WorkspaceSessionListResponse(WorkspaceReadSchema):
+    """Paginated response for Agent Workspace conversation sessions."""
+
     items: list[WorkspaceSessionListItem] = Field(default_factory=list)
     next_cursor: str | None = None
 
