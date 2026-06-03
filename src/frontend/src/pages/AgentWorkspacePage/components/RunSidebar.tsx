@@ -325,6 +325,7 @@ export function RunSidebar({
                   {group.sessions.map((item) => {
                     const selected = selectedSessionId === item.id;
                     const isRenaming = renamingSessionId === item.id;
+                    // Default Session is a stable reset target, so it can be cleared but not renamed.
                     const canRename = !item.isDefault;
 
                     return (

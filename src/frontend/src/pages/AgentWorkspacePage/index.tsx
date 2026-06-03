@@ -1,9 +1,9 @@
 import {
+  type PointerEvent as ReactPointerEvent,
   useCallback,
   useEffect,
   useRef,
   useState,
-  type PointerEvent as ReactPointerEvent,
 } from "react";
 import { useParams } from "react-router-dom";
 import { v4 as uuid } from "uuid";
@@ -11,9 +11,9 @@ import AlertDisplayArea from "@/alerts/displayArea";
 import { useGetConfig } from "@/controllers/API/queries/config/use-get-config";
 import { useGetFlow } from "@/controllers/API/queries/flows/use-get-flow";
 import { useCustomNavigate } from "@/customization/hooks/use-custom-navigate";
+import useAlertStore from "@/stores/alertStore";
 import { useDarkStore } from "@/stores/darkStore";
 import useFlowsManagerStore from "@/stores/flowsManagerStore";
-import useAlertStore from "@/stores/alertStore";
 import { useUtilityStore } from "@/stores/utilityStore";
 import { getInputsAndOutputs } from "@/utils/storeUtils";
 import { type CookieOptions, getCookie, setCookie } from "@/utils/utils";
@@ -32,8 +32,8 @@ import {
   MIN_INSPECTOR_WIDTH,
   MIN_SIDEBAR_WIDTH,
   MIN_TRACE_HEIGHT,
-  STORAGE_KEYS,
   MOCK_AGENT_WORKSPACE_RUN,
+  STORAGE_KEYS,
 } from "./constants";
 import {
   clampResizableValue,
