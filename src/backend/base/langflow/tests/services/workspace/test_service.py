@@ -334,7 +334,8 @@ async def test_list_sessions_returns_current_user_sessions_with_run_ids(
     response = await WorkspaceRunService.list_sessions(db, user, flow.id, status="RUNNING")
 
     assert [(item.id, item.run_id, item.title) for item in response.items] == [
-        ("workspace-session-visible", visible.id, "Visible session")
+        ("default-session", None, "Default Session"),
+        ("workspace-session-visible", visible.id, "Visible session"),
     ]
     assert response.next_cursor is None
 
@@ -667,7 +668,7 @@ async def test_list_sessions_keeps_latest_run_per_session_and_merges_messages(
 
 
 @pytest.mark.asyncio
-async def test_list_sessions_status_filter_excludes_default_and_message_only_sessions(
+async def test_list_sessions_status_filter_keeps_default_and_excludes_message_only_sessions(
     db: AsyncSession, user: User, flow: Flow
 ) -> None:
     run = await _create_run(
@@ -689,7 +690,8 @@ async def test_list_sessions_status_filter_excludes_default_and_message_only_ses
     response = await WorkspaceRunService.list_sessions(db, user, flow.id, status="active")
 
     assert [(item.id, item.run_id, item.status) for item in response.items] == [
-        ("running-session", run.id, WorkspaceRunStatus.RUNNING)
+        ("default-session", None, None),
+        ("running-session", run.id, WorkspaceRunStatus.RUNNING),
     ]
 
 
