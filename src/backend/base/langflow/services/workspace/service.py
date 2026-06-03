@@ -619,7 +619,11 @@ class WorkspaceRunService:
 
     @staticmethod
     def _metadata_is_archived(metadata: dict[str, Any] | None) -> bool:
-        return bool((metadata or {}).get("archived"))
+        return (metadata or {}).get("archived") is True
+
+    @staticmethod
+    def _is_archived_run(run: WorkspaceRun) -> bool:
+        return WorkspaceRunService._metadata_is_archived(run.metadata_json)
 
     @staticmethod
     def _primary_run_for_session(runs: list[WorkspaceRun]) -> WorkspaceRun | None:
@@ -649,7 +653,7 @@ class WorkspaceRunService:
         ).all()
         if include_archived:
             return list(runs)
-        return [run for run in runs if not WorkspaceRunService._metadata_is_archived(run.metadata_json)]
+        return [run for run in runs if not WorkspaceRunService._is_archived_run(run)]
 
     @staticmethod
     async def _owned_messages_for_session(
@@ -908,9 +912,13 @@ class WorkspaceRunService:
             )
         ).all()
 
+        archived_session_ids: set[str] = set()
         latest_runs_by_session: dict[str, WorkspaceRun] = {}
         for run in runs:
-            if not run.session_id or WorkspaceRunService._metadata_is_archived(run.metadata_json):
+            if not run.session_id:
+                continue
+            if WorkspaceRunService._is_archived_run(run):
+                archived_session_ids.add(run.session_id)
                 continue
             existing = latest_runs_by_session.get(run.session_id)
             run_updated_at = WorkspaceRunService._normalize_datetime(run.updated_at or run.created_at)
@@ -955,6 +963,8 @@ class WorkspaceRunService:
             latest_message_at = messages[0].timestamp
             if message_session_id in items_by_session:
                 items_by_session[message_session_id].has_messages = True
+                continue
+            if message_session_id in archived_session_ids:
                 continue
             items_by_session[message_session_id] = WorkspaceSessionListItem(
                 id=message_session_id,
