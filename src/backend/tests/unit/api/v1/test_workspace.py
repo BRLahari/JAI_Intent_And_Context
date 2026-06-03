@@ -34,7 +34,7 @@ from langflow.services.workspace.schemas import (
     WorkspaceRunUpdate,
     WorkspaceStageStatus,
 )
-from langflow.services.workspace.service import redact_workspace_event_payload
+from langflow.services.workspace.service import WorkspaceRunService, redact_workspace_event_payload
 from lfx.services.deps import injectable_session_scope
 from pydantic import ValidationError
 from sqlalchemy import func
@@ -1287,6 +1287,61 @@ async def test_list_workspace_sessions_merges_message_and_run_duplicate_session_
     assert item["runId"] == str(run.id)
     assert item["status"] == "COMPLETED"
     assert item["agentName"] == "Revenue agent"
+
+
+async def test_workspace_run_service_is_archived_run_only_matches_boolean_true(owned_flow: Flow, current_user: User):
+    archived_run = _workspace_run(owned_flow, created_by=current_user.id)
+    archived_run.metadata_json = {"archived": True}
+    string_archived_run = _workspace_run(owned_flow, created_by=current_user.id)
+    string_archived_run.metadata_json = {"archived": "true"}
+    unarchived_run = _workspace_run(owned_flow, created_by=current_user.id)
+    unarchived_run.metadata_json = {"archived": False}
+
+    assert WorkspaceRunService._is_archived_run(archived_run) is True
+    assert WorkspaceRunService._is_archived_run(string_archived_run) is False
+    assert WorkspaceRunService._is_archived_run(unarchived_run) is False
+
+
+async def test_list_workspace_sessions_excludes_archived_runs(
+    async_session: AsyncSession,
+    current_user: User,
+    owned_flow: Flow,
+):
+    archived_run = _workspace_run(owned_flow, created_by=current_user.id, title="Archived session")
+    archived_run.session_id = "archived-session"
+    archived_run.metadata_json = {**(archived_run.metadata_json or {}), "archived": True}
+    visible_run = _workspace_run(owned_flow, created_by=current_user.id, title="Visible session")
+    visible_run.session_id = "visible-session"
+    await _persist(async_session, archived_run, visible_run)
+    app = _workspace_test_app(current_user=current_user, session=async_session)
+
+    response = TestClient(app).get(f"/api/v1/workspace/flows/{owned_flow.id}/sessions")
+
+    assert response.status_code == 200
+    session_ids = [item["id"] for item in response.json()["items"]]
+    assert "archived-session" not in session_ids
+    assert "visible-session" in session_ids
+
+
+async def test_list_workspace_sessions_does_not_resurrect_archived_run_session_from_messages(
+    async_session: AsyncSession,
+    current_user: User,
+    owned_flow: Flow,
+):
+    archived_run = _workspace_run(owned_flow, created_by=current_user.id, title="Archived with message")
+    archived_run.session_id = "archived-with-message-session"
+    archived_run.metadata_json = {**(archived_run.metadata_json or {}), "archived": True}
+    message = _workspace_message(owned_flow, current_user, session_id="archived-with-message-session")
+    visible_message = _workspace_message(owned_flow, current_user, session_id="visible-message-session")
+    await _persist(async_session, archived_run, message, visible_message)
+    app = _workspace_test_app(current_user=current_user, session=async_session)
+
+    response = TestClient(app).get(f"/api/v1/workspace/flows/{owned_flow.id}/sessions")
+
+    assert response.status_code == 200
+    session_ids = [item["id"] for item in response.json()["items"]]
+    assert "archived-with-message-session" not in session_ids
+    assert "visible-message-session" in session_ids
 
 
 async def test_list_workspace_sessions_default_session_is_first(
