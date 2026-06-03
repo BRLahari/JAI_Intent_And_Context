@@ -13,9 +13,11 @@ import { useGetFlow } from "@/controllers/API/queries/flows/use-get-flow";
 import {
   useDeleteSharedWorkspaceSession,
   useGetSharedWorkspaceSessions,
+  useGetWorkspaceRunDetail,
   usePatchRenameSharedWorkspaceSession,
   usePostCreateSharedWorkspaceRun,
   usePostWorkspaceRunMessage,
+  type WorkspaceRunDetail,
   type WorkspaceRunMessageResponse,
   type WorkspaceSessionListItem,
 } from "@/controllers/API/queries/workspace";
@@ -41,7 +43,6 @@ import {
   MIN_INSPECTOR_WIDTH,
   MIN_SIDEBAR_WIDTH,
   MIN_TRACE_HEIGHT,
-  MOCK_AGENT_WORKSPACE_RUN,
   STORAGE_KEYS,
 } from "./constants";
 import {
@@ -157,6 +158,289 @@ const buildInitialWorkspaceSessions = (
   return orderWorkspaceSessionsWithDefaultFirst(sessions);
 };
 
+const asRecord = (value: unknown): Record<string, unknown> =>
+  typeof value === "object" && value !== null
+    ? (value as Record<string, unknown>)
+    : {};
+
+const asString = (value: unknown, fallback = "—") =>
+  typeof value === "string" && value.trim() ? value : fallback;
+
+const asNumber = (value: unknown, fallback = 0) =>
+  typeof value === "number" && Number.isFinite(value) ? value : fallback;
+
+const asRunStatus = (value: unknown): AgentWorkspaceRun["status"] => {
+  if (
+    value === "RUNNING" ||
+    value === "PENDING" ||
+    value === "COMPLETED" ||
+    value === "FAILED" ||
+    value === "BLOCKED"
+  ) {
+    return value;
+  }
+  return "PENDING";
+};
+
+const asStepStatus = (value: unknown) => {
+  if (
+    value === "DONE" ||
+    value === "ACTIVE" ||
+    value === "PENDING" ||
+    value === "BLOCKED"
+  ) {
+    return value;
+  }
+  return "PENDING";
+};
+
+const formatRunTimestamp = (timestamp?: string | null) => {
+  if (!timestamp) return "—";
+  const date = new Date(timestamp);
+  if (Number.isNaN(date.getTime())) return timestamp;
+  return date.toLocaleTimeString([], {
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+  });
+};
+
+const buildWorkspaceRunShell = (
+  runId: string,
+  selectedSession?: WorkspaceSidebarSessionItem,
+): AgentWorkspaceRun => ({
+  id: runId,
+  title: selectedSession?.title ?? "Workspace run",
+  runDisplayId: runId,
+  agentName: selectedSession?.agentName ?? "agent",
+  agentPath: selectedSession?.agentName ?? "agent",
+  environment: "—",
+  scope: "—",
+  tenant: "—",
+  startedAt: "—",
+  initiatedBy: "—",
+  status: selectedSession?.status ?? "PENDING",
+  currentStep: 0,
+  totalSteps: 0,
+  stages: [],
+  plan: [],
+  toolChoices: [],
+  metrics: {
+    p95Ms: 0,
+    tokenCount: 0,
+    costUsd: 0,
+    eventCount: 0,
+    retryCount: 0,
+    spikeCount: 0,
+    budgetUsedLabel: "—",
+  },
+  approval: {
+    id: "approval-none",
+    pendingCount: 0,
+    title: "No approvals pending",
+    description: "This run has no approval requests.",
+    recommendedAction: "review",
+  },
+  uncertainty: { level: "low", confidence: 0, reasons: [] },
+  evidence: {
+    warehouse: "—",
+    source: "—",
+    freshness: "—",
+    rowsScanned: "—",
+    queryHash: "—",
+  },
+  guardrails: { passed: 0, total: 0, status: "pass" },
+  trace: {
+    activeTab: "timeline",
+    tabs: ["timeline", "raw", "guardrails", "retries"],
+    axisLabels: [],
+    lanes: [],
+    segments: [],
+  },
+  events: [],
+  guardrailChecks: [],
+  guardrailEvents: [],
+  evidenceSources: [],
+  traceEvents: [],
+  memoryLedger: [],
+  opsEvalMetrics: [],
+  latencySamples: [],
+});
+
+const mapWorkspaceRunDetail = (
+  detail: WorkspaceRunDetail,
+  selectedSession?: WorkspaceSidebarSessionItem,
+): AgentWorkspaceRun => {
+  const shell = buildWorkspaceRunShell(detail.id, selectedSession);
+  const approval = asRecord(detail.approval);
+  const uncertainty = asRecord(detail.uncertainty);
+  const evidence = asRecord(detail.evidence);
+  const guardrails = asRecord(detail.guardrails);
+  const trace = asRecord(detail.trace);
+  const metricsByName = new Map(
+    (detail.metrics ?? []).map((metric) => [metric.name, metric.value]),
+  );
+
+  return {
+    ...shell,
+    title: detail.title ?? shell.title,
+    runDisplayId: detail.runDisplayId ?? detail.id,
+    agentName:
+      detail.agentName ?? selectedSession?.agentName ?? shell.agentName,
+    agentPath: detail.agentPath ?? detail.agentName ?? shell.agentPath,
+    environment: detail.environment ?? shell.environment,
+    scope: detail.scope ?? shell.scope,
+    tenant: detail.tenant ?? detail.tenantId ?? shell.tenant,
+    display: detail.display ?? undefined,
+    startedAt: formatRunTimestamp(detail.startedAt ?? detail.createdAt),
+    initiatedBy: detail.initiatedBy ?? detail.createdBy ?? shell.initiatedBy,
+    status: asRunStatus(detail.status),
+    currentStep: detail.currentStep ?? shell.currentStep,
+    totalSteps: detail.totalSteps ?? detail.stages?.length ?? shell.totalSteps,
+    stages: (detail.stages ?? []).map((stage) => ({
+      id: stage.id,
+      label: stage.label,
+      status: asStepStatus(stage.status),
+    })),
+    plan: (detail.plan ?? []).map((step) => ({
+      id: step.id,
+      index: step.index,
+      label: step.label,
+      status: asStepStatus(step.status),
+    })),
+    toolChoices: detail.toolChoices ?? [],
+    metrics: {
+      p95Ms:
+        metricsByName.get("p95_ms") ??
+        metricsByName.get("p95Ms") ??
+        shell.metrics.p95Ms,
+      tokenCount:
+        metricsByName.get("token_count") ??
+        metricsByName.get("tokenCount") ??
+        shell.metrics.tokenCount,
+      costUsd:
+        metricsByName.get("cost_usd") ??
+        metricsByName.get("costUsd") ??
+        shell.metrics.costUsd,
+      eventCount:
+        metricsByName.get("event_count") ??
+        metricsByName.get("eventCount") ??
+        detail.events?.length ??
+        shell.metrics.eventCount,
+      retryCount:
+        metricsByName.get("retry_count") ??
+        metricsByName.get("retryCount") ??
+        shell.metrics.retryCount,
+      spikeCount:
+        metricsByName.get("spike_count") ??
+        metricsByName.get("spikeCount") ??
+        shell.metrics.spikeCount,
+      budgetUsedLabel: asString(
+        metricsByName.get("budget_used_label") ??
+          metricsByName.get("budgetUsedLabel"),
+        shell.metrics.budgetUsedLabel,
+      ),
+    },
+    approval: {
+      id: asString(approval.id, shell.approval.id),
+      pendingCount: asNumber(
+        approval.pendingCount,
+        shell.approval.pendingCount,
+      ),
+      title: asString(approval.title, shell.approval.title),
+      description: asString(approval.description, shell.approval.description),
+      recommendedAction:
+        approval.recommendedAction === "approve" ||
+        approval.recommendedAction === "deny"
+          ? approval.recommendedAction
+          : "review",
+    },
+    uncertainty: {
+      level:
+        uncertainty.level === "medium" || uncertainty.level === "high"
+          ? uncertainty.level
+          : "low",
+      confidence: asNumber(
+        uncertainty.confidence,
+        shell.uncertainty.confidence,
+      ),
+      reasons: Array.isArray(uncertainty.reasons)
+        ? uncertainty.reasons.map(String)
+        : shell.uncertainty.reasons,
+    },
+    evidence: {
+      warehouse: asString(evidence.warehouse, shell.evidence.warehouse),
+      source: asString(evidence.source, shell.evidence.source),
+      freshness: asString(evidence.freshness, shell.evidence.freshness),
+      rowsScanned: asString(evidence.rowsScanned, shell.evidence.rowsScanned),
+      queryHash: asString(evidence.queryHash, shell.evidence.queryHash),
+    },
+    guardrails: {
+      passed: asNumber(guardrails.passed, shell.guardrails.passed),
+      total: asNumber(guardrails.total, shell.guardrails.total),
+      status:
+        guardrails.status === "warning" || guardrails.status === "failed"
+          ? guardrails.status
+          : "pass",
+    },
+    trace: {
+      ...shell.trace,
+      ...trace,
+      activeTab: "timeline",
+      tabs: ["timeline", "raw", "guardrails", "retries"],
+    },
+    events: (detail.events ?? []).map((event) => ({
+      id: event.id,
+      timestamp: formatWorkspaceRunTimeLabel(event.timestamp),
+      actor:
+        event.actor === "assistant" || event.actor === "tool"
+          ? event.actor
+          : "user",
+      summary:
+        event.summary ?? event.message ?? event.eventType ?? "Workspace event",
+    })),
+    guardrailChecks: detail.guardrailChecks ?? [],
+    guardrailEvents: detail.guardrailEvents ?? [],
+    evidenceSources: detail.evidenceSources ?? [],
+    traceEvents: (detail.traceEvents ?? []).map((event) => ({
+      id: asString(event.id, `trace-event-${uuid()}`),
+      timestamp: asString(event.timestamp, "—"),
+      laneId: asString(event.laneId, "trace"),
+      level:
+        event.level === "warning" || event.level === "error"
+          ? event.level
+          : "info",
+      message: asString(event.message, "Trace event"),
+    })),
+    memoryLedger: (detail.memoryLedger ?? []).map((item) => ({
+      id: asString(item.id, `memory-${uuid()}`),
+      scope:
+        item.scope === "tenant" || item.scope === "session"
+          ? item.scope
+          : "user",
+      key: asString(item.key, "—"),
+      value: asString(item.value, "—"),
+      reason: asString(item.reason, "—"),
+      expiry: asString(item.expiry, "—"),
+    })),
+    opsEvalMetrics: (detail.opsEvalMetrics ?? []).map((metric) => ({
+      id: asString(metric.id, `ops-${uuid()}`),
+      name: asString(metric.name, "metric"),
+      score: asNumber(metric.score, asNumber(metric.value, 0)),
+      threshold: asNumber(metric.threshold, 0),
+      status:
+        metric.status === "warning" || metric.status === "failed"
+          ? metric.status
+          : "pass",
+    })),
+    latencySamples: (detail.latencySamples ?? []).map((sample) => ({
+      timestamp: asString(sample.timestamp, "—"),
+      p50Ms: asNumber(sample.p50Ms, 0),
+      p95Ms: asNumber(sample.p95Ms, 0),
+    })),
+  };
+};
+
 export default function AgentWorkspacePage() {
   useGetConfig({});
   const { id } = useParams();
@@ -179,7 +463,6 @@ export default function AgentWorkspacePage() {
   const [isLoading, setIsLoading] = useState(true);
   const isDark = useDarkStore((state) => state.dark);
   const theme = isDark ? workspaceDarkTheme : workspaceLightTheme;
-  const workspaceRun = MOCK_AGENT_WORKSPACE_RUN;
   const [activeTab, setActiveTab] = useState<WorkspaceTab>("overview");
   const [selectedSessionId, setSelectedSessionId] = useState<string>();
   const [selectedRunId, setSelectedRunId] = useState<string>();
@@ -217,7 +500,12 @@ export default function AgentWorkspacePage() {
   const createRunGuardRef = useRef(false);
   const createRunGuardTimeoutRef = useRef<number | undefined>(undefined);
   const pendingPromotionSessionIdsRef = useRef(new Set<string>());
-  // TODO: derive workspaceRun from flow execution/session data.
+  const loadedRunDetailIdsRef = useRef(new Set<string>());
+  const { data: workspaceRunDetail, isLoading: isWorkspaceRunDetailLoading } =
+    useGetWorkspaceRunDetail(
+      { runId: selectedRunId },
+      { enabled: !!selectedRunId, retry: false },
+    );
   // TODO: wire to backend run stream.
   const requestRef = useRef(0);
 
@@ -242,13 +530,9 @@ export default function AgentWorkspacePage() {
       const runStatus = message.executionMetadata?.runStatus;
       const timestamp = message.timestamp ?? new Date().toISOString();
       setWorkspaceRunsById((currentRuns) => {
-        const previousRun = currentRuns[responseRunId] ?? {
-          ...workspaceRun,
-          id: responseRunId,
-          title: selectedSession?.title ?? workspaceRun.title,
-          agentName: selectedSession?.agentName ?? workspaceRun.agentName,
-          status: selectedSession?.status ?? workspaceRun.status,
-        };
+        const previousRun =
+          currentRuns[responseRunId] ??
+          buildWorkspaceRunShell(responseRunId, selectedSession);
 
         return {
           ...currentRuns,
@@ -285,22 +569,38 @@ export default function AgentWorkspacePage() {
         );
       }
     },
-    [selectedSession, syncWorkspaceSessions, workspaceRun],
+    [selectedSession, syncWorkspaceSessions],
   );
 
   useEffect(() => {
     setWorkspaceSessionGroups(buildWorkspaceSessionGroups(workspaceSessions));
   }, [workspaceSessions]);
 
+  useEffect(() => {
+    if (
+      !workspaceRunDetail ||
+      loadedRunDetailIdsRef.current.has(workspaceRunDetail.id)
+    )
+      return;
+
+    loadedRunDetailIdsRef.current.add(workspaceRunDetail.id);
+    setWorkspaceRunsById((currentRuns) => ({
+      ...currentRuns,
+      [workspaceRunDetail.id]: mapWorkspaceRunDetail(
+        workspaceRunDetail,
+        selectedSession,
+      ),
+    }));
+  }, [selectedSession, workspaceRunDetail]);
+
   const selectedWorkspaceRun: AgentWorkspaceRun | undefined = selectedRunId
-    ? (workspaceRunsById[selectedRunId] ?? {
-        ...workspaceRun,
-        id: selectedRunId,
-        title: selectedSession?.title ?? workspaceRun.title,
-        agentName: selectedSession?.agentName ?? workspaceRun.agentName,
-        status: selectedSession?.status ?? workspaceRun.status,
-      })
+    ? workspaceRunsById[selectedRunId]
     : undefined;
+  const workspaceRunShell = buildWorkspaceRunShell(
+    selectedRunId ?? "workspace-run-shell",
+    selectedSession,
+  );
+  const workspaceRunForChrome = selectedWorkspaceRun ?? workspaceRunShell;
 
   useEffect(
     () => () => {
@@ -686,27 +986,6 @@ export default function AgentWorkspacePage() {
           ...createRunPayload,
         });
 
-        setWorkspaceRunsById((currentRuns) => ({
-          ...currentRuns,
-          [response.id]: {
-            ...workspaceRun,
-            id: response.id,
-            title: response.title,
-            status: response.status,
-            events: [
-              ...workspaceRun.events,
-              {
-                id: `initial-message-${response.id}`,
-                timestamp: formatWorkspaceRunTimeLabel(
-                  response.updatedAt ?? response.createdAt,
-                ),
-                actor: "user",
-                summary: trimmedPrompt,
-              },
-            ],
-          },
-        }));
-
         // Local UI shells are intentionally ephemeral: they become persisted
         // workspace_run sessions only on the first execution/message promotion.
         syncWorkspaceSessions((currentSessions) =>
@@ -753,7 +1032,6 @@ export default function AgentWorkspacePage() {
       createSharedWorkspaceRun,
       sendWorkspaceRunMessage,
       upsertWorkspaceRunFromMessage,
-      workspaceRun,
       id,
       isSharedWorkspaceFlow,
       selectedSession,
@@ -823,7 +1101,7 @@ export default function AgentWorkspacePage() {
         data-testid="agent-workspace-layout-row"
       >
         <RunSidebar
-          run={workspaceRun}
+          run={workspaceRunForChrome}
           theme={theme}
           width={sidebarWidth}
           sessionGroups={workspaceSessionGroups}
@@ -847,13 +1125,14 @@ export default function AgentWorkspacePage() {
           className="flex min-w-0 flex-1 flex-col"
           data-testid="agent-workspace-right-column"
         >
-          <WorkspaceTopBar run={workspaceRun} theme={theme} />
+          <WorkspaceTopBar run={workspaceRunForChrome} theme={theme} />
           <div
             className="flex min-h-0 flex-1"
             data-testid="agent-workspace-content-row"
           >
             <RunMainPanel
               run={selectedWorkspaceRun}
+              isLoadingRun={!!selectedRunId && isWorkspaceRunDetailLoading}
               theme={theme}
               emptySessionTitle={selectedSession?.title}
               emptySessionAgentName={selectedSession?.agentName}
@@ -870,7 +1149,7 @@ export default function AgentWorkspacePage() {
               theme={theme}
             />
             <RunInspectorPanel
-              run={workspaceRun}
+              run={workspaceRunForChrome}
               theme={theme}
               activeTab={activeTab}
               onTabChange={setActiveTab}

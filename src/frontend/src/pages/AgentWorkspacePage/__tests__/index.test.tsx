@@ -18,6 +18,7 @@ const mockSendWorkspaceRunMessage = jest.fn();
 const mockRenameSharedWorkspaceSession = jest.fn();
 const mockDeleteSharedWorkspaceSession = jest.fn();
 const mockGetSharedWorkspaceSessions = jest.fn();
+const mockUseGetWorkspaceRunDetail = jest.fn();
 const mockUsePostCreateWorkspaceRun: jest.Mock = jest.fn(() => ({
   mutateAsync: mockCreateWorkspaceRun,
 }));
@@ -57,6 +58,8 @@ jest.mock("@/controllers/API/queries/workspace", () => ({
   }),
   useGetSharedWorkspaceSessions: (params: unknown, options?: unknown) =>
     mockUseGetSharedWorkspaceSessions(params, options),
+  useGetWorkspaceRunDetail: (params: unknown, options?: unknown) =>
+    mockUseGetWorkspaceRunDetail(params, options),
   usePatchRenameSharedWorkspaceSession: () => ({
     mutateAsync: mockRenameSharedWorkspaceSession,
   }),
@@ -110,6 +113,64 @@ jest.mock("@/utils/utils", () => ({
   getCookie: (...args: unknown[]) => mockGetCookie(...args),
   setCookie: (...args: unknown[]) => mockSetCookie(...args),
 }));
+
+const buildWorkspaceRunDetail = (overrides: Record<string, unknown> = {}) => ({
+  id: "run-created-1",
+  title: "API workspace run detail",
+  status: "RUNNING",
+  runDisplayId: "run · api-detail",
+  agentName: "api_detail_agent",
+  agentPath: "api_detail_agent → responder",
+  environment: "STAGING · us-west-2",
+  scope: "workspace_ro",
+  tenant: "tenant: api",
+  createdAt: "2026-01-03T12:00:00Z",
+  startedAt: "2026-01-03T12:00:00Z",
+  initiatedBy: "api-user@example.com",
+  currentStep: 1,
+  totalSteps: 2,
+  display: {
+    runHeaderChipValues: {
+      runId: "run · api-detail",
+      path: "api_detail_agent → responder",
+    },
+  },
+  stages: [{ id: "stage-api-1", label: "Plan", status: "ACTIVE" }],
+  plan: [
+    { id: "plan-api-1", index: 1, label: "Use API detail", status: "ACTIVE" },
+  ],
+  toolChoices: [
+    {
+      id: "tool-api-1",
+      name: "api.detail_tool",
+      reason: "Returned by detail endpoint",
+      score: 0.9,
+      selected: true,
+    },
+  ],
+  events: [
+    {
+      id: "event-api-1",
+      timestamp: "2026-01-03T12:00:00Z",
+      actor: "user",
+      summary: "Prompt returned by API detail",
+    },
+  ],
+  metrics: [],
+  approval: {},
+  uncertainty: {},
+  evidence: {},
+  guardrails: {},
+  trace: {},
+  guardrailChecks: [],
+  guardrailEvents: [],
+  evidenceSources: [],
+  traceEvents: [],
+  memoryLedger: [],
+  opsEvalMetrics: [],
+  latencySamples: [],
+  ...overrides,
+});
 
 const publicFlow = {
   id: "flow-1",
@@ -201,6 +262,15 @@ describe("AgentWorkspacePage", () => {
     mockGetSharedWorkspaceSessions.mockResolvedValue({
       data: { items: [] },
     });
+    mockUseGetWorkspaceRunDetail.mockImplementation(
+      (params: { runId?: string }, options?: { enabled?: boolean }) => ({
+        data:
+          params.runId && options?.enabled !== false
+            ? buildWorkspaceRunDetail({ id: params.runId })
+            : undefined,
+        isLoading: false,
+      }),
+    );
     mockGetInputsAndOutputs.mockReturnValue({
       inputs: [{ id: "in-1" }],
       outputs: [{ id: "out-1" }],
@@ -447,6 +517,71 @@ describe("AgentWorkspacePage", () => {
     expect(
       screen.getByRole("textbox", { name: "Continue run prompt" }),
     ).toBeInTheDocument();
+  });
+
+  it("loads and renders workspace run detail for the promoted run id", async () => {
+    mockCreateSharedWorkspaceRun.mockResolvedValueOnce({
+      id: "run-promoted-detail",
+      sessionId: "default-session",
+      status: "RUNNING",
+      title: "Default Session",
+    });
+    mockUseGetWorkspaceRunDetail.mockImplementation(
+      (params: { runId?: string }, options?: { enabled?: boolean }) => ({
+        data:
+          params.runId === "run-promoted-detail" && options?.enabled !== false
+            ? buildWorkspaceRunDetail({
+                id: "run-promoted-detail",
+                title: "Returned run detail title",
+                runDisplayId: "run · promoted-detail",
+                agentName: "returned_detail_agent",
+                agentPath: "returned_detail_agent → finalizer",
+                events: [
+                  {
+                    id: "returned-event-1",
+                    timestamp: "2026-01-03T12:05:00Z",
+                    actor: "user",
+                    summary: "Returned detail prompt",
+                  },
+                ],
+              })
+            : undefined,
+        isLoading: false,
+      }),
+    );
+
+    render(<AgentWorkspacePage />);
+
+    await findSessionButton("Default Session");
+    fireEvent.change(
+      screen.getByRole("textbox", { name: "Continue run prompt" }),
+      { target: { value: "Start detail-backed run" } },
+    );
+    fireEvent.click(screen.getByRole("button", { name: /send/i }));
+
+    await waitFor(() => {
+      expect(mockCreateSharedWorkspaceRun).toHaveBeenCalledWith({
+        sourceFlowId: "flow-1",
+        sessionId: "default-session",
+        title: "Default Session",
+        initialMessage: "Start detail-backed run",
+      });
+    });
+    await waitFor(() => {
+      expect(mockUseGetWorkspaceRunDetail).toHaveBeenCalledWith(
+        { runId: "run-promoted-detail" },
+        { enabled: true, retry: false },
+      );
+    });
+
+    expect(
+      await screen.findByRole("heading", { name: "Returned run detail title" }),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Returned detail prompt")).toBeInTheDocument();
+    expect(screen.getAllByText("returned_detail_agent").length).toBeGreaterThan(
+      0,
+    );
+    expect(screen.queryByText("Q3 revenue analysis")).not.toBeInTheDocument();
   });
 
   it("promotes the selected local session to a persisted workspace run on first prompt", async () => {

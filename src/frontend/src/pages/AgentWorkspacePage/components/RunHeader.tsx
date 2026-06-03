@@ -11,7 +11,7 @@ type RunHeaderProps = {
 };
 
 export function RunHeader({
-  run: _run,
+  run,
   theme,
   onBranchRun,
   onExportRun,
@@ -33,10 +33,10 @@ export function RunHeader({
           className="max-w-full truncate text-[14px] font-semibold"
           style={{ color: theme.textPrimary }}
         >
-          Q3 revenue analysis
+          {run.title}
         </h1>
         <span className="rounded-full px-2 py-0.5 text-[11px]" style={chip}>
-          run · _8f2c14a
+          {run.display?.runHeaderChipValues?.runId ?? run.runDisplayId}
         </span>
         <span
           className="min-w-0 max-w-full truncate rounded-full border px-2 py-0.5 text-[11px] sm:max-w-[65%]"
@@ -46,7 +46,7 @@ export function RunHeader({
             color: theme.primaryStrong,
           }}
         >
-          finance_sql_agent → chart_agent
+          {run.display?.runHeaderChipValues?.path ?? run.agentPath}
         </span>
       </div>
 
