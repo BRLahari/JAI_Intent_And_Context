@@ -25,6 +25,7 @@ import { WorkspacePromptInput } from "./WorkspacePromptInput";
 type RunMainPanelProps = {
   run?: AgentWorkspaceRun;
   theme: WorkspaceTheme;
+  isLoadingRun?: boolean;
   emptySessionTitle?: string;
   emptySessionAgentName?: string;
   activeTab?: WorkspaceTab;
@@ -51,6 +52,7 @@ const getMaxTraceHeight = () => {
 export function RunMainPanel({
   run,
   theme,
+  isLoadingRun = false,
   emptySessionTitle = "Default Session",
   emptySessionAgentName = "agent",
   activeTab = "overview",
@@ -130,7 +132,9 @@ export function RunMainPanel({
     return (
       <main
         className="flex min-h-0 min-w-0 flex-1 flex-col"
-        data-testid="empty-workspace-session"
+        data-testid={
+          isLoadingRun ? "workspace-run-loading" : "empty-workspace-session"
+        }
         style={{ backgroundColor: theme.pageBg }}
       >
         <div className="flex min-h-0 flex-1 items-center justify-center px-6">
@@ -139,17 +143,18 @@ export function RunMainPanel({
               className="text-[11px] font-semibold uppercase tracking-[0.12em]"
               style={{ color: theme.textTertiary }}
             >
-              Local session
+              {isLoadingRun ? "Workspace run" : "Local session"}
             </p>
             <h2
               className="mt-2 text-2xl font-semibold"
               style={{ color: theme.textPrimary }}
             >
-              {emptySessionTitle}
+              {isLoadingRun ? "Loading run..." : emptySessionTitle}
             </h2>
             <p className="mt-3 text-sm" style={{ color: theme.textSecondary }}>
-              Start with a prompt. This workspace session is local until the
-              first execution binds it to a workspace run.
+              {isLoadingRun
+                ? "Loading the selected workspace run detail."
+                : "Start with a prompt. This workspace session is local until the first execution binds it to a workspace run."}
             </p>
           </div>
         </div>

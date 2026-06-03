@@ -83,7 +83,7 @@ export function WorkspaceTopBar({
   onOpenApprovals,
   onOpenNotifications,
 }: WorkspaceTopBarProps) {
-  const notificationCount = 3;
+  const notificationCount = run.display?.unreadNotificationsCount ?? 0;
   const normalizedStages = STAGE_LABEL_ORDER.map((stageLabel) => ({
     label: stageLabel,
     status: getStageStatus(run.stages, TOP_BAR_STAGE_TO_INTERNAL[stageLabel]),
@@ -111,7 +111,7 @@ export function WorkspaceTopBar({
           }}
           className="shrink-0 whitespace-nowrap"
         >
-          PROD · us-east-1
+          {run.display?.environmentChipText ?? run.environment}
         </TopBarPill>
         <TopBarPill
           theme={theme}
@@ -123,10 +123,10 @@ export function WorkspaceTopBar({
           className="shrink-0 whitespace-nowrap"
         >
           <IconLock theme={theme} className="mr-1.5" />
-          finance_ro
+          {run.display?.scopeChipText ?? run.scope}
         </TopBarPill>
         <TopBarPill theme={theme} className="shrink-0 whitespace-nowrap">
-          tenant: acme
+          {run.display?.tenantChipText ?? run.tenant}
         </TopBarPill>
         <TopBarDivider theme={theme} />
         <TopBarPill
@@ -140,13 +140,13 @@ export function WorkspaceTopBar({
           className="shrink-0 whitespace-nowrap text-[11px]"
         >
           <StatusDot color={theme.primaryStrong} />
-          RUNNING
+          {run.display?.statusText ?? run.status}
         </TopBarPill>
         <span
           className="shrink-0 whitespace-nowrap text-[11px] font-medium"
           style={{ color: theme.textPrimary }}
         >
-          Q3 revenue analysis
+          {run.display?.topBarTitle ?? run.title}
         </span>
         {normalizedStages.map(({ label, status }) => (
           <TopBarPill
@@ -164,37 +164,38 @@ export function WorkspaceTopBar({
           theme={theme}
           className="h-5 shrink-0 whitespace-nowrap rounded px-1.5 text-[10px]"
         >
-          step 4/6
+          {run.display?.metricsText?.step ??
+            `step ${run.currentStep}/${run.totalSteps}`}
         </TopBarPill>
         <TopBarPill
           theme={theme}
           className="h-5 shrink-0 whitespace-nowrap rounded px-1.5 text-[10px]"
         >
-          00:00:14
+          {run.display?.metricsText?.elapsed ?? run.startedAt}
         </TopBarPill>
         <TopBarPill
           theme={theme}
           className="h-5 shrink-0 whitespace-nowrap rounded px-1.5 text-[10px]"
         >
-          ∞ 128
+          {run.display?.metricsText?.events ?? `∞ ${run.metrics.eventCount}`}
         </TopBarPill>
         <TopBarPill
           theme={theme}
           className="h-5 shrink-0 whitespace-nowrap rounded px-1.5 text-[10px]"
         >
-          p95 412ms
+          {run.display?.metricsText?.p95 ?? `p95 ${run.metrics.p95Ms}ms`}
         </TopBarPill>
         <TopBarPill
           theme={theme}
           className="h-5 shrink-0 whitespace-nowrap rounded px-1.5 text-[10px]"
         >
-          tok 1.2k
+          {run.display?.metricsText?.tokens ?? `tok ${run.metrics.tokenCount}`}
         </TopBarPill>
         <TopBarPill
           theme={theme}
           className="h-5 shrink-0 whitespace-nowrap rounded px-1.5 text-[10px]"
         >
-          $ 0.014
+          {run.display?.metricsText?.cost ?? `$ ${run.metrics.costUsd}`}
         </TopBarPill>
         <TopBarDivider theme={theme} />
       </div>
