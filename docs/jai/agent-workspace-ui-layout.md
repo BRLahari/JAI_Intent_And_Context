@@ -939,6 +939,8 @@ Supported event names are passed through after normalizing case/separators. Know
 ## Session rename/delete ownership
 
 - **Default Session is persistent in the UI.** The sidebar keeps a stable Default Session entry identified by a default session flag/id so users always have a prompt-ready fallback session.
+- **Local/default session shells use `PENDING` as a UI placeholder.** The current frontend does not require or emit a separate `READY` lifecycle state for shells that have not yet been promoted to a backend run.
+- **There is no `DEFAULT` session group in the current implementation.** Session groups are currently built as a single `TODAY` group for local/default and persisted sessions; Default Session is ordered first within `TODAY` instead of being placed in its own group.
 - **Default Session cannot be renamed.** It is a product affordance rather than a user-created session, so the sidebar hides the rename action for that row.
 - **Delete on Default Session means clear/reset.** The action clears or resets session state and selects Default Session instead of removing the Default Session row.
 - **Every non-default session exposes rename and delete controls.** Rename opens an inline title editor; delete removes or delegates removal for that row while preserving the current sidebar layout.
