@@ -440,7 +440,7 @@ export default function AgentWorkspacePage() {
           sessionId: promotingSession.id,
           title: promotingSession.title,
           // The first prompt is sent with create-run so backend persistence can bind
-          // the local shell and initial message to the same workspace_run atomically.
+          // the local shell and initial message to the same workspace_run.
           initialMessage: trimmedPrompt,
         });
 

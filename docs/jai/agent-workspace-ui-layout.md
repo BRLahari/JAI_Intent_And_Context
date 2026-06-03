@@ -35,10 +35,10 @@ The top bar controls run and execution context for the workspace content area, n
 
 - Clicking **New run** creates a local Agent Workspace session shell in the sidebar immediately.
 - The local shell is prompt-ready and intentionally has no `runId` while the user is composing.
-- **New Run creates a local shell only**; it does not create a persisted `workspace_run` by itself.
-- The first send promotes that local shell by calling create-run with the shell's `sessionId`, then binds the returned persisted `workspace_run` to the selected Agent Workspace session.
-- If promotion or first-send persistence fails, the local shell remains selected, prompt-ready, and retryable so the user can send again without losing the draft session context.
-- This keeps sidebar navigation responsive without sending unsupported backend run fields before execution starts.
+- A persisted `workspace_run` is created and bound to that local session later, on first execution or first message.
+- First-message promotion sends the selected local `sessionId` and the initial prompt to `POST /api/v1/workspace/flows/{flow_id}/runs`, then updates the same sidebar item with the returned `runId` and status.
+- If promotion fails, the local shell stays selected with no `runId`, the prompt remains retryable, and the UI shows an error without creating a replacement session.
+- This keeps sidebar navigation responsive while preserving a stable session id once backend schema support is available.
 
 ## Phase 2: RunSidebar JAI Layout Refactor
 
@@ -359,22 +359,22 @@ Creates a new pending workspace run for one flow owned by the current active use
 type WorkspaceRunCreate = {
   title?: string; // default: "Untitled run", 1..255 chars when provided
   initialMessage?: string | null; // max 10,000 chars; accepted for persistence only, not echoed by this endpoint
-  sessionId?: string | null; // optional selected Agent Workspace session id
+  sessionId?: string | null; // optional selected Agent Workspace session id; max 255 safe characters
   tenantId?: string | null; // accepted for shape compatibility but not trusted for persistence
   environment?: string | null; // max 255 chars
   scope?: string | null; // accepted for shape compatibility but not trusted for persistence
 };
 ```
 
-Unknown body fields are rejected by the write schema. The server derives tenant and scope from trusted server-side identity: tenant is read from current-user tenant/workspace/organization attributes when available, and client-supplied `tenantId` and `scope` are not trusted; scope is persisted as `user` unless trusted service logic allows otherwise.
-
-**Session behavior**
-
-When `sessionId` is omitted or `null`, the backend preserves the old generated session id behavior. When `sessionId` is provided, the backend validates and sanitizes it, then binds `WorkspaceRun.session_id` to the selected Agent Workspace session.
+Unknown body fields are rejected by the write schema. The server derives tenant and scope from trusted server-side identity: tenant is read from current-user tenant/workspace/organization attributes when available, and client-supplied `tenantId` is not trusted; scope is persisted as `user` unless the client already supplied `user`. `sessionId` is trusted only as a routing key after validation: the backend strips whitespace, rejects empty values, limits length to 255 characters, and accepts only letters, numbers, underscores, hyphens, periods, and colons.
 
 **Initial-message behavior**
 
-When `initialMessage` is present, the backend persists it as the first user message for the resolved workspace run session, with session metadata linking the message to the workspace run and current user. Creation emits redacted workspace events for `session.promoted`, `run.created`, and `message.created` when the initial message is persisted. The create response does not echo the initial message and does not expose hidden prompts or any raw prompt/tool payload data.
+When `initialMessage` is present, the backend persists it as the first user message for the selected workspace run session, with session metadata linking the message to the workspace run and current user. If `sessionId` is omitted, the selected session is the backwards-compatible generated `workspace-run-{run_id}` id. The create response does not echo the initial message and does not expose hidden prompts or any raw prompt/tool payload data.
+
+**Create events**
+
+Successful create-run requests write sanitized `session.promoted` and `run.created` workspace events. If `initialMessage` is present and persisted, creation also writes a sanitized `message.created` event for that first user message.
 
 **Responses**
 
@@ -406,7 +406,7 @@ type WorkspaceRunSummary = {
 };
 ```
 
-New runs start as `PENDING`, receive either the provided sanitized `sessionId` or a generated `sessionId`, and return only the sanitized summary fields above.
+New runs start as `PENDING` and return only the sanitized summary fields above. They receive the provided sanitized `sessionId` during first-message promotion, or a generated `workspace-run-{run_id}` session id when older clients omit `sessionId`.
 
 #### `PATCH /api/v1/workspace/runs/{run_id}`
 
