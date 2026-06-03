@@ -14,16 +14,17 @@ const mockSetErrorData = jest.fn();
 const mockGetFlow = jest.fn();
 const mockCreateWorkspaceRun = jest.fn();
 const mockCreateSharedWorkspaceRun = jest.fn();
+const mockSendWorkspaceRunMessage = jest.fn();
 const mockRenameSharedWorkspaceSession = jest.fn();
 const mockDeleteSharedWorkspaceSession = jest.fn();
 const mockGetSharedWorkspaceSessions = jest.fn();
-const mockUsePostCreateWorkspaceRun = jest.fn(() => ({
+const mockUsePostCreateWorkspaceRun: jest.Mock = jest.fn(() => ({
   mutateAsync: mockCreateWorkspaceRun,
 }));
-const mockUsePostCreateSharedWorkspaceRun = jest.fn(() => ({
+const mockUsePostCreateSharedWorkspaceRun: jest.Mock = jest.fn(() => ({
   mutateAsync: mockCreateSharedWorkspaceRun,
 }));
-const mockUseGetSharedWorkspaceSessions = jest.fn(() => ({
+const mockUseGetSharedWorkspaceSessions: jest.Mock = jest.fn(() => ({
   refetch: mockGetSharedWorkspaceSessions,
 }));
 const mockGetCookie = jest.fn();
@@ -54,15 +55,18 @@ jest.mock("@/controllers/API/queries/workspace", () => ({
   useDeleteSharedWorkspaceSession: () => ({
     mutateAsync: mockDeleteSharedWorkspaceSession,
   }),
-  useGetSharedWorkspaceSessions: (...args: unknown[]) =>
-    mockUseGetSharedWorkspaceSessions(...args),
+  useGetSharedWorkspaceSessions: (params: unknown, options?: unknown) =>
+    mockUseGetSharedWorkspaceSessions(params, options),
   usePatchRenameSharedWorkspaceSession: () => ({
     mutateAsync: mockRenameSharedWorkspaceSession,
   }),
-  usePostCreateSharedWorkspaceRun: (...args: unknown[]) =>
-    mockUsePostCreateSharedWorkspaceRun(...args),
-  usePostCreateWorkspaceRun: (...args: unknown[]) =>
-    mockUsePostCreateWorkspaceRun(...args),
+  usePostCreateSharedWorkspaceRun: (options?: unknown) =>
+    mockUsePostCreateSharedWorkspaceRun(options),
+  usePostWorkspaceRunMessage: () => ({
+    mutateAsync: mockSendWorkspaceRunMessage,
+  }),
+  usePostCreateWorkspaceRun: (options?: unknown) =>
+    mockUsePostCreateWorkspaceRun(options),
 }));
 
 jest.mock("@/customization/hooks/use-custom-navigate", () => ({
@@ -173,6 +177,24 @@ describe("AgentWorkspacePage", () => {
       sessionId: "default-session",
       status: "RUNNING",
       title: "Default Session",
+    });
+    mockSendWorkspaceRunMessage.mockResolvedValue({
+      id: "message-1",
+      sessionId: "default-session",
+      timestamp: "2026-01-03T12:03:00Z",
+      actor: "user",
+      sender: "User",
+      senderName: "User",
+      text: "Follow-up prompt",
+      files: [],
+      error: false,
+      edit: false,
+      category: "message",
+      contentBlocks: [],
+      executionMetadata: {
+        runId: "run-created-1",
+        runStatus: "RUNNING",
+      },
     });
     mockRenameSharedWorkspaceSession.mockResolvedValue({});
     mockDeleteSharedWorkspaceSession.mockResolvedValue(undefined);
@@ -620,6 +642,12 @@ describe("AgentWorkspacePage", () => {
     );
     fireEvent.click(screen.getByRole("button", { name: /send/i }));
 
+    await waitFor(() => {
+      expect(mockSendWorkspaceRunMessage).toHaveBeenCalledWith({
+        runId: "run-created-1",
+        text: "Follow-up prompt",
+      });
+    });
     expect(mockCreateSharedWorkspaceRun).toHaveBeenCalledTimes(1);
     expect(getSessionButton("Default Session")).toHaveAttribute(
       "aria-current",
@@ -628,6 +656,69 @@ describe("AgentWorkspacePage", () => {
     expect(
       screen.queryByTestId("empty-workspace-session"),
     ).not.toBeInTheDocument();
+    expect(screen.getByText("Follow-up prompt")).toBeInTheDocument();
+  });
+
+  it("submits follow-up prompts for a persisted shared session through the message endpoint", async () => {
+    mockSendWorkspaceRunMessage.mockResolvedValueOnce({
+      id: "message-persisted-1",
+      sessionId: "persisted-session",
+      timestamp: "2026-01-03T12:04:00Z",
+      actor: "user",
+      sender: "User",
+      senderName: "User",
+      text: "Persisted follow-up prompt",
+      files: [],
+      error: false,
+      edit: false,
+      category: "message",
+      contentBlocks: [],
+      executionMetadata: {
+        runId: "run-persisted-1",
+        runStatus: "RUNNING",
+      },
+    });
+    mockGetSharedWorkspaceSessions.mockResolvedValueOnce({
+      data: {
+        items: [
+          {
+            id: "persisted-session",
+            title: "Persisted shared session",
+            hasMessages: true,
+            runId: "run-persisted-1",
+            status: "PENDING",
+            agentName: "Revenue agent",
+            updatedAt: "2026-01-03T12:00:00Z",
+            timeLabel: "2m",
+            isDefault: false,
+          },
+        ],
+      },
+    });
+
+    render(<AgentWorkspacePage />);
+
+    const persistedSession = await findSessionButton(
+      "Persisted shared session",
+    );
+    fireEvent.click(persistedSession);
+
+    fireEvent.change(
+      screen.getByRole("textbox", { name: "Continue run prompt" }),
+      { target: { value: "Persisted follow-up prompt" } },
+    );
+    fireEvent.click(screen.getByRole("button", { name: /send/i }));
+
+    await waitFor(() => {
+      expect(mockSendWorkspaceRunMessage).toHaveBeenCalledWith({
+        runId: "run-persisted-1",
+        text: "Persisted follow-up prompt",
+      });
+    });
+    expect(mockCreateSharedWorkspaceRun).not.toHaveBeenCalled();
+    expect(mockCreateWorkspaceRun).not.toHaveBeenCalled();
+    expect(persistedSession).toHaveAttribute("data-run-id", "run-persisted-1");
+    expect(screen.getByText("Persisted follow-up prompt")).toBeInTheDocument();
   });
 
   it("guards duplicate New run clicks while local shell creation is in flight", async () => {

@@ -32,7 +32,7 @@ type RunMainPanelProps = {
   onBranchRun?: () => void;
   onExportRun?: () => void;
   onOpenRunMenu?: () => void;
-  onSubmitPrompt?: (prompt: string) => void;
+  onSubmitPrompt?: (prompt: string) => boolean | Promise<boolean>;
   traceHeight?: number;
   onTraceHeightChange?: (height: number) => void;
 };
