@@ -107,6 +107,9 @@ _HOURS_PER_DAY = 24
 _DEFAULT_MESSAGE_LIST_LIMIT = 50
 _DEFAULT_EVENT_LIST_LIMIT = 100
 _MAX_WORKSPACE_LIST_LIMIT = 100
+_DEFAULT_WORKSPACE_SESSION_ID = "default-session"
+_DEFAULT_WORKSPACE_SESSION_TITLE = "Default Session"
+_SESSION_CURSOR_AFTER_DEFAULT_ID = "\U0010ffff"
 _MIN_HANDOFF_ACTORS = 2
 _TERMINAL_RUN_STATUSES = {WorkspaceRunStatus.COMPLETED, WorkspaceRunStatus.FAILED}
 _RESUMABLE_RUN_STATUSES = {WorkspaceRunStatus.PENDING, WorkspaceRunStatus.BLOCKED}
@@ -275,6 +278,26 @@ def _decode_run_cursor(cursor: str) -> tuple[datetime, UUID]:
     except (KeyError, TypeError, ValueError, json.JSONDecodeError) as exc:
         raise _invalid_cursor() from exc
     return created_at, run_id
+
+
+def _encode_session_cursor(updated_at: datetime | None, session_id: str) -> str:
+    """Encode the session-list-specific cursor from an item timestamp and stable session id."""
+    cursor_updated_at = updated_at or datetime.min.replace(tzinfo=timezone.utc)
+    if cursor_updated_at.tzinfo is None:
+        cursor_updated_at = cursor_updated_at.replace(tzinfo=timezone.utc)
+    payload = {"updated_at": cursor_updated_at.isoformat(), "session_id": session_id}
+    return base64.urlsafe_b64encode(json.dumps(payload, separators=(",", ":")).encode()).decode()
+
+
+def _decode_session_cursor(cursor: str) -> tuple[datetime, str]:
+    """Decode the session-list-specific cursor used by list_sessions."""
+    try:
+        payload = json.loads(base64.urlsafe_b64decode(cursor.encode()).decode())
+        updated_at = datetime.fromisoformat(payload["updated_at"])
+        session_id = str(payload["session_id"])
+    except (KeyError, TypeError, ValueError, json.JSONDecodeError) as exc:
+        raise _invalid_cursor() from exc
+    return updated_at, session_id
 
 
 def _encode_message_cursor(message: MessageTable) -> str:
@@ -551,14 +574,40 @@ class WorkspaceRunService:
 
     @staticmethod
     def _build_session_list_item(run: WorkspaceRun) -> WorkspaceSessionListItem:
+        updated_at = run.updated_at or run.created_at
         return WorkspaceSessionListItem(
             id=run.session_id or WorkspaceRunService._make_session_id(run.id),
             title=run.title or "Untitled run",
             agent_name=WorkspaceRunService._metadata_text(run.metadata_json, "agent_name", "agentName"),
             status=run.status,
-            time_label=WorkspaceRunService._format_time_label(run.created_at, run.started_at),
+            time_label=WorkspaceRunService._format_time_label(updated_at, run.started_at),
             run_id=run.id,
+            updated_at=updated_at,
         )
+
+    @staticmethod
+    def _build_default_session_list_item() -> WorkspaceSessionListItem:
+        """Return the stable frontend default session row without requiring a database record."""
+        return WorkspaceSessionListItem(
+            id=_DEFAULT_WORKSPACE_SESSION_ID,
+            title=_DEFAULT_WORKSPACE_SESSION_TITLE,
+            has_messages=False,
+            run_id=None,
+            status=None,
+            is_default=True,
+        )
+
+    @staticmethod
+    def _session_item_matches_query(item: WorkspaceSessionListItem, query: str | None) -> bool:
+        if not query:
+            return True
+        normalized_query = query.casefold()
+        return any(normalized_query in value.casefold() for value in (item.id, item.title, item.agent_name) if value)
+
+    @staticmethod
+    def _session_sort_key(item: WorkspaceSessionListItem) -> tuple[datetime, str]:
+        updated_at = item.updated_at or datetime.min.replace(tzinfo=timezone.utc)
+        return (WorkspaceRunService._normalize_datetime(updated_at), item.id)
 
     @staticmethod
     def _build_run_summary(run: WorkspaceRun) -> WorkspaceRunSummary:
@@ -769,47 +818,109 @@ class WorkspaceRunService:
         limit: int = 20,
         cursor: str | None = None,
     ) -> WorkspaceSessionListResponse:
-        """Return a cursor-paginated list of workspace sessions for a flow owned by the current user."""
+        """Return a cursor-paginated list of workspace sessions for a flow owned by the current user.
+
+        The cursor is specific to the adapted session list and encodes
+        ``(updated_at or datetime.min, session_id)`` instead of a database row id
+        because default and message-only sessions may not have WorkspaceRun rows.
+        """
         await WorkspaceRunService._verify_flow_access(session, current_user, flow_id)
 
-        stmt = (
-            select(WorkspaceRun)
-            .where(WorkspaceRun.flow_id == flow_id)
-            .where(WorkspaceRun.created_by == current_user.id)
-        )
-        if q:
-            query = f"%{q}%"
-            stmt = stmt.where(
-                or_(
-                    col(WorkspaceRun.title).ilike(query),
-                    col(WorkspaceRun.metadata_json)["agent_name"].as_string().ilike(query),
-                    col(WorkspaceRun.metadata_json)["agentName"].as_string().ilike(query),
-                )
-            )
+        default_item = WorkspaceRunService._build_default_session_list_item()
         statuses = WorkspaceRunService._parse_status_filter(status)
-        if statuses:
-            stmt = stmt.where(col(WorkspaceRun.status).in_(statuses))
-        if cursor:
-            cursor_created_at, cursor_id = _decode_run_cursor(cursor)
-            cursor_created_at = WorkspaceRunService._normalize_datetime(cursor_created_at)
-            stmt = stmt.where(
-                or_(
-                    WorkspaceRun.created_at < cursor_created_at,
-                    (WorkspaceRun.created_at == cursor_created_at) & (col(WorkspaceRun.id) < cursor_id),
-                )
-            )
+        include_default = (
+            (not cursor) and not statuses and WorkspaceRunService._session_item_matches_query(default_item, q)
+        )
 
         runs = (
             await session.exec(
-                stmt.order_by(col(WorkspaceRun.created_at).desc(), col(WorkspaceRun.id).desc()).limit(limit + 1)
+                select(WorkspaceRun)
+                .where(WorkspaceRun.flow_id == flow_id)
+                .where(WorkspaceRun.created_by == current_user.id)
+                .where(col(WorkspaceRun.session_id).isnot(None))
+                .where(WorkspaceRun.session_id != "")
             )
         ).all()
-        page = list(runs[:limit])
-        next_cursor = _encode_run_cursor(page[-1]) if len(runs) > limit and page else None
-        return WorkspaceSessionListResponse(
-            items=[WorkspaceRunService._build_session_list_item(run) for run in page],
-            next_cursor=next_cursor,
+
+        latest_runs_by_session: dict[str, WorkspaceRun] = {}
+        for run in runs:
+            if not run.session_id:
+                continue
+            existing = latest_runs_by_session.get(run.session_id)
+            run_updated_at = WorkspaceRunService._normalize_datetime(run.updated_at or run.created_at)
+            existing_updated_at = (
+                WorkspaceRunService._normalize_datetime(existing.updated_at or existing.created_at)
+                if existing
+                else None
+            )
+            if existing is None or (run_updated_at, str(run.id)) > (existing_updated_at, str(existing.id)):
+                latest_runs_by_session[run.session_id] = run
+
+        items_by_session = {
+            session_id: WorkspaceRunService._build_session_list_item(run)
+            for session_id, run in latest_runs_by_session.items()
+        }
+
+        message_user_id = col(MessageTable.session_metadata)["user_id"].as_string()
+        message_rows = (
+            await session.exec(
+                select(MessageTable.session_id, func.max(MessageTable.timestamp))
+                .where(MessageTable.flow_id == flow_id)
+                .where(col(MessageTable.session_id).isnot(None))
+                .where(MessageTable.session_id != "")
+                .where(or_(message_user_id == str(current_user.id), message_user_id.is_(None)))
+                .group_by(MessageTable.session_id)
+            )
+        ).all()
+
+        for message_session_id, latest_message_at in message_rows:
+            if not message_session_id:
+                continue
+            if message_session_id in items_by_session:
+                items_by_session[message_session_id].has_messages = True
+                continue
+            message_updated_at = latest_message_at
+            items_by_session[message_session_id] = WorkspaceSessionListItem(
+                id=message_session_id,
+                title=message_session_id,
+                has_messages=True,
+                run_id=None,
+                status=None,
+                updated_at=message_updated_at,
+                time_label=WorkspaceRunService._format_time_label(message_updated_at),
+            )
+
+        session_items = [
+            item
+            for item in items_by_session.values()
+            if WorkspaceRunService._session_item_matches_query(item, q)
+            and (not statuses or (item.status is not None and item.status in statuses))
+        ]
+        session_items.sort(
+            key=lambda item: (WorkspaceRunService._session_sort_key(item)[0], item.id),
+            reverse=True,
         )
+
+        if cursor:
+            cursor_updated_at, cursor_session_id = _decode_session_cursor(cursor)
+            cursor_key = (WorkspaceRunService._normalize_datetime(cursor_updated_at), cursor_session_id)
+            session_items = [
+                item for item in session_items if (WorkspaceRunService._session_sort_key(item)[0], item.id) < cursor_key
+            ]
+
+        non_default_limit = limit - 1 if include_default else limit
+        page = session_items[: max(non_default_limit, 0) + 1]
+        visible_non_default = page[: max(non_default_limit, 0)]
+        if visible_non_default and len(page) > len(visible_non_default):
+            next_cursor = _encode_session_cursor(visible_non_default[-1].updated_at, visible_non_default[-1].id)
+        elif include_default and non_default_limit == 0 and session_items:
+            next_cursor = _encode_session_cursor(
+                datetime.max.replace(tzinfo=timezone.utc), _SESSION_CURSOR_AFTER_DEFAULT_ID
+            )
+        else:
+            next_cursor = None
+        items = ([default_item] if include_default else []) + visible_non_default
+        return WorkspaceSessionListResponse(items=items, next_cursor=next_cursor)
 
     @staticmethod
     async def create_run(
