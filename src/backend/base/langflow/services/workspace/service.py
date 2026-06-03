@@ -14,7 +14,6 @@ from sqlalchemy import delete, func, or_
 from sqlmodel import col, select
 from sse_starlette.sse import EventSourceResponse
 
-from langflow.memory import aadd_messagetables
 from langflow.services.database.models.flow.model import Flow
 from langflow.services.database.models.message.model import MessageTable
 from langflow.services.database.models.workspace import (
@@ -818,15 +817,17 @@ class WorkspaceRunService:
         flow_id: UUID,
         run: WorkspaceRun,
         initial_message: str,
-    ) -> None:
-        """Persist an initial workspace message through the existing MessageTable write helper."""
+    ) -> MessageTable:
+        """Persist an initial workspace message in the caller's active transaction."""
         message = WorkspaceRunService._build_workspace_message(
             current_user=current_user,
             run=run,
             text=initial_message,
         )
         message.flow_id = flow_id
-        await aadd_messagetables([message], session)
+        session.add(message)
+        await session.flush()
+        return message
 
     @staticmethod
     async def list_runs(
@@ -1116,12 +1117,70 @@ class WorkspaceRunService:
         )
         session.add(run)
         await session.flush()
+
+        session_promoted_payload = WorkspaceRunService._sanitize_public_metadata(
+            {
+                "flow_id": str(flow_id),
+                "run_id": str(run.id),
+                "session_id": session_id,
+                "session_id_client_provided": payload.session_id is not None,
+            }
+        )
+        session.add(
+            WorkspaceRunEvent(
+                run_id=run.id,
+                sequence=await WorkspaceRunService._next_event_sequence(session, run.id),
+                event_type="session.promoted",
+                actor="system",
+                summary="Workspace session promoted to a run",
+                payload_json=session_promoted_payload,
+            )
+        )
+        await session.flush()
+
+        run_created_payload = WorkspaceRunService._sanitize_public_metadata(
+            {
+                "flow_id": str(flow_id),
+                "run_id": str(run.id),
+                "session_id": session_id,
+                "status": run.status.value,
+                "title": run.title,
+            }
+        )
+        session.add(
+            WorkspaceRunEvent(
+                run_id=run.id,
+                sequence=await WorkspaceRunService._next_event_sequence(session, run.id),
+                event_type="run.created",
+                actor="system",
+                summary="Workspace run created",
+                payload_json=run_created_payload,
+            )
+        )
+        await session.flush()
+
         if payload.initial_message:
-            await WorkspaceRunService._create_initial_message(
+            message = await WorkspaceRunService._create_initial_message(
                 session, current_user, flow_id, run, payload.initial_message
             )
-        else:
-            await session.commit()
+            initial_message_payload = WorkspaceRunMessageCreate(text=payload.initial_message)
+            session.add(
+                WorkspaceRunEvent(
+                    run_id=run.id,
+                    sequence=await WorkspaceRunService._next_event_sequence(session, run.id),
+                    event_type="message.created",
+                    actor="user",
+                    summary=f"Initial user message accepted ({len(payload.initial_message)} chars, 0 files)",
+                    payload_json=WorkspaceRunService._build_message_created_event_payload(
+                        message=message,
+                        run=run,
+                        payload=initial_message_payload,
+                    ),
+                )
+            )
+            await session.flush()
+
+        await session.commit()
         await session.refresh(run)
         return WorkspaceRunService._build_run_summary(run)
 
@@ -1304,8 +1363,7 @@ class WorkspaceRunService:
             await WorkspaceRunService._create_initial_message(
                 session, current_user, child_run.flow_id, child_run, payload.initial_message
             )
-        else:
-            await session.commit()
+        await session.commit()
         await session.refresh(child_run)
         return WorkspaceRunService._build_run_summary(child_run)
 

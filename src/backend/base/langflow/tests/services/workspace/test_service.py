@@ -810,6 +810,90 @@ async def test_create_run_persists_initial_message_with_generated_session(
 
 
 @pytest.mark.asyncio
+async def test_create_run_records_session_and_run_created_events(db: AsyncSession, user: User, flow: Flow) -> None:
+    response = await WorkspaceRunService.create_run(
+        db,
+        user,
+        flow.id,
+        WorkspaceRunCreate(title="Evented run"),
+    )
+
+    events = (
+        await db.exec(
+            select(WorkspaceRunEvent)
+            .where(WorkspaceRunEvent.run_id == response.id)
+            .order_by(WorkspaceRunEvent.sequence)
+        )
+    ).all()
+
+    assert [(event.sequence, event.event_type, event.actor) for event in events] == [
+        (1, "session.promoted", "system"),
+        (2, "run.created", "system"),
+    ]
+    assert events[0].payload_json == {
+        "flow_id": str(flow.id),
+        "run_id": str(response.id),
+        "session_id": response.session_id,
+        "session_id_client_provided": False,
+    }
+    assert events[1].payload_json == {
+        "flow_id": str(flow.id),
+        "run_id": str(response.id),
+        "session_id": response.session_id,
+        "status": WorkspaceRunStatus.PENDING.value,
+        "title": "Evented run",
+    }
+
+
+@pytest.mark.asyncio
+async def test_create_run_records_initial_message_event_with_sanitized_payload(
+    db: AsyncSession, user: User, flow: Flow
+) -> None:
+    response = await WorkspaceRunService.create_run(
+        db,
+        user,
+        flow.id,
+        WorkspaceRunCreate(
+            title="Initial message event run",
+            initial_message="Start the analysis",
+            session_id="existing_session-123",
+        ),
+    )
+
+    message = (
+        await db.exec(
+            select(MessageTable)
+            .where(MessageTable.flow_id == flow.id)
+            .where(MessageTable.session_id == "existing_session-123")
+        )
+    ).first()
+    events = (
+        await db.exec(
+            select(WorkspaceRunEvent)
+            .where(WorkspaceRunEvent.run_id == response.id)
+            .order_by(WorkspaceRunEvent.sequence)
+        )
+    ).all()
+
+    assert message is not None
+    assert [(event.sequence, event.event_type, event.actor) for event in events] == [
+        (1, "session.promoted", "system"),
+        (2, "run.created", "system"),
+        (3, "message.created", "user"),
+    ]
+    assert events[0].payload_json["session_id_client_provided"] is True
+    assert events[2].payload_json == {
+        "message_id": str(message.id),
+        "flow_id": str(flow.id),
+        "session_id": "existing_session-123",
+        "workspace_run_id": str(response.id),
+        "files_count": 0,
+        "evidence_scope_id": None,
+        "text_length": len("Start the analysis"),
+    }
+
+
+@pytest.mark.asyncio
 async def test_create_run_persists_client_session_id(db: AsyncSession, user: User, flow: Flow) -> None:
     response = await WorkspaceRunService.create_run(
         db,
