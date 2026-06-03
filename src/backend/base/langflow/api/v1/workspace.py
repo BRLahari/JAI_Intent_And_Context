@@ -3,10 +3,13 @@
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, File, Form, Query, Response, UploadFile
+from fastapi import APIRouter, File, Form, HTTPException, Query, Response, UploadFile
+from sqlmodel import select
 from sse_starlette.sse import EventSourceResponse
 
 from langflow.api.utils import CurrentActiveUser, DbSession
+from langflow.api.utils.flow_utils import compute_virtual_flow_id
+from langflow.services.database.models.flow.model import AccessTypeEnum, Flow
 from langflow.services.workspace.schemas import (
     WorkspaceApprovalRequestListResponse,
     WorkspaceApprovalRequestRead,
@@ -39,6 +42,16 @@ from langflow.services.workspace.schemas import (
 from langflow.services.workspace.service import WorkspaceRunService
 
 router = APIRouter(prefix="/workspace", tags=["Workspace"])
+
+
+async def _virtual_flow_id_for_shared_source(
+    session: DbSession, current_user: CurrentActiveUser, source_flow_id: UUID
+) -> UUID:
+    """Return the current user's virtual flow ID for an accessible public source flow."""
+    flow = (await session.exec(select(Flow).where(Flow.id == source_flow_id))).first()
+    if flow is None or flow.access_type != AccessTypeEnum.PUBLIC:
+        raise HTTPException(status_code=404, detail="Run not found")
+    return compute_virtual_flow_id(current_user.id, source_flow_id)
 
 
 @router.get("", include_in_schema=False)
@@ -74,6 +87,30 @@ async def list_workspace_runs(
     )
 
 
+@router.get("/shared/flows/{source_flow_id}/sessions", response_model=WorkspaceSessionListResponse)  # noqa: FAST001
+async def list_shared_workspace_sessions(
+    session: DbSession,
+    current_user: CurrentActiveUser,
+    source_flow_id: UUID,
+    q: str | None = None,
+    status: Annotated[list[str] | None, Query()] = None,
+    limit: Annotated[int, Query(ge=1, le=100)] = 20,
+    cursor: str | None = None,
+) -> WorkspaceSessionListResponse:
+    """Return sessions for a public shared source flow scoped to the current user."""
+    virtual_flow_id = await _virtual_flow_id_for_shared_source(session, current_user, source_flow_id)
+    return await WorkspaceRunService.list_shared_sessions(
+        session=session,
+        current_user=current_user,
+        source_flow_id=source_flow_id,
+        virtual_flow_id=virtual_flow_id,
+        q=q,
+        status=",".join(status) if status else None,
+        limit=limit,
+        cursor=cursor,
+    )
+
+
 @router.get("/flows/{flow_id}/sessions", response_model=WorkspaceSessionListResponse)  # noqa: FAST001
 async def list_workspace_sessions(
     session: DbSession,
@@ -97,6 +134,29 @@ async def list_workspace_sessions(
 
 
 @router.patch(
+    "/shared/flows/{source_flow_id}/sessions/{session_id}",
+    summary="Rename an Agent Workspace session for a shared flow",
+)
+async def rename_shared_workspace_session(
+    session: DbSession,
+    current_user: CurrentActiveUser,
+    source_flow_id: UUID,
+    session_id: str,
+    payload: WorkspaceSessionRenameRequest,
+) -> WorkspaceSessionListItem:
+    """Rename a current-user workspace session for a public shared source flow."""
+    virtual_flow_id = await _virtual_flow_id_for_shared_source(session, current_user, source_flow_id)
+    return await WorkspaceRunService.rename_shared_session(
+        session=session,
+        current_user=current_user,
+        source_flow_id=source_flow_id,
+        virtual_flow_id=virtual_flow_id,
+        session_id=session_id,
+        payload=payload,
+    )
+
+
+@router.patch(
     "/flows/{flow_id}/sessions/{session_id}",
     summary="Rename an Agent Workspace session",
 )
@@ -116,6 +176,25 @@ async def rename_workspace_session(
     return await WorkspaceRunService.rename_session(session, current_user, flow_id, session_id, payload)
 
 
+@router.delete("/shared/flows/{source_flow_id}/sessions/{session_id}", status_code=204)
+async def delete_shared_workspace_session(
+    session: DbSession,
+    current_user: CurrentActiveUser,
+    source_flow_id: UUID,
+    session_id: str,
+) -> Response:
+    """Delete current-user workspace session state for a public shared source flow."""
+    virtual_flow_id = await _virtual_flow_id_for_shared_source(session, current_user, source_flow_id)
+    await WorkspaceRunService.delete_shared_session(
+        session=session,
+        current_user=current_user,
+        source_flow_id=source_flow_id,
+        virtual_flow_id=virtual_flow_id,
+        session_id=session_id,
+    )
+    return Response(status_code=204)
+
+
 @router.delete("/flows/{flow_id}/sessions/{session_id}", status_code=204)
 async def delete_workspace_session(
     session: DbSession,
@@ -133,6 +212,24 @@ async def delete_workspace_session(
     """
     await WorkspaceRunService.delete_session(session, current_user, flow_id, session_id)
     return Response(status_code=204)
+
+
+@router.post("/shared/flows/{source_flow_id}/runs", response_model=WorkspaceRunSummary)  # noqa: FAST001
+async def create_shared_workspace_run(
+    session: DbSession,
+    current_user: CurrentActiveUser,
+    source_flow_id: UUID,
+    payload: WorkspaceRunCreate,
+) -> WorkspaceRunSummary:
+    """Create a workspace run for a public shared source flow scoped to the current user."""
+    virtual_flow_id = await _virtual_flow_id_for_shared_source(session, current_user, source_flow_id)
+    return await WorkspaceRunService.create_shared_run(
+        session=session,
+        current_user=current_user,
+        source_flow_id=source_flow_id,
+        virtual_flow_id=virtual_flow_id,
+        payload=payload,
+    )
 
 
 @router.post("/flows/{flow_id}/runs", response_model=WorkspaceRunSummary)  # noqa: FAST001

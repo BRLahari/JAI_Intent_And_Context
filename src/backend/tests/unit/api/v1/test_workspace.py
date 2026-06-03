@@ -7,9 +7,10 @@ import pytest
 from fastapi import FastAPI, HTTPException, status
 from fastapi.testclient import TestClient
 from langflow.api.router import router
+from langflow.api.utils.flow_utils import compute_virtual_flow_id
 from langflow.api.v1 import workspace_router
 from langflow.services.auth.utils import get_current_active_user
-from langflow.services.database.models.flow.model import Flow
+from langflow.services.database.models.flow.model import AccessTypeEnum, Flow
 from langflow.services.database.models.message.model import MessageTable
 from langflow.services.database.models.user.model import User
 from langflow.services.database.models.workspace import (
@@ -113,6 +114,130 @@ async def foreign_flow(async_session: AsyncSession, another_user: User) -> Flow:
     flow = _flow_for_user(another_user, name="workspace-foreign-flow")
     await _persist(async_session, another_user, flow)
     return flow
+
+
+@pytest.fixture
+async def public_foreign_flow(async_session: AsyncSession, another_user: User) -> Flow:
+    flow = _flow_for_user(another_user, name="workspace-public-foreign-flow")
+    flow.access_type = AccessTypeEnum.PUBLIC
+    await _persist(async_session, another_user, flow)
+    return flow
+
+
+async def test_list_shared_workspace_sessions_computes_virtual_flow_id_server_side(
+    async_session: AsyncSession,
+    current_user: User,
+    public_foreign_flow: Flow,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    captured: dict[str, UUID | object | str | None] = {}
+
+    async def fake_list_shared_sessions(**kwargs):
+        captured.update(kwargs)
+        from langflow.services.workspace.schemas import WorkspaceSessionListResponse
+
+        return WorkspaceSessionListResponse(items=[], next_cursor=None)
+
+    monkeypatch.setattr(WorkspaceRunService, "list_shared_sessions", fake_list_shared_sessions)
+
+    app = _workspace_test_app(current_user=current_user, session=async_session)
+    response = TestClient(app).get(
+        f"/api/v1/workspace/shared/flows/{public_foreign_flow.id}/sessions?status=active&status=FAILED"
+    )
+
+    assert response.status_code == 200
+    assert captured["source_flow_id"] == public_foreign_flow.id
+    assert captured["virtual_flow_id"] == compute_virtual_flow_id(current_user.id, public_foreign_flow.id)
+    assert captured["current_user"] == current_user
+    assert captured["status"] == "active,FAILED"
+
+
+async def test_shared_workspace_session_mutation_routes_pass_source_and_virtual_flow_ids(
+    async_session: AsyncSession,
+    current_user: User,
+    public_foreign_flow: Flow,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    captured: dict[str, dict] = {}
+
+    async def fake_rename_shared_session(**kwargs):
+        captured["rename"] = kwargs
+        from langflow.services.workspace.schemas import WorkspaceSessionListItem
+
+        return WorkspaceSessionListItem(id=kwargs["session_id"], title=kwargs["payload"].title)
+
+    async def fake_delete_shared_session(**kwargs):
+        captured["delete"] = kwargs
+
+    monkeypatch.setattr(WorkspaceRunService, "rename_shared_session", fake_rename_shared_session)
+    monkeypatch.setattr(WorkspaceRunService, "delete_shared_session", fake_delete_shared_session)
+
+    app = _workspace_test_app(current_user=current_user, session=async_session)
+    client = TestClient(app)
+    session_id = "shared-session"
+    rename_response = client.patch(
+        f"/api/v1/workspace/shared/flows/{public_foreign_flow.id}/sessions/{session_id}",
+        json={"title": "Renamed shared session"},
+    )
+    delete_response = client.delete(f"/api/v1/workspace/shared/flows/{public_foreign_flow.id}/sessions/{session_id}")
+
+    assert rename_response.status_code == 200
+    assert delete_response.status_code == 204
+    virtual_flow_id = compute_virtual_flow_id(current_user.id, public_foreign_flow.id)
+    assert captured["rename"]["source_flow_id"] == public_foreign_flow.id
+    assert captured["rename"]["virtual_flow_id"] == virtual_flow_id
+    assert captured["rename"]["session_id"] == session_id
+    assert captured["delete"]["source_flow_id"] == public_foreign_flow.id
+    assert captured["delete"]["virtual_flow_id"] == virtual_flow_id
+    assert captured["delete"]["session_id"] == session_id
+
+
+async def test_create_shared_workspace_run_uses_virtual_flow_id_and_stores_source_metadata(
+    async_session: AsyncSession,
+    current_user: User,
+    public_foreign_flow: Flow,
+) -> None:
+    app = _workspace_test_app(current_user=current_user, session=async_session)
+    response = TestClient(app).post(
+        f"/api/v1/workspace/shared/flows/{public_foreign_flow.id}/runs",
+        json={"title": "Shared run", "sessionId": "shared-session", "initialMessage": "hello"},
+    )
+
+    assert response.status_code == 200
+    payload = response.json()
+    virtual_flow_id = compute_virtual_flow_id(current_user.id, public_foreign_flow.id)
+    assert payload["flowId"] == str(virtual_flow_id)
+    assert payload["createdBy"] == str(current_user.id)
+
+    run = (await async_session.exec(select(WorkspaceRun).where(WorkspaceRun.id == UUID(payload["id"])))).one()
+    assert run.flow_id == virtual_flow_id
+    assert run.metadata_json == {"source_flow_id": str(public_foreign_flow.id)}
+
+    messages = (await async_session.exec(select(MessageTable).where(MessageTable.flow_id == virtual_flow_id))).all()
+    assert len(messages) == 1
+    assert messages[0].session_id == "shared-session"
+
+
+async def test_shared_workspace_routes_reject_private_or_missing_source_flow(
+    async_session: AsyncSession,
+    current_user: User,
+    foreign_flow: Flow,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def fail_if_called(**_kwargs):
+        msg = "shared service method should not be called"
+        raise AssertionError(msg)
+
+    monkeypatch.setattr(WorkspaceRunService, "list_shared_sessions", fail_if_called)
+
+    app = _workspace_test_app(current_user=current_user, session=async_session)
+    private_response = TestClient(app).get(f"/api/v1/workspace/shared/flows/{foreign_flow.id}/sessions")
+    missing_response = TestClient(app).get(f"/api/v1/workspace/shared/flows/{uuid4()}/sessions")
+
+    assert private_response.status_code == 404
+    assert private_response.json() == {"detail": "Run not found"}
+    assert missing_response.status_code == 404
+    assert missing_response.json() == {"detail": "Run not found"}
 
 
 def _workspace_run(flow: Flow, *, created_by: UUID | None, title: str = "Workspace run") -> WorkspaceRun:
