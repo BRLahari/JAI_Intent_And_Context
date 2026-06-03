@@ -1,0 +1,146 @@
+const mockApiGet = jest.fn();
+const mockApiPost = jest.fn();
+const mockApiPatch = jest.fn();
+const mockApiDelete = jest.fn();
+const mockInvalidateQueries = jest.fn();
+
+jest.mock("@/controllers/API/api", () => ({
+  api: {
+    delete: mockApiDelete,
+    get: mockApiGet,
+    patch: mockApiPatch,
+    post: mockApiPost,
+  },
+}));
+
+jest.mock("@/controllers/API/helpers/constants", () => ({
+  getURL: jest.fn(() => "/api/v1/workspace"),
+}));
+
+type MockMutationOptions = {
+  onSettled?: (
+    data: unknown,
+    error: unknown,
+    variables: Record<string, unknown>,
+  ) => void;
+};
+
+type MockQueryOptions = {
+  enabled?: boolean;
+};
+
+type MockMutationFn = (payload: Record<string, unknown>) => Promise<unknown>;
+type MockQueryFn = () => Promise<unknown>;
+
+jest.mock("@/controllers/API/services/request-processor", () => ({
+  UseRequestProcessor: jest.fn(() => ({
+    mutate: jest.fn(
+      (_key: unknown, fn: MockMutationFn, options?: MockMutationOptions) => ({
+        mutate: async (payload: Record<string, unknown>) => {
+          const result = await fn(payload);
+          options?.onSettled?.(result, null, payload);
+          return result;
+        },
+      }),
+    ),
+    query: jest.fn(
+      (_key: unknown, fn: MockQueryFn, _options?: MockQueryOptions) => ({
+        refetch: fn,
+      }),
+    ),
+    queryClient: {
+      invalidateQueries: mockInvalidateQueries,
+    },
+  })),
+}));
+
+import { useDeleteSharedWorkspaceSession } from "../use-delete-shared-session";
+import { useGetSharedWorkspaceSessions } from "../use-get-shared-sessions";
+import { usePatchRenameSharedWorkspaceSession } from "../use-patch-rename-shared-session";
+import { usePostCreateSharedWorkspaceRun } from "../use-post-create-shared-run";
+
+describe("shared workspace hooks", () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+  });
+
+  it("gets shared workspace sessions from the source flow", async () => {
+    const sessions = { items: [], nextCursor: null };
+    mockApiGet.mockResolvedValue({ data: sessions });
+
+    const query = useGetSharedWorkspaceSessions({
+      sourceFlowId: "source-flow-1",
+      limit: 10,
+    });
+    const result = await query.refetch();
+
+    expect(mockApiGet).toHaveBeenCalledWith(
+      "/api/v1/workspace/shared/flows/source-flow-1/sessions",
+      { params: { limit: 10 } },
+    );
+    expect(result).toEqual(sessions);
+  });
+
+  it("posts shared workspace run creation to the source flow", async () => {
+    const createdRun = {
+      id: "run-1",
+      sessionId: "session-1",
+      status: "RUNNING",
+      title: "Default Session",
+    };
+    mockApiPost.mockResolvedValue({ data: createdRun });
+
+    const mutation = usePostCreateSharedWorkspaceRun();
+    const result = await mutation.mutate({
+      sourceFlowId: "source-flow-1",
+      sessionId: "session-1",
+      title: "Default Session",
+      initialMessage: "Start run",
+    });
+
+    expect(mockApiPost).toHaveBeenCalledWith(
+      "/api/v1/workspace/shared/flows/source-flow-1/runs",
+      {
+        sessionId: "session-1",
+        title: "Default Session",
+        initialMessage: "Start run",
+      },
+    );
+    expect(mockInvalidateQueries).toHaveBeenCalledWith({
+      queryKey: ["useGetSharedWorkspaceSessions", "source-flow-1"],
+    });
+    expect(result).toEqual(createdRun);
+  });
+
+  it("patches shared workspace session names on the source flow", async () => {
+    const renamedSession = { id: "session-1", title: "Renamed" };
+    mockApiPatch.mockResolvedValue({ data: renamedSession });
+
+    const mutation = usePatchRenameSharedWorkspaceSession();
+    const result = await mutation.mutate({
+      sourceFlowId: "source-flow-1",
+      sessionId: "session-1",
+      title: "Renamed",
+    });
+
+    expect(mockApiPatch).toHaveBeenCalledWith(
+      "/api/v1/workspace/shared/flows/source-flow-1/sessions/session-1",
+      { title: "Renamed" },
+    );
+    expect(result).toEqual(renamedSession);
+  });
+
+  it("deletes shared workspace sessions from the source flow", async () => {
+    mockApiDelete.mockResolvedValue({});
+
+    const mutation = useDeleteSharedWorkspaceSession();
+    await mutation.mutate({
+      sourceFlowId: "source-flow-1",
+      sessionId: "session-1",
+    });
+
+    expect(mockApiDelete).toHaveBeenCalledWith(
+      "/api/v1/workspace/shared/flows/source-flow-1/sessions/session-1",
+    );
+  });
+});
