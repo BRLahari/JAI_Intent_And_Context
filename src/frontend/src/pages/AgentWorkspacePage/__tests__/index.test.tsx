@@ -449,7 +449,7 @@ describe("AgentWorkspacePage", () => {
     expect(sessions[0]).not.toHaveAttribute("data-run-id");
   });
 
-  it("keeps public workspace sessions ephemeral after shared session auth gating", async () => {
+  it("keeps shared session list 403 visitors on a local Default Session", async () => {
     mockGetSharedWorkspaceSessions.mockRejectedValueOnce({
       response: { status: 403 },
     });
@@ -457,24 +457,47 @@ describe("AgentWorkspacePage", () => {
     render(<AgentWorkspacePage />);
 
     const defaultSession = await findSessionButton("Default Session");
-    expect(defaultSession).toHaveAttribute("aria-current", "true");
-    expect(mockNavigate).not.toHaveBeenCalled();
+    await waitFor(() => {
+      expect(mockGetSharedWorkspaceSessions).toHaveBeenCalled();
+    });
 
-    fireEvent.change(
-      screen.getByRole("textbox", { name: "Continue run prompt" }),
-      { target: { value: "Start shared workspace" } },
-    );
+    expect(defaultSession).toHaveAttribute("aria-current", "true");
+    expect(defaultSession).not.toHaveAttribute("data-run-id");
+    expect(screen.getByTestId("empty-workspace-session")).toBeInTheDocument();
+    expect(mockNavigate).not.toHaveBeenCalled();
+    expect(mockUsePostCreateOwnerPrivateWorkspaceRun).not.toHaveBeenCalled();
+    expect(mockCreateOwnerPrivateWorkspaceRun).not.toHaveBeenCalled();
+  });
+
+  it("does not promote local shells after shared persistence is identity-gated", async () => {
+    mockGetSharedWorkspaceSessions.mockRejectedValueOnce({
+      response: { status: 403 },
+    });
+
+    render(<AgentWorkspacePage />);
+
+    const defaultSession = await findSessionButton("Default Session");
+    const textarea = screen.getByRole("textbox", {
+      name: "Continue run prompt",
+    }) as HTMLTextAreaElement;
+
+    fireEvent.change(textarea, {
+      target: { value: "Start shared workspace" },
+    });
     fireEvent.click(screen.getByRole("button", { name: /send/i }));
 
     await waitFor(() => {
-      expect(mockCreateSharedWorkspaceRun).toHaveBeenCalledWith({
-        sourceFlowId: "flow-1",
-        sessionId: "default-session",
-        title: "Default Session",
-        initialMessage: "Start shared workspace",
+      expect(mockSetErrorData).toHaveBeenCalledWith({
+        title: "Unable to start workspace run",
+        list: ["Sign in required to persist Agent Workspace runs."],
       });
     });
+
+    expect(mockCreateSharedWorkspaceRun).not.toHaveBeenCalled();
     expect(mockCreateOwnerPrivateWorkspaceRun).not.toHaveBeenCalled();
+    expect(defaultSession).toHaveAttribute("aria-current", "true");
+    expect(defaultSession).not.toHaveAttribute("data-run-id");
+    expect(textarea.value).toBe("Start shared workspace");
   });
 
   it("initializes a local Default Session without bound run data", async () => {
