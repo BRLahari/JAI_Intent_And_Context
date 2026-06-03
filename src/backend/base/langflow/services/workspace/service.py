@@ -7,7 +7,7 @@ import json
 from collections import Counter
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any, Protocol
-from uuid import UUID, uuid4
+from uuid import NAMESPACE_DNS, UUID, uuid4, uuid5
 
 from fastapi import HTTPException, UploadFile
 from sqlalchemy import delete, func, or_
@@ -15,7 +15,7 @@ from sqlmodel import col, select
 from sse_starlette.sse import EventSourceResponse
 
 from langflow.memory import aadd_messagetables
-from langflow.services.database.models.flow.model import Flow
+from langflow.services.database.models.flow.model import AccessTypeEnum, Flow
 from langflow.services.database.models.message.model import MessageTable
 from langflow.services.database.models.workspace import (
     WorkspaceApprovalRequest,
@@ -256,6 +256,11 @@ class NoopWorkspaceRunContinuationAdapter:
 
     def can_continue_terminal_run(self, run: WorkspaceRun, payload: WorkspaceRunMessageCreate) -> bool:  # noqa: ARG002
         return False
+
+
+def compute_virtual_flow_id(identifier: str | UUID, flow_id: UUID) -> UUID:
+    """Compute the deterministic virtual flow ID used for shared workspace persistence."""
+    return uuid5(NAMESPACE_DNS, f"{identifier}_{flow_id}")
 
 
 def _run_not_found() -> HTTPException:
@@ -501,6 +506,57 @@ class WorkspaceRunService:
         if flow is None:
             raise _run_not_found()
         return flow
+
+    @staticmethod
+    async def _verify_public_source_flow(session: AsyncSession, source_flow_id: UUID) -> Flow:
+        """Return the public source flow that backs a shared workspace namespace."""
+        flow = (await session.exec(select(Flow).where(Flow.id == source_flow_id))).first()
+        if flow is None or flow.access_type != AccessTypeEnum.PUBLIC:
+            raise _run_not_found()
+        return flow
+
+    @staticmethod
+    def _shared_workspace_flow_id(current_user: User, source_flow_id: UUID) -> UUID:
+        """Return the current user's virtual shared-workspace persistence flow ID.
+
+        The source flow is the public artifact users can open and run. The
+        virtual flow ID is the per-user persistence namespace where workspace
+        runs and messages for that public artifact are stored.
+        """
+        return compute_virtual_flow_id(current_user.id, source_flow_id)
+
+    @staticmethod
+    async def _shared_workspace_flow_id_for_source(
+        session: AsyncSession, current_user: User, source_flow_id: UUID
+    ) -> UUID:
+        """Verify the public source flow and return this user's virtual flow ID.
+
+        The source flow is the public artifact users can open and run. The
+        virtual flow ID is the per-user persistence namespace where workspace
+        runs and messages for that public artifact are stored.
+        """
+        await WorkspaceRunService._verify_public_source_flow(session, source_flow_id)
+        return WorkspaceRunService._shared_workspace_flow_id(current_user, source_flow_id)
+
+    @staticmethod
+    async def _verify_shared_run_access(session: AsyncSession, current_user: User, run_id: UUID) -> WorkspaceRun:
+        """Return a shared-workspace run only when it belongs to the current user namespace."""
+        run = (
+            await session.exec(
+                select(WorkspaceRun).where(WorkspaceRun.id == run_id).where(WorkspaceRun.created_by == current_user.id)
+            )
+        ).first()
+        if run is None:
+            raise _run_not_found()
+
+        source_flow_id = WorkspaceRunService._metadata_uuid(run.metadata_json, "source_flow_id", "sourceFlowId")
+        if source_flow_id is None:
+            raise _run_not_found()
+        await WorkspaceRunService._verify_public_source_flow(session, source_flow_id)
+        virtual_flow_id = WorkspaceRunService._shared_workspace_flow_id(current_user, source_flow_id)
+        if run.flow_id != virtual_flow_id:
+            raise _run_not_found()
+        return run
 
     @staticmethod
     async def _verify_run_access(
@@ -1031,14 +1087,15 @@ class WorkspaceRunService:
         session: AsyncSession,
         current_user: User,
         source_flow_id: UUID,
-        virtual_flow_id: UUID,
         q: str | None = None,
         status: str | None = None,
         limit: int = 20,
         cursor: str | None = None,
     ) -> WorkspaceSessionListResponse:
-        """Return workspace sessions for a shared source flow using the user's virtual flow ID."""
-        _ = source_flow_id
+        """Return workspace sessions for a public source flow in the user's virtual namespace."""
+        virtual_flow_id = await WorkspaceRunService._shared_workspace_flow_id_for_source(
+            session, current_user, source_flow_id
+        )
         return await WorkspaceRunService._list_sessions_for_flow(
             session=session,
             current_user=current_user,
@@ -1109,12 +1166,13 @@ class WorkspaceRunService:
         session: AsyncSession,
         current_user: User,
         source_flow_id: UUID,
-        virtual_flow_id: UUID,
         session_id: str,
         payload: WorkspaceSessionRenameRequest,
     ) -> WorkspaceSessionListItem:
-        """Rename a workspace session for a shared source flow using the user's virtual flow ID."""
-        _ = source_flow_id
+        """Rename a workspace session for a public source flow in the user's virtual namespace."""
+        virtual_flow_id = await WorkspaceRunService._shared_workspace_flow_id_for_source(
+            session, current_user, source_flow_id
+        )
         return await WorkspaceRunService._rename_session_for_flow(
             session, current_user, virtual_flow_id, session_id, payload
         )
@@ -1164,11 +1222,12 @@ class WorkspaceRunService:
         session: AsyncSession,
         current_user: User,
         source_flow_id: UUID,
-        virtual_flow_id: UUID,
         session_id: str,
     ) -> None:
-        """Delete a workspace session for a shared source flow using the user's virtual flow ID."""
-        _ = source_flow_id
+        """Delete a workspace session for a public source flow in the user's virtual namespace."""
+        virtual_flow_id = await WorkspaceRunService._shared_workspace_flow_id_for_source(
+            session, current_user, source_flow_id
+        )
         await WorkspaceRunService._delete_session_for_flow(session, current_user, virtual_flow_id, session_id)
 
     @staticmethod
@@ -1286,10 +1345,12 @@ class WorkspaceRunService:
         session: AsyncSession,
         current_user: User,
         source_flow_id: UUID,
-        virtual_flow_id: UUID,
         payload: WorkspaceRunCreate,
     ) -> WorkspaceRunSummary:
-        """Create a workspace run for a shared source flow using the user's virtual flow ID."""
+        """Create a workspace run for a public source flow in the user's virtual namespace."""
+        virtual_flow_id = await WorkspaceRunService._shared_workspace_flow_id_for_source(
+            session, current_user, source_flow_id
+        )
         return await WorkspaceRunService._create_run_for_flow(
             session, current_user, virtual_flow_id, payload, source_flow_id=source_flow_id
         )
@@ -3222,6 +3283,22 @@ class WorkspaceRunService:
             if isinstance(value, str) and value:
                 return value
         return "—"
+
+    @staticmethod
+    def _metadata_uuid(metadata: dict[str, Any] | None, *keys: str) -> UUID | None:
+        """Return a UUID value from trusted server-written run metadata."""
+        if not metadata:
+            return None
+        for key in keys:
+            value = metadata.get(key)
+            if isinstance(value, UUID):
+                return value
+            if isinstance(value, str):
+                try:
+                    return UUID(value)
+                except ValueError:
+                    return None
+        return None
 
     @staticmethod
     def _metadata_dict(metadata: dict[str, Any] | None, *keys: str) -> dict[str, Any]:
