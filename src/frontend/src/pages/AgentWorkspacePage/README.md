@@ -30,8 +30,11 @@ associate the visitor with a real authenticated identity.
 - **First prompt promotes only when shared persistence is available.** When the
   authenticated shared session list succeeds, the first prompt from a local shell
   promotes that shell through the shared workspace run creation path. The
-  resulting backend run/session identity replaces the local shell identity for
-  subsequent session operations.
+  backend run id is bound to the existing local shell; the stable sidebar
+  `sessionId` is preserved. The shell's `runId` is optional and absent until
+  first prompt promotion succeeds; promotion changes `isLocalShell` from `true`
+  to `false` and attaches the returned `runId` and status for subsequent
+  session operations.
 - **Authenticated sessions persist through shared workspace APIs.** Persisted
   session lists and session details come from the shared workspace session APIs
   when the backend can resolve a real authenticated user identity.

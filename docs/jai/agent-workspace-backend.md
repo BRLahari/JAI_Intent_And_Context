@@ -99,7 +99,7 @@ GET /api/v1/workspace/shared/flows/22222222-2222-2222-2222-222222222222/sessions
 
 #### First-run creation and binding
 
-For an owned/private flow, first-message promotion keeps the existing route and binds the provided local `sessionId` to the newly created run:
+For an owned/private flow, first-message promotion keeps the existing route and binds the provided local `sessionId` to the newly created run. The `sessionId` remains the stable sidebar identity, and the returned run id is attached as optional run state:
 
 ```http
 POST /api/v1/workspace/flows/11111111-1111-1111-1111-111111111111/runs
@@ -112,7 +112,7 @@ Content-Type: application/json
 }
 ```
 
-For a shared/public flow, first-message promotion uses the source flow id in the URL. The server computes the virtual workspace flow id for `current_user.id + source_flow_id`, stores the run under that derived id, records the `source_flow_id` as provenance metadata, and returns a normal `WorkspaceRunSummary` whose `id` is the run id the client should bind to the existing sidebar session:
+For a shared/public flow, first-message promotion uses the source flow id in the URL. The server computes the virtual workspace flow id for `current_user.id + source_flow_id`, stores the run under that derived id, records the `source_flow_id` as provenance metadata, and returns a normal `WorkspaceRunSummary` whose `id` is the backend run id the client should bind to the existing local shell while preserving the stable sidebar `sessionId`:
 
 ```http
 POST /api/v1/workspace/shared/flows/22222222-2222-2222-2222-222222222222/runs
@@ -125,7 +125,7 @@ Content-Type: application/json
 }
 ```
 
-The client updates the local shell with the returned `runId`/status but continues to treat `source_flow_id` as the route id for shared session list, rename, delete, and first-run creation.
+The client updates the local shell with the returned `runId`/status, changes `isLocalShell` from `true` to `false`, and preserves the same stable `sessionId`. The `runId` is optional until first prompt promotion succeeds. The client continues to treat `source_flow_id` as the route id for shared session list, rename, delete, and first-run creation.
 
 #### Rename
 
