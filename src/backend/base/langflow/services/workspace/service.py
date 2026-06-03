@@ -7,13 +7,14 @@ import json
 from collections import Counter
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any, Protocol
-from uuid import NAMESPACE_DNS, UUID, uuid4, uuid5
+from uuid import UUID, uuid4
 
 from fastapi import HTTPException, UploadFile
 from sqlalchemy import delete, func, or_
 from sqlmodel import col, select
 from sse_starlette.sse import EventSourceResponse
 
+from langflow.api.utils.flow_utils import compute_virtual_flow_id
 from langflow.memory import aadd_messagetables
 from langflow.services.database.models.flow.model import AccessTypeEnum, Flow
 from langflow.services.database.models.message.model import MessageTable
@@ -256,16 +257,6 @@ class NoopWorkspaceRunContinuationAdapter:
 
     def can_continue_terminal_run(self, run: WorkspaceRun, payload: WorkspaceRunMessageCreate) -> bool:  # noqa: ARG002
         return False
-
-
-def compute_virtual_flow_id(identifier: str | UUID, flow_id: UUID) -> UUID:
-    """Compute the deterministic virtual flow ID used for shared workspace persistence.
-
-    Keep this formula aligned with ``langflow.api.utils.flow_utils.compute_virtual_flow_id``.
-    Importing that API utility here creates a graph/workspace import cycle during
-    service tests, so the workspace service keeps the small pure UUID v5 formula local.
-    """
-    return uuid5(NAMESPACE_DNS, f"{identifier}_{flow_id}")
 
 
 def _run_not_found() -> HTTPException:

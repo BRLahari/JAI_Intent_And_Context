@@ -6,7 +6,6 @@ import uuid
 from typing import TYPE_CHECKING
 
 from fastapi import HTTPException
-from lfx.graph.graph.base import Graph
 from lfx.log.logger import logger
 from lfx.services.deps import session_scope
 from sqlalchemy import delete
@@ -40,6 +39,8 @@ async def _get_flow_name(flow_id: uuid.UUID) -> str:
 
 async def build_graph_from_data(flow_id: uuid.UUID | str, payload: dict, **kwargs):
     """Build and cache the graph."""
+    from lfx.graph.graph.base import Graph
+
     # Get flow name
     if "flow_name" not in kwargs:
         flow_name = await _get_flow_name(flow_id if isinstance(flow_id, uuid.UUID) else uuid.UUID(flow_id))
@@ -84,6 +85,8 @@ async def build_and_cache_graph_from_data(
     graph_data: dict,
 ):  # -> Graph | Any:
     """Build and cache the graph."""
+    from lfx.graph.graph.base import Graph
+
     # Convert flow_id to str if it's UUID
     str_flow_id = str(flow_id) if isinstance(flow_id, uuid.UUID) else flow_id
     graph = Graph.from_payload(graph_data, str_flow_id)
