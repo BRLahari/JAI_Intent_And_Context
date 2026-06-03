@@ -157,6 +157,7 @@ async def _create_message(
     sender: str = "User",
     sender_name: str = "User",
     timestamp: datetime | None = None,
+    session_metadata: dict | None = None,
 ) -> MessageTable:
     message = MessageTable(
         flow_id=flow_id,
@@ -168,6 +169,7 @@ async def _create_message(
         files=[],
         content_blocks=[],
         category="message",
+        session_metadata=session_metadata,
     )
     db.add(message)
     await db.commit()
@@ -322,6 +324,176 @@ async def test_list_sessions_returns_current_user_sessions_with_run_ids(
         ("workspace-session-visible", visible.id, "Visible session")
     ]
     assert response.next_cursor is None
+
+
+@pytest.mark.asyncio
+async def test_list_sessions_includes_default_and_message_only_sessions(
+    db: AsyncSession, user: User, foreign_user: User, flow: Flow
+) -> None:
+    run = await _create_run(
+        db,
+        flow_id=flow.id,
+        created_by=user.id,
+        title="Run backed",
+        status=WorkspaceRunStatus.RUNNING,
+        session_id="run-backed",
+        created_at=datetime(2024, 1, 2, tzinfo=timezone.utc),
+    )
+    await _create_message(
+        db,
+        flow_id=flow.id,
+        session_id="message-only",
+        text="Only message",
+        timestamp=datetime(2024, 1, 3, tzinfo=timezone.utc),
+        session_metadata={"user_id": str(user.id)},
+    )
+    await _create_message(
+        db,
+        flow_id=flow.id,
+        session_id="foreign-message",
+        text="Hidden message",
+        timestamp=datetime(2024, 1, 4, tzinfo=timezone.utc),
+        session_metadata={"user_id": str(foreign_user.id)},
+    )
+
+    response = await WorkspaceRunService.list_sessions(db, user, flow.id)
+
+    assert [(item.id, item.title, item.has_messages, item.run_id, item.status) for item in response.items] == [
+        ("default-session", "Default Session", False, None, None),
+        ("message-only", "message-only", True, None, None),
+        ("run-backed", "Run backed", False, run.id, WorkspaceRunStatus.RUNNING),
+    ]
+    assert response.items[0].is_default is True
+    assert response.next_cursor is None
+
+
+@pytest.mark.asyncio
+async def test_list_sessions_keeps_latest_run_per_session_and_merges_messages(
+    db: AsyncSession, user: User, flow: Flow
+) -> None:
+    await _create_run(
+        db,
+        flow_id=flow.id,
+        created_by=user.id,
+        title="Older run",
+        status=WorkspaceRunStatus.PENDING,
+        session_id="shared-session",
+        created_at=datetime(2024, 1, 1, tzinfo=timezone.utc),
+    )
+    latest = await _create_run(
+        db,
+        flow_id=flow.id,
+        created_by=user.id,
+        title="Latest run",
+        status=WorkspaceRunStatus.COMPLETED,
+        session_id="shared-session",
+        created_at=datetime(2024, 1, 2, tzinfo=timezone.utc),
+    )
+    await _create_message(
+        db,
+        flow_id=flow.id,
+        session_id="shared-session",
+        text="Run has a message",
+        session_metadata={"user_id": str(user.id)},
+    )
+
+    response = await WorkspaceRunService.list_sessions(db, user, flow.id, q="shared")
+
+    assert [(item.id, item.title, item.has_messages, item.run_id, item.status) for item in response.items] == [
+        ("shared-session", "Latest run", True, latest.id, WorkspaceRunStatus.COMPLETED)
+    ]
+
+
+@pytest.mark.asyncio
+async def test_list_sessions_status_filter_excludes_default_and_message_only_sessions(
+    db: AsyncSession, user: User, flow: Flow
+) -> None:
+    run = await _create_run(
+        db,
+        flow_id=flow.id,
+        created_by=user.id,
+        title="Running run",
+        status=WorkspaceRunStatus.RUNNING,
+        session_id="running-session",
+    )
+    await _create_message(
+        db,
+        flow_id=flow.id,
+        session_id="message-only",
+        text="Only message",
+        session_metadata={"user_id": str(user.id)},
+    )
+
+    response = await WorkspaceRunService.list_sessions(db, user, flow.id, status="active")
+
+    assert [(item.id, item.run_id, item.status) for item in response.items] == [
+        ("running-session", run.id, WorkspaceRunStatus.RUNNING)
+    ]
+
+
+@pytest.mark.asyncio
+async def test_list_sessions_cursor_paginates_ordered_sessions(db: AsyncSession, user: User, flow: Flow) -> None:
+    newest = await _create_run(
+        db,
+        flow_id=flow.id,
+        created_by=user.id,
+        title="Newest",
+        session_id="session-c",
+        created_at=datetime(2024, 1, 3, tzinfo=timezone.utc),
+    )
+    middle = await _create_run(
+        db,
+        flow_id=flow.id,
+        created_by=user.id,
+        title="Middle",
+        session_id="session-b",
+        created_at=datetime(2024, 1, 2, tzinfo=timezone.utc),
+    )
+    oldest = await _create_run(
+        db,
+        flow_id=flow.id,
+        created_by=user.id,
+        title="Oldest",
+        session_id="session-a",
+        created_at=datetime(2024, 1, 1, tzinfo=timezone.utc),
+    )
+
+    first_page = await WorkspaceRunService.list_sessions(db, user, flow.id, limit=3)
+
+    assert [(item.id, item.run_id) for item in first_page.items] == [
+        ("default-session", None),
+        ("session-c", newest.id),
+        ("session-b", middle.id),
+    ]
+    assert first_page.next_cursor is not None
+
+    second_page = await WorkspaceRunService.list_sessions(db, user, flow.id, limit=3, cursor=first_page.next_cursor)
+
+    assert [(item.id, item.run_id) for item in second_page.items] == [("session-a", oldest.id)]
+    assert second_page.next_cursor is None
+
+
+@pytest.mark.asyncio
+async def test_list_sessions_cursor_can_continue_after_default_only_page(
+    db: AsyncSession, user: User, flow: Flow
+) -> None:
+    run = await _create_run(
+        db,
+        flow_id=flow.id,
+        created_by=user.id,
+        title="Only run",
+        session_id="session-after-default",
+    )
+
+    first_page = await WorkspaceRunService.list_sessions(db, user, flow.id, limit=1)
+
+    assert [(item.id, item.run_id) for item in first_page.items] == [("default-session", None)]
+    assert first_page.next_cursor is not None
+
+    second_page = await WorkspaceRunService.list_sessions(db, user, flow.id, limit=1, cursor=first_page.next_cursor)
+
+    assert [(item.id, item.run_id) for item in second_page.items] == [("session-after-default", run.id)]
+    assert second_page.next_cursor is None
 
 
 @pytest.mark.asyncio
