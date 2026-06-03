@@ -3,6 +3,7 @@ from uuid import uuid4
 import pytest
 from langflow.services.workspace.schemas import (
     WorkspaceRunBranchCreate,
+    WorkspaceRunCreate,
     WorkspaceRunDetail,
     WorkspaceRunDisplayInfo,
     WorkspaceRunMessageCreate,
@@ -170,6 +171,40 @@ def test_workspace_run_stream_event_serializes_event_data_with_aliases():
     assert payload["event"] == "workspace.run.event"
     assert "runId" in payload["data"]
     assert payload["data"]["summary"] == "Stage completed"
+
+
+def test_workspace_run_create_accepts_session_id_alias_and_preserves_existing_fields():
+    payload = WorkspaceRunCreate.model_validate(
+        {
+            "title": "Run with session",
+            "initialMessage": "Start here",
+            "sessionId": "  session_123-abc.def:456  ",
+            "tenantId": "tenant-1",
+            "environment": "dev",
+            "scope": "global",
+        }
+    )
+
+    assert payload.title == "Run with session"
+    assert payload.initial_message == "Start here"
+    assert payload.session_id == "session_123-abc.def:456"
+    assert payload.tenant_id == "tenant-1"
+    assert payload.environment == "dev"
+    assert payload.scope == "global"
+
+    serialized = payload.model_dump(by_alias=True)
+    assert serialized["initialMessage"] == "Start here"
+    assert serialized["sessionId"] == "session_123-abc.def:456"
+    assert serialized["tenantId"] == "tenant-1"
+
+
+def test_workspace_run_create_rejects_invalid_session_id_values():
+    for session_id in ("   ", "x" * 256, "session/id", "session id", "session@id"):
+        with pytest.raises(ValidationError):
+            WorkspaceRunCreate.model_validate({"sessionId": session_id})
+
+    with pytest.raises(ValidationError):
+        WorkspaceRunCreate.model_validate({"title": "Run", "unknownField": "nope"})
 
 
 def test_workspace_run_branch_create_accepts_camel_case_and_rejects_unknown_fields():
