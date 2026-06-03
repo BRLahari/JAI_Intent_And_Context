@@ -25,6 +25,7 @@ export type WorkspaceSidebarSessionItem = {
   status: RunStatus;
   runId?: string;
   isLocalShell?: boolean;
+  isDefault?: boolean;
 };
 
 export type WorkspaceSessionGroup = {

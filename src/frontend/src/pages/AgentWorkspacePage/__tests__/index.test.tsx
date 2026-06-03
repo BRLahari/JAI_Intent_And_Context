@@ -85,6 +85,26 @@ const publicFlow = {
   },
 };
 
+const findSessionButton = async (title: string) => {
+  const sessions = await screen.findAllByTestId("workspace-session-item");
+  const session = sessions.find((item) => within(item).queryByText(title));
+  if (!session) throw new Error(`Session ${title} not found`);
+  return session;
+};
+
+const getSessionButton = (title: string) => {
+  const session = screen
+    .getAllByTestId("workspace-session-item")
+    .find((item) => within(item).queryByText(title));
+  if (!session) throw new Error(`Session ${title} not found`);
+  return session;
+};
+
+const querySessionButton = (title: string) =>
+  screen
+    .queryAllByTestId("workspace-session-item")
+    .find((item) => within(item).queryByText(title));
+
 describe("AgentWorkspacePage", () => {
   beforeEach(() => {
     jest.clearAllMocks();
@@ -132,9 +152,7 @@ describe("AgentWorkspacePage", () => {
   it("initializes a local Default Session without bound run data", async () => {
     render(<AgentWorkspacePage />);
 
-    const defaultSession = await screen.findByRole("button", {
-      name: /Default Session/i,
-    });
+    const defaultSession = await findSessionButton("Default Session");
 
     expect(defaultSession).toHaveAttribute("aria-current", "true");
     expect(defaultSession).not.toHaveAttribute("data-run-id");
@@ -148,7 +166,7 @@ describe("AgentWorkspacePage", () => {
   it("creates and selects a local New run shell with no runId", async () => {
     render(<AgentWorkspacePage />);
 
-    await screen.findByRole("button", { name: /Default Session/i });
+    await findSessionButton("Default Session");
 
     fireEvent.click(screen.getByRole("button", { name: "Create new run" }));
 
@@ -169,13 +187,14 @@ describe("AgentWorkspacePage", () => {
   it("selects a local session and keeps the workspace prompt-ready", async () => {
     render(<AgentWorkspacePage />);
 
-    await screen.findByRole("button", { name: /Default Session/i });
+    await findSessionButton("Default Session");
     fireEvent.click(screen.getByRole("button", { name: "Create new run" }));
-    fireEvent.click(screen.getByRole("button", { name: /Default Session/i }));
+    fireEvent.click(getSessionButton("Default Session"));
 
-    expect(
-      screen.getByRole("button", { name: /Default Session/i }),
-    ).toHaveAttribute("aria-current", "true");
+    expect(getSessionButton("Default Session")).toHaveAttribute(
+      "aria-current",
+      "true",
+    );
     expect(screen.getByTestId("empty-workspace-session")).toBeInTheDocument();
     expect(
       screen.getByRole("textbox", { name: "Continue run prompt" }),
@@ -185,7 +204,7 @@ describe("AgentWorkspacePage", () => {
   it("guards duplicate New run clicks while local shell creation is in flight", async () => {
     render(<AgentWorkspacePage />);
 
-    await screen.findByRole("button", { name: /Default Session/i });
+    await findSessionButton("Default Session");
 
     const createButton = screen.getByRole("button", { name: "Create new run" });
     fireEvent.click(createButton);
@@ -198,6 +217,75 @@ describe("AgentWorkspacePage", () => {
 
       expect(newRunSessions).toHaveLength(1);
     });
+  });
+
+  it("renames a non-default local session and updates the workspace UI", async () => {
+    render(<AgentWorkspacePage />);
+
+    await findSessionButton("Default Session");
+    fireEvent.click(screen.getByRole("button", { name: "Create new run" }));
+
+    await findSessionButton("New run");
+    fireEvent.click(
+      screen.getByRole("button", { name: "Rename session New run" }),
+    );
+    fireEvent.change(screen.getByRole("textbox", { name: /Session title/i }), {
+      target: { value: "Renamed workspace run" },
+    });
+    fireEvent.click(
+      screen.getByRole("button", { name: "Save session New run" }),
+    );
+
+    expect(
+      await screen.findByRole("heading", { name: "Renamed workspace run" }),
+    ).toBeInTheDocument();
+    expect(getSessionButton("Renamed workspace run")).toHaveAttribute(
+      "aria-current",
+      "true",
+    );
+  });
+
+  it("deletes the selected non-default session and falls back to Default Session", async () => {
+    render(<AgentWorkspacePage />);
+
+    await findSessionButton("Default Session");
+    fireEvent.click(screen.getByRole("button", { name: "Create new run" }));
+
+    expect(await findSessionButton("New run")).toHaveAttribute(
+      "aria-current",
+      "true",
+    );
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "Delete session New run" }),
+    );
+
+    await waitFor(() => {
+      expect(querySessionButton("New run")).toBeUndefined();
+    });
+    expect(getSessionButton("Default Session")).toHaveAttribute(
+      "aria-current",
+      "true",
+    );
+  });
+
+  it("keeps Default Session when its delete action resets the session", async () => {
+    render(<AgentWorkspacePage />);
+
+    const defaultSession = await findSessionButton("Default Session");
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "Delete session Default Session" }),
+    );
+
+    expect(defaultSession).toBeInTheDocument();
+    expect(getSessionButton("Default Session")).toHaveAttribute(
+      "aria-current",
+      "true",
+    );
+    expect(
+      screen.queryByRole("button", { name: "Rename session Default Session" }),
+    ).not.toBeInTheDocument();
   });
 
   it("redirects to home when flow is private", async () => {

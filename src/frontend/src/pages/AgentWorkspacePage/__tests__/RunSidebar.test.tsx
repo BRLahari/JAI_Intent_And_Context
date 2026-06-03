@@ -1,3 +1,4 @@
+import React from "react";
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { RunSidebar } from "../components/RunSidebar";
 import { MOCK_AGENT_WORKSPACE_RUN, MOCK_RUN_GROUPS } from "../constants";
@@ -70,7 +71,7 @@ describe("RunSidebar", () => {
       />,
     );
 
-    const session = screen.getByRole("button", { name: /Local shell/i });
+    const session = screen.getByTestId("workspace-session-item");
     expect(session).toHaveAttribute("aria-current", "true");
     expect(session).not.toHaveAttribute("data-run-id");
 
@@ -109,9 +110,167 @@ describe("RunSidebar", () => {
       />,
     );
 
-    fireEvent.click(screen.getByRole("button", { name: /Bound session/i }));
+    fireEvent.click(screen.getByTestId("workspace-session-item"));
 
     expect(onSelectSession).toHaveBeenCalledWith("session-1");
     expect(onSelectRun).toHaveBeenCalledWith("run-1");
+  });
+
+  it("renames non-default sessions through the callback and reflects parent state", async () => {
+    function Harness() {
+      const [title, setTitle] = React.useState("Local shell");
+
+      return (
+        <RunSidebar
+          run={MOCK_AGENT_WORKSPACE_RUN}
+          theme={workspaceLightTheme}
+          sessionGroups={[
+            {
+              label: "TODAY",
+              sessions: [
+                {
+                  id: "local-session-1",
+                  title,
+                  agentName: "finance_agent",
+                  status: "PENDING",
+                  timeLabel: "now",
+                  isLocalShell: true,
+                },
+              ],
+            },
+          ]}
+          selectedSessionId="local-session-1"
+          onRenameSession={(_, nextTitle) => setTitle(nextTitle)}
+        />
+      );
+    }
+
+    render(<Harness />);
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "Rename session Local shell" }),
+    );
+    fireEvent.change(screen.getByRole("textbox", { name: /Session title/i }), {
+      target: { value: "Renamed local shell" },
+    });
+    fireEvent.click(
+      screen.getByRole("button", { name: "Save session Local shell" }),
+    );
+
+    expect(await screen.findByText("Renamed local shell")).toBeInTheDocument();
+  });
+
+  it("does not expose rename for the default session", () => {
+    render(
+      <RunSidebar
+        run={MOCK_AGENT_WORKSPACE_RUN}
+        theme={workspaceLightTheme}
+        sessionGroups={[
+          {
+            label: "TODAY",
+            sessions: [
+              {
+                id: "default-workspace-session",
+                title: "Default Session",
+                agentName: "finance_agent",
+                status: "PENDING",
+                timeLabel: "now",
+                isLocalShell: true,
+                isDefault: true,
+              },
+            ],
+          },
+        ]}
+        selectedSessionId="default-workspace-session"
+      />,
+    );
+
+    expect(
+      screen.queryByRole("button", { name: "Rename session Default Session" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Delete session Default Session" }),
+    ).toBeInTheDocument();
+  });
+
+  it("keeps the old title visible when a parent-owned rename fails", async () => {
+    const onRenameSession = jest.fn(async () => {
+      throw new Error("Rename failed");
+    });
+
+    render(
+      <RunSidebar
+        run={MOCK_AGENT_WORKSPACE_RUN}
+        theme={workspaceLightTheme}
+        sessionGroups={[
+          {
+            label: "TODAY",
+            sessions: [
+              {
+                id: "local-session-1",
+                title: "Local shell",
+                agentName: "finance_agent",
+                status: "PENDING",
+                timeLabel: "now",
+                isLocalShell: true,
+              },
+            ],
+          },
+        ]}
+        selectedSessionId="local-session-1"
+        onRenameSession={onRenameSession}
+      />,
+    );
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "Rename session Local shell" }),
+    );
+    fireEvent.change(screen.getByRole("textbox", { name: /Session title/i }), {
+      target: { value: "Failed title" },
+    });
+    fireEvent.click(
+      screen.getByRole("button", { name: "Save session Local shell" }),
+    );
+
+    expect(onRenameSession).toHaveBeenCalledWith(
+      "local-session-1",
+      "Failed title",
+    );
+    expect(await screen.findByText("Local shell")).toBeInTheDocument();
+    expect(screen.queryByText("Failed title")).not.toBeInTheDocument();
+  });
+
+  it("routes non-default session deletes through the callback", () => {
+    const onDeleteSession = jest.fn();
+
+    render(
+      <RunSidebar
+        run={MOCK_AGENT_WORKSPACE_RUN}
+        theme={workspaceLightTheme}
+        sessionGroups={[
+          {
+            label: "TODAY",
+            sessions: [
+              {
+                id: "local-session-1",
+                title: "Local shell",
+                agentName: "finance_agent",
+                status: "PENDING",
+                timeLabel: "now",
+                isLocalShell: true,
+              },
+            ],
+          },
+        ]}
+        selectedSessionId="local-session-1"
+        onDeleteSession={onDeleteSession}
+      />,
+    );
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "Delete session Local shell" }),
+    );
+
+    expect(onDeleteSession).toHaveBeenCalledWith("local-session-1");
   });
 });

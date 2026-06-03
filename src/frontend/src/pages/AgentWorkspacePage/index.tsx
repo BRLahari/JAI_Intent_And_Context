@@ -13,6 +13,7 @@ import { useGetFlow } from "@/controllers/API/queries/flows/use-get-flow";
 import { useCustomNavigate } from "@/customization/hooks/use-custom-navigate";
 import { useDarkStore } from "@/stores/darkStore";
 import useFlowsManagerStore from "@/stores/flowsManagerStore";
+import useAlertStore from "@/stores/alertStore";
 import { useUtilityStore } from "@/stores/utilityStore";
 import { getInputsAndOutputs } from "@/utils/storeUtils";
 import { type CookieOptions, getCookie, setCookie } from "@/utils/utils";
@@ -48,6 +49,9 @@ import type {
 
 const DEFAULT_WORKSPACE_SESSION_ID = "default-workspace-session";
 
+const isDefaultWorkspaceSession = (session: WorkspaceSidebarSessionItem) =>
+  session.isDefault || session.id === DEFAULT_WORKSPACE_SESSION_ID;
+
 const buildWorkspaceSessionGroups = (
   sessions: WorkspaceSidebarSessionItem[],
 ): WorkspaceSessionGroup[] => [
@@ -66,6 +70,7 @@ const createDefaultSession = (
   timeLabel: "now",
   status: "PENDING",
   isLocalShell: true,
+  isDefault: true,
 });
 
 export default function AgentWorkspacePage() {
@@ -75,6 +80,7 @@ export default function AgentWorkspacePage() {
   const { mutateAsync: getFlow } = useGetFlow();
   const setCurrentFlow = useFlowsManagerStore((state) => state.setCurrentFlow);
   const setClientId = useUtilityStore((state) => state.setClientId);
+  const setErrorData = useAlertStore((state) => state.setErrorData);
   const [isLoading, setIsLoading] = useState(true);
   const isDark = useDarkStore((state) => state.dark);
   const theme = isDark ? workspaceDarkTheme : workspaceLightTheme;
@@ -297,6 +303,99 @@ export default function AgentWorkspacePage() {
     setSelectedRunId(runId);
   }, []);
 
+  const handleRenameSession = useCallback(
+    async (sessionId: string, title: string) => {
+      const nextTitle = title.trim();
+      if (!nextTitle) return;
+
+      const previousSession = workspaceSessions.find(
+        (session) => session.id === sessionId,
+      );
+      if (!previousSession || isDefaultWorkspaceSession(previousSession))
+        return;
+
+      try {
+        if (previousSession.isLocalShell) {
+          syncWorkspaceSessions((currentSessions) =>
+            currentSessions.map((session) =>
+              session.id === sessionId
+                ? { ...session, title: nextTitle }
+                : session,
+            ),
+          );
+          return;
+        }
+
+        // Persisted session renames belong here so RunSidebar stays mutation-state agnostic.
+        syncWorkspaceSessions((currentSessions) =>
+          currentSessions.map((session) =>
+            session.id === sessionId
+              ? { ...session, title: nextTitle }
+              : session,
+          ),
+        );
+      } catch (error) {
+        syncWorkspaceSessions((currentSessions) =>
+          currentSessions.map((session) =>
+            session.id === sessionId
+              ? { ...session, title: previousSession.title }
+              : session,
+          ),
+        );
+        setErrorData({
+          title: "Unable to rename session",
+          list: [error instanceof Error ? error.message : "Try again."],
+        });
+      }
+    },
+    [setErrorData, syncWorkspaceSessions, workspaceSessions],
+  );
+
+  const handleDeleteSession = useCallback(
+    async (sessionId: string) => {
+      const sessionToDelete = workspaceSessions.find(
+        (session) => session.id === sessionId,
+      );
+      if (!sessionToDelete) return;
+
+      if (isDefaultWorkspaceSession(sessionToDelete)) {
+        // Deleting Default Session means clearing/resetting it, not removing the stable UI entry.
+        syncWorkspaceSessions((currentSessions) =>
+          currentSessions.map((session) =>
+            isDefaultWorkspaceSession(session)
+              ? {
+                  ...session,
+                  runId: undefined,
+                  status: "PENDING",
+                  timeLabel: "now",
+                }
+              : session,
+          ),
+        );
+        setSelectedSessionId(DEFAULT_WORKSPACE_SESSION_ID);
+        setSelectedRunId(undefined);
+        return;
+      }
+
+      if (sessionToDelete.isLocalShell && !sessionToDelete.runId) {
+        syncWorkspaceSessions((currentSessions) =>
+          currentSessions.filter((session) => session.id !== sessionId),
+        );
+      } else {
+        // Persisted session deletion is owned here so API mutation/loading/error state does not leak into RunSidebar.
+        syncWorkspaceSessions((currentSessions) =>
+          currentSessions.filter((session) => session.id !== sessionId),
+        );
+      }
+
+      if (selectedSessionId === sessionId) {
+        setSelectedSessionId(DEFAULT_WORKSPACE_SESSION_ID);
+        setSelectedRunId(undefined);
+      }
+    },
+    [selectedSessionId, syncWorkspaceSessions, workspaceSessions],
+  );
+
   const handleCreateRun = useCallback(() => {
     if (createRunGuardRef.current) {
       return;
@@ -355,6 +454,8 @@ export default function AgentWorkspacePage() {
           selectedRunId={selectedRunId}
           onSelectSession={handleSelectSession}
           onSelectRun={handleSelectRun}
+          onRenameSession={handleRenameSession}
+          onDeleteSession={handleDeleteSession}
           onCreateRun={handleCreateRun}
           isCreatingRun={isCreatingLocalRun}
         />

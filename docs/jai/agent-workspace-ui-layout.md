@@ -830,3 +830,10 @@ Supported event names are passed through after normalizing case/separators. Know
 - Reviewed the Phase 0 backend skeleton for route registration, authentication posture, frontend-compatible schema contracts, and SQLModel construction safety.
 - Tightened the hidden workspace registration check so it depends on the current active user before any future workspace endpoint exposes run-related state.
 - Re-ran the focused backend workspace tests after documentation updates and kept the known Phase 0 persistence limitation unchanged: no Alembic migration is included yet.
+
+## Session rename/delete ownership
+
+- **Default Session is persistent in the UI.** The sidebar keeps a stable Default Session entry identified by a default session flag/id so users always have a prompt-ready fallback session.
+- **Delete on Default Session means clear/reset.** The action clears/reset session state and selects Default Session instead of removing the Default Session row.
+- **Local sessions are managed locally.** Local, unpersisted session shells are renamed and deleted by `AgentWorkspacePage` state so `RunSidebar` only renders inline controls and routes actions through callbacks.
+- **Persisted sessions are parent-owned.** Persisted session rename/delete actions are delegated to parent callbacks where backend query hooks, mutation loading state, and error alerts can be owned outside `RunSidebar`.
