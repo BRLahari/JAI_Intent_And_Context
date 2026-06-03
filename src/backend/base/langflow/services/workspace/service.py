@@ -259,7 +259,12 @@ class NoopWorkspaceRunContinuationAdapter:
 
 
 def compute_virtual_flow_id(identifier: str | UUID, flow_id: UUID) -> UUID:
-    """Compute the deterministic virtual flow ID used for shared workspace persistence."""
+    """Compute the deterministic virtual flow ID used for shared workspace persistence.
+
+    Keep this formula aligned with ``langflow.api.utils.flow_utils.compute_virtual_flow_id``.
+    Importing that API utility here creates a graph/workspace import cycle during
+    service tests, so the workspace service keeps the small pure UUID v5 formula local.
+    """
     return uuid5(NAMESPACE_DNS, f"{identifier}_{flow_id}")
 
 
