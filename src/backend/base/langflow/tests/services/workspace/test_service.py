@@ -461,6 +461,76 @@ async def test_create_shared_run_derives_virtual_flow_id_and_source_metadata(
 
 
 @pytest.mark.asyncio
+async def test_create_shared_run_derives_tenant_and_user_scope_from_current_user(
+    db: AsyncSession, user: User, public_flow: Flow
+) -> None:
+    object.__setattr__(user, "tenant_id", "trusted-tenant")
+
+    response = await WorkspaceRunService.create_shared_run(
+        db,
+        user,
+        public_flow.id,
+        WorkspaceRunCreate(title="Shared tenant run", tenant_id="forged-tenant", scope="tenant"),
+    )
+
+    run = await db.get(WorkspaceRun, response.id)
+    assert run is not None
+    assert response.tenant_id == "trusted-tenant"
+    assert run.tenant_id == "trusted-tenant"
+    assert response.scope == "user"
+    assert run.scope == "user"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("trusted_attr", ["workspace_id", "organization_id"])
+async def test_create_shared_run_uses_only_trusted_current_user_tenant_fallbacks(
+    db: AsyncSession, user: User, public_flow: Flow, trusted_attr: str
+) -> None:
+    object.__setattr__(user, trusted_attr, f"trusted-{trusted_attr}")
+
+    response = await WorkspaceRunService.create_shared_run(
+        db,
+        user,
+        public_flow.id,
+        WorkspaceRunCreate(title="Shared fallback tenant", tenant_id="client-supplied-tenant"),
+    )
+
+    run = await db.get(WorkspaceRun, response.id)
+    assert run is not None
+    assert run.tenant_id == f"trusted-{trusted_attr}"
+    assert response.tenant_id == f"trusted-{trusted_attr}"
+
+
+@pytest.mark.asyncio
+async def test_create_shared_run_records_source_and_virtual_flow_ids_as_sanitized_event_metadata(
+    db: AsyncSession, user: User, public_flow: Flow
+) -> None:
+    response = await WorkspaceRunService.create_shared_run(
+        db,
+        user,
+        public_flow.id,
+        WorkspaceRunCreate(title="Shared event run"),
+    )
+    virtual_flow_id = uuid5(NAMESPACE_DNS, f"{user.id}_{public_flow.id}")
+
+    events = (
+        await db.exec(
+            select(WorkspaceRunEvent)
+            .where(WorkspaceRunEvent.run_id == response.id)
+            .order_by(WorkspaceRunEvent.sequence)
+        )
+    ).all()
+
+    assert [workspace_event.event_type for workspace_event in events] == ["session.promoted", "run.created"]
+    for workspace_event in events:
+        assert workspace_event.payload_json["source_flow_id"] == str(public_flow.id)
+        assert workspace_event.payload_json["virtual_flow_id"] == str(virtual_flow_id)
+        assert workspace_event.payload_json["flow_id"] == str(virtual_flow_id)
+        assert "tenant_id" not in workspace_event.payload_json
+        assert "scope" not in workspace_event.payload_json
+
+
+@pytest.mark.asyncio
 async def test_shared_session_mutations_validate_public_source_and_virtual_namespace(
     db: AsyncSession, user: User, public_flow: Flow, flow: Flow
 ) -> None:
