@@ -30,7 +30,9 @@ from langflow.services.workspace.schemas import (
     WorkspaceRunOpsResponse,
     WorkspaceRunSummary,
     WorkspaceRunUpdate,
+    WorkspaceSessionListItem,
     WorkspaceSessionListResponse,
+    WorkspaceSessionRenameRequest,
     WorkspaceTraceResponse,
     WorkspaceTraceSummaryResponse,
 )
@@ -92,6 +94,45 @@ async def list_workspace_sessions(
         limit=limit,
         cursor=cursor,
     )
+
+
+@router.patch(
+    "/flows/{flow_id}/sessions/{session_id}",
+    summary="Rename an Agent Workspace session",
+)
+async def rename_workspace_session(
+    session: DbSession,
+    current_user: CurrentActiveUser,
+    flow_id: UUID,
+    session_id: str,
+    payload: WorkspaceSessionRenameRequest,
+) -> WorkspaceSessionListItem:
+    """Rename a workspace session display title.
+
+    Agent Workspace session IDs are stable identifiers used by runs and
+    messages; ``sessionId`` is not changed by this endpoint. Only the
+    user-visible ``title`` is mutable. The default session cannot be renamed.
+    """
+    return await WorkspaceRunService.rename_session(session, current_user, flow_id, session_id, payload)
+
+
+@router.delete("/flows/{flow_id}/sessions/{session_id}", status_code=204)
+async def delete_workspace_session(
+    session: DbSession,
+    current_user: CurrentActiveUser,
+    flow_id: UUID,
+    session_id: str,
+) -> Response:
+    """Delete or archive user-visible state for a workspace session.
+
+    Agent Workspace keeps session IDs stable. Deleting a non-default run-backed
+    session archives owned runs so future session lists omit the stable
+    ``sessionId``; deleting a message-only session removes the current user's
+    owned messages. Deleting the default session clears owned visible state
+    where possible while preserving the default item for future lists.
+    """
+    await WorkspaceRunService.delete_session(session, current_user, flow_id, session_id)
+    return Response(status_code=204)
 
 
 @router.post("/flows/{flow_id}/runs", response_model=WorkspaceRunSummary)  # noqa: FAST001
