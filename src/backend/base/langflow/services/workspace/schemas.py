@@ -329,12 +329,6 @@ class WorkspaceSessionListResponse(WorkspaceReadSchema):
     next_cursor: str | None = None
 
 
-class WorkspaceSessionRenameRequest(WorkspaceReadSchema):
-    """Payload for renaming a mutable Agent Workspace session display title."""
-
-    title: str = Field(min_length=1, max_length=255)
-
-
 class WorkspaceRunEventItem(WorkspaceRunEventRead):
     level: str | None = None
     payload: dict[str, Any] = Field(default_factory=dict)
@@ -478,6 +472,12 @@ class WorkspaceWriteSchema(BaseModel):
         extra="forbid",
         str_strip_whitespace=True,
     )
+
+
+class WorkspaceSessionRenameRequest(WorkspaceWriteSchema):
+    """Payload for renaming a mutable Agent Workspace session display title."""
+
+    title: str = Field(min_length=1, max_length=255)
 
 
 class WorkspaceRunCreate(WorkspaceWriteSchema):

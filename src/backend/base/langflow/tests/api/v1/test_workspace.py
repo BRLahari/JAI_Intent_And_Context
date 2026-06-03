@@ -244,6 +244,12 @@ def test_rename_workspace_session_rejects_blank_title(workspace_client: TestClie
     assert response.status_code == 422
 
 
+def test_rename_workspace_session_rejects_whitespace_title(workspace_client: TestClient) -> None:
+    response = workspace_client.patch(f"/workspace/flows/{uuid4()}/sessions/session-1", json={"title": "   "})
+
+    assert response.status_code == 422
+
+
 def test_workspace_run_read_handlers_route_to_service(
     workspace_client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
