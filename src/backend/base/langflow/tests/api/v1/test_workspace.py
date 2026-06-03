@@ -12,6 +12,10 @@ from fastapi.testclient import TestClient
 from langflow.api.router import router as api_router
 from langflow.api.v1.workspace import router as workspace_router
 from langflow.services.auth.utils import get_current_active_user
+from langflow.services.database.models.flow.model import AccessTypeEnum, Flow
+from langflow.services.database.models.message.model import MessageTable
+from langflow.services.database.models.user.model import User
+from langflow.services.database.models.workspace import WorkspaceRun
 from langflow.services.workspace.schemas import (
     WorkspaceApprovalRequestListResponse,
     WorkspaceApprovalRequestRead,
@@ -20,8 +24,13 @@ from langflow.services.workspace.schemas import (
     WorkspaceRunStatus,
     WorkspaceSessionListItem,
 )
-from langflow.services.workspace.service import WorkspaceRunService
+from langflow.services.workspace.service import WorkspaceRunService, compute_virtual_flow_id
 from lfx.services.deps import injectable_session_scope
+from sqlalchemy import event
+from sqlalchemy.ext.asyncio import create_async_engine
+from sqlalchemy.pool import StaticPool
+from sqlmodel import SQLModel
+from sqlmodel.ext.asyncio.session import AsyncSession
 
 
 @pytest.fixture
@@ -62,6 +71,193 @@ def workspace_client() -> TestClient:
     app.dependency_overrides[injectable_session_scope] = fake_session
     app.include_router(workspace_router)
     return TestClient(app)
+
+
+def _create_sqlite_engine():
+    engine = create_async_engine(
+        "sqlite+aiosqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+
+    @event.listens_for(engine.sync_engine, "connect")
+    def _enable_fk(dbapi_connection, _connection_record):
+        cursor = dbapi_connection.cursor()
+        cursor.execute("PRAGMA foreign_keys=ON")
+        cursor.close()
+
+    return engine
+
+
+@pytest.fixture
+async def workspace_db():
+    engine = _create_sqlite_engine()
+    async with engine.begin() as conn:
+        await conn.run_sync(SQLModel.metadata.create_all)
+    async with AsyncSession(engine, expire_on_commit=False) as session:
+        yield session
+    async with engine.begin() as conn:
+        await conn.run_sync(SQLModel.metadata.drop_all)
+    await engine.dispose()
+
+
+async def _persist_workspace_records(session: AsyncSession, *records) -> None:
+    session.add_all(records)
+    await session.commit()
+    for record in records:
+        await session.refresh(record)
+
+
+def _workspace_test_app(*, current_user: User, session: AsyncSession) -> FastAPI:
+    app = FastAPI()
+
+    async def fake_current_user():
+        return current_user
+
+    async def fake_session():
+        return session
+
+    app.dependency_overrides[get_current_active_user] = fake_current_user
+    app.dependency_overrides[injectable_session_scope] = fake_session
+    app.include_router(workspace_router)
+    return app
+
+
+def _workspace_user(username: str = "workspace-user") -> User:
+    return User(username=username, password="hashed", is_active=True)  # noqa: S106
+
+
+def _workspace_flow(owner: User, *, access_type: AccessTypeEnum = AccessTypeEnum.PRIVATE) -> Flow:
+    return Flow(
+        name=f"{owner.username}-flow",
+        user_id=owner.id,
+        data={"nodes": [], "edges": []},
+        access_type=access_type,
+    )
+
+
+def _workspace_run(
+    *,
+    flow_id,
+    created_by,
+    title: str,
+    status: WorkspaceRunStatus,
+    session_id: str,
+    updated_at: datetime,
+) -> WorkspaceRun:
+    return WorkspaceRun(
+        flow_id=flow_id,
+        created_by=created_by,
+        title=title,
+        status=status,
+        session_id=session_id,
+        created_at=updated_at,
+        updated_at=updated_at,
+    )
+
+
+def _workspace_message(*, flow_id, current_user: User, session_id: str, timestamp: datetime) -> MessageTable:
+    return MessageTable(
+        flow_id=flow_id,
+        session_id=session_id,
+        sender="User",
+        sender_name="Workspace User",
+        text="Message-only session",
+        timestamp=timestamp,
+        files=[],
+        content_blocks=[],
+        category="message",
+        session_metadata={"user_id": str(current_user.id)},
+    )
+
+
+async def test_list_workspace_sessions_status_filter_keeps_default_and_hides_message_only_sessions(
+    workspace_db: AsyncSession,
+) -> None:
+    current_user = _workspace_user()
+    owned_flow = _workspace_flow(current_user)
+    await _persist_workspace_records(workspace_db, current_user, owned_flow)
+    running_run = _workspace_run(
+        flow_id=owned_flow.id,
+        created_by=current_user.id,
+        title="Running workspace session",
+        status=WorkspaceRunStatus.RUNNING,
+        session_id="running-session",
+        updated_at=datetime(2026, 1, 3, tzinfo=timezone.utc),
+    )
+    completed_run = _workspace_run(
+        flow_id=owned_flow.id,
+        created_by=current_user.id,
+        title="Completed workspace session",
+        status=WorkspaceRunStatus.COMPLETED,
+        session_id="completed-session",
+        updated_at=datetime(2026, 1, 4, tzinfo=timezone.utc),
+    )
+    message_only = _workspace_message(
+        flow_id=owned_flow.id,
+        current_user=current_user,
+        session_id="message-only-session",
+        timestamp=datetime(2026, 1, 5, tzinfo=timezone.utc),
+    )
+    await _persist_workspace_records(workspace_db, running_run, completed_run, message_only)
+
+    response = TestClient(_workspace_test_app(current_user=current_user, session=workspace_db)).get(
+        f"/workspace/flows/{owned_flow.id}/sessions?status=RUNNING"
+    )
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert [(item["id"], item["title"], item["status"], item["isDefault"]) for item in payload["items"]] == [
+        ("default-session", "Default Session", None, True),
+        ("running-session", "Running workspace session", "RUNNING", False),
+    ]
+    assert payload["nextCursor"] is None
+
+
+async def test_list_shared_workspace_sessions_status_filter_keeps_default_and_hides_message_only_sessions(
+    workspace_db: AsyncSession,
+) -> None:
+    current_user = _workspace_user()
+    source_owner = _workspace_user("source-owner")
+    public_flow = _workspace_flow(source_owner, access_type=AccessTypeEnum.PUBLIC)
+    await _persist_workspace_records(workspace_db, current_user, source_owner, public_flow)
+    virtual_flow_id = compute_virtual_flow_id(current_user.id, public_flow.id)
+    running_run = _workspace_run(
+        flow_id=virtual_flow_id,
+        created_by=current_user.id,
+        title="Running shared session",
+        status=WorkspaceRunStatus.RUNNING,
+        session_id="running-shared-session",
+        updated_at=datetime(2026, 1, 3, tzinfo=timezone.utc),
+    )
+    completed_run = _workspace_run(
+        flow_id=virtual_flow_id,
+        created_by=current_user.id,
+        title="Completed shared session",
+        status=WorkspaceRunStatus.COMPLETED,
+        session_id="completed-shared-session",
+        updated_at=datetime(2026, 1, 4, tzinfo=timezone.utc),
+    )
+    message_only = _workspace_message(
+        flow_id=virtual_flow_id,
+        current_user=current_user,
+        session_id="message-only-shared-session",
+        timestamp=datetime(2026, 1, 5, tzinfo=timezone.utc),
+    )
+    await _persist_workspace_records(workspace_db, running_run, completed_run, message_only)
+
+    response = TestClient(_workspace_test_app(current_user=current_user, session=workspace_db)).get(
+        f"/workspace/shared/flows/{public_flow.id}/sessions?status=RUNNING",
+        headers={"Authorization": "Bearer explicit-token"},
+    )
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert [(item["id"], item["title"], item["status"], item["isDefault"]) for item in payload["items"]] == [
+        ("default-session", "Default Session", None, True),
+        ("running-shared-session", "Running shared session", "RUNNING", False),
+    ]
+    assert payload["nextCursor"] is None
 
 
 def test_list_workspace_runs_preserves_comma_separated_status_filter(
