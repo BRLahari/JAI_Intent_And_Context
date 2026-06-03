@@ -31,6 +31,7 @@ from langflow.services.workspace.schemas import (
     WorkspaceRunExport,
     WorkspaceRunStatus,
     WorkspaceRunUpdate,
+    WorkspaceSessionRenameRequest,
     WorkspaceStageStatus,
 )
 from langflow.services.workspace.service import WorkspaceRunService, redact_workspace_event_payload
@@ -516,6 +517,251 @@ async def test_list_sessions_cursor_can_continue_after_default_only_page(
 
     assert [(item.id, item.run_id) for item in second_page.items] == [("session-after-default", run.id)]
     assert second_page.next_cursor is None
+
+
+@pytest.mark.asyncio
+async def test_rename_run_backed_session_updates_primary_run_title_and_preserves_session_id(
+    db: AsyncSession, user: User, flow: Flow
+) -> None:
+    session_id = "rename-run-backed"
+    older = await _create_run(
+        db,
+        flow_id=flow.id,
+        created_by=user.id,
+        title="Older title",
+        session_id=session_id,
+        created_at=datetime(2024, 1, 1, tzinfo=timezone.utc),
+    )
+    primary = await _create_run(
+        db,
+        flow_id=flow.id,
+        created_by=user.id,
+        title="Primary title",
+        session_id=session_id,
+        created_at=datetime(2024, 1, 2, tzinfo=timezone.utc),
+    )
+
+    response = await WorkspaceRunService.rename_session(
+        db, user, flow.id, session_id, WorkspaceSessionRenameRequest(title="Renamed session")
+    )
+    await db.refresh(older)
+    await db.refresh(primary)
+
+    assert response.id == session_id
+    assert response.title == "Renamed session"
+    assert response.run_id == primary.id
+    assert primary.title == "Renamed session"
+    assert primary.session_id == session_id
+    assert primary.metadata_json["display_title"] == "Renamed session"
+    assert older.title == "Older title"
+    assert older.session_id == session_id
+
+
+@pytest.mark.asyncio
+async def test_rename_default_session_returns_400(db: AsyncSession, user: User, flow: Flow) -> None:
+    with pytest.raises(HTTPException) as exc_info:
+        await WorkspaceRunService.rename_session(
+            db, user, flow.id, "default-session", WorkspaceSessionRenameRequest(title="Not allowed")
+        )
+
+    assert exc_info.value.status_code == 400
+    assert exc_info.value.detail == "Default session cannot be renamed"
+
+
+@pytest.mark.asyncio
+async def test_rename_foreign_and_unknown_sessions_return_same_non_leaking_error(
+    db: AsyncSession, user: User, foreign_user: User, flow: Flow
+) -> None:
+    foreign_run = await _create_run(
+        db, flow_id=flow.id, created_by=foreign_user.id, title="Foreign title", session_id="foreign-session"
+    )
+
+    errors = []
+    for session_id in ("foreign-session", "unknown-session"):
+        with pytest.raises(HTTPException) as exc_info:
+            await WorkspaceRunService.rename_session(
+                db, user, flow.id, session_id, WorkspaceSessionRenameRequest(title="Leaked?")
+            )
+        errors.append((exc_info.value.status_code, exc_info.value.detail))
+
+    await db.refresh(foreign_run)
+    assert errors == [(404, "Run not found"), (404, "Run not found")]
+    assert foreign_run.title == "Foreign title"
+    assert foreign_run.session_id == "foreign-session"
+
+
+@pytest.mark.asyncio
+async def test_delete_message_only_non_default_session_removes_owned_messages_and_session(
+    db: AsyncSession, user: User, flow: Flow
+) -> None:
+    owned = await _create_message(
+        db,
+        flow_id=flow.id,
+        session_id="message-only-delete",
+        text="Owned message",
+        session_metadata={"user_id": str(user.id)},
+    )
+
+    await WorkspaceRunService.delete_session(db, user, flow.id, "message-only-delete")
+
+    assert await db.get(MessageTable, owned.id) is None
+    response = await WorkspaceRunService.list_sessions(db, user, flow.id)
+    assert [item.id for item in response.items] == ["default-session"]
+
+
+@pytest.mark.asyncio
+async def test_delete_run_backed_non_default_session_archives_run_and_removes_session(
+    db: AsyncSession, user: User, flow: Flow
+) -> None:
+    run = await _create_run(
+        db,
+        flow_id=flow.id,
+        created_by=user.id,
+        title="Archive me",
+        session_id="run-backed-delete",
+        metadata_json={"display_title": "Archive me"},
+    )
+
+    await WorkspaceRunService.delete_session(db, user, flow.id, "run-backed-delete")
+    await db.refresh(run)
+
+    assert run.session_id == "run-backed-delete"
+    assert run.metadata_json["archived"] is True
+    assert run.metadata_json["archived_by"] == str(user.id)
+    assert isinstance(run.metadata_json["archived_at"], str)
+    response = await WorkspaceRunService.list_sessions(db, user, flow.id)
+    assert [item.id for item in response.items] == ["default-session"]
+
+
+@pytest.mark.asyncio
+async def test_delete_default_session_clears_owned_visible_state_but_keeps_default_session(
+    db: AsyncSession, user: User, flow: Flow
+) -> None:
+    run = await _create_run(
+        db,
+        flow_id=flow.id,
+        created_by=user.id,
+        title="Default run",
+        session_id="default-session",
+        metadata_json={"display_title": "Default run"},
+    )
+    message = await _create_message(
+        db,
+        flow_id=flow.id,
+        session_id="default-session",
+        text="Default message",
+        session_metadata={"user_id": str(user.id)},
+    )
+
+    await WorkspaceRunService.delete_session(db, user, flow.id, "default-session")
+    await db.refresh(run)
+
+    assert await db.get(MessageTable, message.id) is None
+    assert run.session_id == "default-session"
+    assert run.metadata_json["archived"] is True
+    assert run.metadata_json["archived_by"] == str(user.id)
+    assert "display_title" not in run.metadata_json
+    response = await WorkspaceRunService.list_sessions(db, user, flow.id)
+    assert [(item.id, item.is_default) for item in response.items] == [("default-session", True)]
+
+
+@pytest.mark.asyncio
+async def test_delete_unknown_and_foreign_sessions_are_idempotent_and_non_leaking(
+    db: AsyncSession, user: User, foreign_user: User, flow: Flow
+) -> None:
+    foreign_run = await _create_run(
+        db,
+        flow_id=flow.id,
+        created_by=foreign_user.id,
+        title="Foreign run",
+        session_id="foreign-delete-session",
+        metadata_json={"display_title": "Foreign run"},
+    )
+    foreign_message = await _create_message(
+        db,
+        flow_id=flow.id,
+        session_id="foreign-delete-session",
+        text="Foreign message",
+        session_metadata={"user_id": str(foreign_user.id)},
+    )
+
+    for session_id in ("unknown-delete-session", "foreign-delete-session"):
+        await WorkspaceRunService.delete_session(db, user, flow.id, session_id)
+
+    await db.refresh(foreign_run)
+    await db.refresh(foreign_message)
+    assert foreign_run.title == "Foreign run"
+    assert foreign_run.session_id == "foreign-delete-session"
+    assert foreign_run.metadata_json == {"display_title": "Foreign run"}
+    assert foreign_message.text == "Foreign message"
+    assert foreign_message.session_id == "foreign-delete-session"
+    assert foreign_message.session_metadata == {"user_id": str(foreign_user.id)}
+
+
+@pytest.mark.asyncio
+async def test_user_cannot_rename_another_users_run_backed_session(
+    db: AsyncSession, user: User, foreign_user: User, flow: Flow
+) -> None:
+    foreign_run = await _create_run(
+        db, flow_id=flow.id, created_by=foreign_user.id, title="Do not rename", session_id="foreign-run-backed"
+    )
+
+    with pytest.raises(HTTPException) as exc_info:
+        await WorkspaceRunService.rename_session(
+            db, user, flow.id, "foreign-run-backed", WorkspaceSessionRenameRequest(title="Renamed")
+        )
+
+    await db.refresh(foreign_run)
+    assert exc_info.value.status_code == 404
+    assert exc_info.value.detail == "Run not found"
+    assert foreign_run.title == "Do not rename"
+    assert foreign_run.session_id == "foreign-run-backed"
+
+
+@pytest.mark.asyncio
+async def test_user_cannot_delete_another_users_message_only_session(
+    db: AsyncSession, user: User, foreign_user: User, flow: Flow
+) -> None:
+    foreign_message = await _create_message(
+        db,
+        flow_id=flow.id,
+        session_id="foreign-message-only",
+        text="Do not delete",
+        session_metadata={"user_id": str(foreign_user.id)},
+    )
+
+    await WorkspaceRunService.delete_session(db, user, flow.id, "foreign-message-only")
+    await db.refresh(foreign_message)
+
+    assert foreign_message.text == "Do not delete"
+    assert foreign_message.session_id == "foreign-message-only"
+    assert foreign_message.session_metadata == {"user_id": str(foreign_user.id)}
+
+
+@pytest.mark.asyncio
+async def test_user_cannot_infer_whether_foreign_session_exists(
+    db: AsyncSession, user: User, foreign_user: User, flow: Flow
+) -> None:
+    await _create_message(
+        db,
+        flow_id=flow.id,
+        session_id="foreign-existing-session",
+        text="Hidden",
+        session_metadata={"user_id": str(foreign_user.id)},
+    )
+
+    rename_errors = []
+    for session_id in ("foreign-existing-session", "never-created-session"):
+        with pytest.raises(HTTPException) as exc_info:
+            await WorkspaceRunService.rename_session(
+                db, user, flow.id, session_id, WorkspaceSessionRenameRequest(title="Probe")
+            )
+        rename_errors.append((exc_info.value.status_code, exc_info.value.detail))
+
+    for session_id in ("foreign-existing-session", "never-created-session"):
+        await WorkspaceRunService.delete_session(db, user, flow.id, session_id)
+
+    assert rename_errors == [(404, "Run not found"), (404, "Run not found")]
 
 
 @pytest.mark.asyncio

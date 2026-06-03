@@ -900,7 +900,9 @@ class WorkspaceRunService:
 
         default_item = WorkspaceRunService._build_default_session_list_item()
         statuses = WorkspaceRunService._parse_status_filter(status)
-        include_default = (not cursor) and WorkspaceRunService._session_item_matches_query(default_item, q)
+        include_default = (
+            not cursor and not statuses and WorkspaceRunService._session_item_matches_query(default_item, q)
+        )
 
         runs = (
             await session.exec(
