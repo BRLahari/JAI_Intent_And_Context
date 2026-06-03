@@ -3,10 +3,11 @@
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, File, Form, Query, Response, UploadFile
+from fastapi import APIRouter, File, Form, HTTPException, Query, Request, Response, UploadFile, status
 from sse_starlette.sse import EventSourceResponse
 
 from langflow.api.utils import CurrentActiveUser, DbSession
+from langflow.services.deps import get_settings_service
 from langflow.services.workspace.schemas import (
     WorkspaceApprovalRequestListResponse,
     WorkspaceApprovalRequestRead,
@@ -39,6 +40,41 @@ from langflow.services.workspace.schemas import (
 from langflow.services.workspace.service import WorkspaceRunService
 
 router = APIRouter(prefix="/workspace", tags=["Workspace"])
+
+
+def _request_has_explicit_workspace_identity(request: Request) -> bool:
+    """Return whether the caller presented credentials that are not AUTO_LOGIN fallback.
+
+    Shared Agent Workspace persistence intentionally ignores the public
+    ``client_id`` cookie used by unauthenticated public-flow builds. A browser
+    visitor running with AUTO_LOGIN but without a bearer token, auth cookie, or
+    API key must keep public Agent Workspace state local/ephemeral until a real
+    authenticated identity exists.
+    """
+    authorization = request.headers.get("Authorization")
+    has_bearer_token = bool(authorization and authorization.lower().startswith("bearer ") and authorization[7:].strip())
+    return any(
+        (
+            has_bearer_token,
+            request.cookies.get("access_token_lf"),
+            request.headers.get("x-api-key"),
+            request.query_params.get("x-api-key"),
+        )
+    )
+
+
+def _require_shared_workspace_identity(request: Request) -> None:
+    """Reject AUTO_LOGIN fallback identities for shared workspace persistence.
+
+    Public Agent Workspace builds may use ``client_id`` for transient local UI
+    continuity, but server-side shared workspace runs/sessions are stored only
+    in a server-derived per-user namespace. Until the caller presents a real
+    authenticated identity, public Agent Workspace persistence remains
+    local/ephemeral and no server-side shared workspace state is written or
+    listed.
+    """
+    if get_settings_service().auth_settings.AUTO_LOGIN and not _request_has_explicit_workspace_identity(request):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Authentication required")
 
 
 @router.get("", include_in_schema=False)
@@ -76,6 +112,7 @@ async def list_workspace_runs(
 
 @router.get("/shared/flows/{source_flow_id}/sessions", response_model=WorkspaceSessionListResponse)  # noqa: FAST001
 async def list_shared_workspace_sessions(
+    request: Request,
     session: DbSession,
     current_user: CurrentActiveUser,
     source_flow_id: UUID,
@@ -84,7 +121,8 @@ async def list_shared_workspace_sessions(
     limit: Annotated[int, Query(ge=1, le=100)] = 20,
     cursor: str | None = None,
 ) -> WorkspaceSessionListResponse:
-    """Return sessions for a public shared source flow scoped to the current user."""
+    """Return sessions for a public shared source flow scoped to the current real authenticated user."""
+    _require_shared_workspace_identity(request)
     return await WorkspaceRunService.list_shared_sessions(
         session=session,
         current_user=current_user,
@@ -123,13 +161,15 @@ async def list_workspace_sessions(
     summary="Rename an Agent Workspace session for a shared flow",
 )
 async def rename_shared_workspace_session(
+    request: Request,
     session: DbSession,
     current_user: CurrentActiveUser,
     source_flow_id: UUID,
     session_id: str,
     payload: WorkspaceSessionRenameRequest,
 ) -> WorkspaceSessionListItem:
-    """Rename a current-user workspace session for a public shared source flow."""
+    """Rename a real authenticated user's workspace session for a public shared source flow."""
+    _require_shared_workspace_identity(request)
     return await WorkspaceRunService.rename_shared_session(
         session=session,
         current_user=current_user,
@@ -161,12 +201,14 @@ async def rename_workspace_session(
 
 @router.delete("/shared/flows/{source_flow_id}/sessions/{session_id}", status_code=204)
 async def delete_shared_workspace_session(
+    request: Request,
     session: DbSession,
     current_user: CurrentActiveUser,
     source_flow_id: UUID,
     session_id: str,
 ) -> Response:
-    """Delete current-user workspace session state for a public shared source flow."""
+    """Delete real authenticated user workspace session state for a public shared source flow."""
+    _require_shared_workspace_identity(request)
     await WorkspaceRunService.delete_shared_session(
         session=session,
         current_user=current_user,
@@ -197,12 +239,14 @@ async def delete_workspace_session(
 
 @router.post("/shared/flows/{source_flow_id}/runs", response_model=WorkspaceRunSummary)  # noqa: FAST001
 async def create_shared_workspace_run(
+    request: Request,
     session: DbSession,
     current_user: CurrentActiveUser,
     source_flow_id: UUID,
     payload: WorkspaceRunCreate,
 ) -> WorkspaceRunSummary:
-    """Create a workspace run for a public shared source flow scoped to the current user."""
+    """Create a workspace run for a public shared source flow scoped to a real authenticated user."""
+    _require_shared_workspace_identity(request)
     return await WorkspaceRunService.create_shared_run(
         session=session,
         current_user=current_user,

@@ -99,6 +99,56 @@ def test_create_shared_workspace_run_rejects_client_virtual_flow_id(
     assert response.status_code == 422
 
 
+def _patch_workspace_auto_login(monkeypatch: pytest.MonkeyPatch, *, enabled: bool) -> None:
+    monkeypatch.setattr(
+        "langflow.api.v1.workspace.get_settings_service",
+        lambda: SimpleNamespace(auth_settings=SimpleNamespace(AUTO_LOGIN=enabled)),
+    )
+
+
+def test_shared_workspace_sessions_reject_auto_login_without_real_identity(
+    workspace_client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _patch_workspace_auto_login(monkeypatch, enabled=True)
+
+    async def fail_if_called(**_kwargs):
+        msg = "shared workspace persistence must not use AUTO_LOGIN fallback identity"
+        raise AssertionError(msg)
+
+    monkeypatch.setattr(WorkspaceRunService, "list_shared_sessions", fail_if_called)
+
+    response = workspace_client.get(
+        f"/workspace/shared/flows/{uuid4()}/sessions",
+        cookies={"client_id": "public-browser-id"},
+    )
+
+    assert response.status_code == 403
+    assert response.json() == {"detail": "Authentication required"}
+
+
+def test_shared_workspace_sessions_allow_auto_login_with_explicit_identity(
+    workspace_client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _patch_workspace_auto_login(monkeypatch, enabled=True)
+    captured: dict[str, object] = {}
+
+    async def fake_list_shared_sessions(**kwargs):
+        captured.update(kwargs)
+        return {"items": [], "nextCursor": None}
+
+    monkeypatch.setattr(WorkspaceRunService, "list_shared_sessions", fake_list_shared_sessions)
+    source_flow_id = uuid4()
+
+    response = workspace_client.get(
+        f"/workspace/shared/flows/{source_flow_id}/sessions",
+        headers={"Authorization": "Bearer explicit-token"},
+    )
+
+    assert response.status_code == 200
+    assert response.json() == {"items": [], "nextCursor": None}
+    assert captured["source_flow_id"] == source_flow_id
+
+
 def test_get_workspace_run_detail_returns_frontend_response_shape(
     workspace_api_client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
