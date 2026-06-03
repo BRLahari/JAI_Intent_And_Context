@@ -224,9 +224,35 @@ describe("AgentWorkspacePage", () => {
   });
 
   it("promotes the selected local session to a persisted workspace run on first prompt", async () => {
+    mockCreateWorkspaceRun.mockResolvedValueOnce({
+      id: "run-created-from-local-session",
+      sessionId: "local-workspace-session-generated-client-id",
+      status: "RUNNING",
+      title: "Renamed local session",
+    });
+
     render(<AgentWorkspacePage />);
 
-    const defaultSession = await findSessionButton("Default Session");
+    await findSessionButton("Default Session");
+    fireEvent.click(screen.getByRole("button", { name: "Create new run" }));
+    await findSessionButton("New run");
+    fireEvent.click(
+      screen.getByRole("button", { name: "Rename session New run" }),
+    );
+    fireEvent.change(screen.getByRole("textbox", { name: /Session title/i }), {
+      target: { value: "Renamed local session" },
+    });
+    fireEvent.click(
+      screen.getByRole("button", { name: "Save session New run" }),
+    );
+
+    await waitFor(() => {
+      expect(getSessionButton("Renamed local session")).toHaveAttribute(
+        "aria-current",
+        "true",
+      );
+    });
+    const selectedLocalSession = getSessionButton("Renamed local session");
     const textarea = screen.getByRole("textbox", {
       name: "Continue run prompt",
     });
@@ -237,16 +263,19 @@ describe("AgentWorkspacePage", () => {
     await waitFor(() => {
       expect(mockCreateWorkspaceRun).toHaveBeenCalledWith({
         flowId: "flow-1",
-        sessionId: "default-workspace-session",
-        title: "Default Session",
+        sessionId: "local-workspace-session-generated-client-id",
+        title: "Renamed local session",
         initialMessage: "Start workspace run",
       });
     });
 
     await waitFor(() => {
-      expect(defaultSession).toHaveAttribute("data-run-id", "run-created-1");
+      expect(selectedLocalSession).toHaveAttribute(
+        "data-run-id",
+        "run-created-from-local-session",
+      );
     });
-    expect(defaultSession).toHaveAttribute("aria-current", "true");
+    expect(selectedLocalSession).toHaveAttribute("aria-current", "true");
     expect(
       screen.queryByTestId("empty-workspace-session"),
     ).not.toBeInTheDocument();
@@ -266,6 +295,14 @@ describe("AgentWorkspacePage", () => {
     fireEvent.change(textarea, { target: { value: "Start workspace run" } });
     fireEvent.click(screen.getByRole("button", { name: /send/i }));
 
+    await waitFor(() => {
+      expect(mockCreateWorkspaceRun).toHaveBeenCalledWith({
+        flowId: "flow-1",
+        sessionId: "default-workspace-session",
+        title: "Default Session",
+        initialMessage: "Start workspace run",
+      });
+    });
     await waitFor(() => {
       expect(mockSetErrorData).toHaveBeenCalledWith({
         title: "Unable to start workspace run",
@@ -362,6 +399,12 @@ describe("AgentWorkspacePage", () => {
     await waitFor(() => {
       expect(mockCreateWorkspaceRun).toHaveBeenCalledTimes(1);
     });
+    await waitFor(() => {
+      expect(getSessionButton("Default Session")).toHaveAttribute(
+        "data-run-id",
+        "run-created-1",
+      );
+    });
 
     fireEvent.change(
       screen.getByRole("textbox", { name: "Continue run prompt" }),
@@ -372,6 +415,13 @@ describe("AgentWorkspacePage", () => {
     fireEvent.click(screen.getByRole("button", { name: /send/i }));
 
     expect(mockCreateWorkspaceRun).toHaveBeenCalledTimes(1);
+    expect(getSessionButton("Default Session")).toHaveAttribute(
+      "aria-current",
+      "true",
+    );
+    expect(
+      screen.queryByTestId("empty-workspace-session"),
+    ).not.toBeInTheDocument();
   });
 
   it("guards duplicate New run clicks while local shell creation is in flight", async () => {

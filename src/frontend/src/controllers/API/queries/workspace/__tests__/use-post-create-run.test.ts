@@ -62,4 +62,28 @@ describe("usePostCreateWorkspaceRun", () => {
     );
     expect(result).toEqual(createdRun);
   });
+
+  it("forwards workspace run creation API rejections", async () => {
+    const error = new Error("Unable to create run");
+    mockApiPost.mockRejectedValue(error);
+
+    const mutation = usePostCreateWorkspaceRun();
+
+    await expect(
+      mutation.mutate({
+        flowId: "flow-1",
+        sessionId: "session-1",
+        title: "Default Session",
+        initialMessage: "Start run",
+      }),
+    ).rejects.toThrow("Unable to create run");
+    expect(mockApiPost).toHaveBeenCalledWith(
+      "/api/v1/workspace/flows/flow-1/runs",
+      {
+        sessionId: "session-1",
+        title: "Default Session",
+        initialMessage: "Start run",
+      },
+    );
+  });
 });
