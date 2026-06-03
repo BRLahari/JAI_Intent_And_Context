@@ -1340,7 +1340,7 @@ async def test_list_workspace_sessions_query_filters_by_run_title_agent_name_and
     assert [item["id"] for item in payload["items"]] == ["session-filter-id"]
 
 
-async def test_list_workspace_sessions_status_filter_keeps_matching_runs_with_default_and_messages(
+async def test_list_workspace_sessions_status_filter_keeps_default_and_matching_runs_without_messages(
     async_session: AsyncSession,
     current_user: User,
     owned_flow: Flow,
@@ -1362,7 +1362,9 @@ async def test_list_workspace_sessions_status_filter_keeps_matching_runs_with_de
 
     assert response.status_code == 200
     payload = response.json()
-    assert [item["id"] for item in payload["items"]] == ["completed-run-session"]
+    assert [item["id"] for item in payload["items"]] == ["default-session", "completed-run-session"]
+    assert payload["items"][0]["isDefault"] is True
+    assert payload["items"][1]["status"] == "COMPLETED"
 
 
 async def test_list_workspace_sessions_foreign_flow_returns_not_found_without_leaking_existence(

@@ -91,11 +91,11 @@ The endpoint lists only runs for an owned flow and returns `items` plus `nextCur
 | Name | Type | Default | Notes |
 | --- | --- | --- | --- |
 | `q` | string | `null` | Optional case-insensitive search across available session display fields, including title and agent name when present. |
-| `status` | string or repeated string | `null` | Optional run status filter for run-backed sessions. Accepts the same exact statuses and compatibility aliases as the run list endpoint. Message-only sessions without a run are returned only when no status filter is applied. |
+| `status` | string or repeated string | `null` | Optional run status filter for run-backed sessions. Accepts the same exact statuses and compatibility aliases as the run list endpoint. Message-only sessions without a run are returned only when no status filter is applied; the Default Session remains available on the first page for a valid owned flow. |
 | `limit` | integer | `20` | Must be between `1` and `100`. |
 | `cursor` | string | `null` | Cursor returned by a previous response. |
 
-The endpoint lists sessions for a valid owned flow context and returns `items` plus `nextCursor`. It always includes the Default Session entry for a valid owned flow, even when no runs or messages exist. Session rows are derived by merging session ids from existing `MessageTable.session_id` rows and `WorkspaceRun.session_id` rows for the flow. Foreign-user sessions are excluded; run-backed sessions must belong to runs created by the current user, and message-derived sessions are scoped to the current user's owned flow context.
+The endpoint lists sessions for a valid owned flow context and returns `items` plus `nextCursor`. The first page always includes the Default Session entry for a valid owned flow when it matches the optional text query, even when no runs or messages exist and even when a run-status filter is applied. Session rows are derived by merging session ids from existing `MessageTable.session_id` rows and `WorkspaceRun.session_id` rows for the flow. Foreign-user sessions are excluded; run-backed sessions must belong to runs created by the current user, and message-derived sessions are scoped to the current user's owned flow context.
 
 Run-backed sessions include `runId`, `status`, `title`, `agentName`, `updatedAt`, and `timeLabel` in the response item. Message-only sessions include `hasMessages: true` and do not include `runId`. Shared or public flow session listing remains gated for this phase and is a TODO; the current endpoint is limited to owned-flow access.
 
