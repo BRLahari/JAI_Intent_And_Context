@@ -61,6 +61,27 @@ def test_shared_workspace_service_reexports_flow_utils_compute_virtual_flow_id()
     assert compute_virtual_flow_id is flow_utils_compute_virtual_flow_id
 
 
+@pytest.mark.parametrize(
+    ("event_name", "expected"),
+    [
+        ("session.promoted", "session.promoted"),
+        (" session.promoted ", "session.promoted"),
+        ("workspace.session.promoted", "session.promoted"),
+        ("session_promoted", "session.promoted"),
+        ("session.renamed", "session.renamed"),
+        ("session_renamed", "session.renamed"),
+        ("session.deleted", "session.deleted"),
+        ("session_deleted", "session.deleted"),
+        ("session.archived", "session.archived"),
+        ("session_archived", "session.archived"),
+    ],
+)
+def test_normalize_workspace_stream_event_name_preserves_session_lifecycle_events(
+    event_name: str, expected: str
+) -> None:
+    assert workspace_service._normalize_workspace_stream_event_name(event_name) == expected
+
+
 def _create_sqlite_engine() -> AsyncEngine:
     engine = create_async_engine(
         "sqlite+aiosqlite://",
@@ -2972,29 +2993,45 @@ async def test_stream_run_events_starts_with_run_created_and_normalizes_existing
         title="Streamed run",
         status=WorkspaceRunStatus.RUNNING,
     )
-    event = WorkspaceRunEvent(
+    session_event = WorkspaceRunEvent(
         run_id=run.id,
         sequence=1,
+        event_type="session_promoted",
+        actor="system",
+        summary="Session promoted",
+        payload_json={"session_id": run.session_id},
+    )
+    event = WorkspaceRunEvent(
+        run_id=run.id,
+        sequence=2,
         event_type="stage.updated",
         actor="assistant",
         summary="Planning started",
         payload_json={"stage": "plan"},
     )
+    db.add(session_event)
     db.add(event)
     await db.commit()
     await db.refresh(event)
 
     generator = WorkspaceRunService.stream_run_events(session=db, run=run)
     run_created = await anext(generator)
+    session_promoted = await anext(generator)
     stage_updated = await anext(generator)
 
     run_created_payload = json.loads(run_created["data"])
+    session_promoted_payload = json.loads(session_promoted["data"])
     stage_updated_payload = json.loads(stage_updated["data"])
 
     assert run_created["event"] == "run.created"
     assert run_created_payload["event"] == "run.created"
     assert run_created_payload["run_id"] == str(run.id)
     assert run_created_payload["payload"]["title"] == "Streamed run"
+    assert session_promoted["event"] == "session.promoted"
+    assert session_promoted_payload["event"] == "session.promoted"
+    assert session_promoted_payload["run_id"] == str(run.id)
+    assert session_promoted_payload["payload"]["event_type"] == "session_promoted"
+    assert "original_event" not in session_promoted_payload["payload"]
     assert stage_updated["event"] == "run.stage.updated"
     assert stage_updated_payload["event"] == "run.stage.updated"
     assert stage_updated_payload["run_id"] == str(run.id)

@@ -123,6 +123,10 @@ _SUPPORTED_WORKSPACE_STREAM_EVENTS = {
     "run.status.updated",
     "run.stage.updated",
     "message.created",
+    "session.promoted",
+    "session.renamed",
+    "session.deleted",
+    "session.archived",
     "trace.event.created",
     "guardrail.check.updated",
     "approval.created",
@@ -143,6 +147,11 @@ _WORKSPACE_STREAM_EVENT_ALIASES = {
     "stage.updated": "run.stage.updated",
     "stage.update": "run.stage.updated",
     "stage_update": "run.stage.updated",
+    "workspace.session.promoted": "session.promoted",
+    "session_promoted": "session.promoted",
+    "session_renamed": "session.renamed",
+    "session_deleted": "session.deleted",
+    "session_archived": "session.archived",
     "trace.created": "trace.event.created",
     "trace.event": "trace.event.created",
     "trace_event": "trace.event.created",
@@ -370,7 +379,10 @@ def _normalize_workspace_stream_event_name(event_name: str | None) -> str:
     raw_event_name = (event_name or "").strip()
     if raw_event_name in _SUPPORTED_WORKSPACE_STREAM_EVENTS:
         return raw_event_name
-    normalized_event_name = raw_event_name.lower().replace("-", ".").replace("_", ".")
+    lower_event_name = raw_event_name.lower()
+    if alias_event_name := _WORKSPACE_STREAM_EVENT_ALIASES.get(lower_event_name):
+        return alias_event_name
+    normalized_event_name = lower_event_name.replace("-", ".").replace("_", ".")
     if normalized_event_name in _SUPPORTED_WORKSPACE_STREAM_EVENTS:
         return normalized_event_name
     if normalized_event_name.startswith("workspace.run."):
