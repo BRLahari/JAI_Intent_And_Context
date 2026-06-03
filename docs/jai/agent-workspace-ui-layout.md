@@ -937,6 +937,55 @@ Supported event names are passed through after normalizing case/separators. Know
 - Tightened the hidden workspace registration check so it depends on the current active user before any future workspace endpoint exposes run-related state.
 - Re-ran the focused backend workspace tests after documentation updates and kept the known Phase 0 persistence limitation unchanged: no Alembic migration is included yet.
 
+
+### Final validation on 2026-06-03
+
+Focused Agent Workspace frontend unit tests were run from `src/frontend`:
+
+```bash
+npm test -- --runInBand src/pages/AgentWorkspacePage/__tests__/RunSidebar.test.tsx src/pages/AgentWorkspacePage/__tests__/workspace-layout.test.tsx src/pages/AgentWorkspacePage/components/WorkspaceTopBar.test.tsx src/controllers/API/queries/workspace/__tests__/use-shared-workspace-hooks.test.ts src/controllers/API/queries/messages/__tests__/use-delete-sessions-playground.test.ts src/controllers/API/queries/messages/__tests__/use-get-sessions-routing.test.ts src/stores/__tests__/sessionManagerStore.test.ts
+```
+
+Result: passed, with 7 test suites and 38 tests passing. The broader Agent Workspace page suite was also run separately:
+
+```bash
+npm test -- --runInBand src/pages/AgentWorkspacePage/__tests__/index.test.tsx
+```
+
+Result: passed, with 1 test suite and 27 tests passing.
+
+The focused Playwright Agent Workspace session-first suite was also attempted:
+
+```bash
+npx playwright test tests/core/features/agent-workspace-session-first.spec.ts --project=chromium
+```
+
+This command did not start the browser tests because the configured backend web server could not bootstrap: `uv` could not fetch `hypothesis==6.153.0` from PyPI after three retries (`tunnel error: unsuccessful`). This is a dependency/bootstrap environment limitation, not a Playwright assertion failure.
+
+Frontend build was run from `src/frontend`:
+
+```bash
+npm run build
+```
+
+Result: passed. Vite emitted existing build warnings for mixed-unit Tailwind screens, static/dynamic imports that cannot be split, and large chunks.
+
+Frontend typecheck was run from `src/frontend`:
+
+```bash
+npm run type-check
+```
+
+Result: failed with repo-wide TypeScript errors outside the Agent Workspace session-first files, beginning with `src/CustomNodes/GenericNode/__tests__/restore-dismissed-node.test.tsx` missing required `InputFieldType` fields and `src/CustomNodes/GenericNode/components/NodeDialogComponent/index.tsx` missing `showParameter`/`inspectionPanel` props for `ParameterRenderComponent`. These errors are unrelated to the Agent Workspace session-first changes.
+
+Frontend lint was run from `src/frontend`:
+
+```bash
+npm run lint
+```
+
+Result: failed with repo-wide Biome diagnostics outside the Agent Workspace session-first files, beginning with an accessibility warning in `src/CustomNodes/GenericNode/components/NodeDescription/index.tsx`, console usage in `tests/utils/select-anthropic-model.ts` and `tests/utils/select-gpt-model.ts`, an unused catch variable in `tests/utils/upload-file.ts`, and many `noExplicitAny` diagnostics in `src/CustomNodes/GenericNode/**`. These diagnostics are unrelated to the Agent Workspace session-first changes.
+
 ## Session rename/delete ownership
 
 - **Default Session is persistent in the UI.** The sidebar keeps a stable Default Session entry identified by a default session flag/id so users always have a prompt-ready fallback session.

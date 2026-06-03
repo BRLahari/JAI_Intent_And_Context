@@ -706,3 +706,29 @@ uv run pytest src/backend/base/langflow/tests/services/database/models/workspace
 ```
 
 The combined workspace backend pass currently covers 108 tests across API routing, service behavior, schema contracts, model indexes, and migration coverage.
+
+### Final validation on 2026-06-03
+
+The final session-first validation attempted the focused backend workspace suites from the repository root:
+
+```bash
+uv run pytest src/backend/base/langflow/tests/services/workspace src/backend/base/langflow/tests/api/v1/test_workspace.py src/backend/base/langflow/tests/services/database/models/workspace src/backend/tests/unit/api/v1/test_workspace.py src/backend/tests/unit/test_session_endpoint.py src/backend/tests/unit/test_messages.py src/backend/tests/unit/test_messages_endpoints.py src/backend/tests/unit/test_session_metadata.py
+```
+
+This command did not reach pytest collection because `uv` could not fetch `semchunk==3.2.5` from PyPI after three retries (`tunnel error: unsuccessful`). Retrying with `uv run --offline` also could not proceed because `litellm==1.86.1` was not present in the local cache. A package-scoped retry also failed before collection when `starlette==1.1.0` could not be fetched for the `mcp` dependency. These failures are dependency/bootstrap environment limitations, not workspace code failures.
+
+Backend lint/typecheck status:
+
+```bash
+make lint
+```
+
+The configured backend lint target also did not reach the repository lint step because `uv sync --frozen --extra "postgresql"` could not fetch `crosshair-tool==0.0.104` for the dev dependency chain. The Makefile currently states that no backend type checker is configured after dependency installation succeeds.
+
+A targeted no-sync Ruff check was able to run against the workspace backend implementation and focused tests:
+
+```bash
+uv run --no-sync ruff check src/backend/base/langflow/api/v1/workspace.py src/backend/base/langflow/services/workspace src/backend/base/langflow/schema/message.py src/backend/base/langflow/tests/services/workspace src/backend/base/langflow/tests/api/v1/test_workspace.py src/backend/base/langflow/tests/services/database/models/workspace src/backend/tests/unit/api/v1/test_workspace.py
+```
+
+Result: passed (`All checks passed!`).
