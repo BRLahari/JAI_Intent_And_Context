@@ -27,17 +27,22 @@ associate the visitor with a real authenticated identity.
   `TODAY` session group for local and persisted sessions. There is no `DEFAULT`
   group in the sidebar contract; Default Session remains the first item within
   `TODAY`.
-- **First prompt promotes the shell.** When the user sends the first prompt from a
-  local shell, the frontend promotes that shell through the shared workspace run
-  creation path. The resulting backend run/session identity replaces the local
-  shell identity for subsequent session operations.
+- **First prompt promotes only when shared persistence is available.** When the
+  authenticated shared session list succeeds, the first prompt from a local shell
+  promotes that shell through the shared workspace run creation path. The
+  resulting backend run/session identity replaces the local shell identity for
+  subsequent session operations.
 - **Authenticated sessions persist through shared workspace APIs.** Persisted
   session lists and session details come from the shared workspace session APIs
   when the backend can resolve a real authenticated user identity.
 - **Public and `AUTO_LOGIN` visitors stay ephemeral.** Visitors without a real
   authenticated identity, including public fallback and `AUTO_LOGIN` fallback
-  flows, remain local-only. Their session shells and messages are ephemeral UI
-  state and should not be treated as durable backend records.
+  flows, remain local-only. When the shared session list is identity-gated with
+  `401`/`403`, the page marks shared persistence unavailable, keeps the Default
+  Session/local shells, and does not retry owner/private workspace APIs. A first
+  prompt from a local shell returns without calling shared create-run, shows
+  "Sign in required to persist Agent Workspace runs.", and leaves the prompt
+  text retryable.
 - **Delete resets and cleans up.** Deleting the Default Session resets it to a fresh
   local shell. Deleting a promoted/persisted session also archives or deletes the
   backend session state through the shared workspace backend APIs before the UI

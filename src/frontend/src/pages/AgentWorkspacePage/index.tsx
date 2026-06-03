@@ -58,6 +58,10 @@ import type {
 } from "./types";
 
 const DEFAULT_WORKSPACE_SESSION_ID = "default-session";
+const SHARED_PERSISTENCE_SIGN_IN_REQUIRED_MESSAGE =
+  "Sign in required to persist Agent Workspace runs.";
+
+type SharedPersistenceMode = "unknown" | "available" | "unavailable";
 
 const isDefaultWorkspaceSession = (session: WorkspaceSidebarSessionItem) =>
   session.isDefault || session.id === DEFAULT_WORKSPACE_SESSION_ID;
@@ -467,6 +471,8 @@ export default function AgentWorkspacePage() {
   const [selectedSessionId, setSelectedSessionId] = useState<string>();
   const [selectedRunId, setSelectedRunId] = useState<string>();
   const [isCreatingLocalRun, setIsCreatingLocalRun] = useState(false);
+  const [sharedPersistenceMode, setSharedPersistenceMode] =
+    useState<SharedPersistenceMode>("unknown");
   const [workspaceSessions, setWorkspaceSessions] = useState<
     WorkspaceSidebarSessionItem[]
   >([]);
@@ -697,6 +703,7 @@ export default function AgentWorkspacePage() {
     requestRef.current = requestId;
     const initializeWorkspace = async () => {
       setIsLoading(true);
+      setSharedPersistenceMode("unknown");
       try {
         if (!id) return navigate("/");
         // AgentWorkspacePage is intentionally scoped to public/shared flow URLs.
@@ -733,6 +740,7 @@ export default function AgentWorkspacePage() {
               [];
 
             if (mounted && requestRef.current === requestId) {
+              setSharedPersistenceMode("available");
               const initialSessions = buildInitialWorkspaceSessions(
                 persistedSharedSessions,
                 flow.name,
@@ -753,6 +761,9 @@ export default function AgentWorkspacePage() {
             // to owner/private workspace APIs for a public shared source flow.
             if (!isSharedWorkspaceIdentityGateError(error)) {
               throw error;
+            }
+            if (mounted && requestRef.current === requestId) {
+              setSharedPersistenceMode("unavailable");
             }
           }
         }
@@ -958,6 +969,14 @@ export default function AgentWorkspacePage() {
       }
 
       const promotingSession = selectedSession;
+      if (sharedPersistenceMode === "unavailable") {
+        setErrorData({
+          title: "Unable to start workspace run",
+          list: [SHARED_PERSISTENCE_SIGN_IN_REQUIRED_MESSAGE],
+        });
+        return false;
+      }
+
       if (pendingPromotionSessionIdsRef.current.has(promotingSession.id)) {
         return false;
       }
@@ -1025,6 +1044,7 @@ export default function AgentWorkspacePage() {
       id,
       selectedSession,
       setErrorData,
+      sharedPersistenceMode,
       syncWorkspaceSessions,
     ],
   );
