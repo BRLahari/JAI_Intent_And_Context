@@ -109,6 +109,7 @@ export function WorkspacePromptInput({
         >
           <textarea
             aria-label="Continue run prompt"
+            data-testid="workspace-prompt-input"
             className="min-h-0 flex-1 w-full resize-none bg-transparent text-sm leading-[1.35] outline-none"
             style={{ color: theme.textPrimary }}
             placeholder="Ask the agent, refine the analysis, or paste a URL…"
@@ -162,6 +163,7 @@ export function WorkspacePromptInput({
               <span>⌘↵ to send</span>
               <button
                 className="rounded px-3 py-1.5 text-[12px]"
+                data-testid="workspace-prompt-send"
                 style={{ backgroundColor: theme.primary, color: theme.surface }}
                 type="submit"
               >

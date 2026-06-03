@@ -239,6 +239,7 @@ export function RunSidebar({
       <div className="px-4 pt-3">
         <button
           aria-label="Create new run"
+          data-testid="workspace-new-run-button"
           className="h-11 w-full rounded-[8px] text-[13px] font-semibold"
           disabled={isCreatingRun}
           onClick={createRun}
@@ -355,6 +356,7 @@ export function RunSidebar({
                               <span className="min-w-0 flex-1">
                                 <input
                                   aria-label={`Session title for ${item.title}`}
+                                  data-testid="workspace-session-rename-input"
                                   className="block h-6 w-full rounded border bg-transparent px-1 text-[13px] font-semibold outline-none"
                                   onChange={(event) =>
                                     setDraftSessionTitle(event.target.value)
