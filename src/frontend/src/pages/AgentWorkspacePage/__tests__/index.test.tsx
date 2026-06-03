@@ -154,6 +154,8 @@ describe("AgentWorkspacePage", () => {
       status: "RUNNING",
       title: "Default Session",
     });
+    mockRenameSharedWorkspaceSession.mockResolvedValue({});
+    mockDeleteSharedWorkspaceSession.mockResolvedValue(undefined);
     mockGetSharedWorkspaceSessions.mockResolvedValue({
       data: { items: [] },
     });
@@ -644,6 +646,203 @@ describe("AgentWorkspacePage", () => {
     expect(
       screen.queryByRole("button", { name: "Rename session Default Session" }),
     ).not.toBeInTheDocument();
+  });
+
+  it("renames a persisted shared session through the shared workspace API", async () => {
+    mockGetSharedWorkspaceSessions.mockResolvedValueOnce({
+      data: {
+        items: [
+          {
+            id: "persisted-session",
+            title: "Persisted shared session",
+            hasMessages: true,
+            runId: "run-persisted-1",
+            status: "RUNNING",
+            agentName: "Revenue agent",
+            updatedAt: "2026-01-03T12:00:00Z",
+            timeLabel: "2m",
+            isDefault: false,
+          },
+        ],
+      },
+    });
+
+    render(<AgentWorkspacePage />);
+
+    await findSessionButton("Persisted shared session");
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Rename session Persisted shared session",
+      }),
+    );
+    fireEvent.change(screen.getByRole("textbox", { name: /Session title/i }), {
+      target: { value: "Renamed shared session" },
+    });
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Save session Persisted shared session",
+      }),
+    );
+
+    await waitFor(() => {
+      expect(mockRenameSharedWorkspaceSession).toHaveBeenCalledWith({
+        sourceFlowId: "flow-1",
+        sessionId: "persisted-session",
+        title: "Renamed shared session",
+      });
+    });
+    expect(
+      await screen.findByText("Renamed shared session"),
+    ).toBeInTheDocument();
+  });
+
+  it("rolls back a failed persisted shared session rename", async () => {
+    mockRenameSharedWorkspaceSession.mockRejectedValueOnce(
+      new Error("Rename failed"),
+    );
+    mockGetSharedWorkspaceSessions.mockResolvedValueOnce({
+      data: {
+        items: [
+          {
+            id: "persisted-session",
+            title: "Persisted shared session",
+            hasMessages: true,
+            runId: "run-persisted-1",
+            status: "RUNNING",
+            agentName: "Revenue agent",
+            updatedAt: "2026-01-03T12:00:00Z",
+            timeLabel: "2m",
+            isDefault: false,
+          },
+        ],
+      },
+    });
+
+    render(<AgentWorkspacePage />);
+
+    await findSessionButton("Persisted shared session");
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Rename session Persisted shared session",
+      }),
+    );
+    fireEvent.change(screen.getByRole("textbox", { name: /Session title/i }), {
+      target: { value: "Renamed shared session" },
+    });
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Save session Persisted shared session",
+      }),
+    );
+
+    await waitFor(() => {
+      expect(mockSetErrorData).toHaveBeenCalledWith({
+        title: "Unable to rename session",
+        list: ["Rename failed"],
+      });
+    });
+    await waitFor(() => {
+      expect(getSessionButton("Persisted shared session")).toBeInTheDocument();
+    });
+    expect(querySessionButton("Renamed shared session")).toBeUndefined();
+  });
+
+  it("optimistically deletes a persisted shared session and rolls back when the shared API fails", async () => {
+    mockDeleteSharedWorkspaceSession.mockRejectedValueOnce(
+      new Error("Delete failed"),
+    );
+    mockGetSharedWorkspaceSessions.mockResolvedValueOnce({
+      data: {
+        items: [
+          {
+            id: "persisted-session",
+            title: "Persisted shared session",
+            hasMessages: true,
+            runId: "run-persisted-1",
+            status: "RUNNING",
+            agentName: "Revenue agent",
+            updatedAt: "2026-01-03T12:00:00Z",
+            timeLabel: "2m",
+            isDefault: false,
+          },
+        ],
+      },
+    });
+
+    render(<AgentWorkspacePage />);
+
+    const persistedSession = await findSessionButton(
+      "Persisted shared session",
+    );
+    fireEvent.click(persistedSession);
+    expect(persistedSession).toHaveAttribute("aria-current", "true");
+
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Delete session Persisted shared session",
+      }),
+    );
+
+    await waitFor(() => {
+      expect(querySessionButton("Persisted shared session")).toBeUndefined();
+    });
+    expect(mockDeleteSharedWorkspaceSession).toHaveBeenCalledWith({
+      sourceFlowId: "flow-1",
+      sessionId: "persisted-session",
+    });
+
+    await waitFor(() => {
+      expect(mockSetErrorData).toHaveBeenCalledWith({
+        title: "Unable to delete session",
+        list: ["Delete failed"],
+      });
+    });
+    await waitFor(() => {
+      expect(getSessionButton("Persisted shared session")).toHaveAttribute(
+        "aria-current",
+        "true",
+      );
+    });
+  });
+
+  it("deletes persisted Default Session data through the shared API while preserving the default row", async () => {
+    mockGetSharedWorkspaceSessions.mockResolvedValueOnce({
+      data: {
+        items: [
+          {
+            id: "default-session",
+            title: "Default Session",
+            hasMessages: true,
+            runId: "run-default-1",
+            status: "RUNNING",
+            agentName: "Public Flow",
+            updatedAt: "2026-01-03T12:00:00Z",
+            timeLabel: "2m",
+            isDefault: true,
+          },
+        ],
+      },
+    });
+
+    render(<AgentWorkspacePage />);
+
+    const defaultSession = await findSessionButton("Default Session");
+    expect(defaultSession).toHaveAttribute("data-run-id", "run-default-1");
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "Delete session Default Session" }),
+    );
+
+    await waitFor(() => {
+      expect(mockDeleteSharedWorkspaceSession).toHaveBeenCalledWith({
+        sourceFlowId: "flow-1",
+        sessionId: "default-session",
+      });
+    });
+    expect(getSessionButton("Default Session")).toBeInTheDocument();
+    expect(getSessionButton("Default Session")).not.toHaveAttribute(
+      "data-run-id",
+    );
   });
 
   it("redirects to home when flow is private", async () => {
