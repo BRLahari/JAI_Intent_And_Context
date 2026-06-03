@@ -368,6 +368,28 @@ async def test_list_sessions_includes_default_and_message_only_sessions(
 
 
 @pytest.mark.asyncio
+async def test_list_sessions_excludes_legacy_messages_without_user_id(db: AsyncSession, user: User, flow: Flow) -> None:
+    await _create_message(
+        db,
+        flow_id=flow.id,
+        session_id="legacy-message",
+        text="Legacy message without user metadata",
+        timestamp=datetime(2024, 1, 3, tzinfo=timezone.utc),
+        session_metadata=None,
+    )
+
+    response = await WorkspaceRunService.list_sessions(db, user, flow.id)
+
+    assert [(item.id, item.title) for item in response.items] == [("default-session", "Default Session")]
+    assert response.next_cursor is None
+
+
+@pytest.mark.asyncio
+async def test_list_sessions_returns_404_for_foreign_flow(db: AsyncSession, user: User, foreign_flow: Flow) -> None:
+    await _assert_not_found(WorkspaceRunService.list_sessions(db, user, foreign_flow.id))
+
+
+@pytest.mark.asyncio
 async def test_list_sessions_keeps_latest_run_per_session_and_merges_messages(
     db: AsyncSession, user: User, flow: Flow
 ) -> None:

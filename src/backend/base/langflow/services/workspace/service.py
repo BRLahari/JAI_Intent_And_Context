@@ -861,6 +861,12 @@ class WorkspaceRunService:
             for session_id, run in latest_runs_by_session.items()
         }
 
+        # Message-only workspace sessions are currently an owned-flow adapter only:
+        # require _verify_flow_access above and exclude legacy rows without
+        # session_metadata.user_id so a flow owner cannot accidentally see another
+        # user's historical/default session messages. If product requirements later
+        # allow owner-wide history, add an explicit owner-only branch here instead.
+        # TODO: Add shared/public flow session visibility rules once this endpoint supports shared flows.
         message_user_id = col(MessageTable.session_metadata)["user_id"].as_string()
         message_rows = (
             await session.exec(
@@ -868,7 +874,7 @@ class WorkspaceRunService:
                 .where(MessageTable.flow_id == flow_id)
                 .where(col(MessageTable.session_id).isnot(None))
                 .where(MessageTable.session_id != "")
-                .where(or_(message_user_id == str(current_user.id), message_user_id.is_(None)))
+                .where(message_user_id == str(current_user.id))
                 .group_by(MessageTable.session_id)
             )
         ).all()
