@@ -144,13 +144,13 @@ describe("AgentWorkspacePage", () => {
     mockGetFlow.mockResolvedValue(publicFlow);
     mockCreateWorkspaceRun.mockResolvedValue({
       id: "private-run-created-1",
-      sessionId: "default-workspace-session",
+      sessionId: "default-session",
       status: "RUNNING",
       title: "Default Session",
     });
     mockCreateSharedWorkspaceRun.mockResolvedValue({
       id: "run-created-1",
-      sessionId: "default-workspace-session",
+      sessionId: "default-session",
       status: "RUNNING",
       title: "Default Session",
     });
@@ -195,6 +195,114 @@ describe("AgentWorkspacePage", () => {
     expect(topBar).toBeInTheDocument();
     expect(topBar?.parentElement).toBe(rightColumn);
     expect(layoutRow.firstElementChild).toBe(sidebar);
+  });
+
+  it("maps shared sessions and selects the backend default session first", async () => {
+    mockGetSharedWorkspaceSessions.mockResolvedValueOnce({
+      data: {
+        items: [
+          {
+            id: "recent-session",
+            title: "Recent persisted session",
+            hasMessages: true,
+            runId: "run-recent-1",
+            status: "RUNNING",
+            agentName: "Revenue agent",
+            updatedAt: "2026-01-03T12:00:00Z",
+            timeLabel: "2m",
+            isDefault: false,
+          },
+          {
+            id: "default-session",
+            title: "Default Session",
+            hasMessages: false,
+            runId: null,
+            status: null,
+            agentName: "Public Flow",
+            updatedAt: null,
+            timeLabel: "—",
+            isDefault: true,
+          },
+        ],
+      },
+    });
+
+    render(<AgentWorkspacePage />);
+
+    await waitFor(() => {
+      expect(mockGetSharedWorkspaceSessions).toHaveBeenCalled();
+    });
+
+    const sessions = await screen.findAllByTestId("workspace-session-item");
+    expect(
+      within(sessions[0]).getByText("Default Session"),
+    ).toBeInTheDocument();
+    expect(
+      within(sessions[1]).getByText("Recent persisted session"),
+    ).toBeInTheDocument();
+    expect(sessions[0]).toHaveAttribute("aria-current", "true");
+    expect(sessions[1]).toHaveAttribute("data-run-id", "run-recent-1");
+    expect(sessions[1]).toHaveTextContent("Revenue agent · 2m");
+  });
+
+  it("adds and selects a local Default Session shell when shared sessions omit a backend default", async () => {
+    mockGetSharedWorkspaceSessions.mockResolvedValueOnce({
+      data: {
+        items: [
+          {
+            id: "recent-session",
+            title: "Recent persisted session",
+            hasMessages: true,
+            runId: "run-recent-1",
+            status: "COMPLETED",
+            agentName: "Revenue agent",
+            updatedAt: "2026-01-03T12:00:00Z",
+            timeLabel: "2m",
+            isDefault: false,
+          },
+        ],
+      },
+    });
+
+    render(<AgentWorkspacePage />);
+
+    const sessions = await screen.findAllByTestId("workspace-session-item");
+    expect(
+      within(sessions[0]).getByText("Default Session"),
+    ).toBeInTheDocument();
+    expect(
+      within(sessions[1]).getByText("Recent persisted session"),
+    ).toBeInTheDocument();
+    expect(sessions[0]).toHaveAttribute("aria-current", "true");
+    expect(sessions[0]).not.toHaveAttribute("data-run-id");
+  });
+
+  it("keeps public workspace sessions ephemeral after shared session auth gating", async () => {
+    mockGetSharedWorkspaceSessions.mockRejectedValueOnce({
+      response: { status: 403 },
+    });
+
+    render(<AgentWorkspacePage />);
+
+    const defaultSession = await findSessionButton("Default Session");
+    expect(defaultSession).toHaveAttribute("aria-current", "true");
+    expect(mockNavigate).not.toHaveBeenCalled();
+
+    fireEvent.change(
+      screen.getByRole("textbox", { name: "Continue run prompt" }),
+      { target: { value: "Start shared workspace" } },
+    );
+    fireEvent.click(screen.getByRole("button", { name: /send/i }));
+
+    await waitFor(() => {
+      expect(mockCreateSharedWorkspaceRun).toHaveBeenCalledWith({
+        sourceFlowId: "flow-1",
+        sessionId: "default-session",
+        title: "Default Session",
+        initialMessage: "Start shared workspace",
+      });
+    });
+    expect(mockCreateWorkspaceRun).not.toHaveBeenCalled();
   });
 
   it("initializes a local Default Session without bound run data", async () => {
@@ -325,7 +433,7 @@ describe("AgentWorkspacePage", () => {
     await waitFor(() => {
       expect(mockCreateSharedWorkspaceRun).toHaveBeenCalledWith({
         sourceFlowId: "flow-1",
-        sessionId: "default-workspace-session",
+        sessionId: "default-session",
         title: "Default Session",
         initialMessage: "Start workspace run",
       });
@@ -345,7 +453,7 @@ describe("AgentWorkspacePage", () => {
 
     mockCreateSharedWorkspaceRun.mockResolvedValueOnce({
       id: "run-created-after-retry",
-      sessionId: "default-workspace-session",
+      sessionId: "default-session",
       status: "RUNNING",
       title: "Default Session",
     });
@@ -399,7 +507,7 @@ describe("AgentWorkspacePage", () => {
 
     resolveCreateRun!({
       id: "run-created-1",
-      sessionId: "default-workspace-session",
+      sessionId: "default-session",
       status: "RUNNING",
       title: "Default Session",
     });
