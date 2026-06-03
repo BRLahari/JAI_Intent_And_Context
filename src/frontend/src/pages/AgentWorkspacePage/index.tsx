@@ -55,10 +55,24 @@ import type {
   WorkspaceTab,
 } from "./types";
 
-const DEFAULT_WORKSPACE_SESSION_ID = "default-workspace-session";
+const DEFAULT_WORKSPACE_SESSION_ID = "default-session";
 
 const isDefaultWorkspaceSession = (session: WorkspaceSidebarSessionItem) =>
   session.isDefault || session.id === DEFAULT_WORKSPACE_SESSION_ID;
+
+const getErrorStatus = (error: unknown) =>
+  typeof error === "object" &&
+  error !== null &&
+  "response" in error &&
+  typeof error.response === "object" &&
+  error.response !== null &&
+  "status" in error.response &&
+  typeof error.response.status === "number"
+    ? error.response.status
+    : undefined;
+
+const isSharedWorkspaceIdentityGateError = (error: unknown) =>
+  getErrorStatus(error) === 401 || getErrorStatus(error) === 403;
 
 const buildWorkspaceSessionGroups = (
   sessions: WorkspaceSidebarSessionItem[],
@@ -109,6 +123,38 @@ const mapSharedWorkspaceSession = (
   isLocalShell: false,
   isDefault: session.isDefault,
 });
+
+const orderWorkspaceSessionsWithDefaultFirst = (
+  sessions: WorkspaceSidebarSessionItem[],
+): WorkspaceSidebarSessionItem[] => {
+  const defaultSession = sessions.find(isDefaultWorkspaceSession);
+  if (!defaultSession) {
+    return sessions;
+  }
+
+  return [
+    defaultSession,
+    ...sessions.filter((session) => session.id !== defaultSession.id),
+  ];
+};
+
+const buildInitialWorkspaceSessions = (
+  persistedSharedSessions: WorkspaceSidebarSessionItem[],
+  agentName: string,
+): WorkspaceSidebarSessionItem[] => {
+  if (persistedSharedSessions.length === 0) {
+    return [createDefaultSession(agentName)];
+  }
+
+  const hasBackendDefaultSession = persistedSharedSessions.some(
+    (session) => session.isDefault,
+  );
+  const sessions = hasBackendDefaultSession
+    ? persistedSharedSessions
+    : [createDefaultSession(agentName), ...persistedSharedSessions];
+
+  return orderWorkspaceSessionsWithDefaultFirst(sessions);
+};
 
 export default function AgentWorkspacePage() {
   useGetConfig({});
@@ -311,9 +357,14 @@ export default function AgentWorkspacePage() {
                 sharedSessionsResult.data?.items.map(
                   mapSharedWorkspaceSession,
                 ) ?? [];
-            } catch {
+            } catch (error) {
               // Shared session persistence requires a real authenticated identity.
-              // Public visitors without one keep using local ephemeral sessions.
+              // Public visitors gated by unauthenticated/AUTO_LOGIN fallback keep
+              // this workspace on local ephemeral shells instead of falling back
+              // to owner/private workspace APIs for a public shared source flow.
+              if (!isSharedWorkspaceIdentityGateError(error)) {
+                throw error;
+              }
             }
           }
 
@@ -325,11 +376,16 @@ export default function AgentWorkspacePage() {
               return currentSessions;
             }
 
-            const initialSessions =
-              persistedSharedSessions.length > 0
-                ? persistedSharedSessions
-                : [createDefaultSession(flow.name)];
-            const initialSession = initialSessions[0];
+            const initialSessions = buildInitialWorkspaceSessions(
+              persistedSharedSessions,
+              flow.name,
+            );
+            const initialSession = initialSessions.find(
+              isDefaultWorkspaceSession,
+            );
+            if (!initialSession) {
+              return currentSessions;
+            }
             setSelectedSessionId(initialSession.id);
             setSelectedRunId(initialSession.runId);
             return initialSessions;
@@ -617,7 +673,18 @@ export default function AgentWorkspacePage() {
     };
 
     // Workspace sessions are created locally first and bound to workspace_run on first execution.
-    syncWorkspaceSessions((currentSessions) => [session, ...currentSessions]);
+    syncWorkspaceSessions((currentSessions) => {
+      const defaultIndex = currentSessions.findIndex(isDefaultWorkspaceSession);
+      if (defaultIndex === -1) {
+        return [session, ...currentSessions];
+      }
+
+      return [
+        ...currentSessions.slice(0, defaultIndex + 1),
+        session,
+        ...currentSessions.slice(defaultIndex + 1),
+      ];
+    });
     setSelectedSessionId(session.id);
     setSelectedRunId(undefined);
 
