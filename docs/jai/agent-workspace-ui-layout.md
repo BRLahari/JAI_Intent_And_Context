@@ -362,7 +362,7 @@ type WorkspaceRunCreate = {
   sessionId?: string | null; // optional selected Agent Workspace session id; max 255 safe characters
   tenantId?: string | null; // accepted for shape compatibility but not trusted for persistence
   environment?: string | null; // max 255 chars
-  scope?: string | null; // server currently persists "user" scope only
+  scope?: string | null; // accepted for shape compatibility but not trusted for persistence
 };
 ```
 

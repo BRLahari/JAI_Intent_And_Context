@@ -883,7 +883,7 @@ class WorkspaceRunService:
         )
 
     @staticmethod
-    async def list_sessions(
+    async def _list_sessions_for_flow(
         session: AsyncSession,
         current_user: User,
         flow_id: UUID,
@@ -892,14 +892,12 @@ class WorkspaceRunService:
         limit: int = 20,
         cursor: str | None = None,
     ) -> WorkspaceSessionListResponse:
-        """Return a cursor-paginated list of workspace sessions for a flow owned by the current user.
+        """Return cursor-paginated workspace sessions scoped to the supplied storage flow ID.
 
         The cursor is specific to the adapted session list and encodes
         ``(updated_at or datetime.min, session_id)`` instead of a database row id
         because default and message-only sessions may not have WorkspaceRun rows.
         """
-        await WorkspaceRunService._verify_flow_access(session, current_user, flow_id)
-
         default_item = WorkspaceRunService._build_default_session_list_item()
         statuses = WorkspaceRunService._parse_status_filter(status)
         include_default = not cursor and WorkspaceRunService._session_item_matches_query(default_item, q)
@@ -937,12 +935,8 @@ class WorkspaceRunService:
             for session_id, run in latest_runs_by_session.items()
         }
 
-        # Message-only workspace sessions are currently an owned-flow adapter only:
-        # require _verify_flow_access above and exclude legacy rows without
-        # session_metadata.user_id so a flow owner cannot accidentally see another
-        # user's historical/default session messages. If product requirements later
-        # allow owner-wide history, add an explicit owner-only branch here instead.
-        # TODO: Add shared/public flow session visibility rules once this endpoint supports shared flows.
+        # Message-only workspace sessions are user-scoped so a flow owner or
+        # shared-flow caller cannot see another user's historical/default session messages.
         message_user_id = col(MessageTable.session_metadata)["user_id"].as_string()
         message_rows = (
             await session.exec(
@@ -1011,15 +1005,59 @@ class WorkspaceRunService:
         return WorkspaceSessionListResponse(items=items, next_cursor=next_cursor)
 
     @staticmethod
-    async def rename_session(
+    async def list_sessions(
+        session: AsyncSession,
+        current_user: User,
+        flow_id: UUID,
+        q: str | None = None,
+        status: str | None = None,
+        limit: int = 20,
+        cursor: str | None = None,
+    ) -> WorkspaceSessionListResponse:
+        """Return a cursor-paginated list of workspace sessions for a flow owned by the current user."""
+        await WorkspaceRunService._verify_flow_access(session, current_user, flow_id)
+        return await WorkspaceRunService._list_sessions_for_flow(
+            session=session,
+            current_user=current_user,
+            flow_id=flow_id,
+            q=q,
+            status=status,
+            limit=limit,
+            cursor=cursor,
+        )
+
+    @staticmethod
+    async def list_shared_sessions(
+        session: AsyncSession,
+        current_user: User,
+        source_flow_id: UUID,
+        virtual_flow_id: UUID,
+        q: str | None = None,
+        status: str | None = None,
+        limit: int = 20,
+        cursor: str | None = None,
+    ) -> WorkspaceSessionListResponse:
+        """Return workspace sessions for a shared source flow using the user's virtual flow ID."""
+        _ = source_flow_id
+        return await WorkspaceRunService._list_sessions_for_flow(
+            session=session,
+            current_user=current_user,
+            flow_id=virtual_flow_id,
+            q=q,
+            status=status,
+            limit=limit,
+            cursor=cursor,
+        )
+
+    @staticmethod
+    async def _rename_session_for_flow(
         session: AsyncSession,
         current_user: User,
         flow_id: UUID,
         session_id: str,
         payload: WorkspaceSessionRenameRequest,
     ) -> WorkspaceSessionListItem:
-        """Rename a mutable display title without changing the stable Agent Workspace session ID."""
-        await WorkspaceRunService._verify_flow_access(session, current_user, flow_id)
+        """Rename a mutable display title scoped to the supplied storage flow ID."""
         if WorkspaceRunService._is_default_session_id(session_id):
             raise HTTPException(status_code=400, detail="Default session cannot be renamed")
 
@@ -1055,15 +1093,43 @@ class WorkspaceRunService:
         )
 
     @staticmethod
-    async def delete_session(session: AsyncSession, current_user: User, flow_id: UUID, session_id: str) -> None:
-        """Archive/delete user-visible state while preserving stable session ID semantics.
+    async def rename_session(
+        session: AsyncSession,
+        current_user: User,
+        flow_id: UUID,
+        session_id: str,
+        payload: WorkspaceSessionRenameRequest,
+    ) -> WorkspaceSessionListItem:
+        """Rename a mutable display title without changing the stable Agent Workspace session ID."""
+        await WorkspaceRunService._verify_flow_access(session, current_user, flow_id)
+        return await WorkspaceRunService._rename_session_for_flow(session, current_user, flow_id, session_id, payload)
+
+    @staticmethod
+    async def rename_shared_session(
+        session: AsyncSession,
+        current_user: User,
+        source_flow_id: UUID,
+        virtual_flow_id: UUID,
+        session_id: str,
+        payload: WorkspaceSessionRenameRequest,
+    ) -> WorkspaceSessionListItem:
+        """Rename a workspace session for a shared source flow using the user's virtual flow ID."""
+        _ = source_flow_id
+        return await WorkspaceRunService._rename_session_for_flow(
+            session, current_user, virtual_flow_id, session_id, payload
+        )
+
+    @staticmethod
+    async def _delete_session_for_flow(
+        session: AsyncSession, current_user: User, flow_id: UUID, session_id: str
+    ) -> None:
+        """Archive/delete user-visible state for the supplied storage flow ID.
 
         Run-backed sessions keep their WorkspaceRun.session_id and are hidden from
         future list_sessions results via safe run metadata. Message-only sessions
         remove only rows owned by the current user. The default session remains a
         synthetic future list item after any owned visible state is cleared.
         """
-        await WorkspaceRunService._verify_flow_access(session, current_user, flow_id)
         runs = await WorkspaceRunService._owned_runs_for_session(
             session, current_user, flow_id, session_id, include_archived=True
         )
@@ -1088,14 +1154,33 @@ class WorkspaceRunService:
         await session.commit()
 
     @staticmethod
-    async def create_run(
+    async def delete_session(session: AsyncSession, current_user: User, flow_id: UUID, session_id: str) -> None:
+        """Archive/delete user-visible state while preserving stable session ID semantics."""
+        await WorkspaceRunService._verify_flow_access(session, current_user, flow_id)
+        await WorkspaceRunService._delete_session_for_flow(session, current_user, flow_id, session_id)
+
+    @staticmethod
+    async def delete_shared_session(
+        session: AsyncSession,
+        current_user: User,
+        source_flow_id: UUID,
+        virtual_flow_id: UUID,
+        session_id: str,
+    ) -> None:
+        """Delete a workspace session for a shared source flow using the user's virtual flow ID."""
+        _ = source_flow_id
+        await WorkspaceRunService._delete_session_for_flow(session, current_user, virtual_flow_id, session_id)
+
+    @staticmethod
+    async def _create_run_for_flow(
         session: AsyncSession,
         current_user: User,
         flow_id: UUID,
         payload: WorkspaceRunCreate,
+        *,
+        source_flow_id: UUID | None = None,
     ) -> WorkspaceRunSummary:
-        """Create a workspace run for a flow owned by the current user."""
-        await WorkspaceRunService._verify_flow_access(session, current_user, flow_id)
+        """Create a workspace run using the supplied storage flow ID."""
         now = datetime.now(timezone.utc)
         run_id = uuid4()
         tenant_id, scope = WorkspaceRunService._derive_tenant_and_scope(current_user, payload)
@@ -1112,7 +1197,7 @@ class WorkspaceRunService:
             session_id=session_id,
             created_at=now,
             updated_at=now,
-            metadata_json=None,
+            metadata_json={"source_flow_id": str(source_flow_id)} if source_flow_id else None,
         )
         session.add(run)
         await session.flush()
@@ -1120,6 +1205,7 @@ class WorkspaceRunService:
         session_promoted_payload = WorkspaceRunService._sanitize_public_metadata(
             {
                 "flow_id": str(flow_id),
+                **({"source_flow_id": str(source_flow_id)} if source_flow_id else {}),
                 "run_id": str(run.id),
                 "session_id": session_id,
                 "session_id_client_provided": payload.session_id is not None,
@@ -1140,6 +1226,7 @@ class WorkspaceRunService:
         run_created_payload = WorkspaceRunService._sanitize_public_metadata(
             {
                 "flow_id": str(flow_id),
+                **({"source_flow_id": str(source_flow_id)} if source_flow_id else {}),
                 "run_id": str(run.id),
                 "session_id": session_id,
                 "status": run.status.value,
@@ -1182,6 +1269,30 @@ class WorkspaceRunService:
         await session.commit()
         await session.refresh(run)
         return WorkspaceRunService._build_run_summary(run)
+
+    @staticmethod
+    async def create_run(
+        session: AsyncSession,
+        current_user: User,
+        flow_id: UUID,
+        payload: WorkspaceRunCreate,
+    ) -> WorkspaceRunSummary:
+        """Create a workspace run for a flow owned by the current user."""
+        await WorkspaceRunService._verify_flow_access(session, current_user, flow_id)
+        return await WorkspaceRunService._create_run_for_flow(session, current_user, flow_id, payload)
+
+    @staticmethod
+    async def create_shared_run(
+        session: AsyncSession,
+        current_user: User,
+        source_flow_id: UUID,
+        virtual_flow_id: UUID,
+        payload: WorkspaceRunCreate,
+    ) -> WorkspaceRunSummary:
+        """Create a workspace run for a shared source flow using the user's virtual flow ID."""
+        return await WorkspaceRunService._create_run_for_flow(
+            session, current_user, virtual_flow_id, payload, source_flow_id=source_flow_id
+        )
 
     @staticmethod
     def _can_copy_evidence_scope(current_user: User, source_run: WorkspaceRun) -> bool:  # noqa: ARG004

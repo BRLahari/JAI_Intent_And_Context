@@ -129,11 +129,24 @@ Session mutations are non-leaking and scoped to the current active user and flow
 
 `POST /api/v1/workspace/flows/{flow_id}/runs`
 
-The JSON body accepts `title`, `initialMessage`, `sessionId`, `tenantId`, `environment`, and `scope`. The created run starts in `PENDING`. Client context is not authoritative: trusted server-side identity overrides tenant context, and scope is currently constrained to the safe user scope unless trusted service logic allows otherwise.
+The JSON body accepts `title`, `initialMessage`, `sessionId`, `tenantId`, `environment`, and `scope`. The created run starts in `PENDING`.
 
-`sessionId` is optional for backwards compatibility. When it is omitted, the backend keeps the legacy generated `workspace-run-{run_id}` session id behavior. When it is provided, the backend strips surrounding whitespace, rejects empty or unsafe values, and binds `WorkspaceRun.session_id` to the sanitized selected Agent Workspace session id. The accepted character set is letters, numbers, underscores, hyphens, periods, and colons, with a maximum length of 255 characters.
+```ts
+type WorkspaceRunCreate = {
+  title?: string; // default: "Untitled run", 1..255 chars when provided
+  initialMessage?: string | null; // max 10,000 chars; accepted for persistence only, not echoed by this endpoint
+  sessionId?: string | null; // optional selected Agent Workspace session id
+  tenantId?: string | null; // accepted for shape compatibility but not trusted for persistence
+  environment?: string | null; // max 255 chars
+  scope?: string | null; // accepted for shape compatibility but not trusted for persistence
+};
+```
 
-When `initialMessage` is present, creation persists that text through the existing `MessageTable` write helper under the selected session id. If `sessionId` was omitted, the selected session is the generated workspace run session id. Create-run also records sanitized `session.promoted` and `run.created` events, plus `message.created` when the initial message is persisted. These event payloads summarize identifiers and lengths only; they do not include raw hidden prompts, credentials, hidden reasoning, or raw tool payloads.
+Client context is not authoritative: `tenantId` and `scope` are accepted only for request-shape compatibility and are not trusted from the client. Trusted server-side identity overrides tenant context, and scope is currently constrained to the safe user scope unless trusted service logic allows otherwise.
+
+When `sessionId` is omitted or `null`, creation preserves the previous behavior and gives the run a generated workspace session id. When `sessionId` is provided, the backend validates and sanitizes it, then binds `WorkspaceRun.session_id` to the selected Agent Workspace session.
+
+When `initialMessage` is present, creation persists that text through the existing `MessageTable` write helper for the resolved workspace session. Creation emits redacted workspace events for `session.promoted`, `run.created`, and `message.created` when the initial message is persisted.
 
 ### Update a run
 
