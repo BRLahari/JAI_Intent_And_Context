@@ -834,6 +834,9 @@ Supported event names are passed through after normalizing case/separators. Know
 ## Session rename/delete ownership
 
 - **Default Session is persistent in the UI.** The sidebar keeps a stable Default Session entry identified by a default session flag/id so users always have a prompt-ready fallback session.
-- **Delete on Default Session means clear/reset.** The action clears/reset session state and selects Default Session instead of removing the Default Session row.
+- **Default Session cannot be renamed.** It is a product affordance rather than a user-created session, so the sidebar hides the rename action for that row.
+- **Delete on Default Session means clear/reset.** The action clears or resets session state and selects Default Session instead of removing the Default Session row.
+- **Every non-default session exposes rename and delete controls.** Rename opens an inline title editor; delete removes or delegates removal for that row while preserving the current sidebar layout.
 - **Local sessions are managed locally.** Local, unpersisted session shells are renamed and deleted by `AgentWorkspacePage` state so `RunSidebar` only renders inline controls and routes actions through callbacks.
 - **Persisted sessions are parent-owned.** Persisted session rename/delete actions are delegated to parent callbacks where backend query hooks, mutation loading state, and error alerts can be owned outside `RunSidebar`.
+- **Selected session deletion falls back to Default Session.** Removing the currently selected non-default session resets `selectedSessionId` to Default Session and clears `selectedRunId` so the main panel remains prompt-ready.
