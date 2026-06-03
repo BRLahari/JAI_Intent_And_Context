@@ -10,9 +10,17 @@ associate the visitor with a real authenticated identity.
 
 - **Default Session starts local.** The default session is a stable local shell that
   exists until the user submits the first prompt. It gives the UI a durable selected
-  session without creating backend state prematurely.
+  session without creating backend state prematurely. The current UI represents
+  this local/default shell with `PENDING` as a placeholder lifecycle status; it is
+  not a separate `READY` state.
 - **New run creates a local shell.** Starting a new run resets the composer and
   creates another local shell rather than immediately creating a persisted session.
+  These local shells also use `PENDING` until they are promoted to backend-backed
+  runs.
+- **Sessions currently render under Today.** The current implementation builds one
+  `TODAY` session group for local and persisted sessions. There is no `DEFAULT`
+  group in the sidebar contract; Default Session remains the first item within
+  `TODAY`.
 - **First prompt promotes the shell.** When the user sends the first prompt from a
   local shell, the frontend promotes that shell through the shared workspace run
   creation path. The resulting backend run/session identity replaces the local
