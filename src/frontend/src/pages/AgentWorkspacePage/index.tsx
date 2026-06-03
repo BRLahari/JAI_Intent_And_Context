@@ -442,39 +442,35 @@ export default function AgentWorkspacePage() {
       if (!previousSession || isDefaultWorkspaceSession(previousSession))
         return;
 
+      const rollbackTitle = previousSession.title;
+
+      // Persisted session renames belong here so RunSidebar stays mutation-state agnostic.
+      // Capture rollback data before the optimistic local update.
+      syncWorkspaceSessions((currentSessions) =>
+        currentSessions.map((session) =>
+          session.id === sessionId ? { ...session, title: nextTitle } : session,
+        ),
+      );
+
+      if (previousSession.isLocalShell) {
+        return;
+      }
+
       try {
-        if (previousSession.isLocalShell) {
-          syncWorkspaceSessions((currentSessions) =>
-            currentSessions.map((session) =>
-              session.id === sessionId
-                ? { ...session, title: nextTitle }
-                : session,
-            ),
-          );
-          return;
+        if (!isSharedWorkspaceFlow || !id) {
+          throw new Error("Shared workspace session rename is unavailable.");
         }
 
-        if (isSharedWorkspaceFlow && id) {
-          await renameSharedWorkspaceSession({
-            sourceFlowId: id,
-            sessionId,
-            title: nextTitle,
-          });
-        }
-
-        // Persisted session renames belong here so RunSidebar stays mutation-state agnostic.
-        syncWorkspaceSessions((currentSessions) =>
-          currentSessions.map((session) =>
-            session.id === sessionId
-              ? { ...session, title: nextTitle }
-              : session,
-          ),
-        );
+        await renameSharedWorkspaceSession({
+          sourceFlowId: id,
+          sessionId,
+          title: nextTitle,
+        });
       } catch (error) {
         syncWorkspaceSessions((currentSessions) =>
           currentSessions.map((session) =>
             session.id === sessionId
-              ? { ...session, title: previousSession.title }
+              ? { ...session, title: rollbackTitle }
               : session,
           ),
         );
@@ -501,7 +497,17 @@ export default function AgentWorkspacePage() {
       );
       if (!sessionToDelete) return;
 
-      if (isDefaultWorkspaceSession(sessionToDelete)) {
+      const rollbackSessions = workspaceSessions;
+      const rollbackSelectedSessionId = selectedSessionId;
+      const rollbackSelectedRunId = selectedRunId;
+      const isDefaultSession = isDefaultWorkspaceSession(sessionToDelete);
+
+      const resetSelectedSession = () => {
+        setSelectedSessionId(DEFAULT_WORKSPACE_SESSION_ID);
+        setSelectedRunId(undefined);
+      };
+
+      if (isDefaultSession) {
         // Deleting Default Session means clearing/resetting it, not removing the stable UI entry.
         syncWorkspaceSessions((currentSessions) =>
           currentSessions.map((session) =>
@@ -515,49 +521,45 @@ export default function AgentWorkspacePage() {
               : session,
           ),
         );
-        setSelectedSessionId(DEFAULT_WORKSPACE_SESSION_ID);
-        setSelectedRunId(undefined);
-        return;
-      }
-
-      const previousSessions = workspaceSessions;
-
-      if (sessionToDelete.isLocalShell && !sessionToDelete.runId) {
-        syncWorkspaceSessions((currentSessions) =>
-          currentSessions.filter((session) => session.id !== sessionId),
-        );
+        resetSelectedSession();
       } else {
-        // Persisted session deletion is owned here so API mutation/loading/error state does not leak into RunSidebar.
         syncWorkspaceSessions((currentSessions) =>
           currentSessions.filter((session) => session.id !== sessionId),
         );
 
-        try {
-          if (isSharedWorkspaceFlow && id) {
-            await deleteSharedWorkspaceSession({
-              sourceFlowId: id,
-              sessionId,
-            });
-          }
-        } catch (error) {
-          setWorkspaceSessions(previousSessions);
-          setErrorData({
-            title: "Unable to delete session",
-            list: [error instanceof Error ? error.message : "Try again."],
-          });
-          return;
+        if (selectedSessionId === sessionId) {
+          resetSelectedSession();
         }
       }
 
-      if (selectedSessionId === sessionId) {
-        setSelectedSessionId(DEFAULT_WORKSPACE_SESSION_ID);
-        setSelectedRunId(undefined);
+      if (sessionToDelete.isLocalShell) {
+        return;
+      }
+
+      try {
+        if (!isSharedWorkspaceFlow || !id) {
+          throw new Error("Shared workspace session delete is unavailable.");
+        }
+
+        await deleteSharedWorkspaceSession({
+          sourceFlowId: id,
+          sessionId,
+        });
+      } catch (error) {
+        setWorkspaceSessions(rollbackSessions);
+        setSelectedSessionId(rollbackSelectedSessionId);
+        setSelectedRunId(rollbackSelectedRunId);
+        setErrorData({
+          title: "Unable to delete session",
+          list: [error instanceof Error ? error.message : "Try again."],
+        });
       }
     },
     [
       deleteSharedWorkspaceSession,
       id,
       isSharedWorkspaceFlow,
+      selectedRunId,
       selectedSessionId,
       setErrorData,
       syncWorkspaceSessions,
