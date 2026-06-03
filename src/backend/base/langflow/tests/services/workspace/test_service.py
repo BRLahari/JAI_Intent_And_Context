@@ -7,6 +7,7 @@ from uuid import NAMESPACE_DNS, UUID, uuid4, uuid5
 
 import pytest
 from fastapi import HTTPException
+from langflow.api.utils.flow_utils import compute_virtual_flow_id as flow_utils_compute_virtual_flow_id
 from langflow.services.database.models.flow.model import AccessTypeEnum, Flow
 from langflow.services.database.models.message.model import MessageTable
 from langflow.services.database.models.traces.model import SpanStatus, SpanTable, SpanType, TraceTable
@@ -24,6 +25,7 @@ from langflow.services.database.models.workspace import (
     WorkspaceRunStage,
     WorkspaceToolChoice,
 )
+from langflow.services.workspace import service as workspace_service
 from langflow.services.workspace.schemas import (
     WorkspaceApprovalRequestResolve,
     WorkspaceRunBranchCreate,
@@ -51,6 +53,12 @@ if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncEngine
 
 _TEST_PASSWORD = "hashed"  # noqa: S105  # pragma: allowlist secret
+
+
+def test_shared_workspace_service_reexports_flow_utils_compute_virtual_flow_id() -> None:
+    """Regression coverage for shared workspace imports used by callers/tests."""
+    assert workspace_service.compute_virtual_flow_id is flow_utils_compute_virtual_flow_id
+    assert compute_virtual_flow_id is flow_utils_compute_virtual_flow_id
 
 
 def _create_sqlite_engine() -> AsyncEngine:
