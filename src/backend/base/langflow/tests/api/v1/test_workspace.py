@@ -18,6 +18,7 @@ from langflow.services.workspace.schemas import (
     WorkspaceRunDetail,
     WorkspaceRunListResponse,
     WorkspaceRunStatus,
+    WorkspaceSessionListItem,
 )
 from langflow.services.workspace.service import WorkspaceRunService
 from lfx.services.deps import injectable_session_scope
@@ -183,6 +184,62 @@ def test_list_workspace_runs_returns_422_for_invalid_status(
     monkeypatch.setattr(WorkspaceRunService, "list_runs", fake_list_runs)
 
     response = workspace_client.get(f"/workspace/flows/{uuid4()}/runs?status=not-a-status")
+
+    assert response.status_code == 422
+
+
+def test_rename_workspace_session_routes_to_service(
+    workspace_client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    flow_id = uuid4()
+    captured: dict[str, object] = {}
+
+    async def fake_rename_session(session, current_user, route_flow_id, session_id, payload):
+        captured["session"] = session
+        captured["current_user"] = current_user
+        captured["flow_id"] = route_flow_id
+        captured["session_id"] = session_id
+        captured["payload"] = payload
+        return WorkspaceSessionListItem(id=session_id, title=payload.title, has_messages=True)
+
+    monkeypatch.setattr(WorkspaceRunService, "rename_session", fake_rename_session)
+
+    response = workspace_client.patch(
+        f"/workspace/flows/{flow_id}/sessions/run-backed-session", json={"title": "Renamed from route"}
+    )
+
+    assert response.status_code == 200
+    assert response.json()["id"] == "run-backed-session"
+    assert response.json()["title"] == "Renamed from route"
+    assert captured["flow_id"] == flow_id
+    assert captured["session_id"] == "run-backed-session"
+    assert captured["payload"].title == "Renamed from route"
+
+
+def test_delete_workspace_session_routes_to_service(
+    workspace_client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    flow_id = uuid4()
+    captured: dict[str, object] = {}
+
+    async def fake_delete_session(session, current_user, route_flow_id, session_id):
+        captured["session"] = session
+        captured["current_user"] = current_user
+        captured["flow_id"] = route_flow_id
+        captured["session_id"] = session_id
+
+    monkeypatch.setattr(WorkspaceRunService, "delete_session", fake_delete_session)
+
+    response = workspace_client.delete(f"/workspace/flows/{flow_id}/sessions/message-only-session")
+
+    assert response.status_code == 204
+    assert response.content == b""
+    assert captured["flow_id"] == flow_id
+    assert captured["session_id"] == "message-only-session"
+
+
+def test_rename_workspace_session_rejects_blank_title(workspace_client: TestClient) -> None:
+    response = workspace_client.patch(f"/workspace/flows/{uuid4()}/sessions/session-1", json={"title": ""})
 
     assert response.status_code == 422
 
