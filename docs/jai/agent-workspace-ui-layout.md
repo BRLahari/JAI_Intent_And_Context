@@ -35,7 +35,9 @@ The top bar controls run and execution context for the workspace content area, n
 
 - Clicking **New run** creates a local Agent Workspace session shell in the sidebar immediately.
 - The local shell is prompt-ready and intentionally has no `runId` while the user is composing.
-- A persisted `workspace_run` is created and bound to that local session later, on first execution.
+- **New Run creates a local shell only**; it does not create a persisted `workspace_run` by itself.
+- The first send promotes that local shell by calling create-run with the shell's `sessionId`, then binds the returned persisted `workspace_run` to the selected Agent Workspace session.
+- If promotion or first-send persistence fails, the local shell remains selected, prompt-ready, and retryable so the user can send again without losing the draft session context.
 - This keeps sidebar navigation responsive without sending unsupported backend run fields before execution starts.
 
 ## Phase 2: RunSidebar JAI Layout Refactor
@@ -357,17 +359,22 @@ Creates a new pending workspace run for one flow owned by the current active use
 type WorkspaceRunCreate = {
   title?: string; // default: "Untitled run", 1..255 chars when provided
   initialMessage?: string | null; // max 10,000 chars; accepted for persistence only, not echoed by this endpoint
+  sessionId?: string | null; // optional selected Agent Workspace session id
   tenantId?: string | null; // accepted for shape compatibility but not trusted for persistence
   environment?: string | null; // max 255 chars
-  scope?: string | null; // server currently persists "user" scope only
+  scope?: string | null; // accepted for shape compatibility but not trusted for persistence
 };
 ```
 
-Unknown body fields are rejected by the write schema. The server derives tenant and scope from trusted server-side identity: tenant is read from current-user tenant/workspace/organization attributes when available, and client-supplied `tenantId` is not trusted; scope is persisted as `user` unless the client already supplied `user`.
+Unknown body fields are rejected by the write schema. The server derives tenant and scope from trusted server-side identity: tenant is read from current-user tenant/workspace/organization attributes when available, and client-supplied `tenantId` and `scope` are not trusted; scope is persisted as `user` unless trusted service logic allows otherwise.
+
+**Session behavior**
+
+When `sessionId` is omitted or `null`, the backend preserves the old generated session id behavior. When `sessionId` is provided, the backend validates and sanitizes it, then binds `WorkspaceRun.session_id` to the selected Agent Workspace session.
 
 **Initial-message behavior**
 
-When `initialMessage` is present, the backend persists it as the first user message for the generated workspace run session, with session metadata linking the message to the workspace run and current user. The create response does not echo the initial message and does not expose hidden prompts or any raw prompt/tool payload data.
+When `initialMessage` is present, the backend persists it as the first user message for the resolved workspace run session, with session metadata linking the message to the workspace run and current user. Creation emits redacted workspace events for `session.promoted`, `run.created`, and `message.created` when the initial message is persisted. The create response does not echo the initial message and does not expose hidden prompts or any raw prompt/tool payload data.
 
 **Responses**
 
@@ -399,7 +406,7 @@ type WorkspaceRunSummary = {
 };
 ```
 
-New runs start as `PENDING`, receive a generated `sessionId`, and return only the sanitized summary fields above.
+New runs start as `PENDING`, receive either the provided sanitized `sessionId` or a generated `sessionId`, and return only the sanitized summary fields above.
 
 #### `PATCH /api/v1/workspace/runs/{run_id}`
 
@@ -743,6 +750,7 @@ Each yielded SSE item sets the SSE `event` field to the normalized event name an
 ```ts
 type WorkspaceRunStreamEnvelope = {
   event:
+    | "session.promoted"
     | "run.created"
     | "run.status.updated"
     | "run.stage.updated"
