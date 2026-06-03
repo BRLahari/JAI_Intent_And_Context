@@ -20,6 +20,7 @@ export const URLs = {
   BUILD: `build`,
   CUSTOM_COMPONENT: `custom_component`,
   FLOWS: `flows`,
+  WORKSPACE: `workspace`,
   FOLDERS: `projects`,
   PROJECTS: `projects`,
   VARIABLES: `variables`,
