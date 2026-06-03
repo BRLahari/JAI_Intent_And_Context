@@ -1689,6 +1689,28 @@ async def test_create_workspace_run_persists_owned_flow_run(
     assert stored.created_by == current_user.id
     assert stored.metadata_json is None
 
+    events = (await async_session.exec(select(WorkspaceRunEvent).where(WorkspaceRunEvent.run_id == stored.id))).all()
+    message_created_event = next(event for event in events if event.event_type == "message.created")
+    message_id = UUID(message_created_event.payload_json["message_id"])
+    stored_message = await async_session.get(MessageTable, message_id)
+    assert stored_message is not None
+    assert stored_message.id == message_id
+    assert stored_message.session_id == stored.session_id
+    assert stored_message.flow_id == stored.flow_id
+    assert stored_message.session_metadata == {
+        "workspace_run_id": str(stored.id),
+        "user_id": str(current_user.id),
+    }
+    assert message_created_event.payload_json == {
+        "message_id": str(stored_message.id),
+        "flow_id": str(stored_message.flow_id),
+        "session_id": stored_message.session_id,
+        "workspace_run_id": str(stored.id),
+        "files_count": 0,
+        "evidence_scope_id": None,
+        "text_length": len("Start the analysis"),
+    }
+
 
 async def test_create_workspace_run_foreign_flow_returns_not_found_without_leaking_existence(
     async_session: AsyncSession,
