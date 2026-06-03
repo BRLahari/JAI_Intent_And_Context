@@ -1,4 +1,10 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import AgentWorkspacePage from "../index";
 
 const mockNavigate = jest.fn();
@@ -35,14 +41,18 @@ jest.mock("@/customization/hooks/use-custom-navigate", () => ({
 
 jest.mock("@/stores/flowsManagerStore", () => ({
   __esModule: true,
-  default: (selector: (state: { setCurrentFlow: typeof mockSetCurrentFlow }) => unknown) =>
+  default: (
+    selector: (state: { setCurrentFlow: typeof mockSetCurrentFlow }) => unknown,
+  ) =>
     selector({
       setCurrentFlow: mockSetCurrentFlow,
     }),
 }));
 
 jest.mock("@/stores/utilityStore", () => ({
-  useUtilityStore: (selector: (state: { setClientId: typeof mockSetClientId }) => unknown) =>
+  useUtilityStore: (
+    selector: (state: { setClientId: typeof mockSetClientId }) => unknown,
+  ) =>
     selector({
       setClientId: mockSetClientId,
     }),
@@ -80,7 +90,10 @@ describe("AgentWorkspacePage", () => {
     jest.clearAllMocks();
     mockGetCookie.mockReturnValue("existing-client-id");
     mockGetFlow.mockResolvedValue(publicFlow);
-    mockGetInputsAndOutputs.mockReturnValue({ inputs: [{ id: "in-1" }], outputs: [{ id: "out-1" }] });
+    mockGetInputsAndOutputs.mockReturnValue({
+      inputs: [{ id: "in-1" }],
+      outputs: [{ id: "out-1" }],
+    });
   });
 
   it("follows loading then renders workspace for public flow with IO", async () => {
@@ -95,7 +108,9 @@ describe("AgentWorkspacePage", () => {
     expect(mockNavigate).not.toHaveBeenCalled();
 
     await waitFor(() => {
-      expect(screen.queryByText("Loading workspace...")).not.toBeInTheDocument();
+      expect(
+        screen.queryByText("Loading workspace..."),
+      ).not.toBeInTheDocument();
     });
 
     expect(await screen.findByText("Alerts")).toBeInTheDocument();
@@ -112,6 +127,77 @@ describe("AgentWorkspacePage", () => {
     expect(topBar).toBeInTheDocument();
     expect(topBar?.parentElement).toBe(rightColumn);
     expect(layoutRow.firstElementChild).toBe(sidebar);
+  });
+
+  it("initializes a local Default Session without bound run data", async () => {
+    render(<AgentWorkspacePage />);
+
+    const defaultSession = await screen.findByRole("button", {
+      name: /Default Session/i,
+    });
+
+    expect(defaultSession).toHaveAttribute("aria-current", "true");
+    expect(defaultSession).not.toHaveAttribute("data-run-id");
+    expect(screen.getByTestId("empty-workspace-session")).toBeInTheDocument();
+    expect(screen.getByText("Local session")).toBeInTheDocument();
+    expect(
+      screen.getByRole("textbox", { name: "Continue run prompt" }),
+    ).toBeInTheDocument();
+  });
+
+  it("creates and selects a local New run shell with no runId", async () => {
+    render(<AgentWorkspacePage />);
+
+    await screen.findByRole("button", { name: /Default Session/i });
+
+    fireEvent.click(screen.getByRole("button", { name: "Create new run" }));
+
+    const newRunSession = (
+      await screen.findAllByTestId("workspace-session-item")
+    ).find((item) => within(item).queryByText("New run"));
+
+    expect(newRunSession).toBeDefined();
+
+    expect(newRunSession).toHaveAttribute("aria-current", "true");
+    expect(newRunSession).not.toHaveAttribute("data-run-id");
+    expect(screen.getByTestId("empty-workspace-session")).toBeInTheDocument();
+    expect(
+      screen.getByRole("heading", { name: "New run" }),
+    ).toBeInTheDocument();
+  });
+
+  it("selects a local session and keeps the workspace prompt-ready", async () => {
+    render(<AgentWorkspacePage />);
+
+    await screen.findByRole("button", { name: /Default Session/i });
+    fireEvent.click(screen.getByRole("button", { name: "Create new run" }));
+    fireEvent.click(screen.getByRole("button", { name: /Default Session/i }));
+
+    expect(
+      screen.getByRole("button", { name: /Default Session/i }),
+    ).toHaveAttribute("aria-current", "true");
+    expect(screen.getByTestId("empty-workspace-session")).toBeInTheDocument();
+    expect(
+      screen.getByRole("textbox", { name: "Continue run prompt" }),
+    ).toBeInTheDocument();
+  });
+
+  it("guards duplicate New run clicks while local shell creation is in flight", async () => {
+    render(<AgentWorkspacePage />);
+
+    await screen.findByRole("button", { name: /Default Session/i });
+
+    const createButton = screen.getByRole("button", { name: "Create new run" });
+    fireEvent.click(createButton);
+    fireEvent.click(createButton);
+
+    await waitFor(() => {
+      const newRunSessions = screen
+        .getAllByTestId("workspace-session-item")
+        .filter((item) => within(item).queryByText("New run"));
+
+      expect(newRunSessions).toHaveLength(1);
+    });
   });
 
   it("redirects to home when flow is private", async () => {
@@ -144,7 +230,7 @@ describe("AgentWorkspacePage", () => {
       expect(mockSetCookie).toHaveBeenCalledWith(
         "client_id",
         "generated-client-id",
-        expect.objectContaining({ sameSite: "Strict" }),
+        expect.objectContaining({ sameSite: "strict" }),
       );
       expect(mockSetClientId).toHaveBeenCalledWith("generated-client-id");
     });

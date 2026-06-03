@@ -30,6 +30,14 @@ The top bar controls run and execution context for the workspace content area, n
 - `npm run test -- src/pages/AgentWorkspacePage/__tests__/index.test.tsx` ✅ passed.
 - `npm run build` ✅ passed.
 
+
+## Session-first new run behavior
+
+- Clicking **New run** creates a local Agent Workspace session shell in the sidebar immediately.
+- The local shell is prompt-ready and intentionally has no `runId` while the user is composing.
+- A persisted `workspace_run` is created and bound to that local session later, on first execution.
+- This keeps sidebar navigation responsive without sending unsupported backend run fields before execution starts.
+
 ## Phase 2: RunSidebar JAI Layout Refactor
 
 ### Sidebar anatomy
