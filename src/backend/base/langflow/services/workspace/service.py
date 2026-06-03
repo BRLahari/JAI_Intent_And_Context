@@ -804,7 +804,14 @@ class WorkspaceRunService:
 
     @staticmethod
     def _derive_tenant_and_scope(current_user: User, payload: WorkspaceRunCreate) -> tuple[str | None, str | None]:
-        """Derive tenant/scope values from trusted server-side identity when available."""
+        """Derive tenant/scope values from trusted server-side identity when available.
+
+        Tenant ownership never comes from WorkspaceRunCreate because clients can
+        forge request fields. Only trusted attributes attached to the
+        authenticated current user are allowed to stamp WorkspaceRun.tenant_id.
+        WorkspaceRun.scope is intentionally constrained to ``user`` until this
+        service grows explicit tenant-scoped workspace-run authorization.
+        """
         tenant_id = next(
             (
                 str(value)
@@ -1242,6 +1249,10 @@ class WorkspaceRunService:
         """Create a workspace run using the supplied storage flow ID."""
         now = datetime.now(timezone.utc)
         run_id = uuid4()
+        # Both private and shared run creation enter through this helper, so
+        # tenant/scope derivation is identical for owned flows and public shared
+        # flows. Do not move these assignments to route payload handling: the
+        # current user is the only trusted source for tenant identity.
         tenant_id, scope = WorkspaceRunService._derive_tenant_and_scope(current_user, payload)
         session_id = payload.session_id or WorkspaceRunService._make_session_id(run_id)
         run = WorkspaceRun(
@@ -1261,10 +1272,17 @@ class WorkspaceRunService:
         session.add(run)
         await session.flush()
 
+        # Shared runs persist under a server-derived virtual flow ID. The public
+        # source flow ID and virtual persistence ID are emitted only as sanitized
+        # metadata so clients can display provenance without supplying or
+        # authorizing against those values.
+        shared_flow_metadata = (
+            {"source_flow_id": str(source_flow_id), "virtual_flow_id": str(flow_id)} if source_flow_id else {}
+        )
         session_promoted_payload = WorkspaceRunService._sanitize_public_metadata(
             {
                 "flow_id": str(flow_id),
-                **({"source_flow_id": str(source_flow_id)} if source_flow_id else {}),
+                **shared_flow_metadata,
                 "run_id": str(run.id),
                 "session_id": session_id,
                 "session_id_client_provided": payload.session_id is not None,
@@ -1285,7 +1303,7 @@ class WorkspaceRunService:
         run_created_payload = WorkspaceRunService._sanitize_public_metadata(
             {
                 "flow_id": str(flow_id),
-                **({"source_flow_id": str(source_flow_id)} if source_flow_id else {}),
+                **shared_flow_metadata,
                 "run_id": str(run.id),
                 "session_id": session_id,
                 "status": run.status.value,

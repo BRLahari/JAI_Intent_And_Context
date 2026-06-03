@@ -82,6 +82,23 @@ def test_list_workspace_runs_preserves_comma_separated_status_filter(
     assert captured_status["value"] == "RUNNING,COMPLETED"
 
 
+def test_create_shared_workspace_run_rejects_client_virtual_flow_id(
+    workspace_client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def fail_if_called(**_kwargs):
+        msg = "virtual flow ids must be derived by the shared workspace service"
+        raise AssertionError(msg)
+
+    monkeypatch.setattr(WorkspaceRunService, "create_shared_run", fail_if_called)
+
+    response = workspace_client.post(
+        f"/workspace/shared/flows/{uuid4()}/runs",
+        json={"title": "Forged virtual flow", "virtualFlowId": str(uuid4())},
+    )
+
+    assert response.status_code == 422
+
+
 def test_get_workspace_run_detail_returns_frontend_response_shape(
     workspace_api_client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
