@@ -26,7 +26,6 @@ from langflow.services.database.models.workspace import (
     WorkspaceToolChoice,
 )
 from langflow.services.workspace.schemas import (
-    WorkspaceRunCreate,
     WorkspaceRunDetail,
     WorkspaceRunDisplayInfo,
     WorkspaceRunListItem,
@@ -396,10 +395,7 @@ def test_workspace_run_detail_validates_and_serializes_frontend_shape():
     assert payload["stages"][0]["runId"] == str(user_id)
 
 
-def test_workspace_phase_2_schemas_reject_forbidden_fields():
-    with pytest.raises(ValidationError):
-        WorkspaceRunCreate(session_id="client-owned")
-
+def test_workspace_phase_2_schemas_reject_forbidden_update_fields():
     with pytest.raises(ValidationError):
         WorkspaceRunUpdate(tenant_id="tenant-a")
 
@@ -1667,7 +1663,6 @@ async def test_create_workspace_run_persists_owned_flow_run(
         f"/api/v1/workspace/flows/{owned_flow.id}/runs",
         json={
             "title": "Created workspace run",
-            "initialMessage": "Start the analysis",
             "tenantId": "tenant-a",
             "environment": "prod",
             "scope": "tenant",
@@ -1689,13 +1684,90 @@ async def test_create_workspace_run_persists_owned_flow_run(
     assert stored.created_by == current_user.id
     assert stored.metadata_json is None
 
-    events = (await async_session.exec(select(WorkspaceRunEvent).where(WorkspaceRunEvent.run_id == stored.id))).all()
+
+async def test_create_workspace_run_uses_client_session_id(
+    async_session: AsyncSession,
+    current_user: User,
+    owned_flow: Flow,
+):
+    app = _workspace_test_app(current_user=current_user, session=async_session)
+    session_id = "local-workspace-session-test"
+
+    response = TestClient(app).post(
+        f"/api/v1/workspace/flows/{owned_flow.id}/runs",
+        json={"title": "Client session workspace run", "sessionId": session_id},
+    )
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["sessionId"] == session_id
+
+    stored = await async_session.get(WorkspaceRun, UUID(payload["id"]))
+    assert stored is not None
+    assert stored.session_id == session_id
+
+
+async def test_create_workspace_run_without_session_id_preserves_generated_session_id(
+    async_session: AsyncSession,
+    current_user: User,
+    owned_flow: Flow,
+):
+    app = _workspace_test_app(current_user=current_user, session=async_session)
+
+    response = TestClient(app).post(
+        f"/api/v1/workspace/flows/{owned_flow.id}/runs",
+        json={"title": "Generated session workspace run"},
+    )
+
+    assert response.status_code == 200
+    payload = response.json()
+    expected_session_id = f"workspace-run-{payload['id']}"
+    assert payload["sessionId"] == expected_session_id
+
+    stored = await async_session.get(WorkspaceRun, UUID(payload["id"]))
+    assert stored is not None
+    assert stored.session_id == expected_session_id
+
+
+async def test_create_workspace_run_with_initial_message_uses_selected_session_id_for_message_and_event(
+    async_session: AsyncSession,
+    current_user: User,
+    owned_flow: Flow,
+):
+    app = _workspace_test_app(current_user=current_user, session=async_session)
+    session_id = "local-workspace-session-test"
+
+    response = TestClient(app).post(
+        f"/api/v1/workspace/flows/{owned_flow.id}/runs",
+        json={
+            "title": "Initial message workspace run",
+            "initialMessage": "Start the analysis",
+            "sessionId": session_id,
+        },
+    )
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["sessionId"] == session_id
+
+    stored = await async_session.get(WorkspaceRun, UUID(payload["id"]))
+    assert stored is not None
+    assert stored.session_id == session_id
+
+    events = (
+        await async_session.exec(
+            select(WorkspaceRunEvent).where(WorkspaceRunEvent.run_id == stored.id).order_by(WorkspaceRunEvent.sequence)
+        )
+    ).all()
+    event_types = [event.event_type for event in events]
+    assert "message.created" in event_types
+
     message_created_event = next(event for event in events if event.event_type == "message.created")
     message_id = UUID(message_created_event.payload_json["message_id"])
     stored_message = await async_session.get(MessageTable, message_id)
     assert stored_message is not None
     assert stored_message.id == message_id
-    assert stored_message.session_id == stored.session_id
+    assert stored_message.session_id == session_id
     assert stored_message.flow_id == stored.flow_id
     assert stored_message.session_metadata == {
         "workspace_run_id": str(stored.id),
@@ -1704,12 +1776,53 @@ async def test_create_workspace_run_persists_owned_flow_run(
     assert message_created_event.payload_json == {
         "message_id": str(stored_message.id),
         "flow_id": str(stored_message.flow_id),
-        "session_id": stored_message.session_id,
+        "session_id": session_id,
         "workspace_run_id": str(stored.id),
         "files_count": 0,
         "evidence_scope_id": None,
         "text_length": len("Start the analysis"),
     }
+
+
+async def test_create_workspace_run_records_session_promoted_and_run_created_events(
+    async_session: AsyncSession,
+    current_user: User,
+    owned_flow: Flow,
+):
+    app = _workspace_test_app(current_user=current_user, session=async_session)
+
+    response = TestClient(app).post(
+        f"/api/v1/workspace/flows/{owned_flow.id}/runs",
+        json={"title": "Evented workspace run"},
+    )
+
+    assert response.status_code == 200
+    run_id = UUID(response.json()["id"])
+    events = (
+        await async_session.exec(
+            select(WorkspaceRunEvent).where(WorkspaceRunEvent.run_id == run_id).order_by(WorkspaceRunEvent.sequence)
+        )
+    ).all()
+
+    assert [event.event_type for event in events] == ["session.promoted", "run.created"]
+
+
+@pytest.mark.parametrize("session_id", ["", "   ", "x" * 256, "session/id", "session id", "session@id"])
+async def test_create_workspace_run_rejects_invalid_session_id(
+    async_session: AsyncSession,
+    current_user: User,
+    owned_flow: Flow,
+    session_id: str,
+):
+    app = _workspace_test_app(current_user=current_user, session=async_session)
+
+    response = TestClient(app).post(
+        f"/api/v1/workspace/flows/{owned_flow.id}/runs",
+        json={"title": "Invalid session workspace run", "sessionId": session_id},
+    )
+
+    assert response.status_code == 422
+    assert response.json()["detail"][0]["loc"] == ["body", "sessionId"]
 
 
 async def test_create_workspace_run_foreign_flow_returns_not_found_without_leaking_existence(
@@ -1718,14 +1831,28 @@ async def test_create_workspace_run_foreign_flow_returns_not_found_without_leaki
     foreign_flow: Flow,
 ):
     app = _workspace_test_app(current_user=current_user, session=async_session)
+    run_count_before = (await async_session.exec(select(func.count()).select_from(WorkspaceRun))).one()
+    message_count_before = (await async_session.exec(select(func.count()).select_from(MessageTable))).one()
+    event_count_before = (await async_session.exec(select(func.count()).select_from(WorkspaceRunEvent))).one()
 
     response = TestClient(app).post(
         f"/api/v1/workspace/flows/{foreign_flow.id}/runs",
-        json={"title": "Forbidden workspace run"},
+        json={
+            "title": "Forbidden workspace run",
+            "initialMessage": "Do not leak this message",
+            "sessionId": "foreign-flow-session-test",
+        },
     )
+
+    run_count_after = (await async_session.exec(select(func.count()).select_from(WorkspaceRun))).one()
+    message_count_after = (await async_session.exec(select(func.count()).select_from(MessageTable))).one()
+    event_count_after = (await async_session.exec(select(func.count()).select_from(WorkspaceRunEvent))).one()
 
     assert response.status_code == 404
     assert response.json() == {"detail": "Run not found"}
+    assert run_count_after == run_count_before
+    assert message_count_after == message_count_before
+    assert event_count_after == event_count_before
 
 
 async def test_update_workspace_run_updates_owned_run(
