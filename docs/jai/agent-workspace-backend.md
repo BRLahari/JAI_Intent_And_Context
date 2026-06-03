@@ -129,9 +129,24 @@ Session mutations are non-leaking and scoped to the current active user and flow
 
 `POST /api/v1/workspace/flows/{flow_id}/runs`
 
-The JSON body accepts `title`, `initialMessage`, `tenantId`, `environment`, and `scope`. The created run starts in `PENDING`. Client context is not authoritative: trusted server-side identity overrides tenant context, and scope is currently constrained to the safe user scope unless trusted service logic allows otherwise.
+The JSON body accepts `title`, `initialMessage`, `sessionId`, `tenantId`, `environment`, and `scope`. The created run starts in `PENDING`.
 
-When `initialMessage` is present, creation persists that text through the existing `MessageTable` write helper and gives the run a generated workspace session id.
+```ts
+type WorkspaceRunCreate = {
+  title?: string; // default: "Untitled run", 1..255 chars when provided
+  initialMessage?: string | null; // max 10,000 chars; accepted for persistence only, not echoed by this endpoint
+  sessionId?: string | null; // optional selected Agent Workspace session id
+  tenantId?: string | null; // accepted for shape compatibility but not trusted for persistence
+  environment?: string | null; // max 255 chars
+  scope?: string | null; // accepted for shape compatibility but not trusted for persistence
+};
+```
+
+Client context is not authoritative: `tenantId` and `scope` are accepted only for request-shape compatibility and are not trusted from the client. Trusted server-side identity overrides tenant context, and scope is currently constrained to the safe user scope unless trusted service logic allows otherwise.
+
+When `sessionId` is omitted or `null`, creation preserves the previous behavior and gives the run a generated workspace session id. When `sessionId` is provided, the backend validates and sanitizes it, then binds `WorkspaceRun.session_id` to the selected Agent Workspace session.
+
+When `initialMessage` is present, creation persists that text through the existing `MessageTable` write helper for the resolved workspace session. Creation emits redacted workspace events for `session.promoted`, `run.created`, and `message.created` when the initial message is persisted.
 
 ### Update a run
 
