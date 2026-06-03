@@ -97,7 +97,7 @@ The endpoint lists only runs for an owned flow and returns `items` plus `nextCur
 | `limit` | integer | `20` | Must be between `1` and `100`. |
 | `cursor` | string | `null` | Cursor returned by a previous response. |
 
-The endpoint lists sessions for a valid owned flow context and returns `items` plus `nextCursor`. The first page always includes the Default Session entry for a valid owned flow when no run-status filter is applied and it matches the optional text query, even when no runs or messages exist. Status-filtered lists omit the Default Session because it has no run status. Session rows are derived by merging session ids from existing `MessageTable.session_id` rows and `WorkspaceRun.session_id` rows for the flow. Foreign-user sessions are excluded; run-backed sessions must belong to runs created by the current user, and message-derived sessions are scoped to the current user's owned flow context.
+The endpoint lists sessions for a valid owned flow context and returns `items` plus `nextCursor`. The first page always includes the Default Session entry for a valid owned flow when it matches the optional text query, even when no runs or messages exist and even when a run-status filter is applied. Status filters apply to non-default run-backed sessions; message-only sessions without a run are returned only when no status filter is applied. Session rows are derived by merging session ids from existing `MessageTable.session_id` rows and `WorkspaceRun.session_id` rows for the flow. Foreign-user sessions are excluded; run-backed sessions must belong to runs created by the current user, and message-derived sessions are scoped to the current user's owned flow context.
 
 Run-backed sessions include `runId`, `status`, `title`, `agentName`, `updatedAt`, and `timeLabel` in the response item. Message-only sessions include `hasMessages: true` and do not include `runId`. Shared or public flow session listing remains gated for this phase and is a TODO; the current endpoint is limited to owned-flow access.
 
@@ -129,9 +129,11 @@ Session mutations are non-leaking and scoped to the current active user and flow
 
 `POST /api/v1/workspace/flows/{flow_id}/runs`
 
-The JSON body accepts `title`, `initialMessage`, `tenantId`, `environment`, and `scope`. The created run starts in `PENDING`. Client context is not authoritative: trusted server-side identity overrides tenant context, and scope is currently constrained to the safe user scope unless trusted service logic allows otherwise.
+The JSON body accepts `title`, `initialMessage`, `sessionId`, `tenantId`, `environment`, and `scope`. The created run starts in `PENDING`. Client context is not authoritative: trusted server-side identity overrides tenant context, and scope is currently constrained to the safe user scope unless trusted service logic allows otherwise.
 
-When `initialMessage` is present, creation persists that text through the existing `MessageTable` write helper and gives the run a generated workspace session id.
+`sessionId` is optional for backwards compatibility. When it is omitted, the backend keeps the legacy generated `workspace-run-{run_id}` session id behavior. When it is provided, the backend strips surrounding whitespace, rejects empty or unsafe values, and binds `WorkspaceRun.session_id` to the sanitized selected Agent Workspace session id. The accepted character set is letters, numbers, underscores, hyphens, periods, and colons, with a maximum length of 255 characters.
+
+When `initialMessage` is present, creation persists that text through the existing `MessageTable` write helper under the selected session id. If `sessionId` was omitted, the selected session is the generated workspace run session id. Create-run also records sanitized `session.promoted` and `run.created` events, plus `message.created` when the initial message is persisted. These event payloads summarize identifiers and lengths only; they do not include raw hidden prompts, credentials, hidden reasoning, or raw tool payloads.
 
 ### Update a run
 
