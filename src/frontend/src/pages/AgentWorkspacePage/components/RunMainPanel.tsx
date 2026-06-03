@@ -32,6 +32,7 @@ type RunMainPanelProps = {
   onBranchRun?: () => void;
   onExportRun?: () => void;
   onOpenRunMenu?: () => void;
+  onSubmitPrompt?: (prompt: string) => void;
   traceHeight?: number;
   onTraceHeightChange?: (height: number) => void;
 };
@@ -57,6 +58,7 @@ export function RunMainPanel({
   onBranchRun,
   onExportRun,
   onOpenRunMenu,
+  onSubmitPrompt,
   traceHeight = DEFAULT_TRACE_HEIGHT,
   onTraceHeightChange,
 }: RunMainPanelProps) {
@@ -156,6 +158,7 @@ export function RunMainPanel({
             agentName={emptySessionAgentName}
             run={run}
             theme={theme}
+            onSubmitPrompt={onSubmitPrompt}
           />
         </div>
       </main>
@@ -177,7 +180,11 @@ export function RunMainPanel({
       {/* TODO: render non-overview panels once each tab gets dedicated content. */}
       <ConversationThread run={run} theme={theme} />
       <div className="h-[128px] shrink-0">
-        <WorkspacePromptInput run={run} theme={theme} />
+        <WorkspacePromptInput
+          run={run}
+          theme={theme}
+          onSubmitPrompt={onSubmitPrompt}
+        />
       </div>
       <div
         className="relative shrink-0 min-h-0"

@@ -10,6 +10,7 @@ import { v4 as uuid } from "uuid";
 import AlertDisplayArea from "@/alerts/displayArea";
 import { useGetConfig } from "@/controllers/API/queries/config/use-get-config";
 import { useGetFlow } from "@/controllers/API/queries/flows/use-get-flow";
+import { usePostCreateWorkspaceRun } from "@/controllers/API/queries/workspace";
 import { useCustomNavigate } from "@/customization/hooks/use-custom-navigate";
 import useAlertStore from "@/stores/alertStore";
 import { useDarkStore } from "@/stores/darkStore";
@@ -61,6 +62,22 @@ const buildWorkspaceSessionGroups = (
   },
 ];
 
+const formatWorkspaceRunTimeLabel = (timestamp?: string) => {
+  if (!timestamp) {
+    return "now";
+  }
+
+  const timestampDate = new Date(timestamp);
+  if (Number.isNaN(timestampDate.getTime())) {
+    return "now";
+  }
+
+  return timestampDate.toLocaleTimeString([], {
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+};
+
 const createDefaultSession = (
   agentName: string,
 ): WorkspaceSidebarSessionItem => ({
@@ -78,6 +95,7 @@ export default function AgentWorkspacePage() {
   const { id } = useParams();
   const navigate = useCustomNavigate();
   const { mutateAsync: getFlow } = useGetFlow();
+  const { mutateAsync: createWorkspaceRun } = usePostCreateWorkspaceRun();
   const setCurrentFlow = useFlowsManagerStore((state) => state.setCurrentFlow);
   const setClientId = useUtilityStore((state) => state.setClientId);
   const setErrorData = useAlertStore((state) => state.setErrorData);
@@ -396,6 +414,63 @@ export default function AgentWorkspacePage() {
     [selectedSessionId, syncWorkspaceSessions, workspaceSessions],
   );
 
+  const handleSubmitPrompt = useCallback(
+    async (prompt: string) => {
+      const trimmedPrompt = prompt.trim();
+      if (!trimmedPrompt || !id || !selectedSession) {
+        return;
+      }
+
+      if (selectedSession.runId) {
+        setSelectedRunId(selectedSession.runId);
+        // TODO: continue the existing message flow for this persisted workspace_run.
+        return;
+      }
+
+      try {
+        const response = await createWorkspaceRun({
+          flowId: id,
+          sessionId: selectedSession.id,
+          title: selectedSession.title,
+          // The first prompt is sent with create-run so backend persistence can bind
+          // the local shell and initial message to the same workspace_run atomically.
+          initialMessage: trimmedPrompt,
+        });
+
+        // Local UI shells are intentionally ephemeral: they become persisted
+        // workspace_run sessions only on the first execution/message promotion.
+        syncWorkspaceSessions((currentSessions) =>
+          currentSessions.map((session) =>
+            session.id === selectedSession.id
+              ? {
+                  ...session,
+                  runId: response.id,
+                  status: response.status,
+                  isLocalShell: false,
+                  timeLabel: formatWorkspaceRunTimeLabel(
+                    response.updatedAt ?? response.createdAt,
+                  ),
+                }
+              : session,
+          ),
+        );
+        setSelectedRunId(response.id);
+      } catch (error) {
+        setErrorData({
+          title: "Unable to start workspace run",
+          list: [error instanceof Error ? error.message : "Try again."],
+        });
+      }
+    },
+    [
+      createWorkspaceRun,
+      id,
+      selectedSession,
+      setErrorData,
+      syncWorkspaceSessions,
+    ],
+  );
+
   const handleCreateRun = useCallback(() => {
     if (createRunGuardRef.current) {
       return;
@@ -484,6 +559,7 @@ export default function AgentWorkspacePage() {
               onTabChange={setActiveTab}
               traceHeight={traceHeight}
               onTraceHeightChange={setTraceHeight}
+              onSubmitPrompt={handleSubmitPrompt}
             />
             <ResizeHandle
               ariaLabel="Resize inspector panel"
