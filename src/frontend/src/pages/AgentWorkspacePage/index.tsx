@@ -467,7 +467,6 @@ export default function AgentWorkspacePage() {
   const [selectedSessionId, setSelectedSessionId] = useState<string>();
   const [selectedRunId, setSelectedRunId] = useState<string>();
   const [isCreatingLocalRun, setIsCreatingLocalRun] = useState(false);
-  const [isSharedWorkspaceFlow, setIsSharedWorkspaceFlow] = useState(false);
   const [workspaceSessions, setWorkspaceSessions] = useState<
     WorkspaceSidebarSessionItem[]
   >([]);
@@ -699,8 +698,10 @@ export default function AgentWorkspacePage() {
     const initializeWorkspace = async () => {
       setIsLoading(true);
       try {
-        setIsSharedWorkspaceFlow(false);
         if (!id) return navigate("/");
+        // AgentWorkspacePage is intentionally scoped to public/shared flow URLs.
+        // Owner/private workspace routes exist in the backend, but this page does
+        // not use their session list/create/rename/delete hooks.
         const flow = await getFlow({ id, public: true });
         if (!flow) return navigate("/");
         const { inputs, outputs } = getInputsAndOutputs(flow.data?.nodes || []);
@@ -710,8 +711,6 @@ export default function AgentWorkspacePage() {
         )
           return navigate("/");
         if (mounted && requestRef.current === requestId) {
-          const isSharedFlow = flow.access_type === "PUBLIC";
-          setIsSharedWorkspaceFlow(isSharedFlow);
           setCurrentFlow(flow);
           document.title = `${flow.name} · Agent Workspace`;
 
@@ -727,36 +726,33 @@ export default function AgentWorkspacePage() {
           });
           setIsLoading(false);
 
-          if (isSharedFlow) {
-            try {
-              const sharedSessionsResult = await getSharedWorkspaceSessions();
-              const persistedSharedSessions =
-                sharedSessionsResult.data?.items.map(
-                  mapSharedWorkspaceSession,
-                ) ?? [];
+          try {
+            const sharedSessionsResult = await getSharedWorkspaceSessions();
+            const persistedSharedSessions =
+              sharedSessionsResult.data?.items.map(mapSharedWorkspaceSession) ??
+              [];
 
-              if (mounted && requestRef.current === requestId) {
-                const initialSessions = buildInitialWorkspaceSessions(
-                  persistedSharedSessions,
-                  flow.name,
-                );
-                const initialSession = initialSessions.find(
-                  isDefaultWorkspaceSession,
-                );
-                if (initialSession) {
-                  setSelectedSessionId(initialSession.id);
-                  setSelectedRunId(initialSession.runId);
-                  setWorkspaceSessions(initialSessions);
-                }
+            if (mounted && requestRef.current === requestId) {
+              const initialSessions = buildInitialWorkspaceSessions(
+                persistedSharedSessions,
+                flow.name,
+              );
+              const initialSession = initialSessions.find(
+                isDefaultWorkspaceSession,
+              );
+              if (initialSession) {
+                setSelectedSessionId(initialSession.id);
+                setSelectedRunId(initialSession.runId);
+                setWorkspaceSessions(initialSessions);
               }
-            } catch (error) {
-              // Shared session persistence requires a real authenticated identity.
-              // Public visitors gated by unauthenticated/AUTO_LOGIN fallback keep
-              // this workspace on local ephemeral shells instead of falling back
-              // to owner/private workspace APIs for a public shared source flow.
-              if (!isSharedWorkspaceIdentityGateError(error)) {
-                throw error;
-              }
+            }
+          } catch (error) {
+            // Shared session persistence requires a real authenticated identity.
+            // Public visitors gated by unauthenticated/AUTO_LOGIN fallback keep
+            // this workspace on local ephemeral shells instead of falling back
+            // to owner/private workspace APIs for a public shared source flow.
+            if (!isSharedWorkspaceIdentityGateError(error)) {
+              throw error;
             }
           }
         }
@@ -826,7 +822,7 @@ export default function AgentWorkspacePage() {
       }
 
       try {
-        if (!isSharedWorkspaceFlow || !id) {
+        if (!id) {
           throw new Error("Shared workspace session rename is unavailable.");
         }
 
@@ -851,7 +847,6 @@ export default function AgentWorkspacePage() {
     },
     [
       id,
-      isSharedWorkspaceFlow,
       renameSharedWorkspaceSession,
       setErrorData,
       syncWorkspaceSessions,
@@ -906,7 +901,7 @@ export default function AgentWorkspacePage() {
       }
 
       try {
-        if (!isSharedWorkspaceFlow || !id) {
+        if (!id) {
           throw new Error("Shared workspace session delete is unavailable.");
         }
 
@@ -927,7 +922,6 @@ export default function AgentWorkspacePage() {
     [
       deleteSharedWorkspaceSession,
       id,
-      isSharedWorkspaceFlow,
       selectedRunId,
       selectedSessionId,
       setErrorData,
@@ -977,10 +971,6 @@ export default function AgentWorkspacePage() {
           // the local shell and initial message to the same workspace_run.
           initialMessage: trimmedPrompt,
         };
-        if (!isSharedWorkspaceFlow) {
-          throw new Error("Shared workspace run creation is unavailable.");
-        }
-
         const response = await createSharedWorkspaceRun({
           sourceFlowId: id,
           ...createRunPayload,
@@ -1033,7 +1023,6 @@ export default function AgentWorkspacePage() {
       sendWorkspaceRunMessage,
       upsertWorkspaceRunFromMessage,
       id,
-      isSharedWorkspaceFlow,
       selectedSession,
       setErrorData,
       syncWorkspaceSessions,

@@ -18,6 +18,12 @@ Workspace reads and writes do not disclose foreign resources:
 - Foreign flows, private flows opened through shared routes, non-public source flows, runs, approvals, and memory entries return `404 Run not found` or an equivalent non-leaking not-found response rather than revealing whether the resource exists. AUTO_LOGIN/anonymous shared-persistence attempts return the explicit gated authentication response and do not fall through to owner/private workspace routes.
 - The optional `tenant_id` evidence-scope filter and client-supplied run context never expand access. Tenant and scope access are derived or validated from trusted server-side identity.
 
+## Frontend page scope
+
+The current `AgentWorkspacePage` frontend is public/shared-only. It opens `/workspace/:id/` as a public flow, requires a `PUBLIC` source flow, and uses the shared session list/create/rename/delete hooks.
+
+The owner/private backend routes documented below exist and remain supported, but they are not wired into `AgentWorkspacePage` yet. Future private workspace support should add separate frontend routing and owner/private hooks rather than changing these backend route semantics.
+
 ## Implemented route inventory
 
 All currently implemented routes are listed below. Detailed Phase 4–6 behavior remains documented in the later sections.
