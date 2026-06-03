@@ -31,20 +31,26 @@ The top bar controls run and execution context for the workspace content area, n
 - `npm run build` ✅ passed.
 
 
+## Current `AgentWorkspacePage` frontend scope
+
+`AgentWorkspacePage` currently targets public/shared flow URLs only. It fetches `/workspace/:id/` with `public: true`, requires `flow.access_type === "PUBLIC"`, and redirects or shows the existing unavailable path for private, missing, or non-public flows.
+
+Owner/private backend workspace routes exist and continue to use real owned flow ids, but they are not wired into this page. Future private workspace support requires separate frontend routing plus the owner/private session list/create/rename/delete hooks instead of reusing the public/shared page contract.
+
 ## Session-first new run behavior
 
 - Clicking **New run** creates a local Agent Workspace session shell in the sidebar immediately.
 - The local shell is prompt-ready and intentionally has no `runId` while the user is composing.
 - A persisted `workspace_run` is created and bound to that local session later, on first execution or first message.
-- First-message promotion sends the selected local `sessionId` and the initial prompt to the mode-specific create-run route, then updates the same sidebar item with the returned `runId` and status. Owner/private flows use `POST /api/v1/workspace/flows/{flow_id}/runs`; shared/public flows use `POST /api/v1/workspace/shared/flows/{source_flow_id}/runs` and never send the backend-derived virtual flow id.
+- First-message promotion in the current page sends the selected local `sessionId` and the initial prompt to `POST /api/v1/workspace/shared/flows/{source_flow_id}/runs`, then updates the same sidebar item with the returned `runId` and status. Owner/private flows have a backend route at `POST /api/v1/workspace/flows/{flow_id}/runs`, but that route is not used by `AgentWorkspacePage` today.
 - If promotion fails, the local shell stays selected with no `runId`, the prompt remains retryable, and the UI shows an error without creating a replacement session.
 - This keeps sidebar navigation responsive while preserving a stable session id once backend schema support is available.
 
 ## Shared/public workspace route identity
 
-The UI distinguishes owner/private workspace identity from shared/public workspace identity:
+The current `AgentWorkspacePage` UI uses shared/public workspace identity only. The backend distinguishes owner/private workspace identity from shared/public workspace identity:
 
-- Owner/private workspace APIs use the real owned `flow_id` in `/api/v1/workspace/flows/{flow_id}/...`. Existing owner/private behavior is unchanged.
+- Owner/private workspace APIs use the real owned `flow_id` in `/api/v1/workspace/flows/{flow_id}/...`. Existing owner/private behavior is unchanged, but these owner/private hooks are not wired into `AgentWorkspacePage` yet.
 - Shared/public workspace APIs use the public `source_flow_id` from the page URL in `/api/v1/workspace/shared/flows/{source_flow_id}/...`. The backend derives the virtual workspace persistence flow id from `current_user.id + source_flow_id`.
 - The client must never send or persist the virtual flow id as authority. Do not put it in route params, mutation payloads, local storage, session storage, Zustand stores, query keys, or hidden form state as the workspace id.
 - Shared session and run queries are isolated by the authenticated user's identity plus the public `source_flow_id`; different signed-in users opening the same public flow must not share sidebar sessions or run state.
@@ -55,7 +61,7 @@ The UI distinguishes owner/private workspace identity from shared/public workspa
 
 #### Session list
 
-Owner/private mode keeps using the real owned flow id:
+Owner/private mode keeps using the real owned flow id when a future private workspace UI is added:
 
 ```ts
 await api.get(`/api/v1/workspace/flows/${flowId}/sessions`, {
@@ -92,7 +98,7 @@ replaceSession(selectedSession.id, {
 });
 ```
 
-The returned `response.id` is the run id to bind to the existing sidebar item. It is not a replacement for `sourceFlowId`, and the client still uses `/shared/flows/${sourceFlowId}/...` for future shared session list, rename, delete, and create-run requests. Owner/private first-run promotion remains on `POST /api/v1/workspace/flows/{flow_id}/runs` with the same `sessionId` binding behavior.
+The returned `response.id` is the run id to bind to the existing sidebar item. It is not a replacement for `sourceFlowId`, and the client still uses `/shared/flows/${sourceFlowId}/...` for future shared session list, rename, delete, and create-run requests. Owner/private first-run promotion remains available on `POST /api/v1/workspace/flows/{flow_id}/runs` for a future private workspace UI with the same `sessionId` binding behavior; the current `AgentWorkspacePage` does not call it.
 
 #### Rename
 

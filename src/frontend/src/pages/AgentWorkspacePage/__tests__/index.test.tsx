@@ -12,15 +12,15 @@ const mockSetCurrentFlow = jest.fn();
 const mockSetClientId = jest.fn();
 const mockSetErrorData = jest.fn();
 const mockGetFlow = jest.fn();
-const mockCreateWorkspaceRun = jest.fn();
+const mockCreateOwnerPrivateWorkspaceRun = jest.fn();
 const mockCreateSharedWorkspaceRun = jest.fn();
 const mockSendWorkspaceRunMessage = jest.fn();
 const mockRenameSharedWorkspaceSession = jest.fn();
 const mockDeleteSharedWorkspaceSession = jest.fn();
 const mockGetSharedWorkspaceSessions = jest.fn();
 const mockUseGetWorkspaceRunDetail = jest.fn();
-const mockUsePostCreateWorkspaceRun: jest.Mock = jest.fn(() => ({
-  mutateAsync: mockCreateWorkspaceRun,
+const mockUsePostCreateOwnerPrivateWorkspaceRun: jest.Mock = jest.fn(() => ({
+  mutateAsync: mockCreateOwnerPrivateWorkspaceRun,
 }));
 const mockUsePostCreateSharedWorkspaceRun: jest.Mock = jest.fn(() => ({
   mutateAsync: mockCreateSharedWorkspaceRun,
@@ -69,7 +69,7 @@ jest.mock("@/controllers/API/queries/workspace", () => ({
     mutateAsync: mockSendWorkspaceRunMessage,
   }),
   usePostCreateWorkspaceRun: (options?: unknown) =>
-    mockUsePostCreateWorkspaceRun(options),
+    mockUsePostCreateOwnerPrivateWorkspaceRun(options),
 }));
 
 jest.mock("@/customization/hooks/use-custom-navigate", () => ({
@@ -227,11 +227,10 @@ describe("AgentWorkspacePage", () => {
     jest.clearAllMocks();
     mockGetCookie.mockReturnValue("existing-client-id");
     mockGetFlow.mockResolvedValue(publicFlow);
-    mockCreateWorkspaceRun.mockResolvedValue({
-      id: "private-run-created-1",
-      sessionId: "default-session",
-      status: "RUNNING",
-      title: "Default Session",
+    mockCreateOwnerPrivateWorkspaceRun.mockImplementation(() => {
+      throw new Error(
+        "AgentWorkspacePage must not use owner/private workspace run creation.",
+      );
     });
     mockCreateSharedWorkspaceRun.mockResolvedValue({
       id: "run-created-1",
@@ -277,7 +276,7 @@ describe("AgentWorkspacePage", () => {
     });
   });
 
-  it("follows loading then renders workspace for public flow with IO", async () => {
+  it("renders the workspace for a PUBLIC shared flow with IO", async () => {
     render(<AgentWorkspacePage />);
 
     expect(screen.getByText("Loading workspace...")).toBeInTheDocument();
@@ -292,7 +291,7 @@ describe("AgentWorkspacePage", () => {
       { enabled: false, retry: false },
     );
     expect(mockUsePostCreateSharedWorkspaceRun).toHaveBeenCalled();
-    expect(mockUsePostCreateWorkspaceRun).not.toHaveBeenCalled();
+    expect(mockUsePostCreateOwnerPrivateWorkspaceRun).not.toHaveBeenCalled();
     expect(mockGetSharedWorkspaceSessions).toHaveBeenCalled();
 
     await waitFor(() => {
@@ -315,6 +314,17 @@ describe("AgentWorkspacePage", () => {
     expect(topBar).toBeInTheDocument();
     expect(topBar?.parentElement).toBe(rightColumn);
     expect(layoutRow.firstElementChild).toBe(sidebar);
+  });
+
+  it("does not initialize the owner/private create-run hook", async () => {
+    render(<AgentWorkspacePage />);
+
+    await waitFor(() => {
+      expect(mockSetCurrentFlow).toHaveBeenCalledWith(publicFlow);
+    });
+
+    expect(mockUsePostCreateOwnerPrivateWorkspaceRun).not.toHaveBeenCalled();
+    expect(mockCreateOwnerPrivateWorkspaceRun).not.toHaveBeenCalled();
   });
 
   it("shows Default Session in public mode before and after shared session list resolution", async () => {
@@ -353,8 +363,8 @@ describe("AgentWorkspacePage", () => {
       "aria-current",
       "true",
     );
-    expect(mockUsePostCreateWorkspaceRun).not.toHaveBeenCalled();
-    expect(mockCreateWorkspaceRun).not.toHaveBeenCalled();
+    expect(mockUsePostCreateOwnerPrivateWorkspaceRun).not.toHaveBeenCalled();
+    expect(mockCreateOwnerPrivateWorkspaceRun).not.toHaveBeenCalled();
   });
 
   it("maps shared sessions and selects the backend default session first", async () => {
@@ -464,7 +474,7 @@ describe("AgentWorkspacePage", () => {
         initialMessage: "Start shared workspace",
       });
     });
-    expect(mockCreateWorkspaceRun).not.toHaveBeenCalled();
+    expect(mockCreateOwnerPrivateWorkspaceRun).not.toHaveBeenCalled();
   });
 
   it("initializes a local Default Session without bound run data", async () => {
@@ -640,8 +650,8 @@ describe("AgentWorkspacePage", () => {
     expect(
       screen.queryByTestId("empty-workspace-session"),
     ).not.toBeInTheDocument();
-    expect(mockUsePostCreateWorkspaceRun).not.toHaveBeenCalled();
-    expect(mockCreateWorkspaceRun).not.toHaveBeenCalled();
+    expect(mockUsePostCreateOwnerPrivateWorkspaceRun).not.toHaveBeenCalled();
+    expect(mockCreateOwnerPrivateWorkspaceRun).not.toHaveBeenCalled();
   });
 
   it("keeps a failed local-session promotion retryable", async () => {
@@ -851,7 +861,7 @@ describe("AgentWorkspacePage", () => {
       });
     });
     expect(mockCreateSharedWorkspaceRun).not.toHaveBeenCalled();
-    expect(mockCreateWorkspaceRun).not.toHaveBeenCalled();
+    expect(mockCreateOwnerPrivateWorkspaceRun).not.toHaveBeenCalled();
     expect(persistedSession).toHaveAttribute("data-run-id", "run-persisted-1");
     expect(screen.getByText("Persisted follow-up prompt")).toBeInTheDocument();
   });
@@ -1140,7 +1150,7 @@ describe("AgentWorkspacePage", () => {
     );
   });
 
-  it("redirects to home when flow is private", async () => {
+  it("redirects to home for a PRIVATE flow instead of using owner/private workspace mode", async () => {
     mockGetFlow.mockResolvedValue({ ...publicFlow, access_type: "PRIVATE" });
 
     render(<AgentWorkspacePage />);
@@ -1148,8 +1158,8 @@ describe("AgentWorkspacePage", () => {
     await waitFor(() => {
       expect(mockNavigate).toHaveBeenCalledWith("/");
     });
-    expect(mockUsePostCreateWorkspaceRun).not.toHaveBeenCalled();
-    expect(mockCreateWorkspaceRun).not.toHaveBeenCalled();
+    expect(mockUsePostCreateOwnerPrivateWorkspaceRun).not.toHaveBeenCalled();
+    expect(mockCreateOwnerPrivateWorkspaceRun).not.toHaveBeenCalled();
   });
 
   it("redirects to home when flow has no inputs and outputs", async () => {
