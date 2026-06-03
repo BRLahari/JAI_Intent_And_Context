@@ -58,6 +58,7 @@ import { useDeleteSharedWorkspaceSession } from "../use-delete-shared-session";
 import { useGetSharedWorkspaceSessions } from "../use-get-shared-sessions";
 import { usePatchRenameSharedWorkspaceSession } from "../use-patch-rename-shared-session";
 import { usePostCreateSharedWorkspaceRun } from "../use-post-create-shared-run";
+import { usePostWorkspaceRunMessage } from "../use-post-run-message";
 
 describe("shared workspace hooks", () => {
   beforeEach(() => {
@@ -118,6 +119,38 @@ describe("shared workspace hooks", () => {
       queryKey: ["useGetSharedWorkspaceSessions", "source-flow-1"],
     });
     expect(result).toEqual(createdRun);
+  });
+
+  it("posts workspace run messages with only supported message fields", async () => {
+    const createdMessage = {
+      id: "message-1",
+      sessionId: "session-1",
+      timestamp: "2026-01-03T12:00:00Z",
+      actor: "user",
+      sender: "User",
+      senderName: "User",
+      text: "Follow up",
+      files: [],
+      error: false,
+      edit: false,
+      category: "message",
+      contentBlocks: [],
+      executionMetadata: { runId: "run-1", runStatus: "RUNNING" },
+    };
+    mockApiPost.mockResolvedValue({ data: createdMessage });
+
+    const mutation = usePostWorkspaceRunMessage();
+    const result = await mutation.mutate({
+      runId: "run-1",
+      text: "Follow up",
+      files: [],
+    });
+
+    expect(mockApiPost).toHaveBeenCalledWith(
+      "/api/v1/workspace/runs/run-1/messages",
+      { text: "Follow up" },
+    );
+    expect(result).toEqual(createdMessage);
   });
 
   it("patches shared workspace session names on the source flow", async () => {

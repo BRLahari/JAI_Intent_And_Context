@@ -15,6 +15,8 @@ import {
   useGetSharedWorkspaceSessions,
   usePatchRenameSharedWorkspaceSession,
   usePostCreateSharedWorkspaceRun,
+  usePostWorkspaceRunMessage,
+  type WorkspaceRunMessageResponse,
   type WorkspaceSessionListItem,
 } from "@/controllers/API/queries/workspace";
 import { useCustomNavigate } from "@/customization/hooks/use-custom-navigate";
@@ -162,6 +164,7 @@ export default function AgentWorkspacePage() {
   const { mutateAsync: getFlow } = useGetFlow();
   const { mutateAsync: createSharedWorkspaceRun } =
     usePostCreateSharedWorkspaceRun();
+  const { mutateAsync: sendWorkspaceRunMessage } = usePostWorkspaceRunMessage();
   const { mutateAsync: renameSharedWorkspaceSession } =
     usePatchRenameSharedWorkspaceSession();
   const { mutateAsync: deleteSharedWorkspaceSession } =
@@ -185,6 +188,9 @@ export default function AgentWorkspacePage() {
   const [workspaceSessions, setWorkspaceSessions] = useState<
     WorkspaceSidebarSessionItem[]
   >([]);
+  const [workspaceRunsById, setWorkspaceRunsById] = useState<
+    Record<string, AgentWorkspaceRun>
+  >({});
   const [workspaceSessionGroups, setWorkspaceSessionGroups] = useState<
     WorkspaceSessionGroup[]
   >([]);
@@ -226,15 +232,74 @@ export default function AgentWorkspacePage() {
     [],
   );
 
+  const selectedSession = workspaceSessions.find(
+    (session) => session.id === selectedSessionId,
+  );
+
+  const upsertWorkspaceRunFromMessage = useCallback(
+    (message: WorkspaceRunMessageResponse, fallbackRunId: string) => {
+      const responseRunId = message.executionMetadata?.runId ?? fallbackRunId;
+      const runStatus = message.executionMetadata?.runStatus;
+      const timestamp = message.timestamp ?? new Date().toISOString();
+      setWorkspaceRunsById((currentRuns) => {
+        const previousRun = currentRuns[responseRunId] ?? {
+          ...workspaceRun,
+          id: responseRunId,
+          title: selectedSession?.title ?? workspaceRun.title,
+          agentName: selectedSession?.agentName ?? workspaceRun.agentName,
+          status: selectedSession?.status ?? workspaceRun.status,
+        };
+
+        return {
+          ...currentRuns,
+          [responseRunId]: {
+            ...previousRun,
+            status: runStatus ?? previousRun.status,
+            events: [
+              ...previousRun.events,
+              {
+                id: message.id,
+                timestamp: formatWorkspaceRunTimeLabel(timestamp),
+                actor:
+                  message.actor === "assistant" || message.actor === "tool"
+                    ? message.actor
+                    : "user",
+                summary: message.text,
+              },
+            ],
+          },
+        };
+      });
+
+      if (runStatus) {
+        syncWorkspaceSessions((currentSessions) =>
+          currentSessions.map((session) =>
+            session.runId === responseRunId
+              ? {
+                  ...session,
+                  status: runStatus,
+                  timeLabel: formatWorkspaceRunTimeLabel(timestamp),
+                }
+              : session,
+          ),
+        );
+      }
+    },
+    [selectedSession, syncWorkspaceSessions, workspaceRun],
+  );
+
   useEffect(() => {
     setWorkspaceSessionGroups(buildWorkspaceSessionGroups(workspaceSessions));
   }, [workspaceSessions]);
 
-  const selectedSession = workspaceSessions.find(
-    (session) => session.id === selectedSessionId,
-  );
   const selectedWorkspaceRun: AgentWorkspaceRun | undefined = selectedRunId
-    ? workspaceRun
+    ? (workspaceRunsById[selectedRunId] ?? {
+        ...workspaceRun,
+        id: selectedRunId,
+        title: selectedSession?.title ?? workspaceRun.title,
+        agentName: selectedSession?.agentName ?? workspaceRun.agentName,
+        status: selectedSession?.status ?? workspaceRun.status,
+      })
     : undefined;
 
   useEffect(
@@ -579,9 +644,23 @@ export default function AgentWorkspacePage() {
       }
 
       if (selectedSession.runId) {
-        setSelectedRunId(selectedSession.runId);
-        // TODO: continue the existing message flow for this persisted workspace_run.
-        return false;
+        try {
+          const response = await sendWorkspaceRunMessage({
+            runId: selectedSession.runId,
+            text: trimmedPrompt,
+          });
+          setSelectedRunId(
+            response.executionMetadata?.runId ?? selectedSession.runId,
+          );
+          upsertWorkspaceRunFromMessage(response, selectedSession.runId);
+          return true;
+        } catch (error) {
+          setErrorData({
+            title: "Unable to send workspace message",
+            list: [error instanceof Error ? error.message : "Try again."],
+          });
+          return false;
+        }
       }
 
       const promotingSession = selectedSession;
@@ -606,6 +685,27 @@ export default function AgentWorkspacePage() {
           sourceFlowId: id,
           ...createRunPayload,
         });
+
+        setWorkspaceRunsById((currentRuns) => ({
+          ...currentRuns,
+          [response.id]: {
+            ...workspaceRun,
+            id: response.id,
+            title: response.title,
+            status: response.status,
+            events: [
+              ...workspaceRun.events,
+              {
+                id: `initial-message-${response.id}`,
+                timestamp: formatWorkspaceRunTimeLabel(
+                  response.updatedAt ?? response.createdAt,
+                ),
+                actor: "user",
+                summary: trimmedPrompt,
+              },
+            ],
+          },
+        }));
 
         // Local UI shells are intentionally ephemeral: they become persisted
         // workspace_run sessions only on the first execution/message promotion.
@@ -651,6 +751,9 @@ export default function AgentWorkspacePage() {
     },
     [
       createSharedWorkspaceRun,
+      sendWorkspaceRunMessage,
+      upsertWorkspaceRunFromMessage,
+      workspaceRun,
       id,
       isSharedWorkspaceFlow,
       selectedSession,
