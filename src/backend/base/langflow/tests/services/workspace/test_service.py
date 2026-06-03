@@ -297,6 +297,34 @@ async def test_list_runs_pagination_fetches_limit_plus_one_and_returns_next_curs
 
 
 @pytest.mark.asyncio
+async def test_list_sessions_returns_current_user_sessions_with_run_ids(
+    db: AsyncSession, user: User, foreign_user: User, flow: Flow
+) -> None:
+    visible = await _create_run(
+        db,
+        flow_id=flow.id,
+        created_by=user.id,
+        title="Visible session",
+        status=WorkspaceRunStatus.RUNNING,
+        session_id="workspace-session-visible",
+    )
+    await _create_run(
+        db,
+        flow_id=flow.id,
+        created_by=foreign_user.id,
+        title="Hidden session",
+        session_id="workspace-session-hidden",
+    )
+
+    response = await WorkspaceRunService.list_sessions(db, user, flow.id, status="RUNNING")
+
+    assert [(item.id, item.run_id, item.title) for item in response.items] == [
+        ("workspace-session-visible", visible.id, "Visible session")
+    ]
+    assert response.next_cursor is None
+
+
+@pytest.mark.asyncio
 async def test_create_run_succeeds_for_owned_flow(db: AsyncSession, user: User, flow: Flow) -> None:
     response = await WorkspaceRunService.create_run(
         db,

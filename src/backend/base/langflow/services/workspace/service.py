@@ -84,6 +84,8 @@ from langflow.services.workspace.schemas import (
     WorkspaceRunStatus,
     WorkspaceRunSummary,
     WorkspaceRunUpdate,
+    WorkspaceSessionListItem,
+    WorkspaceSessionListResponse,
     WorkspaceToolChoiceRead,
     WorkspaceTraceResponse,
     WorkspaceTraceSummary,
@@ -548,6 +550,17 @@ class WorkspaceRunService:
         )
 
     @staticmethod
+    def _build_session_list_item(run: WorkspaceRun) -> WorkspaceSessionListItem:
+        return WorkspaceSessionListItem(
+            id=run.session_id or WorkspaceRunService._make_session_id(run.id),
+            title=run.title or "Untitled run",
+            agent_name=WorkspaceRunService._metadata_text(run.metadata_json, "agent_name", "agentName"),
+            status=run.status,
+            time_label=WorkspaceRunService._format_time_label(run.created_at, run.started_at),
+            run_id=run.id,
+        )
+
+    @staticmethod
     def _build_run_summary(run: WorkspaceRun) -> WorkspaceRunSummary:
         return WorkspaceRunSummary(
             id=run.id,
@@ -743,6 +756,58 @@ class WorkspaceRunService:
         next_cursor = _encode_run_cursor(page[-1]) if len(runs) > limit and page else None
         return WorkspaceRunListResponse(
             items=[WorkspaceRunService._build_run_list_item(run) for run in page],
+            next_cursor=next_cursor,
+        )
+
+    @staticmethod
+    async def list_sessions(
+        session: AsyncSession,
+        current_user: User,
+        flow_id: UUID,
+        q: str | None = None,
+        status: str | None = None,
+        limit: int = 20,
+        cursor: str | None = None,
+    ) -> WorkspaceSessionListResponse:
+        """Return a cursor-paginated list of workspace sessions for a flow owned by the current user."""
+        await WorkspaceRunService._verify_flow_access(session, current_user, flow_id)
+
+        stmt = (
+            select(WorkspaceRun)
+            .where(WorkspaceRun.flow_id == flow_id)
+            .where(WorkspaceRun.created_by == current_user.id)
+        )
+        if q:
+            query = f"%{q}%"
+            stmt = stmt.where(
+                or_(
+                    col(WorkspaceRun.title).ilike(query),
+                    col(WorkspaceRun.metadata_json)["agent_name"].as_string().ilike(query),
+                    col(WorkspaceRun.metadata_json)["agentName"].as_string().ilike(query),
+                )
+            )
+        statuses = WorkspaceRunService._parse_status_filter(status)
+        if statuses:
+            stmt = stmt.where(col(WorkspaceRun.status).in_(statuses))
+        if cursor:
+            cursor_created_at, cursor_id = _decode_run_cursor(cursor)
+            cursor_created_at = WorkspaceRunService._normalize_datetime(cursor_created_at)
+            stmt = stmt.where(
+                or_(
+                    WorkspaceRun.created_at < cursor_created_at,
+                    (WorkspaceRun.created_at == cursor_created_at) & (col(WorkspaceRun.id) < cursor_id),
+                )
+            )
+
+        runs = (
+            await session.exec(
+                stmt.order_by(col(WorkspaceRun.created_at).desc(), col(WorkspaceRun.id).desc()).limit(limit + 1)
+            )
+        ).all()
+        page = list(runs[:limit])
+        next_cursor = _encode_run_cursor(page[-1]) if len(runs) > limit and page else None
+        return WorkspaceSessionListResponse(
+            items=[WorkspaceRunService._build_session_list_item(run) for run in page],
             next_cursor=next_cursor,
         )
 
