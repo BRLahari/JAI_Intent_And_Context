@@ -168,6 +168,7 @@ export function RunMainPanel({
   return (
     <main
       className="flex min-h-0 min-w-0 flex-1 flex-col"
+      data-testid="workspace-run-detail"
       style={{ backgroundColor: theme.pageBg }}
     >
       <RunHeader
