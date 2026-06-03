@@ -22,6 +22,8 @@ All currently implemented routes are listed below. Detailed Phase 4–6 behavior
 | `GET` | `/api/v1/workspace` | Schema-hidden authenticated router registration check. |
 | `GET` | `/api/v1/workspace/flows/{flow_id}/runs` | List runs for an owned flow. |
 | `GET` | `/api/v1/workspace/flows/{flow_id}/sessions` | List sessions for an owned flow by adapting existing run and message records. |
+| `PATCH` | `/api/v1/workspace/flows/{flow_id}/sessions/{session_id}` | Rename a session display title without changing the stable session id. |
+| `DELETE` | `/api/v1/workspace/flows/{flow_id}/sessions/{session_id}` | Delete message-only session state or archive run-backed session state for an owned flow. |
 | `POST` | `/api/v1/workspace/flows/{flow_id}/runs` | Create a run for an owned flow. |
 | `POST` | `/api/v1/workspace/runs/{run_id}/branch` | Create a child run from an owned source run. |
 | `PATCH` | `/api/v1/workspace/runs/{run_id}` | Update safe mutable fields on an owned run. |
@@ -100,6 +102,28 @@ The endpoint lists sessions for a valid owned flow context and returns `items` p
 Run-backed sessions include `runId`, `status`, `title`, `agentName`, `updatedAt`, and `timeLabel` in the response item. Message-only sessions include `hasMessages: true` and do not include `runId`. Shared or public flow session listing remains gated for this phase and is a TODO; the current endpoint is limited to owned-flow access.
 
 This endpoint is an adapter over existing `MessageTable` and `WorkspaceRun` records. It does not introduce a persistent `workspace_session` table or require a database migration yet.
+
+### Rename and delete sessions
+
+`PATCH /api/v1/workspace/flows/{flow_id}/sessions/{session_id}`
+
+`DELETE /api/v1/workspace/flows/{flow_id}/sessions/{session_id}`
+
+Agent Workspace session identifiers are stable storage and routing keys. The `sessionId` value remains stable for the life of a session and must not be renamed, rewritten, or used as the user-facing label. The mutable user-facing display name is `title`.
+
+Rename requests accept a JSON body with `title`. The endpoint updates only the display title and returns the session list item shape for the renamed session. Rename behavior is:
+
+- The Default Session cannot be renamed; requests targeting the default session are rejected.
+- Run-backed sessions persist the display title on the primary owned `WorkspaceRun.title` and retain the same `WorkspaceRun.session_id` value.
+- Message-only sessions persist the display title in safe `MessageTable.session_metadata` owned by the current user. If a future implementation cannot persist message-only titles safely, it must instead return a documented run-backed-only persistence response without pretending that the message-only rename was durably stored.
+
+Delete requests do not rename or recycle `sessionId` values. Successful deletes return `204 No Content`. Delete behavior is:
+
+- The Default Session remains a synthetic entry in future list responses for a valid owned flow, even after its owned visible state is cleared.
+- Message-only sessions delete or clear only messages owned by the current active user for the requested flow and `sessionId`.
+- Run-backed sessions are soft-archived by setting `WorkspaceRun.metadata_json["archived"] = true`; the stable `WorkspaceRun.session_id` remains unchanged, and archived sessions are omitted from future session list responses.
+
+Session mutations are non-leaking and scoped to the current active user and flow. Foreign and unknown sessions must be handled indistinguishably so callers cannot infer whether a foreign session exists. Rename attempts for foreign or unknown sessions return the same non-disclosing not-found response; delete attempts are idempotent and do not mutate foreign runs or messages.
 
 ### Create a run
 
