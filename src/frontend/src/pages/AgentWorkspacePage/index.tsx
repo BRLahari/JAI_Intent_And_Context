@@ -39,7 +39,34 @@ import {
   useResizablePanel,
 } from "./hooks/useResizablePanel";
 import { workspaceDarkTheme, workspaceLightTheme } from "./theme";
-import type { WorkspaceTab } from "./types";
+import type {
+  AgentWorkspaceRun,
+  WorkspaceSessionGroup,
+  WorkspaceSidebarSessionItem,
+  WorkspaceTab,
+} from "./types";
+
+const DEFAULT_WORKSPACE_SESSION_ID = "default-workspace-session";
+
+const buildWorkspaceSessionGroups = (
+  sessions: WorkspaceSidebarSessionItem[],
+): WorkspaceSessionGroup[] => [
+  {
+    label: "TODAY",
+    sessions,
+  },
+];
+
+const createDefaultSession = (
+  agentName: string,
+): WorkspaceSidebarSessionItem => ({
+  id: DEFAULT_WORKSPACE_SESSION_ID,
+  title: "Default Session",
+  agentName,
+  timeLabel: "now",
+  status: "PENDING",
+  isLocalShell: true,
+});
 
 export default function AgentWorkspacePage() {
   useGetConfig({});
@@ -53,6 +80,15 @@ export default function AgentWorkspacePage() {
   const theme = isDark ? workspaceDarkTheme : workspaceLightTheme;
   const workspaceRun = MOCK_AGENT_WORKSPACE_RUN;
   const [activeTab, setActiveTab] = useState<WorkspaceTab>("overview");
+  const [selectedSessionId, setSelectedSessionId] = useState<string>();
+  const [selectedRunId, setSelectedRunId] = useState<string>();
+  const [isCreatingLocalRun, setIsCreatingLocalRun] = useState(false);
+  const [workspaceSessions, setWorkspaceSessions] = useState<
+    WorkspaceSidebarSessionItem[]
+  >([]);
+  const [workspaceSessionGroups, setWorkspaceSessionGroups] = useState<
+    WorkspaceSessionGroup[]
+  >([]);
   const { value: sidebarWidth, setValue: setSidebarWidth } = useResizablePanel({
     defaultValue: DEFAULT_SIDEBAR_WIDTH,
     min: MIN_SIDEBAR_WIDTH,
@@ -73,13 +109,40 @@ export default function AgentWorkspacePage() {
     storageKey: STORAGE_KEYS.traceHeight,
   });
   const dragCleanupRef = useRef<(() => void) | null>(null);
+  const createRunGuardRef = useRef(false);
+  const createRunGuardTimeoutRef = useRef<number | undefined>(undefined);
   // TODO: derive workspaceRun from flow execution/session data.
   // TODO: wire to backend run stream.
   const requestRef = useRef(0);
 
+  const syncWorkspaceSessions = useCallback(
+    (
+      updater: (
+        sessions: WorkspaceSidebarSessionItem[],
+      ) => WorkspaceSidebarSessionItem[],
+    ) => {
+      setWorkspaceSessions((currentSessions) => updater(currentSessions));
+    },
+    [],
+  );
+
+  useEffect(() => {
+    setWorkspaceSessionGroups(buildWorkspaceSessionGroups(workspaceSessions));
+  }, [workspaceSessions]);
+
+  const selectedSession = workspaceSessions.find(
+    (session) => session.id === selectedSessionId,
+  );
+  const selectedWorkspaceRun: AgentWorkspaceRun | undefined = selectedRunId
+    ? workspaceRun
+    : undefined;
+
   useEffect(
     () => () => {
       dragCleanupRef.current?.();
+      if (createRunGuardTimeoutRef.current !== undefined) {
+        window.clearTimeout(createRunGuardTimeoutRef.current);
+      }
     },
     [],
   );
@@ -183,6 +246,16 @@ export default function AgentWorkspacePage() {
         if (mounted && requestRef.current === requestId) {
           setCurrentFlow(flow);
           document.title = `${flow.name} · Agent Workspace`;
+          syncWorkspaceSessions((currentSessions) => {
+            if (currentSessions.length > 0) {
+              return currentSessions;
+            }
+
+            const defaultSession = createDefaultSession(flow.name);
+            setSelectedSessionId(defaultSession.id);
+            setSelectedRunId(undefined);
+            return [defaultSession];
+          });
         }
       } catch {
         navigate("/");
@@ -211,6 +284,48 @@ export default function AgentWorkspacePage() {
     } else setClientId(clientId);
   }, [setClientId]);
 
+  const handleSelectSession = useCallback(
+    (sessionId: string) => {
+      const session = workspaceSessions.find((item) => item.id === sessionId);
+      setSelectedSessionId(sessionId);
+      setSelectedRunId(session?.runId);
+    },
+    [workspaceSessions],
+  );
+
+  const handleSelectRun = useCallback((runId: string) => {
+    setSelectedRunId(runId);
+  }, []);
+
+  const handleCreateRun = useCallback(() => {
+    if (createRunGuardRef.current) {
+      return;
+    }
+
+    createRunGuardRef.current = true;
+    setIsCreatingLocalRun(true);
+
+    const session: WorkspaceSidebarSessionItem = {
+      id: `local-workspace-session-${uuid()}`,
+      title: "New run",
+      agentName: selectedSession?.agentName ?? "agent",
+      timeLabel: "now",
+      status: "PENDING",
+      isLocalShell: true,
+    };
+
+    // Workspace sessions are created locally first and bound to workspace_run on first execution.
+    syncWorkspaceSessions((currentSessions) => [session, ...currentSessions]);
+    setSelectedSessionId(session.id);
+    setSelectedRunId(undefined);
+
+    createRunGuardTimeoutRef.current = window.setTimeout(() => {
+      createRunGuardRef.current = false;
+      setIsCreatingLocalRun(false);
+      createRunGuardTimeoutRef.current = undefined;
+    }, 0);
+  }, [selectedSession?.agentName, syncWorkspaceSessions]);
+
   if (isLoading) {
     return (
       <div
@@ -231,7 +346,18 @@ export default function AgentWorkspacePage() {
         className="flex h-full w-full"
         data-testid="agent-workspace-layout-row"
       >
-        <RunSidebar run={workspaceRun} theme={theme} width={sidebarWidth} />
+        <RunSidebar
+          run={workspaceRun}
+          theme={theme}
+          width={sidebarWidth}
+          sessionGroups={workspaceSessionGroups}
+          selectedSessionId={selectedSessionId}
+          selectedRunId={selectedRunId}
+          onSelectSession={handleSelectSession}
+          onSelectRun={handleSelectRun}
+          onCreateRun={handleCreateRun}
+          isCreatingRun={isCreatingLocalRun}
+        />
         <ResizeHandle
           ariaLabel="Resize left sidebar"
           className="hidden md:block"
@@ -249,8 +375,10 @@ export default function AgentWorkspacePage() {
             data-testid="agent-workspace-content-row"
           >
             <RunMainPanel
-              run={workspaceRun}
+              run={selectedWorkspaceRun}
               theme={theme}
+              emptySessionTitle={selectedSession?.title}
+              emptySessionAgentName={selectedSession?.agentName}
               activeTab={activeTab}
               onTabChange={setActiveTab}
               traceHeight={traceHeight}

@@ -23,8 +23,10 @@ import { TraceConsoleBar } from "./TraceConsoleBar";
 import { WorkspacePromptInput } from "./WorkspacePromptInput";
 
 type RunMainPanelProps = {
-  run: AgentWorkspaceRun;
+  run?: AgentWorkspaceRun;
   theme: WorkspaceTheme;
+  emptySessionTitle?: string;
+  emptySessionAgentName?: string;
   activeTab?: WorkspaceTab;
   onTabChange?: (tab: WorkspaceTab) => void;
   onBranchRun?: () => void;
@@ -48,6 +50,8 @@ const getMaxTraceHeight = () => {
 export function RunMainPanel({
   run,
   theme,
+  emptySessionTitle = "Default Session",
+  emptySessionAgentName = "agent",
   activeTab = "overview",
   onTabChange,
   onBranchRun,
@@ -119,6 +123,44 @@ export function RunMainPanel({
   const consoleHeight = traceCollapsed
     ? COLLAPSED_TRACE_HEIGHT
     : clampResizableValue(traceHeight, MIN_TRACE_HEIGHT, getMaxTraceHeight());
+
+  if (!run) {
+    return (
+      <main
+        className="flex min-h-0 min-w-0 flex-1 flex-col"
+        data-testid="empty-workspace-session"
+        style={{ backgroundColor: theme.pageBg }}
+      >
+        <div className="flex min-h-0 flex-1 items-center justify-center px-6">
+          <div className="max-w-[520px] text-center">
+            <p
+              className="text-[11px] font-semibold uppercase tracking-[0.12em]"
+              style={{ color: theme.textTertiary }}
+            >
+              Local session
+            </p>
+            <h2
+              className="mt-2 text-2xl font-semibold"
+              style={{ color: theme.textPrimary }}
+            >
+              {emptySessionTitle}
+            </h2>
+            <p className="mt-3 text-sm" style={{ color: theme.textSecondary }}>
+              Start with a prompt. This workspace session is local until the
+              first execution binds it to a workspace run.
+            </p>
+          </div>
+        </div>
+        <div className="h-[128px] shrink-0">
+          <WorkspacePromptInput
+            agentName={emptySessionAgentName}
+            run={run}
+            theme={theme}
+          />
+        </div>
+      </main>
+    );
+  }
 
   return (
     <main

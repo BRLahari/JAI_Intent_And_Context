@@ -1,4 +1,9 @@
-export type RunStatus = "RUNNING" | "PENDING" | "COMPLETED" | "FAILED" | "BLOCKED";
+export type RunStatus =
+  | "RUNNING"
+  | "PENDING"
+  | "COMPLETED"
+  | "FAILED"
+  | "BLOCKED";
 
 export type RunFilter = "all" | "active" | "pending" | "failed";
 
@@ -10,14 +15,37 @@ export type RunListItem = {
   timeLabel: string;
 };
 
+export type WorkspaceSessionGroupLabel = "PINNED" | "TODAY" | "EARLIER";
+
+export type WorkspaceSidebarSessionItem = {
+  id: string;
+  title: string;
+  agentName: string;
+  timeLabel: string;
+  status: RunStatus;
+  runId?: string;
+  isLocalShell?: boolean;
+};
+
+export type WorkspaceSessionGroup = {
+  label: WorkspaceSessionGroupLabel;
+  sessions: WorkspaceSidebarSessionItem[];
+};
+
 export type RunGroup = {
-  label: "PINNED" | "TODAY" | "EARLIER";
+  label: WorkspaceSessionGroupLabel;
   runs: RunListItem[];
 };
 
 export type StepStatus = "DONE" | "ACTIVE" | "PENDING" | "BLOCKED";
 
-export type WorkspaceTab = "overview" | "guardrails" | "evidence" | "trace" | "memory" | "ops";
+export type WorkspaceTab =
+  | "overview"
+  | "guardrails"
+  | "evidence"
+  | "trace"
+  | "memory"
+  | "ops";
 
 export type TraceTab = "timeline" | "raw" | "guardrails" | "retries";
 
@@ -111,8 +139,6 @@ export type TraceState = {
   segments: TraceSegment[];
 };
 
-
-
 export type GuardrailCheck = {
   id: string;
   name: string;
@@ -169,9 +195,22 @@ export type LatencySample = {
   p95Ms: number;
 };
 
-export type GuardrailFeedItem = { id: string; timestamp: string; message: string };
-export type EvidenceSummaryMetric = { id: string; label: string; value: string };
-export type FreshnessMetric = { id: string; label: string; valueLabel: string; valueHours: number };
+export type GuardrailFeedItem = {
+  id: string;
+  timestamp: string;
+  message: string;
+};
+export type EvidenceSummaryMetric = {
+  id: string;
+  label: string;
+  value: string;
+};
+export type FreshnessMetric = {
+  id: string;
+  label: string;
+  valueLabel: string;
+  valueHours: number;
+};
 export type TraceTimelineItem = {
   id: string;
   tone: "green" | "blue" | "amber";
@@ -179,8 +218,18 @@ export type TraceTimelineItem = {
   title: string;
   detail: string;
 };
-export type KeyValueItem = { id: string; label: string; value: string; tone?: "default" | "success" | "warning" };
-export type OpsSignal = { id: string; label: string; value: string; tone?: "default" | "success" | "warning" };
+export type KeyValueItem = {
+  id: string;
+  label: string;
+  value: string;
+  tone?: "default" | "success" | "warning";
+};
+export type OpsSignal = {
+  id: string;
+  label: string;
+  value: string;
+  tone?: "default" | "success" | "warning";
+};
 
 export type RunDisplayInfo = {
   environmentChipText?: string;
