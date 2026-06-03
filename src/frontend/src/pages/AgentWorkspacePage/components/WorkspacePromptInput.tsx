@@ -1,13 +1,13 @@
 import { type FormEvent, type KeyboardEvent, useMemo, useState } from "react";
-import type { AgentWorkspaceRun } from "../types";
 import type { WorkspaceTheme } from "../theme";
+import type { AgentWorkspaceRun } from "../types";
 
 type WorkspacePromptInputProps = {
   theme: WorkspaceTheme;
   run?: AgentWorkspaceRun;
   agentName?: string;
   evidenceScopeLabel?: string;
-  onSubmitPrompt?: (prompt: string) => void;
+  onSubmitPrompt?: (prompt: string) => boolean | Promise<boolean>;
   onAttach?: () => void;
   onSelectEvidenceScope?: () => void;
   onSelectAgent?: () => void;
@@ -35,11 +35,14 @@ export function WorkspacePromptInput({
     [agentName, run?.agentName],
   );
 
-  const handleSubmit = (event?: FormEvent) => {
+  const handleSubmit = async (event?: FormEvent) => {
     event?.preventDefault();
 
     if (onSubmitPrompt) {
-      onSubmitPrompt(prompt);
+      const shouldClearPrompt = await onSubmitPrompt(prompt);
+      if (shouldClearPrompt) {
+        setPrompt("");
+      }
       return;
     }
 

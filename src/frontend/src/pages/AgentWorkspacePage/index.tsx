@@ -135,6 +135,7 @@ export default function AgentWorkspacePage() {
   const dragCleanupRef = useRef<(() => void) | null>(null);
   const createRunGuardRef = useRef(false);
   const createRunGuardTimeoutRef = useRef<number | undefined>(undefined);
+  const pendingPromotionSessionIdsRef = useRef(new Set<string>());
   // TODO: derive workspaceRun from flow execution/session data.
   // TODO: wire to backend run stream.
   const requestRef = useRef(0);
@@ -418,20 +419,26 @@ export default function AgentWorkspacePage() {
     async (prompt: string) => {
       const trimmedPrompt = prompt.trim();
       if (!trimmedPrompt || !id || !selectedSession) {
-        return;
+        return false;
       }
 
       if (selectedSession.runId) {
         setSelectedRunId(selectedSession.runId);
         // TODO: continue the existing message flow for this persisted workspace_run.
-        return;
+        return false;
       }
 
+      const promotingSession = selectedSession;
+      if (pendingPromotionSessionIdsRef.current.has(promotingSession.id)) {
+        return false;
+      }
+
+      pendingPromotionSessionIdsRef.current.add(promotingSession.id);
       try {
         const response = await createWorkspaceRun({
           flowId: id,
-          sessionId: selectedSession.id,
-          title: selectedSession.title,
+          sessionId: promotingSession.id,
+          title: promotingSession.title,
           // The first prompt is sent with create-run so backend persistence can bind
           // the local shell and initial message to the same workspace_run atomically.
           initialMessage: trimmedPrompt,
@@ -441,7 +448,7 @@ export default function AgentWorkspacePage() {
         // workspace_run sessions only on the first execution/message promotion.
         syncWorkspaceSessions((currentSessions) =>
           currentSessions.map((session) =>
-            session.id === selectedSession.id
+            session.id === promotingSession.id
               ? {
                   ...session,
                   runId: response.id,
@@ -455,11 +462,28 @@ export default function AgentWorkspacePage() {
           ),
         );
         setSelectedRunId(response.id);
+        return true;
       } catch (error) {
+        syncWorkspaceSessions((currentSessions) =>
+          currentSessions.map((session) =>
+            session.id === promotingSession.id
+              ? {
+                  ...session,
+                  runId: undefined,
+                  isLocalShell: true,
+                }
+              : session,
+          ),
+        );
+        setSelectedSessionId(promotingSession.id);
+        setSelectedRunId(undefined);
         setErrorData({
           title: "Unable to start workspace run",
           list: [error instanceof Error ? error.message : "Try again."],
         });
+        return false;
+      } finally {
+        pendingPromotionSessionIdsRef.current.delete(promotingSession.id);
       }
     },
     [
