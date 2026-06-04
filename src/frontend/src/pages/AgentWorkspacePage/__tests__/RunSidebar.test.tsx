@@ -128,30 +128,41 @@ describe("RunSidebar", () => {
     }
   });
 
-  it("focuses the search input when Cmd+K is pressed", () => {
+  it("forwards searchInputRef to the actual search input", () => {
+    const searchInputRef = React.createRef<HTMLInputElement>();
+
     render(
-      <RunSidebar run={MOCK_AGENT_WORKSPACE_RUN} theme={workspaceLightTheme} />,
+      <RunSidebar
+        run={MOCK_AGENT_WORKSPACE_RUN}
+        theme={workspaceLightTheme}
+        searchInputRef={searchInputRef}
+      />,
     );
 
-    const input = screen.getByRole("textbox", { name: "Search runs, agents" });
-    expect(input).not.toHaveFocus();
-
-    fireEvent.keyDown(window, { key: "k", metaKey: true });
-
-    expect(input).toHaveFocus();
+    expect(searchInputRef.current).toBe(
+      screen.getByRole("textbox", { name: "Search runs, agents" }),
+    );
   });
 
-  it("focuses the search input when Ctrl+K is pressed", () => {
-    render(
-      <RunSidebar run={MOCK_AGENT_WORKSPACE_RUN} theme={workspaceLightTheme} />,
-    );
+  it("does not register a window keydown shortcut listener", () => {
+    const addEventListenerSpy = jest.spyOn(window, "addEventListener");
 
-    const input = screen.getByRole("textbox", { name: "Search runs, agents" });
-    expect(input).not.toHaveFocus();
+    try {
+      render(
+        <RunSidebar
+          run={MOCK_AGENT_WORKSPACE_RUN}
+          theme={workspaceLightTheme}
+        />,
+      );
 
-    fireEvent.keyDown(window, { key: "k", ctrlKey: true });
-
-    expect(input).toHaveFocus();
+      expect(
+        addEventListenerSpy.mock.calls.some(
+          ([eventName]) => eventName === "keydown",
+        ),
+      ).toBe(false);
+    } finally {
+      addEventListenerSpy.mockRestore();
+    }
   });
 
   it("search input and filter behavior remain functional", () => {
