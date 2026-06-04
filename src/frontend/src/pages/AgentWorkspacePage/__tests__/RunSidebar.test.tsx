@@ -482,6 +482,84 @@ describe("RunSidebar", () => {
     expect(screen.getByText("No matching sessions")).toBeInTheDocument();
   });
 
+  it("keeps Default Session first when local status filters exclude its pending status", () => {
+    render(
+      <RunSidebar
+        run={MOCK_AGENT_WORKSPACE_RUN}
+        theme={workspaceLightTheme}
+        sessionGroups={[
+          {
+            label: "TODAY",
+            sessions: [
+              {
+                id: "default-workspace-session",
+                title: "Default Session",
+                agentName: "finance_agent",
+                status: "PENDING",
+                timeLabel: "now",
+                isLocalShell: true,
+                isDefault: true,
+              },
+              {
+                id: "running-workspace-session",
+                title: "Running workspace session",
+                agentName: "ops_agent",
+                status: "RUNNING",
+                timeLabel: "1m ago",
+                isLocalShell: false,
+              },
+            ],
+          },
+        ]}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("tab", { name: "Active" }));
+
+    const sessionItems = screen.getAllByTestId("workspace-session-item");
+    expect(sessionItems).toHaveLength(2);
+    expect(sessionItems[0]).toHaveTextContent("Default Session");
+    expect(sessionItems[1]).toHaveTextContent("Running workspace session");
+    expect(screen.queryByText("No matching sessions")).not.toBeInTheDocument();
+  });
+
+  it("shows no matching sessions when search does not match the Default Session", () => {
+    render(
+      <RunSidebar
+        run={MOCK_AGENT_WORKSPACE_RUN}
+        theme={workspaceLightTheme}
+        sessionGroups={[
+          {
+            label: "TODAY",
+            sessions: [
+              {
+                id: "default-workspace-session",
+                title: "Default Session",
+                agentName: "finance_agent",
+                status: "PENDING",
+                timeLabel: "now",
+                isLocalShell: true,
+                isDefault: true,
+              },
+            ],
+          },
+        ]}
+      />,
+    );
+
+    fireEvent.change(
+      screen.getByRole("textbox", { name: "Search runs, agents" }),
+      {
+        target: { value: "invoice" },
+      },
+    );
+
+    expect(screen.getByText("No matching sessions")).toBeInTheDocument();
+    expect(
+      screen.queryByTestId("workspace-session-item"),
+    ).not.toBeInTheDocument();
+  });
+
   it("keeps Default Session visible and adds an empty note when it is the only session", () => {
     render(
       <RunSidebar
