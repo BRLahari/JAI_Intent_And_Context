@@ -1,0 +1,54 @@
+import type { UseQueryResult } from "@tanstack/react-query";
+import type { useQueryFunctionType } from "@/types/api";
+import { api } from "../../api";
+import { getURL } from "../../helpers/constants";
+import { UseRequestProcessor } from "../../services/request-processor";
+
+export interface WorkspaceEvidenceScopeItem {
+  scope: string;
+  tenantId?: string | null;
+  runCount: number;
+}
+
+export interface WorkspaceEvidenceScopesResponse {
+  items: WorkspaceEvidenceScopeItem[];
+}
+
+export interface GetWorkspaceEvidenceScopesParams {
+  flowId?: string | null;
+  tenantId?: string | null;
+}
+
+export const useGetWorkspaceEvidenceScopes: useQueryFunctionType<
+  GetWorkspaceEvidenceScopesParams,
+  WorkspaceEvidenceScopesResponse
+> = (params = {}, options?) => {
+  const { query } = UseRequestProcessor();
+
+  const getWorkspaceEvidenceScopesFn =
+    async (): Promise<WorkspaceEvidenceScopesResponse> => {
+      const response = await api.get<WorkspaceEvidenceScopesResponse>(
+        `${getURL("WORKSPACE")}/evidence-scopes`,
+        {
+          params: {
+            ...(params.flowId ? { flow_id: params.flowId } : {}),
+            ...(params.tenantId ? { tenant_id: params.tenantId } : {}),
+          },
+        },
+      );
+      return response.data;
+    };
+
+  const queryResult: UseQueryResult<WorkspaceEvidenceScopesResponse, Error> =
+    query(
+      ["useGetWorkspaceEvidenceScopes", params.flowId, params.tenantId],
+      getWorkspaceEvidenceScopesFn,
+      {
+        refetchOnWindowFocus: false,
+        ...options,
+        enabled: options?.enabled ?? true,
+      },
+    );
+
+  return queryResult;
+};

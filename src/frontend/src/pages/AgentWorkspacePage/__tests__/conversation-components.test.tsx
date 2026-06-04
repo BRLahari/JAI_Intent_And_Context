@@ -9,6 +9,7 @@ import { MOCK_AGENT_WORKSPACE_RUN } from "../constants";
 import { workspaceDarkTheme } from "../theme";
 
 const mockUploadWorkspaceRunAttachment = jest.fn();
+const mockUseGetWorkspaceEvidenceScopes = jest.fn();
 
 jest.mock(
   "@/controllers/API/queries/workspace/use-post-run-attachment",
@@ -16,6 +17,14 @@ jest.mock(
     usePostWorkspaceRunAttachment: () => ({
       mutate: mockUploadWorkspaceRunAttachment,
     }),
+  }),
+);
+
+jest.mock(
+  "@/controllers/API/queries/workspace/use-get-evidence-scopes",
+  () => ({
+    useGetWorkspaceEvidenceScopes: (...args: unknown[]) =>
+      mockUseGetWorkspaceEvidenceScopes(...args),
   }),
 );
 
@@ -358,6 +367,11 @@ describe("WorkspacePromptInput", () => {
         createdAt: "2026-01-03T12:00:00Z",
       });
     });
+    mockUseGetWorkspaceEvidenceScopes.mockReset();
+    mockUseGetWorkspaceEvidenceScopes.mockReturnValue({
+      data: { items: [] },
+      isLoading: false,
+    });
   });
 
   it("renders composer controls and supports interactions", () => {
@@ -404,6 +418,57 @@ describe("WorkspacePromptInput", () => {
     expect(
       screen.getByTestId("workspace-composer-centered-wrapper"),
     ).toBeInTheDocument();
+  });
+
+  it("opens evidence scope choices and submits the selected scope", () => {
+    const onSubmitPrompt = jest.fn();
+    mockUseGetWorkspaceEvidenceScopes.mockReturnValue({
+      data: {
+        items: [
+          { scope: "finance_curated", tenantId: "tenant-1", runCount: 2 },
+          { scope: "legal_review", tenantId: "tenant-1", runCount: 1 },
+        ],
+      },
+      isLoading: false,
+    });
+
+    render(
+      <WorkspacePromptInput
+        flowId="flow-1"
+        tenantId="tenant-1"
+        run={MOCK_AGENT_WORKSPACE_RUN}
+        theme={workspaceDarkTheme}
+        onSubmitPrompt={onSubmitPrompt}
+      />,
+    );
+
+    expect(mockUseGetWorkspaceEvidenceScopes).toHaveBeenCalledWith({
+      flowId: "flow-1",
+      tenantId: "tenant-1",
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: /finance_curated/i }));
+    expect(
+      screen.getByTestId("workspace-evidence-scope-popover"),
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("option", { name: /legal_review/i }));
+    expect(
+      screen.queryByTestId("workspace-evidence-scope-popover"),
+    ).not.toBeInTheDocument();
+
+    const textarea = screen.getByLabelText(
+      "Continue run prompt",
+    ) as HTMLTextAreaElement;
+    fireEvent.change(textarea, { target: { value: "Use legal docs" } });
+    fireEvent.click(screen.getByRole("button", { name: /send/i }));
+
+    expect(onSubmitPrompt).toHaveBeenCalledWith(
+      expect.objectContaining({
+        text: "Use legal docs",
+        evidenceScopeId: "legal_review",
+      }),
+    );
   });
 
   it("clears prompt and pending files only after a truthy submit result", async () => {

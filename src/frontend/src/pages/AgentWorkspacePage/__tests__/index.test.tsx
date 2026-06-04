@@ -33,6 +33,8 @@ const mockUseGetWorkspaceRunTraceSummary = jest.fn();
 const mockUseGetWorkspaceRunTrace = jest.fn();
 const mockUseGetWorkspaceRunMemory = jest.fn();
 const mockUseGetWorkspaceRunOps = jest.fn();
+const mockUseGetWorkspaceEvidenceScopes = jest.fn();
+const mockUploadWorkspaceRunAttachment = jest.fn();
 const mockRefetchWorkspaceRunGuardrails = jest.fn();
 const mockRefetchWorkspaceRunEvidence = jest.fn();
 const mockRefetchWorkspaceRunTraceSummary = jest.fn();
@@ -71,6 +73,23 @@ jest.mock("@/alerts/displayArea", () => () => <div>Alerts</div>);
 jest.mock("@/controllers/API/queries/config/use-get-config", () => ({
   useGetConfig: () => ({}),
 }));
+
+jest.mock(
+  "@/controllers/API/queries/workspace/use-get-evidence-scopes",
+  () => ({
+    useGetWorkspaceEvidenceScopes: (params: unknown, options?: unknown) =>
+      mockUseGetWorkspaceEvidenceScopes(params, options),
+  }),
+);
+
+jest.mock(
+  "@/controllers/API/queries/workspace/use-post-run-attachment",
+  () => ({
+    usePostWorkspaceRunAttachment: () => ({
+      mutate: mockUploadWorkspaceRunAttachment,
+    }),
+  }),
+);
 
 jest.mock("@/controllers/API/queries/flows/use-get-flow", () => ({
   useGetFlow: () => ({ mutateAsync: mockGetFlow }),
@@ -387,6 +406,10 @@ describe("AgentWorkspacePage", () => {
     mockRouteParams = { id: "flow-1" };
     mockGetCookie.mockReturnValue("existing-client-id");
     mockGetFlow.mockResolvedValue(publicFlow);
+    mockUseGetWorkspaceEvidenceScopes.mockReturnValue({
+      data: { items: [] },
+      isLoading: false,
+    });
     mockCreateOwnerPrivateWorkspaceRun.mockImplementation(() => {
       throw new Error(
         "AgentWorkspacePage must not use owner/private workspace run creation.",
@@ -1984,6 +2007,8 @@ describe("AgentWorkspacePage", () => {
       expect(mockSendWorkspaceRunMessage).toHaveBeenCalledWith({
         runId: "run-created-1",
         text: "Follow-up prompt",
+        files: [],
+        evidenceScopeId: "finance_curated",
       });
     });
     expect(mockCreateSharedWorkspaceRun).toHaveBeenCalledTimes(1);
@@ -2089,6 +2114,8 @@ describe("AgentWorkspacePage", () => {
       expect(mockSendWorkspaceRunMessage).toHaveBeenCalledWith({
         runId: "run-persisted-1",
         text: "Persisted follow-up prompt",
+        files: [],
+        evidenceScopeId: "finance_curated",
       });
     });
     expect(mockCreateSharedWorkspaceRun).not.toHaveBeenCalled();

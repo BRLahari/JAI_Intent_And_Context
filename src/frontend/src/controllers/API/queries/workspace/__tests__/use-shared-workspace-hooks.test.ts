@@ -56,6 +56,7 @@ jest.mock("@/controllers/API/services/request-processor", () => ({
 }));
 
 import { useDeleteSharedWorkspaceSession } from "../use-delete-shared-session";
+import { useGetWorkspaceEvidenceScopes } from "../use-get-evidence-scopes";
 import { useGetWorkspaceRunMessages } from "../use-get-run-messages";
 import { useGetSharedWorkspaceSessions } from "../use-get-shared-sessions";
 import { usePatchRenameSharedWorkspaceSession } from "../use-patch-rename-shared-session";
@@ -98,6 +99,38 @@ describe("shared workspace hooks", () => {
       "/api/v1/workspace/flows/source-flow-1/sessions",
     );
     expect(result).toEqual(sessions);
+  });
+
+  it("gets workspace evidence scopes with optional filters", async () => {
+    const scopes = {
+      items: [{ scope: "finance_curated", tenantId: "tenant-1", runCount: 3 }],
+    };
+    mockApiGet.mockResolvedValue({ data: scopes });
+
+    const query = useGetWorkspaceEvidenceScopes({
+      flowId: "flow-1",
+      tenantId: "tenant-1",
+    });
+    const result = await query.refetch();
+
+    expect(mockQuery).toHaveBeenCalledWith(
+      ["useGetWorkspaceEvidenceScopes", "flow-1", "tenant-1"],
+      expect.any(Function),
+      expect.objectContaining({
+        enabled: true,
+        refetchOnWindowFocus: false,
+      }),
+    );
+    expect(mockApiGet).toHaveBeenCalledWith(
+      "/api/v1/workspace/evidence-scopes",
+      {
+        params: {
+          flow_id: "flow-1",
+          tenant_id: "tenant-1",
+        },
+      },
+    );
+    expect(result).toEqual(scopes);
   });
 
   it("gets workspace run messages with pagination params", async () => {
@@ -239,12 +272,17 @@ describe("shared workspace hooks", () => {
     const result = await mutation.mutate({
       runId: "run-1",
       text: "Follow up",
-      files: [],
+      files: ["attachment-1"],
+      evidenceScopeId: "scope-1",
     });
 
     expect(mockApiPost).toHaveBeenCalledWith(
       "/api/v1/workspace/runs/run-1/messages",
-      { text: "Follow up" },
+      {
+        text: "Follow up",
+        files: ["attachment-1"],
+        evidenceScopeId: "scope-1",
+      },
     );
     expect(result).toEqual(createdMessage);
   });

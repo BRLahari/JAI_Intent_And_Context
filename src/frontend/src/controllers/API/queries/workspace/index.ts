@@ -1,4 +1,5 @@
 export * from "./use-delete-shared-session";
+export * from "./use-get-evidence-scopes";
 export * from "./use-get-run-detail";
 export * from "./use-get-run-evidence";
 export * from "./use-get-run-guardrails";

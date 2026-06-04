@@ -7,6 +7,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { useGetWorkspaceEvidenceScopes } from "@/controllers/API/queries/workspace/use-get-evidence-scopes";
 import { usePostWorkspaceRunAttachment } from "@/controllers/API/queries/workspace/use-post-run-attachment";
 import type { WorkspaceTheme } from "../theme";
 import type { AgentWorkspaceRun } from "../types";
@@ -34,6 +35,8 @@ type WorkspacePromptInputProps = {
   agentName?: string;
   purpose?: string;
   evidenceScopeLabel?: string;
+  flowId?: string | null;
+  tenantId?: string | null;
   onSubmitPrompt?: (
     payload: WorkspacePromptSubmitPayload,
   ) => boolean | Promise<boolean>;
@@ -49,6 +52,8 @@ export function WorkspacePromptInput({
   agentName,
   purpose,
   evidenceScopeLabel: evidenceScopeLabelProp,
+  flowId,
+  tenantId,
   onSubmitPrompt,
   onAttach,
   onSelectEvidenceScope,
@@ -62,11 +67,16 @@ export function WorkspacePromptInput({
     [],
   );
 
-  const defaultEvidenceScopeId = useMemo(
-    () =>
-      evidenceScopeLabelProp ?? run?.evidence.warehouse ?? "finance_curated",
-    [evidenceScopeLabelProp, run?.evidence.warehouse],
-  );
+  const defaultEvidenceScopeId = useMemo(() => {
+    const runEvidenceScope = run?.evidence.warehouse;
+    return (
+      evidenceScopeLabelProp ??
+      (runEvidenceScope && runEvidenceScope !== "—"
+        ? runEvidenceScope
+        : null) ??
+      "finance_curated"
+    );
+  }, [evidenceScopeLabelProp, run?.evidence.warehouse]);
   const defaultAgentName = useMemo(
     () => agentName ?? run?.agentName ?? "agent",
     [agentName, run?.agentName],
@@ -75,6 +85,10 @@ export function WorkspacePromptInput({
     defaultEvidenceScopeId,
   );
   const [selectedAgentName, setSelectedAgentName] = useState(defaultAgentName);
+  const [isEvidenceScopePopoverOpen, setIsEvidenceScopePopoverOpen] =
+    useState(false);
+  const { data: evidenceScopesData, isLoading: isLoadingEvidenceScopes } =
+    useGetWorkspaceEvidenceScopes({ flowId, tenantId });
   const resolvedRunId = runIdProp ?? run?.id;
   const isAttachDisabled = !resolvedRunId;
   const attachUnavailableTitle =
@@ -82,6 +96,21 @@ export function WorkspacePromptInput({
   const attachButtonTitle = isAttachDisabled
     ? attachUnavailableTitle
     : "Attach files to this workspace run";
+  const evidenceScopes = useMemo(() => {
+    const scopes = evidenceScopesData?.items ?? [];
+    if (scopes.some((item) => item.scope === selectedEvidenceScopeId)) {
+      return scopes;
+    }
+
+    return [
+      {
+        scope: selectedEvidenceScopeId,
+        tenantId: tenantId ?? null,
+        runCount: 0,
+      },
+      ...scopes,
+    ];
+  }, [evidenceScopesData?.items, selectedEvidenceScopeId, tenantId]);
 
   useEffect(() => {
     setSelectedEvidenceScopeId(defaultEvidenceScopeId);
@@ -191,14 +220,16 @@ export function WorkspacePromptInput({
   };
 
   const handleSelectEvidenceScopeClick = () => {
-    setSelectedEvidenceScopeId(defaultEvidenceScopeId);
+    setIsEvidenceScopePopoverOpen((isOpen) => !isOpen);
 
     if (onSelectEvidenceScope) {
       onSelectEvidenceScope();
-      return;
     }
+  };
 
-    // TODO: wire evidence scope picker workflow.
+  const handleSelectEvidenceScope = (scope: string) => {
+    setSelectedEvidenceScopeId(scope);
+    setIsEvidenceScopePopoverOpen(false);
   };
 
   const handleSelectAgentClick = () => {
@@ -274,18 +305,62 @@ export function WorkspacePromptInput({
                   {attachUnavailableTitle}
                 </span>
               ) : null}
-              <button
-                className="rounded-[8px] border px-3 py-1.5 text-[12px]"
-                style={{
-                  borderColor: theme.panelBorder,
-                  backgroundColor: theme.surfaceMuted,
-                  color: theme.textSecondary,
-                }}
-                type="button"
-                onClick={handleSelectEvidenceScopeClick}
-              >
-                ⊞ {selectedEvidenceScopeId}
-              </button>
+              <div className="relative shrink-0">
+                <button
+                  aria-expanded={isEvidenceScopePopoverOpen}
+                  aria-haspopup="listbox"
+                  className="rounded-[8px] border px-3 py-1.5 text-[12px]"
+                  style={{
+                    borderColor: theme.panelBorder,
+                    backgroundColor: theme.surfaceMuted,
+                    color: theme.textSecondary,
+                  }}
+                  type="button"
+                  onClick={handleSelectEvidenceScopeClick}
+                >
+                  ⊞ {selectedEvidenceScopeId}
+                </button>
+                {isEvidenceScopePopoverOpen ? (
+                  <div
+                    className="absolute bottom-full left-0 z-20 mb-2 max-h-48 min-w-56 overflow-y-auto rounded-[10px] border p-1 shadow-lg"
+                    data-testid="workspace-evidence-scope-popover"
+                    role="listbox"
+                    style={{
+                      borderColor: theme.panelBorder,
+                      backgroundColor: theme.surface,
+                      color: theme.textSecondary,
+                    }}
+                  >
+                    {isLoadingEvidenceScopes ? (
+                      <div className="px-3 py-2 text-[12px]">
+                        Loading scopes…
+                      </div>
+                    ) : null}
+                    {evidenceScopes.map((scope) => (
+                      <button
+                        key={`${scope.scope}-${scope.tenantId ?? "global"}`}
+                        aria-selected={scope.scope === selectedEvidenceScopeId}
+                        className="flex w-full items-center justify-between gap-3 rounded-[8px] px-3 py-2 text-left text-[12px]"
+                        role="option"
+                        style={{
+                          backgroundColor:
+                            scope.scope === selectedEvidenceScopeId
+                              ? theme.surfaceMuted
+                              : "transparent",
+                          color: theme.textSecondary,
+                        }}
+                        type="button"
+                        onClick={() => handleSelectEvidenceScope(scope.scope)}
+                      >
+                        <span className="font-medium">{scope.scope}</span>
+                        <span style={{ color: theme.textTertiary }}>
+                          {scope.runCount} runs
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                ) : null}
+              </div>
               <button
                 className="rounded-[8px] border px-3 py-1.5 text-[12px]"
                 style={{

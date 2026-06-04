@@ -1632,6 +1632,8 @@ export default function AgentWorkspacePage() {
           const response = await sendWorkspaceRunMessage({
             runId: selectedSession.runId,
             text: trimmedPrompt,
+            files: payload.files.map((file) => file.id),
+            evidenceScopeId: payload.evidenceScopeId,
           });
           setSelectedRunId(
             response.executionMetadata?.runId ?? selectedSession.runId,
@@ -1668,6 +1670,8 @@ export default function AgentWorkspacePage() {
           title: promotingSession.title,
           // The first prompt is sent with create-run so backend persistence can bind
           // the local shell and initial message to the same workspace_run.
+          // create-run currently has no evidenceScopeId field, so the first
+          // prompt must not send it until the backend schema expands.
           initialMessage: trimmedPrompt,
         };
         const response = await createSharedWorkspaceRun({
@@ -1836,6 +1840,7 @@ export default function AgentWorkspacePage() {
           >
             <RunMainPanel
               run={selectedWorkspaceRun}
+              flowId={id}
               isLoadingRun={!!selectedRunId && isWorkspaceRunDetailLoading}
               messages={mainPanelData.messages.data}
               isLoadingMessages={mainPanelData.messages.loading}
