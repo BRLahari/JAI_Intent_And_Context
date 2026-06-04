@@ -82,6 +82,27 @@ const isMacLikePlatform = () =>
   typeof navigator !== "undefined" &&
   /Mac|iPhone|iPad|iPod/i.test(navigator.platform);
 
+const isUnsafeShortcutTarget = (target: EventTarget | null) => {
+  if (!(target instanceof Element)) {
+    return false;
+  }
+
+  const tagName = target.tagName.toLowerCase();
+  if (tagName === "input" || tagName === "textarea" || tagName === "select") {
+    return true;
+  }
+
+  let element: Element | null = target;
+  while (element) {
+    if (element instanceof HTMLElement && element.isContentEditable) {
+      return true;
+    }
+    element = element.parentElement;
+  }
+
+  return false;
+};
+
 export function RunSidebar({
   run,
   theme,
@@ -189,10 +210,23 @@ export function RunSidebar({
 
   useEffect(() => {
     const focusSearchInput = (event: KeyboardEvent) => {
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
-        event.preventDefault();
-        internalSearchInputRef.current?.focus();
+      const isMacPlatform = isMacLikePlatform();
+      const hasPreferredModifier = isMacPlatform
+        ? event.metaKey
+        : event.metaKey || event.ctrlKey;
+
+      if (
+        event.key.toLowerCase() !== "k" ||
+        !hasPreferredModifier ||
+        event.altKey ||
+        event.shiftKey ||
+        isUnsafeShortcutTarget(event.target)
+      ) {
+        return;
       }
+
+      event.preventDefault();
+      internalSearchInputRef.current?.focus();
     };
 
     window.addEventListener("keydown", focusSearchInput);
@@ -637,7 +671,7 @@ export function RunSidebar({
                 }}
                 type="button"
               >
-                {isLoadingMoreSessions ? "Loading..." : "Load more"}
+                {isLoadingMoreSessions ? "Loading more..." : "Load more"}
               </button>
             ) : null}
             {hasOnlyDefaultSession && !hasActiveSessionSearchOrFilter ? (
