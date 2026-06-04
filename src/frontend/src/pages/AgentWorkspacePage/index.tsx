@@ -182,6 +182,35 @@ const buildInitialWorkspaceSessions = (
   return orderWorkspaceSessionsWithDefaultFirst(sessions);
 };
 
+const reconcileWorkspaceSessionsWithSharedSessions = (
+  currentSessions: WorkspaceSidebarSessionItem[],
+  persistedSharedSessions: WorkspaceSidebarSessionItem[],
+  agentName: string,
+  pendingPromotionSessionIds: Set<string>,
+): WorkspaceSidebarSessionItem[] => {
+  const persistedSessionIds = new Set(
+    persistedSharedSessions.map((session) => session.id),
+  );
+  const sourceOfTruthSessions = buildInitialWorkspaceSessions(
+    persistedSharedSessions,
+    agentName,
+  );
+  const sourceOfTruthSessionIds = new Set(
+    sourceOfTruthSessions.map((session) => session.id),
+  );
+  const preservedLocalShells = currentSessions.filter(
+    (session) =>
+      (session.isLocalShell || pendingPromotionSessionIds.has(session.id)) &&
+      !persistedSessionIds.has(session.id) &&
+      !sourceOfTruthSessionIds.has(session.id),
+  );
+
+  return orderWorkspaceSessionsWithDefaultFirst([
+    ...sourceOfTruthSessions,
+    ...preservedLocalShells,
+  ]);
+};
+
 const asRecord = (value: unknown): Record<string, unknown> =>
   typeof value === "object" && value !== null
     ? (value as Record<string, unknown>)
@@ -539,6 +568,8 @@ export default function AgentWorkspacePage() {
   const createRunGuardRef = useRef(false);
   const createRunGuardTimeoutRef = useRef<number | undefined>(undefined);
   const pendingPromotionSessionIdsRef = useRef(new Set<string>());
+  const selectedSessionIdRef = useRef<string | undefined>(undefined);
+  const workspaceAgentNameRef = useRef("agent");
   const loadedRunDetailIdsRef = useRef(new Set<string>());
   const { data: workspaceRunDetail, isLoading: isWorkspaceRunDetailLoading } =
     useGetWorkspaceRunDetail(
@@ -558,6 +589,10 @@ export default function AgentWorkspacePage() {
     };
   }, [sidebarSearchQuery]);
 
+  useEffect(() => {
+    selectedSessionIdRef.current = selectedSessionId;
+  }, [selectedSessionId]);
+
   const syncWorkspaceSessions = useCallback(
     (
       updater: (
@@ -565,6 +600,52 @@ export default function AgentWorkspacePage() {
       ) => WorkspaceSidebarSessionItem[],
     ) => {
       setWorkspaceSessions((currentSessions) => updater(currentSessions));
+    },
+    [],
+  );
+
+  const reconcilePersistedSharedSessions = useCallback(
+    (persistedSharedSessions: WorkspaceSidebarSessionItem[]) => {
+      setWorkspaceSessions((currentSessions) => {
+        const reconciledSessions = reconcileWorkspaceSessionsWithSharedSessions(
+          currentSessions,
+          persistedSharedSessions,
+          workspaceAgentNameRef.current,
+          pendingPromotionSessionIdsRef.current,
+        );
+        const selectedId = selectedSessionIdRef.current;
+
+        if (selectedId) {
+          const selectedSessionStillExists = reconciledSessions.some(
+            (session) => session.id === selectedId,
+          );
+          const currentSelectedSession = currentSessions.find(
+            (session) => session.id === selectedId,
+          );
+          const shouldResetSelectedSession =
+            !selectedSessionStillExists &&
+            !currentSelectedSession?.isLocalShell &&
+            !pendingPromotionSessionIdsRef.current.has(selectedId);
+
+          if (shouldResetSelectedSession) {
+            const defaultSession = reconciledSessions.find(
+              isDefaultWorkspaceSession,
+            );
+            setSelectedSessionId(defaultSession?.id);
+            setSelectedRunId(defaultSession?.runId);
+          }
+        } else {
+          const defaultSession = reconciledSessions.find(
+            isDefaultWorkspaceSession,
+          );
+          if (defaultSession) {
+            setSelectedSessionId(defaultSession.id);
+            setSelectedRunId(defaultSession.runId);
+          }
+        }
+
+        return reconciledSessions;
+      });
     },
     [],
   );
@@ -620,6 +701,54 @@ export default function AgentWorkspacePage() {
     },
     [selectedSession, syncWorkspaceSessions],
   );
+
+  useEffect(() => {
+    if (sharedPersistenceMode !== "available" || !id) {
+      return;
+    }
+
+    let cancelled = false;
+
+    const refetchSharedWorkspaceSessions = async () => {
+      try {
+        const sharedSessionsResult = await getSharedWorkspaceSessions();
+        if (cancelled) {
+          return;
+        }
+
+        const persistedSharedSessions =
+          sharedSessionsResult.data?.items.map(mapSharedWorkspaceSession) ?? [];
+        reconcilePersistedSharedSessions(persistedSharedSessions);
+      } catch (error) {
+        if (cancelled) {
+          return;
+        }
+
+        if (isSharedWorkspaceIdentityGateError(error)) {
+          setSharedPersistenceMode("unavailable");
+        } else {
+          setErrorData({
+            title: "Unable to refresh workspace sessions",
+            list: [error instanceof Error ? error.message : "Try again."],
+          });
+        }
+      }
+    };
+
+    void refetchSharedWorkspaceSessions();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    sharedPersistenceMode,
+    debouncedSidebarSearchQuery,
+    sidebarFilter,
+    id,
+    getSharedWorkspaceSessions,
+    reconcilePersistedSharedSessions,
+    setErrorData,
+  ]);
 
   useEffect(() => {
     setWorkspaceSessionGroups(buildWorkspaceSessionGroups(workspaceSessions));
@@ -763,6 +892,7 @@ export default function AgentWorkspacePage() {
           return navigate("/");
         if (mounted && requestRef.current === requestId) {
           setCurrentFlow(flow);
+          workspaceAgentNameRef.current = flow.name;
           document.title = `${flow.name} · Agent Workspace`;
 
           syncWorkspaceSessions((currentSessions) => {
@@ -785,18 +915,7 @@ export default function AgentWorkspacePage() {
 
             if (mounted && requestRef.current === requestId) {
               setSharedPersistenceMode("available");
-              const initialSessions = buildInitialWorkspaceSessions(
-                persistedSharedSessions,
-                flow.name,
-              );
-              const initialSession = initialSessions.find(
-                isDefaultWorkspaceSession,
-              );
-              if (initialSession) {
-                setSelectedSessionId(initialSession.id);
-                setSelectedRunId(initialSession.runId);
-                setWorkspaceSessions(initialSessions);
-              }
+              reconcilePersistedSharedSessions(persistedSharedSessions);
             }
           } catch (error) {
             // Shared session persistence requires a real authenticated identity.
@@ -1166,6 +1285,7 @@ export default function AgentWorkspacePage() {
           onDeleteSession={handleDeleteSession}
           onCreateRun={handleCreateRun}
           isCreatingRun={isCreatingLocalRun}
+          useExternalSessionFiltering={sharedPersistenceMode === "available"}
           onSearchChange={setSidebarSearchQuery}
           onFilterChange={setSidebarFilter}
         />
