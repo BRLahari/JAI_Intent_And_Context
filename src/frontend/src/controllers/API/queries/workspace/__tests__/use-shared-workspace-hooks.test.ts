@@ -60,6 +60,7 @@ import { useGetWorkspaceRunMessages } from "../use-get-run-messages";
 import { useGetSharedWorkspaceSessions } from "../use-get-shared-sessions";
 import { usePatchRenameSharedWorkspaceSession } from "../use-patch-rename-shared-session";
 import { usePostCreateSharedWorkspaceRun } from "../use-post-create-shared-run";
+import { usePostWorkspaceRunAttachment } from "../use-post-run-attachment";
 import { usePostWorkspaceRunMessage } from "../use-post-run-message";
 
 describe("shared workspace hooks", () => {
@@ -246,6 +247,46 @@ describe("shared workspace hooks", () => {
       { text: "Follow up" },
     );
     expect(result).toEqual(createdMessage);
+  });
+
+  it("posts workspace run attachments as multipart form data", async () => {
+    const createdAttachment = {
+      id: "attachment-1",
+      filename: "receipt.pdf",
+      mimeType: "application/pdf",
+      sizeBytes: 9,
+      createdAt: "2026-01-03T12:00:00Z",
+    };
+    const file = new File(["pdf-bytes"], "receipt.pdf", {
+      type: "application/pdf",
+    });
+    mockApiPost.mockResolvedValue({ data: createdAttachment });
+
+    const mutation = usePostWorkspaceRunAttachment();
+    const result = await mutation.mutate({
+      runId: "run-1",
+      file,
+      purpose: "receipt",
+      evidenceScopeId: "scope-1",
+    });
+
+    expect(mockApiPost).toHaveBeenCalledWith(
+      "/api/v1/workspace/runs/run-1/attachments",
+      expect.any(FormData),
+    );
+
+    const formData = mockApiPost.mock.calls[0][1] as FormData;
+    expect(formData.get("file")).toBe(file);
+    expect(formData.get("purpose")).toBe("receipt");
+    expect(formData.get("evidence_scope_id")).toBe("scope-1");
+    expect(formData.get("evidenceScopeId")).toBeNull();
+    expect(mockInvalidateQueries).toHaveBeenCalledWith({
+      queryKey: ["useGetWorkspaceRunDetail", "run-1"],
+    });
+    expect(mockInvalidateQueries).toHaveBeenCalledWith({
+      queryKey: ["useGetWorkspaceRunMessages", "run-1"],
+    });
+    expect(result).toEqual(createdAttachment);
   });
 
   it("patches shared workspace session names on the source flow", async () => {
