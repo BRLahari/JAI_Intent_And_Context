@@ -26,6 +26,7 @@ type RunSidebarProps = {
   onSelectRun?: (runId: string) => void;
   onCreateRun?: () => void;
   isCreatingRun?: boolean;
+  useExternalSessionFiltering?: boolean;
   onSearchChange?: (query: string) => void;
   onFilterChange?: (filter: RunFilter) => void;
   width?: number;
@@ -75,6 +76,7 @@ export function RunSidebar({
   onSelectRun,
   onCreateRun,
   isCreatingRun = false,
+  useExternalSessionFiltering = false,
   onSearchChange,
   onFilterChange,
   width,
@@ -92,6 +94,10 @@ export function RunSidebar({
   const groups = runGroups ?? MOCK_RUN_GROUPS;
 
   const filteredSessionGroups = useMemo(() => {
+    if (useExternalSessionFiltering) {
+      return sessionGroups ?? [];
+    }
+
     const normalizedQuery = query.trim().toLowerCase();
 
     return (sessionGroups ?? [])
@@ -109,7 +115,7 @@ export function RunSidebar({
         return { ...group, sessions };
       })
       .filter((group) => group.sessions.length > 0);
-  }, [activeFilter, query, sessionGroups]);
+  }, [activeFilter, query, sessionGroups, useExternalSessionFiltering]);
 
   useEffect(() => {
     if (
