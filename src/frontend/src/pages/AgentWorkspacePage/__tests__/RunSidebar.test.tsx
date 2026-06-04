@@ -248,6 +248,71 @@ describe("RunSidebar", () => {
     expect(screen.queryByText("Customer escalation")).not.toBeInTheDocument();
   });
 
+  it("shows Load more for paginated session groups and calls the load callback", () => {
+    const onLoadMoreSessions = jest.fn();
+
+    render(
+      <RunSidebar
+        run={MOCK_AGENT_WORKSPACE_RUN}
+        theme={workspaceLightTheme}
+        sessionGroups={[
+          {
+            label: "TODAY",
+            sessions: [
+              {
+                id: "shared-session-1",
+                title: "Shared session one",
+                agentName: "revenue_agent",
+                status: "RUNNING",
+                timeLabel: "now",
+              },
+            ],
+          },
+        ]}
+        hasMoreSessions
+        onLoadMoreSessions={onLoadMoreSessions}
+      />,
+    );
+
+    const loadMoreButton = screen.getByRole("button", { name: "Load more" });
+    expect(loadMoreButton).toBeInTheDocument();
+
+    fireEvent.click(loadMoreButton);
+
+    expect(onLoadMoreSessions).toHaveBeenCalledTimes(1);
+  });
+
+  it("disables Load more while additional sessions are loading", () => {
+    render(
+      <RunSidebar
+        run={MOCK_AGENT_WORKSPACE_RUN}
+        theme={workspaceLightTheme}
+        sessionGroups={[
+          {
+            label: "TODAY",
+            sessions: [
+              {
+                id: "shared-session-1",
+                title: "Shared session one",
+                agentName: "revenue_agent",
+                status: "RUNNING",
+                timeLabel: "now",
+              },
+            ],
+          },
+        ]}
+        hasMoreSessions
+        isLoadingMoreSessions
+        onLoadMoreSessions={jest.fn()}
+      />,
+    );
+
+    const loadMoreButton = screen.getByRole("button", {
+      name: "Loading more...",
+    });
+    expect(loadMoreButton).toBeDisabled();
+  });
+
   it("selects local sessions without invoking run selection when no run is bound", () => {
     const onSelectSession = jest.fn();
     const onSelectRun = jest.fn();
@@ -548,7 +613,9 @@ describe("RunSidebar", () => {
       />,
     );
 
-    const loadMoreButton = screen.getByRole("button", { name: "Loading..." });
+    const loadMoreButton = screen.getByRole("button", {
+      name: "Loading more...",
+    });
 
     expect(loadMoreButton).toBeDisabled();
     expect(loadMoreButton).toBeVisible();
