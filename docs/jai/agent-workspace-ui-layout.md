@@ -241,13 +241,10 @@ Deleting Default Session keeps the stable Default Session row locally in both mo
   - `tool-choice-layout-main`
   - `tool-choice-layout-compact`
 
-### Result card mock-data strategy
-- Added optional `mockResult` on `AgentWorkspaceRun` for UI-only result rendering.
-- Added static mock payload in `constants.ts` (headline, summary, insight, and Q2/Q3 comparison rows).
-- Added a new analyzed/result section in `ConversationThread`:
-  - short analysis narrative,
-  - simple CSS-only comparison bars (no chart library),
-  - no backend calls.
+### Runtime conversation data strategy
+- `ConversationThread` renders backend workspace run messages as the runtime conversation timeline.
+- Result-specific demo content belongs in test/story fixtures instead of `AgentWorkspaceRun` production data.
+- Empty runs fall back to the planning card when plan/tool-choice data is present.
 
 ### Prompt composer layout
 - `WorkspacePromptInput` now uses a centered inner wrapper matching conversation max-width (`max-w-[760px]`).

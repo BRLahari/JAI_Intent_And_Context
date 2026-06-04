@@ -2,6 +2,8 @@ import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 
+import type { WorkspaceRunMessageRead } from "@/controllers/API/queries/workspace/use-get-run-messages";
+
 import { RunHeader } from "../components/RunHeader";
 import { RunInspectorPanel } from "../components/RunInspectorPanel";
 import { RunMainPanel } from "../components/RunMainPanel";
@@ -34,10 +36,39 @@ const INSPECTOR_CONTENT_BY_TAB: Record<WorkspaceTab, RegExp> = {
 
 const CONVERSATION_USER_PROMPT =
   /Assess Q3 revenue risk by product line and draft leadership brief\./i;
-const CONVERSATION_AGENT_PROMPT =
-  /I'll run this in 7 steps and share evidence as I go\./i;
 const CONVERSATION_RESULT_SUMMARY =
   /Q3 revenue increased 8\.4% overall versus Q2/i;
+
+const RUN_MESSAGES: WorkspaceRunMessageRead[] = [
+  {
+    id: "message-user-q3-risk",
+    sessionId: "session-q3-revenue",
+    timestamp: "2026-01-03T12:03:00Z",
+    actor: "user",
+    sender: "user",
+    senderName: "You",
+    text: "Assess Q3 revenue risk by product line and draft leadership brief.",
+    files: [],
+    error: false,
+    edit: false,
+    category: "message",
+    contentBlocks: [],
+  },
+  {
+    id: "message-assistant-q3-risk",
+    sessionId: "session-q3-revenue",
+    timestamp: "2026-01-03T12:04:00Z",
+    actor: "assistant",
+    sender: "assistant",
+    senderName: MOCK_AGENT_WORKSPACE_RUN.agentName,
+    text: "Q3 revenue increased 8.4% overall versus Q2, led by Enterprise and Mid-Market growth.",
+    files: [],
+    error: false,
+    edit: false,
+    category: "answer",
+    contentBlocks: [],
+  },
+];
 
 function SynchronizedWorkspaceHarness() {
   const [activeTab, setActiveTab] = useState<WorkspaceTab>("overview");
@@ -50,6 +81,7 @@ function SynchronizedWorkspaceHarness() {
           onTabChange={setActiveTab}
           run={MOCK_AGENT_WORKSPACE_RUN}
           theme={workspaceDarkTheme}
+          messages={RUN_MESSAGES}
         />
       </section>
       <section aria-label="Inspector panel">
@@ -95,6 +127,7 @@ describe("Agent workspace header and tabs", () => {
         activeTab="overview"
         run={MOCK_AGENT_WORKSPACE_RUN}
         theme={workspaceDarkTheme}
+        messages={RUN_MESSAGES}
       />,
     );
 
@@ -103,8 +136,8 @@ describe("Agent workspace header and tabs", () => {
     }
 
     expect(screen.getByText(CONVERSATION_USER_PROMPT)).toBeInTheDocument();
-    expect(screen.getByText(CONVERSATION_AGENT_PROMPT)).toBeInTheDocument();
     expect(screen.getByText(CONVERSATION_RESULT_SUMMARY)).toBeInTheDocument();
+    expect(screen.getAllByTestId("workspace-message")).toHaveLength(2);
   });
 
   it.each([
@@ -121,15 +154,13 @@ describe("Agent workspace header and tabs", () => {
           activeTab={activeTab}
           run={MOCK_AGENT_WORKSPACE_RUN}
           theme={workspaceDarkTheme}
+          messages={RUN_MESSAGES}
         />,
       );
 
       expect(screen.getByText(placeholderText)).toBeInTheDocument();
       expect(
         screen.queryByText(CONVERSATION_USER_PROMPT),
-      ).not.toBeInTheDocument();
-      expect(
-        screen.queryByText(CONVERSATION_AGENT_PROMPT),
       ).not.toBeInTheDocument();
       expect(
         screen.queryByText(CONVERSATION_RESULT_SUMMARY),
