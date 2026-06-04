@@ -207,6 +207,27 @@ jobs:
         with:
           ref: ${{ inputs.ref }}
 
+      - name: Free disk space
+        run: |
+          echo "Before cleanup:"
+          df -h
+          docker system df || true
+
+          sudo rm -rf /usr/share/dotnet
+          sudo rm -rf /usr/local/lib/android
+          sudo rm -rf /opt/ghc
+          sudo rm -rf /opt/hostedtoolcache/CodeQL
+          sudo rm -rf "$AGENT_TOOLSDIRECTORY"
+
+          docker system df || true
+          docker buildx du || true
+          docker system prune -af || true
+          docker builder prune -af || true
+
+          echo "After cleanup:"
+          df -h
+          docker system df || true
+
       - name: Resolve build metadata
         id: meta
         shell: bash
@@ -270,14 +291,6 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
 
-      - name: Set up Node.js
-        if: ${{ inputs.release_type == 'main' || inputs.release_type == 'main-frontend' || inputs.release_type == 'main-all' }}
-        uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: src/frontend/package-lock.json
-
       - name: Install zstd
         if: ${{ inputs.no_export == false }}
         shell: bash
@@ -293,15 +306,6 @@ jobs:
           if docker image inspect "${{ steps.meta.outputs.image_full_name }}" >/dev/null 2>&1; then
             docker rmi -f "${{ steps.meta.outputs.image_full_name }}"
           fi
-
-      - name: Docker cleanup before build
-        shell: bash
-        run: |
-          set -Eeuo pipefail
-          docker system df || true
-          docker buildx du || true
-          docker system prune -af --volumes || true
-          docker buildx prune -af || true
 
       - name: Build Docker image
         shell: bash
