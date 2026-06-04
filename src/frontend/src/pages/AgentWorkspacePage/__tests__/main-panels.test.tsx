@@ -170,7 +170,6 @@ const panelCases: PanelCase[] = [
         theme={workspaceDarkTheme}
         data={{
           metrics: {
-            p50Ms: 210,
             p95Ms: 420,
             tokenCount: 1240,
             costUsd: 1.84,
