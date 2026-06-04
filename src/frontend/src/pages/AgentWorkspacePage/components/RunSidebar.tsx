@@ -107,15 +107,24 @@ export function RunSidebar({
     }
 
     const normalizedQuery = query.trim().toLowerCase();
+    const hasQuery = normalizedQuery.length > 0;
 
     return (sessionGroups ?? [])
       .map((group) => {
         const sessions = group.sessions.filter((item) => {
-          const filterMatch = shouldIncludeByFilter(item.status, activeFilter);
           const queryMatch =
-            normalizedQuery.length === 0 ||
+            !hasQuery ||
             item.title.toLowerCase().includes(normalizedQuery) ||
             item.agentName.toLowerCase().includes(normalizedQuery);
+
+          if (item.isDefault) {
+            // Default Session is a stable local shell/reset target. Keep it in
+            // local status-filtered views when the parent still provided it,
+            // but let active search hide it when the query does not match.
+            return queryMatch;
+          }
+
+          const filterMatch = shouldIncludeByFilter(item.status, activeFilter);
 
           return filterMatch && queryMatch;
         });
