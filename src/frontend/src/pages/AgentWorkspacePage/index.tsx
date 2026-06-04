@@ -515,7 +515,11 @@ export default function AgentWorkspacePage() {
     [sidebarFilter],
   );
   const limit = SHARED_WORKSPACE_SESSIONS_LIMIT;
-  const { refetch: getSharedWorkspaceSessions } = useGetSharedWorkspaceSessions(
+  const {
+    refetch: getSharedWorkspaceSessions,
+    isFetching: isFetchingSharedWorkspaceSessions,
+    error: sharedSessionsError,
+  } = useGetSharedWorkspaceSessions(
     {
       sourceFlowId: id ?? "",
       q: debouncedSidebarSearchQuery.trim() || undefined,
@@ -564,6 +568,12 @@ export default function AgentWorkspacePage() {
     max: MAX_TRACE_HEIGHT,
     storageKey: STORAGE_KEYS.traceHeight,
   });
+  const sharedSessionsErrorMessage =
+    sharedPersistenceMode === "unavailable"
+      ? null
+      : sharedSessionsError instanceof Error
+        ? sharedSessionsError.message
+        : null;
   const dragCleanupRef = useRef<(() => void) | null>(null);
   const createRunGuardRef = useRef(false);
   const createRunGuardTimeoutRef = useRef<number | undefined>(undefined);
@@ -1277,6 +1287,13 @@ export default function AgentWorkspacePage() {
           theme={theme}
           width={sidebarWidth}
           sessionGroups={workspaceSessionGroups}
+          isLoadingSessions={
+            sharedPersistenceMode === "unknown" ||
+            isFetchingSharedWorkspaceSessions
+          }
+          sessionsError={sharedSessionsErrorMessage}
+          onRetrySessions={() => void getSharedWorkspaceSessions()}
+          isLocalOnly={sharedPersistenceMode === "unavailable"}
           selectedSessionId={selectedSessionId}
           selectedRunId={selectedRunId}
           onSelectSession={handleSelectSession}
