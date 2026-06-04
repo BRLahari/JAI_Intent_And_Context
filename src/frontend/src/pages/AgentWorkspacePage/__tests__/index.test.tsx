@@ -19,11 +19,13 @@ const mockSendWorkspaceRunMessage = jest.fn();
 const mockRenameSharedWorkspaceSession = jest.fn();
 const mockDeleteSharedWorkspaceSession = jest.fn();
 const mockGetSharedWorkspaceSessions = jest.fn();
+const mockRefetchWorkspaceRunMessages = jest.fn();
 let mockSharedWorkspaceSessionsQueryState: {
   isFetching?: boolean;
   error?: Error | null;
 } = {};
 const mockUseGetWorkspaceRunDetail = jest.fn();
+const mockUseGetWorkspaceRunMessages = jest.fn();
 let mockRouteParams = { id: "flow-1" };
 const mockUsePostCreateOwnerPrivateWorkspaceRun: jest.Mock = jest.fn(() => ({
   mutateAsync: mockCreateOwnerPrivateWorkspaceRun,
@@ -69,6 +71,8 @@ jest.mock("@/controllers/API/queries/workspace", () => ({
     mockUseGetSharedWorkspaceSessions(params, options),
   useGetWorkspaceRunDetail: (params: unknown, options?: unknown) =>
     mockUseGetWorkspaceRunDetail(params, options),
+  useGetWorkspaceRunMessages: (params: unknown, options?: unknown) =>
+    mockUseGetWorkspaceRunMessages(params, options),
   usePatchRenameSharedWorkspaceSession: () => ({
     mutateAsync: mockRenameSharedWorkspaceSession,
   }),
@@ -339,6 +343,7 @@ describe("AgentWorkspacePage", () => {
     mockGetSharedWorkspaceSessions.mockResolvedValue({
       data: { items: [], nextCursor: null },
     });
+    mockRefetchWorkspaceRunMessages.mockResolvedValue({ data: { items: [] } });
     mockUseGetWorkspaceRunDetail.mockImplementation(
       (params: { runId?: string }, options?: { enabled?: boolean }) => ({
         data:
@@ -346,6 +351,17 @@ describe("AgentWorkspacePage", () => {
             ? buildWorkspaceRunDetail({ id: params.runId })
             : undefined,
         isLoading: false,
+      }),
+    );
+    mockUseGetWorkspaceRunMessages.mockImplementation(
+      (params: { runId?: string }, options?: { enabled?: boolean }) => ({
+        data:
+          params.runId && options?.enabled !== false
+            ? { items: [] }
+            : undefined,
+        isLoading: false,
+        error: null,
+        refetch: mockRefetchWorkspaceRunMessages,
       }),
     );
     mockGetInputsAndOutputs.mockReturnValue({
@@ -1528,6 +1544,17 @@ describe("AgentWorkspacePage", () => {
     );
     fireEvent.click(persistedSession);
 
+    await waitFor(() => {
+      expect(mockUseGetWorkspaceRunDetail).toHaveBeenCalledWith(
+        { runId: "run-persisted-1" },
+        { enabled: true, retry: false },
+      );
+      expect(mockUseGetWorkspaceRunMessages).toHaveBeenCalledWith(
+        { runId: "run-persisted-1", limit: 50, orderBy: "timestamp" },
+        { enabled: true, retry: false },
+      );
+    });
+
     fireEvent.change(
       screen.getByRole("textbox", { name: "Continue run prompt" }),
       { target: { value: "Persisted follow-up prompt" } },
@@ -1543,6 +1570,9 @@ describe("AgentWorkspacePage", () => {
     expect(mockCreateSharedWorkspaceRun).not.toHaveBeenCalled();
     expect(mockCreateOwnerPrivateWorkspaceRun).not.toHaveBeenCalled();
     expect(persistedSession).toHaveAttribute("data-run-id", "run-persisted-1");
+    await waitFor(() => {
+      expect(mockRefetchWorkspaceRunMessages).toHaveBeenCalled();
+    });
     expect(screen.getByText("Persisted follow-up prompt")).toBeInTheDocument();
   });
 

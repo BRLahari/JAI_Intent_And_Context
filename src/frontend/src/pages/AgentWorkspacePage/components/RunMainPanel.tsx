@@ -14,6 +14,7 @@ import {
   MIN_TRACE_HEIGHT,
 } from "../constants";
 import { clampResizableValue } from "../hooks/useResizablePanel";
+import type { WorkspaceRunMessageRead } from "@/controllers/API/queries/workspace/use-get-run-messages";
 import type { WorkspaceTheme } from "../theme";
 import type { AgentWorkspaceRun, WorkspaceTab } from "../types";
 import { ConversationThread } from "./ConversationThread";
@@ -27,6 +28,10 @@ type RunMainPanelProps = {
   run?: AgentWorkspaceRun;
   theme: WorkspaceTheme;
   isLoadingRun?: boolean;
+  messages?: WorkspaceRunMessageRead[];
+  isLoadingMessages?: boolean;
+  messagesError?: Error | null;
+  onRetryMessages?: () => void;
   emptySessionTitle?: string;
   emptySessionAgentName?: string;
   activeTab?: WorkspaceTab;

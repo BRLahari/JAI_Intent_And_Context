@@ -15,6 +15,7 @@ import {
   useDeleteSharedWorkspaceSession,
   useGetSharedWorkspaceSessions,
   useGetWorkspaceRunDetail,
+  useGetWorkspaceRunMessages,
   usePatchRenameSharedWorkspaceSession,
   usePostCreateSharedWorkspaceRun,
   usePostWorkspaceRunMessage,
@@ -628,6 +629,15 @@ export default function AgentWorkspacePage() {
       { runId: selectedRunId },
       { enabled: !!selectedRunId, retry: false },
     );
+  const {
+    data: workspaceRunMessages,
+    isLoading: isWorkspaceRunMessagesLoading,
+    error: workspaceRunMessagesError,
+    refetch: refetchWorkspaceRunMessages,
+  } = useGetWorkspaceRunMessages(
+    { runId: selectedRunId, limit: 50, orderBy: "timestamp" },
+    { enabled: !!selectedRunId, retry: false },
+  );
   // TODO: wire to backend run stream.
   const requestRef = useRef(0);
 
@@ -1279,6 +1289,7 @@ export default function AgentWorkspacePage() {
             response.executionMetadata?.runId ?? selectedSession.runId,
           );
           upsertWorkspaceRunFromMessage(response, selectedSession.runId);
+          await refetchWorkspaceRunMessages();
           return true;
         } catch (error) {
           setErrorData({
@@ -1361,6 +1372,7 @@ export default function AgentWorkspacePage() {
     [
       createSharedWorkspaceRun,
       sendWorkspaceRunMessage,
+      refetchWorkspaceRunMessages,
       upsertWorkspaceRunFromMessage,
       id,
       selectedSession,
@@ -1477,6 +1489,12 @@ export default function AgentWorkspacePage() {
             <RunMainPanel
               run={selectedWorkspaceRun}
               isLoadingRun={!!selectedRunId && isWorkspaceRunDetailLoading}
+              messages={workspaceRunMessages?.items ?? []}
+              isLoadingMessages={
+                !!selectedRunId && isWorkspaceRunMessagesLoading
+              }
+              messagesError={workspaceRunMessagesError}
+              onRetryMessages={() => refetchWorkspaceRunMessages()}
               theme={theme}
               emptySessionTitle={selectedSession?.title}
               emptySessionAgentName={selectedSession?.agentName}
