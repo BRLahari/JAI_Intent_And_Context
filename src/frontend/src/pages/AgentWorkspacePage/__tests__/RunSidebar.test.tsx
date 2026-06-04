@@ -397,6 +397,112 @@ describe("RunSidebar", () => {
     expect(onDeleteSession).toHaveBeenCalledWith("local-session-1");
   });
 
+  it("renders a load more button after sessions and invokes the callback", () => {
+    const onLoadMoreSessions = jest.fn();
+
+    render(
+      <RunSidebar
+        run={MOCK_AGENT_WORKSPACE_RUN}
+        theme={workspaceLightTheme}
+        sessionGroups={[
+          {
+            label: "TODAY",
+            sessions: [
+              {
+                id: "local-session-1",
+                title: "Local shell",
+                agentName: "finance_agent",
+                status: "PENDING",
+                timeLabel: "now",
+                isLocalShell: true,
+              },
+            ],
+          },
+        ]}
+        hasMoreSessions
+        onLoadMoreSessions={onLoadMoreSessions}
+      />,
+    );
+
+    const sessionList = screen.getByRole("list");
+    const loadMoreButton = screen.getByRole("button", { name: "Load more" });
+
+    expect(loadMoreButton).toBeVisible();
+    expect(sessionList.compareDocumentPosition(loadMoreButton)).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING,
+    );
+
+    fireEvent.click(loadMoreButton);
+
+    expect(onLoadMoreSessions).toHaveBeenCalledTimes(1);
+  });
+
+  it("disables load more while more sessions are loading", () => {
+    const onLoadMoreSessions = jest.fn();
+
+    render(
+      <RunSidebar
+        run={MOCK_AGENT_WORKSPACE_RUN}
+        theme={workspaceLightTheme}
+        sessionGroups={[
+          {
+            label: "TODAY",
+            sessions: [
+              {
+                id: "local-session-1",
+                title: "Local shell",
+                agentName: "finance_agent",
+                status: "PENDING",
+                timeLabel: "now",
+                isLocalShell: true,
+              },
+            ],
+          },
+        ]}
+        hasMoreSessions
+        isLoadingMoreSessions
+        onLoadMoreSessions={onLoadMoreSessions}
+      />,
+    );
+
+    const loadMoreButton = screen.getByRole("button", { name: "Loading..." });
+
+    expect(loadMoreButton).toBeDisabled();
+    expect(loadMoreButton).toBeVisible();
+
+    fireEvent.click(loadMoreButton);
+
+    expect(onLoadMoreSessions).not.toHaveBeenCalled();
+  });
+
+  it("does not render load more when there are no additional sessions", () => {
+    render(
+      <RunSidebar
+        run={MOCK_AGENT_WORKSPACE_RUN}
+        theme={workspaceLightTheme}
+        sessionGroups={[
+          {
+            label: "TODAY",
+            sessions: [
+              {
+                id: "local-session-1",
+                title: "Local shell",
+                agentName: "finance_agent",
+                status: "PENDING",
+                timeLabel: "now",
+                isLocalShell: true,
+              },
+            ],
+          },
+        ]}
+      />,
+    );
+
+    expect(
+      screen.queryByRole("button", { name: "Load more" }),
+    ).not.toBeInTheDocument();
+  });
+
   it("shows compact loading state for workspace sessions", () => {
     render(
       <RunSidebar
