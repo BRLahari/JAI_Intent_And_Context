@@ -662,8 +662,8 @@ export default function AgentWorkspacePage() {
         return;
       }
 
-      // Keep the sidebar shortcut local to safe page chrome so text-editing
-      // controls keep their native browser and typing behavior.
+      // Keep the parent-owned sidebar shortcut local to safe page chrome
+      // so text-editing controls keep their native browser and typing behavior.
       event.preventDefault();
       searchInputRef.current?.focus();
     };
