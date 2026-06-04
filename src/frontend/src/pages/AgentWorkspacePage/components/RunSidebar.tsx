@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { JaiLogo } from "@/components/jai/JaiLogo";
-import { CustomProfileIcon } from "@/customization/components/custom-profile-icon";
+import CustomAccountMenu from "@/customization/components/custom-AccountMenu";
 import { DEFAULT_SIDEBAR_WIDTH, MOCK_RUN_GROUPS } from "../constants";
 import type { WorkspaceTheme } from "../theme";
 import type {
@@ -532,27 +532,10 @@ export function RunSidebar({
             ))}
       </div>
       <div
-        className="flex h-[56px] items-center gap-2 border-t px-4"
+        className="flex h-[56px] items-center justify-end border-t px-4"
         style={{ borderColor: theme.panelBorder }}
       >
-        <CustomProfileIcon className="h-8 w-8 rounded-full object-cover" />
-        <div>
-          <p
-            className="text-[12px] font-semibold"
-            style={{ color: theme.textPrimary }}
-          >
-            Priya Menon
-          </p>
-          <p className="text-[11px]" style={{ color: theme.textSecondary }}>
-            acme · analyst
-          </p>
-        </div>
-        <span
-          className="ml-auto text-lg leading-none"
-          style={{ color: theme.textTertiary }}
-        >
-          ···
-        </span>
+        <CustomAccountMenu />
       </div>
     </aside>
   );
