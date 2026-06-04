@@ -15,7 +15,13 @@ import {
   useDeleteSharedWorkspaceSession,
   useGetSharedWorkspaceSessions,
   useGetWorkspaceRunDetail,
+  useGetWorkspaceRunEvidence,
+  useGetWorkspaceRunGuardrails,
+  useGetWorkspaceRunMemory,
   useGetWorkspaceRunMessages,
+  useGetWorkspaceRunOps,
+  useGetWorkspaceRunTrace,
+  useGetWorkspaceRunTraceSummary,
   usePatchRenameSharedWorkspaceSession,
   usePostCreateSharedWorkspaceRun,
   usePostWorkspaceRunMessage,
@@ -283,6 +289,98 @@ const formatRunTimestamp = (timestamp?: string | null) => {
     second: "2-digit",
   });
 };
+
+const asError = (error: unknown) => (error instanceof Error ? error : null);
+
+const asGuardrailsStatus = (
+  value: unknown,
+): AgentWorkspaceRun["guardrails"]["status"] => {
+  if (value === "warning" || value === "failed") {
+    return value;
+  }
+  return "pass";
+};
+
+const asEvidenceSourceType = (
+  value: unknown,
+): AgentWorkspaceRun["evidenceSources"][number]["type"] => {
+  if (
+    value === "query" ||
+    value === "document" ||
+    value === "api" ||
+    value === "table"
+  ) {
+    return value;
+  }
+  return "table";
+};
+
+const asTraceSegmentTone = (
+  value: unknown,
+): AgentWorkspaceRun["trace"]["segments"][number]["tone"] => {
+  if (
+    value === "blue" ||
+    value === "orange" ||
+    value === "red" ||
+    value === "green"
+  ) {
+    return value;
+  }
+  return "blue";
+};
+
+const asTraceEventLevel = (
+  value: unknown,
+): AgentWorkspaceRun["traceEvents"][number]["level"] => {
+  if (value === "warning" || value === "error") {
+    return value;
+  }
+  return "info";
+};
+
+const asMemoryScope = (
+  value: unknown,
+): AgentWorkspaceRun["memoryLedger"][number]["scope"] => {
+  if (value === "tenant" || value === "session") {
+    return value;
+  }
+  return "user";
+};
+
+const asOpsStatus = (
+  value: unknown,
+): AgentWorkspaceRun["opsEvalMetrics"][number]["status"] => {
+  if (value === "warning" || value === "failed") {
+    return value;
+  }
+  return "pass";
+};
+
+const mapRecordToEvidenceSource = (
+  source: Record<string, unknown>,
+  index: number,
+): AgentWorkspaceRun["evidenceSources"][number] => ({
+  id: asString(source.id, `evidence-source-${index}`),
+  name: asString(source.name ?? source.label, "Evidence source"),
+  type: asEvidenceSourceType(source.type),
+  freshness: asString(source.freshness, "—"),
+  confidence: asNumber(source.confidence, 0),
+  freshnessScore: asNumber(source.freshnessScore ?? source.freshness_score, 0),
+});
+
+const mapRecordToTraceEvent = (
+  event: Record<string, unknown>,
+  index: number,
+): AgentWorkspaceRun["traceEvents"][number] => ({
+  id: asString(event.id, `trace-event-${index}`),
+  timestamp: asString(event.timestamp ?? event.time, "—"),
+  laneId: asString(event.laneId ?? event.lane_id ?? event.lane, "trace"),
+  level: asTraceEventLevel(event.level ?? event.severity),
+  message: asString(
+    event.message ?? event.summary ?? event.title,
+    "Trace event",
+  ),
+});
 
 const buildWorkspaceRunShell = (
   runId: string,
@@ -624,15 +722,11 @@ export default function AgentWorkspacePage() {
   const selectedSessionIdRef = useRef<string | undefined>(undefined);
   const workspaceAgentNameRef = useRef("agent");
   const loadedRunDetailIdsRef = useRef(new Set<string>());
-  const {
-    data: workspaceRunDetail,
-    isLoading: isWorkspaceRunDetailLoading,
-    error: workspaceRunDetailError,
-    refetch: refetchWorkspaceRunDetail,
-  } = useGetWorkspaceRunDetail(
-    { runId: selectedRunId },
-    { enabled: !!selectedRunId, retry: false },
-  );
+  const { data: workspaceRunDetail, isLoading: isWorkspaceRunDetailLoading } =
+    useGetWorkspaceRunDetail(
+      { runId: selectedRunId },
+      { enabled: !!selectedRunId, retry: false },
+    );
   const {
     data: workspaceRunMessages,
     isLoading: isWorkspaceRunMessagesLoading,
@@ -640,6 +734,60 @@ export default function AgentWorkspacePage() {
     refetch: refetchWorkspaceRunMessages,
   } = useGetWorkspaceRunMessages(
     { runId: selectedRunId, limit: 50, orderBy: "timestamp" },
+    { enabled: !!selectedRunId, retry: false },
+  );
+  const {
+    data: workspaceRunGuardrails,
+    isLoading: isWorkspaceRunGuardrailsLoading,
+    error: workspaceRunGuardrailsError,
+    refetch: refetchWorkspaceRunGuardrails,
+  } = useGetWorkspaceRunGuardrails(
+    { runId: selectedRunId, activeTab },
+    { enabled: !!selectedRunId, retry: false },
+  );
+  const {
+    data: workspaceRunEvidence,
+    isLoading: isWorkspaceRunEvidenceLoading,
+    error: workspaceRunEvidenceError,
+    refetch: refetchWorkspaceRunEvidence,
+  } = useGetWorkspaceRunEvidence(
+    { runId: selectedRunId, activeTab },
+    { enabled: !!selectedRunId, retry: false },
+  );
+  const {
+    data: workspaceRunTraceSummary,
+    isLoading: isWorkspaceRunTraceSummaryLoading,
+    error: workspaceRunTraceSummaryError,
+    refetch: refetchWorkspaceRunTraceSummary,
+  } = useGetWorkspaceRunTraceSummary(
+    { runId: selectedRunId, activeTab },
+    { enabled: !!selectedRunId && activeTab === "trace", retry: false },
+  );
+  const {
+    data: workspaceRunTrace,
+    isLoading: isWorkspaceRunTraceLoading,
+    error: workspaceRunTraceError,
+    refetch: refetchWorkspaceRunTrace,
+  } = useGetWorkspaceRunTrace(
+    { runId: selectedRunId, activeTab },
+    { enabled: !!selectedRunId && activeTab === "trace", retry: false },
+  );
+  const {
+    data: workspaceRunMemory,
+    isLoading: isWorkspaceRunMemoryLoading,
+    error: workspaceRunMemoryError,
+    refetch: refetchWorkspaceRunMemory,
+  } = useGetWorkspaceRunMemory(
+    { runId: selectedRunId, activeTab },
+    { enabled: !!selectedRunId, retry: false },
+  );
+  const {
+    data: workspaceRunOps,
+    isLoading: isWorkspaceRunOpsLoading,
+    error: workspaceRunOpsError,
+    refetch: refetchWorkspaceRunOps,
+  } = useGetWorkspaceRunOps(
+    { runId: selectedRunId, activeTab },
     { enabled: !!selectedRunId, retry: false },
   );
   // TODO: wire to backend run stream.
@@ -883,10 +1031,170 @@ export default function AgentWorkspacePage() {
     selectedSession,
   );
   const workspaceRunForChrome = selectedWorkspaceRun ?? workspaceRunShell;
-  const workspaceRunPanelError =
-    workspaceRunDetailError instanceof Error ? workspaceRunDetailError : null;
-  const retryWorkspaceRunPanelData = () => {
-    void refetchWorkspaceRunDetail();
+  const mainPanelData = {
+    messages: {
+      data: workspaceRunMessages?.items ?? [],
+      loading: !!selectedRunId && isWorkspaceRunMessagesLoading,
+      error: asError(workspaceRunMessagesError),
+      retry: () => void refetchWorkspaceRunMessages(),
+    },
+    guardrails: {
+      data: workspaceRunGuardrails
+        ? {
+            guardrails: {
+              passed: asNumber(asRecord(workspaceRunGuardrails.summary).passed),
+              total: asNumber(
+                asRecord(workspaceRunGuardrails.summary).total,
+                workspaceRunGuardrails.checks.length,
+              ),
+              status: asGuardrailsStatus(
+                asRecord(workspaceRunGuardrails.summary).status,
+              ),
+            },
+            guardrailChecks: workspaceRunGuardrails.checks,
+            guardrailEvents: workspaceRunGuardrails.events,
+          }
+        : undefined,
+      loading: !!selectedRunId && isWorkspaceRunGuardrailsLoading,
+      error: asError(workspaceRunGuardrailsError),
+      retry: () => void refetchWorkspaceRunGuardrails(),
+    },
+    evidence: {
+      data: workspaceRunEvidence
+        ? {
+            evidence: {
+              warehouse: asString(
+                asRecord(workspaceRunEvidence.summary).warehouse,
+              ),
+              source: asString(asRecord(workspaceRunEvidence.summary).source),
+              freshness: asString(
+                workspaceRunEvidence.freshness ??
+                  asRecord(workspaceRunEvidence.summary).freshness,
+              ),
+              rowsScanned: asString(
+                asRecord(workspaceRunEvidence.summary).rowsScanned ??
+                  asRecord(workspaceRunEvidence.summary).rows_scanned,
+              ),
+              queryHash: asString(
+                asRecord(workspaceRunEvidence.summary).queryHash ??
+                  asRecord(workspaceRunEvidence.summary).query_hash,
+              ),
+            },
+            evidenceSources: (workspaceRunEvidence.evidenceSources.length > 0
+              ? workspaceRunEvidence.evidenceSources
+              : workspaceRunEvidence.sources
+            ).map((source, index) =>
+              mapRecordToEvidenceSource(asRecord(source), index),
+            ),
+          }
+        : undefined,
+      loading: !!selectedRunId && isWorkspaceRunEvidenceLoading,
+      error: asError(workspaceRunEvidenceError),
+      retry: () => void refetchWorkspaceRunEvidence(),
+    },
+    trace: {
+      data: workspaceRunTrace
+        ? {
+            trace: {
+              activeTab: selectedWorkspaceRun?.trace.activeTab ?? "timeline",
+              tabs: selectedWorkspaceRun?.trace.tabs ?? [
+                "timeline",
+                "raw",
+                "guardrails",
+                "retries",
+              ],
+              axisLabels: (workspaceRunTraceSummary?.timeline ?? [])
+                .map((item) =>
+                  asString(asRecord(item).time ?? asRecord(item).timestamp, ""),
+                )
+                .filter(Boolean),
+              lanes: workspaceRunTrace.lanes.map((lane, index) => ({
+                id: asString(asRecord(lane).id, `trace-lane-${index}`),
+                label: asString(asRecord(lane).label, "Trace"),
+              })),
+              segments: workspaceRunTrace.segments.map((segment, index) => ({
+                id: asString(asRecord(segment).id, `trace-segment-${index}`),
+                left: asNumber(asRecord(segment).left),
+                top: asNumber(asRecord(segment).top),
+                width: asNumber(asRecord(segment).width),
+                height: asNumber(asRecord(segment).height),
+                tone: asTraceSegmentTone(asRecord(segment).tone),
+              })),
+            },
+            traceEvents: (workspaceRunTrace.rawEvents.length > 0
+              ? workspaceRunTrace.rawEvents
+              : (workspaceRunTraceSummary?.timeline ?? [])
+            ).map((event, index) =>
+              mapRecordToTraceEvent(asRecord(event), index),
+            ),
+            latencySamples: selectedWorkspaceRun?.latencySamples ?? [],
+            metrics:
+              selectedWorkspaceRun?.metrics ?? workspaceRunForChrome.metrics,
+          }
+        : undefined,
+      loading:
+        !!selectedRunId &&
+        (isWorkspaceRunTraceLoading || isWorkspaceRunTraceSummaryLoading),
+      error: asError(workspaceRunTraceError ?? workspaceRunTraceSummaryError),
+      retry: () => {
+        void refetchWorkspaceRunTraceSummary();
+        void refetchWorkspaceRunTrace();
+      },
+    },
+    memory: {
+      data: workspaceRunMemory
+        ? {
+            memoryLedger: workspaceRunMemory.items.map((item, index) => {
+              const record = asRecord(item);
+              return {
+                id: asString(record.id, `memory-${index}`),
+                scope: asMemoryScope(record.scope),
+                key: asString(record.key ?? record.name),
+                value: asString(record.value),
+                reason: asString(record.reason),
+                expiry: asString(record.expiry ?? record.expiresAt),
+              };
+            }),
+          }
+        : undefined,
+      loading: !!selectedRunId && isWorkspaceRunMemoryLoading,
+      error: asError(workspaceRunMemoryError),
+      retry: () => void refetchWorkspaceRunMemory(),
+    },
+    ops: {
+      data: workspaceRunOps
+        ? {
+            metrics:
+              selectedWorkspaceRun?.metrics ?? workspaceRunForChrome.metrics,
+            opsEvalMetrics: (workspaceRunOps.opsEvalMetrics.length > 0
+              ? workspaceRunOps.opsEvalMetrics
+              : workspaceRunOps.items
+            ).map((metric, index) => {
+              const record = asRecord(metric);
+              return {
+                id: asString(record.id, `ops-${index}`),
+                name: asString(record.name ?? record.label, "metric"),
+                score: asNumber(record.score ?? record.value),
+                threshold: asNumber(record.threshold),
+                status: asOpsStatus(record.status),
+              };
+            }),
+            latencySamples: workspaceRunOps.latencySamples.map(
+              (sample, index) => {
+                const record = asRecord(sample);
+                return {
+                  timestamp: asString(record.timestamp, `sample-${index}`),
+                  p50Ms: asNumber(record.p50Ms ?? record.p50_ms),
+                  p95Ms: asNumber(record.p95Ms ?? record.p95_ms),
+                };
+              },
+            ),
+          }
+        : undefined,
+      loading: !!selectedRunId && isWorkspaceRunOpsLoading,
+      error: asError(workspaceRunOpsError),
+      retry: () => void refetchWorkspaceRunOps(),
+    },
   };
 
   useEffect(
@@ -1498,70 +1806,30 @@ export default function AgentWorkspacePage() {
             <RunMainPanel
               run={selectedWorkspaceRun}
               isLoadingRun={!!selectedRunId && isWorkspaceRunDetailLoading}
-              messages={workspaceRunMessages?.items ?? []}
-              isLoadingMessages={
-                !!selectedRunId && isWorkspaceRunMessagesLoading
-              }
-              messagesError={workspaceRunMessagesError}
-              onRetryMessages={() => refetchWorkspaceRunMessages()}
-              guardrailsData={
-                selectedWorkspaceRun
-                  ? {
-                      guardrails: selectedWorkspaceRun.guardrails,
-                      guardrailChecks: selectedWorkspaceRun.guardrailChecks,
-                      guardrailEvents: selectedWorkspaceRun.guardrailEvents,
-                    }
-                  : undefined
-              }
-              isLoadingGuardrails={
-                !!selectedRunId && isWorkspaceRunDetailLoading
-              }
-              guardrailsError={workspaceRunPanelError}
-              onRetryGuardrails={retryWorkspaceRunPanelData}
-              evidenceData={
-                selectedWorkspaceRun
-                  ? {
-                      evidence: selectedWorkspaceRun.evidence,
-                      evidenceSources: selectedWorkspaceRun.evidenceSources,
-                    }
-                  : undefined
-              }
-              isLoadingEvidence={!!selectedRunId && isWorkspaceRunDetailLoading}
-              evidenceError={workspaceRunPanelError}
-              onRetryEvidence={retryWorkspaceRunPanelData}
-              traceData={
-                selectedWorkspaceRun
-                  ? {
-                      trace: selectedWorkspaceRun.trace,
-                      traceEvents: selectedWorkspaceRun.traceEvents,
-                      latencySamples: selectedWorkspaceRun.latencySamples,
-                      metrics: selectedWorkspaceRun.metrics,
-                    }
-                  : undefined
-              }
-              isLoadingTrace={!!selectedRunId && isWorkspaceRunDetailLoading}
-              traceError={workspaceRunPanelError}
-              onRetryTrace={retryWorkspaceRunPanelData}
-              memoryData={
-                selectedWorkspaceRun
-                  ? { memoryLedger: selectedWorkspaceRun.memoryLedger }
-                  : undefined
-              }
-              isLoadingMemory={!!selectedRunId && isWorkspaceRunDetailLoading}
-              memoryError={workspaceRunPanelError}
-              onRetryMemory={retryWorkspaceRunPanelData}
-              opsData={
-                selectedWorkspaceRun
-                  ? {
-                      metrics: selectedWorkspaceRun.metrics,
-                      opsEvalMetrics: selectedWorkspaceRun.opsEvalMetrics,
-                      latencySamples: selectedWorkspaceRun.latencySamples,
-                    }
-                  : undefined
-              }
-              isLoadingOps={!!selectedRunId && isWorkspaceRunDetailLoading}
-              opsError={workspaceRunPanelError}
-              onRetryOps={retryWorkspaceRunPanelData}
+              messages={mainPanelData.messages.data}
+              isLoadingMessages={mainPanelData.messages.loading}
+              messagesError={mainPanelData.messages.error}
+              onRetryMessages={mainPanelData.messages.retry}
+              guardrailsData={mainPanelData.guardrails.data}
+              isLoadingGuardrails={mainPanelData.guardrails.loading}
+              guardrailsError={mainPanelData.guardrails.error}
+              onRetryGuardrails={mainPanelData.guardrails.retry}
+              evidenceData={mainPanelData.evidence.data}
+              isLoadingEvidence={mainPanelData.evidence.loading}
+              evidenceError={mainPanelData.evidence.error}
+              onRetryEvidence={mainPanelData.evidence.retry}
+              traceData={mainPanelData.trace.data}
+              isLoadingTrace={mainPanelData.trace.loading}
+              traceError={mainPanelData.trace.error}
+              onRetryTrace={mainPanelData.trace.retry}
+              memoryData={mainPanelData.memory.data}
+              isLoadingMemory={mainPanelData.memory.loading}
+              memoryError={mainPanelData.memory.error}
+              onRetryMemory={mainPanelData.memory.retry}
+              opsData={mainPanelData.ops.data}
+              isLoadingOps={mainPanelData.ops.loading}
+              opsError={mainPanelData.ops.error}
+              onRetryOps={mainPanelData.ops.retry}
               theme={theme}
               emptySessionTitle={selectedSession?.title}
               emptySessionAgentName={selectedSession?.agentName}
