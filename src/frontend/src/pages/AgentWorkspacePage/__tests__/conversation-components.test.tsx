@@ -420,6 +420,40 @@ describe("WorkspacePromptInput", () => {
     ).toBeInTheDocument();
   });
 
+  it("opens the hidden file picker and uploads selected files", () => {
+    const onAttach = jest.fn();
+
+    render(
+      <WorkspacePromptInput
+        purpose="evidence"
+        run={MOCK_AGENT_WORKSPACE_RUN}
+        theme={workspaceDarkTheme}
+        onAttach={onAttach}
+      />,
+    );
+
+    const fileInput = screen.getByTestId(
+      "workspace-prompt-file-input",
+    ) as HTMLInputElement;
+    const fileInputClick = jest.spyOn(fileInput, "click");
+    const attachedFile = new File(["q3"], "q3.csv", { type: "text/csv" });
+
+    fireEvent.click(screen.getByRole("button", { name: /attach/i }));
+    fireEvent.change(fileInput, { target: { files: [attachedFile] } });
+
+    expect(onAttach).toHaveBeenCalledTimes(1);
+    expect(fileInputClick).toHaveBeenCalledTimes(1);
+    expect(mockUploadWorkspaceRunAttachment).toHaveBeenCalledWith(
+      {
+        runId: MOCK_AGENT_WORKSPACE_RUN.id,
+        file: attachedFile,
+        purpose: "evidence",
+        evidenceScopeId: "finance_curated",
+      },
+      expect.objectContaining({ onSuccess: expect.any(Function) }),
+    );
+  });
+
   it("opens evidence scope choices and submits the selected scope", () => {
     const onSubmitPrompt = jest.fn();
     mockUseGetWorkspaceEvidenceScopes.mockReturnValue({
@@ -538,6 +572,62 @@ describe("WorkspacePromptInput", () => {
     expect(
       screen.queryByTestId("workspace-agent-popover"),
     ).not.toBeInTheDocument();
+  });
+
+  it("submits the structured payload with files, selected scope, and selected agent on Ctrl/Cmd+Enter", async () => {
+    const onSubmitPrompt = jest.fn().mockResolvedValue(false);
+    mockUseGetWorkspaceEvidenceScopes.mockReturnValue({
+      data: {
+        items: [
+          { scope: "finance_curated", tenantId: "tenant-1", runCount: 2 },
+          { scope: "legal_review", tenantId: "tenant-1", runCount: 1 },
+        ],
+      },
+      isLoading: false,
+    });
+
+    render(
+      <WorkspacePromptInput
+        availableAgents={["finance_sql_agent", "ops_agent"]}
+        run={MOCK_AGENT_WORKSPACE_RUN}
+        theme={workspaceDarkTheme}
+        onSubmitPrompt={onSubmitPrompt}
+      />,
+    );
+
+    const textarea = screen.getByLabelText(
+      "Continue run prompt",
+    ) as HTMLTextAreaElement;
+    const fileInput = screen.getByTestId(
+      "workspace-prompt-file-input",
+    ) as HTMLInputElement;
+    const attachedFile = new File(["q3"], "q3.csv", { type: "text/csv" });
+
+    fireEvent.change(textarea, { target: { value: "Check Q3 deltas" } });
+    fireEvent.change(fileInput, { target: { files: [attachedFile] } });
+    expect(await screen.findByText(/q3.csv/)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /finance_curated/i }));
+    fireEvent.click(screen.getByRole("option", { name: /legal_review/i }));
+    fireEvent.click(screen.getByRole("button", { name: /finance_sql_agent/i }));
+    fireEvent.click(screen.getByRole("option", { name: "ops_agent" }));
+
+    fireEvent.keyDown(textarea, { key: "Enter", ctrlKey: true });
+
+    await waitFor(() => {
+      expect(onSubmitPrompt).toHaveBeenCalledWith({
+        text: "Check Q3 deltas",
+        files: [
+          expect.objectContaining({
+            id: "uploaded-q3.csv",
+            name: "q3.csv",
+            status: "uploaded",
+          }),
+        ],
+        evidenceScopeId: "legal_review",
+        agentName: "ops_agent",
+      });
+    });
   });
 
   it("clears prompt and pending files only after a truthy submit result", async () => {

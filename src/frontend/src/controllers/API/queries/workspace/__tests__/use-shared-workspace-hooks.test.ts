@@ -250,7 +250,7 @@ describe("shared workspace hooks", () => {
     expect(result).toEqual(createdRun);
   });
 
-  it("posts workspace run messages with only supported message fields", async () => {
+  it("includes agentName in workspace run messages when provided", async () => {
     const createdMessage = {
       id: "message-1",
       sessionId: "session-1",
@@ -320,7 +320,7 @@ describe("shared workspace hooks", () => {
     );
   });
 
-  it("posts workspace run attachments as multipart form data", async () => {
+  it("posts workspace run attachments as FormData using the file field", async () => {
     const createdAttachment = {
       id: "attachment-1",
       filename: "receipt.pdf",
