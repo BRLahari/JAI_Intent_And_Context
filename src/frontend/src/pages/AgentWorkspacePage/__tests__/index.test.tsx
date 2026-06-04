@@ -19,6 +19,10 @@ const mockSendWorkspaceRunMessage = jest.fn();
 const mockRenameSharedWorkspaceSession = jest.fn();
 const mockDeleteSharedWorkspaceSession = jest.fn();
 const mockGetSharedWorkspaceSessions = jest.fn();
+let mockSharedWorkspaceSessionsQueryState: {
+  isFetching?: boolean;
+  error?: Error | null;
+} = {};
 const mockUseGetWorkspaceRunDetail = jest.fn();
 const mockUsePostCreateOwnerPrivateWorkspaceRun: jest.Mock = jest.fn(() => ({
   mutateAsync: mockCreateOwnerPrivateWorkspaceRun,
@@ -28,6 +32,9 @@ const mockUsePostCreateSharedWorkspaceRun: jest.Mock = jest.fn(() => ({
 }));
 const mockUseGetSharedWorkspaceSessions: jest.Mock = jest.fn(() => ({
   refetch: mockGetSharedWorkspaceSessions,
+  isFetching: false,
+  error: null,
+  ...mockSharedWorkspaceSessionsQueryState,
 }));
 const mockGetCookie = jest.fn();
 const mockSetCookie = jest.fn();
@@ -248,6 +255,7 @@ const expectLastSharedSessionQueryParams = (
 describe("AgentWorkspacePage", () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    mockSharedWorkspaceSessionsQueryState = {};
     mockGetCookie.mockReturnValue("existing-client-id");
     mockGetFlow.mockResolvedValue(publicFlow);
     mockCreateOwnerPrivateWorkspaceRun.mockImplementation(() => {
@@ -442,7 +450,7 @@ describe("AgentWorkspacePage", () => {
     expect(mockCreateOwnerPrivateWorkspaceRun).not.toHaveBeenCalled();
   });
 
-  it("shows Default Session in public mode before and after shared session list resolution", async () => {
+  it("shows a loading state before rendering sessions after shared session list resolution", async () => {
     const sharedSessions = createDeferred<{
       data: { items: Array<Record<string, unknown>> };
     }>();
@@ -450,10 +458,8 @@ describe("AgentWorkspacePage", () => {
 
     render(<AgentWorkspacePage />);
 
-    expect(await findSessionButton("Default Session")).toHaveAttribute(
-      "aria-current",
-      "true",
-    );
+    expect(await screen.findByText("Loading sessions...")).toBeInTheDocument();
+    expect(querySessionButton("Default Session")).toBeUndefined();
 
     sharedSessions.resolve({
       data: {
@@ -582,6 +588,28 @@ describe("AgentWorkspacePage", () => {
     expect(mockNavigate).not.toHaveBeenCalled();
     expect(mockUsePostCreateOwnerPrivateWorkspaceRun).not.toHaveBeenCalled();
     expect(mockCreateOwnerPrivateWorkspaceRun).not.toHaveBeenCalled();
+  });
+
+  it("shows the local-only persistence note instead of session errors for identity-gated shared sessions", async () => {
+    mockSharedWorkspaceSessionsQueryState = {
+      error: new Error("Request failed with status code 403"),
+    };
+    mockGetSharedWorkspaceSessions.mockRejectedValueOnce({
+      response: { status: 403 },
+    });
+
+    render(<AgentWorkspacePage />);
+
+    await waitFor(() => {
+      expect(mockGetSharedWorkspaceSessions).toHaveBeenCalled();
+    });
+
+    expect(
+      await screen.findByText("Sign in to persist workspace runs."),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText("Could not load sessions"),
+    ).not.toBeInTheDocument();
   });
 
   it("does not promote local shells after shared persistence is identity-gated", async () => {
