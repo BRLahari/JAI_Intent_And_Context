@@ -258,6 +258,27 @@ const getSessionButton = (title: string) => {
   return session;
 };
 
+const mockNavigatorPlatform = (platform: string) => {
+  const originalDescriptor = Object.getOwnPropertyDescriptor(
+    window.navigator,
+    "platform",
+  );
+
+  Object.defineProperty(window.navigator, "platform", {
+    configurable: true,
+    value: platform,
+  });
+
+  return () => {
+    if (originalDescriptor) {
+      Object.defineProperty(window.navigator, "platform", originalDescriptor);
+      return;
+    }
+
+    delete (window.navigator as Navigator & { platform?: string }).platform;
+  };
+};
+
 const querySessionButton = (title: string) =>
   screen
     .queryAllByTestId("workspace-session-item")
@@ -461,6 +482,51 @@ describe("AgentWorkspacePage", () => {
       expectLastSharedSessionQueryParams({ q: undefined, status: undefined });
       expect(mockGetSharedWorkspaceSessions).toHaveBeenCalled();
     });
+  });
+
+  it("focuses the RunSidebar search input with the preferred shortcut from a safe target", async () => {
+    const restorePlatform = mockNavigatorPlatform("Win32");
+
+    try {
+      render(<AgentWorkspacePage />);
+
+      await findSessionButton("Default Session");
+
+      const searchInput = screen.getByTestId("run-sidebar-search-input");
+      expect(searchInput).not.toHaveFocus();
+
+      fireEvent.keyDown(document.body, { key: "k", ctrlKey: true });
+
+      expect(searchInput).toHaveFocus();
+    } finally {
+      restorePlatform();
+    }
+  });
+
+  it("does not steal focus from the workspace prompt input when the preferred shortcut is pressed there", async () => {
+    const restorePlatform = mockNavigatorPlatform("Win32");
+
+    try {
+      render(<AgentWorkspacePage />);
+
+      await findSessionButton("Default Session");
+
+      const promptInput = screen.getByTestId(
+        "workspace-prompt-input",
+      ) as HTMLTextAreaElement;
+      fireEvent.change(promptInput, { target: { value: "Draft prompt" } });
+      promptInput.focus();
+
+      fireEvent.keyDown(promptInput, { key: "k", ctrlKey: true });
+
+      expect(promptInput).toHaveFocus();
+      expect(promptInput).toHaveValue("Draft prompt");
+
+      fireEvent.change(promptInput, { target: { value: "Draft promptk" } });
+      expect(promptInput).toHaveValue("Draft promptk");
+    } finally {
+      restorePlatform();
+    }
   });
 
   it("does not initialize the owner/private create-run hook", async () => {

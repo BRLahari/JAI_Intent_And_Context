@@ -12,6 +12,27 @@ jest.mock("@/components/jai/JaiLogo", () => ({
   ),
 }));
 
+const mockNavigatorPlatform = (platform: string) => {
+  const originalDescriptor = Object.getOwnPropertyDescriptor(
+    window.navigator,
+    "platform",
+  );
+
+  Object.defineProperty(window.navigator, "platform", {
+    configurable: true,
+    value: platform,
+  });
+
+  return () => {
+    if (originalDescriptor) {
+      Object.defineProperty(window.navigator, "platform", originalDescriptor);
+      return;
+    }
+
+    delete (window.navigator as Navigator & { platform?: string }).platform;
+  };
+};
+
 jest.mock("@/customization/components/custom-AccountMenu", () => {
   const React = require("react");
 
@@ -69,6 +90,42 @@ describe("RunSidebar", () => {
     fireEvent.click(screen.getByTestId("user_menu_button"));
 
     expect(screen.getByTestId("menu_settings_button")).toBeInTheDocument();
+  });
+
+  it("shows the macOS preferred shortcut hint", () => {
+    const restorePlatform = mockNavigatorPlatform("MacIntel");
+
+    try {
+      render(
+        <RunSidebar
+          run={MOCK_AGENT_WORKSPACE_RUN}
+          theme={workspaceLightTheme}
+        />,
+      );
+
+      expect(screen.getByText("⌘K")).toBeInTheDocument();
+      expect(screen.queryByText("Ctrl K")).not.toBeInTheDocument();
+    } finally {
+      restorePlatform();
+    }
+  });
+
+  it("shows the non-macOS preferred shortcut hint", () => {
+    const restorePlatform = mockNavigatorPlatform("Win32");
+
+    try {
+      render(
+        <RunSidebar
+          run={MOCK_AGENT_WORKSPACE_RUN}
+          theme={workspaceLightTheme}
+        />,
+      );
+
+      expect(screen.getByText("Ctrl K")).toBeInTheDocument();
+      expect(screen.queryByText("⌘K")).not.toBeInTheDocument();
+    } finally {
+      restorePlatform();
+    }
   });
 
   it("search input and filter behavior remain functional", () => {

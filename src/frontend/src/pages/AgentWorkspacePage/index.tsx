@@ -67,6 +67,31 @@ const SHARED_WORKSPACE_SESSIONS_LIMIT = 50;
 
 type SharedPersistenceMode = "unknown" | "available" | "unavailable";
 
+const isMacLikePlatform = () =>
+  typeof navigator !== "undefined" &&
+  /Mac|iPhone|iPad|iPod/i.test(navigator.platform);
+
+const isUnsafeShortcutTarget = (target: EventTarget | null) => {
+  if (!(target instanceof Element)) {
+    return false;
+  }
+
+  const tagName = target.tagName.toLowerCase();
+  if (tagName === "input" || tagName === "textarea" || tagName === "select") {
+    return true;
+  }
+
+  let element: Element | null = target;
+  while (element) {
+    if (element instanceof HTMLElement && element.isContentEditable) {
+      return true;
+    }
+    element = element.parentElement;
+  }
+
+  return false;
+};
+
 const isDefaultWorkspaceSession = (session: WorkspaceSidebarSessionItem) =>
   session.isDefault || session.id === DEFAULT_WORKSPACE_SESSION_ID;
 
@@ -590,6 +615,7 @@ export default function AgentWorkspacePage() {
       : sharedSessionsError instanceof Error
         ? sharedSessionsError.message
         : null;
+  const searchInputRef = useRef<HTMLInputElement>(null);
   const dragCleanupRef = useRef<(() => void) | null>(null);
   const createRunGuardRef = useRef(false);
   const createRunGuardTimeoutRef = useRef<number | undefined>(undefined);
@@ -618,6 +644,34 @@ export default function AgentWorkspacePage() {
   useEffect(() => {
     selectedSessionIdRef.current = selectedSessionId;
   }, [selectedSessionId]);
+
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      const isMacPlatform = isMacLikePlatform();
+      const hasPreferredModifier = isMacPlatform
+        ? event.metaKey
+        : event.ctrlKey;
+
+      if (
+        event.key.toLowerCase() !== "k" ||
+        !hasPreferredModifier ||
+        event.altKey ||
+        event.shiftKey ||
+        isUnsafeShortcutTarget(event.target)
+      ) {
+        return;
+      }
+
+      event.preventDefault();
+      searchInputRef.current?.focus();
+    };
+
+    window.addEventListener("keydown", handleKeyDown);
+
+    return () => {
+      window.removeEventListener("keydown", handleKeyDown);
+    };
+  }, []);
 
   const syncWorkspaceSessions = useCallback(
     (
@@ -1386,6 +1440,7 @@ export default function AgentWorkspacePage() {
           useExternalSessionFiltering={sharedPersistenceMode === "available"}
           onSearchChange={setSidebarSearchQuery}
           onFilterChange={setSidebarFilter}
+          searchInputRef={searchInputRef}
         />
         <ResizeHandle
           ariaLabel="Resize left sidebar"
