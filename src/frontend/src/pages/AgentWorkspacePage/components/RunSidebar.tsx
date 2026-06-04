@@ -1,11 +1,4 @@
-import {
-  type Ref,
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
+import { type Ref, useCallback, useEffect, useMemo, useState } from "react";
 import { JaiLogo } from "@/components/jai/JaiLogo";
 import CustomAccountMenu from "@/customization/components/custom-AccountMenu";
 import { DEFAULT_SIDEBAR_WIDTH, MOCK_RUN_GROUPS } from "../constants";
@@ -82,27 +75,6 @@ const isMacLikePlatform = () =>
   typeof navigator !== "undefined" &&
   /Mac|iPhone|iPad|iPod/i.test(navigator.platform);
 
-const isUnsafeShortcutTarget = (target: EventTarget | null) => {
-  if (!(target instanceof Element)) {
-    return false;
-  }
-
-  const tagName = target.tagName.toLowerCase();
-  if (tagName === "input" || tagName === "textarea" || tagName === "select") {
-    return true;
-  }
-
-  let element: Element | null = target;
-  while (element) {
-    if (element instanceof HTMLElement && element.isContentEditable) {
-      return true;
-    }
-    element = element.parentElement;
-  }
-
-  return false;
-};
-
 export function RunSidebar({
   run,
   theme,
@@ -136,12 +108,8 @@ export function RunSidebar({
     useState(DEFAULT_SELECTED_ID);
   const [renamingSessionId, setRenamingSessionId] = useState<string>();
   const [draftSessionTitle, setDraftSessionTitle] = useState("");
-  const internalSearchInputRef = useRef<HTMLInputElement | null>(null);
-
   const setSearchInputRef = useCallback(
     (element: HTMLInputElement | null) => {
-      internalSearchInputRef.current = element;
-
       if (typeof searchInputRef === "function") {
         searchInputRef(element);
         return;
@@ -207,32 +175,6 @@ export function RunSidebar({
     (sessionGroups ?? []).some((group) =>
       group.sessions.some((session) => session.isDefault),
     );
-
-  useEffect(() => {
-    const focusSearchInput = (event: KeyboardEvent) => {
-      const isMacPlatform = isMacLikePlatform();
-      const hasPreferredModifier = isMacPlatform
-        ? event.metaKey
-        : event.metaKey || event.ctrlKey;
-
-      if (
-        event.key.toLowerCase() !== "k" ||
-        !hasPreferredModifier ||
-        event.altKey ||
-        event.shiftKey ||
-        isUnsafeShortcutTarget(event.target)
-      ) {
-        return;
-      }
-
-      event.preventDefault();
-      internalSearchInputRef.current?.focus();
-    };
-
-    window.addEventListener("keydown", focusSearchInput);
-
-    return () => window.removeEventListener("keydown", focusSearchInput);
-  }, []);
 
   useEffect(() => {
     if (
