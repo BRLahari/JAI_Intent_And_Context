@@ -276,7 +276,7 @@ const mockNavigatorPlatform = (platform: string) => {
       return;
     }
 
-    delete (window.navigator as Navigator & { platform?: string }).platform;
+    delete (window.navigator as unknown as { platform?: string }).platform;
   };
 };
 

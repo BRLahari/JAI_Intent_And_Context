@@ -52,11 +52,13 @@ associate the visitor with a real authenticated identity.
   region, but it does not use those notices as a replacement for a provided
   Default Session. This keeps the stable local reset target visible while shared
   session persistence is still loading or temporarily unavailable.
-- **Sidebar search owns its advertised shortcut.** While this page is mounted,
-  `⌘K` on macOS and `Ctrl K` elsewhere focus the RunSidebar search input from
-  safe page chrome only. The shortcut intentionally does not steal focus from
-  inputs, textareas, selects, or contenteditable regions so prompt drafting and
-  other text editing keep their native keyboard behavior.
+- **AgentWorkspacePage owns the sidebar search shortcut.** While this page is
+  mounted, `⌘K` on macOS and `Ctrl K` elsewhere focus the RunSidebar search
+  input from safe page chrome only. `RunSidebar` only renders the input,
+  platform-aware hint, and forwarded `searchInputRef`; it does not register a
+  global keydown listener. The page-owned shortcut intentionally does not steal
+  focus from inputs, textareas, selects, or contenteditable regions so prompt
+  drafting and other text editing keep their native keyboard behavior.
 - **Public and `AUTO_LOGIN` visitors stay ephemeral.** Visitors without a real
   authenticated identity, including public fallback and `AUTO_LOGIN` fallback
   flows, remain local-only. When the shared session list is identity-gated with
