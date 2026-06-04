@@ -1,9 +1,9 @@
 import {
+  type PointerEvent as ReactPointerEvent,
   useCallback,
   useEffect,
   useRef,
   useState,
-  type PointerEvent as ReactPointerEvent,
 } from "react";
 
 import {
@@ -23,13 +23,17 @@ import { TraceConsoleBar } from "./TraceConsoleBar";
 import { WorkspacePromptInput } from "./WorkspacePromptInput";
 
 type RunMainPanelProps = {
-  run: AgentWorkspaceRun;
+  run?: AgentWorkspaceRun;
   theme: WorkspaceTheme;
+  isLoadingRun?: boolean;
+  emptySessionTitle?: string;
+  emptySessionAgentName?: string;
   activeTab?: WorkspaceTab;
   onTabChange?: (tab: WorkspaceTab) => void;
   onBranchRun?: () => void;
   onExportRun?: () => void;
   onOpenRunMenu?: () => void;
+  onSubmitPrompt?: (prompt: string) => boolean | Promise<boolean>;
   traceHeight?: number;
   onTraceHeightChange?: (height: number) => void;
 };
@@ -48,11 +52,15 @@ const getMaxTraceHeight = () => {
 export function RunMainPanel({
   run,
   theme,
+  isLoadingRun = false,
+  emptySessionTitle = "Default Session",
+  emptySessionAgentName = "agent",
   activeTab = "overview",
   onTabChange,
   onBranchRun,
   onExportRun,
   onOpenRunMenu,
+  onSubmitPrompt,
   traceHeight = DEFAULT_TRACE_HEIGHT,
   onTraceHeightChange,
 }: RunMainPanelProps) {
@@ -120,9 +128,52 @@ export function RunMainPanel({
     ? COLLAPSED_TRACE_HEIGHT
     : clampResizableValue(traceHeight, MIN_TRACE_HEIGHT, getMaxTraceHeight());
 
+  if (!run) {
+    return (
+      <main
+        className="flex min-h-0 min-w-0 flex-1 flex-col"
+        data-testid={
+          isLoadingRun ? "workspace-run-loading" : "empty-workspace-session"
+        }
+        style={{ backgroundColor: theme.pageBg }}
+      >
+        <div className="flex min-h-0 flex-1 items-center justify-center px-6">
+          <div className="max-w-[520px] text-center">
+            <p
+              className="text-[11px] font-semibold uppercase tracking-[0.12em]"
+              style={{ color: theme.textTertiary }}
+            >
+              {isLoadingRun ? "Workspace run" : "Local session"}
+            </p>
+            <h2
+              className="mt-2 text-2xl font-semibold"
+              style={{ color: theme.textPrimary }}
+            >
+              {isLoadingRun ? "Loading run..." : emptySessionTitle}
+            </h2>
+            <p className="mt-3 text-sm" style={{ color: theme.textSecondary }}>
+              {isLoadingRun
+                ? "Loading the selected workspace run detail."
+                : "Start with a prompt. This workspace session is local until the first execution binds it to a workspace run."}
+            </p>
+          </div>
+        </div>
+        <div className="h-[128px] shrink-0">
+          <WorkspacePromptInput
+            agentName={emptySessionAgentName}
+            run={run}
+            theme={theme}
+            onSubmitPrompt={onSubmitPrompt}
+          />
+        </div>
+      </main>
+    );
+  }
+
   return (
     <main
       className="flex min-h-0 min-w-0 flex-1 flex-col"
+      data-testid="workspace-run-detail"
       style={{ backgroundColor: theme.pageBg }}
     >
       <RunHeader
@@ -135,7 +186,11 @@ export function RunMainPanel({
       {/* TODO: render non-overview panels once each tab gets dedicated content. */}
       <ConversationThread run={run} theme={theme} />
       <div className="h-[128px] shrink-0">
-        <WorkspacePromptInput run={run} theme={theme} />
+        <WorkspacePromptInput
+          run={run}
+          theme={theme}
+          onSubmitPrompt={onSubmitPrompt}
+        />
       </div>
       <div
         className="relative shrink-0 min-h-0"

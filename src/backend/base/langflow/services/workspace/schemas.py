@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import datetime
+import re
 import uuid
 from enum import Enum
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, model_validator
+from pydantic import BaseModel, ConfigDict, field_validator, model_validator
 from pydantic.alias_generators import to_camel
 from sqlmodel import Field, SQLModel
 
@@ -308,6 +309,27 @@ class WorkspaceRunListResponse(WorkspaceReadSchema):
     next_cursor: str | None = None
 
 
+class WorkspaceSessionListItem(WorkspaceReadSchema):
+    """Frontend list row for an Agent Workspace conversation session."""
+
+    id: str
+    title: str = "Default Session"
+    has_messages: bool = False
+    run_id: uuid.UUID | None = None
+    status: WorkspaceRunStatus | None = None
+    agent_name: str = "—"
+    updated_at: datetime.datetime | None = None
+    time_label: str = "—"
+    is_default: bool = False
+
+
+class WorkspaceSessionListResponse(WorkspaceReadSchema):
+    """Paginated response for Agent Workspace conversation sessions."""
+
+    items: list[WorkspaceSessionListItem] = Field(default_factory=list)
+    next_cursor: str | None = None
+
+
 class WorkspaceRunEventItem(WorkspaceRunEventRead):
     level: str | None = None
     payload: dict[str, Any] = Field(default_factory=dict)
@@ -453,12 +475,40 @@ class WorkspaceWriteSchema(BaseModel):
     )
 
 
+class WorkspaceSessionRenameRequest(WorkspaceWriteSchema):
+    """Payload for renaming a mutable Agent Workspace session display title."""
+
+    title: str = Field(min_length=1, max_length=255)
+
+MAX_SESSION_ID_LENGTH = 255
+SESSION_ID_PATTERN = re.compile(r"^[A-Za-z0-9_.:-]+$")
+
 class WorkspaceRunCreate(WorkspaceWriteSchema):
     title: str = Field(default="Untitled run", min_length=1, max_length=255)
     initial_message: str | None = Field(default=None, max_length=10_000)
+    session_id: str | None = Field(default=None, max_length=MAX_SESSION_ID_LENGTH)
     tenant_id: str | None = Field(default=None, max_length=255)
     environment: str | None = Field(default=None, max_length=255)
     scope: str | None = Field(default=None, max_length=255)
+
+    @field_validator("session_id", mode="before")
+    @classmethod
+    def validate_session_id(cls, value: Any) -> Any:
+        if value is None:
+            return None
+        if not isinstance(value, str):
+            return value
+        stripped = value.strip()
+        if not stripped:
+            msg = "session_id cannot be empty"
+            raise ValueError(msg)
+        if len(stripped) > MAX_SESSION_ID_LENGTH:
+            msg = "session_id must be at most 255 characters"
+            raise ValueError(msg)
+        if not SESSION_ID_PATTERN.fullmatch(stripped):
+            msg = "session_id may only contain letters, numbers, underscores, hyphens, periods, and colons"
+            raise ValueError(msg)
+        return stripped
 
 
 class WorkspaceRunBranchCreate(WorkspaceWriteSchema):

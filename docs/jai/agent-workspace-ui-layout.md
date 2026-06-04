@@ -30,6 +30,114 @@ The top bar controls run and execution context for the workspace content area, n
 - `npm run test -- src/pages/AgentWorkspacePage/__tests__/index.test.tsx` ✅ passed.
 - `npm run build` ✅ passed.
 
+
+## Current `AgentWorkspacePage` frontend scope
+
+`AgentWorkspacePage` currently targets public/shared flow URLs only. It fetches `/workspace/:id/` with `public: true`, requires `flow.access_type === "PUBLIC"`, and redirects or shows the existing unavailable path for private, missing, or non-public flows.
+
+Owner/private backend workspace routes exist and continue to use real owned flow ids, but they are not wired into this page. Future private workspace support requires separate frontend routing plus the owner/private session list/create/rename/delete hooks instead of reusing the public/shared page contract.
+
+## Session-first new run behavior
+
+- Clicking **New run** creates a local Agent Workspace session shell in the sidebar immediately.
+- The local shell is prompt-ready and intentionally has a stable `sessionId` but no `runId` while the user is composing.
+- A persisted `workspace_run` is created and bound to that local session later, on first execution or first message, only after the shared session list proves shared persistence is available for the current visitor. The `runId` is optional until that first prompt promotion succeeds.
+- First-message promotion in the current page sends the selected local `sessionId` and the initial prompt to `POST /api/v1/workspace/shared/flows/{source_flow_id}/runs`, then updates the same sidebar item with the returned `runId` and status while preserving the sidebar `sessionId`. Promotion changes `isLocalShell` from `true` to `false` and attaches `runId`/status. Owner/private flows have a backend route at `POST /api/v1/workspace/flows/{flow_id}/runs`, but that route is not used by `AgentWorkspacePage` today.
+- If the shared session list returns the identity gate (`401`/`403` for anonymous or `AUTO_LOGIN` fallback), the page marks shared persistence unavailable. First-message submission from a local shell does not call shared create-run, shows "Sign in required to persist Agent Workspace runs.", keeps the local shell selected with no `runId`, and leaves the prompt retryable.
+- If promotion fails after shared persistence is available, the local shell stays selected with no `runId`, the prompt remains retryable, and the UI shows an error without creating a replacement session.
+- This keeps sidebar navigation responsive while preserving a stable session id once backend schema support is available.
+
+## Shared/public workspace route identity
+
+The current `AgentWorkspacePage` UI uses shared/public workspace identity only. The backend distinguishes owner/private workspace identity from shared/public workspace identity:
+
+- Owner/private workspace APIs use the real owned `flow_id` in `/api/v1/workspace/flows/{flow_id}/...`. Existing owner/private behavior is unchanged, but these owner/private hooks are not wired into `AgentWorkspacePage` yet.
+- Shared/public workspace APIs use the public `source_flow_id` from the page URL in `/api/v1/workspace/shared/flows/{source_flow_id}/...`. The backend derives the virtual workspace persistence flow id from `current_user.id + source_flow_id`.
+- The client must never send or persist the virtual flow id as authority. Do not put it in route params, mutation payloads, local storage, session storage, Zustand stores, query keys, or hidden form state as the workspace id.
+- Shared session and run queries are isolated by the authenticated user's identity plus the public `source_flow_id`; different signed-in users opening the same public flow must not share sidebar sessions or run state.
+- Anonymous/AUTO_LOGIN fallback visitors are local-only for shared persistence. If shared session list returns the explicit identity-gate response, keep the Default Session/local shells in memory, mark shared persistence unavailable for first-prompt promotion, and do not fall back to owner/private `/flows/{flow_id}` endpoints for the public source flow. Shared create-run is skipped while unavailable, so local-only visitors do not make invalid persistence calls on first prompt.
+- Private, foreign, missing, or non-public source flows must navigate away or show a generic unavailable state based on the existing non-leaking backend errors; the UI should not distinguish “private but exists” from “not found.”
+
+### Shared workspace request examples
+
+#### Session list
+
+Owner/private mode keeps using the real owned flow id when a future private workspace UI is added:
+
+```ts
+await api.get(`/api/v1/workspace/flows/${flowId}/sessions`, {
+  params: { limit: 20, status: ["RUNNING"] },
+});
+```
+
+Shared/public mode uses the source flow id from the URL and lets the backend derive the virtual namespace:
+
+```ts
+await api.get(`/api/v1/workspace/shared/flows/${sourceFlowId}/sessions`, {
+  params: { limit: 20, status: ["RUNNING"] },
+});
+```
+
+The shared query cache key should be keyed by `sourceFlowId`, filters, and authenticated-user context when available; it must not be keyed by a virtual flow id from a previous response.
+
+#### First-run creation and binding
+
+The local sidebar shell is created before a run exists. On first prompt submission in shared/public mode, send the shell's stable `sessionId` with the prompt to the shared create-run endpoint:
+
+```ts
+const response = await createSharedWorkspaceRun({
+  sourceFlowId,
+  sessionId: selectedSession.id,
+  title: selectedSession.title,
+  initialMessage: trimmedPrompt,
+});
+
+replaceSession(selectedSession.id, {
+  runId: response.id,
+  status: response.status,
+  isLocalShell: false,
+});
+```
+
+The returned `response.id` is the backend run id to bind to the existing local shell; the stable sidebar `sessionId` is preserved. It is not a replacement for `sourceFlowId`, and the client still uses `/shared/flows/${sourceFlowId}/...` for future shared session list, rename, delete, and create-run requests. Owner/private first-run promotion remains available on `POST /api/v1/workspace/flows/{flow_id}/runs` for a future private workspace UI with the same stable `sessionId` binding behavior; the current `AgentWorkspacePage` does not call it.
+
+#### Rename
+
+Owner/private session rename uses the owned flow id:
+
+```ts
+await api.patch(`/api/v1/workspace/flows/${flowId}/sessions/${sessionId}`, {
+  title: nextTitle,
+});
+```
+
+Shared/public session rename uses `sourceFlowId`; optimistic UI rollback should restore the previous title if the shared mutation fails or is identity-gated:
+
+```ts
+await api.patch(
+  `/api/v1/workspace/shared/flows/${sourceFlowId}/sessions/${sessionId}`,
+  { title: nextTitle },
+);
+```
+
+#### Delete
+
+Owner/private session delete uses the owned flow id:
+
+```ts
+await api.delete(`/api/v1/workspace/flows/${flowId}/sessions/${sessionId}`);
+```
+
+Shared/public session delete uses `sourceFlowId`; optimistic UI rollback should restore the removed row and previous selection if the shared mutation fails or is identity-gated:
+
+```ts
+await api.delete(
+  `/api/v1/workspace/shared/flows/${sourceFlowId}/sessions/${sessionId}`,
+);
+```
+
+Deleting Default Session keeps the stable Default Session row locally in both modes. In shared/public mode, any persisted clearing happens only inside the authenticated user's virtual namespace derived from `current_user.id + source_flow_id`.
+
 ## Phase 2: RunSidebar JAI Layout Refactor
 
 ### Sidebar anatomy
@@ -349,17 +457,22 @@ Creates a new pending workspace run for one flow owned by the current active use
 type WorkspaceRunCreate = {
   title?: string; // default: "Untitled run", 1..255 chars when provided
   initialMessage?: string | null; // max 10,000 chars; accepted for persistence only, not echoed by this endpoint
+  sessionId?: string | null; // optional selected Agent Workspace session id; max 255 safe characters
   tenantId?: string | null; // accepted for shape compatibility but not trusted for persistence
   environment?: string | null; // max 255 chars
-  scope?: string | null; // server currently persists "user" scope only
+  scope?: string | null; // accepted for shape compatibility but not trusted for persistence
 };
 ```
 
-Unknown body fields are rejected by the write schema. The server derives tenant and scope from trusted server-side identity: tenant is read from current-user tenant/workspace/organization attributes when available, and client-supplied `tenantId` is not trusted; scope is persisted as `user` unless the client already supplied `user`.
+Unknown body fields are rejected by the write schema. The server derives tenant and scope from trusted server-side identity: tenant is read from current-user tenant/workspace/organization attributes when available, and client-supplied `tenantId` is not trusted; scope is persisted as `user` unless the client already supplied `user`. `sessionId` is trusted only as a routing key after validation: the backend strips whitespace, rejects empty values, limits length to 255 characters, and accepts only letters, numbers, underscores, hyphens, periods, and colons.
 
 **Initial-message behavior**
 
-When `initialMessage` is present, the backend persists it as the first user message for the generated workspace run session, with session metadata linking the message to the workspace run and current user. The create response does not echo the initial message and does not expose hidden prompts or any raw prompt/tool payload data.
+When `initialMessage` is present, the backend persists it as the first user message for the selected workspace run session, with session metadata linking the message to the workspace run and current user. If `sessionId` is omitted, the selected session is the backwards-compatible generated `workspace-run-{run_id}` id. The create response does not echo the initial message and does not expose hidden prompts or any raw prompt/tool payload data.
+
+**Create events**
+
+Successful create-run requests write sanitized `session.promoted` and `run.created` workspace events. If `initialMessage` is present and persisted, creation also writes a sanitized `message.created` event for that first user message.
 
 **Responses**
 
@@ -391,7 +504,7 @@ type WorkspaceRunSummary = {
 };
 ```
 
-New runs start as `PENDING`, receive a generated `sessionId`, and return only the sanitized summary fields above.
+New runs start as `PENDING` and return only the sanitized summary fields above. They receive the provided sanitized `sessionId` during first-message promotion, or a generated `workspace-run-{run_id}` session id when older clients omit `sessionId`.
 
 #### `PATCH /api/v1/workspace/runs/{run_id}`
 
@@ -735,6 +848,7 @@ Each yielded SSE item sets the SSE `event` field to the normalized event name an
 ```ts
 type WorkspaceRunStreamEnvelope = {
   event:
+    | "session.promoted"
     | "run.created"
     | "run.status.updated"
     | "run.stage.updated"
@@ -822,3 +936,64 @@ Supported event names are passed through after normalizing case/separators. Know
 - Reviewed the Phase 0 backend skeleton for route registration, authentication posture, frontend-compatible schema contracts, and SQLModel construction safety.
 - Tightened the hidden workspace registration check so it depends on the current active user before any future workspace endpoint exposes run-related state.
 - Re-ran the focused backend workspace tests after documentation updates and kept the known Phase 0 persistence limitation unchanged: no Alembic migration is included yet.
+
+
+### Final validation on 2026-06-03
+
+Focused Agent Workspace frontend unit tests were run from `src/frontend`:
+
+```bash
+npm test -- --runInBand src/pages/AgentWorkspacePage/__tests__/RunSidebar.test.tsx src/pages/AgentWorkspacePage/__tests__/workspace-layout.test.tsx src/pages/AgentWorkspacePage/components/WorkspaceTopBar.test.tsx src/controllers/API/queries/workspace/__tests__/use-shared-workspace-hooks.test.ts src/controllers/API/queries/messages/__tests__/use-delete-sessions-playground.test.ts src/controllers/API/queries/messages/__tests__/use-get-sessions-routing.test.ts src/stores/__tests__/sessionManagerStore.test.ts
+```
+
+Result: passed, with 7 test suites and 38 tests passing. The broader Agent Workspace page suite was also run separately:
+
+```bash
+npm test -- --runInBand src/pages/AgentWorkspacePage/__tests__/index.test.tsx
+```
+
+Result: passed, with 1 test suite and 27 tests passing.
+
+The focused Playwright Agent Workspace session-first suite was also attempted:
+
+```bash
+npx playwright test tests/core/features/agent-workspace-session-first.spec.ts --project=chromium
+```
+
+This command did not start the browser tests because the configured backend web server could not bootstrap: `uv` could not fetch `hypothesis==6.153.0` from PyPI after three retries (`tunnel error: unsuccessful`). This is a dependency/bootstrap environment limitation, not a Playwright assertion failure.
+
+Frontend build was run from `src/frontend`:
+
+```bash
+npm run build
+```
+
+Result: passed. Vite emitted existing build warnings for mixed-unit Tailwind screens, static/dynamic imports that cannot be split, and large chunks.
+
+Frontend typecheck was run from `src/frontend`:
+
+```bash
+npm run type-check
+```
+
+Result: failed with repo-wide TypeScript errors outside the Agent Workspace session-first files, beginning with `src/CustomNodes/GenericNode/__tests__/restore-dismissed-node.test.tsx` missing required `InputFieldType` fields and `src/CustomNodes/GenericNode/components/NodeDialogComponent/index.tsx` missing `showParameter`/`inspectionPanel` props for `ParameterRenderComponent`. These errors are unrelated to the Agent Workspace session-first changes.
+
+Frontend lint was run from `src/frontend`:
+
+```bash
+npm run lint
+```
+
+Result: failed with repo-wide Biome diagnostics outside the Agent Workspace session-first files, beginning with an accessibility warning in `src/CustomNodes/GenericNode/components/NodeDescription/index.tsx`, console usage in `tests/utils/select-anthropic-model.ts` and `tests/utils/select-gpt-model.ts`, an unused catch variable in `tests/utils/upload-file.ts`, and many `noExplicitAny` diagnostics in `src/CustomNodes/GenericNode/**`. These diagnostics are unrelated to the Agent Workspace session-first changes.
+
+## Session rename/delete ownership
+
+- **Default Session is persistent in the UI.** The sidebar keeps a stable Default Session entry identified by a default session flag/id so users always have a prompt-ready fallback session.
+- **Local/default session shells use `PENDING` as a UI placeholder.** The current frontend does not require or emit a separate `READY` lifecycle state for shells that have not yet been promoted to a backend run.
+- **There is no `DEFAULT` session group in the current implementation.** Session groups are currently built as a single `TODAY` group for local/default and persisted sessions; Default Session is ordered first within `TODAY` instead of being placed in its own group.
+- **Default Session cannot be renamed.** It is a product affordance rather than a user-created session, so the sidebar hides the rename action for that row.
+- **Delete on Default Session means clear/reset.** The action clears or resets session state and selects Default Session instead of removing the Default Session row.
+- **Every non-default session exposes rename and delete controls.** Rename opens an inline title editor; delete removes or delegates removal for that row while preserving the current sidebar layout.
+- **Local sessions are managed locally.** Local, unpersisted session shells are renamed and deleted by `AgentWorkspacePage` state so `RunSidebar` only renders inline controls and routes actions through callbacks.
+- **Persisted sessions are parent-owned.** Persisted session rename/delete actions are delegated to parent callbacks where backend query hooks, mutation loading state, and error alerts can be owned outside `RunSidebar`. Shared/public persisted-session callbacks use `source_flow_id` routes and treat AUTO_LOGIN/anonymous identity-gate failures as local-only persistence failures, not as permission to call owner/private routes.
+- **Selected session deletion falls back to Default Session.** Removing the currently selected non-default session resets `selectedSessionId` to Default Session and clears `selectedRunId` so the main panel remains prompt-ready.

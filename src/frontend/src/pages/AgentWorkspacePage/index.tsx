@@ -1,16 +1,28 @@
 import {
+  type PointerEvent as ReactPointerEvent,
   useCallback,
   useEffect,
   useRef,
   useState,
-  type PointerEvent as ReactPointerEvent,
 } from "react";
 import { useParams } from "react-router-dom";
 import { v4 as uuid } from "uuid";
 import AlertDisplayArea from "@/alerts/displayArea";
 import { useGetConfig } from "@/controllers/API/queries/config/use-get-config";
 import { useGetFlow } from "@/controllers/API/queries/flows/use-get-flow";
+import {
+  useDeleteSharedWorkspaceSession,
+  useGetSharedWorkspaceSessions,
+  useGetWorkspaceRunDetail,
+  usePatchRenameSharedWorkspaceSession,
+  usePostCreateSharedWorkspaceRun,
+  usePostWorkspaceRunMessage,
+  type WorkspaceRunDetail,
+  type WorkspaceRunMessageResponse,
+  type WorkspaceSessionListItem,
+} from "@/controllers/API/queries/workspace";
 import { useCustomNavigate } from "@/customization/hooks/use-custom-navigate";
+import useAlertStore from "@/stores/alertStore";
 import { useDarkStore } from "@/stores/darkStore";
 import useFlowsManagerStore from "@/stores/flowsManagerStore";
 import { useUtilityStore } from "@/stores/utilityStore";
@@ -32,27 +44,444 @@ import {
   MIN_SIDEBAR_WIDTH,
   MIN_TRACE_HEIGHT,
   STORAGE_KEYS,
-  MOCK_AGENT_WORKSPACE_RUN,
 } from "./constants";
 import {
   clampResizableValue,
   useResizablePanel,
 } from "./hooks/useResizablePanel";
 import { workspaceDarkTheme, workspaceLightTheme } from "./theme";
-import type { WorkspaceTab } from "./types";
+import type {
+  AgentWorkspaceRun,
+  WorkspaceSessionGroup,
+  WorkspaceSidebarSessionItem,
+  WorkspaceTab,
+} from "./types";
+
+const DEFAULT_WORKSPACE_SESSION_ID = "default-session";
+const SHARED_PERSISTENCE_SIGN_IN_REQUIRED_MESSAGE =
+  "Sign in required to persist Agent Workspace runs.";
+
+type SharedPersistenceMode = "unknown" | "available" | "unavailable";
+
+const isDefaultWorkspaceSession = (session: WorkspaceSidebarSessionItem) =>
+  session.isDefault || session.id === DEFAULT_WORKSPACE_SESSION_ID;
+
+const getErrorStatus = (error: unknown) =>
+  typeof error === "object" &&
+  error !== null &&
+  "response" in error &&
+  typeof error.response === "object" &&
+  error.response !== null &&
+  "status" in error.response &&
+  typeof error.response.status === "number"
+    ? error.response.status
+    : undefined;
+
+const isSharedWorkspaceIdentityGateError = (error: unknown) =>
+  getErrorStatus(error) === 401 || getErrorStatus(error) === 403;
+
+const buildWorkspaceSessionGroups = (
+  sessions: WorkspaceSidebarSessionItem[],
+): WorkspaceSessionGroup[] => [
+  {
+    label: "TODAY",
+    sessions,
+  },
+];
+
+const formatWorkspaceRunTimeLabel = (timestamp?: string) => {
+  if (!timestamp) {
+    return "now";
+  }
+
+  const timestampDate = new Date(timestamp);
+  if (Number.isNaN(timestampDate.getTime())) {
+    return "now";
+  }
+
+  return timestampDate.toLocaleTimeString([], {
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+};
+
+const createDefaultSession = (
+  agentName: string,
+): WorkspaceSidebarSessionItem => ({
+  id: DEFAULT_WORKSPACE_SESSION_ID,
+  title: "Default Session",
+  agentName,
+  timeLabel: "now",
+  status: "PENDING",
+  isLocalShell: true,
+  isDefault: true,
+});
+
+const mapSharedWorkspaceSession = (
+  session: WorkspaceSessionListItem,
+): WorkspaceSidebarSessionItem => ({
+  id: session.id,
+  title: session.title,
+  agentName: session.agentName,
+  timeLabel: session.timeLabel,
+  status: session.status ?? "PENDING",
+  runId: session.runId ?? undefined,
+  isLocalShell: false,
+  isDefault: session.isDefault,
+});
+
+const orderWorkspaceSessionsWithDefaultFirst = (
+  sessions: WorkspaceSidebarSessionItem[],
+): WorkspaceSidebarSessionItem[] => {
+  const defaultSession = sessions.find(isDefaultWorkspaceSession);
+  if (!defaultSession) {
+    return sessions;
+  }
+
+  return [
+    defaultSession,
+    ...sessions.filter((session) => session.id !== defaultSession.id),
+  ];
+};
+
+const buildInitialWorkspaceSessions = (
+  persistedSharedSessions: WorkspaceSidebarSessionItem[],
+  agentName: string,
+): WorkspaceSidebarSessionItem[] => {
+  if (persistedSharedSessions.length === 0) {
+    return [createDefaultSession(agentName)];
+  }
+
+  const hasBackendDefaultSession = persistedSharedSessions.some(
+    (session) => session.isDefault,
+  );
+  const sessions = hasBackendDefaultSession
+    ? persistedSharedSessions
+    : [createDefaultSession(agentName), ...persistedSharedSessions];
+
+  return orderWorkspaceSessionsWithDefaultFirst(sessions);
+};
+
+const asRecord = (value: unknown): Record<string, unknown> =>
+  typeof value === "object" && value !== null
+    ? (value as Record<string, unknown>)
+    : {};
+
+const asString = (value: unknown, fallback = "—") =>
+  typeof value === "string" && value.trim() ? value : fallback;
+
+const asNumber = (value: unknown, fallback = 0) =>
+  typeof value === "number" && Number.isFinite(value) ? value : fallback;
+
+const asRunStatus = (value: unknown): AgentWorkspaceRun["status"] => {
+  if (
+    value === "RUNNING" ||
+    value === "PENDING" ||
+    value === "COMPLETED" ||
+    value === "FAILED" ||
+    value === "BLOCKED"
+  ) {
+    return value;
+  }
+  return "PENDING";
+};
+
+const asStepStatus = (value: unknown) => {
+  if (
+    value === "DONE" ||
+    value === "ACTIVE" ||
+    value === "PENDING" ||
+    value === "BLOCKED"
+  ) {
+    return value;
+  }
+  return "PENDING";
+};
+
+const formatRunTimestamp = (timestamp?: string | null) => {
+  if (!timestamp) return "—";
+  const date = new Date(timestamp);
+  if (Number.isNaN(date.getTime())) return timestamp;
+  return date.toLocaleTimeString([], {
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+  });
+};
+
+const buildWorkspaceRunShell = (
+  runId: string,
+  selectedSession?: WorkspaceSidebarSessionItem,
+): AgentWorkspaceRun => ({
+  id: runId,
+  title: selectedSession?.title ?? "Workspace run",
+  runDisplayId: runId,
+  agentName: selectedSession?.agentName ?? "agent",
+  agentPath: selectedSession?.agentName ?? "agent",
+  environment: "—",
+  scope: "—",
+  tenant: "—",
+  startedAt: "—",
+  initiatedBy: "—",
+  status: selectedSession?.status ?? "PENDING",
+  currentStep: 0,
+  totalSteps: 0,
+  stages: [],
+  plan: [],
+  toolChoices: [],
+  metrics: {
+    p95Ms: 0,
+    tokenCount: 0,
+    costUsd: 0,
+    eventCount: 0,
+    retryCount: 0,
+    spikeCount: 0,
+    budgetUsedLabel: "—",
+  },
+  approval: {
+    id: "approval-none",
+    pendingCount: 0,
+    title: "No approvals pending",
+    description: "This run has no approval requests.",
+    recommendedAction: "review",
+  },
+  uncertainty: { level: "low", confidence: 0, reasons: [] },
+  evidence: {
+    warehouse: "—",
+    source: "—",
+    freshness: "—",
+    rowsScanned: "—",
+    queryHash: "—",
+  },
+  guardrails: { passed: 0, total: 0, status: "pass" },
+  trace: {
+    activeTab: "timeline",
+    tabs: ["timeline", "raw", "guardrails", "retries"],
+    axisLabels: [],
+    lanes: [],
+    segments: [],
+  },
+  events: [],
+  guardrailChecks: [],
+  guardrailEvents: [],
+  evidenceSources: [],
+  traceEvents: [],
+  memoryLedger: [],
+  opsEvalMetrics: [],
+  latencySamples: [],
+});
+
+const mapWorkspaceRunDetail = (
+  detail: WorkspaceRunDetail,
+  selectedSession?: WorkspaceSidebarSessionItem,
+): AgentWorkspaceRun => {
+  const shell = buildWorkspaceRunShell(detail.id, selectedSession);
+  const approval = asRecord(detail.approval);
+  const uncertainty = asRecord(detail.uncertainty);
+  const evidence = asRecord(detail.evidence);
+  const guardrails = asRecord(detail.guardrails);
+  const trace = asRecord(detail.trace);
+  const metricsByName = new Map(
+    (detail.metrics ?? []).map((metric) => [metric.name, metric.value]),
+  );
+
+  return {
+    ...shell,
+    title: detail.title ?? shell.title,
+    runDisplayId: detail.runDisplayId ?? detail.id,
+    agentName:
+      detail.agentName ?? selectedSession?.agentName ?? shell.agentName,
+    agentPath: detail.agentPath ?? detail.agentName ?? shell.agentPath,
+    environment: detail.environment ?? shell.environment,
+    scope: detail.scope ?? shell.scope,
+    tenant: detail.tenant ?? detail.tenantId ?? shell.tenant,
+    display: detail.display ?? undefined,
+    startedAt: formatRunTimestamp(detail.startedAt ?? detail.createdAt),
+    initiatedBy: detail.initiatedBy ?? detail.createdBy ?? shell.initiatedBy,
+    status: asRunStatus(detail.status),
+    currentStep: detail.currentStep ?? shell.currentStep,
+    totalSteps: detail.totalSteps ?? detail.stages?.length ?? shell.totalSteps,
+    stages: (detail.stages ?? []).map((stage) => ({
+      id: stage.id,
+      label: stage.label,
+      status: asStepStatus(stage.status),
+    })),
+    plan: (detail.plan ?? []).map((step) => ({
+      id: step.id,
+      index: step.index,
+      label: step.label,
+      status: asStepStatus(step.status),
+    })),
+    toolChoices: detail.toolChoices ?? [],
+    metrics: {
+      p95Ms:
+        metricsByName.get("p95_ms") ??
+        metricsByName.get("p95Ms") ??
+        shell.metrics.p95Ms,
+      tokenCount:
+        metricsByName.get("token_count") ??
+        metricsByName.get("tokenCount") ??
+        shell.metrics.tokenCount,
+      costUsd:
+        metricsByName.get("cost_usd") ??
+        metricsByName.get("costUsd") ??
+        shell.metrics.costUsd,
+      eventCount:
+        metricsByName.get("event_count") ??
+        metricsByName.get("eventCount") ??
+        detail.events?.length ??
+        shell.metrics.eventCount,
+      retryCount:
+        metricsByName.get("retry_count") ??
+        metricsByName.get("retryCount") ??
+        shell.metrics.retryCount,
+      spikeCount:
+        metricsByName.get("spike_count") ??
+        metricsByName.get("spikeCount") ??
+        shell.metrics.spikeCount,
+      budgetUsedLabel: asString(
+        metricsByName.get("budget_used_label") ??
+          metricsByName.get("budgetUsedLabel"),
+        shell.metrics.budgetUsedLabel,
+      ),
+    },
+    approval: {
+      id: asString(approval.id, shell.approval.id),
+      pendingCount: asNumber(
+        approval.pendingCount,
+        shell.approval.pendingCount,
+      ),
+      title: asString(approval.title, shell.approval.title),
+      description: asString(approval.description, shell.approval.description),
+      recommendedAction:
+        approval.recommendedAction === "approve" ||
+        approval.recommendedAction === "deny"
+          ? approval.recommendedAction
+          : "review",
+    },
+    uncertainty: {
+      level:
+        uncertainty.level === "medium" || uncertainty.level === "high"
+          ? uncertainty.level
+          : "low",
+      confidence: asNumber(
+        uncertainty.confidence,
+        shell.uncertainty.confidence,
+      ),
+      reasons: Array.isArray(uncertainty.reasons)
+        ? uncertainty.reasons.map(String)
+        : shell.uncertainty.reasons,
+    },
+    evidence: {
+      warehouse: asString(evidence.warehouse, shell.evidence.warehouse),
+      source: asString(evidence.source, shell.evidence.source),
+      freshness: asString(evidence.freshness, shell.evidence.freshness),
+      rowsScanned: asString(evidence.rowsScanned, shell.evidence.rowsScanned),
+      queryHash: asString(evidence.queryHash, shell.evidence.queryHash),
+    },
+    guardrails: {
+      passed: asNumber(guardrails.passed, shell.guardrails.passed),
+      total: asNumber(guardrails.total, shell.guardrails.total),
+      status:
+        guardrails.status === "warning" || guardrails.status === "failed"
+          ? guardrails.status
+          : "pass",
+    },
+    trace: {
+      ...shell.trace,
+      ...trace,
+      activeTab: "timeline",
+      tabs: ["timeline", "raw", "guardrails", "retries"],
+    },
+    events: (detail.events ?? []).map((event) => ({
+      id: event.id,
+      timestamp: formatWorkspaceRunTimeLabel(event.timestamp),
+      actor:
+        event.actor === "assistant" || event.actor === "tool"
+          ? event.actor
+          : "user",
+      summary:
+        event.summary ?? event.message ?? event.eventType ?? "Workspace event",
+    })),
+    guardrailChecks: detail.guardrailChecks ?? [],
+    guardrailEvents: detail.guardrailEvents ?? [],
+    evidenceSources: detail.evidenceSources ?? [],
+    traceEvents: (detail.traceEvents ?? []).map((event) => ({
+      id: asString(event.id, `trace-event-${uuid()}`),
+      timestamp: asString(event.timestamp, "—"),
+      laneId: asString(event.laneId, "trace"),
+      level:
+        event.level === "warning" || event.level === "error"
+          ? event.level
+          : "info",
+      message: asString(event.message, "Trace event"),
+    })),
+    memoryLedger: (detail.memoryLedger ?? []).map((item) => ({
+      id: asString(item.id, `memory-${uuid()}`),
+      scope:
+        item.scope === "tenant" || item.scope === "session"
+          ? item.scope
+          : "user",
+      key: asString(item.key, "—"),
+      value: asString(item.value, "—"),
+      reason: asString(item.reason, "—"),
+      expiry: asString(item.expiry, "—"),
+    })),
+    opsEvalMetrics: (detail.opsEvalMetrics ?? []).map((metric) => ({
+      id: asString(metric.id, `ops-${uuid()}`),
+      name: asString(metric.name, "metric"),
+      score: asNumber(metric.score, asNumber(metric.value, 0)),
+      threshold: asNumber(metric.threshold, 0),
+      status:
+        metric.status === "warning" || metric.status === "failed"
+          ? metric.status
+          : "pass",
+    })),
+    latencySamples: (detail.latencySamples ?? []).map((sample) => ({
+      timestamp: asString(sample.timestamp, "—"),
+      p50Ms: asNumber(sample.p50Ms, 0),
+      p95Ms: asNumber(sample.p95Ms, 0),
+    })),
+  };
+};
 
 export default function AgentWorkspacePage() {
   useGetConfig({});
   const { id } = useParams();
   const navigate = useCustomNavigate();
   const { mutateAsync: getFlow } = useGetFlow();
+  const { mutateAsync: createSharedWorkspaceRun } =
+    usePostCreateSharedWorkspaceRun();
+  const { mutateAsync: sendWorkspaceRunMessage } = usePostWorkspaceRunMessage();
+  const { mutateAsync: renameSharedWorkspaceSession } =
+    usePatchRenameSharedWorkspaceSession();
+  const { mutateAsync: deleteSharedWorkspaceSession } =
+    useDeleteSharedWorkspaceSession();
+  const { refetch: getSharedWorkspaceSessions } = useGetSharedWorkspaceSessions(
+    { sourceFlowId: id ?? "" },
+    { enabled: false, retry: false },
+  );
   const setCurrentFlow = useFlowsManagerStore((state) => state.setCurrentFlow);
   const setClientId = useUtilityStore((state) => state.setClientId);
+  const setErrorData = useAlertStore((state) => state.setErrorData);
   const [isLoading, setIsLoading] = useState(true);
   const isDark = useDarkStore((state) => state.dark);
   const theme = isDark ? workspaceDarkTheme : workspaceLightTheme;
-  const workspaceRun = MOCK_AGENT_WORKSPACE_RUN;
   const [activeTab, setActiveTab] = useState<WorkspaceTab>("overview");
+  const [selectedSessionId, setSelectedSessionId] = useState<string>();
+  const [selectedRunId, setSelectedRunId] = useState<string>();
+  const [isCreatingLocalRun, setIsCreatingLocalRun] = useState(false);
+  const [sharedPersistenceMode, setSharedPersistenceMode] =
+    useState<SharedPersistenceMode>("unknown");
+  const [workspaceSessions, setWorkspaceSessions] = useState<
+    WorkspaceSidebarSessionItem[]
+  >([]);
+  const [workspaceRunsById, setWorkspaceRunsById] = useState<
+    Record<string, AgentWorkspaceRun>
+  >({});
+  const [workspaceSessionGroups, setWorkspaceSessionGroups] = useState<
+    WorkspaceSessionGroup[]
+  >([]);
   const { value: sidebarWidth, setValue: setSidebarWidth } = useResizablePanel({
     defaultValue: DEFAULT_SIDEBAR_WIDTH,
     min: MIN_SIDEBAR_WIDTH,
@@ -73,13 +502,117 @@ export default function AgentWorkspacePage() {
     storageKey: STORAGE_KEYS.traceHeight,
   });
   const dragCleanupRef = useRef<(() => void) | null>(null);
-  // TODO: derive workspaceRun from flow execution/session data.
+  const createRunGuardRef = useRef(false);
+  const createRunGuardTimeoutRef = useRef<number | undefined>(undefined);
+  const pendingPromotionSessionIdsRef = useRef(new Set<string>());
+  const loadedRunDetailIdsRef = useRef(new Set<string>());
+  const { data: workspaceRunDetail, isLoading: isWorkspaceRunDetailLoading } =
+    useGetWorkspaceRunDetail(
+      { runId: selectedRunId },
+      { enabled: !!selectedRunId, retry: false },
+    );
   // TODO: wire to backend run stream.
   const requestRef = useRef(0);
+
+  const syncWorkspaceSessions = useCallback(
+    (
+      updater: (
+        sessions: WorkspaceSidebarSessionItem[],
+      ) => WorkspaceSidebarSessionItem[],
+    ) => {
+      setWorkspaceSessions((currentSessions) => updater(currentSessions));
+    },
+    [],
+  );
+
+  const selectedSession = workspaceSessions.find(
+    (session) => session.id === selectedSessionId,
+  );
+
+  const upsertWorkspaceRunFromMessage = useCallback(
+    (message: WorkspaceRunMessageResponse, fallbackRunId: string) => {
+      const responseRunId = message.executionMetadata?.runId ?? fallbackRunId;
+      const runStatus = message.executionMetadata?.runStatus;
+      const timestamp = message.timestamp ?? new Date().toISOString();
+      setWorkspaceRunsById((currentRuns) => {
+        const previousRun =
+          currentRuns[responseRunId] ??
+          buildWorkspaceRunShell(responseRunId, selectedSession);
+
+        return {
+          ...currentRuns,
+          [responseRunId]: {
+            ...previousRun,
+            status: runStatus ?? previousRun.status,
+            events: [
+              ...previousRun.events,
+              {
+                id: message.id,
+                timestamp: formatWorkspaceRunTimeLabel(timestamp),
+                actor:
+                  message.actor === "assistant" || message.actor === "tool"
+                    ? message.actor
+                    : "user",
+                summary: message.text,
+              },
+            ],
+          },
+        };
+      });
+
+      if (runStatus) {
+        syncWorkspaceSessions((currentSessions) =>
+          currentSessions.map((session) =>
+            session.runId === responseRunId
+              ? {
+                  ...session,
+                  status: runStatus,
+                  timeLabel: formatWorkspaceRunTimeLabel(timestamp),
+                }
+              : session,
+          ),
+        );
+      }
+    },
+    [selectedSession, syncWorkspaceSessions],
+  );
+
+  useEffect(() => {
+    setWorkspaceSessionGroups(buildWorkspaceSessionGroups(workspaceSessions));
+  }, [workspaceSessions]);
+
+  useEffect(() => {
+    if (
+      !workspaceRunDetail ||
+      loadedRunDetailIdsRef.current.has(workspaceRunDetail.id)
+    )
+      return;
+
+    loadedRunDetailIdsRef.current.add(workspaceRunDetail.id);
+    setWorkspaceRunsById((currentRuns) => ({
+      ...currentRuns,
+      [workspaceRunDetail.id]: mapWorkspaceRunDetail(
+        workspaceRunDetail,
+        selectedSession,
+      ),
+    }));
+  }, [selectedSession, workspaceRunDetail]);
+
+  const selectedWorkspaceRun: AgentWorkspaceRun | undefined = selectedRunId
+    ? workspaceRunsById[selectedRunId]
+    : undefined;
+  const workspaceRunShell = buildWorkspaceRunShell(
+    selectedRunId ?? "workspace-run-shell",
+    selectedSession,
+  );
+  const workspaceRunForChrome = selectedWorkspaceRun ?? workspaceRunShell;
 
   useEffect(
     () => () => {
       dragCleanupRef.current?.();
+      if (createRunGuardTimeoutRef.current !== undefined) {
+        window.clearTimeout(createRunGuardTimeoutRef.current);
+      }
     },
     [],
   );
@@ -170,8 +703,12 @@ export default function AgentWorkspacePage() {
     requestRef.current = requestId;
     const initializeWorkspace = async () => {
       setIsLoading(true);
+      setSharedPersistenceMode("unknown");
       try {
         if (!id) return navigate("/");
+        // AgentWorkspacePage is intentionally scoped to public/shared flow URLs.
+        // Owner/private workspace routes exist in the backend, but this page does
+        // not use their session list/create/rename/delete hooks.
         const flow = await getFlow({ id, public: true });
         if (!flow) return navigate("/");
         const { inputs, outputs } = getInputsAndOutputs(flow.data?.nodes || []);
@@ -183,6 +720,52 @@ export default function AgentWorkspacePage() {
         if (mounted && requestRef.current === requestId) {
           setCurrentFlow(flow);
           document.title = `${flow.name} · Agent Workspace`;
+
+          syncWorkspaceSessions((currentSessions) => {
+            if (currentSessions.length > 0) {
+              return currentSessions;
+            }
+
+            const defaultSession = createDefaultSession(flow.name);
+            setSelectedSessionId(defaultSession.id);
+            setSelectedRunId(defaultSession.runId);
+            return [defaultSession];
+          });
+          setIsLoading(false);
+
+          try {
+            const sharedSessionsResult = await getSharedWorkspaceSessions();
+            const persistedSharedSessions =
+              sharedSessionsResult.data?.items.map(mapSharedWorkspaceSession) ??
+              [];
+
+            if (mounted && requestRef.current === requestId) {
+              setSharedPersistenceMode("available");
+              const initialSessions = buildInitialWorkspaceSessions(
+                persistedSharedSessions,
+                flow.name,
+              );
+              const initialSession = initialSessions.find(
+                isDefaultWorkspaceSession,
+              );
+              if (initialSession) {
+                setSelectedSessionId(initialSession.id);
+                setSelectedRunId(initialSession.runId);
+                setWorkspaceSessions(initialSessions);
+              }
+            }
+          } catch (error) {
+            // Shared session persistence requires a real authenticated identity.
+            // Public visitors gated by unauthenticated/AUTO_LOGIN fallback keep
+            // this workspace on local ephemeral shells instead of falling back
+            // to owner/private workspace APIs for a public shared source flow.
+            if (!isSharedWorkspaceIdentityGateError(error)) {
+              throw error;
+            }
+            if (mounted && requestRef.current === requestId) {
+              setSharedPersistenceMode("unavailable");
+            }
+          }
         }
       } catch {
         navigate("/");
@@ -211,6 +794,301 @@ export default function AgentWorkspacePage() {
     } else setClientId(clientId);
   }, [setClientId]);
 
+  const handleSelectSession = useCallback(
+    (sessionId: string) => {
+      const session = workspaceSessions.find((item) => item.id === sessionId);
+      setSelectedSessionId(sessionId);
+      setSelectedRunId(session?.runId);
+    },
+    [workspaceSessions],
+  );
+
+  const handleSelectRun = useCallback((runId: string) => {
+    setSelectedRunId(runId);
+  }, []);
+
+  const handleRenameSession = useCallback(
+    async (sessionId: string, title: string) => {
+      const nextTitle = title.trim();
+      if (!nextTitle) return;
+
+      const previousSession = workspaceSessions.find(
+        (session) => session.id === sessionId,
+      );
+      if (!previousSession || isDefaultWorkspaceSession(previousSession))
+        return;
+
+      const rollbackTitle = previousSession.title;
+
+      // Persisted session renames belong here so RunSidebar stays mutation-state agnostic.
+      // Capture rollback data before the optimistic local update.
+      syncWorkspaceSessions((currentSessions) =>
+        currentSessions.map((session) =>
+          session.id === sessionId ? { ...session, title: nextTitle } : session,
+        ),
+      );
+
+      if (previousSession.isLocalShell) {
+        return;
+      }
+
+      try {
+        if (!id) {
+          throw new Error("Shared workspace session rename is unavailable.");
+        }
+
+        await renameSharedWorkspaceSession({
+          sourceFlowId: id,
+          sessionId,
+          title: nextTitle,
+        });
+      } catch (error) {
+        syncWorkspaceSessions((currentSessions) =>
+          currentSessions.map((session) =>
+            session.id === sessionId
+              ? { ...session, title: rollbackTitle }
+              : session,
+          ),
+        );
+        setErrorData({
+          title: "Unable to rename session",
+          list: [error instanceof Error ? error.message : "Try again."],
+        });
+      }
+    },
+    [
+      id,
+      renameSharedWorkspaceSession,
+      setErrorData,
+      syncWorkspaceSessions,
+      workspaceSessions,
+    ],
+  );
+
+  const handleDeleteSession = useCallback(
+    async (sessionId: string) => {
+      const sessionToDelete = workspaceSessions.find(
+        (session) => session.id === sessionId,
+      );
+      if (!sessionToDelete) return;
+
+      const rollbackSessions = workspaceSessions;
+      const rollbackSelectedSessionId = selectedSessionId;
+      const rollbackSelectedRunId = selectedRunId;
+      const isDefaultSession = isDefaultWorkspaceSession(sessionToDelete);
+
+      const resetSelectedSession = () => {
+        setSelectedSessionId(DEFAULT_WORKSPACE_SESSION_ID);
+        setSelectedRunId(undefined);
+      };
+
+      if (isDefaultSession) {
+        // Deleting Default Session means clearing/resetting it, not removing the stable UI entry.
+        syncWorkspaceSessions((currentSessions) =>
+          currentSessions.map((session) =>
+            isDefaultWorkspaceSession(session)
+              ? {
+                  ...session,
+                  runId: undefined,
+                  status: "PENDING",
+                  timeLabel: "now",
+                }
+              : session,
+          ),
+        );
+        resetSelectedSession();
+      } else {
+        syncWorkspaceSessions((currentSessions) =>
+          currentSessions.filter((session) => session.id !== sessionId),
+        );
+
+        if (selectedSessionId === sessionId) {
+          resetSelectedSession();
+        }
+      }
+
+      if (sessionToDelete.isLocalShell) {
+        return;
+      }
+
+      try {
+        if (!id) {
+          throw new Error("Shared workspace session delete is unavailable.");
+        }
+
+        await deleteSharedWorkspaceSession({
+          sourceFlowId: id,
+          sessionId,
+        });
+      } catch (error) {
+        setWorkspaceSessions(rollbackSessions);
+        setSelectedSessionId(rollbackSelectedSessionId);
+        setSelectedRunId(rollbackSelectedRunId);
+        setErrorData({
+          title: "Unable to delete session",
+          list: [error instanceof Error ? error.message : "Try again."],
+        });
+      }
+    },
+    [
+      deleteSharedWorkspaceSession,
+      id,
+      selectedRunId,
+      selectedSessionId,
+      setErrorData,
+      syncWorkspaceSessions,
+      workspaceSessions,
+    ],
+  );
+
+  const handleSubmitPrompt = useCallback(
+    async (prompt: string) => {
+      const trimmedPrompt = prompt.trim();
+      if (!trimmedPrompt || !id || !selectedSession) {
+        return false;
+      }
+
+      if (selectedSession.runId) {
+        try {
+          const response = await sendWorkspaceRunMessage({
+            runId: selectedSession.runId,
+            text: trimmedPrompt,
+          });
+          setSelectedRunId(
+            response.executionMetadata?.runId ?? selectedSession.runId,
+          );
+          upsertWorkspaceRunFromMessage(response, selectedSession.runId);
+          return true;
+        } catch (error) {
+          setErrorData({
+            title: "Unable to send workspace message",
+            list: [error instanceof Error ? error.message : "Try again."],
+          });
+          return false;
+        }
+      }
+
+      const promotingSession = selectedSession;
+      if (sharedPersistenceMode === "unavailable") {
+        setErrorData({
+          title: "Unable to start workspace run",
+          list: [SHARED_PERSISTENCE_SIGN_IN_REQUIRED_MESSAGE],
+        });
+        return false;
+      }
+
+      if (pendingPromotionSessionIdsRef.current.has(promotingSession.id)) {
+        return false;
+      }
+
+      pendingPromotionSessionIdsRef.current.add(promotingSession.id);
+      try {
+        const createRunPayload = {
+          sessionId: promotingSession.id,
+          title: promotingSession.title,
+          // The first prompt is sent with create-run so backend persistence can bind
+          // the local shell and initial message to the same workspace_run.
+          initialMessage: trimmedPrompt,
+        };
+        const response = await createSharedWorkspaceRun({
+          sourceFlowId: id,
+          ...createRunPayload,
+        });
+
+        // Local UI shells are intentionally ephemeral: they become persisted
+        // workspace_run sessions only on the first execution/message promotion.
+        syncWorkspaceSessions((currentSessions) =>
+          currentSessions.map((session) =>
+            session.id === promotingSession.id
+              ? {
+                  ...session,
+                  runId: response.id,
+                  status: response.status,
+                  isLocalShell: false,
+                  timeLabel: formatWorkspaceRunTimeLabel(
+                    response.updatedAt ?? response.createdAt,
+                  ),
+                }
+              : session,
+          ),
+        );
+        setSelectedRunId(response.id);
+        return true;
+      } catch (error) {
+        syncWorkspaceSessions((currentSessions) =>
+          currentSessions.map((session) =>
+            session.id === promotingSession.id
+              ? {
+                  ...session,
+                  runId: undefined,
+                  isLocalShell: true,
+                }
+              : session,
+          ),
+        );
+        setSelectedSessionId(promotingSession.id);
+        setSelectedRunId(undefined);
+        setErrorData({
+          title: "Unable to start workspace run",
+          list: [error instanceof Error ? error.message : "Try again."],
+        });
+        return false;
+      } finally {
+        pendingPromotionSessionIdsRef.current.delete(promotingSession.id);
+      }
+    },
+    [
+      createSharedWorkspaceRun,
+      sendWorkspaceRunMessage,
+      upsertWorkspaceRunFromMessage,
+      id,
+      selectedSession,
+      setErrorData,
+      sharedPersistenceMode,
+      syncWorkspaceSessions,
+    ],
+  );
+
+  const handleCreateRun = useCallback(() => {
+    if (createRunGuardRef.current) {
+      return;
+    }
+
+    createRunGuardRef.current = true;
+    setIsCreatingLocalRun(true);
+
+    const session: WorkspaceSidebarSessionItem = {
+      id: `local-workspace-session-${uuid()}`,
+      title: "New run",
+      agentName: selectedSession?.agentName ?? "agent",
+      timeLabel: "now",
+      status: "PENDING",
+      isLocalShell: true,
+    };
+
+    // Workspace sessions are created locally first and bound to workspace_run on first execution.
+    syncWorkspaceSessions((currentSessions) => {
+      const defaultIndex = currentSessions.findIndex(isDefaultWorkspaceSession);
+      if (defaultIndex === -1) {
+        return [session, ...currentSessions];
+      }
+
+      return [
+        ...currentSessions.slice(0, defaultIndex + 1),
+        session,
+        ...currentSessions.slice(defaultIndex + 1),
+      ];
+    });
+    setSelectedSessionId(session.id);
+    setSelectedRunId(undefined);
+
+    createRunGuardTimeoutRef.current = window.setTimeout(() => {
+      createRunGuardRef.current = false;
+      setIsCreatingLocalRun(false);
+      createRunGuardTimeoutRef.current = undefined;
+    }, 0);
+  }, [selectedSession?.agentName, syncWorkspaceSessions]);
+
   if (isLoading) {
     return (
       <div
@@ -231,7 +1109,20 @@ export default function AgentWorkspacePage() {
         className="flex h-full w-full"
         data-testid="agent-workspace-layout-row"
       >
-        <RunSidebar run={workspaceRun} theme={theme} width={sidebarWidth} />
+        <RunSidebar
+          run={workspaceRunForChrome}
+          theme={theme}
+          width={sidebarWidth}
+          sessionGroups={workspaceSessionGroups}
+          selectedSessionId={selectedSessionId}
+          selectedRunId={selectedRunId}
+          onSelectSession={handleSelectSession}
+          onSelectRun={handleSelectRun}
+          onRenameSession={handleRenameSession}
+          onDeleteSession={handleDeleteSession}
+          onCreateRun={handleCreateRun}
+          isCreatingRun={isCreatingLocalRun}
+        />
         <ResizeHandle
           ariaLabel="Resize left sidebar"
           className="hidden md:block"
@@ -243,18 +1134,22 @@ export default function AgentWorkspacePage() {
           className="flex min-w-0 flex-1 flex-col"
           data-testid="agent-workspace-right-column"
         >
-          <WorkspaceTopBar run={workspaceRun} theme={theme} />
+          <WorkspaceTopBar run={workspaceRunForChrome} theme={theme} />
           <div
             className="flex min-h-0 flex-1"
             data-testid="agent-workspace-content-row"
           >
             <RunMainPanel
-              run={workspaceRun}
+              run={selectedWorkspaceRun}
+              isLoadingRun={!!selectedRunId && isWorkspaceRunDetailLoading}
               theme={theme}
+              emptySessionTitle={selectedSession?.title}
+              emptySessionAgentName={selectedSession?.agentName}
               activeTab={activeTab}
               onTabChange={setActiveTab}
               traceHeight={traceHeight}
               onTraceHeightChange={setTraceHeight}
+              onSubmitPrompt={handleSubmitPrompt}
             />
             <ResizeHandle
               ariaLabel="Resize inspector panel"
@@ -263,7 +1158,7 @@ export default function AgentWorkspacePage() {
               theme={theme}
             />
             <RunInspectorPanel
-              run={workspaceRun}
+              run={workspaceRunForChrome}
               theme={theme}
               activeTab={activeTab}
               onTabChange={setActiveTab}

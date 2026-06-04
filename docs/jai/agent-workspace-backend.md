@@ -6,12 +6,23 @@ The workspace router has the local prefix `/workspace` and is included in the ve
 
 Workspace reads and writes do not disclose foreign resources:
 
-- Flow-scoped operations require the flow to belong to the current active user.
-- Run-scoped operations require the run's flow to belong to the current active user. The public run APIs also require `WorkspaceRun.created_by` to match the current user.
+- Owner/private workspace routes use the real owned `flow_id` in the URL and require that flow to belong to the current active user. Existing owner/private behavior is unchanged.
+- Shared/public workspace routes use the public source flow identifier as `source_flow_id` in the URL. The server verifies that source flow is public, then derives the current user's virtual workspace persistence flow id from `current_user.id + source_flow_id`.
+- The client must never send, store, replay, or authorize with the virtual workspace flow id. It may receive sanitized provenance metadata for display, but the authoritative storage id is always derived server-side.
+- Shared sessions, shared runs, and shared message rows are isolated by the pair `current_user.id + source_flow_id`; two authenticated users opening the same public flow receive different virtual workspace namespaces.
+- Anonymous and AUTO_LOGIN fallback users are explicitly gated for shared persistence. They may keep local-only/ephemeral UI state, but they must not list, create, rename, or delete server-side shared workspace sessions or runs until a real authenticated identity is present.
+- Flow-scoped operations require either the real owned flow id for owner/private routes or the verified public `source_flow_id` for shared routes.
+- Run-scoped operations require the run's flow to belong to the current active user or to the server-derived shared virtual namespace for that user/source-flow pair. The public run APIs also require `WorkspaceRun.created_by` to match the current user.
 - Approval resolution joins the approval to its run and owning flow before mutation.
 - Memory rollback verifies the owned run first and then verifies that the memory entry belongs to that run.
-- Foreign flows, runs, approvals, and memory entries return `404 Run not found` or an equivalent non-leaking not-found response rather than revealing whether the resource exists.
+- Foreign flows, private flows opened through shared routes, non-public source flows, runs, approvals, and memory entries return `404 Run not found` or an equivalent non-leaking not-found response rather than revealing whether the resource exists. AUTO_LOGIN/anonymous shared-persistence attempts return the explicit gated authentication response and do not fall through to owner/private workspace routes.
 - The optional `tenant_id` evidence-scope filter and client-supplied run context never expand access. Tenant and scope access are derived or validated from trusted server-side identity.
+
+## Frontend page scope
+
+The current `AgentWorkspacePage` frontend is public/shared-only. It opens `/workspace/:id/` as a public flow, requires a `PUBLIC` source flow, and uses the shared session list/create/rename/delete hooks.
+
+The owner/private backend routes documented below exist and remain supported, but they are not wired into `AgentWorkspacePage` yet. Future private workspace support should add separate frontend routing and owner/private hooks rather than changing these backend route semantics.
 
 ## Implemented route inventory
 
@@ -20,8 +31,15 @@ All currently implemented routes are listed below. Detailed Phase 4–6 behavior
 | Method | Route | Purpose |
 | --- | --- | --- |
 | `GET` | `/api/v1/workspace` | Schema-hidden authenticated router registration check. |
-| `GET` | `/api/v1/workspace/flows/{flow_id}/runs` | List runs for an owned flow. |
-| `POST` | `/api/v1/workspace/flows/{flow_id}/runs` | Create a run for an owned flow. |
+| `GET` | `/api/v1/workspace/flows/{flow_id}/runs` | List runs for an owned flow using the real owned `flow_id`. |
+| `GET` | `/api/v1/workspace/flows/{flow_id}/sessions` | List sessions for an owned flow by adapting existing run and message records. |
+| `GET` | `/api/v1/workspace/shared/flows/{source_flow_id}/sessions` | List sessions for a public shared source flow in the caller's server-derived virtual namespace. |
+| `PATCH` | `/api/v1/workspace/flows/{flow_id}/sessions/{session_id}` | Rename a session display title for an owned flow without changing the stable session id. |
+| `PATCH` | `/api/v1/workspace/shared/flows/{source_flow_id}/sessions/{session_id}` | Rename a session display title for a public shared source flow in the caller's virtual namespace. |
+| `DELETE` | `/api/v1/workspace/flows/{flow_id}/sessions/{session_id}` | Delete message-only session state or archive run-backed session state for an owned flow. |
+| `DELETE` | `/api/v1/workspace/shared/flows/{source_flow_id}/sessions/{session_id}` | Delete message-only session state or archive run-backed session state for a public shared source flow in the caller's virtual namespace. |
+| `POST` | `/api/v1/workspace/flows/{flow_id}/runs` | Create a run for an owned flow using the real owned `flow_id`. |
+| `POST` | `/api/v1/workspace/shared/flows/{source_flow_id}/runs` | Create a run for a public shared source flow using `source_flow_id`; the virtual persistence flow id is derived server-side. |
 | `POST` | `/api/v1/workspace/runs/{run_id}/branch` | Create a child run from an owned source run. |
 | `PATCH` | `/api/v1/workspace/runs/{run_id}` | Update safe mutable fields on an owned run. |
 | `GET` | `/api/v1/workspace/runs/{run_id}` | Return frontend-ready run detail. |
@@ -43,6 +61,107 @@ All currently implemented routes are listed below. Detailed Phase 4–6 behavior
 | `POST` | `/api/v1/workspace/runs/{run_id}/attachments` | Store and attach an uploaded file. |
 | `GET` | `/api/v1/workspace/runs/{run_id}/stream` | Stream sanitized SSE envelopes. |
 | `GET` | `/api/v1/workspace/runs/{run_id}/events/stream` | Alias for the sanitized SSE stream. |
+
+## Flow id authority for owner/private vs shared/public workspaces
+
+Agent Workspace has two route families with different flow-id authority rules:
+
+| Workspace mode | Client URL id | Server storage id | Authority rule |
+| --- | --- | --- | --- |
+| Owner/private | `flow_id` | The same real owned `flow_id`. | The flow must belong to `current_user.id`; existing owner/private behavior is unchanged. |
+| Shared/public | `source_flow_id` | A virtual workspace flow id derived from `current_user.id + source_flow_id`. | The source flow must exist and be public; the derived virtual id is never accepted from the client as authority. |
+
+Shared/public routes intentionally keep the public artifact id visible in the URL and hide the virtual persistence id behind the service boundary. A response may include sanitized metadata such as `source_flow_id` or `virtual_flow_id` for provenance/debug display, but follow-up calls must continue to use `source_flow_id` in `/api/v1/workspace/shared/flows/{source_flow_id}/...` URLs. Clients must not persist the virtual id in local storage, route state, query cache keys, or request bodies as the identity of the workspace.
+
+Anonymous public-flow visitors and AUTO_LOGIN fallback identities are local-only for shared workspace persistence. The server rejects shared list/create/rename/delete persistence when AUTO_LOGIN is enabled and the request does not present an explicit bearer token, access cookie, or API key. The client should keep those visitors on ephemeral local session shells and must not retry against owner/private `/flows/{flow_id}` routes for a public `source_flow_id`.
+
+Foreign/private/non-public access is non-leaking:
+
+- Owner/private routes return the same not-found response when the real `flow_id` is missing or belongs to another user.
+- Shared/public routes return the same not-found response when `source_flow_id` is missing, private, foreign-but-private, or otherwise non-public.
+- Shared session mutation and run creation first resolve `source_flow_id` to the caller's virtual namespace, so a valid session id in another user's namespace is indistinguishable from an unknown session id.
+
+### Route examples
+
+#### Session list
+
+Owner/private session list uses the real owned flow id:
+
+```http
+GET /api/v1/workspace/flows/11111111-1111-1111-1111-111111111111/sessions?limit=20
+```
+
+Shared/public session list uses the public source flow id and derives the virtual namespace server-side:
+
+```http
+GET /api/v1/workspace/shared/flows/22222222-2222-2222-2222-222222222222/sessions?limit=20
+```
+
+#### First-run creation and binding
+
+For an owned/private flow, first-message promotion keeps the existing route and binds the provided local `sessionId` to the newly created run. The `sessionId` remains the stable sidebar identity, and the returned run id is attached as optional run state:
+
+```http
+POST /api/v1/workspace/flows/11111111-1111-1111-1111-111111111111/runs
+Content-Type: application/json
+
+{
+  "sessionId": "local-session-abc",
+  "title": "Market research",
+  "initialMessage": "Compare Q2 and Q3 demand."
+}
+```
+
+For a shared/public flow, first-message promotion uses the source flow id in the URL. The server computes the virtual workspace flow id for `current_user.id + source_flow_id`, stores the run under that derived id, records the `source_flow_id` as provenance metadata, and returns a normal `WorkspaceRunSummary` whose `id` is the backend run id the client should bind to the existing local shell while preserving the stable sidebar `sessionId`:
+
+```http
+POST /api/v1/workspace/shared/flows/22222222-2222-2222-2222-222222222222/runs
+Content-Type: application/json
+
+{
+  "sessionId": "local-shared-session-abc",
+  "title": "Shared workspace session",
+  "initialMessage": "Start shared analysis."
+}
+```
+
+The client updates the local shell with the returned `runId`/status, changes `isLocalShell` from `true` to `false`, and preserves the same stable `sessionId`. The `runId` is optional until first prompt promotion succeeds. The client continues to treat `source_flow_id` as the route id for shared session list, rename, delete, and first-run creation.
+
+#### Rename
+
+Owner/private rename:
+
+```http
+PATCH /api/v1/workspace/flows/11111111-1111-1111-1111-111111111111/sessions/local-session-abc
+Content-Type: application/json
+
+{ "title": "Renamed private session" }
+```
+
+Shared/public rename:
+
+```http
+PATCH /api/v1/workspace/shared/flows/22222222-2222-2222-2222-222222222222/sessions/local-shared-session-abc
+Content-Type: application/json
+
+{ "title": "Renamed shared session" }
+```
+
+#### Delete
+
+Owner/private delete:
+
+```http
+DELETE /api/v1/workspace/flows/11111111-1111-1111-1111-111111111111/sessions/local-session-abc
+```
+
+Shared/public delete:
+
+```http
+DELETE /api/v1/workspace/shared/flows/22222222-2222-2222-2222-222222222222/sessions/local-shared-session-abc
+```
+
+In both modes, deleting a run-backed session archives the caller's run state and deleting a message-only session clears only caller-owned message state. In shared mode, “caller-owned” means the records in the virtual namespace derived from `current_user.id + source_flow_id`.
 
 ## Phase 1–3: Run lifecycle, messages, attachments, and streaming
 
@@ -83,13 +202,69 @@ Unknown filter values return `422` and list the allowed enum statuses.
 
 The endpoint lists only runs for an owned flow and returns `items` plus `nextCursor`.
 
+### List sessions
+
+`GET /api/v1/workspace/flows/{flow_id}/sessions`
+
+| Name | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `q` | string | `null` | Optional case-insensitive search across available session display fields, including title and agent name when present. |
+| `status` | string or repeated string | `null` | Optional run status filter for run-backed sessions. Accepts the same exact statuses and compatibility aliases as the run list endpoint. Message-only sessions without a run are returned only when no status filter is applied; the Default Session remains available on the first page for a valid owned flow. |
+| `limit` | integer | `20` | Must be between `1` and `100`. |
+| `cursor` | string | `null` | Cursor returned by a previous response. |
+
+The endpoint lists sessions for a valid owned flow context and returns `items` plus `nextCursor`. The first page always includes the Default Session entry for a valid owned flow when it matches the optional text query, even when no runs or messages exist and even when a run-status filter is applied. Status filters apply to non-default run-backed sessions; message-only sessions without a run are returned only when no status filter is applied. Session rows are derived by merging session ids from existing `MessageTable.session_id` rows and `WorkspaceRun.session_id` rows for the flow. Foreign-user sessions are excluded; run-backed sessions must belong to runs created by the current user, and message-derived sessions are scoped to the current user's owned flow context.
+
+Frontend grouping is intentionally client-owned. The current Agent Workspace UI places all sessions, including the local Default Session shell, under `TODAY`; there is no backend-required `DEFAULT` group. Local/default shells that do not yet have a backend run use `PENDING` as a UI placeholder status rather than a separate `READY` state, and Default Session is ordered first within `TODAY`.
+
+Run-backed sessions include `runId`, `status`, `title`, `agentName`, `updatedAt`, and `timeLabel` in the response item. Message-only sessions include `hasMessages: true` and do not include `runId`. Shared/public session listing uses the parallel `GET /api/v1/workspace/shared/flows/{source_flow_id}/sessions` route with the same query and response shape, but it resolves records from the server-derived virtual namespace for `current_user.id + source_flow_id` instead of trusting a client-supplied virtual flow id.
+
+This endpoint is an adapter over existing `MessageTable` and `WorkspaceRun` records. It does not introduce a persistent `workspace_session` table or require a database migration yet.
+
+### Rename and delete sessions
+
+`PATCH /api/v1/workspace/flows/{flow_id}/sessions/{session_id}`
+
+`DELETE /api/v1/workspace/flows/{flow_id}/sessions/{session_id}`
+
+Agent Workspace session identifiers are stable storage and routing keys. The `sessionId` value remains stable for the life of a session and must not be renamed, rewritten, or used as the user-facing label. The mutable user-facing display name is `title`.
+
+Rename requests accept a JSON body with `title`. The endpoint updates only the display title and returns the session list item shape for the renamed session. Rename behavior is:
+
+- The Default Session cannot be renamed; requests targeting the default session are rejected.
+- Run-backed sessions persist the display title on the primary owned `WorkspaceRun.title` and retain the same `WorkspaceRun.session_id` value.
+- Message-only sessions persist the display title in safe `MessageTable.session_metadata` owned by the current user. If a future implementation cannot persist message-only titles safely, it must instead return a documented run-backed-only persistence response without pretending that the message-only rename was durably stored.
+
+Delete requests do not rename or recycle `sessionId` values. Successful deletes return `204 No Content`. Delete behavior is:
+
+- The Default Session remains a synthetic entry in future list responses for a valid owned flow, even after its owned visible state is cleared.
+- Message-only sessions delete or clear only messages owned by the current active user for the requested flow and `sessionId`.
+- Run-backed sessions are soft-archived by setting `WorkspaceRun.metadata_json["archived"] = true`; the stable `WorkspaceRun.session_id` remains unchanged, and archived sessions are omitted from future session list responses.
+
+Session mutations are non-leaking and scoped to the current active user and flow. Foreign and unknown sessions must be handled indistinguishably so callers cannot infer whether a foreign session exists. Rename attempts for foreign or unknown sessions return the same non-disclosing not-found response; delete attempts are idempotent and do not mutate foreign runs or messages.
+
 ### Create a run
 
 `POST /api/v1/workspace/flows/{flow_id}/runs`
 
-The JSON body accepts `title`, `initialMessage`, `tenantId`, `environment`, and `scope`. The created run starts in `PENDING`. Client context is not authoritative: trusted server-side identity overrides tenant context, and scope is currently constrained to the safe user scope unless trusted service logic allows otherwise.
+The JSON body accepts `title`, `initialMessage`, `sessionId`, `tenantId`, `environment`, and `scope`. The created run starts in `PENDING`.
 
-When `initialMessage` is present, creation persists that text through the existing `MessageTable` write helper and gives the run a generated workspace session id.
+```ts
+type WorkspaceRunCreate = {
+  title?: string; // default: "Untitled run", 1..255 chars when provided
+  initialMessage?: string | null; // max 10,000 chars; accepted for persistence only, not echoed by this endpoint
+  sessionId?: string | null; // optional selected Agent Workspace session id
+  tenantId?: string | null; // accepted for shape compatibility but not trusted for persistence
+  environment?: string | null; // max 255 chars
+  scope?: string | null; // accepted for shape compatibility but not trusted for persistence
+};
+```
+
+Client context is not authoritative: `tenantId` and `scope` are accepted only for request-shape compatibility and are not trusted from the client. Trusted server-side identity overrides tenant context, and scope is currently constrained to the safe user scope unless trusted service logic allows otherwise.
+
+When `sessionId` is omitted or `null`, creation preserves the previous behavior and gives the run a generated workspace session id. When `sessionId` is provided, the backend validates and sanitizes it, then binds `WorkspaceRun.session_id` to the selected Agent Workspace session.
+
+When `initialMessage` is present, creation persists that text through the existing `MessageTable` write helper for the resolved workspace session. Creation emits redacted workspace events for `session.promoted`, `run.created`, and `message.created` when the initial message is persisted.
 
 ### Update a run
 
@@ -531,3 +706,29 @@ uv run pytest src/backend/base/langflow/tests/services/database/models/workspace
 ```
 
 The combined workspace backend pass currently covers 108 tests across API routing, service behavior, schema contracts, model indexes, and migration coverage.
+
+### Final validation on 2026-06-03
+
+The final session-first validation attempted the focused backend workspace suites from the repository root:
+
+```bash
+uv run pytest src/backend/base/langflow/tests/services/workspace src/backend/base/langflow/tests/api/v1/test_workspace.py src/backend/base/langflow/tests/services/database/models/workspace src/backend/tests/unit/api/v1/test_workspace.py src/backend/tests/unit/test_session_endpoint.py src/backend/tests/unit/test_messages.py src/backend/tests/unit/test_messages_endpoints.py src/backend/tests/unit/test_session_metadata.py
+```
+
+This command did not reach pytest collection because `uv` could not fetch `semchunk==3.2.5` from PyPI after three retries (`tunnel error: unsuccessful`). Retrying with `uv run --offline` also could not proceed because `litellm==1.86.1` was not present in the local cache. A package-scoped retry also failed before collection when `starlette==1.1.0` could not be fetched for the `mcp` dependency. These failures are dependency/bootstrap environment limitations, not workspace code failures.
+
+Backend lint/typecheck status:
+
+```bash
+make lint
+```
+
+The configured backend lint target also did not reach the repository lint step because `uv sync --frozen --extra "postgresql"` could not fetch `crosshair-tool==0.0.104` for the dev dependency chain. The Makefile currently states that no backend type checker is configured after dependency installation succeeds.
+
+A targeted no-sync Ruff check was able to run against the workspace backend implementation and focused tests:
+
+```bash
+uv run --no-sync ruff check src/backend/base/langflow/api/v1/workspace.py src/backend/base/langflow/services/workspace src/backend/base/langflow/schema/message.py src/backend/base/langflow/tests/services/workspace src/backend/base/langflow/tests/api/v1/test_workspace.py src/backend/base/langflow/tests/services/database/models/workspace src/backend/tests/unit/api/v1/test_workspace.py
+```
+
+Result: passed (`All checks passed!`).

@@ -1,0 +1,57 @@
+import type { UseMutationResult } from "@tanstack/react-query";
+import type { useMutationFunctionType } from "@/types/api";
+import { api } from "../../api";
+import { getURL } from "../../helpers/constants";
+import { UseRequestProcessor } from "../../services/request-processor";
+
+export type WorkspaceRunStatus =
+  | "RUNNING"
+  | "PENDING"
+  | "COMPLETED"
+  | "FAILED"
+  | "BLOCKED";
+
+export interface WorkspaceCreateRunRequest {
+  flowId: string;
+  title: string;
+  sessionId?: string;
+  initialMessage?: string;
+}
+
+export interface WorkspaceCreateRunResponse {
+  id: string;
+  sessionId: string;
+  status: WorkspaceRunStatus;
+  title: string;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export const usePostCreateWorkspaceRun: useMutationFunctionType<
+  undefined,
+  WorkspaceCreateRunRequest,
+  WorkspaceCreateRunResponse
+> = (options?) => {
+  const { mutate } = UseRequestProcessor();
+
+  const postCreateRunFn = async (
+    payload: WorkspaceCreateRunRequest,
+  ): Promise<WorkspaceCreateRunResponse> => {
+    const { flowId, ...requestPayload } = payload;
+    const response = await api.post<WorkspaceCreateRunResponse>(
+      `${getURL("WORKSPACE")}/flows/${flowId}/runs`,
+      requestPayload,
+    );
+    return response.data;
+  };
+
+  const mutation: UseMutationResult<
+    WorkspaceCreateRunResponse,
+    Error,
+    WorkspaceCreateRunRequest
+  > = mutate(["usePostCreateWorkspaceRun"], postCreateRunFn, {
+    ...options,
+  });
+
+  return mutation;
+};

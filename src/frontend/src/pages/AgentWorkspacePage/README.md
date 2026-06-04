@@ -1,25 +1,62 @@
 # AgentWorkspacePage
 
-JAI Agent Workspace prototype for `/workspace/:id/`.
+JAI Agent Workspace for `/workspace/:id/`.
 
-## Current status
+## Current frontend scope
 
-- This page is intentionally implemented as a prototype UI.
-- It currently renders mock data from `MOCK_AGENT_WORKSPACE_RUN`.
-- No real backend run execution is implemented here yet.
+`AgentWorkspacePage` currently targets public/shared flow URLs only. It fetches the flow with `public: true`, renders only when `flow.access_type === "PUBLIC"`, and navigates away for private, missing, non-public, or non-workspace-capable flows.
 
-## Integration roadmap (TODO)
+The backend has owner/private workspace routes for owned flow ids, but this page is not wired to the owner/private session list/create/rename/delete hooks yet. Future private workspace support should add separate frontend routing and explicitly use the owner/private hooks instead of overloading this shared/public page.
 
-Future iterations should replace mock state with production contracts and streaming behavior:
+## Current session contract
 
-1. Run stream integration (live run updates/events).
-2. Approval workflow integration (human-in-the-loop actions).
-3. Evidence provenance integration (traceable source attribution).
-4. Guardrail telemetry integration (policy/eval runtime signals).
-5. Trace events integration (timeline/raw/retry/guardrail event stream).
-6. Prompt continuation integration (submit follow-up prompts to active run).
+The workspace is session-first. A visitor always has a visible session target before
+any backend-backed run exists, and persistence depends on whether Langflow can
+associate the visitor with a real authenticated identity.
 
-## Notes
+- **Default Session starts local.** The default session is a stable local shell that
+  exists until the user submits the first prompt. It gives the UI a durable selected
+  session without creating backend state prematurely. The current UI represents
+  this local/default shell with `PENDING` as a placeholder lifecycle status; it is
+  not a separate `READY` state.
+- **New run creates a local shell.** Starting a new run resets the composer and
+  creates another local shell rather than immediately creating a persisted session.
+  These local shells also use `PENDING` until they are promoted to backend-backed
+  runs.
+- **Sessions currently render under Today.** The current implementation builds one
+  `TODAY` session group for local and persisted sessions. There is no `DEFAULT`
+  group in the sidebar contract; Default Session remains the first item within
+  `TODAY`.
+- **First prompt promotes only when shared persistence is available.** When the
+  authenticated shared session list succeeds, the first prompt from a local shell
+  promotes that shell through the shared workspace run creation path. The
+  backend run id is bound to the existing local shell; the stable sidebar
+  `sessionId` is preserved. The shell's `runId` is optional and absent until
+  first prompt promotion succeeds; promotion changes `isLocalShell` from `true`
+  to `false` and attaches the returned `runId` and status for subsequent
+  session operations.
+- **Authenticated sessions persist through shared workspace APIs.** Persisted
+  session lists and session details come from the shared workspace session APIs
+  when the backend can resolve a real authenticated user identity.
+- **Public and `AUTO_LOGIN` visitors stay ephemeral.** Visitors without a real
+  authenticated identity, including public fallback and `AUTO_LOGIN` fallback
+  flows, remain local-only. When the shared session list is identity-gated with
+  `401`/`403`, the page marks shared persistence unavailable, keeps the Default
+  Session/local shells, and does not retry owner/private workspace APIs. A first
+  prompt from a local shell returns without calling shared create-run, shows
+  "Sign in required to persist Agent Workspace runs.", and leaves the prompt
+  text retryable.
+- **Delete resets and cleans up.** Deleting the Default Session resets it to a fresh
+  local shell. Deleting a promoted/persisted session also archives or deletes the
+  backend session state through the shared workspace backend APIs before the UI
+  returns to the fresh Default Session.
 
-- Keep backend untouched while this prototype evolves.
-- Preserve typed interfaces and explicit TODO markers where integrations will connect.
+## Deferred integration work
+
+The current contract intentionally leaves several production behaviors as follow-up
+work when their backend and UX contracts are ready:
+
+1. Live run streaming for token/status/event updates.
+2. Approval workflows for human-in-the-loop actions.
+3. Attachment upload, preview, retention, and provenance handling.
+4. Follow-up continuation against an active or completed promoted session.

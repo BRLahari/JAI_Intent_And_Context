@@ -10,12 +10,13 @@ from typing import TYPE_CHECKING, Any, Protocol
 from uuid import UUID, uuid4
 
 from fastapi import HTTPException, UploadFile
-from sqlalchemy import func, or_
+from sqlalchemy import delete, func, or_
 from sqlmodel import col, select
 from sse_starlette.sse import EventSourceResponse
 
+from langflow.api.utils.flow_utils import compute_virtual_flow_id
 from langflow.memory import aadd_messagetables
-from langflow.services.database.models.flow.model import Flow
+from langflow.services.database.models.flow.model import AccessTypeEnum, Flow
 from langflow.services.database.models.message.model import MessageTable
 from langflow.services.database.models.workspace import (
     WorkspaceApprovalRequest,
@@ -84,6 +85,9 @@ from langflow.services.workspace.schemas import (
     WorkspaceRunStatus,
     WorkspaceRunSummary,
     WorkspaceRunUpdate,
+    WorkspaceSessionListItem,
+    WorkspaceSessionListResponse,
+    WorkspaceSessionRenameRequest,
     WorkspaceToolChoiceRead,
     WorkspaceTraceResponse,
     WorkspaceTraceSummary,
@@ -105,6 +109,9 @@ _HOURS_PER_DAY = 24
 _DEFAULT_MESSAGE_LIST_LIMIT = 50
 _DEFAULT_EVENT_LIST_LIMIT = 100
 _MAX_WORKSPACE_LIST_LIMIT = 100
+_DEFAULT_WORKSPACE_SESSION_ID = "default-session"
+_DEFAULT_WORKSPACE_SESSION_TITLE = "Default Session"
+_SESSION_CURSOR_AFTER_DEFAULT_ID = "\U0010ffff"
 _MIN_HANDOFF_ACTORS = 2
 _TERMINAL_RUN_STATUSES = {WorkspaceRunStatus.COMPLETED, WorkspaceRunStatus.FAILED}
 _RESUMABLE_RUN_STATUSES = {WorkspaceRunStatus.PENDING, WorkspaceRunStatus.BLOCKED}
@@ -116,6 +123,10 @@ _SUPPORTED_WORKSPACE_STREAM_EVENTS = {
     "run.status.updated",
     "run.stage.updated",
     "message.created",
+    "session.promoted",
+    "session.renamed",
+    "session.deleted",
+    "session.archived",
     "trace.event.created",
     "guardrail.check.updated",
     "approval.created",
@@ -136,6 +147,11 @@ _WORKSPACE_STREAM_EVENT_ALIASES = {
     "stage.updated": "run.stage.updated",
     "stage.update": "run.stage.updated",
     "stage_update": "run.stage.updated",
+    "workspace.session.promoted": "session.promoted",
+    "session_promoted": "session.promoted",
+    "session_renamed": "session.renamed",
+    "session_deleted": "session.deleted",
+    "session_archived": "session.archived",
     "trace.created": "trace.event.created",
     "trace.event": "trace.event.created",
     "trace_event": "trace.event.created",
@@ -275,6 +291,26 @@ def _decode_run_cursor(cursor: str) -> tuple[datetime, UUID]:
     return created_at, run_id
 
 
+def _encode_session_cursor(updated_at: datetime | None, session_id: str) -> str:
+    """Encode the session-list-specific cursor from an item timestamp and stable session id."""
+    cursor_updated_at = updated_at or datetime.min.replace(tzinfo=timezone.utc)
+    if cursor_updated_at.tzinfo is None:
+        cursor_updated_at = cursor_updated_at.replace(tzinfo=timezone.utc)
+    payload = {"updated_at": cursor_updated_at.isoformat(), "session_id": session_id}
+    return base64.urlsafe_b64encode(json.dumps(payload, separators=(",", ":")).encode()).decode()
+
+
+def _decode_session_cursor(cursor: str) -> tuple[datetime, str]:
+    """Decode the session-list-specific cursor used by list_sessions."""
+    try:
+        payload = json.loads(base64.urlsafe_b64decode(cursor.encode()).decode())
+        updated_at = datetime.fromisoformat(payload["updated_at"])
+        session_id = str(payload["session_id"])
+    except (KeyError, TypeError, ValueError, json.JSONDecodeError) as exc:
+        raise _invalid_cursor() from exc
+    return updated_at, session_id
+
+
 def _encode_message_cursor(message: MessageTable) -> str:
     payload = {"timestamp": message.timestamp.isoformat(), "id": str(message.id)}
     return base64.urlsafe_b64encode(json.dumps(payload, separators=(",", ":")).encode()).decode()
@@ -343,7 +379,10 @@ def _normalize_workspace_stream_event_name(event_name: str | None) -> str:
     raw_event_name = (event_name or "").strip()
     if raw_event_name in _SUPPORTED_WORKSPACE_STREAM_EVENTS:
         return raw_event_name
-    normalized_event_name = raw_event_name.lower().replace("-", ".").replace("_", ".")
+    lower_event_name = raw_event_name.lower()
+    if alias_event_name := _WORKSPACE_STREAM_EVENT_ALIASES.get(lower_event_name):
+        return alias_event_name
+    normalized_event_name = lower_event_name.replace("-", ".").replace("_", ".")
     if normalized_event_name in _SUPPORTED_WORKSPACE_STREAM_EVENTS:
         return normalized_event_name
     if normalized_event_name.startswith("workspace.run."):
@@ -477,6 +516,57 @@ class WorkspaceRunService:
         return flow
 
     @staticmethod
+    async def _verify_public_source_flow(session: AsyncSession, source_flow_id: UUID) -> Flow:
+        """Return the public source flow that backs a shared workspace namespace."""
+        flow = (await session.exec(select(Flow).where(Flow.id == source_flow_id))).first()
+        if flow is None or flow.access_type != AccessTypeEnum.PUBLIC:
+            raise _run_not_found()
+        return flow
+
+    @staticmethod
+    def _shared_workspace_flow_id(current_user: User, source_flow_id: UUID) -> UUID:
+        """Return the current user's virtual shared-workspace persistence flow ID.
+
+        The source flow is the public artifact users can open and run. The
+        virtual flow ID is the per-user persistence namespace where workspace
+        runs and messages for that public artifact are stored.
+        """
+        return compute_virtual_flow_id(current_user.id, source_flow_id)
+
+    @staticmethod
+    async def _shared_workspace_flow_id_for_source(
+        session: AsyncSession, current_user: User, source_flow_id: UUID
+    ) -> UUID:
+        """Verify the public source flow and return this user's virtual flow ID.
+
+        The source flow is the public artifact users can open and run. The
+        virtual flow ID is the per-user persistence namespace where workspace
+        runs and messages for that public artifact are stored.
+        """
+        await WorkspaceRunService._verify_public_source_flow(session, source_flow_id)
+        return WorkspaceRunService._shared_workspace_flow_id(current_user, source_flow_id)
+
+    @staticmethod
+    async def _verify_shared_run_access(session: AsyncSession, current_user: User, run_id: UUID) -> WorkspaceRun:
+        """Return a shared-workspace run only when it belongs to the current user namespace."""
+        run = (
+            await session.exec(
+                select(WorkspaceRun).where(WorkspaceRun.id == run_id).where(WorkspaceRun.created_by == current_user.id)
+            )
+        ).first()
+        if run is None:
+            raise _run_not_found()
+
+        source_flow_id = WorkspaceRunService._metadata_uuid(run.metadata_json, "source_flow_id", "sourceFlowId")
+        if source_flow_id is None:
+            raise _run_not_found()
+        await WorkspaceRunService._verify_public_source_flow(session, source_flow_id)
+        virtual_flow_id = WorkspaceRunService._shared_workspace_flow_id(current_user, source_flow_id)
+        if run.flow_id != virtual_flow_id:
+            raise _run_not_found()
+        return run
+
+    @staticmethod
     async def _verify_run_access(
         session: AsyncSession, current_user: User, run_id: UUID, *, require_run_ownership: bool = False
     ) -> WorkspaceRun:
@@ -534,7 +624,7 @@ class WorkspaceRunService:
 
     @staticmethod
     def _make_session_id(run_id: UUID | None = None) -> str:
-        """Generate a MessageTable-compatible session identifier for a workspace run."""
+        """Generate a stable session ID; Agent Workspace display titles are mutable separately."""
         return f"workspace-run-{run_id or uuid4()}"
 
     @staticmethod
@@ -546,6 +636,114 @@ class WorkspaceRunService:
             status=run.status,
             time_label=WorkspaceRunService._format_time_label(run.created_at, run.started_at),
         )
+
+    @staticmethod
+    def _build_session_list_item(run: WorkspaceRun) -> WorkspaceSessionListItem:
+        """Build a session row from a stable session ID and mutable run display title."""
+        updated_at = run.updated_at or run.created_at
+        return WorkspaceSessionListItem(
+            id=run.session_id or WorkspaceRunService._make_session_id(run.id),
+            title=WorkspaceRunService._metadata_optional_text(run.metadata_json, "display_title", "displayTitle")
+            or run.title
+            or "Untitled run",
+            agent_name=WorkspaceRunService._metadata_text(run.metadata_json, "agent_name", "agentName"),
+            status=run.status,
+            time_label=WorkspaceRunService._format_time_label(updated_at, run.started_at),
+            run_id=run.id,
+            updated_at=updated_at,
+        )
+
+    @staticmethod
+    def _build_default_session_list_item() -> WorkspaceSessionListItem:
+        """Return the stable frontend default session row without requiring a database record."""
+        return WorkspaceSessionListItem(
+            id=_DEFAULT_WORKSPACE_SESSION_ID,
+            title=_DEFAULT_WORKSPACE_SESSION_TITLE,
+            has_messages=False,
+            run_id=None,
+            status=None,
+            is_default=True,
+        )
+
+    @staticmethod
+    def _session_item_matches_query(item: WorkspaceSessionListItem, query: str | None) -> bool:
+        if not query:
+            return True
+        normalized_query = query.casefold()
+        return any(normalized_query in value.casefold() for value in (item.id, item.title, item.agent_name) if value)
+
+    @staticmethod
+    def _session_sort_key(item: WorkspaceSessionListItem) -> tuple[datetime, str]:
+        updated_at = item.updated_at or datetime.min.replace(tzinfo=timezone.utc)
+        return (WorkspaceRunService._normalize_datetime(updated_at), item.id)
+
+    @staticmethod
+    def _is_default_session_id(session_id: str) -> bool:
+        return session_id in {_DEFAULT_WORKSPACE_SESSION_ID, _DEFAULT_WORKSPACE_SESSION_TITLE}
+
+    @staticmethod
+    def _metadata_is_archived(metadata: dict[str, Any] | None) -> bool:
+        return (metadata or {}).get("archived") is True
+
+    @staticmethod
+    def _is_archived_run(run: WorkspaceRun) -> bool:
+        return WorkspaceRunService._metadata_is_archived(run.metadata_json)
+
+    @staticmethod
+    def _primary_run_for_session(runs: list[WorkspaceRun]) -> WorkspaceRun | None:
+        """Choose the primary run using the same stable ordering as list_sessions."""
+        return max(
+            runs,
+            key=lambda run: (WorkspaceRunService._normalize_datetime(run.updated_at or run.created_at), str(run.id)),
+            default=None,
+        )
+
+    @staticmethod
+    async def _owned_runs_for_session(
+        session: AsyncSession,
+        current_user: User,
+        flow_id: UUID,
+        session_id: str,
+        *,
+        include_archived: bool = False,
+    ) -> list[WorkspaceRun]:
+        runs = (
+            await session.exec(
+                select(WorkspaceRun)
+                .where(WorkspaceRun.flow_id == flow_id)
+                .where(WorkspaceRun.created_by == current_user.id)
+                .where(WorkspaceRun.session_id == session_id)
+            )
+        ).all()
+        if include_archived:
+            return list(runs)
+        return [run for run in runs if not WorkspaceRunService._is_archived_run(run)]
+
+    @staticmethod
+    async def _owned_messages_for_session(
+        session: AsyncSession, current_user: User, flow_id: UUID, session_id: str
+    ) -> list[MessageTable]:
+        message_user_id = col(MessageTable.session_metadata)["user_id"].as_string()
+        return list(
+            (
+                await session.exec(
+                    select(MessageTable)
+                    .where(MessageTable.flow_id == flow_id)
+                    .where(MessageTable.session_id == session_id)
+                    .where(message_user_id == str(current_user.id))
+                    .order_by(MessageTable.timestamp.desc(), MessageTable.id.desc())
+                )
+            ).all()
+        )
+
+    @staticmethod
+    def _message_session_title(messages: list[MessageTable], session_id: str) -> str:
+        for message in messages:
+            metadata = message.session_metadata or {}
+            display_title = metadata.get("display_title") or metadata.get("displayTitle")
+            if isinstance(display_title, str) and display_title.strip():
+                return display_title.strip()
+        return session_id
 
     @staticmethod
     def _build_run_summary(run: WorkspaceRun) -> WorkspaceRunSummary:
@@ -614,7 +812,14 @@ class WorkspaceRunService:
 
     @staticmethod
     def _derive_tenant_and_scope(current_user: User, payload: WorkspaceRunCreate) -> tuple[str | None, str | None]:
-        """Derive tenant/scope values from trusted server-side identity when available."""
+        """Derive tenant/scope values from trusted server-side identity when available.
+
+        Tenant ownership never comes from WorkspaceRunCreate because clients can
+        forge request fields. Only trusted attributes attached to the
+        authenticated current user are allowed to stamp WorkspaceRun.tenant_id.
+        WorkspaceRun.scope is intentionally constrained to ``user`` until this
+        service grows explicit tenant-scoped workspace-run authorization.
+        """
         tenant_id = next(
             (
                 str(value)
@@ -684,8 +889,8 @@ class WorkspaceRunService:
         flow_id: UUID,
         run: WorkspaceRun,
         initial_message: str,
-    ) -> None:
-        """Persist an initial workspace message through the existing MessageTable write helper."""
+    ) -> MessageTable:
+        """Persist and return a refreshed initial workspace message."""
         message = WorkspaceRunService._build_workspace_message(
             current_user=current_user,
             run=run,
@@ -693,6 +898,8 @@ class WorkspaceRunService:
         )
         message.flow_id = flow_id
         await aadd_messagetables([message], session)
+        await session.refresh(message)
+        return message
 
     @staticmethod
     async def list_runs(
@@ -747,17 +954,315 @@ class WorkspaceRunService:
         )
 
     @staticmethod
-    async def create_run(
+    async def _list_sessions_for_flow(
+        session: AsyncSession,
+        current_user: User,
+        flow_id: UUID,
+        q: str | None = None,
+        status: str | None = None,
+        limit: int = 20,
+        cursor: str | None = None,
+    ) -> WorkspaceSessionListResponse:
+        """Return cursor-paginated workspace sessions scoped to the supplied storage flow ID.
+
+        The cursor is specific to the adapted session list and encodes
+        ``(updated_at or datetime.min, session_id)`` instead of a database row id
+        because default and message-only sessions may not have WorkspaceRun rows.
+        """
+        default_item = WorkspaceRunService._build_default_session_list_item()
+        statuses = WorkspaceRunService._parse_status_filter(status)
+        include_default = not cursor and WorkspaceRunService._session_item_matches_query(default_item, q)
+
+        runs = (
+            await session.exec(
+                select(WorkspaceRun)
+                .where(WorkspaceRun.flow_id == flow_id)
+                .where(WorkspaceRun.created_by == current_user.id)
+                .where(col(WorkspaceRun.session_id).isnot(None))
+                .where(WorkspaceRun.session_id != "")
+            )
+        ).all()
+
+        archived_session_ids: set[str] = set()
+        latest_runs_by_session: dict[str, WorkspaceRun] = {}
+        for run in runs:
+            if not run.session_id:
+                continue
+            if WorkspaceRunService._is_archived_run(run):
+                archived_session_ids.add(run.session_id)
+                continue
+            existing = latest_runs_by_session.get(run.session_id)
+            run_updated_at = WorkspaceRunService._normalize_datetime(run.updated_at or run.created_at)
+            existing_updated_at = (
+                WorkspaceRunService._normalize_datetime(existing.updated_at or existing.created_at)
+                if existing
+                else None
+            )
+            if existing is None or (run_updated_at, str(run.id)) > (existing_updated_at, str(existing.id)):
+                latest_runs_by_session[run.session_id] = run
+
+        items_by_session = {
+            session_id: WorkspaceRunService._build_session_list_item(run)
+            for session_id, run in latest_runs_by_session.items()
+        }
+
+        # Message-only workspace sessions are user-scoped so a flow owner or
+        # shared-flow caller cannot see another user's historical/default session messages.
+        message_user_id = col(MessageTable.session_metadata)["user_id"].as_string()
+        message_rows = (
+            await session.exec(
+                select(MessageTable)
+                .where(MessageTable.flow_id == flow_id)
+                .where(col(MessageTable.session_id).isnot(None))
+                .where(MessageTable.session_id != "")
+                .where(message_user_id == str(current_user.id))
+                .order_by(MessageTable.timestamp.desc(), MessageTable.id.desc())
+            )
+        ).all()
+
+        latest_messages_by_session: dict[str, list[MessageTable]] = {}
+        for message in message_rows:
+            if not message.session_id:
+                continue
+            latest_messages_by_session.setdefault(message.session_id, []).append(message)
+
+        for message_session_id, messages in latest_messages_by_session.items():
+            latest_message_at = messages[0].timestamp
+            if message_session_id in items_by_session:
+                items_by_session[message_session_id].has_messages = True
+                continue
+            if message_session_id in archived_session_ids:
+                continue
+            items_by_session[message_session_id] = WorkspaceSessionListItem(
+                id=message_session_id,
+                title=WorkspaceRunService._message_session_title(messages, message_session_id),
+                has_messages=True,
+                run_id=None,
+                status=None,
+                updated_at=latest_message_at,
+                time_label=WorkspaceRunService._format_time_label(latest_message_at),
+            )
+
+        session_items = [
+            item
+            for item in items_by_session.values()
+            if WorkspaceRunService._session_item_matches_query(item, q)
+            and (not statuses or (item.status is not None and item.status in statuses))
+        ]
+        session_items.sort(
+            key=lambda item: (WorkspaceRunService._session_sort_key(item)[0], item.id),
+            reverse=True,
+        )
+
+        if cursor:
+            cursor_updated_at, cursor_session_id = _decode_session_cursor(cursor)
+            cursor_key = (WorkspaceRunService._normalize_datetime(cursor_updated_at), cursor_session_id)
+            session_items = [
+                item for item in session_items if (WorkspaceRunService._session_sort_key(item)[0], item.id) < cursor_key
+            ]
+
+        non_default_limit = limit - 1 if include_default else limit
+        page = session_items[: max(non_default_limit, 0) + 1]
+        visible_non_default = page[: max(non_default_limit, 0)]
+        if visible_non_default and len(page) > len(visible_non_default):
+            next_cursor = _encode_session_cursor(visible_non_default[-1].updated_at, visible_non_default[-1].id)
+        elif include_default and non_default_limit == 0 and session_items:
+            next_cursor = _encode_session_cursor(
+                datetime.max.replace(tzinfo=timezone.utc), _SESSION_CURSOR_AFTER_DEFAULT_ID
+            )
+        else:
+            next_cursor = None
+        items = ([default_item] if include_default else []) + visible_non_default
+        return WorkspaceSessionListResponse(items=items, next_cursor=next_cursor)
+
+    @staticmethod
+    async def list_sessions(
+        session: AsyncSession,
+        current_user: User,
+        flow_id: UUID,
+        q: str | None = None,
+        status: str | None = None,
+        limit: int = 20,
+        cursor: str | None = None,
+    ) -> WorkspaceSessionListResponse:
+        """Return a cursor-paginated list of workspace sessions for a flow owned by the current user."""
+        await WorkspaceRunService._verify_flow_access(session, current_user, flow_id)
+        return await WorkspaceRunService._list_sessions_for_flow(
+            session=session,
+            current_user=current_user,
+            flow_id=flow_id,
+            q=q,
+            status=status,
+            limit=limit,
+            cursor=cursor,
+        )
+
+    @staticmethod
+    async def list_shared_sessions(
+        session: AsyncSession,
+        current_user: User,
+        source_flow_id: UUID,
+        q: str | None = None,
+        status: str | None = None,
+        limit: int = 20,
+        cursor: str | None = None,
+    ) -> WorkspaceSessionListResponse:
+        """Return workspace sessions for a public source flow in the user's virtual namespace."""
+        virtual_flow_id = await WorkspaceRunService._shared_workspace_flow_id_for_source(
+            session, current_user, source_flow_id
+        )
+        return await WorkspaceRunService._list_sessions_for_flow(
+            session=session,
+            current_user=current_user,
+            flow_id=virtual_flow_id,
+            q=q,
+            status=status,
+            limit=limit,
+            cursor=cursor,
+        )
+
+    @staticmethod
+    async def _rename_session_for_flow(
+        session: AsyncSession,
+        current_user: User,
+        flow_id: UUID,
+        session_id: str,
+        payload: WorkspaceSessionRenameRequest,
+    ) -> WorkspaceSessionListItem:
+        """Rename a mutable display title scoped to the supplied storage flow ID."""
+        if WorkspaceRunService._is_default_session_id(session_id):
+            raise HTTPException(status_code=400, detail="Default session cannot be renamed")
+
+        runs = await WorkspaceRunService._owned_runs_for_session(session, current_user, flow_id, session_id)
+        primary_run = WorkspaceRunService._primary_run_for_session(runs)
+        now = datetime.now(timezone.utc)
+        if primary_run is not None:
+            primary_run.title = payload.title
+            primary_run.metadata_json = {**(primary_run.metadata_json or {}), "display_title": payload.title}
+            primary_run.updated_at = now
+            session.add(primary_run)
+            await session.commit()
+            await session.refresh(primary_run)
+            return WorkspaceRunService._build_session_list_item(primary_run)
+
+        messages = await WorkspaceRunService._owned_messages_for_session(session, current_user, flow_id, session_id)
+        if not messages:
+            raise _run_not_found()
+
+        for message in messages:
+            message.session_metadata = {**(message.session_metadata or {}), "display_title": payload.title}
+            session.add(message)
+        await session.commit()
+        latest_message_at = messages[0].timestamp
+        return WorkspaceSessionListItem(
+            id=session_id,
+            title=payload.title,
+            has_messages=True,
+            run_id=None,
+            status=None,
+            updated_at=latest_message_at,
+            time_label=WorkspaceRunService._format_time_label(latest_message_at),
+        )
+
+    @staticmethod
+    async def rename_session(
+        session: AsyncSession,
+        current_user: User,
+        flow_id: UUID,
+        session_id: str,
+        payload: WorkspaceSessionRenameRequest,
+    ) -> WorkspaceSessionListItem:
+        """Rename a mutable display title without changing the stable Agent Workspace session ID."""
+        await WorkspaceRunService._verify_flow_access(session, current_user, flow_id)
+        return await WorkspaceRunService._rename_session_for_flow(session, current_user, flow_id, session_id, payload)
+
+    @staticmethod
+    async def rename_shared_session(
+        session: AsyncSession,
+        current_user: User,
+        source_flow_id: UUID,
+        session_id: str,
+        payload: WorkspaceSessionRenameRequest,
+    ) -> WorkspaceSessionListItem:
+        """Rename a workspace session for a public source flow in the user's virtual namespace."""
+        virtual_flow_id = await WorkspaceRunService._shared_workspace_flow_id_for_source(
+            session, current_user, source_flow_id
+        )
+        return await WorkspaceRunService._rename_session_for_flow(
+            session, current_user, virtual_flow_id, session_id, payload
+        )
+
+    @staticmethod
+    async def _delete_session_for_flow(
+        session: AsyncSession, current_user: User, flow_id: UUID, session_id: str
+    ) -> None:
+        """Archive/delete user-visible state for the supplied storage flow ID.
+
+        Run-backed sessions keep their WorkspaceRun.session_id and are hidden from
+        future list_sessions results via safe run metadata. Message-only sessions
+        remove only rows owned by the current user. The default session remains a
+        synthetic future list item after any owned visible state is cleared.
+        """
+        runs = await WorkspaceRunService._owned_runs_for_session(
+            session, current_user, flow_id, session_id, include_archived=True
+        )
+        now = datetime.now(timezone.utc)
+        for run in runs:
+            metadata = {**(run.metadata_json or {})}
+            metadata.update({"archived": True, "archived_at": _utc_isoformat(now), "archived_by": str(current_user.id)})
+            if WorkspaceRunService._is_default_session_id(session_id):
+                metadata.pop("display_title", None)
+                metadata.pop("displayTitle", None)
+            run.metadata_json = metadata
+            run.updated_at = now
+            session.add(run)
+
+        message_user_id = col(MessageTable.session_metadata)["user_id"].as_string()
+        await session.exec(
+            delete(MessageTable)
+            .where(MessageTable.flow_id == flow_id)
+            .where(MessageTable.session_id == session_id)
+            .where(message_user_id == str(current_user.id))
+        )
+        await session.commit()
+
+    @staticmethod
+    async def delete_session(session: AsyncSession, current_user: User, flow_id: UUID, session_id: str) -> None:
+        """Archive/delete user-visible state while preserving stable session ID semantics."""
+        await WorkspaceRunService._verify_flow_access(session, current_user, flow_id)
+        await WorkspaceRunService._delete_session_for_flow(session, current_user, flow_id, session_id)
+
+    @staticmethod
+    async def delete_shared_session(
+        session: AsyncSession,
+        current_user: User,
+        source_flow_id: UUID,
+        session_id: str,
+    ) -> None:
+        """Delete a workspace session for a public source flow in the user's virtual namespace."""
+        virtual_flow_id = await WorkspaceRunService._shared_workspace_flow_id_for_source(
+            session, current_user, source_flow_id
+        )
+        await WorkspaceRunService._delete_session_for_flow(session, current_user, virtual_flow_id, session_id)
+
+    @staticmethod
+    async def _create_run_for_flow(
         session: AsyncSession,
         current_user: User,
         flow_id: UUID,
         payload: WorkspaceRunCreate,
+        *,
+        source_flow_id: UUID | None = None,
     ) -> WorkspaceRunSummary:
-        """Create a workspace run for a flow owned by the current user."""
-        await WorkspaceRunService._verify_flow_access(session, current_user, flow_id)
+        """Create a workspace run using the supplied storage flow ID."""
         now = datetime.now(timezone.utc)
         run_id = uuid4()
+        # Both private and shared run creation enter through this helper, so
+        # tenant/scope derivation is identical for owned flows and public shared
+        # flows. Do not move these assignments to route payload handling: the
+        # current user is the only trusted source for tenant identity.
         tenant_id, scope = WorkspaceRunService._derive_tenant_and_scope(current_user, payload)
+        session_id = payload.session_id or WorkspaceRunService._make_session_id(run_id)
         run = WorkspaceRun(
             id=run_id,
             flow_id=flow_id,
@@ -767,21 +1272,114 @@ class WorkspaceRunService:
             environment=payload.environment,
             scope=scope,
             created_by=current_user.id,
-            session_id=WorkspaceRunService._make_session_id(run_id),
+            session_id=session_id,
             created_at=now,
             updated_at=now,
-            metadata_json=None,
+            metadata_json={"source_flow_id": str(source_flow_id)} if source_flow_id else None,
         )
         session.add(run)
         await session.flush()
+
+        # Shared runs persist under a server-derived virtual flow ID. The public
+        # source flow ID and virtual persistence ID are emitted only as sanitized
+        # metadata so clients can display provenance without supplying or
+        # authorizing against those values.
+        shared_flow_metadata = (
+            {"source_flow_id": str(source_flow_id), "virtual_flow_id": str(flow_id)} if source_flow_id else {}
+        )
+        session_promoted_payload = WorkspaceRunService._sanitize_public_metadata(
+            {
+                "flow_id": str(flow_id),
+                **shared_flow_metadata,
+                "run_id": str(run.id),
+                "session_id": session_id,
+                "session_id_client_provided": payload.session_id is not None,
+            }
+        )
+        session.add(
+            WorkspaceRunEvent(
+                run_id=run.id,
+                sequence=await WorkspaceRunService._next_event_sequence(session, run.id),
+                event_type="session.promoted",
+                actor="system",
+                summary="Workspace session promoted to a run",
+                payload_json=session_promoted_payload,
+            )
+        )
+        await session.flush()
+
+        run_created_payload = WorkspaceRunService._sanitize_public_metadata(
+            {
+                "flow_id": str(flow_id),
+                **shared_flow_metadata,
+                "run_id": str(run.id),
+                "session_id": session_id,
+                "status": run.status.value,
+                "title": run.title,
+            }
+        )
+        session.add(
+            WorkspaceRunEvent(
+                run_id=run.id,
+                sequence=await WorkspaceRunService._next_event_sequence(session, run.id),
+                event_type="run.created",
+                actor="system",
+                summary="Workspace run created",
+                payload_json=run_created_payload,
+            )
+        )
+        await session.flush()
+
         if payload.initial_message:
-            await WorkspaceRunService._create_initial_message(
+            initial_message = await WorkspaceRunService._create_initial_message(
                 session, current_user, flow_id, run, payload.initial_message
             )
-        else:
-            await session.commit()
+            initial_message_payload = WorkspaceRunMessageCreate(text=payload.initial_message)
+            session.add(
+                WorkspaceRunEvent(
+                    run_id=run.id,
+                    sequence=await WorkspaceRunService._next_event_sequence(session, run.id),
+                    event_type="message.created",
+                    actor="user",
+                    summary=f"Initial user message accepted ({len(payload.initial_message)} chars, 0 files)",
+                    payload_json=WorkspaceRunService._build_message_created_event_payload(
+                        message=initial_message,
+                        run=run,
+                        payload=initial_message_payload,
+                    ),
+                )
+            )
+            await session.flush()
+
+        await session.commit()
         await session.refresh(run)
         return WorkspaceRunService._build_run_summary(run)
+
+    @staticmethod
+    async def create_run(
+        session: AsyncSession,
+        current_user: User,
+        flow_id: UUID,
+        payload: WorkspaceRunCreate,
+    ) -> WorkspaceRunSummary:
+        """Create a workspace run for a flow owned by the current user."""
+        await WorkspaceRunService._verify_flow_access(session, current_user, flow_id)
+        return await WorkspaceRunService._create_run_for_flow(session, current_user, flow_id, payload)
+
+    @staticmethod
+    async def create_shared_run(
+        session: AsyncSession,
+        current_user: User,
+        source_flow_id: UUID,
+        payload: WorkspaceRunCreate,
+    ) -> WorkspaceRunSummary:
+        """Create a workspace run for a public source flow in the user's virtual namespace."""
+        virtual_flow_id = await WorkspaceRunService._shared_workspace_flow_id_for_source(
+            session, current_user, source_flow_id
+        )
+        return await WorkspaceRunService._create_run_for_flow(
+            session, current_user, virtual_flow_id, payload, source_flow_id=source_flow_id
+        )
 
     @staticmethod
     def _can_copy_evidence_scope(current_user: User, source_run: WorkspaceRun) -> bool:  # noqa: ARG004
@@ -962,8 +1560,7 @@ class WorkspaceRunService:
             await WorkspaceRunService._create_initial_message(
                 session, current_user, child_run.flow_id, child_run, payload.initial_message
             )
-        else:
-            await session.commit()
+        await session.commit()
         await session.refresh(child_run)
         return WorkspaceRunService._build_run_summary(child_run)
 
@@ -2423,8 +3020,8 @@ class WorkspaceRunService:
         return WorkspaceRunService._sanitize_public_metadata(
             {
                 "message_id": str(message.id),
-                "flow_id": str(run.flow_id),
-                "session_id": run.session_id,
+                "flow_id": str(message.flow_id),
+                "session_id": message.session_id,
                 "workspace_run_id": str(run.id),
                 "files_count": len(payload.files),
                 "evidence_scope_id": str(payload.evidence_scope_id) if payload.evidence_scope_id else None,
@@ -2692,6 +3289,17 @@ class WorkspaceRunService:
         )
 
     @staticmethod
+    def _metadata_optional_text(metadata: dict[str, Any] | None, *keys: str) -> str | None:
+        """Return an optional allowlisted metadata string without substituting display placeholders."""
+        if not metadata:
+            return None
+        for key in keys:
+            value = metadata.get(key)
+            if isinstance(value, str) and value.strip():
+                return value.strip()
+        return None
+
+    @staticmethod
     def _metadata_text(metadata: dict[str, Any] | None, *keys: str) -> str:
         """Return an allowlisted frontend display value from run metadata."""
         if not metadata:
@@ -2701,6 +3309,22 @@ class WorkspaceRunService:
             if isinstance(value, str) and value:
                 return value
         return "—"
+
+    @staticmethod
+    def _metadata_uuid(metadata: dict[str, Any] | None, *keys: str) -> UUID | None:
+        """Return a UUID value from trusted server-written run metadata."""
+        if not metadata:
+            return None
+        for key in keys:
+            value = metadata.get(key)
+            if isinstance(value, UUID):
+                return value
+            if isinstance(value, str):
+                try:
+                    return UUID(value)
+                except ValueError:
+                    return None
+        return None
 
     @staticmethod
     def _metadata_dict(metadata: dict[str, Any] | None, *keys: str) -> dict[str, Any]:
