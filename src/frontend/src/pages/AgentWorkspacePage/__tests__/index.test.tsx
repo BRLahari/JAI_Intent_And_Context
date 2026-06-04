@@ -410,6 +410,15 @@ describe("AgentWorkspacePage", () => {
       data: { items: [] },
       isLoading: false,
     });
+    mockUploadWorkspaceRunAttachment.mockImplementation((payload, options) => {
+      options?.onSuccess?.({
+        id: `uploaded-${payload.file.name}`,
+        filename: payload.file.name,
+        mimeType: payload.file.type,
+        sizeBytes: payload.file.size,
+        createdAt: "2026-01-03T12:00:00Z",
+      });
+    });
     mockCreateOwnerPrivateWorkspaceRun.mockImplementation(() => {
       throw new Error(
         "AgentWorkspacePage must not use owner/private workspace run creation.",
@@ -1837,6 +1846,11 @@ describe("AgentWorkspacePage", () => {
       });
     });
 
+    const createRunPayload = mockCreateSharedWorkspaceRun.mock.calls[0][0];
+    expect(createRunPayload).not.toHaveProperty("files");
+    expect(createRunPayload).not.toHaveProperty("evidenceScopeId");
+    expect(createRunPayload).not.toHaveProperty("agentName");
+
     await waitFor(() => {
       expect(selectedLocalSession).toHaveAttribute(
         "data-run-id",
@@ -1956,6 +1970,15 @@ describe("AgentWorkspacePage", () => {
   });
 
   it("continues an already-bound session without creating a duplicate workspace run", async () => {
+    mockUseGetWorkspaceEvidenceScopes.mockReturnValue({
+      data: {
+        items: [
+          { scope: "finance_curated", tenantId: null, runCount: 2 },
+          { scope: "legal_review", tenantId: null, runCount: 1 },
+        ],
+      },
+      isLoading: false,
+    });
     mockUseGetWorkspaceRunMessages.mockImplementation(
       (params: { runId?: string }, options?: { enabled?: boolean }) => ({
         data:
@@ -1995,6 +2018,17 @@ describe("AgentWorkspacePage", () => {
       );
     });
 
+    const followUpFile = new File(["evidence"], "follow-up.csv", {
+      type: "text/csv",
+    });
+    fireEvent.change(screen.getByTestId("workspace-prompt-file-input"), {
+      target: { files: [followUpFile] },
+    });
+    await screen.findByText(/follow-up.csv/);
+
+    fireEvent.click(screen.getByRole("button", { name: /finance_curated/i }));
+    fireEvent.click(screen.getByRole("option", { name: /legal_review/i }));
+
     fireEvent.change(
       screen.getByRole("textbox", { name: "Continue run prompt" }),
       {
@@ -2007,8 +2041,8 @@ describe("AgentWorkspacePage", () => {
       expect(mockSendWorkspaceRunMessage).toHaveBeenCalledWith({
         runId: "run-created-1",
         text: "Follow-up prompt",
-        files: [],
-        evidenceScopeId: "finance_curated",
+        files: ["uploaded-follow-up.csv"],
+        evidenceScopeId: "legal_review",
         agentName: "api_detail_agent",
       });
     });
