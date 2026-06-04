@@ -166,6 +166,39 @@ describe("Agent workspace header and tabs", () => {
     },
   );
 
+  it("renders main trace tab and bottom trace console as separate UI surfaces", () => {
+    render(
+      <RunMainPanel
+        activeTab="trace"
+        run={MOCK_AGENT_WORKSPACE_RUN}
+        theme={workspaceDarkTheme}
+        messages={RUN_MESSAGES}
+        traceData={{
+          summary: "Main trace panel summary",
+          lanes: [{ id: "main-trace-lane", label: "Main trace lane" }],
+          rawEventCount: 1,
+        }}
+      />,
+    );
+
+    const mainTracePanel = screen.getByTestId("main-trace-panel");
+    const traceConsoleBar = screen.getByTestId("trace-console-bar");
+
+    expect(mainTracePanel).toBeInTheDocument();
+    expect(traceConsoleBar).toBeInTheDocument();
+    expect(traceConsoleBar).not.toContainElement(mainTracePanel);
+    expect(mainTracePanel).not.toContainElement(traceConsoleBar);
+    expect(
+      within(mainTracePanel).getByText("Main trace lane"),
+    ).toBeInTheDocument();
+    expect(
+      within(traceConsoleBar).getByText("Trace Console"),
+    ).toBeInTheDocument();
+    expect(
+      within(traceConsoleBar).queryByText("Main trace lane"),
+    ).not.toBeInTheDocument();
+  });
+
   it("Inspector panel tabs remain unchanged", () => {
     render(
       <RunInspectorPanel
