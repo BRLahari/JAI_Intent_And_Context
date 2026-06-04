@@ -79,7 +79,11 @@ jest.mock("@/customization/hooks/use-custom-navigate", () => ({
 
 jest.mock("@/customization/components/custom-AccountMenu", () => ({
   __esModule: true,
-  default: () => <button data-testid="user_menu_button" type="button">Account menu</button>,
+  default: () => (
+    <button data-testid="user_menu_button" type="button">
+      Account menu
+    </button>
+  ),
 }));
 
 jest.mock("@/stores/flowsManagerStore", () => ({

@@ -37,7 +37,11 @@ associate the visitor with a real authenticated identity.
   session operations.
 - **Authenticated sessions persist through shared workspace APIs.** Persisted
   session lists and session details come from the shared workspace session APIs
-  when the backend can resolve a real authenticated user identity.
+  when the backend can resolve a real authenticated user identity. Sidebar
+  search and status filters are sent to the shared session list as `q` and
+  `status` query params in this mode, so the server-returned sessions are the
+  source of truth. The sidebar only falls back to local filtering when shared
+  persistence is unavailable and the workspace remains ephemeral.
 - **Public and `AUTO_LOGIN` visitors stay ephemeral.** Visitors without a real
   authenticated identity, including public fallback and `AUTO_LOGIN` fallback
   flows, remain local-only. When the shared session list is identity-gated with
