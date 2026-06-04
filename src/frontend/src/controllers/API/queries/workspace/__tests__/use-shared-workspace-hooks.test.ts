@@ -3,6 +3,11 @@ const mockApiPost = jest.fn();
 const mockApiPatch = jest.fn();
 const mockApiDelete = jest.fn();
 const mockInvalidateQueries = jest.fn();
+const mockQuery = jest.fn(
+  (_key: unknown, fn: MockQueryFn, _options?: MockQueryOptions) => ({
+    refetch: fn,
+  }),
+);
 
 jest.mock("@/controllers/API/api", () => ({
   api: {
@@ -43,11 +48,7 @@ jest.mock("@/controllers/API/services/request-processor", () => ({
         },
       }),
     ),
-    query: jest.fn(
-      (_key: unknown, fn: MockQueryFn, _options?: MockQueryOptions) => ({
-        refetch: fn,
-      }),
-    ),
+    query: mockQuery,
     queryClient: {
       invalidateQueries: mockInvalidateQueries,
     },
@@ -56,6 +57,7 @@ jest.mock("@/controllers/API/services/request-processor", () => ({
 
 import { useDeleteSharedWorkspaceSession } from "../use-delete-shared-session";
 import { useGetSharedWorkspaceSessions } from "../use-get-shared-sessions";
+import { useGetWorkspaceRunMessages } from "../use-get-run-messages";
 import { usePatchRenameSharedWorkspaceSession } from "../use-patch-rename-shared-session";
 import { usePostCreateSharedWorkspaceRun } from "../use-post-create-shared-run";
 import { usePostWorkspaceRunMessage } from "../use-post-run-message";
@@ -95,6 +97,88 @@ describe("shared workspace hooks", () => {
       "/api/v1/workspace/flows/source-flow-1/sessions",
     );
     expect(result).toEqual(sessions);
+  });
+
+  it("gets workspace run messages with pagination params", async () => {
+    const messages = {
+      items: [
+        {
+          id: "message-1",
+          sessionId: "session-1",
+          timestamp: "2026-01-03T12:00:00Z",
+          actor: "user",
+          sender: "User",
+          senderName: "User",
+          text: "Follow up",
+          files: [],
+          error: false,
+          edit: false,
+          category: "message",
+          contentBlocks: [],
+        },
+      ],
+      nextCursor: "cursor-2",
+    };
+    mockApiGet.mockResolvedValue({ data: messages });
+
+    const query = useGetWorkspaceRunMessages({
+      runId: "run-1",
+      limit: 25,
+      cursor: "cursor-1",
+      orderBy: "timestamp",
+    });
+    const result = await query.refetch();
+
+    expect(mockQuery).toHaveBeenCalledWith(
+      ["useGetWorkspaceRunMessages", "run-1", 25, "cursor-1", "timestamp"],
+      expect.any(Function),
+      expect.objectContaining({
+        enabled: true,
+        refetchOnWindowFocus: false,
+      }),
+    );
+    expect(mockApiGet).toHaveBeenCalledWith(
+      "/api/v1/workspace/runs/run-1/messages",
+      {
+        params: {
+          limit: 25,
+          cursor: "cursor-1",
+          orderBy: "timestamp",
+        },
+      },
+    );
+    expect(result).toEqual(messages);
+  });
+
+  it("keeps workspace run messages disabled when run id or options disable it", () => {
+    useGetWorkspaceRunMessages({
+      runId: undefined,
+      limit: 10,
+      cursor: null,
+      orderBy: "timestamp",
+    });
+
+    expect(mockQuery).toHaveBeenLastCalledWith(
+      ["useGetWorkspaceRunMessages", undefined, 10, null, "timestamp"],
+      expect.any(Function),
+      expect.objectContaining({
+        enabled: false,
+        refetchOnWindowFocus: false,
+      }),
+    );
+    expect(mockApiGet).not.toHaveBeenCalled();
+
+    useGetWorkspaceRunMessages({ runId: "run-1" }, { enabled: false });
+
+    expect(mockQuery).toHaveBeenLastCalledWith(
+      ["useGetWorkspaceRunMessages", "run-1", undefined, undefined, undefined],
+      expect.any(Function),
+      expect.objectContaining({
+        enabled: false,
+        refetchOnWindowFocus: false,
+      }),
+    );
+    expect(mockApiGet).not.toHaveBeenCalled();
   });
 
   it("posts shared workspace run creation to the source flow", async () => {
