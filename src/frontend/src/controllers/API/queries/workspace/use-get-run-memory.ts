@@ -5,8 +5,23 @@ import { api } from "../../api";
 import { getURL } from "../../helpers/constants";
 import { UseRequestProcessor } from "../../services/request-processor";
 
+export interface WorkspaceMemoryLedgerRow {
+  id: string;
+  scope: string;
+  operation: string;
+  key: string;
+  value: string | null;
+  redactedValue: string | null;
+  reason: string | null;
+  expiry?: string | null;
+  expiresAt?: string | null;
+  rollbackAllowed: boolean;
+  createdAt: string;
+  traceEventId: string | null;
+}
+
 export interface WorkspaceRunMemoryResponse {
-  items: Array<Record<string, unknown>>;
+  items: WorkspaceMemoryLedgerRow[];
 }
 
 interface WorkspaceRunMemoryParams {

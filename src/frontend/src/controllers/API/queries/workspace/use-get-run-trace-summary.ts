@@ -5,8 +5,18 @@ import { api } from "../../api";
 import { getURL } from "../../helpers/constants";
 import { UseRequestProcessor } from "../../services/request-processor";
 
+export interface WorkspaceTraceSummaryTimelineItem {
+  id?: string;
+  time?: string;
+  timestamp?: string;
+  tone?: "green" | "blue" | "amber" | string;
+  title?: string;
+  detail?: string;
+  metadata?: Record<string, unknown>;
+}
+
 export interface WorkspaceTraceSummaryResponse {
-  timeline: Array<Record<string, unknown>>;
+  timeline: WorkspaceTraceSummaryTimelineItem[];
   handoff: Record<string, unknown>;
   replayAvailable: boolean;
 }

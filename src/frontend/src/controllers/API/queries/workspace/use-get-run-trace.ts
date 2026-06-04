@@ -5,12 +5,52 @@ import { api } from "../../api";
 import { getURL } from "../../helpers/constants";
 import { UseRequestProcessor } from "../../services/request-processor";
 
+export interface WorkspaceTraceLane {
+  id: string;
+  label: string;
+  metadata?: Record<string, unknown>;
+}
+
+export interface WorkspaceTraceSegment {
+  id: string;
+  laneId?: string;
+  left?: number;
+  top?: number;
+  width?: number;
+  height?: number;
+  tone?: "green" | "blue" | "orange" | "red" | string;
+  metadata?: Record<string, unknown>;
+}
+
+export interface WorkspaceTraceRawEvent {
+  id?: string;
+  timestamp?: string;
+  time?: string;
+  laneId?: string;
+  lane?: string;
+  level?: "info" | "warning" | "error" | string;
+  severity?: string;
+  message?: string;
+  summary?: string;
+  title?: string;
+  payload?: Record<string, unknown>;
+}
+
+export interface WorkspaceTraceRetryGroup {
+  id: string;
+  label?: string;
+  reason?: string;
+  count?: number;
+  events?: WorkspaceTraceRawEvent[];
+  metadata?: Record<string, unknown>;
+}
+
 export interface WorkspaceTraceResponse {
   traceId: string | null;
-  lanes: Array<Record<string, unknown>>;
-  segments: Array<Record<string, unknown>>;
-  rawEvents: Array<Record<string, unknown>>;
-  retryGroups: Array<Record<string, unknown>>;
+  lanes: WorkspaceTraceLane[];
+  segments: WorkspaceTraceSegment[];
+  rawEvents: WorkspaceTraceRawEvent[];
+  retryGroups: WorkspaceTraceRetryGroup[];
 }
 
 interface WorkspaceRunTraceParams {

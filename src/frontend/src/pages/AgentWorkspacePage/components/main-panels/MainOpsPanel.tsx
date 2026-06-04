@@ -1,11 +1,12 @@
-import type { WorkspaceTheme } from "../../theme";
 import type {
-  AgentWorkspaceRun,
-  LatencySample,
-  OpsEvalMetric,
-  OpsSignal,
-  RunMetrics,
-} from "../../types";
+  WorkspaceLatencySample,
+  WorkspaceOpsEvalMetric,
+  WorkspaceOpsMetricRead,
+  WorkspaceOpsSignal,
+  WorkspaceRegressionWatch,
+} from "@/controllers/API/queries/workspace";
+import type { WorkspaceTheme } from "../../theme";
+import type { AgentWorkspaceRun, RunMetrics } from "../../types";
 import {
   isPresent,
   KeyValueGrid,
@@ -24,12 +25,14 @@ export type MainOpsRegressionWatchItem = {
 export type MainOpsPanelData = {
   metrics?:
     | RunMetrics
+    | WorkspaceOpsMetricRead[]
     | Array<{ id: string; label: string; value: string | number }>;
-  evalMetrics?: OpsEvalMetric[];
-  opsEvalMetrics?: OpsEvalMetric[];
-  signals?: OpsSignal[];
-  latencySamples?: LatencySample[];
-  regressionWatch?: MainOpsRegressionWatchItem[];
+  evalMetrics?: WorkspaceOpsEvalMetric[];
+  opsEvalMetrics?: WorkspaceOpsEvalMetric[];
+  signals?: WorkspaceOpsSignal[];
+  opsSignals?: WorkspaceOpsSignal[];
+  latencySamples?: WorkspaceLatencySample[];
+  regressionWatch?: MainOpsRegressionWatchItem[] | WorkspaceRegressionWatch;
 };
 
 type MainOpsPanelProps = MainOpsPanelData & {
@@ -48,7 +51,7 @@ function metricItems(metrics?: MainOpsPanelData["metrics"]) {
 
   if (Array.isArray(metrics)) {
     return metrics.map((metric) => ({
-      label: metric.label,
+      label: "label" in metric ? metric.label : metric.name,
       value: metric.value,
     }));
   }
@@ -64,10 +67,7 @@ function metricItems(metrics?: MainOpsPanelData["metrics"]) {
   ];
 }
 
-function statusColor(
-  status: "pass" | "warning" | "failed",
-  theme: WorkspaceTheme,
-) {
+function statusColor(status: string, theme: WorkspaceTheme) {
   if (status === "failed") {
     return theme.error;
   }
@@ -92,6 +92,7 @@ export function MainOpsPanel({
   signals,
   latencySamples,
   regressionWatch,
+  opsSignals,
 }: MainOpsPanelProps) {
   const resolvedMetrics = data?.metrics ?? metrics ?? run?.metrics;
   const resolvedEvalMetrics =
@@ -101,11 +102,23 @@ export function MainOpsPanel({
     opsEvalMetrics ??
     run?.opsEvalMetrics ??
     [];
-  const resolvedSignals = data?.signals ?? signals ?? [];
+  const resolvedSignals =
+    data?.signals ?? data?.opsSignals ?? signals ?? opsSignals ?? [];
   const resolvedLatencySamples =
     data?.latencySamples ?? latencySamples ?? run?.latencySamples ?? [];
-  const resolvedRegressionWatch =
-    data?.regressionWatch ?? regressionWatch ?? [];
+  const regressionWatchValue = data?.regressionWatch ?? regressionWatch;
+  const resolvedRegressionWatch = Array.isArray(regressionWatchValue)
+    ? regressionWatchValue
+    : regressionWatchValue
+      ? [
+          {
+            id: "regression-watch",
+            label: regressionWatchValue.label,
+            status: regressionWatchValue.openCount > 0 ? "warning" : "pass",
+            detail: `${regressionWatchValue.openCount} open`,
+          } satisfies MainOpsRegressionWatchItem,
+        ]
+      : [];
   const resolvedMetricItems = metricItems(resolvedMetrics);
   const hasData =
     resolvedMetricItems.length > 0 ||

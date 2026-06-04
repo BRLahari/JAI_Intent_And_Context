@@ -5,10 +5,22 @@ import { api } from "../../api";
 import { getURL } from "../../helpers/constants";
 import { UseRequestProcessor } from "../../services/request-processor";
 
+export interface WorkspaceEvidenceSourceItem {
+  id: string;
+  runId?: string;
+  name: string | null;
+  nameRedacted: boolean;
+  sourceType: string;
+  confidence: number | null;
+  freshness: string | null;
+  metadata: Record<string, unknown>;
+  createdAt: string;
+}
+
 export interface WorkspaceRunEvidenceResponse {
   summary: Record<string, unknown>;
-  sources: Array<Record<string, unknown>>;
-  evidenceSources: Array<Record<string, unknown>>;
+  sources: WorkspaceEvidenceSourceItem[];
+  evidenceSources: WorkspaceEvidenceSourceItem[];
   confidence: number | null;
   freshness: string | null;
 }

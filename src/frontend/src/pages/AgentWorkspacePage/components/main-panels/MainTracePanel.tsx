@@ -1,3 +1,8 @@
+import type {
+  WorkspaceTraceRawEvent,
+  WorkspaceTraceRetryGroup,
+  WorkspaceTraceSummaryTimelineItem,
+} from "@/controllers/API/queries/workspace";
 import type { WorkspaceTheme } from "../../theme";
 import type {
   AgentWorkspaceRun,
@@ -8,22 +13,22 @@ import type {
 } from "../../types";
 import { isPresent, KeyValueGrid, MainPanelState, PanelCard } from "./shared";
 
-export type MainTraceRetryGroup = {
-  id: string;
+export type MainTraceRetryGroup = WorkspaceTraceRetryGroup & {
   label: string;
   count: number;
-  reason?: string;
 };
 
 export type MainTracePanelData = {
   summary?: string;
   summaryTimeline?: TraceTimelineItem[];
+  apiSummaryTimeline?: WorkspaceTraceSummaryTimelineItem[];
   lanes?: TraceLane[];
   segments?: TraceSegment[];
   rawEventCount?: number;
   retryGroups?: MainTraceRetryGroup[];
   trace?: AgentWorkspaceRun["trace"];
   traceEvents?: TraceEvent[];
+  rawEvents?: WorkspaceTraceRawEvent[];
   latencySamples?: AgentWorkspaceRun["latencySamples"];
   metrics?: AgentWorkspaceRun["metrics"];
 };

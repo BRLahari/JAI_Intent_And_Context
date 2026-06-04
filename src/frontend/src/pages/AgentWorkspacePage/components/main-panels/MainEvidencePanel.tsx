@@ -1,3 +1,4 @@
+import type { WorkspaceEvidenceSourceItem } from "@/controllers/API/queries/workspace";
 import type { WorkspaceTheme } from "../../theme";
 import type { AgentWorkspaceRun, EvidenceSource } from "../../types";
 import {
@@ -10,8 +11,8 @@ import {
 
 export type MainEvidencePanelData = {
   summary?: string;
-  sources?: EvidenceSource[];
-  evidenceSources?: EvidenceSource[];
+  sources?: Array<WorkspaceEvidenceSourceItem | EvidenceSource>;
+  evidenceSources?: Array<WorkspaceEvidenceSourceItem | EvidenceSource>;
   confidence?: number | string;
   freshness?: string;
   evidence?: AgentWorkspaceRun["evidence"];
@@ -26,7 +27,7 @@ type MainEvidencePanelProps = MainEvidencePanelData & {
   onRetry?: () => void;
 };
 
-function formatConfidence(confidence?: number | string) {
+function formatConfidence(confidence?: number | string | null) {
   if (typeof confidence === "number") {
     return `${Math.round(confidence * 100)}%`;
   }
@@ -141,10 +142,13 @@ export function MainEvidencePanel({
                         className="truncate font-medium"
                         style={{ color: theme.textPrimary }}
                       >
-                        {source.name}
+                        {source.name ?? "Redacted source"}
                       </p>
                       <p className="mt-1" style={{ color: theme.textTertiary }}>
-                        {source.type} · fresh {source.freshness}
+                        {"sourceType" in source
+                          ? source.sourceType
+                          : source.type}{" "}
+                        · fresh {source.freshness ?? "—"}
                       </p>
                     </div>
                     <span

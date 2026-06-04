@@ -178,8 +178,12 @@ export type MemoryLedgerItem = {
   scope: "user" | "session" | "tenant";
   key: string;
   value: string;
+  redactedValue?: string | null;
   reason: string;
   expiry: string;
+  expiresAt?: string | null;
+  rollbackAllowed?: boolean;
+  traceEventId?: string | null;
 };
 
 export type OpsEvalMetric = {
