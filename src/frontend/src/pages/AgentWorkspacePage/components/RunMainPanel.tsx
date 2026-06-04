@@ -104,6 +104,10 @@ export function RunMainPanel({
   run,
   theme,
   isLoadingRun = false,
+  messages = [],
+  isLoadingMessages = false,
+  messagesError = null,
+  onRetryMessages,
   emptySessionTitle = "Default Session",
   emptySessionAgentName = "agent",
   activeTab = "overview",
@@ -239,7 +243,14 @@ export function RunMainPanel({
         onTabChange={onTabChange}
       />
       {activeTab === "overview" ? (
-        <ConversationThread run={run} theme={theme} />
+        <ConversationThread
+          run={run}
+          theme={theme}
+          messages={messages}
+          isLoadingMessages={isLoadingMessages}
+          messagesError={messagesError}
+          onRetryMessages={onRetryMessages}
+        />
       ) : (
         <RunTabPlaceholder activeTab={activeTab} theme={theme} />
       )}

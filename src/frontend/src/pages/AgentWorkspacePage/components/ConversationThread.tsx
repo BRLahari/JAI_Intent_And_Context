@@ -1,3 +1,5 @@
+import type { WorkspaceRunMessageRead } from "@/controllers/API/queries/workspace/use-get-run-messages";
+
 import type { WorkspaceTheme } from "../theme";
 import type { AgentWorkspaceRun } from "../types";
 import { StepListCard } from "./StepListCard";
@@ -6,21 +8,338 @@ import { ToolChoiceCard } from "./ToolChoiceCard";
 type ConversationThreadProps = {
   run: AgentWorkspaceRun;
   theme: WorkspaceTheme;
+  messages: WorkspaceRunMessageRead[];
+  isLoadingMessages?: boolean;
+  messagesError?: Error | null;
+  onRetryMessages?: () => void;
 };
 
-export function ConversationThread({ run, theme }: ConversationThreadProps) {
-  const userEvent = [...run.events]
-    .reverse()
-    .find((event) => event.actor === "user");
-  const agentEvent = [...run.events]
-    .reverse()
-    .find((event) => event.actor === "assistant");
+type MessageRole = "user" | "assistant" | "tool" | "unknown";
 
-  const maxComparison = Math.max(
-    ...(run.mockResult?.comparison.map((item) =>
-      Math.max(item.q2, item.q3),
-    ) ?? [1]),
+const TEXT_LIKE_BLOCK_FIELDS = [
+  "text",
+  "content",
+  "message",
+  "summary",
+  "value",
+  "output",
+  "result",
+] as const;
+
+const roleLabels: Record<MessageRole, string> = {
+  user: "You",
+  assistant: "Assistant",
+  tool: "Tool",
+  unknown: "Message",
+};
+
+function normalizeRole(message: WorkspaceRunMessageRead): MessageRole {
+  const roleCandidates = [message.actor, message.sender]
+    .filter(Boolean)
+    .map((role) => role?.toLowerCase() ?? "");
+
+  if (
+    roleCandidates.some(
+      (role) => role.includes("user") || role.includes("human"),
+    )
+  ) {
+    return "user";
+  }
+
+  if (
+    roleCandidates.some(
+      (role) =>
+        role.includes("assistant") ||
+        role.includes("agent") ||
+        role.includes("ai"),
+    )
+  ) {
+    return "assistant";
+  }
+
+  if (roleCandidates.some((role) => role.includes("tool"))) {
+    return "tool";
+  }
+
+  return "unknown";
+}
+
+function getRoleInitial(role: MessageRole) {
+  if (role === "user") {
+    return "PM";
+  }
+
+  if (role === "assistant") {
+    return "AI";
+  }
+
+  if (role === "tool") {
+    return "TL";
+  }
+
+  return "?";
+}
+
+function getMessageDisplayName(
+  message: WorkspaceRunMessageRead,
+  role: MessageRole,
+  run: AgentWorkspaceRun,
+) {
+  if (message.senderName) {
+    return message.senderName;
+  }
+
+  if (role === "assistant") {
+    return run.agentName;
+  }
+
+  return roleLabels[role];
+}
+
+function getBlockText(block: Record<string, unknown>) {
+  for (const field of TEXT_LIKE_BLOCK_FIELDS) {
+    const value = block[field];
+
+    if (typeof value === "string" && value.trim()) {
+      return value;
+    }
+
+    if (typeof value === "number" || typeof value === "boolean") {
+      return String(value);
+    }
+  }
+
+  return JSON.stringify(block, null, 2);
+}
+
+function getMessageBody(message: WorkspaceRunMessageRead) {
+  if (message.text.trim()) {
+    return [message.text];
+  }
+
+  return message.contentBlocks.map(getBlockText).filter(Boolean);
+}
+
+function compareMessagesChronologically(
+  left: WorkspaceRunMessageRead,
+  right: WorkspaceRunMessageRead,
+) {
+  const leftTime = Date.parse(left.timestamp);
+  const rightTime = Date.parse(right.timestamp);
+
+  if (Number.isNaN(leftTime) || Number.isNaN(rightTime)) {
+    return left.timestamp.localeCompare(right.timestamp);
+  }
+
+  return leftTime - rightTime;
+}
+
+function MessageAvatar({
+  role,
+  theme,
+}: {
+  role: MessageRole;
+  theme: WorkspaceTheme;
+}) {
+  const isAssistant = role === "assistant";
+  const isTool = role === "tool";
+
+  return (
+    <div
+      className={`flex h-8 w-8 shrink-0 items-center justify-center text-[11px] font-semibold ${
+        isAssistant || isTool ? "rounded-md" : "rounded-full"
+      }`}
+      style={{
+        backgroundColor: isAssistant
+          ? theme.surfaceBlue
+          : isTool
+            ? theme.surfaceMuted
+            : theme.avatarBg,
+        border:
+          isAssistant || isTool
+            ? `1px solid ${isAssistant ? theme.surfaceBlueBorder : theme.panelBorder}`
+            : undefined,
+        color: isAssistant || isTool ? theme.primaryStrong : theme.surface,
+      }}
+    >
+      {getRoleInitial(role)}
+    </div>
   );
+}
+
+function MessageArticle({
+  message,
+  run,
+  theme,
+}: {
+  message: WorkspaceRunMessageRead;
+  run: AgentWorkspaceRun;
+  theme: WorkspaceTheme;
+}) {
+  const role = normalizeRole(message);
+  const body = getMessageBody(message);
+
+  return (
+    <article className="flex items-start gap-3" data-testid="workspace-message">
+      <MessageAvatar role={role} theme={theme} />
+      <div className="min-w-0 flex-1">
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          <span className="font-medium" style={{ color: theme.textPrimary }}>
+            {getMessageDisplayName(message, role, run)}
+          </span>
+          {message.category ? (
+            <span
+              className="rounded-full px-2 py-0.5 text-[10px] uppercase tracking-[0.08em]"
+              style={{
+                backgroundColor: theme.pillBg,
+                border: `1px solid ${theme.pillBorder}`,
+                color: theme.textSecondary,
+              }}
+            >
+              {message.category}
+            </span>
+          ) : null}
+          {message.error ? (
+            <span
+              className="rounded-full px-2 py-0.5 text-[10px] uppercase tracking-[0.08em]"
+              style={{
+                backgroundColor: theme.surfaceError,
+                border: `1px solid ${theme.surfaceErrorBorder}`,
+                color: theme.error,
+              }}
+            >
+              Error
+            </span>
+          ) : null}
+          <span style={{ color: theme.textTertiary }}>{message.timestamp}</span>
+        </div>
+        <div
+          className={`mt-1 space-y-2 rounded-lg ${message.error ? "border p-3" : ""}`}
+          style={
+            message.error
+              ? {
+                  backgroundColor: theme.surfaceError,
+                  borderColor: theme.surfaceErrorBorder,
+                }
+              : undefined
+          }
+        >
+          {body.length ? (
+            body.map((text, index) => (
+              <p
+                className="whitespace-pre-wrap break-words text-sm"
+                key={`${message.id}-body-${index}`}
+                style={{ color: theme.textPrimary }}
+              >
+                {text}
+              </p>
+            ))
+          ) : (
+            <p className="text-sm italic" style={{ color: theme.textTertiary }}>
+              No message content.
+            </p>
+          )}
+        </div>
+        {message.files.length ? (
+          <div className="mt-2 flex flex-wrap gap-2">
+            {message.files.map((file) => (
+              <span
+                className="rounded-full border px-2 py-1 text-xs"
+                key={`${message.id}-${file}`}
+                style={{
+                  backgroundColor: theme.surfaceMuted,
+                  borderColor: theme.panelBorder,
+                  color: theme.textSecondary,
+                }}
+              >
+                {file}
+              </span>
+            ))}
+          </div>
+        ) : null}
+      </div>
+    </article>
+  );
+}
+
+function PlanningFallback({
+  run,
+  theme,
+}: {
+  run: AgentWorkspaceRun;
+  theme: WorkspaceTheme;
+}) {
+  return (
+    <article className="flex items-start gap-3">
+      <MessageAvatar role="assistant" theme={theme} />
+      <div className="min-w-0 flex-1">
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          <span className="font-medium" style={{ color: theme.textPrimary }}>
+            {run.agentName}
+          </span>
+          <span
+            className="rounded-full px-2 py-0.5 text-[10px] uppercase tracking-[0.08em]"
+            style={{
+              backgroundColor: theme.pillBg,
+              border: `1px solid ${theme.pillBorder}`,
+              color: theme.textSecondary,
+            }}
+          >
+            Planning
+          </span>
+          <span style={{ color: theme.textTertiary }}>{run.startedAt}</span>
+        </div>
+        <p className="mt-1 text-sm" style={{ color: theme.textPrimary }}>
+          I&apos;ll run this in {run.totalSteps} steps and share evidence as I
+          go.
+        </p>
+        <StepListCard plan={run.plan} theme={theme} />
+        <ToolChoiceCard toolChoices={run.toolChoices} theme={theme} />
+      </div>
+    </article>
+  );
+}
+
+function EmptyConversationState({ theme }: { theme: WorkspaceTheme }) {
+  return (
+    <div
+      className="rounded-2xl border px-6 py-8 text-center shadow-sm"
+      style={{
+        backgroundColor: theme.panelBg,
+        borderColor: theme.panelBorder,
+      }}
+    >
+      <p
+        className="text-[11px] font-semibold uppercase tracking-[0.12em]"
+        style={{ color: theme.textTertiary }}
+      >
+        Conversation
+      </p>
+      <h3
+        className="mt-2 text-base font-semibold"
+        style={{ color: theme.textPrimary }}
+      >
+        No messages yet
+      </h3>
+      <p className="mt-2 text-sm" style={{ color: theme.textSecondary }}>
+        Send a prompt to start this workspace conversation.
+      </p>
+    </div>
+  );
+}
+
+export function ConversationThread({
+  run,
+  theme,
+  messages,
+  isLoadingMessages = false,
+  messagesError = null,
+  onRetryMessages,
+}: ConversationThreadProps) {
+  const chronologicalMessages = [...messages].sort(
+    compareMessagesChronologically,
+  );
+  const hasPlanningFallback = run.plan.length > 0 || run.toolChoices.length > 0;
 
   return (
     <section className="flex min-h-0 flex-1 flex-col overflow-y-auto px-4 py-4">
@@ -28,146 +347,64 @@ export function ConversationThread({ run, theme }: ConversationThreadProps) {
         className="w-full max-w-[760px] space-y-4 self-center"
         data-testid="conversation-centered-column"
       >
-        <article className="flex items-start gap-3">
+        {isLoadingMessages ? (
           <div
-            className="flex h-8 w-8 items-center justify-center rounded-full text-[12px] font-semibold"
-            style={{ backgroundColor: theme.avatarBg, color: theme.surface }}
-          >
-            PM
-          </div>
-          <div className="min-w-0">
-            <div className="flex items-center gap-2 text-xs">
-              <span
-                className="font-medium"
-                style={{ color: theme.textPrimary }}
-              >
-                You
-              </span>
-              <span style={{ color: theme.textTertiary }}>
-                {userEvent?.timestamp ?? run.startedAt}
-              </span>
-            </div>
-            <p className="mt-1 text-sm" style={{ color: theme.textPrimary }}>
-              {userEvent?.summary ??
-                "Break down Q3 revenue by product line vs Q2."}
-            </p>
-          </div>
-        </article>
-
-        <article className="flex items-start gap-3">
-          <div
-            className="flex h-8 w-8 items-center justify-center rounded-md text-[11px] font-semibold"
+            className="flex min-h-[240px] items-center justify-center rounded-2xl border px-6 py-8 text-center"
+            data-testid="workspace-messages-loading"
             style={{
-              backgroundColor: theme.surfaceBlue,
-              color: theme.primaryStrong,
-              border: `1px solid ${theme.surfaceBlueBorder}`,
-            }}
-          >
-            AI
-          </div>
-          <div className="min-w-0 flex-1">
-            <div className="flex items-center gap-2 text-xs">
-              <span
-                className="font-medium"
-                style={{ color: theme.textPrimary }}
-              >
-                {run.agentName}
-              </span>
-              <span
-                className="rounded-full px-2 py-0.5 text-[10px]"
-                style={{
-                  backgroundColor: theme.pillBg,
-                  border: `1px solid ${theme.pillBorder}`,
-                  color: theme.textSecondary,
-                }}
-              >
-                planning
-              </span>
-              <span style={{ color: theme.textTertiary }}>
-                {agentEvent?.timestamp ?? "14:22:03"}
-              </span>
-            </div>
-            <p className="mt-1 text-sm" style={{ color: theme.textPrimary }}>
-              I'll run this in {run.totalSteps} steps and share evidence as I
-              go.
-            </p>
-            <StepListCard plan={run.plan} theme={theme} />
-            <ToolChoiceCard toolChoices={run.toolChoices} theme={theme} />
-          </div>
-        </article>
-
-        {run.mockResult ? (
-          <article
-            className="ml-11 rounded-lg border p-3"
-            style={{
+              backgroundColor: theme.panelBg,
               borderColor: theme.panelBorder,
-              backgroundColor: theme.surface,
+              color: theme.textSecondary,
             }}
           >
-            <div
-              className="text-xs font-medium"
-              style={{ color: theme.textSecondary }}
-            >
-              {run.mockResult.headline}
-            </div>
-            <p className="mt-1 text-sm" style={{ color: theme.textPrimary }}>
-              {run.mockResult.summary}
+            Loading conversation messages…
+          </div>
+        ) : messagesError ? (
+          <div
+            className="rounded-2xl border px-6 py-5 shadow-sm"
+            data-testid="workspace-messages-error"
+            style={{
+              backgroundColor: theme.surfaceError,
+              borderColor: theme.surfaceErrorBorder,
+            }}
+          >
+            <p className="text-sm font-semibold" style={{ color: theme.error }}>
+              Could not load conversation messages.
             </p>
-            <p
-              className="mt-1 text-[13px]"
-              style={{ color: theme.textSecondary }}
-            >
-              {run.mockResult.insight}
+            <p className="mt-2 text-sm" style={{ color: theme.textPrimary }}>
+              {messagesError.message}
             </p>
-            <div
-              className="mt-3 rounded-md border p-2"
-              style={{
-                borderColor: theme.panelBorder,
-                backgroundColor: theme.surfaceMuted,
-              }}
-            >
-              <div
-                className="mb-2 text-xs font-medium"
-                style={{ color: theme.textSecondary }}
+            {onRetryMessages ? (
+              <button
+                className="mt-4 rounded-md px-3 py-2 text-sm font-medium"
+                onClick={onRetryMessages}
+                style={{
+                  backgroundColor: theme.primaryStrong,
+                  color: theme.pageBg,
+                }}
+                type="button"
               >
-                Revenue comparison
-              </div>
-              <div className="space-y-2">
-                {run.mockResult.comparison.map((item) => (
-                  <div className="space-y-1" key={item.id}>
-                    <div
-                      className="text-xs"
-                      style={{ color: theme.textPrimary }}
-                    >
-                      {item.label}
-                    </div>
-                    <div
-                      className="grid grid-cols-[40px_minmax(0,1fr)] items-center gap-2 text-[11px]"
-                      style={{ color: theme.textSecondary }}
-                    >
-                      <span>Q2</span>
-                      <div
-                        className="h-2 rounded"
-                        style={{
-                          width: `${(item.q2 / maxComparison) * 100}%`,
-                          backgroundColor: theme.traceBlue,
-                        }}
-                      />
-                      <span>Q3</span>
-                      <div
-                        className="h-2 rounded"
-                        style={{
-                          width: `${(item.q3 / maxComparison) * 100}%`,
-                          backgroundColor: theme.success,
-                        }}
-                      />
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          </article>
-        ) : null}
+                Retry
+              </button>
+            ) : null}
+          </div>
+        ) : chronologicalMessages.length ? (
+          <>
+            {/* Message list is the chat timeline; run events remain audit/trace/debug data. */}
+            {chronologicalMessages.map((message) => (
+              <MessageArticle
+                key={message.id}
+                message={message}
+                run={run}
+                theme={theme}
+              />
+            ))}
+          </>
+        ) : hasPlanningFallback ? (
+          <PlanningFallback run={run} theme={theme} />
+        ) : (
+          <EmptyConversationState theme={theme} />
+        )}
       </div>
     </section>
   );
