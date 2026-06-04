@@ -29,7 +29,7 @@ type RunSidebarProps = {
   isLoadingSessions?: boolean;
   hasMoreSessions?: boolean;
   isLoadingMoreSessions?: boolean;
-  onLoadMoreSessions?: () => void | Promise<void>;
+  onLoadMoreSessions?: () => void;
   sessionsError?: string | null;
   onRetrySessions?: () => void;
   isLocalOnly?: boolean;
@@ -591,7 +591,7 @@ export function RunSidebar({
                 }}
                 type="button"
               >
-                {isLoadingMoreSessions ? "Loading more..." : "Load more"}
+                {isLoadingMoreSessions ? "Loading..." : "Load more"}
               </button>
             ) : null}
             {hasOnlyDefaultSession && !hasActiveSessionSearchOrFilter ? (
