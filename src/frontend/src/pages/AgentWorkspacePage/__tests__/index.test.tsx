@@ -24,6 +24,7 @@ let mockSharedWorkspaceSessionsQueryState: {
   error?: Error | null;
 } = {};
 const mockUseGetWorkspaceRunDetail = jest.fn();
+let mockRouteParams = { id: "flow-1" };
 const mockUsePostCreateOwnerPrivateWorkspaceRun: jest.Mock = jest.fn(() => ({
   mutateAsync: mockCreateOwnerPrivateWorkspaceRun,
 }));
@@ -43,7 +44,7 @@ const mockGetInputsAndOutputs = jest.fn();
 
 jest.mock("react-router-dom", () => ({
   ...jest.requireActual("react-router-dom"),
-  useParams: () => ({ id: "flow-1" }),
+  useParams: () => mockRouteParams,
 }));
 
 jest.mock("uuid", () => ({
@@ -301,6 +302,7 @@ describe("AgentWorkspacePage", () => {
   beforeEach(() => {
     jest.clearAllMocks();
     mockSharedWorkspaceSessionsQueryState = {};
+    mockRouteParams = { id: "flow-1" };
     mockGetCookie.mockReturnValue("existing-client-id");
     mockGetFlow.mockResolvedValue(publicFlow);
     mockCreateOwnerPrivateWorkspaceRun.mockImplementation(() => {
@@ -826,6 +828,100 @@ describe("AgentWorkspacePage", () => {
     await waitFor(() => {
       expect(mockUseGetSharedWorkspaceSessions).toHaveBeenCalledWith(
         expect.objectContaining({ q: "fresh", cursor: undefined }),
+        { enabled: false, retry: false },
+      );
+    });
+  });
+
+  it("resets cursor-page sessions and omits cursor when sidebar status filter changes", async () => {
+    mockGetSharedWorkspaceSessions.mockResolvedValue(
+      buildSharedSessionsResponse(
+        [buildSharedSession("persisted-session-1", "Persisted session one")],
+        "cursor-2",
+      ),
+    );
+
+    render(<AgentWorkspacePage />);
+
+    await findSessionButton("Persisted session one");
+
+    mockGetSharedWorkspaceSessions.mockResolvedValueOnce(
+      buildSharedSessionsResponse([
+        buildSharedSession("persisted-session-2", "Persisted session two"),
+      ]),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Load more" }));
+    await findSessionButton("Persisted session two");
+
+    mockGetSharedWorkspaceSessions.mockClear();
+    mockUseGetSharedWorkspaceSessions.mockClear();
+    mockGetSharedWorkspaceSessions.mockResolvedValueOnce(
+      buildSharedSessionsResponse([
+        buildSharedSession("fresh-failed-session", "Fresh failed session", {
+          status: "FAILED",
+        }),
+      ]),
+    );
+
+    fireEvent.click(screen.getByRole("tab", { name: "Failed" }));
+
+    await findSessionButton("Fresh failed session");
+
+    expect(querySessionButton("Persisted session one")).toBeUndefined();
+    expect(querySessionButton("Persisted session two")).toBeUndefined();
+    await waitFor(() => {
+      expect(mockUseGetSharedWorkspaceSessions).toHaveBeenCalledWith(
+        expect.objectContaining({ status: ["FAILED"], cursor: undefined }),
+        { enabled: false, retry: false },
+      );
+    });
+  });
+
+  it("resets cursor-page sessions and omits cursor when the source flow id changes", async () => {
+    mockGetFlow.mockImplementation(({ id }: { id: string }) =>
+      Promise.resolve({
+        ...publicFlow,
+        id,
+        name: id === "flow-2" ? "Second Flow" : "Public Flow",
+      }),
+    );
+    mockGetSharedWorkspaceSessions.mockResolvedValue(
+      buildSharedSessionsResponse(
+        [buildSharedSession("persisted-session-1", "Persisted session one")],
+        "cursor-2",
+      ),
+    );
+
+    const { rerender } = render(<AgentWorkspacePage />);
+
+    await findSessionButton("Persisted session one");
+
+    mockGetSharedWorkspaceSessions.mockResolvedValueOnce(
+      buildSharedSessionsResponse([
+        buildSharedSession("persisted-session-2", "Persisted session two"),
+      ]),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Load more" }));
+    await findSessionButton("Persisted session two");
+
+    mockGetSharedWorkspaceSessions.mockClear();
+    mockUseGetSharedWorkspaceSessions.mockClear();
+    mockGetSharedWorkspaceSessions.mockResolvedValue(
+      buildSharedSessionsResponse([
+        buildSharedSession("fresh-source-session", "Fresh source session"),
+      ]),
+    );
+
+    mockRouteParams = { id: "flow-2" };
+    rerender(<AgentWorkspacePage />);
+
+    await findSessionButton("Fresh source session");
+
+    expect(querySessionButton("Persisted session one")).toBeUndefined();
+    expect(querySessionButton("Persisted session two")).toBeUndefined();
+    await waitFor(() => {
+      expect(mockUseGetSharedWorkspaceSessions).toHaveBeenCalledWith(
+        expect.objectContaining({ sourceFlowId: "flow-2", cursor: undefined }),
         { enabled: false, retry: false },
       );
     });
