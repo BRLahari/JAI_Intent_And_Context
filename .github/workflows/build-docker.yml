@@ -415,8 +415,8 @@ jobs:
             echo "- Direct archive: https://github.com/${REPO}/releases/download/${RELEASE_TAG}/${ARCHIVE_FILE}"
             echo "- Stable alias: https://github.com/${REPO}/releases/download/${RELEASE_TAG}/${ALIAS_FILE}"
             echo ""
-            echo "Load command:"
+            echo "Download and Load command:"
             echo '```bash'
-            echo "zstd -d -c ${ALIAS_FILE} | docker load"
+            echo "curl -L https://github.com/${REPO}/releases/download/${RELEASE_TAG}/${ALIAS_FILE} | zstd -d | docker load"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
