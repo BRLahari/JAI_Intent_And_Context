@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 
 import type { WorkspaceRunMessageRead } from "@/controllers/API/queries/workspace/use-get-run-messages";
 import { ConversationThread } from "../components/ConversationThread";
@@ -360,7 +360,12 @@ describe("WorkspacePromptInput", () => {
     expect(textarea.value).toBe("Check Q3 deltas");
 
     fireEvent.keyDown(textarea, { key: "Enter", ctrlKey: true });
-    expect(onSubmitPrompt).toHaveBeenCalledWith("Check Q3 deltas");
+    expect(onSubmitPrompt).toHaveBeenCalledWith({
+      text: "Check Q3 deltas",
+      files: [],
+      evidenceScopeId: "finance_curated",
+      agentName: "finance_sql_agent",
+    });
     fireEvent.keyDown(textarea, { key: "Enter", metaKey: true });
     expect(onSubmitPrompt).toHaveBeenCalledTimes(2);
 
@@ -375,5 +380,86 @@ describe("WorkspacePromptInput", () => {
     expect(
       screen.getByTestId("workspace-composer-centered-wrapper"),
     ).toBeInTheDocument();
+  });
+
+  it("clears prompt and pending files only after a truthy submit result", async () => {
+    const onSubmitPrompt = jest.fn().mockResolvedValue(true);
+
+    render(
+      <WorkspacePromptInput
+        run={MOCK_AGENT_WORKSPACE_RUN}
+        theme={workspaceDarkTheme}
+        onSubmitPrompt={onSubmitPrompt}
+      />,
+    );
+
+    const textarea = screen.getByLabelText(
+      "Continue run prompt",
+    ) as HTMLTextAreaElement;
+    const fileInput = screen.getByTestId(
+      "workspace-prompt-file-input",
+    ) as HTMLInputElement;
+    const attachedFile = new File(["q3"], "q3.csv", { type: "text/csv" });
+
+    fireEvent.change(textarea, { target: { value: "Check Q3 deltas" } });
+    fireEvent.change(fileInput, { target: { files: [attachedFile] } });
+
+    expect(screen.getByText(/q3.csv/)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /send/i }));
+
+    await waitFor(() => expect(textarea.value).toBe(""));
+    expect(screen.queryByText(/q3.csv/)).not.toBeInTheDocument();
+    expect(onSubmitPrompt).toHaveBeenCalledWith(
+      expect.objectContaining({
+        text: "Check Q3 deltas",
+        files: [
+          expect.objectContaining({
+            name: "q3.csv",
+            status: "pending",
+          }),
+        ],
+      }),
+    );
+  });
+
+  it("preserves prompt and pending files when submit returns false or throws", async () => {
+    const onSubmitPrompt = jest
+      .fn()
+      .mockResolvedValueOnce(false)
+      .mockRejectedValueOnce(new Error("Submit failed"));
+
+    render(
+      <WorkspacePromptInput
+        run={MOCK_AGENT_WORKSPACE_RUN}
+        theme={workspaceDarkTheme}
+        onSubmitPrompt={onSubmitPrompt}
+      />,
+    );
+
+    const textarea = screen.getByLabelText(
+      "Continue run prompt",
+    ) as HTMLTextAreaElement;
+    const fileInput = screen.getByTestId(
+      "workspace-prompt-file-input",
+    ) as HTMLInputElement;
+    const attachedFile = new File(["q3"], "retry.csv", {
+      type: "text/csv",
+    });
+
+    fireEvent.change(textarea, { target: { value: "Retry this run" } });
+    fireEvent.change(fileInput, { target: { files: [attachedFile] } });
+
+    fireEvent.click(screen.getByRole("button", { name: /send/i }));
+
+    await waitFor(() => expect(onSubmitPrompt).toHaveBeenCalledTimes(1));
+    expect(textarea.value).toBe("Retry this run");
+    expect(screen.getByText(/retry.csv/)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /send/i }));
+
+    await waitFor(() => expect(onSubmitPrompt).toHaveBeenCalledTimes(2));
+    expect(textarea.value).toBe("Retry this run");
+    expect(screen.getByText(/retry.csv/)).toBeInTheDocument();
   });
 });

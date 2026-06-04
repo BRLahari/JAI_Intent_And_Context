@@ -46,6 +46,7 @@ import { type CookieOptions, getCookie, setCookie } from "@/utils/utils";
 import { ResizeHandle } from "./components/ResizeHandle";
 import { RunInspectorPanel } from "./components/RunInspectorPanel";
 import { RunMainPanel } from "./components/RunMainPanel";
+import type { WorkspacePromptSubmitPayload } from "./components/WorkspacePromptInput";
 import { RunSidebar } from "./components/RunSidebar";
 import { WorkspaceTopBar } from "./components/WorkspaceTopBar";
 import {
@@ -1620,8 +1621,8 @@ export default function AgentWorkspacePage() {
   );
 
   const handleSubmitPrompt = useCallback(
-    async (prompt: string) => {
-      const trimmedPrompt = prompt.trim();
+    async (payload: WorkspacePromptSubmitPayload) => {
+      const trimmedPrompt = payload.text.trim();
       if (!trimmedPrompt || !id || !selectedSession) {
         return false;
       }
