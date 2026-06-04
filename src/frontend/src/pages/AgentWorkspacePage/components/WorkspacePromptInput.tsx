@@ -1,13 +1,39 @@
-import { type FormEvent, type KeyboardEvent, useMemo, useState } from "react";
+import {
+  type ChangeEvent,
+  type FormEvent,
+  type KeyboardEvent,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import type { WorkspaceTheme } from "../theme";
 import type { AgentWorkspaceRun } from "../types";
+
+export type WorkspacePromptFileChip = {
+  id: string;
+  name: string;
+  size?: number;
+  type?: string;
+  status: "pending" | "uploaded";
+  file?: File;
+};
+
+export type WorkspacePromptSubmitPayload = {
+  text: string;
+  files: WorkspacePromptFileChip[];
+  evidenceScopeId: string;
+  agentName: string;
+};
 
 type WorkspacePromptInputProps = {
   theme: WorkspaceTheme;
   run?: AgentWorkspaceRun;
   agentName?: string;
   evidenceScopeLabel?: string;
-  onSubmitPrompt?: (prompt: string) => boolean | Promise<boolean>;
+  onSubmitPrompt?: (
+    payload: WorkspacePromptSubmitPayload,
+  ) => boolean | Promise<boolean>;
   onAttach?: () => void;
   onSelectEvidenceScope?: () => void;
   onSelectAgent?: () => void;
@@ -23,25 +49,57 @@ export function WorkspacePromptInput({
   onSelectEvidenceScope,
   onSelectAgent,
 }: WorkspacePromptInputProps) {
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const [prompt, setPrompt] = useState("");
+  const [pendingFiles, setPendingFiles] = useState<WorkspacePromptFileChip[]>(
+    [],
+  );
 
-  const evidenceScopeLabel = useMemo(
+  const defaultEvidenceScopeId = useMemo(
     () =>
       evidenceScopeLabelProp ?? run?.evidence.warehouse ?? "finance_curated",
     [evidenceScopeLabelProp, run?.evidence.warehouse],
   );
-  const agentLabel = useMemo(
+  const defaultAgentName = useMemo(
     () => agentName ?? run?.agentName ?? "agent",
     [agentName, run?.agentName],
   );
+  const [selectedEvidenceScopeId, setSelectedEvidenceScopeId] = useState(
+    defaultEvidenceScopeId,
+  );
+  const [selectedAgentName, setSelectedAgentName] = useState(defaultAgentName);
+
+  useEffect(() => {
+    setSelectedEvidenceScopeId(defaultEvidenceScopeId);
+  }, [defaultEvidenceScopeId]);
+
+  useEffect(() => {
+    setSelectedAgentName(defaultAgentName);
+  }, [defaultAgentName]);
 
   const handleSubmit = async (event?: FormEvent) => {
     event?.preventDefault();
 
+    const payload: WorkspacePromptSubmitPayload = {
+      text: prompt,
+      files: pendingFiles,
+      // First-run limitation: evidenceScopeId and agentName are UI state only
+      // until a workspace run exists because create-run does not accept these
+      // fields yet. Follow-up run messages can still carry this structured
+      // composer state through this payload shape.
+      evidenceScopeId: selectedEvidenceScopeId,
+      agentName: selectedAgentName,
+    };
+
     if (onSubmitPrompt) {
-      const shouldClearPrompt = await onSubmitPrompt(prompt);
-      if (shouldClearPrompt) {
-        setPrompt("");
+      try {
+        const shouldClearComposer = await onSubmitPrompt(payload);
+        if (shouldClearComposer) {
+          setPrompt("");
+          setPendingFiles([]);
+        }
+      } catch {
+        // Preserve composer text and pending file chips so users can retry.
       }
       return;
     }
@@ -69,10 +127,38 @@ export function WorkspacePromptInput({
       return;
     }
 
-    // TODO: wire attachment selection workflow.
+    fileInputRef.current?.click();
+  };
+
+  const handleFileInputChange = (event: ChangeEvent<HTMLInputElement>) => {
+    const selectedFiles = Array.from(event.target.files ?? []);
+    if (selectedFiles.length === 0) {
+      return;
+    }
+
+    setPendingFiles((currentFiles) => [
+      ...currentFiles,
+      ...selectedFiles.map((file, index) => ({
+        id: `${file.name}-${file.size}-${file.lastModified}-${currentFiles.length + index}`,
+        name: file.name,
+        size: file.size,
+        type: file.type,
+        status: "pending" as const,
+        file,
+      })),
+    ]);
+    event.target.value = "";
+  };
+
+  const handleRemovePendingFile = (fileId: string) => {
+    setPendingFiles((currentFiles) =>
+      currentFiles.filter((file) => file.id !== fileId),
+    );
   };
 
   const handleSelectEvidenceScopeClick = () => {
+    setSelectedEvidenceScopeId(defaultEvidenceScopeId);
+
     if (onSelectEvidenceScope) {
       onSelectEvidenceScope();
       return;
@@ -82,6 +168,8 @@ export function WorkspacePromptInput({
   };
 
   const handleSelectAgentClick = () => {
+    setSelectedAgentName(defaultAgentName);
+
     if (onSelectAgent) {
       onSelectAgent();
       return;
@@ -122,6 +210,14 @@ export function WorkspacePromptInput({
             style={{ color: theme.textTertiary }}
           >
             <div className="flex min-w-0 flex-1 gap-2 overflow-x-auto pb-1">
+              <input
+                ref={fileInputRef}
+                className="hidden"
+                data-testid="workspace-prompt-file-input"
+                multiple
+                type="file"
+                onChange={handleFileInputChange}
+              />
               <button
                 className="rounded-[8px] border px-3 py-1.5 text-[12px]"
                 style={{
@@ -144,7 +240,7 @@ export function WorkspacePromptInput({
                 type="button"
                 onClick={handleSelectEvidenceScopeClick}
               >
-                ⊞ {evidenceScopeLabel}
+                ⊞ {selectedEvidenceScopeId}
               </button>
               <button
                 className="rounded-[8px] border px-3 py-1.5 text-[12px]"
@@ -156,8 +252,24 @@ export function WorkspacePromptInput({
                 type="button"
                 onClick={handleSelectAgentClick}
               >
-                ⚙ {agentLabel}
+                ⚙ {selectedAgentName}
               </button>
+              {pendingFiles.map((file) => (
+                <button
+                  key={file.id}
+                  aria-label={`Remove ${file.name}`}
+                  className="rounded-[8px] border px-2 py-1 text-[12px]"
+                  style={{
+                    borderColor: theme.panelBorder,
+                    backgroundColor: theme.surfaceMuted,
+                    color: theme.textSecondary,
+                  }}
+                  type="button"
+                  onClick={() => handleRemovePendingFile(file.id)}
+                >
+                  📄 {file.name} ×
+                </button>
+              ))}
             </div>
             <div className="flex shrink-0 items-center gap-3">
               <span>⌘↵ to send</span>

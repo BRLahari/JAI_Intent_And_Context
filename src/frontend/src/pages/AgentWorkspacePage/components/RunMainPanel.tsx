@@ -39,7 +39,10 @@ import {
 import { ResizeHandle } from "./ResizeHandle";
 import { RunHeader } from "./RunHeader";
 import { TraceConsoleBar } from "./TraceConsoleBar";
-import { WorkspacePromptInput } from "./WorkspacePromptInput";
+import {
+  WorkspacePromptInput,
+  type WorkspacePromptSubmitPayload,
+} from "./WorkspacePromptInput";
 import { WorkspaceTabs } from "./WorkspaceTabs";
 
 type WorkspaceRunMainPanelResponses = {
@@ -86,7 +89,9 @@ type RunMainPanelProps = {
   onBranchRun?: () => void;
   onExportRun?: () => void;
   onOpenRunMenu?: () => void;
-  onSubmitPrompt?: (prompt: string) => boolean | Promise<boolean>;
+  onSubmitPrompt?: (
+    payload: WorkspacePromptSubmitPayload,
+  ) => boolean | Promise<boolean>;
   traceHeight?: number;
   onTraceHeightChange?: (height: number) => void;
 };
