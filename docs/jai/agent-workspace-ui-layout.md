@@ -352,6 +352,7 @@ Deleting Default Session keeps the stable Default Session row locally in both mo
 - Filter controls expose selected state with `role="tab"` + `aria-selected` (and keep `aria-pressed`).
 - Main and inspector tabs expose selected state with `role="tab"` + `aria-selected`.
 - Prompt composer submit shortcut supports both Ctrl+Enter and Cmd+Enter.
+- `AgentWorkspacePage` owns the global Cmd/Ctrl+K keydown listener that focuses the `RunSidebar` search input. `RunSidebar` stays presentational/controlled for this shortcut: it renders the search input, renders the platform-aware hint (`⌘K` on macOS-like platforms, `Ctrl K` otherwise), and forwards `searchInputRef`; it must not register a global `window` keydown listener.
 
 ### Final test plan and commands run
 - `cd src/frontend && npm run check-format` (fails due unrelated repository-wide Biome diagnostics).
