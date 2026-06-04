@@ -42,6 +42,11 @@ associate the visitor with a real authenticated identity.
   `status` query params in this mode, so the server-returned sessions are the
   source of truth. The sidebar only falls back to local filtering when shared
   persistence is unavailable and the workspace remains ephemeral.
+- **Sidebar session states are additive to the local shell.** The sidebar shows
+  compact loading, retry, empty-search, and local-only notes inside the list
+  region, but it does not use those notices as a replacement for a provided
+  Default Session. This keeps the stable local reset target visible while shared
+  session persistence is still loading or temporarily unavailable.
 - **Public and `AUTO_LOGIN` visitors stay ephemeral.** Visitors without a real
   authenticated identity, including public fallback and `AUTO_LOGIN` fallback
   flows, remain local-only. When the shared session list is identity-gated with

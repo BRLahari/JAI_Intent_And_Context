@@ -590,4 +590,67 @@ describe("RunSidebar", () => {
     );
     expect(screen.getByText("Start a run to see it here.")).toBeInTheDocument();
   });
+  it("keeps the default session visible while loading shared sessions", () => {
+    render(
+      <RunSidebar
+        run={MOCK_AGENT_WORKSPACE_RUN}
+        theme={workspaceLightTheme}
+        sessionGroups={[
+          {
+            label: "TODAY",
+            sessions: [
+              {
+                id: "default-workspace-session",
+                title: "Default Session",
+                agentName: "finance_agent",
+                status: "PENDING",
+                timeLabel: "now",
+                isLocalShell: true,
+                isDefault: true,
+              },
+            ],
+          },
+        ]}
+        selectedSessionId="default-workspace-session"
+        isLoadingSessions
+      />,
+    );
+
+    expect(screen.getByText("Loading sessions...")).toBeInTheDocument();
+    expect(screen.getByTestId("workspace-session-item")).toHaveTextContent(
+      "Default Session",
+    );
+  });
+
+  it("keeps the default session visible when shared session loading fails", () => {
+    render(
+      <RunSidebar
+        run={MOCK_AGENT_WORKSPACE_RUN}
+        theme={workspaceLightTheme}
+        sessionGroups={[
+          {
+            label: "TODAY",
+            sessions: [
+              {
+                id: "default-workspace-session",
+                title: "Default Session",
+                agentName: "finance_agent",
+                status: "PENDING",
+                timeLabel: "now",
+                isLocalShell: true,
+                isDefault: true,
+              },
+            ],
+          },
+        ]}
+        selectedSessionId="default-workspace-session"
+        sessionsError="Request failed"
+      />,
+    );
+
+    expect(screen.getByText("Could not load sessions")).toBeInTheDocument();
+    expect(screen.getByTestId("workspace-session-item")).toHaveTextContent(
+      "Default Session",
+    );
+  });
 });
