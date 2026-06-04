@@ -62,15 +62,7 @@ The current `AgentWorkspacePage` UI uses shared/public workspace identity only. 
 
 #### Session list
 
-Owner/private mode keeps using the real owned flow id when a future private workspace UI is added:
-
-```ts
-await api.get(`/api/v1/workspace/flows/${flowId}/sessions`, {
-  params: { limit: 20, status: ["RUNNING"] },
-});
-```
-
-Shared/public mode uses the source flow id from the URL and lets the backend derive the virtual namespace:
+`AgentWorkspacePage` is public/shared-only. Shared/public mode uses the source flow id from the URL and lets the backend derive the virtual namespace:
 
 ```ts
 await api.get(`/api/v1/workspace/shared/flows/${sourceFlowId}/sessions`, {
@@ -78,7 +70,15 @@ await api.get(`/api/v1/workspace/shared/flows/${sourceFlowId}/sessions`, {
 });
 ```
 
-The shared query cache key should be keyed by `sourceFlowId`, filters, and authenticated-user context when available; it must not be keyed by a virtual flow id from a previous response.
+**Search runs and agents:** the `RunSidebar` search field calls the shared workspace session list endpoint server-side when shared persistence is available:
+
+```http
+GET /api/v1/workspace/shared/flows/{source_flow_id}/sessions?q=...
+```
+
+Status filters are sent on the same endpoint with `status` query params, for example `GET /api/v1/workspace/shared/flows/{source_flow_id}/sessions?q=agent&status=RUNNING&status=BLOCKED`. Local filtering remains only as a fallback for local-only or ephemeral sessions when shared persistence is unavailable or not being used.
+
+The shared query cache key should be keyed by `sourceFlowId`, filters, search text, and authenticated-user context when available; it must not be keyed by a virtual flow id from a previous response.
 
 #### First-run creation and binding
 
