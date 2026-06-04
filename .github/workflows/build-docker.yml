@@ -131,7 +131,7 @@ permissions:
   contents: write
 
 env:
-  PYTHON_VERSION: "3.13"
+  PYTHON_VERSION: "3.14"
 
 jobs:
   determine-base-version:
@@ -285,15 +285,6 @@ jobs:
           set -Eeuo pipefail
           sudo apt-get update
           sudo apt-get install -y zstd
-
-      - name: Build frontend
-        if: ${{ inputs.release_type == 'main' || inputs.release_type == 'main-frontend' || inputs.release_type == 'main-all' }}
-        working-directory: ./src/frontend
-        shell: bash
-        run: |
-          set -Eeuo pipefail
-          npm ci
-          npm run build
 
       - name: Remove existing Docker image if present
         shell: bash
