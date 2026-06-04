@@ -21,6 +21,7 @@ import { ResizeHandle } from "./ResizeHandle";
 import { RunHeader } from "./RunHeader";
 import { TraceConsoleBar } from "./TraceConsoleBar";
 import { WorkspacePromptInput } from "./WorkspacePromptInput";
+import { WorkspaceTabs } from "./WorkspaceTabs";
 
 type RunMainPanelProps = {
   run?: AgentWorkspaceRun;
@@ -37,6 +38,51 @@ type RunMainPanelProps = {
   traceHeight?: number;
   onTraceHeightChange?: (height: number) => void;
 };
+
+const RUN_TAB_PLACEHOLDER_COPY: Record<
+  Exclude<WorkspaceTab, "overview">,
+  string
+> = {
+  guardrails: "Guardrails panel is ready for run safety checks.",
+  evidence:
+    "Evidence panel will show citations and supporting context when available.",
+  trace: "Trace panel will show execution details when events are available.",
+  memory:
+    "Memory panel will show retained context when this run records memory.",
+  ops: "Ops panel will show runtime and operational signals when available.",
+};
+
+type RunTabPlaceholderProps = {
+  activeTab: Exclude<WorkspaceTab, "overview">;
+  theme: WorkspaceTheme;
+};
+
+function RunTabPlaceholder({ activeTab, theme }: RunTabPlaceholderProps) {
+  return (
+    <section
+      className="flex min-h-0 flex-1 items-center justify-center px-6 py-10"
+      style={{ backgroundColor: theme.pageBg }}
+    >
+      <div
+        className="max-w-[520px] rounded-2xl border px-6 py-5 text-center shadow-sm"
+        style={{
+          backgroundColor: theme.panelBg,
+          borderColor: theme.panelBorder,
+        }}
+      >
+        <p
+          className="text-[11px] font-semibold uppercase tracking-[0.12em]"
+          style={{ color: theme.textTertiary }}
+        >
+          {activeTab}
+        </p>
+        <p className="mt-2 text-sm" style={{ color: theme.textSecondary }}>
+          {RUN_TAB_PLACEHOLDER_COPY[activeTab]}
+        </p>
+      </div>
+    </section>
+  );
+}
 
 const getMaxTraceHeight = () => {
   if (typeof window === "undefined") {
@@ -66,8 +112,6 @@ export function RunMainPanel({
 }: RunMainPanelProps) {
   const [traceCollapsed, setTraceCollapsed] = useState(false);
   const dragCleanupRef = useRef<(() => void) | null>(null);
-  void activeTab;
-  void onTabChange;
 
   useEffect(
     () => () => {
@@ -183,8 +227,17 @@ export function RunMainPanel({
         onExportRun={onExportRun}
         onOpenRunMenu={onOpenRunMenu}
       />
-      {/* TODO: render non-overview panels once each tab gets dedicated content. */}
-      <ConversationThread run={run} theme={theme} />
+      {/* API/data orchestration stays in AgentWorkspacePage or containers so main and inspector tabs share page state. */}
+      <WorkspaceTabs
+        theme={theme}
+        activeTab={activeTab}
+        onTabChange={onTabChange}
+      />
+      {activeTab === "overview" ? (
+        <ConversationThread run={run} theme={theme} />
+      ) : (
+        <RunTabPlaceholder activeTab={activeTab} theme={theme} />
+      )}
       <div className="h-[128px] shrink-0">
         <WorkspacePromptInput
           run={run}
