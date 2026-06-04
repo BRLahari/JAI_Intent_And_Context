@@ -56,6 +56,9 @@ type WorkspaceRunMainPanelResponses = {
 type RunMainPanelProps = {
   run?: AgentWorkspaceRun;
   flowId?: string | null;
+  runId?: string;
+  agentName?: string;
+  availableAgents?: string[];
   theme: WorkspaceTheme;
   isLoadingRun?: boolean;
   messages?: WorkspaceRunMessageRead[];
@@ -111,6 +114,9 @@ const getMaxTraceHeight = () => {
 export function RunMainPanel({
   run,
   flowId,
+  runId,
+  agentName,
+  availableAgents,
   theme,
   isLoadingRun = false,
   messages,
@@ -242,9 +248,11 @@ export function RunMainPanel({
         </div>
         <div className="h-[128px] shrink-0">
           <WorkspacePromptInput
-            agentName={emptySessionAgentName}
+            agentName={agentName ?? emptySessionAgentName}
+            availableAgents={availableAgents}
             flowId={flowId}
             run={run}
+            runId={runId}
             theme={theme}
             onSubmitPrompt={onSubmitPrompt}
           />
@@ -346,8 +354,11 @@ export function RunMainPanel({
       {renderActiveTab()}
       <div className="h-[128px] shrink-0">
         <WorkspacePromptInput
+          agentName={agentName}
+          availableAgents={availableAgents}
           flowId={flowId}
           run={run}
+          runId={runId}
           theme={theme}
           onSubmitPrompt={onSubmitPrompt}
         />
