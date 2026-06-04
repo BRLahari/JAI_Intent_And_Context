@@ -287,7 +287,12 @@ describe("AgentWorkspacePage", () => {
 
     expect(mockNavigate).not.toHaveBeenCalled();
     expect(mockUseGetSharedWorkspaceSessions).toHaveBeenCalledWith(
-      { sourceFlowId: "flow-1" },
+      {
+        sourceFlowId: "flow-1",
+        q: undefined,
+        status: undefined,
+        limit: 50,
+      },
       { enabled: false, retry: false },
     );
     expect(mockUsePostCreateSharedWorkspaceRun).toHaveBeenCalled();

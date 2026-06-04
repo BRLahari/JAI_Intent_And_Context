@@ -2,6 +2,7 @@ import {
   type PointerEvent as ReactPointerEvent,
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
@@ -21,6 +22,7 @@ import {
   type WorkspaceRunMessageResponse,
   type WorkspaceSessionListItem,
 } from "@/controllers/API/queries/workspace";
+import type { WorkspaceRunStatus } from "@/controllers/API/queries/workspace/use-post-create-run";
 import { useCustomNavigate } from "@/customization/hooks/use-custom-navigate";
 import useAlertStore from "@/stores/alertStore";
 import { useDarkStore } from "@/stores/darkStore";
@@ -52,6 +54,7 @@ import {
 import { workspaceDarkTheme, workspaceLightTheme } from "./theme";
 import type {
   AgentWorkspaceRun,
+  RunFilter,
   WorkspaceSessionGroup,
   WorkspaceSidebarSessionItem,
   WorkspaceTab,
@@ -60,6 +63,7 @@ import type {
 const DEFAULT_WORKSPACE_SESSION_ID = "default-session";
 const SHARED_PERSISTENCE_SIGN_IN_REQUIRED_MESSAGE =
   "Sign in required to persist Agent Workspace runs.";
+const SHARED_WORKSPACE_SESSIONS_LIMIT = 50;
 
 type SharedPersistenceMode = "unknown" | "available" | "unavailable";
 
@@ -88,6 +92,22 @@ const buildWorkspaceSessionGroups = (
     sessions,
   },
 ];
+
+const mapRunFilterToWorkspaceStatuses = (
+  filter: RunFilter,
+): WorkspaceRunStatus[] | undefined => {
+  switch (filter) {
+    case "active":
+      return ["RUNNING"];
+    case "pending":
+      return ["PENDING", "BLOCKED"];
+    case "failed":
+      return ["FAILED"];
+    case "all":
+    default:
+      return undefined;
+  }
+};
 
 const formatWorkspaceRunTimeLabel = (timestamp?: string) => {
   if (!timestamp) {
@@ -457,8 +477,22 @@ export default function AgentWorkspacePage() {
     usePatchRenameSharedWorkspaceSession();
   const { mutateAsync: deleteSharedWorkspaceSession } =
     useDeleteSharedWorkspaceSession();
+  const [sidebarSearchQuery, setSidebarSearchQuery] = useState("");
+  const [sidebarFilter, setSidebarFilter] = useState<RunFilter>("all");
+  const [debouncedSidebarSearchQuery, setDebouncedSidebarSearchQuery] =
+    useState("");
+  const mappedStatusFilter = useMemo(
+    () => mapRunFilterToWorkspaceStatuses(sidebarFilter),
+    [sidebarFilter],
+  );
+  const limit = SHARED_WORKSPACE_SESSIONS_LIMIT;
   const { refetch: getSharedWorkspaceSessions } = useGetSharedWorkspaceSessions(
-    { sourceFlowId: id ?? "" },
+    {
+      sourceFlowId: id ?? "",
+      q: debouncedSidebarSearchQuery.trim() || undefined,
+      status: mappedStatusFilter,
+      limit,
+    },
     { enabled: false, retry: false },
   );
   const setCurrentFlow = useFlowsManagerStore((state) => state.setCurrentFlow);
@@ -513,6 +547,16 @@ export default function AgentWorkspacePage() {
     );
   // TODO: wire to backend run stream.
   const requestRef = useRef(0);
+
+  useEffect(() => {
+    const debounceTimeoutId = window.setTimeout(() => {
+      setDebouncedSidebarSearchQuery(sidebarSearchQuery);
+    }, 250);
+
+    return () => {
+      window.clearTimeout(debounceTimeoutId);
+    };
+  }, [sidebarSearchQuery]);
 
   const syncWorkspaceSessions = useCallback(
     (
@@ -1122,6 +1166,8 @@ export default function AgentWorkspacePage() {
           onDeleteSession={handleDeleteSession}
           onCreateRun={handleCreateRun}
           isCreatingRun={isCreatingLocalRun}
+          onSearchChange={setSidebarSearchQuery}
+          onFilterChange={setSidebarFilter}
         />
         <ResizeHandle
           ariaLabel="Resize left sidebar"
