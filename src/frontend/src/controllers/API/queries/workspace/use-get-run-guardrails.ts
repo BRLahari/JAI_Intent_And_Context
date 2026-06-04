@@ -4,10 +4,26 @@ import type { useQueryFunctionType } from "@/types/api";
 import { api } from "../../api";
 import { getURL } from "../../helpers/constants";
 import { UseRequestProcessor } from "../../services/request-processor";
-import type {
-  WorkspaceGuardrailCheckRead,
-  WorkspaceGuardrailEventRead,
-} from "./use-get-run-detail";
+export type WorkspaceGuardrailStatus = "pass" | "warn" | "warning" | "failed";
+
+export interface WorkspaceGuardrailCheckRead {
+  id: string;
+  runId?: string;
+  name: string;
+  status: WorkspaceGuardrailStatus;
+  detail?: string | null;
+  createdAt?: string;
+}
+
+export interface WorkspaceGuardrailEventRead {
+  id: string;
+  runId?: string;
+  checkId?: string | null;
+  status: "pass" | "warning" | "failed" | string;
+  message: string;
+  createdAt?: string;
+  timestamp?: string;
+}
 
 export interface WorkspaceRunGuardrailsResponse {
   summary: Record<string, unknown>;

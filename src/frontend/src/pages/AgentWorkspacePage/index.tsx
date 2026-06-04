@@ -25,11 +25,17 @@ import {
   usePatchRenameSharedWorkspaceSession,
   usePostCreateSharedWorkspaceRun,
   usePostWorkspaceRunMessage,
+  type WorkspaceEvidenceSourceItem,
+  type WorkspaceLatencySample,
+  type WorkspaceMemoryLedgerRow,
+  type WorkspaceOpsEvalMetric,
   type WorkspaceRunDetail,
   type WorkspaceRunMessageResponse,
+  type WorkspaceRunStatus,
   type WorkspaceSessionListItem,
+  type WorkspaceTraceRawEvent,
+  type WorkspaceTraceSegment,
 } from "@/controllers/API/queries/workspace";
-import type { WorkspaceRunStatus } from "@/controllers/API/queries/workspace/use-post-create-run";
 import { useCustomNavigate } from "@/customization/hooks/use-custom-navigate";
 import useAlertStore from "@/stores/alertStore";
 import { useDarkStore } from "@/stores/darkStore";
@@ -356,25 +362,27 @@ const asOpsStatus = (
   return "pass";
 };
 
-const mapRecordToEvidenceSource = (
-  source: Record<string, unknown>,
+const mapWorkspaceEvidenceSourceToRunSource = (
+  source: WorkspaceEvidenceSourceItem,
   index: number,
 ): AgentWorkspaceRun["evidenceSources"][number] => ({
   id: asString(source.id, `evidence-source-${index}`),
-  name: asString(source.name ?? source.label, "Evidence source"),
-  type: asEvidenceSourceType(source.type),
+  name: source.nameRedacted
+    ? "Redacted source"
+    : asString(source.name, "Evidence source"),
+  type: asEvidenceSourceType(source.sourceType),
   freshness: asString(source.freshness, "—"),
   confidence: asNumber(source.confidence, 0),
-  freshnessScore: asNumber(source.freshnessScore ?? source.freshness_score, 0),
+  freshnessScore: asNumber(source.metadata?.freshnessScore, 0),
 });
 
-const mapRecordToTraceEvent = (
-  event: Record<string, unknown>,
+const mapWorkspaceTraceEvent = (
+  event: WorkspaceTraceRawEvent,
   index: number,
 ): AgentWorkspaceRun["traceEvents"][number] => ({
   id: asString(event.id, `trace-event-${index}`),
   timestamp: asString(event.timestamp ?? event.time, "—"),
-  laneId: asString(event.laneId ?? event.lane_id ?? event.lane, "trace"),
+  laneId: asString(event.laneId ?? event.lane, "trace"),
   level: asTraceEventLevel(event.level ?? event.severity),
   message: asString(
     event.message ?? event.summary ?? event.title,
@@ -576,19 +584,31 @@ const mapWorkspaceRunDetail = (
       summary:
         event.summary ?? event.message ?? event.eventType ?? "Workspace event",
     })),
-    guardrailChecks: detail.guardrailChecks ?? [],
-    guardrailEvents: detail.guardrailEvents ?? [],
-    evidenceSources: detail.evidenceSources ?? [],
-    traceEvents: (detail.traceEvents ?? []).map((event) => ({
-      id: asString(event.id, `trace-event-${uuid()}`),
-      timestamp: asString(event.timestamp, "—"),
-      laneId: asString(event.laneId, "trace"),
-      level:
-        event.level === "warning" || event.level === "error"
-          ? event.level
-          : "info",
-      message: asString(event.message, "Trace event"),
+    guardrailChecks: (detail.guardrailChecks ?? []).map((check, index) => ({
+      id: asString(check.id, `guardrail-check-${index}`),
+      name: asString(check.name, "Guardrail check"),
+      status:
+        check.status === "warn" ||
+        check.status === "warning" ||
+        check.status === "failed"
+          ? check.status
+          : "pass",
+      detail: asString(check.detail, "—"),
     })),
+    guardrailEvents: (detail.guardrailEvents ?? []).map((event, index) => ({
+      id: asString(event.id, `guardrail-event-${index}`),
+      timestamp: asString(event.createdAt ?? event.timestamp, "—"),
+      checkId: asString(event.checkId, "—"),
+      status:
+        event.status === "warning" || event.status === "failed"
+          ? event.status
+          : "pass",
+      message: asString(event.message, "Guardrail event"),
+    })),
+    evidenceSources: (detail.evidenceSources ?? []).map(
+      mapWorkspaceEvidenceSourceToRunSource,
+    ),
+    traceEvents: (detail.traceEvents ?? []).map(mapWorkspaceTraceEvent),
     memoryLedger: (detail.memoryLedger ?? []).map((item) => ({
       id: asString(item.id, `memory-${uuid()}`),
       scope:
@@ -597,13 +617,17 @@ const mapWorkspaceRunDetail = (
           : "user",
       key: asString(item.key, "—"),
       value: asString(item.value, "—"),
+      redactedValue: item.redactedValue,
       reason: asString(item.reason, "—"),
-      expiry: asString(item.expiry, "—"),
+      expiry: asString(item.expiry ?? item.expiresAt, "—"),
+      expiresAt: item.expiresAt,
+      rollbackAllowed: item.rollbackAllowed,
+      traceEventId: item.traceEventId,
     })),
     opsEvalMetrics: (detail.opsEvalMetrics ?? []).map((metric) => ({
       id: asString(metric.id, `ops-${uuid()}`),
       name: asString(metric.name, "metric"),
-      score: asNumber(metric.score, asNumber(metric.value, 0)),
+      score: asNumber(metric.score, 0),
       threshold: asNumber(metric.threshold, 0),
       status:
         metric.status === "warning" || metric.status === "failed"
@@ -1072,20 +1096,16 @@ export default function AgentWorkspacePage() {
                   asRecord(workspaceRunEvidence.summary).freshness,
               ),
               rowsScanned: asString(
-                asRecord(workspaceRunEvidence.summary).rowsScanned ??
-                  asRecord(workspaceRunEvidence.summary).rows_scanned,
+                asRecord(workspaceRunEvidence.summary).rowsScanned,
               ),
               queryHash: asString(
-                asRecord(workspaceRunEvidence.summary).queryHash ??
-                  asRecord(workspaceRunEvidence.summary).query_hash,
+                asRecord(workspaceRunEvidence.summary).queryHash,
               ),
             },
-            evidenceSources: (workspaceRunEvidence.evidenceSources.length > 0
-              ? workspaceRunEvidence.evidenceSources
-              : workspaceRunEvidence.sources
-            ).map((source, index) =>
-              mapRecordToEvidenceSource(asRecord(source), index),
-            ),
+            evidenceSources:
+              workspaceRunEvidence.evidenceSources.length > 0
+                ? workspaceRunEvidence.evidenceSources
+                : workspaceRunEvidence.sources,
           }
         : undefined,
       loading: !!selectedRunId && isWorkspaceRunEvidenceLoading,
@@ -1104,29 +1124,39 @@ export default function AgentWorkspacePage() {
                 "retries",
               ],
               axisLabels: (workspaceRunTraceSummary?.timeline ?? [])
-                .map((item) =>
-                  asString(asRecord(item).time ?? asRecord(item).timestamp, ""),
-                )
+                .map((item) => asString(item.time ?? item.timestamp, ""))
                 .filter(Boolean),
               lanes: workspaceRunTrace.lanes.map((lane, index) => ({
-                id: asString(asRecord(lane).id, `trace-lane-${index}`),
-                label: asString(asRecord(lane).label, "Trace"),
+                id: asString(lane.id, `trace-lane-${index}`),
+                label: asString(lane.label, "Trace"),
               })),
-              segments: workspaceRunTrace.segments.map((segment, index) => ({
-                id: asString(asRecord(segment).id, `trace-segment-${index}`),
-                left: asNumber(asRecord(segment).left),
-                top: asNumber(asRecord(segment).top),
-                width: asNumber(asRecord(segment).width),
-                height: asNumber(asRecord(segment).height),
-                tone: asTraceSegmentTone(asRecord(segment).tone),
-              })),
+              segments: workspaceRunTrace.segments.map(
+                (segment: WorkspaceTraceSegment, index) => ({
+                  id: asString(segment.id, `trace-segment-${index}`),
+                  left: asNumber(segment.left),
+                  top: asNumber(segment.top),
+                  width: asNumber(segment.width),
+                  height: asNumber(segment.height),
+                  tone: asTraceSegmentTone(segment.tone),
+                }),
+              ),
             },
-            traceEvents: (workspaceRunTrace.rawEvents.length > 0
-              ? workspaceRunTrace.rawEvents
-              : (workspaceRunTraceSummary?.timeline ?? [])
-            ).map((event, index) =>
-              mapRecordToTraceEvent(asRecord(event), index),
-            ),
+            traceEvents:
+              workspaceRunTrace.rawEvents.length > 0
+                ? workspaceRunTrace.rawEvents.map(mapWorkspaceTraceEvent)
+                : (workspaceRunTraceSummary?.timeline ?? []).map(
+                    (event, index) =>
+                      mapWorkspaceTraceEvent(
+                        {
+                          id: event.id,
+                          timestamp: event.timestamp ?? event.time,
+                          level: event.tone,
+                          message: event.detail,
+                          title: event.title,
+                        },
+                        index,
+                      ),
+                  ),
             latencySamples: selectedWorkspaceRun?.latencySamples ?? [],
             metrics:
               selectedWorkspaceRun?.metrics ?? workspaceRunForChrome.metrics,
@@ -1144,17 +1174,20 @@ export default function AgentWorkspacePage() {
     memory: {
       data: workspaceRunMemory
         ? {
-            memoryLedger: workspaceRunMemory.items.map((item, index) => {
-              const record = asRecord(item);
-              return {
-                id: asString(record.id, `memory-${index}`),
-                scope: asMemoryScope(record.scope),
-                key: asString(record.key ?? record.name),
-                value: asString(record.value),
-                reason: asString(record.reason),
-                expiry: asString(record.expiry ?? record.expiresAt),
-              };
-            }),
+            memoryLedger: workspaceRunMemory.items.map(
+              (item: WorkspaceMemoryLedgerRow, index) => ({
+                id: asString(item.id, `memory-${index}`),
+                scope: asMemoryScope(item.scope),
+                key: asString(item.key),
+                value: asString(item.value),
+                redactedValue: item.redactedValue,
+                reason: asString(item.reason),
+                expiry: asString(item.expiry ?? item.expiresAt),
+                expiresAt: item.expiresAt,
+                rollbackAllowed: item.rollbackAllowed,
+                traceEventId: item.traceEventId,
+              }),
+            ),
           }
         : undefined,
       loading: !!selectedRunId && isWorkspaceRunMemoryLoading,
@@ -1164,30 +1197,27 @@ export default function AgentWorkspacePage() {
     ops: {
       data: workspaceRunOps
         ? {
-            metrics:
-              selectedWorkspaceRun?.metrics ?? workspaceRunForChrome.metrics,
-            opsEvalMetrics: (workspaceRunOps.opsEvalMetrics.length > 0
-              ? workspaceRunOps.opsEvalMetrics
-              : workspaceRunOps.items
-            ).map((metric, index) => {
-              const record = asRecord(metric);
-              return {
-                id: asString(record.id, `ops-${index}`),
-                name: asString(record.name ?? record.label, "metric"),
-                score: asNumber(record.score ?? record.value),
-                threshold: asNumber(record.threshold),
-                status: asOpsStatus(record.status),
-              };
-            }),
+            opsEvalMetrics: workspaceRunOps.opsEvalMetrics.map(
+              (metric: WorkspaceOpsEvalMetric, index) => ({
+                id: asString(metric.id, `ops-${index}`),
+                name: asString(metric.name, "metric"),
+                score: asNumber(metric.score),
+                threshold: asNumber(metric.threshold),
+                status: asOpsStatus(metric.status),
+              }),
+            ),
+            metrics: workspaceRunOps.items.length
+              ? workspaceRunOps.items
+              : (selectedWorkspaceRun?.metrics ??
+                workspaceRunForChrome.metrics),
+            opsSignals: workspaceRunOps.opsSignals,
+            regressionWatch: workspaceRunOps.regressionWatch,
             latencySamples: workspaceRunOps.latencySamples.map(
-              (sample, index) => {
-                const record = asRecord(sample);
-                return {
-                  timestamp: asString(record.timestamp, `sample-${index}`),
-                  p50Ms: asNumber(record.p50Ms ?? record.p50_ms),
-                  p95Ms: asNumber(record.p95Ms ?? record.p95_ms),
-                };
-              },
+              (sample: WorkspaceLatencySample, index) => ({
+                timestamp: asString(sample.timestamp, `sample-${index}`),
+                p50Ms: asNumber(sample.p50Ms),
+                p95Ms: asNumber(sample.p95Ms),
+              }),
             ),
           }
         : undefined,

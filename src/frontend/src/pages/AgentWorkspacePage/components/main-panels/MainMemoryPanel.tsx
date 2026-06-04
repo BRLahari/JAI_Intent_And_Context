@@ -1,3 +1,4 @@
+import type { WorkspaceMemoryLedgerRow as WorkspaceMemoryLedgerResponseRow } from "@/controllers/API/queries/workspace";
 import type { WorkspaceTheme } from "../../theme";
 import type { AgentWorkspaceRun, MemoryLedgerItem } from "../../types";
 import {
@@ -8,14 +9,16 @@ import {
 } from "./shared";
 
 export type MainMemoryLedgerRow = MemoryLedgerItem & {
-  redactedValue?: string;
-  expiresAt?: string;
+  redactedValue?: string | null;
+  expiresAt?: string | null;
   rollbackAllowed?: boolean;
+  traceEventId?: string | null;
 };
 
 export type MainMemoryPanelData = {
   ledgerRows?: MainMemoryLedgerRow[];
   memoryLedger?: MainMemoryLedgerRow[];
+  items?: WorkspaceMemoryLedgerResponseRow[];
 };
 
 type MainMemoryPanelProps = MainMemoryPanelData & {
@@ -26,6 +29,22 @@ type MainMemoryPanelProps = MainMemoryPanelData & {
   error?: Error | string | null;
   onRetry?: () => void;
 };
+
+function normalizeMemoryRow(
+  row: MainMemoryLedgerRow | WorkspaceMemoryLedgerResponseRow,
+): MainMemoryLedgerRow {
+  return {
+    ...row,
+    scope:
+      row.scope === "tenant" || row.scope === "session" ? row.scope : "user",
+    value: row.value ?? "—",
+    reason: row.reason ?? "—",
+    expiry: row.expiry ?? row.expiresAt ?? "—",
+    redactedValue: row.redactedValue ?? undefined,
+    expiresAt: row.expiresAt ?? undefined,
+    traceEventId: row.traceEventId ?? undefined,
+  };
+}
 
 function scopeStyle(
   scope: MainMemoryLedgerRow["scope"],
@@ -64,13 +83,19 @@ export function MainMemoryPanel({
   ledgerRows,
   memoryLedger,
 }: MainMemoryPanelProps) {
-  const resolvedRows: MainMemoryLedgerRow[] =
+  const resolvedRows = (
     data?.ledgerRows ??
     data?.memoryLedger ??
+    data?.items ??
     ledgerRows ??
     memoryLedger ??
     run?.memoryLedger ??
-    [];
+    []
+  ).map((row) =>
+    normalizeMemoryRow(
+      row as MainMemoryLedgerRow | WorkspaceMemoryLedgerResponseRow,
+    ),
+  );
   const hasData = resolvedRows.length > 0;
 
   return (

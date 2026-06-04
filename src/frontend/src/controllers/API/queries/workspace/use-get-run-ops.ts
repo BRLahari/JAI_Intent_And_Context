@@ -5,12 +5,49 @@ import { api } from "../../api";
 import { getURL } from "../../helpers/constants";
 import { UseRequestProcessor } from "../../services/request-processor";
 
+export interface WorkspaceOpsMetricRead {
+  id: string;
+  runId?: string;
+  name: string;
+  value: number;
+  unit: string | null;
+  status: string | null;
+  recordedAt: string;
+}
+
+export interface WorkspaceOpsEvalMetric {
+  id: string;
+  name: string;
+  score: number;
+  threshold: number;
+  status: "pass" | "warning" | "failed" | string;
+}
+
+export interface WorkspaceOpsSignal {
+  id: string;
+  label: string;
+  value: string;
+  tone?: "default" | "success" | "warning" | null;
+}
+
+export interface WorkspaceLatencySample {
+  timestamp: string;
+  p50Ms: number;
+  p95Ms: number;
+}
+
+export interface WorkspaceRegressionWatch {
+  openCount: number;
+  label: string;
+  trendPoints: number[];
+}
+
 export interface WorkspaceRunOpsResponse {
-  items: Array<Record<string, unknown>>;
-  opsEvalMetrics: Array<Record<string, unknown>>;
-  opsSignals: Array<Record<string, unknown>>;
-  latencySamples: Array<Record<string, unknown>>;
-  regressionWatch: Record<string, unknown>;
+  items: WorkspaceOpsMetricRead[];
+  opsEvalMetrics: WorkspaceOpsEvalMetric[];
+  opsSignals: WorkspaceOpsSignal[];
+  latencySamples: WorkspaceLatencySample[];
+  regressionWatch: WorkspaceRegressionWatch;
   computedAt: string | null;
 }
 

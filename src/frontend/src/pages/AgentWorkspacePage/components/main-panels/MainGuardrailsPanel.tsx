@@ -1,18 +1,18 @@
-import type { WorkspaceTheme } from "../../theme";
 import type {
-  AgentWorkspaceRun,
-  GuardrailCheck,
-  GuardrailEvent,
-} from "../../types";
+  WorkspaceGuardrailCheckRead,
+  WorkspaceGuardrailEventRead,
+} from "@/controllers/API/queries/workspace";
+import type { WorkspaceTheme } from "../../theme";
+import type { AgentWorkspaceRun } from "../../types";
 import { FieldList, isPresent, MainPanelState, PanelCard } from "./shared";
 
 export type MainGuardrailsPanelData = {
   summary?: string;
-  checks?: GuardrailCheck[];
-  events?: GuardrailEvent[];
+  checks?: WorkspaceGuardrailCheckRead[];
+  events?: WorkspaceGuardrailEventRead[];
   guardrails?: AgentWorkspaceRun["guardrails"];
-  guardrailChecks?: GuardrailCheck[];
-  guardrailEvents?: GuardrailEvent[];
+  guardrailChecks?: WorkspaceGuardrailCheckRead[];
+  guardrailEvents?: WorkspaceGuardrailEventRead[];
 };
 
 type MainGuardrailsPanelProps = MainGuardrailsPanelData & {
@@ -140,7 +140,7 @@ export function MainGuardrailsPanel({
                     </span>
                   </div>
                   <p className="mt-1" style={{ color: theme.textSecondary }}>
-                    {check.detail}
+                    {check.detail ?? "—"}
                   </p>
                 </div>
               ))}
@@ -168,7 +168,7 @@ export function MainGuardrailsPanel({
                     className="font-mono"
                     style={{ color: theme.textTertiary }}
                   >
-                    {event.timestamp}
+                    {event.createdAt ?? event.timestamp ?? "—"}
                   </span>
                   <span style={{ color: theme.textSecondary }}>
                     {event.message}

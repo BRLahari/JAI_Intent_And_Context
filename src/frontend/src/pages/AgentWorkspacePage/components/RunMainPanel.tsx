@@ -5,7 +5,14 @@ import {
   useRef,
   useState,
 } from "react";
-import type { WorkspaceRunMessageRead } from "@/controllers/API/queries/workspace/use-get-run-messages";
+import type {
+  WorkspaceRunEvidenceResponse,
+  WorkspaceRunGuardrailsResponse,
+  WorkspaceRunMemoryResponse,
+  WorkspaceRunMessageRead,
+  WorkspaceRunOpsResponse,
+  WorkspaceTraceResponse,
+} from "@/controllers/API/queries/workspace";
 import {
   COLLAPSED_TRACE_HEIGHT,
   DEFAULT_TRACE_HEIGHT,
@@ -35,6 +42,14 @@ import { TraceConsoleBar } from "./TraceConsoleBar";
 import { WorkspacePromptInput } from "./WorkspacePromptInput";
 import { WorkspaceTabs } from "./WorkspaceTabs";
 
+type WorkspaceRunMainPanelResponses = {
+  guardrails?: WorkspaceRunGuardrailsResponse;
+  evidence?: WorkspaceRunEvidenceResponse;
+  trace?: WorkspaceTraceResponse;
+  memory?: WorkspaceRunMemoryResponse;
+  ops?: WorkspaceRunOpsResponse;
+};
+
 type RunMainPanelProps = {
   run?: AgentWorkspaceRun;
   theme: WorkspaceTheme;
@@ -63,6 +78,7 @@ type RunMainPanelProps = {
   isLoadingOps?: boolean;
   opsError?: Error | null;
   onRetryOps?: () => void;
+  responses?: WorkspaceRunMainPanelResponses;
   emptySessionTitle?: string;
   emptySessionAgentName?: string;
   activeTab?: WorkspaceTab;
