@@ -128,6 +128,32 @@ describe("RunSidebar", () => {
     }
   });
 
+  it("focuses the search input when Cmd+K is pressed", () => {
+    render(
+      <RunSidebar run={MOCK_AGENT_WORKSPACE_RUN} theme={workspaceLightTheme} />,
+    );
+
+    const input = screen.getByRole("textbox", { name: "Search runs, agents" });
+    expect(input).not.toHaveFocus();
+
+    fireEvent.keyDown(window, { key: "k", metaKey: true });
+
+    expect(input).toHaveFocus();
+  });
+
+  it("focuses the search input when Ctrl+K is pressed", () => {
+    render(
+      <RunSidebar run={MOCK_AGENT_WORKSPACE_RUN} theme={workspaceLightTheme} />,
+    );
+
+    const input = screen.getByRole("textbox", { name: "Search runs, agents" });
+    expect(input).not.toHaveFocus();
+
+    fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+
+    expect(input).toHaveFocus();
+  });
+
   it("search input and filter behavior remain functional", () => {
     render(
       <RunSidebar
