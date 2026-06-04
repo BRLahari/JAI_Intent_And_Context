@@ -62,6 +62,196 @@ All currently implemented routes are listed below. Detailed Phase 4–6 behavior
 | `GET` | `/api/v1/workspace/runs/{run_id}/stream` | Stream sanitized SSE envelopes. |
 | `GET` | `/api/v1/workspace/runs/{run_id}/events/stream` | Alias for the sanitized SSE stream. |
 
+## RunMainPanel data endpoints
+
+The frontend RunMainPanel data hooks consume the following run-scoped endpoints under the versioned `/api/v1/workspace` mount. The endpoint paths below use `{runId}` to match frontend hook parameters; the FastAPI implementation still names the path parameter `run_id` internally. Responses serialize with frontend camelCase aliases. Each endpoint requires authentication, verifies that the run is accessible to the current active user, and uses the same non-disclosing not-found behavior for missing or unauthorized runs.
+
+### `GET /api/v1/workspace/runs/{runId}/guardrails`
+
+Returns guardrail content for the Guardrails main tab.
+
+```ts
+type WorkspaceRunGuardrailsResponse = {
+  summary: Record<string, unknown>;
+  checks: Array<{
+    id: string;
+    runId?: string;
+    name: string;
+    status: "pass" | "warn" | "warning" | "failed" | string;
+    detail?: string | null;
+    createdAt?: string;
+  }>;
+  events: Array<{
+    id: string;
+    runId?: string;
+    checkId?: string | null;
+    status: "pass" | "warning" | "failed" | string;
+    message: string;
+    createdAt?: string;
+    timestamp?: string;
+  }>;
+};
+```
+
+### `GET /api/v1/workspace/runs/{runId}/evidence`
+
+Returns evidence content for the Evidence main tab. `sources` and `evidenceSources` carry the same frontend-ready source row shape so existing and newer panel code can consume either field.
+
+```ts
+type WorkspaceRunEvidenceResponse = {
+  summary: Record<string, unknown>;
+  sources: WorkspaceEvidenceSourceItem[];
+  evidenceSources: WorkspaceEvidenceSourceItem[];
+  confidence: number | null;
+  freshness: string | null;
+};
+
+type WorkspaceEvidenceSourceItem = {
+  id: string;
+  runId?: string;
+  name: string | null;
+  nameRedacted: boolean;
+  sourceType: string;
+  confidence: number | null;
+  freshness: string | null;
+  metadata: Record<string, unknown>;
+  createdAt: string;
+};
+```
+
+### `GET /api/v1/workspace/runs/{runId}/trace/summary`
+
+Returns compact summary content for the Trace main tab.
+
+```ts
+type WorkspaceTraceSummaryResponse = {
+  timeline: Array<{
+    id?: string;
+    time?: string;
+    timestamp?: string;
+    tone?: "green" | "blue" | "amber" | string;
+    title?: string;
+    detail?: string;
+    metadata?: Record<string, unknown>;
+  }>;
+  handoff: Record<string, unknown>;
+  replayAvailable: boolean;
+};
+```
+
+### `GET /api/v1/workspace/runs/{runId}/trace`
+
+Returns sanitized trace detail for the Trace main tab, including enough structure for lanes, segments, raw event count, and retry groups. Raw event objects are sanitized display envelopes; they are not raw tool payloads or hidden reasoning.
+
+```ts
+type WorkspaceTraceResponse = {
+  traceId: string | null;
+  lanes: Array<{
+    id: string;
+    label: string;
+    metadata?: Record<string, unknown>;
+  }>;
+  segments: Array<{
+    id: string;
+    laneId?: string;
+    left?: number;
+    top?: number;
+    width?: number;
+    height?: number;
+    tone?: "green" | "blue" | "orange" | "red" | string;
+    metadata?: Record<string, unknown>;
+  }>;
+  rawEvents: Array<{
+    id?: string;
+    timestamp?: string;
+    time?: string;
+    laneId?: string;
+    lane?: string;
+    level?: "info" | "warning" | "error" | string;
+    severity?: string;
+    message?: string;
+    summary?: string;
+    title?: string;
+    payload?: Record<string, unknown>;
+  }>;
+  retryGroups: Array<{
+    id: string;
+    label?: string;
+    reason?: string;
+    count?: number;
+    events?: WorkspaceTraceResponse["rawEvents"];
+    metadata?: Record<string, unknown>;
+  }>;
+};
+```
+
+### `GET /api/v1/workspace/runs/{runId}/memory`
+
+Returns sanitized memory ledger rows for the Memory main tab. Restricted memory values use `value: null` with `redactedValue` populated instead of exposing the stored value.
+
+```ts
+type WorkspaceRunMemoryResponse = {
+  items: Array<{
+    id: string;
+    scope: string;
+    operation: string;
+    key: string;
+    value: string | null;
+    redactedValue: string | null;
+    reason: string | null;
+    expiry?: string | null;
+    expiresAt?: string | null;
+    rollbackAllowed: boolean;
+    createdAt: string;
+    traceEventId: string | null;
+  }>;
+};
+```
+
+### `GET /api/v1/workspace/runs/{runId}/ops`
+
+Returns persisted and frontend-mapped operational data for the Ops main tab.
+
+```ts
+type WorkspaceRunOpsResponse = {
+  items: Array<{
+    id: string;
+    runId?: string;
+    name: string;
+    value: number;
+    unit: string | null;
+    status: string | null;
+    recordedAt: string;
+  }>;
+  opsEvalMetrics: Array<{
+    id: string;
+    name: string;
+    score: number;
+    threshold: number;
+    status: "pass" | "warning" | "failed" | string;
+  }>;
+  opsSignals: Array<{
+    id: string;
+    label: string;
+    value: string;
+    tone?: "default" | "success" | "warning" | null;
+  }>;
+  latencySamples: Array<{
+    timestamp: string;
+    p50Ms: number;
+    p95Ms: number;
+  }>;
+  regressionWatch: {
+    openCount: number;
+    label: string;
+    trendPoints: number[];
+  };
+  computedAt: string | null;
+};
+```
+
+Empty Ops responses return empty `items`, `opsEvalMetrics`, `opsSignals`, and `latencySamples`; `regressionWatch.openCount` is `0`; and `computedAt` is `null`.
+
 ## Flow id authority for owner/private vs shared/public workspaces
 
 Agent Workspace has two route families with different flow-id authority rules:

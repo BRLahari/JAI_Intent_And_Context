@@ -200,8 +200,18 @@ Deleting Default Session keeps the stable Default Session row locally in both mo
 - Clicking tabs in either main or inspector updates the same state source.
 
 ### Main panel tab content
-- `overview` renders `ConversationThread`.
-- `guardrails`, `evidence`, `trace`, `memory`, and `ops` render placeholder panels until dedicated center-panel content is implemented.
+- `overview` renders the data-backed conversation panel through `ConversationThread`, populated from the run message list.
+- `guardrails` renders a data-backed RunMainPanel tab with guardrail summary, checks, and events from the run guardrails query.
+- `evidence` renders a data-backed RunMainPanel tab with evidence summary, source rows, confidence, and freshness from the run evidence query.
+- `trace` renders a data-backed RunMainPanel tab with trace summary timeline, lanes, segments, raw event count, and retry groups from the trace summary/detail queries. This main `Trace` tab is separate from the bottom `TraceConsoleBar` debug drawer: the tab is primary center-panel run content, while `TraceConsoleBar` remains the collapsible bottom console for timeline/raw/guardrail/retry debugging views.
+- `memory` renders a data-backed RunMainPanel tab with memory ledger rows from the run memory query.
+- `ops` renders a data-backed RunMainPanel tab with metrics, eval results, signals, latency samples, and regression-watch data from the run ops query.
+- The RunMainPanel tabs are no longer placeholders; empty states now mean the backing endpoint returned no records for that run, not that center-panel content is unimplemented.
+
+### RunMainPanel child-page equivalent: tab data contracts
+- The local RunMainPanel documentation source of truth is this `Main panel tab content` section. It supersedes earlier placeholder language and should be treated as the RunMainPanel Confluence child-page equivalent until a separate published child page exists.
+- Every non-overview tab is backed by a run-scoped hook and endpoint, enabled only for the active tab and selected `runId`: guardrails, evidence, trace summary/detail, memory, and ops.
+- The Trace main tab and `TraceConsoleBar` share trace-domain concepts but have different layout responsibilities. The main tab summarizes run trace data in the center panel; the bottom console is a collapsible debug drawer and should not be described as the primary Trace tab.
 
 ### Tests added
 - Added `src/frontend/src/pages/AgentWorkspacePage/__tests__/workspace-layout.test.tsx` to cover:
