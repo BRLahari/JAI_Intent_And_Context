@@ -396,4 +396,120 @@ describe("RunSidebar", () => {
 
     expect(onDeleteSession).toHaveBeenCalledWith("local-session-1");
   });
+
+  it("shows compact loading state for workspace sessions", () => {
+    render(
+      <RunSidebar
+        run={MOCK_AGENT_WORKSPACE_RUN}
+        theme={workspaceLightTheme}
+        sessionGroups={[]}
+        isLoadingSessions
+      />,
+    );
+
+    expect(screen.getByText("Loading sessions...")).toBeInTheDocument();
+  });
+
+  it("shows compact session error with retry when persistence is available", () => {
+    const onRetrySessions = jest.fn();
+
+    render(
+      <RunSidebar
+        run={MOCK_AGENT_WORKSPACE_RUN}
+        theme={workspaceLightTheme}
+        sessionGroups={[]}
+        sessionsError="Unable to load"
+        onRetrySessions={onRetrySessions}
+      />,
+    );
+
+    expect(screen.getByText("Could not load sessions")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+
+    expect(onRetrySessions).toHaveBeenCalledTimes(1);
+  });
+
+  it("suppresses session error copy and prompts sign-in in local-only mode", () => {
+    render(
+      <RunSidebar
+        run={MOCK_AGENT_WORKSPACE_RUN}
+        theme={workspaceLightTheme}
+        sessionGroups={[]}
+        sessionsError="Unable to load"
+        isLocalOnly
+      />,
+    );
+
+    expect(
+      screen.queryByText("Could not load sessions"),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getByText("Sign in to persist workspace runs."),
+    ).toBeInTheDocument();
+  });
+
+  it("shows no matching sessions when search filters out all session rows", () => {
+    render(
+      <RunSidebar
+        run={MOCK_AGENT_WORKSPACE_RUN}
+        theme={workspaceLightTheme}
+        sessionGroups={[
+          {
+            label: "TODAY",
+            sessions: [
+              {
+                id: "local-session-1",
+                title: "Local shell",
+                agentName: "finance_agent",
+                status: "PENDING",
+                timeLabel: "now",
+                isLocalShell: true,
+              },
+            ],
+          },
+        ]}
+      />,
+    );
+
+    fireEvent.change(
+      screen.getByRole("textbox", { name: "Search runs, agents" }),
+      {
+        target: { value: "missing" },
+      },
+    );
+
+    expect(screen.getByText("No matching sessions")).toBeInTheDocument();
+  });
+
+  it("keeps Default Session visible and adds an empty note when it is the only session", () => {
+    render(
+      <RunSidebar
+        run={MOCK_AGENT_WORKSPACE_RUN}
+        theme={workspaceLightTheme}
+        sessionGroups={[
+          {
+            label: "TODAY",
+            sessions: [
+              {
+                id: "default-workspace-session",
+                title: "Default Session",
+                agentName: "finance_agent",
+                status: "PENDING",
+                timeLabel: "now",
+                isLocalShell: true,
+                isDefault: true,
+              },
+            ],
+          },
+        ]}
+        selectedSessionId="default-workspace-session"
+      />,
+    );
+
+    expect(screen.getByTestId("workspace-session-item")).toHaveTextContent(
+      "Default Session",
+    );
+    expect(screen.getByText("Start a run to see it here.")).toBeInTheDocument();
+  });
 });
