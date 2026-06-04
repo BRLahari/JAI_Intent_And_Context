@@ -28,11 +28,12 @@ export type WorkspacePromptSubmitPayload = {
   agentName: string;
 };
 
-type WorkspacePromptInputProps = {
+export type WorkspacePromptInputProps = {
   theme: WorkspaceTheme;
   run?: AgentWorkspaceRun;
   runId?: string;
   agentName?: string;
+  availableAgents?: string[];
   purpose?: string;
   evidenceScopeLabel?: string;
   flowId?: string | null;
@@ -50,6 +51,7 @@ export function WorkspacePromptInput({
   run,
   runId: runIdProp,
   agentName,
+  availableAgents,
   purpose,
   evidenceScopeLabel: evidenceScopeLabelProp,
   flowId,
@@ -87,6 +89,7 @@ export function WorkspacePromptInput({
   const [selectedAgentName, setSelectedAgentName] = useState(defaultAgentName);
   const [isEvidenceScopePopoverOpen, setIsEvidenceScopePopoverOpen] =
     useState(false);
+  const [isAgentPopoverOpen, setIsAgentPopoverOpen] = useState(false);
   const { data: evidenceScopesData, isLoading: isLoadingEvidenceScopes } =
     useGetWorkspaceEvidenceScopes({ flowId, tenantId });
   const resolvedRunId = runIdProp ?? run?.id;
@@ -112,12 +115,35 @@ export function WorkspacePromptInput({
     ];
   }, [evidenceScopesData?.items, selectedEvidenceScopeId, tenantId]);
 
+  const availableAgentOptions = useMemo(
+    () =>
+      Array.from(
+        new Set(
+          (availableAgents ?? [])
+            .map((availableAgent) => availableAgent.trim())
+            .filter(Boolean),
+        ),
+      ),
+    [availableAgents],
+  );
+  const agentOptions = useMemo(
+    () =>
+      Array.from(
+        new Set(
+          [defaultAgentName.trim(), ...availableAgentOptions].filter(Boolean),
+        ),
+      ),
+    [availableAgentOptions, defaultAgentName],
+  );
+  const hasSelectableAgentOptions = availableAgentOptions.length > 0;
+
   useEffect(() => {
     setSelectedEvidenceScopeId(defaultEvidenceScopeId);
   }, [defaultEvidenceScopeId]);
 
   useEffect(() => {
     setSelectedAgentName(defaultAgentName);
+    setIsAgentPopoverOpen(false);
   }, [defaultAgentName]);
 
   const handleSubmit = async (event?: FormEvent) => {
@@ -233,14 +259,21 @@ export function WorkspacePromptInput({
   };
 
   const handleSelectAgentClick = () => {
-    setSelectedAgentName(defaultAgentName);
-
     if (onSelectAgent) {
       onSelectAgent();
+    }
+
+    if (!hasSelectableAgentOptions) {
+      setIsAgentPopoverOpen(false);
       return;
     }
 
-    // TODO: wire agent picker workflow.
+    setIsAgentPopoverOpen((isOpen) => !isOpen);
+  };
+
+  const handleSelectAgent = (selectedAgent: string) => {
+    setSelectedAgentName(selectedAgent);
+    setIsAgentPopoverOpen(false);
   };
 
   return (
@@ -361,18 +394,58 @@ export function WorkspacePromptInput({
                   </div>
                 ) : null}
               </div>
-              <button
-                className="rounded-[8px] border px-3 py-1.5 text-[12px]"
-                style={{
-                  borderColor: theme.panelBorder,
-                  backgroundColor: theme.surfaceMuted,
-                  color: theme.textSecondary,
-                }}
-                type="button"
-                onClick={handleSelectAgentClick}
-              >
-                ⚙ {selectedAgentName}
-              </button>
+              <div className="relative shrink-0">
+                <button
+                  aria-expanded={
+                    hasSelectableAgentOptions ? isAgentPopoverOpen : undefined
+                  }
+                  aria-haspopup={
+                    hasSelectableAgentOptions ? "listbox" : undefined
+                  }
+                  className="rounded-[8px] border px-3 py-1.5 text-[12px]"
+                  style={{
+                    borderColor: theme.panelBorder,
+                    backgroundColor: theme.surfaceMuted,
+                    color: theme.textSecondary,
+                  }}
+                  type="button"
+                  onClick={handleSelectAgentClick}
+                >
+                  ⚙ {selectedAgentName}
+                </button>
+                {isAgentPopoverOpen && hasSelectableAgentOptions ? (
+                  <div
+                    className="absolute bottom-full left-0 z-20 mb-2 max-h-48 min-w-56 overflow-y-auto rounded-[10px] border p-1 shadow-lg"
+                    data-testid="workspace-agent-popover"
+                    role="listbox"
+                    style={{
+                      borderColor: theme.panelBorder,
+                      backgroundColor: theme.surface,
+                      color: theme.textSecondary,
+                    }}
+                  >
+                    {agentOptions.map((agentOption) => (
+                      <button
+                        key={agentOption}
+                        aria-selected={agentOption === selectedAgentName}
+                        className="flex w-full items-center justify-between gap-3 rounded-[8px] px-3 py-2 text-left text-[12px]"
+                        role="option"
+                        style={{
+                          backgroundColor:
+                            agentOption === selectedAgentName
+                              ? theme.surfaceMuted
+                              : "transparent",
+                          color: theme.textSecondary,
+                        }}
+                        type="button"
+                        onClick={() => handleSelectAgent(agentOption)}
+                      >
+                        <span className="font-medium">{agentOption}</span>
+                      </button>
+                    ))}
+                  </div>
+                ) : null}
+              </div>
               {pendingFiles.map((file) => (
                 <button
                   key={file.id}

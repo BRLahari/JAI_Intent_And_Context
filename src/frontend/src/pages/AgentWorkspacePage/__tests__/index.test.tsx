@@ -2009,6 +2009,7 @@ describe("AgentWorkspacePage", () => {
         text: "Follow-up prompt",
         files: [],
         evidenceScopeId: "finance_curated",
+        agentName: "api_detail_agent",
       });
     });
     expect(mockCreateSharedWorkspaceRun).toHaveBeenCalledTimes(1);
@@ -2116,6 +2117,7 @@ describe("AgentWorkspacePage", () => {
         text: "Persisted follow-up prompt",
         files: [],
         evidenceScopeId: "finance_curated",
+        agentName: "api_detail_agent",
       });
     });
     expect(mockCreateSharedWorkspaceRun).not.toHaveBeenCalled();

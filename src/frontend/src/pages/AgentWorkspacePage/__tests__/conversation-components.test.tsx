@@ -471,6 +471,75 @@ describe("WorkspacePromptInput", () => {
     );
   });
 
+  it("opens agent choices only when available agents are provided and submits the selected agent", () => {
+    const onSubmitPrompt = jest.fn();
+
+    render(
+      <WorkspacePromptInput
+        availableAgents={[
+          "finance_sql_agent",
+          "ops_agent",
+          "finance_sql_agent",
+          "  legal_agent  ",
+          "",
+        ]}
+        run={MOCK_AGENT_WORKSPACE_RUN}
+        theme={workspaceDarkTheme}
+        onSubmitPrompt={onSubmitPrompt}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /finance_sql_agent/i }));
+
+    expect(screen.getByTestId("workspace-agent-popover")).toBeInTheDocument();
+    expect(
+      screen.getAllByRole("option", { name: "finance_sql_agent" }),
+    ).toHaveLength(1);
+    expect(
+      screen.getByRole("option", { name: "ops_agent" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("option", { name: "legal_agent" }),
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("option", { name: "ops_agent" }));
+    expect(
+      screen.queryByTestId("workspace-agent-popover"),
+    ).not.toBeInTheDocument();
+
+    const textarea = screen.getByLabelText(
+      "Continue run prompt",
+    ) as HTMLTextAreaElement;
+    fireEvent.change(textarea, { target: { value: "Route to ops" } });
+    fireEvent.click(screen.getByRole("button", { name: /send/i }));
+
+    expect(onSubmitPrompt).toHaveBeenCalledWith(
+      expect.objectContaining({
+        text: "Route to ops",
+        agentName: "ops_agent",
+      }),
+    );
+  });
+
+  it("shows the current agent without opening a menu when available agents are not provided", () => {
+    const onSelectAgent = jest.fn();
+
+    render(
+      <WorkspacePromptInput
+        run={MOCK_AGENT_WORKSPACE_RUN}
+        theme={workspaceDarkTheme}
+        onSelectAgent={onSelectAgent}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /finance_sql_agent/i }));
+
+    expect(onSelectAgent).toHaveBeenCalled();
+    expect(
+      screen.queryByTestId("workspace-agent-popover"),
+    ).not.toBeInTheDocument();
+  });
+
   it("clears prompt and pending files only after a truthy submit result", async () => {
     const onSubmitPrompt = jest.fn().mockResolvedValue(true);
 

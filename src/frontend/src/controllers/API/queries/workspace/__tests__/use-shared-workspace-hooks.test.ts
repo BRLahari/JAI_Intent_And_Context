@@ -274,6 +274,7 @@ describe("shared workspace hooks", () => {
       text: "Follow up",
       files: ["attachment-1"],
       evidenceScopeId: "scope-1",
+      agentName: "legal_agent",
     });
 
     expect(mockApiPost).toHaveBeenCalledWith(
@@ -282,9 +283,41 @@ describe("shared workspace hooks", () => {
         text: "Follow up",
         files: ["attachment-1"],
         evidenceScopeId: "scope-1",
+        agentName: "legal_agent",
       },
     );
     expect(result).toEqual(createdMessage);
+  });
+
+  it("omits agent name from workspace run messages when no agent is selected", async () => {
+    mockApiPost.mockResolvedValue({
+      data: {
+        id: "message-2",
+        sessionId: "session-1",
+        timestamp: "2026-01-03T12:05:00Z",
+        sender: "User",
+        senderName: "User",
+        text: "Follow up without agent",
+        files: [],
+        error: false,
+        edit: false,
+        category: "message",
+        contentBlocks: [],
+      },
+    });
+
+    const mutation = usePostWorkspaceRunMessage();
+    await mutation.mutate({
+      runId: "run-1",
+      text: "Follow up without agent",
+    });
+
+    expect(mockApiPost).toHaveBeenCalledWith(
+      "/api/v1/workspace/runs/run-1/messages",
+      {
+        text: "Follow up without agent",
+      },
+    );
   });
 
   it("posts workspace run attachments as multipart form data", async () => {
