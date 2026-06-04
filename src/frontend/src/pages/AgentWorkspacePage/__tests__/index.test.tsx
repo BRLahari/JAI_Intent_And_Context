@@ -484,8 +484,33 @@ describe("AgentWorkspacePage", () => {
     });
   });
 
-  it("focuses the RunSidebar search input with the preferred shortcut from a safe target", async () => {
-    const restorePlatform = mockNavigatorPlatform("Win32");
+  it.each([
+    { modifier: "ctrlKey", platform: "Win32" },
+    { modifier: "metaKey", platform: "MacIntel" },
+  ] as const)(
+    "focuses the RunSidebar search input with $modifier on $platform from a safe target",
+    async ({ modifier, platform }) => {
+      const restorePlatform = mockNavigatorPlatform(platform);
+
+      try {
+        render(<AgentWorkspacePage />);
+
+        await findSessionButton("Default Session");
+
+        const searchInput = screen.getByTestId("run-sidebar-search-input");
+        expect(searchInput).not.toHaveFocus();
+
+        fireEvent.keyDown(document.body, { key: "k", [modifier]: true });
+
+        expect(searchInput).toHaveFocus();
+      } finally {
+        restorePlatform();
+      }
+    },
+  );
+
+  it("does not focus the RunSidebar search input with Ctrl+K on macOS", async () => {
+    const restorePlatform = mockNavigatorPlatform("MacIntel");
 
     try {
       render(<AgentWorkspacePage />);
@@ -493,11 +518,10 @@ describe("AgentWorkspacePage", () => {
       await findSessionButton("Default Session");
 
       const searchInput = screen.getByTestId("run-sidebar-search-input");
-      expect(searchInput).not.toHaveFocus();
 
       fireEvent.keyDown(document.body, { key: "k", ctrlKey: true });
 
-      expect(searchInput).toHaveFocus();
+      expect(searchInput).not.toHaveFocus();
     } finally {
       restorePlatform();
     }
