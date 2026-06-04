@@ -144,10 +144,11 @@ Deleting Default Session keeps the stable Default Session row locally in both mo
 - Full-height sidebar remains the first column in the workspace row.
 - Top branding block now lives in the sidebar and includes JAI logo + "Agentic Workspace" product label.
 - "New run" action sits directly below branding.
-- Search input remains local-state driven.
+- Search uses parent-wired server-side search/filter through the shared workspace session API for shared/public persisted sessions; local-only or ephemeral sessions keep local filtering as the fallback.
 - Filter row is single-line, with overflow fallback.
 - Run list remains scrollable (`min-h-0 flex-1 overflow-y-auto`).
-- User profile remains pinned at the bottom with a top border.
+- Bottom profile remains pinned at the bottom with a top border and renders the existing `CustomAccountMenu`. It shows only the account/profile icon menu trigger, must not hard-code user name, tenant, or role text, requires no workspace-specific API, and receives menu contents from the existing auth/account menu behavior.
+- Loading, empty, error/retry, local-only, and cursor `Load more` states are supported by sidebar props: `isLoadingSessions`, `sessionsError`, `isLocalOnly`, `hasMoreSessions`, `isLoadingMoreSessions`, and `onLoadMoreSessions`.
 
 ### Width decision
 - Sidebar width changed from `w-[265px]` to `w-[288px]`.
