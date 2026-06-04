@@ -5,7 +5,7 @@ import {
   useRef,
   useState,
 } from "react";
-
+import type { WorkspaceRunMessageRead } from "@/controllers/API/queries/workspace/use-get-run-messages";
 import {
   COLLAPSED_TRACE_HEIGHT,
   DEFAULT_TRACE_HEIGHT,
@@ -14,7 +14,6 @@ import {
   MIN_TRACE_HEIGHT,
 } from "../constants";
 import { clampResizableValue } from "../hooks/useResizablePanel";
-import type { WorkspaceRunMessageRead } from "@/controllers/API/queries/workspace/use-get-run-messages";
 import type { WorkspaceTheme } from "../theme";
 import type { AgentWorkspaceRun, WorkspaceTab } from "../types";
 import { ConversationThread } from "./ConversationThread";
@@ -104,7 +103,7 @@ export function RunMainPanel({
   run,
   theme,
   isLoadingRun = false,
-  messages = [],
+  messages,
   isLoadingMessages = false,
   messagesError = null,
   onRetryMessages,
@@ -246,7 +245,7 @@ export function RunMainPanel({
         <ConversationThread
           run={run}
           theme={theme}
-          messages={messages}
+          messages={messages ?? []}
           isLoadingMessages={isLoadingMessages}
           messagesError={messagesError}
           onRetryMessages={onRetryMessages}
