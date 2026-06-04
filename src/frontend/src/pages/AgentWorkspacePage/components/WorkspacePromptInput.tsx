@@ -7,6 +7,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { usePostWorkspaceRunAttachment } from "@/controllers/API/queries/workspace/use-post-run-attachment";
 import type { WorkspaceTheme } from "../theme";
 import type { AgentWorkspaceRun } from "../types";
 
@@ -29,7 +30,9 @@ export type WorkspacePromptSubmitPayload = {
 type WorkspacePromptInputProps = {
   theme: WorkspaceTheme;
   run?: AgentWorkspaceRun;
+  runId?: string;
   agentName?: string;
+  purpose?: string;
   evidenceScopeLabel?: string;
   onSubmitPrompt?: (
     payload: WorkspacePromptSubmitPayload,
@@ -42,7 +45,9 @@ type WorkspacePromptInputProps = {
 export function WorkspacePromptInput({
   theme,
   run,
+  runId: runIdProp,
   agentName,
+  purpose,
   evidenceScopeLabel: evidenceScopeLabelProp,
   onSubmitPrompt,
   onAttach,
@@ -50,6 +55,8 @@ export function WorkspacePromptInput({
   onSelectAgent,
 }: WorkspacePromptInputProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const { mutate: uploadWorkspaceRunAttachment } =
+    usePostWorkspaceRunAttachment();
   const [prompt, setPrompt] = useState("");
   const [pendingFiles, setPendingFiles] = useState<WorkspacePromptFileChip[]>(
     [],
@@ -68,6 +75,13 @@ export function WorkspacePromptInput({
     defaultEvidenceScopeId,
   );
   const [selectedAgentName, setSelectedAgentName] = useState(defaultAgentName);
+  const resolvedRunId = runIdProp ?? run?.id;
+  const isAttachDisabled = !resolvedRunId;
+  const attachUnavailableTitle =
+    "Attachments are enabled after the first prompt creates a run.";
+  const attachButtonTitle = isAttachDisabled
+    ? attachUnavailableTitle
+    : "Attach files to this workspace run";
 
   useEffect(() => {
     setSelectedEvidenceScopeId(defaultEvidenceScopeId);
@@ -122,9 +136,12 @@ export function WorkspacePromptInput({
   };
 
   const handleAttachClick = () => {
+    if (!resolvedRunId) {
+      return;
+    }
+
     if (onAttach) {
       onAttach();
-      return;
     }
 
     fileInputRef.current?.click();
@@ -132,21 +149,38 @@ export function WorkspacePromptInput({
 
   const handleFileInputChange = (event: ChangeEvent<HTMLInputElement>) => {
     const selectedFiles = Array.from(event.target.files ?? []);
-    if (selectedFiles.length === 0) {
+    const currentRunId = resolvedRunId;
+
+    if (selectedFiles.length === 0 || !currentRunId) {
+      event.target.value = "";
       return;
     }
 
-    setPendingFiles((currentFiles) => [
-      ...currentFiles,
-      ...selectedFiles.map((file, index) => ({
-        id: `${file.name}-${file.size}-${file.lastModified}-${currentFiles.length + index}`,
-        name: file.name,
-        size: file.size,
-        type: file.type,
-        status: "pending" as const,
-        file,
-      })),
-    ]);
+    for (const file of selectedFiles) {
+      uploadWorkspaceRunAttachment(
+        {
+          runId: currentRunId,
+          file,
+          purpose,
+          evidenceScopeId: selectedEvidenceScopeId,
+        },
+        {
+          onSuccess: (attachment) => {
+            setPendingFiles((currentFiles) => [
+              ...currentFiles,
+              {
+                id: attachment.id,
+                name: attachment.filename || file.name || attachment.id,
+                size: attachment.sizeBytes,
+                type: attachment.mimeType ?? file.type,
+                status: "uploaded" as const,
+              },
+            ]);
+          },
+        },
+      );
+    }
+
     event.target.value = "";
   };
 
@@ -219,17 +253,27 @@ export function WorkspacePromptInput({
                 onChange={handleFileInputChange}
               />
               <button
-                className="rounded-[8px] border px-3 py-1.5 text-[12px]"
+                className="rounded-[8px] border px-3 py-1.5 text-[12px] disabled:cursor-not-allowed disabled:opacity-60"
                 style={{
                   borderColor: theme.panelBorder,
                   backgroundColor: theme.surfaceMuted,
                   color: theme.textSecondary,
                 }}
+                aria-describedby={
+                  !resolvedRunId ? "workspace-attach-help" : undefined
+                }
+                disabled={isAttachDisabled}
+                title={attachButtonTitle}
                 type="button"
                 onClick={handleAttachClick}
               >
                 📎 Attach
               </button>
+              {!resolvedRunId ? (
+                <span id="workspace-attach-help" className="sr-only">
+                  {attachUnavailableTitle}
+                </span>
+              ) : null}
               <button
                 className="rounded-[8px] border px-3 py-1.5 text-[12px]"
                 style={{

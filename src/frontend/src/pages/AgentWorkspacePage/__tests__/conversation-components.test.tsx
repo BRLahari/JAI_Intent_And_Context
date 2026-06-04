@@ -8,6 +8,17 @@ import { WorkspacePromptInput } from "../components/WorkspacePromptInput";
 import { MOCK_AGENT_WORKSPACE_RUN } from "../constants";
 import { workspaceDarkTheme } from "../theme";
 
+const mockUploadWorkspaceRunAttachment = jest.fn();
+
+jest.mock(
+  "@/controllers/API/queries/workspace/use-post-run-attachment",
+  () => ({
+    usePostWorkspaceRunAttachment: () => ({
+      mutate: mockUploadWorkspaceRunAttachment,
+    }),
+  }),
+);
+
 const createMessage = (
   overrides: Partial<WorkspaceRunMessageRead>,
 ): WorkspaceRunMessageRead => ({
@@ -336,6 +347,19 @@ describe("ToolChoiceCard", () => {
 });
 
 describe("WorkspacePromptInput", () => {
+  beforeEach(() => {
+    mockUploadWorkspaceRunAttachment.mockReset();
+    mockUploadWorkspaceRunAttachment.mockImplementation((payload, options) => {
+      options?.onSuccess?.({
+        id: `uploaded-${payload.file.name}`,
+        filename: payload.file.name,
+        mimeType: payload.file.type,
+        sizeBytes: payload.file.size,
+        createdAt: "2026-01-03T12:00:00Z",
+      });
+    });
+  });
+
   it("renders composer controls and supports interactions", () => {
     const onSubmitPrompt = jest.fn();
     const onAttach = jest.fn();
@@ -415,12 +439,124 @@ describe("WorkspacePromptInput", () => {
         text: "Check Q3 deltas",
         files: [
           expect.objectContaining({
+            id: "uploaded-q3.csv",
             name: "q3.csv",
-            status: "pending",
+            status: "uploaded",
           }),
         ],
       }),
     );
+  });
+
+  it("uploads selected files against the current run and removes chips locally", async () => {
+    const onSubmitPrompt = jest.fn();
+
+    render(
+      <WorkspacePromptInput
+        evidenceScopeLabel="scope-1"
+        purpose="evidence"
+        run={MOCK_AGENT_WORKSPACE_RUN}
+        theme={workspaceDarkTheme}
+        onSubmitPrompt={onSubmitPrompt}
+      />,
+    );
+
+    const fileInput = screen.getByTestId(
+      "workspace-prompt-file-input",
+    ) as HTMLInputElement;
+    const attachedFile = new File(["pdf"], "receipt.pdf", {
+      type: "application/pdf",
+    });
+
+    fireEvent.change(fileInput, { target: { files: [attachedFile] } });
+
+    expect(mockUploadWorkspaceRunAttachment).toHaveBeenCalledWith(
+      {
+        runId: MOCK_AGENT_WORKSPACE_RUN.id,
+        file: attachedFile,
+        purpose: "evidence",
+        evidenceScopeId: "scope-1",
+      },
+      expect.objectContaining({ onSuccess: expect.any(Function) }),
+    );
+
+    expect(await screen.findByText(/receipt.pdf/)).toBeInTheDocument();
+
+    fireEvent.click(
+      screen.getByRole("button", { name: /remove receipt.pdf/i }),
+    );
+
+    expect(screen.queryByText(/receipt.pdf/)).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /send/i }));
+
+    expect(onSubmitPrompt).toHaveBeenCalledWith(
+      expect.objectContaining({ files: [] }),
+    );
+  });
+
+  it("disables attachment uploads until a run id exists", () => {
+    const onAttach = jest.fn();
+
+    render(
+      <WorkspacePromptInput theme={workspaceDarkTheme} onAttach={onAttach} />,
+    );
+
+    const attachButton = screen.getByRole("button", { name: /attach/i });
+    const fileInput = screen.getByTestId(
+      "workspace-prompt-file-input",
+    ) as HTMLInputElement;
+    const attachedFile = new File(["q3"], "missing-run.csv", {
+      type: "text/csv",
+    });
+
+    expect(attachButton).toBeDisabled();
+    expect(attachButton).toHaveAttribute(
+      "title",
+      "Attachments are enabled after the first prompt creates a run.",
+    );
+    expect(
+      screen.getByText(
+        "Attachments are enabled after the first prompt creates a run.",
+      ),
+    ).toBeInTheDocument();
+
+    fireEvent.click(attachButton);
+    fireEvent.change(fileInput, { target: { files: [attachedFile] } });
+
+    expect(onAttach).not.toHaveBeenCalled();
+    expect(mockUploadWorkspaceRunAttachment).not.toHaveBeenCalled();
+    expect(screen.queryByText(/missing-run.csv/)).not.toBeInTheDocument();
+  });
+
+  it("uses an explicit runId prop for uploads when run is not available", () => {
+    render(
+      <WorkspacePromptInput
+        runId="explicit-run-id"
+        theme={workspaceDarkTheme}
+      />,
+    );
+
+    const attachButton = screen.getByRole("button", { name: /attach/i });
+    const fileInput = screen.getByTestId(
+      "workspace-prompt-file-input",
+    ) as HTMLInputElement;
+    const attachedFile = new File(["q3"], "explicit-run.csv", {
+      type: "text/csv",
+    });
+
+    expect(attachButton).not.toBeDisabled();
+
+    fireEvent.change(fileInput, { target: { files: [attachedFile] } });
+
+    expect(mockUploadWorkspaceRunAttachment).toHaveBeenCalledWith(
+      expect.objectContaining({
+        runId: "explicit-run-id",
+        file: attachedFile,
+      }),
+      expect.objectContaining({ onSuccess: expect.any(Function) }),
+    );
+    expect(screen.getByText(/explicit-run.csv/)).toBeInTheDocument();
   });
 
   it("preserves prompt and pending files when submit returns false or throws", async () => {
