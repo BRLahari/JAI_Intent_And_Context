@@ -27,6 +27,9 @@ type RunSidebarProps = {
   onCreateRun?: () => void;
   isCreatingRun?: boolean;
   isLoadingSessions?: boolean;
+  hasMoreSessions?: boolean;
+  isLoadingMoreSessions?: boolean;
+  onLoadMoreSessions?: () => void | Promise<void>;
   sessionsError?: string | null;
   onRetrySessions?: () => void;
   isLocalOnly?: boolean;
@@ -81,6 +84,9 @@ export function RunSidebar({
   onCreateRun,
   isCreatingRun = false,
   isLoadingSessions = false,
+  hasMoreSessions = false,
+  isLoadingMoreSessions = false,
+  onLoadMoreSessions,
   sessionsError = null,
   onRetrySessions,
   isLocalOnly = false,
@@ -573,6 +579,21 @@ export function RunSidebar({
                 </section>
               ))
             )}
+            {hasMoreSessions && !sessionsError ? (
+              <button
+                className="mt-2 h-8 w-full rounded border px-2 text-[12px] font-semibold"
+                disabled={isLoadingMoreSessions}
+                onClick={() => void onLoadMoreSessions?.()}
+                style={{
+                  borderColor: theme.panelBorder,
+                  color: theme.textSecondary,
+                  opacity: isLoadingMoreSessions ? 0.72 : 1,
+                }}
+                type="button"
+              >
+                {isLoadingMoreSessions ? "Loading more..." : "Load more"}
+              </button>
+            ) : null}
             {hasOnlyDefaultSession && !hasActiveSessionSearchOrFilter ? (
               <div
                 className="mt-2 rounded-[8px] border px-2.5 py-2 text-[12px]"
