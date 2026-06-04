@@ -1,4 +1,5 @@
 import {
+  act,
   fireEvent,
   render,
   screen,
@@ -18,7 +19,12 @@ const mockSendWorkspaceRunMessage = jest.fn();
 const mockRenameSharedWorkspaceSession = jest.fn();
 const mockDeleteSharedWorkspaceSession = jest.fn();
 const mockGetSharedWorkspaceSessions = jest.fn();
+let mockSharedWorkspaceSessionsQueryState: {
+  isFetching?: boolean;
+  error?: Error | null;
+} = {};
 const mockUseGetWorkspaceRunDetail = jest.fn();
+let mockRouteParams = { id: "flow-1" };
 const mockUsePostCreateOwnerPrivateWorkspaceRun: jest.Mock = jest.fn(() => ({
   mutateAsync: mockCreateOwnerPrivateWorkspaceRun,
 }));
@@ -27,6 +33,9 @@ const mockUsePostCreateSharedWorkspaceRun: jest.Mock = jest.fn(() => ({
 }));
 const mockUseGetSharedWorkspaceSessions: jest.Mock = jest.fn(() => ({
   refetch: mockGetSharedWorkspaceSessions,
+  isFetching: false,
+  error: null,
+  ...mockSharedWorkspaceSessionsQueryState,
 }));
 const mockGetCookie = jest.fn();
 const mockSetCookie = jest.fn();
@@ -35,7 +44,7 @@ const mockGetInputsAndOutputs = jest.fn();
 
 jest.mock("react-router-dom", () => ({
   ...jest.requireActual("react-router-dom"),
-  useParams: () => ({ id: "flow-1" }),
+  useParams: () => mockRouteParams,
 }));
 
 jest.mock("uuid", () => ({
@@ -74,6 +83,15 @@ jest.mock("@/controllers/API/queries/workspace", () => ({
 
 jest.mock("@/customization/hooks/use-custom-navigate", () => ({
   useCustomNavigate: () => mockNavigate,
+}));
+
+jest.mock("@/customization/components/custom-AccountMenu", () => ({
+  __esModule: true,
+  default: () => (
+    <button data-testid="user_menu_button" type="button">
+      Account menu
+    </button>
+  ),
 }));
 
 jest.mock("@/stores/flowsManagerStore", () => ({
@@ -190,6 +208,30 @@ const publicFlow = {
   },
 };
 
+const buildSharedSession = (
+  id: string,
+  title: string,
+  overrides: Record<string, unknown> = {},
+) => ({
+  id,
+  title,
+  hasMessages: true,
+  runId: `run-${id}`,
+  status: "RUNNING",
+  agentName: "Revenue agent",
+  updatedAt: "2026-01-03T12:00:00Z",
+  timeLabel: "2m",
+  isDefault: false,
+  ...overrides,
+});
+
+const buildSharedSessionsResponse = (
+  items: Array<Record<string, unknown>>,
+  nextCursor: string | null = null,
+) => ({
+  data: { items, nextCursor },
+});
+
 const createDeferred = <T,>() => {
   let resolve!: (value: T) => void;
   const promise = new Promise<T>((promiseResolve) => {
@@ -217,14 +259,50 @@ const getSessionButton = (title: string) => {
   return session;
 };
 
+const mockNavigatorPlatform = (platform: string) => {
+  const originalDescriptor = Object.getOwnPropertyDescriptor(
+    window.navigator,
+    "platform",
+  );
+
+  Object.defineProperty(window.navigator, "platform", {
+    configurable: true,
+    value: platform,
+  });
+
+  return () => {
+    if (originalDescriptor) {
+      Object.defineProperty(window.navigator, "platform", originalDescriptor);
+      return;
+    }
+
+    delete (window.navigator as unknown as { platform?: string }).platform;
+  };
+};
+
 const querySessionButton = (title: string) =>
   screen
     .queryAllByTestId("workspace-session-item")
     .find((item) => within(item).queryByText(title));
 
+const expectLastSharedSessionQueryParams = (
+  expectedParams: Record<string, unknown>,
+) => {
+  expect(mockUseGetSharedWorkspaceSessions).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      sourceFlowId: "flow-1",
+      limit: 50,
+      ...expectedParams,
+    }),
+    { enabled: false, retry: false },
+  );
+};
+
 describe("AgentWorkspacePage", () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    mockSharedWorkspaceSessionsQueryState = {};
+    mockRouteParams = { id: "flow-1" };
     mockGetCookie.mockReturnValue("existing-client-id");
     mockGetFlow.mockResolvedValue(publicFlow);
     mockCreateOwnerPrivateWorkspaceRun.mockImplementation(() => {
@@ -259,7 +337,7 @@ describe("AgentWorkspacePage", () => {
     mockRenameSharedWorkspaceSession.mockResolvedValue({});
     mockDeleteSharedWorkspaceSession.mockResolvedValue(undefined);
     mockGetSharedWorkspaceSessions.mockResolvedValue({
-      data: { items: [] },
+      data: { items: [], nextCursor: null },
     });
     mockUseGetWorkspaceRunDetail.mockImplementation(
       (params: { runId?: string }, options?: { enabled?: boolean }) => ({
@@ -287,7 +365,12 @@ describe("AgentWorkspacePage", () => {
 
     expect(mockNavigate).not.toHaveBeenCalled();
     expect(mockUseGetSharedWorkspaceSessions).toHaveBeenCalledWith(
-      { sourceFlowId: "flow-1" },
+      {
+        sourceFlowId: "flow-1",
+        q: undefined,
+        status: undefined,
+        limit: 50,
+      },
       { enabled: false, retry: false },
     );
     expect(mockUsePostCreateSharedWorkspaceRun).toHaveBeenCalled();
@@ -316,6 +399,162 @@ describe("AgentWorkspacePage", () => {
     expect(layoutRow.firstElementChild).toBe(sidebar);
   });
 
+  it("debounces sidebar search before refetching shared sessions with q", async () => {
+    render(<AgentWorkspacePage />);
+
+    await findSessionButton("Default Session");
+    mockUseGetSharedWorkspaceSessions.mockClear();
+    mockGetSharedWorkspaceSessions.mockClear();
+
+    jest.useFakeTimers();
+
+    try {
+      fireEvent.change(
+        screen.getByRole("textbox", { name: "Search runs, agents" }),
+        { target: { value: "revenue agent" } },
+      );
+
+      expectLastSharedSessionQueryParams({ q: undefined, status: undefined });
+      expect(mockGetSharedWorkspaceSessions).not.toHaveBeenCalled();
+
+      await act(async () => {
+        jest.advanceTimersByTime(249);
+      });
+
+      expect(mockGetSharedWorkspaceSessions).not.toHaveBeenCalled();
+
+      await act(async () => {
+        jest.advanceTimersByTime(1);
+      });
+
+      expectLastSharedSessionQueryParams({
+        q: "revenue agent",
+        status: undefined,
+      });
+      expect(mockGetSharedWorkspaceSessions).toHaveBeenCalled();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it.each([
+    ["Active", ["RUNNING"]],
+    ["Pending", ["PENDING", "BLOCKED"]],
+    ["Failed", ["FAILED"]],
+  ])(
+    "maps the %s sidebar filter to shared session status params",
+    async (filterLabel, expectedStatus) => {
+      render(<AgentWorkspacePage />);
+
+      await findSessionButton("Default Session");
+      mockUseGetSharedWorkspaceSessions.mockClear();
+      mockGetSharedWorkspaceSessions.mockClear();
+
+      fireEvent.click(screen.getByRole("tab", { name: filterLabel }));
+
+      await waitFor(() => {
+        expectLastSharedSessionQueryParams({
+          q: undefined,
+          status: expectedStatus,
+        });
+        expect(mockGetSharedWorkspaceSessions).toHaveBeenCalled();
+      });
+    },
+  );
+
+  it("removes the shared session status filter when All is clicked", async () => {
+    render(<AgentWorkspacePage />);
+
+    await findSessionButton("Default Session");
+    fireEvent.click(screen.getByRole("tab", { name: "Failed" }));
+
+    await waitFor(() => {
+      expectLastSharedSessionQueryParams({
+        q: undefined,
+        status: ["FAILED"],
+      });
+    });
+
+    mockUseGetSharedWorkspaceSessions.mockClear();
+    mockGetSharedWorkspaceSessions.mockClear();
+
+    fireEvent.click(screen.getByRole("tab", { name: "All" }));
+
+    await waitFor(() => {
+      expectLastSharedSessionQueryParams({ q: undefined, status: undefined });
+      expect(mockGetSharedWorkspaceSessions).toHaveBeenCalled();
+    });
+  });
+
+  it.each([
+    { modifier: "ctrlKey", platform: "Win32" },
+    { modifier: "metaKey", platform: "MacIntel" },
+  ] as const)(
+    "focuses the RunSidebar search input with $modifier on $platform from a safe target",
+    async ({ modifier, platform }) => {
+      const restorePlatform = mockNavigatorPlatform(platform);
+
+      try {
+        render(<AgentWorkspacePage />);
+
+        await findSessionButton("Default Session");
+
+        const searchInput = screen.getByTestId("run-sidebar-search-input");
+        expect(searchInput).not.toHaveFocus();
+
+        fireEvent.keyDown(document.body, { key: "k", [modifier]: true });
+
+        expect(searchInput).toHaveFocus();
+      } finally {
+        restorePlatform();
+      }
+    },
+  );
+
+  it("does not focus the RunSidebar search input with Ctrl+K on macOS", async () => {
+    const restorePlatform = mockNavigatorPlatform("MacIntel");
+
+    try {
+      render(<AgentWorkspacePage />);
+
+      await findSessionButton("Default Session");
+
+      const searchInput = screen.getByTestId("run-sidebar-search-input");
+
+      fireEvent.keyDown(document.body, { key: "k", ctrlKey: true });
+
+      expect(searchInput).not.toHaveFocus();
+    } finally {
+      restorePlatform();
+    }
+  });
+
+  it("does not steal focus from the workspace prompt input when the preferred shortcut is pressed there", async () => {
+    const restorePlatform = mockNavigatorPlatform("Win32");
+
+    try {
+      render(<AgentWorkspacePage />);
+
+      await findSessionButton("Default Session");
+
+      const promptInput = screen.getByTestId(
+        "workspace-prompt-input",
+      ) as HTMLTextAreaElement;
+      fireEvent.change(promptInput, { target: { value: "Draft prompt" } });
+      promptInput.focus();
+
+      fireEvent.keyDown(promptInput, { key: "k", ctrlKey: true });
+
+      expect(promptInput).toHaveFocus();
+      expect(promptInput).toHaveValue("Draft prompt");
+
+      fireEvent.change(promptInput, { target: { value: "Draft promptk" } });
+      expect(promptInput).toHaveValue("Draft promptk");
+    } finally {
+      restorePlatform();
+    }
+  });
+
   it("does not initialize the owner/private create-run hook", async () => {
     render(<AgentWorkspacePage />);
 
@@ -327,18 +566,19 @@ describe("AgentWorkspacePage", () => {
     expect(mockCreateOwnerPrivateWorkspaceRun).not.toHaveBeenCalled();
   });
 
-  it("shows Default Session in public mode before and after shared session list resolution", async () => {
+  it("shows a loading state before rendering sessions after shared session list resolution", async () => {
     const sharedSessions = createDeferred<{
-      data: { items: Array<Record<string, unknown>> };
+      data: {
+        items: Array<Record<string, unknown>>;
+        nextCursor: string | null;
+      };
     }>();
     mockGetSharedWorkspaceSessions.mockReturnValueOnce(sharedSessions.promise);
 
     render(<AgentWorkspacePage />);
 
-    expect(await findSessionButton("Default Session")).toHaveAttribute(
-      "aria-current",
-      "true",
-    );
+    expect(await screen.findByText("Loading sessions...")).toBeInTheDocument();
+    expect(querySessionButton("Default Session")).toBeUndefined();
 
     sharedSessions.resolve({
       data: {
@@ -355,6 +595,7 @@ describe("AgentWorkspacePage", () => {
             isDefault: false,
           },
         ],
+        nextCursor: null,
       },
     });
 
@@ -368,7 +609,7 @@ describe("AgentWorkspacePage", () => {
   });
 
   it("maps shared sessions and selects the backend default session first", async () => {
-    mockGetSharedWorkspaceSessions.mockResolvedValueOnce({
+    mockGetSharedWorkspaceSessions.mockResolvedValue({
       data: {
         items: [
           {
@@ -394,6 +635,7 @@ describe("AgentWorkspacePage", () => {
             isDefault: true,
           },
         ],
+        nextCursor: null,
       },
     });
 
@@ -417,7 +659,7 @@ describe("AgentWorkspacePage", () => {
   });
 
   it("adds and selects a local Default Session shell when shared sessions omit a backend default", async () => {
-    mockGetSharedWorkspaceSessions.mockResolvedValueOnce({
+    mockGetSharedWorkspaceSessions.mockResolvedValue({
       data: {
         items: [
           {
@@ -432,6 +674,7 @@ describe("AgentWorkspacePage", () => {
             isDefault: false,
           },
         ],
+        nextCursor: null,
       },
     });
 
@@ -447,6 +690,374 @@ describe("AgentWorkspacePage", () => {
     ).toBeInTheDocument();
     expect(sessions[0]).toHaveAttribute("aria-current", "true");
     expect(sessions[0]).not.toHaveAttribute("data-run-id");
+  });
+
+  it("shows Load more when shared sessions return a next cursor", async () => {
+    mockGetSharedWorkspaceSessions.mockResolvedValue(
+      buildSharedSessionsResponse(
+        [buildSharedSession("persisted-session", "Persisted shared session")],
+        "cursor-2",
+      ),
+    );
+
+    render(<AgentWorkspacePage />);
+
+    await findSessionButton("Persisted shared session");
+
+    expect(
+      screen.getByRole("button", { name: "Load more" }),
+    ).toBeInTheDocument();
+  });
+
+  it("loads more filtered shared sessions with the next cursor and appends deduplicated results", async () => {
+    mockGetSharedWorkspaceSessions.mockResolvedValue(
+      buildSharedSessionsResponse(
+        [buildSharedSession("persisted-session-1", "Persisted session one")],
+        "cursor-1",
+      ),
+    );
+
+    render(<AgentWorkspacePage />);
+
+    await findSessionButton("Persisted session one");
+    expect(
+      screen.getByRole("button", { name: "Load more" }),
+    ).toBeInTheDocument();
+
+    jest.useFakeTimers();
+    try {
+      fireEvent.change(
+        screen.getByRole("textbox", { name: "Search runs, agents" }),
+        { target: { value: "revenue" } },
+      );
+
+      await act(async () => {
+        jest.advanceTimersByTime(250);
+      });
+    } finally {
+      jest.useRealTimers();
+    }
+
+    fireEvent.click(screen.getByRole("tab", { name: "Active" }));
+
+    await waitFor(() => {
+      expect(mockGetSharedWorkspaceSessions).toHaveBeenCalled();
+      expect(mockUseGetSharedWorkspaceSessions).toHaveBeenCalledWith(
+        expect.objectContaining({
+          cursor: "cursor-1",
+          q: "revenue",
+          status: ["RUNNING"],
+          limit: 50,
+        }),
+        { enabled: false, retry: false },
+      );
+    });
+
+    mockGetSharedWorkspaceSessions.mockClear();
+    mockUseGetSharedWorkspaceSessions.mockClear();
+    mockGetSharedWorkspaceSessions.mockResolvedValueOnce(
+      buildSharedSessionsResponse(
+        [
+          buildSharedSession("persisted-session-1", "Persisted session one"),
+          buildSharedSession("persisted-session-2", "Persisted session two"),
+        ],
+        null,
+      ),
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Load more" }));
+
+    await waitFor(() => {
+      expect(mockGetSharedWorkspaceSessions).toHaveBeenCalled();
+      expect(mockUseGetSharedWorkspaceSessions).toHaveBeenCalledWith(
+        expect.objectContaining({
+          cursor: "cursor-1",
+          q: "revenue",
+          status: ["RUNNING"],
+          limit: 50,
+        }),
+        { enabled: false, retry: false },
+      );
+    });
+
+    await findSessionButton("Persisted session two");
+    expect(
+      screen
+        .getAllByTestId("workspace-session-item")
+        .filter((item) => within(item).queryByText("Persisted session one")),
+    ).toHaveLength(1);
+    expect(
+      screen.queryByRole("button", { name: "Load more" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("loads the next cursor page and appends its returned session", async () => {
+    mockGetSharedWorkspaceSessions.mockResolvedValue(
+      buildSharedSessionsResponse(
+        [buildSharedSession("persisted-session-1", "Persisted session one")],
+        "cursor-2",
+      ),
+    );
+
+    render(<AgentWorkspacePage />);
+
+    await findSessionButton("Persisted session one");
+    await waitFor(() => {
+      expect(mockUseGetSharedWorkspaceSessions).toHaveBeenCalledWith(
+        expect.objectContaining({ cursor: "cursor-2" }),
+        { enabled: false, retry: false },
+      );
+    });
+
+    mockGetSharedWorkspaceSessions.mockClear();
+    mockUseGetSharedWorkspaceSessions.mockClear();
+    mockGetSharedWorkspaceSessions.mockResolvedValueOnce(
+      buildSharedSessionsResponse([
+        buildSharedSession("persisted-session-2", "Persisted session two"),
+      ]),
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Load more" }));
+
+    await waitFor(() => {
+      expect(mockGetSharedWorkspaceSessions).toHaveBeenCalled();
+      expect(mockUseGetSharedWorkspaceSessions).toHaveBeenCalledWith(
+        expect.objectContaining({ cursor: "cursor-2" }),
+        { enabled: false, retry: false },
+      );
+    });
+    expect(
+      await findSessionButton("Persisted session two"),
+    ).toBeInTheDocument();
+    expect(getSessionButton("Persisted session one")).toBeInTheDocument();
+  });
+
+  it("deduplicates shared sessions returned by subsequent cursor pages", async () => {
+    mockGetSharedWorkspaceSessions.mockResolvedValue(
+      buildSharedSessionsResponse(
+        [buildSharedSession("persisted-session-1", "Persisted session one")],
+        "cursor-2",
+      ),
+    );
+
+    render(<AgentWorkspacePage />);
+
+    await findSessionButton("Persisted session one");
+
+    mockGetSharedWorkspaceSessions.mockResolvedValueOnce(
+      buildSharedSessionsResponse([
+        buildSharedSession("persisted-session-1", "Persisted session one"),
+        buildSharedSession("persisted-session-2", "Persisted session two"),
+      ]),
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Load more" }));
+
+    await findSessionButton("Persisted session two");
+    expect(
+      screen
+        .getAllByTestId("workspace-session-item")
+        .filter((item) => within(item).queryByText("Persisted session one")),
+    ).toHaveLength(1);
+  });
+
+  it("resets cursor-page sessions and omits cursor when sidebar search changes", async () => {
+    mockGetSharedWorkspaceSessions.mockResolvedValue(
+      buildSharedSessionsResponse(
+        [buildSharedSession("persisted-session-1", "Persisted session one")],
+        "cursor-2",
+      ),
+    );
+
+    render(<AgentWorkspacePage />);
+
+    await findSessionButton("Persisted session one");
+
+    mockGetSharedWorkspaceSessions.mockResolvedValueOnce(
+      buildSharedSessionsResponse([
+        buildSharedSession("persisted-session-2", "Persisted session two"),
+      ]),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Load more" }));
+    await findSessionButton("Persisted session two");
+
+    mockGetSharedWorkspaceSessions.mockClear();
+    mockUseGetSharedWorkspaceSessions.mockClear();
+    mockGetSharedWorkspaceSessions.mockResolvedValueOnce(
+      buildSharedSessionsResponse([
+        buildSharedSession("fresh-search-session", "Fresh search session"),
+      ]),
+    );
+
+    jest.useFakeTimers();
+    try {
+      fireEvent.change(
+        screen.getByRole("textbox", { name: "Search runs, agents" }),
+        { target: { value: "fresh" } },
+      );
+
+      await act(async () => {
+        jest.advanceTimersByTime(250);
+      });
+
+      await findSessionButton("Fresh search session");
+    } finally {
+      jest.useRealTimers();
+    }
+
+    expect(querySessionButton("Persisted session one")).toBeUndefined();
+    expect(querySessionButton("Persisted session two")).toBeUndefined();
+    await waitFor(() => {
+      expect(mockUseGetSharedWorkspaceSessions).toHaveBeenCalledWith(
+        expect.objectContaining({ q: "fresh", cursor: undefined }),
+        { enabled: false, retry: false },
+      );
+    });
+  });
+
+  it("resets cursor-page sessions and omits cursor when sidebar status filter changes", async () => {
+    mockGetSharedWorkspaceSessions.mockResolvedValue(
+      buildSharedSessionsResponse(
+        [buildSharedSession("persisted-session-1", "Persisted session one")],
+        "cursor-2",
+      ),
+    );
+
+    render(<AgentWorkspacePage />);
+
+    await findSessionButton("Persisted session one");
+
+    mockGetSharedWorkspaceSessions.mockResolvedValueOnce(
+      buildSharedSessionsResponse([
+        buildSharedSession("persisted-session-2", "Persisted session two"),
+      ]),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Load more" }));
+    await findSessionButton("Persisted session two");
+
+    mockGetSharedWorkspaceSessions.mockClear();
+    mockUseGetSharedWorkspaceSessions.mockClear();
+    mockGetSharedWorkspaceSessions.mockResolvedValueOnce(
+      buildSharedSessionsResponse([
+        buildSharedSession("fresh-failed-session", "Fresh failed session", {
+          status: "FAILED",
+        }),
+      ]),
+    );
+
+    fireEvent.click(screen.getByRole("tab", { name: "Failed" }));
+
+    await findSessionButton("Fresh failed session");
+
+    expect(querySessionButton("Persisted session one")).toBeUndefined();
+    expect(querySessionButton("Persisted session two")).toBeUndefined();
+    await waitFor(() => {
+      expect(mockUseGetSharedWorkspaceSessions).toHaveBeenCalledWith(
+        expect.objectContaining({ status: ["FAILED"], cursor: undefined }),
+        { enabled: false, retry: false },
+      );
+    });
+  });
+
+  it("resets cursor-page sessions and omits cursor when the source flow id changes", async () => {
+    mockGetFlow.mockImplementation(({ id }: { id: string }) =>
+      Promise.resolve({
+        ...publicFlow,
+        id,
+        name: id === "flow-2" ? "Second Flow" : "Public Flow",
+      }),
+    );
+    mockGetSharedWorkspaceSessions.mockResolvedValue(
+      buildSharedSessionsResponse(
+        [buildSharedSession("persisted-session-1", "Persisted session one")],
+        "cursor-2",
+      ),
+    );
+
+    const { rerender } = render(<AgentWorkspacePage />);
+
+    await findSessionButton("Persisted session one");
+
+    mockGetSharedWorkspaceSessions.mockResolvedValueOnce(
+      buildSharedSessionsResponse([
+        buildSharedSession("persisted-session-2", "Persisted session two"),
+      ]),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Load more" }));
+    await findSessionButton("Persisted session two");
+
+    mockGetSharedWorkspaceSessions.mockClear();
+    mockUseGetSharedWorkspaceSessions.mockClear();
+    mockGetSharedWorkspaceSessions.mockResolvedValue(
+      buildSharedSessionsResponse([
+        buildSharedSession("fresh-source-session", "Fresh source session"),
+      ]),
+    );
+
+    mockRouteParams = { id: "flow-2" };
+    rerender(<AgentWorkspacePage />);
+
+    await findSessionButton("Fresh source session");
+
+    expect(querySessionButton("Persisted session one")).toBeUndefined();
+    expect(querySessionButton("Persisted session two")).toBeUndefined();
+    await waitFor(() => {
+      expect(mockUseGetSharedWorkspaceSessions).toHaveBeenCalledWith(
+        expect.objectContaining({ sourceFlowId: "flow-2", cursor: undefined }),
+        { enabled: false, retry: false },
+      );
+    });
+  });
+
+  it("keeps Default Session first when non-default shared session pages append", async () => {
+    mockGetSharedWorkspaceSessions.mockResolvedValue(
+      buildSharedSessionsResponse(
+        [buildSharedSession("persisted-session-1", "Persisted session one")],
+        "cursor-2",
+      ),
+    );
+
+    render(<AgentWorkspacePage />);
+
+    await findSessionButton("Persisted session one");
+
+    mockGetSharedWorkspaceSessions.mockResolvedValueOnce(
+      buildSharedSessionsResponse([
+        buildSharedSession("persisted-session-2", "Persisted session two"),
+      ]),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Load more" }));
+    await findSessionButton("Persisted session two");
+
+    const sessions = screen.getAllByTestId("workspace-session-item");
+    expect(
+      within(sessions[0]).getByText("Default Session"),
+    ).toBeInTheDocument();
+  });
+
+  it("preserves a local New run shell when a shared session page appends", async () => {
+    mockGetSharedWorkspaceSessions.mockResolvedValue(
+      buildSharedSessionsResponse(
+        [buildSharedSession("persisted-session-1", "Persisted session one")],
+        "cursor-2",
+      ),
+    );
+
+    render(<AgentWorkspacePage />);
+
+    await findSessionButton("Persisted session one");
+    fireEvent.click(screen.getByRole("button", { name: "Create new run" }));
+    await findSessionButton("New run");
+
+    mockGetSharedWorkspaceSessions.mockResolvedValueOnce(
+      buildSharedSessionsResponse([
+        buildSharedSession("persisted-session-2", "Persisted session two"),
+      ]),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Load more" }));
+
+    await findSessionButton("Persisted session two");
+    expect(getSessionButton("New run")).toBeInTheDocument();
   });
 
   it("keeps shared session list 403 visitors on a local Default Session", async () => {
@@ -467,6 +1078,51 @@ describe("AgentWorkspacePage", () => {
     expect(mockNavigate).not.toHaveBeenCalled();
     expect(mockUsePostCreateOwnerPrivateWorkspaceRun).not.toHaveBeenCalled();
     expect(mockCreateOwnerPrivateWorkspaceRun).not.toHaveBeenCalled();
+  });
+
+  it("shows the local-only persistence note instead of session errors for identity-gated shared sessions", async () => {
+    mockSharedWorkspaceSessionsQueryState = {
+      error: new Error("Request failed with status code 403"),
+    };
+    mockGetSharedWorkspaceSessions.mockRejectedValueOnce({
+      response: { status: 403 },
+    });
+
+    render(<AgentWorkspacePage />);
+
+    await waitFor(() => {
+      expect(mockGetSharedWorkspaceSessions).toHaveBeenCalled();
+    });
+
+    expect(
+      await screen.findByText("Sign in to persist workspace runs."),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText("Could not load sessions"),
+    ).not.toBeInTheDocument();
+  });
+
+  it("keeps the workspace mounted and exposes non-identity shared session errors", async () => {
+    mockSharedWorkspaceSessionsQueryState = {
+      error: new Error("Shared sessions are temporarily unavailable"),
+    };
+    mockGetSharedWorkspaceSessions.mockRejectedValueOnce({
+      response: { status: 500 },
+    });
+
+    render(<AgentWorkspacePage />);
+
+    await waitFor(() => {
+      expect(mockGetSharedWorkspaceSessions).toHaveBeenCalled();
+    });
+
+    expect(screen.getByTestId("empty-workspace-session")).toBeInTheDocument();
+    expect(
+      screen.getByRole("heading", { name: "Default Session" }),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Could not load sessions")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
+    expect(mockNavigate).not.toHaveBeenCalled();
   });
 
   it("does not promote local shells after shared persistence is identity-gated", async () => {
@@ -846,7 +1502,7 @@ describe("AgentWorkspacePage", () => {
         runStatus: "RUNNING",
       },
     });
-    mockGetSharedWorkspaceSessions.mockResolvedValueOnce({
+    mockGetSharedWorkspaceSessions.mockResolvedValue({
       data: {
         items: [
           {
@@ -861,6 +1517,7 @@ describe("AgentWorkspacePage", () => {
             isDefault: false,
           },
         ],
+        nextCursor: null,
       },
     });
 
@@ -977,7 +1634,7 @@ describe("AgentWorkspacePage", () => {
   });
 
   it("renames a persisted shared session through the shared workspace API", async () => {
-    mockGetSharedWorkspaceSessions.mockResolvedValueOnce({
+    mockGetSharedWorkspaceSessions.mockResolvedValue({
       data: {
         items: [
           {
@@ -992,6 +1649,7 @@ describe("AgentWorkspacePage", () => {
             isDefault: false,
           },
         ],
+        nextCursor: null,
       },
     });
 
@@ -1028,7 +1686,7 @@ describe("AgentWorkspacePage", () => {
     mockRenameSharedWorkspaceSession.mockRejectedValueOnce(
       new Error("Rename failed"),
     );
-    mockGetSharedWorkspaceSessions.mockResolvedValueOnce({
+    mockGetSharedWorkspaceSessions.mockResolvedValue({
       data: {
         items: [
           {
@@ -1043,6 +1701,7 @@ describe("AgentWorkspacePage", () => {
             isDefault: false,
           },
         ],
+        nextCursor: null,
       },
     });
 
@@ -1079,7 +1738,7 @@ describe("AgentWorkspacePage", () => {
     mockDeleteSharedWorkspaceSession.mockRejectedValueOnce(
       new Error("Delete failed"),
     );
-    mockGetSharedWorkspaceSessions.mockResolvedValueOnce({
+    mockGetSharedWorkspaceSessions.mockResolvedValue({
       data: {
         items: [
           {
@@ -1094,6 +1753,7 @@ describe("AgentWorkspacePage", () => {
             isDefault: false,
           },
         ],
+        nextCursor: null,
       },
     });
 
@@ -1134,7 +1794,7 @@ describe("AgentWorkspacePage", () => {
   });
 
   it("deletes persisted Default Session data through the shared API while preserving the default row", async () => {
-    mockGetSharedWorkspaceSessions.mockResolvedValueOnce({
+    mockGetSharedWorkspaceSessions.mockResolvedValue({
       data: {
         items: [
           {
@@ -1149,6 +1809,7 @@ describe("AgentWorkspacePage", () => {
             isDefault: true,
           },
         ],
+        nextCursor: null,
       },
     });
 

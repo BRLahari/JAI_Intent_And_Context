@@ -71,17 +71,28 @@ describe("shared workspace hooks", () => {
 
     const query = useGetSharedWorkspaceSessions({
       sourceFlowId: "source-flow-1",
+      q: "revenue",
+      status: ["RUNNING", "FAILED"],
       limit: 10,
     });
     const result = await query.refetch();
 
     expect(mockApiGet).toHaveBeenCalledWith(
       "/api/v1/workspace/shared/flows/source-flow-1/sessions",
-      { params: { limit: 10 } },
+      {
+        params: {
+          q: "revenue",
+          status: ["RUNNING", "FAILED"],
+          limit: 10,
+        },
+      },
     );
     expect(mockApiGet).not.toHaveBeenCalledWith(
       "/api/v1/workspace/flows/source-flow-1/sessions",
       expect.anything(),
+    );
+    expect(mockApiGet.mock.calls.map(([url]) => url)).not.toContain(
+      "/api/v1/workspace/flows/source-flow-1/sessions",
     );
     expect(result).toEqual(sessions);
   });

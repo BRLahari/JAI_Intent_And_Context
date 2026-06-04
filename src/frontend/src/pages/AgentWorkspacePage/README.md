@@ -37,7 +37,28 @@ associate the visitor with a real authenticated identity.
   session operations.
 - **Authenticated sessions persist through shared workspace APIs.** Persisted
   session lists and session details come from the shared workspace session APIs
-  when the backend can resolve a real authenticated user identity.
+  when the backend can resolve a real authenticated user identity. Sidebar
+  search and status filters are sent to the shared session list as `q` and
+  `status` query params in this mode, so the server-returned sessions are the
+  source of truth. The sidebar only falls back to local filtering when shared
+  persistence is unavailable and the workspace remains ephemeral.
+- **Shared sessions page explicitly.** The shared session list stores the latest
+  server `nextCursor` and shows a compact Load more action instead of infinite
+  scroll. Cursor pages append only new persisted session ids, reset when
+  `q`/`status`/source flow changes, keep Default Session first, and preserve any
+  local New run shells while additional persisted sessions load.
+- **Sidebar session states are additive to the local shell.** The sidebar shows
+  compact loading, retry, empty-search, and local-only notes inside the list
+  region, but it does not use those notices as a replacement for a provided
+  Default Session. This keeps the stable local reset target visible while shared
+  session persistence is still loading or temporarily unavailable.
+- **AgentWorkspacePage owns the sidebar search shortcut.** While this page is
+  mounted, `⌘K` on macOS and `Ctrl K` elsewhere focus the RunSidebar search
+  input from safe page chrome only. `RunSidebar` only renders the input,
+  platform-aware hint, and forwarded `searchInputRef`; it does not register a
+  global keydown listener. The page-owned shortcut intentionally does not steal
+  focus from inputs, textareas, selects, or contenteditable regions so prompt
+  drafting and other text editing keep their native keyboard behavior.
 - **Public and `AUTO_LOGIN` visitors stay ephemeral.** Visitors without a real
   authenticated identity, including public fallback and `AUTO_LOGIN` fallback
   flows, remain local-only. When the shared session list is identity-gated with

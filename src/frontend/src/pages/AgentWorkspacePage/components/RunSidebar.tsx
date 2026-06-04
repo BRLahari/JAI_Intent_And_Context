@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useState } from "react";
+import { type Ref, useCallback, useEffect, useMemo, useState } from "react";
 import { JaiLogo } from "@/components/jai/JaiLogo";
-import { CustomProfileIcon } from "@/customization/components/custom-profile-icon";
+import CustomAccountMenu from "@/customization/components/custom-AccountMenu";
 import { DEFAULT_SIDEBAR_WIDTH, MOCK_RUN_GROUPS } from "../constants";
 import type { WorkspaceTheme } from "../theme";
 import type {
@@ -26,9 +26,18 @@ type RunSidebarProps = {
   onSelectRun?: (runId: string) => void;
   onCreateRun?: () => void;
   isCreatingRun?: boolean;
+  isLoadingSessions?: boolean;
+  hasMoreSessions?: boolean;
+  isLoadingMoreSessions?: boolean;
+  onLoadMoreSessions?: () => void;
+  sessionsError?: string | null;
+  onRetrySessions?: () => void;
+  isLocalOnly?: boolean;
+  useExternalSessionFiltering?: boolean;
   onSearchChange?: (query: string) => void;
   onFilterChange?: (filter: RunFilter) => void;
   width?: number;
+  searchInputRef?: Ref<HTMLInputElement>;
 };
 
 const FILTERS: { label: string; value: RunFilter }[] = [
@@ -62,6 +71,10 @@ const shouldIncludeByFilter = (status: RunStatus, filter: RunFilter) => {
 
 const DEFAULT_SELECTED_ID = "q3-revenue-analysis";
 
+const isMacLikePlatform = () =>
+  typeof navigator !== "undefined" &&
+  /Mac|iPhone|iPad|iPod/i.test(navigator.platform);
+
 export function RunSidebar({
   run,
   theme,
@@ -75,9 +88,18 @@ export function RunSidebar({
   onSelectRun,
   onCreateRun,
   isCreatingRun = false,
+  isLoadingSessions = false,
+  hasMoreSessions = false,
+  isLoadingMoreSessions = false,
+  onLoadMoreSessions,
+  sessionsError = null,
+  onRetrySessions,
+  isLocalOnly = false,
+  useExternalSessionFiltering = false,
   onSearchChange,
   onFilterChange,
   width,
+  searchInputRef,
 }: RunSidebarProps) {
   void run;
   const [query, setQuery] = useState("");
@@ -86,22 +108,49 @@ export function RunSidebar({
     useState(DEFAULT_SELECTED_ID);
   const [renamingSessionId, setRenamingSessionId] = useState<string>();
   const [draftSessionTitle, setDraftSessionTitle] = useState("");
+  const setSearchInputRef = useCallback(
+    (element: HTMLInputElement | null) => {
+      if (typeof searchInputRef === "function") {
+        searchInputRef(element);
+        return;
+      }
+
+      if (searchInputRef) {
+        searchInputRef.current = element;
+      }
+    },
+    [searchInputRef],
+  );
 
   const currentSelectedRunId = selectedRunId ?? internalSelectedRunId;
   const usesSessionGroups = sessionGroups !== undefined;
   const groups = runGroups ?? MOCK_RUN_GROUPS;
+  const shortcutHint = isMacLikePlatform() ? "⌘K" : "Ctrl K";
 
   const filteredSessionGroups = useMemo(() => {
+    if (useExternalSessionFiltering) {
+      return sessionGroups ?? [];
+    }
+
     const normalizedQuery = query.trim().toLowerCase();
+    const hasQuery = normalizedQuery.length > 0;
 
     return (sessionGroups ?? [])
       .map((group) => {
         const sessions = group.sessions.filter((item) => {
-          const filterMatch = shouldIncludeByFilter(item.status, activeFilter);
           const queryMatch =
-            normalizedQuery.length === 0 ||
+            !hasQuery ||
             item.title.toLowerCase().includes(normalizedQuery) ||
             item.agentName.toLowerCase().includes(normalizedQuery);
+
+          if (item.isDefault) {
+            // Default Session is a stable local shell/reset target. Keep it in
+            // local status-filtered views when the parent still provided it,
+            // but let active search hide it when the query does not match.
+            return queryMatch;
+          }
+
+          const filterMatch = shouldIncludeByFilter(item.status, activeFilter);
 
           return filterMatch && queryMatch;
         });
@@ -109,7 +158,23 @@ export function RunSidebar({
         return { ...group, sessions };
       })
       .filter((group) => group.sessions.length > 0);
-  }, [activeFilter, query, sessionGroups]);
+  }, [activeFilter, query, sessionGroups, useExternalSessionFiltering]);
+
+  const hasActiveSessionSearchOrFilter =
+    query.trim().length > 0 || activeFilter !== "all";
+  const allSessionCount = (sessionGroups ?? []).reduce(
+    (count, group) => count + group.sessions.length,
+    0,
+  );
+  const filteredSessionCount = filteredSessionGroups.reduce(
+    (count, group) => count + group.sessions.length,
+    0,
+  );
+  const hasOnlyDefaultSession =
+    allSessionCount === 1 &&
+    (sessionGroups ?? []).some((group) =>
+      group.sessions.some((session) => session.isDefault),
+    );
 
   useEffect(() => {
     if (
@@ -207,7 +272,7 @@ export function RunSidebar({
       return;
     }
 
-    // TODO: replace local search fallback when backend run search is available.
+    // Without a parent handler, RunSidebar keeps search local for ephemeral sessions.
   };
 
   const updateFilter = (filter: RunFilter) => {
@@ -218,7 +283,7 @@ export function RunSidebar({
       return;
     }
 
-    // TODO: replace local filter fallback when backend run filters are available.
+    // Without a parent handler, RunSidebar keeps status filtering local for ephemeral sessions.
   };
 
   return (
@@ -263,9 +328,11 @@ export function RunSidebar({
         >
           <input
             aria-label="Search runs, agents"
+            data-testid="run-sidebar-search-input"
             className="w-full bg-transparent text-[13px] outline-none placeholder:text-inherit"
             onChange={(event) => updateQuery(event.target.value)}
             placeholder="Search runs, agents..."
+            ref={setSearchInputRef}
             style={{ color: theme.textTertiary }}
             type="text"
             value={query}
@@ -274,7 +341,7 @@ export function RunSidebar({
             className="ml-2 rounded border px-1.5 py-0.5 text-[10px]"
             style={{ color: theme.textMuted, borderColor: theme.panelBorder }}
           >
-            ⌘K
+            {shortcutHint}
           </span>
         </div>
       </div>
@@ -313,246 +380,330 @@ export function RunSidebar({
         </div>
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto px-4 pt-4">
-        {usesSessionGroups
-          ? filteredSessionGroups.map((group) => (
-              <section key={group.label} className="mb-5">
-                <h3
-                  className="mb-2 text-[10px] font-semibold uppercase tracking-[0.08em]"
-                  style={{ color: theme.textSecondary }}
+        {usesSessionGroups ? (
+          <>
+            {isLoadingSessions ? (
+              <div
+                className="mb-3 rounded-[8px] border px-2.5 py-2 text-[12px]"
+                style={{
+                  backgroundColor: theme.surfaceMuted,
+                  borderColor: theme.panelBorder,
+                  color: theme.textSecondary,
+                }}
+              >
+                Loading sessions...
+              </div>
+            ) : null}
+            {sessionsError && !isLocalOnly ? (
+              <div
+                className="mb-3 rounded-[8px] border px-2.5 py-2 text-[12px]"
+                style={{
+                  backgroundColor: theme.surfaceMuted,
+                  borderColor: theme.panelBorder,
+                  color: theme.textSecondary,
+                }}
+              >
+                <div
+                  className="font-semibold"
+                  style={{ color: theme.textPrimary }}
                 >
-                  {group.label}
-                </h3>
-                <ul className="space-y-1.5">
-                  {group.sessions.map((item) => {
-                    const selected = selectedSessionId === item.id;
-                    const isRenaming = renamingSessionId === item.id;
-                    // Default Session is a stable reset target, so it can be cleared but not renamed.
-                    const canRename = !item.isDefault;
+                  Could not load sessions
+                </div>
+                <button
+                  className="mt-2 h-7 rounded border px-2 text-[12px] font-semibold"
+                  onClick={onRetrySessions}
+                  style={{
+                    borderColor: theme.panelBorder,
+                    color: theme.textSecondary,
+                  }}
+                  type="button"
+                >
+                  Retry
+                </button>
+              </div>
+            ) : null}
+            {!isLoadingSessions &&
+            !sessionsError &&
+            hasActiveSessionSearchOrFilter &&
+            filteredSessionCount === 0 ? (
+              <div
+                className="rounded-[8px] border px-2.5 py-2 text-[12px]"
+                style={{
+                  backgroundColor: theme.surfaceMuted,
+                  borderColor: theme.panelBorder,
+                  color: theme.textMuted,
+                }}
+              >
+                No matching sessions
+              </div>
+            ) : (
+              filteredSessionGroups.map((group) => (
+                <section key={group.label} className="mb-5">
+                  <h3
+                    className="mb-2 text-[10px] font-semibold uppercase tracking-[0.08em]"
+                    style={{ color: theme.textSecondary }}
+                  >
+                    {group.label}
+                  </h3>
+                  <ul className="space-y-1.5">
+                    {group.sessions.map((item) => {
+                      const selected = selectedSessionId === item.id;
+                      const isRenaming = renamingSessionId === item.id;
+                      // Default Session is a stable reset target, so it can be cleared but not renamed.
+                      const canRename = !item.isDefault;
 
-                    return (
-                      <li key={item.id}>
-                        <div
-                          className="flex w-full items-start gap-1 rounded-[8px] border px-2 py-2"
-                          style={{
-                            backgroundColor: selected
-                              ? theme.activePanelBg
-                              : "transparent",
-                            borderColor: selected
-                              ? theme.activePanelBorder
-                              : "transparent",
-                          }}
-                        >
-                          {isRenaming ? (
-                            <div className="flex min-w-0 flex-1 items-start gap-2 text-left">
-                              <span
-                                className="mt-[4px] h-[7px] w-[7px] shrink-0 rounded-full"
-                                style={{
-                                  backgroundColor: statusColor(
-                                    item.status,
-                                    theme,
-                                  ),
-                                }}
-                              />
-                              <span className="min-w-0 flex-1">
-                                <input
-                                  aria-label={`Session title for ${item.title}`}
-                                  data-testid="workspace-session-rename-input"
-                                  className="block h-6 w-full rounded border bg-transparent px-1 text-[13px] font-semibold outline-none"
-                                  onChange={(event) =>
-                                    setDraftSessionTitle(event.target.value)
-                                  }
-                                  onKeyDown={(event) => {
-                                    if (event.key === "Enter") {
-                                      event.preventDefault();
-                                      void submitRenameSession(item);
-                                    }
-                                    if (event.key === "Escape") {
-                                      event.preventDefault();
-                                      cancelRenameSession();
-                                    }
-                                  }}
-                                  style={{
-                                    borderColor: theme.panelBorder,
-                                    color: theme.textPrimary,
-                                  }}
-                                  type="text"
-                                  value={draftSessionTitle}
-                                  autoFocus
-                                />
-                                <span
-                                  className="block truncate text-[11px]"
-                                  style={{ color: theme.textSecondary }}
-                                >
-                                  {item.agentName} · {item.timeLabel}
-                                </span>
-                              </span>
-                            </div>
-                          ) : (
-                            <button
-                              className="flex min-w-0 flex-1 items-start gap-2 text-left"
-                              aria-current={selected ? "true" : undefined}
-                              data-run-id={item.runId}
-                              data-testid="workspace-session-item"
-                              onClick={() => selectSession(item)}
-                              type="button"
-                            >
-                              <span
-                                className="mt-[4px] h-[7px] w-[7px] shrink-0 rounded-full"
-                                style={{
-                                  backgroundColor: statusColor(
-                                    item.status,
-                                    theme,
-                                  ),
-                                }}
-                              />
-                              <span className="min-w-0 flex-1">
-                                <span
-                                  className="block truncate text-[13px] font-semibold"
-                                  style={{ color: theme.textPrimary }}
-                                >
-                                  {item.title}
-                                </span>
-                                <span
-                                  className="block truncate text-[11px]"
-                                  style={{ color: theme.textSecondary }}
-                                >
-                                  {item.agentName} · {item.timeLabel}
-                                </span>
-                              </span>
-                            </button>
-                          )}
-                          <span className="flex shrink-0 items-center gap-1">
+                      return (
+                        <li key={item.id}>
+                          <div
+                            className="flex w-full items-start gap-1 rounded-[8px] border px-2 py-2"
+                            style={{
+                              backgroundColor: selected
+                                ? theme.activePanelBg
+                                : "transparent",
+                              borderColor: selected
+                                ? theme.activePanelBorder
+                                : "transparent",
+                            }}
+                          >
                             {isRenaming ? (
-                              <>
-                                <button
-                                  aria-label={`Save session ${item.title}`}
-                                  className="h-6 w-6 rounded text-[12px]"
-                                  onClick={() => void submitRenameSession(item)}
-                                  style={{ color: theme.textSecondary }}
-                                  type="button"
-                                >
-                                  ✓
-                                </button>
-                                <button
-                                  aria-label={`Cancel rename session ${item.title}`}
-                                  className="h-6 w-6 rounded text-[12px]"
-                                  onClick={cancelRenameSession}
-                                  style={{ color: theme.textSecondary }}
-                                  type="button"
-                                >
-                                  ×
-                                </button>
-                              </>
+                              <div className="flex min-w-0 flex-1 items-start gap-2 text-left">
+                                <span
+                                  className="mt-[4px] h-[7px] w-[7px] shrink-0 rounded-full"
+                                  style={{
+                                    backgroundColor: statusColor(
+                                      item.status,
+                                      theme,
+                                    ),
+                                  }}
+                                />
+                                <span className="min-w-0 flex-1">
+                                  <input
+                                    aria-label={`Session title for ${item.title}`}
+                                    data-testid="workspace-session-rename-input"
+                                    className="block h-6 w-full rounded border bg-transparent px-1 text-[13px] font-semibold outline-none"
+                                    onChange={(event) =>
+                                      setDraftSessionTitle(event.target.value)
+                                    }
+                                    onKeyDown={(event) => {
+                                      if (event.key === "Enter") {
+                                        event.preventDefault();
+                                        void submitRenameSession(item);
+                                      }
+                                      if (event.key === "Escape") {
+                                        event.preventDefault();
+                                        cancelRenameSession();
+                                      }
+                                    }}
+                                    style={{
+                                      borderColor: theme.panelBorder,
+                                      color: theme.textPrimary,
+                                    }}
+                                    type="text"
+                                    value={draftSessionTitle}
+                                    autoFocus
+                                  />
+                                  <span
+                                    className="block truncate text-[11px]"
+                                    style={{ color: theme.textSecondary }}
+                                  >
+                                    {item.agentName} · {item.timeLabel}
+                                  </span>
+                                </span>
+                              </div>
                             ) : (
-                              <>
-                                {canRename ? (
+                              <button
+                                className="flex min-w-0 flex-1 items-start gap-2 text-left"
+                                aria-current={selected ? "true" : undefined}
+                                data-run-id={item.runId}
+                                data-testid="workspace-session-item"
+                                onClick={() => selectSession(item)}
+                                type="button"
+                              >
+                                <span
+                                  className="mt-[4px] h-[7px] w-[7px] shrink-0 rounded-full"
+                                  style={{
+                                    backgroundColor: statusColor(
+                                      item.status,
+                                      theme,
+                                    ),
+                                  }}
+                                />
+                                <span className="min-w-0 flex-1">
+                                  <span
+                                    className="block truncate text-[13px] font-semibold"
+                                    style={{ color: theme.textPrimary }}
+                                  >
+                                    {item.title}
+                                  </span>
+                                  <span
+                                    className="block truncate text-[11px]"
+                                    style={{ color: theme.textSecondary }}
+                                  >
+                                    {item.agentName} · {item.timeLabel}
+                                  </span>
+                                </span>
+                              </button>
+                            )}
+                            <span className="flex shrink-0 items-center gap-1">
+                              {isRenaming ? (
+                                <>
                                   <button
-                                    aria-label={`Rename session ${item.title}`}
+                                    aria-label={`Save session ${item.title}`}
                                     className="h-6 w-6 rounded text-[12px]"
-                                    onClick={() => startRenameSession(item)}
+                                    onClick={() =>
+                                      void submitRenameSession(item)
+                                    }
                                     style={{ color: theme.textSecondary }}
                                     type="button"
                                   >
-                                    ✎
+                                    ✓
                                   </button>
-                                ) : null}
-                                <button
-                                  aria-label={`Delete session ${item.title}`}
-                                  className="h-6 w-6 rounded text-[12px]"
-                                  onClick={() => deleteSession(item)}
-                                  style={{ color: theme.textSecondary }}
-                                  type="button"
-                                >
-                                  ×
-                                </button>
-                              </>
-                            )}
-                          </span>
-                        </div>
-                      </li>
-                    );
-                  })}
-                </ul>
-              </section>
-            ))
-          : filteredGroups.map((group) => (
-              <section key={group.label} className="mb-5">
-                <h3
-                  className="mb-2 text-[10px] font-semibold uppercase tracking-[0.08em]"
-                  style={{ color: theme.textSecondary }}
-                >
-                  {group.label}
-                </h3>
-                <ul className="space-y-1.5">
-                  {group.runs.map((item: RunListItem) => {
-                    const selected = currentSelectedRunId === item.id;
+                                  <button
+                                    aria-label={`Cancel rename session ${item.title}`}
+                                    className="h-6 w-6 rounded text-[12px]"
+                                    onClick={cancelRenameSession}
+                                    style={{ color: theme.textSecondary }}
+                                    type="button"
+                                  >
+                                    ×
+                                  </button>
+                                </>
+                              ) : (
+                                <>
+                                  {canRename ? (
+                                    <button
+                                      aria-label={`Rename session ${item.title}`}
+                                      className="h-6 w-6 rounded text-[12px]"
+                                      onClick={() => startRenameSession(item)}
+                                      style={{ color: theme.textSecondary }}
+                                      type="button"
+                                    >
+                                      ✎
+                                    </button>
+                                  ) : null}
+                                  <button
+                                    aria-label={`Delete session ${item.title}`}
+                                    className="h-6 w-6 rounded text-[12px]"
+                                    onClick={() => deleteSession(item)}
+                                    style={{ color: theme.textSecondary }}
+                                    type="button"
+                                  >
+                                    ×
+                                  </button>
+                                </>
+                              )}
+                            </span>
+                          </div>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </section>
+              ))
+            )}
+            {hasMoreSessions && !sessionsError ? (
+              <button
+                className="mt-2 h-8 w-full rounded border px-2 text-[12px] font-semibold"
+                disabled={isLoadingMoreSessions}
+                onClick={() => void onLoadMoreSessions?.()}
+                style={{
+                  borderColor: theme.panelBorder,
+                  color: theme.textSecondary,
+                  opacity: isLoadingMoreSessions ? 0.72 : 1,
+                }}
+                type="button"
+              >
+                {isLoadingMoreSessions ? "Loading more..." : "Load more"}
+              </button>
+            ) : null}
+            {hasOnlyDefaultSession && !hasActiveSessionSearchOrFilter ? (
+              <div
+                className="mt-2 rounded-[8px] border px-2.5 py-2 text-[12px]"
+                style={{
+                  backgroundColor: theme.surfaceMuted,
+                  borderColor: theme.panelBorder,
+                  color: theme.textMuted,
+                }}
+              >
+                Start a run to see it here.
+              </div>
+            ) : null}
+            {isLocalOnly ? (
+              <div
+                className="mt-2 rounded-[8px] border px-2.5 py-2 text-[12px]"
+                style={{
+                  backgroundColor: theme.surfaceMuted,
+                  borderColor: theme.panelBorder,
+                  color: theme.textMuted,
+                }}
+              >
+                Sign in to persist workspace runs.
+              </div>
+            ) : null}
+          </>
+        ) : (
+          filteredGroups.map((group) => (
+            <section key={group.label} className="mb-5">
+              <h3
+                className="mb-2 text-[10px] font-semibold uppercase tracking-[0.08em]"
+                style={{ color: theme.textSecondary }}
+              >
+                {group.label}
+              </h3>
+              <ul className="space-y-1.5">
+                {group.runs.map((item: RunListItem) => {
+                  const selected = currentSelectedRunId === item.id;
 
-                    return (
-                      <li key={item.id}>
-                        <button
-                          className="flex w-full items-start gap-2 rounded-[8px] border px-2 py-2 text-left"
-                          aria-current={selected ? "true" : undefined}
-                          onClick={() => selectRun(item.id)}
+                  return (
+                    <li key={item.id}>
+                      <button
+                        className="flex w-full items-start gap-2 rounded-[8px] border px-2 py-2 text-left"
+                        aria-current={selected ? "true" : undefined}
+                        onClick={() => selectRun(item.id)}
+                        style={{
+                          backgroundColor: selected
+                            ? theme.activePanelBg
+                            : "transparent",
+                          borderColor: selected
+                            ? theme.activePanelBorder
+                            : "transparent",
+                        }}
+                        type="button"
+                      >
+                        <span
+                          className="mt-[4px] h-[7px] w-[7px] shrink-0 rounded-full"
                           style={{
-                            backgroundColor: selected
-                              ? theme.activePanelBg
-                              : "transparent",
-                            borderColor: selected
-                              ? theme.activePanelBorder
-                              : "transparent",
+                            backgroundColor: statusColor(item.status, theme),
                           }}
-                          type="button"
-                        >
+                        />
+                        <span className="min-w-0">
                           <span
-                            className="mt-[4px] h-[7px] w-[7px] shrink-0 rounded-full"
-                            style={{
-                              backgroundColor: statusColor(item.status, theme),
-                            }}
-                          />
-                          <span className="min-w-0">
-                            <span
-                              className="block truncate text-[13px] font-semibold"
-                              style={{ color: theme.textPrimary }}
-                            >
-                              {item.title}
-                            </span>
-                            <span
-                              className="block truncate text-[11px]"
-                              style={{ color: theme.textSecondary }}
-                            >
-                              {item.agentName} · {item.timeLabel}
-                            </span>
+                            className="block truncate text-[13px] font-semibold"
+                            style={{ color: theme.textPrimary }}
+                          >
+                            {item.title}
                           </span>
-                        </button>
-                      </li>
-                    );
-                  })}
-                </ul>
-              </section>
-            ))}
+                          <span
+                            className="block truncate text-[11px]"
+                            style={{ color: theme.textSecondary }}
+                          >
+                            {item.agentName} · {item.timeLabel}
+                          </span>
+                        </span>
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            </section>
+          ))
+        )}
       </div>
       <div
-        className="flex h-[56px] items-center gap-2 border-t px-4"
+        className="flex h-[56px] items-center justify-end border-t px-4"
         style={{ borderColor: theme.panelBorder }}
       >
-        <CustomProfileIcon className="h-8 w-8 rounded-full object-cover" />
-        <div>
-          <p
-            className="text-[12px] font-semibold"
-            style={{ color: theme.textPrimary }}
-          >
-            Priya Menon
-          </p>
-          <p className="text-[11px]" style={{ color: theme.textSecondary }}>
-            acme · analyst
-          </p>
-        </div>
-        <span
-          className="ml-auto text-lg leading-none"
-          style={{ color: theme.textTertiary }}
-        >
-          ···
-        </span>
+        <CustomAccountMenu />
       </div>
     </aside>
   );

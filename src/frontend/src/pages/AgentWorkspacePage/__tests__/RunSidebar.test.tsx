@@ -12,6 +12,58 @@ jest.mock("@/components/jai/JaiLogo", () => ({
   ),
 }));
 
+const mockNavigatorPlatform = (platform: string) => {
+  const originalDescriptor = Object.getOwnPropertyDescriptor(
+    window.navigator,
+    "platform",
+  );
+
+  Object.defineProperty(window.navigator, "platform", {
+    configurable: true,
+    value: platform,
+  });
+
+  return () => {
+    if (originalDescriptor) {
+      Object.defineProperty(window.navigator, "platform", originalDescriptor);
+      return;
+    }
+
+    delete (window.navigator as unknown as { platform?: string }).platform;
+  };
+};
+
+jest.mock("@/customization/components/custom-AccountMenu", () => {
+  const React = require("react");
+
+  function MockCustomAccountMenu() {
+    const [open, setOpen] = React.useState(false);
+
+    return (
+      <div>
+        <button
+          data-testid="user_menu_button"
+          onClick={() => setOpen((current: boolean) => !current)}
+          type="button"
+        >
+          <span data-testid="user-profile-settings">Profile</span>
+        </button>
+        {open ? (
+          <button data-testid="menu_settings_button" type="button">
+            Settings
+          </button>
+        ) : null}
+      </div>
+    );
+  }
+
+  return {
+    __esModule: true,
+    CustomAccountMenu: MockCustomAccountMenu,
+    default: MockCustomAccountMenu,
+  };
+});
+
 describe("RunSidebar", () => {
   it("renders full-row logo size and full-width new run button", () => {
     render(
@@ -23,6 +75,94 @@ describe("RunSidebar", () => {
     );
     const filters = screen.getByTestId("run-sidebar-filters");
     expect(within(filters).getAllByRole("tab")).toHaveLength(4);
+  });
+
+  it("uses the shared account menu instead of hard-coded identity text", () => {
+    render(
+      <RunSidebar run={MOCK_AGENT_WORKSPACE_RUN} theme={workspaceLightTheme} />,
+    );
+
+    expect(screen.queryByText("Priya Menon")).not.toBeInTheDocument();
+    expect(screen.queryByText("acme · analyst")).not.toBeInTheDocument();
+    expect(screen.getByTestId("user_menu_button")).toBeInTheDocument();
+    expect(screen.getByTestId("user-profile-settings")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId("user_menu_button"));
+
+    expect(screen.getByTestId("menu_settings_button")).toBeInTheDocument();
+  });
+
+  it("shows the macOS preferred shortcut hint", () => {
+    const restorePlatform = mockNavigatorPlatform("MacIntel");
+
+    try {
+      render(
+        <RunSidebar
+          run={MOCK_AGENT_WORKSPACE_RUN}
+          theme={workspaceLightTheme}
+        />,
+      );
+
+      expect(screen.getByText("⌘K")).toBeInTheDocument();
+      expect(screen.queryByText("Ctrl K")).not.toBeInTheDocument();
+    } finally {
+      restorePlatform();
+    }
+  });
+
+  it("shows the non-macOS preferred shortcut hint", () => {
+    const restorePlatform = mockNavigatorPlatform("Win32");
+
+    try {
+      render(
+        <RunSidebar
+          run={MOCK_AGENT_WORKSPACE_RUN}
+          theme={workspaceLightTheme}
+        />,
+      );
+
+      expect(screen.getByText("Ctrl K")).toBeInTheDocument();
+      expect(screen.queryByText("⌘K")).not.toBeInTheDocument();
+    } finally {
+      restorePlatform();
+    }
+  });
+
+  it("forwards searchInputRef to the actual search input", () => {
+    const searchInputRef = React.createRef<HTMLInputElement>();
+
+    render(
+      <RunSidebar
+        run={MOCK_AGENT_WORKSPACE_RUN}
+        theme={workspaceLightTheme}
+        searchInputRef={searchInputRef}
+      />,
+    );
+
+    expect(searchInputRef.current).toBe(
+      screen.getByRole("textbox", { name: "Search runs, agents" }),
+    );
+  });
+
+  it("does not register a window keydown shortcut listener", () => {
+    const addEventListenerSpy = jest.spyOn(window, "addEventListener");
+
+    try {
+      render(
+        <RunSidebar
+          run={MOCK_AGENT_WORKSPACE_RUN}
+          theme={workspaceLightTheme}
+        />,
+      );
+
+      expect(
+        addEventListenerSpy.mock.calls.some(
+          ([eventName]) => eventName === "keydown",
+        ),
+      ).toBe(false);
+    } finally {
+      addEventListenerSpy.mockRestore();
+    }
   });
 
   it("search input and filter behavior remain functional", () => {
@@ -40,6 +180,148 @@ describe("RunSidebar", () => {
     expect(
       screen.queryByText("Customer escalation #4821"),
     ).not.toBeInTheDocument();
+  });
+
+  it("filters local-only session groups by search and status without parent handlers", () => {
+    render(
+      <RunSidebar
+        run={MOCK_AGENT_WORKSPACE_RUN}
+        theme={workspaceLightTheme}
+        sessionGroups={[
+          {
+            label: "TODAY",
+            sessions: [
+              {
+                id: "running-session",
+                title: "Revenue analysis",
+                agentName: "revenue_agent",
+                status: "RUNNING",
+                timeLabel: "now",
+              },
+              {
+                id: "pending-session",
+                title: "Invoice review",
+                agentName: "invoice_agent",
+                status: "PENDING",
+                timeLabel: "1m",
+              },
+              {
+                id: "blocked-session",
+                title: "Compliance approval",
+                agentName: "compliance_agent",
+                status: "BLOCKED",
+                timeLabel: "2m",
+              },
+              {
+                id: "failed-session",
+                title: "Customer escalation",
+                agentName: "support_agent",
+                status: "FAILED",
+                timeLabel: "3m",
+              },
+            ],
+          },
+        ]}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("tab", { name: "Active" }));
+    expect(screen.getByText("Revenue analysis")).toBeInTheDocument();
+    expect(screen.queryByText("Invoice review")).not.toBeInTheDocument();
+    expect(screen.queryByText("Compliance approval")).not.toBeInTheDocument();
+    expect(screen.queryByText("Customer escalation")).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("tab", { name: "Pending" }));
+    expect(screen.queryByText("Revenue analysis")).not.toBeInTheDocument();
+    expect(screen.getByText("Invoice review")).toBeInTheDocument();
+    expect(screen.getByText("Compliance approval")).toBeInTheDocument();
+    expect(screen.queryByText("Customer escalation")).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("tab", { name: "Failed" }));
+    expect(screen.queryByText("Revenue analysis")).not.toBeInTheDocument();
+    expect(screen.queryByText("Invoice review")).not.toBeInTheDocument();
+    expect(screen.queryByText("Compliance approval")).not.toBeInTheDocument();
+    expect(screen.getByText("Customer escalation")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("tab", { name: "All" }));
+    expect(screen.getByText("Revenue analysis")).toBeInTheDocument();
+    expect(screen.getByText("Invoice review")).toBeInTheDocument();
+    expect(screen.getByText("Compliance approval")).toBeInTheDocument();
+    expect(screen.getByText("Customer escalation")).toBeInTheDocument();
+
+    fireEvent.change(
+      screen.getByRole("textbox", { name: "Search runs, agents" }),
+      { target: { value: "invoice" } },
+    );
+    expect(screen.queryByText("Revenue analysis")).not.toBeInTheDocument();
+    expect(screen.getByText("Invoice review")).toBeInTheDocument();
+    expect(screen.queryByText("Compliance approval")).not.toBeInTheDocument();
+    expect(screen.queryByText("Customer escalation")).not.toBeInTheDocument();
+  });
+
+  it("shows Load more for paginated session groups and calls the load callback", () => {
+    const onLoadMoreSessions = jest.fn();
+
+    render(
+      <RunSidebar
+        run={MOCK_AGENT_WORKSPACE_RUN}
+        theme={workspaceLightTheme}
+        sessionGroups={[
+          {
+            label: "TODAY",
+            sessions: [
+              {
+                id: "shared-session-1",
+                title: "Shared session one",
+                agentName: "revenue_agent",
+                status: "RUNNING",
+                timeLabel: "now",
+              },
+            ],
+          },
+        ]}
+        hasMoreSessions
+        onLoadMoreSessions={onLoadMoreSessions}
+      />,
+    );
+
+    const loadMoreButton = screen.getByRole("button", { name: "Load more" });
+    expect(loadMoreButton).toBeInTheDocument();
+
+    fireEvent.click(loadMoreButton);
+
+    expect(onLoadMoreSessions).toHaveBeenCalledTimes(1);
+  });
+
+  it("disables Load more while additional sessions are loading", () => {
+    render(
+      <RunSidebar
+        run={MOCK_AGENT_WORKSPACE_RUN}
+        theme={workspaceLightTheme}
+        sessionGroups={[
+          {
+            label: "TODAY",
+            sessions: [
+              {
+                id: "shared-session-1",
+                title: "Shared session one",
+                agentName: "revenue_agent",
+                status: "RUNNING",
+                timeLabel: "now",
+              },
+            ],
+          },
+        ]}
+        hasMoreSessions
+        isLoadingMoreSessions
+        onLoadMoreSessions={jest.fn()}
+      />,
+    );
+
+    const loadMoreButton = screen.getByRole("button", {
+      name: "Loading more...",
+    });
+    expect(loadMoreButton).toBeDisabled();
   });
 
   it("selects local sessions without invoking run selection when no run is bound", () => {
@@ -272,5 +554,370 @@ describe("RunSidebar", () => {
     );
 
     expect(onDeleteSession).toHaveBeenCalledWith("local-session-1");
+  });
+
+  it("renders a load more button after sessions and invokes the callback", () => {
+    const onLoadMoreSessions = jest.fn();
+
+    render(
+      <RunSidebar
+        run={MOCK_AGENT_WORKSPACE_RUN}
+        theme={workspaceLightTheme}
+        sessionGroups={[
+          {
+            label: "TODAY",
+            sessions: [
+              {
+                id: "local-session-1",
+                title: "Local shell",
+                agentName: "finance_agent",
+                status: "PENDING",
+                timeLabel: "now",
+                isLocalShell: true,
+              },
+            ],
+          },
+        ]}
+        hasMoreSessions
+        onLoadMoreSessions={onLoadMoreSessions}
+      />,
+    );
+
+    const sessionList = screen.getByRole("list");
+    const loadMoreButton = screen.getByRole("button", { name: "Load more" });
+
+    expect(loadMoreButton).toBeVisible();
+    expect(sessionList.compareDocumentPosition(loadMoreButton)).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING,
+    );
+
+    fireEvent.click(loadMoreButton);
+
+    expect(onLoadMoreSessions).toHaveBeenCalledTimes(1);
+  });
+
+  it("disables load more while more sessions are loading", () => {
+    const onLoadMoreSessions = jest.fn();
+
+    render(
+      <RunSidebar
+        run={MOCK_AGENT_WORKSPACE_RUN}
+        theme={workspaceLightTheme}
+        sessionGroups={[
+          {
+            label: "TODAY",
+            sessions: [
+              {
+                id: "local-session-1",
+                title: "Local shell",
+                agentName: "finance_agent",
+                status: "PENDING",
+                timeLabel: "now",
+                isLocalShell: true,
+              },
+            ],
+          },
+        ]}
+        hasMoreSessions
+        isLoadingMoreSessions
+        onLoadMoreSessions={onLoadMoreSessions}
+      />,
+    );
+
+    const loadMoreButton = screen.getByRole("button", {
+      name: "Loading more...",
+    });
+
+    expect(loadMoreButton).toBeDisabled();
+    expect(loadMoreButton).toBeVisible();
+
+    fireEvent.click(loadMoreButton);
+
+    expect(onLoadMoreSessions).not.toHaveBeenCalled();
+  });
+
+  it("does not render load more when there are no additional sessions", () => {
+    render(
+      <RunSidebar
+        run={MOCK_AGENT_WORKSPACE_RUN}
+        theme={workspaceLightTheme}
+        sessionGroups={[
+          {
+            label: "TODAY",
+            sessions: [
+              {
+                id: "local-session-1",
+                title: "Local shell",
+                agentName: "finance_agent",
+                status: "PENDING",
+                timeLabel: "now",
+                isLocalShell: true,
+              },
+            ],
+          },
+        ]}
+      />,
+    );
+
+    expect(
+      screen.queryByRole("button", { name: "Load more" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("shows compact loading state for workspace sessions", () => {
+    render(
+      <RunSidebar
+        run={MOCK_AGENT_WORKSPACE_RUN}
+        theme={workspaceLightTheme}
+        sessionGroups={[]}
+        isLoadingSessions
+      />,
+    );
+
+    expect(screen.getByText("Loading sessions...")).toBeInTheDocument();
+  });
+
+  it("shows compact session error with retry when persistence is available", () => {
+    const onRetrySessions = jest.fn();
+
+    render(
+      <RunSidebar
+        run={MOCK_AGENT_WORKSPACE_RUN}
+        theme={workspaceLightTheme}
+        sessionGroups={[]}
+        sessionsError="Request failed"
+        onRetrySessions={onRetrySessions}
+      />,
+    );
+
+    expect(screen.getByText("Could not load sessions")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+
+    expect(onRetrySessions).toHaveBeenCalledTimes(1);
+  });
+
+  it("suppresses session error copy and prompts sign-in in local-only mode", () => {
+    render(
+      <RunSidebar
+        run={MOCK_AGENT_WORKSPACE_RUN}
+        theme={workspaceLightTheme}
+        sessionGroups={[]}
+        sessionsError="Unable to load"
+        isLocalOnly
+      />,
+    );
+
+    expect(
+      screen.queryByText("Could not load sessions"),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getByText(/Sign in to persist workspace runs/),
+    ).toBeInTheDocument();
+  });
+
+  it("shows no matching sessions when search filters out all session rows", () => {
+    render(
+      <RunSidebar
+        run={MOCK_AGENT_WORKSPACE_RUN}
+        theme={workspaceLightTheme}
+        sessionGroups={[
+          {
+            label: "TODAY",
+            sessions: [
+              {
+                id: "local-session-1",
+                title: "Local shell",
+                agentName: "finance_agent",
+                status: "PENDING",
+                timeLabel: "now",
+                isLocalShell: true,
+              },
+            ],
+          },
+        ]}
+      />,
+    );
+
+    fireEvent.change(
+      screen.getByRole("textbox", { name: "Search runs, agents" }),
+      {
+        target: { value: "missing" },
+      },
+    );
+
+    expect(screen.getByText("No matching sessions")).toBeInTheDocument();
+  });
+
+  it("keeps Default Session first when local failed filter excludes its pending status", () => {
+    render(
+      <RunSidebar
+        run={MOCK_AGENT_WORKSPACE_RUN}
+        theme={workspaceLightTheme}
+        sessionGroups={[
+          {
+            label: "TODAY",
+            sessions: [
+              {
+                id: "default-workspace-session",
+                title: "Default Session",
+                agentName: "finance_agent",
+                status: "PENDING",
+                timeLabel: "now",
+                isLocalShell: true,
+                isDefault: true,
+              },
+              {
+                id: "failed-workspace-session",
+                title: "Failed workspace session",
+                agentName: "ops_agent",
+                status: "FAILED",
+                timeLabel: "1m ago",
+                isLocalShell: false,
+              },
+            ],
+          },
+        ]}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("tab", { name: "Failed" }));
+
+    const sessionItems = screen.getAllByTestId("workspace-session-item");
+    expect(sessionItems).toHaveLength(2);
+    expect(sessionItems[0]).toHaveTextContent("Default Session");
+    expect(sessionItems[1]).toHaveTextContent("Failed workspace session");
+    expect(screen.queryByText("No matching sessions")).not.toBeInTheDocument();
+  });
+
+  it("shows no matching sessions when search does not match the Default Session", () => {
+    render(
+      <RunSidebar
+        run={MOCK_AGENT_WORKSPACE_RUN}
+        theme={workspaceLightTheme}
+        sessionGroups={[
+          {
+            label: "TODAY",
+            sessions: [
+              {
+                id: "default-workspace-session",
+                title: "Default Session",
+                agentName: "finance_agent",
+                status: "PENDING",
+                timeLabel: "now",
+                isLocalShell: true,
+                isDefault: true,
+              },
+            ],
+          },
+        ]}
+      />,
+    );
+
+    fireEvent.change(
+      screen.getByRole("textbox", { name: "Search runs, agents" }),
+      {
+        target: { value: "invoice" },
+      },
+    );
+
+    expect(screen.getByText("No matching sessions")).toBeInTheDocument();
+    expect(
+      screen.queryByTestId("workspace-session-item"),
+    ).not.toBeInTheDocument();
+  });
+
+  it("keeps Default Session visible and adds an empty note when it is the only session", () => {
+    render(
+      <RunSidebar
+        run={MOCK_AGENT_WORKSPACE_RUN}
+        theme={workspaceLightTheme}
+        sessionGroups={[
+          {
+            label: "TODAY",
+            sessions: [
+              {
+                id: "default-workspace-session",
+                title: "Default Session",
+                agentName: "finance_agent",
+                status: "PENDING",
+                timeLabel: "now",
+                isLocalShell: true,
+                isDefault: true,
+              },
+            ],
+          },
+        ]}
+        selectedSessionId="default-workspace-session"
+      />,
+    );
+
+    expect(screen.getByTestId("workspace-session-item")).toHaveTextContent(
+      "Default Session",
+    );
+    expect(screen.getByText("Start a run to see it here.")).toBeInTheDocument();
+  });
+  it("keeps the default session visible while loading shared sessions", () => {
+    render(
+      <RunSidebar
+        run={MOCK_AGENT_WORKSPACE_RUN}
+        theme={workspaceLightTheme}
+        sessionGroups={[
+          {
+            label: "TODAY",
+            sessions: [
+              {
+                id: "default-workspace-session",
+                title: "Default Session",
+                agentName: "finance_agent",
+                status: "PENDING",
+                timeLabel: "now",
+                isLocalShell: true,
+                isDefault: true,
+              },
+            ],
+          },
+        ]}
+        selectedSessionId="default-workspace-session"
+        isLoadingSessions
+      />,
+    );
+
+    expect(screen.getByText("Loading sessions...")).toBeInTheDocument();
+    expect(screen.getByTestId("workspace-session-item")).toHaveTextContent(
+      "Default Session",
+    );
+  });
+
+  it("keeps the default session visible when shared session loading fails", () => {
+    render(
+      <RunSidebar
+        run={MOCK_AGENT_WORKSPACE_RUN}
+        theme={workspaceLightTheme}
+        sessionGroups={[
+          {
+            label: "TODAY",
+            sessions: [
+              {
+                id: "default-workspace-session",
+                title: "Default Session",
+                agentName: "finance_agent",
+                status: "PENDING",
+                timeLabel: "now",
+                isLocalShell: true,
+                isDefault: true,
+              },
+            ],
+          },
+        ]}
+        selectedSessionId="default-workspace-session"
+        sessionsError="Request failed"
+      />,
+    );
+
+    expect(screen.getByText("Could not load sessions")).toBeInTheDocument();
+    expect(screen.getByTestId("workspace-session-item")).toHaveTextContent(
+      "Default Session",
+    );
   });
 });

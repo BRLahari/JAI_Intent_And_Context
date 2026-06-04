@@ -62,15 +62,7 @@ The current `AgentWorkspacePage` UI uses shared/public workspace identity only. 
 
 #### Session list
 
-Owner/private mode keeps using the real owned flow id when a future private workspace UI is added:
-
-```ts
-await api.get(`/api/v1/workspace/flows/${flowId}/sessions`, {
-  params: { limit: 20, status: ["RUNNING"] },
-});
-```
-
-Shared/public mode uses the source flow id from the URL and lets the backend derive the virtual namespace:
+`AgentWorkspacePage` is public/shared-only. Shared/public mode uses the source flow id from the URL and lets the backend derive the virtual namespace:
 
 ```ts
 await api.get(`/api/v1/workspace/shared/flows/${sourceFlowId}/sessions`, {
@@ -78,7 +70,15 @@ await api.get(`/api/v1/workspace/shared/flows/${sourceFlowId}/sessions`, {
 });
 ```
 
-The shared query cache key should be keyed by `sourceFlowId`, filters, and authenticated-user context when available; it must not be keyed by a virtual flow id from a previous response.
+**Search runs and agents:** the `RunSidebar` search field calls the shared workspace session list endpoint server-side when shared persistence is available:
+
+```http
+GET /api/v1/workspace/shared/flows/{source_flow_id}/sessions?q=...
+```
+
+Status filters are sent on the same endpoint with `status` query params, for example `GET /api/v1/workspace/shared/flows/{source_flow_id}/sessions?q=agent&status=RUNNING&status=BLOCKED`. Local filtering remains only as a fallback for local-only or ephemeral sessions when shared persistence is unavailable or not being used.
+
+The shared query cache key should be keyed by `sourceFlowId`, filters, search text, and authenticated-user context when available; it must not be keyed by a virtual flow id from a previous response.
 
 #### First-run creation and binding
 
@@ -144,10 +144,11 @@ Deleting Default Session keeps the stable Default Session row locally in both mo
 - Full-height sidebar remains the first column in the workspace row.
 - Top branding block now lives in the sidebar and includes JAI logo + "Agentic Workspace" product label.
 - "New run" action sits directly below branding.
-- Search input remains local-state driven.
+- Search uses parent-wired server-side search/filter through the shared workspace session API for shared/public persisted sessions; local-only or ephemeral sessions keep local filtering as the fallback.
 - Filter row is single-line, with overflow fallback.
 - Run list remains scrollable (`min-h-0 flex-1 overflow-y-auto`).
-- User profile remains pinned at the bottom with a top border.
+- Bottom profile remains pinned at the bottom with a top border and renders the existing `CustomAccountMenu`. It shows only the account/profile icon menu trigger, must not hard-code user name, tenant, or role text, requires no workspace-specific API, and receives menu contents from the existing auth/account menu behavior.
+- Loading, empty, error/retry, local-only, and cursor `Load more` states are supported by sidebar props: `isLoadingSessions`, `sessionsError`, `isLocalOnly`, `hasMoreSessions`, `isLoadingMoreSessions`, and `onLoadMoreSessions`.
 
 ### Width decision
 - Sidebar width changed from `w-[265px]` to `w-[288px]`.
@@ -178,7 +179,7 @@ Deleting Default Session keeps the stable Default Session row locally in both mo
 ### Header hierarchy refinement
 - `WorkspaceTopBar` remains the run-context/control strip and no longer reserves logo space.
 - `RunHeader` was compacted to a tighter height (`48px`) with preserved actions (Branch, Export, menu).
-- `WorkspaceTabs` remains directly below `RunHeader` and the layout no longer introduces any extra empty separator row between header/tabs/content.
+- `WorkspaceTabs` has been reconnected in `RunMainPanel` directly below `RunHeader`, and the layout no longer introduces any extra empty separator row between header/tabs/content.
 
 ### Unwanted bar root cause and fix
 - The visual noise came from stacked header/tabs density and spacing, not a separate functional row.
@@ -193,10 +194,14 @@ Deleting Default Session keeps the stable Default Session row locally in both mo
 - Top-bar pills were increased from 10px text to 11px for readability; icon action buttons were increased from 24px to 28px hit size.
 
 ### Tab synchronization model
-- `activeTab` is now owned by `AgentWorkspacePage`.
-- `RunMainPanel` and `RunInspectorPanel` both consume the same controlled `activeTab` and `onTabChange`.
+- `activeTab` remains owned by `AgentWorkspacePage`.
+- `AgentWorkspacePage` passes the same controlled `activeTab` and `onTabChange` to both `RunMainPanel` and `RunInspectorPanel`.
 - `RunInspectorPanel` local fallback tab state was removed to avoid uncontrolled divergence.
 - Clicking tabs in either main or inspector updates the same state source.
+
+### Main panel tab content
+- `overview` renders `ConversationThread`.
+- `guardrails`, `evidence`, `trace`, `memory`, and `ops` render placeholder panels until dedicated center-panel content is implemented.
 
 ### Tests added
 - Added `src/frontend/src/pages/AgentWorkspacePage/__tests__/workspace-layout.test.tsx` to cover:
@@ -351,6 +356,7 @@ Deleting Default Session keeps the stable Default Session row locally in both mo
 - Filter controls expose selected state with `role="tab"` + `aria-selected` (and keep `aria-pressed`).
 - Main and inspector tabs expose selected state with `role="tab"` + `aria-selected`.
 - Prompt composer submit shortcut supports both Ctrl+Enter and Cmd+Enter.
+- `AgentWorkspacePage` owns the global Cmd/Ctrl+K keydown listener that focuses the `RunSidebar` search input. `RunSidebar` stays presentational/controlled for this shortcut: it renders the search input, renders the platform-aware hint (`⌘K` on macOS-like platforms, `Ctrl K` otherwise), and forwards `searchInputRef`; it must not register a global `window` keydown listener.
 
 ### Final test plan and commands run
 - `cd src/frontend && npm run check-format` (fails due unrelated repository-wide Biome diagnostics).
