@@ -908,6 +908,20 @@ export default function AgentWorkspacePage() {
     let mounted = true;
     const requestId = requestRef.current + 1;
     requestRef.current = requestId;
+
+    // A new source flow owns a distinct session namespace. Clear the previous
+    // persisted cursor pages and local shells before seeding this flow's Default
+    // Session so pagination never leaks sessions between shared workspace URLs.
+    setPersistedWorkspaceSessions([]);
+    setNextCursor(null);
+    setIsLoadingMoreSessions(false);
+    pendingPromotionSessionIdsRef.current.clear();
+    loadedRunDetailIdsRef.current.clear();
+    setWorkspaceRunsById({});
+    setWorkspaceSessions([]);
+    setSelectedSessionId(undefined);
+    setSelectedRunId(undefined);
+
     const initializeWorkspace = async () => {
       setIsLoading(true);
       setSharedPersistenceMode("unknown");

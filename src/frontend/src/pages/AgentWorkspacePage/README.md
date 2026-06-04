@@ -42,6 +42,11 @@ associate the visitor with a real authenticated identity.
   `status` query params in this mode, so the server-returned sessions are the
   source of truth. The sidebar only falls back to local filtering when shared
   persistence is unavailable and the workspace remains ephemeral.
+- **Shared sessions page explicitly.** The shared session list stores the latest
+  server `nextCursor` and shows a compact Load more action instead of infinite
+  scroll. Cursor pages append only new persisted session ids, reset when
+  `q`/`status`/source flow changes, keep Default Session first, and preserve any
+  local New run shells while additional persisted sessions load.
 - **Sidebar session states are additive to the local shell.** The sidebar shows
   compact loading, retry, empty-search, and local-only notes inside the list
   region, but it does not use those notices as a replacement for a provided
