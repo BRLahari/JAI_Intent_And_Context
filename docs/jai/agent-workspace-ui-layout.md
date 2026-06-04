@@ -241,10 +241,12 @@ Deleting Default Session keeps the stable Default Session row locally in both mo
   - `tool-choice-layout-main`
   - `tool-choice-layout-compact`
 
-### Runtime conversation data strategy
-- `ConversationThread` renders backend workspace run messages as the runtime conversation timeline.
-- Result-specific demo content belongs in test/story fixtures instead of `AgentWorkspaceRun` production data.
-- Empty runs fall back to the planning card when plan/tool-choice data is present.
+### Conversation transcript data strategy
+- `ConversationThread` is driven by `GET /api/v1/workspace/runs/{run_id}/messages`.
+- `WorkspaceRunMessageListResponse.items` is the chat timeline source of truth.
+- Event-derived updates may remain optimistic/transient until the messages query refetches.
+- `run.events` are for audit/trace/debug, not the primary chat transcript.
+- Empty messages can display planning/context cards from `run.plan` and `run.toolChoices`.
 
 ### Prompt composer layout
 - `WorkspacePromptInput` now uses a centered inner wrapper matching conversation max-width (`max-w-[760px]`).
@@ -258,7 +260,7 @@ Deleting Default Session keeps the stable Default Session row locally in both mo
 
 ### Tests added
 - Added `src/frontend/src/pages/AgentWorkspacePage/__tests__/conversation-components.test.tsx` covering:
-  - ConversationThread core message rendering, planning cards, result section, centered wrapper,
+  - ConversationThread core message rendering, planning/context fallback cards, centered wrapper,
   - StepListCard status markers and long labels,
   - ToolChoiceCard compact/non-compact layout modes + selected summary/score rendering,
   - WorkspacePromptInput controls, typing, shortcut submit, callbacks, centered wrapper.
