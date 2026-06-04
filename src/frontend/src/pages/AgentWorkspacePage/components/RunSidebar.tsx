@@ -213,7 +213,7 @@ export function RunSidebar({
       return;
     }
 
-    // TODO: replace local search fallback when backend run search is available.
+    // Without a parent handler, RunSidebar keeps search local for ephemeral sessions.
   };
 
   const updateFilter = (filter: RunFilter) => {
@@ -224,7 +224,7 @@ export function RunSidebar({
       return;
     }
 
-    // TODO: replace local filter fallback when backend run filters are available.
+    // Without a parent handler, RunSidebar keeps status filtering local for ephemeral sessions.
   };
 
   return (
