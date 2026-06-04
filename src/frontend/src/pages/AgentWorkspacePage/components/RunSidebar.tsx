@@ -1,4 +1,11 @@
-import { type Ref, useEffect, useMemo, useState } from "react";
+import {
+  type Ref,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { JaiLogo } from "@/components/jai/JaiLogo";
 import CustomAccountMenu from "@/customization/components/custom-AccountMenu";
 import { DEFAULT_SIDEBAR_WIDTH, MOCK_RUN_GROUPS } from "../constants";
@@ -108,6 +115,23 @@ export function RunSidebar({
     useState(DEFAULT_SELECTED_ID);
   const [renamingSessionId, setRenamingSessionId] = useState<string>();
   const [draftSessionTitle, setDraftSessionTitle] = useState("");
+  const internalSearchInputRef = useRef<HTMLInputElement | null>(null);
+
+  const setSearchInputRef = useCallback(
+    (element: HTMLInputElement | null) => {
+      internalSearchInputRef.current = element;
+
+      if (typeof searchInputRef === "function") {
+        searchInputRef(element);
+        return;
+      }
+
+      if (searchInputRef) {
+        searchInputRef.current = element;
+      }
+    },
+    [searchInputRef],
+  );
 
   const currentSelectedRunId = selectedRunId ?? internalSelectedRunId;
   const usesSessionGroups = sessionGroups !== undefined;
@@ -162,6 +186,19 @@ export function RunSidebar({
     (sessionGroups ?? []).some((group) =>
       group.sessions.some((session) => session.isDefault),
     );
+
+  useEffect(() => {
+    const focusSearchInput = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        internalSearchInputRef.current?.focus();
+      }
+    };
+
+    window.addEventListener("keydown", focusSearchInput);
+
+    return () => window.removeEventListener("keydown", focusSearchInput);
+  }, []);
 
   useEffect(() => {
     if (
@@ -319,7 +356,7 @@ export function RunSidebar({
             className="w-full bg-transparent text-[13px] outline-none placeholder:text-inherit"
             onChange={(event) => updateQuery(event.target.value)}
             placeholder="Search runs, agents..."
-            ref={searchInputRef}
+            ref={setSearchInputRef}
             style={{ color: theme.textTertiary }}
             type="text"
             value={query}
