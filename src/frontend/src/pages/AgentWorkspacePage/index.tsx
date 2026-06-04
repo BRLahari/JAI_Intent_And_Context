@@ -932,11 +932,12 @@ export default function AgentWorkspacePage() {
             // Public visitors gated by unauthenticated/AUTO_LOGIN fallback keep
             // this workspace on local ephemeral shells instead of falling back
             // to owner/private workspace APIs for a public shared source flow.
-            if (!isSharedWorkspaceIdentityGateError(error)) {
-              throw error;
-            }
             if (mounted && requestRef.current === requestId) {
-              setSharedPersistenceMode("unavailable");
+              setSharedPersistenceMode(
+                isSharedWorkspaceIdentityGateError(error)
+                  ? "unavailable"
+                  : "available",
+              );
             }
           }
         }

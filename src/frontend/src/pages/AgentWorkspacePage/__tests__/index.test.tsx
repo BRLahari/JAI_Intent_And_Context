@@ -612,6 +612,29 @@ describe("AgentWorkspacePage", () => {
     ).not.toBeInTheDocument();
   });
 
+  it("keeps the workspace mounted and exposes non-identity shared session errors", async () => {
+    mockSharedWorkspaceSessionsQueryState = {
+      error: new Error("Shared sessions are temporarily unavailable"),
+    };
+    mockGetSharedWorkspaceSessions.mockRejectedValueOnce({
+      response: { status: 500 },
+    });
+
+    render(<AgentWorkspacePage />);
+
+    await waitFor(() => {
+      expect(mockGetSharedWorkspaceSessions).toHaveBeenCalled();
+    });
+
+    expect(screen.getByTestId("empty-workspace-session")).toBeInTheDocument();
+    expect(
+      screen.getByRole("heading", { name: "Default Session" }),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Could not load sessions")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
+    expect(mockNavigate).not.toHaveBeenCalled();
+  });
+
   it("does not promote local shells after shared persistence is identity-gated", async () => {
     mockGetSharedWorkspaceSessions.mockRejectedValueOnce({
       response: { status: 403 },
