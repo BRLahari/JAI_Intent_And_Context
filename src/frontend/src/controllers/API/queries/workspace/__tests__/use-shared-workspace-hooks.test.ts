@@ -56,8 +56,8 @@ jest.mock("@/controllers/API/services/request-processor", () => ({
 }));
 
 import { useDeleteSharedWorkspaceSession } from "../use-delete-shared-session";
-import { useGetSharedWorkspaceSessions } from "../use-get-shared-sessions";
 import { useGetWorkspaceRunMessages } from "../use-get-run-messages";
+import { useGetSharedWorkspaceSessions } from "../use-get-shared-sessions";
 import { usePatchRenameSharedWorkspaceSession } from "../use-patch-rename-shared-session";
 import { usePostCreateSharedWorkspaceRun } from "../use-post-create-shared-run";
 import { usePostWorkspaceRunMessage } from "../use-post-run-message";
@@ -117,7 +117,7 @@ describe("shared workspace hooks", () => {
           contentBlocks: [],
         },
       ],
-      nextCursor: "cursor-2",
+      nextCursor: null,
     };
     mockApiGet.mockResolvedValue({ data: messages });
 

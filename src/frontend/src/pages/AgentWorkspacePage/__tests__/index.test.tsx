@@ -6,6 +6,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
+import type { WorkspaceRunMessageRead } from "@/controllers/API/queries/workspace/use-get-run-messages";
 import AgentWorkspacePage from "../index";
 
 const mockNavigate = jest.fn();
@@ -135,6 +136,24 @@ jest.mock("@/utils/utils", () => ({
   getCookie: (...args: unknown[]) => mockGetCookie(...args),
   setCookie: (...args: unknown[]) => mockSetCookie(...args),
 }));
+
+const buildWorkspaceRunMessage = (
+  overrides: Partial<WorkspaceRunMessageRead> = {},
+): WorkspaceRunMessageRead => ({
+  id: "message-1",
+  sessionId: "default-session",
+  timestamp: "2026-01-03T12:03:00Z",
+  actor: "user",
+  sender: "User",
+  senderName: "User",
+  text: "Message from messages hook",
+  files: [],
+  error: false,
+  edit: false,
+  category: "message",
+  contentBlocks: [],
+  ...overrides,
+});
 
 const buildWorkspaceRunDetail = (overrides: Record<string, unknown> = {}) => ({
   id: "run-created-1",
@@ -343,7 +362,9 @@ describe("AgentWorkspacePage", () => {
     mockGetSharedWorkspaceSessions.mockResolvedValue({
       data: { items: [], nextCursor: null },
     });
-    mockRefetchWorkspaceRunMessages.mockResolvedValue({ data: { items: [] } });
+    mockRefetchWorkspaceRunMessages.mockResolvedValue({
+      data: { items: [], nextCursor: null },
+    });
     mockUseGetWorkspaceRunDetail.mockImplementation(
       (params: { runId?: string }, options?: { enabled?: boolean }) => ({
         data:
@@ -357,7 +378,7 @@ describe("AgentWorkspacePage", () => {
       (params: { runId?: string }, options?: { enabled?: boolean }) => ({
         data:
           params.runId && options?.enabled !== false
-            ? { items: [] }
+            ? { items: [], nextCursor: null }
             : undefined,
         isLoading: false,
         error: null,
@@ -1254,6 +1275,26 @@ describe("AgentWorkspacePage", () => {
         isLoading: false,
       }),
     );
+    mockUseGetWorkspaceRunMessages.mockImplementation(
+      (params: { runId?: string }, options?: { enabled?: boolean }) => ({
+        data:
+          params.runId === "run-promoted-detail" && options?.enabled !== false
+            ? {
+                items: [
+                  buildWorkspaceRunMessage({
+                    id: "promoted-message-1",
+                    sessionId: "default-session",
+                    text: "Returned message from messages hook",
+                  }),
+                ],
+                nextCursor: null,
+              }
+            : undefined,
+        isLoading: false,
+        error: null,
+        refetch: mockRefetchWorkspaceRunMessages,
+      }),
+    );
 
     render(<AgentWorkspacePage />);
 
@@ -1282,7 +1323,12 @@ describe("AgentWorkspacePage", () => {
     expect(
       await screen.findByRole("heading", { name: "Returned run detail title" }),
     ).toBeInTheDocument();
-    expect(screen.getByText("Returned detail prompt")).toBeInTheDocument();
+    expect(
+      screen.getByText("Returned message from messages hook"),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText("Returned detail prompt"),
+    ).not.toBeInTheDocument();
     expect(screen.getAllByText("returned_detail_agent").length).toBeGreaterThan(
       0,
     );
@@ -1454,6 +1500,25 @@ describe("AgentWorkspacePage", () => {
   });
 
   it("continues an already-bound session without creating a duplicate workspace run", async () => {
+    mockUseGetWorkspaceRunMessages.mockImplementation(
+      (params: { runId?: string }, options?: { enabled?: boolean }) => ({
+        data:
+          params.runId === "run-created-1" && options?.enabled !== false
+            ? {
+                items: [
+                  buildWorkspaceRunMessage({
+                    id: "bound-hook-message",
+                    text: "Existing bound message from messages hook",
+                  }),
+                ],
+                nextCursor: null,
+              }
+            : undefined,
+        isLoading: false,
+        error: null,
+        refetch: mockRefetchWorkspaceRunMessages,
+      }),
+    );
     render(<AgentWorkspacePage />);
 
     await findSessionButton("Default Session");
@@ -1496,7 +1561,13 @@ describe("AgentWorkspacePage", () => {
     expect(
       screen.queryByTestId("empty-workspace-session"),
     ).not.toBeInTheDocument();
-    expect(screen.getByText("Follow-up prompt")).toBeInTheDocument();
+    expect(
+      screen.getByText("Existing bound message from messages hook"),
+    ).toBeInTheDocument();
+    expect(screen.getAllByTestId("workspace-message")).toHaveLength(1);
+    expect(screen.getByTestId("workspace-message")).not.toHaveTextContent(
+      "Follow-up prompt",
+    );
   });
 
   it("submits follow-up prompts for a persisted shared session through the message endpoint", async () => {
@@ -1536,6 +1607,26 @@ describe("AgentWorkspacePage", () => {
         nextCursor: null,
       },
     });
+    mockUseGetWorkspaceRunMessages.mockImplementation(
+      (params: { runId?: string }, options?: { enabled?: boolean }) => ({
+        data:
+          params.runId === "run-persisted-1" && options?.enabled !== false
+            ? {
+                items: [
+                  buildWorkspaceRunMessage({
+                    id: "persisted-hook-message",
+                    sessionId: "persisted-session",
+                    text: "Persisted message from messages hook",
+                  }),
+                ],
+                nextCursor: null,
+              }
+            : undefined,
+        isLoading: false,
+        error: null,
+        refetch: mockRefetchWorkspaceRunMessages,
+      }),
+    );
 
     render(<AgentWorkspacePage />);
 
@@ -1573,7 +1664,13 @@ describe("AgentWorkspacePage", () => {
     await waitFor(() => {
       expect(mockRefetchWorkspaceRunMessages).toHaveBeenCalled();
     });
-    expect(screen.getByText("Persisted follow-up prompt")).toBeInTheDocument();
+    expect(
+      screen.getByText("Persisted message from messages hook"),
+    ).toBeInTheDocument();
+    expect(screen.getAllByTestId("workspace-message")).toHaveLength(1);
+    expect(screen.getByTestId("workspace-message")).not.toHaveTextContent(
+      "Persisted follow-up prompt",
+    );
   });
 
   it("guards duplicate New run clicks while local shell creation is in flight", async () => {
