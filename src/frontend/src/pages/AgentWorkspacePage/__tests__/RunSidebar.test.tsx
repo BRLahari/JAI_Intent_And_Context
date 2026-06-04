@@ -88,6 +88,83 @@ describe("RunSidebar", () => {
     ).not.toBeInTheDocument();
   });
 
+  it("filters local-only session groups by search and status without parent handlers", () => {
+    render(
+      <RunSidebar
+        run={MOCK_AGENT_WORKSPACE_RUN}
+        theme={workspaceLightTheme}
+        sessionGroups={[
+          {
+            label: "TODAY",
+            sessions: [
+              {
+                id: "running-session",
+                title: "Revenue analysis",
+                agentName: "revenue_agent",
+                status: "RUNNING",
+                timeLabel: "now",
+              },
+              {
+                id: "pending-session",
+                title: "Invoice review",
+                agentName: "invoice_agent",
+                status: "PENDING",
+                timeLabel: "1m",
+              },
+              {
+                id: "blocked-session",
+                title: "Compliance approval",
+                agentName: "compliance_agent",
+                status: "BLOCKED",
+                timeLabel: "2m",
+              },
+              {
+                id: "failed-session",
+                title: "Customer escalation",
+                agentName: "support_agent",
+                status: "FAILED",
+                timeLabel: "3m",
+              },
+            ],
+          },
+        ]}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("tab", { name: "Active" }));
+    expect(screen.getByText("Revenue analysis")).toBeInTheDocument();
+    expect(screen.queryByText("Invoice review")).not.toBeInTheDocument();
+    expect(screen.queryByText("Compliance approval")).not.toBeInTheDocument();
+    expect(screen.queryByText("Customer escalation")).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("tab", { name: "Pending" }));
+    expect(screen.queryByText("Revenue analysis")).not.toBeInTheDocument();
+    expect(screen.getByText("Invoice review")).toBeInTheDocument();
+    expect(screen.getByText("Compliance approval")).toBeInTheDocument();
+    expect(screen.queryByText("Customer escalation")).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("tab", { name: "Failed" }));
+    expect(screen.queryByText("Revenue analysis")).not.toBeInTheDocument();
+    expect(screen.queryByText("Invoice review")).not.toBeInTheDocument();
+    expect(screen.queryByText("Compliance approval")).not.toBeInTheDocument();
+    expect(screen.getByText("Customer escalation")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("tab", { name: "All" }));
+    expect(screen.getByText("Revenue analysis")).toBeInTheDocument();
+    expect(screen.getByText("Invoice review")).toBeInTheDocument();
+    expect(screen.getByText("Compliance approval")).toBeInTheDocument();
+    expect(screen.getByText("Customer escalation")).toBeInTheDocument();
+
+    fireEvent.change(
+      screen.getByRole("textbox", { name: "Search runs, agents" }),
+      { target: { value: "invoice" } },
+    );
+    expect(screen.queryByText("Revenue analysis")).not.toBeInTheDocument();
+    expect(screen.getByText("Invoice review")).toBeInTheDocument();
+    expect(screen.queryByText("Compliance approval")).not.toBeInTheDocument();
+    expect(screen.queryByText("Customer escalation")).not.toBeInTheDocument();
+  });
+
   it("selects local sessions without invoking run selection when no run is bound", () => {
     const onSelectSession = jest.fn();
     const onSelectRun = jest.fn();

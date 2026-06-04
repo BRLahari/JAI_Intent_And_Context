@@ -1,4 +1,5 @@
 import {
+  act,
   fireEvent,
   render,
   screen,
@@ -74,6 +75,11 @@ jest.mock("@/controllers/API/queries/workspace", () => ({
 
 jest.mock("@/customization/hooks/use-custom-navigate", () => ({
   useCustomNavigate: () => mockNavigate,
+}));
+
+jest.mock("@/customization/components/custom-AccountMenu", () => ({
+  __esModule: true,
+  default: () => <button type="button">Account menu</button>,
 }));
 
 jest.mock("@/stores/flowsManagerStore", () => ({
@@ -222,6 +228,19 @@ const querySessionButton = (title: string) =>
     .queryAllByTestId("workspace-session-item")
     .find((item) => within(item).queryByText(title));
 
+const expectLastSharedSessionQueryParams = (
+  expectedParams: Record<string, unknown>,
+) => {
+  expect(mockUseGetSharedWorkspaceSessions).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      sourceFlowId: "flow-1",
+      limit: 50,
+      ...expectedParams,
+    }),
+    { enabled: false, retry: false },
+  );
+};
+
 describe("AgentWorkspacePage", () => {
   beforeEach(() => {
     jest.clearAllMocks();
@@ -321,6 +340,93 @@ describe("AgentWorkspacePage", () => {
     expect(layoutRow.firstElementChild).toBe(sidebar);
   });
 
+  it("debounces sidebar search before refetching shared sessions with q", async () => {
+    render(<AgentWorkspacePage />);
+
+    await findSessionButton("Default Session");
+    mockUseGetSharedWorkspaceSessions.mockClear();
+    mockGetSharedWorkspaceSessions.mockClear();
+
+    jest.useFakeTimers();
+
+    try {
+      fireEvent.change(
+        screen.getByRole("textbox", { name: "Search runs, agents" }),
+        { target: { value: "revenue agent" } },
+      );
+
+      expectLastSharedSessionQueryParams({ q: undefined, status: undefined });
+      expect(mockGetSharedWorkspaceSessions).not.toHaveBeenCalled();
+
+      await act(async () => {
+        jest.advanceTimersByTime(249);
+      });
+
+      expect(mockGetSharedWorkspaceSessions).not.toHaveBeenCalled();
+
+      await act(async () => {
+        jest.advanceTimersByTime(1);
+      });
+
+      expectLastSharedSessionQueryParams({
+        q: "revenue agent",
+        status: undefined,
+      });
+      expect(mockGetSharedWorkspaceSessions).toHaveBeenCalled();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it.each([
+    ["Active", ["RUNNING"]],
+    ["Pending", ["PENDING", "BLOCKED"]],
+    ["Failed", ["FAILED"]],
+  ])(
+    "maps the %s sidebar filter to shared session status params",
+    async (filterLabel, expectedStatus) => {
+      render(<AgentWorkspacePage />);
+
+      await findSessionButton("Default Session");
+      mockUseGetSharedWorkspaceSessions.mockClear();
+      mockGetSharedWorkspaceSessions.mockClear();
+
+      fireEvent.click(screen.getByRole("tab", { name: filterLabel }));
+
+      await waitFor(() => {
+        expectLastSharedSessionQueryParams({
+          q: undefined,
+          status: expectedStatus,
+        });
+        expect(mockGetSharedWorkspaceSessions).toHaveBeenCalled();
+      });
+    },
+  );
+
+  it("removes the shared session status filter when All is clicked", async () => {
+    render(<AgentWorkspacePage />);
+
+    await findSessionButton("Default Session");
+    fireEvent.click(screen.getByRole("tab", { name: "Failed" }));
+
+    await waitFor(() => {
+      expectLastSharedSessionQueryParams({
+        q: undefined,
+        status: ["FAILED"],
+      });
+    });
+
+    mockUseGetSharedWorkspaceSessions.mockClear();
+    mockGetSharedWorkspaceSessions.mockClear();
+
+    fireEvent.click(screen.getByRole("tab", { name: "All" }));
+
+    await waitFor(() => {
+      expectLastSharedSessionQueryParams({ q: undefined, status: undefined });
+      expect(mockGetSharedWorkspaceSessions).toHaveBeenCalled();
+    });
+  });
+
   it("does not initialize the owner/private create-run hook", async () => {
     render(<AgentWorkspacePage />);
 
@@ -373,7 +479,7 @@ describe("AgentWorkspacePage", () => {
   });
 
   it("maps shared sessions and selects the backend default session first", async () => {
-    mockGetSharedWorkspaceSessions.mockResolvedValueOnce({
+    mockGetSharedWorkspaceSessions.mockResolvedValue({
       data: {
         items: [
           {
@@ -422,7 +528,7 @@ describe("AgentWorkspacePage", () => {
   });
 
   it("adds and selects a local Default Session shell when shared sessions omit a backend default", async () => {
-    mockGetSharedWorkspaceSessions.mockResolvedValueOnce({
+    mockGetSharedWorkspaceSessions.mockResolvedValue({
       data: {
         items: [
           {
@@ -851,7 +957,7 @@ describe("AgentWorkspacePage", () => {
         runStatus: "RUNNING",
       },
     });
-    mockGetSharedWorkspaceSessions.mockResolvedValueOnce({
+    mockGetSharedWorkspaceSessions.mockResolvedValue({
       data: {
         items: [
           {
@@ -982,7 +1088,7 @@ describe("AgentWorkspacePage", () => {
   });
 
   it("renames a persisted shared session through the shared workspace API", async () => {
-    mockGetSharedWorkspaceSessions.mockResolvedValueOnce({
+    mockGetSharedWorkspaceSessions.mockResolvedValue({
       data: {
         items: [
           {
@@ -1033,7 +1139,7 @@ describe("AgentWorkspacePage", () => {
     mockRenameSharedWorkspaceSession.mockRejectedValueOnce(
       new Error("Rename failed"),
     );
-    mockGetSharedWorkspaceSessions.mockResolvedValueOnce({
+    mockGetSharedWorkspaceSessions.mockResolvedValue({
       data: {
         items: [
           {
@@ -1084,7 +1190,7 @@ describe("AgentWorkspacePage", () => {
     mockDeleteSharedWorkspaceSession.mockRejectedValueOnce(
       new Error("Delete failed"),
     );
-    mockGetSharedWorkspaceSessions.mockResolvedValueOnce({
+    mockGetSharedWorkspaceSessions.mockResolvedValue({
       data: {
         items: [
           {
@@ -1139,7 +1245,7 @@ describe("AgentWorkspacePage", () => {
   });
 
   it("deletes persisted Default Session data through the shared API while preserving the default row", async () => {
-    mockGetSharedWorkspaceSessions.mockResolvedValueOnce({
+    mockGetSharedWorkspaceSessions.mockResolvedValue({
       data: {
         items: [
           {
