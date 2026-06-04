@@ -12,6 +12,37 @@ jest.mock("@/components/jai/JaiLogo", () => ({
   ),
 }));
 
+jest.mock("@/customization/components/custom-AccountMenu", () => {
+  const React = require("react");
+
+  function MockCustomAccountMenu() {
+    const [open, setOpen] = React.useState(false);
+
+    return (
+      <div>
+        <button
+          data-testid="user_menu_button"
+          onClick={() => setOpen((current: boolean) => !current)}
+          type="button"
+        >
+          <span data-testid="user-profile-settings">Profile</span>
+        </button>
+        {open ? (
+          <button data-testid="menu_settings_button" type="button">
+            Settings
+          </button>
+        ) : null}
+      </div>
+    );
+  }
+
+  return {
+    __esModule: true,
+    CustomAccountMenu: MockCustomAccountMenu,
+    default: MockCustomAccountMenu,
+  };
+});
+
 describe("RunSidebar", () => {
   it("renders full-row logo size and full-width new run button", () => {
     render(
@@ -23,6 +54,21 @@ describe("RunSidebar", () => {
     );
     const filters = screen.getByTestId("run-sidebar-filters");
     expect(within(filters).getAllByRole("tab")).toHaveLength(4);
+  });
+
+  it("uses the shared account menu instead of hard-coded identity text", () => {
+    render(
+      <RunSidebar run={MOCK_AGENT_WORKSPACE_RUN} theme={workspaceLightTheme} />,
+    );
+
+    expect(screen.queryByText("Priya Menon")).not.toBeInTheDocument();
+    expect(screen.queryByText("acme · analyst")).not.toBeInTheDocument();
+    expect(screen.getByTestId("user_menu_button")).toBeInTheDocument();
+    expect(screen.getByTestId("user-profile-settings")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId("user_menu_button"));
+
+    expect(screen.getByTestId("menu_settings_button")).toBeInTheDocument();
   });
 
   it("search input and filter behavior remain functional", () => {
