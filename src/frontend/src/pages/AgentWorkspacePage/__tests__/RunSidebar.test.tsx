@@ -418,7 +418,7 @@ describe("RunSidebar", () => {
         run={MOCK_AGENT_WORKSPACE_RUN}
         theme={workspaceLightTheme}
         sessionGroups={[]}
-        sessionsError="Unable to load"
+        sessionsError="Request failed"
         onRetrySessions={onRetrySessions}
       />,
     );
@@ -445,7 +445,7 @@ describe("RunSidebar", () => {
       screen.queryByText("Could not load sessions"),
     ).not.toBeInTheDocument();
     expect(
-      screen.getByText("Sign in to persist workspace runs."),
+      screen.getByText(/Sign in to persist workspace runs/),
     ).toBeInTheDocument();
   });
 
@@ -482,7 +482,7 @@ describe("RunSidebar", () => {
     expect(screen.getByText("No matching sessions")).toBeInTheDocument();
   });
 
-  it("keeps Default Session first when local status filters exclude its pending status", () => {
+  it("keeps Default Session first when local failed filter excludes its pending status", () => {
     render(
       <RunSidebar
         run={MOCK_AGENT_WORKSPACE_RUN}
@@ -501,10 +501,10 @@ describe("RunSidebar", () => {
                 isDefault: true,
               },
               {
-                id: "running-workspace-session",
-                title: "Running workspace session",
+                id: "failed-workspace-session",
+                title: "Failed workspace session",
                 agentName: "ops_agent",
-                status: "RUNNING",
+                status: "FAILED",
                 timeLabel: "1m ago",
                 isLocalShell: false,
               },
@@ -514,12 +514,12 @@ describe("RunSidebar", () => {
       />,
     );
 
-    fireEvent.click(screen.getByRole("tab", { name: "Active" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Failed" }));
 
     const sessionItems = screen.getAllByTestId("workspace-session-item");
     expect(sessionItems).toHaveLength(2);
     expect(sessionItems[0]).toHaveTextContent("Default Session");
-    expect(sessionItems[1]).toHaveTextContent("Running workspace session");
+    expect(sessionItems[1]).toHaveTextContent("Failed workspace session");
     expect(screen.queryByText("No matching sessions")).not.toBeInTheDocument();
   });
 
