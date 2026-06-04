@@ -16,7 +16,7 @@ on:
       ref:
         required: false
         type: string
-        default: dx_dev
+        default: main-stage
         description: "Ref to check out (branch, tag, or commit)."
       push_to_registry:
         required: false
@@ -46,7 +46,7 @@ on:
       image_name:
         required: false
         type: string
-        default: langflow-custom
+        default: jai
         description: "Final local image name."
       image_tag:
         required: false
@@ -86,7 +86,7 @@ on:
       ref:
         required: false
         type: string
-        default: dx_dev
+        default: main-stage
         description: "Ref to check out (branch, tag, or commit)."
       push_to_registry:
         description: "Compatibility input only. This workflow does not push images."
@@ -120,7 +120,7 @@ on:
         description: "Final local image name."
         required: false
         type: string
-        default: langflow-custom
+        default: jai
       image_tag:
         description: "Final local image tag."
         required: false
