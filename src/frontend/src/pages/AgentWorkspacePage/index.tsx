@@ -1620,6 +1620,25 @@ export default function AgentWorkspacePage() {
     ],
   );
 
+  const availableAgentNames = useMemo(
+    () =>
+      Array.from(
+        new Set(
+          [
+            ...workspaceSessions.map((session) => session.agentName),
+            selectedWorkspaceRun?.agentName,
+          ]
+            .map((agentName) => agentName?.trim())
+            .filter((agentName): agentName is string => Boolean(agentName)),
+        ),
+      ),
+    [selectedWorkspaceRun?.agentName, workspaceSessions],
+  );
+
+  const selectedRunIdForPrompt = selectedSession?.runId ?? selectedRunId;
+  const selectedAgentNameForPrompt =
+    selectedWorkspaceRun?.agentName ?? selectedSession?.agentName;
+
   const handleSubmitPrompt = useCallback(
     async (payload: WorkspacePromptSubmitPayload) => {
       const trimmedPrompt = payload.text.trim();
@@ -1666,18 +1685,15 @@ export default function AgentWorkspacePage() {
 
       pendingPromotionSessionIdsRef.current.add(promotingSession.id);
       try {
-        const createRunPayload = {
-          sessionId: promotingSession.id,
-          title: promotingSession.title,
-          // The first prompt is sent with create-run so backend persistence can bind
-          // the local shell and initial message to the same workspace_run.
-          // create-run currently has no evidenceScopeId or agentName fields, so
-          // the first prompt must not send them until the backend schema expands.
-          initialMessage: trimmedPrompt,
-        };
+        // The first prompt is sent with create-run so backend persistence can bind
+        // the local shell and initial message to the same workspace_run.
+        // create-run currently has no files, evidenceScopeId, or agentName fields,
+        // so the first prompt must not send them until the backend schema expands.
         const response = await createSharedWorkspaceRun({
           sourceFlowId: id,
-          ...createRunPayload,
+          sessionId: promotingSession.id,
+          title: promotingSession.title,
+          initialMessage: trimmedPrompt,
         });
 
         // Local UI shells are intentionally ephemeral: they become persisted
@@ -1842,6 +1858,9 @@ export default function AgentWorkspacePage() {
             <RunMainPanel
               run={selectedWorkspaceRun}
               flowId={id}
+              runId={selectedRunIdForPrompt}
+              agentName={selectedAgentNameForPrompt}
+              availableAgents={availableAgentNames}
               isLoadingRun={!!selectedRunId && isWorkspaceRunDetailLoading}
               messages={mainPanelData.messages.data}
               isLoadingMessages={mainPanelData.messages.loading}
