@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { type Ref, useEffect, useMemo, useState } from "react";
 import { JaiLogo } from "@/components/jai/JaiLogo";
 import CustomAccountMenu from "@/customization/components/custom-AccountMenu";
 import { DEFAULT_SIDEBAR_WIDTH, MOCK_RUN_GROUPS } from "../constants";
@@ -37,6 +37,7 @@ type RunSidebarProps = {
   onSearchChange?: (query: string) => void;
   onFilterChange?: (filter: RunFilter) => void;
   width?: number;
+  searchInputRef?: Ref<HTMLInputElement>;
 };
 
 const FILTERS: { label: string; value: RunFilter }[] = [
@@ -70,6 +71,10 @@ const shouldIncludeByFilter = (status: RunStatus, filter: RunFilter) => {
 
 const DEFAULT_SELECTED_ID = "q3-revenue-analysis";
 
+const isMacLikePlatform = () =>
+  typeof navigator !== "undefined" &&
+  /Mac|iPhone|iPad|iPod/i.test(navigator.platform);
+
 export function RunSidebar({
   run,
   theme,
@@ -94,6 +99,7 @@ export function RunSidebar({
   onSearchChange,
   onFilterChange,
   width,
+  searchInputRef,
 }: RunSidebarProps) {
   void run;
   const [query, setQuery] = useState("");
@@ -106,6 +112,7 @@ export function RunSidebar({
   const currentSelectedRunId = selectedRunId ?? internalSelectedRunId;
   const usesSessionGroups = sessionGroups !== undefined;
   const groups = runGroups ?? MOCK_RUN_GROUPS;
+  const shortcutHint = isMacLikePlatform() ? "⌘K" : "Ctrl K";
 
   const filteredSessionGroups = useMemo(() => {
     if (useExternalSessionFiltering) {
@@ -308,9 +315,11 @@ export function RunSidebar({
         >
           <input
             aria-label="Search runs, agents"
+            data-testid="run-sidebar-search-input"
             className="w-full bg-transparent text-[13px] outline-none placeholder:text-inherit"
             onChange={(event) => updateQuery(event.target.value)}
             placeholder="Search runs, agents..."
+            ref={searchInputRef}
             style={{ color: theme.textTertiary }}
             type="text"
             value={query}
@@ -319,7 +328,7 @@ export function RunSidebar({
             className="ml-2 rounded border px-1.5 py-0.5 text-[10px]"
             style={{ color: theme.textMuted, borderColor: theme.panelBorder }}
           >
-            ⌘K
+            {shortcutHint}
           </span>
         </div>
       </div>
