@@ -1,13 +1,12 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 
 import type { WorkspaceRunMessageRead } from "@/controllers/API/queries/workspace/use-get-run-messages";
-
-import { MOCK_AGENT_WORKSPACE_RUN } from "../constants";
-import { workspaceDarkTheme } from "../theme";
 import { ConversationThread } from "../components/ConversationThread";
 import { StepListCard } from "../components/StepListCard";
 import { ToolChoiceCard } from "../components/ToolChoiceCard";
 import { WorkspacePromptInput } from "../components/WorkspacePromptInput";
+import { MOCK_AGENT_WORKSPACE_RUN } from "../constants";
+import { workspaceDarkTheme } from "../theme";
 
 const createMessage = (
   overrides: Partial<WorkspaceRunMessageRead>,
@@ -28,7 +27,226 @@ const createMessage = (
 });
 
 describe("ConversationThread", () => {
-  it("renders backend messages as the chronological conversation timeline", () => {
+  it("renders user messages from message hook data", () => {
+    render(
+      <ConversationThread
+        run={MOCK_AGENT_WORKSPACE_RUN}
+        theme={workspaceDarkTheme}
+        messages={[
+          createMessage({
+            id: "user-message",
+            senderName: "Workspace user",
+            text: "Break down Q3 revenue.",
+            category: "message",
+          }),
+        ]}
+      />,
+    );
+
+    expect(screen.getByText("Workspace user")).toBeInTheDocument();
+    expect(screen.getByText("Break down Q3 revenue.")).toBeInTheDocument();
+    expect(screen.getByText("message")).toBeInTheDocument();
+    expect(screen.getByText("PM")).toBeInTheDocument();
+    expect(screen.getAllByTestId("workspace-message")).toHaveLength(1);
+  });
+
+  it("renders assistant messages from message hook data", () => {
+    render(
+      <ConversationThread
+        run={MOCK_AGENT_WORKSPACE_RUN}
+        theme={workspaceDarkTheme}
+        messages={[
+          createMessage({
+            id: "assistant-message",
+            actor: "assistant",
+            sender: "assistant",
+            senderName: "Revenue assistant",
+            timestamp: "2026-01-03T12:04:00Z",
+            text: "Here is the answer.",
+            category: "answer",
+          }),
+        ]}
+      />,
+    );
+
+    expect(screen.getByText("Revenue assistant")).toBeInTheDocument();
+    expect(screen.getByText("Here is the answer.")).toBeInTheDocument();
+    expect(screen.getByText("answer")).toBeInTheDocument();
+    expect(screen.getByText("AI")).toBeInTheDocument();
+  });
+
+  it("renders tool messages from message hook data", () => {
+    render(
+      <ConversationThread
+        run={MOCK_AGENT_WORKSPACE_RUN}
+        theme={workspaceDarkTheme}
+        messages={[
+          createMessage({
+            id: "tool-message",
+            actor: "tool",
+            sender: "tool",
+            senderName: "snowflake.run_sql",
+            timestamp: "2026-01-03T12:05:00Z",
+            text: "Returned 42 rows.",
+            category: "tool",
+          }),
+        ]}
+      />,
+    );
+
+    expect(screen.getByText("snowflake.run_sql")).toBeInTheDocument();
+    expect(screen.getByText("Returned 42 rows.")).toBeInTheDocument();
+    expect(screen.getByText("tool")).toBeInTheDocument();
+    expect(screen.getByText("TL")).toBeInTheDocument();
+  });
+
+  it("renders error messages with error styling labels", () => {
+    render(
+      <ConversationThread
+        run={MOCK_AGENT_WORKSPACE_RUN}
+        theme={workspaceDarkTheme}
+        messages={[
+          createMessage({
+            id: "error-message",
+            actor: "assistant",
+            sender: "assistant",
+            senderName: "Revenue assistant",
+            timestamp: "2026-01-03T12:06:00Z",
+            text: "The run failed while querying the warehouse.",
+            error: true,
+            category: "error",
+          }),
+        ]}
+      />,
+    );
+
+    expect(
+      screen.getByText("The run failed while querying the warehouse."),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Error")).toBeInTheDocument();
+    expect(screen.getByText("error")).toBeInTheDocument();
+  });
+
+  it("renders attached file chips for messages", () => {
+    render(
+      <ConversationThread
+        run={MOCK_AGENT_WORKSPACE_RUN}
+        theme={workspaceDarkTheme}
+        messages={[
+          createMessage({
+            id: "message-with-files",
+            text: "Use these evidence files.",
+            files: ["revenue.csv", "forecast.xlsx"],
+          }),
+        ]}
+      />,
+    );
+
+    expect(screen.getByText("Use these evidence files.")).toBeInTheDocument();
+    expect(screen.getByText("revenue.csv")).toBeInTheDocument();
+    expect(screen.getByText("forecast.xlsx")).toBeInTheDocument();
+  });
+
+  it("renders contentBlocks fallback text when message text is empty", () => {
+    render(
+      <ConversationThread
+        run={MOCK_AGENT_WORKSPACE_RUN}
+        theme={workspaceDarkTheme}
+        messages={[
+          createMessage({
+            id: "content-block-message",
+            actor: "assistant",
+            sender: "assistant",
+            senderName: "Revenue assistant",
+            text: "",
+            contentBlocks: [
+              { summary: "Content block summary fallback" },
+              { output: "Content block output fallback" },
+            ],
+          }),
+        ]}
+      />,
+    );
+
+    expect(
+      screen.getByText("Content block summary fallback"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("Content block output fallback"),
+    ).toBeInTheDocument();
+  });
+
+  it("uses run.plan and run.toolChoices as the empty-message fallback", () => {
+    render(
+      <ConversationThread
+        run={MOCK_AGENT_WORKSPACE_RUN}
+        theme={workspaceDarkTheme}
+        messages={[]}
+      />,
+    );
+
+    expect(
+      screen.getByText("Tool choice — why Snowflake SQL"),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Selected: snowflake.run_sql")).toBeInTheDocument();
+    expect(screen.queryByText("No messages yet")).not.toBeInTheDocument();
+  });
+
+  it("renders the empty state when there are no messages and no planning fallback", () => {
+    render(
+      <ConversationThread
+        run={{ ...MOCK_AGENT_WORKSPACE_RUN, plan: [], toolChoices: [] }}
+        theme={workspaceDarkTheme}
+        messages={[]}
+      />,
+    );
+
+    expect(screen.getByText("No messages yet")).toBeInTheDocument();
+  });
+
+  it("renders the loading state while messages are loading", () => {
+    render(
+      <ConversationThread
+        run={MOCK_AGENT_WORKSPACE_RUN}
+        theme={workspaceDarkTheme}
+        messages={[]}
+        isLoadingMessages
+      />,
+    );
+
+    expect(
+      screen.getByTestId("workspace-messages-loading"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("Loading conversation messages…"),
+    ).toBeInTheDocument();
+  });
+
+  it("renders the error state and calls the retry callback", () => {
+    const retry = jest.fn();
+
+    render(
+      <ConversationThread
+        run={MOCK_AGENT_WORKSPACE_RUN}
+        theme={workspaceDarkTheme}
+        messages={[]}
+        messagesError={new Error("Network unavailable")}
+        onRetryMessages={retry}
+      />,
+    );
+
+    expect(screen.getByTestId("workspace-messages-error")).toBeInTheDocument();
+    expect(
+      screen.getByText("Could not load conversation messages."),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Network unavailable")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /retry/i }));
+
+    expect(retry).toHaveBeenCalledTimes(1);
+  });
+
+  it("orders message hook data chronologically before rendering", () => {
     render(
       <ConversationThread
         run={MOCK_AGENT_WORKSPACE_RUN}
@@ -47,96 +265,17 @@ describe("ConversationThread", () => {
             id: "user-message",
             timestamp: "2026-01-03T12:03:00Z",
             text: "Break down Q3 revenue.",
-            files: ["revenue.csv"],
           }),
         ]}
       />,
     );
 
-    expect(screen.getByText("Break down Q3 revenue.")).toBeInTheDocument();
-    expect(screen.getByText("Here is the answer.")).toBeInTheDocument();
-    expect(screen.getByText("revenue.csv")).toBeInTheDocument();
-    expect(screen.getByText("answer")).toBeInTheDocument();
+    const messages = screen.getAllByTestId("workspace-message");
+    expect(messages[0]).toHaveTextContent("Break down Q3 revenue.");
+    expect(messages[1]).toHaveTextContent("Here is the answer.");
     expect(
       screen.getByTestId("conversation-centered-column"),
     ).toBeInTheDocument();
-  });
-
-  it("renders loading, error, planning fallback, and empty states", () => {
-    const retry = jest.fn();
-    const { rerender } = render(
-      <ConversationThread
-        run={MOCK_AGENT_WORKSPACE_RUN}
-        theme={workspaceDarkTheme}
-        messages={[]}
-        isLoadingMessages
-      />,
-    );
-
-    expect(
-      screen.getByTestId("workspace-messages-loading"),
-    ).toBeInTheDocument();
-
-    rerender(
-      <ConversationThread
-        run={MOCK_AGENT_WORKSPACE_RUN}
-        theme={workspaceDarkTheme}
-        messages={[]}
-        messagesError={new Error("Network unavailable")}
-        onRetryMessages={retry}
-      />,
-    );
-
-    expect(screen.getByTestId("workspace-messages-error")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: /retry/i }));
-    expect(retry).toHaveBeenCalled();
-
-    rerender(
-      <ConversationThread
-        run={MOCK_AGENT_WORKSPACE_RUN}
-        theme={workspaceDarkTheme}
-        messages={[]}
-      />,
-    );
-
-    expect(
-      screen.getByText("Tool choice — why Snowflake SQL"),
-    ).toBeInTheDocument();
-
-    rerender(
-      <ConversationThread
-        run={{ ...MOCK_AGENT_WORKSPACE_RUN, plan: [], toolChoices: [] }}
-        theme={workspaceDarkTheme}
-        messages={[]}
-      />,
-    );
-
-    expect(screen.getByText("No messages yet")).toBeInTheDocument();
-  });
-
-  it("renders content block fallbacks and error visual labels", () => {
-    render(
-      <ConversationThread
-        run={MOCK_AGENT_WORKSPACE_RUN}
-        theme={workspaceDarkTheme}
-        messages={[
-          createMessage({
-            id: "tool-error",
-            actor: "tool",
-            sender: "tool",
-            senderName: "snowflake.run_sql",
-            text: "",
-            error: true,
-            category: "tool",
-            contentBlocks: [{ output: "Tool failed with timeout" }],
-          }),
-        ]}
-      />,
-    );
-
-    expect(screen.getByText("snowflake.run_sql")).toBeInTheDocument();
-    expect(screen.getByText("Tool failed with timeout")).toBeInTheDocument();
-    expect(screen.getByText("Error")).toBeInTheDocument();
   });
 });
 
