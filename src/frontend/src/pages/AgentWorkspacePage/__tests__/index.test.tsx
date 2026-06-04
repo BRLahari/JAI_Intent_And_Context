@@ -76,6 +76,13 @@ jest.mock("@/customization/hooks/use-custom-navigate", () => ({
   useCustomNavigate: () => mockNavigate,
 }));
 
+// Account menu behavior is covered in RunSidebar.test.tsx; keep these page-level
+// tests focused on shared workspace orchestration without requiring React Query.
+jest.mock("@/customization/components/custom-AccountMenu", () => ({
+  __esModule: true,
+  default: () => <button data-testid="user_menu_button" type="button" />,
+}));
+
 jest.mock("@/stores/flowsManagerStore", () => ({
   __esModule: true,
   default: (
