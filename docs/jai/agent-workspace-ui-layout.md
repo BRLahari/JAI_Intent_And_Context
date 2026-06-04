@@ -179,7 +179,7 @@ Deleting Default Session keeps the stable Default Session row locally in both mo
 ### Header hierarchy refinement
 - `WorkspaceTopBar` remains the run-context/control strip and no longer reserves logo space.
 - `RunHeader` was compacted to a tighter height (`48px`) with preserved actions (Branch, Export, menu).
-- `WorkspaceTabs` remains directly below `RunHeader` and the layout no longer introduces any extra empty separator row between header/tabs/content.
+- `WorkspaceTabs` has been reconnected in `RunMainPanel` directly below `RunHeader`, and the layout no longer introduces any extra empty separator row between header/tabs/content.
 
 ### Unwanted bar root cause and fix
 - The visual noise came from stacked header/tabs density and spacing, not a separate functional row.
@@ -194,10 +194,14 @@ Deleting Default Session keeps the stable Default Session row locally in both mo
 - Top-bar pills were increased from 10px text to 11px for readability; icon action buttons were increased from 24px to 28px hit size.
 
 ### Tab synchronization model
-- `activeTab` is now owned by `AgentWorkspacePage`.
-- `RunMainPanel` and `RunInspectorPanel` both consume the same controlled `activeTab` and `onTabChange`.
+- `activeTab` remains owned by `AgentWorkspacePage`.
+- `AgentWorkspacePage` passes the same controlled `activeTab` and `onTabChange` to both `RunMainPanel` and `RunInspectorPanel`.
 - `RunInspectorPanel` local fallback tab state was removed to avoid uncontrolled divergence.
 - Clicking tabs in either main or inspector updates the same state source.
+
+### Main panel tab content
+- `overview` renders `ConversationThread`.
+- `guardrails`, `evidence`, `trace`, `memory`, and `ops` render placeholder panels until dedicated center-panel content is implemented.
 
 ### Tests added
 - Added `src/frontend/src/pages/AgentWorkspacePage/__tests__/workspace-layout.test.tsx` to cover:
