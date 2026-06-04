@@ -46,8 +46,8 @@ import { type CookieOptions, getCookie, setCookie } from "@/utils/utils";
 import { ResizeHandle } from "./components/ResizeHandle";
 import { RunInspectorPanel } from "./components/RunInspectorPanel";
 import { RunMainPanel } from "./components/RunMainPanel";
-import type { WorkspacePromptSubmitPayload } from "./components/WorkspacePromptInput";
 import { RunSidebar } from "./components/RunSidebar";
+import type { WorkspacePromptSubmitPayload } from "./components/WorkspacePromptInput";
 import { WorkspaceTopBar } from "./components/WorkspaceTopBar";
 import {
   DEFAULT_INSPECTOR_WIDTH,
@@ -1634,6 +1634,7 @@ export default function AgentWorkspacePage() {
             text: trimmedPrompt,
             files: payload.files.map((file) => file.id),
             evidenceScopeId: payload.evidenceScopeId,
+            agentName: payload.agentName,
           });
           setSelectedRunId(
             response.executionMetadata?.runId ?? selectedSession.runId,
@@ -1670,8 +1671,8 @@ export default function AgentWorkspacePage() {
           title: promotingSession.title,
           // The first prompt is sent with create-run so backend persistence can bind
           // the local shell and initial message to the same workspace_run.
-          // create-run currently has no evidenceScopeId field, so the first
-          // prompt must not send it until the backend schema expands.
+          // create-run currently has no evidenceScopeId or agentName fields, so
+          // the first prompt must not send them until the backend schema expands.
           initialMessage: trimmedPrompt,
         };
         const response = await createSharedWorkspaceRun({
