@@ -543,6 +543,22 @@ export default function AgentWorkspacePage() {
   const [workspaceSessions, setWorkspaceSessions] = useState<
     WorkspaceSidebarSessionItem[]
   >([]);
+  const [persistedWorkspaceSessions, setPersistedWorkspaceSessions] = useState<
+    WorkspaceSidebarSessionItem[]
+  >([]);
+  const [nextCursor, setNextCursor] = useState<string | null>(null);
+  const [isLoadingMoreSessions, setIsLoadingMoreSessions] = useState(false);
+  const { refetch: getMoreSharedWorkspaceSessions } =
+    useGetSharedWorkspaceSessions(
+      {
+        sourceFlowId: id ?? "",
+        q: debouncedSidebarSearchQuery.trim() || undefined,
+        status: mappedStatusFilter,
+        limit,
+        cursor: nextCursor ?? undefined,
+      },
+      { enabled: false, retry: false },
+    );
   const [workspaceRunsById, setWorkspaceRunsById] = useState<
     Record<string, AgentWorkspaceRun>
   >({});
@@ -664,6 +680,12 @@ export default function AgentWorkspacePage() {
     (session) => session.id === selectedSessionId,
   );
 
+  useEffect(() => {
+    setPersistedWorkspaceSessions([]);
+    setNextCursor(null);
+    setIsLoadingMoreSessions(false);
+  }, [debouncedSidebarSearchQuery, sidebarFilter, id]);
+
   const upsertWorkspaceRunFromMessage = useCallback(
     (message: WorkspaceRunMessageResponse, fallbackRunId: string) => {
       const responseRunId = message.executionMetadata?.runId ?? fallbackRunId;
@@ -728,6 +750,8 @@ export default function AgentWorkspacePage() {
 
         const persistedSharedSessions =
           sharedSessionsResult.data?.items.map(mapSharedWorkspaceSession) ?? [];
+        setPersistedWorkspaceSessions(persistedSharedSessions);
+        setNextCursor(sharedSessionsResult.data?.nextCursor ?? null);
         reconcilePersistedSharedSessions(persistedSharedSessions);
       } catch (error) {
         if (cancelled) {
@@ -925,6 +949,8 @@ export default function AgentWorkspacePage() {
 
             if (mounted && requestRef.current === requestId) {
               setSharedPersistenceMode("available");
+              setPersistedWorkspaceSessions(persistedSharedSessions);
+              setNextCursor(sharedSessionsResult.data?.nextCursor ?? null);
               reconcilePersistedSharedSessions(persistedSharedSessions);
             }
           } catch (error) {
@@ -967,6 +993,57 @@ export default function AgentWorkspacePage() {
       setClientId(newClientId);
     } else setClientId(clientId);
   }, [setClientId]);
+
+  const handleLoadMoreSessions = useCallback(async () => {
+    if (
+      sharedPersistenceMode !== "available" ||
+      !id ||
+      !nextCursor ||
+      isLoadingMoreSessions
+    ) {
+      return;
+    }
+
+    setIsLoadingMoreSessions(true);
+    try {
+      const sharedSessionsResult = await getMoreSharedWorkspaceSessions();
+      const loadedPersistedSessions =
+        sharedSessionsResult.data?.items.map(mapSharedWorkspaceSession) ?? [];
+      const persistedSessionIds = new Set(
+        persistedWorkspaceSessions.map((session) => session.id),
+      );
+      const appendedPersistedSessions = [
+        ...persistedWorkspaceSessions,
+        ...loadedPersistedSessions.filter(
+          (session) => !persistedSessionIds.has(session.id),
+        ),
+      ];
+
+      setPersistedWorkspaceSessions(appendedPersistedSessions);
+      setNextCursor(sharedSessionsResult.data?.nextCursor ?? null);
+      reconcilePersistedSharedSessions(appendedPersistedSessions);
+    } catch (error) {
+      if (isSharedWorkspaceIdentityGateError(error)) {
+        setSharedPersistenceMode("unavailable");
+      } else {
+        setErrorData({
+          title: "Unable to load more workspace sessions",
+          list: [error instanceof Error ? error.message : "Try again."],
+        });
+      }
+    } finally {
+      setIsLoadingMoreSessions(false);
+    }
+  }, [
+    getMoreSharedWorkspaceSessions,
+    id,
+    isLoadingMoreSessions,
+    nextCursor,
+    persistedWorkspaceSessions,
+    reconcilePersistedSharedSessions,
+    setErrorData,
+    sharedPersistenceMode,
+  ]);
 
   const handleSelectSession = useCallback(
     (sessionId: string) => {
@@ -1295,6 +1372,9 @@ export default function AgentWorkspacePage() {
           sessionsError={sharedSessionsErrorMessage}
           onRetrySessions={() => void getSharedWorkspaceSessions()}
           isLocalOnly={sharedPersistenceMode === "unavailable"}
+          hasMoreSessions={!!nextCursor}
+          isLoadingMoreSessions={isLoadingMoreSessions}
+          onLoadMoreSessions={handleLoadMoreSessions}
           selectedSessionId={selectedSessionId}
           selectedRunId={selectedRunId}
           onSelectSession={handleSelectSession}
