@@ -12,17 +12,15 @@ import { MOCK_AGENT_WORKSPACE_RUN, WORKSPACE_TAB_LABELS } from "../constants";
 import { workspaceDarkTheme } from "../theme";
 import type { WorkspaceTab } from "../types";
 
-const MAIN_PANEL_PLACEHOLDER_COPY: Record<
+const MAIN_PANEL_CONTENT_BY_TAB: Record<
   Exclude<WorkspaceTab, "overview">,
-  string
+  RegExp
 > = {
-  guardrails: "Guardrails panel is ready for run safety checks.",
-  evidence:
-    "Evidence panel will show citations and supporting context when available.",
-  trace: "Trace panel will show execution details when events are available.",
-  memory:
-    "Memory panel will show retained context when this run records memory.",
-  ops: "Ops panel will show runtime and operational signals when available.",
+  guardrails: /prompt security center/i,
+  evidence: /provenance summary/i,
+  trace: /trace · stage timeline/i,
+  memory: /memory ledger/i,
+  ops: /eval health/i,
 };
 
 const INSPECTOR_CONTENT_BY_TAB: Record<WorkspaceTab, RegExp> = {
@@ -141,14 +139,14 @@ describe("Agent workspace header and tabs", () => {
   });
 
   it.each([
-    ["guardrails", MAIN_PANEL_PLACEHOLDER_COPY.guardrails],
-    ["evidence", MAIN_PANEL_PLACEHOLDER_COPY.evidence],
-    ["trace", MAIN_PANEL_PLACEHOLDER_COPY.trace],
-    ["memory", MAIN_PANEL_PLACEHOLDER_COPY.memory],
-    ["ops", MAIN_PANEL_PLACEHOLDER_COPY.ops],
-  ] satisfies [Exclude<WorkspaceTab, "overview">, string][])(
-    "RunMainPanel renders %s placeholder content instead of the overview conversation",
-    (activeTab, placeholderText) => {
+    ["guardrails", MAIN_PANEL_CONTENT_BY_TAB.guardrails],
+    ["evidence", MAIN_PANEL_CONTENT_BY_TAB.evidence],
+    ["trace", MAIN_PANEL_CONTENT_BY_TAB.trace],
+    ["memory", MAIN_PANEL_CONTENT_BY_TAB.memory],
+    ["ops", MAIN_PANEL_CONTENT_BY_TAB.ops],
+  ] satisfies [Exclude<WorkspaceTab, "overview">, RegExp][])(
+    "RunMainPanel renders %s panel content instead of the overview conversation",
+    (activeTab, panelContent) => {
       render(
         <RunMainPanel
           activeTab={activeTab}
@@ -158,7 +156,7 @@ describe("Agent workspace header and tabs", () => {
         />,
       );
 
-      expect(screen.getByText(placeholderText)).toBeInTheDocument();
+      expect(screen.getByText(panelContent)).toBeInTheDocument();
       expect(
         screen.queryByText(CONVERSATION_USER_PROMPT),
       ).not.toBeInTheDocument();
@@ -214,7 +212,7 @@ describe("Agent workspace header and tabs", () => {
       "true",
     );
     expect(
-      main.getByText(MAIN_PANEL_PLACEHOLDER_COPY.guardrails),
+      main.getByText(MAIN_PANEL_CONTENT_BY_TAB.guardrails),
     ).toBeInTheDocument();
     expect(
       inspector.getByText(INSPECTOR_CONTENT_BY_TAB.guardrails),
@@ -232,7 +230,7 @@ describe("Agent workspace header and tabs", () => {
       "true",
     );
     expect(
-      main.getByText(MAIN_PANEL_PLACEHOLDER_COPY.evidence),
+      main.getByText(MAIN_PANEL_CONTENT_BY_TAB.evidence),
     ).toBeInTheDocument();
     expect(
       inspector.getByText(INSPECTOR_CONTENT_BY_TAB.evidence),

@@ -17,6 +17,18 @@ import { clampResizableValue } from "../hooks/useResizablePanel";
 import type { WorkspaceTheme } from "../theme";
 import type { AgentWorkspaceRun, WorkspaceTab } from "../types";
 import { ConversationThread } from "./ConversationThread";
+import {
+  MainEvidencePanel,
+  type MainEvidencePanelData,
+  MainGuardrailsPanel,
+  type MainGuardrailsPanelData,
+  MainMemoryPanel,
+  type MainMemoryPanelData,
+  MainOpsPanel,
+  type MainOpsPanelData,
+  MainTracePanel,
+  type MainTracePanelData,
+} from "./main-panels";
 import { ResizeHandle } from "./ResizeHandle";
 import { RunHeader } from "./RunHeader";
 import { TraceConsoleBar } from "./TraceConsoleBar";
@@ -31,6 +43,26 @@ type RunMainPanelProps = {
   isLoadingMessages?: boolean;
   messagesError?: Error | null;
   onRetryMessages?: () => void;
+  guardrailsData?: MainGuardrailsPanelData;
+  isLoadingGuardrails?: boolean;
+  guardrailsError?: Error | null;
+  onRetryGuardrails?: () => void;
+  evidenceData?: MainEvidencePanelData;
+  isLoadingEvidence?: boolean;
+  evidenceError?: Error | null;
+  onRetryEvidence?: () => void;
+  traceData?: MainTracePanelData;
+  isLoadingTrace?: boolean;
+  traceError?: Error | null;
+  onRetryTrace?: () => void;
+  memoryData?: MainMemoryPanelData;
+  isLoadingMemory?: boolean;
+  memoryError?: Error | null;
+  onRetryMemory?: () => void;
+  opsData?: MainOpsPanelData;
+  isLoadingOps?: boolean;
+  opsError?: Error | null;
+  onRetryOps?: () => void;
   emptySessionTitle?: string;
   emptySessionAgentName?: string;
   activeTab?: WorkspaceTab;
@@ -42,51 +74,6 @@ type RunMainPanelProps = {
   traceHeight?: number;
   onTraceHeightChange?: (height: number) => void;
 };
-
-const RUN_TAB_PLACEHOLDER_COPY: Record<
-  Exclude<WorkspaceTab, "overview">,
-  string
-> = {
-  guardrails: "Guardrails panel is ready for run safety checks.",
-  evidence:
-    "Evidence panel will show citations and supporting context when available.",
-  trace: "Trace panel will show execution details when events are available.",
-  memory:
-    "Memory panel will show retained context when this run records memory.",
-  ops: "Ops panel will show runtime and operational signals when available.",
-};
-
-type RunTabPlaceholderProps = {
-  activeTab: Exclude<WorkspaceTab, "overview">;
-  theme: WorkspaceTheme;
-};
-
-function RunTabPlaceholder({ activeTab, theme }: RunTabPlaceholderProps) {
-  return (
-    <section
-      className="flex min-h-0 flex-1 items-center justify-center px-6 py-10"
-      style={{ backgroundColor: theme.pageBg }}
-    >
-      <div
-        className="max-w-[520px] rounded-2xl border px-6 py-5 text-center shadow-sm"
-        style={{
-          backgroundColor: theme.panelBg,
-          borderColor: theme.panelBorder,
-        }}
-      >
-        <p
-          className="text-[11px] font-semibold uppercase tracking-[0.12em]"
-          style={{ color: theme.textTertiary }}
-        >
-          {activeTab}
-        </p>
-        <p className="mt-2 text-sm" style={{ color: theme.textSecondary }}>
-          {RUN_TAB_PLACEHOLDER_COPY[activeTab]}
-        </p>
-      </div>
-    </section>
-  );
-}
 
 const getMaxTraceHeight = () => {
   if (typeof window === "undefined") {
@@ -107,6 +94,26 @@ export function RunMainPanel({
   isLoadingMessages = false,
   messagesError = null,
   onRetryMessages,
+  guardrailsData,
+  isLoadingGuardrails = false,
+  guardrailsError = null,
+  onRetryGuardrails,
+  evidenceData,
+  isLoadingEvidence = false,
+  evidenceError = null,
+  onRetryEvidence,
+  traceData,
+  isLoadingTrace = false,
+  traceError = null,
+  onRetryTrace,
+  memoryData,
+  isLoadingMemory = false,
+  memoryError = null,
+  onRetryMemory,
+  opsData,
+  isLoadingOps = false,
+  opsError = null,
+  onRetryOps,
   emptySessionTitle = "Default Session",
   emptySessionAgentName = "agent",
   activeTab = "overview",
@@ -222,6 +229,77 @@ export function RunMainPanel({
     );
   }
 
+  const renderActiveTab = () => {
+    switch (activeTab) {
+      case "overview":
+        return (
+          <ConversationThread
+            run={run}
+            theme={theme}
+            messages={messages ?? []}
+            isLoadingMessages={isLoadingMessages}
+            messagesError={messagesError}
+            onRetryMessages={onRetryMessages}
+          />
+        );
+      case "guardrails":
+        return (
+          <MainGuardrailsPanel
+            run={run}
+            theme={theme}
+            data={guardrailsData}
+            isLoading={isLoadingGuardrails}
+            error={guardrailsError}
+            onRetry={onRetryGuardrails}
+          />
+        );
+      case "evidence":
+        return (
+          <MainEvidencePanel
+            run={run}
+            theme={theme}
+            data={evidenceData}
+            isLoading={isLoadingEvidence}
+            error={evidenceError}
+            onRetry={onRetryEvidence}
+          />
+        );
+      case "trace":
+        return (
+          <MainTracePanel
+            run={run}
+            theme={theme}
+            data={traceData}
+            isLoading={isLoadingTrace}
+            error={traceError}
+            onRetry={onRetryTrace}
+          />
+        );
+      case "memory":
+        return (
+          <MainMemoryPanel
+            run={run}
+            theme={theme}
+            data={memoryData}
+            isLoading={isLoadingMemory}
+            error={memoryError}
+            onRetry={onRetryMemory}
+          />
+        );
+      case "ops":
+        return (
+          <MainOpsPanel
+            run={run}
+            theme={theme}
+            data={opsData}
+            isLoading={isLoadingOps}
+            error={opsError}
+            onRetry={onRetryOps}
+          />
+        );
+    }
+  };
+
   return (
     <main
       className="flex min-h-0 min-w-0 flex-1 flex-col"
@@ -241,18 +319,7 @@ export function RunMainPanel({
         activeTab={activeTab}
         onTabChange={onTabChange}
       />
-      {activeTab === "overview" ? (
-        <ConversationThread
-          run={run}
-          theme={theme}
-          messages={messages ?? []}
-          isLoadingMessages={isLoadingMessages}
-          messagesError={messagesError}
-          onRetryMessages={onRetryMessages}
-        />
-      ) : (
-        <RunTabPlaceholder activeTab={activeTab} theme={theme} />
-      )}
+      {renderActiveTab()}
       <div className="h-[128px] shrink-0">
         <WorkspacePromptInput
           run={run}

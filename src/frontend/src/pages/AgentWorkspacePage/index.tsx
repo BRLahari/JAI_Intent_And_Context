@@ -624,11 +624,15 @@ export default function AgentWorkspacePage() {
   const selectedSessionIdRef = useRef<string | undefined>(undefined);
   const workspaceAgentNameRef = useRef("agent");
   const loadedRunDetailIdsRef = useRef(new Set<string>());
-  const { data: workspaceRunDetail, isLoading: isWorkspaceRunDetailLoading } =
-    useGetWorkspaceRunDetail(
-      { runId: selectedRunId },
-      { enabled: !!selectedRunId, retry: false },
-    );
+  const {
+    data: workspaceRunDetail,
+    isLoading: isWorkspaceRunDetailLoading,
+    error: workspaceRunDetailError,
+    refetch: refetchWorkspaceRunDetail,
+  } = useGetWorkspaceRunDetail(
+    { runId: selectedRunId },
+    { enabled: !!selectedRunId, retry: false },
+  );
   const {
     data: workspaceRunMessages,
     isLoading: isWorkspaceRunMessagesLoading,
@@ -879,6 +883,11 @@ export default function AgentWorkspacePage() {
     selectedSession,
   );
   const workspaceRunForChrome = selectedWorkspaceRun ?? workspaceRunShell;
+  const workspaceRunPanelError =
+    workspaceRunDetailError instanceof Error ? workspaceRunDetailError : null;
+  const retryWorkspaceRunPanelData = () => {
+    void refetchWorkspaceRunDetail();
+  };
 
   useEffect(
     () => () => {
@@ -1495,6 +1504,64 @@ export default function AgentWorkspacePage() {
               }
               messagesError={workspaceRunMessagesError}
               onRetryMessages={() => refetchWorkspaceRunMessages()}
+              guardrailsData={
+                selectedWorkspaceRun
+                  ? {
+                      guardrails: selectedWorkspaceRun.guardrails,
+                      guardrailChecks: selectedWorkspaceRun.guardrailChecks,
+                      guardrailEvents: selectedWorkspaceRun.guardrailEvents,
+                    }
+                  : undefined
+              }
+              isLoadingGuardrails={
+                !!selectedRunId && isWorkspaceRunDetailLoading
+              }
+              guardrailsError={workspaceRunPanelError}
+              onRetryGuardrails={retryWorkspaceRunPanelData}
+              evidenceData={
+                selectedWorkspaceRun
+                  ? {
+                      evidence: selectedWorkspaceRun.evidence,
+                      evidenceSources: selectedWorkspaceRun.evidenceSources,
+                    }
+                  : undefined
+              }
+              isLoadingEvidence={!!selectedRunId && isWorkspaceRunDetailLoading}
+              evidenceError={workspaceRunPanelError}
+              onRetryEvidence={retryWorkspaceRunPanelData}
+              traceData={
+                selectedWorkspaceRun
+                  ? {
+                      trace: selectedWorkspaceRun.trace,
+                      traceEvents: selectedWorkspaceRun.traceEvents,
+                      latencySamples: selectedWorkspaceRun.latencySamples,
+                      metrics: selectedWorkspaceRun.metrics,
+                    }
+                  : undefined
+              }
+              isLoadingTrace={!!selectedRunId && isWorkspaceRunDetailLoading}
+              traceError={workspaceRunPanelError}
+              onRetryTrace={retryWorkspaceRunPanelData}
+              memoryData={
+                selectedWorkspaceRun
+                  ? { memoryLedger: selectedWorkspaceRun.memoryLedger }
+                  : undefined
+              }
+              isLoadingMemory={!!selectedRunId && isWorkspaceRunDetailLoading}
+              memoryError={workspaceRunPanelError}
+              onRetryMemory={retryWorkspaceRunPanelData}
+              opsData={
+                selectedWorkspaceRun
+                  ? {
+                      metrics: selectedWorkspaceRun.metrics,
+                      opsEvalMetrics: selectedWorkspaceRun.opsEvalMetrics,
+                      latencySamples: selectedWorkspaceRun.latencySamples,
+                    }
+                  : undefined
+              }
+              isLoadingOps={!!selectedRunId && isWorkspaceRunDetailLoading}
+              opsError={workspaceRunPanelError}
+              onRetryOps={retryWorkspaceRunPanelData}
               theme={theme}
               emptySessionTitle={selectedSession?.title}
               emptySessionAgentName={selectedSession?.agentName}
