@@ -3,6 +3,7 @@ const mockApiPost = jest.fn();
 const mockApiPatch = jest.fn();
 const mockApiDelete = jest.fn();
 const mockInvalidateQueries = jest.fn();
+const WORKSPACE_UUID_SCOPE_ID = "123e4567-e89b-42d3-a456-426614174000";
 const mockQuery = jest.fn(
   (_key: unknown, fn: MockQueryFn, _options?: MockQueryOptions) => ({
     refetch: fn,
@@ -394,7 +395,7 @@ describe("shared workspace hooks", () => {
       runId: "run-1",
       text: "Follow up",
       files: ["attachment-1"],
-      evidenceScopeId: "scope-1",
+      evidenceScopeId: WORKSPACE_UUID_SCOPE_ID,
       agentName: "legal_agent",
     });
 
@@ -403,7 +404,7 @@ describe("shared workspace hooks", () => {
       {
         text: "Follow up",
         files: ["attachment-1"],
-        evidenceScopeId: "scope-1",
+        evidenceScopeId: WORKSPACE_UUID_SCOPE_ID,
         agentName: "legal_agent",
       },
     );
@@ -459,7 +460,7 @@ describe("shared workspace hooks", () => {
       runId: "run-1",
       file,
       purpose: "receipt",
-      evidenceScopeId: "scope-1",
+      evidenceScopeId: WORKSPACE_UUID_SCOPE_ID,
     });
 
     expect(mockApiPost).toHaveBeenCalledWith(
@@ -470,7 +471,7 @@ describe("shared workspace hooks", () => {
     const formData = mockApiPost.mock.calls[0][1] as FormData;
     expect(formData.get("file")).toBe(file);
     expect(formData.get("purpose")).toBe("receipt");
-    expect(formData.get("evidence_scope_id")).toBe("scope-1");
+    expect(formData.get("evidence_scope_id")).toBe(WORKSPACE_UUID_SCOPE_ID);
     expect(formData.get("evidenceScopeId")).toBeNull();
     expect(mockInvalidateQueries).toHaveBeenCalledWith({
       queryKey: ["useGetWorkspaceRunDetail", "run-1"],
@@ -479,6 +480,30 @@ describe("shared workspace hooks", () => {
       queryKey: ["useGetWorkspaceRunMessages", "run-1"],
     });
     expect(result).toEqual(createdAttachment);
+  });
+
+  it("does not append evidence_scope_id for non-UUID attachment scope values", async () => {
+    const createdAttachment = {
+      id: "attachment-2",
+      filename: "notes.txt",
+      mimeType: "text/plain",
+      sizeBytes: 5,
+      createdAt: "2026-01-03T12:00:00Z",
+    };
+    const file = new File(["notes"], "notes.txt", { type: "text/plain" });
+    mockApiPost.mockResolvedValue({ data: createdAttachment });
+
+    const mutation = usePostWorkspaceRunAttachment();
+    await mutation.mutate({
+      runId: "run-2",
+      file,
+      evidenceScopeId: "finance_curated",
+    });
+
+    const formData = mockApiPost.mock.calls[0][1] as FormData;
+    expect(formData.get("file")).toBe(file);
+    expect(formData.get("evidence_scope_id")).toBeNull();
+    expect(formData.get("evidenceScopeId")).toBeNull();
   });
 
   it("patches shared workspace session names on the source flow", async () => {

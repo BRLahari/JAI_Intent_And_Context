@@ -1,15 +1,16 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 
 import type { WorkspaceRunMessageRead } from "@/controllers/API/queries/workspace/use-get-run-messages";
+import { MOCK_AGENT_WORKSPACE_RUN } from "../__fixtures__/agentWorkspaceRunFixtures";
 import { ConversationThread } from "../components/ConversationThread";
 import { StepListCard } from "../components/StepListCard";
 import { ToolChoiceCard } from "../components/ToolChoiceCard";
 import { WorkspacePromptInput } from "../components/WorkspacePromptInput";
-import { MOCK_AGENT_WORKSPACE_RUN } from "../__fixtures__/agentWorkspaceRunFixtures";
 import { workspaceDarkTheme } from "../theme";
 
 const mockUploadWorkspaceRunAttachment = jest.fn();
 const mockUseGetWorkspaceEvidenceScopes = jest.fn();
+const WORKSPACE_UUID_SCOPE_ID = "123e4567-e89b-42d3-a456-426614174000";
 
 jest.mock(
   "@/controllers/API/queries/workspace/use-post-run-attachment",
@@ -401,7 +402,6 @@ describe("WorkspacePromptInput", () => {
     expect(onSubmitPrompt).toHaveBeenCalledWith({
       text: "Check Q3 deltas",
       files: [],
-      evidenceScopeId: "finance_curated",
       agentName: "finance_sql_agent",
     });
     fireEvent.keyDown(textarea, { key: "Enter", metaKey: true });
@@ -448,7 +448,6 @@ describe("WorkspacePromptInput", () => {
         runId: MOCK_AGENT_WORKSPACE_RUN.id,
         file: attachedFile,
         purpose: "evidence",
-        evidenceScopeId: "finance_curated",
       },
       expect.objectContaining({ onSuccess: expect.any(Function) }),
     );
@@ -500,8 +499,92 @@ describe("WorkspacePromptInput", () => {
     expect(onSubmitPrompt).toHaveBeenCalledWith(
       expect.objectContaining({
         text: "Use legal docs",
-        evidenceScopeId: "legal_review",
       }),
+    );
+    expect(onSubmitPrompt.mock.calls[0][0]).not.toHaveProperty(
+      "evidenceScopeId",
+    );
+  });
+
+  it("includes evidenceScopeId only when the selected evidence scope is a UUID", () => {
+    const onSubmitPrompt = jest.fn();
+    mockUseGetWorkspaceEvidenceScopes.mockReturnValue({
+      data: {
+        items: [
+          { scope: "finance_curated", tenantId: "tenant-1", runCount: 2 },
+          { scope: WORKSPACE_UUID_SCOPE_ID, tenantId: "tenant-1", runCount: 1 },
+        ],
+      },
+      isLoading: false,
+    });
+
+    render(
+      <WorkspacePromptInput
+        flowId="flow-1"
+        tenantId="tenant-1"
+        run={MOCK_AGENT_WORKSPACE_RUN}
+        theme={workspaceDarkTheme}
+        onSubmitPrompt={onSubmitPrompt}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /finance_curated/i }));
+    fireEvent.click(
+      screen.getByRole("option", { name: new RegExp(WORKSPACE_UUID_SCOPE_ID) }),
+    );
+
+    fireEvent.change(screen.getByLabelText("Continue run prompt"), {
+      target: { value: "Use UUID scope" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /send/i }));
+
+    expect(onSubmitPrompt).toHaveBeenCalledWith(
+      expect.objectContaining({
+        text: "Use UUID scope",
+        evidenceScopeId: WORKSPACE_UUID_SCOPE_ID,
+      }),
+    );
+  });
+
+  it("passes evidenceScopeId for attachment uploads only when the selected scope is a UUID", () => {
+    mockUseGetWorkspaceEvidenceScopes.mockReturnValue({
+      data: {
+        items: [
+          { scope: "finance_curated", tenantId: "tenant-1", runCount: 2 },
+          { scope: WORKSPACE_UUID_SCOPE_ID, tenantId: "tenant-1", runCount: 1 },
+        ],
+      },
+      isLoading: false,
+    });
+
+    render(
+      <WorkspacePromptInput
+        purpose="evidence"
+        run={MOCK_AGENT_WORKSPACE_RUN}
+        theme={workspaceDarkTheme}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /finance_curated/i }));
+    fireEvent.click(
+      screen.getByRole("option", { name: new RegExp(WORKSPACE_UUID_SCOPE_ID) }),
+    );
+
+    const attachedFile = new File(["uuid"], "uuid-scope.csv", {
+      type: "text/csv",
+    });
+    fireEvent.change(screen.getByTestId("workspace-prompt-file-input"), {
+      target: { files: [attachedFile] },
+    });
+
+    expect(mockUploadWorkspaceRunAttachment).toHaveBeenCalledWith(
+      {
+        runId: MOCK_AGENT_WORKSPACE_RUN.id,
+        file: attachedFile,
+        purpose: "evidence",
+        evidenceScopeId: WORKSPACE_UUID_SCOPE_ID,
+      },
+      expect.objectContaining({ onSuccess: expect.any(Function) }),
     );
   });
 
@@ -618,7 +701,6 @@ describe("WorkspacePromptInput", () => {
       expect(onSubmitPrompt).toHaveBeenCalledWith({
         text: "Check Q3 deltas",
         files: ["uploaded-q3.csv"],
-        evidenceScopeId: "legal_review",
         agentName: "ops_agent",
       });
     });
@@ -687,7 +769,6 @@ describe("WorkspacePromptInput", () => {
         runId: MOCK_AGENT_WORKSPACE_RUN.id,
         file: attachedFile,
         purpose: "evidence",
-        evidenceScopeId: "scope-1",
       },
       expect.objectContaining({ onSuccess: expect.any(Function) }),
     );

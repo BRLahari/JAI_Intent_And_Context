@@ -9,6 +9,7 @@ import {
 } from "react";
 import { useGetWorkspaceEvidenceScopes } from "@/controllers/API/queries/workspace/use-get-evidence-scopes";
 import { usePostWorkspaceRunAttachment } from "@/controllers/API/queries/workspace/use-post-run-attachment";
+import { isUuidEvidenceScopeId } from "@/utils/evidenceScope";
 import type { WorkspaceTheme } from "../theme";
 import type { AgentWorkspaceRun } from "../types";
 
@@ -24,7 +25,7 @@ export type WorkspacePromptFileChip = {
 export type WorkspacePromptSubmitPayload = {
   text: string;
   files: string[];
-  evidenceScopeId: string;
+  evidenceScopeId?: string;
   agentName: string;
 };
 
@@ -149,13 +150,16 @@ export function WorkspacePromptInput({
   const handleSubmit = async (event?: FormEvent) => {
     event?.preventDefault();
 
+    const evidenceScopeId = isUuidEvidenceScopeId(selectedEvidenceScopeId)
+      ? selectedEvidenceScopeId
+      : undefined;
     const payload: WorkspacePromptSubmitPayload = {
       text: prompt,
       files: pendingFiles.map((file) => file.id),
       // TODO: expand the backend create-run schema to accept evidenceScopeId,
       // agentName, and attachment ids so first-run prompts can persist the
       // same structured composer state that follow-up run messages already send.
-      evidenceScopeId: selectedEvidenceScopeId,
+      ...(evidenceScopeId ? { evidenceScopeId } : {}),
       agentName: selectedAgentName,
     };
 
@@ -212,12 +216,16 @@ export function WorkspacePromptInput({
     }
 
     for (const file of selectedFiles) {
+      const evidenceScopeId = isUuidEvidenceScopeId(selectedEvidenceScopeId)
+        ? selectedEvidenceScopeId
+        : undefined;
+
       uploadWorkspaceRunAttachment(
         {
           runId: currentRunId,
           file,
           purpose,
-          evidenceScopeId: selectedEvidenceScopeId,
+          ...(evidenceScopeId ? { evidenceScopeId } : {}),
         },
         {
           onSuccess: (attachment) => {

@@ -1,5 +1,6 @@
 import type { UseMutationResult } from "@tanstack/react-query";
 import type { useMutationFunctionType } from "@/types/api";
+import { isUuidEvidenceScopeId } from "@/utils/evidenceScope";
 import { api } from "../../api";
 import { getURL } from "../../helpers/constants";
 import { UseRequestProcessor } from "../../services/request-processor";
@@ -38,7 +39,7 @@ export const usePostWorkspaceRunAttachment: useMutationFunctionType<
       formData.append("purpose", purpose);
     }
 
-    if (evidenceScopeId !== undefined) {
+    if (isUuidEvidenceScopeId(evidenceScopeId)) {
       // The UI layout doc names this value `evidenceScopeId`, but the FastAPI
       // multipart form currently accepts `evidence_scope_id` without a
       // camelCase alias.
