@@ -10,6 +10,8 @@ import type {
 
 export const WORKSPACE_RUN_EVENT_TYPES = [
   "run.created",
+  "run.branched",
+  "run.branch.created",
   "run.status.updated",
   "run.stage.updated",
   "message.created",
@@ -196,6 +198,19 @@ const getRunId = (
   asString(envelope.runId) ??
   asString(envelope.run_id);
 
+const getBranchRunId = (
+  payload: Record<string, unknown>,
+  envelope: Record<string, unknown>,
+) =>
+  asString(payload.childRunId) ??
+  asString(payload.child_run_id) ??
+  asString(payload.branchRunId) ??
+  asString(payload.branch_run_id) ??
+  asString(envelope.childRunId) ??
+  asString(envelope.child_run_id) ??
+  asString(envelope.branchRunId) ??
+  asString(envelope.branch_run_id);
+
 const getStatus = (payload: Record<string, unknown>, type?: string) => {
   const explicitStatus =
     asWorkspaceRunStatus(payload.status) ??
@@ -333,7 +348,10 @@ export const reduceWorkspaceRunEvent = (
         asString(envelope.eventType),
     );
   const payload = getPayloadRecord(envelope);
-  const runId = getRunId(payload, envelope);
+  const runId =
+    type === "run.branched" || type === "run.branch.created"
+      ? (getBranchRunId(payload, envelope) ?? getRunId(payload, envelope))
+      : getRunId(payload, envelope);
   const isCurrentRun = !!runId && !!currentRunId && runId === currentRunId;
   const base: WorkspaceRunEventsReduction = {
     type,
@@ -345,6 +363,13 @@ export const reduceWorkspaceRunEvent = (
   };
 
   switch (type) {
+    case "run.branched":
+    case "run.branch.created":
+      return {
+        ...base,
+        shouldRefetchRunDetail: !!runId,
+        shouldRefetchSharedSessions: true,
+      };
     case "run.created":
     case "run.stage.updated":
       return { ...base, shouldRefetchRunDetail: !!runId };

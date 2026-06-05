@@ -26,6 +26,49 @@ describe("workspaceRunEventsReducer", () => {
     expect(reduction.runId).toBe("run-1");
   });
 
+  it.each(["run.branched", "run.branch.created"])(
+    "recognizes %s and refetches branch run detail plus shared sessions",
+    (eventType) => {
+      const reduction = reduceWorkspaceRunEvent(
+        {
+          type: eventType,
+          data: JSON.stringify({
+            runId: "parent-run-1",
+            payload: { childRunId: "child-run-1" },
+          }),
+        },
+        "child-run-1",
+      );
+
+      expect(reduction.known).toBe(true);
+      expect(reduction.runId).toBe("child-run-1");
+      expect(reduction.isCurrentRun).toBe(true);
+      expect(reduction.shouldRefetchRunDetail).toBe(true);
+      expect(reduction.shouldRefetchSharedSessions).toBe(true);
+    },
+  );
+
+  it.each([
+    ["childRunId", "child-run-camel"],
+    ["child_run_id", "child-run-snake"],
+    ["branchRunId", "branch-run-camel"],
+    ["branch_run_id", "branch-run-snake"],
+  ])("parses branch child run id alias %s", (fieldName, expectedRunId) => {
+    const reduction = reduceWorkspaceRunEvent(
+      {
+        type: "run.branched",
+        data: JSON.stringify({
+          runId: "parent-run-1",
+          payload: { [fieldName]: expectedRunId },
+        }),
+      },
+      expectedRunId,
+    );
+
+    expect(reduction.runId).toBe(expectedRunId);
+    expect(reduction.shouldRefetchRunDetail).toBe(true);
+  });
+
   it("parses complete message.created payloads", () => {
     const reduction = reduceWorkspaceRunEvent(
       {
