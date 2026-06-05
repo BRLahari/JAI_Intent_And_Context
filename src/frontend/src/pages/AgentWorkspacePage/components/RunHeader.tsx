@@ -11,6 +11,7 @@ type RunHeaderProps = {
   isBranchingRun?: boolean;
   isExportingRun?: boolean;
   isUpdatingRun?: boolean;
+  actionsDisabled?: boolean;
 };
 
 export function RunHeader({
@@ -22,7 +23,15 @@ export function RunHeader({
   isBranchingRun = false,
   isExportingRun = false,
   isUpdatingRun = false,
+  actionsDisabled = false,
 }: RunHeaderProps) {
+  const branchDisabled =
+    actionsDisabled || isBranchingRun || isExportingRun || isUpdatingRun;
+  const exportDisabled =
+    actionsDisabled || isExportingRun || isBranchingRun || isUpdatingRun;
+  const moreDisabled =
+    actionsDisabled || isUpdatingRun || isBranchingRun || isExportingRun;
+
   const chip = {
     backgroundColor: theme.pillBg,
     border: `1px solid ${theme.pillBorder}`,
@@ -64,7 +73,8 @@ export function RunHeader({
             color: theme.textSecondary,
             backgroundColor: theme.surface,
           }}
-          disabled={isBranchingRun}
+          aria-label="Branch workspace run"
+          disabled={branchDisabled}
           onClick={() => {
             onBranchRun?.();
           }}
@@ -80,7 +90,8 @@ export function RunHeader({
             color: theme.textSecondary,
             backgroundColor: theme.surface,
           }}
-          disabled={isExportingRun}
+          aria-label="Export workspace run"
+          disabled={exportDisabled}
           onClick={() => {
             onExportRun?.();
           }}
@@ -96,7 +107,7 @@ export function RunHeader({
             color: theme.textSecondary,
             backgroundColor: theme.surface,
           }}
-          disabled={isUpdatingRun}
+          disabled={moreDisabled}
           onClick={() => {
             onOpenRunMenu?.();
           }}

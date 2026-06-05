@@ -144,8 +144,56 @@ describe("Agent workspace header and tabs", () => {
     expect(
       screen.getByRole("heading", { name: MOCK_AGENT_WORKSPACE_RUN.title }),
     ).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Branch" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Export" })).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Branch workspace run" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Export workspace run" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Open run menu" }),
+    ).toBeInTheDocument();
+  });
+
+  it("RunHeader disables all run actions while another action is pending", () => {
+    render(
+      <RunHeader
+        run={MOCK_AGENT_WORKSPACE_RUN}
+        theme={workspaceDarkTheme}
+        isExportingRun
+      />,
+    );
+
+    expect(
+      screen.getByRole("button", { name: "Branch workspace run" }),
+    ).toBeDisabled();
+    expect(
+      screen.getByRole("button", { name: "Export workspace run" }),
+    ).toBeDisabled();
+    expect(
+      screen.getByRole("button", { name: "Open run menu" }),
+    ).toBeDisabled();
+  });
+
+  it("RunMainPanel forwards the shared action disabled state to RunHeader", () => {
+    render(
+      <RunMainPanel
+        actionsDisabled
+        run={MOCK_AGENT_WORKSPACE_RUN}
+        theme={workspaceDarkTheme}
+        messages={RUN_MESSAGES}
+      />,
+    );
+
+    expect(
+      screen.getByRole("button", { name: "Branch workspace run" }),
+    ).toBeDisabled();
+    expect(
+      screen.getByRole("button", { name: "Export workspace run" }),
+    ).toBeDisabled();
+    expect(
+      screen.getByRole("button", { name: "Open run menu" }),
+    ).toBeDisabled();
   });
 
   it("RunMainPanel renders workspace tabs for a run and shows overview conversation content", () => {

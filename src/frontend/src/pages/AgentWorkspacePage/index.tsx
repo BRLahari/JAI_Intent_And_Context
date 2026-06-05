@@ -2319,6 +2319,7 @@ export default function AgentWorkspacePage() {
               isBranchingRun={isBranchingRun}
               isExportingRun={isExportingRun}
               isUpdatingRun={isUpdatingRun}
+              actionsDisabled={isWorkspaceRunDetailLoading}
             />
             <ResizeHandle
               ariaLabel="Resize inspector panel"
