@@ -1438,14 +1438,25 @@ describe("AgentWorkspacePage", () => {
   };
 
   it("branches the selected run, refetches sessions, and selects the child run through visible UI", async () => {
-    mockBranchWorkspaceRun.mockResolvedValueOnce(
-      buildWorkspaceRunDetail({
-        id: "run-child-1",
-        sessionId: "child-session",
-        title: "Branch of Default Session",
-        status: "PENDING",
-      }),
-    );
+    mockBranchWorkspaceRun.mockResolvedValueOnce({
+      id: "run-child-1",
+      flowId: "flow-1",
+      sessionId: "child-session",
+      title: "Branch of Default Session",
+      status: "PENDING",
+      tenantId: "tenant-1",
+      environment: "STAGING · us-west-2",
+      scope: "workspace_ro",
+      parentRunId: "run-created-1",
+      createdAt: "2026-01-03T12:10:00Z",
+      updatedAt: "2026-01-03T12:10:00Z",
+      display: { statusText: "PENDING" },
+      runDisplayId: "run · child",
+      agentName: "branch_agent",
+      agentPath: "branch_agent → responder",
+      tenant: "tenant: finance",
+      initiatedBy: "api-user@example.com",
+    });
     mockGetSharedWorkspaceSessions.mockResolvedValue(
       buildSharedSessionsResponse([
         buildSharedSession("child-session", "Branch of Default Session", {
@@ -1482,6 +1493,7 @@ describe("AgentWorkspacePage", () => {
     expect(
       await findSessionButton("Branch of Default Session"),
     ).toHaveAttribute("data-run-id", "run-child-1");
+    expect(screen.getAllByText("PENDING").length).toBeGreaterThan(0);
     expect(mockGetSharedWorkspaceSessions).toHaveBeenCalled();
     expect(mockRefetchWorkspaceRunDetail).toHaveBeenCalled();
     expect(mockRefetchWorkspaceRunMessages).toHaveBeenCalled();
@@ -1590,13 +1602,25 @@ describe("AgentWorkspacePage", () => {
 
   it("updates title from the run menu and refreshes detail/sidebar/topbar UI", async () => {
     mockPatchWorkspaceRun.mockReset();
-    mockPatchWorkspaceRun.mockResolvedValueOnce(
-      buildWorkspaceRunDetail({
-        id: "run-created-1",
-        title: "Renamed workspace run",
-        display: { topBarTitle: "Renamed workspace run" },
-      }),
-    );
+    mockPatchWorkspaceRun.mockResolvedValueOnce({
+      id: "run-created-1",
+      flowId: "flow-1",
+      sessionId: "default-session",
+      title: "Renamed workspace run",
+      status: "FAILED",
+      tenantId: "tenant-1",
+      environment: "STAGING · us-west-2",
+      scope: "workspace_ro",
+      parentRunId: null,
+      createdAt: "2026-01-03T12:00:00Z",
+      updatedAt: "2026-01-03T12:15:00Z",
+      display: { topBarTitle: "Renamed workspace run", statusText: "FAILED" },
+      runDisplayId: "run · patched",
+      agentName: "patched_agent",
+      agentPath: "patched_agent → responder",
+      tenant: "tenant: finance",
+      initiatedBy: "api-user@example.com",
+    });
 
     render(<AgentWorkspacePage />);
 
@@ -1635,6 +1659,7 @@ describe("AgentWorkspacePage", () => {
     expect(screen.getAllByText("Renamed workspace run").length).toBeGreaterThan(
       1,
     );
+    expect(screen.getAllByText("FAILED").length).toBeGreaterThan(0);
   });
 
   it("updates chrome, sidebar, header, and inspector when refetched run detail changes", async () => {

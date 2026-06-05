@@ -84,29 +84,32 @@ export interface WorkspaceRunEventRead {
   eventType?: string | null;
 }
 
-export interface WorkspaceRunDetail {
+export interface WorkspaceRunSummary {
   id: string;
   flowId?: string | null;
   sessionId?: string | null;
-  traceId?: string | null;
   title: string;
   status: WorkspaceRunStatus;
   tenantId?: string | null;
   environment?: string | null;
   scope?: string | null;
-  createdBy?: string | null;
   parentRunId?: string | null;
   createdAt?: string | null;
   updatedAt?: string | null;
-  startedAt?: string | null;
-  completedAt?: string | null;
-  failedAt?: string | null;
   display?: WorkspaceRunDisplayInfo | null;
   runDisplayId?: string;
   agentName?: string;
   agentPath?: string;
   tenant?: string;
   initiatedBy?: string;
+}
+
+export interface WorkspaceRunDetail extends WorkspaceRunSummary {
+  traceId?: string | null;
+  createdBy?: string | null;
+  startedAt?: string | null;
+  completedAt?: string | null;
+  failedAt?: string | null;
   currentStep?: number;
   totalSteps?: number;
   plan?: WorkspaceRunPlanStepRead[];

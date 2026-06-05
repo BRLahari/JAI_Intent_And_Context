@@ -38,6 +38,7 @@ import {
   type WorkspaceRunMessageRead,
   type WorkspaceRunMessageResponse,
   type WorkspaceRunStatus,
+  type WorkspaceRunSummary,
   type WorkspaceSessionListItem,
   type WorkspaceTraceRawEvent,
   type WorkspaceTraceSegment,
@@ -509,17 +510,18 @@ const buildWorkspaceRunShell = (
 });
 
 const mapWorkspaceRunDetail = (
-  detail: WorkspaceRunDetail,
+  detail: WorkspaceRunSummary | WorkspaceRunDetail,
   selectedSession?: WorkspaceSidebarSessionItem,
 ): AgentWorkspaceRun => {
+  const richDetail = detail as Partial<WorkspaceRunDetail>;
   const shell = buildWorkspaceRunShell(detail.id, selectedSession);
-  const approval = asRecord(detail.approval);
-  const uncertainty = asRecord(detail.uncertainty);
-  const evidence = asRecord(detail.evidence);
-  const guardrails = asRecord(detail.guardrails);
-  const trace = asRecord(detail.trace);
+  const approval = asRecord(richDetail.approval);
+  const uncertainty = asRecord(richDetail.uncertainty);
+  const evidence = asRecord(richDetail.evidence);
+  const guardrails = asRecord(richDetail.guardrails);
+  const trace = asRecord(richDetail.trace);
   const metricsByName = new Map(
-    (detail.metrics ?? []).map((metric) => [metric.name, metric.value]),
+    (richDetail.metrics ?? []).map((metric) => [metric.name, metric.value]),
   );
 
   return {
@@ -536,33 +538,35 @@ const mapWorkspaceRunDetail = (
       ? {
           ...detail.display,
           pinned:
-            detail.metadataJson?.pinned === true ||
-            detail.metadataJson?.pinned === "true",
+            richDetail.metadataJson?.pinned === true ||
+            richDetail.metadataJson?.pinned === "true",
           scopeLocked:
             detail.display.scopeLocked ??
-            (detail.metadataJson?.scopeLocked === true ||
-              detail.metadataJson?.scope_locked === true),
+            (richDetail.metadataJson?.scopeLocked === true ||
+              richDetail.metadataJson?.scope_locked === true),
         }
       : undefined,
-    startedAt: formatRunTimestamp(detail.startedAt ?? detail.createdAt),
+    startedAt: formatRunTimestamp(richDetail.startedAt ?? detail.createdAt),
     updatedAt:
-      detail.updatedAt ?? detail.startedAt ?? detail.createdAt ?? undefined,
-    initiatedBy: detail.initiatedBy ?? detail.createdBy ?? shell.initiatedBy,
+      detail.updatedAt ?? richDetail.startedAt ?? detail.createdAt ?? undefined,
+    initiatedBy:
+      detail.initiatedBy ?? richDetail.createdBy ?? shell.initiatedBy,
     status: asRunStatus(detail.status),
-    currentStep: detail.currentStep ?? shell.currentStep,
-    totalSteps: detail.totalSteps ?? detail.stages?.length ?? shell.totalSteps,
-    stages: (detail.stages ?? []).map((stage) => ({
+    currentStep: richDetail.currentStep ?? shell.currentStep,
+    totalSteps:
+      richDetail.totalSteps ?? richDetail.stages?.length ?? shell.totalSteps,
+    stages: (richDetail.stages ?? []).map((stage) => ({
       id: stage.id,
       label: stage.label,
       status: asStepStatus(stage.status),
     })),
-    plan: (detail.plan ?? []).map((step) => ({
+    plan: (richDetail.plan ?? []).map((step) => ({
       id: step.id,
       index: step.index,
       label: step.label,
       status: asStepStatus(step.status),
     })),
-    toolChoices: detail.toolChoices ?? [],
+    toolChoices: richDetail.toolChoices ?? [],
     metrics: {
       p95Ms:
         metricsByName.get("p95_ms") ??
@@ -579,7 +583,7 @@ const mapWorkspaceRunDetail = (
       eventCount:
         metricsByName.get("event_count") ??
         metricsByName.get("eventCount") ??
-        detail.events?.length ??
+        richDetail.events?.length ??
         shell.metrics.eventCount,
       retryCount:
         metricsByName.get("retry_count") ??
@@ -643,7 +647,7 @@ const mapWorkspaceRunDetail = (
       activeTab: "timeline",
       tabs: ["timeline", "raw", "guardrails", "retries"],
     },
-    events: (detail.events ?? []).map((event) => ({
+    events: (richDetail.events ?? []).map((event) => ({
       id: event.id,
       timestamp: formatWorkspaceRunTimeLabel(event.timestamp),
       actor:
@@ -653,7 +657,7 @@ const mapWorkspaceRunDetail = (
       summary:
         event.summary ?? event.message ?? event.eventType ?? "Workspace event",
     })),
-    guardrailChecks: (detail.guardrailChecks ?? []).map((check, index) => ({
+    guardrailChecks: (richDetail.guardrailChecks ?? []).map((check, index) => ({
       id: asString(check.id, `guardrail-check-${index}`),
       name: asString(check.name, "Guardrail check"),
       status:
@@ -664,7 +668,7 @@ const mapWorkspaceRunDetail = (
           : "pass",
       detail: asString(check.detail, "—"),
     })),
-    guardrailEvents: (detail.guardrailEvents ?? []).map((event, index) => ({
+    guardrailEvents: (richDetail.guardrailEvents ?? []).map((event, index) => ({
       id: asString(event.id, `guardrail-event-${index}`),
       timestamp: asString(event.createdAt ?? event.timestamp, "—"),
       checkId: asString(event.checkId, "—"),
@@ -674,11 +678,11 @@ const mapWorkspaceRunDetail = (
           : "pass",
       message: asString(event.message, "Guardrail event"),
     })),
-    evidenceSources: (detail.evidenceSources ?? []).map(
+    evidenceSources: (richDetail.evidenceSources ?? []).map(
       mapWorkspaceEvidenceSourceToRunSource,
     ),
-    traceEvents: (detail.traceEvents ?? []).map(mapWorkspaceTraceEvent),
-    memoryLedger: (detail.memoryLedger ?? []).map((item) => ({
+    traceEvents: (richDetail.traceEvents ?? []).map(mapWorkspaceTraceEvent),
+    memoryLedger: (richDetail.memoryLedger ?? []).map((item) => ({
       id: asString(item.id, `memory-${uuid()}`),
       scope:
         item.scope === "tenant" || item.scope === "session"
@@ -693,7 +697,7 @@ const mapWorkspaceRunDetail = (
       rollbackAllowed: item.rollbackAllowed,
       traceEventId: item.traceEventId,
     })),
-    opsEvalMetrics: (detail.opsEvalMetrics ?? []).map((metric) => ({
+    opsEvalMetrics: (richDetail.opsEvalMetrics ?? []).map((metric) => ({
       id: asString(metric.id, `ops-${uuid()}`),
       name: asString(metric.name, "metric"),
       score: asNumber(metric.score, 0),
@@ -703,7 +707,7 @@ const mapWorkspaceRunDetail = (
           ? metric.status
           : "pass",
     })),
-    latencySamples: (detail.latencySamples ?? []).map((sample) => ({
+    latencySamples: (richDetail.latencySamples ?? []).map((sample) => ({
       timestamp: asString(sample.timestamp, "—"),
       p50Ms: asNumber(sample.p50Ms, 0),
       p95Ms: asNumber(sample.p95Ms, 0),

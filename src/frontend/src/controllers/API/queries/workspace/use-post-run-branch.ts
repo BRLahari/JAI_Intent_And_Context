@@ -3,7 +3,7 @@ import type { useMutationFunctionType } from "@/types/api";
 import { api } from "../../api";
 import { getURL } from "../../helpers/constants";
 import { UseRequestProcessor } from "../../services/request-processor";
-import type { WorkspaceRunDetail } from "./use-get-run-detail";
+import type { WorkspaceRunSummary } from "./use-get-run-detail";
 
 export interface WorkspaceRunBranchRequest {
   runId: string;
@@ -15,7 +15,7 @@ export interface WorkspaceRunBranchRequest {
   initialMessage?: string;
 }
 
-export type WorkspaceRunBranchResponse = WorkspaceRunDetail;
+export type WorkspaceRunBranchResponse = WorkspaceRunSummary;
 
 export const usePostWorkspaceRunBranch: useMutationFunctionType<
   undefined,
