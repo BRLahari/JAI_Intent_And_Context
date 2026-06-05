@@ -219,6 +219,26 @@ Deleting Default Session keeps the stable Default Session row locally in both mo
 - Every non-overview tab is backed by a run-scoped hook and endpoint, enabled only for the active tab and selected `runId`: guardrails, evidence, trace summary/detail, memory, and ops.
 - The Trace main tab and `TraceConsoleBar` share trace-domain concepts but have different layout responsibilities. The main tab summarizes run trace data in the center panel; the bottom console is a collapsible debug drawer and should not be described as the primary Trace tab.
 
+### Agent Workspace run stream state ownership
+- `AgentWorkspacePage` is the state owner for workspace run selection and layout state. It owns the active `runId`, the selected sidebar session, `workspaceRunsById`, `activeTab`, sidebar width, inspector width, trace console height, and the stream reducer integration that consumes run SSE events.
+- `AgentWorkspacePage` keeps `activeTab` controlled and passes the same `activeTab`/`onTabChange` pair into `RunMainPanel` and `RunInspectorPanel`. Stream events must not take ownership of, reset, or infer the active main/inspector tab.
+- The stream reducer is intentionally limited to canonicalizing SSE events into display-state deltas and refetch signals. It may update run/session display state, append complete streamed messages, append deduplicated display-safe trace events, and request invalidation/refetch of run-scoped queries.
+- The stream reducer must not own `traceCollapsed` or `traceHeight`. `traceCollapsed` remains local UI state inside `RunMainPanel`; `traceHeight` remains page-owned resizable UI state persisted through the page's resizable-panel storage. Stream-fed trace changes must preserve both values.
+- Unknown, malformed, or stale events are ignored by the page integration. A stale event is an event with a `runId` different from the currently selected `runId`; the reducer can parse it, but the page must not let it mutate the active workspace view.
+
+#### Canonical reducer event groups
+
+| Group | Canonical event names | High-level effect |
+| --- | --- | --- |
+| Run status/stage | `run.created`, `run.status.updated`, `run.stage.updated`, `run.completed`, `run.failed` | Refetch run detail. Status-bearing events also update `workspaceRunsById[runId].status` and the matching sidebar session status; terminal shorthand events map to `COMPLETED` or `FAILED` when no explicit status is present. |
+| Messages | `message.created` | Append a complete streamed message to the run message query cache when the payload includes the full display message shape, then invalidate/refetch the run message list so the persisted transcript remains authoritative. |
+| Trace | `trace.event.created` | Append a deduplicated display-safe trace event to `workspaceRunsById[runId].traceEvents`, then invalidate/refetch trace detail and trace summary queries. This updates trace content only; it does not collapse, expand, or resize the trace console. |
+| Guardrails | `guardrail.check.updated` | Invalidate/refetch guardrail query data and run detail so guardrail summaries, checks, and any top-bar/header display derived from run detail stay current. |
+| Approvals | `approval.created`, `approval.resolved` | Invalidate/refetch run detail so approval cards, blocked-state display, and derived status/stage fields refresh from the server-authoritative aggregate. |
+| Memory | `memory.entry.created` | Invalidate/refetch the run memory query so the memory ledger reflects newly written or rollback entries. |
+| Ops | `ops.metric.updated` | Invalidate/refetch the run ops query so metrics, eval results, signals, latency samples, and regression-watch display refresh together. |
+| Session lifecycle | `session.promoted`, `session.renamed`, `session.deleted`, `session.archived` | Reconcile a complete streamed session into the sidebar when present, remove deleted/archived sessions from display, and refetch the shared session list as the server-authoritative sidebar source. |
+
 ### Tests added
 - Added `src/frontend/src/pages/AgentWorkspacePage/__tests__/workspace-layout.test.tsx` to cover:
   - top-bar context rendering (including stage chips and approvals/notifications),
@@ -340,6 +360,12 @@ First prompt promotion is different because no `runId` exists yet. The page prom
 - Tabs and stats now each have horizontal overflow fallback (`overflow-x-auto`) to preserve one-line readability instead of wrapping/compressing text.
 - Collapse/expand control remains in place and unchanged in behavior.
 - Trace tab fallback behavior remains unchanged when `run.trace.tabs` is empty.
+
+#### TraceConsoleBar child-page equivalent: stream-fed trace updates
+- The local `TraceConsoleBar` documentation source of truth is this subsection plus the `Trace Console structure and tab behavior` and `Trace Console height and overflow strategy` sections. It should be treated as the TraceConsoleBar Confluence child-page equivalent until a separate published child page exists.
+- `TraceConsoleBar` receives trace content from page-owned run state and run-scoped trace queries. Stream events feed it indirectly through the reducer's `trace.event.created` handling and trace query invalidation/refetch; the bar does not subscribe to SSE or own stream parsing itself.
+- Collapse and resize are UI concerns, not stream data concerns. Stream-fed trace updates must preserve the current collapsed/expanded state and the current persisted trace height so new trace rows can arrive without changing the user's console layout.
+- The bottom console remains a collapsible debugging drawer for timeline/raw/guardrail/retry views. It is not the primary center-panel Trace tab, and stream updates should not move focus or change the page's controlled main tab.
 
 ### Trace Console height and overflow strategy
 - Replaced fixed `41/162` assumptions at the main panel level with clearer compact/expanded sizing:
