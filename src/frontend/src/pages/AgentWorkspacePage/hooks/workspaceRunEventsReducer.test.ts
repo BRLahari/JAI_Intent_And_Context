@@ -1,4 +1,4 @@
-import { MOCK_AGENT_WORKSPACE_RUN } from "../constants";
+import { MOCK_AGENT_WORKSPACE_RUN } from "../__fixtures__/agentWorkspaceRunFixtures";
 import {
   applyWorkspaceRunEventReduction,
   reduceWorkspaceRunEvent,

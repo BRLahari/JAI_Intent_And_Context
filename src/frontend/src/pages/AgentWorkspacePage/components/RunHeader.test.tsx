@@ -1,5 +1,5 @@
 import { fireEvent, render, screen } from "@testing-library/react";
-import { MOCK_AGENT_WORKSPACE_RUN } from "../constants";
+import { MOCK_AGENT_WORKSPACE_RUN } from "../__fixtures__/agentWorkspaceRunFixtures";
 import { workspaceLightTheme } from "../theme";
 import { RunHeader } from "./RunHeader";
 

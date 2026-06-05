@@ -1,6 +1,6 @@
 import { render, screen } from "@testing-library/react";
 import { RunInspectorPanel } from "../components/RunInspectorPanel";
-import { MOCK_AGENT_WORKSPACE_RUN } from "../constants";
+import { MOCK_AGENT_WORKSPACE_RUN } from "../__fixtures__/agentWorkspaceRunFixtures";
 import { workspaceLightTheme } from "../theme";
 
 describe("Inspector card elevation", () => {

@@ -8,7 +8,7 @@ import { TraceGuardrailsView } from "../components/TraceGuardrailsView";
 import { TraceRawEvents } from "../components/TraceRawEvents";
 import { TraceRetriesView } from "../components/TraceRetriesView";
 import { TraceTimeline } from "../components/TraceTimeline";
-import { MOCK_AGENT_WORKSPACE_RUN } from "../constants";
+import { MOCK_AGENT_WORKSPACE_RUN } from "../__fixtures__/agentWorkspaceRunFixtures";
 import { workspaceDarkTheme } from "../theme";
 
 describe("TraceConsoleHeader", () => {

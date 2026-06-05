@@ -8,7 +8,8 @@ import { RunHeader } from "../components/RunHeader";
 import { RunInspectorPanel } from "../components/RunInspectorPanel";
 import { RunMainPanel } from "../components/RunMainPanel";
 import { WorkspaceTopBar } from "../components/WorkspaceTopBar";
-import { MOCK_AGENT_WORKSPACE_RUN, WORKSPACE_TAB_LABELS } from "../constants";
+import { MOCK_AGENT_WORKSPACE_RUN } from "../__fixtures__/agentWorkspaceRunFixtures";
+import { WORKSPACE_TAB_LABELS } from "../constants";
 import {
   applyWorkspaceRunEventReduction,
   reduceWorkspaceRunEvent,
