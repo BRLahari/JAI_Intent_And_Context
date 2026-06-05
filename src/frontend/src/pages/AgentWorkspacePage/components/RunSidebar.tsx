@@ -1,7 +1,7 @@
 import { type Ref, useCallback, useEffect, useMemo, useState } from "react";
 import { JaiLogo } from "@/components/jai/JaiLogo";
 import CustomAccountMenu from "@/customization/components/custom-AccountMenu";
-import { DEFAULT_SIDEBAR_WIDTH, MOCK_RUN_GROUPS } from "../constants";
+import { DEFAULT_SIDEBAR_WIDTH } from "../constants";
 import type { WorkspaceTheme } from "../theme";
 import type {
   AgentWorkspaceRun,
@@ -124,7 +124,7 @@ export function RunSidebar({
 
   const currentSelectedRunId = selectedRunId ?? internalSelectedRunId;
   const usesSessionGroups = sessionGroups !== undefined;
-  const groups = runGroups ?? MOCK_RUN_GROUPS;
+  const groups = runGroups ?? [];
   const shortcutHint = isMacLikePlatform() ? "⌘K" : "Ctrl K";
 
   const filteredSessionGroups = useMemo(() => {
@@ -641,6 +641,17 @@ export function RunSidebar({
               </div>
             ) : null}
           </>
+        ) : filteredGroups.length === 0 ? (
+          <div
+            className="rounded-[8px] border px-2.5 py-2 text-[12px]"
+            style={{
+              backgroundColor: theme.surfaceMuted,
+              borderColor: theme.panelBorder,
+              color: theme.textMuted,
+            }}
+          >
+            No runs yet
+          </div>
         ) : (
           filteredGroups.map((group) => (
             <section key={group.label} className="mb-5">
