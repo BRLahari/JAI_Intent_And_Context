@@ -1651,7 +1651,7 @@ export default function AgentWorkspacePage() {
           const response = await sendWorkspaceRunMessage({
             runId: selectedSession.runId,
             text: trimmedPrompt,
-            files: payload.files.map((file) => file.id),
+            files: payload.files,
             evidenceScopeId: payload.evidenceScopeId,
             agentName: payload.agentName,
           });

@@ -12,6 +12,26 @@ import { MOCK_AGENT_WORKSPACE_RUN, WORKSPACE_TAB_LABELS } from "../constants";
 import { workspaceDarkTheme } from "../theme";
 import type { WorkspaceTab } from "../types";
 
+const mockUploadWorkspaceRunAttachment = jest.fn();
+const mockUseGetWorkspaceEvidenceScopes = jest.fn();
+
+jest.mock(
+  "@/controllers/API/queries/workspace/use-post-run-attachment",
+  () => ({
+    usePostWorkspaceRunAttachment: () => ({
+      mutate: mockUploadWorkspaceRunAttachment,
+    }),
+  }),
+);
+
+jest.mock(
+  "@/controllers/API/queries/workspace/use-get-evidence-scopes",
+  () => ({
+    useGetWorkspaceEvidenceScopes: (...args: unknown[]) =>
+      mockUseGetWorkspaceEvidenceScopes(...args),
+  }),
+);
+
 const MAIN_PANEL_CONTENT_BY_TAB: Record<
   Exclude<WorkspaceTab, "overview">,
   RegExp
@@ -95,6 +115,15 @@ function SynchronizedWorkspaceHarness() {
 }
 
 describe("Agent workspace header and tabs", () => {
+  beforeEach(() => {
+    mockUploadWorkspaceRunAttachment.mockReset();
+    mockUseGetWorkspaceEvidenceScopes.mockReset();
+    mockUseGetWorkspaceEvidenceScopes.mockReturnValue({
+      data: { items: [] },
+      isLoading: false,
+    });
+  });
+
   it("WorkspaceTopBar renders run context and stage chips without logo", () => {
     render(
       <WorkspaceTopBar

@@ -23,7 +23,7 @@ export type WorkspacePromptFileChip = {
 
 export type WorkspacePromptSubmitPayload = {
   text: string;
-  files: WorkspacePromptFileChip[];
+  files: string[];
   evidenceScopeId: string;
   agentName: string;
 };
@@ -151,7 +151,7 @@ export function WorkspacePromptInput({
 
     const payload: WorkspacePromptSubmitPayload = {
       text: prompt,
-      files: pendingFiles,
+      files: pendingFiles.map((file) => file.id),
       // First-run limitation: evidenceScopeId and agentName are UI state only
       // until a workspace run exists because create-run does not accept these
       // fields yet. Follow-up run messages can still carry this structured
