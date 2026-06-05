@@ -181,6 +181,11 @@ Deleting Default Session keeps the stable Default Session row locally in both mo
 - `RunHeader` was compacted to a tighter height (`48px`) with preserved actions (Branch, Export, menu).
 - `WorkspaceTabs` has been reconnected in `RunMainPanel` directly below `RunHeader`, and the layout no longer introduces any extra empty separator row between header/tabs/content.
 
+### RunHeader action availability
+- `RunHeader` actions are available only when the selected sidebar item is backed by a persisted workspace run (`runId` exists and the session is not a local shell). Local prompt-ready shells do not expose Branch, Export, or More-menu mutations because there is no run-scoped backend resource to mutate or export yet.
+- While the selected persisted run detail is loading, or while Branch, Export, or PATCH mutations are in flight, the header action buttons are disabled to prevent overlapping run-scoped mutations.
+- The Branch action calls `POST /api/v1/workspace/runs/{run_id}/branch`; Export calls `GET /api/v1/workspace/runs/{run_id}/export`; More-menu edits call `PATCH /api/v1/workspace/runs/{run_id}`.
+
 ### Unwanted bar root cause and fix
 - The visual noise came from stacked header/tabs density and spacing, not a separate functional row.
 - The fix was an incremental compaction and overflow cleanup:
@@ -567,6 +572,75 @@ type WorkspaceRunSummary = {
 
 New runs start as `PENDING` and return only the sanitized summary fields above. They receive the provided sanitized `sessionId` during first-message promotion, or a generated `workspace-run-{run_id}` session id when older clients omit `sessionId`.
 
+#### `POST /api/v1/workspace/runs/{run_id}/branch`
+
+Creates a child workspace run from a persisted source run owned by the current active user. The Branch button is not shown for local shells without a `runId`.
+
+**Request**
+
+- Authentication: required; caller must resolve through the current active user dependency.
+- Path parameters:
+  - `run_id: UUID` — persisted source workspace run identifier.
+- Body:
+
+```ts
+type WorkspaceRunBranchCreate = {
+  title?: string; // default "Untitled run", 1..255 chars
+  fromMessageId?: string | null; // UUID branch boundary message
+  copyEvidenceScope?: boolean; // default false
+  copyMemoryScope?: boolean; // default false
+  copyToolChoices?: boolean; // default false
+  initialMessage?: string | null; // max 10,000 chars
+};
+```
+
+The frontend Branch action currently sends a generated title (`Branch of {source session title}`) and enables evidence, memory, and tool-choice copying. The backend also accepts snake_case aliases from `WorkspaceRunBranchCreate` (`from_message_id`, `copy_evidence_scope`, `copy_memory_scope`, `copy_tool_choices`, and `initial_message`).
+
+**Success behavior**
+
+- The response returns the child `WorkspaceRunSummary` with `parentRunId` pointing at the source run and a `PENDING` child status.
+- The frontend creates or upserts a sidebar session for the child run immediately, adds the child run summary to the local run-detail map, clears the loaded-detail marker for that child, selects the child session, and sets the selected `runId` to the child run id.
+- After inserting and selecting the child, the frontend refetches the shared session list, refetches the selected run detail, and refetches the selected run messages. Treat this as invalidation of child/session list, run-detail, and message state so stale source-run data is not shown for the selected child.
+- The source run is not mutated by the UI; the backend is responsible for source/child audit events and optional evidence, memory, and tool-choice copy behavior.
+
+**Responses**
+
+- `200 OK`: returns `WorkspaceRunSummary` for the child run.
+- `404 Not Found`: returned when the source run does not exist or is not authorized for the current user.
+- `422 Unprocessable Entity`: returned by FastAPI/Pydantic path/body validation.
+
+#### `GET /api/v1/workspace/runs/{run_id}/export`
+
+Exports one persisted workspace run owned by the current active user. Export is a download-only action in the workspace UI and does not create, select, rename, pin, lock, or otherwise mutate workspace client state.
+
+**Request**
+
+- Authentication: required; caller must resolve through the current active user dependency.
+- Path parameters:
+  - `run_id: UUID` — workspace run identifier.
+- Query parameters:
+
+| Name | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `format` | `json` or `markdown` | `json` | Selects a structured JSON export or Markdown download. |
+| `include_trace` | boolean | `false` | Includes sanitized trace data only when server-side export policy permits it. |
+| `include_evidence` | boolean | `true` | Includes sanitized evidence only when server-side export policy permits it. |
+| `include_memory` | boolean | `false` | Includes sanitized memory only when requested and policy permits it. |
+| `include_ops` | boolean | `true` | Includes sanitized ops metrics only when server-side export policy permits it. |
+
+**Download behavior**
+
+- JSON export responses are downloaded as `application/json` using the server response body.
+- Markdown export responses are downloaded as `text/markdown`; the backend may return a `Content-Disposition` filename such as `workspace-run-{run_id}.md`.
+- If no server filename is provided, the frontend derives a stable filename from the run id and requested format.
+- Successful downloads do not invalidate, refetch, insert, select, or mutate workspace sessions, run detail, messages, tabs, shared-session state, or local shell state. Failures only show the workspace error banner.
+
+**Responses**
+
+- `200 OK`: returns a `WorkspaceRunExport` JSON object for `format=json` or a Markdown `Response` for `format=markdown`.
+- `404 Not Found`: returned when the run does not exist or is not authorized for the current user.
+- `422 Unprocessable Entity`: returned by FastAPI/Pydantic validation, including unsupported formats.
+
 #### `PATCH /api/v1/workspace/runs/{run_id}`
 
 Updates safe display-level fields for one workspace run owned by the current active user.
@@ -607,6 +681,14 @@ Forbidden immutable fields include run identity, ownership, tenancy, execution s
 - `422 Unprocessable Entity`: returned by FastAPI/Pydantic path/body validation, including attempts to send forbidden immutable fields as unknown top-level body fields.
 
 The patch response preserves the sensitive-data boundary: it does not expose raw secrets, prompts, hidden reasoning, credentials, raw tool payloads, or arbitrary raw metadata payloads.
+
+**RunHeader More-menu behavior**
+
+- The More menu is available only for the selected persisted run. Opening it seeds draft state from the selected run title, `display.pinned`, and `display.scopeLocked`.
+- Saving the menu renames the run title through `PATCH /api/v1/workspace/runs/{run_id}` with `title`, `pinned`, and `scopeLocked`. Pin/unpin and scope lock/unlock controls call the same patch route immediately with the toggled flag plus the current title and companion flag.
+- The UI applies an optimistic update to the selected run detail and both in-memory sidebar session lists before awaiting the backend response. The optimistic update changes the visible title and selected run display flags (`pinned`, `scopeLocked`) without altering immutable run identity, status, tenant, scope, timestamps, or session ids.
+- On success, the UI merges the returned `WorkspaceRunSummary`, refreshes draft fields from the response, refetches the selected run detail, and refetches shared sessions so server ordering/display state wins.
+- On failure, the UI rolls back the run-detail map, workspace session list, persisted session list, selected session id, and selected run id to the pre-mutation snapshot, restores the toggled draft control when applicable, and shows an "Unable to update run" error.
 
 #### `GET /api/v1/workspace/runs/{run_id}`
 
