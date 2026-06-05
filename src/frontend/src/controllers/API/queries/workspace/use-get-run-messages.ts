@@ -30,7 +30,7 @@ export interface WorkspaceRunMessagesParams {
   runId?: string;
   limit?: number;
   cursor?: string | null;
-  orderBy?: "timestamp" | string | null;
+  order_by?: "timestamp" | string | null;
 }
 
 export const useGetWorkspaceRunMessages: useQueryFunctionType<
@@ -41,10 +41,10 @@ export const useGetWorkspaceRunMessages: useQueryFunctionType<
 
   const getWorkspaceRunMessagesFn =
     async (): Promise<WorkspaceRunMessageListResponse> => {
-      const { limit, cursor, orderBy } = params;
+      const { limit, cursor, order_by } = params;
       const response = await api.get<WorkspaceRunMessageListResponse>(
         `${getURL("WORKSPACE")}/runs/${params.runId}/messages`,
-        { params: { limit, cursor, orderBy } },
+        { params: { limit, cursor, order_by } },
       );
       return response.data;
     };
@@ -56,7 +56,7 @@ export const useGetWorkspaceRunMessages: useQueryFunctionType<
         params.runId,
         params.limit,
         params.cursor,
-        params.orderBy,
+        params.order_by,
       ],
       getWorkspaceRunMessagesFn,
       {
