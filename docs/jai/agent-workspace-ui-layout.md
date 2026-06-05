@@ -1174,3 +1174,110 @@ Result: failed with repo-wide Biome diagnostics outside the Agent Workspace sess
 - **Local sessions are managed locally.** Local, unpersisted session shells are renamed and deleted by `AgentWorkspacePage` state so `RunSidebar` only renders inline controls and routes actions through callbacks.
 - **Persisted sessions are parent-owned.** Persisted session rename/delete actions are delegated to parent callbacks where backend query hooks, mutation loading state, and error alerts can be owned outside `RunSidebar`. Shared/public persisted-session callbacks use `source_flow_id` routes and treat AUTO_LOGIN/anonymous identity-gate failures as local-only persistence failures, not as permission to call owner/private routes.
 - **Selected session deletion falls back to Default Session.** Removing the currently selected non-default session resets `selectedSessionId` to Default Session and clears `selectedRunId` so the main panel remains prompt-ready.
+
+## Step 7 production cleanup and final regression
+
+### Production fixture cleanup after fixture move
+
+- The Agent Workspace mock run/result data now lives under the test-only fixture path `src/frontend/src/pages/AgentWorkspacePage/__fixtures__/agentWorkspaceRunFixtures.ts`.
+- Production Agent Workspace page/component/hook code no longer imports the mock run/result fixture module after the fixture move. The remaining fixture imports are limited to tests and component test files.
+- Verification command:
+
+```bash
+cd /workspace/JAI && rg "__fixtures__|MOCK_AGENT_WORKSPACE_RUN|mockWorkspace|mock.*Run|mock.*Result" src/frontend/src/pages/AgentWorkspacePage -g '!**/__tests__/**' -g '!**/*.test.*' -g '!**/__fixtures__/**'
+```
+
+Result: passed with no output, confirming no production Agent Workspace source files import the moved mock run/result fixtures.
+
+### Final regression command results on 2026-06-05
+
+#### Focused Agent Workspace Jest regression
+
+```bash
+cd src/frontend && npm run test -- src/pages/AgentWorkspacePage/__tests__/index.test.tsx src/pages/AgentWorkspacePage/__tests__/RunSidebar.test.tsx src/pages/AgentWorkspacePage/__tests__/workspace-layout.test.tsx src/pages/AgentWorkspacePage/__tests__/conversation-components.test.tsx src/pages/AgentWorkspacePage/__tests__/trace-console-inspector.test.tsx
+```
+
+Result: passed, exit status `0`.
+
+Evidence:
+
+- `Test Suites: 5 passed, 5 total`
+- `Tests: 157 passed, 157 total`
+- `Snapshots: 0 total`
+- `Time: 20.544 s`
+- Jest matched all five requested Agent Workspace test files.
+- npm emitted the environment warning `Unknown env config "http-proxy"`; this did not affect the test result.
+
+#### Frontend production build
+
+```bash
+cd src/frontend && npm run build
+```
+
+Result: passed, exit status `0`.
+
+Evidence:
+
+- Vite completed the production client build with `✓ built in 1m 51s`.
+- Existing build warnings were emitted for mixed-unit Tailwind `screens` configuration, modules that are both statically and dynamically imported, and chunks larger than `500 kB` after minification.
+- npm emitted the environment warning `Unknown env config "http-proxy"`; this did not affect the build result.
+
+#### Repository-wide frontend format check
+
+```bash
+cd src/frontend && npm run check-format
+```
+
+Result: failed, exit status `1`.
+
+Concise evidence for remaining repository-wide issues:
+
+- Biome checked `2112` files and reported `1193` errors plus `179` warnings.
+- Representative format failures: `src/App.tsx` and `tests/utils/add-new-user-and-loggin.ts` would be reformatted.
+- Representative lint failures surfaced during the check: `tests/utils/select-anthropic-model.ts:20` and `tests/utils/select-gpt-model.ts:20` use `console.log`; `tests/utils/upload-file.ts:50` has an unused catch variable; `src/CustomNodes/GenericNode/__tests__/restore-dismissed-node.test.tsx:18` and `src/CustomNodes/GenericNode/components/ListSelectionComponent/index.tsx:16` use explicit `any`.
+- Biome stopped detailed reporting at the configured diagnostics limit and reported `Diagnostics not shown: 1352`.
+- npm emitted the environment warning `Unknown env config "http-proxy"`; the failure itself is from repository-wide Biome diagnostics.
+
+#### Repository-wide frontend lint
+
+```bash
+cd src/frontend && npm run lint
+```
+
+Result: failed, exit status `1`.
+
+Concise evidence for remaining repository-wide issues:
+
+- Biome checked `2112` files and reported `1084` errors plus `179` warnings.
+- Representative failures: `src/CustomNodes/GenericNode/components/NodeDescription/index.tsx:194` has `lint/a11y/noStaticElementInteractions`; `src/CustomNodes/GenericNode/__tests__/restore-dismissed-node.test.tsx:18` and `src/CustomNodes/GenericNode/components/ListSelectionComponent/index.tsx:16` have `lint/suspicious/noExplicitAny`; `src/CustomNodes/GenericNode/components/ListSelectionComponent/index.tsx:9` has unused imports; `tests/utils/select-anthropic-model.ts:20`, `tests/utils/select-gpt-model.ts:20`, and `tests/utils/upload-file.ts:50` have existing utility-file diagnostics.
+- Biome stopped detailed reporting at the configured diagnostics limit and reported `Diagnostics not shown: 1243`.
+- npm emitted the environment warning `Unknown env config "http-proxy"`; the failure itself is from repository-wide Biome lint diagnostics.
+
+#### Repository-wide frontend type check
+
+```bash
+cd src/frontend && npm run type-check
+```
+
+Result: failed, exit status `2`.
+
+Concise evidence for remaining repository-wide issues:
+
+- TypeScript reported `Found 282 errors in 96 files`.
+- Representative failures: `src/CustomNodes/GenericNode/__tests__/restore-dismissed-node.test.tsx:292` has a `TS2739` missing required `InputFieldType` fields; `src/CustomNodes/GenericNode/components/NodeDialogComponent/index.tsx:256` has a `TS2739` missing `showParameter` and `inspectionPanel` props for `ParameterRenderComponent`; `src/CustomNodes/GenericNode/components/NodeDialogComponent/index.tsx:268` has a `TS2352` cast warning/error for `InputFieldType` to `{ disabled: boolean }`; `src/CustomNodes/GenericNode/components/NodeInputField/index.tsx:190` has a `TS2741` missing `inspectionPanel` prop; `src/CustomNodes/GenericNode/components/outputModal/index.tsx:35` has a `TS2339` access to `message` on `OutputLogType | LogsLogType[]`.
+- npm emitted the environment warning `Unknown env config "http-proxy"`; the failure itself is from repository-wide TypeScript errors.
+
+### Final manual acceptance checklist
+
+| Requested item | Status | Evidence |
+| --- | --- | --- |
+| Edit `docs/jai/agent-workspace-ui-layout.md`. | Pass | This Step 7 section was appended to the Agent Workspace UI layout document. |
+| Add a final “Step 7 production cleanup and final regression” section. | Pass | This section is titled `Step 7 production cleanup and final regression`. |
+| Document that production Agent Workspace no longer imports mock run/result fixtures after the fixture move. | Pass | The production fixture cleanup note records the moved fixture location and the no-output production import search. |
+| Record the exact focused Agent Workspace Jest command result. | Pass | The focused Jest command passed with exit status `0`, `5` suites passed, and `157` tests passed. |
+| Record the exact frontend build command result. | Pass | The frontend build passed with exit status `0` and Vite reported `✓ built in 1m 51s`. |
+| Record the exact frontend format command result. | Pass | The frontend format check failed with exit status `1`; representative repository-wide Biome format/lint evidence is listed above. |
+| Record the exact frontend lint command result. | Pass | The frontend lint check failed with exit status `1`; representative repository-wide Biome lint evidence is listed above. |
+| Record the exact frontend type-check command result. | Pass | The frontend type-check failed with exit status `2`; representative repository-wide TypeScript evidence is listed above. |
+| If repository-wide lint/type/format failures remain, include command, exit status, and concise evidence naming representative files/errors. | Pass | `npm run check-format`, `npm run lint`, and `npm run type-check` include failing command, exit status, totals, and representative file/error evidence. |
+| Final manual acceptance checklist includes pass/fail/blocked status for each requested item. | Pass | This checklist records status and evidence for every requested item. |
