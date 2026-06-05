@@ -264,6 +264,52 @@ Deleting Default Session keeps the stable Default Session row locally in both mo
 - Textarea uses 14px typography (`text-sm`).
 - Chip/button row includes overflow fallback (`overflow-x-auto`) to avoid layout breaks on narrow widths.
 
+### Prompt composer submit contract
+
+`WorkspacePromptInput` submits a structured composer payload to the page controller:
+
+```ts
+type WorkspacePromptSubmitPayload = {
+  text: string;
+  files: string[];
+  evidenceScopeId?: string | null;
+  agentName?: string | null;
+};
+```
+
+Follow-up messages for an existing run send this structured payload to `POST /api/v1/workspace/runs/{runId}/messages`. The follow-up body includes:
+
+- `text` — trimmed composer text.
+- `files` — uploaded attachment ids or file references selected in the composer.
+- `evidenceScopeId` — the selected evidence scope, when one is selected.
+- `agentName` — the selected agent name, when one is selected.
+
+First prompt promotion is different because no `runId` exists yet. The page promotes the local session by calling create-run and currently sends only:
+
+- `sessionId`;
+- `title`;
+- `initialMessage`.
+
+`evidenceScopeId` and `agentName` are not sent with create-run until backend schema support is added. `files` are also not sent with create-run today, because attachments require an existing `runId`.
+
+#### Attach behavior
+
+- **Attach** is disabled before a `runId` exists, including local session shells that have not completed first prompt promotion.
+- Attachment uploads use `multipart/form-data` with the upload part in multipart field `file`.
+- Successful uploads are added to the composer as removable chips so the user can review or remove them before sending the follow-up message.
+
+#### Evidence Scope behavior
+
+- The Evidence Scope selector is UI state before the first run is created.
+- The selected `evidenceScopeId` is included in follow-up message payloads after a `runId` exists.
+- The selected `evidenceScopeId` is not included in create-run payloads until backend schema support is added.
+
+#### Agent behavior
+
+- The Agent selector is populated from the current run agent plus `availableAgents`, with duplicate names collapsed for display.
+- The selected `agentName` is included in follow-up message payloads only.
+- The selected `agentName` is not included in create-run payloads until backend schema support is added.
+
 ### Vertical layout stability (`RunMainPanel`)
 - Prompt container and trace console heights are now explicitly `shrink-0` to preserve bottom visibility.
 - `ConversationThread` remains the scrollable area in the `min-h-0` flex column chain.
