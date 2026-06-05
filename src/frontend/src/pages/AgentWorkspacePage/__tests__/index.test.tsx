@@ -67,6 +67,106 @@ const mockQueryClient = {
 
 const mockGetInputsAndOutputs = jest.fn();
 
+type MockEventSourceListener = (event: MessageEvent) => void;
+
+class MockEventSource {
+  static instances: MockEventSource[] = [];
+  static constructedUrls: string[] = [];
+
+  onopen: ((event: Event) => void) | null = null;
+  onmessage: ((event: MessageEvent) => void) | null = null;
+  onerror: ((event: Event) => void) | null = null;
+  closeCalls = 0;
+  readonly listeners = new Map<string, MockEventSourceListener[]>();
+  readonly url: string;
+
+  constructor(url: string | URL) {
+    this.url = String(url);
+    MockEventSource.instances.push(this);
+    MockEventSource.constructedUrls.push(this.url);
+  }
+
+  addEventListener(type: string, listener: MockEventSourceListener) {
+    const listeners = this.listeners.get(type) ?? [];
+    listeners.push(listener);
+    this.listeners.set(type, listeners);
+  }
+
+  removeEventListener(type: string, listener: MockEventSourceListener) {
+    const listeners = this.listeners.get(type) ?? [];
+    this.listeners.set(
+      type,
+      listeners.filter((item) => item !== listener),
+    );
+  }
+
+  close() {
+    this.closeCalls += 1;
+  }
+
+  emitOpen() {
+    this.onopen?.(new Event("open"));
+  }
+
+  emitError() {
+    this.onerror?.(new Event("error"));
+  }
+
+  emitMessage(data: string | Record<string, unknown>, type = "message") {
+    const event = {
+      data: typeof data === "string" ? data : JSON.stringify(data),
+      lastEventId: "event-1",
+      type,
+    } as MessageEvent;
+
+    if (type === "message") {
+      this.onmessage?.(event);
+    }
+
+    for (const listener of this.listeners.get(type) ?? []) {
+      listener(event);
+    }
+  }
+}
+
+const installMockEventSource = () => {
+  MockEventSource.instances = [];
+  MockEventSource.constructedUrls = [];
+
+  Object.defineProperty(globalThis, "EventSource", {
+    configurable: true,
+    writable: true,
+    value: MockEventSource,
+  });
+  Object.defineProperty(window, "EventSource", {
+    configurable: true,
+    writable: true,
+    value: MockEventSource,
+  });
+};
+
+const getActiveMockEventSource = async () => {
+  await waitFor(() => expect(MockEventSource.instances).toHaveLength(1));
+  return MockEventSource.instances[0];
+};
+
+const emitWorkspaceStreamEvent = async (
+  source: MockEventSource,
+  type: string,
+  payload: Record<string, unknown>,
+) => {
+  await act(async () => {
+    source.emitMessage(
+      {
+        type,
+        runId: payload.runId,
+        payload,
+      },
+      type,
+    );
+  });
+};
+
 jest.mock("@tanstack/react-query", () => ({
   ...jest.requireActual("@tanstack/react-query"),
   useQueryClient: () => mockQueryClient,
@@ -427,6 +527,7 @@ const buildPanelQueryResult = <T,>(
 describe("AgentWorkspacePage", () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    installMockEventSource();
     mockSharedWorkspaceSessionsQueryState = {};
     mockRouteParams = { id: "flow-1" };
     mockGetCookie.mockReturnValue("existing-client-id");
@@ -760,6 +861,317 @@ describe("AgentWorkspacePage", () => {
     expect(topBar).toBeInTheDocument();
     expect(topBar?.parentElement).toBe(rightColumn);
     expect(layoutRow.firstElementChild).toBe(sidebar);
+  });
+
+  it("opens exactly one EventSource stream for the selected run", async () => {
+    mockGetSharedWorkspaceSessions.mockResolvedValueOnce(
+      buildSharedSessionsResponse([
+        buildSharedSession("persisted-a", "Persisted run A", {
+          runId: "run-persisted-a",
+          isDefault: true,
+        }),
+      ]),
+    );
+
+    render(<AgentWorkspacePage />);
+
+    await findSessionButton("Persisted run A");
+    await waitFor(() => expect(MockEventSource.instances).toHaveLength(1));
+
+    expect(MockEventSource.constructedUrls).toHaveLength(1);
+    expect(MockEventSource.constructedUrls[0]).toContain(
+      "/runs/run-persisted-a/events/stream",
+    );
+  });
+
+  it("closes the previous EventSource before opening a stream for a newly selected run", async () => {
+    mockGetSharedWorkspaceSessions.mockResolvedValue(
+      buildSharedSessionsResponse([
+        buildSharedSession("persisted-a", "Persisted run A", {
+          runId: "run-persisted-a",
+          isDefault: true,
+        }),
+        buildSharedSession("persisted-b", "Persisted run B", {
+          runId: "run-persisted-b",
+          isDefault: false,
+        }),
+      ]),
+    );
+
+    render(<AgentWorkspacePage />);
+
+    await findSessionButton("Persisted run A");
+    const firstSource = await getActiveMockEventSource();
+
+    fireEvent.click(getSessionButton("Persisted run B"));
+
+    await waitFor(() => expect(MockEventSource.instances).toHaveLength(2));
+    expect(firstSource.closeCalls).toBe(1);
+    expect(MockEventSource.constructedUrls).toEqual([
+      expect.stringContaining("/runs/run-persisted-a/events/stream"),
+      expect.stringContaining("/runs/run-persisted-b/events/stream"),
+    ]);
+  });
+
+  it("closes the active EventSource when AgentWorkspacePage unmounts", async () => {
+    const view = render(<AgentWorkspacePage />);
+
+    await bindDefaultSessionToWorkspaceRun();
+    const source = await getActiveMockEventSource();
+
+    view.unmount();
+
+    expect(source.closeCalls).toBe(1);
+  });
+
+  it.each([
+    ["run.status.updated", "COMPLETED"],
+    ["run.completed", "COMPLETED"],
+    ["run.failed", "FAILED"],
+  ])(
+    "updates displayed run and session status and refetches detail for %s",
+    async (eventType, status) => {
+      render(<AgentWorkspacePage />);
+
+      await bindDefaultSessionToWorkspaceRun();
+      const source = await getActiveMockEventSource();
+      mockQueryClient.invalidateQueries.mockClear();
+      mockRefetchWorkspaceRunDetail.mockClear();
+
+      await emitWorkspaceStreamEvent(source, eventType, {
+        runId: "run-created-1",
+        status,
+      });
+
+      expect(screen.getAllByText(status).length).toBeGreaterThan(0);
+      expect(mockQueryClient.invalidateQueries).toHaveBeenCalledWith({
+        queryKey: ["useGetWorkspaceRunDetail", "run-created-1"],
+      });
+      expect(mockRefetchWorkspaceRunDetail).toHaveBeenCalled();
+    },
+  );
+
+  it("invalidates and refetches messages and appends complete message.created payloads through query cache", async () => {
+    let messageQueryData = {
+      items: [] as WorkspaceRunMessageRead[],
+      nextCursor: null,
+    };
+    mockUseGetWorkspaceRunMessages.mockImplementation(
+      (params: { runId?: string }, options?: { enabled?: boolean }) => ({
+        data:
+          params.runId && options?.enabled !== false
+            ? messageQueryData
+            : undefined,
+        isLoading: false,
+        error: null,
+        refetch: mockRefetchWorkspaceRunMessages,
+      }),
+    );
+    mockQueryClient.setQueriesData.mockImplementation((_filters, updater) => {
+      messageQueryData = updater(messageQueryData) ?? messageQueryData;
+    });
+    const streamedMessage = buildWorkspaceRunMessage({
+      id: "message-streamed-1",
+      text: "Streamed assistant answer",
+      sender: "assistant",
+      senderName: "api_detail_agent",
+      actor: "assistant",
+    });
+    const view = render(<AgentWorkspacePage />);
+
+    await bindDefaultSessionToWorkspaceRun();
+    const source = await getActiveMockEventSource();
+    mockQueryClient.invalidateQueries.mockClear();
+    mockRefetchWorkspaceRunMessages.mockClear();
+
+    await emitWorkspaceStreamEvent(source, "message.created", {
+      runId: "run-created-1",
+      message: streamedMessage,
+    });
+    view.rerender(<AgentWorkspacePage />);
+
+    expect(mockQueryClient.setQueriesData).toHaveBeenCalledWith(
+      { queryKey: ["useGetWorkspaceRunMessages", "run-created-1"] },
+      expect.any(Function),
+    );
+    expect(mockQueryClient.invalidateQueries).toHaveBeenCalledWith({
+      queryKey: ["useGetWorkspaceRunMessages", "run-created-1"],
+    });
+    expect(mockRefetchWorkspaceRunMessages).toHaveBeenCalled();
+    expect(
+      await screen.findByText("Streamed assistant answer"),
+    ).toBeInTheDocument();
+  });
+
+  it.each([
+    [
+      "trace.event.created",
+      ["useGetWorkspaceRunTrace", "useGetWorkspaceRunTraceSummary"],
+      [mockRefetchWorkspaceRunTrace, mockRefetchWorkspaceRunTraceSummary],
+    ],
+    [
+      "guardrail.check.updated",
+      ["useGetWorkspaceRunGuardrails", "useGetWorkspaceRunDetail"],
+      [mockRefetchWorkspaceRunGuardrails, mockRefetchWorkspaceRunDetail],
+    ],
+    [
+      "approval.created",
+      ["useGetWorkspaceRunDetail"],
+      [mockRefetchWorkspaceRunDetail],
+    ],
+    [
+      "approval.resolved",
+      ["useGetWorkspaceRunDetail"],
+      [mockRefetchWorkspaceRunDetail],
+    ],
+    [
+      "memory.entry.created",
+      ["useGetWorkspaceRunMemory"],
+      [mockRefetchWorkspaceRunMemory],
+    ],
+    [
+      "ops.metric.updated",
+      ["useGetWorkspaceRunOps"],
+      [mockRefetchWorkspaceRunOps],
+    ],
+  ])(
+    "handles %s with the expected invalidations and refetches",
+    async (eventType, queryKeyNames, refetchMocks) => {
+      render(<AgentWorkspacePage />);
+
+      await bindDefaultSessionToWorkspaceRun();
+      const source = await getActiveMockEventSource();
+      mockQueryClient.invalidateQueries.mockClear();
+      for (const refetchMock of refetchMocks) {
+        refetchMock.mockClear();
+      }
+
+      await emitWorkspaceStreamEvent(source, eventType, {
+        runId: "run-created-1",
+        traceEvent: {
+          id: `trace-${eventType}`,
+          timestamp: "2026-01-03T12:04:00Z",
+          laneId: "trace",
+          level: "info",
+          message: `Streamed ${eventType}`,
+        },
+      });
+
+      for (const queryKeyName of queryKeyNames) {
+        expect(mockQueryClient.invalidateQueries).toHaveBeenCalledWith({
+          queryKey: [queryKeyName, "run-created-1"],
+        });
+      }
+      for (const refetchMock of refetchMocks) {
+        expect(refetchMock).toHaveBeenCalled();
+      }
+    },
+  );
+
+  it.each([
+    "session.promoted",
+    "session.renamed",
+    "session.deleted",
+    "session.archived",
+  ])(
+    "handles %s by reconciling complete session lifecycle payloads locally",
+    async (eventType) => {
+      mockGetSharedWorkspaceSessions.mockResolvedValue(
+        buildSharedSessionsResponse([
+          buildSharedSession("stream-session", "Streamed Session", {
+            runId: "run-streamed-session",
+            status: "RUNNING",
+          }),
+        ]),
+      );
+
+      render(<AgentWorkspacePage />);
+
+      await bindDefaultSessionToWorkspaceRun();
+      const source = await getActiveMockEventSource();
+      mockGetSharedWorkspaceSessions.mockClear();
+
+      await emitWorkspaceStreamEvent(source, eventType, {
+        session: {
+          id: "stream-session",
+          title: "Streamed Session",
+          agentName: "Stream agent",
+          timeLabel: "now",
+          runId: "run-streamed-session",
+          status: "RUNNING",
+        },
+      });
+
+      expect(mockGetSharedWorkspaceSessions).not.toHaveBeenCalled();
+      if (eventType === "session.deleted" || eventType === "session.archived") {
+        expect(querySessionButton("Streamed Session")).toBeUndefined();
+      } else {
+        expect(await findSessionButton("Streamed Session")).toBeInTheDocument();
+      }
+    },
+  );
+
+  it("refetches shared sessions for session lifecycle events without complete session payloads", async () => {
+    render(<AgentWorkspacePage />);
+
+    await bindDefaultSessionToWorkspaceRun();
+    const source = await getActiveMockEventSource();
+    mockGetSharedWorkspaceSessions.mockClear();
+
+    await emitWorkspaceStreamEvent(source, "session.renamed", {
+      session: { id: "partial-session" },
+    });
+
+    await waitFor(() => {
+      expect(mockGetSharedWorkspaceSessions).toHaveBeenCalled();
+    });
+  });
+
+  it("ignores unknown event names and malformed JSON without clearing existing UI state", async () => {
+    render(<AgentWorkspacePage />);
+
+    await bindDefaultSessionToWorkspaceRun();
+    const source = await getActiveMockEventSource();
+    expect(
+      screen.getAllByText("API workspace run detail").length,
+    ).toBeGreaterThan(0);
+
+    await act(async () => {
+      source.emitMessage({ type: "workspace.unknown", runId: "run-created-1" });
+      source.emitMessage("{not-valid-json", "run.status.updated");
+    });
+
+    expect(
+      screen.getAllByText("API workspace run detail").length,
+    ).toBeGreaterThan(0);
+    expect(screen.getAllByText("RUNNING").length).toBeGreaterThan(0);
+  });
+
+  it("exposes a non-blocking stream warning state when EventSource errors", async () => {
+    render(<AgentWorkspacePage />);
+
+    await bindDefaultSessionToWorkspaceRun();
+    const source = await getActiveMockEventSource();
+    const workspaceRoot = screen.getByTestId(
+      "agent-workspace-layout-row",
+    ).parentElement;
+
+    await act(async () => {
+      source.emitError();
+    });
+
+    expect(source.closeCalls).toBe(1);
+    expect(workspaceRoot).toHaveAttribute(
+      "data-workspace-run-stream-status",
+      "error",
+    );
+    expect(workspaceRoot).toHaveAttribute(
+      "data-workspace-run-stream-error",
+      "Workspace run stream disconnected; retrying.",
+    );
+    expect(
+      screen.getAllByText("API workspace run detail").length,
+    ).toBeGreaterThan(0);
   });
 
   it.each([
