@@ -5,7 +5,7 @@ import { ConversationThread } from "../components/ConversationThread";
 import { StepListCard } from "../components/StepListCard";
 import { ToolChoiceCard } from "../components/ToolChoiceCard";
 import { WorkspacePromptInput } from "../components/WorkspacePromptInput";
-import { MOCK_AGENT_WORKSPACE_RUN } from "../constants";
+import { MOCK_AGENT_WORKSPACE_RUN } from "../__fixtures__/agentWorkspaceRunFixtures";
 import { workspaceDarkTheme } from "../theme";
 
 const mockUploadWorkspaceRunAttachment = jest.fn();

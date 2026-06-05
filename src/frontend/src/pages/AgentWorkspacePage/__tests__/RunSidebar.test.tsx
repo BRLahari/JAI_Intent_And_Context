@@ -1,8 +1,10 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import React from "react";
-import { MOCK_RUN_GROUPS } from "../__fixtures__/agentWorkspaceRunFixtures";
+import {
+  MOCK_AGENT_WORKSPACE_RUN,
+  MOCK_RUN_GROUPS,
+} from "../__fixtures__/agentWorkspaceRunFixtures";
 import { RunSidebar } from "../components/RunSidebar";
-import { MOCK_AGENT_WORKSPACE_RUN } from "../constants";
 import { workspaceLightTheme } from "../theme";
 
 jest.mock("@/components/jai/JaiLogo", () => ({
