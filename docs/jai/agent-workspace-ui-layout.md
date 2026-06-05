@@ -27,7 +27,8 @@ The top bar controls run and execution context for the workspace content area, n
 - `npm install --no-fund` ⚠️ failed due to npm registry access policy (`403 Forbidden` in this environment).
 - `npm run lint` ⚠️ failed due pre-existing repository-wide Biome issues unrelated to this change.
 - `npm run type-check` ⚠️ failed due pre-existing repository-wide TypeScript issues unrelated to this change.
-- `npm run test -- src/pages/AgentWorkspacePage/__tests__/index.test.tsx` ✅ passed.
+- `npm run test -- src/pages/AgentWorkspacePage/__tests__/workspace-layout.test.tsx src/pages/AgentWorkspacePage/__tests__/index.test.tsx src/pages/AgentWorkspacePage/__tests__/conversation-components.test.tsx` ✅ passed.
+- `npm run test -- src/controllers/API/queries/workspace/__tests__/use-shared-workspace-hooks.test.ts src/pages/AgentWorkspacePage/components/RunHeader.test.tsx` ✅ passed.
 - `npm run build` ✅ passed.
 
 
@@ -574,7 +575,9 @@ New runs start as `PENDING` and return only the sanitized summary fields above. 
 
 #### `POST /api/v1/workspace/runs/{run_id}/branch`
 
-Creates a child workspace run from a persisted source run owned by the current active user. The Branch button is not shown for local shells without a `runId`.
+**RunMainPanel branch action child-page equivalent:** `RunMainPanel` exposes `onBranchRun` and receives loading/disabled state from `AgentWorkspacePage`; it never calls workspace APIs directly. `RunHeader` renders the button only when `RunMainPanel` has a persisted run, so local shells without a `runId` do not expose Branch.
+
+Creates a child workspace run from a persisted source run owned by the current active user.
 
 **Request**
 
@@ -600,7 +603,7 @@ The frontend Branch action currently sends a generated title (`Branch of {source
 
 - The response returns the child `WorkspaceRunSummary` with `parentRunId` pointing at the source run and a `PENDING` child status.
 - The frontend creates or upserts a sidebar session for the child run immediately, adds the child run summary to the local run-detail map, clears the loaded-detail marker for that child, selects the child session, and sets the selected `runId` to the child run id.
-- After inserting and selecting the child, the frontend refetches the shared session list, refetches the selected run detail, and refetches the selected run messages. Treat this as invalidation of child/session list, run-detail, and message state so stale source-run data is not shown for the selected child.
+- After inserting and selecting the child, the branch mutation invalidates source and child run-detail/message queries plus shared sessions. `AgentWorkspacePage` also refreshes shared sessions and keeps the child summary in the local run map so the selected child renders immediately while React Query repopulates detail/message cache.
 - The source run is not mutated by the UI; the backend is responsible for source/child audit events and optional evidence, memory, and tool-choice copy behavior.
 
 **Responses**
@@ -610,6 +613,8 @@ The frontend Branch action currently sends a generated title (`Branch of {source
 - `422 Unprocessable Entity`: returned by FastAPI/Pydantic path/body validation.
 
 #### `GET /api/v1/workspace/runs/{run_id}/export`
+
+**RunMainPanel export action child-page equivalent:** `RunMainPanel` exposes `onExportRun` and passes export loading state down to `RunHeader`; export orchestration and browser download creation stay in `AgentWorkspacePage`, not in presentational header code.
 
 Exports one persisted workspace run owned by the current active user. Export is a download-only action in the workspace UI and does not create, select, rename, pin, lock, or otherwise mutate workspace client state.
 
@@ -682,8 +687,10 @@ Forbidden immutable fields include run identity, ownership, tenancy, execution s
 
 The patch response preserves the sensitive-data boundary: it does not expose raw secrets, prompts, hidden reasoning, credentials, raw tool payloads, or arbitrary raw metadata payloads.
 
-**RunHeader More-menu behavior**
+**RunHeader child-page equivalent: actions and More-menu behavior**
 
+- `RunHeader` is presentational: it receives `onBranchRun`, `onExportRun`, `onOpenRunMenu`, `isBranchingRun`, `isExportingRun`, `isUpdatingRun`, and `actionsDisabled` from `RunMainPanel`/`AgentWorkspacePage`, and it does not import or call API hooks.
+- Branch, Export, and More buttons have explicit accessible labels and are disabled while another run action is pending so duplicate branch/export/update requests cannot be started from the header.
 - The More menu is available only for the selected persisted run. Opening it seeds draft state from the selected run title, `display.pinned`, and `display.scopeLocked`.
 - Saving the menu renames the run title through `PATCH /api/v1/workspace/runs/{run_id}` with `title`, `pinned`, and `scopeLocked`. Pin/unpin and scope lock/unlock controls call the same patch route immediately with the toggled flag plus the current title and companion flag.
 - The UI applies an optimistic update to the selected run detail and both in-memory sidebar session lists before awaiting the backend response. The optimistic update changes the visible title and selected run display flags (`pinned`, `scopeLocked`) without altering immutable run identity, status, tenant, scope, timestamps, or session ids.
