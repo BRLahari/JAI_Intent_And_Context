@@ -11,7 +11,6 @@ from collections.abc import Sequence
 
 import sqlalchemy as sa
 from alembic import op
-from langflow.utils import migration
 from sqlmodel.sql.sqltypes import AutoString
 
 # revision identifiers, used by Alembic.
@@ -32,6 +31,7 @@ _INDEXES = {
         ("ix_microsoft_connection_connection_id", ["connection_id"], True),
         ("ix_microsoft_connection_user_id", ["user_id"], False),
         ("ix_microsoft_connection_tenant_id", ["tenant_id"], False),
+        ("ix_microsoft_connection_created_at", ["created_at"], False),
         ("ix_microsoft_connection_microsoft_user_id", ["microsoft_user_id"], False),
         ("ix_microsoft_connection_user_principal_name", ["user_principal_name"], False),
         ("ix_microsoft_connection_provider", ["provider"], False),
@@ -42,6 +42,7 @@ _INDEXES = {
         ("ix_microsoft_confirmation_confirmation_id", ["confirmation_id"], True),
         ("ix_microsoft_confirmation_connection_id", ["connection_id"], False),
         ("ix_microsoft_confirmation_operation", ["operation"], False),
+        ("ix_microsoft_confirmation_created_at", ["created_at"], False),
         ("ix_microsoft_confirmation_risk_level", ["risk_level"], False),
         ("ix_microsoft_confirmation_payload_hash", ["payload_hash"], False),
         ("ix_microsoft_confirmation_status", ["status"], False),
@@ -53,6 +54,7 @@ _INDEXES = {
         ("ix_microsoft_audit_log_tenant_id", ["tenant_id"], False),
         ("ix_microsoft_audit_log_application", ["application"], False),
         ("ix_microsoft_audit_log_operation", ["operation"], False),
+        ("ix_microsoft_audit_log_created_at", ["created_at"], False),
         ("ix_microsoft_audit_log_service", ["service"], False),
         ("ix_microsoft_audit_log_api_family", ["api_family"], False),
         ("ix_microsoft_audit_log_risk_level", ["risk_level"], False),
@@ -61,6 +63,10 @@ _INDEXES = {
         ("ix_microsoft_audit_log_error_code", ["error_code"], False),
     ),
 }
+
+
+def _table_exists(table_name: str) -> bool:
+    return table_name in sa.inspect(op.get_bind()).get_table_names()
 
 
 def _create_indexes(table_name: str) -> None:
@@ -76,9 +82,7 @@ def _drop_indexes(table_name: str) -> None:
 
 
 def upgrade() -> None:
-    conn = op.get_bind()
-
-    if not migration.table_exists("microsoft_connection", conn):
+    if not _table_exists("microsoft_connection"):
         op.create_table(
             "microsoft_connection",
             sa.Column("id", sa.Uuid(), nullable=False),
@@ -100,7 +104,7 @@ def upgrade() -> None:
         )
         _create_indexes("microsoft_connection")
 
-    if not migration.table_exists("microsoft_token_record", conn):
+    if not _table_exists("microsoft_token_record"):
         op.create_table(
             "microsoft_token_record",
             sa.Column("id", sa.Uuid(), nullable=False),
@@ -115,7 +119,7 @@ def upgrade() -> None:
         )
         _create_indexes("microsoft_token_record")
 
-    if not migration.table_exists("microsoft_confirmation", conn):
+    if not _table_exists("microsoft_confirmation"):
         op.create_table(
             "microsoft_confirmation",
             sa.Column("id", sa.Uuid(), nullable=False),
@@ -135,7 +139,7 @@ def upgrade() -> None:
         )
         _create_indexes("microsoft_confirmation")
 
-    if not migration.table_exists("microsoft_audit_log", conn):
+    if not _table_exists("microsoft_audit_log"):
         op.create_table(
             "microsoft_audit_log",
             sa.Column("id", sa.Uuid(), nullable=False),
@@ -161,9 +165,7 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    conn = op.get_bind()
-
     for table_name in _TABLES:
-        if migration.table_exists(table_name, conn):
+        if _table_exists(table_name):
             _drop_indexes(table_name)
             op.drop_table(table_name)
