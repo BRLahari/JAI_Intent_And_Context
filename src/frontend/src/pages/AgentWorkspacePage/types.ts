@@ -272,6 +272,7 @@ export type AgentWorkspaceRun = {
   tenant: string;
   display?: RunDisplayInfo;
   startedAt: string;
+  updatedAt?: string;
   initiatedBy: string;
   status: RunStatus;
   currentStep: number;

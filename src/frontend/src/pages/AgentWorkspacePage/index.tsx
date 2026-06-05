@@ -545,6 +545,8 @@ const mapWorkspaceRunDetail = (
         }
       : undefined,
     startedAt: formatRunTimestamp(detail.startedAt ?? detail.createdAt),
+    updatedAt:
+      detail.updatedAt ?? detail.startedAt ?? detail.createdAt ?? undefined,
     initiatedBy: detail.initiatedBy ?? detail.createdBy ?? shell.initiatedBy,
     status: asRunStatus(detail.status),
     currentStep: detail.currentStep ?? shell.currentStep,
@@ -709,6 +711,54 @@ const mapWorkspaceRunDetail = (
   };
 };
 
+const getWorkspaceRunDetailUiSignature = (run: AgentWorkspaceRun) =>
+  JSON.stringify({
+    title: run.title,
+    status: run.status,
+    agentName: run.agentName,
+    agentPath: run.agentPath,
+    runDisplayId: run.runDisplayId,
+    environment: run.environment,
+    scope: run.scope,
+    tenant: run.tenant,
+    startedAt: run.startedAt,
+    updatedAt: run.updatedAt,
+    initiatedBy: run.initiatedBy,
+    currentStep: run.currentStep,
+    totalSteps: run.totalSteps,
+    display: {
+      topBarTitle: run.display?.topBarTitle,
+      statusText: run.display?.statusText,
+      environmentChipText: run.display?.environmentChipText,
+      scopeChipText: run.display?.scopeChipText,
+      tenantChipText: run.display?.tenantChipText,
+      metricsText: run.display?.metricsText,
+      approvalsText: run.display?.approvalsText,
+      unreadNotificationsCount: run.display?.unreadNotificationsCount,
+      runHeaderChipValues: run.display?.runHeaderChipValues,
+    },
+    stages: run.stages.map(({ id, label, status }) => ({ id, label, status })),
+    metrics: run.metrics,
+    approval: run.approval,
+    uncertainty: run.uncertainty,
+    evidence: run.evidence,
+    guardrails: run.guardrails,
+    toolChoices: run.toolChoices.map(
+      ({ id, name, reason, score, selected }) => ({
+        id,
+        name,
+        reason,
+        score,
+        selected,
+      }),
+    ),
+    guardrailChecks: run.guardrailChecks,
+    evidenceSources: run.evidenceSources,
+    traceEvents: run.traceEvents,
+    memoryLedger: run.memoryLedger,
+    opsEvalMetrics: run.opsEvalMetrics,
+  });
+
 export default function AgentWorkspacePage() {
   useGetConfig({});
   const { id } = useParams();
@@ -788,6 +838,7 @@ export default function AgentWorkspacePage() {
   const [workspaceRunsById, setWorkspaceRunsById] = useState<
     Record<string, AgentWorkspaceRun>
   >({});
+  const workspaceRunsByIdRef = useRef(workspaceRunsById);
   const [workspaceSessionGroups, setWorkspaceSessionGroups] = useState<
     WorkspaceSessionGroup[]
   >([]);
@@ -824,7 +875,6 @@ export default function AgentWorkspacePage() {
   const selectedSessionIdRef = useRef<string | undefined>(undefined);
   const selectedRunIdRef = useRef<string | undefined>(undefined);
   const workspaceAgentNameRef = useRef("agent");
-  const loadedRunDetailIdsRef = useRef(new Set<string>());
   const {
     data: workspaceRunDetail,
     isLoading: isWorkspaceRunDetailLoading,
@@ -1006,6 +1056,13 @@ export default function AgentWorkspacePage() {
   const selectedSession = workspaceSessions.find(
     (session) => session.id === selectedSessionId,
   );
+  const selectedSessionRef = useRef<WorkspaceSidebarSessionItem | undefined>(
+    undefined,
+  );
+
+  useEffect(() => {
+    selectedSessionRef.current = selectedSession;
+  }, [selectedSession]);
 
   useEffect(() => {
     setPersistedWorkspaceSessions([]);
@@ -1333,25 +1390,67 @@ export default function AgentWorkspacePage() {
   ]);
 
   useEffect(() => {
+    workspaceRunsByIdRef.current = workspaceRunsById;
+  }, [workspaceRunsById]);
+
+  useEffect(() => {
     setWorkspaceSessionGroups(buildWorkspaceSessionGroups(workspaceSessions));
   }, [workspaceSessions]);
 
   useEffect(() => {
-    if (
-      !workspaceRunDetail ||
-      loadedRunDetailIdsRef.current.has(workspaceRunDetail.id)
-    )
-      return;
+    if (!workspaceRunDetail) return;
 
-    loadedRunDetailIdsRef.current.add(workspaceRunDetail.id);
+    const mappedRun = mapWorkspaceRunDetail(
+      workspaceRunDetail,
+      selectedSessionRef.current,
+    );
+    const currentRun = workspaceRunsByIdRef.current[workspaceRunDetail.id];
+    const hasChanged =
+      !currentRun ||
+      getWorkspaceRunDetailUiSignature(currentRun) !==
+        getWorkspaceRunDetailUiSignature(mappedRun);
+
+    if (!hasChanged) return;
+
     setWorkspaceRunsById((currentRuns) => ({
       ...currentRuns,
-      [workspaceRunDetail.id]: mapWorkspaceRunDetail(
-        workspaceRunDetail,
-        selectedSession,
-      ),
+      [workspaceRunDetail.id]: mappedRun,
     }));
-  }, [selectedSession, workspaceRunDetail]);
+
+    if (!currentRun) return;
+
+    syncWorkspaceSessions((currentSessions) => {
+      let changed = false;
+      const nextSessions = currentSessions.map((session) => {
+        if (session.runId !== workspaceRunDetail.id) {
+          return session;
+        }
+
+        const nextSession = {
+          ...session,
+          title: mappedRun.title,
+          agentName: mappedRun.agentName,
+          status: mappedRun.status,
+          timeLabel: formatWorkspaceRunTimeLabel(
+            workspaceRunDetail.updatedAt ??
+              workspaceRunDetail.startedAt ??
+              undefined,
+          ),
+        };
+
+        changed =
+          changed ||
+          session.title !== nextSession.title ||
+          session.agentName !== nextSession.agentName ||
+          session.status !== nextSession.status ||
+          session.timeLabel !== nextSession.timeLabel;
+
+        return nextSession;
+      });
+
+      return changed ? nextSessions : currentSessions;
+    });
+  }, [syncWorkspaceSessions, workspaceRunDetail]);
 
   const selectedWorkspaceRun: AgentWorkspaceRun | undefined = selectedRunId
     ? workspaceRunsById[selectedRunId]
@@ -1635,7 +1734,6 @@ export default function AgentWorkspacePage() {
     setNextCursor(null);
     setIsLoadingMoreSessions(false);
     pendingPromotionSessionIdsRef.current.clear();
-    loadedRunDetailIdsRef.current.clear();
     setWorkspaceRunsById({});
     setWorkspaceSessions([]);
     setSelectedSessionId(undefined);
@@ -2156,7 +2254,6 @@ export default function AgentWorkspacePage() {
         ...currentRuns,
         [childRun.id]: mapWorkspaceRunDetail(childRun, childSession),
       }));
-      loadedRunDetailIdsRef.current.delete(childRun.id);
       selectedSessionIdRef.current = childSession.id;
       setSelectedSessionId(childSession.id);
       setSelectedRunId(childRun.id);
