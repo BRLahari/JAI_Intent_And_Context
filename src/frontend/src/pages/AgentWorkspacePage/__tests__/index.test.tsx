@@ -17,6 +17,9 @@ const mockGetFlow = jest.fn();
 const mockCreateOwnerPrivateWorkspaceRun = jest.fn();
 const mockCreateSharedWorkspaceRun = jest.fn();
 const mockSendWorkspaceRunMessage = jest.fn();
+const mockBranchWorkspaceRun = jest.fn();
+const mockExportWorkspaceRun = jest.fn();
+const mockPatchWorkspaceRun = jest.fn();
 const mockRenameSharedWorkspaceSession = jest.fn();
 const mockDeleteSharedWorkspaceSession = jest.fn();
 const mockGetSharedWorkspaceSessions = jest.fn();
@@ -124,6 +127,18 @@ jest.mock("@/controllers/API/queries/workspace", () => ({
     mockUsePostCreateSharedWorkspaceRun(options),
   usePostWorkspaceRunMessage: () => ({
     mutateAsync: mockSendWorkspaceRunMessage,
+  }),
+  usePostWorkspaceRunBranch: () => ({
+    mutateAsync: mockBranchWorkspaceRun,
+    isPending: false,
+  }),
+  useGetWorkspaceRunExport: () => ({
+    mutateAsync: mockExportWorkspaceRun,
+    isPending: false,
+  }),
+  usePatchWorkspaceRun: () => ({
+    mutateAsync: mockPatchWorkspaceRun,
+    isPending: false,
   }),
   usePostCreateWorkspaceRun: (options?: unknown) =>
     mockUsePostCreateOwnerPrivateWorkspaceRun(options),

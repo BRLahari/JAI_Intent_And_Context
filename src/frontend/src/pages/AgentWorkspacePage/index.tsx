@@ -751,7 +751,9 @@ export default function AgentWorkspacePage() {
   const [selectedSessionId, setSelectedSessionId] = useState<string>();
   const [selectedRunId, setSelectedRunId] = useState<string>();
   const [isRunMenuOpen, setIsRunMenuOpen] = useState(false);
-  const [runMenuTitle, setRunMenuTitle] = useState("");
+  const [draftTitle, setDraftTitle] = useState("");
+  const [draftPinned, setDraftPinned] = useState(false);
+  const [draftScopeLocked, setDraftScopeLocked] = useState(false);
   const [isCreatingLocalRun, setIsCreatingLocalRun] = useState(false);
   const [sharedPersistenceMode, setSharedPersistenceMode] =
     useState<SharedPersistenceMode>("unknown");
@@ -2003,103 +2005,210 @@ export default function AgentWorkspacePage() {
       return;
     }
 
-    setRunMenuTitle(selectedWorkspaceRun.title);
+    if (!selectedPersistedRunSession) {
+      return;
+    }
+
+    setDraftTitle(selectedWorkspaceRun.title);
+    setDraftPinned(selectedWorkspaceRun.display?.pinned === true);
+    setDraftScopeLocked(selectedWorkspaceRun.display?.scopeLocked === true);
     setIsRunMenuOpen(true);
-  }, [selectedRunId, selectedWorkspaceRun]);
+  }, [selectedPersistedRunSession, selectedRunId, selectedWorkspaceRun]);
 
   const patchSelectedRun = useCallback(
     async (payload: {
-      title?: string;
-      pinned?: boolean;
-      scopeLocked?: boolean;
+      title: string;
+      pinned: boolean;
+      scopeLocked: boolean;
     }) => {
-      if (!selectedRunId || !selectedWorkspaceRun) {
-        return;
+      if (
+        !selectedRunId ||
+        !selectedWorkspaceRun ||
+        !selectedPersistedRunSession
+      ) {
+        return false;
       }
+
+      const previousWorkspaceRunsById = workspaceRunsById;
+      const previousWorkspaceSessions = workspaceSessions;
+      const previousPersistedWorkspaceSessions = persistedWorkspaceSessions;
+      const previousSelectedSessionId = selectedSessionId;
+      const previousSelectedRunId = selectedRunId;
+      const optimisticTitle = payload.title.trim();
+      const optimisticStatus = selectedWorkspaceRun.status;
+
+      if (!optimisticTitle) {
+        return false;
+      }
+
+      const updateRunSession = (
+        session: WorkspaceSidebarSessionItem,
+      ): WorkspaceSidebarSessionItem =>
+        session.runId === selectedRunId
+          ? {
+              ...session,
+              title: optimisticTitle,
+              status: optimisticStatus,
+            }
+          : session;
+
+      setWorkspaceRunsById((currentRuns) => {
+        const previousRun = currentRuns[selectedRunId] ?? selectedWorkspaceRun;
+
+        return {
+          ...currentRuns,
+          [selectedRunId]: {
+            ...previousRun,
+            title: optimisticTitle,
+            display: {
+              ...previousRun.display,
+              pinned: payload.pinned,
+              scopeLocked: payload.scopeLocked,
+            },
+          },
+        };
+      });
+      setWorkspaceSessions((currentSessions) =>
+        currentSessions.map(updateRunSession),
+      );
+      setPersistedWorkspaceSessions((currentSessions) =>
+        currentSessions.map(updateRunSession),
+      );
 
       try {
         const response = await patchWorkspaceRun({
           runId: selectedRunId,
-          ...payload,
+          title: optimisticTitle,
+          pinned: payload.pinned,
+          scopeLocked: payload.scopeLocked,
         });
-        setWorkspaceRunsById((currentRuns) => {
-          const previousRun =
-            currentRuns[selectedRunId] ?? selectedWorkspaceRun;
-          return {
-            ...currentRuns,
-            [selectedRunId]: {
-              ...previousRun,
-              title: response.title ?? payload.title ?? previousRun.title,
-              status: asRunStatus(response.status ?? previousRun.status),
-              display: {
-                ...previousRun.display,
-                ...response.display,
-                pinned: payload.pinned ?? previousRun.display?.pinned,
-                scopeLocked:
-                  payload.scopeLocked ??
-                  response.display?.scopeLocked ??
-                  previousRun.display?.scopeLocked,
-              },
-            },
-          };
-        });
+        const responseSession: WorkspaceSidebarSessionItem = {
+          ...selectedPersistedRunSession,
+          title: response.title ?? optimisticTitle,
+          status: asRunStatus(response.status ?? optimisticStatus),
+          timeLabel: formatWorkspaceRunTimeLabel(
+            response.updatedAt ?? response.createdAt ?? undefined,
+          ),
+        };
+        const mappedResponseRun = mapWorkspaceRunDetail(
+          response,
+          responseSession,
+        );
+        const mergedResponseRun: AgentWorkspaceRun = {
+          ...mappedResponseRun,
+          title: responseSession.title,
+          display: {
+            ...mappedResponseRun.display,
+            pinned: mappedResponseRun.display?.pinned ?? payload.pinned,
+            scopeLocked:
+              mappedResponseRun.display?.scopeLocked ?? payload.scopeLocked,
+          },
+        };
 
-        if (payload.title) {
-          syncWorkspaceSessions((currentSessions) =>
-            currentSessions.map((session) =>
-              session.runId === selectedRunId
-                ? { ...session, title: payload.title ?? session.title }
-                : session,
-            ),
-          );
-          setPersistedWorkspaceSessions((currentSessions) =>
-            currentSessions.map((session) =>
-              session.runId === selectedRunId
-                ? { ...session, title: payload.title ?? session.title }
-                : session,
-            ),
-          );
-        }
+        setWorkspaceRunsById((currentRuns) => ({
+          ...currentRuns,
+          [response.id]: {
+            ...(currentRuns[response.id] ?? selectedWorkspaceRun),
+            ...mergedResponseRun,
+          },
+        }));
+        const mergeResponseSession = (
+          session: WorkspaceSidebarSessionItem,
+        ): WorkspaceSidebarSessionItem =>
+          session.runId === response.id
+            ? { ...session, ...responseSession }
+            : session;
+        setWorkspaceSessions((currentSessions) =>
+          currentSessions.map(mergeResponseSession),
+        );
+        setPersistedWorkspaceSessions((currentSessions) =>
+          currentSessions.map(mergeResponseSession),
+        );
+        setDraftTitle(responseSession.title);
+        setDraftPinned(mergedResponseRun.display?.pinned === true);
+        setDraftScopeLocked(mergedResponseRun.display?.scopeLocked === true);
 
-        void refetchWorkspaceRunDetail();
-        void getSharedWorkspaceSessions().catch(() => undefined);
+        await Promise.allSettled([
+          refetchWorkspaceRunDetail(),
+          getSharedWorkspaceSessions().then((sharedSessionsResult) => {
+            const refreshedSessions =
+              sharedSessionsResult.data?.items.map(mapSharedWorkspaceSession) ??
+              [];
+            setPersistedWorkspaceSessions(refreshedSessions);
+            setNextCursor(sharedSessionsResult.data?.nextCursor ?? null);
+            reconcilePersistedSharedSessions(refreshedSessions);
+          }),
+        ]);
+
+        return true;
       } catch (error) {
+        setWorkspaceRunsById(previousWorkspaceRunsById);
+        setWorkspaceSessions(previousWorkspaceSessions);
+        setPersistedWorkspaceSessions(previousPersistedWorkspaceSessions);
+        setSelectedSessionId(previousSelectedSessionId);
+        setSelectedRunId(previousSelectedRunId);
         setErrorData({
           title: "Unable to update run",
           list: [error instanceof Error ? error.message : "Try again."],
         });
+        return false;
       }
     },
     [
       getSharedWorkspaceSessions,
       patchWorkspaceRun,
+      reconcilePersistedSharedSessions,
       refetchWorkspaceRunDetail,
+      selectedPersistedRunSession,
       selectedRunId,
+      selectedSessionId,
       selectedWorkspaceRun,
       setErrorData,
-      syncWorkspaceSessions,
+      persistedWorkspaceSessions,
+      workspaceRunsById,
+      workspaceSessions,
     ],
   );
 
-  const handleRenameRunFromMenu = useCallback(async () => {
-    const nextTitle = runMenuTitle.trim();
-    if (!nextTitle) {
-      return;
-    }
+  const handleSaveRunMenu = useCallback(async () => {
+    const didUpdate = await patchSelectedRun({
+      title: draftTitle,
+      pinned: draftPinned,
+      scopeLocked: draftScopeLocked,
+    });
 
-    await patchSelectedRun({ title: nextTitle });
-    setIsRunMenuOpen(false);
-  }, [patchSelectedRun, runMenuTitle]);
+    if (didUpdate) {
+      setIsRunMenuOpen(false);
+    }
+  }, [draftPinned, draftScopeLocked, draftTitle, patchSelectedRun]);
 
   const handleTogglePinnedRun = useCallback(async () => {
-    await patchSelectedRun({ pinned: !selectedWorkspaceRun?.display?.pinned });
-  }, [patchSelectedRun, selectedWorkspaceRun?.display?.pinned]);
+    const nextPinned = !draftPinned;
+    setDraftPinned(nextPinned);
+    const didUpdate = await patchSelectedRun({
+      title: draftTitle,
+      pinned: nextPinned,
+      scopeLocked: draftScopeLocked,
+    });
+
+    if (!didUpdate) {
+      setDraftPinned(!nextPinned);
+    }
+  }, [draftPinned, draftScopeLocked, draftTitle, patchSelectedRun]);
 
   const handleToggleScopeLockRun = useCallback(async () => {
-    await patchSelectedRun({
-      scopeLocked: !selectedWorkspaceRun?.display?.scopeLocked,
+    const nextScopeLocked = !draftScopeLocked;
+    setDraftScopeLocked(nextScopeLocked);
+    const didUpdate = await patchSelectedRun({
+      title: draftTitle,
+      pinned: draftPinned,
+      scopeLocked: nextScopeLocked,
     });
-  }, [patchSelectedRun, selectedWorkspaceRun?.display?.scopeLocked]);
+
+    if (!didUpdate) {
+      setDraftScopeLocked(!nextScopeLocked);
+    }
+  }, [draftPinned, draftScopeLocked, draftTitle, patchSelectedRun]);
 
   if (isLoading) {
     return (
@@ -2227,7 +2336,7 @@ export default function AgentWorkspacePage() {
           </div>
         </div>
       </div>
-      {isRunMenuOpen && selectedWorkspaceRun ? (
+      {isRunMenuOpen && selectedRunId && selectedPersistedRunSession ? (
         <div
           className="fixed inset-0 z-[998] flex items-center justify-center bg-black/40 px-4"
           role="dialog"
@@ -2279,8 +2388,8 @@ export default function AgentWorkspacePage() {
                   borderColor: theme.panelBorder,
                   color: theme.textPrimary,
                 }}
-                value={runMenuTitle}
-                onChange={(event) => setRunMenuTitle(event.target.value)}
+                value={draftTitle}
+                onChange={(event) => setDraftTitle(event.target.value)}
               />
               <button
                 className="rounded-md border px-3 py-2 text-xs font-medium"
@@ -2290,8 +2399,8 @@ export default function AgentWorkspacePage() {
                   backgroundColor: theme.surfaceMuted,
                 }}
                 type="button"
-                disabled={isUpdatingRun || !runMenuTitle.trim()}
-                onClick={() => void handleRenameRunFromMenu()}
+                disabled={isUpdatingRun || !draftTitle.trim()}
+                onClick={() => void handleSaveRunMenu()}
               >
                 Save
               </button>
@@ -2308,7 +2417,7 @@ export default function AgentWorkspacePage() {
                 disabled={isUpdatingRun}
                 onClick={() => void handleTogglePinnedRun()}
               >
-                {selectedWorkspaceRun.display?.pinned ? "Unpin run" : "Pin run"}
+                {draftPinned ? "Unpin run" : "Pin run"}
               </button>
               <button
                 className="rounded-md border px-3 py-2 text-left text-sm"
@@ -2321,9 +2430,7 @@ export default function AgentWorkspacePage() {
                 disabled={isUpdatingRun}
                 onClick={() => void handleToggleScopeLockRun()}
               >
-                {selectedWorkspaceRun.display?.scopeLocked
-                  ? "Unlock scope"
-                  : "Lock scope"}
+                {draftScopeLocked ? "Unlock scope" : "Lock scope"}
               </button>
             </div>
           </div>
