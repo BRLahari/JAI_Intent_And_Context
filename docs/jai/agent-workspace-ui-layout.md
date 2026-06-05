@@ -629,7 +629,7 @@ The frontend Branch action currently sends a generated title (`Branch of {source
 **Success behavior**
 
 - The response returns the child `WorkspaceRunSummary` with `parentRunId` pointing at the source run and a `PENDING` child status.
-- The frontend creates or upserts a sidebar session for the child run immediately, adds the child run summary to the local run-detail map, clears the loaded-detail marker for that child, selects the child session, and sets the selected `runId` to the child run id.
+- The frontend creates or upserts a sidebar session for the child run immediately, adds the child run summary to the local run-detail map, selects the child session, and sets the selected `runId` to the child run id. Subsequent run-detail refetches for that same id are still merged when their UI-visible signature changes.
 - After inserting and selecting the child, the branch mutation invalidates source and child run-detail/message queries plus shared sessions. `AgentWorkspacePage` also refreshes shared sessions and keeps the child summary in the local run map so the selected child renders immediately while React Query repopulates detail/message cache.
 - The source run is not mutated by the UI; the backend is responsible for source/child audit events and optional evidence, memory, and tool-choice copy behavior.
 
@@ -846,7 +846,7 @@ Returns cursor-paginated conversation messages for one workspace run that belong
 - Path parameters:
   - `run_id: UUID` — workspace run identifier.
 - Query parameters:
-  - `orderBy: "timestamp" | null` — optional ordering field. `timestamp` is the only supported value; omitted/null defaults to timestamp ordering.
+  - `order_by: "timestamp" | null` — optional ordering field. `timestamp` is the only supported value; omitted/null defaults to timestamp ordering. Frontend clients must send the snake_case query key.
   - `limit: number` — optional page size, default `50`, minimum `1`, maximum `100` at the route layer. The service also caps direct callers at `100`.
   - `cursor: string | null` — optional opaque message cursor from the previous page. Cursors encode the last returned message timestamp and ID and must be treated as opaque by clients.
 
@@ -855,7 +855,7 @@ Returns cursor-paginated conversation messages for one workspace run that belong
 - `200 OK`: returns `WorkspaceRunMessageListResponse`. Runs without a workspace `sessionId` return an empty page.
 - `400 Bad Request`: returned when `cursor` cannot be decoded as a valid message cursor. The service detail is `"Invalid cursor"`.
 - `404 Not Found`: returned when the run does not exist or is not authorized for the current user. Foreign-resource cases intentionally use the same missing-run response.
-- `422 Unprocessable Entity`: returned by FastAPI/Pydantic query/path validation for invalid UUID path values or route-level `limit` bounds, and by the service when `orderBy` is any value other than `timestamp`.
+- `422 Unprocessable Entity`: returned by FastAPI/Pydantic query/path validation for invalid UUID path values or route-level `limit` bounds, and by the service when `order_by` is any value other than `timestamp`.
 
 **`WorkspaceRunMessageListResponse` response schema**
 
@@ -912,7 +912,7 @@ type WorkspaceRunMessageCreate = {
 };
 ```
 
-Unknown body fields are rejected by the write schema. If the run does not yet have a `sessionId`, the backend creates one before persisting the message.
+Unknown body fields are rejected by the write schema. If the run does not yet have a `sessionId`, the backend creates one before persisting the message. Because the current backend schema stores `evidenceScopeId`/`evidence_scope_id` as a UUID, the frontend composer omits default display scopes such as `finance_curated` and any non-UUID `scope` value instead of sending them.
 
 **Run status and execution behavior**
 
@@ -967,7 +967,7 @@ Uploads a file and attaches the stored artifact to one workspace run owned by th
 - Form fields:
   - `file: UploadFile` — required file part. The form alias must be `file`.
   - `purpose: string | null` — optional form field, maximum `255` chars.
-  - `evidenceScopeId: UUID | null` — optional form field, schema field `evidence_scope_id`.
+  - `evidenceScopeId: UUID | null` — optional form field, schema field `evidence_scope_id`. The frontend only appends `evidence_scope_id` when the selected scope value is a UUID; default or display-only scopes are omitted.
 
 **Responses**
 
@@ -1027,6 +1027,8 @@ type WorkspaceRunStreamEnvelope = {
   event:
     | "session.promoted"
     | "run.created"
+    | "run.branched"
+    | "run.branch.created"
     | "run.status.updated"
     | "run.stage.updated"
     | "message.created"
