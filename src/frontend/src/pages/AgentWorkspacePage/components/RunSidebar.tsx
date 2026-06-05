@@ -213,7 +213,7 @@ export function RunSidebar({
       return;
     }
 
-    // TODO: replace local selection fallback once run selection is wired to real run list data.
+    // Without a parent handler, keep selection local for fixture/story usage.
     setInternalSelectedRunId(runId);
   };
 
@@ -261,7 +261,7 @@ export function RunSidebar({
       return;
     }
 
-    // TODO: replace local create-run placeholder when run creation API is connected.
+    // Without a parent handler, RunSidebar cannot create the page-owned local shell.
   };
 
   const updateQuery = (nextQuery: string) => {

@@ -31,7 +31,8 @@ export function TraceSummarySection({ theme }: { run: AgentWorkspaceRun; theme: 
       <article className="rounded-lg border p-4" style={{ borderColor: theme.panelBorder, backgroundColor: theme.surface, boxShadow: theme.shadowSoft }}>
         <div className="flex items-center justify-between gap-2"><h3 className="text-[13px] font-semibold" style={{ color: theme.textPrimary }}>Audit replay</h3>
           <button type="button" className="rounded border px-2 py-0.5 text-[11px]" style={{ borderColor: theme.panelBorder, color: theme.textSecondary }} onClick={() => {
-            // TODO(no-op): connect replay button to audit timeline playback API.
+            // TODO(no-op): implement product/backend trace replay API, including
+            // endpoint path, replay request payload, and deterministic playback event schema.
           }}>▷ Replay</button></div>
         <p className="mt-2 text-[11px]" style={{ color: theme.textTertiary }}>Step-through the run deterministically — same prompts, same tools, same output. Useful for incident review and reproducibility.</p>
       </article>

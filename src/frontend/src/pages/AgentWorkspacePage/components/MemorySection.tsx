@@ -21,10 +21,12 @@ export function MemorySection({ run, theme }: { run: AgentWorkspaceRun; theme: W
       <h3 className="text-[13px] font-semibold" style={{ color: theme.textPrimary }}>Safety</h3><div className="mt-2 h-px" style={{ backgroundColor: theme.panelBorder }} />
       <div className="mt-2 space-y-1.5">{MEMORY_SAFETY_ITEMS.map((item) => <div key={item.id} className="flex justify-between"><span style={{ color: theme.textTertiary }}>{item.label}</span><span style={{ color: item.tone === "success" ? theme.success : theme.textPrimary }}>{item.value}</span></div>)}</div>
       <div className="mt-3 flex gap-2"><button type="button" className="rounded-md px-3 py-1.5 text-[11px]" style={{ backgroundColor: theme.primaryStrong, color: theme.pageBg }} onClick={() => {
-        // TODO(no-op): connect rollback action to memory safety API.
+        // TODO(no-op): implement product/backend memory rollback API, including
+        // endpoint path, target ledger-entry payload, and rollback result shape.
       }}>Rollback last</button>
       <button type="button" className="rounded-md border px-3 py-1.5 text-[11px]" style={{ borderColor: theme.panelBorder, color: theme.textSecondary }} onClick={() => {
-        // TODO(no-op): connect export action to ledger export API.
+        // TODO(no-op): implement product/backend memory ledger export API,
+        // including endpoint path, supported export formats, and download response shape.
       }}>Export ledger</button></div>
     </article>
   </section>;
