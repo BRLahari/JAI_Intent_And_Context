@@ -257,12 +257,22 @@ describe("shared workspace hooks", () => {
   it("branches a workspace run with only supported branch fields", async () => {
     const branchedRun = {
       id: "child-run-1",
+      flowId: "flow-1",
       sessionId: "session-2",
       status: "PENDING",
       title: "Investigate branch",
+      tenantId: "tenant-1",
+      environment: "STAGING · us-west-2",
+      scope: "workspace_ro",
       parentRunId: "run-1",
       createdAt: "2026-01-03T12:10:00Z",
       updatedAt: "2026-01-03T12:10:00Z",
+      display: { statusText: "PENDING" },
+      runDisplayId: "run · child",
+      agentName: "branch_agent",
+      agentPath: "branch_agent → responder",
+      tenant: "tenant: finance",
+      initiatedBy: "api-user@example.com",
     };
     mockApiPost.mockResolvedValue({ data: branchedRun });
 
@@ -308,6 +318,9 @@ describe("shared workspace hooks", () => {
       queryKey: ["useGetSharedWorkspaceSessions"],
     });
     expect(result).toEqual(branchedRun);
+    expect(result).not.toHaveProperty("stages");
+    expect(result).not.toHaveProperty("events");
+    expect(result).not.toHaveProperty("metrics");
   });
 
   it("downloads workspace run exports as blobs with response headers", async () => {
@@ -334,10 +347,22 @@ describe("shared workspace hooks", () => {
   it("patches workspace runs with only supported run update fields", async () => {
     const patchedRun = {
       id: "run-1",
+      flowId: "flow-1",
       sessionId: "session-1",
-      status: "RUNNING",
+      status: "FAILED",
       title: "Renamed run",
-      metadataJson: { priority: "high" },
+      tenantId: "tenant-1",
+      environment: "PROD · us-east-1",
+      scope: "workspace_rw",
+      parentRunId: null,
+      createdAt: "2026-01-03T12:00:00Z",
+      updatedAt: "2026-01-03T12:15:00Z",
+      display: { statusText: "FAILED" },
+      runDisplayId: "run · patched",
+      agentName: "patched_agent",
+      agentPath: "patched_agent → reviewer",
+      tenant: "tenant: legal",
+      initiatedBy: "reviewer@example.com",
     };
     mockApiPatch.mockResolvedValue({ data: patchedRun });
 
@@ -370,6 +395,9 @@ describe("shared workspace hooks", () => {
       queryKey: ["useGetSharedWorkspaceSessions"],
     });
     expect(result).toEqual(patchedRun);
+    expect(result).not.toHaveProperty("metadataJson");
+    expect(result).not.toHaveProperty("stages");
+    expect(result).not.toHaveProperty("events");
   });
 
   it("includes agentName in workspace run messages when provided", async () => {
