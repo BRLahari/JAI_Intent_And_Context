@@ -893,7 +893,7 @@ export default function AgentWorkspacePage() {
     error: workspaceRunMessagesError,
     refetch: refetchWorkspaceRunMessages,
   } = useGetWorkspaceRunMessages(
-    { runId: selectedRunId, limit: 50, orderBy: "timestamp" },
+    { runId: selectedRunId, limit: 50, order_by: "timestamp" },
     { enabled: !!selectedRunId, retry: false },
   );
   const {

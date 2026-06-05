@@ -163,7 +163,7 @@ describe("shared workspace hooks", () => {
       runId: "run-1",
       limit: 25,
       cursor: "cursor-1",
-      orderBy: "timestamp",
+      order_by: "timestamp",
     });
     const result = await query.refetch();
 
@@ -181,7 +181,7 @@ describe("shared workspace hooks", () => {
         params: {
           limit: 25,
           cursor: "cursor-1",
-          orderBy: "timestamp",
+          order_by: "timestamp",
         },
       },
     );
@@ -193,7 +193,7 @@ describe("shared workspace hooks", () => {
       runId: undefined,
       limit: 10,
       cursor: null,
-      orderBy: "timestamp",
+      order_by: "timestamp",
     });
 
     expect(mockQuery).toHaveBeenLastCalledWith(

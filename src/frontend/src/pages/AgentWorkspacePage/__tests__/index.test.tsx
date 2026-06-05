@@ -3023,7 +3023,7 @@ describe("AgentWorkspacePage", () => {
         { enabled: true, retry: false },
       );
       expect(mockUseGetWorkspaceRunMessages).toHaveBeenCalledWith(
-        { runId: "run-persisted-1", limit: 50, orderBy: "timestamp" },
+        { runId: "run-persisted-1", limit: 50, order_by: "timestamp" },
         { enabled: true, retry: false },
       );
     });
