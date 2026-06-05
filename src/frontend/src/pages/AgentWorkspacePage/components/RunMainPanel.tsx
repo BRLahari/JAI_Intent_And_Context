@@ -93,6 +93,9 @@ type RunMainPanelProps = {
   onBranchRun?: () => void;
   onExportRun?: () => void;
   onOpenRunMenu?: () => void;
+  isBranchingRun?: boolean;
+  isExportingRun?: boolean;
+  isUpdatingRun?: boolean;
   onSubmitPrompt?: (
     payload: WorkspacePromptSubmitPayload,
   ) => boolean | Promise<boolean>;
@@ -150,6 +153,9 @@ export function RunMainPanel({
   onBranchRun,
   onExportRun,
   onOpenRunMenu,
+  isBranchingRun = false,
+  isExportingRun = false,
+  isUpdatingRun = false,
   onSubmitPrompt,
   traceHeight = DEFAULT_TRACE_HEIGHT,
   onTraceHeightChange,
@@ -344,6 +350,9 @@ export function RunMainPanel({
         onBranchRun={onBranchRun}
         onExportRun={onExportRun}
         onOpenRunMenu={onOpenRunMenu}
+        isBranchingRun={isBranchingRun}
+        isExportingRun={isExportingRun}
+        isUpdatingRun={isUpdatingRun}
       />
       {/* API/data orchestration stays in AgentWorkspacePage or containers so main and inspector tabs share page state. */}
       <WorkspaceTabs

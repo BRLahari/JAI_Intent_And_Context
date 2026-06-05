@@ -16,6 +16,7 @@ import {
   useGetSharedWorkspaceSessions,
   useGetWorkspaceRunDetail,
   useGetWorkspaceRunEvidence,
+  useGetWorkspaceRunExport,
   useGetWorkspaceRunGuardrails,
   useGetWorkspaceRunMemory,
   useGetWorkspaceRunMessages,
@@ -23,7 +24,9 @@ import {
   useGetWorkspaceRunTrace,
   useGetWorkspaceRunTraceSummary,
   usePatchRenameSharedWorkspaceSession,
+  usePatchWorkspaceRun,
   usePostCreateSharedWorkspaceRun,
+  usePostWorkspaceRunBranch,
   usePostWorkspaceRunMessage,
   type WorkspaceEvidenceSourceItem,
   type WorkspaceLatencySample,
@@ -162,6 +165,50 @@ const formatWorkspaceRunTimeLabel = (timestamp?: string) => {
     hour: "2-digit",
     minute: "2-digit",
   });
+};
+
+const getWorkspaceRunContentDispositionFilename = (header?: string) => {
+  if (!header) {
+    return undefined;
+  }
+
+  const utf8FilenameMatch = header.match(/filename\*=UTF-8''([^;]+)/i);
+  if (utf8FilenameMatch?.[1]) {
+    return decodeURIComponent(utf8FilenameMatch[1].replaceAll('"', ""));
+  }
+
+  const filenameMatch = header.match(/filename="?([^";]+)"?/i);
+  return filenameMatch?.[1];
+};
+
+const getWorkspaceRunExportFilename = (
+  runId: string,
+  format: "json" | "markdown",
+  headers: Record<string, unknown>,
+) => {
+  const contentDisposition =
+    typeof headers["content-disposition"] === "string"
+      ? headers["content-disposition"]
+      : typeof headers["Content-Disposition"] === "string"
+        ? headers["Content-Disposition"]
+        : undefined;
+  const headerFilename =
+    getWorkspaceRunContentDispositionFilename(contentDisposition);
+
+  if (headerFilename) {
+    return headerFilename;
+  }
+
+  const contentType =
+    typeof headers["content-type"] === "string"
+      ? headers["content-type"]
+      : typeof headers["Content-Type"] === "string"
+        ? headers["Content-Type"]
+        : "";
+  const extension =
+    format === "markdown" || contentType.includes("markdown") ? "md" : "json";
+
+  return `workspace-run-${runId}.${extension}`;
 };
 
 const createDefaultSession = (
@@ -477,7 +524,18 @@ const mapWorkspaceRunDetail = (
     environment: detail.environment ?? shell.environment,
     scope: detail.scope ?? shell.scope,
     tenant: detail.tenant ?? detail.tenantId ?? shell.tenant,
-    display: detail.display ?? undefined,
+    display: detail.display
+      ? {
+          ...detail.display,
+          pinned:
+            detail.metadataJson?.pinned === true ||
+            detail.metadataJson?.pinned === "true",
+          scopeLocked:
+            detail.display.scopeLocked ??
+            (detail.metadataJson?.scopeLocked === true ||
+              detail.metadataJson?.scope_locked === true),
+        }
+      : undefined,
     startedAt: formatRunTimestamp(detail.startedAt ?? detail.createdAt),
     initiatedBy: detail.initiatedBy ?? detail.createdBy ?? shell.initiatedBy,
     status: asRunStatus(detail.status),
@@ -651,6 +709,12 @@ export default function AgentWorkspacePage() {
   const { mutateAsync: createSharedWorkspaceRun } =
     usePostCreateSharedWorkspaceRun();
   const { mutateAsync: sendWorkspaceRunMessage } = usePostWorkspaceRunMessage();
+  const { mutateAsync: branchWorkspaceRun, isPending: isBranchingRun } =
+    usePostWorkspaceRunBranch();
+  const { mutateAsync: exportWorkspaceRun, isPending: isExportingRun } =
+    useGetWorkspaceRunExport();
+  const { mutateAsync: patchWorkspaceRun, isPending: isUpdatingRun } =
+    usePatchWorkspaceRun();
   const { mutateAsync: renameSharedWorkspaceSession } =
     usePatchRenameSharedWorkspaceSession();
   const { mutateAsync: deleteSharedWorkspaceSession } =
@@ -686,6 +750,8 @@ export default function AgentWorkspacePage() {
   const [activeTab, setActiveTab] = useState<WorkspaceTab>("overview");
   const [selectedSessionId, setSelectedSessionId] = useState<string>();
   const [selectedRunId, setSelectedRunId] = useState<string>();
+  const [isRunMenuOpen, setIsRunMenuOpen] = useState(false);
+  const [runMenuTitle, setRunMenuTitle] = useState("");
   const [isCreatingLocalRun, setIsCreatingLocalRun] = useState(false);
   const [sharedPersistenceMode, setSharedPersistenceMode] =
     useState<SharedPersistenceMode>("unknown");
@@ -747,11 +813,14 @@ export default function AgentWorkspacePage() {
   const selectedSessionIdRef = useRef<string | undefined>(undefined);
   const workspaceAgentNameRef = useRef("agent");
   const loadedRunDetailIdsRef = useRef(new Set<string>());
-  const { data: workspaceRunDetail, isLoading: isWorkspaceRunDetailLoading } =
-    useGetWorkspaceRunDetail(
-      { runId: selectedRunId },
-      { enabled: !!selectedRunId, retry: false },
-    );
+  const {
+    data: workspaceRunDetail,
+    isLoading: isWorkspaceRunDetailLoading,
+    refetch: refetchWorkspaceRunDetail,
+  } = useGetWorkspaceRunDetail(
+    { runId: selectedRunId },
+    { enabled: !!selectedRunId, retry: false },
+  );
   const {
     data: workspaceRunMessages,
     isLoading: isWorkspaceRunMessagesLoading,
@@ -1791,6 +1860,247 @@ export default function AgentWorkspacePage() {
     }, 0);
   }, [selectedSession?.agentName, syncWorkspaceSessions]);
 
+  const selectedPersistedRunSession = selectedRunId
+    ? workspaceSessions.find(
+        (session) => session.runId === selectedRunId && !session.isLocalShell,
+      )
+    : undefined;
+
+  const handleBranchRun = useCallback(async () => {
+    if (!selectedRunId || !selectedPersistedRunSession) {
+      return;
+    }
+
+    try {
+      const childRun = await branchWorkspaceRun({
+        runId: selectedRunId,
+        title: `Branch of ${selectedPersistedRunSession.title}`,
+        copyEvidenceScope: true,
+        copyMemoryScope: true,
+        copyToolChoices: true,
+      });
+      const childSession: WorkspaceSidebarSessionItem = {
+        id: childRun.sessionId ?? childRun.id,
+        title: childRun.title,
+        agentName:
+          childRun.agentName ??
+          selectedWorkspaceRun?.agentName ??
+          selectedPersistedRunSession.agentName,
+        timeLabel: formatWorkspaceRunTimeLabel(
+          childRun.updatedAt ?? childRun.createdAt ?? undefined,
+        ),
+        status: asRunStatus(childRun.status),
+        runId: childRun.id,
+        isLocalShell: false,
+        isDefault: false,
+      };
+
+      const upsertChildSession = (
+        sessions: WorkspaceSidebarSessionItem[],
+      ): WorkspaceSidebarSessionItem[] => {
+        const existingIndex = sessions.findIndex(
+          (session) => session.id === childSession.id,
+        );
+        if (existingIndex === -1) {
+          return orderWorkspaceSessionsWithDefaultFirst([
+            childSession,
+            ...sessions,
+          ]);
+        }
+
+        return sessions.map((session, index) =>
+          index === existingIndex ? { ...session, ...childSession } : session,
+        );
+      };
+
+      syncWorkspaceSessions(upsertChildSession);
+      setPersistedWorkspaceSessions(upsertChildSession);
+      setWorkspaceRunsById((currentRuns) => ({
+        ...currentRuns,
+        [childRun.id]: mapWorkspaceRunDetail(childRun, childSession),
+      }));
+      loadedRunDetailIdsRef.current.delete(childRun.id);
+      selectedSessionIdRef.current = childSession.id;
+      setSelectedSessionId(childSession.id);
+      setSelectedRunId(childRun.id);
+
+      void getSharedWorkspaceSessions()
+        .then((sharedSessionsResult) => {
+          const refreshedSessions =
+            sharedSessionsResult.data?.items.map(mapSharedWorkspaceSession) ??
+            [];
+          setPersistedWorkspaceSessions(refreshedSessions);
+          setNextCursor(sharedSessionsResult.data?.nextCursor ?? null);
+          reconcilePersistedSharedSessions(refreshedSessions);
+        })
+        .catch(() => undefined);
+      void refetchWorkspaceRunDetail();
+      void refetchWorkspaceRunMessages();
+    } catch (error) {
+      setErrorData({
+        title: "Unable to branch run",
+        list: [error instanceof Error ? error.message : "Try again."],
+      });
+    }
+  }, [
+    branchWorkspaceRun,
+    getSharedWorkspaceSessions,
+    reconcilePersistedSharedSessions,
+    refetchWorkspaceRunDetail,
+    refetchWorkspaceRunMessages,
+    selectedPersistedRunSession,
+    selectedRunId,
+    selectedWorkspaceRun?.agentName,
+    setErrorData,
+    syncWorkspaceSessions,
+  ]);
+
+  const handleExportRun = useCallback(
+    async (format: "json" | "markdown" = "json") => {
+      if (!selectedRunId) {
+        return;
+      }
+
+      try {
+        const response = await exportWorkspaceRun({
+          runId: selectedRunId,
+          format,
+        });
+        const headers = response.headers as Record<string, unknown>;
+        const filename = getWorkspaceRunExportFilename(
+          selectedRunId,
+          format,
+          headers,
+        );
+        const blob =
+          response.data instanceof Blob
+            ? response.data
+            : new Blob([response.data], {
+                type:
+                  format === "markdown" ? "text/markdown" : "application/json",
+              });
+        const objectUrl = URL.createObjectURL(blob);
+        const link = document.createElement("a");
+        link.href = objectUrl;
+        link.download = filename;
+        link.style.display = "none";
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        URL.revokeObjectURL(objectUrl);
+      } catch (error) {
+        setErrorData({
+          title: "Unable to export run",
+          list: [error instanceof Error ? error.message : "Try again."],
+        });
+      }
+    },
+    [exportWorkspaceRun, selectedRunId, setErrorData],
+  );
+
+  const handleOpenRunMenu = useCallback(() => {
+    if (!selectedRunId || !selectedWorkspaceRun) {
+      return;
+    }
+
+    setRunMenuTitle(selectedWorkspaceRun.title);
+    setIsRunMenuOpen(true);
+  }, [selectedRunId, selectedWorkspaceRun]);
+
+  const patchSelectedRun = useCallback(
+    async (payload: {
+      title?: string;
+      pinned?: boolean;
+      scopeLocked?: boolean;
+    }) => {
+      if (!selectedRunId || !selectedWorkspaceRun) {
+        return;
+      }
+
+      try {
+        const response = await patchWorkspaceRun({
+          runId: selectedRunId,
+          ...payload,
+        });
+        setWorkspaceRunsById((currentRuns) => {
+          const previousRun =
+            currentRuns[selectedRunId] ?? selectedWorkspaceRun;
+          return {
+            ...currentRuns,
+            [selectedRunId]: {
+              ...previousRun,
+              title: response.title ?? payload.title ?? previousRun.title,
+              status: asRunStatus(response.status ?? previousRun.status),
+              display: {
+                ...previousRun.display,
+                ...response.display,
+                pinned: payload.pinned ?? previousRun.display?.pinned,
+                scopeLocked:
+                  payload.scopeLocked ??
+                  response.display?.scopeLocked ??
+                  previousRun.display?.scopeLocked,
+              },
+            },
+          };
+        });
+
+        if (payload.title) {
+          syncWorkspaceSessions((currentSessions) =>
+            currentSessions.map((session) =>
+              session.runId === selectedRunId
+                ? { ...session, title: payload.title ?? session.title }
+                : session,
+            ),
+          );
+          setPersistedWorkspaceSessions((currentSessions) =>
+            currentSessions.map((session) =>
+              session.runId === selectedRunId
+                ? { ...session, title: payload.title ?? session.title }
+                : session,
+            ),
+          );
+        }
+
+        void refetchWorkspaceRunDetail();
+        void getSharedWorkspaceSessions().catch(() => undefined);
+      } catch (error) {
+        setErrorData({
+          title: "Unable to update run",
+          list: [error instanceof Error ? error.message : "Try again."],
+        });
+      }
+    },
+    [
+      getSharedWorkspaceSessions,
+      patchWorkspaceRun,
+      refetchWorkspaceRunDetail,
+      selectedRunId,
+      selectedWorkspaceRun,
+      setErrorData,
+      syncWorkspaceSessions,
+    ],
+  );
+
+  const handleRenameRunFromMenu = useCallback(async () => {
+    const nextTitle = runMenuTitle.trim();
+    if (!nextTitle) {
+      return;
+    }
+
+    await patchSelectedRun({ title: nextTitle });
+    setIsRunMenuOpen(false);
+  }, [patchSelectedRun, runMenuTitle]);
+
+  const handleTogglePinnedRun = useCallback(async () => {
+    await patchSelectedRun({ pinned: !selectedWorkspaceRun?.display?.pinned });
+  }, [patchSelectedRun, selectedWorkspaceRun?.display?.pinned]);
+
+  const handleToggleScopeLockRun = useCallback(async () => {
+    await patchSelectedRun({
+      scopeLocked: !selectedWorkspaceRun?.display?.scopeLocked,
+    });
+  }, [patchSelectedRun, selectedWorkspaceRun?.display?.scopeLocked]);
+
   if (isLoading) {
     return (
       <div
@@ -1894,6 +2204,12 @@ export default function AgentWorkspacePage() {
               traceHeight={traceHeight}
               onTraceHeightChange={setTraceHeight}
               onSubmitPrompt={handleSubmitPrompt}
+              onBranchRun={handleBranchRun}
+              onExportRun={handleExportRun}
+              onOpenRunMenu={handleOpenRunMenu}
+              isBranchingRun={isBranchingRun}
+              isExportingRun={isExportingRun}
+              isUpdatingRun={isUpdatingRun}
             />
             <ResizeHandle
               ariaLabel="Resize inspector panel"
@@ -1911,6 +2227,108 @@ export default function AgentWorkspacePage() {
           </div>
         </div>
       </div>
+      {isRunMenuOpen && selectedWorkspaceRun ? (
+        <div
+          className="fixed inset-0 z-[998] flex items-center justify-center bg-black/40 px-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="workspace-run-menu-title"
+          onClick={(event) => {
+            if (event.target === event.currentTarget) {
+              setIsRunMenuOpen(false);
+            }
+          }}
+        >
+          <div
+            className="w-full max-w-[360px] rounded-xl border p-4 shadow-xl"
+            style={{
+              backgroundColor: theme.surface,
+              borderColor: theme.panelBorder,
+              color: theme.textPrimary,
+            }}
+          >
+            <div className="flex items-center justify-between gap-3">
+              <h2
+                id="workspace-run-menu-title"
+                className="text-sm font-semibold"
+              >
+                Run actions
+              </h2>
+              <button
+                className="rounded-md px-2 py-1 text-xs"
+                style={{ color: theme.textSecondary }}
+                type="button"
+                onClick={() => setIsRunMenuOpen(false)}
+              >
+                Close
+              </button>
+            </div>
+            <label
+              className="mt-4 block text-xs font-medium"
+              style={{ color: theme.textSecondary }}
+              htmlFor="workspace-run-menu-title-input"
+            >
+              Rename run
+            </label>
+            <div className="mt-2 flex gap-2">
+              <input
+                id="workspace-run-menu-title-input"
+                className="min-w-0 flex-1 rounded-md border px-3 py-2 text-sm outline-none"
+                style={{
+                  backgroundColor: theme.pageBg,
+                  borderColor: theme.panelBorder,
+                  color: theme.textPrimary,
+                }}
+                value={runMenuTitle}
+                onChange={(event) => setRunMenuTitle(event.target.value)}
+              />
+              <button
+                className="rounded-md border px-3 py-2 text-xs font-medium"
+                style={{
+                  borderColor: theme.panelBorder,
+                  color: theme.textSecondary,
+                  backgroundColor: theme.surfaceMuted,
+                }}
+                type="button"
+                disabled={isUpdatingRun || !runMenuTitle.trim()}
+                onClick={() => void handleRenameRunFromMenu()}
+              >
+                Save
+              </button>
+            </div>
+            <div className="mt-4 grid gap-2">
+              <button
+                className="rounded-md border px-3 py-2 text-left text-sm"
+                style={{
+                  borderColor: theme.panelBorder,
+                  color: theme.textSecondary,
+                  backgroundColor: theme.pageBg,
+                }}
+                type="button"
+                disabled={isUpdatingRun}
+                onClick={() => void handleTogglePinnedRun()}
+              >
+                {selectedWorkspaceRun.display?.pinned ? "Unpin run" : "Pin run"}
+              </button>
+              <button
+                className="rounded-md border px-3 py-2 text-left text-sm"
+                style={{
+                  borderColor: theme.panelBorder,
+                  color: theme.textSecondary,
+                  backgroundColor: theme.pageBg,
+                }}
+                type="button"
+                disabled={isUpdatingRun}
+                onClick={() => void handleToggleScopeLockRun()}
+              >
+                {selectedWorkspaceRun.display?.scopeLocked
+                  ? "Unlock scope"
+                  : "Lock scope"}
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
       <div className="fixed bottom-4 left-4 z-[999]">
         <AlertDisplayArea />
       </div>
