@@ -305,6 +305,28 @@ jest.mock("@/utils/utils", () => ({
   setCookie: (...args: unknown[]) => mockSetCookie(...args),
 }));
 
+const getDefaultWorkspaceRunDetailOverrides = (runId: string) => {
+  const titleByRunId: Record<string, string> = {
+    "run-persisted-a": "Persisted run A",
+    "run-persisted-b": "Persisted run B",
+    "run-persisted-1": "Persisted shared session",
+    "run-default-1": "Default Session",
+  };
+  const title = titleByRunId[runId];
+
+  return title
+    ? {
+        title,
+        display: {
+          runHeaderChipValues: {
+            runId,
+            path: "Revenue agent → responder",
+          },
+        },
+      }
+    : {};
+};
+
 const buildWorkspaceRunMessage = (
   overrides: Partial<WorkspaceRunMessageRead> = {},
 ): WorkspaceRunMessageRead => ({
@@ -591,15 +613,36 @@ describe("AgentWorkspacePage", () => {
     mockRefetchWorkspaceRunMessages.mockResolvedValue({
       data: { items: [], nextCursor: null },
     });
+    const defaultRunDetailsById = new Map<
+      string,
+      ReturnType<typeof buildWorkspaceRunDetail>
+    >();
     mockUseGetWorkspaceRunDetail.mockImplementation(
-      (params: { runId?: string }, options?: { enabled?: boolean }) => ({
-        data:
-          params.runId && options?.enabled !== false
-            ? buildWorkspaceRunDetail({ id: params.runId })
-            : undefined,
-        isLoading: false,
-        refetch: mockRefetchWorkspaceRunDetail,
-      }),
+      (params: { runId?: string }, options?: { enabled?: boolean }) => {
+        if (!params.runId || options?.enabled === false) {
+          return {
+            data: undefined,
+            isLoading: false,
+            refetch: mockRefetchWorkspaceRunDetail,
+          };
+        }
+
+        if (!defaultRunDetailsById.has(params.runId)) {
+          defaultRunDetailsById.set(
+            params.runId,
+            buildWorkspaceRunDetail({
+              id: params.runId,
+              ...getDefaultWorkspaceRunDetailOverrides(params.runId),
+            }),
+          );
+        }
+
+        return {
+          data: defaultRunDetailsById.get(params.runId),
+          isLoading: false,
+          refetch: mockRefetchWorkspaceRunDetail,
+        };
+      },
     );
     mockUseGetWorkspaceRunMessages.mockImplementation(
       (params: { runId?: string }, options?: { enabled?: boolean }) => ({
@@ -1592,6 +1635,80 @@ describe("AgentWorkspacePage", () => {
     expect(screen.getAllByText("Renamed workspace run").length).toBeGreaterThan(
       1,
     );
+  });
+
+  it("updates chrome, sidebar, header, and inspector when refetched run detail changes", async () => {
+    let currentRunDetail = buildWorkspaceRunDetail({
+      id: "run-created-1",
+      title: "Initial refetch detail",
+      status: "RUNNING",
+      display: {
+        topBarTitle: "Initial top bar detail",
+        runHeaderChipValues: {
+          runId: "run · api-detail",
+          path: "api_detail_agent → responder",
+        },
+      },
+    });
+
+    mockUseGetWorkspaceRunDetail.mockImplementation(
+      (params: { runId?: string }, options?: { enabled?: boolean }) => ({
+        data:
+          params.runId && options?.enabled !== false
+            ? currentRunDetail
+            : undefined,
+        isLoading: false,
+        refetch: mockRefetchWorkspaceRunDetail,
+      }),
+    );
+    mockRefetchWorkspaceRunDetail.mockImplementation(async () => ({
+      data: currentRunDetail,
+    }));
+
+    const view = render(<AgentWorkspacePage />);
+
+    await bindDefaultSessionToWorkspaceRun();
+    expect(
+      await screen.findByRole("heading", { name: "Initial refetch detail" }),
+    ).toBeInTheDocument();
+
+    currentRunDetail = buildWorkspaceRunDetail({
+      id: "run-created-1",
+      title: "Refetched workspace run",
+      status: "FAILED",
+      updatedAt: "2026-01-03T12:08:00Z",
+      agentName: "refetched_detail_agent",
+      agentPath: "refetched_detail_agent → reviewer",
+      display: {
+        topBarTitle: "Refetched top bar chrome",
+        statusText: "FAILED",
+        runHeaderChipValues: {
+          runId: "run · api-detail",
+          path: "refetched_detail_agent → reviewer",
+        },
+      },
+    });
+
+    await act(async () => {
+      await mockRefetchWorkspaceRunDetail();
+    });
+    view.rerender(<AgentWorkspacePage />);
+
+    expect(
+      await screen.findByRole("heading", { name: "Refetched workspace run" }),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Refetched top bar chrome")).toBeInTheDocument();
+    expect(screen.getAllByText("FAILED").length).toBeGreaterThan(0);
+
+    const refetchedSession = await findSessionButton("Refetched workspace run");
+    expect(refetchedSession).toHaveAttribute("data-run-id", "run-created-1");
+
+    expect(screen.getByText("Title")).toBeInTheDocument();
+    expect(
+      screen.getAllByText("Refetched workspace run").length,
+    ).toBeGreaterThan(1);
+    expect(screen.getByText("Status")).toBeInTheDocument();
+    expect(screen.getAllByText("FAILED").length).toBeGreaterThan(1);
   });
 
   it("updates pin and scope lock payloads after successful run menu actions", async () => {
