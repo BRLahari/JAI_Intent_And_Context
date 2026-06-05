@@ -280,7 +280,7 @@ type WorkspacePromptSubmitPayload = {
 Follow-up messages for an existing run send this structured payload to `POST /api/v1/workspace/runs/{runId}/messages`. The follow-up body includes:
 
 - `text` — trimmed composer text.
-- `files` — uploaded attachment ids or file references selected in the composer.
+- `files` — uploaded attachment ids or file references selected in the composer. Internally, the composer keeps richer pending-file chip metadata for display/removal, but the structured submit payload exposes only the ids/references that the run-message API accepts.
 - `evidenceScopeId` — the selected evidence scope, when one is selected.
 - `agentName` — the selected agent name, when one is selected.
 
@@ -296,7 +296,7 @@ First prompt promotion is different because no `runId` exists yet. The page prom
 
 - **Attach** is disabled before a `runId` exists, including local session shells that have not completed first prompt promotion.
 - Attachment uploads use `multipart/form-data` with the upload part in multipart field `file`.
-- Successful uploads are added to the composer as removable chips so the user can review or remove them before sending the follow-up message.
+- Successful uploads are added to the composer as removable chips so the user can review or remove them before sending the follow-up message. Removing a chip only removes that id from the pending composer payload; it does not delete the already-uploaded attachment record.
 
 #### Evidence Scope behavior
 

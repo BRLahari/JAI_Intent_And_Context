@@ -617,13 +617,7 @@ describe("WorkspacePromptInput", () => {
     await waitFor(() => {
       expect(onSubmitPrompt).toHaveBeenCalledWith({
         text: "Check Q3 deltas",
-        files: [
-          expect.objectContaining({
-            id: "uploaded-q3.csv",
-            name: "q3.csv",
-            status: "uploaded",
-          }),
-        ],
+        files: ["uploaded-q3.csv"],
         evidenceScopeId: "legal_review",
         agentName: "ops_agent",
       });
@@ -661,13 +655,7 @@ describe("WorkspacePromptInput", () => {
     expect(onSubmitPrompt).toHaveBeenCalledWith(
       expect.objectContaining({
         text: "Check Q3 deltas",
-        files: [
-          expect.objectContaining({
-            id: "uploaded-q3.csv",
-            name: "q3.csv",
-            status: "uploaded",
-          }),
-        ],
+        files: ["uploaded-q3.csv"],
       }),
     );
   });
