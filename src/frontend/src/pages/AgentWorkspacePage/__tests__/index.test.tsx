@@ -29,6 +29,7 @@ let mockSharedWorkspaceSessionsQueryState: {
   error?: Error | null;
 } = {};
 const mockUseGetWorkspaceRunDetail = jest.fn();
+const mockRefetchWorkspaceRunDetail = jest.fn();
 const mockUseGetWorkspaceRunMessages = jest.fn();
 const mockUseGetWorkspaceRunGuardrails = jest.fn();
 const mockUseGetWorkspaceRunEvidence = jest.fn();
@@ -465,9 +466,18 @@ describe("AgentWorkspacePage", () => {
     });
     mockRenameSharedWorkspaceSession.mockResolvedValue({});
     mockDeleteSharedWorkspaceSession.mockResolvedValue(undefined);
+    mockBranchWorkspaceRun.mockResolvedValue(
+      buildWorkspaceRunDetail({ id: "run-branched-1" }),
+    );
+    mockExportWorkspaceRun.mockResolvedValue({
+      data: JSON.stringify({ id: "run-created-1" }),
+      headers: {},
+    });
+    mockPatchWorkspaceRun.mockResolvedValue(buildWorkspaceRunDetail());
     mockGetSharedWorkspaceSessions.mockResolvedValue({
       data: { items: [], nextCursor: null },
     });
+    mockRefetchWorkspaceRunDetail.mockResolvedValue({ data: undefined });
     mockRefetchWorkspaceRunMessages.mockResolvedValue({
       data: { items: [], nextCursor: null },
     });
@@ -478,6 +488,7 @@ describe("AgentWorkspacePage", () => {
             ? buildWorkspaceRunDetail({ id: params.runId })
             : undefined,
         isLoading: false,
+        refetch: mockRefetchWorkspaceRunDetail,
       }),
     );
     mockUseGetWorkspaceRunMessages.mockImplementation(
@@ -914,6 +925,284 @@ describe("AgentWorkspacePage", () => {
       );
     });
     expect(await screen.findByText("memory_api_key")).toBeInTheDocument();
+  });
+
+  const expectPayloadToExcludeUnsupportedSchemaFields = (
+    payload: Record<string, unknown>,
+  ) => {
+    const serializedPayload = JSON.stringify(payload);
+
+    for (const unsupportedField of [
+      "selectedAgent",
+      "evidenceScope",
+      "memoryScope",
+      "tenant",
+      "tenantId",
+      "owner",
+      "ownerId",
+      "flowId",
+      "flowData",
+      "flowMutation",
+      "nodes",
+      "edges",
+    ]) {
+      expect(serializedPayload).not.toContain(unsupportedField);
+    }
+  };
+
+  it("branches the selected run, refetches sessions, and selects the child run through visible UI", async () => {
+    mockBranchWorkspaceRun.mockResolvedValueOnce(
+      buildWorkspaceRunDetail({
+        id: "run-child-1",
+        sessionId: "child-session",
+        title: "Branch of Default Session",
+        status: "PENDING",
+      }),
+    );
+    mockGetSharedWorkspaceSessions.mockResolvedValue(
+      buildSharedSessionsResponse([
+        buildSharedSession("child-session", "Branch of Default Session", {
+          runId: "run-child-1",
+          status: "PENDING",
+        }),
+        buildSharedSession("default-session", "Default Session", {
+          runId: "run-created-1",
+          isDefault: true,
+        }),
+      ]),
+    );
+
+    render(<AgentWorkspacePage />);
+
+    await bindDefaultSessionToWorkspaceRun();
+    mockGetSharedWorkspaceSessions.mockClear();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Branch workspace run" }),
+    );
+
+    await waitFor(() => {
+      expect(mockBranchWorkspaceRun).toHaveBeenCalledWith({
+        runId: "run-created-1",
+        title: "Branch of Default Session",
+        copyEvidenceScope: true,
+        copyMemoryScope: true,
+        copyToolChoices: true,
+      });
+    });
+    expectPayloadToExcludeUnsupportedSchemaFields(
+      mockBranchWorkspaceRun.mock.calls[0][0],
+    );
+    expect(
+      await findSessionButton("Branch of Default Session"),
+    ).toHaveAttribute("data-run-id", "run-child-1");
+    expect(mockGetSharedWorkspaceSessions).toHaveBeenCalled();
+    expect(mockRefetchWorkspaceRunDetail).toHaveBeenCalled();
+    expect(mockRefetchWorkspaceRunMessages).toHaveBeenCalled();
+    await waitFor(() => {
+      expect(mockUseGetWorkspaceRunDetail).toHaveBeenCalledWith(
+        { runId: "run-child-1" },
+        { enabled: true, retry: false },
+      );
+    });
+  });
+
+  it("keeps the original run selected and alerts when branching fails", async () => {
+    mockBranchWorkspaceRun.mockRejectedValueOnce(new Error("Branch failed"));
+
+    render(<AgentWorkspacePage />);
+
+    await bindDefaultSessionToWorkspaceRun();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Branch workspace run" }),
+    );
+
+    await waitFor(() => {
+      expect(mockSetErrorData).toHaveBeenCalledWith({
+        title: "Unable to branch run",
+        list: ["Branch failed"],
+      });
+    });
+    expect(getSessionButton("Default Session")).toHaveAttribute(
+      "data-run-id",
+      "run-created-1",
+    );
+    expect(
+      screen.getByRole("heading", { name: "API workspace run detail" }),
+    ).toBeInTheDocument();
+    expectPayloadToExcludeUnsupportedSchemaFields(
+      mockBranchWorkspaceRun.mock.calls[0][0],
+    );
+  });
+
+  it("exports the selected run without mutating selected run or sidebar state", async () => {
+    if (!("createObjectURL" in URL)) {
+      Object.defineProperty(URL, "createObjectURL", {
+        configurable: true,
+        value: jest.fn(),
+      });
+    }
+    if (!("revokeObjectURL" in URL)) {
+      Object.defineProperty(URL, "revokeObjectURL", {
+        configurable: true,
+        value: jest.fn(),
+      });
+    }
+    const createObjectURL = jest
+      .spyOn(URL, "createObjectURL")
+      .mockReturnValue("blob:workspace-run-export");
+    const revokeObjectURL = jest
+      .spyOn(URL, "revokeObjectURL")
+      .mockImplementation(() => undefined);
+    const clickAnchor = jest
+      .spyOn(HTMLAnchorElement.prototype, "click")
+      .mockImplementation(() => undefined);
+    mockExportWorkspaceRun.mockResolvedValueOnce({
+      data: JSON.stringify({ id: "run-created-1" }),
+      headers: {
+        "content-disposition": 'attachment; filename="workspace-run.json"',
+      },
+    });
+
+    try {
+      render(<AgentWorkspacePage />);
+
+      await bindDefaultSessionToWorkspaceRun();
+      mockGetSharedWorkspaceSessions.mockClear();
+      fireEvent.click(
+        screen.getByRole("button", { name: "Export workspace run" }),
+      );
+
+      await waitFor(() => {
+        expect(mockExportWorkspaceRun).toHaveBeenCalledWith({
+          runId: "run-created-1",
+          format: "json",
+        });
+      });
+      expectPayloadToExcludeUnsupportedSchemaFields(
+        mockExportWorkspaceRun.mock.calls[0][0],
+      );
+      expect(createObjectURL).toHaveBeenCalledWith(expect.any(Blob));
+      expect(clickAnchor).toHaveBeenCalled();
+      expect(revokeObjectURL).toHaveBeenCalledWith("blob:workspace-run-export");
+      expect(mockGetSharedWorkspaceSessions).not.toHaveBeenCalled();
+      expect(mockBranchWorkspaceRun).not.toHaveBeenCalled();
+      expect(mockPatchWorkspaceRun).not.toHaveBeenCalled();
+      expect(getSessionButton("Default Session")).toHaveAttribute(
+        "data-run-id",
+        "run-created-1",
+      );
+      expect(
+        screen.getByRole("heading", { name: "API workspace run detail" }),
+      ).toBeInTheDocument();
+    } finally {
+      createObjectURL.mockRestore();
+      revokeObjectURL.mockRestore();
+      clickAnchor.mockRestore();
+    }
+  });
+
+  it("updates title from the run menu and refreshes detail/sidebar/topbar UI", async () => {
+    mockPatchWorkspaceRun.mockReset();
+    mockPatchWorkspaceRun.mockResolvedValueOnce(
+      buildWorkspaceRunDetail({
+        id: "run-created-1",
+        title: "Renamed workspace run",
+        display: { topBarTitle: "Renamed workspace run" },
+      }),
+    );
+
+    render(<AgentWorkspacePage />);
+
+    await bindDefaultSessionToWorkspaceRun();
+    mockGetSharedWorkspaceSessions.mockResolvedValue(
+      buildSharedSessionsResponse([
+        buildSharedSession("default-session", "Renamed workspace run", {
+          runId: "run-created-1",
+          isDefault: true,
+        }),
+      ]),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Open run menu" }));
+    fireEvent.change(screen.getByLabelText("Rename run"), {
+      target: { value: "Renamed workspace run" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    await waitFor(() => {
+      expect(mockPatchWorkspaceRun).toHaveBeenCalledWith({
+        runId: "run-created-1",
+        title: "Renamed workspace run",
+        pinned: false,
+        scopeLocked: false,
+      });
+    });
+    expectPayloadToExcludeUnsupportedSchemaFields(
+      mockPatchWorkspaceRun.mock.calls[0][0],
+    );
+    expect(mockRefetchWorkspaceRunDetail).toHaveBeenCalled();
+    expect(mockGetSharedWorkspaceSessions).toHaveBeenCalled();
+    expect(await findSessionButton("Renamed workspace run")).toHaveAttribute(
+      "data-run-id",
+      "run-created-1",
+    );
+    expect(screen.getAllByText("Renamed workspace run").length).toBeGreaterThan(
+      1,
+    );
+  });
+
+  it("updates pin and scope lock payloads after successful run menu actions", async () => {
+    mockPatchWorkspaceRun.mockReset();
+    mockPatchWorkspaceRun.mockResolvedValue(
+      buildWorkspaceRunDetail({
+        id: "run-created-1",
+        title: "API workspace run detail",
+      }),
+    );
+
+    render(<AgentWorkspacePage />);
+
+    await bindDefaultSessionToWorkspaceRun();
+    fireEvent.click(screen.getByRole("button", { name: "Open run menu" }));
+    fireEvent.click(screen.getByRole("button", { name: "Pin run" }));
+    await waitFor(() => {
+      expect(mockPatchWorkspaceRun).toHaveBeenCalledWith({
+        runId: "run-created-1",
+        title: "API workspace run detail",
+        pinned: true,
+        scopeLocked: false,
+      });
+    });
+    expectPayloadToExcludeUnsupportedSchemaFields(
+      mockPatchWorkspaceRun.mock.calls[0][0],
+    );
+  });
+
+  it("rolls back optimistic run menu UI and alerts when a run menu update fails", async () => {
+    mockPatchWorkspaceRun.mockReset();
+    mockPatchWorkspaceRun.mockRejectedValueOnce(new Error("Patch failed"));
+
+    render(<AgentWorkspacePage />);
+
+    await bindDefaultSessionToWorkspaceRun();
+    fireEvent.click(screen.getByRole("button", { name: "Open run menu" }));
+    fireEvent.change(screen.getByLabelText("Rename run"), {
+      target: { value: "Optimistic title" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    await waitFor(() => {
+      expect(mockSetErrorData).toHaveBeenCalledWith({
+        title: "Unable to update run",
+        list: ["Patch failed"],
+      });
+    });
+    expectPayloadToExcludeUnsupportedSchemaFields(
+      mockPatchWorkspaceRun.mock.calls[0][0],
+    );
+    expect(
+      screen.getByRole("heading", { name: "API workspace run detail" }),
+    ).toBeInTheDocument();
+    expect(screen.getByLabelText("Rename run")).toHaveValue("Optimistic title");
   });
 
   it("debounces sidebar search before refetching shared sessions with q", async () => {

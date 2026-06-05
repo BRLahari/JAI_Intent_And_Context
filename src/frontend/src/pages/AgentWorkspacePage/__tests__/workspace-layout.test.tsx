@@ -363,5 +363,14 @@ describe("Agent workspace header and tabs", () => {
     expect(screen.getByText("Default Session")).toBeInTheDocument();
     expect(screen.getByTestId("workspace-prompt-input")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "⚙ agent" })).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Branch workspace run" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Export workspace run" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Open run menu" }),
+    ).not.toBeInTheDocument();
   });
 });
