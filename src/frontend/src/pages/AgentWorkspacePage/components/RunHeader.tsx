@@ -8,6 +8,9 @@ type RunHeaderProps = {
   onBranchRun?: () => void;
   onExportRun?: () => void;
   onOpenRunMenu?: () => void;
+  isBranchingRun?: boolean;
+  isExportingRun?: boolean;
+  isUpdatingRun?: boolean;
 };
 
 export function RunHeader({
@@ -16,6 +19,9 @@ export function RunHeader({
   onBranchRun,
   onExportRun,
   onOpenRunMenu,
+  isBranchingRun = false,
+  isExportingRun = false,
+  isUpdatingRun = false,
 }: RunHeaderProps) {
   const chip = {
     backgroundColor: theme.pillBg,
@@ -58,14 +64,14 @@ export function RunHeader({
             color: theme.textSecondary,
             backgroundColor: theme.surface,
           }}
+          disabled={isBranchingRun}
           onClick={() => {
-            // TODO: wire real branch run action.
             onBranchRun?.();
           }}
           type="button"
         >
           <GitBranch size={14} aria-hidden="true" />
-          Branch
+          {isBranchingRun ? "Branching…" : "Branch"}
         </button>
         <button
           className="inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-[12px]"
@@ -74,14 +80,14 @@ export function RunHeader({
             color: theme.textSecondary,
             backgroundColor: theme.surface,
           }}
+          disabled={isExportingRun}
           onClick={() => {
-            // TODO: wire real export run action.
             onExportRun?.();
           }}
           type="button"
         >
           <Download size={14} aria-hidden="true" />
-          Export
+          {isExportingRun ? "Exporting…" : "Export"}
         </button>
         <button
           className="inline-flex items-center justify-center rounded-md border px-2.5 py-1 text-[14px] leading-none"
@@ -90,8 +96,8 @@ export function RunHeader({
             color: theme.textSecondary,
             backgroundColor: theme.surface,
           }}
+          disabled={isUpdatingRun}
           onClick={() => {
-            // TODO: wire real run menu.
             onOpenRunMenu?.();
           }}
           type="button"

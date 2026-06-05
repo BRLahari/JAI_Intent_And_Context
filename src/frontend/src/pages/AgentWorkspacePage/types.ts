@@ -240,6 +240,7 @@ export type RunDisplayInfo = {
   environmentChipText?: string;
   scopeChipText?: string;
   scopeLocked?: boolean;
+  pinned?: boolean;
   tenantChipText?: string;
   topBarTitle?: string;
   statusText?: RunStatus;
