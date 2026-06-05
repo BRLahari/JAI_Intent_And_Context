@@ -9,6 +9,12 @@ from .flow_version_deployment_attachment import FlowVersionDeploymentAttachment
 from .folder import Folder
 from .jobs import Job
 from .message import MessageTable
+from .microsoft_connector import (
+    MicrosoftAuditLog,
+    MicrosoftConfirmation,
+    MicrosoftConnection,
+    MicrosoftTokenRecord,
+)
 from .traces.model import SpanTable, TraceTable
 from .transactions import TransactionTable
 from .user import User
@@ -38,6 +44,10 @@ __all__ = [
     "Folder",
     "Job",
     "MessageTable",
+    "MicrosoftAuditLog",
+    "MicrosoftConfirmation",
+    "MicrosoftConnection",
+    "MicrosoftTokenRecord",
     "SSOConfig",
     "SSOUserProfile",
     "SpanTable",
