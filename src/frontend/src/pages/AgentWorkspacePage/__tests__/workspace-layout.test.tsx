@@ -1,14 +1,13 @@
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 
 import type { WorkspaceRunMessageRead } from "@/controllers/API/queries/workspace/use-get-run-messages";
-
+import { MOCK_AGENT_WORKSPACE_RUN } from "../__fixtures__/agentWorkspaceRunFixtures";
 import { RunHeader } from "../components/RunHeader";
 import { RunInspectorPanel } from "../components/RunInspectorPanel";
 import { RunMainPanel } from "../components/RunMainPanel";
 import { WorkspaceTopBar } from "../components/WorkspaceTopBar";
-import { MOCK_AGENT_WORKSPACE_RUN } from "../__fixtures__/agentWorkspaceRunFixtures";
 import { WORKSPACE_TAB_LABELS } from "../constants";
 import {
   applyWorkspaceRunEventReduction,
@@ -257,7 +256,7 @@ describe("Agent workspace header and tabs", () => {
     ).toBeDisabled();
   });
 
-  it("RunMainPanel renders workspace tabs for a run and shows overview conversation content", () => {
+  it("RunMainPanel renders workspace tabs and overview content from dedicated props", () => {
     render(
       <RunMainPanel
         activeTab="overview"
@@ -274,6 +273,35 @@ describe("Agent workspace header and tabs", () => {
     expect(screen.getByText(CONVERSATION_USER_PROMPT)).toBeInTheDocument();
     expect(screen.getByText(CONVERSATION_RESULT_SUMMARY)).toBeInTheDocument();
     expect(screen.getAllByTestId("workspace-message")).toHaveLength(2);
+  });
+
+  it("RunMainPanel forwards prompt submissions without response props", async () => {
+    const user = userEvent.setup();
+    const onSubmitPrompt = jest.fn().mockResolvedValue(true);
+
+    render(
+      <RunMainPanel
+        agentName="Revenue agent"
+        onSubmitPrompt={onSubmitPrompt}
+        run={MOCK_AGENT_WORKSPACE_RUN}
+        theme={workspaceDarkTheme}
+        messages={RUN_MESSAGES}
+      />,
+    );
+
+    await user.type(
+      screen.getByRole("textbox", { name: "Continue run prompt" }),
+      "Summarize forecast risk",
+    );
+    await user.click(screen.getByRole("button", { name: "↗ Send" }));
+
+    await waitFor(() =>
+      expect(onSubmitPrompt).toHaveBeenCalledWith({
+        text: "Summarize forecast risk",
+        files: [],
+        agentName: "Revenue agent",
+      }),
+    );
   });
 
   it.each([

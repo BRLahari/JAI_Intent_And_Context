@@ -29,6 +29,9 @@ export type WorkspacePromptSubmitPayload = {
   agentName: string;
 };
 
+// WorkspacePromptInput is intentionally a smart composer child: it owns
+// evidence scope discovery and run attachment uploads so each parent only
+// supplies run context plus the final prompt-submission callback.
 export type WorkspacePromptInputProps = {
   theme: WorkspaceTheme;
   run?: AgentWorkspaceRun;
