@@ -2907,7 +2907,6 @@ describe("AgentWorkspacePage", () => {
         runId: "run-created-1",
         text: "Follow-up prompt",
         files: ["uploaded-follow-up.csv"],
-        evidenceScopeId: "legal_review",
         agentName: "api_detail_agent",
       });
     });
@@ -3015,7 +3014,6 @@ describe("AgentWorkspacePage", () => {
         runId: "run-persisted-1",
         text: "Persisted follow-up prompt",
         files: [],
-        evidenceScopeId: "finance_curated",
         agentName: "api_detail_agent",
       });
     });

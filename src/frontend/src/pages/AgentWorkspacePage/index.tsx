@@ -35,9 +35,9 @@ import {
   type WorkspaceOpsEvalMetric,
   type WorkspaceRunDetail,
   type WorkspaceRunMessageListResponse,
+  type WorkspaceRunMessageRead,
   type WorkspaceRunMessageResponse,
   type WorkspaceRunStatus,
-  type WorkspaceRunMessageRead,
   type WorkspaceSessionListItem,
   type WorkspaceTraceRawEvent,
   type WorkspaceTraceSegment,
@@ -2055,7 +2055,9 @@ export default function AgentWorkspacePage() {
             runId: selectedSession.runId,
             text: trimmedPrompt,
             files: payload.files,
-            evidenceScopeId: payload.evidenceScopeId,
+            ...(payload.evidenceScopeId
+              ? { evidenceScopeId: payload.evidenceScopeId }
+              : {}),
             agentName: payload.agentName,
           });
           setSelectedRunId(
