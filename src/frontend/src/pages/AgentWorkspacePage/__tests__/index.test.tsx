@@ -951,6 +951,29 @@ describe("AgentWorkspacePage", () => {
     },
   );
 
+  it("handles canonical envelopes delivered through the default SSE message event", async () => {
+    render(<AgentWorkspacePage />);
+
+    await bindDefaultSessionToWorkspaceRun();
+    const source = await getActiveMockEventSource();
+    mockQueryClient.invalidateQueries.mockClear();
+    mockRefetchWorkspaceRunDetail.mockClear();
+
+    await act(async () => {
+      source.emitMessage({
+        type: "run.status.updated",
+        runId: "run-created-1",
+        payload: { status: "COMPLETED" },
+      });
+    });
+
+    expect(screen.getAllByText("COMPLETED").length).toBeGreaterThan(0);
+    expect(mockQueryClient.invalidateQueries).toHaveBeenCalledWith({
+      queryKey: ["useGetWorkspaceRunDetail", "run-created-1"],
+    });
+    expect(mockRefetchWorkspaceRunDetail).toHaveBeenCalled();
+  });
+
   it("invalidates and refetches messages and appends complete message.created payloads through query cache", async () => {
     let messageQueryData = {
       items: [] as WorkspaceRunMessageRead[],

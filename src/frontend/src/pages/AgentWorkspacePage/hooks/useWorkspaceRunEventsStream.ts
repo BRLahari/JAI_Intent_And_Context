@@ -57,6 +57,26 @@ const getRetryDelay = (
     maxRetryDelayMs,
   );
 
+const CANONICAL_EVENT_TYPES = new Set<string>(WORKSPACE_RUN_EVENT_TYPES);
+
+const getCanonicalTypeFromMessage = (
+  event: MessageEvent,
+): WorkspaceRunEventType | undefined => {
+  if (typeof event.data !== "string") {
+    return undefined;
+  }
+
+  try {
+    const envelope = JSON.parse(event.data) as Record<string, unknown>;
+    const candidate = envelope.type ?? envelope.event ?? envelope.eventType;
+    return typeof candidate === "string" && CANONICAL_EVENT_TYPES.has(candidate)
+      ? (candidate as WorkspaceRunEventType)
+      : undefined;
+  } catch {
+    return undefined;
+  }
+};
+
 export const useWorkspaceRunEventsStream = (
   runId: string | undefined,
   callbacks: WorkspaceRunEventsStreamCallbacks = {},
@@ -115,17 +135,23 @@ export const useWorkspaceRunEventsStream = (
       );
       eventSource = source;
 
-      const emitEvent = (event: MessageEvent, type?: WorkspaceRunEventType) => {
+      const emitEvent = (
+        event: MessageEvent,
+        canonicalType?: WorkspaceRunEventType,
+      ) => {
         const streamEvent = {
-          type: type ?? event.type,
+          type: event.type,
           data: typeof event.data === "string" ? event.data : undefined,
           lastEventId: event.lastEventId,
         };
 
         callbacksRef.current.onEvent?.(streamEvent);
 
-        if (type) {
-          callbacksRef.current.onCanonicalEvent?.({ ...streamEvent, type });
+        if (canonicalType) {
+          callbacksRef.current.onCanonicalEvent?.({
+            ...streamEvent,
+            type: canonicalType,
+          });
         }
       };
 
@@ -138,7 +164,8 @@ export const useWorkspaceRunEventsStream = (
         callbacksRef.current.onOpen?.();
       };
 
-      source.onmessage = (event) => emitEvent(event);
+      source.onmessage = (event) =>
+        emitEvent(event, getCanonicalTypeFromMessage(event));
 
       for (const eventType of WORKSPACE_RUN_EVENT_TYPES) {
         source.addEventListener(eventType, (event) =>

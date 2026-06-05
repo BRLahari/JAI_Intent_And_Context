@@ -14,7 +14,7 @@ import {
   reduceWorkspaceRunEvent,
 } from "../hooks/workspaceRunEventsReducer";
 import { workspaceDarkTheme } from "../theme";
-import type { WorkspaceTab } from "../types";
+import type { AgentWorkspaceRun, WorkspaceTab } from "../types";
 
 const mockUploadWorkspaceRunAttachment = jest.fn();
 const mockUseGetWorkspaceEvidenceScopes = jest.fn();
@@ -95,7 +95,9 @@ const RUN_MESSAGES: WorkspaceRunMessageRead[] = [
 function StreamingRunMainPanelHarness() {
   const runId = "run-stream-preserve";
   const [traceHeight, setTraceHeight] = useState(260);
-  const [workspaceRunsById, setWorkspaceRunsById] = useState({
+  const [workspaceRunsById, setWorkspaceRunsById] = useState<
+    Record<string, AgentWorkspaceRun>
+  >({
     [runId]: {
       ...MOCK_AGENT_WORKSPACE_RUN,
       id: runId,

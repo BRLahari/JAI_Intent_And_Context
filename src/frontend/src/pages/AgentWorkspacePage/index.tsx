@@ -896,7 +896,6 @@ export default function AgentWorkspacePage() {
     { runId: selectedRunId, activeTab },
     { enabled: !!selectedRunId, retry: false },
   );
-  // TODO: wire to backend run stream.
   const requestRef = useRef(0);
 
   useEffect(() => {
