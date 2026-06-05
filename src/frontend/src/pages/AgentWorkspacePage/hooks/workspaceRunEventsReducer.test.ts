@@ -1,4 +1,8 @@
-import { reduceWorkspaceRunEvent } from "./workspaceRunEventsReducer";
+import { MOCK_AGENT_WORKSPACE_RUN } from "../constants";
+import {
+  applyWorkspaceRunEventReduction,
+  reduceWorkspaceRunEvent,
+} from "./workspaceRunEventsReducer";
 
 describe("workspaceRunEventsReducer", () => {
   it("ignores malformed event JSON without throwing", () => {
@@ -52,5 +56,91 @@ describe("workspaceRunEventsReducer", () => {
     expect(reduction.isCurrentRun).toBe(true);
     expect(reduction.message?.id).toBe("message-1");
     expect(reduction.shouldRefetchMessages).toBe(true);
+  });
+
+  it("applies stream reductions by replacing only the affected run data fields", () => {
+    const unaffectedRun = {
+      ...MOCK_AGENT_WORKSPACE_RUN,
+      id: "run-unaffected",
+      title: "Unchanged run",
+    };
+    const currentRun = {
+      ...MOCK_AGENT_WORKSPACE_RUN,
+      id: "run-1",
+      status: "RUNNING" as const,
+      traceEvents: [],
+    };
+    const currentRuns = {
+      [currentRun.id]: currentRun,
+      [unaffectedRun.id]: unaffectedRun,
+    };
+    const reduction = reduceWorkspaceRunEvent(
+      {
+        type: "trace.event.created",
+        data: JSON.stringify({
+          runId: "run-1",
+          payload: {
+            traceEvent: {
+              id: "trace-event-1",
+              timestamp: "2026-01-03T12:04:00Z",
+              laneId: "trace",
+              level: "info",
+              message: "Streamed trace event",
+            },
+          },
+        }),
+      },
+      "run-1",
+    );
+
+    const nextRuns = applyWorkspaceRunEventReduction(currentRuns, reduction);
+
+    expect(nextRuns).not.toBe(currentRuns);
+    expect(nextRuns[unaffectedRun.id]).toBe(unaffectedRun);
+    expect(nextRuns[currentRun.id]).not.toBe(currentRun);
+    expect(nextRuns[currentRun.id]).toEqual({
+      ...currentRun,
+      traceEvents: [
+        {
+          id: "trace-event-1",
+          timestamp: "2026-01-03T12:04:00Z",
+          laneId: "trace",
+          level: "info",
+          message: "Streamed trace event",
+        },
+      ],
+    });
+    expect(nextRuns[currentRun.id].metrics).toBe(currentRun.metrics);
+    expect(nextRuns[currentRun.id].trace).toBe(currentRun.trace);
+  });
+
+  it("returns the existing workspace run map for duplicate streamed trace events", () => {
+    const existingTraceEvent = {
+      id: "trace-event-1",
+      timestamp: "2026-01-03T12:04:00Z",
+      laneId: "trace",
+      level: "info" as const,
+      message: "Streamed trace event",
+    };
+    const currentRun = {
+      ...MOCK_AGENT_WORKSPACE_RUN,
+      id: "run-1",
+      traceEvents: [existingTraceEvent],
+    };
+    const currentRuns = { [currentRun.id]: currentRun };
+    const reduction = reduceWorkspaceRunEvent(
+      {
+        type: "trace.event.created",
+        data: JSON.stringify({
+          runId: "run-1",
+          payload: { traceEvent: existingTraceEvent },
+        }),
+      },
+      "run-1",
+    );
+
+    expect(applyWorkspaceRunEventReduction(currentRuns, reduction)).toBe(
+      currentRuns,
+    );
   });
 });

@@ -72,7 +72,10 @@ import {
   useResizablePanel,
 } from "./hooks/useResizablePanel";
 import { useWorkspaceRunEventsStream } from "./hooks/useWorkspaceRunEventsStream";
-import { reduceWorkspaceRunEvent } from "./hooks/workspaceRunEventsReducer";
+import {
+  applyWorkspaceRunEventReduction,
+  reduceWorkspaceRunEvent,
+} from "./hooks/workspaceRunEventsReducer";
 import { workspaceDarkTheme, workspaceLightTheme } from "./theme";
 import type {
   AgentWorkspaceRun,
@@ -1152,58 +1155,30 @@ export default function AgentWorkspacePage() {
         return;
       }
 
-      if (eventRunId && reduction.status) {
-        setWorkspaceRunsById((currentRuns) => {
-          const previousRun =
-            currentRuns[eventRunId] ??
-            buildWorkspaceRunShell(eventRunId, selectedSession);
+      if (eventRunId && (reduction.status || reduction.traceEvent)) {
+        setWorkspaceRunsById((currentRuns) =>
+          applyWorkspaceRunEventReduction(currentRuns, reduction, (runId) =>
+            buildWorkspaceRunShell(runId, selectedSession),
+          ),
+        );
+      }
 
-          return {
-            ...currentRuns,
-            [eventRunId]: {
-              ...previousRun,
-              status: reduction.status ?? previousRun.status,
-            },
-          };
-        });
-
-        if (eventRunId === currentSelectedRunId) {
-          syncWorkspaceSessions((currentSessions) =>
-            currentSessions.map((session) =>
-              session.runId === eventRunId
-                ? { ...session, status: reduction.status ?? session.status }
-                : session,
-            ),
-          );
-        }
+      if (
+        eventRunId &&
+        reduction.status &&
+        eventRunId === currentSelectedRunId
+      ) {
+        syncWorkspaceSessions((currentSessions) =>
+          currentSessions.map((session) =>
+            session.runId === eventRunId
+              ? { ...session, status: reduction.status ?? session.status }
+              : session,
+          ),
+        );
       }
 
       if (eventRunId && reduction.message) {
         appendWorkspaceRunMessageFromStream(eventRunId, reduction.message);
-      }
-
-      if (eventRunId && reduction.traceEvent) {
-        const traceEvent = reduction.traceEvent;
-
-        setWorkspaceRunsById((currentRuns) => {
-          const previousRun =
-            currentRuns[eventRunId] ??
-            buildWorkspaceRunShell(eventRunId, selectedSession);
-
-          if (
-            previousRun.traceEvents.some((item) => item.id === traceEvent.id)
-          ) {
-            return currentRuns;
-          }
-
-          return {
-            ...currentRuns,
-            [eventRunId]: {
-              ...previousRun,
-              traceEvents: [...previousRun.traceEvents, traceEvent],
-            },
-          };
-        });
       }
 
       if (reduction.session) {

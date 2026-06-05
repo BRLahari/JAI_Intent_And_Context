@@ -9,6 +9,10 @@ import { RunInspectorPanel } from "../components/RunInspectorPanel";
 import { RunMainPanel } from "../components/RunMainPanel";
 import { WorkspaceTopBar } from "../components/WorkspaceTopBar";
 import { MOCK_AGENT_WORKSPACE_RUN, WORKSPACE_TAB_LABELS } from "../constants";
+import {
+  applyWorkspaceRunEventReduction,
+  reduceWorkspaceRunEvent,
+} from "../hooks/workspaceRunEventsReducer";
 import { workspaceDarkTheme } from "../theme";
 import type { WorkspaceTab } from "../types";
 
@@ -87,6 +91,60 @@ const RUN_MESSAGES: WorkspaceRunMessageRead[] = [
     contentBlocks: [],
   },
 ];
+
+function StreamingRunMainPanelHarness() {
+  const runId = "run-stream-preserve";
+  const [traceHeight, setTraceHeight] = useState(260);
+  const [workspaceRunsById, setWorkspaceRunsById] = useState({
+    [runId]: {
+      ...MOCK_AGENT_WORKSPACE_RUN,
+      id: runId,
+      traceEvents: [],
+    },
+  });
+
+  const dispatchMockStreamEvent = () => {
+    const reduction = reduceWorkspaceRunEvent(
+      {
+        type: "trace.event.created",
+        data: JSON.stringify({
+          runId,
+          payload: {
+            traceEvent: {
+              id: "trace-event-streamed",
+              timestamp: "2026-01-03T12:05:00Z",
+              laneId: "trace",
+              level: "info",
+              message: "Streamed trace event preserved panel state",
+            },
+          },
+        }),
+      },
+      runId,
+    );
+
+    setWorkspaceRunsById((currentRuns) =>
+      applyWorkspaceRunEventReduction(currentRuns, reduction),
+    );
+  };
+
+  return (
+    <div>
+      <button onClick={() => setTraceHeight(312)} type="button">
+        Set trace height
+      </button>
+      <button onClick={dispatchMockStreamEvent} type="button">
+        Dispatch mocked stream event
+      </button>
+      <RunMainPanel
+        run={workspaceRunsById[runId]}
+        theme={workspaceDarkTheme}
+        traceHeight={traceHeight}
+        onTraceHeightChange={setTraceHeight}
+      />
+    </div>
+  );
+}
 
 function SynchronizedWorkspaceHarness() {
   const [activeTab, setActiveTab] = useState<WorkspaceTab>("overview");
@@ -346,6 +404,52 @@ describe("Agent workspace header and tabs", () => {
       inspector.getByText(INSPECTOR_CONTENT_BY_TAB.evidence),
     ).toBeInTheDocument();
     expect(main.queryByText(CONVERSATION_USER_PROMPT)).not.toBeInTheDocument();
+  });
+
+  it("preserves trace console collapsed state and resized height across streamed run updates", async () => {
+    const user = userEvent.setup();
+
+    render(<StreamingRunMainPanelHarness />);
+
+    await user.click(screen.getByRole("button", { name: "Set trace height" }));
+    expect(screen.getByTestId("trace-console-bar").parentElement).toHaveStyle({
+      height: "312px",
+    });
+
+    await user.click(
+      screen.getByRole("button", { name: "Collapse trace console" }),
+    );
+    expect(
+      screen.getByRole("button", { name: "Expand trace console" }),
+    ).toBeInTheDocument();
+    expect(screen.getByTestId("trace-console-bar").parentElement).toHaveStyle({
+      height: "56px",
+    });
+
+    await user.click(
+      screen.getByRole("button", { name: "Dispatch mocked stream event" }),
+    );
+
+    expect(
+      screen.getByRole("button", { name: "Expand trace console" }),
+    ).toBeInTheDocument();
+    expect(screen.getByTestId("trace-console-bar").parentElement).toHaveStyle({
+      height: "56px",
+    });
+
+    await user.click(
+      screen.getByRole("button", { name: "Expand trace console" }),
+    );
+    expect(screen.getByTestId("trace-console-bar").parentElement).toHaveStyle({
+      height: "312px",
+    });
+
+    await user.click(
+      screen.getByRole("button", { name: "Open Raw events tab" }),
+    );
+    expect(
+      screen.getByText("Streamed trace event preserved panel state"),
+    ).toBeInTheDocument();
   });
 
   it("preserves the empty local-session composer without run header or workspace tabs", () => {

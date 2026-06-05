@@ -2,7 +2,11 @@ import type {
   WorkspaceRunMessageRead,
   WorkspaceRunStatus,
 } from "@/controllers/API/queries/workspace";
-import type { TraceEvent, WorkspaceSidebarSessionItem } from "../types";
+import type {
+  AgentWorkspaceRun,
+  TraceEvent,
+  WorkspaceSidebarSessionItem,
+} from "../types";
 
 export const WORKSPACE_RUN_EVENT_TYPES = [
   "run.created",
@@ -62,6 +66,64 @@ export type WorkspaceRunEventsReduction = {
   shouldRefetchMemory?: boolean;
   shouldRefetchOps?: boolean;
   shouldRefetchSharedSessions?: boolean;
+};
+
+export const applyWorkspaceRunEventReduction = (
+  currentRuns: Record<string, AgentWorkspaceRun>,
+  reduction: WorkspaceRunEventsReduction,
+  buildRunShell?: (runId: string) => AgentWorkspaceRun,
+): Record<string, AgentWorkspaceRun> => {
+  const { runId } = reduction;
+
+  if (!runId || (!reduction.status && !reduction.traceEvent)) {
+    return currentRuns;
+  }
+
+  let nextRun = currentRuns[runId];
+  let didChange = false;
+
+  const getNextRun = () => {
+    if (nextRun) {
+      return nextRun;
+    }
+
+    nextRun = buildRunShell?.(runId);
+    didChange = !!nextRun;
+    return nextRun;
+  };
+
+  if (reduction.status) {
+    const run = getNextRun();
+
+    if (run && run.status !== reduction.status) {
+      nextRun = { ...run, status: reduction.status };
+      didChange = true;
+    }
+  }
+
+  if (reduction.traceEvent) {
+    const run = getNextRun();
+
+    if (
+      run &&
+      !run.traceEvents.some((item) => item.id === reduction.traceEvent?.id)
+    ) {
+      nextRun = {
+        ...run,
+        traceEvents: [...run.traceEvents, reduction.traceEvent],
+      };
+      didChange = true;
+    }
+  }
+
+  if (!didChange || !nextRun) {
+    return currentRuns;
+  }
+
+  return {
+    ...currentRuns,
+    [runId]: nextRun,
+  };
 };
 
 const EVENT_TYPE_SET = new Set<string>(WORKSPACE_RUN_EVENT_TYPES);
