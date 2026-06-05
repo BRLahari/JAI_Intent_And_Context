@@ -460,7 +460,7 @@ When `initialMessage` is present, creation persists that text through the existi
 
 `PATCH /api/v1/workspace/runs/{run_id}`
 
-The update schema accepts `title`, `status`, `scopeLocked`, `pinned`, and safe metadata display flags. Unknown or protected fields are rejected with `422`; the route does not allow arbitrary ownership, tenant, scope, or execution-context mutation.
+The update schema is `WorkspaceRunUpdate` and accepts only `title`, `scopeLocked`/`scope_locked`, `pinned`, and `metadata`. `metadata` is not a generic raw-metadata write surface: the service copies only safe display flags (`scope_locked`, `scopeLocked`, and `pinned`) into stored run metadata and ignores unrelated metadata keys. Unknown or protected top-level fields are rejected with `422`; the route does not allow arbitrary ownership, tenant, scope, status, timestamps, session, trace, parent, environment, or execution-context mutation.
 
 ### Run detail
 
@@ -662,7 +662,7 @@ Invalid actions are rejected by request validation. Foreign approvals, approvals
 
 `POST /api/v1/workspace/runs/{run_id}/branch`
 
-Request body:
+Request body (`WorkspaceRunBranchCreate`):
 
 ```json
 {
@@ -675,7 +675,7 @@ Request body:
 }
 ```
 
-Camel-case aliases are also accepted by the API (`fromMessageId`, `copyEvidenceScope`, `copyMemoryScope`, `copyToolChoices`, and `initialMessage`). The service verifies source-run access, validates that an optional branch boundary message belongs to the source run conversation, and creates a new `WorkspaceRun` with:
+Schema fields are `title` (default `"Untitled run"`, 1–255 characters), `from_message_id`, `copy_evidence_scope` (default `false`), `copy_memory_scope` (default `false`), `copy_tool_choices` (default `false`), and `initial_message` (optional, maximum 10,000 characters). Camel-case aliases are also accepted by the API (`fromMessageId`, `copyEvidenceScope`, `copyMemoryScope`, `copyToolChoices`, and `initialMessage`). The service verifies source-run access, validates that an optional branch boundary message belongs to the source run conversation, and creates a new `WorkspaceRun` with:
 
 - `parentRunId` set to the source run id;
 - `flowId`, `tenantId`, `environment`, and `scope` copied from trusted source-run fields server-side;
@@ -698,7 +698,7 @@ Query parameters:
 | `include_memory` | boolean | `false` | Memory is excluded by default and included only when requested and the memory export policy allows it. |
 | `include_ops` | boolean | `true` | Includes sanitized ops metrics only when the ops export policy allows it. |
 
-JSON exports return a structured object with `run`, `messages`, `audit`, and any permitted optional sections: `trace`, `evidence`, `memory`, and `opsMetrics`. Markdown exports render the same redacted export data as a downloadable `text/markdown` response.
+JSON exports return a structured `WorkspaceRunExport` object with `run`, `messages`, `audit`, and any permitted optional sections: `trace`, `evidence`, `memory`, and `opsMetrics` (schema field `ops_metrics`). Markdown exports render the same redacted export data as a downloadable `text/markdown` response.
 
 Exports compose existing workspace adapters for messages, trace, evidence, metadata sanitization, and event-payload redaction. They do not serialize raw database rows. Sensitive fields such as secrets, credentials, tokens, private prompts, hidden reasoning, and raw tool payloads are redacted or omitted before the response is returned. Every successful export writes a `run.exported` audit event with the selected format and included section list.
 
