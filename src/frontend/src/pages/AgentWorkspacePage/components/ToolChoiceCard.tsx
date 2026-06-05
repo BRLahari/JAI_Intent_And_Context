@@ -33,7 +33,8 @@ export function ToolChoiceCard({ toolChoices, theme, compact = false }: ToolChoi
 
       {expanded ? (
         <div className={compact ? "space-y-1 border-t px-3 py-2" : "space-y-2 border-t px-3 py-2"} style={{ borderColor: theme.panelBorder }}>
-          {/* TODO: replace with real tool-selection explanation API payload. */}
+          {/* TODO: implement product/backend tool-selection explanation payload,
+          including selectedTool, alternatives, scoring reasons, and policy/guardrail factors. */}
           <div
             className={compact ? "space-y-1" : "grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3"}
             data-testid={compact ? "tool-choice-layout-compact" : "tool-choice-layout-main"}

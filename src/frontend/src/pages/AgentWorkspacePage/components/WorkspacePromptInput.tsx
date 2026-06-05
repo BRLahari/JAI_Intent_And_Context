@@ -152,10 +152,9 @@ export function WorkspacePromptInput({
     const payload: WorkspacePromptSubmitPayload = {
       text: prompt,
       files: pendingFiles.map((file) => file.id),
-      // First-run limitation: evidenceScopeId and agentName are UI state only
-      // until a workspace run exists because create-run does not accept these
-      // fields yet. Follow-up run messages can still carry this structured
-      // composer state through this payload shape.
+      // TODO: expand the backend create-run schema to accept evidenceScopeId,
+      // agentName, and attachment ids so first-run prompts can persist the
+      // same structured composer state that follow-up run messages already send.
       evidenceScopeId: selectedEvidenceScopeId,
       agentName: selectedAgentName,
     };
@@ -173,7 +172,8 @@ export function WorkspacePromptInput({
       return;
     }
 
-    // TODO: wire prompt submission to run continuation endpoint.
+    // Standalone prompt inputs require a parent onSubmitPrompt callback because
+    // endpoint choice depends on whether the selected session is local or promoted.
   };
 
   const handleKeyboardSubmit = (event: KeyboardEvent<HTMLTextAreaElement>) => {

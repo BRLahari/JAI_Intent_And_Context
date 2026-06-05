@@ -1273,6 +1273,9 @@ export default function AgentWorkspacePage() {
     ],
   );
 
+  // TODO: finalize the backend run event stream contract for
+  // GET /api/v1/workspace/runs/{run_id}/events/stream, including the SSE event
+  // names and payload schema consumed by reduceWorkspaceRunEvent.
   const workspaceRunStreamState = useWorkspaceRunEventsStream(
     selectedRunId,
     { onCanonicalEvent: handleWorkspaceRunStreamEvent },
@@ -1989,8 +1992,9 @@ export default function AgentWorkspacePage() {
       try {
         // The first prompt is sent with create-run so backend persistence can bind
         // the local shell and initial message to the same workspace_run.
-        // create-run currently has no files, evidenceScopeId, or agentName fields,
-        // so the first prompt must not send them until the backend schema expands.
+        // TODO: expand the shared create-run schema to accept files,
+        // evidenceScopeId, and agentName so first-run prompts match the follow-up
+        // POST /api/v1/workspace/runs/{run_id}/messages payload.
         const response = await createSharedWorkspaceRun({
           sourceFlowId: id,
           sessionId: promotingSession.id,
