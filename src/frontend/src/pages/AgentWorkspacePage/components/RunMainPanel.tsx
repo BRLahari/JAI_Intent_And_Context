@@ -5,7 +5,7 @@ import {
   useRef,
   useState,
 } from "react";
-
+import type { WorkspaceRunMessageRead } from "@/controllers/API/queries/workspace";
 import {
   COLLAPSED_TRACE_HEIGHT,
   DEFAULT_TRACE_HEIGHT,
@@ -17,16 +17,59 @@ import { clampResizableValue } from "../hooks/useResizablePanel";
 import type { WorkspaceTheme } from "../theme";
 import type { AgentWorkspaceRun, WorkspaceTab } from "../types";
 import { ConversationThread } from "./ConversationThread";
+import {
+  MainEvidencePanel,
+  type MainEvidencePanelData,
+  MainGuardrailsPanel,
+  type MainGuardrailsPanelData,
+  MainMemoryPanel,
+  type MainMemoryPanelData,
+  MainOpsPanel,
+  type MainOpsPanelData,
+  MainTracePanel,
+  type MainTracePanelData,
+} from "./main-panels";
 import { ResizeHandle } from "./ResizeHandle";
 import { RunHeader } from "./RunHeader";
 import { TraceConsoleBar } from "./TraceConsoleBar";
-import { WorkspacePromptInput } from "./WorkspacePromptInput";
+import {
+  WorkspacePromptInput,
+  type WorkspacePromptSubmitPayload,
+} from "./WorkspacePromptInput";
 import { WorkspaceTabs } from "./WorkspaceTabs";
 
 type RunMainPanelProps = {
   run?: AgentWorkspaceRun;
+  flowId?: string | null;
+  runId?: string;
+  agentName?: string;
+  availableAgents?: string[];
   theme: WorkspaceTheme;
   isLoadingRun?: boolean;
+  messages?: WorkspaceRunMessageRead[];
+  isLoadingMessages?: boolean;
+  messagesError?: Error | null;
+  onRetryMessages?: () => void;
+  guardrailsData?: MainGuardrailsPanelData;
+  isLoadingGuardrails?: boolean;
+  guardrailsError?: Error | null;
+  onRetryGuardrails?: () => void;
+  evidenceData?: MainEvidencePanelData;
+  isLoadingEvidence?: boolean;
+  evidenceError?: Error | null;
+  onRetryEvidence?: () => void;
+  traceData?: MainTracePanelData;
+  isLoadingTrace?: boolean;
+  traceError?: Error | null;
+  onRetryTrace?: () => void;
+  memoryData?: MainMemoryPanelData;
+  isLoadingMemory?: boolean;
+  memoryError?: Error | null;
+  onRetryMemory?: () => void;
+  opsData?: MainOpsPanelData;
+  isLoadingOps?: boolean;
+  opsError?: Error | null;
+  onRetryOps?: () => void;
   emptySessionTitle?: string;
   emptySessionAgentName?: string;
   activeTab?: WorkspaceTab;
@@ -34,55 +77,16 @@ type RunMainPanelProps = {
   onBranchRun?: () => void;
   onExportRun?: () => void;
   onOpenRunMenu?: () => void;
-  onSubmitPrompt?: (prompt: string) => boolean | Promise<boolean>;
+  isBranchingRun?: boolean;
+  isExportingRun?: boolean;
+  isUpdatingRun?: boolean;
+  actionsDisabled?: boolean;
+  onSubmitPrompt?: (
+    payload: WorkspacePromptSubmitPayload,
+  ) => boolean | Promise<boolean>;
   traceHeight?: number;
   onTraceHeightChange?: (height: number) => void;
 };
-
-const RUN_TAB_PLACEHOLDER_COPY: Record<
-  Exclude<WorkspaceTab, "overview">,
-  string
-> = {
-  guardrails: "Guardrails panel is ready for run safety checks.",
-  evidence:
-    "Evidence panel will show citations and supporting context when available.",
-  trace: "Trace panel will show execution details when events are available.",
-  memory:
-    "Memory panel will show retained context when this run records memory.",
-  ops: "Ops panel will show runtime and operational signals when available.",
-};
-
-type RunTabPlaceholderProps = {
-  activeTab: Exclude<WorkspaceTab, "overview">;
-  theme: WorkspaceTheme;
-};
-
-function RunTabPlaceholder({ activeTab, theme }: RunTabPlaceholderProps) {
-  return (
-    <section
-      className="flex min-h-0 flex-1 items-center justify-center px-6 py-10"
-      style={{ backgroundColor: theme.pageBg }}
-    >
-      <div
-        className="max-w-[520px] rounded-2xl border px-6 py-5 text-center shadow-sm"
-        style={{
-          backgroundColor: theme.panelBg,
-          borderColor: theme.panelBorder,
-        }}
-      >
-        <p
-          className="text-[11px] font-semibold uppercase tracking-[0.12em]"
-          style={{ color: theme.textTertiary }}
-        >
-          {activeTab}
-        </p>
-        <p className="mt-2 text-sm" style={{ color: theme.textSecondary }}>
-          {RUN_TAB_PLACEHOLDER_COPY[activeTab]}
-        </p>
-      </div>
-    </section>
-  );
-}
 
 const getMaxTraceHeight = () => {
   if (typeof window === "undefined") {
@@ -97,8 +101,36 @@ const getMaxTraceHeight = () => {
 
 export function RunMainPanel({
   run,
+  flowId,
+  runId,
+  agentName,
+  availableAgents,
   theme,
   isLoadingRun = false,
+  messages,
+  isLoadingMessages = false,
+  messagesError = null,
+  onRetryMessages,
+  guardrailsData,
+  isLoadingGuardrails = false,
+  guardrailsError = null,
+  onRetryGuardrails,
+  evidenceData,
+  isLoadingEvidence = false,
+  evidenceError = null,
+  onRetryEvidence,
+  traceData,
+  isLoadingTrace = false,
+  traceError = null,
+  onRetryTrace,
+  memoryData,
+  isLoadingMemory = false,
+  memoryError = null,
+  onRetryMemory,
+  opsData,
+  isLoadingOps = false,
+  opsError = null,
+  onRetryOps,
   emptySessionTitle = "Default Session",
   emptySessionAgentName = "agent",
   activeTab = "overview",
@@ -106,6 +138,10 @@ export function RunMainPanel({
   onBranchRun,
   onExportRun,
   onOpenRunMenu,
+  isBranchingRun = false,
+  isExportingRun = false,
+  isUpdatingRun = false,
+  actionsDisabled = false,
   onSubmitPrompt,
   traceHeight = DEFAULT_TRACE_HEIGHT,
   onTraceHeightChange,
@@ -204,8 +240,11 @@ export function RunMainPanel({
         </div>
         <div className="h-[128px] shrink-0">
           <WorkspacePromptInput
-            agentName={emptySessionAgentName}
+            agentName={agentName ?? emptySessionAgentName}
+            availableAgents={availableAgents}
+            flowId={flowId}
             run={run}
+            runId={runId}
             theme={theme}
             onSubmitPrompt={onSubmitPrompt}
           />
@@ -213,6 +252,77 @@ export function RunMainPanel({
       </main>
     );
   }
+
+  const renderActiveTab = () => {
+    switch (activeTab) {
+      case "overview":
+        return (
+          <ConversationThread
+            run={run}
+            theme={theme}
+            messages={messages ?? []}
+            isLoadingMessages={isLoadingMessages}
+            messagesError={messagesError}
+            onRetryMessages={onRetryMessages}
+          />
+        );
+      case "guardrails":
+        return (
+          <MainGuardrailsPanel
+            run={run}
+            theme={theme}
+            data={guardrailsData}
+            isLoading={isLoadingGuardrails}
+            error={guardrailsError}
+            onRetry={onRetryGuardrails}
+          />
+        );
+      case "evidence":
+        return (
+          <MainEvidencePanel
+            run={run}
+            theme={theme}
+            data={evidenceData}
+            isLoading={isLoadingEvidence}
+            error={evidenceError}
+            onRetry={onRetryEvidence}
+          />
+        );
+      case "trace":
+        return (
+          <MainTracePanel
+            run={run}
+            theme={theme}
+            data={traceData}
+            isLoading={isLoadingTrace}
+            error={traceError}
+            onRetry={onRetryTrace}
+          />
+        );
+      case "memory":
+        return (
+          <MainMemoryPanel
+            run={run}
+            theme={theme}
+            data={memoryData}
+            isLoading={isLoadingMemory}
+            error={memoryError}
+            onRetry={onRetryMemory}
+          />
+        );
+      case "ops":
+        return (
+          <MainOpsPanel
+            run={run}
+            theme={theme}
+            data={opsData}
+            isLoading={isLoadingOps}
+            error={opsError}
+            onRetry={onRetryOps}
+          />
+        );
+    }
+  };
 
   return (
     <main
@@ -226,6 +336,10 @@ export function RunMainPanel({
         onBranchRun={onBranchRun}
         onExportRun={onExportRun}
         onOpenRunMenu={onOpenRunMenu}
+        isBranchingRun={isBranchingRun}
+        isExportingRun={isExportingRun}
+        isUpdatingRun={isUpdatingRun}
+        actionsDisabled={actionsDisabled}
       />
       {/* API/data orchestration stays in AgentWorkspacePage or containers so main and inspector tabs share page state. */}
       <WorkspaceTabs
@@ -233,14 +347,14 @@ export function RunMainPanel({
         activeTab={activeTab}
         onTabChange={onTabChange}
       />
-      {activeTab === "overview" ? (
-        <ConversationThread run={run} theme={theme} />
-      ) : (
-        <RunTabPlaceholder activeTab={activeTab} theme={theme} />
-      )}
+      {renderActiveTab()}
       <div className="h-[128px] shrink-0">
         <WorkspacePromptInput
+          agentName={agentName}
+          availableAgents={availableAgents}
+          flowId={flowId}
           run={run}
+          runId={runId}
           theme={theme}
           onSubmitPrompt={onSubmitPrompt}
         />

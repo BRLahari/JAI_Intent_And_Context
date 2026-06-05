@@ -56,7 +56,11 @@ export function TraceConsoleBar({
   };
 
   return (
-    <footer className="flex h-full min-h-0 flex-col border-t" style={{ borderColor: theme.panelBorder, backgroundColor: theme.panelBg }}>
+    <footer
+      className="flex h-full min-h-0 flex-col border-t"
+      data-testid="trace-console-bar"
+      style={{ borderColor: theme.panelBorder, backgroundColor: theme.panelBg }}
+    >
       <TraceConsoleHeader
         activeTab={activeTab}
         collapsed={collapsed}
@@ -67,10 +71,16 @@ export function TraceConsoleBar({
       />
       {!collapsed ? (
         <div className="min-h-0 flex-1 overflow-auto">
-          {activeTab === "timeline" && <TraceTimeline run={run} theme={theme} />}
+          {activeTab === "timeline" && (
+            <TraceTimeline run={run} theme={theme} />
+          )}
           {activeTab === "raw" && <TraceRawEvents run={run} theme={theme} />}
-          {activeTab === "guardrails" && <TraceGuardrailsView run={run} theme={theme} />}
-          {activeTab === "retries" && <TraceRetriesView run={run} theme={theme} />}
+          {activeTab === "guardrails" && (
+            <TraceGuardrailsView run={run} theme={theme} />
+          )}
+          {activeTab === "retries" && (
+            <TraceRetriesView run={run} theme={theme} />
+          )}
         </div>
       ) : null}
     </footer>

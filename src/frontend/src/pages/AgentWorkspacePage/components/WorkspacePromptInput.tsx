@@ -1,13 +1,50 @@
-import { type FormEvent, type KeyboardEvent, useMemo, useState } from "react";
+import {
+  type ChangeEvent,
+  type FormEvent,
+  type KeyboardEvent,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import { useGetWorkspaceEvidenceScopes } from "@/controllers/API/queries/workspace/use-get-evidence-scopes";
+import { usePostWorkspaceRunAttachment } from "@/controllers/API/queries/workspace/use-post-run-attachment";
+import { isUuidEvidenceScopeId } from "@/utils/evidenceScope";
 import type { WorkspaceTheme } from "../theme";
 import type { AgentWorkspaceRun } from "../types";
 
-type WorkspacePromptInputProps = {
+export type WorkspacePromptFileChip = {
+  id: string;
+  name: string;
+  size?: number;
+  type?: string;
+  status: "pending" | "uploaded";
+  file?: File;
+};
+
+export type WorkspacePromptSubmitPayload = {
+  text: string;
+  files: string[];
+  evidenceScopeId?: string;
+  agentName: string;
+};
+
+// WorkspacePromptInput is intentionally a smart composer child: it owns
+// evidence scope discovery and run attachment uploads so each parent only
+// supplies run context plus the final prompt-submission callback.
+export type WorkspacePromptInputProps = {
   theme: WorkspaceTheme;
   run?: AgentWorkspaceRun;
+  runId?: string;
   agentName?: string;
+  availableAgents?: string[];
+  purpose?: string;
   evidenceScopeLabel?: string;
-  onSubmitPrompt?: (prompt: string) => boolean | Promise<boolean>;
+  flowId?: string | null;
+  tenantId?: string | null;
+  onSubmitPrompt?: (
+    payload: WorkspacePromptSubmitPayload,
+  ) => boolean | Promise<boolean>;
   onAttach?: () => void;
   onSelectEvidenceScope?: () => void;
   onSelectAgent?: () => void;
@@ -16,37 +53,134 @@ type WorkspacePromptInputProps = {
 export function WorkspacePromptInput({
   theme,
   run,
+  runId: runIdProp,
   agentName,
+  availableAgents,
+  purpose,
   evidenceScopeLabel: evidenceScopeLabelProp,
+  flowId,
+  tenantId,
   onSubmitPrompt,
   onAttach,
   onSelectEvidenceScope,
   onSelectAgent,
 }: WorkspacePromptInputProps) {
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const { mutate: uploadWorkspaceRunAttachment } =
+    usePostWorkspaceRunAttachment();
   const [prompt, setPrompt] = useState("");
-
-  const evidenceScopeLabel = useMemo(
-    () =>
-      evidenceScopeLabelProp ?? run?.evidence.warehouse ?? "finance_curated",
-    [evidenceScopeLabelProp, run?.evidence.warehouse],
+  const [pendingFiles, setPendingFiles] = useState<WorkspacePromptFileChip[]>(
+    [],
   );
-  const agentLabel = useMemo(
+
+  const defaultEvidenceScopeId = useMemo(() => {
+    const runEvidenceScope = run?.evidence.warehouse;
+    return (
+      evidenceScopeLabelProp ??
+      (runEvidenceScope && runEvidenceScope !== "—"
+        ? runEvidenceScope
+        : null) ??
+      "finance_curated"
+    );
+  }, [evidenceScopeLabelProp, run?.evidence.warehouse]);
+  const defaultAgentName = useMemo(
     () => agentName ?? run?.agentName ?? "agent",
     [agentName, run?.agentName],
   );
+  const [selectedEvidenceScopeId, setSelectedEvidenceScopeId] = useState(
+    defaultEvidenceScopeId,
+  );
+  const [selectedAgentName, setSelectedAgentName] = useState(defaultAgentName);
+  const [isEvidenceScopePopoverOpen, setIsEvidenceScopePopoverOpen] =
+    useState(false);
+  const [isAgentPopoverOpen, setIsAgentPopoverOpen] = useState(false);
+  const { data: evidenceScopesData, isLoading: isLoadingEvidenceScopes } =
+    useGetWorkspaceEvidenceScopes({ flowId, tenantId });
+  const resolvedRunId = runIdProp ?? run?.id;
+  const isAttachDisabled = !resolvedRunId;
+  const attachUnavailableTitle =
+    "Attachments are enabled after the first prompt creates a run.";
+  const attachButtonTitle = isAttachDisabled
+    ? attachUnavailableTitle
+    : "Attach files to this workspace run";
+  const evidenceScopes = useMemo(() => {
+    const scopes = evidenceScopesData?.items ?? [];
+    if (scopes.some((item) => item.scope === selectedEvidenceScopeId)) {
+      return scopes;
+    }
+
+    return [
+      {
+        scope: selectedEvidenceScopeId,
+        tenantId: tenantId ?? null,
+        runCount: 0,
+      },
+      ...scopes,
+    ];
+  }, [evidenceScopesData?.items, selectedEvidenceScopeId, tenantId]);
+
+  const availableAgentOptions = useMemo(
+    () =>
+      Array.from(
+        new Set(
+          (availableAgents ?? [])
+            .map((availableAgent) => availableAgent.trim())
+            .filter(Boolean),
+        ),
+      ),
+    [availableAgents],
+  );
+  const agentOptions = useMemo(
+    () =>
+      Array.from(
+        new Set(
+          [defaultAgentName.trim(), ...availableAgentOptions].filter(Boolean),
+        ),
+      ),
+    [availableAgentOptions, defaultAgentName],
+  );
+  const hasSelectableAgentOptions = availableAgentOptions.length > 0;
+
+  useEffect(() => {
+    setSelectedEvidenceScopeId(defaultEvidenceScopeId);
+  }, [defaultEvidenceScopeId]);
+
+  useEffect(() => {
+    setSelectedAgentName(defaultAgentName);
+    setIsAgentPopoverOpen(false);
+  }, [defaultAgentName]);
 
   const handleSubmit = async (event?: FormEvent) => {
     event?.preventDefault();
 
+    const evidenceScopeId = isUuidEvidenceScopeId(selectedEvidenceScopeId)
+      ? selectedEvidenceScopeId
+      : undefined;
+    const payload: WorkspacePromptSubmitPayload = {
+      text: prompt,
+      files: pendingFiles.map((file) => file.id),
+      // TODO: expand the backend create-run schema to accept evidenceScopeId,
+      // agentName, and attachment ids so first-run prompts can persist the
+      // same structured composer state that follow-up run messages already send.
+      ...(evidenceScopeId ? { evidenceScopeId } : {}),
+      agentName: selectedAgentName,
+    };
+
     if (onSubmitPrompt) {
-      const shouldClearPrompt = await onSubmitPrompt(prompt);
-      if (shouldClearPrompt) {
-        setPrompt("");
+      try {
+        const shouldClearComposer = await onSubmitPrompt(payload);
+        if (shouldClearComposer) {
+          setPrompt("");
+          setPendingFiles([]);
+        }
+      } catch {
+        // Preserve composer text and pending file chips so users can retry.
       }
       return;
     }
 
-    // TODO: wire prompt submission to run continuation endpoint.
+    // Standalone prompt inputs require a parent onSubmitPrompt callback because
+    // endpoint choice depends on whether the selected session is local or promoted.
   };
 
   const handleKeyboardSubmit = (event: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -64,30 +198,93 @@ export function WorkspacePromptInput({
   };
 
   const handleAttachClick = () => {
-    if (onAttach) {
-      onAttach();
+    if (!resolvedRunId) {
       return;
     }
 
-    // TODO: wire attachment selection workflow.
+    if (onAttach) {
+      onAttach();
+    }
+
+    fileInputRef.current?.click();
+  };
+
+  const handleFileInputChange = (event: ChangeEvent<HTMLInputElement>) => {
+    const selectedFiles = Array.from(event.target.files ?? []);
+    const currentRunId = resolvedRunId;
+
+    if (selectedFiles.length === 0 || !currentRunId) {
+      event.target.value = "";
+      return;
+    }
+
+    for (const file of selectedFiles) {
+      const evidenceScopeId = isUuidEvidenceScopeId(selectedEvidenceScopeId)
+        ? selectedEvidenceScopeId
+        : undefined;
+
+      uploadWorkspaceRunAttachment(
+        {
+          runId: currentRunId,
+          file,
+          purpose,
+          ...(evidenceScopeId ? { evidenceScopeId } : {}),
+        },
+        {
+          onSuccess: (attachment) => {
+            setPendingFiles((currentFiles) => [
+              ...currentFiles,
+              {
+                id: attachment.id,
+                name: attachment.filename || file.name || attachment.id,
+                size: attachment.sizeBytes,
+                type: attachment.mimeType ?? file.type,
+                status: "uploaded" as const,
+              },
+            ]);
+          },
+        },
+      );
+    }
+
+    event.target.value = "";
+  };
+
+  const handleRemovePendingFile = (fileId: string) => {
+    setPendingFiles((currentFiles) =>
+      currentFiles.filter((file) => file.id !== fileId),
+    );
   };
 
   const handleSelectEvidenceScopeClick = () => {
+    setIsEvidenceScopePopoverOpen((isOpen) => !isOpen);
+
     if (onSelectEvidenceScope) {
       onSelectEvidenceScope();
-      return;
     }
+  };
 
-    // TODO: wire evidence scope picker workflow.
+  const handleSelectEvidenceScope = (scope: string) => {
+    setSelectedEvidenceScopeId(scope);
+    setIsEvidenceScopePopoverOpen(false);
   };
 
   const handleSelectAgentClick = () => {
     if (onSelectAgent) {
       onSelectAgent();
+    }
+
+    if (!hasSelectableAgentOptions) {
+      setIsAgentPopoverOpen(false);
       return;
     }
 
-    // TODO: wire agent picker workflow.
+    setIsAgentPopoverOpen((isOpen) => !isOpen);
+  };
+
+  const handleSelectAgent = (selectedAgent: string) => {
+    setSelectedAgentName(selectedAgent);
+    setIsAgentPopoverOpen(false);
   };
 
   return (
@@ -122,42 +319,160 @@ export function WorkspacePromptInput({
             style={{ color: theme.textTertiary }}
           >
             <div className="flex min-w-0 flex-1 gap-2 overflow-x-auto pb-1">
+              <input
+                ref={fileInputRef}
+                className="hidden"
+                data-testid="workspace-prompt-file-input"
+                multiple
+                type="file"
+                onChange={handleFileInputChange}
+              />
               <button
-                className="rounded-[8px] border px-3 py-1.5 text-[12px]"
+                className="rounded-[8px] border px-3 py-1.5 text-[12px] disabled:cursor-not-allowed disabled:opacity-60"
                 style={{
                   borderColor: theme.panelBorder,
                   backgroundColor: theme.surfaceMuted,
                   color: theme.textSecondary,
                 }}
+                aria-describedby={
+                  !resolvedRunId ? "workspace-attach-help" : undefined
+                }
+                disabled={isAttachDisabled}
+                title={attachButtonTitle}
                 type="button"
                 onClick={handleAttachClick}
               >
                 📎 Attach
               </button>
-              <button
-                className="rounded-[8px] border px-3 py-1.5 text-[12px]"
-                style={{
-                  borderColor: theme.panelBorder,
-                  backgroundColor: theme.surfaceMuted,
-                  color: theme.textSecondary,
-                }}
-                type="button"
-                onClick={handleSelectEvidenceScopeClick}
-              >
-                ⊞ {evidenceScopeLabel}
-              </button>
-              <button
-                className="rounded-[8px] border px-3 py-1.5 text-[12px]"
-                style={{
-                  borderColor: theme.panelBorder,
-                  backgroundColor: theme.surfaceMuted,
-                  color: theme.textSecondary,
-                }}
-                type="button"
-                onClick={handleSelectAgentClick}
-              >
-                ⚙ {agentLabel}
-              </button>
+              {!resolvedRunId ? (
+                <span id="workspace-attach-help" className="sr-only">
+                  {attachUnavailableTitle}
+                </span>
+              ) : null}
+              <div className="relative shrink-0">
+                <button
+                  aria-expanded={isEvidenceScopePopoverOpen}
+                  aria-haspopup="listbox"
+                  className="rounded-[8px] border px-3 py-1.5 text-[12px]"
+                  style={{
+                    borderColor: theme.panelBorder,
+                    backgroundColor: theme.surfaceMuted,
+                    color: theme.textSecondary,
+                  }}
+                  type="button"
+                  onClick={handleSelectEvidenceScopeClick}
+                >
+                  ⊞ {selectedEvidenceScopeId}
+                </button>
+                {isEvidenceScopePopoverOpen ? (
+                  <div
+                    className="absolute bottom-full left-0 z-20 mb-2 max-h-48 min-w-56 overflow-y-auto rounded-[10px] border p-1 shadow-lg"
+                    data-testid="workspace-evidence-scope-popover"
+                    role="listbox"
+                    style={{
+                      borderColor: theme.panelBorder,
+                      backgroundColor: theme.surface,
+                      color: theme.textSecondary,
+                    }}
+                  >
+                    {isLoadingEvidenceScopes ? (
+                      <div className="px-3 py-2 text-[12px]">
+                        Loading scopes…
+                      </div>
+                    ) : null}
+                    {evidenceScopes.map((scope) => (
+                      <button
+                        key={`${scope.scope}-${scope.tenantId ?? "global"}`}
+                        aria-selected={scope.scope === selectedEvidenceScopeId}
+                        className="flex w-full items-center justify-between gap-3 rounded-[8px] px-3 py-2 text-left text-[12px]"
+                        role="option"
+                        style={{
+                          backgroundColor:
+                            scope.scope === selectedEvidenceScopeId
+                              ? theme.surfaceMuted
+                              : "transparent",
+                          color: theme.textSecondary,
+                        }}
+                        type="button"
+                        onClick={() => handleSelectEvidenceScope(scope.scope)}
+                      >
+                        <span className="font-medium">{scope.scope}</span>
+                        <span style={{ color: theme.textTertiary }}>
+                          {scope.runCount} runs
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                ) : null}
+              </div>
+              <div className="relative shrink-0">
+                <button
+                  aria-expanded={
+                    hasSelectableAgentOptions ? isAgentPopoverOpen : undefined
+                  }
+                  aria-haspopup={
+                    hasSelectableAgentOptions ? "listbox" : undefined
+                  }
+                  className="rounded-[8px] border px-3 py-1.5 text-[12px]"
+                  style={{
+                    borderColor: theme.panelBorder,
+                    backgroundColor: theme.surfaceMuted,
+                    color: theme.textSecondary,
+                  }}
+                  type="button"
+                  onClick={handleSelectAgentClick}
+                >
+                  ⚙ {selectedAgentName}
+                </button>
+                {isAgentPopoverOpen && hasSelectableAgentOptions ? (
+                  <div
+                    className="absolute bottom-full left-0 z-20 mb-2 max-h-48 min-w-56 overflow-y-auto rounded-[10px] border p-1 shadow-lg"
+                    data-testid="workspace-agent-popover"
+                    role="listbox"
+                    style={{
+                      borderColor: theme.panelBorder,
+                      backgroundColor: theme.surface,
+                      color: theme.textSecondary,
+                    }}
+                  >
+                    {agentOptions.map((agentOption) => (
+                      <button
+                        key={agentOption}
+                        aria-selected={agentOption === selectedAgentName}
+                        className="flex w-full items-center justify-between gap-3 rounded-[8px] px-3 py-2 text-left text-[12px]"
+                        role="option"
+                        style={{
+                          backgroundColor:
+                            agentOption === selectedAgentName
+                              ? theme.surfaceMuted
+                              : "transparent",
+                          color: theme.textSecondary,
+                        }}
+                        type="button"
+                        onClick={() => handleSelectAgent(agentOption)}
+                      >
+                        <span className="font-medium">{agentOption}</span>
+                      </button>
+                    ))}
+                  </div>
+                ) : null}
+              </div>
+              {pendingFiles.map((file) => (
+                <button
+                  key={file.id}
+                  aria-label={`Remove ${file.name}`}
+                  className="rounded-[8px] border px-2 py-1 text-[12px]"
+                  style={{
+                    borderColor: theme.panelBorder,
+                    backgroundColor: theme.surfaceMuted,
+                    color: theme.textSecondary,
+                  }}
+                  type="button"
+                  onClick={() => handleRemovePendingFile(file.id)}
+                >
+                  📄 {file.name} ×
+                </button>
+              ))}
             </div>
             <div className="flex shrink-0 items-center gap-3">
               <span>⌘↵ to send</span>

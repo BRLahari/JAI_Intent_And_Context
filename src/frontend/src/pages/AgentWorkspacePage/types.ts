@@ -178,8 +178,12 @@ export type MemoryLedgerItem = {
   scope: "user" | "session" | "tenant";
   key: string;
   value: string;
+  redactedValue?: string | null;
   reason: string;
   expiry: string;
+  expiresAt?: string | null;
+  rollbackAllowed?: boolean;
+  traceEventId?: string | null;
 };
 
 export type OpsEvalMetric = {
@@ -236,6 +240,7 @@ export type RunDisplayInfo = {
   environmentChipText?: string;
   scopeChipText?: string;
   scopeLocked?: boolean;
+  pinned?: boolean;
   tenantChipText?: string;
   topBarTitle?: string;
   statusText?: RunStatus;
@@ -267,6 +272,7 @@ export type AgentWorkspaceRun = {
   tenant: string;
   display?: RunDisplayInfo;
   startedAt: string;
+  updatedAt?: string;
   initiatedBy: string;
   status: RunStatus;
   currentStep: number;
@@ -274,12 +280,6 @@ export type AgentWorkspaceRun = {
   stages: RunStage[];
   plan: RunPlanStep[];
   toolChoices: ToolChoice[];
-  mockResult?: {
-    headline: string;
-    summary: string;
-    insight: string;
-    comparison: Array<{ id: string; label: string; q2: number; q3: number }>;
-  };
   metrics: RunMetrics;
   approval: ApprovalState;
   uncertainty: UncertaintyState;

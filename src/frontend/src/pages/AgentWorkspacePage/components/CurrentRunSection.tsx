@@ -46,6 +46,8 @@ export function CurrentRunSection({
         Current run
       </h3>
       <div className="space-y-2 text-[12px]">
+        <Row label="Title" value={run.title || "—"} theme={theme} />
+        <Row label="Status" value={run.status || "—"} theme={theme} />
         <Row label="Run ID" value={run.runDisplayId || "—"} theme={theme} />
         <Row label="Started" value={run.startedAt || "—"} theme={theme} />
         <Row label="Active agent" value={run.agentName || "—"} theme={theme} />

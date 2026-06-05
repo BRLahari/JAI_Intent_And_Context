@@ -3,6 +3,17 @@ import type { useQueryFunctionType } from "@/types/api";
 import { api } from "../../api";
 import { getURL } from "../../helpers/constants";
 import { UseRequestProcessor } from "../../services/request-processor";
+import type { WorkspaceEvidenceSourceItem } from "./use-get-run-evidence";
+import type {
+  WorkspaceGuardrailCheckRead,
+  WorkspaceGuardrailEventRead,
+} from "./use-get-run-guardrails";
+import type { WorkspaceMemoryLedgerRow } from "./use-get-run-memory";
+import type {
+  WorkspaceLatencySample,
+  WorkspaceOpsEvalMetric,
+} from "./use-get-run-ops";
+import type { WorkspaceTraceRawEvent } from "./use-get-run-trace";
 import type { WorkspaceRunStatus } from "./use-post-create-run";
 
 export type WorkspaceStageStatus = "DONE" | "ACTIVE" | "PENDING" | "BLOCKED";
@@ -73,53 +84,32 @@ export interface WorkspaceRunEventRead {
   eventType?: string | null;
 }
 
-export interface WorkspaceGuardrailCheckRead {
-  id: string;
-  name: string;
-  status: "pass" | "warn" | "warning" | "failed";
-  detail: string;
-}
-
-export interface WorkspaceGuardrailEventRead {
-  id: string;
-  timestamp: string;
-  checkId: string;
-  status: "pass" | "warning" | "failed";
-  message: string;
-}
-
-export interface WorkspaceEvidenceSourceRead {
-  id: string;
-  name: string;
-  type: "table" | "query" | "document" | "api";
-  freshness: string;
-  confidence: number;
-  freshnessScore: number;
-}
-
-export interface WorkspaceRunDetail {
+export interface WorkspaceRunSummary {
   id: string;
   flowId?: string | null;
   sessionId?: string | null;
-  traceId?: string | null;
   title: string;
   status: WorkspaceRunStatus;
   tenantId?: string | null;
   environment?: string | null;
   scope?: string | null;
-  createdBy?: string | null;
   parentRunId?: string | null;
   createdAt?: string | null;
   updatedAt?: string | null;
-  startedAt?: string | null;
-  completedAt?: string | null;
-  failedAt?: string | null;
   display?: WorkspaceRunDisplayInfo | null;
   runDisplayId?: string;
   agentName?: string;
   agentPath?: string;
   tenant?: string;
   initiatedBy?: string;
+}
+
+export interface WorkspaceRunDetail extends WorkspaceRunSummary {
+  traceId?: string | null;
+  createdBy?: string | null;
+  startedAt?: string | null;
+  completedAt?: string | null;
+  failedAt?: string | null;
   currentStep?: number;
   totalSteps?: number;
   plan?: WorkspaceRunPlanStepRead[];
@@ -135,13 +125,13 @@ export interface WorkspaceRunDetail {
   events?: WorkspaceRunEventRead[];
   guardrailChecks?: WorkspaceGuardrailCheckRead[];
   guardrailEvents?: WorkspaceGuardrailEventRead[];
-  evidenceSources?: WorkspaceEvidenceSourceRead[];
+  evidenceSources?: WorkspaceEvidenceSourceItem[];
   approvalRequests?: Array<Record<string, unknown>>;
-  memoryEntries?: Array<Record<string, unknown>>;
-  traceEvents?: Array<Record<string, unknown>>;
-  memoryLedger?: Array<Record<string, unknown>>;
-  opsEvalMetrics?: Array<Record<string, unknown>>;
-  latencySamples?: Array<Record<string, unknown>>;
+  memoryEntries?: WorkspaceMemoryLedgerRow[];
+  traceEvents?: WorkspaceTraceRawEvent[];
+  memoryLedger?: WorkspaceMemoryLedgerRow[];
+  opsEvalMetrics?: WorkspaceOpsEvalMetric[];
+  latencySamples?: WorkspaceLatencySample[];
   stageSummary?: Record<string, number>;
   messageSummary?: Record<string, unknown> | null;
   traceSummary?: Record<string, unknown> | null;

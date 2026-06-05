@@ -1,3 +1,4 @@
+import { useQueryClient } from "@tanstack/react-query";
 import {
   type PointerEvent as ReactPointerEvent,
   useCallback,
@@ -15,14 +16,33 @@ import {
   useDeleteSharedWorkspaceSession,
   useGetSharedWorkspaceSessions,
   useGetWorkspaceRunDetail,
+  useGetWorkspaceRunEvidence,
+  useGetWorkspaceRunExport,
+  useGetWorkspaceRunGuardrails,
+  useGetWorkspaceRunMemory,
+  useGetWorkspaceRunMessages,
+  useGetWorkspaceRunOps,
+  useGetWorkspaceRunTrace,
+  useGetWorkspaceRunTraceSummary,
   usePatchRenameSharedWorkspaceSession,
+  usePatchWorkspaceRun,
   usePostCreateSharedWorkspaceRun,
+  usePostWorkspaceRunBranch,
   usePostWorkspaceRunMessage,
+  type WorkspaceEvidenceSourceItem,
+  type WorkspaceLatencySample,
+  type WorkspaceMemoryLedgerRow,
+  type WorkspaceOpsEvalMetric,
   type WorkspaceRunDetail,
+  type WorkspaceRunMessageListResponse,
+  type WorkspaceRunMessageRead,
   type WorkspaceRunMessageResponse,
+  type WorkspaceRunStatus,
+  type WorkspaceRunSummary,
   type WorkspaceSessionListItem,
+  type WorkspaceTraceRawEvent,
+  type WorkspaceTraceSegment,
 } from "@/controllers/API/queries/workspace";
-import type { WorkspaceRunStatus } from "@/controllers/API/queries/workspace/use-post-create-run";
 import { useCustomNavigate } from "@/customization/hooks/use-custom-navigate";
 import useAlertStore from "@/stores/alertStore";
 import { useDarkStore } from "@/stores/darkStore";
@@ -34,6 +54,7 @@ import { ResizeHandle } from "./components/ResizeHandle";
 import { RunInspectorPanel } from "./components/RunInspectorPanel";
 import { RunMainPanel } from "./components/RunMainPanel";
 import { RunSidebar } from "./components/RunSidebar";
+import type { WorkspacePromptSubmitPayload } from "./components/WorkspacePromptInput";
 import { WorkspaceTopBar } from "./components/WorkspaceTopBar";
 import {
   DEFAULT_INSPECTOR_WIDTH,
@@ -51,6 +72,11 @@ import {
   clampResizableValue,
   useResizablePanel,
 } from "./hooks/useResizablePanel";
+import { useWorkspaceRunEventsStream } from "./hooks/useWorkspaceRunEventsStream";
+import {
+  applyWorkspaceRunEventReduction,
+  reduceWorkspaceRunEvent,
+} from "./hooks/workspaceRunEventsReducer";
 import { workspaceDarkTheme, workspaceLightTheme } from "./theme";
 import type {
   AgentWorkspaceRun,
@@ -148,6 +174,50 @@ const formatWorkspaceRunTimeLabel = (timestamp?: string) => {
     hour: "2-digit",
     minute: "2-digit",
   });
+};
+
+const getWorkspaceRunContentDispositionFilename = (header?: string) => {
+  if (!header) {
+    return undefined;
+  }
+
+  const utf8FilenameMatch = header.match(/filename\*=UTF-8''([^;]+)/i);
+  if (utf8FilenameMatch?.[1]) {
+    return decodeURIComponent(utf8FilenameMatch[1].replaceAll('"', ""));
+  }
+
+  const filenameMatch = header.match(/filename="?([^";]+)"?/i);
+  return filenameMatch?.[1];
+};
+
+const getWorkspaceRunExportFilename = (
+  runId: string,
+  format: "json" | "markdown",
+  headers: Record<string, unknown>,
+) => {
+  const contentDisposition =
+    typeof headers["content-disposition"] === "string"
+      ? headers["content-disposition"]
+      : typeof headers["Content-Disposition"] === "string"
+        ? headers["Content-Disposition"]
+        : undefined;
+  const headerFilename =
+    getWorkspaceRunContentDispositionFilename(contentDisposition);
+
+  if (headerFilename) {
+    return headerFilename;
+  }
+
+  const contentType =
+    typeof headers["content-type"] === "string"
+      ? headers["content-type"]
+      : typeof headers["Content-Type"] === "string"
+        ? headers["Content-Type"]
+        : "";
+  const extension =
+    format === "markdown" || contentType.includes("markdown") ? "md" : "json";
+
+  return `workspace-run-${runId}.${extension}`;
 };
 
 const createDefaultSession = (
@@ -283,6 +353,100 @@ const formatRunTimestamp = (timestamp?: string | null) => {
   });
 };
 
+const asError = (error: unknown) => (error instanceof Error ? error : null);
+
+const asGuardrailsStatus = (
+  value: unknown,
+): AgentWorkspaceRun["guardrails"]["status"] => {
+  if (value === "warning" || value === "failed") {
+    return value;
+  }
+  return "pass";
+};
+
+const asEvidenceSourceType = (
+  value: unknown,
+): AgentWorkspaceRun["evidenceSources"][number]["type"] => {
+  if (
+    value === "query" ||
+    value === "document" ||
+    value === "api" ||
+    value === "table"
+  ) {
+    return value;
+  }
+  return "table";
+};
+
+const asTraceSegmentTone = (
+  value: unknown,
+): AgentWorkspaceRun["trace"]["segments"][number]["tone"] => {
+  if (
+    value === "blue" ||
+    value === "orange" ||
+    value === "red" ||
+    value === "green"
+  ) {
+    return value;
+  }
+  return "blue";
+};
+
+const asTraceEventLevel = (
+  value: unknown,
+): AgentWorkspaceRun["traceEvents"][number]["level"] => {
+  if (value === "warning" || value === "error") {
+    return value;
+  }
+  return "info";
+};
+
+const asMemoryScope = (
+  value: unknown,
+): AgentWorkspaceRun["memoryLedger"][number]["scope"] => {
+  if (value === "tenant" || value === "session") {
+    return value;
+  }
+  return "user";
+};
+
+const asOpsStatus = (
+  value: unknown,
+): AgentWorkspaceRun["opsEvalMetrics"][number]["status"] => {
+  if (value === "warning" || value === "failed") {
+    return value;
+  }
+  return "pass";
+};
+
+const mapWorkspaceEvidenceSourceToRunSource = (
+  source: WorkspaceEvidenceSourceItem,
+  index: number,
+): AgentWorkspaceRun["evidenceSources"][number] => ({
+  id: asString(source.id, `evidence-source-${index}`),
+  name: source.nameRedacted
+    ? "Redacted source"
+    : asString(source.name, "Evidence source"),
+  type: asEvidenceSourceType(source.sourceType),
+  freshness: asString(source.freshness, "—"),
+  confidence: asNumber(source.confidence, 0),
+  freshnessScore: asNumber(source.metadata?.freshnessScore, 0),
+});
+
+const mapWorkspaceTraceEvent = (
+  event: WorkspaceTraceRawEvent,
+  index: number,
+): AgentWorkspaceRun["traceEvents"][number] => ({
+  id: asString(event.id, `trace-event-${index}`),
+  timestamp: asString(event.timestamp ?? event.time, "—"),
+  laneId: asString(event.laneId ?? event.lane, "trace"),
+  level: asTraceEventLevel(event.level ?? event.severity),
+  message: asString(
+    event.message ?? event.summary ?? event.title,
+    "Trace event",
+  ),
+});
+
 const buildWorkspaceRunShell = (
   runId: string,
   selectedSession?: WorkspaceSidebarSessionItem,
@@ -346,17 +510,18 @@ const buildWorkspaceRunShell = (
 });
 
 const mapWorkspaceRunDetail = (
-  detail: WorkspaceRunDetail,
+  detail: WorkspaceRunSummary | WorkspaceRunDetail,
   selectedSession?: WorkspaceSidebarSessionItem,
 ): AgentWorkspaceRun => {
+  const richDetail = detail as Partial<WorkspaceRunDetail>;
   const shell = buildWorkspaceRunShell(detail.id, selectedSession);
-  const approval = asRecord(detail.approval);
-  const uncertainty = asRecord(detail.uncertainty);
-  const evidence = asRecord(detail.evidence);
-  const guardrails = asRecord(detail.guardrails);
-  const trace = asRecord(detail.trace);
+  const approval = asRecord(richDetail.approval);
+  const uncertainty = asRecord(richDetail.uncertainty);
+  const evidence = asRecord(richDetail.evidence);
+  const guardrails = asRecord(richDetail.guardrails);
+  const trace = asRecord(richDetail.trace);
   const metricsByName = new Map(
-    (detail.metrics ?? []).map((metric) => [metric.name, metric.value]),
+    (richDetail.metrics ?? []).map((metric) => [metric.name, metric.value]),
   );
 
   return {
@@ -369,24 +534,39 @@ const mapWorkspaceRunDetail = (
     environment: detail.environment ?? shell.environment,
     scope: detail.scope ?? shell.scope,
     tenant: detail.tenant ?? detail.tenantId ?? shell.tenant,
-    display: detail.display ?? undefined,
-    startedAt: formatRunTimestamp(detail.startedAt ?? detail.createdAt),
-    initiatedBy: detail.initiatedBy ?? detail.createdBy ?? shell.initiatedBy,
+    display: detail.display
+      ? {
+          ...detail.display,
+          pinned:
+            richDetail.metadataJson?.pinned === true ||
+            richDetail.metadataJson?.pinned === "true",
+          scopeLocked:
+            detail.display.scopeLocked ??
+            (richDetail.metadataJson?.scopeLocked === true ||
+              richDetail.metadataJson?.scope_locked === true),
+        }
+      : undefined,
+    startedAt: formatRunTimestamp(richDetail.startedAt ?? detail.createdAt),
+    updatedAt:
+      detail.updatedAt ?? richDetail.startedAt ?? detail.createdAt ?? undefined,
+    initiatedBy:
+      detail.initiatedBy ?? richDetail.createdBy ?? shell.initiatedBy,
     status: asRunStatus(detail.status),
-    currentStep: detail.currentStep ?? shell.currentStep,
-    totalSteps: detail.totalSteps ?? detail.stages?.length ?? shell.totalSteps,
-    stages: (detail.stages ?? []).map((stage) => ({
+    currentStep: richDetail.currentStep ?? shell.currentStep,
+    totalSteps:
+      richDetail.totalSteps ?? richDetail.stages?.length ?? shell.totalSteps,
+    stages: (richDetail.stages ?? []).map((stage) => ({
       id: stage.id,
       label: stage.label,
       status: asStepStatus(stage.status),
     })),
-    plan: (detail.plan ?? []).map((step) => ({
+    plan: (richDetail.plan ?? []).map((step) => ({
       id: step.id,
       index: step.index,
       label: step.label,
       status: asStepStatus(step.status),
     })),
-    toolChoices: detail.toolChoices ?? [],
+    toolChoices: richDetail.toolChoices ?? [],
     metrics: {
       p95Ms:
         metricsByName.get("p95_ms") ??
@@ -403,7 +583,7 @@ const mapWorkspaceRunDetail = (
       eventCount:
         metricsByName.get("event_count") ??
         metricsByName.get("eventCount") ??
-        detail.events?.length ??
+        richDetail.events?.length ??
         shell.metrics.eventCount,
       retryCount:
         metricsByName.get("retry_count") ??
@@ -467,7 +647,7 @@ const mapWorkspaceRunDetail = (
       activeTab: "timeline",
       tabs: ["timeline", "raw", "guardrails", "retries"],
     },
-    events: (detail.events ?? []).map((event) => ({
+    events: (richDetail.events ?? []).map((event) => ({
       id: event.id,
       timestamp: formatWorkspaceRunTimeLabel(event.timestamp),
       actor:
@@ -477,20 +657,32 @@ const mapWorkspaceRunDetail = (
       summary:
         event.summary ?? event.message ?? event.eventType ?? "Workspace event",
     })),
-    guardrailChecks: detail.guardrailChecks ?? [],
-    guardrailEvents: detail.guardrailEvents ?? [],
-    evidenceSources: detail.evidenceSources ?? [],
-    traceEvents: (detail.traceEvents ?? []).map((event) => ({
-      id: asString(event.id, `trace-event-${uuid()}`),
-      timestamp: asString(event.timestamp, "—"),
-      laneId: asString(event.laneId, "trace"),
-      level:
-        event.level === "warning" || event.level === "error"
-          ? event.level
-          : "info",
-      message: asString(event.message, "Trace event"),
+    guardrailChecks: (richDetail.guardrailChecks ?? []).map((check, index) => ({
+      id: asString(check.id, `guardrail-check-${index}`),
+      name: asString(check.name, "Guardrail check"),
+      status:
+        check.status === "warn" ||
+        check.status === "warning" ||
+        check.status === "failed"
+          ? check.status
+          : "pass",
+      detail: asString(check.detail, "—"),
     })),
-    memoryLedger: (detail.memoryLedger ?? []).map((item) => ({
+    guardrailEvents: (richDetail.guardrailEvents ?? []).map((event, index) => ({
+      id: asString(event.id, `guardrail-event-${index}`),
+      timestamp: asString(event.createdAt ?? event.timestamp, "—"),
+      checkId: asString(event.checkId, "—"),
+      status:
+        event.status === "warning" || event.status === "failed"
+          ? event.status
+          : "pass",
+      message: asString(event.message, "Guardrail event"),
+    })),
+    evidenceSources: (richDetail.evidenceSources ?? []).map(
+      mapWorkspaceEvidenceSourceToRunSource,
+    ),
+    traceEvents: (richDetail.traceEvents ?? []).map(mapWorkspaceTraceEvent),
+    memoryLedger: (richDetail.memoryLedger ?? []).map((item) => ({
       id: asString(item.id, `memory-${uuid()}`),
       scope:
         item.scope === "tenant" || item.scope === "session"
@@ -498,20 +690,24 @@ const mapWorkspaceRunDetail = (
           : "user",
       key: asString(item.key, "—"),
       value: asString(item.value, "—"),
+      redactedValue: item.redactedValue,
       reason: asString(item.reason, "—"),
-      expiry: asString(item.expiry, "—"),
+      expiry: asString(item.expiry ?? item.expiresAt, "—"),
+      expiresAt: item.expiresAt,
+      rollbackAllowed: item.rollbackAllowed,
+      traceEventId: item.traceEventId,
     })),
-    opsEvalMetrics: (detail.opsEvalMetrics ?? []).map((metric) => ({
+    opsEvalMetrics: (richDetail.opsEvalMetrics ?? []).map((metric) => ({
       id: asString(metric.id, `ops-${uuid()}`),
       name: asString(metric.name, "metric"),
-      score: asNumber(metric.score, asNumber(metric.value, 0)),
+      score: asNumber(metric.score, 0),
       threshold: asNumber(metric.threshold, 0),
       status:
         metric.status === "warning" || metric.status === "failed"
           ? metric.status
           : "pass",
     })),
-    latencySamples: (detail.latencySamples ?? []).map((sample) => ({
+    latencySamples: (richDetail.latencySamples ?? []).map((sample) => ({
       timestamp: asString(sample.timestamp, "—"),
       p50Ms: asNumber(sample.p50Ms, 0),
       p95Ms: asNumber(sample.p95Ms, 0),
@@ -519,14 +715,69 @@ const mapWorkspaceRunDetail = (
   };
 };
 
+const getWorkspaceRunDetailUiSignature = (run: AgentWorkspaceRun) =>
+  JSON.stringify({
+    title: run.title,
+    status: run.status,
+    agentName: run.agentName,
+    agentPath: run.agentPath,
+    runDisplayId: run.runDisplayId,
+    environment: run.environment,
+    scope: run.scope,
+    tenant: run.tenant,
+    startedAt: run.startedAt,
+    updatedAt: run.updatedAt,
+    initiatedBy: run.initiatedBy,
+    currentStep: run.currentStep,
+    totalSteps: run.totalSteps,
+    display: {
+      topBarTitle: run.display?.topBarTitle,
+      statusText: run.display?.statusText,
+      environmentChipText: run.display?.environmentChipText,
+      scopeChipText: run.display?.scopeChipText,
+      tenantChipText: run.display?.tenantChipText,
+      metricsText: run.display?.metricsText,
+      approvalsText: run.display?.approvalsText,
+      unreadNotificationsCount: run.display?.unreadNotificationsCount,
+      runHeaderChipValues: run.display?.runHeaderChipValues,
+    },
+    stages: run.stages.map(({ id, label, status }) => ({ id, label, status })),
+    metrics: run.metrics,
+    approval: run.approval,
+    uncertainty: run.uncertainty,
+    evidence: run.evidence,
+    guardrails: run.guardrails,
+    toolChoices: run.toolChoices.map(
+      ({ id, name, reason, score, selected }) => ({
+        id,
+        name,
+        reason,
+        score,
+        selected,
+      }),
+    ),
+    guardrailChecks: run.guardrailChecks,
+    evidenceSources: run.evidenceSources,
+    traceEvents: run.traceEvents,
+    memoryLedger: run.memoryLedger,
+    opsEvalMetrics: run.opsEvalMetrics,
+  });
+
 export default function AgentWorkspacePage() {
   useGetConfig({});
   const { id } = useParams();
   const navigate = useCustomNavigate();
+  const queryClient = useQueryClient();
   const { mutateAsync: getFlow } = useGetFlow();
   const { mutateAsync: createSharedWorkspaceRun } =
     usePostCreateSharedWorkspaceRun();
   const { mutateAsync: sendWorkspaceRunMessage } = usePostWorkspaceRunMessage();
+  const { mutateAsync: branchWorkspaceRun, isPending: isBranchingRun } =
+    usePostWorkspaceRunBranch();
+  const { mutateAsync: exportWorkspaceRun, isPending: isExportingRun } =
+    useGetWorkspaceRunExport();
+  const { mutateAsync: patchWorkspaceRun, isPending: isUpdatingRun } =
+    usePatchWorkspaceRun();
   const { mutateAsync: renameSharedWorkspaceSession } =
     usePatchRenameSharedWorkspaceSession();
   const { mutateAsync: deleteSharedWorkspaceSession } =
@@ -562,6 +813,10 @@ export default function AgentWorkspacePage() {
   const [activeTab, setActiveTab] = useState<WorkspaceTab>("overview");
   const [selectedSessionId, setSelectedSessionId] = useState<string>();
   const [selectedRunId, setSelectedRunId] = useState<string>();
+  const [isRunMenuOpen, setIsRunMenuOpen] = useState(false);
+  const [draftTitle, setDraftTitle] = useState("");
+  const [draftPinned, setDraftPinned] = useState(false);
+  const [draftScopeLocked, setDraftScopeLocked] = useState(false);
   const [isCreatingLocalRun, setIsCreatingLocalRun] = useState(false);
   const [sharedPersistenceMode, setSharedPersistenceMode] =
     useState<SharedPersistenceMode>("unknown");
@@ -587,6 +842,7 @@ export default function AgentWorkspacePage() {
   const [workspaceRunsById, setWorkspaceRunsById] = useState<
     Record<string, AgentWorkspaceRun>
   >({});
+  const workspaceRunsByIdRef = useRef(workspaceRunsById);
   const [workspaceSessionGroups, setWorkspaceSessionGroups] = useState<
     WorkspaceSessionGroup[]
   >([]);
@@ -621,14 +877,79 @@ export default function AgentWorkspacePage() {
   const createRunGuardTimeoutRef = useRef<number | undefined>(undefined);
   const pendingPromotionSessionIdsRef = useRef(new Set<string>());
   const selectedSessionIdRef = useRef<string | undefined>(undefined);
+  const selectedRunIdRef = useRef<string | undefined>(undefined);
   const workspaceAgentNameRef = useRef("agent");
-  const loadedRunDetailIdsRef = useRef(new Set<string>());
-  const { data: workspaceRunDetail, isLoading: isWorkspaceRunDetailLoading } =
-    useGetWorkspaceRunDetail(
-      { runId: selectedRunId },
-      { enabled: !!selectedRunId, retry: false },
-    );
-  // TODO: wire to backend run stream.
+  const {
+    data: workspaceRunDetail,
+    isLoading: isWorkspaceRunDetailLoading,
+    refetch: refetchWorkspaceRunDetail,
+  } = useGetWorkspaceRunDetail(
+    { runId: selectedRunId },
+    { enabled: !!selectedRunId, retry: false },
+  );
+  const {
+    data: workspaceRunMessages,
+    isLoading: isWorkspaceRunMessagesLoading,
+    error: workspaceRunMessagesError,
+    refetch: refetchWorkspaceRunMessages,
+  } = useGetWorkspaceRunMessages(
+    { runId: selectedRunId, limit: 50, order_by: "timestamp" },
+    { enabled: !!selectedRunId, retry: false },
+  );
+  const {
+    data: workspaceRunGuardrails,
+    isLoading: isWorkspaceRunGuardrailsLoading,
+    error: workspaceRunGuardrailsError,
+    refetch: refetchWorkspaceRunGuardrails,
+  } = useGetWorkspaceRunGuardrails(
+    { runId: selectedRunId, activeTab },
+    { enabled: !!selectedRunId, retry: false },
+  );
+  const {
+    data: workspaceRunEvidence,
+    isLoading: isWorkspaceRunEvidenceLoading,
+    error: workspaceRunEvidenceError,
+    refetch: refetchWorkspaceRunEvidence,
+  } = useGetWorkspaceRunEvidence(
+    { runId: selectedRunId, activeTab },
+    { enabled: !!selectedRunId, retry: false },
+  );
+  const {
+    data: workspaceRunTraceSummary,
+    isLoading: isWorkspaceRunTraceSummaryLoading,
+    error: workspaceRunTraceSummaryError,
+    refetch: refetchWorkspaceRunTraceSummary,
+  } = useGetWorkspaceRunTraceSummary(
+    { runId: selectedRunId, activeTab },
+    { enabled: !!selectedRunId && activeTab === "trace", retry: false },
+  );
+  const {
+    data: workspaceRunTrace,
+    isLoading: isWorkspaceRunTraceLoading,
+    error: workspaceRunTraceError,
+    refetch: refetchWorkspaceRunTrace,
+  } = useGetWorkspaceRunTrace(
+    { runId: selectedRunId, activeTab },
+    { enabled: !!selectedRunId && activeTab === "trace", retry: false },
+  );
+  const {
+    data: workspaceRunMemory,
+    isLoading: isWorkspaceRunMemoryLoading,
+    error: workspaceRunMemoryError,
+    refetch: refetchWorkspaceRunMemory,
+  } = useGetWorkspaceRunMemory(
+    { runId: selectedRunId, activeTab },
+    { enabled: !!selectedRunId, retry: false },
+  );
+  const {
+    data: workspaceRunOps,
+    isLoading: isWorkspaceRunOpsLoading,
+    error: workspaceRunOpsError,
+    refetch: refetchWorkspaceRunOps,
+  } = useGetWorkspaceRunOps(
+    { runId: selectedRunId, activeTab },
+    { enabled: !!selectedRunId, retry: false },
+  );
   const requestRef = useRef(0);
 
   useEffect(() => {
@@ -644,6 +965,10 @@ export default function AgentWorkspacePage() {
   useEffect(() => {
     selectedSessionIdRef.current = selectedSessionId;
   }, [selectedSessionId]);
+
+  useEffect(() => {
+    selectedRunIdRef.current = selectedRunId;
+  }, [selectedRunId]);
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -735,6 +1060,13 @@ export default function AgentWorkspacePage() {
   const selectedSession = workspaceSessions.find(
     (session) => session.id === selectedSessionId,
   );
+  const selectedSessionRef = useRef<WorkspaceSidebarSessionItem | undefined>(
+    undefined,
+  );
+
+  useEffect(() => {
+    selectedSessionRef.current = selectedSession;
+  }, [selectedSession]);
 
   useEffect(() => {
     setPersistedWorkspaceSessions([]);
@@ -790,6 +1122,227 @@ export default function AgentWorkspacePage() {
     [selectedSession, syncWorkspaceSessions],
   );
 
+  const refreshSharedWorkspaceSessionsFromStream = useCallback(() => {
+    if (sharedPersistenceMode !== "available" || !id) {
+      return;
+    }
+
+    void getSharedWorkspaceSessions()
+      .then((sharedSessionsResult) => {
+        const refreshedSessions =
+          sharedSessionsResult.data?.items.map(mapSharedWorkspaceSession) ?? [];
+        setPersistedWorkspaceSessions(refreshedSessions);
+        setNextCursor(sharedSessionsResult.data?.nextCursor ?? null);
+        reconcilePersistedSharedSessions(refreshedSessions);
+      })
+      .catch(() => {
+        // Streaming is advisory; static query retry controls own user-visible errors.
+      });
+  }, [
+    getSharedWorkspaceSessions,
+    id,
+    reconcilePersistedSharedSessions,
+    sharedPersistenceMode,
+  ]);
+
+  const appendWorkspaceRunMessageFromStream = useCallback(
+    (runId: string, message: WorkspaceRunMessageRead) => {
+      queryClient.setQueriesData<WorkspaceRunMessageListResponse>(
+        { queryKey: ["useGetWorkspaceRunMessages", runId] },
+        (currentMessages) => {
+          if (!currentMessages) {
+            return currentMessages;
+          }
+
+          if (currentMessages.items.some((item) => item.id === message.id)) {
+            return currentMessages;
+          }
+
+          return {
+            ...currentMessages,
+            items: [...currentMessages.items, message],
+          };
+        },
+      );
+    },
+    [queryClient],
+  );
+
+  const reconcileWorkspaceSessionFromStream = useCallback(
+    (session: WorkspaceSidebarSessionItem, mode: "upsert" | "remove") => {
+      const reconcile = (sessions: WorkspaceSidebarSessionItem[]) => {
+        if (mode === "remove") {
+          return sessions.filter((item) => item.id !== session.id);
+        }
+
+        const existingSession = sessions.find((item) => item.id === session.id);
+        if (!existingSession) {
+          return orderWorkspaceSessionsWithDefaultFirst([...sessions, session]);
+        }
+
+        return sessions.map((item) =>
+          item.id === session.id ? { ...item, ...session } : item,
+        );
+      };
+
+      setWorkspaceSessions(reconcile);
+      setPersistedWorkspaceSessions(reconcile);
+
+      if (mode === "remove" && selectedSessionIdRef.current === session.id) {
+        const defaultSession = workspaceSessions.find(
+          isDefaultWorkspaceSession,
+        );
+        setSelectedSessionId(
+          defaultSession?.id ?? DEFAULT_WORKSPACE_SESSION_ID,
+        );
+        setSelectedRunId(defaultSession?.runId);
+      }
+    },
+    [workspaceSessions],
+  );
+
+  const handleWorkspaceRunStreamEvent = useCallback(
+    (event: Parameters<typeof reduceWorkspaceRunEvent>[0]) => {
+      const currentSelectedRunId = selectedRunIdRef.current;
+      const reduction = reduceWorkspaceRunEvent(event, currentSelectedRunId);
+      const eventRunId = reduction.runId;
+      const isStaleRunEvent =
+        !!eventRunId &&
+        !!currentSelectedRunId &&
+        eventRunId !== currentSelectedRunId;
+
+      if (!reduction.known || reduction.malformed || isStaleRunEvent) {
+        return;
+      }
+
+      if (eventRunId && (reduction.status || reduction.traceEvent)) {
+        setWorkspaceRunsById((currentRuns) =>
+          applyWorkspaceRunEventReduction(currentRuns, reduction, (runId) =>
+            buildWorkspaceRunShell(runId, selectedSession),
+          ),
+        );
+      }
+
+      if (
+        eventRunId &&
+        reduction.status &&
+        eventRunId === currentSelectedRunId
+      ) {
+        syncWorkspaceSessions((currentSessions) =>
+          currentSessions.map((session) =>
+            session.runId === eventRunId
+              ? { ...session, status: reduction.status ?? session.status }
+              : session,
+          ),
+        );
+      }
+
+      if (eventRunId && reduction.message) {
+        appendWorkspaceRunMessageFromStream(eventRunId, reduction.message);
+      }
+
+      if (reduction.session) {
+        reconcileWorkspaceSessionFromStream(
+          reduction.session,
+          reduction.shouldRemoveSession || reduction.shouldArchiveSession
+            ? "remove"
+            : "upsert",
+        );
+      } else if (reduction.shouldRefetchSharedSessions) {
+        refreshSharedWorkspaceSessionsFromStream();
+      }
+
+      if (eventRunId) {
+        if (reduction.shouldRefetchRunDetail) {
+          queryClient.invalidateQueries({
+            queryKey: ["useGetWorkspaceRunDetail", eventRunId],
+          });
+          if (eventRunId === currentSelectedRunId) {
+            void refetchWorkspaceRunDetail();
+          }
+        }
+
+        if (reduction.shouldRefetchMessages) {
+          queryClient.invalidateQueries({
+            queryKey: ["useGetWorkspaceRunMessages", eventRunId],
+          });
+          if (eventRunId === currentSelectedRunId) {
+            void refetchWorkspaceRunMessages();
+          }
+        }
+
+        if (reduction.shouldRefetchTrace) {
+          queryClient.invalidateQueries({
+            queryKey: ["useGetWorkspaceRunTrace", eventRunId],
+          });
+          if (eventRunId === currentSelectedRunId) {
+            void refetchWorkspaceRunTrace();
+          }
+        }
+
+        if (reduction.shouldRefetchTraceSummary) {
+          queryClient.invalidateQueries({
+            queryKey: ["useGetWorkspaceRunTraceSummary", eventRunId],
+          });
+          if (eventRunId === currentSelectedRunId) {
+            void refetchWorkspaceRunTraceSummary();
+          }
+        }
+
+        if (reduction.shouldRefetchGuardrails) {
+          queryClient.invalidateQueries({
+            queryKey: ["useGetWorkspaceRunGuardrails", eventRunId],
+          });
+          if (eventRunId === currentSelectedRunId) {
+            void refetchWorkspaceRunGuardrails();
+          }
+        }
+
+        if (reduction.shouldRefetchMemory) {
+          queryClient.invalidateQueries({
+            queryKey: ["useGetWorkspaceRunMemory", eventRunId],
+          });
+          if (eventRunId === currentSelectedRunId) {
+            void refetchWorkspaceRunMemory();
+          }
+        }
+
+        if (reduction.shouldRefetchOps) {
+          queryClient.invalidateQueries({
+            queryKey: ["useGetWorkspaceRunOps", eventRunId],
+          });
+          if (eventRunId === currentSelectedRunId) {
+            void refetchWorkspaceRunOps();
+          }
+        }
+      }
+    },
+    [
+      appendWorkspaceRunMessageFromStream,
+      queryClient,
+      reconcileWorkspaceSessionFromStream,
+      refetchWorkspaceRunDetail,
+      refetchWorkspaceRunGuardrails,
+      refetchWorkspaceRunMemory,
+      refetchWorkspaceRunMessages,
+      refetchWorkspaceRunOps,
+      refetchWorkspaceRunTrace,
+      refetchWorkspaceRunTraceSummary,
+      refreshSharedWorkspaceSessionsFromStream,
+      selectedSession,
+      syncWorkspaceSessions,
+    ],
+  );
+
+  // TODO: finalize the backend run event stream contract for
+  // GET /api/v1/workspace/runs/{run_id}/events/stream, including the SSE event
+  // names and payload schema consumed by reduceWorkspaceRunEvent.
+  const workspaceRunStreamState = useWorkspaceRunEventsStream(
+    selectedRunId,
+    { onCanonicalEvent: handleWorkspaceRunStreamEvent },
+    { streamUrl: "events" },
+  );
+
   useEffect(() => {
     if (sharedPersistenceMode !== "available" || !id) {
       return;
@@ -841,25 +1394,67 @@ export default function AgentWorkspacePage() {
   ]);
 
   useEffect(() => {
+    workspaceRunsByIdRef.current = workspaceRunsById;
+  }, [workspaceRunsById]);
+
+  useEffect(() => {
     setWorkspaceSessionGroups(buildWorkspaceSessionGroups(workspaceSessions));
   }, [workspaceSessions]);
 
   useEffect(() => {
-    if (
-      !workspaceRunDetail ||
-      loadedRunDetailIdsRef.current.has(workspaceRunDetail.id)
-    )
-      return;
+    if (!workspaceRunDetail) return;
 
-    loadedRunDetailIdsRef.current.add(workspaceRunDetail.id);
+    const mappedRun = mapWorkspaceRunDetail(
+      workspaceRunDetail,
+      selectedSessionRef.current,
+    );
+    const currentRun = workspaceRunsByIdRef.current[workspaceRunDetail.id];
+    const hasChanged =
+      !currentRun ||
+      getWorkspaceRunDetailUiSignature(currentRun) !==
+        getWorkspaceRunDetailUiSignature(mappedRun);
+
+    if (!hasChanged) return;
+
     setWorkspaceRunsById((currentRuns) => ({
       ...currentRuns,
-      [workspaceRunDetail.id]: mapWorkspaceRunDetail(
-        workspaceRunDetail,
-        selectedSession,
-      ),
+      [workspaceRunDetail.id]: mappedRun,
     }));
-  }, [selectedSession, workspaceRunDetail]);
+
+    if (!currentRun) return;
+
+    syncWorkspaceSessions((currentSessions) => {
+      let changed = false;
+      const nextSessions = currentSessions.map((session) => {
+        if (session.runId !== workspaceRunDetail.id) {
+          return session;
+        }
+
+        const nextSession = {
+          ...session,
+          title: mappedRun.title,
+          agentName: mappedRun.agentName,
+          status: mappedRun.status,
+          timeLabel: formatWorkspaceRunTimeLabel(
+            workspaceRunDetail.updatedAt ??
+              workspaceRunDetail.startedAt ??
+              undefined,
+          ),
+        };
+
+        changed =
+          changed ||
+          session.title !== nextSession.title ||
+          session.agentName !== nextSession.agentName ||
+          session.status !== nextSession.status ||
+          session.timeLabel !== nextSession.timeLabel;
+
+        return nextSession;
+      });
+
+      return changed ? nextSessions : currentSessions;
+    });
+  }, [syncWorkspaceSessions, workspaceRunDetail]);
 
   const selectedWorkspaceRun: AgentWorkspaceRun | undefined = selectedRunId
     ? workspaceRunsById[selectedRunId]
@@ -869,6 +1464,177 @@ export default function AgentWorkspacePage() {
     selectedSession,
   );
   const workspaceRunForChrome = selectedWorkspaceRun ?? workspaceRunShell;
+  const mainPanelData = {
+    messages: {
+      data: workspaceRunMessages?.items ?? [],
+      loading: !!selectedRunId && isWorkspaceRunMessagesLoading,
+      error: asError(workspaceRunMessagesError),
+      retry: () => void refetchWorkspaceRunMessages(),
+    },
+    guardrails: {
+      data: workspaceRunGuardrails
+        ? {
+            guardrails: {
+              passed: asNumber(asRecord(workspaceRunGuardrails.summary).passed),
+              total: asNumber(
+                asRecord(workspaceRunGuardrails.summary).total,
+                workspaceRunGuardrails.checks.length,
+              ),
+              status: asGuardrailsStatus(
+                asRecord(workspaceRunGuardrails.summary).status,
+              ),
+            },
+            guardrailChecks: workspaceRunGuardrails.checks,
+            guardrailEvents: workspaceRunGuardrails.events,
+          }
+        : undefined,
+      loading: !!selectedRunId && isWorkspaceRunGuardrailsLoading,
+      error: asError(workspaceRunGuardrailsError),
+      retry: () => void refetchWorkspaceRunGuardrails(),
+    },
+    evidence: {
+      data: workspaceRunEvidence
+        ? {
+            evidence: {
+              warehouse: asString(
+                asRecord(workspaceRunEvidence.summary).warehouse,
+              ),
+              source: asString(asRecord(workspaceRunEvidence.summary).source),
+              freshness: asString(
+                workspaceRunEvidence.freshness ??
+                  asRecord(workspaceRunEvidence.summary).freshness,
+              ),
+              rowsScanned: asString(
+                asRecord(workspaceRunEvidence.summary).rowsScanned,
+              ),
+              queryHash: asString(
+                asRecord(workspaceRunEvidence.summary).queryHash,
+              ),
+            },
+            evidenceSources:
+              workspaceRunEvidence.evidenceSources.length > 0
+                ? workspaceRunEvidence.evidenceSources
+                : workspaceRunEvidence.sources,
+          }
+        : undefined,
+      loading: !!selectedRunId && isWorkspaceRunEvidenceLoading,
+      error: asError(workspaceRunEvidenceError),
+      retry: () => void refetchWorkspaceRunEvidence(),
+    },
+    trace: {
+      data: workspaceRunTrace
+        ? {
+            trace: {
+              activeTab: selectedWorkspaceRun?.trace.activeTab ?? "timeline",
+              tabs: selectedWorkspaceRun?.trace.tabs ?? [
+                "timeline",
+                "raw",
+                "guardrails",
+                "retries",
+              ],
+              axisLabels: (workspaceRunTraceSummary?.timeline ?? [])
+                .map((item) => asString(item.time ?? item.timestamp, ""))
+                .filter(Boolean),
+              lanes: workspaceRunTrace.lanes.map((lane, index) => ({
+                id: asString(lane.id, `trace-lane-${index}`),
+                label: asString(lane.label, "Trace"),
+              })),
+              segments: workspaceRunTrace.segments.map(
+                (segment: WorkspaceTraceSegment, index) => ({
+                  id: asString(segment.id, `trace-segment-${index}`),
+                  left: asNumber(segment.left),
+                  top: asNumber(segment.top),
+                  width: asNumber(segment.width),
+                  height: asNumber(segment.height),
+                  tone: asTraceSegmentTone(segment.tone),
+                }),
+              ),
+            },
+            traceEvents:
+              workspaceRunTrace.rawEvents.length > 0
+                ? workspaceRunTrace.rawEvents.map(mapWorkspaceTraceEvent)
+                : (workspaceRunTraceSummary?.timeline ?? []).map(
+                    (event, index) =>
+                      mapWorkspaceTraceEvent(
+                        {
+                          id: event.id,
+                          timestamp: event.timestamp ?? event.time,
+                          level: event.tone,
+                          message: event.detail,
+                          title: event.title,
+                        },
+                        index,
+                      ),
+                  ),
+            latencySamples: selectedWorkspaceRun?.latencySamples ?? [],
+            metrics:
+              selectedWorkspaceRun?.metrics ?? workspaceRunForChrome.metrics,
+          }
+        : undefined,
+      loading:
+        !!selectedRunId &&
+        (isWorkspaceRunTraceLoading || isWorkspaceRunTraceSummaryLoading),
+      error: asError(workspaceRunTraceError ?? workspaceRunTraceSummaryError),
+      retry: () => {
+        void refetchWorkspaceRunTraceSummary();
+        void refetchWorkspaceRunTrace();
+      },
+    },
+    memory: {
+      data: workspaceRunMemory
+        ? {
+            memoryLedger: workspaceRunMemory.items.map(
+              (item: WorkspaceMemoryLedgerRow, index) => ({
+                id: asString(item.id, `memory-${index}`),
+                scope: asMemoryScope(item.scope),
+                key: asString(item.key),
+                value: asString(item.value),
+                redactedValue: item.redactedValue,
+                reason: asString(item.reason),
+                expiry: asString(item.expiry ?? item.expiresAt),
+                expiresAt: item.expiresAt,
+                rollbackAllowed: item.rollbackAllowed,
+                traceEventId: item.traceEventId,
+              }),
+            ),
+          }
+        : undefined,
+      loading: !!selectedRunId && isWorkspaceRunMemoryLoading,
+      error: asError(workspaceRunMemoryError),
+      retry: () => void refetchWorkspaceRunMemory(),
+    },
+    ops: {
+      data: workspaceRunOps
+        ? {
+            opsEvalMetrics: workspaceRunOps.opsEvalMetrics.map(
+              (metric: WorkspaceOpsEvalMetric, index) => ({
+                id: asString(metric.id, `ops-${index}`),
+                name: asString(metric.name, "metric"),
+                score: asNumber(metric.score),
+                threshold: asNumber(metric.threshold),
+                status: asOpsStatus(metric.status),
+              }),
+            ),
+            metrics: workspaceRunOps.items.length
+              ? workspaceRunOps.items
+              : (selectedWorkspaceRun?.metrics ??
+                workspaceRunForChrome.metrics),
+            opsSignals: workspaceRunOps.opsSignals,
+            regressionWatch: workspaceRunOps.regressionWatch,
+            latencySamples: workspaceRunOps.latencySamples.map(
+              (sample: WorkspaceLatencySample, index) => ({
+                timestamp: asString(sample.timestamp, `sample-${index}`),
+                p50Ms: asNumber(sample.p50Ms),
+                p95Ms: asNumber(sample.p95Ms),
+              }),
+            ),
+          }
+        : undefined,
+      loading: !!selectedRunId && isWorkspaceRunOpsLoading,
+      error: asError(workspaceRunOpsError),
+      retry: () => void refetchWorkspaceRunOps(),
+    },
+  };
 
   useEffect(
     () => () => {
@@ -972,7 +1738,6 @@ export default function AgentWorkspacePage() {
     setNextCursor(null);
     setIsLoadingMoreSessions(false);
     pendingPromotionSessionIdsRef.current.clear();
-    loadedRunDetailIdsRef.current.clear();
     setWorkspaceRunsById({});
     setWorkspaceSessions([]);
     setSelectedSessionId(undefined);
@@ -1262,9 +2027,28 @@ export default function AgentWorkspacePage() {
     ],
   );
 
+  const availableAgentNames = useMemo(
+    () =>
+      Array.from(
+        new Set(
+          [
+            ...workspaceSessions.map((session) => session.agentName),
+            selectedWorkspaceRun?.agentName,
+          ]
+            .map((agentName) => agentName?.trim())
+            .filter((agentName): agentName is string => Boolean(agentName)),
+        ),
+      ),
+    [selectedWorkspaceRun?.agentName, workspaceSessions],
+  );
+
+  const selectedRunIdForPrompt = selectedSession?.runId ?? selectedRunId;
+  const selectedAgentNameForPrompt =
+    selectedWorkspaceRun?.agentName ?? selectedSession?.agentName;
+
   const handleSubmitPrompt = useCallback(
-    async (prompt: string) => {
-      const trimmedPrompt = prompt.trim();
+    async (payload: WorkspacePromptSubmitPayload) => {
+      const trimmedPrompt = payload.text.trim();
       if (!trimmedPrompt || !id || !selectedSession) {
         return false;
       }
@@ -1274,11 +2058,17 @@ export default function AgentWorkspacePage() {
           const response = await sendWorkspaceRunMessage({
             runId: selectedSession.runId,
             text: trimmedPrompt,
+            files: payload.files,
+            ...(payload.evidenceScopeId
+              ? { evidenceScopeId: payload.evidenceScopeId }
+              : {}),
+            agentName: payload.agentName,
           });
           setSelectedRunId(
             response.executionMetadata?.runId ?? selectedSession.runId,
           );
           upsertWorkspaceRunFromMessage(response, selectedSession.runId);
+          await refetchWorkspaceRunMessages();
           return true;
         } catch (error) {
           setErrorData({
@@ -1304,16 +2094,16 @@ export default function AgentWorkspacePage() {
 
       pendingPromotionSessionIdsRef.current.add(promotingSession.id);
       try {
-        const createRunPayload = {
-          sessionId: promotingSession.id,
-          title: promotingSession.title,
-          // The first prompt is sent with create-run so backend persistence can bind
-          // the local shell and initial message to the same workspace_run.
-          initialMessage: trimmedPrompt,
-        };
+        // The first prompt is sent with create-run so backend persistence can bind
+        // the local shell and initial message to the same workspace_run.
+        // TODO: expand the shared create-run schema to accept files,
+        // evidenceScopeId, and agentName so first-run prompts match the follow-up
+        // POST /api/v1/workspace/runs/{run_id}/messages payload.
         const response = await createSharedWorkspaceRun({
           sourceFlowId: id,
-          ...createRunPayload,
+          sessionId: promotingSession.id,
+          title: promotingSession.title,
+          initialMessage: trimmedPrompt,
         });
 
         // Local UI shells are intentionally ephemeral: they become persisted
@@ -1361,6 +2151,7 @@ export default function AgentWorkspacePage() {
     [
       createSharedWorkspaceRun,
       sendWorkspaceRunMessage,
+      refetchWorkspaceRunMessages,
       upsertWorkspaceRunFromMessage,
       id,
       selectedSession,
@@ -1410,6 +2201,353 @@ export default function AgentWorkspacePage() {
     }, 0);
   }, [selectedSession?.agentName, syncWorkspaceSessions]);
 
+  const selectedPersistedRunSession = selectedRunId
+    ? workspaceSessions.find(
+        (session) => session.runId === selectedRunId && !session.isLocalShell,
+      )
+    : undefined;
+
+  const handleBranchRun = useCallback(async () => {
+    if (!selectedRunId || !selectedPersistedRunSession) {
+      return;
+    }
+
+    try {
+      const childRun = await branchWorkspaceRun({
+        runId: selectedRunId,
+        title: `Branch of ${selectedPersistedRunSession.title}`,
+        copyEvidenceScope: true,
+        copyMemoryScope: true,
+        copyToolChoices: true,
+      });
+      const childSession: WorkspaceSidebarSessionItem = {
+        id: childRun.sessionId ?? childRun.id,
+        title: childRun.title,
+        agentName:
+          childRun.agentName ??
+          selectedWorkspaceRun?.agentName ??
+          selectedPersistedRunSession.agentName,
+        timeLabel: formatWorkspaceRunTimeLabel(
+          childRun.updatedAt ?? childRun.createdAt ?? undefined,
+        ),
+        status: asRunStatus(childRun.status),
+        runId: childRun.id,
+        isLocalShell: false,
+        isDefault: false,
+      };
+
+      const upsertChildSession = (
+        sessions: WorkspaceSidebarSessionItem[],
+      ): WorkspaceSidebarSessionItem[] => {
+        const existingIndex = sessions.findIndex(
+          (session) => session.id === childSession.id,
+        );
+        if (existingIndex === -1) {
+          return orderWorkspaceSessionsWithDefaultFirst([
+            childSession,
+            ...sessions,
+          ]);
+        }
+
+        return sessions.map((session, index) =>
+          index === existingIndex ? { ...session, ...childSession } : session,
+        );
+      };
+
+      syncWorkspaceSessions(upsertChildSession);
+      setPersistedWorkspaceSessions(upsertChildSession);
+      setWorkspaceRunsById((currentRuns) => ({
+        ...currentRuns,
+        [childRun.id]: mapWorkspaceRunDetail(childRun, childSession),
+      }));
+      selectedSessionIdRef.current = childSession.id;
+      setSelectedSessionId(childSession.id);
+      setSelectedRunId(childRun.id);
+
+      void getSharedWorkspaceSessions()
+        .then((sharedSessionsResult) => {
+          const refreshedSessions =
+            sharedSessionsResult.data?.items.map(mapSharedWorkspaceSession) ??
+            [];
+          setPersistedWorkspaceSessions(refreshedSessions);
+          setNextCursor(sharedSessionsResult.data?.nextCursor ?? null);
+          reconcilePersistedSharedSessions(refreshedSessions);
+        })
+        .catch(() => undefined);
+      void refetchWorkspaceRunDetail();
+      void refetchWorkspaceRunMessages();
+    } catch (error) {
+      setErrorData({
+        title: "Unable to branch run",
+        list: [error instanceof Error ? error.message : "Try again."],
+      });
+    }
+  }, [
+    branchWorkspaceRun,
+    getSharedWorkspaceSessions,
+    reconcilePersistedSharedSessions,
+    refetchWorkspaceRunDetail,
+    refetchWorkspaceRunMessages,
+    selectedPersistedRunSession,
+    selectedRunId,
+    selectedWorkspaceRun?.agentName,
+    setErrorData,
+    syncWorkspaceSessions,
+  ]);
+
+  const handleExportRun = useCallback(
+    async (format: "json" | "markdown" = "json") => {
+      if (!selectedRunId) {
+        return;
+      }
+
+      try {
+        const response = await exportWorkspaceRun({
+          runId: selectedRunId,
+          format,
+        });
+        const headers = response.headers as Record<string, unknown>;
+        const filename = getWorkspaceRunExportFilename(
+          selectedRunId,
+          format,
+          headers,
+        );
+        const blob =
+          response.data instanceof Blob
+            ? response.data
+            : new Blob([response.data], {
+                type:
+                  format === "markdown" ? "text/markdown" : "application/json",
+              });
+        const objectUrl = URL.createObjectURL(blob);
+        const link = document.createElement("a");
+        link.href = objectUrl;
+        link.download = filename;
+        link.style.display = "none";
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        URL.revokeObjectURL(objectUrl);
+      } catch (error) {
+        setErrorData({
+          title: "Unable to export run",
+          list: [error instanceof Error ? error.message : "Try again."],
+        });
+      }
+    },
+    [exportWorkspaceRun, selectedRunId, setErrorData],
+  );
+
+  const handleOpenRunMenu = useCallback(() => {
+    if (!selectedRunId || !selectedWorkspaceRun) {
+      return;
+    }
+
+    if (!selectedPersistedRunSession) {
+      return;
+    }
+
+    setDraftTitle(selectedWorkspaceRun.title);
+    setDraftPinned(selectedWorkspaceRun.display?.pinned === true);
+    setDraftScopeLocked(selectedWorkspaceRun.display?.scopeLocked === true);
+    setIsRunMenuOpen(true);
+  }, [selectedPersistedRunSession, selectedRunId, selectedWorkspaceRun]);
+
+  const patchSelectedRun = useCallback(
+    async (payload: {
+      title: string;
+      pinned: boolean;
+      scopeLocked: boolean;
+    }) => {
+      if (
+        !selectedRunId ||
+        !selectedWorkspaceRun ||
+        !selectedPersistedRunSession
+      ) {
+        return false;
+      }
+
+      const previousWorkspaceRunsById = workspaceRunsById;
+      const previousWorkspaceSessions = workspaceSessions;
+      const previousPersistedWorkspaceSessions = persistedWorkspaceSessions;
+      const previousSelectedSessionId = selectedSessionId;
+      const previousSelectedRunId = selectedRunId;
+      const optimisticTitle = payload.title.trim();
+      const optimisticStatus = selectedWorkspaceRun.status;
+
+      if (!optimisticTitle) {
+        return false;
+      }
+
+      const updateRunSession = (
+        session: WorkspaceSidebarSessionItem,
+      ): WorkspaceSidebarSessionItem =>
+        session.runId === selectedRunId
+          ? {
+              ...session,
+              title: optimisticTitle,
+              status: optimisticStatus,
+            }
+          : session;
+
+      setWorkspaceRunsById((currentRuns) => {
+        const previousRun = currentRuns[selectedRunId] ?? selectedWorkspaceRun;
+
+        return {
+          ...currentRuns,
+          [selectedRunId]: {
+            ...previousRun,
+            title: optimisticTitle,
+            display: {
+              ...previousRun.display,
+              pinned: payload.pinned,
+              scopeLocked: payload.scopeLocked,
+            },
+          },
+        };
+      });
+      setWorkspaceSessions((currentSessions) =>
+        currentSessions.map(updateRunSession),
+      );
+      setPersistedWorkspaceSessions((currentSessions) =>
+        currentSessions.map(updateRunSession),
+      );
+
+      try {
+        const response = await patchWorkspaceRun({
+          runId: selectedRunId,
+          title: optimisticTitle,
+          pinned: payload.pinned,
+          scopeLocked: payload.scopeLocked,
+        });
+        const responseSession: WorkspaceSidebarSessionItem = {
+          ...selectedPersistedRunSession,
+          title: response.title ?? optimisticTitle,
+          status: asRunStatus(response.status ?? optimisticStatus),
+          timeLabel: formatWorkspaceRunTimeLabel(
+            response.updatedAt ?? response.createdAt ?? undefined,
+          ),
+        };
+        const mappedResponseRun = mapWorkspaceRunDetail(
+          response,
+          responseSession,
+        );
+        const mergedResponseRun: AgentWorkspaceRun = {
+          ...mappedResponseRun,
+          title: responseSession.title,
+          display: {
+            ...mappedResponseRun.display,
+            pinned: mappedResponseRun.display?.pinned ?? payload.pinned,
+            scopeLocked:
+              mappedResponseRun.display?.scopeLocked ?? payload.scopeLocked,
+          },
+        };
+
+        setWorkspaceRunsById((currentRuns) => ({
+          ...currentRuns,
+          [response.id]: {
+            ...(currentRuns[response.id] ?? selectedWorkspaceRun),
+            ...mergedResponseRun,
+          },
+        }));
+        const mergeResponseSession = (
+          session: WorkspaceSidebarSessionItem,
+        ): WorkspaceSidebarSessionItem =>
+          session.runId === response.id
+            ? { ...session, ...responseSession }
+            : session;
+        setWorkspaceSessions((currentSessions) =>
+          currentSessions.map(mergeResponseSession),
+        );
+        setPersistedWorkspaceSessions((currentSessions) =>
+          currentSessions.map(mergeResponseSession),
+        );
+        setDraftTitle(responseSession.title);
+        setDraftPinned(mergedResponseRun.display?.pinned === true);
+        setDraftScopeLocked(mergedResponseRun.display?.scopeLocked === true);
+
+        await Promise.allSettled([
+          refetchWorkspaceRunDetail(),
+          getSharedWorkspaceSessions().then((sharedSessionsResult) => {
+            const refreshedSessions =
+              sharedSessionsResult.data?.items.map(mapSharedWorkspaceSession) ??
+              [];
+            setPersistedWorkspaceSessions(refreshedSessions);
+            setNextCursor(sharedSessionsResult.data?.nextCursor ?? null);
+            reconcilePersistedSharedSessions(refreshedSessions);
+          }),
+        ]);
+
+        return true;
+      } catch (error) {
+        setWorkspaceRunsById(previousWorkspaceRunsById);
+        setWorkspaceSessions(previousWorkspaceSessions);
+        setPersistedWorkspaceSessions(previousPersistedWorkspaceSessions);
+        setSelectedSessionId(previousSelectedSessionId);
+        setSelectedRunId(previousSelectedRunId);
+        setErrorData({
+          title: "Unable to update run",
+          list: [error instanceof Error ? error.message : "Try again."],
+        });
+        return false;
+      }
+    },
+    [
+      getSharedWorkspaceSessions,
+      patchWorkspaceRun,
+      reconcilePersistedSharedSessions,
+      refetchWorkspaceRunDetail,
+      selectedPersistedRunSession,
+      selectedRunId,
+      selectedSessionId,
+      selectedWorkspaceRun,
+      setErrorData,
+      persistedWorkspaceSessions,
+      workspaceRunsById,
+      workspaceSessions,
+    ],
+  );
+
+  const handleSaveRunMenu = useCallback(async () => {
+    const didUpdate = await patchSelectedRun({
+      title: draftTitle,
+      pinned: draftPinned,
+      scopeLocked: draftScopeLocked,
+    });
+
+    if (didUpdate) {
+      setIsRunMenuOpen(false);
+    }
+  }, [draftPinned, draftScopeLocked, draftTitle, patchSelectedRun]);
+
+  const handleTogglePinnedRun = useCallback(async () => {
+    const nextPinned = !draftPinned;
+    setDraftPinned(nextPinned);
+    const didUpdate = await patchSelectedRun({
+      title: draftTitle,
+      pinned: nextPinned,
+      scopeLocked: draftScopeLocked,
+    });
+
+    if (!didUpdate) {
+      setDraftPinned(!nextPinned);
+    }
+  }, [draftPinned, draftScopeLocked, draftTitle, patchSelectedRun]);
+
+  const handleToggleScopeLockRun = useCallback(async () => {
+    const nextScopeLocked = !draftScopeLocked;
+    setDraftScopeLocked(nextScopeLocked);
+    const didUpdate = await patchSelectedRun({
+      title: draftTitle,
+      pinned: draftPinned,
+      scopeLocked: nextScopeLocked,
+    });
+
+    if (!didUpdate) {
+      setDraftScopeLocked(!nextScopeLocked);
+    }
+  }, [draftPinned, draftScopeLocked, draftTitle, patchSelectedRun]);
+
   if (isLoading) {
     return (
       <div
@@ -1424,6 +2562,8 @@ export default function AgentWorkspacePage() {
   return (
     <div
       className="h-screen w-screen overflow-hidden"
+      data-workspace-run-stream-error={workspaceRunStreamState.errorMessage}
+      data-workspace-run-stream-status={workspaceRunStreamState.status}
       style={{ backgroundColor: theme.pageBg, color: theme.textPrimary }}
     >
       <div
@@ -1476,7 +2616,35 @@ export default function AgentWorkspacePage() {
           >
             <RunMainPanel
               run={selectedWorkspaceRun}
+              flowId={id}
+              runId={selectedRunIdForPrompt}
+              agentName={selectedAgentNameForPrompt}
+              availableAgents={availableAgentNames}
               isLoadingRun={!!selectedRunId && isWorkspaceRunDetailLoading}
+              messages={mainPanelData.messages.data}
+              isLoadingMessages={mainPanelData.messages.loading}
+              messagesError={mainPanelData.messages.error}
+              onRetryMessages={mainPanelData.messages.retry}
+              guardrailsData={mainPanelData.guardrails.data}
+              isLoadingGuardrails={mainPanelData.guardrails.loading}
+              guardrailsError={mainPanelData.guardrails.error}
+              onRetryGuardrails={mainPanelData.guardrails.retry}
+              evidenceData={mainPanelData.evidence.data}
+              isLoadingEvidence={mainPanelData.evidence.loading}
+              evidenceError={mainPanelData.evidence.error}
+              onRetryEvidence={mainPanelData.evidence.retry}
+              traceData={mainPanelData.trace.data}
+              isLoadingTrace={mainPanelData.trace.loading}
+              traceError={mainPanelData.trace.error}
+              onRetryTrace={mainPanelData.trace.retry}
+              memoryData={mainPanelData.memory.data}
+              isLoadingMemory={mainPanelData.memory.loading}
+              memoryError={mainPanelData.memory.error}
+              onRetryMemory={mainPanelData.memory.retry}
+              opsData={mainPanelData.ops.data}
+              isLoadingOps={mainPanelData.ops.loading}
+              opsError={mainPanelData.ops.error}
+              onRetryOps={mainPanelData.ops.retry}
               theme={theme}
               emptySessionTitle={selectedSession?.title}
               emptySessionAgentName={selectedSession?.agentName}
@@ -1485,6 +2653,13 @@ export default function AgentWorkspacePage() {
               traceHeight={traceHeight}
               onTraceHeightChange={setTraceHeight}
               onSubmitPrompt={handleSubmitPrompt}
+              onBranchRun={handleBranchRun}
+              onExportRun={handleExportRun}
+              onOpenRunMenu={handleOpenRunMenu}
+              isBranchingRun={isBranchingRun}
+              isExportingRun={isExportingRun}
+              isUpdatingRun={isUpdatingRun}
+              actionsDisabled={isWorkspaceRunDetailLoading}
             />
             <ResizeHandle
               ariaLabel="Resize inspector panel"
@@ -1502,6 +2677,106 @@ export default function AgentWorkspacePage() {
           </div>
         </div>
       </div>
+      {isRunMenuOpen && selectedRunId && selectedPersistedRunSession ? (
+        <div
+          className="fixed inset-0 z-[998] flex items-center justify-center bg-black/40 px-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="workspace-run-menu-title"
+          onClick={(event) => {
+            if (event.target === event.currentTarget) {
+              setIsRunMenuOpen(false);
+            }
+          }}
+        >
+          <div
+            className="w-full max-w-[360px] rounded-xl border p-4 shadow-xl"
+            style={{
+              backgroundColor: theme.surface,
+              borderColor: theme.panelBorder,
+              color: theme.textPrimary,
+            }}
+          >
+            <div className="flex items-center justify-between gap-3">
+              <h2
+                id="workspace-run-menu-title"
+                className="text-sm font-semibold"
+              >
+                Run actions
+              </h2>
+              <button
+                className="rounded-md px-2 py-1 text-xs"
+                style={{ color: theme.textSecondary }}
+                type="button"
+                onClick={() => setIsRunMenuOpen(false)}
+              >
+                Close
+              </button>
+            </div>
+            <label
+              className="mt-4 block text-xs font-medium"
+              style={{ color: theme.textSecondary }}
+              htmlFor="workspace-run-menu-title-input"
+            >
+              Rename run
+            </label>
+            <div className="mt-2 flex gap-2">
+              <input
+                id="workspace-run-menu-title-input"
+                className="min-w-0 flex-1 rounded-md border px-3 py-2 text-sm outline-none"
+                style={{
+                  backgroundColor: theme.pageBg,
+                  borderColor: theme.panelBorder,
+                  color: theme.textPrimary,
+                }}
+                value={draftTitle}
+                onChange={(event) => setDraftTitle(event.target.value)}
+              />
+              <button
+                className="rounded-md border px-3 py-2 text-xs font-medium"
+                style={{
+                  borderColor: theme.panelBorder,
+                  color: theme.textSecondary,
+                  backgroundColor: theme.surfaceMuted,
+                }}
+                type="button"
+                disabled={isUpdatingRun || !draftTitle.trim()}
+                onClick={() => void handleSaveRunMenu()}
+              >
+                Save
+              </button>
+            </div>
+            <div className="mt-4 grid gap-2">
+              <button
+                className="rounded-md border px-3 py-2 text-left text-sm"
+                style={{
+                  borderColor: theme.panelBorder,
+                  color: theme.textSecondary,
+                  backgroundColor: theme.pageBg,
+                }}
+                type="button"
+                disabled={isUpdatingRun}
+                onClick={() => void handleTogglePinnedRun()}
+              >
+                {draftPinned ? "Unpin run" : "Pin run"}
+              </button>
+              <button
+                className="rounded-md border px-3 py-2 text-left text-sm"
+                style={{
+                  borderColor: theme.panelBorder,
+                  color: theme.textSecondary,
+                  backgroundColor: theme.pageBg,
+                }}
+                type="button"
+                disabled={isUpdatingRun}
+                onClick={() => void handleToggleScopeLockRun()}
+              >
+                {draftScopeLocked ? "Unlock scope" : "Lock scope"}
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
       <div className="fixed bottom-4 left-4 z-[999]">
         <AlertDisplayArea />
       </div>

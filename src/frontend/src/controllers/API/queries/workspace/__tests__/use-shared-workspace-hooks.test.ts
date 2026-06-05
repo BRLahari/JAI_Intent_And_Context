@@ -3,6 +3,12 @@ const mockApiPost = jest.fn();
 const mockApiPatch = jest.fn();
 const mockApiDelete = jest.fn();
 const mockInvalidateQueries = jest.fn();
+const WORKSPACE_UUID_SCOPE_ID = "123e4567-e89b-42d3-a456-426614174000";
+const mockQuery = jest.fn(
+  (_key: unknown, fn: MockQueryFn, _options?: MockQueryOptions) => ({
+    refetch: fn,
+  }),
+);
 
 jest.mock("@/controllers/API/api", () => ({
   api: {
@@ -43,11 +49,7 @@ jest.mock("@/controllers/API/services/request-processor", () => ({
         },
       }),
     ),
-    query: jest.fn(
-      (_key: unknown, fn: MockQueryFn, _options?: MockQueryOptions) => ({
-        refetch: fn,
-      }),
-    ),
+    query: mockQuery,
     queryClient: {
       invalidateQueries: mockInvalidateQueries,
     },
@@ -55,9 +57,15 @@ jest.mock("@/controllers/API/services/request-processor", () => ({
 }));
 
 import { useDeleteSharedWorkspaceSession } from "../use-delete-shared-session";
+import { useGetWorkspaceEvidenceScopes } from "../use-get-evidence-scopes";
+import { useGetWorkspaceRunExport } from "../use-get-run-export";
+import { useGetWorkspaceRunMessages } from "../use-get-run-messages";
 import { useGetSharedWorkspaceSessions } from "../use-get-shared-sessions";
 import { usePatchRenameSharedWorkspaceSession } from "../use-patch-rename-shared-session";
+import { usePatchWorkspaceRun } from "../use-patch-run";
 import { usePostCreateSharedWorkspaceRun } from "../use-post-create-shared-run";
+import { usePostWorkspaceRunAttachment } from "../use-post-run-attachment";
+import { usePostWorkspaceRunBranch } from "../use-post-run-branch";
 import { usePostWorkspaceRunMessage } from "../use-post-run-message";
 
 describe("shared workspace hooks", () => {
@@ -97,6 +105,120 @@ describe("shared workspace hooks", () => {
     expect(result).toEqual(sessions);
   });
 
+  it("gets workspace evidence scopes with optional filters", async () => {
+    const scopes = {
+      items: [{ scope: "finance_curated", tenantId: "tenant-1", runCount: 3 }],
+    };
+    mockApiGet.mockResolvedValue({ data: scopes });
+
+    const query = useGetWorkspaceEvidenceScopes({
+      flowId: "flow-1",
+      tenantId: "tenant-1",
+    });
+    const result = await query.refetch();
+
+    expect(mockQuery).toHaveBeenCalledWith(
+      ["useGetWorkspaceEvidenceScopes", "flow-1", "tenant-1"],
+      expect.any(Function),
+      expect.objectContaining({
+        enabled: true,
+        refetchOnWindowFocus: false,
+      }),
+    );
+    expect(mockApiGet).toHaveBeenCalledWith(
+      "/api/v1/workspace/evidence-scopes",
+      {
+        params: {
+          flow_id: "flow-1",
+          tenant_id: "tenant-1",
+        },
+      },
+    );
+    expect(result).toEqual(scopes);
+  });
+
+  it("gets workspace run messages with pagination params", async () => {
+    const messages = {
+      items: [
+        {
+          id: "message-1",
+          sessionId: "session-1",
+          timestamp: "2026-01-03T12:00:00Z",
+          actor: "user",
+          sender: "User",
+          senderName: "User",
+          text: "Follow up",
+          files: [],
+          error: false,
+          edit: false,
+          category: "message",
+          contentBlocks: [],
+        },
+      ],
+      nextCursor: null,
+    };
+    mockApiGet.mockResolvedValue({ data: messages });
+
+    const query = useGetWorkspaceRunMessages({
+      runId: "run-1",
+      limit: 25,
+      cursor: "cursor-1",
+      order_by: "timestamp",
+    });
+    const result = await query.refetch();
+
+    expect(mockQuery).toHaveBeenCalledWith(
+      ["useGetWorkspaceRunMessages", "run-1", 25, "cursor-1", "timestamp"],
+      expect.any(Function),
+      expect.objectContaining({
+        enabled: true,
+        refetchOnWindowFocus: false,
+      }),
+    );
+    expect(mockApiGet).toHaveBeenCalledWith(
+      "/api/v1/workspace/runs/run-1/messages",
+      {
+        params: {
+          limit: 25,
+          cursor: "cursor-1",
+          order_by: "timestamp",
+        },
+      },
+    );
+    expect(result).toEqual(messages);
+  });
+
+  it("keeps workspace run messages disabled when run id or options disable it", () => {
+    useGetWorkspaceRunMessages({
+      runId: undefined,
+      limit: 10,
+      cursor: null,
+      order_by: "timestamp",
+    });
+
+    expect(mockQuery).toHaveBeenLastCalledWith(
+      ["useGetWorkspaceRunMessages", undefined, 10, null, "timestamp"],
+      expect.any(Function),
+      expect.objectContaining({
+        enabled: false,
+        refetchOnWindowFocus: false,
+      }),
+    );
+    expect(mockApiGet).not.toHaveBeenCalled();
+
+    useGetWorkspaceRunMessages({ runId: "run-1" }, { enabled: false });
+
+    expect(mockQuery).toHaveBeenLastCalledWith(
+      ["useGetWorkspaceRunMessages", "run-1", undefined, undefined, undefined],
+      expect.any(Function),
+      expect.objectContaining({
+        enabled: false,
+        refetchOnWindowFocus: false,
+      }),
+    );
+    expect(mockApiGet).not.toHaveBeenCalled();
+  });
+
   it("posts shared workspace run creation to the source flow", async () => {
     const createdRun = {
       id: "run-1",
@@ -132,7 +254,153 @@ describe("shared workspace hooks", () => {
     expect(result).toEqual(createdRun);
   });
 
-  it("posts workspace run messages with only supported message fields", async () => {
+  it("branches a workspace run with only supported branch fields", async () => {
+    const branchedRun = {
+      id: "child-run-1",
+      flowId: "flow-1",
+      sessionId: "session-2",
+      status: "PENDING",
+      title: "Investigate branch",
+      tenantId: "tenant-1",
+      environment: "STAGING · us-west-2",
+      scope: "workspace_ro",
+      parentRunId: "run-1",
+      createdAt: "2026-01-03T12:10:00Z",
+      updatedAt: "2026-01-03T12:10:00Z",
+      display: { statusText: "PENDING" },
+      runDisplayId: "run · child",
+      agentName: "branch_agent",
+      agentPath: "branch_agent → responder",
+      tenant: "tenant: finance",
+      initiatedBy: "api-user@example.com",
+    };
+    mockApiPost.mockResolvedValue({ data: branchedRun });
+
+    const mutation = usePostWorkspaceRunBranch();
+    const result = await mutation.mutate({
+      runId: "run-1",
+      title: "Investigate branch",
+      fromMessageId: "message-1",
+      copyEvidenceScope: true,
+      copyMemoryScope: false,
+      copyToolChoices: true,
+      initialMessage: "Continue from here",
+    });
+
+    expect(mockApiPost).toHaveBeenCalledWith(
+      "/api/v1/workspace/runs/run-1/branch",
+      {
+        title: "Investigate branch",
+        fromMessageId: "message-1",
+        copyEvidenceScope: true,
+        copyMemoryScope: false,
+        copyToolChoices: true,
+        initialMessage: "Continue from here",
+      },
+    );
+    expect(mockApiPost.mock.calls[0][1]).not.toHaveProperty("runId");
+    expect(mockApiPost.mock.calls[0][1]).not.toHaveProperty("selectedAgent");
+    expect(mockApiPost.mock.calls[0][1]).not.toHaveProperty("evidenceScope");
+    expect(mockApiPost.mock.calls[0][1]).not.toHaveProperty("memoryScope");
+    expect(mockInvalidateQueries).toHaveBeenCalledWith({
+      queryKey: ["useGetWorkspaceRunDetail", "run-1"],
+    });
+    expect(mockInvalidateQueries).toHaveBeenCalledWith({
+      queryKey: ["useGetWorkspaceRunMessages", "run-1"],
+    });
+    expect(mockInvalidateQueries).toHaveBeenCalledWith({
+      queryKey: ["useGetWorkspaceRunDetail", "child-run-1"],
+    });
+    expect(mockInvalidateQueries).toHaveBeenCalledWith({
+      queryKey: ["useGetWorkspaceRunMessages", "child-run-1"],
+    });
+    expect(mockInvalidateQueries).toHaveBeenCalledWith({
+      queryKey: ["useGetSharedWorkspaceSessions"],
+    });
+    expect(result).toEqual(branchedRun);
+    expect(result).not.toHaveProperty("stages");
+    expect(result).not.toHaveProperty("events");
+    expect(result).not.toHaveProperty("metrics");
+  });
+
+  it("downloads workspace run exports as blobs with response headers", async () => {
+    const blob = new Blob(["# Run export"], { type: "text/markdown" });
+    const headers = { "content-disposition": "attachment; filename=run.md" };
+    mockApiGet.mockResolvedValue({ data: blob, headers });
+
+    const mutation = useGetWorkspaceRunExport();
+    const result = await mutation.mutate({
+      runId: "run-1",
+      format: "markdown",
+    });
+
+    expect(mockApiGet).toHaveBeenCalledWith(
+      "/api/v1/workspace/runs/run-1/export",
+      {
+        params: { format: "markdown" },
+        responseType: "blob",
+      },
+    );
+    expect(result).toEqual({ data: blob, headers });
+  });
+
+  it("patches workspace runs with only supported run update fields", async () => {
+    const patchedRun = {
+      id: "run-1",
+      flowId: "flow-1",
+      sessionId: "session-1",
+      status: "FAILED",
+      title: "Renamed run",
+      tenantId: "tenant-1",
+      environment: "PROD · us-east-1",
+      scope: "workspace_rw",
+      parentRunId: null,
+      createdAt: "2026-01-03T12:00:00Z",
+      updatedAt: "2026-01-03T12:15:00Z",
+      display: { statusText: "FAILED" },
+      runDisplayId: "run · patched",
+      agentName: "patched_agent",
+      agentPath: "patched_agent → reviewer",
+      tenant: "tenant: legal",
+      initiatedBy: "reviewer@example.com",
+    };
+    mockApiPatch.mockResolvedValue({ data: patchedRun });
+
+    const mutation = usePatchWorkspaceRun();
+    const result = await mutation.mutate({
+      runId: "run-1",
+      title: "Renamed run",
+      scopeLocked: true,
+      pinned: true,
+      metadata: { priority: "high" },
+    });
+
+    expect(mockApiPatch).toHaveBeenCalledWith("/api/v1/workspace/runs/run-1", {
+      title: "Renamed run",
+      scopeLocked: true,
+      pinned: true,
+      metadata: { priority: "high" },
+    });
+    expect(mockApiPatch.mock.calls[0][1]).not.toHaveProperty("runId");
+    expect(mockApiPatch.mock.calls[0][1]).not.toHaveProperty("selectedAgent");
+    expect(mockApiPatch.mock.calls[0][1]).not.toHaveProperty("evidenceScope");
+    expect(mockApiPatch.mock.calls[0][1]).not.toHaveProperty("memoryScope");
+    expect(mockInvalidateQueries).toHaveBeenCalledWith({
+      queryKey: ["useGetWorkspaceRunDetail", "run-1"],
+    });
+    expect(mockInvalidateQueries).toHaveBeenCalledWith({
+      queryKey: ["useGetWorkspaceRunMessages", "run-1"],
+    });
+    expect(mockInvalidateQueries).toHaveBeenCalledWith({
+      queryKey: ["useGetSharedWorkspaceSessions"],
+    });
+    expect(result).toEqual(patchedRun);
+    expect(result).not.toHaveProperty("metadataJson");
+    expect(result).not.toHaveProperty("stages");
+    expect(result).not.toHaveProperty("events");
+  });
+
+  it("includes agentName in workspace run messages when provided", async () => {
     const createdMessage = {
       id: "message-1",
       sessionId: "session-1",
@@ -154,14 +422,116 @@ describe("shared workspace hooks", () => {
     const result = await mutation.mutate({
       runId: "run-1",
       text: "Follow up",
-      files: [],
+      files: ["attachment-1"],
+      evidenceScopeId: WORKSPACE_UUID_SCOPE_ID,
+      agentName: "legal_agent",
     });
 
     expect(mockApiPost).toHaveBeenCalledWith(
       "/api/v1/workspace/runs/run-1/messages",
-      { text: "Follow up" },
+      {
+        text: "Follow up",
+        files: ["attachment-1"],
+        evidenceScopeId: WORKSPACE_UUID_SCOPE_ID,
+        agentName: "legal_agent",
+      },
     );
     expect(result).toEqual(createdMessage);
+  });
+
+  it("omits agent name from workspace run messages when no agent is selected", async () => {
+    mockApiPost.mockResolvedValue({
+      data: {
+        id: "message-2",
+        sessionId: "session-1",
+        timestamp: "2026-01-03T12:05:00Z",
+        sender: "User",
+        senderName: "User",
+        text: "Follow up without agent",
+        files: [],
+        error: false,
+        edit: false,
+        category: "message",
+        contentBlocks: [],
+      },
+    });
+
+    const mutation = usePostWorkspaceRunMessage();
+    await mutation.mutate({
+      runId: "run-1",
+      text: "Follow up without agent",
+    });
+
+    expect(mockApiPost).toHaveBeenCalledWith(
+      "/api/v1/workspace/runs/run-1/messages",
+      {
+        text: "Follow up without agent",
+      },
+    );
+  });
+
+  it("posts workspace run attachments as FormData using the file field", async () => {
+    const createdAttachment = {
+      id: "attachment-1",
+      filename: "receipt.pdf",
+      mimeType: "application/pdf",
+      sizeBytes: 9,
+      createdAt: "2026-01-03T12:00:00Z",
+    };
+    const file = new File(["pdf-bytes"], "receipt.pdf", {
+      type: "application/pdf",
+    });
+    mockApiPost.mockResolvedValue({ data: createdAttachment });
+
+    const mutation = usePostWorkspaceRunAttachment();
+    const result = await mutation.mutate({
+      runId: "run-1",
+      file,
+      purpose: "receipt",
+      evidenceScopeId: WORKSPACE_UUID_SCOPE_ID,
+    });
+
+    expect(mockApiPost).toHaveBeenCalledWith(
+      "/api/v1/workspace/runs/run-1/attachments",
+      expect.any(FormData),
+    );
+
+    const formData = mockApiPost.mock.calls[0][1] as FormData;
+    expect(formData.get("file")).toBe(file);
+    expect(formData.get("purpose")).toBe("receipt");
+    expect(formData.get("evidence_scope_id")).toBe(WORKSPACE_UUID_SCOPE_ID);
+    expect(formData.get("evidenceScopeId")).toBeNull();
+    expect(mockInvalidateQueries).toHaveBeenCalledWith({
+      queryKey: ["useGetWorkspaceRunDetail", "run-1"],
+    });
+    expect(mockInvalidateQueries).toHaveBeenCalledWith({
+      queryKey: ["useGetWorkspaceRunMessages", "run-1"],
+    });
+    expect(result).toEqual(createdAttachment);
+  });
+
+  it("does not append evidence_scope_id for non-UUID attachment scope values", async () => {
+    const createdAttachment = {
+      id: "attachment-2",
+      filename: "notes.txt",
+      mimeType: "text/plain",
+      sizeBytes: 5,
+      createdAt: "2026-01-03T12:00:00Z",
+    };
+    const file = new File(["notes"], "notes.txt", { type: "text/plain" });
+    mockApiPost.mockResolvedValue({ data: createdAttachment });
+
+    const mutation = usePostWorkspaceRunAttachment();
+    await mutation.mutate({
+      runId: "run-2",
+      file,
+      evidenceScopeId: "finance_curated",
+    });
+
+    const formData = mockApiPost.mock.calls[0][1] as FormData;
+    expect(formData.get("file")).toBe(file);
+    expect(formData.get("evidence_scope_id")).toBeNull();
+    expect(formData.get("evidenceScopeId")).toBeNull();
   });
 
   it("patches shared workspace session names on the source flow", async () => {

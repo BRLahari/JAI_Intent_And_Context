@@ -27,7 +27,8 @@ The top bar controls run and execution context for the workspace content area, n
 - `npm install --no-fund` ⚠️ failed due to npm registry access policy (`403 Forbidden` in this environment).
 - `npm run lint` ⚠️ failed due pre-existing repository-wide Biome issues unrelated to this change.
 - `npm run type-check` ⚠️ failed due pre-existing repository-wide TypeScript issues unrelated to this change.
-- `npm run test -- src/pages/AgentWorkspacePage/__tests__/index.test.tsx` ✅ passed.
+- `npm run test -- src/pages/AgentWorkspacePage/__tests__/workspace-layout.test.tsx src/pages/AgentWorkspacePage/__tests__/index.test.tsx src/pages/AgentWorkspacePage/__tests__/conversation-components.test.tsx` ✅ passed.
+- `npm run test -- src/controllers/API/queries/workspace/__tests__/use-shared-workspace-hooks.test.ts src/pages/AgentWorkspacePage/components/RunHeader.test.tsx` ✅ passed.
 - `npm run build` ✅ passed.
 
 
@@ -181,6 +182,11 @@ Deleting Default Session keeps the stable Default Session row locally in both mo
 - `RunHeader` was compacted to a tighter height (`48px`) with preserved actions (Branch, Export, menu).
 - `WorkspaceTabs` has been reconnected in `RunMainPanel` directly below `RunHeader`, and the layout no longer introduces any extra empty separator row between header/tabs/content.
 
+### RunHeader action availability
+- `RunHeader` actions are available only when the selected sidebar item is backed by a persisted workspace run (`runId` exists and the session is not a local shell). Local prompt-ready shells do not expose Branch, Export, or More-menu mutations because there is no run-scoped backend resource to mutate or export yet.
+- While the selected persisted run detail is loading, or while Branch, Export, or PATCH mutations are in flight, the header action buttons are disabled to prevent overlapping run-scoped mutations.
+- The Branch action calls `POST /api/v1/workspace/runs/{run_id}/branch`; Export calls `GET /api/v1/workspace/runs/{run_id}/export`; More-menu edits call `PATCH /api/v1/workspace/runs/{run_id}`.
+
 ### Unwanted bar root cause and fix
 - The visual noise came from stacked header/tabs density and spacing, not a separate functional row.
 - The fix was an incremental compaction and overflow cleanup:
@@ -200,8 +206,39 @@ Deleting Default Session keeps the stable Default Session row locally in both mo
 - Clicking tabs in either main or inspector updates the same state source.
 
 ### Main panel tab content
-- `overview` renders `ConversationThread`.
-- `guardrails`, `evidence`, `trace`, `memory`, and `ops` render placeholder panels until dedicated center-panel content is implemented.
+- `overview` renders the data-backed conversation panel through `ConversationThread`, populated from the run message list.
+- `guardrails` renders a data-backed RunMainPanel tab with guardrail summary, checks, and events from the run guardrails query.
+- `evidence` renders a data-backed RunMainPanel tab with evidence summary, source rows, confidence, and freshness from the run evidence query.
+- `trace` renders a data-backed RunMainPanel tab with trace summary timeline, lanes, segments, raw event count, and retry groups from the trace summary/detail queries. This main `Trace` tab is separate from the bottom `TraceConsoleBar` debug drawer: the tab is primary center-panel run content, while `TraceConsoleBar` remains the collapsible bottom console for timeline/raw/guardrail/retry debugging views.
+- `memory` renders a data-backed RunMainPanel tab with memory ledger rows from the run memory query.
+- `ops` renders a data-backed RunMainPanel tab with metrics, eval results, signals, latency samples, and regression-watch data from the run ops query.
+- The RunMainPanel tabs are no longer placeholders; empty states now mean the backing endpoint returned no records for that run, not that center-panel content is unimplemented.
+
+### RunMainPanel child-page equivalent: tab data contracts
+- The local RunMainPanel documentation source of truth is this `Main panel tab content` section. It supersedes earlier placeholder language and should be treated as the RunMainPanel Confluence child-page equivalent until a separate published child page exists.
+- Every non-overview tab is backed by a run-scoped hook and endpoint, enabled only for the active tab and selected `runId`: guardrails, evidence, trace summary/detail, memory, and ops.
+- The Trace main tab and `TraceConsoleBar` share trace-domain concepts but have different layout responsibilities. The main tab summarizes run trace data in the center panel; the bottom console is a collapsible debug drawer and should not be described as the primary Trace tab.
+
+### Agent Workspace run stream state ownership
+- `AgentWorkspacePage` is the state owner for workspace run selection and layout state. It owns the active `runId`, the selected sidebar session, `workspaceRunsById`, `activeTab`, sidebar width, inspector width, trace console height, and the stream reducer integration that consumes run SSE events.
+- `AgentWorkspacePage` keeps `activeTab` controlled and passes the same `activeTab`/`onTabChange` pair into `RunMainPanel` and `RunInspectorPanel`. Stream events must not take ownership of, reset, or infer the active main/inspector tab.
+- The stream hook accepts both named SSE frames (for example `event: run.status.updated`) and default `message` frames whose JSON envelope carries a canonical `type`, `event`, or `eventType`; both paths enter the same reducer so backend transport formatting does not split state ownership.
+- The stream reducer is intentionally limited to canonicalizing SSE events into display-state deltas and refetch signals. It may update run/session display state, append complete streamed messages, append deduplicated display-safe trace events, and request invalidation/refetch of run-scoped queries.
+- The stream reducer must not own `traceCollapsed` or `traceHeight`. `traceCollapsed` remains local UI state inside `RunMainPanel`; `traceHeight` remains page-owned resizable UI state persisted through the page's resizable-panel storage. Stream-fed trace changes must preserve both values.
+- Unknown, malformed, or stale events are ignored by the page integration. A stale event is an event with a `runId` different from the currently selected `runId`; the reducer can parse it, but the page must not let it mutate the active workspace view.
+
+#### Canonical reducer event groups
+
+| Group | Canonical event names | High-level effect |
+| --- | --- | --- |
+| Run status/stage | `run.created`, `run.status.updated`, `run.stage.updated`, `run.completed`, `run.failed` | Refetch run detail. Status-bearing events also update `workspaceRunsById[runId].status` and the matching sidebar session status; terminal shorthand events map to `COMPLETED` or `FAILED` when no explicit status is present. |
+| Messages | `message.created` | Append a complete streamed message to the run message query cache when the payload includes the full display message shape, then invalidate/refetch the run message list so the persisted transcript remains authoritative. |
+| Trace | `trace.event.created` | Append a deduplicated display-safe trace event to `workspaceRunsById[runId].traceEvents`, then invalidate/refetch trace detail and trace summary queries. This updates trace content only; it does not collapse, expand, or resize the trace console. |
+| Guardrails | `guardrail.check.updated` | Invalidate/refetch guardrail query data and run detail so guardrail summaries, checks, and any top-bar/header display derived from run detail stay current. |
+| Approvals | `approval.created`, `approval.resolved` | Invalidate/refetch run detail so approval cards, blocked-state display, and derived status/stage fields refresh from the server-authoritative aggregate. |
+| Memory | `memory.entry.created` | Invalidate/refetch the run memory query so the memory ledger reflects newly written or rollback entries. |
+| Ops | `ops.metric.updated` | Invalidate/refetch the run ops query so metrics, eval results, signals, latency samples, and regression-watch display refresh together. |
+| Session lifecycle | `session.promoted`, `session.renamed`, `session.deleted`, `session.archived` | Reconcile a complete streamed session into the sidebar when present, remove deleted/archived sessions from display, and refetch the shared session list as the server-authoritative sidebar source. |
 
 ### Tests added
 - Added `src/frontend/src/pages/AgentWorkspacePage/__tests__/workspace-layout.test.tsx` to cover:
@@ -241,13 +278,12 @@ Deleting Default Session keeps the stable Default Session row locally in both mo
   - `tool-choice-layout-main`
   - `tool-choice-layout-compact`
 
-### Result card mock-data strategy
-- Added optional `mockResult` on `AgentWorkspaceRun` for UI-only result rendering.
-- Added static mock payload in `constants.ts` (headline, summary, insight, and Q2/Q3 comparison rows).
-- Added a new analyzed/result section in `ConversationThread`:
-  - short analysis narrative,
-  - simple CSS-only comparison bars (no chart library),
-  - no backend calls.
+### Conversation transcript data strategy
+- `ConversationThread` is driven by `GET /api/v1/workspace/runs/{run_id}/messages`.
+- `WorkspaceRunMessageListResponse.items` is the chat timeline source of truth.
+- Event-derived updates may remain optimistic/transient until the messages query refetches.
+- `run.events` are for audit/trace/debug, not the primary chat transcript.
+- Empty messages can display planning/context cards from `run.plan` and `run.toolChoices`.
 
 ### Prompt composer layout
 - `WorkspacePromptInput` now uses a centered inner wrapper matching conversation max-width (`max-w-[760px]`).
@@ -255,13 +291,59 @@ Deleting Default Session keeps the stable Default Session row locally in both mo
 - Textarea uses 14px typography (`text-sm`).
 - Chip/button row includes overflow fallback (`overflow-x-auto`) to avoid layout breaks on narrow widths.
 
+### Prompt composer submit contract
+
+`WorkspacePromptInput` submits a structured composer payload to the page controller:
+
+```ts
+type WorkspacePromptSubmitPayload = {
+  text: string;
+  files: string[];
+  evidenceScopeId?: string | null;
+  agentName?: string | null;
+};
+```
+
+Follow-up messages for an existing run send this structured payload to `POST /api/v1/workspace/runs/{runId}/messages`. The follow-up body includes:
+
+- `text` — trimmed composer text.
+- `files` — uploaded attachment ids or file references selected in the composer. Internally, the composer keeps richer pending-file chip metadata for display/removal, but the structured submit payload exposes only the ids/references that the run-message API accepts.
+- `evidenceScopeId` — the selected evidence scope, when one is selected.
+- `agentName` — the selected agent name, when one is selected.
+
+First prompt promotion is different because no `runId` exists yet. The page promotes the local session by calling create-run and currently sends only:
+
+- `sessionId`;
+- `title`;
+- `initialMessage`.
+
+`evidenceScopeId` and `agentName` are not sent with create-run until backend schema support is added. `files` are also not sent with create-run today, because attachments require an existing `runId`.
+
+#### Attach behavior
+
+- **Attach** is disabled before a `runId` exists, including local session shells that have not completed first prompt promotion.
+- Attachment uploads use `multipart/form-data` with the upload part in multipart field `file`.
+- Successful uploads are added to the composer as removable chips so the user can review or remove them before sending the follow-up message. Removing a chip only removes that id from the pending composer payload; it does not delete the already-uploaded attachment record.
+
+#### Evidence Scope behavior
+
+- The Evidence Scope selector is UI state before the first run is created.
+- The selected `evidenceScopeId` is included in follow-up message payloads after a `runId` exists.
+- The selected `evidenceScopeId` is not included in create-run payloads until backend schema support is added.
+
+#### Agent behavior
+
+- The Agent selector is populated from the current run agent plus `availableAgents`, with duplicate names collapsed for display.
+- The selected `agentName` is included in follow-up message payloads only.
+- The selected `agentName` is not included in create-run payloads until backend schema support is added.
+
 ### Vertical layout stability (`RunMainPanel`)
 - Prompt container and trace console heights are now explicitly `shrink-0` to preserve bottom visibility.
 - `ConversationThread` remains the scrollable area in the `min-h-0` flex column chain.
 
 ### Tests added
 - Added `src/frontend/src/pages/AgentWorkspacePage/__tests__/conversation-components.test.tsx` covering:
-  - ConversationThread core message rendering, planning cards, result section, centered wrapper,
+  - ConversationThread core message rendering, planning/context fallback cards, centered wrapper,
   - StepListCard status markers and long labels,
   - ToolChoiceCard compact/non-compact layout modes + selected summary/score rendering,
   - WorkspacePromptInput controls, typing, shortcut submit, callbacks, centered wrapper.
@@ -279,6 +361,12 @@ Deleting Default Session keeps the stable Default Session row locally in both mo
 - Tabs and stats now each have horizontal overflow fallback (`overflow-x-auto`) to preserve one-line readability instead of wrapping/compressing text.
 - Collapse/expand control remains in place and unchanged in behavior.
 - Trace tab fallback behavior remains unchanged when `run.trace.tabs` is empty.
+
+#### TraceConsoleBar child-page equivalent: stream-fed trace updates
+- The local `TraceConsoleBar` documentation source of truth is this subsection plus the `Trace Console structure and tab behavior` and `Trace Console height and overflow strategy` sections. It should be treated as the TraceConsoleBar Confluence child-page equivalent until a separate published child page exists.
+- `TraceConsoleBar` receives trace content from page-owned run state and run-scoped trace queries. Stream events feed it indirectly through the reducer's `trace.event.created` handling and trace query invalidation/refetch; the bar does not subscribe to SSE or own stream parsing itself.
+- Collapse and resize are UI concerns, not stream data concerns. Stream-fed trace updates must preserve the current collapsed/expanded state and the current persisted trace height so new trace rows can arrive without changing the user's console layout.
+- The bottom console remains a collapsible debugging drawer for timeline/raw/guardrail/retry views. It is not the primary center-panel Trace tab, and stream updates should not move focus or change the page's controlled main tab.
 
 ### Trace Console height and overflow strategy
 - Replaced fixed `41/162` assumptions at the main panel level with clearer compact/expanded sizing:
@@ -512,6 +600,79 @@ type WorkspaceRunSummary = {
 
 New runs start as `PENDING` and return only the sanitized summary fields above. They receive the provided sanitized `sessionId` during first-message promotion, or a generated `workspace-run-{run_id}` session id when older clients omit `sessionId`.
 
+#### `POST /api/v1/workspace/runs/{run_id}/branch`
+
+**RunMainPanel branch action child-page equivalent:** `RunMainPanel` exposes `onBranchRun` and receives loading/disabled state from `AgentWorkspacePage`; it never calls workspace APIs directly. `RunHeader` renders the button only when `RunMainPanel` has a persisted run, so local shells without a `runId` do not expose Branch.
+
+Creates a child workspace run from a persisted source run owned by the current active user.
+
+**Request**
+
+- Authentication: required; caller must resolve through the current active user dependency.
+- Path parameters:
+  - `run_id: UUID` — persisted source workspace run identifier.
+- Body:
+
+```ts
+type WorkspaceRunBranchCreate = {
+  title?: string; // default "Untitled run", 1..255 chars
+  fromMessageId?: string | null; // UUID branch boundary message
+  copyEvidenceScope?: boolean; // default false
+  copyMemoryScope?: boolean; // default false
+  copyToolChoices?: boolean; // default false
+  initialMessage?: string | null; // max 10,000 chars
+};
+```
+
+The frontend Branch action currently sends a generated title (`Branch of {source session title}`) and enables evidence, memory, and tool-choice copying. The backend also accepts snake_case aliases from `WorkspaceRunBranchCreate` (`from_message_id`, `copy_evidence_scope`, `copy_memory_scope`, `copy_tool_choices`, and `initial_message`).
+
+**Success behavior**
+
+- The response returns the child `WorkspaceRunSummary` with `parentRunId` pointing at the source run and a `PENDING` child status.
+- The frontend creates or upserts a sidebar session for the child run immediately, adds the child run summary to the local run-detail map, selects the child session, and sets the selected `runId` to the child run id. Subsequent run-detail refetches for that same id are still merged when their UI-visible signature changes.
+- After inserting and selecting the child, the branch mutation invalidates source and child run-detail/message queries plus shared sessions. `AgentWorkspacePage` also refreshes shared sessions and keeps the child summary in the local run map so the selected child renders immediately while React Query repopulates detail/message cache.
+- The source run is not mutated by the UI; the backend is responsible for source/child audit events and optional evidence, memory, and tool-choice copy behavior.
+
+**Responses**
+
+- `200 OK`: returns `WorkspaceRunSummary` for the child run.
+- `404 Not Found`: returned when the source run does not exist or is not authorized for the current user.
+- `422 Unprocessable Entity`: returned by FastAPI/Pydantic path/body validation.
+
+#### `GET /api/v1/workspace/runs/{run_id}/export`
+
+**RunMainPanel export action child-page equivalent:** `RunMainPanel` exposes `onExportRun` and passes export loading state down to `RunHeader`; export orchestration and browser download creation stay in `AgentWorkspacePage`, not in presentational header code.
+
+Exports one persisted workspace run owned by the current active user. Export is a download-only action in the workspace UI and does not create, select, rename, pin, lock, or otherwise mutate workspace client state.
+
+**Request**
+
+- Authentication: required; caller must resolve through the current active user dependency.
+- Path parameters:
+  - `run_id: UUID` — workspace run identifier.
+- Query parameters:
+
+| Name | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `format` | `json` or `markdown` | `json` | Selects a structured JSON export or Markdown download. |
+| `include_trace` | boolean | `false` | Includes sanitized trace data only when server-side export policy permits it. |
+| `include_evidence` | boolean | `true` | Includes sanitized evidence only when server-side export policy permits it. |
+| `include_memory` | boolean | `false` | Includes sanitized memory only when requested and policy permits it. |
+| `include_ops` | boolean | `true` | Includes sanitized ops metrics only when server-side export policy permits it. |
+
+**Download behavior**
+
+- JSON export responses are downloaded as `application/json` using the server response body.
+- Markdown export responses are downloaded as `text/markdown`; the backend may return a `Content-Disposition` filename such as `workspace-run-{run_id}.md`.
+- If no server filename is provided, the frontend derives a stable filename from the run id and requested format.
+- Successful downloads do not invalidate, refetch, insert, select, or mutate workspace sessions, run detail, messages, tabs, shared-session state, or local shell state. Failures only show the workspace error banner.
+
+**Responses**
+
+- `200 OK`: returns a `WorkspaceRunExport` JSON object for `format=json` or a Markdown `Response` for `format=markdown`.
+- `404 Not Found`: returned when the run does not exist or is not authorized for the current user.
+- `422 Unprocessable Entity`: returned by FastAPI/Pydantic validation, including unsupported formats.
+
 #### `PATCH /api/v1/workspace/runs/{run_id}`
 
 Updates safe display-level fields for one workspace run owned by the current active user.
@@ -552,6 +713,16 @@ Forbidden immutable fields include run identity, ownership, tenancy, execution s
 - `422 Unprocessable Entity`: returned by FastAPI/Pydantic path/body validation, including attempts to send forbidden immutable fields as unknown top-level body fields.
 
 The patch response preserves the sensitive-data boundary: it does not expose raw secrets, prompts, hidden reasoning, credentials, raw tool payloads, or arbitrary raw metadata payloads.
+
+**RunHeader child-page equivalent: actions and More-menu behavior**
+
+- `RunHeader` is presentational: it receives `onBranchRun`, `onExportRun`, `onOpenRunMenu`, `isBranchingRun`, `isExportingRun`, `isUpdatingRun`, and `actionsDisabled` from `RunMainPanel`/`AgentWorkspacePage`, and it does not import or call API hooks.
+- Branch, Export, and More buttons have explicit accessible labels and are disabled while another run action is pending so duplicate branch/export/update requests cannot be started from the header.
+- The More menu is available only for the selected persisted run. Opening it seeds draft state from the selected run title, `display.pinned`, and `display.scopeLocked`.
+- Saving the menu renames the run title through `PATCH /api/v1/workspace/runs/{run_id}` with `title`, `pinned`, and `scopeLocked`. Pin/unpin and scope lock/unlock controls call the same patch route immediately with the toggled flag plus the current title and companion flag.
+- The UI applies an optimistic update to the selected run detail and both in-memory sidebar session lists before awaiting the backend response. The optimistic update changes the visible title and selected run display flags (`pinned`, `scopeLocked`) without altering immutable run identity, status, tenant, scope, timestamps, or session ids.
+- On success, the UI merges the returned `WorkspaceRunSummary`, refreshes draft fields from the response, refetches the selected run detail, and refetches shared sessions so server ordering/display state wins.
+- On failure, the UI rolls back the run-detail map, workspace session list, persisted session list, selected session id, and selected run id to the pre-mutation snapshot, restores the toggled draft control when applicable, and shows an "Unable to update run" error.
 
 #### `GET /api/v1/workspace/runs/{run_id}`
 
@@ -675,7 +846,7 @@ Returns cursor-paginated conversation messages for one workspace run that belong
 - Path parameters:
   - `run_id: UUID` — workspace run identifier.
 - Query parameters:
-  - `orderBy: "timestamp" | null` — optional ordering field. `timestamp` is the only supported value; omitted/null defaults to timestamp ordering.
+  - `order_by: "timestamp" | null` — optional ordering field. `timestamp` is the only supported value; omitted/null defaults to timestamp ordering. Frontend clients must send the snake_case query key.
   - `limit: number` — optional page size, default `50`, minimum `1`, maximum `100` at the route layer. The service also caps direct callers at `100`.
   - `cursor: string | null` — optional opaque message cursor from the previous page. Cursors encode the last returned message timestamp and ID and must be treated as opaque by clients.
 
@@ -684,7 +855,7 @@ Returns cursor-paginated conversation messages for one workspace run that belong
 - `200 OK`: returns `WorkspaceRunMessageListResponse`. Runs without a workspace `sessionId` return an empty page.
 - `400 Bad Request`: returned when `cursor` cannot be decoded as a valid message cursor. The service detail is `"Invalid cursor"`.
 - `404 Not Found`: returned when the run does not exist or is not authorized for the current user. Foreign-resource cases intentionally use the same missing-run response.
-- `422 Unprocessable Entity`: returned by FastAPI/Pydantic query/path validation for invalid UUID path values or route-level `limit` bounds, and by the service when `orderBy` is any value other than `timestamp`.
+- `422 Unprocessable Entity`: returned by FastAPI/Pydantic query/path validation for invalid UUID path values or route-level `limit` bounds, and by the service when `order_by` is any value other than `timestamp`.
 
 **`WorkspaceRunMessageListResponse` response schema**
 
@@ -741,7 +912,7 @@ type WorkspaceRunMessageCreate = {
 };
 ```
 
-Unknown body fields are rejected by the write schema. If the run does not yet have a `sessionId`, the backend creates one before persisting the message.
+Unknown body fields are rejected by the write schema. If the run does not yet have a `sessionId`, the backend creates one before persisting the message. Because the current backend schema stores `evidenceScopeId`/`evidence_scope_id` as a UUID, the frontend composer omits default display scopes such as `finance_curated` and any non-UUID `scope` value instead of sending them.
 
 **Run status and execution behavior**
 
@@ -796,7 +967,7 @@ Uploads a file and attaches the stored artifact to one workspace run owned by th
 - Form fields:
   - `file: UploadFile` — required file part. The form alias must be `file`.
   - `purpose: string | null` — optional form field, maximum `255` chars.
-  - `evidenceScopeId: UUID | null` — optional form field, schema field `evidence_scope_id`.
+  - `evidenceScopeId: UUID | null` — optional form field, schema field `evidence_scope_id`. The frontend only appends `evidence_scope_id` when the selected scope value is a UUID; default or display-only scopes are omitted.
 
 **Responses**
 
@@ -856,6 +1027,8 @@ type WorkspaceRunStreamEnvelope = {
   event:
     | "session.promoted"
     | "run.created"
+    | "run.branched"
+    | "run.branch.created"
     | "run.status.updated"
     | "run.stage.updated"
     | "message.created"
@@ -1003,3 +1176,110 @@ Result: failed with repo-wide Biome diagnostics outside the Agent Workspace sess
 - **Local sessions are managed locally.** Local, unpersisted session shells are renamed and deleted by `AgentWorkspacePage` state so `RunSidebar` only renders inline controls and routes actions through callbacks.
 - **Persisted sessions are parent-owned.** Persisted session rename/delete actions are delegated to parent callbacks where backend query hooks, mutation loading state, and error alerts can be owned outside `RunSidebar`. Shared/public persisted-session callbacks use `source_flow_id` routes and treat AUTO_LOGIN/anonymous identity-gate failures as local-only persistence failures, not as permission to call owner/private routes.
 - **Selected session deletion falls back to Default Session.** Removing the currently selected non-default session resets `selectedSessionId` to Default Session and clears `selectedRunId` so the main panel remains prompt-ready.
+
+## Step 7 production cleanup and final regression
+
+### Production fixture cleanup after fixture move
+
+- The Agent Workspace mock run/result data now lives under the test-only fixture path `src/frontend/src/pages/AgentWorkspacePage/__fixtures__/agentWorkspaceRunFixtures.ts`.
+- Production Agent Workspace page/component/hook code no longer imports the mock run/result fixture module after the fixture move. The remaining fixture imports are limited to tests and component test files.
+- Verification command:
+
+```bash
+cd /workspace/JAI && rg "__fixtures__|MOCK_AGENT_WORKSPACE_RUN|mockWorkspace|mock.*Run|mock.*Result" src/frontend/src/pages/AgentWorkspacePage -g '!**/__tests__/**' -g '!**/*.test.*' -g '!**/__fixtures__/**'
+```
+
+Result: passed with no output, confirming no production Agent Workspace source files import the moved mock run/result fixtures.
+
+### Final regression command results on 2026-06-05
+
+#### Focused Agent Workspace Jest regression
+
+```bash
+cd src/frontend && npm run test -- src/pages/AgentWorkspacePage/__tests__/index.test.tsx src/pages/AgentWorkspacePage/__tests__/RunSidebar.test.tsx src/pages/AgentWorkspacePage/__tests__/workspace-layout.test.tsx src/pages/AgentWorkspacePage/__tests__/conversation-components.test.tsx src/pages/AgentWorkspacePage/__tests__/trace-console-inspector.test.tsx
+```
+
+Result: passed, exit status `0`.
+
+Evidence:
+
+- `Test Suites: 5 passed, 5 total`
+- `Tests: 157 passed, 157 total`
+- `Snapshots: 0 total`
+- `Time: 20.544 s`
+- Jest matched all five requested Agent Workspace test files.
+- npm emitted the environment warning `Unknown env config "http-proxy"`; this did not affect the test result.
+
+#### Frontend production build
+
+```bash
+cd src/frontend && npm run build
+```
+
+Result: passed, exit status `0`.
+
+Evidence:
+
+- Vite completed the production client build with `✓ built in 1m 51s`.
+- Existing build warnings were emitted for mixed-unit Tailwind `screens` configuration, modules that are both statically and dynamically imported, and chunks larger than `500 kB` after minification.
+- npm emitted the environment warning `Unknown env config "http-proxy"`; this did not affect the build result.
+
+#### Repository-wide frontend format check
+
+```bash
+cd src/frontend && npm run check-format
+```
+
+Result: failed, exit status `1`.
+
+Concise evidence for remaining repository-wide issues:
+
+- Biome checked `2112` files and reported `1193` errors plus `179` warnings.
+- Representative format failures: `src/App.tsx` and `tests/utils/add-new-user-and-loggin.ts` would be reformatted.
+- Representative lint failures surfaced during the check: `tests/utils/select-anthropic-model.ts:20` and `tests/utils/select-gpt-model.ts:20` use `console.log`; `tests/utils/upload-file.ts:50` has an unused catch variable; `src/CustomNodes/GenericNode/__tests__/restore-dismissed-node.test.tsx:18` and `src/CustomNodes/GenericNode/components/ListSelectionComponent/index.tsx:16` use explicit `any`.
+- Biome stopped detailed reporting at the configured diagnostics limit and reported `Diagnostics not shown: 1352`.
+- npm emitted the environment warning `Unknown env config "http-proxy"`; the failure itself is from repository-wide Biome diagnostics.
+
+#### Repository-wide frontend lint
+
+```bash
+cd src/frontend && npm run lint
+```
+
+Result: failed, exit status `1`.
+
+Concise evidence for remaining repository-wide issues:
+
+- Biome checked `2112` files and reported `1084` errors plus `179` warnings.
+- Representative failures: `src/CustomNodes/GenericNode/components/NodeDescription/index.tsx:194` has `lint/a11y/noStaticElementInteractions`; `src/CustomNodes/GenericNode/__tests__/restore-dismissed-node.test.tsx:18` and `src/CustomNodes/GenericNode/components/ListSelectionComponent/index.tsx:16` have `lint/suspicious/noExplicitAny`; `src/CustomNodes/GenericNode/components/ListSelectionComponent/index.tsx:9` has unused imports; `tests/utils/select-anthropic-model.ts:20`, `tests/utils/select-gpt-model.ts:20`, and `tests/utils/upload-file.ts:50` have existing utility-file diagnostics.
+- Biome stopped detailed reporting at the configured diagnostics limit and reported `Diagnostics not shown: 1243`.
+- npm emitted the environment warning `Unknown env config "http-proxy"`; the failure itself is from repository-wide Biome lint diagnostics.
+
+#### Repository-wide frontend type check
+
+```bash
+cd src/frontend && npm run type-check
+```
+
+Result: failed, exit status `2`.
+
+Concise evidence for remaining repository-wide issues:
+
+- TypeScript reported `Found 282 errors in 96 files`.
+- Representative failures: `src/CustomNodes/GenericNode/__tests__/restore-dismissed-node.test.tsx:292` has a `TS2739` missing required `InputFieldType` fields; `src/CustomNodes/GenericNode/components/NodeDialogComponent/index.tsx:256` has a `TS2739` missing `showParameter` and `inspectionPanel` props for `ParameterRenderComponent`; `src/CustomNodes/GenericNode/components/NodeDialogComponent/index.tsx:268` has a `TS2352` cast warning/error for `InputFieldType` to `{ disabled: boolean }`; `src/CustomNodes/GenericNode/components/NodeInputField/index.tsx:190` has a `TS2741` missing `inspectionPanel` prop; `src/CustomNodes/GenericNode/components/outputModal/index.tsx:35` has a `TS2339` access to `message` on `OutputLogType | LogsLogType[]`.
+- npm emitted the environment warning `Unknown env config "http-proxy"`; the failure itself is from repository-wide TypeScript errors.
+
+### Final manual acceptance checklist
+
+| Requested item | Status | Evidence |
+| --- | --- | --- |
+| Edit `docs/jai/agent-workspace-ui-layout.md`. | Pass | This Step 7 section was appended to the Agent Workspace UI layout document. |
+| Add a final “Step 7 production cleanup and final regression” section. | Pass | This section is titled `Step 7 production cleanup and final regression`. |
+| Document that production Agent Workspace no longer imports mock run/result fixtures after the fixture move. | Pass | The production fixture cleanup note records the moved fixture location and the no-output production import search. |
+| Record the exact focused Agent Workspace Jest command result. | Pass | The focused Jest command passed with exit status `0`, `5` suites passed, and `157` tests passed. |
+| Record the exact frontend build command result. | Pass | The frontend build passed with exit status `0` and Vite reported `✓ built in 1m 51s`. |
+| Record the exact frontend format command result. | Pass | The frontend format check failed with exit status `1`; representative repository-wide Biome format/lint evidence is listed above. |
+| Record the exact frontend lint command result. | Pass | The frontend lint check failed with exit status `1`; representative repository-wide Biome lint evidence is listed above. |
+| Record the exact frontend type-check command result. | Pass | The frontend type-check failed with exit status `2`; representative repository-wide TypeScript evidence is listed above. |
+| If repository-wide lint/type/format failures remain, include command, exit status, and concise evidence naming representative files/errors. | Pass | `npm run check-format`, `npm run lint`, and `npm run type-check` include failing command, exit status, totals, and representative file/error evidence. |
+| Final manual acceptance checklist includes pass/fail/blocked status for each requested item. | Pass | This checklist records status and evidence for every requested item. |

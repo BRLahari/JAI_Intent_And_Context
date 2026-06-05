@@ -40,7 +40,6 @@ export function WorkspaceTabs({ theme, activeTab = "overview", onTabChange }: Wo
                 style={{ color: isActive ? theme.textPrimary : theme.textTertiary, fontWeight: isActive ? 600 : 400 }}
                 type="button"
                 onClick={() => {
-                  // TODO: switch tab-specific run content when non-overview panels are implemented.
                   onTabChange?.(tab);
                 }}
               >
