@@ -1,7 +1,8 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import React from "react";
+import { MOCK_RUN_GROUPS } from "../__fixtures__/agentWorkspaceRunFixtures";
 import { RunSidebar } from "../components/RunSidebar";
-import { MOCK_AGENT_WORKSPACE_RUN, MOCK_RUN_GROUPS } from "../constants";
+import { MOCK_AGENT_WORKSPACE_RUN } from "../constants";
 import { workspaceLightTheme } from "../theme";
 
 jest.mock("@/components/jai/JaiLogo", () => ({
@@ -75,6 +76,18 @@ describe("RunSidebar", () => {
     );
     const filters = screen.getByTestId("run-sidebar-filters");
     expect(within(filters).getAllByRole("tab")).toHaveLength(4);
+  });
+
+  it("renders no production fallback mock rows when groups are omitted", () => {
+    render(
+      <RunSidebar run={MOCK_AGENT_WORKSPACE_RUN} theme={workspaceLightTheme} />,
+    );
+
+    expect(screen.getByText("No runs yet")).toBeInTheDocument();
+    expect(screen.queryByText("Q3 revenue analysis")).not.toBeInTheDocument();
+    expect(
+      screen.queryByText("Customer escalation #4821"),
+    ).not.toBeInTheDocument();
   });
 
   it("uses the shared account menu instead of hard-coded identity text", () => {
