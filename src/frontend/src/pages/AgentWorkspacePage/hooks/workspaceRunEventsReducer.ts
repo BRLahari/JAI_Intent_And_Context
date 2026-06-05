@@ -79,7 +79,8 @@ export const applyWorkspaceRunEventReduction = (
     return currentRuns;
   }
 
-  let nextRun = currentRuns[runId];
+  const targetRunId = runId;
+  let nextRun: AgentWorkspaceRun | undefined = currentRuns[targetRunId];
   let didChange = false;
 
   const getNextRun = () => {
@@ -87,7 +88,7 @@ export const applyWorkspaceRunEventReduction = (
       return nextRun;
     }
 
-    nextRun = buildRunShell?.(runId);
+    nextRun = buildRunShell?.(targetRunId);
     didChange = !!nextRun;
     return nextRun;
   };
@@ -122,7 +123,7 @@ export const applyWorkspaceRunEventReduction = (
 
   return {
     ...currentRuns,
-    [runId]: nextRun,
+    [targetRunId]: nextRun,
   };
 };
 
