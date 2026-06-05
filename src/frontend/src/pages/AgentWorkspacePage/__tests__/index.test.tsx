@@ -60,8 +60,17 @@ const mockUseGetSharedWorkspaceSessions: jest.Mock = jest.fn(() => ({
 }));
 const mockGetCookie = jest.fn();
 const mockSetCookie = jest.fn();
+const mockQueryClient = {
+  invalidateQueries: jest.fn(),
+  setQueriesData: jest.fn(),
+};
 
 const mockGetInputsAndOutputs = jest.fn();
+
+jest.mock("@tanstack/react-query", () => ({
+  ...jest.requireActual("@tanstack/react-query"),
+  useQueryClient: () => mockQueryClient,
+}));
 
 jest.mock("react-router-dom", () => ({
   ...jest.requireActual("react-router-dom"),

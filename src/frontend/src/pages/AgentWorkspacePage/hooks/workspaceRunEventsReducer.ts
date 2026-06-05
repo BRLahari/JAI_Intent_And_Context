@@ -1,0 +1,346 @@
+import type {
+  WorkspaceRunMessageRead,
+  WorkspaceRunStatus,
+} from "@/controllers/API/queries/workspace";
+import type { TraceEvent, WorkspaceSidebarSessionItem } from "../types";
+
+export const WORKSPACE_RUN_EVENT_TYPES = [
+  "run.created",
+  "run.status.updated",
+  "run.stage.updated",
+  "message.created",
+  "session.promoted",
+  "session.renamed",
+  "session.deleted",
+  "session.archived",
+  "trace.event.created",
+  "guardrail.check.updated",
+  "approval.created",
+  "approval.resolved",
+  "memory.entry.created",
+  "ops.metric.updated",
+  "run.completed",
+  "run.failed",
+] as const;
+
+export type WorkspaceRunEventType = (typeof WORKSPACE_RUN_EVENT_TYPES)[number];
+
+export type WorkspaceRunStreamEvent = {
+  type: string;
+  data?: string;
+  lastEventId?: string;
+};
+
+export type WorkspaceRunEventEnvelope = {
+  type?: string;
+  event?: string;
+  eventType?: string;
+  runId?: string;
+  run_id?: string;
+  payload?: unknown;
+  data?: unknown;
+};
+
+export type WorkspaceRunEventsReduction = {
+  type?: WorkspaceRunEventType;
+  known: boolean;
+  malformed: boolean;
+  runId?: string;
+  isCurrentRun: boolean;
+  payload: Record<string, unknown>;
+  status?: WorkspaceRunStatus;
+  message?: WorkspaceRunMessageRead;
+  session?: WorkspaceSidebarSessionItem;
+  traceEvent?: TraceEvent;
+  shouldRemoveSession?: boolean;
+  shouldArchiveSession?: boolean;
+  shouldRefetchRunDetail?: boolean;
+  shouldRefetchMessages?: boolean;
+  shouldRefetchTrace?: boolean;
+  shouldRefetchTraceSummary?: boolean;
+  shouldRefetchGuardrails?: boolean;
+  shouldRefetchMemory?: boolean;
+  shouldRefetchOps?: boolean;
+  shouldRefetchSharedSessions?: boolean;
+};
+
+const EVENT_TYPE_SET = new Set<string>(WORKSPACE_RUN_EVENT_TYPES);
+
+const asRecord = (value: unknown): Record<string, unknown> =>
+  typeof value === "object" && value !== null
+    ? (value as Record<string, unknown>)
+    : {};
+
+const asString = (value: unknown) =>
+  typeof value === "string" && value.trim() ? value : undefined;
+
+const asBoolean = (value: unknown) =>
+  typeof value === "boolean" ? value : undefined;
+
+const asStringArray = (value: unknown) =>
+  Array.isArray(value) && value.every((item) => typeof item === "string")
+    ? value
+    : undefined;
+
+const asRecordArray = (value: unknown) =>
+  Array.isArray(value) &&
+  value.every((item) => typeof item === "object" && item !== null)
+    ? (value as Array<Record<string, unknown>>)
+    : undefined;
+
+const asWorkspaceRunStatus = (
+  value: unknown,
+): WorkspaceRunStatus | undefined =>
+  value === "RUNNING" ||
+  value === "PENDING" ||
+  value === "COMPLETED" ||
+  value === "FAILED" ||
+  value === "BLOCKED"
+    ? value
+    : undefined;
+
+const getCanonicalEventType = (
+  candidate?: string,
+): WorkspaceRunEventType | undefined =>
+  candidate && EVENT_TYPE_SET.has(candidate)
+    ? (candidate as WorkspaceRunEventType)
+    : undefined;
+
+const parseJsonObject = (data: string | undefined) => {
+  if (!data) {
+    return { value: {}, malformed: false };
+  }
+
+  try {
+    return { value: asRecord(JSON.parse(data)), malformed: false };
+  } catch {
+    return { value: {}, malformed: true };
+  }
+};
+
+const getPayloadRecord = (envelope: Record<string, unknown>) => {
+  const nestedPayload = envelope.payload ?? envelope.data;
+  const payload = asRecord(nestedPayload);
+  return Object.keys(payload).length > 0 ? payload : envelope;
+};
+
+const getRunId = (
+  payload: Record<string, unknown>,
+  envelope: Record<string, unknown>,
+) =>
+  asString(payload.runId) ??
+  asString(payload.run_id) ??
+  asString(envelope.runId) ??
+  asString(envelope.run_id);
+
+const getStatus = (payload: Record<string, unknown>, type?: string) => {
+  const explicitStatus =
+    asWorkspaceRunStatus(payload.status) ??
+    asWorkspaceRunStatus(payload.runStatus) ??
+    asWorkspaceRunStatus(payload.run_status);
+
+  if (explicitStatus) {
+    return explicitStatus;
+  }
+
+  if (type === "run.completed") {
+    return "COMPLETED";
+  }
+
+  if (type === "run.failed") {
+    return "FAILED";
+  }
+
+  return undefined;
+};
+
+const getCompleteMessage = (
+  payload: Record<string, unknown>,
+): WorkspaceRunMessageRead | undefined => {
+  const message = asRecord(payload.message ?? payload);
+  const id = asString(message.id);
+  const sessionId = asString(message.sessionId ?? message.session_id);
+  const timestamp = asString(message.timestamp);
+  const sender = asString(message.sender);
+  const senderName = asString(message.senderName ?? message.sender_name);
+  const text = asString(message.text);
+  const files = asStringArray(message.files);
+  const error = asBoolean(message.error);
+  const edit = asBoolean(message.edit);
+  const category = asString(message.category);
+  const contentBlocks = asRecordArray(message.contentBlocks);
+
+  if (
+    !id ||
+    !sessionId ||
+    !timestamp ||
+    !sender ||
+    !senderName ||
+    text === undefined ||
+    !files ||
+    error === undefined ||
+    edit === undefined ||
+    !category ||
+    !contentBlocks
+  ) {
+    return undefined;
+  }
+
+  return {
+    id,
+    flowId: asString(message.flowId ?? message.flow_id) ?? null,
+    sessionId,
+    timestamp,
+    actor: asString(message.actor) ?? null,
+    sender,
+    senderName,
+    text,
+    files,
+    error,
+    edit,
+    category,
+    contentBlocks,
+    sessionMetadata: asRecord(message.sessionMetadata).length
+      ? asRecord(message.sessionMetadata)
+      : null,
+  };
+};
+
+const getCompleteSession = (
+  payload: Record<string, unknown>,
+): WorkspaceSidebarSessionItem | undefined => {
+  const session = asRecord(payload.session ?? payload);
+  const id = asString(session.id ?? session.sessionId ?? session.session_id);
+  const title = asString(session.title);
+  const agentName = asString(session.agentName ?? session.agent_name);
+  const timeLabel = asString(session.timeLabel ?? session.time_label);
+
+  if (!id || !title || !agentName || !timeLabel) {
+    return undefined;
+  }
+
+  return {
+    id,
+    title,
+    agentName,
+    timeLabel,
+    status: asWorkspaceRunStatus(session.status) ?? "PENDING",
+    runId: asString(session.runId ?? session.run_id),
+    isLocalShell: false,
+    isDefault: session.isDefault === true || session.is_default === true,
+  };
+};
+
+const getTraceEvent = (
+  payload: Record<string, unknown>,
+): TraceEvent | undefined => {
+  const event = asRecord(payload.traceEvent ?? payload.event ?? payload);
+  const id = asString(event.id);
+  const message = asString(event.message ?? event.summary ?? event.title);
+
+  if (!id || !message) {
+    return undefined;
+  }
+
+  const level =
+    event.level === "warning" || event.level === "error" ? event.level : "info";
+
+  return {
+    id,
+    timestamp: asString(event.timestamp ?? event.time) ?? "—",
+    laneId: asString(event.laneId ?? event.lane_id ?? event.lane) ?? "trace",
+    level,
+    message,
+  };
+};
+
+export const reduceWorkspaceRunEvent = (
+  rawEvent: WorkspaceRunStreamEvent,
+  currentRunId?: string,
+): WorkspaceRunEventsReduction => {
+  const parsed = parseJsonObject(rawEvent.data);
+  const envelope = parsed.value;
+  const type =
+    getCanonicalEventType(
+      rawEvent.type === "message" ? undefined : rawEvent.type,
+    ) ??
+    getCanonicalEventType(
+      asString(envelope.type) ??
+        asString(envelope.event) ??
+        asString(envelope.eventType),
+    );
+  const payload = getPayloadRecord(envelope);
+  const runId = getRunId(payload, envelope);
+  const isCurrentRun = !!runId && !!currentRunId && runId === currentRunId;
+  const base: WorkspaceRunEventsReduction = {
+    type,
+    known: !!type,
+    malformed: parsed.malformed,
+    runId,
+    isCurrentRun,
+    payload,
+  };
+
+  switch (type) {
+    case "run.created":
+    case "run.stage.updated":
+      return { ...base, shouldRefetchRunDetail: !!runId };
+    case "run.status.updated":
+    case "run.completed":
+    case "run.failed":
+      return {
+        ...base,
+        status: getStatus(payload, type),
+        shouldRefetchRunDetail: !!runId,
+      };
+    case "message.created":
+      return {
+        ...base,
+        message: getCompleteMessage(payload),
+        shouldRefetchMessages: !!runId,
+      };
+    case "trace.event.created":
+      return {
+        ...base,
+        traceEvent: getTraceEvent(payload),
+        shouldRefetchTrace: !!runId,
+        shouldRefetchTraceSummary: !!runId,
+      };
+    case "guardrail.check.updated":
+      return {
+        ...base,
+        shouldRefetchGuardrails: !!runId,
+        shouldRefetchRunDetail: !!runId,
+      };
+    case "approval.created":
+    case "approval.resolved":
+      return { ...base, shouldRefetchRunDetail: !!runId };
+    case "memory.entry.created":
+      return { ...base, shouldRefetchMemory: !!runId };
+    case "ops.metric.updated":
+      return { ...base, shouldRefetchOps: !!runId };
+    case "session.promoted":
+    case "session.renamed":
+      return {
+        ...base,
+        session: getCompleteSession(payload),
+        shouldRefetchSharedSessions: true,
+      };
+    case "session.deleted":
+      return {
+        ...base,
+        session: getCompleteSession(payload),
+        shouldRemoveSession: true,
+        shouldRefetchSharedSessions: true,
+      };
+    case "session.archived":
+      return {
+        ...base,
+        session: getCompleteSession(payload),
+        shouldArchiveSession: true,
+        shouldRefetchSharedSessions: true,
+      };
+    default:
+      return base;
+  }
+};

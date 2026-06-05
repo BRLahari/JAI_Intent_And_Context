@@ -1,3 +1,4 @@
+import { useQueryClient } from "@tanstack/react-query";
 import {
   type PointerEvent as ReactPointerEvent,
   useCallback,
@@ -33,8 +34,10 @@ import {
   type WorkspaceMemoryLedgerRow,
   type WorkspaceOpsEvalMetric,
   type WorkspaceRunDetail,
+  type WorkspaceRunMessageListResponse,
   type WorkspaceRunMessageResponse,
   type WorkspaceRunStatus,
+  type WorkspaceRunMessageRead,
   type WorkspaceSessionListItem,
   type WorkspaceTraceRawEvent,
   type WorkspaceTraceSegment,
@@ -68,6 +71,8 @@ import {
   clampResizableValue,
   useResizablePanel,
 } from "./hooks/useResizablePanel";
+import { useWorkspaceRunEventsStream } from "./hooks/useWorkspaceRunEventsStream";
+import { reduceWorkspaceRunEvent } from "./hooks/workspaceRunEventsReducer";
 import { workspaceDarkTheme, workspaceLightTheme } from "./theme";
 import type {
   AgentWorkspaceRun,
@@ -705,6 +710,7 @@ export default function AgentWorkspacePage() {
   useGetConfig({});
   const { id } = useParams();
   const navigate = useCustomNavigate();
+  const queryClient = useQueryClient();
   const { mutateAsync: getFlow } = useGetFlow();
   const { mutateAsync: createSharedWorkspaceRun } =
     usePostCreateSharedWorkspaceRun();
@@ -813,6 +819,7 @@ export default function AgentWorkspacePage() {
   const createRunGuardTimeoutRef = useRef<number | undefined>(undefined);
   const pendingPromotionSessionIdsRef = useRef(new Set<string>());
   const selectedSessionIdRef = useRef<string | undefined>(undefined);
+  const selectedRunIdRef = useRef<string | undefined>(undefined);
   const workspaceAgentNameRef = useRef("agent");
   const loadedRunDetailIdsRef = useRef(new Set<string>());
   const {
@@ -902,6 +909,10 @@ export default function AgentWorkspacePage() {
   useEffect(() => {
     selectedSessionIdRef.current = selectedSessionId;
   }, [selectedSessionId]);
+
+  useEffect(() => {
+    selectedRunIdRef.current = selectedRunId;
+  }, [selectedRunId]);
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -1046,6 +1057,252 @@ export default function AgentWorkspacePage() {
       }
     },
     [selectedSession, syncWorkspaceSessions],
+  );
+
+  const refreshSharedWorkspaceSessionsFromStream = useCallback(() => {
+    if (sharedPersistenceMode !== "available" || !id) {
+      return;
+    }
+
+    void getSharedWorkspaceSessions()
+      .then((sharedSessionsResult) => {
+        const refreshedSessions =
+          sharedSessionsResult.data?.items.map(mapSharedWorkspaceSession) ?? [];
+        setPersistedWorkspaceSessions(refreshedSessions);
+        setNextCursor(sharedSessionsResult.data?.nextCursor ?? null);
+        reconcilePersistedSharedSessions(refreshedSessions);
+      })
+      .catch(() => {
+        // Streaming is advisory; static query retry controls own user-visible errors.
+      });
+  }, [
+    getSharedWorkspaceSessions,
+    id,
+    reconcilePersistedSharedSessions,
+    sharedPersistenceMode,
+  ]);
+
+  const appendWorkspaceRunMessageFromStream = useCallback(
+    (runId: string, message: WorkspaceRunMessageRead) => {
+      queryClient.setQueriesData<WorkspaceRunMessageListResponse>(
+        { queryKey: ["useGetWorkspaceRunMessages", runId] },
+        (currentMessages) => {
+          if (!currentMessages) {
+            return currentMessages;
+          }
+
+          if (currentMessages.items.some((item) => item.id === message.id)) {
+            return currentMessages;
+          }
+
+          return {
+            ...currentMessages,
+            items: [...currentMessages.items, message],
+          };
+        },
+      );
+    },
+    [queryClient],
+  );
+
+  const reconcileWorkspaceSessionFromStream = useCallback(
+    (session: WorkspaceSidebarSessionItem, mode: "upsert" | "remove") => {
+      const reconcile = (sessions: WorkspaceSidebarSessionItem[]) => {
+        if (mode === "remove") {
+          return sessions.filter((item) => item.id !== session.id);
+        }
+
+        const existingSession = sessions.find((item) => item.id === session.id);
+        if (!existingSession) {
+          return orderWorkspaceSessionsWithDefaultFirst([...sessions, session]);
+        }
+
+        return sessions.map((item) =>
+          item.id === session.id ? { ...item, ...session } : item,
+        );
+      };
+
+      setWorkspaceSessions(reconcile);
+      setPersistedWorkspaceSessions(reconcile);
+
+      if (mode === "remove" && selectedSessionIdRef.current === session.id) {
+        const defaultSession = workspaceSessions.find(
+          isDefaultWorkspaceSession,
+        );
+        setSelectedSessionId(
+          defaultSession?.id ?? DEFAULT_WORKSPACE_SESSION_ID,
+        );
+        setSelectedRunId(defaultSession?.runId);
+      }
+    },
+    [workspaceSessions],
+  );
+
+  const handleWorkspaceRunStreamEvent = useCallback(
+    (event: Parameters<typeof reduceWorkspaceRunEvent>[0]) => {
+      const currentSelectedRunId = selectedRunIdRef.current;
+      const reduction = reduceWorkspaceRunEvent(event, currentSelectedRunId);
+      const eventRunId = reduction.runId;
+      const isStaleRunEvent =
+        !!eventRunId &&
+        !!currentSelectedRunId &&
+        eventRunId !== currentSelectedRunId;
+
+      if (!reduction.known || reduction.malformed || isStaleRunEvent) {
+        return;
+      }
+
+      if (eventRunId && reduction.status) {
+        setWorkspaceRunsById((currentRuns) => {
+          const previousRun =
+            currentRuns[eventRunId] ??
+            buildWorkspaceRunShell(eventRunId, selectedSession);
+
+          return {
+            ...currentRuns,
+            [eventRunId]: {
+              ...previousRun,
+              status: reduction.status ?? previousRun.status,
+            },
+          };
+        });
+
+        if (eventRunId === currentSelectedRunId) {
+          syncWorkspaceSessions((currentSessions) =>
+            currentSessions.map((session) =>
+              session.runId === eventRunId
+                ? { ...session, status: reduction.status ?? session.status }
+                : session,
+            ),
+          );
+        }
+      }
+
+      if (eventRunId && reduction.message) {
+        appendWorkspaceRunMessageFromStream(eventRunId, reduction.message);
+      }
+
+      if (eventRunId && reduction.traceEvent) {
+        const traceEvent = reduction.traceEvent;
+
+        setWorkspaceRunsById((currentRuns) => {
+          const previousRun =
+            currentRuns[eventRunId] ??
+            buildWorkspaceRunShell(eventRunId, selectedSession);
+
+          if (
+            previousRun.traceEvents.some((item) => item.id === traceEvent.id)
+          ) {
+            return currentRuns;
+          }
+
+          return {
+            ...currentRuns,
+            [eventRunId]: {
+              ...previousRun,
+              traceEvents: [...previousRun.traceEvents, traceEvent],
+            },
+          };
+        });
+      }
+
+      if (reduction.session) {
+        reconcileWorkspaceSessionFromStream(
+          reduction.session,
+          reduction.shouldRemoveSession || reduction.shouldArchiveSession
+            ? "remove"
+            : "upsert",
+        );
+      } else if (reduction.shouldRefetchSharedSessions) {
+        refreshSharedWorkspaceSessionsFromStream();
+      }
+
+      if (eventRunId) {
+        if (reduction.shouldRefetchRunDetail) {
+          queryClient.invalidateQueries({
+            queryKey: ["useGetWorkspaceRunDetail", eventRunId],
+          });
+          if (eventRunId === currentSelectedRunId) {
+            void refetchWorkspaceRunDetail();
+          }
+        }
+
+        if (reduction.shouldRefetchMessages) {
+          queryClient.invalidateQueries({
+            queryKey: ["useGetWorkspaceRunMessages", eventRunId],
+          });
+          if (eventRunId === currentSelectedRunId) {
+            void refetchWorkspaceRunMessages();
+          }
+        }
+
+        if (reduction.shouldRefetchTrace) {
+          queryClient.invalidateQueries({
+            queryKey: ["useGetWorkspaceRunTrace", eventRunId],
+          });
+          if (eventRunId === currentSelectedRunId) {
+            void refetchWorkspaceRunTrace();
+          }
+        }
+
+        if (reduction.shouldRefetchTraceSummary) {
+          queryClient.invalidateQueries({
+            queryKey: ["useGetWorkspaceRunTraceSummary", eventRunId],
+          });
+          if (eventRunId === currentSelectedRunId) {
+            void refetchWorkspaceRunTraceSummary();
+          }
+        }
+
+        if (reduction.shouldRefetchGuardrails) {
+          queryClient.invalidateQueries({
+            queryKey: ["useGetWorkspaceRunGuardrails", eventRunId],
+          });
+          if (eventRunId === currentSelectedRunId) {
+            void refetchWorkspaceRunGuardrails();
+          }
+        }
+
+        if (reduction.shouldRefetchMemory) {
+          queryClient.invalidateQueries({
+            queryKey: ["useGetWorkspaceRunMemory", eventRunId],
+          });
+          if (eventRunId === currentSelectedRunId) {
+            void refetchWorkspaceRunMemory();
+          }
+        }
+
+        if (reduction.shouldRefetchOps) {
+          queryClient.invalidateQueries({
+            queryKey: ["useGetWorkspaceRunOps", eventRunId],
+          });
+          if (eventRunId === currentSelectedRunId) {
+            void refetchWorkspaceRunOps();
+          }
+        }
+      }
+    },
+    [
+      appendWorkspaceRunMessageFromStream,
+      queryClient,
+      reconcileWorkspaceSessionFromStream,
+      refetchWorkspaceRunDetail,
+      refetchWorkspaceRunGuardrails,
+      refetchWorkspaceRunMemory,
+      refetchWorkspaceRunMessages,
+      refetchWorkspaceRunOps,
+      refetchWorkspaceRunTrace,
+      refetchWorkspaceRunTraceSummary,
+      refreshSharedWorkspaceSessionsFromStream,
+      selectedSession,
+      syncWorkspaceSessions,
+    ],
+  );
+
+  const workspaceRunStreamState = useWorkspaceRunEventsStream(
+    selectedRunId,
+    { onCanonicalEvent: handleWorkspaceRunStreamEvent },
+    { streamUrl: "events" },
   );
 
   useEffect(() => {
@@ -2224,6 +2481,8 @@ export default function AgentWorkspacePage() {
   return (
     <div
       className="h-screen w-screen overflow-hidden"
+      data-workspace-run-stream-error={workspaceRunStreamState.errorMessage}
+      data-workspace-run-stream-status={workspaceRunStreamState.status}
       style={{ backgroundColor: theme.pageBg, color: theme.textPrimary }}
     >
       <div
