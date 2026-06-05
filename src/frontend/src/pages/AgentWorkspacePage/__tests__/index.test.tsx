@@ -994,6 +994,31 @@ describe("AgentWorkspacePage", () => {
     },
   );
 
+  it.each(["run.branched", "run.branch.created"])(
+    "handles %s by refetching run detail and shared sessions",
+    async (eventType) => {
+      render(<AgentWorkspacePage />);
+
+      await bindDefaultSessionToWorkspaceRun();
+      const source = await getActiveMockEventSource();
+      mockQueryClient.invalidateQueries.mockClear();
+      mockRefetchWorkspaceRunDetail.mockClear();
+      mockGetSharedWorkspaceSessions.mockClear();
+
+      await emitWorkspaceStreamEvent(source, eventType, {
+        runId: "run-created-1",
+      });
+
+      expect(mockQueryClient.invalidateQueries).toHaveBeenCalledWith({
+        queryKey: ["useGetWorkspaceRunDetail", "run-created-1"],
+      });
+      expect(mockRefetchWorkspaceRunDetail).toHaveBeenCalled();
+      await waitFor(() => {
+        expect(mockGetSharedWorkspaceSessions).toHaveBeenCalled();
+      });
+    },
+  );
+
   it("handles canonical envelopes delivered through the default SSE message event", async () => {
     render(<AgentWorkspacePage />);
 
