@@ -16,18 +16,21 @@ from lfx.components.microsoft.connector_service.security import (
     verify_internal_api_key,
 )
 from lfx.components.microsoft.connector_service.settings import MicrosoftConnectorSettings
+from lfx.components.microsoft.connector_service.tenant_policy import is_tenant_allowed, validate_tenant_or_raise
 
 __all__ = [
-    "ConfirmationTransitionError",
-    "MicrosoftConnectorRepository",
-    "MicrosoftConnectorRepositoryModels",
     "CORRELATION_ID_HEADER",
     "INTERNAL_API_KEY_HEADER",
-    "MicrosoftConnectorSettings",
     "REQUEST_ID_HEADER",
     "TENANT_ID_HEADER",
     "USER_ID_HEADER",
+    "ConfirmationTransitionError",
+    "MicrosoftConnectorRepository",
+    "MicrosoftConnectorRepositoryModels",
+    "MicrosoftConnectorSettings",
     "extract_connector_headers",
+    "is_tenant_allowed",
     "require_connector_enabled",
+    "validate_tenant_or_raise",
     "verify_internal_api_key",
 ]
