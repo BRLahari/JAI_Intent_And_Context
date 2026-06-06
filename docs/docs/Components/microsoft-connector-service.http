@@ -1,0 +1,129 @@
+@baseUrl = http://localhost:7860
+@connectorKey = fake-ms-connector-api-key
+@connectionId = mconn_fake_example
+@confirmationId = mconf_fake_example
+@payloadHash = sha256_fake_mail_send_payload_hash
+@userId = 00000000-0000-0000-0000-000000000000
+
+### Health - Microsoft connector health route
+GET {{baseUrl}}/api/v1/microsoft/health
+Accept: application/json
+
+### Create connection
+POST {{baseUrl}}/api/v1/microsoft/connections
+Content-Type: application/json
+Accept: application/json
+Authorization: Bearer fake-langflow-user-session-token
+
+{
+  "service": "graph",
+  "tenant_id": "tenant_fake_example",
+  "requested_scopes": ["User.Read", "Mail.Read", "Mail.Send"],
+  "redirect_uri": "http://localhost:7860/api/v1/microsoft/oauth/callback",
+  "metadata": {
+    "source": "rest-client-example"
+  }
+}
+
+### Get status
+GET {{baseUrl}}/api/v1/microsoft/connections/{{connectionId}}
+Accept: application/json
+Authorization: Bearer fake-langflow-user-session-token
+
+### Invoke read
+POST {{baseUrl}}/api/v1/microsoft/invoke
+Content-Type: application/json
+Accept: application/json
+X-Langflow-Microsoft-Connector-Key: {{connectorKey}}
+X-Langflow-Microsoft-User-Id: {{userId}}
+
+{
+  "operation": "graph.me.get",
+  "connection_id": "{{connectionId}}",
+  "application": "Microsoft Graph",
+  "service": "graph",
+  "api_family": "microsoft_graph",
+  "risk_level": "read",
+  "required_scopes": ["User.Read"],
+  "payload": {},
+  "context": {
+    "user_id": "{{userId}}",
+    "tenant_id": "tenant_fake_example",
+    "workspace_id": "workspace_fake_example",
+    "flow_id": "flow_fake_example",
+    "component_id": "component_fake_example",
+    "tool": "rest-client-example",
+    "mock": true
+  }
+}
+
+### Create confirmation - public user route
+POST {{baseUrl}}/api/v1/microsoft/confirmations
+Content-Type: application/json
+Accept: application/json
+Authorization: Bearer fake-langflow-user-session-token
+
+{
+  "connection_id": "{{connectionId}}",
+  "operation": "graph.mail.send",
+  "risk_level": "write_high",
+  "payload_hash": "{{payloadHash}}",
+  "preview": {
+    "to": ["recipient@example.invalid"],
+    "subject": "Fake confirmation example",
+    "body": "This is fake example content for documentation."
+  },
+  "context": {
+    "source": "rest-client-example",
+    "mock": true
+  }
+}
+
+### Approve confirmation - public user route
+POST {{baseUrl}}/api/v1/microsoft/confirmations/{{confirmationId}}/approve
+Content-Type: application/json
+Accept: application/json
+Authorization: Bearer fake-langflow-user-session-token
+
+{}
+
+### Invoke confirmed high-risk operation
+# The operation and payload below are intentionally unchanged from the confirmation example above.
+POST {{baseUrl}}/api/v1/microsoft/invoke
+Content-Type: application/json
+Accept: application/json
+X-Langflow-Microsoft-Connector-Key: {{connectorKey}}
+X-Langflow-Microsoft-User-Id: {{userId}}
+
+{
+  "operation": "graph.mail.send",
+  "connection_id": "{{connectionId}}",
+  "application": "Outlook Mail",
+  "service": "graph",
+  "api_family": "microsoft_graph",
+  "risk_level": "write_high",
+  "required_scopes": ["Mail.Send"],
+  "payload": {
+    "to": ["recipient@example.invalid"],
+    "subject": "Fake confirmation example",
+    "body": "This is fake example content for documentation."
+  },
+  "context": {
+    "user_id": "{{userId}}",
+    "tenant_id": "tenant_fake_example",
+    "workspace_id": "workspace_fake_example",
+    "flow_id": "flow_fake_example",
+    "component_id": "component_fake_example",
+    "tool": "rest-client-example",
+    "mock": true
+  },
+  "confirmation": {
+    "confirmation_id": "{{confirmationId}}",
+    "payload_hash": "{{payloadHash}}"
+  }
+}
+
+### Audit query
+GET {{baseUrl}}/api/v1/microsoft/audit?connection_id={{connectionId}}&operation=graph.mail.send&application=Outlook%20Mail&status=success&limit=25
+Accept: application/json
+Authorization: Bearer fake-langflow-user-session-token
