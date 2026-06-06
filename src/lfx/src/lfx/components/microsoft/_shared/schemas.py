@@ -4,7 +4,7 @@ from datetime import datetime
 from enum import Enum
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field
 
 from lfx.components.microsoft._shared.api_family import ApiFamily, ServiceName
 from lfx.components.microsoft._shared.confirmation import ConfirmationStatus
@@ -62,7 +62,9 @@ class MicrosoftInvokeContext(MicrosoftContractModel):
     tenant_id: str | None = None
     workspace_id: str | None = None
     flow_id: str | None = None
-    component_id: str | None = None
+    session_id: str | None = None
+    component_id: str | None = Field(default=None, validation_alias=AliasChoices("component_id", "X-JAI-Component"))
+    tool: str | None = None
     request_id: str | None = None
     mock: bool = False
     metadata: dict[str, Any] = Field(default_factory=dict)
@@ -73,6 +75,10 @@ class MicrosoftInvokeRequest(MicrosoftContractModel):
 
     operation: str
     connection_id: str
+    application: str | None = None
+    service: ServiceName | None = None
+    api_family: ApiFamily | None = None
+    risk_level: RiskLevel | None = None
     payload: dict[str, Any] = Field(default_factory=dict)
     context: MicrosoftInvokeContext | None = None
     confirmation: MicrosoftConfirmationInput | None = None
@@ -83,6 +89,7 @@ class MicrosoftInvokeResponse(MicrosoftContractModel):
 
     operation: str
     success: bool
+    audit_id: str | None = None
     result: dict[str, Any] = Field(default_factory=dict)
     error: MicrosoftError | None = None
     confirmation: MicrosoftConfirmationInfo | None = None

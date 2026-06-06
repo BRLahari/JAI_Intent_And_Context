@@ -6,6 +6,7 @@ from lfx.components.microsoft.connector_service.registry.operations import (
     get_operation_spec,
     list_operation_specs,
     operation_requires_confirmation,
+    resolve_operation_spec,
     validate_required_scopes,
 )
 
@@ -15,5 +16,6 @@ __all__ = [
     "get_operation_spec",
     "list_operation_specs",
     "operation_requires_confirmation",
+    "resolve_operation_spec",
     "validate_required_scopes",
 ]
