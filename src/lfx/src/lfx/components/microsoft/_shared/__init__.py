@@ -19,6 +19,7 @@ from lfx.components.microsoft._shared.errors import (
     MicrosoftConnectorError,
     MicrosoftErrorCode,
 )
+from lfx.components.microsoft._shared.operation_phase import OperationPhase
 from lfx.components.microsoft._shared.permissions import validate_required_scopes
 from lfx.components.microsoft._shared.risk import RiskLevel
 from lfx.components.microsoft._shared.schemas import (
@@ -64,6 +65,7 @@ __all__ = [
     "MicrosoftInvokeRequest",
     "MicrosoftInvokeResponse",
     "MicrosoftOperationMetadata",
+    "OperationPhase",
     "RiskLevel",
     "ServiceName",
     "validate_required_scopes",

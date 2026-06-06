@@ -196,6 +196,39 @@ async def test_confirmation_required_envelope_maps_to_exception_and_preserves_au
     assert exc_info.value.confirmation.confirmation_id == "confirmation-1"
 
 
+@pytest.mark.asyncio
+async def test_list_operations_accepts_operations_envelope(monkeypatch: pytest.MonkeyPatch) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert str(request.url) == "https://connector.example.invalid/api/v1/microsoft/operations"
+        return httpx.Response(
+            200,
+            json={
+                "operations": [
+                    {
+                        "operation": "graph.me.get",
+                        "application": "Microsoft Graph",
+                        "service": "graph",
+                        "api_family": "microsoft_graph",
+                        "risk_level": "read",
+                        "phase": "phase_1",
+                        "required_scopes": ["User.Read"],
+                        "description": "Read the signed-in user's profile.",
+                    }
+                ]
+            },
+            request=request,
+        )
+
+    _install_mock_transport(monkeypatch, handler)
+    client = MicrosoftConnectorClient(BASE_URL, API_KEY, CONNECTION_ID)
+
+    operations = await client.list_operations()
+
+    assert len(operations) == 1
+    assert operations[0].operation == "graph.me.get"
+    assert operations[0].phase == "phase_1"
+
+
 @pytest.mark.parametrize("status_code", [401, 403])
 @pytest.mark.asyncio
 async def test_auth_http_statuses_map_to_auth_error(monkeypatch: pytest.MonkeyPatch, status_code: int) -> None:

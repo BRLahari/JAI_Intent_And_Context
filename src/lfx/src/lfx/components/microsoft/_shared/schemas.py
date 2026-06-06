@@ -9,6 +9,7 @@ from pydantic import AliasChoices, BaseModel, ConfigDict, Field
 from lfx.components.microsoft._shared.api_family import ApiFamily, ServiceName
 from lfx.components.microsoft._shared.confirmation import ConfirmationStatus
 from lfx.components.microsoft._shared.errors import MicrosoftErrorCode
+from lfx.components.microsoft._shared.operation_phase import OperationPhase
 from lfx.components.microsoft._shared.risk import RiskLevel
 
 
@@ -146,6 +147,7 @@ class MicrosoftOperationMetadata(MicrosoftContractModel):
     service: ServiceName
     api_family: ApiFamily
     risk_level: RiskLevel
+    phase: OperationPhase
     required_scopes: list[str]
     description: str
     supports_mock: bool = True
