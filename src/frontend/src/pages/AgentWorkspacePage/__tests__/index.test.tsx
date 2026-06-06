@@ -18,8 +18,10 @@ const mockGetFlow = jest.fn();
 const mockCreateOwnerPrivateWorkspaceRun = jest.fn();
 const mockCreateSharedWorkspaceRun = jest.fn();
 const mockSendWorkspaceRunMessage = jest.fn();
+const mockCancelWorkspaceRun = jest.fn();
 let mockIsCreatingSharedWorkspaceRun = false;
 let mockIsSendingWorkspaceRunMessage = false;
+let mockIsCancelingWorkspaceRun = false;
 const mockBranchWorkspaceRun = jest.fn();
 const mockExportWorkspaceRun = jest.fn();
 const mockPatchWorkspaceRun = jest.fn();
@@ -242,6 +244,10 @@ jest.mock("@/controllers/API/queries/workspace", () => ({
   usePostWorkspaceRunMessage: () => ({
     mutateAsync: mockSendWorkspaceRunMessage,
     isPending: mockIsSendingWorkspaceRunMessage,
+  }),
+  usePostWorkspaceRunCancel: () => ({
+    mutateAsync: mockCancelWorkspaceRun,
+    isPending: mockIsCancelingWorkspaceRun,
   }),
   usePostWorkspaceRunBranch: () => ({
     mutateAsync: mockBranchWorkspaceRun,
@@ -644,6 +650,7 @@ describe("AgentWorkspacePage", () => {
     mockSharedWorkspaceSessionsQueryState = {};
     mockIsCreatingSharedWorkspaceRun = false;
     mockIsSendingWorkspaceRunMessage = false;
+    mockIsCancelingWorkspaceRun = false;
     mockRouteParams = { id: "flow-1" };
     mockGetCookie.mockReturnValue("existing-client-id");
     mockGetFlow.mockResolvedValue(publicFlow);
@@ -671,6 +678,14 @@ describe("AgentWorkspacePage", () => {
       sessionId: "default-session",
       status: "RUNNING",
       title: "Default Session",
+    });
+    mockCancelWorkspaceRun.mockResolvedValue({
+      status: "FAILED",
+      run: {
+        id: "run-created-1",
+        status: "FAILED",
+        title: "Default Session",
+      },
     });
     mockSendWorkspaceRunMessage.mockResolvedValue({
       id: "message-1",

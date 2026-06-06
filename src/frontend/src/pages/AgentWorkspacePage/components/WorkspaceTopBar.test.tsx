@@ -315,6 +315,27 @@ describe("WorkspaceTopBar", () => {
     expect(onStop).not.toHaveBeenCalled();
   });
 
+  it("marks Stop busy with a loading label while stopping", () => {
+    const onStop = jest.fn();
+
+    render(
+      <WorkspaceTopBar
+        run={MOCK_AGENT_WORKSPACE_RUN}
+        theme={workspaceLightTheme}
+        onStop={onStop}
+        isStopDisabled
+        isStopLoading
+      />,
+    );
+
+    const stopButton = screen.getByRole("button", { name: "Stopping run…" });
+
+    expect(stopButton).toBeDisabled();
+    expect(stopButton).toHaveAttribute("aria-busy", "true");
+    fireEvent.click(stopButton);
+    expect(onStop).not.toHaveBeenCalled();
+  });
+
   it("keeps Stop disabled for a terminal run when no request is in flight", () => {
     const onStop = jest.fn();
     const terminalRun = {

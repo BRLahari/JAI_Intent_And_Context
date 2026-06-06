@@ -469,7 +469,7 @@ describe("WorkspacePromptInput", () => {
     expect(onSubmitPrompt).not.toHaveBeenCalled();
   });
 
-  it("renders Stop while submitting or cancellable and invokes the stop callback", () => {
+  it("renders Stop while cancellable or stopping and invokes the stop callback", () => {
     const onStopPrompt = jest.fn();
     const onSubmitPrompt = jest.fn();
 
@@ -495,7 +495,7 @@ describe("WorkspacePromptInput", () => {
 
     rerender(
       <WorkspacePromptInput
-        isSubmittingPrompt
+        isStopLoading
         run={MOCK_AGENT_WORKSPACE_RUN}
         theme={workspaceDarkTheme}
         onStopPrompt={onStopPrompt}
@@ -503,10 +503,13 @@ describe("WorkspacePromptInput", () => {
       />,
     );
 
-    expect(screen.getByRole("button", { name: /stop/i })).toBeInTheDocument();
+    const stoppingButton = screen.getByRole("button", { name: "Stopping…" });
+    expect(stoppingButton).toBeInTheDocument();
+    expect(stoppingButton).toBeDisabled();
+    expect(stoppingButton).toHaveAttribute("aria-busy", "true");
   });
 
-  it("delegates both cancellable and submitting Stop states to the same stop callback", () => {
+  it("delegates cancellable Stop states to the same stop callback", () => {
     const sharedStopPrompt = jest.fn();
     const onSubmitPrompt = jest.fn();
 
@@ -524,7 +527,7 @@ describe("WorkspacePromptInput", () => {
 
     rerender(
       <WorkspacePromptInput
-        isSubmittingPrompt
+        isPromptCancellable
         run={MOCK_AGENT_WORKSPACE_RUN}
         theme={workspaceDarkTheme}
         onStopPrompt={sharedStopPrompt}

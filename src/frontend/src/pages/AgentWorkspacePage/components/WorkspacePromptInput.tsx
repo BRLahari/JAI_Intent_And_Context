@@ -71,6 +71,7 @@ export type WorkspacePromptInputProps = {
   isLoading?: boolean;
   isSubmittingPrompt?: boolean;
   isPromptCancellable?: boolean;
+  isStopLoading?: boolean;
   onStopPrompt?: () => void | Promise<void>;
   allowInitialRunCreation?: boolean;
   composer?: WorkspacePromptComposer;
@@ -102,6 +103,7 @@ export function WorkspacePromptInput({
   isLoading = false,
   isSubmittingPrompt = false,
   isPromptCancellable = false,
+  isStopLoading = false,
   onStopPrompt,
   allowInitialRunCreation = false,
   composer,
@@ -181,7 +183,9 @@ export function WorkspacePromptInput({
   const isUploadInFlight =
     isAttachmentMutationPending || uploadInFlightCount > 0;
   const isSubmitInFlight = isSubmittingPrompt;
-  const shouldShowStopPrompt = isSubmitInFlight || isPromptCancellable;
+  const shouldShowStopPrompt = isPromptCancellable || isStopLoading;
+  const isStopPromptDisabled = !isPromptCancellable || isStopLoading;
+  const stopPromptLabel = isStopLoading ? "Stopping…" : "Stop";
   const isComposerLoading = isLoading;
   const isSendDisabled =
     isPromptEmpty ||
@@ -599,7 +603,10 @@ export function WorkspacePromptInput({
               {shouldShowStopPrompt ? (
                 <button
                   className="rounded px-3 py-1.5 text-[12px] disabled:cursor-not-allowed disabled:opacity-60"
+                  aria-busy={isStopLoading || undefined}
+                  aria-label={stopPromptLabel}
                   data-testid="workspace-prompt-stop"
+                  disabled={isStopPromptDisabled}
                   style={{
                     border: `1px solid ${theme.panelBorder}`,
                     backgroundColor: theme.surfaceMuted,
@@ -608,7 +615,7 @@ export function WorkspacePromptInput({
                   type="button"
                   onClick={handleStopPrompt}
                 >
-                  ■ Stop
+                  ■ {stopPromptLabel}
                 </button>
               ) : null}
               <button
