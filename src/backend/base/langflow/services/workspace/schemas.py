@@ -296,6 +296,22 @@ class WorkspaceRunSummary(WorkspaceReadSchema):
     display: WorkspaceRunDisplayInfo | None = None
 
 
+_WORKSPACE_RUN_CANCEL_METADATA_KEYS = ("cancelled", "cancelled_at", "cancel_reason", "cancelled_by")
+
+
+class WorkspaceRunCancelResponse(WorkspaceReadSchema):
+    cancelled: bool = True
+    event_id: uuid.UUID
+    status: WorkspaceRunStatus
+    metadata: dict[str, Any] = Field(default_factory=dict)
+    run: WorkspaceRunSummary | None = None
+
+    @field_validator("metadata")
+    @classmethod
+    def filter_public_metadata(cls, value: dict[str, Any]) -> dict[str, Any]:
+        return {key: value[key] for key in _WORKSPACE_RUN_CANCEL_METADATA_KEYS if key in value}
+
+
 class WorkspaceRunListItem(WorkspaceReadSchema):
     id: uuid.UUID
     title: str
@@ -527,6 +543,18 @@ class WorkspaceRunUpdate(WorkspaceWriteSchema):
     scope_locked: bool | None = None
     pinned: bool | None = None
     metadata: dict[str, Any] | None = None
+
+
+class WorkspaceRunCancelRequest(WorkspaceWriteSchema):
+    reason: str | None = Field(default=None, max_length=10_000)
+
+    @field_validator("reason", mode="before")
+    @classmethod
+    def strip_blank_reason(cls, value: Any) -> Any:
+        if value is None or not isinstance(value, str):
+            return value
+        stripped = value.strip()
+        return stripped or None
 
 
 class WorkspaceApprovalRequestResolve(WorkspaceWriteSchema):
