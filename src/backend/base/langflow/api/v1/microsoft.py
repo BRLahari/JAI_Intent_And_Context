@@ -1,12 +1,225 @@
-from fastapi import APIRouter
+from __future__ import annotations
 
+from datetime import datetime
+from typing import Annotated, Any
+from uuid import UUID
+
+from fastapi import APIRouter, HTTPException, Query, status
+from lfx.components.microsoft._shared.errors import MicrosoftConnectorError, MicrosoftErrorCode
+from lfx.components.microsoft._shared.schemas import (
+    ConnectionStatus,
+    MicrosoftConnectionCreateRequest,
+    MicrosoftContractModel,
+)
+from lfx.components.microsoft.connector_service.connections import (
+    complete_oauth_callback,
+    configure_repository_factory,
+    create_connection,
+    get_connection_status,
+    reset_repository_factory,
+    revoke_connection,
+)
+from lfx.components.microsoft.connector_service.repositories import (
+    MicrosoftConnectorRepository,
+    MicrosoftConnectorRepositoryModels,
+)
+from lfx.components.microsoft.connector_service.settings import MicrosoftConnectorSettings
+from pydantic import Field, ValidationError
+
+from langflow.api.utils import CurrentActiveUser, DbSession
 from langflow.services.auth.microsoft_token_crypto import install_microsoft_refresh_token_crypto
+from langflow.services.database.models.microsoft_connector.model import (
+    MicrosoftAuditLog,
+    MicrosoftConfirmation,
+    MicrosoftConnection,
+    MicrosoftTokenRecord,
+)
 
 install_microsoft_refresh_token_crypto()
 
 router = APIRouter(prefix="/microsoft", tags=["Microsoft Connector"])
 
+MICROSOFT_REPOSITORY_MODELS = MicrosoftConnectorRepositoryModels(
+    connection=MicrosoftConnection,
+    token_record=MicrosoftTokenRecord,
+    confirmation=MicrosoftConfirmation,
+    audit_log=MicrosoftAuditLog,
+)
+
+_SENSITIVE_RESPONSE_KEYS = {
+    "access_token",
+    "refresh_token",
+    "encrypted_refresh_token",
+    "encrypted_token",
+    "token",
+    "token_material",
+}
+
+
+class MicrosoftConnectionResponse(MicrosoftContractModel):
+    """Public Microsoft connection state without OAuth token material."""
+
+    connection_id: str
+    status: ConnectionStatus
+    tenant_id: str | None = None
+    granted_scopes: list[str] = Field(default_factory=list)
+    expires_at: datetime | None = None
+    revoked_at: datetime | None = None
+    last_refreshed_at: datetime | None = None
+    authorization_url: str | None = None
+
 
 @router.get("/health", status_code=200)
 async def microsoft_connector_health() -> dict[str, str]:
     return {"status": "ok", "service": "microsoft-connector"}
+
+
+@router.post("/connections", response_model=MicrosoftConnectionResponse, status_code=status.HTTP_201_CREATED)
+async def create_microsoft_connection(
+    payload: MicrosoftConnectionCreateRequest,
+    session: DbSession,
+    current_user: CurrentActiveUser,
+) -> MicrosoftConnectionResponse:
+    _ensure_connector_enabled()
+    _configure_repository(session)
+    try:
+        response = await create_connection(current_user, payload)
+    except MicrosoftConnectorError as exc:
+        raise _http_error_from_microsoft_error(exc) from exc
+    finally:
+        reset_repository_factory()
+    return MicrosoftConnectionResponse.model_validate(_sanitize_response(response))
+
+
+@router.get("/oauth/callback", response_model=MicrosoftConnectionResponse)
+async def complete_microsoft_oauth_callback(
+    session: DbSession,
+    code: Annotated[str, Query(min_length=1)],
+    state: Annotated[str, Query(min_length=1)],
+) -> MicrosoftConnectionResponse:
+    _ensure_connector_enabled()
+    _configure_repository(session)
+    try:
+        response = await complete_oauth_callback(code, state)
+    except MicrosoftConnectorError as exc:
+        raise _http_error_from_microsoft_error(exc) from exc
+    finally:
+        reset_repository_factory()
+    return MicrosoftConnectionResponse.model_validate(_sanitize_response(response))
+
+
+@router.get("/connections/{connection_id}", response_model=MicrosoftConnectionResponse)
+async def get_microsoft_connection(
+    connection_id: str,
+    session: DbSession,
+    current_user: CurrentActiveUser,
+) -> MicrosoftConnectionResponse:
+    _ensure_connector_enabled()
+    _configure_repository(session)
+    try:
+        response = await get_connection_status(connection_id, current_user)
+    except MicrosoftConnectorError as exc:
+        raise _http_error_from_microsoft_error(exc) from exc
+    finally:
+        reset_repository_factory()
+    return MicrosoftConnectionResponse.model_validate(_sanitize_response(response))
+
+
+@router.delete("/connections/{connection_id}", response_model=MicrosoftConnectionResponse)
+async def delete_microsoft_connection(
+    connection_id: str,
+    session: DbSession,
+    current_user: CurrentActiveUser,
+) -> MicrosoftConnectionResponse:
+    _ensure_connector_enabled()
+    _configure_repository(session)
+    try:
+        response = await revoke_connection(connection_id, current_user)
+    except MicrosoftConnectorError as exc:
+        raise _http_error_from_microsoft_error(exc) from exc
+    finally:
+        reset_repository_factory()
+    return MicrosoftConnectionResponse.model_validate(_sanitize_response(response))
+
+
+class MicrosoftBackendConnectorRepository(MicrosoftConnectorRepository):
+    """Backend repository adapter that preserves SQLModel UUID column types."""
+
+    async def create_connection(self, **kwargs: Any) -> Any:
+        kwargs["user_id"] = _coerce_uuid(kwargs["user_id"])
+        return await super().create_connection(**kwargs)
+
+    async def create_audit_log(self, **kwargs: Any) -> Any:
+        kwargs["user_id"] = _coerce_uuid(kwargs["user_id"])
+        return await super().create_audit_log(**kwargs)
+
+
+def _configure_repository(session: Any) -> None:
+    configure_repository_factory(
+        lambda: MicrosoftBackendConnectorRepository(session, models=MICROSOFT_REPOSITORY_MODELS)
+    )
+
+
+def _coerce_uuid(value: Any) -> UUID:
+    if isinstance(value, UUID):
+        return value
+    return UUID(str(value))
+
+
+def _ensure_connector_enabled() -> None:
+    try:
+        settings = MicrosoftConnectorSettings()
+    except ValidationError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Microsoft connector is misconfigured.",
+        ) from exc
+    if not settings.connector_enabled:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Microsoft connector is disabled.",
+        )
+
+
+def _http_error_from_microsoft_error(exc: MicrosoftConnectorError) -> HTTPException:
+    status_code = _status_code_from_microsoft_error(exc)
+    return HTTPException(status_code=status_code, detail=_sanitize_error_detail(exc.to_dict()))
+
+
+def _status_code_from_microsoft_error(exc: MicrosoftConnectorError) -> int:
+    if exc.code == MicrosoftErrorCode.CONNECTION_NOT_FOUND.value:
+        return status.HTTP_404_NOT_FOUND
+    if exc.code == MicrosoftErrorCode.OPERATION_NOT_ALLOWED.value:
+        return status.HTTP_404_NOT_FOUND
+    if exc.code in {
+        MicrosoftErrorCode.INVALID_INPUT.value,
+        MicrosoftErrorCode.TENANT_NOT_ALLOWED.value,
+        MicrosoftErrorCode.MISSING_PERMISSION.value,
+    }:
+        return status.HTTP_400_BAD_REQUEST
+    if exc.code == MicrosoftErrorCode.TOKEN_REFRESH_FAILED.value:
+        return status.HTTP_400_BAD_REQUEST
+    if exc.code == MicrosoftErrorCode.RATE_LIMITED.value:
+        return status.HTTP_503_SERVICE_UNAVAILABLE
+    return status.HTTP_400_BAD_REQUEST
+
+
+def _sanitize_response(value: Any) -> Any:
+    if isinstance(value, dict):
+        return {key: _sanitize_response(item) for key, item in value.items() if not _is_sensitive_key(key)}
+    if isinstance(value, list):
+        return [_sanitize_response(item) for item in value]
+    return value
+
+
+def _sanitize_error_detail(value: Any) -> Any:
+    if isinstance(value, dict):
+        return {key: _sanitize_error_detail(item) for key, item in value.items() if not _is_sensitive_key(key)}
+    if isinstance(value, list):
+        return [_sanitize_error_detail(item) for item in value]
+    return value
+
+
+def _is_sensitive_key(key: str) -> bool:
+    normalized_key = key.lower()
+    return normalized_key in _SENSITIVE_RESPONSE_KEYS or ("token" in normalized_key and "expires" not in normalized_key)
