@@ -1,5 +1,20 @@
 """Microsoft connector service domain helpers."""
 
+from lfx.components.microsoft.connector_service.connections import (
+    complete_oauth_callback,
+    create_connection,
+    get_connection_status,
+    revoke_connection,
+)
+from lfx.components.microsoft.connector_service.oauth import (
+    NormalizedTokenResponse,
+    build_authorization_url,
+    configure_repository_factory,
+    exchange_code_for_token,
+    normalize_token_response,
+    refresh_access_token,
+    reset_repository_factory,
+)
 from lfx.components.microsoft.connector_service.repositories import (
     ConfirmationTransitionError,
     MicrosoftConnectorRepository,
@@ -28,9 +43,20 @@ __all__ = [
     "MicrosoftConnectorRepository",
     "MicrosoftConnectorRepositoryModels",
     "MicrosoftConnectorSettings",
+    "NormalizedTokenResponse",
+    "build_authorization_url",
+    "complete_oauth_callback",
+    "configure_repository_factory",
+    "create_connection",
+    "exchange_code_for_token",
     "extract_connector_headers",
+    "get_connection_status",
     "is_tenant_allowed",
+    "normalize_token_response",
+    "refresh_access_token",
     "require_connector_enabled",
+    "reset_repository_factory",
+    "revoke_connection",
     "validate_tenant_or_raise",
     "verify_internal_api_key",
 ]
