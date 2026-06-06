@@ -53,6 +53,10 @@ async def create_connection(current_user: Any, payload: Any) -> dict[str, Any]:
         connection_id = _mock_connection_id(
             user_id=user_id, tenant_id=tenant, scopes=requested_scopes, service=str(service)
         )
+        existing_connection = await repository.get_connection(connection_id)
+        if existing_connection is not None:
+            return _connection_response(existing_connection, authorization_url=None)
+
         connection = await repository.create_connection(
             connection_id=connection_id,
             user_id=user_id,
