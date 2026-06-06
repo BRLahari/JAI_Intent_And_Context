@@ -1,4 +1,10 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 
 import type { WorkspaceRunMessageRead } from "@/controllers/API/queries/workspace/use-get-run-messages";
 import { MOCK_AGENT_WORKSPACE_RUN } from "../__fixtures__/agentWorkspaceRunFixtures";
@@ -10,6 +16,7 @@ import { workspaceDarkTheme } from "../theme";
 
 const mockUploadWorkspaceRunAttachment = jest.fn();
 const mockUseGetWorkspaceEvidenceScopes = jest.fn();
+let mockIsAttachmentUploadPending = false;
 const WORKSPACE_UUID_SCOPE_ID = "123e4567-e89b-42d3-a456-426614174000";
 
 jest.mock(
@@ -17,6 +24,7 @@ jest.mock(
   () => ({
     usePostWorkspaceRunAttachment: () => ({
       mutate: mockUploadWorkspaceRunAttachment,
+      isPending: mockIsAttachmentUploadPending,
     }),
   }),
 );
@@ -358,6 +366,7 @@ describe("ToolChoiceCard", () => {
 
 describe("WorkspacePromptInput", () => {
   beforeEach(() => {
+    mockIsAttachmentUploadPending = false;
     mockUploadWorkspaceRunAttachment.mockReset();
     mockUploadWorkspaceRunAttachment.mockImplementation((payload, options) => {
       options?.onSuccess?.({
@@ -367,12 +376,141 @@ describe("WorkspacePromptInput", () => {
         sizeBytes: payload.file.size,
         createdAt: "2026-01-03T12:00:00Z",
       });
+      options?.onSettled?.();
     });
     mockUseGetWorkspaceEvidenceScopes.mockReset();
     mockUseGetWorkspaceEvidenceScopes.mockReturnValue({
       data: { items: [] },
       isLoading: false,
     });
+  });
+
+  it("uses one disabled gate for empty and whitespace-only prompts", () => {
+    const onSubmitPrompt = jest.fn();
+
+    render(
+      <WorkspacePromptInput
+        run={MOCK_AGENT_WORKSPACE_RUN}
+        theme={workspaceDarkTheme}
+        onSubmitPrompt={onSubmitPrompt}
+      />,
+    );
+
+    const textarea = screen.getByLabelText("Continue run prompt");
+    const sendButton = screen.getByTestId("workspace-prompt-send");
+
+    expect(sendButton).toBeDisabled();
+    fireEvent.click(sendButton);
+    fireEvent.keyDown(textarea, { key: "Enter", ctrlKey: true });
+
+    fireEvent.change(textarea, { target: { value: "   \n\t  " } });
+    expect(sendButton).toBeDisabled();
+    fireEvent.click(sendButton);
+    fireEvent.keyDown(textarea, { key: "Enter", metaKey: true });
+
+    expect(onSubmitPrompt).not.toHaveBeenCalled();
+  });
+
+  it("disables send while loading, submitting, or missing a persisted backend run id", () => {
+    const onSubmitPrompt = jest.fn();
+    const { rerender } = render(
+      <WorkspacePromptInput
+        run={MOCK_AGENT_WORKSPACE_RUN}
+        theme={workspaceDarkTheme}
+        isLoading
+        onSubmitPrompt={onSubmitPrompt}
+      />,
+    );
+
+    const textarea = screen.getByLabelText("Continue run prompt");
+    const sendButton = screen.getByTestId("workspace-prompt-send");
+
+    fireEvent.change(textarea, { target: { value: "Check loading gate" } });
+    expect(sendButton).toBeDisabled();
+    fireEvent.click(sendButton);
+    fireEvent.keyDown(textarea, { key: "Enter", ctrlKey: true });
+
+    rerender(
+      <WorkspacePromptInput
+        run={MOCK_AGENT_WORKSPACE_RUN}
+        theme={workspaceDarkTheme}
+        isSubmittingPrompt
+        onSubmitPrompt={onSubmitPrompt}
+      />,
+    );
+    fireEvent.change(screen.getByLabelText("Continue run prompt"), {
+      target: { value: "Check submit gate" },
+    });
+    expect(screen.getByTestId("workspace-prompt-send")).toBeDisabled();
+    fireEvent.click(screen.getByTestId("workspace-prompt-send"));
+    fireEvent.keyDown(screen.getByLabelText("Continue run prompt"), {
+      key: "Enter",
+      metaKey: true,
+    });
+
+    rerender(
+      <WorkspacePromptInput
+        run={{ ...MOCK_AGENT_WORKSPACE_RUN, id: "" }}
+        runId="temporary-local-run-id"
+        theme={workspaceDarkTheme}
+        onSubmitPrompt={onSubmitPrompt}
+      />,
+    );
+    fireEvent.change(screen.getByLabelText("Continue run prompt"), {
+      target: { value: "Check missing run gate" },
+    });
+    expect(screen.getByTestId("workspace-prompt-send")).toBeDisabled();
+    fireEvent.click(screen.getByTestId("workspace-prompt-send"));
+    fireEvent.keyDown(screen.getByLabelText("Continue run prompt"), {
+      key: "Enter",
+      ctrlKey: true,
+    });
+
+    expect(onSubmitPrompt).not.toHaveBeenCalled();
+  });
+
+  it("disables send while attachment uploads are in-flight", () => {
+    const onSubmitPrompt = jest.fn();
+    let settleUpload: (() => void) | undefined;
+    mockUploadWorkspaceRunAttachment.mockImplementation((payload, options) => {
+      options?.onSuccess?.({
+        id: `uploaded-${payload.file.name}`,
+        filename: payload.file.name,
+        mimeType: payload.file.type,
+        sizeBytes: payload.file.size,
+        createdAt: "2026-01-03T12:00:00Z",
+      });
+      settleUpload = () => options?.onSettled?.();
+    });
+
+    render(
+      <WorkspacePromptInput
+        run={MOCK_AGENT_WORKSPACE_RUN}
+        theme={workspaceDarkTheme}
+        onSubmitPrompt={onSubmitPrompt}
+      />,
+    );
+
+    const textarea = screen.getByLabelText("Continue run prompt");
+    const sendButton = screen.getByTestId("workspace-prompt-send");
+    const attachedFile = new File(["q3"], "q3.csv", { type: "text/csv" });
+
+    fireEvent.change(textarea, { target: { value: "Send with upload" } });
+    expect(sendButton).not.toBeDisabled();
+
+    fireEvent.change(screen.getByTestId("workspace-prompt-file-input"), {
+      target: { files: [attachedFile] },
+    });
+
+    expect(sendButton).toBeDisabled();
+    fireEvent.click(sendButton);
+    fireEvent.keyDown(textarea, { key: "Enter", ctrlKey: true });
+    expect(onSubmitPrompt).not.toHaveBeenCalled();
+
+    act(() => {
+      settleUpload?.();
+    });
+    expect(sendButton).not.toBeDisabled();
   });
 
   it("renders composer controls and supports interactions", () => {
@@ -781,6 +919,9 @@ describe("WorkspacePromptInput", () => {
 
     expect(screen.queryByText(/receipt.pdf/)).not.toBeInTheDocument();
 
+    fireEvent.change(screen.getByLabelText("Continue run prompt"), {
+      target: { value: "Submit without removed files" },
+    });
     fireEvent.click(screen.getByRole("button", { name: /send/i }));
 
     expect(onSubmitPrompt).toHaveBeenCalledWith(
@@ -806,11 +947,11 @@ describe("WorkspacePromptInput", () => {
     expect(attachButton).toBeDisabled();
     expect(attachButton).toHaveAttribute(
       "title",
-      "Attachments are enabled after the first prompt creates a run.",
+      "Attachments are enabled after this session has a persisted workspace run.",
     );
     expect(
       screen.getByText(
-        "Attachments are enabled after the first prompt creates a run.",
+        "Attachments are enabled after this session has a persisted workspace run.",
       ),
     ).toBeInTheDocument();
 

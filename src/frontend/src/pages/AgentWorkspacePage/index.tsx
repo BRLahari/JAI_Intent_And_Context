@@ -769,9 +769,14 @@ export default function AgentWorkspacePage() {
   const navigate = useCustomNavigate();
   const queryClient = useQueryClient();
   const { mutateAsync: getFlow } = useGetFlow();
-  const { mutateAsync: createSharedWorkspaceRun } =
-    usePostCreateSharedWorkspaceRun();
-  const { mutateAsync: sendWorkspaceRunMessage } = usePostWorkspaceRunMessage();
+  const {
+    mutateAsync: createSharedWorkspaceRun,
+    isPending: isCreatingSharedWorkspaceRun = false,
+  } = usePostCreateSharedWorkspaceRun();
+  const {
+    mutateAsync: sendWorkspaceRunMessage,
+    isPending: isSendingWorkspaceRunMessage = false,
+  } = usePostWorkspaceRunMessage();
   const { mutateAsync: branchWorkspaceRun, isPending: isBranchingRun } =
     usePostWorkspaceRunBranch();
   const { mutateAsync: exportWorkspaceRun, isPending: isExportingRun } =
@@ -2045,6 +2050,8 @@ export default function AgentWorkspacePage() {
   const selectedRunIdForPrompt = selectedSession?.runId ?? selectedRunId;
   const selectedAgentNameForPrompt =
     selectedWorkspaceRun?.agentName ?? selectedSession?.agentName;
+  const isSubmittingWorkspacePrompt =
+    isSendingWorkspaceRunMessage || isCreatingSharedWorkspaceRun;
 
   const handleSubmitPrompt = useCallback(
     async (payload: WorkspacePromptSubmitPayload) => {
@@ -2652,6 +2659,7 @@ export default function AgentWorkspacePage() {
               onTabChange={setActiveTab}
               traceHeight={traceHeight}
               onTraceHeightChange={setTraceHeight}
+              isSubmittingPrompt={isSubmittingWorkspacePrompt}
               onSubmitPrompt={handleSubmitPrompt}
               onBranchRun={handleBranchRun}
               onExportRun={handleExportRun}

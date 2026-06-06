@@ -62,7 +62,7 @@ const emptyPanelRun = {
 } as unknown as AgentWorkspaceRun;
 
 describe("RunMainPanel", () => {
-  it("renders the local/default session empty state and keeps attachments disabled before a run exists", () => {
+  it("renders the local/default session empty state and allows initial run creation prompts", () => {
     const onSubmitPrompt = jest.fn();
 
     render(
@@ -84,6 +84,7 @@ describe("RunMainPanel", () => {
     fireEvent.change(screen.getByLabelText("Continue run prompt"), {
       target: { value: "Create the first workspace run" },
     });
+    expect(screen.getByTestId("workspace-prompt-send")).not.toBeDisabled();
     fireEvent.click(screen.getByRole("button", { name: /send/i }));
 
     expect(onSubmitPrompt).toHaveBeenCalledWith({
@@ -279,6 +280,58 @@ describe("RunMainPanel", () => {
       }
     },
   );
+
+  it("passes selected-run loading state to the composer send gate", () => {
+    const onSubmitPrompt = jest.fn();
+
+    render(
+      <RunMainPanel
+        run={MOCK_AGENT_WORKSPACE_RUN}
+        runId={MOCK_AGENT_WORKSPACE_RUN.id}
+        theme={workspaceDarkTheme}
+        activeTab="overview"
+        messages={[]}
+        isLoadingRun
+        onSubmitPrompt={onSubmitPrompt}
+      />,
+    );
+
+    const textarea = screen.getByLabelText("Continue run prompt");
+    fireEvent.change(textarea, {
+      target: { value: "Follow up while loading" },
+    });
+
+    expect(screen.getByTestId("workspace-prompt-send")).toBeDisabled();
+    fireEvent.click(screen.getByTestId("workspace-prompt-send"));
+    fireEvent.keyDown(textarea, { key: "Enter", ctrlKey: true });
+    expect(onSubmitPrompt).not.toHaveBeenCalled();
+  });
+
+  it("passes submit in-flight state to the composer send gate", () => {
+    const onSubmitPrompt = jest.fn();
+
+    render(
+      <RunMainPanel
+        run={MOCK_AGENT_WORKSPACE_RUN}
+        runId={MOCK_AGENT_WORKSPACE_RUN.id}
+        theme={workspaceDarkTheme}
+        activeTab="overview"
+        messages={[]}
+        isSubmittingPrompt
+        onSubmitPrompt={onSubmitPrompt}
+      />,
+    );
+
+    const textarea = screen.getByLabelText("Continue run prompt");
+    fireEvent.change(textarea, {
+      target: { value: "Follow up while submitting" },
+    });
+
+    expect(screen.getByTestId("workspace-prompt-send")).toBeDisabled();
+    fireEvent.click(screen.getByTestId("workspace-prompt-send"));
+    fireEvent.keyDown(textarea, { key: "Enter", metaKey: true });
+    expect(onSubmitPrompt).not.toHaveBeenCalled();
+  });
 
   it("forwards prompt submissions from persisted run context with run agent selection", () => {
     const onSubmitPrompt = jest.fn();
