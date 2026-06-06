@@ -32,6 +32,156 @@ configuration only; they must not be copied into flow JSON, mock fixtures, audit
 | `LANGFLOW_MICROSOFT_CONFIRMATION_TTL_SECONDS` | No | Lifetime, in seconds, for high-risk operation confirmation records. Defaults to `600`. |
 | `LANGFLOW_MICROSOFT_HTTP_TIMEOUT_SECONDS` | No | Timeout, in seconds, for outbound Microsoft service requests. Defaults to `30.0`. |
 
+
+## Connection creation flow
+
+Clients create Microsoft connector authorizations through the backend route wrapper:
+
+```http
+POST /api/v1/microsoft/connections
+```
+
+The request creates a `MicrosoftConnection` record for the authenticated Langflow user and returns a
+public connection response that never contains token material. The response shape depends on connector
+mode:
+
+- **Mock mode** (`LANGFLOW_MICROSOFT_CONNECTOR_MODE=mock`) returns a deterministic active connection
+  immediately. No browser redirect or Microsoft OAuth exchange is required.
+- **Live mode** (`LANGFLOW_MICROSOFT_CONNECTOR_MODE=live`) returns a pending connection plus an
+  `authorization_url`. The client must send the user to that URL to complete Microsoft consent.
+
+Components and UI code should persist and pass only the returned `connection_id`. Do not store OAuth codes,
+access tokens, refresh tokens, encrypted refresh tokens, or client secrets in flow JSON.
+
+## Mock mode flow
+
+Mock mode is the default development flow for Microsoft canvas components and route tests that should not
+depend on a Microsoft tenant. Required settings are:
+
+```bash
+export LANGFLOW_MICROSOFT_CONNECTOR_ENABLED=true
+export LANGFLOW_MICROSOFT_CONNECTOR_MODE=mock
+export LANGFLOW_MICROSOFT_CONNECTOR_INTERNAL_API_KEY="replace-with-local-dev-secret"
+```
+
+Mock mode intentionally does not require `LANGFLOW_MICROSOFT_CLIENT_ID`,
+`LANGFLOW_MICROSOFT_CLIENT_SECRET`, `LANGFLOW_MICROSOFT_REDIRECT_URI`, or tenant allowlist settings. When a
+client calls `POST /api/v1/microsoft/connections`, the service creates a deterministic mock connection with
+`status=active`, grants the requested scopes, omits `authorization_url`, and returns a stable
+`mconn_mock_...` style connection identifier. Mock mode must not call Microsoft authorization, token, Graph,
+Power BI, Fabric, or Dataverse network endpoints.
+
+## Live OAuth flow
+
+Live mode uses Microsoft Entra OAuth and requires deployment-owned process settings:
+
+```bash
+export LANGFLOW_MICROSOFT_CONNECTOR_ENABLED=true
+export LANGFLOW_MICROSOFT_CONNECTOR_MODE=live
+export LANGFLOW_MICROSOFT_CLIENT_ID="<entra-application-client-id>"
+export LANGFLOW_MICROSOFT_CLIENT_SECRET="<entra-application-client-secret>"
+export LANGFLOW_MICROSOFT_REDIRECT_URI="https://<langflow-host>/api/v1/microsoft/oauth/callback"
+export LANGFLOW_MICROSOFT_TENANT_MODE="common" # common, organizations, or tenant
+# Required only when LANGFLOW_MICROSOFT_TENANT_MODE=tenant:
+export LANGFLOW_MICROSOFT_TENANT_ID="<tenant-id>"
+```
+
+Optional `LANGFLOW_MICROSOFT_ALLOWED_TENANTS` and `LANGFLOW_MICROSOFT_BLOCKED_TENANTS` values constrain
+which Microsoft tenants can complete authorization. The blocklist wins over the allowlist.
+
+Live sequence:
+
+1. The authenticated client calls `POST /api/v1/microsoft/connections` with the requested Microsoft service,
+   tenant, and scopes.
+2. Langflow creates a pending connection and returns an `authorization_url` for the Microsoft authorization
+   endpoint.
+3. The browser redirects the user to the returned Microsoft authorization URL.
+4. After consent, Microsoft redirects the browser to `/api/v1/microsoft/oauth/callback` with `code` and
+   `state` query parameters.
+5. The callback validates `state`, exchanges `code` with Microsoft's token endpoint, stores only the
+   encrypted refresh token, updates connection metadata, and activates the connection.
+6. The callback response returns public connection state such as `connection_id`, `status`,
+   `granted_scopes`, and refresh timestamps, but never raw or encrypted token material.
+
+Live tests must mock the Microsoft token endpoint with `respx` and `httpx`; they must not perform real
+Microsoft network calls or require live tenant credentials.
+
+## Route examples
+
+### Create connection
+
+```http
+POST /api/v1/microsoft/connections
+Content-Type: application/json
+
+{
+  "service": "graph",
+  "tenant_id": "common",
+  "requested_scopes": ["User.Read", "offline_access"]
+}
+```
+
+Mock response example:
+
+```json
+{
+  "connection_id": "mconn_mock_...",
+  "status": "active",
+  "tenant_id": "common",
+  "granted_scopes": ["User.Read", "offline_access"],
+  "authorization_url": null
+}
+```
+
+Live response example:
+
+```json
+{
+  "connection_id": "...",
+  "status": "pending",
+  "tenant_id": "common",
+  "granted_scopes": [],
+  "authorization_url": "https://login.microsoftonline.com/common/oauth2/v2.0/authorize?..."
+}
+```
+
+### Complete OAuth callback
+
+```http
+GET /api/v1/microsoft/oauth/callback?code=authorization-code&state=opaque-state
+```
+
+Successful live callbacks activate the pending connection and return the same public response shape as the
+connection status route.
+
+### Get connection status
+
+```http
+GET /api/v1/microsoft/connections/{connection_id}
+```
+
+Returns public state for the authenticated user's connection, including lifecycle timestamps when available.
+
+### Revoke connection
+
+```http
+DELETE /api/v1/microsoft/connections/{connection_id}
+```
+
+Marks the connection revoked and returns public revoked state. Revocation responses must also omit token
+material.
+
+## Security notes
+
+- API responses must never expose `access_token`, `refresh_token`, `encrypted_refresh_token`,
+  `encrypted_token`, or any other raw or encrypted token field.
+- Client secrets are process configuration only; never copy them into flow JSON, audit records, mock
+  fixtures, logs, or API responses.
+- OAuth authorization `code` and `state` values are callback-only inputs and must not be persisted in saved
+  flows.
+- Live tests must mock Microsoft's token endpoint with `respx`/`httpx` and assert responses do not leak raw
+  or encrypted token material.
+
 ### Local mock mode example
 
 Use mock mode for local component development and tests that should not depend on a live Microsoft tenant:
