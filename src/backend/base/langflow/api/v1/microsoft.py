@@ -67,6 +67,14 @@ _SENSITIVE_RESPONSE_KEYS = {
     "token",
     "token_material",
 }
+_CONFIRMATION_CODE_CONTRACTS = {
+    "CONFIRMATION_EXPIRED": ("The confirmation has expired.", status.HTTP_409_CONFLICT),
+    "CONFIRMATION_CONSUMED": ("The confirmation has already been consumed.", status.HTTP_409_CONFLICT),
+    "PAYLOAD_HASH_MISMATCH": ("The confirmation payload hash does not match.", status.HTTP_409_CONFLICT),
+    "OPERATION_MISMATCH": ("The confirmation operation does not match.", status.HTTP_409_CONFLICT),
+    "DESTRUCTIVE_OPERATION_BLOCKED": ("The destructive operation is blocked by policy.", status.HTTP_403_FORBIDDEN),
+    "INVALID_INPUT": ("The confirmation request is invalid.", status.HTTP_400_BAD_REQUEST),
+}
 _CONFIRMATION_ERROR_CONTRACTS = {
     "expired": ("CONFIRMATION_EXPIRED", "The confirmation has expired.", status.HTTP_409_CONFLICT),
     "consumed": ("CONFIRMATION_CONSUMED", "The confirmation has already been consumed.", status.HTTP_409_CONFLICT),
@@ -367,6 +375,9 @@ def _confirmation_required_error() -> HTTPException:
 
 
 def _http_error_from_confirmation_error(exc: ConfirmationError) -> HTTPException:
+    if exc.code in _CONFIRMATION_CODE_CONTRACTS:
+        message, status_code = _CONFIRMATION_CODE_CONTRACTS[exc.code]
+        return HTTPException(status_code=status_code, detail={"code": exc.code, "message": message, "details": {}})
     normalized_message = str(exc).casefold()
     if "not found" in normalized_message or "required to approve" in normalized_message:
         return _confirmation_required_error()
