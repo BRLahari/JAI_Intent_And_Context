@@ -469,6 +469,80 @@ describe("WorkspacePromptInput", () => {
     expect(onSubmitPrompt).not.toHaveBeenCalled();
   });
 
+  it("renders Stop while submitting or cancellable and invokes the stop callback", () => {
+    const onStopPrompt = jest.fn();
+    const onSubmitPrompt = jest.fn();
+
+    const { rerender } = render(
+      <WorkspacePromptInput
+        isPromptCancellable
+        run={MOCK_AGENT_WORKSPACE_RUN}
+        theme={workspaceDarkTheme}
+        onStopPrompt={onStopPrompt}
+        onSubmitPrompt={onSubmitPrompt}
+      />,
+    );
+
+    const stopButton = screen.getByRole("button", { name: /stop/i });
+
+    expect(stopButton).toBeInTheDocument();
+    expect(screen.getByTestId("workspace-prompt-send")).toBeInTheDocument();
+
+    fireEvent.click(stopButton);
+
+    expect(onStopPrompt).toHaveBeenCalledTimes(1);
+    expect(onSubmitPrompt).not.toHaveBeenCalled();
+
+    rerender(
+      <WorkspacePromptInput
+        isSubmittingPrompt
+        run={MOCK_AGENT_WORKSPACE_RUN}
+        theme={workspaceDarkTheme}
+        onStopPrompt={onStopPrompt}
+        onSubmitPrompt={onSubmitPrompt}
+      />,
+    );
+
+    expect(screen.getByRole("button", { name: /stop/i })).toBeInTheDocument();
+  });
+
+  it("preserves prompt text and pending files after Stop", () => {
+    const onStopPrompt = jest.fn();
+    const onSubmitPrompt = jest.fn();
+
+    render(
+      <WorkspacePromptInput
+        isPromptCancellable
+        run={MOCK_AGENT_WORKSPACE_RUN}
+        theme={workspaceDarkTheme}
+        onStopPrompt={onStopPrompt}
+        onSubmitPrompt={onSubmitPrompt}
+      />,
+    );
+
+    const textarea = screen.getByLabelText(
+      "Continue run prompt",
+    ) as HTMLTextAreaElement;
+    const fileInput = screen.getByTestId(
+      "workspace-prompt-file-input",
+    ) as HTMLInputElement;
+    const attachedFile = new File(["q3"], "stop-preserved.csv", {
+      type: "text/csv",
+    });
+
+    fireEvent.change(textarea, { target: { value: "Keep this draft" } });
+    fireEvent.change(fileInput, { target: { files: [attachedFile] } });
+
+    expect(screen.getByText(/stop-preserved.csv/)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId("workspace-prompt-stop"));
+
+    expect(onStopPrompt).toHaveBeenCalledTimes(1);
+    expect(onSubmitPrompt).not.toHaveBeenCalled();
+    expect(textarea.value).toBe("Keep this draft");
+    expect(screen.getByText(/stop-preserved.csv/)).toBeInTheDocument();
+  });
+
   it("disables send while attachment uploads are in-flight", () => {
     const onSubmitPrompt = jest.fn();
     let settleUpload: (() => void) | undefined;
