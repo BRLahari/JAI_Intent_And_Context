@@ -86,6 +86,11 @@ from langflow.services.workspace.schemas import (
     WorkspaceRunStageRead,
     WorkspaceRunStatus,
     WorkspaceRunSummary,
+    WorkspaceRunTopBarApprovalSummary,
+    WorkspaceRunTopBarMetricsText,
+    WorkspaceRunTopBarNotificationSummary,
+    WorkspaceRunTopBarResponse,
+    WorkspaceRunTopBarStage,
     WorkspaceRunUpdate,
     WorkspaceSessionListItem,
     WorkspaceSessionListResponse,
@@ -116,6 +121,11 @@ _DEFAULT_WORKSPACE_SESSION_TITLE = "Default Session"
 _SESSION_CURSOR_AFTER_DEFAULT_ID = "\U0010ffff"
 _MIN_HANDOFF_ACTORS = 2
 _TERMINAL_RUN_STATUSES = {WorkspaceRunStatus.COMPLETED, WorkspaceRunStatus.FAILED}
+_P95_METRIC_NAMES = {"p95", "p95_ms", "latency_p95", "latency_p95_ms"}
+_TOKEN_METRIC_NAMES = {"tokens", "token_count", "total_tokens"}
+_COST_METRIC_NAMES = {"cost", "cost_usd", "total_cost"}
+_TOPBAR_METRIC_NAMES = _P95_METRIC_NAMES | _TOKEN_METRIC_NAMES | _COST_METRIC_NAMES
+_ATTENTION_EVENT_LEVELS = {"warning", "error", "attention"}
 _RESUMABLE_RUN_STATUSES = {WorkspaceRunStatus.PENDING, WorkspaceRunStatus.BLOCKED}
 _SSE_REDACTED_VALUE = "[REDACTED]"
 _SUPPORTED_WORKSPACE_STREAM_EVENTS = {
@@ -1655,6 +1665,83 @@ class WorkspaceRunService:
         )
 
     @staticmethod
+    async def get_run_topbar(session: AsyncSession, current_user: User, run_id: UUID) -> WorkspaceRunTopBarResponse:
+        """Return the payload-free TopBar summary for a run owned by the current user."""
+        run = await WorkspaceRunService.verify_owned_run_access(session, current_user, run_id)
+
+        stages = list(
+            (
+                await session.exec(
+                    select(WorkspaceRunStage)
+                    .where(WorkspaceRunStage.run_id == run.id)
+                    .order_by(WorkspaceRunStage.position, WorkspaceRunStage.started_at)
+                )
+            ).all()
+        )
+        pending_approval_count = (
+            await session.exec(
+                select(func.count())
+                .select_from(WorkspaceApprovalRequest)
+                .where(WorkspaceApprovalRequest.run_id == run.id)
+                .where(WorkspaceApprovalRequest.status == "PENDING")
+            )
+        ).one()
+
+        event_level = col(WorkspaceRunEvent.payload_json)["level"].as_string()
+        event_level_counts = (
+            await session.exec(
+                select(event_level, func.count())
+                .select_from(WorkspaceRunEvent)
+                .where(WorkspaceRunEvent.run_id == run.id)
+                .group_by(event_level)
+            )
+        ).all()
+        normalized_level_counts: Counter[str | None] = Counter()
+        for level, count in event_level_counts:
+            normalized_level_counts[WorkspaceRunService._normalize_event_level(level)] += int(count)
+        event_count = sum(normalized_level_counts.values())
+        warning_count = normalized_level_counts["warning"]
+        error_count = normalized_level_counts["error"]
+        attention_count = sum(normalized_level_counts[level] for level in _ATTENTION_EVENT_LEVELS)
+
+        metrics = list(
+            (
+                await session.exec(
+                    select(WorkspaceOpsMetric)
+                    .where(WorkspaceOpsMetric.run_id == run.id)
+                    .where(func.lower(WorkspaceOpsMetric.name).in_(_TOPBAR_METRIC_NAMES))
+                    .order_by(col(WorkspaceOpsMetric.recorded_at).desc(), col(WorkspaceOpsMetric.id).desc())
+                )
+            ).all()
+        )
+        display = WorkspaceRunService._build_display_info(
+            run,
+            stages,
+            metrics,
+            pending_approval_count=int(pending_approval_count),
+            event_count=event_count,
+        )
+        metrics_text = WorkspaceRunTopBarMetricsText.model_validate(display.metrics_text)
+
+        return WorkspaceRunTopBarResponse(
+            id=run.id,
+            title=display.top_bar_title,
+            status=display.status_text,
+            environment=display.environment_chip_text,
+            scope=display.scope_chip_text,
+            tenant=display.tenant_chip_text,
+            display=display,
+            stages=[WorkspaceRunTopBarStage.model_validate(stage, from_attributes=True) for stage in stages],
+            metrics_text=metrics_text,
+            approval_summary=WorkspaceRunTopBarApprovalSummary(pending_count=int(pending_approval_count)),
+            notification_summary=WorkspaceRunTopBarNotificationSummary(
+                warning_count=warning_count,
+                error_count=error_count,
+                attention_count=attention_count,
+            ),
+        )
+
+    @staticmethod
     async def get_run_detail(session: AsyncSession, current_user: User, run_id: UUID) -> WorkspaceRunDetail:
         """Return a run detail payload after verifying flow and run ownership."""
         run = await WorkspaceRunService._verify_run_access(session, current_user, run_id, require_run_ownership=True)
@@ -1719,7 +1806,7 @@ class WorkspaceRunService:
             await session.exec(
                 select(WorkspaceOpsMetric)
                 .where(WorkspaceOpsMetric.run_id == run_id)
-                .order_by(col(WorkspaceOpsMetric.recorded_at).desc())
+                .order_by(col(WorkspaceOpsMetric.recorded_at).desc(), col(WorkspaceOpsMetric.id).desc())
             )
         ).all()
 
@@ -1754,7 +1841,13 @@ class WorkspaceRunService:
             started_at=run.started_at,
             completed_at=run.completed_at,
             failed_at=run.failed_at,
-            display=WorkspaceRunService._build_display_info(run, stages, approval_requests, metrics, events),
+            display=WorkspaceRunService._build_display_info(
+                run,
+                stages,
+                metrics,
+                pending_approval_count=sum(1 for request in approval_requests if request.status.upper() == "PENDING"),
+                event_count=len(events),
+            ),
             run_display_id=WorkspaceRunService._format_run_display_id(run.id),
             agent_name=WorkspaceRunService._metadata_text(run.metadata_json, "agent_name", "agentName"),
             agent_path=WorkspaceRunService._metadata_text(run.metadata_json, "agent_path", "agentPath"),
@@ -1812,10 +1905,18 @@ class WorkspaceRunService:
         return {entry.strip().lower() for entry in value.split(",") if entry.strip()}
 
     @staticmethod
+    def _normalize_event_level(level: Any) -> str | None:
+        """Normalize event levels for both event reads and TopBar notification counts."""
+        if level is None:
+            return None
+        normalized = str(level).strip().lower()
+        return normalized or None
+
+    @staticmethod
     def _event_payload_level(event: WorkspaceRunEvent) -> str | None:
         payload = event.payload_json or {}
         level = payload.get("level") if isinstance(payload, dict) else None
-        return str(level) if level is not None else None
+        return WorkspaceRunService._normalize_event_level(level)
 
     @staticmethod
     def _build_event_list_item(event: WorkspaceRunEvent) -> WorkspaceRunEventItem:
@@ -3318,12 +3419,12 @@ class WorkspaceRunService:
     def _build_display_info(
         run: WorkspaceRun,
         stages: list[WorkspaceRunStage],
-        approval_requests: list[WorkspaceApprovalRequest],
         metrics: list[WorkspaceOpsMetric],
-        events: list[WorkspaceRunEvent],
+        *,
+        pending_approval_count: int,
+        event_count: int,
     ) -> WorkspaceRunDisplayInfo:
-        """Build frontend-oriented display metadata without exposing raw child payloads."""
-        pending_approvals = sum(1 for request in approval_requests if request.status.upper() == "PENDING")
+        """Build frontend-oriented display metadata without requiring raw child payloads."""
         stage_summary = WorkspaceRunService._build_stage_summary(stages)
         active_count = stage_summary.get("ACTIVE", 0)
         completed_count = stage_summary.get("DONE", 0)
@@ -3340,13 +3441,13 @@ class WorkspaceRunService:
             progress_letters=[stage.label[:1].upper() for stage in stages if stage.label],
             metrics_text=WorkspaceRunService._build_metrics_text(
                 metrics=metrics,
-                event_count=len(events),
+                event_count=event_count,
                 completed_count=completed_count,
                 total_count=total_count,
                 started_at=run.started_at,
                 completed_at=run.completed_at,
             ),
-            approvals_text=f"{pending_approvals} pending" if pending_approvals else "—",
+            approvals_text=f"{pending_approval_count} pending" if pending_approval_count else "—",
             unread_notifications_count=active_count,
             run_header_chip_values={
                 "runId": WorkspaceRunService._format_run_display_id(run.id),
@@ -3506,9 +3607,9 @@ class WorkspaceRunService:
             "step": step_text,
             "elapsed": WorkspaceRunService._format_elapsed(started_at, completed_at),
             "events": str(event_count),
-            "p95": WorkspaceRunService._metric_value(metrics, "p95", "p95_ms", "latency_p95", "latency_p95_ms"),
-            "tokens": WorkspaceRunService._metric_value(metrics, "tokens", "token_count", "total_tokens"),
-            "cost": WorkspaceRunService._metric_value(metrics, "cost", "cost_usd", "total_cost"),
+            "p95": WorkspaceRunService._metric_value(metrics, *_P95_METRIC_NAMES),
+            "tokens": WorkspaceRunService._metric_value(metrics, *_TOKEN_METRIC_NAMES),
+            "cost": WorkspaceRunService._metric_value(metrics, *_COST_METRIC_NAMES),
         }
 
     @staticmethod

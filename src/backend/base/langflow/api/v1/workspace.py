@@ -32,6 +32,7 @@ from langflow.services.workspace.schemas import (
     WorkspaceRunMessageListResponse,
     WorkspaceRunOpsResponse,
     WorkspaceRunSummary,
+    WorkspaceRunTopBarResponse,
     WorkspaceRunUpdate,
     WorkspaceSessionListItem,
     WorkspaceSessionListResponse,
@@ -299,6 +300,16 @@ async def update_workspace_run(
 ) -> WorkspaceRunSummary:
     """Update a workspace run owned by the current user."""
     return await WorkspaceRunService.update_run(session, current_user, run_id, payload)
+
+
+@router.get("/runs/{run_id}/topbar", response_model=WorkspaceRunTopBarResponse)  # noqa: FAST001
+async def get_workspace_run_topbar(
+    session: DbSession,
+    current_user: CurrentActiveUser,
+    run_id: UUID,
+) -> WorkspaceRunTopBarResponse:
+    """Return the payload-free TopBar summary for a run owned by the current user."""
+    return await WorkspaceRunService.get_run_topbar(session, current_user, run_id)
 
 
 @router.get("/runs/{run_id}", response_model=WorkspaceRunDetail)  # noqa: FAST001
