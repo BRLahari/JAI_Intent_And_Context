@@ -2853,7 +2853,8 @@ export default function AgentWorkspacePage() {
       return;
     }
 
-    // TODO: Move approvals into a dedicated approvals tab/drawer when the UI contract exists.
+    // TODO(workspace-approvals): replace the guardrails fallback with a
+    // dedicated approvals tab/drawer once that UI contract exists.
     setActiveTab("guardrails");
   }, [selectedRunId]);
 
@@ -2862,7 +2863,8 @@ export default function AgentWorkspacePage() {
       return;
     }
 
-    // TODO: Move notifications into a dedicated notifications tab/drawer when the UI contract exists.
+    // TODO(workspace-notifications): replace the trace fallback with a
+    // dedicated notifications/events drawer once that UI contract exists.
     setActiveTab("trace");
   }, [selectedRunId]);
 
