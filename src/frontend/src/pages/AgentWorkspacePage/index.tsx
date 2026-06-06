@@ -2564,6 +2564,22 @@ export default function AgentWorkspacePage() {
     void refetchWorkspaceRunMessages();
   }, [refetchWorkspaceRunDetail, refetchWorkspaceRunMessages, selectedRunId]);
 
+  const handleRunPromptFromTopBar = useCallback(() => {
+    // TODO: wire to the shared prompt execution path; do not implement a
+    // second send flow from top-bar chrome.
+  }, []);
+
+  const handleStopRunFromTopBar = useCallback(() => {
+    // TODO: wire to the shared prompt execution cancellation path once the
+    // composer and top-bar run controls share execution state.
+  }, []);
+
+  const handleToggleScopeLockFromTopBar = useCallback(() => {
+    // TODO: unify this with RunMenu-owned draft state in the later
+    // RunMenu/draft-state refactor.
+    void handleToggleScopeLockRun();
+  }, [handleToggleScopeLockRun]);
+
   const isSelectedRunStoppable = selectedWorkspaceRun?.status === "RUNNING";
 
   if (isLoading) {
@@ -2630,17 +2646,10 @@ export default function AgentWorkspacePage() {
           <WorkspaceTopBar
             run={workspaceRunForChrome}
             theme={theme}
-            onRun={() => {
-              /* TODO: wire to shared prompt execution path; do not implement a second send flow here. */
-            }}
-            onStop={() => {
-              /* TODO: wire to shared prompt execution cancellation path. */
-            }}
+            onRun={handleRunPromptFromTopBar}
+            onStop={handleStopRunFromTopBar}
             onRefresh={handleRefreshWorkspaceRun}
-            onToggleLock={() => {
-              // TODO: unify this with RunMenu-owned draft state in the later RunMenu/draft-state refactor.
-              void handleToggleScopeLockRun();
-            }}
+            onToggleLock={handleToggleScopeLockFromTopBar}
             approvalPendingCount={workspaceRunForChrome.approval.pendingCount}
             notificationAttentionCount={
               workspaceRunForChrome.display?.unreadNotificationsCount
