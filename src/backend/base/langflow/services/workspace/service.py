@@ -55,6 +55,8 @@ from langflow.services.workspace.schemas import (
     WorkspaceRegressionWatch,
     WorkspaceRunAttachmentRead,
     WorkspaceRunBranchCreate,
+    WorkspaceRunCancelRequest,
+    WorkspaceRunCancelResponse,
     WorkspaceRunCreate,
     WorkspaceRunDetail,
     WorkspaceRunDisplayInfo,
@@ -1587,6 +1589,64 @@ class WorkspaceRunService:
         await session.commit()
         await session.refresh(run)
         return WorkspaceRunService._build_run_summary(run)
+
+    @staticmethod
+    async def cancel_run(
+        session: AsyncSession,
+        current_user: User,
+        run_id: UUID,
+        payload: WorkspaceRunCancelRequest,
+    ) -> WorkspaceRunCancelResponse:
+        """Soft-cancel an owned workspace run without guaranteeing the execution worker/task is stopped."""
+        run = await WorkspaceRunService.verify_owned_run_access(session, current_user, run_id)
+        if run.status in _TERMINAL_RUN_STATUSES:
+            raise HTTPException(status_code=409, detail="Run is already terminal")
+
+        now = datetime.now(timezone.utc)
+        cancelled_at = _utc_isoformat(now)
+        cancel_metadata: dict[str, Any] = {
+            "cancelled": True,
+            "cancelled_at": cancelled_at,
+            "cancelled_by": str(current_user.id),
+        }
+        if payload.reason:
+            cancel_metadata["cancel_reason"] = payload.reason
+
+        run.status = WorkspaceRunStatus.FAILED
+        run.failed_at = now
+        run.updated_at = now
+        run.metadata_json = {**(run.metadata_json or {}), **cancel_metadata}
+
+        event_payload = WorkspaceRunService._sanitize_public_metadata(
+            redact_workspace_event_payload(
+                {
+                    "run_id": str(run.id),
+                    "status": run.status.value,
+                    **cancel_metadata,
+                }
+            )
+        )
+        event = WorkspaceRunEvent(
+            run_id=run.id,
+            sequence=await WorkspaceRunService._next_event_sequence(session, run.id),
+            event_type="run.failed",
+            actor="user",
+            summary="Workspace run soft-cancelled by user",
+            payload_json=event_payload if isinstance(event_payload, dict) else {},
+            created_at=now,
+        )
+
+        session.add(run)
+        session.add(event)
+        await session.commit()
+        await session.refresh(run)
+        await session.refresh(event)
+        return WorkspaceRunCancelResponse(
+            event_id=event.id,
+            status=run.status,
+            metadata=cancel_metadata,
+            run=WorkspaceRunService._build_run_summary(run),
+        )
 
     @staticmethod
     async def get_run_detail(session: AsyncSession, current_user: User, run_id: UUID) -> WorkspaceRunDetail:
