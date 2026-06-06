@@ -915,6 +915,7 @@ export default function AgentWorkspacePage() {
   const {
     data: workspaceRunDetail,
     isLoading: isWorkspaceRunDetailLoading,
+    isFetching: isWorkspaceRunDetailFetching,
     refetch: refetchWorkspaceRunDetail,
   } = useGetWorkspaceRunDetail(
     { runId: selectedRunId },
@@ -923,6 +924,7 @@ export default function AgentWorkspacePage() {
   const {
     data: workspaceRunMessages,
     isLoading: isWorkspaceRunMessagesLoading,
+    isFetching: isWorkspaceRunMessagesFetching,
     error: workspaceRunMessagesError,
     refetch: refetchWorkspaceRunMessages,
   } = useGetWorkspaceRunMessages(
@@ -932,6 +934,7 @@ export default function AgentWorkspacePage() {
   const {
     data: workspaceRunGuardrails,
     isLoading: isWorkspaceRunGuardrailsLoading,
+    isFetching: isWorkspaceRunGuardrailsFetching,
     error: workspaceRunGuardrailsError,
     refetch: refetchWorkspaceRunGuardrails,
   } = useGetWorkspaceRunGuardrails(
@@ -941,6 +944,7 @@ export default function AgentWorkspacePage() {
   const {
     data: workspaceRunEvidence,
     isLoading: isWorkspaceRunEvidenceLoading,
+    isFetching: isWorkspaceRunEvidenceFetching,
     error: workspaceRunEvidenceError,
     refetch: refetchWorkspaceRunEvidence,
   } = useGetWorkspaceRunEvidence(
@@ -950,6 +954,7 @@ export default function AgentWorkspacePage() {
   const {
     data: workspaceRunTraceSummary,
     isLoading: isWorkspaceRunTraceSummaryLoading,
+    isFetching: isWorkspaceRunTraceSummaryFetching,
     error: workspaceRunTraceSummaryError,
     refetch: refetchWorkspaceRunTraceSummary,
   } = useGetWorkspaceRunTraceSummary(
@@ -959,6 +964,7 @@ export default function AgentWorkspacePage() {
   const {
     data: workspaceRunTrace,
     isLoading: isWorkspaceRunTraceLoading,
+    isFetching: isWorkspaceRunTraceFetching,
     error: workspaceRunTraceError,
     refetch: refetchWorkspaceRunTrace,
   } = useGetWorkspaceRunTrace(
@@ -968,6 +974,7 @@ export default function AgentWorkspacePage() {
   const {
     data: workspaceRunMemory,
     isLoading: isWorkspaceRunMemoryLoading,
+    isFetching: isWorkspaceRunMemoryFetching,
     error: workspaceRunMemoryError,
     refetch: refetchWorkspaceRunMemory,
   } = useGetWorkspaceRunMemory(
@@ -977,6 +984,7 @@ export default function AgentWorkspacePage() {
   const {
     data: workspaceRunOps,
     isLoading: isWorkspaceRunOpsLoading,
+    isFetching: isWorkspaceRunOpsFetching,
     error: workspaceRunOpsError,
     refetch: refetchWorkspaceRunOps,
   } = useGetWorkspaceRunOps(
@@ -2682,14 +2690,112 @@ export default function AgentWorkspacePage() {
     }
   }, [draftPinned, draftScopeLocked, draftTitle, patchSelectedRun]);
 
-  const handleRefreshWorkspaceRun = useCallback(() => {
-    if (!selectedRunId) {
+  const isTopBarRefreshLoading = useMemo(() => {
+    const isBaseRefreshLoading =
+      isWorkspaceRunDetailLoading ||
+      isWorkspaceRunDetailFetching ||
+      isWorkspaceRunMessagesLoading ||
+      isWorkspaceRunMessagesFetching;
+
+    switch (activeTab) {
+      case "trace":
+        return (
+          isBaseRefreshLoading ||
+          isWorkspaceRunTraceSummaryLoading ||
+          isWorkspaceRunTraceSummaryFetching ||
+          isWorkspaceRunTraceLoading ||
+          isWorkspaceRunTraceFetching
+        );
+      case "guardrails":
+        return (
+          isBaseRefreshLoading ||
+          isWorkspaceRunGuardrailsLoading ||
+          isWorkspaceRunGuardrailsFetching
+        );
+      case "evidence":
+        return (
+          isBaseRefreshLoading ||
+          isWorkspaceRunEvidenceLoading ||
+          isWorkspaceRunEvidenceFetching
+        );
+      case "memory":
+        return (
+          isBaseRefreshLoading ||
+          isWorkspaceRunMemoryLoading ||
+          isWorkspaceRunMemoryFetching
+        );
+      case "ops":
+        return (
+          isBaseRefreshLoading ||
+          isWorkspaceRunOpsLoading ||
+          isWorkspaceRunOpsFetching
+        );
+      case "overview":
+      default:
+        return isBaseRefreshLoading;
+    }
+  }, [
+    activeTab,
+    isWorkspaceRunDetailFetching,
+    isWorkspaceRunDetailLoading,
+    isWorkspaceRunEvidenceFetching,
+    isWorkspaceRunEvidenceLoading,
+    isWorkspaceRunGuardrailsFetching,
+    isWorkspaceRunGuardrailsLoading,
+    isWorkspaceRunMemoryFetching,
+    isWorkspaceRunMemoryLoading,
+    isWorkspaceRunMessagesFetching,
+    isWorkspaceRunMessagesLoading,
+    isWorkspaceRunOpsFetching,
+    isWorkspaceRunOpsLoading,
+    isWorkspaceRunTraceFetching,
+    isWorkspaceRunTraceLoading,
+    isWorkspaceRunTraceSummaryFetching,
+    isWorkspaceRunTraceSummaryLoading,
+  ]);
+  const isTopBarRefreshDisabled = !selectedRunId || isTopBarRefreshLoading;
+
+  const handleTopBarRefresh = useCallback(() => {
+    if (!selectedRunId || isTopBarRefreshLoading) {
       return;
     }
 
     void refetchWorkspaceRunDetail();
     void refetchWorkspaceRunMessages();
-  }, [refetchWorkspaceRunDetail, refetchWorkspaceRunMessages, selectedRunId]);
+
+    switch (activeTab) {
+      case "trace":
+        void refetchWorkspaceRunTraceSummary();
+        void refetchWorkspaceRunTrace();
+        break;
+      case "guardrails":
+        void refetchWorkspaceRunGuardrails();
+        break;
+      case "evidence":
+        void refetchWorkspaceRunEvidence();
+        break;
+      case "memory":
+        void refetchWorkspaceRunMemory();
+        break;
+      case "ops":
+        void refetchWorkspaceRunOps();
+        break;
+      case "overview":
+        break;
+    }
+  }, [
+    activeTab,
+    isTopBarRefreshLoading,
+    refetchWorkspaceRunDetail,
+    refetchWorkspaceRunEvidence,
+    refetchWorkspaceRunGuardrails,
+    refetchWorkspaceRunMemory,
+    refetchWorkspaceRunMessages,
+    refetchWorkspaceRunOps,
+    refetchWorkspaceRunTrace,
+    refetchWorkspaceRunTraceSummary,
+    selectedRunId,
+  ]);
 
   const handleRunPromptFromTopBar = useCallback(() => {
     void submitPrompt("topbar");
@@ -2771,7 +2877,9 @@ export default function AgentWorkspacePage() {
             theme={theme}
             onRun={handleRunPromptFromTopBar}
             onStop={stopPromptFromTopBar}
-            onRefresh={handleRefreshWorkspaceRun}
+            onRefresh={handleTopBarRefresh}
+            isRefreshDisabled={isTopBarRefreshDisabled}
+            isRefreshing={isTopBarRefreshLoading}
             onToggleLock={handleToggleScopeLockFromTopBar}
             approvalPendingCount={workspaceRunForChrome.approval.pendingCount}
             notificationAttentionCount={
