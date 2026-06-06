@@ -70,6 +70,8 @@ export type WorkspacePromptInputProps = {
   onAttachmentUploadInFlightChange?: (isUploadInFlight: boolean) => void;
   isLoading?: boolean;
   isSubmittingPrompt?: boolean;
+  isPromptCancellable?: boolean;
+  onStopPrompt?: () => void | Promise<void>;
   allowInitialRunCreation?: boolean;
   composer?: WorkspacePromptComposer;
   prompt?: string;
@@ -99,6 +101,8 @@ export function WorkspacePromptInput({
   onAttachmentUploadInFlightChange,
   isLoading = false,
   isSubmittingPrompt = false,
+  isPromptCancellable = false,
+  onStopPrompt,
   allowInitialRunCreation = false,
   composer,
   prompt: controlledPrompt,
@@ -177,6 +181,7 @@ export function WorkspacePromptInput({
   const isUploadInFlight =
     isAttachmentMutationPending || uploadInFlightCount > 0;
   const isSubmitInFlight = isSubmittingPrompt;
+  const shouldShowStopPrompt = isSubmitInFlight || isPromptCancellable;
   const isComposerLoading = isLoading;
   const isSendDisabled =
     isPromptEmpty ||
@@ -398,6 +403,10 @@ export function WorkspacePromptInput({
     setIsAgentPopoverOpen(false);
   };
 
+  const handleStopPrompt = () => {
+    void onStopPrompt?.();
+  };
+
   return (
     <div
       className="h-full border-t px-4 py-2"
@@ -587,6 +596,21 @@ export function WorkspacePromptInput({
             </div>
             <div className="flex shrink-0 items-center gap-3">
               <span>⌘↵ to send</span>
+              {shouldShowStopPrompt ? (
+                <button
+                  className="rounded px-3 py-1.5 text-[12px] disabled:cursor-not-allowed disabled:opacity-60"
+                  data-testid="workspace-prompt-stop"
+                  style={{
+                    border: `1px solid ${theme.panelBorder}`,
+                    backgroundColor: theme.surfaceMuted,
+                    color: theme.textPrimary,
+                  }}
+                  type="button"
+                  onClick={handleStopPrompt}
+                >
+                  ■ Stop
+                </button>
+              ) : null}
               <button
                 className="rounded px-3 py-1.5 text-[12px] disabled:cursor-not-allowed disabled:opacity-60"
                 data-testid="workspace-prompt-send"
