@@ -2348,7 +2348,8 @@ export default function AgentWorkspacePage() {
   // Stop first aborts an active create/message HTTP request with AbortSignal. If
   // none is in flight, a selected persisted PENDING/RUNNING/BLOCKED run receives
   // POST /workspace/runs/{runId}/cancel. This soft cancel stores FAILED with
-  // cancellation metadata because the workspace status enum has no CANCELLED.
+  // cancellation metadata because the workspace status enum has no CANCELLED;
+  // the cancel mutation then refreshes run/sidebar state and run-scoped caches.
   const stopPrompt = useCallback(() => {
     if (
       isStoppingPromptRef.current ||

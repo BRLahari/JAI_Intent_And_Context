@@ -84,7 +84,10 @@ associate the visitor with a real authenticated identity.
   second layer checks whether the selected persisted run is `PENDING`, `RUNNING`,
   or `BLOCKED` and calls `POST /workspace/runs/{runId}/cancel` for a persisted
   soft cancel. Soft cancel stores the run as `FAILED` with cancellation metadata
-  because the current workspace status enum has no `CANCELLED` status.
+  because the current workspace status enum has no `CANCELLED` status. The cancel
+  mutation refreshes selected run detail plus the shared session list and
+  invalidates run-scoped message, trace, guardrail, and ops caches so persisted
+  state remains authoritative even if the SSE event arrives late.
 
 ## TopBar action contract
 
