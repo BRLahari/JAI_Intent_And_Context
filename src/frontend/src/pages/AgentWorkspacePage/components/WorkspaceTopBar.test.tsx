@@ -108,101 +108,149 @@ describe("WorkspaceTopBar", () => {
     expect(within(notificationsButton).getByText("3")).toBeInTheDocument();
   });
 
-  it("routes run and stop actions through presentational callbacks", () => {
+  it("calls onRun when the run button is clicked", () => {
     const onRun = jest.fn();
-    const onStop = jest.fn();
 
     render(
       <WorkspaceTopBar
         run={MOCK_AGENT_WORKSPACE_RUN}
         theme={workspaceLightTheme}
         onRun={onRun}
-        onStop={onStop}
-        approvalPendingCount={2}
-        notificationAttentionCount={5}
       />,
     );
 
     fireEvent.click(screen.getByRole("button", { name: "Run prompt" }));
-    fireEvent.click(screen.getByRole("button", { name: "Stop run" }));
 
     expect(onRun).toHaveBeenCalledTimes(1);
-    expect(onStop).toHaveBeenCalledTimes(1);
-    expect(
-      screen.getByRole("button", { name: "Open approvals" }),
-    ).toHaveTextContent("2 approvals pending");
-    expect(
-      screen.getByRole("button", {
-        name: "Open notifications, 5 attention items",
-      }),
-    ).toBeInTheDocument();
-    expect(screen.getByText("5")).toBeInTheDocument();
   });
 
-  it("uses singular labels for one notification and one approval", () => {
-    render(
-      <WorkspaceTopBar
-        run={MOCK_AGENT_WORKSPACE_RUN}
-        theme={workspaceLightTheme}
-        approvalPendingCount={1}
-        notificationAttentionCount={1}
-      />,
-    );
-
-    expect(
-      screen.getByRole("button", { name: "Open approvals" }),
-    ).toHaveTextContent("1 approval pending");
-    expect(
-      screen.getByRole("button", {
-        name: "Open notifications, 1 attention item",
-      }),
-    ).toBeInTheDocument();
-    expect(screen.getByText("1")).toBeInTheDocument();
-  });
-
-  it("hides approvals button when approval prop is omitted and labels zero attention items", () => {
-    render(
-      <WorkspaceTopBar
-        run={MOCK_AGENT_WORKSPACE_RUN}
-        theme={workspaceLightTheme}
-        notificationAttentionCount={0}
-      />,
-    );
-
-    expect(
-      screen.queryByRole("button", { name: "Open approvals" }),
-    ).not.toBeInTheDocument();
-    const notificationsButton = screen.getByRole("button", {
-      name: "Open notifications, 0 attention items",
-    });
-    expect(within(notificationsButton).getByText("0")).toBeInTheDocument();
-  });
-
-  it("disables run and stop controls from presentational state", () => {
-    const onRun = jest.fn();
+  it("calls onStop when the stop button is clicked", () => {
     const onStop = jest.fn();
 
     render(
       <WorkspaceTopBar
         run={MOCK_AGENT_WORKSPACE_RUN}
         theme={workspaceLightTheme}
-        onRun={onRun}
         onStop={onStop}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Stop run" }));
+
+    expect(onStop).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not call onRun when run is disabled", () => {
+    const onRun = jest.fn();
+
+    render(
+      <WorkspaceTopBar
+        run={MOCK_AGENT_WORKSPACE_RUN}
+        theme={workspaceLightTheme}
+        onRun={onRun}
+        isRunDisabled
+      />,
+    );
+
+    const runButton = screen.getByRole("button", { name: "Run prompt" });
+
+    expect(runButton).toBeDisabled();
+    fireEvent.click(runButton);
+    expect(onRun).not.toHaveBeenCalled();
+  });
+
+  it("shows running text and does not call onRun while a prompt is running", () => {
+    const onRun = jest.fn();
+
+    render(
+      <WorkspaceTopBar
+        run={MOCK_AGENT_WORKSPACE_RUN}
+        theme={workspaceLightTheme}
+        onRun={onRun}
         isRunningPrompt
-        isStopDisabled
       />,
     );
 
     const runButton = screen.getByRole("button", { name: "Running…" });
-    const stopButton = screen.getByRole("button", { name: "Stop run" });
 
     expect(runButton).toBeDisabled();
-    expect(stopButton).toBeDisabled();
     fireEvent.click(runButton);
-    fireEvent.click(stopButton);
     expect(onRun).not.toHaveBeenCalled();
+  });
+
+  it("does not call onStop when stop is disabled", () => {
+    const onStop = jest.fn();
+
+    render(
+      <WorkspaceTopBar
+        run={MOCK_AGENT_WORKSPACE_RUN}
+        theme={workspaceLightTheme}
+        onStop={onStop}
+        isStopDisabled
+      />,
+    );
+
+    const stopButton = screen.getByRole("button", { name: "Stop run" });
+
+    expect(stopButton).toBeDisabled();
+    fireEvent.click(stopButton);
     expect(onStop).not.toHaveBeenCalled();
   });
+
+  it.each([
+    [0, null],
+    [1, "1 approval pending"],
+    [2, "2 approvals pending"],
+  ] as const)(
+    "renders the approval pending state for %i approval(s)",
+    (approvalPendingCount, expectedApprovalText) => {
+      render(
+        <WorkspaceTopBar
+          run={MOCK_AGENT_WORKSPACE_RUN}
+          theme={workspaceLightTheme}
+          approvalPendingCount={approvalPendingCount}
+        />,
+      );
+
+      const approvalsButton = screen.queryByRole("button", {
+        name: "Open approvals",
+      });
+
+      if (expectedApprovalText === null) {
+        expect(approvalsButton).not.toBeInTheDocument();
+      } else {
+        expect(approvalsButton).toHaveTextContent(expectedApprovalText);
+      }
+    },
+  );
+
+  it.each([
+    [0, "Open notifications, 0 attention items"],
+    [3, "Open notifications, 3 attention items"],
+  ] as const)(
+    "renders notification attention count %i in the accessible label and badge",
+    (notificationAttentionCount, accessibleName) => {
+      render(
+        <WorkspaceTopBar
+          run={MOCK_AGENT_WORKSPACE_RUN}
+          theme={workspaceLightTheme}
+          notificationAttentionCount={notificationAttentionCount}
+        />,
+      );
+
+      const notificationsButton = screen.getByRole("button", {
+        name: accessibleName,
+      });
+
+      expect(notificationsButton).toBeInTheDocument();
+      expect(
+        within(notificationsButton).getByText(
+          String(notificationAttentionCount),
+        ),
+      ).toBeInTheDocument();
+      expect(notificationsButton).not.toHaveTextContent("3 unread");
+    },
+  );
 
   it.each([
     ["light", workspaceLightTheme],
@@ -249,6 +297,7 @@ describe("WorkspaceTopBar", () => {
     expect(source).not.toContain('borderColor: "#fecdd3"');
     expect(source).not.toContain('color: "#be123c"');
     expect(source).not.toContain('backgroundColor: "#ffffff"');
+    expect(source).not.toContain("1 approval pending");
     expect(source).not.toContain("3 unread");
     expect(source).not.toContain(" unread");
   });
