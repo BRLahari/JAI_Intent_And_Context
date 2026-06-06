@@ -306,18 +306,27 @@ jest.mock("@/utils/utils", () => ({
 }));
 
 const getDefaultWorkspaceRunDetailOverrides = (runId: string) => {
-  const titleByRunId: Record<string, string> = {
-    "run-persisted-a": "Persisted run A",
-    "run-persisted-b": "Persisted run B",
-    "run-persisted-1": "Persisted shared session",
-    "run-default-1": "Default Session",
+  const overridesByRunId: Record<string, Record<string, unknown>> = {
+    "run-persisted-a": { title: "Persisted run A" },
+    "run-persisted-b": { title: "Persisted run B" },
+    "run-persisted-1": { title: "Persisted shared session" },
+    "run-default-1": { title: "Default Session" },
+    "run-child-1": {
+      title: "Branch of Default Session",
+      status: "PENDING",
+      display: { statusText: "PENDING" },
+    },
   };
-  const title = titleByRunId[runId];
+  const overrides = overridesByRunId[runId];
 
-  return title
+  return overrides
     ? {
-        title,
+        ...overrides,
         display: {
+          ...(typeof overrides.display === "object" &&
+          overrides.display !== null
+            ? overrides.display
+            : {}),
           runHeaderChipValues: {
             runId,
             path: "Revenue agent → responder",
@@ -1515,10 +1524,12 @@ describe("AgentWorkspacePage", () => {
     expectPayloadToExcludeUnsupportedSchemaFields(
       mockBranchWorkspaceRun.mock.calls[0][0],
     );
+    const childSession = await findSessionButton("Branch of Default Session");
+    expect(childSession).toHaveAttribute("data-run-id", "run-child-1");
+    fireEvent.click(screen.getByRole("tab", { name: "Pending" }));
     expect(
       await findSessionButton("Branch of Default Session"),
     ).toHaveAttribute("data-run-id", "run-child-1");
-    expect(screen.getAllByText("PENDING").length).toBeGreaterThan(0);
     expect(mockGetSharedWorkspaceSessions).toHaveBeenCalled();
     expect(mockRefetchWorkspaceRunDetail).toHaveBeenCalled();
     expect(mockRefetchWorkspaceRunMessages).toHaveBeenCalled();

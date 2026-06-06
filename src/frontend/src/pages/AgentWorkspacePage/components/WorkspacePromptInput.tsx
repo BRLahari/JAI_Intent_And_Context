@@ -74,7 +74,7 @@ export function WorkspacePromptInput({
   );
 
   const defaultEvidenceScopeId = useMemo(() => {
-    const runEvidenceScope = run?.evidence.warehouse;
+    const runEvidenceScope = run?.evidence?.warehouse;
     return (
       evidenceScopeLabelProp ??
       (runEvidenceScope && runEvidenceScope !== "—"
@@ -82,7 +82,7 @@ export function WorkspacePromptInput({
         : null) ??
       "finance_curated"
     );
-  }, [evidenceScopeLabelProp, run?.evidence.warehouse]);
+  }, [evidenceScopeLabelProp, run?.evidence?.warehouse]);
   const defaultAgentName = useMemo(
     () => agentName ?? run?.agentName ?? "agent",
     [agentName, run?.agentName],
