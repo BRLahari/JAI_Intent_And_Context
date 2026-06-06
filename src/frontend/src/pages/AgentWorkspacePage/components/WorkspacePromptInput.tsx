@@ -1,7 +1,9 @@
 import {
   type ChangeEvent,
+  type Dispatch,
   type FormEvent,
   type KeyboardEvent,
+  type SetStateAction,
   useEffect,
   useMemo,
   useRef,
@@ -29,6 +31,23 @@ export type WorkspacePromptSubmitPayload = {
   agentName: string;
 };
 
+export type WorkspacePromptComposerState = {
+  prompt: string;
+  pendingFiles: WorkspacePromptFileChip[];
+  selectedEvidenceScopeId: string;
+  selectedAgentName: string;
+};
+
+export type WorkspacePromptComposerActions = {
+  setPrompt: Dispatch<SetStateAction<string>>;
+  setPendingFiles: Dispatch<SetStateAction<WorkspacePromptFileChip[]>>;
+  setSelectedEvidenceScopeId: Dispatch<SetStateAction<string>>;
+  setSelectedAgentName: Dispatch<SetStateAction<string>>;
+};
+
+export type WorkspacePromptComposer = WorkspacePromptComposerState &
+  WorkspacePromptComposerActions;
+
 // WorkspacePromptInput is intentionally a smart composer child: it owns
 // evidence scope discovery and run attachment uploads so each parent only
 // supplies run context plus the final prompt-submission callback.
@@ -51,6 +70,7 @@ export type WorkspacePromptInputProps = {
   isLoading?: boolean;
   isSubmittingPrompt?: boolean;
   allowInitialRunCreation?: boolean;
+  composer?: WorkspacePromptComposer;
 };
 
 export function WorkspacePromptInput({
@@ -70,16 +90,17 @@ export function WorkspacePromptInput({
   isLoading = false,
   isSubmittingPrompt = false,
   allowInitialRunCreation = false,
+  composer,
 }: WorkspacePromptInputProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const {
     mutate: uploadWorkspaceRunAttachment,
     isPending: isAttachmentMutationPending = false,
   } = usePostWorkspaceRunAttachment();
-  const [prompt, setPrompt] = useState("");
-  const [pendingFiles, setPendingFiles] = useState<WorkspacePromptFileChip[]>(
-    [],
-  );
+  const [localPrompt, setLocalPrompt] = useState("");
+  const [localPendingFiles, setLocalPendingFiles] = useState<
+    WorkspacePromptFileChip[]
+  >([]);
   const [uploadInFlightCount, setUploadInFlightCount] = useState(0);
 
   const defaultEvidenceScopeId = useMemo(() => {
@@ -96,10 +117,22 @@ export function WorkspacePromptInput({
     () => agentName ?? run?.agentName ?? "agent",
     [agentName, run?.agentName],
   );
-  const [selectedEvidenceScopeId, setSelectedEvidenceScopeId] = useState(
-    defaultEvidenceScopeId,
-  );
-  const [selectedAgentName, setSelectedAgentName] = useState(defaultAgentName);
+  const [localSelectedEvidenceScopeId, setLocalSelectedEvidenceScopeId] =
+    useState(defaultEvidenceScopeId);
+  const [localSelectedAgentName, setLocalSelectedAgentName] =
+    useState(defaultAgentName);
+  const prompt = composer?.prompt ?? localPrompt;
+  const setPrompt = composer?.setPrompt ?? setLocalPrompt;
+  const pendingFiles = composer?.pendingFiles ?? localPendingFiles;
+  const setPendingFiles = composer?.setPendingFiles ?? setLocalPendingFiles;
+  const selectedEvidenceScopeId =
+    composer?.selectedEvidenceScopeId ?? localSelectedEvidenceScopeId;
+  const setSelectedEvidenceScopeId =
+    composer?.setSelectedEvidenceScopeId ?? setLocalSelectedEvidenceScopeId;
+  const selectedAgentName =
+    composer?.selectedAgentName ?? localSelectedAgentName;
+  const setSelectedAgentName =
+    composer?.setSelectedAgentName ?? setLocalSelectedAgentName;
   const [isEvidenceScopePopoverOpen, setIsEvidenceScopePopoverOpen] =
     useState(false);
   const [isAgentPopoverOpen, setIsAgentPopoverOpen] = useState(false);

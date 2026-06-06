@@ -48,13 +48,18 @@ import useAlertStore from "@/stores/alertStore";
 import { useDarkStore } from "@/stores/darkStore";
 import useFlowsManagerStore from "@/stores/flowsManagerStore";
 import { useUtilityStore } from "@/stores/utilityStore";
+import { isUuidEvidenceScopeId } from "@/utils/evidenceScope";
 import { getInputsAndOutputs } from "@/utils/storeUtils";
 import { type CookieOptions, getCookie, setCookie } from "@/utils/utils";
 import { ResizeHandle } from "./components/ResizeHandle";
 import { RunInspectorPanel } from "./components/RunInspectorPanel";
 import { RunMainPanel } from "./components/RunMainPanel";
 import { RunSidebar } from "./components/RunSidebar";
-import type { WorkspacePromptSubmitPayload } from "./components/WorkspacePromptInput";
+import type {
+  WorkspacePromptComposer,
+  WorkspacePromptFileChip,
+  WorkspacePromptSubmitPayload,
+} from "./components/WorkspacePromptInput";
 import { WorkspaceTopBar } from "./components/WorkspaceTopBar";
 import {
   DEFAULT_INSPECTOR_WIDTH,
@@ -92,6 +97,52 @@ const SHARED_PERSISTENCE_SIGN_IN_REQUIRED_MESSAGE =
 const SHARED_WORKSPACE_SESSIONS_LIMIT = 50;
 
 type SharedPersistenceMode = "unknown" | "available" | "unavailable";
+
+// TopBar Run and composer Send intentionally call the same prompt execution path.
+const useWorkspacePromptComposer = (defaults: {
+  evidenceScopeId: string;
+  agentName: string;
+}) => {
+  const [prompt, setPrompt] = useState("");
+  const [pendingFiles, setPendingFiles] = useState<WorkspacePromptFileChip[]>(
+    [],
+  );
+  const [selectedEvidenceScopeId, setSelectedEvidenceScopeId] = useState(
+    defaults.evidenceScopeId,
+  );
+  const [selectedAgentName, setSelectedAgentName] = useState(
+    defaults.agentName,
+  );
+
+  useEffect(() => {
+    setSelectedEvidenceScopeId(defaults.evidenceScopeId);
+  }, [defaults.evidenceScopeId]);
+
+  useEffect(() => {
+    setSelectedAgentName(defaults.agentName);
+  }, [defaults.agentName]);
+
+  const resetComposer = useCallback(() => {
+    setPrompt("");
+    setPendingFiles([]);
+  }, []);
+
+  const composer = useMemo<WorkspacePromptComposer>(
+    () => ({
+      prompt,
+      pendingFiles,
+      selectedEvidenceScopeId,
+      selectedAgentName,
+      setPrompt,
+      setPendingFiles,
+      setSelectedEvidenceScopeId,
+      setSelectedAgentName,
+    }),
+    [pendingFiles, prompt, selectedAgentName, selectedEvidenceScopeId],
+  );
+
+  return { composer, resetComposer };
+};
 
 const isMacLikePlatform = () =>
   typeof navigator !== "undefined" &&
@@ -2050,10 +2101,27 @@ export default function AgentWorkspacePage() {
   const selectedRunIdForPrompt = selectedSession?.runId ?? selectedRunId;
   const selectedAgentNameForPrompt =
     selectedWorkspaceRun?.agentName ?? selectedSession?.agentName;
+  const selectedEvidenceScopeIdForPrompt = useMemo(() => {
+    const runEvidenceScope = selectedWorkspaceRun?.evidence.warehouse;
+    return runEvidenceScope && runEvidenceScope !== "—"
+      ? runEvidenceScope
+      : "finance_curated";
+  }, [selectedWorkspaceRun?.evidence.warehouse]);
+  const { composer: promptComposer, resetComposer: resetPromptComposer } =
+    useWorkspacePromptComposer({
+      evidenceScopeId: selectedEvidenceScopeIdForPrompt,
+      agentName: selectedAgentNameForPrompt ?? "agent",
+    });
   const isSubmittingWorkspacePrompt =
     isSendingWorkspaceRunMessage || isCreatingSharedWorkspaceRun;
+  const canSubmitPrompt =
+    promptComposer.prompt.trim().length > 0 &&
+    Boolean(id) &&
+    Boolean(selectedSession) &&
+    !isSubmittingWorkspacePrompt &&
+    !isWorkspaceRunDetailLoading;
 
-  const handleSubmitPrompt = useCallback(
+  const executePrompt = useCallback(
     async (payload: WorkspacePromptSubmitPayload) => {
       const trimmedPrompt = payload.text.trim();
       if (!trimmedPrompt || !id || !selectedSession) {
@@ -2166,6 +2234,29 @@ export default function AgentWorkspacePage() {
       sharedPersistenceMode,
       syncWorkspaceSessions,
     ],
+  );
+
+  const submitPrompt = useCallback(
+    async (_source: "composer" | "topbar") => {
+      const evidenceScopeId = isUuidEvidenceScopeId(
+        promptComposer.selectedEvidenceScopeId,
+      )
+        ? promptComposer.selectedEvidenceScopeId
+        : undefined;
+      const didSubmit = await executePrompt({
+        text: promptComposer.prompt,
+        files: promptComposer.pendingFiles.map((file) => file.id),
+        ...(evidenceScopeId ? { evidenceScopeId } : {}),
+        agentName: promptComposer.selectedAgentName,
+      });
+
+      if (didSubmit) {
+        resetPromptComposer();
+      }
+
+      return didSubmit;
+    },
+    [executePrompt, promptComposer, resetPromptComposer],
   );
 
   const handleCreateRun = useCallback(() => {
@@ -2565,9 +2656,8 @@ export default function AgentWorkspacePage() {
   }, [refetchWorkspaceRunDetail, refetchWorkspaceRunMessages, selectedRunId]);
 
   const handleRunPromptFromTopBar = useCallback(() => {
-    // TODO: wire to the shared prompt execution path; do not implement a
-    // second send flow from top-bar chrome.
-  }, []);
+    void submitPrompt("topbar");
+  }, [submitPrompt]);
 
   const handleStopRunFromTopBar = useCallback(() => {
     // TODO: wire to the shared prompt execution cancellation path once the
@@ -2655,7 +2745,7 @@ export default function AgentWorkspacePage() {
               workspaceRunForChrome.display?.unreadNotificationsCount
             }
             isRunningPrompt={isSubmittingWorkspacePrompt}
-            isRunDisabled
+            isRunDisabled={!canSubmitPrompt}
             isStopDisabled={!selectedRunId || !isSelectedRunStoppable}
           />
           <div
@@ -2701,7 +2791,8 @@ export default function AgentWorkspacePage() {
               traceHeight={traceHeight}
               onTraceHeightChange={setTraceHeight}
               isSubmittingPrompt={isSubmittingWorkspacePrompt}
-              onSubmitPrompt={handleSubmitPrompt}
+              onSubmitPrompt={() => submitPrompt("composer")}
+              promptComposer={promptComposer}
               onBranchRun={handleBranchRun}
               onExportRun={handleExportRun}
               onOpenRunMenu={handleOpenRunMenu}
