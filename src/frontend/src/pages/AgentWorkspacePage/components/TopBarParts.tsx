@@ -103,6 +103,7 @@ export function IconButton({
   theme,
   style,
   disabled = false,
+  ariaBusy,
 }: {
   label: string;
   onClick: () => void;
@@ -110,6 +111,7 @@ export function IconButton({
   theme: WorkspaceTheme;
   style?: CSSProperties;
   disabled?: boolean;
+  ariaBusy?: AriaAttributes["aria-busy"];
 }) {
   return (
     <button
@@ -117,6 +119,7 @@ export function IconButton({
       aria-label={label}
       onClick={onClick}
       disabled={disabled}
+      aria-busy={ariaBusy}
       className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md border text-[12px] disabled:cursor-not-allowed disabled:opacity-50"
       style={{
         borderColor: theme.pillBorder,

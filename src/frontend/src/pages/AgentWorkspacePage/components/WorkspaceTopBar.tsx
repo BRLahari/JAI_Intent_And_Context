@@ -27,10 +27,11 @@ type WorkspaceTopBarProps = {
   isRefreshDisabled?: boolean;
   isRefreshing?: boolean;
   onToggleLock?: () => void;
-  isLockDisabled?: boolean;
+  isScopeLockDisabled?: boolean;
   onOpenApprovals?: () => void;
   isApprovalsDisabled?: boolean;
   onOpenNotifications?: () => void;
+  isNotificationsDisabled?: boolean;
 };
 const NOOP = () => {};
 const STAGE_LABEL_ORDER = [
@@ -98,18 +99,18 @@ export function WorkspaceTopBar({
   isRefreshDisabled = false,
   isRefreshing = false,
   onToggleLock,
-  isLockDisabled = false,
+  isScopeLockDisabled = false,
   onOpenApprovals,
   isApprovalsDisabled = false,
   onOpenNotifications,
+  isNotificationsDisabled = false,
 }: WorkspaceTopBarProps) {
   const notificationCount =
     notificationAttentionCount ?? run.display?.unreadNotificationsCount ?? 0;
   const approvalsCount = approvalPendingCount ?? 0;
-  const approvalsStatusLabel =
-    approvalsCount === 0
-      ? "no approvals pending"
-      : `${approvalsCount} approval${approvalsCount === 1 ? "" : "s"} pending`;
+  const approvalsStatusLabel = `${approvalsCount} approval${
+    approvalsCount === 1 ? "" : "s"
+  } pending`;
   const approvalsLabel =
     approvalsCount === 0 ? "No approvals pending" : approvalsStatusLabel;
   const notificationItemsLabel = `${notificationCount} attention ${
@@ -253,13 +254,14 @@ export function WorkspaceTopBar({
           onClick={onRefresh ?? NOOP}
           disabled={isRefreshDisabled || isRefreshing}
           theme={theme}
+          ariaBusy={isRefreshing || undefined}
         >
           ↻
         </IconButton>
         <IconButton
           label="Toggle scope lock"
           onClick={onToggleLock ?? NOOP}
-          disabled={isLockDisabled}
+          disabled={isScopeLockDisabled}
           theme={theme}
         >
           <IconLock theme={theme} />
@@ -300,7 +302,8 @@ export function WorkspaceTopBar({
           type="button"
           aria-label={`Open notifications, ${notificationItemsLabel}`}
           onClick={onOpenNotifications ?? NOOP}
-          className="relative inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md border"
+          disabled={isNotificationsDisabled}
+          className="relative inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md border disabled:cursor-not-allowed disabled:opacity-50"
           style={{
             borderColor: theme.pillBorder,
             backgroundColor: theme.pillBg,

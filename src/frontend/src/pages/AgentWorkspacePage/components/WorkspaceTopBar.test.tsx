@@ -262,6 +262,57 @@ describe("WorkspaceTopBar", () => {
     expect(onStop).not.toHaveBeenCalled();
   });
 
+  it("marks refresh busy and disabled while refreshing", () => {
+    const onRefresh = jest.fn();
+
+    render(
+      <WorkspaceTopBar
+        run={MOCK_AGENT_WORKSPACE_RUN}
+        theme={workspaceLightTheme}
+        onRefresh={onRefresh}
+        isRefreshing
+      />,
+    );
+
+    const refreshButton = screen.getByRole("button", {
+      name: "Refreshing run…",
+    });
+
+    expect(refreshButton).toBeDisabled();
+    expect(refreshButton).toHaveAttribute("aria-busy", "true");
+    fireEvent.click(refreshButton);
+    expect(onRefresh).not.toHaveBeenCalled();
+  });
+
+  it("keeps refresh and scope lock disabled when parent marks actions inapplicable", () => {
+    const onRefresh = jest.fn();
+    const onToggleLock = jest.fn();
+
+    render(
+      <WorkspaceTopBar
+        run={MOCK_AGENT_WORKSPACE_RUN}
+        theme={workspaceLightTheme}
+        onRefresh={onRefresh}
+        isRefreshDisabled
+        onToggleLock={onToggleLock}
+        isScopeLockDisabled
+      />,
+    );
+
+    const refreshButton = screen.getByRole("button", { name: "Refresh run" });
+    const scopeLockButton = screen.getByRole("button", {
+      name: "Toggle scope lock",
+    });
+
+    expect(refreshButton).toBeDisabled();
+    expect(refreshButton).not.toHaveAttribute("aria-busy");
+    expect(scopeLockButton).toBeDisabled();
+    fireEvent.click(refreshButton);
+    fireEvent.click(scopeLockButton);
+    expect(onRefresh).not.toHaveBeenCalled();
+    expect(onToggleLock).not.toHaveBeenCalled();
+  });
+
   it("calls onOpenApprovals when the approvals action is clicked", () => {
     const onOpenApprovals = jest.fn();
 
@@ -306,7 +357,7 @@ describe("WorkspaceTopBar", () => {
   });
 
   it.each([
-    [0, "No approvals pending", "Open approvals, no approvals pending", true],
+    [0, "No approvals pending", "Open approvals, 0 approvals pending", true],
     [1, "1 approval pending", "Open approvals, 1 approval pending", false],
     [2, "2 approvals pending", "Open approvals, 2 approvals pending", false],
   ] as const)(
@@ -347,6 +398,29 @@ describe("WorkspaceTopBar", () => {
       }
     },
   );
+
+  it("keeps notifications disabled when parent marks the action inapplicable", () => {
+    const onOpenNotifications = jest.fn();
+
+    render(
+      <WorkspaceTopBar
+        run={MOCK_AGENT_WORKSPACE_RUN}
+        theme={workspaceLightTheme}
+        notificationAttentionCount={2}
+        onOpenNotifications={onOpenNotifications}
+        isNotificationsDisabled
+      />,
+    );
+
+    const notificationsButton = screen.getByRole("button", {
+      name: "Open notifications, 2 attention items",
+    });
+
+    expect(notificationsButton).toBeDisabled();
+    expect(within(notificationsButton).getByText("2")).toBeInTheDocument();
+    fireEvent.click(notificationsButton);
+    expect(onOpenNotifications).not.toHaveBeenCalled();
+  });
 
   it.each([
     [0, "Open notifications, 0 attention items"],
