@@ -14,6 +14,7 @@ from lfx.components.microsoft.connector_client.exceptions import (
     ConnectorConfirmationRequired,
     ConnectorOperationError,
 )
+from lfx.components.microsoft.connector_client.mock_client import MockMicrosoftConnectorClient
 from lfx.components.microsoft.connector_client.models import (
     MicrosoftAuditEventResponse,
     MicrosoftAuditRecordRead,
@@ -45,6 +46,7 @@ __all__ = [
     "MicrosoftInvokeRequest",
     "MicrosoftInvokeResponse",
     "MicrosoftOperationMetadata",
+    "MockMicrosoftConnectorClient",
     "build_context",
     "normalize_tool_response",
     "require_confirmation_response",
