@@ -16,9 +16,12 @@ from ._database import commit_refresh, execute, use_session
 
 _SECRET_KEY_PARTS = {
     "access_token",
+    "api_key",
     "authorization",
     "authorization_header",
     "client_secret",
+    "connector_api_key",
+    "connector_key",
     "cookie",
     "encrypted_refresh_token",
     "password",
@@ -26,21 +29,31 @@ _SECRET_KEY_PARTS = {
     "secret",
     "set_cookie",
     "token",
+    "token_material",
 }
 _REDACTED = "[REDACTED]"
 _MAX_PAGE_SIZE = 1000
 _BEARER_PATTERN = re.compile(r"(?i)\bbearer\s+[a-z0-9._~+/=-]+")
 _SECRET_ASSIGNMENT_PATTERN = re.compile(
-    r"(?i)\b(access_token|authorization|client_secret|cookie|password|refresh_token|token)\b(\s*[:=]\s*)([^\s,;]+)"
+    r"(?i)\b("
+    r"access[_-]?token|api[_-]?key|authorization(?:[_-]?header)?|client[_-]?secret|"
+    r"connector[_-]?(?:api[_-]?)?key|cookie|password|refresh[_-]?token|token"
+    r")\b(\s*[:=]\s*)([^\s,;]+)"
 )
+_CAMEL_CASE_BOUNDARY_PATTERN = re.compile(r"(?<=[a-z0-9])(?=[A-Z])")
 
 
-def _normalized_key(key: Any) -> str:
-    return str(key).strip().lower().replace("-", "_").replace(" ", "_")
+def normalize_sensitive_key(key: Any) -> str:
+    """Normalize secret-bearing keys before applying Microsoft connector redaction policy."""
+    separated = _CAMEL_CASE_BOUNDARY_PATTERN.sub("_", str(key).strip())
+    return re.sub(r"[^a-zA-Z0-9]+", "_", separated).strip("_").lower()
 
 
-def _is_secret_key(key: Any) -> bool:
-    normalized = _normalized_key(key)
+def is_sensitive_key(key: Any) -> bool:
+    """Return whether a key is likely to contain Microsoft connector secret material."""
+    normalized = normalize_sensitive_key(key)
+    if "expires" in normalized:
+        return False
     return any(part == normalized or normalized.endswith(f"_{part}") for part in _SECRET_KEY_PARTS)
 
 
@@ -59,7 +72,7 @@ def sanitize_context(context: Mapping[str, Any] | None) -> dict[str, Any]:
     sanitized: dict[str, Any] = {}
     for key, value in context.items():
         string_key = str(key)
-        if _is_secret_key(string_key):
+        if is_sensitive_key(string_key):
             continue
         if isinstance(value, Mapping):
             sanitized[string_key] = sanitize_context(value)

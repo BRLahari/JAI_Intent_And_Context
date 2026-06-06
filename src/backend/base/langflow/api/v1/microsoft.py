@@ -51,6 +51,7 @@ from langflow.services.database.models.microsoft_connector.model import (
     MicrosoftTokenRecord,
 )
 from langflow.services.microsoft_connector.connector_service.audit import (
+    is_sensitive_key,
     list_audit_events,
     sanitize_context,
     sanitize_text,
@@ -73,14 +74,6 @@ MICROSOFT_REPOSITORY_MODELS = MicrosoftConnectorRepositoryModels(
     audit_log=MicrosoftAuditLog,
 )
 
-_SENSITIVE_RESPONSE_KEYS = {
-    "access_token",
-    "refresh_token",
-    "encrypted_refresh_token",
-    "encrypted_token",
-    "token",
-    "token_material",
-}
 _CONFIRMATION_CODE_CONTRACTS = {
     "CONFIRMATION_EXPIRED": ("The confirmation has expired.", status.HTTP_409_CONFLICT),
     "CONFIRMATION_CONSUMED": ("The confirmation has already been consumed.", status.HTTP_409_CONFLICT),
@@ -772,7 +765,7 @@ def _status_code_from_microsoft_error(exc: MicrosoftConnectorError) -> int:
 
 def _sanitize_response(value: Any) -> Any:
     if isinstance(value, dict):
-        return {key: _sanitize_response(item) for key, item in value.items() if not _is_sensitive_key(key)}
+        return {key: _sanitize_response(item) for key, item in value.items() if not is_sensitive_key(key)}
     if isinstance(value, list):
         return [_sanitize_response(item) for item in value]
     if isinstance(value, str):
@@ -782,14 +775,9 @@ def _sanitize_response(value: Any) -> Any:
 
 def _sanitize_error_detail(value: Any) -> Any:
     if isinstance(value, dict):
-        return {key: _sanitize_error_detail(item) for key, item in value.items() if not _is_sensitive_key(key)}
+        return {key: _sanitize_error_detail(item) for key, item in value.items() if not is_sensitive_key(key)}
     if isinstance(value, list):
         return [_sanitize_error_detail(item) for item in value]
     if isinstance(value, str):
         return sanitize_text(value)
     return value
-
-
-def _is_sensitive_key(key: str) -> bool:
-    normalized_key = key.lower()
-    return normalized_key in _SENSITIVE_RESPONSE_KEYS or ("token" in normalized_key and "expires" not in normalized_key)
