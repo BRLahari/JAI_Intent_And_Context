@@ -184,17 +184,43 @@ describe("Agent workspace header and tabs", () => {
     });
   });
 
-  it("WorkspaceTopBar renders run context and stage chips without logo", () => {
+  it("WorkspaceTopBar renders run context, stage chips, and new action labels without legacy props", () => {
     render(
       <WorkspaceTopBar
         run={MOCK_AGENT_WORKSPACE_RUN}
         theme={workspaceDarkTheme}
+        onRun={jest.fn()}
+        onStop={jest.fn()}
+        onRefresh={jest.fn()}
+        onToggleLock={jest.fn()}
+        approvalPendingCount={1}
+        notificationAttentionCount={2}
       />,
     );
     expect(screen.queryByText(/jai/i)).not.toBeInTheDocument();
     expect(screen.getByText("PROD · us-east-1")).toBeInTheDocument();
     expect(screen.getByText("finance_ro")).toBeInTheDocument();
     expect(screen.getByText("tenant: acme")).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Run prompt" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Stop run" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Refresh run" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Toggle scope lock" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Open approvals" }),
+    ).toHaveTextContent("1 approval pending");
+    expect(
+      screen.getByRole("button", {
+        name: "Open notifications, 2 attention items",
+      }),
+    ).toBeInTheDocument();
   });
 
   it("RunHeader is compact and keeps key controls", () => {

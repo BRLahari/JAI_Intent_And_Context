@@ -2641,6 +2641,10 @@ export default function AgentWorkspacePage() {
               // TODO: unify this with RunMenu-owned draft state in the later RunMenu/draft-state refactor.
               void handleToggleScopeLockRun();
             }}
+            approvalPendingCount={workspaceRunForChrome.approval.pendingCount}
+            notificationAttentionCount={
+              workspaceRunForChrome.display?.unreadNotificationsCount
+            }
             isRunningPrompt={isSubmittingWorkspacePrompt}
             isRunDisabled
             isStopDisabled={!selectedRunId || !isSelectedRunStoppable}
