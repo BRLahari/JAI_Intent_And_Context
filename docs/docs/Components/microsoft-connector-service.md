@@ -35,7 +35,7 @@ operation names, required permissions, and operation metadata before shipping or
 components.
 
 ```http
-GET /api/v1/microsoft/operations?application=Outlook%20Mail&service=graph&api_family=microsoft_graph&risk_level=write_high&phase=preview
+GET /api/v1/microsoft/operations?application=Outlook%20Mail&service=graph&api_family=microsoft_graph&risk_level=write_high&phase=phase_1
 X-Langflow-Microsoft-Connector-Key: fake-ms-connector-api-key
 ```
 
@@ -45,14 +45,16 @@ The response is an object with an `operations` array:
 {
   "operations": [
     {
-      "name": "graph.mail.send",
+      "operation": "graph.mail.send",
       "application": "Outlook Mail",
       "service": "graph",
       "api_family": "microsoft_graph",
       "risk_level": "write_high",
-      "phase": "preview",
-      "requires_confirmation": true,
+      "phase": "phase_1",
       "required_scopes": ["Mail.Send"],
+      "requires_confirmation": true,
+      "supports_mock": true,
+      "description": "Send an email message.",
       "request_fields": ["to", "subject", "body"],
       "response_fields": ["message_id"]
     }
@@ -63,7 +65,7 @@ The response is an object with an `operations` array:
 Frontend and testing tools can read `required_scopes`, `risk_level`, `requires_confirmation`, `request_fields`,
 and `response_fields` from each registry entry to build UI affordances, validate fixtures, and assert connector
 contracts without invoking an operation. Supported query filters are `application`, `service`, `api_family`,
-`risk_level`, and `phase`.
+`risk_level`, and `phase`; phase values are stable rollout identifiers such as `phase_1`, `phase_2`, and `phase_3`.
 
 Use only fake internal API key values in examples and tests, as shown above. Do not expose production connector
 keys in frontend code, saved flows, logs, docs, or test fixtures.
