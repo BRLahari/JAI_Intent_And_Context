@@ -12,6 +12,7 @@ from lfx.components.microsoft.connector_service.adapters.base import (
     PermissionAdapterError,
     RateLimitError,
 )
+from lfx.components.microsoft.connector_service.adapters.mock import MockMicrosoftAdapter
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -102,6 +103,7 @@ __all__ = [
     "MicrosoftAdapterExecutor",
     "MicrosoftAdapterRegistry",
     "MicrosoftRateLimitError",
+    "MockMicrosoftAdapter",
     "PermissionAdapterError",
     "RateLimitError",
     "configure_adapter_registry",
