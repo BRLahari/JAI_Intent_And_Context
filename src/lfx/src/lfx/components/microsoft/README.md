@@ -10,6 +10,49 @@ Service route base: `/api/v1/microsoft`
 - No refresh token in flow JSON.
 - Mock mode is required for parallel component development.
 
+
+## Environment variables
+
+All connector deployment settings use the `LANGFLOW_MICROSOFT_` prefix and are loaded by
+`MicrosoftConnectorSettings` in `connector_service/settings.py`. Secrets listed here are process
+configuration only; they must not be copied into flow JSON, mock fixtures, audit metadata, or logs.
+
+| Environment variable | Required | Description |
+|---|---:|---|
+| `LANGFLOW_MICROSOFT_CONNECTOR_ENABLED` | No | Enables connector service execution when set to `true`. Disabled deployments should reject connector operations before service logic runs. |
+| `LANGFLOW_MICROSOFT_CONNECTOR_MODE` | No | Connector execution mode: `mock` for local/component development or `live` for Microsoft OAuth-backed calls. Defaults to `mock`. |
+| `LANGFLOW_MICROSOFT_CONNECTOR_INTERNAL_API_KEY` | Yes for protected internal routes | Shared secret accepted only through `X-Langflow-Microsoft-Connector-Key` for backend-internal connector route calls. Never log this value. |
+| `LANGFLOW_MICROSOFT_CLIENT_ID` | Live mode | Microsoft Entra application client ID used for OAuth. |
+| `LANGFLOW_MICROSOFT_CLIENT_SECRET` | Live mode | Microsoft Entra application client secret. Never log this value or store it in flow JSON. |
+| `LANGFLOW_MICROSOFT_TENANT_MODE` | No | OAuth tenant authority mode: `common`, `organizations`, or `tenant`. Defaults to `common`. |
+| `LANGFLOW_MICROSOFT_TENANT_ID` | When `TENANT_MODE=tenant` | Single Microsoft tenant ID used by live OAuth when tenant mode is `tenant`. |
+| `LANGFLOW_MICROSOFT_REDIRECT_URI` | Live mode | OAuth redirect URI registered for the Microsoft Entra application. |
+| `LANGFLOW_MICROSOFT_ALLOWED_TENANTS` | No | Comma-separated tenant allowlist. Empty means all tenants are allowed unless blocked. Values are trimmed and compared case-insensitively. |
+| `LANGFLOW_MICROSOFT_BLOCKED_TENANTS` | No | Comma-separated tenant blocklist. Blocklist entries take precedence over the allowlist. |
+| `LANGFLOW_MICROSOFT_CONFIRMATION_TTL_SECONDS` | No | Lifetime, in seconds, for high-risk operation confirmation records. Defaults to `600`. |
+| `LANGFLOW_MICROSOFT_HTTP_TIMEOUT_SECONDS` | No | Timeout, in seconds, for outbound Microsoft service requests. Defaults to `30.0`. |
+
+### Local mock mode example
+
+Use mock mode for local component development and tests that should not depend on a live Microsoft tenant:
+
+```bash
+export LANGFLOW_MICROSOFT_CONNECTOR_ENABLED=true
+export LANGFLOW_MICROSOFT_CONNECTOR_MODE=mock
+export LANGFLOW_MICROSOFT_CONNECTOR_INTERNAL_API_KEY="replace-with-local-dev-secret"
+```
+
+Mock mode intentionally does not require OAuth client settings. If you switch to
+`LANGFLOW_MICROSOFT_CONNECTOR_MODE=live`, provide the Microsoft Entra client ID, client secret, redirect
+URI, and tenant settings required by the deployment.
+
+## Secret handling
+
+Refresh tokens and client secrets are secret material. They must never be logged, echoed in errors, written
+to audit metadata, committed in mock fixtures, or stored in flow JSON. Persist only encrypted refresh-token
+material through the connector token storage path, and pass client secrets only through process environment
+configuration.
+
 ## Directory ownership
 
 - `src/lfx/src/lfx/components/microsoft/`: contract, operation registry, connector client, service domain logic, adapters, mock catalog.
