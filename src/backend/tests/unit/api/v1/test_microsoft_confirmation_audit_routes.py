@@ -3,10 +3,11 @@ from __future__ import annotations
 import json
 from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING, Any
+from uuid import UUID, uuid4
 
 import pytest
 from langflow.api.v1.microsoft import _http_error_from_confirmation_error
-from langflow.services.database.models.microsoft_connector.model import MicrosoftConfirmation
+from langflow.services.database.models.microsoft_connector.model import MicrosoftConfirmation, MicrosoftConnection
 from langflow.services.deps import session_scope
 from langflow.services.microsoft_connector.connector_service.audit import create_audit_event
 from langflow.services.microsoft_connector.connector_service.confirmations import ConfirmationError
@@ -29,6 +30,24 @@ def _assert_secrets_absent(value: Any) -> None:
         assert secret not in serialized
 
 
+async def _create_connection(user_id: UUID, connection_id: str | None = None) -> str:
+    connection_id = connection_id or f"test-connection-{uuid4().hex}"
+    async with session_scope() as session:
+        connection = MicrosoftConnection(
+            connection_id=connection_id,
+            user_id=user_id,
+            tenant_id="tenant-id",
+            microsoft_user_id=f"microsoft-user-{uuid4().hex}",
+            user_principal_name=f"{connection_id}@example.test",
+            status="active",
+            granted_scopes=["User.Read", "Mail.Send"],
+            metadata={},
+        )
+        session.add(connection)
+        await session.commit()
+    return connection_id
+
+
 async def _set_confirmation_state(confirmation_id: str, *, state: str, expired: bool = False) -> None:
     async with session_scope() as session:
         confirmation = (
@@ -47,12 +66,14 @@ async def _set_confirmation_state(confirmation_id: str, *, state: str, expired: 
 async def test_confirmation_routes_create_retrieve_approve_and_sanitize(
     client: AsyncClient,
     logged_in_headers: dict[str, str],
+    active_user,
 ) -> None:
+    connection_id = await _create_connection(active_user.id)
     create_response = await client.post(
         "/api/v1/microsoft/confirmations",
         headers=logged_in_headers,
         json={
-            "connection_id": "conn-1",
+            "connection_id": connection_id,
             "operation": "mail.send",
             "risk_level": "write_high",
             "payload_hash": "payload-hash",
@@ -86,6 +107,7 @@ async def test_confirmation_routes_create_retrieve_approve_and_sanitize(
 async def test_confirmation_routes_return_stable_missing_expired_and_consumed_errors(
     client: AsyncClient,
     logged_in_headers: dict[str, str],
+    active_user,
 ) -> None:
     missing = await client.get("/api/v1/microsoft/confirmations/missing", headers=logged_in_headers)
     assert missing.status_code == 404
@@ -99,11 +121,12 @@ async def test_confirmation_routes_return_stable_missing_expired_and_consumed_er
         ("CONFIRMATION_EXPIRED", "The confirmation has expired.", "pending", True),
         ("CONFIRMATION_CONSUMED", "The confirmation has already been consumed.", "consumed", False),
     ):
+        connection_id = await _create_connection(active_user.id)
         created = await client.post(
             "/api/v1/microsoft/confirmations",
             headers=logged_in_headers,
             json={
-                "connection_id": "conn-1",
+                "connection_id": connection_id,
                 "operation": "mail.send",
                 "risk_level": "write_high",
                 "payload_hash": expected_code,
