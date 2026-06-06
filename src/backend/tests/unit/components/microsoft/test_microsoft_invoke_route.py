@@ -10,7 +10,7 @@ from fastapi import HTTPException
 from langflow.api.v1 import microsoft
 from lfx.components.microsoft._shared.errors import MicrosoftErrorCode
 from lfx.components.microsoft._shared.schemas import MicrosoftInvokeRequest, MicrosoftInvokeResponse
-from lfx.components.microsoft.connector_service.security import INTERNAL_API_KEY_HEADER
+from lfx.components.microsoft.connector_service.security import INTERNAL_API_KEY_HEADER, USER_ID_HEADER
 from starlette.requests import Request
 
 
@@ -54,7 +54,11 @@ async def test_invoke_route_authenticates_merges_header_context_and_sanitizes_re
             result={"id": "message-1", "access_token": "secret-token", "nested": {"refresh_token": "secret-token"}},
         )
 
+    async def fake_require_connection_owner(connection_id: str, session: object, user_id: str) -> None:
+        del connection_id, session, user_id
+
     monkeypatch.setattr(microsoft, "invoke_microsoft_operation", fake_invoke)
+    monkeypatch.setattr(microsoft, "_require_connection_owner", fake_require_connection_owner)
     monkeypatch.setattr(microsoft, "_configure_repository", configured_sessions.append)
     monkeypatch.setattr(microsoft, "reset_repository_factory", lambda: reset_calls.append(True))
 
@@ -67,6 +71,7 @@ async def test_invoke_route_authenticates_merges_header_context_and_sanitizes_re
             },
             headers={
                 INTERNAL_API_KEY_HEADER: "expected-key",
+                USER_ID_HEADER: "00000000-0000-0000-0000-000000000111",
                 "X-JAI-Flow-Id": "header-flow",
                 "X-JAI-Session-Id": "header-session",
                 "X-JAI-Component": "header-component",
@@ -92,7 +97,10 @@ async def test_invoke_route_authenticates_merges_header_context_and_sanitizes_re
 @pytest.mark.asyncio
 async def test_invoke_route_returns_standard_response_for_validation_errors() -> None:
     response = await microsoft.invoke_microsoft_connector_operation(
-        _request({"connection_id": "conn-1"}, headers={INTERNAL_API_KEY_HEADER: "expected-key"}),
+        _request(
+            {"connection_id": "conn-1"},
+            headers={INTERNAL_API_KEY_HEADER: "expected-key", USER_ID_HEADER: "00000000-0000-0000-0000-000000000111"},
+        ),
         session="db-session",
     )
 

@@ -37,18 +37,27 @@ from lfx.components.microsoft.connector_service.tenant_policy import validate_te
 _PROTECTED_RISK_LEVELS = {RiskLevel.WRITE_HIGH.value, RiskLevel.DESTRUCTIVE.value}
 _SENSITIVE_KEY_PARTS = (
     "access_token",
-    "refresh_token",
     "api_key",
     "authorization",
+    "authorization_header",
     "client_secret",
+    "connector_api_key",
+    "connector_key",
     "password",
+    "refresh_token",
     "token",
+    "token_material",
 )
 _REDACTED = "[REDACTED]"
 _HTTP_TOO_MANY_REQUESTS = 429
 _SENSITIVE_TEXT_PATTERN = re.compile(
-    r"(?i)(bearer\s+|(?:access|refresh)[_-]?token\s*[:=]\s*|api[_-]?key\s*[:=]\s*)[^\s,;]+"
+    r"(?i)("
+    r"bearer\s+|(?:access|refresh)[_-]?token\s*[:=]\s*|"
+    r"api[_-]?key\s*[:=]\s*|authorization(?:[_-]?header)?\s*[:=]\s*|"
+    r"client[_-]?secret\s*[:=]\s*|connector[_-]?(?:api[_-]?)?key\s*[:=]\s*"
+    r")[^\s,;]+"
 )
+_CAMEL_CASE_BOUNDARY_PATTERN = re.compile(r"(?<=[a-z0-9])(?=[A-Z])")
 
 if TYPE_CHECKING:
     from lfx.components.microsoft.connector_service.registry.operation_spec import OperationSpec
@@ -325,8 +334,11 @@ def _sanitize_text(value: str) -> str:
 
 
 def _is_sensitive_key(key: str) -> bool:
-    normalized = key.casefold().replace("-", "_")
-    return any(part in normalized for part in _SENSITIVE_KEY_PARTS)
+    normalized = _CAMEL_CASE_BOUNDARY_PATTERN.sub("_", key.strip())
+    normalized = re.sub(r"[^a-zA-Z0-9]+", "_", normalized).strip("_").lower()
+    if "expires" in normalized:
+        return False
+    return any(part == normalized or normalized.endswith(f"_{part}") for part in _SENSITIVE_KEY_PARTS)
 
 
 def _get_attr(value: Any, name: str, default: Any = None) -> Any:

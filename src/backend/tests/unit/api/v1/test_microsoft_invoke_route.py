@@ -19,6 +19,9 @@ pytestmark = pytest.mark.asyncio
 INTERNAL_API_KEY = "fake-ms-connector-route-key"
 RAW_ACCESS_TOKEN = "route-access-token-material"  # noqa: S105
 RAW_REFRESH_TOKEN = "route-refresh-token-material"  # noqa: S105
+RAW_CLIENT_SECRET = "route-client-secret-material"  # noqa: S105
+RAW_AUTHORIZATION_HEADER = "Bearer route-authorization-header-material"
+RAW_CONNECTOR_API_KEY = "route-connector-api-key-material"
 OWNER_USER_ID = UUID("00000000-0000-0000-0000-000000000111")
 FOREIGN_USER_ID = UUID("00000000-0000-0000-0000-000000000222")
 
@@ -229,8 +232,17 @@ async def test_invoke_route_returns_standard_error_response(
             success=False,
             error=MicrosoftError(
                 code=MicrosoftErrorCode.MISSING_PERMISSION.value,
-                message="Permission is missing for access_token=secret-value.",
-                details={"required_scopes": ["User.Read"], "refresh_token": RAW_REFRESH_TOKEN},
+                message=(
+                    "Permission is missing for access_token=secret-value "
+                    f"authorization_header={RAW_AUTHORIZATION_HEADER} connector_api_key={RAW_CONNECTOR_API_KEY}."
+                ),
+                details={
+                    "required_scopes": ["User.Read"],
+                    "refresh_token": RAW_REFRESH_TOKEN,
+                    "client_secret": RAW_CLIENT_SECRET,
+                    "authorization_header": RAW_AUTHORIZATION_HEADER,
+                    "connector_api_key": RAW_CONNECTOR_API_KEY,
+                },
             ),
         )
 
@@ -249,6 +261,9 @@ async def test_invoke_route_returns_standard_error_response(
     serialized = json.dumps(payload)
     assert "secret-value" not in serialized
     assert RAW_REFRESH_TOKEN not in serialized
+    assert RAW_CLIENT_SECRET not in serialized
+    assert RAW_AUTHORIZATION_HEADER not in serialized
+    assert RAW_CONNECTOR_API_KEY not in serialized
 
 
 async def test_invoke_route_sanitizes_token_material_from_success_response(
@@ -264,6 +279,11 @@ async def test_invoke_route_sanitizes_token_material_from_success_response(
             result={
                 "displayName": "Ada Lovelace",
                 "access_token": RAW_ACCESS_TOKEN,
+                "client_secret": RAW_CLIENT_SECRET,
+                "clientSecret": RAW_CLIENT_SECRET,
+                "authorization_header": RAW_AUTHORIZATION_HEADER,
+                "connector_api_key": RAW_CONNECTOR_API_KEY,
+                "x-langflow-microsoft-connector-key": RAW_CONNECTOR_API_KEY,
                 "nested": {"refresh_token": RAW_REFRESH_TOKEN, "token_material": "encrypted-token-value"},
                 "token_expires_at": "2099-01-01T00:00:00Z",
             },
@@ -286,4 +306,7 @@ async def test_invoke_route_sanitizes_token_material_from_success_response(
     serialized = json.dumps(payload)
     assert RAW_ACCESS_TOKEN not in serialized
     assert RAW_REFRESH_TOKEN not in serialized
+    assert RAW_CLIENT_SECRET not in serialized
+    assert RAW_AUTHORIZATION_HEADER not in serialized
+    assert RAW_CONNECTOR_API_KEY not in serialized
     assert "encrypted-token-value" not in serialized
