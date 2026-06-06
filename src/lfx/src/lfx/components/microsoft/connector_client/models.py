@@ -1,0 +1,142 @@
+"""Client-facing models for the Microsoft connector HTTP API."""
+
+from __future__ import annotations
+
+from datetime import datetime  # noqa: TC003
+from typing import Any
+
+from pydantic import Field, model_validator
+
+from lfx.components.microsoft._shared.confirmation import ConfirmationStatus  # noqa: TC001
+from lfx.components.microsoft._shared.risk import RiskLevel  # noqa: TC001
+from lfx.components.microsoft._shared.schemas import (
+    MicrosoftAuditRecordRead,
+    MicrosoftConnectionStatusResponse,
+    MicrosoftContractModel,
+    MicrosoftInvokeContext,
+    MicrosoftInvokeRequest,
+    MicrosoftInvokeResponse,
+    MicrosoftOperationMetadata,
+)
+
+
+class MicrosoftInvokeArguments(MicrosoftContractModel):
+    """Arguments accepted by :meth:`MicrosoftConnectorClient.invoke`.
+
+    Callers may pass either a complete ``request`` or the individual invoke
+    fields. When individual fields are used, ``params`` are copied first and
+    ``body`` values overwrite matching keys to form the stable request
+    ``payload``. A complete ``request`` cannot be mixed with individual fields.
+    """
+
+    request: MicrosoftInvokeRequest | None = None
+    operation: str | None = None
+    connection_id: str | None = None
+    params: dict[str, Any] | None = None
+    body: dict[str, Any] | None = None
+    context: MicrosoftInvokeContext | dict[str, Any] | None = None
+    confirmation_id: str | None = None
+    payload_hash: str | None = None
+
+    @model_validator(mode="after")
+    def validate_invocation(self) -> MicrosoftInvokeArguments:
+        """Reject ambiguous invocation arguments and incomplete confirmations."""
+        individual_values = (
+            self.operation,
+            self.connection_id,
+            self.params,
+            self.body,
+            self.context,
+            self.confirmation_id,
+            self.payload_hash,
+        )
+        if self.request is not None and any(value is not None for value in individual_values):
+            msg = "request cannot be combined with individual invoke arguments"
+            raise ValueError(msg)
+        if self.request is None and (not self.operation or not self.connection_id):
+            msg = "operation and connection_id are required when request is not provided"
+            raise ValueError(msg)
+        if (self.confirmation_id is None) != (self.payload_hash is None):
+            msg = "confirmation_id and payload_hash must be provided together"
+            raise ValueError(msg)
+        return self
+
+    def to_invoke_request(self) -> MicrosoftInvokeRequest:
+        """Build the stable service request without mutating caller dictionaries."""
+        if self.request is not None:
+            return self.request.model_copy(deep=True)
+        payload = dict(self.params or {})
+        payload.update(self.body or {})
+        confirmation = None
+        if self.confirmation_id is not None and self.payload_hash is not None:
+            confirmation = {"confirmation_id": self.confirmation_id, "payload_hash": self.payload_hash}
+        return MicrosoftInvokeRequest(
+            operation=self.operation or "",
+            connection_id=self.connection_id or "",
+            payload=payload,
+            context=self.context,
+            confirmation=confirmation,
+        )
+
+
+class MicrosoftConfirmationCreateRequest(MicrosoftContractModel):
+    """Request to create a one-time connector confirmation."""
+
+    connection_id: str
+    operation: str
+    risk_level: RiskLevel
+    payload_hash: str
+    preview: dict[str, Any] = Field(default_factory=dict)
+    context: dict[str, Any] = Field(default_factory=dict)
+
+
+class MicrosoftConfirmationResponse(MicrosoftContractModel):
+    """Public state returned by the connector confirmation endpoints."""
+
+    confirmation_id: str
+    connection_id: str
+    operation: str
+    risk_level: RiskLevel
+    payload_hash: str
+    preview: dict[str, Any] = Field(default_factory=dict)
+    context: dict[str, Any] = Field(default_factory=dict)
+    status: ConfirmationStatus
+    expires_at: datetime
+    consumed_at: datetime | None = None
+    created_at: datetime
+    updated_at: datetime
+
+
+class MicrosoftAuditEventResponse(MicrosoftContractModel):
+    """Public sanitized audit event returned by the connector HTTP API."""
+
+    audit_id: str
+    connection_id: str
+    user_id: str
+    tenant_id: str
+    application: str
+    operation: str
+    service: str
+    api_family: str
+    risk_level: str
+    status: str
+    request_hash: str
+    response_status: int | None = None
+    error_code: str | None = None
+    error_message: str | None = None
+    context: dict[str, Any] = Field(default_factory=dict)
+    created_at: datetime
+
+
+__all__ = [
+    "MicrosoftAuditEventResponse",
+    "MicrosoftAuditRecordRead",
+    "MicrosoftConfirmationCreateRequest",
+    "MicrosoftConfirmationResponse",
+    "MicrosoftConnectionStatusResponse",
+    "MicrosoftInvokeArguments",
+    "MicrosoftInvokeContext",
+    "MicrosoftInvokeRequest",
+    "MicrosoftInvokeResponse",
+    "MicrosoftOperationMetadata",
+]
