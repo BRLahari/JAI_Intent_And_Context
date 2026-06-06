@@ -22,6 +22,10 @@ _VALID_STATUSES = {"pending", "approved", "consumed", "expired", "rejected"}
 class ConfirmationError(ValueError):
     """Raised when a Microsoft connector confirmation cannot be used."""
 
+    def __init__(self, message: str, *, code: str = "CONFIRMATION_REQUIRED") -> None:
+        self.code = code
+        super().__init__(message)
+
 
 def _now() -> datetime:
     return datetime.now(timezone.utc)
@@ -33,10 +37,10 @@ def _ttl_seconds() -> int:
         ttl = int(raw_value)
     except ValueError as exc:
         msg = "LANGFLOW_MICROSOFT_CONFIRMATION_TTL_SECONDS must be an integer."
-        raise ConfirmationError(msg) from exc
+        raise ConfirmationError(msg, code="INVALID_INPUT") from exc
     if ttl <= 0:
         msg = "LANGFLOW_MICROSOFT_CONFIRMATION_TTL_SECONDS must be greater than zero."
-        raise ConfirmationError(msg)
+        raise ConfirmationError(msg, code="INVALID_INPUT")
     return ttl
 
 
@@ -56,7 +60,7 @@ async def _get_locked(session: Any, confirmation_id: str) -> MicrosoftConfirmati
 async def _expire_if_needed(session: Any, confirmation: MicrosoftConfirmation) -> MicrosoftConfirmation:
     if confirmation.status not in _VALID_STATUSES:
         msg = f"Unknown confirmation status {confirmation.status!r}."
-        raise ConfirmationError(msg)
+        raise ConfirmationError(msg, code="INVALID_INPUT")
     if _is_expired(confirmation) and confirmation.status not in {"consumed", "expired", "rejected"}:
         confirmation.status = "expired"
         await commit_refresh(session, confirmation)
@@ -117,9 +121,11 @@ async def approve_confirmation(
             raise ConfirmationError(f"Confirmation {confirmation_id!r} was not found.")
         await _expire_if_needed(db, confirmation)
         if confirmation.status == "expired":
-            raise ConfirmationError(f"Confirmation {confirmation_id!r} has expired.")
+            raise ConfirmationError(f"Confirmation {confirmation_id!r} has expired.", code="CONFIRMATION_EXPIRED")
         if confirmation.status == "consumed":
-            raise ConfirmationError(f"Confirmation {confirmation_id!r} has already been consumed.")
+            raise ConfirmationError(
+                f"Confirmation {confirmation_id!r} has already been consumed.", code="CONFIRMATION_CONSUMED"
+            )
         if confirmation.status != "pending":
             raise ConfirmationError(
                 f"Confirmation {confirmation_id!r} cannot be approved from {confirmation.status!r}."
@@ -161,15 +167,21 @@ async def validate_confirmation_for_invoke(
             raise ConfirmationError(f"Confirmation {confirmation_id!r} was not found.")
         await _expire_if_needed(db, confirmation)
         if confirmation.status == "expired":
-            raise ConfirmationError(f"Confirmation {confirmation_id!r} has expired.")
+            raise ConfirmationError(f"Confirmation {confirmation_id!r} has expired.", code="CONFIRMATION_EXPIRED")
         if confirmation.status == "consumed":
-            raise ConfirmationError(f"Confirmation {confirmation_id!r} has already been consumed.")
+            raise ConfirmationError(
+                f"Confirmation {confirmation_id!r} has already been consumed.", code="CONFIRMATION_CONSUMED"
+            )
         if confirmation.status != "approved":
             raise ConfirmationError(f"Confirmation {confirmation_id!r} is not approved.")
         if confirmation.operation != operation:
-            raise ConfirmationError("Confirmation operation does not match the invocation operation.")
+            raise ConfirmationError(
+                "Confirmation operation does not match the invocation operation.", code="OPERATION_MISMATCH"
+            )
         if confirmation.payload_hash != payload_hash:
-            raise ConfirmationError("Confirmation payload hash does not match the invocation payload hash.")
+            raise ConfirmationError(
+                "Confirmation payload hash does not match the invocation payload hash.", code="PAYLOAD_HASH_MISMATCH"
+            )
         return confirmation
 
 
@@ -181,9 +193,11 @@ async def consume_confirmation(confirmation_id: str, *, session: Any | None = No
             raise ConfirmationError(f"Confirmation {confirmation_id!r} was not found.")
         await _expire_if_needed(db, confirmation)
         if confirmation.status == "expired":
-            raise ConfirmationError(f"Confirmation {confirmation_id!r} has expired.")
+            raise ConfirmationError(f"Confirmation {confirmation_id!r} has expired.", code="CONFIRMATION_EXPIRED")
         if confirmation.status == "consumed":
-            raise ConfirmationError(f"Confirmation {confirmation_id!r} has already been consumed.")
+            raise ConfirmationError(
+                f"Confirmation {confirmation_id!r} has already been consumed.", code="CONFIRMATION_CONSUMED"
+            )
         if confirmation.status != "approved":
             raise ConfirmationError(f"Confirmation {confirmation_id!r} is not approved.")
         confirmation.status = "consumed"

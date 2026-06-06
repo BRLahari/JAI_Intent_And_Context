@@ -121,6 +121,19 @@ async def test_confirmation_routes_return_stable_missing_expired_and_consumed_er
         assert response.json()["detail"] == {"code": expected_code, "message": expected_message, "details": {}}
 
 
+async def test_confirmation_error_mapping_uses_explicit_code() -> None:
+    error = _http_error_from_confirmation_error(
+        ConfirmationError("Implementation detail that callers must not parse.", code="PAYLOAD_HASH_MISMATCH")
+    )
+
+    assert error.status_code == 409
+    assert error.detail == {
+        "code": "PAYLOAD_HASH_MISMATCH",
+        "message": "The confirmation payload hash does not match.",
+        "details": {},
+    }
+
+
 @pytest.mark.parametrize(
     ("service_message", "code", "message", "status_code"),
     [
