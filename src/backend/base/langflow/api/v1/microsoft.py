@@ -1,5 +1,9 @@
 from fastapi import APIRouter
 
+from langflow.services.auth.microsoft_token_crypto import install_microsoft_refresh_token_crypto
+
+install_microsoft_refresh_token_crypto()
+
 router = APIRouter(prefix="/microsoft", tags=["Microsoft Connector"])
 
 
