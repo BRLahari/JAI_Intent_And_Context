@@ -86,6 +86,29 @@ associate the visitor with a real authenticated identity.
   workspace-run cancel API; until then the UI keeps the prompt and pending file
   chips retryable after local cancellation.
 
+## TopBar action contract
+
+The TopBar only calls frontend-owned handlers; it does not introduce standalone
+backend APIs. Actions are enabled only when the selected workspace item has the
+run state needed by that action.
+
+- **Refresh** requires a selected run id. It always refetches selected run detail
+  and messages, then refetches only the data for the currently active inspector
+  tab (`trace`, `guardrails`, `evidence`, `memory`, or `ops`). The button exposes
+  busy state while those selected queries are already loading or fetching.
+- **Scope Lock** requires a persisted selected run. It patches the selected run
+  with the current title and pinned state plus the toggled `display.scopeLocked`
+  value, reusing the shared optimistic update and rollback path. Local shell runs
+  keep this action disabled because there is no backend run to patch.
+- **Approvals** displays the pending count derived from run approval fields,
+  approval request status, or backend display text. Until a dedicated approvals
+  tab or drawer exists, clicking the action switches to Guardrails as the closest
+  existing review surface.
+- **Notifications** displays `display.unreadNotificationsCount` as an attention
+  item count, but the UI intentionally says "attention items" rather than
+  "unread" because there is no notifications API yet. Until a dedicated
+  notifications/events panel exists, clicking the action switches to Trace.
+
 ## Deferred integration work
 
 The current contract intentionally leaves several production behaviors as follow-up
