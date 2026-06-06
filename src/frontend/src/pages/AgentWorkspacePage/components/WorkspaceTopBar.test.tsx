@@ -178,6 +178,40 @@ describe("WorkspaceTopBar", () => {
     expect(onRun).not.toHaveBeenCalled();
   });
 
+  it("keeps Run disabled until controlled prompt state allows submission", () => {
+    const onRun = jest.fn();
+    const { rerender } = render(
+      <WorkspaceTopBar
+        run={MOCK_AGENT_WORKSPACE_RUN}
+        theme={workspaceLightTheme}
+        onRun={onRun}
+        isRunDisabled
+      />,
+    );
+
+    const disabledRunButton = screen.getByRole("button", {
+      name: "Run prompt",
+    });
+    expect(disabledRunButton).toBeDisabled();
+    fireEvent.click(disabledRunButton);
+    expect(onRun).not.toHaveBeenCalled();
+
+    rerender(
+      <WorkspaceTopBar
+        run={MOCK_AGENT_WORKSPACE_RUN}
+        theme={workspaceLightTheme}
+        onRun={onRun}
+      />,
+    );
+
+    const enabledRunButton = screen.getByRole("button", {
+      name: "Run prompt",
+    });
+    expect(enabledRunButton).not.toBeDisabled();
+    fireEvent.click(enabledRunButton);
+    expect(onRun).toHaveBeenCalledTimes(1);
+  });
+
   it("does not call onStop when stop is disabled", () => {
     const onStop = jest.fn();
 
