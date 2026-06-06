@@ -8,6 +8,7 @@ import pytest
 from lfx.components.microsoft._shared.schemas import MicrosoftInvokeRequest
 from lfx.components.microsoft.connector_client import (
     CONNECTOR_API_KEY_HEADER,
+    CONNECTOR_USER_ID_HEADER,
     ConnectorAuthError,
     ConnectorClientError,
     ConnectorConfirmationRequired,
@@ -160,3 +161,24 @@ async def test_timeout_maps_to_safe_client_error(monkeypatch: pytest.MonkeyPatch
 
     assert exc_info.value.error_code == "CONNECTOR_TIMEOUT"
     assert "unsafe diagnostics" not in str(exc_info.value)
+
+
+@pytest.mark.asyncio
+async def test_user_scoped_methods_require_and_send_user_identity(monkeypatch: pytest.MonkeyPatch) -> None:
+    with pytest.raises(ConnectorAuthError, match="user identity is required") as exc_info:
+        await MicrosoftConnectorClient("https://connector.test", API_KEY, "conn-1").get_connection_status()
+    assert exc_info.value.error_code == "CONNECTOR_USER_ID_REQUIRED"
+
+    captured: dict[str, Any] = {}
+
+    async def fake_request(self: httpx.AsyncClient, method: str, url: str, **kwargs: Any) -> httpx.Response:
+        captured.update(method=method, url=url, headers=dict(self.headers), kwargs=kwargs)
+        return httpx.Response(200, json=[])
+
+    monkeypatch.setattr(httpx.AsyncClient, "request", fake_request)
+    client = MicrosoftConnectorClient("https://connector.test/api/v1/microsoft", API_KEY, "conn-1", user_id="user-1")
+    await client.list_audit()
+
+    assert captured["url"] == "https://connector.test/api/v1/microsoft/internal/audit"
+    assert captured["headers"][CONNECTOR_API_KEY_HEADER.lower()] == API_KEY
+    assert captured["headers"][CONNECTOR_USER_ID_HEADER.lower()] == "user-1"

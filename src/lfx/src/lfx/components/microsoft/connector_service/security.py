@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import secrets
 from typing import Any
+from uuid import UUID
 
 from fastapi import HTTPException, status
 from pydantic import SecretStr
@@ -100,6 +101,34 @@ def verify_internal_api_key(request: Any, settings: MicrosoftConnectorSettings |
         )
 
 
+def require_internal_user_id(request: Any) -> str:
+    """Return the authenticated internal caller's user identity header.
+
+    Internal connector-key authentication establishes the calling service, not the
+    end-user identity. User-scoped endpoints must additionally require this header
+    and enforce ownership with the returned identity.
+    """
+    user_id = _get_request_header(request, USER_ID_HEADER)
+    if user_id is None or not user_id.strip():
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Microsoft connector internal user identity is required.",
+        )
+    try:
+        return str(UUID(user_id.strip()))
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Microsoft connector internal user identity is invalid.",
+        ) from exc
+
+
+def verify_internal_user_request(request: Any, settings: MicrosoftConnectorSettings | None = None) -> str:
+    """Authenticate an internal service request and return its asserted user identity."""
+    verify_internal_api_key(request, settings)
+    return require_internal_user_id(request)
+
+
 def extract_connector_headers(request: Any) -> dict[str, str]:
     """Return sanitized non-secret connector metadata from a request.
 
@@ -139,5 +168,7 @@ __all__ = [
     "USER_ID_HEADER",
     "extract_connector_headers",
     "require_connector_enabled",
+    "require_internal_user_id",
     "verify_internal_api_key",
+    "verify_internal_user_request",
 ]

@@ -6,7 +6,7 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping
 from typing import Any, cast
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from sqlalchemy import select
 
@@ -200,6 +200,7 @@ async def _mark_audit_event(
 async def list_audit_events(
     *,
     connection_id: str | None = None,
+    user_id: UUID | None = None,
     operation: str | None = None,
     application: str | None = None,
     status: str | None = None,
@@ -222,6 +223,7 @@ async def list_audit_events(
         columns = model
         for field, value in (
             (columns.connection_id, connection_id),
+            (columns.user_id, user_id),
             (columns.operation, operation),
             (columns.application, application),
             (columns.status, status),
