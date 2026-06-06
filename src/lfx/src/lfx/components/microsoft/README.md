@@ -106,6 +106,133 @@ Live sequence:
 Live tests must mock the Microsoft token endpoint with `respx` and `httpx`; they must not perform real
 Microsoft network calls or require live tenant credentials.
 
+## Invoke operation contract
+
+Internal connector callers execute registered Microsoft operations through the invoke route:
+
+```http
+POST /api/v1/microsoft/invoke
+Content-Type: application/json
+X-Langflow-Microsoft-Connector-Key: fake-local-dev-key
+```
+
+The submitted key must match `LANGFLOW_MICROSOFT_CONNECTOR_INTERNAL_API_KEY`. The key is a deployment-owned
+shared secret for backend-internal route calls only; never place it in a flow, component input, audit context,
+example payload, or log line.
+
+Request body:
+
+```json
+{
+  "operation": "graph.me.get",
+  "connection_id": "mconn_fake_doc_example_00000000",
+  "application": "Microsoft Graph",
+  "service": "graph",
+  "api_family": "microsoft_graph",
+  "risk_level": "read",
+  "payload": {},
+  "context": {
+    "flow_id": "flow_fake_doc_example",
+    "session_id": "session_fake_doc_example",
+    "component_id": "component_fake_doc_example"
+  }
+}
+```
+
+Response body:
+
+```json
+{
+  "operation": "graph.me.get",
+  "success": true,
+  "audit_id": "audit_fake_doc_example_00000000",
+  "result": {
+    "id": "user_fake_doc_example",
+    "displayName": "Ada Lovelace",
+    "mail": "ada@example.test"
+  },
+  "error": null,
+  "confirmation": null,
+  "metadata": {}
+}
+```
+
+The optional `application`, `service`, `api_family`, and `risk_level` fields are caller-side guardrails. If
+present, they must match the registered operation metadata or the service returns `INVALID_INPUT`. Responses
+are sanitized before leaving the route and must not contain raw access tokens, refresh tokens, encrypted token
+material, client secrets, or internal API keys.
+
+### Invoke context header fallback
+
+Invoke callers may provide non-secret runtime context in the body or in whitelisted headers. Body `context`
+values take priority. Missing values can be filled from:
+
+- `X-Langflow-Microsoft-Tenant-Id`
+- `X-Langflow-Microsoft-User-Id`
+- `X-Langflow-Correlation-Id`
+- `X-Request-Id`
+- `X-JAI-Flow-Id`
+- `X-JAI-Session-Id`
+- `X-JAI-Component`
+- `X-JAI-Tool`
+
+Do not send bearer tokens, refresh tokens, API keys, or client secrets through these context headers.
+
+### High-risk confirmation through invoke
+
+`write_high` operations require a two-step invoke flow. The first call omits `confirmation`, returns
+`CONFIRMATION_REQUIRED`, and creates a sanitized preview tied to the exact payload hash:
+
+```json
+{
+  "operation": "graph.mail.send",
+  "success": false,
+  "audit_id": null,
+  "result": {},
+  "error": {
+    "code": "CONFIRMATION_REQUIRED",
+    "message": "Microsoft operation requires confirmation.",
+    "details": {"confirmation_id": "mconf_fake_doc_example_00000000"}
+  },
+  "confirmation": {
+    "confirmation_id": "mconf_fake_doc_example_00000000",
+    "status": "pending",
+    "payload_hash": "payload_hash_fake_doc_example",
+    "message": "User approval is required before this operation can execute."
+  },
+  "metadata": {}
+}
+```
+
+After the user approves the confirmation, repeat the same operation with the unchanged payload and the
+matching confirmation object:
+
+```json
+{
+  "operation": "graph.mail.send",
+  "connection_id": "mconn_fake_doc_example_00000000",
+  "payload": {
+    "to": ["recipient@example.test"],
+    "subject": "Hello",
+    "body": "This example contains no token material."
+  },
+  "confirmation": {
+    "confirmation_id": "mconf_fake_doc_example_00000000",
+    "payload_hash": "payload_hash_fake_doc_example"
+  }
+}
+```
+
+A valid confirmation is single-use. The invoke workflow consumes it only when the payload hash, operation,
+connection, approval state, and expiry all match.
+
+### Destructive operation policy
+
+Destructive operations, such as delete operations, are disabled by default even though their registry entries
+also require confirmation. With the default `LANGFLOW_MICROSOFT_DESTRUCTIVE_OPERATIONS_ENABLED=false`, invoke
+returns `OPERATION_NOT_ALLOWED` and does not execute the adapter. Enable destructive operations only by
+explicit deployment policy and only after the caller has a user-visible confirmation step.
+
 ## Route examples
 
 ### Create connection
@@ -175,7 +302,7 @@ operation and payload that will be invoked; changing the operation or payload af
 4. Invoke the unchanged high-risk operation through its Microsoft component or connector operation request,
    supplying the approved `confirmation_id` and the matching payload hash.
 
-Confirmations expire after `LANGFLOW_MICROSOFT_CONFIRMATION_TTL_SECONDS` (default: `900` seconds). After
+Confirmations expire after `LANGFLOW_MICROSOFT_CONFIRMATION_TTL_SECONDS` (default: `600` seconds). After
 the approved operation consumes a confirmation, that confirmation cannot be reused; create and approve a new
 confirmation for another invocation.
 

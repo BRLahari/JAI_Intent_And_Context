@@ -575,6 +575,8 @@ def _sanitize_response(value: Any) -> Any:
         return {key: _sanitize_response(item) for key, item in value.items() if not _is_sensitive_key(key)}
     if isinstance(value, list):
         return [_sanitize_response(item) for item in value]
+    if isinstance(value, str):
+        return sanitize_text(value)
     return value
 
 
@@ -583,6 +585,8 @@ def _sanitize_error_detail(value: Any) -> Any:
         return {key: _sanitize_error_detail(item) for key, item in value.items() if not _is_sensitive_key(key)}
     if isinstance(value, list):
         return [_sanitize_error_detail(item) for item in value]
+    if isinstance(value, str):
+        return sanitize_text(value)
     return value
 
 
