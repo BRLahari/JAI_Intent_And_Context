@@ -72,6 +72,7 @@ class MicrosoftConnectorSettings(BaseSettings):
     blocked_tenants: tuple[str, ...] = Field(default_factory=tuple)
 
     confirmation_ttl_seconds: int = Field(default=600, gt=0)
+    destructive_operations_enabled: bool = False
     oauth_state_ttl_seconds: int = Field(default=600, gt=0)
     http_timeout_seconds: float = Field(default=30.0, gt=0)
 

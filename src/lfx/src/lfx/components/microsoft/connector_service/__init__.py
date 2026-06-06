@@ -1,11 +1,19 @@
 """Microsoft connector service domain helpers."""
 
+from lfx.components.microsoft.connector_service.adapters import (
+    MicrosoftAdapterExecutor,
+    MicrosoftAdapterRegistry,
+    MicrosoftRateLimitError,
+    configure_adapter_registry,
+    reset_adapter_registry,
+)
 from lfx.components.microsoft.connector_service.connections import (
     complete_oauth_callback,
     create_connection,
     get_connection_status,
     revoke_connection,
 )
+from lfx.components.microsoft.connector_service.invoke import invoke_microsoft_operation
 from lfx.components.microsoft.connector_service.oauth import (
     NormalizedTokenResponse,
     build_authorization_url,
@@ -40,21 +48,27 @@ __all__ = [
     "TENANT_ID_HEADER",
     "USER_ID_HEADER",
     "ConfirmationTransitionError",
+    "MicrosoftAdapterExecutor",
+    "MicrosoftAdapterRegistry",
     "MicrosoftConnectorRepository",
     "MicrosoftConnectorRepositoryModels",
     "MicrosoftConnectorSettings",
+    "MicrosoftRateLimitError",
     "NormalizedTokenResponse",
     "build_authorization_url",
     "complete_oauth_callback",
+    "configure_adapter_registry",
     "configure_repository_factory",
     "create_connection",
     "exchange_code_for_token",
     "extract_connector_headers",
     "get_connection_status",
+    "invoke_microsoft_operation",
     "is_tenant_allowed",
     "normalize_token_response",
     "refresh_access_token",
     "require_connector_enabled",
+    "reset_adapter_registry",
     "reset_repository_factory",
     "revoke_connection",
     "validate_tenant_or_raise",
