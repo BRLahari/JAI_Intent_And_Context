@@ -18,6 +18,7 @@ EXPECTED_OPERATION_KEYS = {
     "service",
     "api_family",
     "risk_level",
+    "phase",
     "required_scopes",
     "requires_confirmation",
     "supports_mock",
