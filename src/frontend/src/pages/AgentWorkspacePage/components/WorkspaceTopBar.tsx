@@ -20,6 +20,7 @@ type WorkspaceTopBarProps = {
   onStop?: () => void;
   isRunDisabled?: boolean;
   isStopDisabled?: boolean;
+  isStopLoading?: boolean;
   isRunningPrompt?: boolean;
   approvalPendingCount?: number;
   notificationAttentionCount?: number;
@@ -92,6 +93,7 @@ export function WorkspaceTopBar({
   onStop,
   isRunDisabled = false,
   isStopDisabled = false,
+  isStopLoading = false,
   isRunningPrompt = false,
   approvalPendingCount,
   notificationAttentionCount,
@@ -267,10 +269,11 @@ export function WorkspaceTopBar({
           <IconLock theme={theme} />
         </IconButton>
         <IconButton
-          label="Stop run"
+          label={isStopLoading ? "Stopping run…" : "Stop run"}
           onClick={onStop ?? NOOP}
           disabled={isStopDisabled}
           theme={theme}
+          ariaBusy={isStopLoading || undefined}
           style={{
             backgroundColor: theme.surfaceError,
             borderColor: theme.surfaceErrorBorder,

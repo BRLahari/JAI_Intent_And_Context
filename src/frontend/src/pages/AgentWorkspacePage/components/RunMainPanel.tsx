@@ -84,6 +84,7 @@ type RunMainPanelProps = {
   actionsDisabled?: boolean;
   isSubmittingPrompt?: boolean;
   isPromptCancellable?: boolean;
+  isStopLoading?: boolean;
   onStopPrompt?: () => void | Promise<void>;
   onSubmitPrompt?: (
     payload: WorkspacePromptSubmitPayload,
@@ -150,6 +151,7 @@ export function RunMainPanel({
   actionsDisabled = false,
   isSubmittingPrompt = false,
   isPromptCancellable = false,
+  isStopLoading = false,
   onStopPrompt,
   onSubmitPrompt,
   onAttachmentUploadInFlightChange,
@@ -260,6 +262,7 @@ export function RunMainPanel({
             isLoading={isLoadingRun}
             isSubmittingPrompt={isSubmittingPrompt}
             isPromptCancellable={isPromptCancellable}
+            isStopLoading={isStopLoading}
             allowInitialRunCreation
             onSubmitPrompt={onSubmitPrompt}
             onStopPrompt={onStopPrompt}
@@ -377,6 +380,7 @@ export function RunMainPanel({
           isLoading={isLoadingRun}
           isSubmittingPrompt={isSubmittingPrompt}
           isPromptCancellable={isPromptCancellable}
+          isStopLoading={isStopLoading}
           onSubmitPrompt={onSubmitPrompt}
           onStopPrompt={onStopPrompt}
           onAttachmentUploadInFlightChange={onAttachmentUploadInFlightChange}
