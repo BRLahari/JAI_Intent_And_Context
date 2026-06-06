@@ -1,0 +1,15 @@
+{
+  "service": "graph",
+  "api_family": "microsoft_graph",
+  "requested_scopes": [
+    "User.Read",
+    "Mail.Read",
+    "Calendars.ReadWrite"
+  ],
+  "tenant_id": "common",
+  "redirect_uri": "http://localhost:7860/api/v1/microsoft/oauth/callback",
+  "metadata": {
+    "mode": "mock",
+    "example": true
+  }
+}
