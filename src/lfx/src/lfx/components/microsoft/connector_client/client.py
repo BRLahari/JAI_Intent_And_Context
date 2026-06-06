@@ -29,10 +29,12 @@ from lfx.components.microsoft.connector_client.models import (
 )
 
 CONNECTOR_API_KEY_HEADER = "X-Langflow-Microsoft-Connector-Key"
+CONNECTOR_USER_ID_HEADER = "X-Langflow-Microsoft-User-Id"
 _TIMEOUT_MESSAGE = "Microsoft connector request timed out."
 _TRANSPORT_MESSAGE = "Microsoft connector transport failed."
 _INVALID_JSON_MESSAGE = "Microsoft connector returned an invalid JSON response."
 _INVALID_CONTRACT_MESSAGE = "Microsoft connector returned an invalid response contract."
+_USER_ID_REQUIRED_MESSAGE = "Microsoft connector user identity is required for this operation."
 
 
 def build_context(
@@ -76,7 +78,12 @@ def require_confirmation_response(
 
 
 class MicrosoftConnectorClient:
-    """Async HTTP client for stable Microsoft connector service contracts."""
+    """Async client authenticated by connector key and, for user-scoped calls, ``user_id``.
+
+    ``list_operations`` and ``invoke`` authenticate the internal service with the
+    connector key. Connection status, confirmation, and audit methods additionally
+    require ``user_id`` so the server can enforce connection ownership and actor scope.
+    """
 
     def __init__(
         self,
@@ -85,20 +92,22 @@ class MicrosoftConnectorClient:
         connection_id: str,
         timeout_seconds: float = 30.0,
         default_context: MicrosoftInvokeContext | dict[str, Any] | None = None,
+        user_id: str | None = None,
     ) -> None:
         self.connector_base_url = connector_base_url.rstrip("/")
         self._connector_api_key = connector_api_key
         self.connection_id = connection_id
         self.timeout_seconds = timeout_seconds
         self.default_context = MicrosoftInvokeContext.model_validate(default_context or {})
+        self.user_id = user_id
 
     async def get_connection_status(self) -> MicrosoftConnectionStatusResponse:
-        """Return the configured connection's current public status."""
-        payload = await self._request("GET", f"/connections/{self.connection_id}")
+        """Return the connection status through the user-scoped internal API."""
+        payload = await self._user_request("GET", f"/internal/connections/{self.connection_id}")
         return self._validate_response(MicrosoftConnectionStatusResponse, payload)
 
     async def list_operations(self) -> list[MicrosoftOperationMetadata]:
-        """List registered connector operations."""
+        """List operation metadata over the connector-key-protected HTTP API."""
         payload = await self._request("GET", "/operations")
         return self._validate_response_list(MicrosoftOperationMetadata, payload)
 
@@ -152,12 +161,12 @@ class MicrosoftConnectorClient:
             preview=dict(preview or {}),
             context=dict(context or {}),
         )
-        payload = await self._request("POST", "/confirmations", json=request.model_dump(mode="json"))
+        payload = await self._user_request("POST", "/internal/confirmations", json=request.model_dump(mode="json"))
         return self._validate_response(MicrosoftConfirmationResponse, payload)
 
     async def approve_confirmation(self, confirmation_id: str) -> MicrosoftConfirmationResponse:
         """Approve a pending connector confirmation."""
-        payload = await self._request("POST", f"/confirmations/{confirmation_id}/approve", json={})
+        payload = await self._user_request("POST", f"/internal/confirmations/{confirmation_id}/approve", json={})
         return self._validate_response(MicrosoftConfirmationResponse, payload)
 
     async def list_audit(
@@ -181,8 +190,8 @@ class MicrosoftConnectorClient:
             "cursor": cursor,
             "offset": offset,
         }
-        payload = await self._request(
-            "GET", "/audit", params={key: value for key, value in params.items() if value is not None}
+        payload = await self._user_request(
+            "GET", "/internal/audit", params={key: value for key, value in params.items() if value is not None}
         )
         return self._validate_response_list(MicrosoftAuditEventResponse, payload)
 
@@ -195,8 +204,21 @@ class MicrosoftConnectorClient:
             base.update(incoming)
         return MicrosoftInvokeContext.model_validate(base)
 
+    async def _user_request(self, method: str, path: str, **kwargs: Any) -> Any:
+        """Issue a user-scoped internal request only when the actor identity is configured."""
+        if self.user_id is None:
+            raise ConnectorAuthError(
+                _USER_ID_REQUIRED_MESSAGE,
+                status_code=401,
+                error_code="CONNECTOR_USER_ID_REQUIRED",
+                secret_values=(self._connector_api_key,),
+            )
+        return await self._request(method, path, **kwargs)
+
     async def _request(self, method: str, path: str, **kwargs: Any) -> Any:
         headers = {CONNECTOR_API_KEY_HEADER: self._connector_api_key}
+        if self.user_id is not None:
+            headers[CONNECTOR_USER_ID_HEADER] = self.user_id
         timeout = httpx.Timeout(self.timeout_seconds)
         try:
             async with httpx.AsyncClient(headers=headers, timeout=timeout) as client:
@@ -284,6 +306,7 @@ class MicrosoftConnectorClient:
 
 __all__ = [
     "CONNECTOR_API_KEY_HEADER",
+    "CONNECTOR_USER_ID_HEADER",
     "MicrosoftConnectorClient",
     "build_context",
     "normalize_tool_response",

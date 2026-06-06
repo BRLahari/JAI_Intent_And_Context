@@ -15,6 +15,7 @@ from lfx.components.microsoft._shared.schemas import (
     MicrosoftError,
     MicrosoftInvokeRequest,
     MicrosoftInvokeResponse,
+    MicrosoftOperationMetadata,
 )
 from lfx.components.microsoft.connector_service.connections import (
     complete_oauth_callback,
@@ -25,11 +26,16 @@ from lfx.components.microsoft.connector_service.connections import (
     revoke_connection,
 )
 from lfx.components.microsoft.connector_service.invoke import invoke_microsoft_operation
+from lfx.components.microsoft.connector_service.registry import list_operation_specs
 from lfx.components.microsoft.connector_service.repositories import (
     MicrosoftConnectorRepository,
     MicrosoftConnectorRepositoryModels,
 )
-from lfx.components.microsoft.connector_service.security import extract_connector_headers, verify_internal_api_key
+from lfx.components.microsoft.connector_service.security import (
+    extract_connector_headers,
+    verify_internal_api_key,
+    verify_internal_user_request,
+)
 from lfx.components.microsoft.connector_service.settings import MicrosoftConnectorSettings
 from pydantic import Field, ValidationError
 
@@ -172,6 +178,13 @@ async def microsoft_connector_health() -> dict[str, str]:
     return {"status": "ok", "service": "microsoft-connector"}
 
 
+@router.get("/operations", response_model=list[MicrosoftOperationMetadata])
+async def list_microsoft_operations(request: Request) -> list[MicrosoftOperationMetadata]:
+    """Return stable registry metadata to authenticated internal connector clients."""
+    verify_internal_api_key(request)
+    return [MicrosoftOperationMetadata.model_validate(spec.model_dump()) for spec in list_operation_specs()]
+
+
 @router.post(
     "/invoke",
     response_model=MicrosoftInvokeResponse,
@@ -285,6 +298,17 @@ async def get_microsoft_connection(
     return MicrosoftConnectionResponse.model_validate(_sanitize_response(response))
 
 
+@router.get("/internal/connections/{connection_id}", response_model=MicrosoftConnectionResponse)
+async def get_internal_microsoft_connection(
+    request: Request,
+    connection_id: str,
+    session: DbSession,
+) -> MicrosoftConnectionResponse:
+    """Return status only when the connector key and asserted owner both match."""
+    user_id = verify_internal_user_request(request)
+    return await _get_owned_connection_response(connection_id, session, user_id)
+
+
 @router.post(
     "/confirmations",
     response_model=MicrosoftConfirmationResponse,
@@ -359,6 +383,83 @@ async def get_microsoft_audit_events(
     try:
         events = await list_audit_events(
             connection_id=connection_id,
+            operation=operation,
+            application=application,
+            status=audit_status,
+            limit=limit,
+            cursor=cursor,
+            offset=offset,
+            session=session,
+        )
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={"code": "INVALID_INPUT", "message": str(exc), "details": {}},
+        ) from exc
+    return [_audit_event_response(event) for event in events]
+
+
+@router.post(
+    "/internal/confirmations",
+    response_model=MicrosoftConfirmationResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+async def create_internal_microsoft_confirmation(
+    request: Request,
+    payload: MicrosoftConfirmationCreateRequest,
+    session: DbSession,
+) -> MicrosoftConfirmationResponse:
+    user_id = verify_internal_user_request(request)
+    await _require_connection_owner(payload.connection_id, session, user_id)
+    try:
+        confirmation = await create_confirmation(
+            payload.connection_id,
+            payload.operation,
+            payload.risk_level,
+            payload.payload_hash,
+            payload.preview,
+            payload.context,
+            session=session,
+        )
+    except ConfirmationError as exc:
+        raise _http_error_from_confirmation_error(exc) from exc
+    return _confirmation_response(confirmation)
+
+
+@router.post("/internal/confirmations/{confirmation_id}/approve", response_model=MicrosoftConfirmationResponse)
+async def approve_internal_microsoft_confirmation(
+    request: Request,
+    confirmation_id: str,
+    session: DbSession,
+) -> MicrosoftConfirmationResponse:
+    user_id = verify_internal_user_request(request)
+    confirmation = await _get_owned_confirmation(confirmation_id, session, user_id)
+    try:
+        approved = await approve_confirmation(
+            confirmation.confirmation_id, current_user={"user_id": user_id}, session=session
+        )
+    except ConfirmationError as exc:
+        raise _http_error_from_confirmation_error(exc) from exc
+    return _confirmation_response(approved)
+
+
+@router.get("/internal/audit", response_model=list[MicrosoftAuditEventResponse])
+async def get_internal_microsoft_audit_events(
+    request: Request,
+    session: DbSession,
+    connection_id: str | None = None,
+    operation: str | None = None,
+    application: str | None = None,
+    audit_status: Annotated[str | None, Query(alias="status")] = None,
+    limit: Annotated[int, Query(ge=1, le=1000)] = 100,
+    cursor: str | None = None,
+    offset: Annotated[int | None, Query(ge=0)] = None,
+) -> list[MicrosoftAuditEventResponse]:
+    user_id = verify_internal_user_request(request)
+    try:
+        events = await list_audit_events(
+            connection_id=connection_id,
+            user_id=UUID(user_id),
             operation=operation,
             application=application,
             status=audit_status,
@@ -530,6 +631,35 @@ def _coerce_uuid(value: Any) -> UUID:
     if isinstance(value, UUID):
         return value
     return UUID(str(value))
+
+
+def _actor_user_id(actor: Any) -> UUID:
+    value = actor.get("user_id") if isinstance(actor, dict) else getattr(actor, "id", actor)
+    return UUID(str(value))
+
+
+async def _get_owned_connection_response(connection_id: str, session: Any, actor: Any) -> MicrosoftConnectionResponse:
+    _ensure_connector_enabled()
+    _configure_repository(session)
+    try:
+        response = await get_connection_status(connection_id, {"user_id": str(_actor_user_id(actor))})
+    except MicrosoftConnectorError as exc:
+        raise _http_error_from_microsoft_error(exc) from exc
+    finally:
+        reset_repository_factory()
+    return MicrosoftConnectionResponse.model_validate(_sanitize_response(response))
+
+
+async def _require_connection_owner(connection_id: str, session: Any, actor: Any) -> None:
+    await _get_owned_connection_response(connection_id, session, actor)
+
+
+async def _get_owned_confirmation(confirmation_id: str, session: Any, actor: Any) -> MicrosoftConfirmation:
+    confirmation = await get_confirmation(confirmation_id, session=session)
+    if confirmation is None:
+        raise _confirmation_required_error()
+    await _require_connection_owner(confirmation.connection_id, session, actor)
+    return confirmation
 
 
 def _ensure_connector_enabled() -> None:
