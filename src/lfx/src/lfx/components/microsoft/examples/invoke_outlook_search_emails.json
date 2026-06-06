@@ -1,0 +1,31 @@
+{
+  "operation": "graph.mail.messages.list",
+  "connection_id": "mconn_mock_outlook_read_001",
+  "application": "Outlook Mail",
+  "service": "graph",
+  "api_family": "microsoft_graph",
+  "risk_level": "read",
+  "required_scopes": [
+    "Mail.Read"
+  ],
+  "payload": {
+    "folder_id": "inbox",
+    "top": 10,
+    "filter": "contains(subject,'Quarterly planning')",
+    "select": "id,subject,from,receivedDateTime,webLink"
+  },
+  "context": {
+    "user_id": "user_mock_001",
+    "tenant_id": "tenant_mock_common",
+    "workspace_id": "workspace_mock_001",
+    "flow_id": "flow_mock_outlook_search",
+    "session_id": "session_mock_001",
+    "component_id": "component_mock_outlook_search",
+    "tool": "outlook_mail_search",
+    "request_id": "request_mock_outlook_search_001",
+    "mock": true,
+    "metadata": {
+      "example": true
+    }
+  }
+}
