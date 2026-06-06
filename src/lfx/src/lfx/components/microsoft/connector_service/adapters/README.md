@@ -11,4 +11,4 @@ Mapping rules:
 - Confirmation-gated write/destructive operations are assumed to be called only after invoke-layer confirmation succeeds; the adapter returns the operation's mock success fields such as `message_id`, `deleted`, `success`, or object fields.
 - Mock IDs are deterministic. They are derived from the operation name and stable request payload ID fields (`id` and `*_id`) rather than randomness or the current time.
 
-Unit tests in `src/lfx/tests/unit/components/microsoft/connector_service/test_mock_adapter.py` lock this contract.
+Unit tests in `src/backend/tests/unit/components/microsoft/test_mock_adapter.py` lock this contract by asserting that every mock result contains exactly the registered top-level response fields and no token material.
