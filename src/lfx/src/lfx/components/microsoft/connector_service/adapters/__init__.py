@@ -12,6 +12,7 @@ from lfx.components.microsoft.connector_service.adapters.base import (
     PermissionAdapterError,
     RateLimitError,
 )
+from lfx.components.microsoft.connector_service.adapters.dataverse import DataverseAdapter
 from lfx.components.microsoft.connector_service.adapters.fabric import FabricAdapter
 from lfx.components.microsoft.connector_service.adapters.graph import MicrosoftGraphAdapter
 from lfx.components.microsoft.connector_service.adapters.mock import MockMicrosoftAdapter
@@ -102,6 +103,7 @@ def reset_adapter_registry() -> None:
 
 __all__ = [
     "BaseMicrosoftAdapter",
+    "DataverseAdapter",
     "FabricAdapter",
     "MicrosoftAdapterError",
     "MicrosoftAdapterExecutor",
