@@ -78,6 +78,13 @@ associate the visitor with a real authenticated identity.
   are promoted with the shared create-run endpoint, persisted runs send follow-up
   messages to the run message endpoint, and successful submissions clear prompt
   text plus pending file chips while failed submissions preserve them for retry.
+- **Stop currently cancels only the local request.** Composer Stop and TopBar Stop
+  share the same prompt cancellation path and abort the active frontend HTTP
+  request with `AbortSignal`. This does not mark a backend `workspace_run` as
+  stopped, failed, completed, or blocked. If the request already created a
+  persisted active backend run, true run cancellation must wait for a future
+  workspace-run cancel API; until then the UI keeps the prompt and pending file
+  chips retryable after local cancellation.
 
 ## Deferred integration work
 

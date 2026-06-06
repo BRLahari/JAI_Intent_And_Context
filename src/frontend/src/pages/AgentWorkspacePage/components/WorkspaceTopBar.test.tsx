@@ -238,7 +238,7 @@ describe("WorkspaceTopBar", () => {
       status: "COMPLETED" as const,
       display: {
         ...MOCK_AGENT_WORKSPACE_RUN.display,
-        statusText: "COMPLETED",
+        statusText: "COMPLETED" as const,
       },
       stages: MOCK_AGENT_WORKSPACE_RUN.stages.map((stage) => ({
         ...stage,
