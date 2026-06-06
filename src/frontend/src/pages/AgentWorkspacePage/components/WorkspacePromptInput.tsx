@@ -67,6 +67,7 @@ export type WorkspacePromptInputProps = {
   onAttach?: () => void;
   onSelectEvidenceScope?: () => void;
   onSelectAgent?: () => void;
+  onAttachmentUploadInFlightChange?: (isUploadInFlight: boolean) => void;
   isLoading?: boolean;
   isSubmittingPrompt?: boolean;
   allowInitialRunCreation?: boolean;
@@ -95,6 +96,7 @@ export function WorkspacePromptInput({
   onAttach,
   onSelectEvidenceScope,
   onSelectAgent,
+  onAttachmentUploadInFlightChange,
   isLoading = false,
   isSubmittingPrompt = false,
   allowInitialRunCreation = false,
@@ -188,6 +190,18 @@ export function WorkspacePromptInput({
   const attachButtonTitle = isAttachDisabled
     ? attachUnavailableTitle
     : "Attach files to this workspace run";
+
+  useEffect(() => {
+    onAttachmentUploadInFlightChange?.(isUploadInFlight);
+  }, [isUploadInFlight, onAttachmentUploadInFlightChange]);
+
+  useEffect(
+    () => () => {
+      onAttachmentUploadInFlightChange?.(false);
+    },
+    [onAttachmentUploadInFlightChange],
+  );
+
   const evidenceScopes = useMemo(() => {
     const scopes = evidenceScopesData?.items ?? [];
     if (scopes.some((item) => item.scope === selectedEvidenceScopeId)) {

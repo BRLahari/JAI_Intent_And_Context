@@ -86,6 +86,7 @@ type RunMainPanelProps = {
   onSubmitPrompt?: (
     payload: WorkspacePromptSubmitPayload,
   ) => boolean | Promise<boolean>;
+  onAttachmentUploadInFlightChange?: (isUploadInFlight: boolean) => void;
   promptComposer?: WorkspacePromptComposer;
   traceHeight?: number;
   onTraceHeightChange?: (height: number) => void;
@@ -147,6 +148,7 @@ export function RunMainPanel({
   actionsDisabled = false,
   isSubmittingPrompt = false,
   onSubmitPrompt,
+  onAttachmentUploadInFlightChange,
   promptComposer,
   traceHeight = DEFAULT_TRACE_HEIGHT,
   onTraceHeightChange,
@@ -255,6 +257,7 @@ export function RunMainPanel({
             isSubmittingPrompt={isSubmittingPrompt}
             allowInitialRunCreation
             onSubmitPrompt={onSubmitPrompt}
+            onAttachmentUploadInFlightChange={onAttachmentUploadInFlightChange}
             composer={promptComposer}
           />
         </div>
@@ -368,6 +371,7 @@ export function RunMainPanel({
           isLoading={isLoadingRun}
           isSubmittingPrompt={isSubmittingPrompt}
           onSubmitPrompt={onSubmitPrompt}
+          onAttachmentUploadInFlightChange={onAttachmentUploadInFlightChange}
           composer={promptComposer}
         />
       </div>
