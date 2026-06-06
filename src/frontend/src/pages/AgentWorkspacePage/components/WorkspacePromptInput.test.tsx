@@ -1,10 +1,10 @@
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import {
   type ComponentProps,
   type Dispatch,
   type SetStateAction,
   useState,
 } from "react";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 
 import { workspaceLightTheme } from "../theme";
 import {
@@ -77,6 +77,37 @@ describe("WorkspacePromptInput", () => {
         agentName: "api_detail_agent",
       });
     });
+  });
+
+  it("exposes accessible enabled and loading states for Stop", () => {
+    const onStopPrompt = jest.fn();
+    const { rerender } = renderPromptInput({
+      isPromptCancellable: true,
+      onStopPrompt,
+    });
+
+    const stopButton = screen.getByRole("button", { name: "Stop" });
+    expect(stopButton).not.toBeDisabled();
+    expect(stopButton).not.toHaveAttribute("aria-busy");
+    fireEvent.click(stopButton);
+    expect(onStopPrompt).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <WorkspacePromptInput
+        theme={workspaceLightTheme}
+        run={persistedRun as ComponentProps<typeof WorkspacePromptInput>["run"]}
+        onSubmitPrompt={jest.fn()}
+        isPromptCancellable
+        isStopLoading
+        onStopPrompt={onStopPrompt}
+      />,
+    );
+
+    const loadingStopButton = screen.getByRole("button", { name: "Stopping…" });
+    expect(loadingStopButton).toBeDisabled();
+    expect(loadingStopButton).toHaveAttribute("aria-busy", "true");
+    fireEvent.click(loadingStopButton);
+    expect(onStopPrompt).toHaveBeenCalledTimes(1);
   });
 
   it("follows controlled disabled state props for the Send button", () => {
