@@ -33,8 +33,8 @@ import { ResizeHandle } from "./ResizeHandle";
 import { RunHeader } from "./RunHeader";
 import { TraceConsoleBar } from "./TraceConsoleBar";
 import {
-  WorkspacePromptInput,
   type WorkspacePromptComposer,
+  WorkspacePromptInput,
   type WorkspacePromptSubmitPayload,
 } from "./WorkspacePromptInput";
 import { WorkspaceTabs } from "./WorkspaceTabs";
@@ -83,6 +83,8 @@ type RunMainPanelProps = {
   isUpdatingRun?: boolean;
   actionsDisabled?: boolean;
   isSubmittingPrompt?: boolean;
+  isPromptCancellable?: boolean;
+  onStopPrompt?: () => void | Promise<void>;
   onSubmitPrompt?: (
     payload: WorkspacePromptSubmitPayload,
   ) => boolean | Promise<boolean>;
@@ -147,6 +149,8 @@ export function RunMainPanel({
   isUpdatingRun = false,
   actionsDisabled = false,
   isSubmittingPrompt = false,
+  isPromptCancellable = false,
+  onStopPrompt,
   onSubmitPrompt,
   onAttachmentUploadInFlightChange,
   promptComposer,
@@ -255,8 +259,10 @@ export function RunMainPanel({
             theme={theme}
             isLoading={isLoadingRun}
             isSubmittingPrompt={isSubmittingPrompt}
+            isPromptCancellable={isPromptCancellable}
             allowInitialRunCreation
             onSubmitPrompt={onSubmitPrompt}
+            onStopPrompt={onStopPrompt}
             onAttachmentUploadInFlightChange={onAttachmentUploadInFlightChange}
             composer={promptComposer}
           />
@@ -370,7 +376,9 @@ export function RunMainPanel({
           theme={theme}
           isLoading={isLoadingRun}
           isSubmittingPrompt={isSubmittingPrompt}
+          isPromptCancellable={isPromptCancellable}
           onSubmitPrompt={onSubmitPrompt}
+          onStopPrompt={onStopPrompt}
           onAttachmentUploadInFlightChange={onAttachmentUploadInFlightChange}
           composer={promptComposer}
         />

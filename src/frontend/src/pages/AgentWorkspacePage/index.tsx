@@ -2823,7 +2823,9 @@ export default function AgentWorkspacePage() {
               traceHeight={traceHeight}
               onTraceHeightChange={setTraceHeight}
               isSubmittingPrompt={isSubmittingWorkspacePrompt}
+              isPromptCancellable={isPromptCancellable}
               onSubmitPrompt={() => submitPrompt("composer")}
+              onStopPrompt={() => stopPrompt("composer")}
               onAttachmentUploadInFlightChange={setIsAttachmentUploadInFlight}
               promptComposer={promptComposer}
               onBranchRun={handleBranchRun}
