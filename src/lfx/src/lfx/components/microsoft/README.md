@@ -1,803 +1,216 @@
 # Microsoft Connector Components
 
+This directory contains the Microsoft connector contracts that Langflow canvas components use to connect to Microsoft services through backend-owned OAuth, policy, confirmation, adapter, and audit flows.
+
+## Architecture overview
+
+The Microsoft connector is split so application components remain canvas-facing and token-blind while the connector service owns security-sensitive Microsoft integration work:
+
+- **Application components** live at the canvas layer. They collect user-visible inputs such as `connection_id`, operation-specific payload fields, and non-secret context. They must not implement Microsoft OAuth, token refresh, direct Graph/Power BI/Fabric/Dataverse calls, confirmation persistence, or audit persistence.
+- **`connector_client`** is the component-facing async client layer in `src/lfx/src/lfx/components/microsoft/connector_client/`. `client.py` wraps backend connector routes, validates envelopes, normalizes confirmation responses, and redacts connector errors. `mock_client.py` provides deterministic local behavior without backend or Microsoft network calls.
+- **Connector service** code in `src/lfx/src/lfx/components/microsoft/connector_service/` owns shared connector logic that can be imported by the backend: OAuth URL/callback processing, tenant policy, state validation, invoke policy, operation resolution, token crypto integration points, repositories, and adapter selection.
+- **Backend routes under `/api/v1/microsoft`** are implemented by the Langflow backend router and expose health, operation metadata, connection creation/status/revocation, OAuth callback completion, invoke, confirmations, and audit queries. Public user routes use normal Langflow auth. Internal routes use connector-owned headers and `LANGFLOW_MICROSOFT_CONNECTOR_INTERNAL_API_KEY`.
+- **Operation registry** in `src/lfx/src/lfx/components/microsoft/connector_service/registry/operations.py` is the stable contract for every operation name, application, service, API family, risk level, rollout phase, required scopes, mock support flag, confirmation requirement, request fields, and response fields.
+- **Adapters** in `src/lfx/src/lfx/components/microsoft/connector_service/adapters/` execute registered operations. Mock adapters return deterministic responses. Live adapters map registered operation names to fixed Microsoft API paths and never accept arbitrary URLs from invoke payloads.
+- **Confirmations** protect high-risk operations. The invoke pipeline creates or validates one-time confirmation records tied to the exact operation, connection, payload hash, approval state, and expiry before adapter execution.
+- **Audit storage** records sanitized operation lifecycle events. Audit entries capture operation metadata, connection/user context, status, timestamps, and sanitized result/error details without access tokens, refresh tokens, encrypted token material, client secrets, or connector API keys.
+
+## Development branch
+
 Development branch: ms-connector
 
-Service route base: `/api/v1/microsoft`
+## Route base
 
-## Development rules
+Route base: /api/v1/microsoft
 
-- Components must call Connector Service via `connection_id`.
-- No refresh token in flow JSON.
-- Mock mode is required for parallel component development.
-
+The backend router is mounted under the API v1 prefix, so connector routes are addressed as `/api/v1/microsoft/...`.
 
 ## Environment variables
 
-All connector deployment settings use the `LANGFLOW_MICROSOFT_` prefix and are loaded by
-`MicrosoftConnectorSettings` in `connector_service/settings.py`. Secrets listed here are process
-configuration only; they must not be copied into flow JSON, mock fixtures, audit metadata, or logs.
+`MicrosoftConnectorSettings` uses the `LANGFLOW_MICROSOFT_` prefix. Configure these settings through environment variables:
 
-| Environment variable | Required | Description |
-|---|---:|---|
-| `LANGFLOW_MICROSOFT_CONNECTOR_ENABLED` | No | Enables connector service execution when set to `true`. Disabled deployments should reject connector operations before service logic runs. |
-| `LANGFLOW_MICROSOFT_CONNECTOR_MODE` | No | Connector execution mode: `mock` for local/component development or `live` for Microsoft OAuth-backed calls. Defaults to `mock`. |
-| `LANGFLOW_MICROSOFT_CONNECTOR_INTERNAL_API_KEY` | Yes for protected internal routes | Shared secret accepted only through `X-Langflow-Microsoft-Connector-Key` for backend-internal connector route calls. Never log this value. |
-| `LANGFLOW_MICROSOFT_CLIENT_ID` | Live mode | Microsoft Entra application client ID used for OAuth. |
-| `LANGFLOW_MICROSOFT_CLIENT_SECRET` | Live mode | Microsoft Entra application client secret. Never log this value or store it in flow JSON. |
-| `LANGFLOW_MICROSOFT_TENANT_MODE` | No | OAuth tenant authority mode: `common`, `organizations`, or `tenant`. Defaults to `common`. |
-| `LANGFLOW_MICROSOFT_TENANT_ID` | When `TENANT_MODE=tenant` | Single Microsoft tenant ID used by live OAuth when tenant mode is `tenant`. |
-| `LANGFLOW_MICROSOFT_REDIRECT_URI` | Live mode | OAuth redirect URI registered for the Microsoft Entra application. |
-| `LANGFLOW_MICROSOFT_ALLOWED_TENANTS` | No | Comma-separated tenant allowlist. Empty means all tenants are allowed unless blocked. Values are trimmed and compared case-insensitively. |
-| `LANGFLOW_MICROSOFT_BLOCKED_TENANTS` | No | Comma-separated tenant blocklist. Blocklist entries take precedence over the allowlist. |
-| `LANGFLOW_MICROSOFT_CONFIRMATION_TTL_SECONDS` | No | Lifetime, in seconds, for high-risk operation confirmation records. Defaults to `600`. |
-| `LANGFLOW_MICROSOFT_HTTP_TIMEOUT_SECONDS` | No | Timeout, in seconds, for outbound Microsoft service requests. Defaults to `30.0`. |
+| Environment variable | Default | Applies to | Description |
+| --- | --- | --- | --- |
+| `LANGFLOW_MICROSOFT_CONNECTOR_ENABLED` | `false` | mock/live | Enables the backend Microsoft connector routes and service flow. |
+| `LANGFLOW_MICROSOFT_CONNECTOR_MODE` | `mock` | mock/live | Connector execution mode. Supported values are `mock` and `live`. |
+| `LANGFLOW_MICROSOFT_CONNECTOR_INTERNAL_API_KEY` | unset | mock/live | Backend-internal shared secret required by internal invoke/client routes. Keep it out of flows, component inputs, logs, audit context, and examples. |
+| `LANGFLOW_MICROSOFT_OAUTH_STATE_SECRET` | unset | live | Secret used to sign/validate OAuth state. Required for secure live OAuth state handling. |
+| `LANGFLOW_MICROSOFT_CLIENT_ID` | unset | live | Microsoft Entra application client ID. Required in live mode. |
+| `LANGFLOW_MICROSOFT_CLIENT_SECRET` | unset | live | Microsoft Entra application client secret. Required in live mode and must remain backend-only. |
+| `LANGFLOW_MICROSOFT_TENANT_MODE` | `common` | live | Tenant selector for OAuth. Supported values are `common`, `organizations`, and `tenant`. |
+| `LANGFLOW_MICROSOFT_TENANT_ID` | unset | live | Required when `LANGFLOW_MICROSOFT_TENANT_MODE=tenant`; identifies the single Entra tenant used for OAuth/token exchange. |
+| `LANGFLOW_MICROSOFT_REDIRECT_URI` | unset | live | Redirect URI registered on the Entra app. It must point to the backend OAuth callback, for example `http://localhost:7860/api/v1/microsoft/oauth/callback`. |
+| `LANGFLOW_MICROSOFT_ALLOWED_TENANTS` | empty | live | Optional comma-separated allowlist of tenant IDs accepted by tenant policy. |
+| `LANGFLOW_MICROSOFT_BLOCKED_TENANTS` | empty | live | Optional comma-separated blocklist of tenant IDs rejected by tenant policy. |
+| `LANGFLOW_MICROSOFT_CONFIRMATION_TTL_SECONDS` | `600` in shared settings; `900` in the backend confirmation service fallback | mock/live | Positive integer TTL for pending high-risk operation confirmations. The backend confirmation lifecycle also reads this setting directly from `src/backend/base/langflow/services/microsoft_connector/connector_service/confirmations.py`. |
+| `LANGFLOW_MICROSOFT_DESTRUCTIVE_OPERATIONS_ENABLED` | `false` | mock/live | Policy gate for destructive operations after confirmation. Keep disabled unless the deployment explicitly allows destructive Microsoft actions. |
+| `LANGFLOW_MICROSOFT_OAUTH_STATE_TTL_SECONDS` | `600` | live | Positive integer TTL for OAuth state records. |
+| `LANGFLOW_MICROSOFT_HTTP_TIMEOUT_SECONDS` | `30.0` | live | Positive HTTP timeout, in seconds, for Microsoft API calls made by live adapters/token exchange code. |
 
+Live mode validation requires `LANGFLOW_MICROSOFT_CLIENT_ID`, `LANGFLOW_MICROSOFT_CLIENT_SECRET`, and `LANGFLOW_MICROSOFT_REDIRECT_URI`. It also requires `LANGFLOW_MICROSOFT_TENANT_ID` when `LANGFLOW_MICROSOFT_TENANT_MODE=tenant`.
 
-## Connection creation flow
+## Mock mode setup
 
-Clients create Microsoft connector authorizations through the backend route wrapper:
+Mock mode is for local development, examples, and deterministic tests. It creates fake/mock Microsoft connections and responses without making Microsoft network calls.
 
-```http
-POST /api/v1/microsoft/connections
-```
-
-The request creates a `MicrosoftConnection` record for the authenticated Langflow user and returns a
-public connection response that never contains token material. The response shape depends on connector
-mode:
-
-- **Mock mode** (`LANGFLOW_MICROSOFT_CONNECTOR_MODE=mock`) returns a deterministic active connection
-  immediately. No browser redirect or Microsoft OAuth exchange is required.
-- **Live mode** (`LANGFLOW_MICROSOFT_CONNECTOR_MODE=live`) returns a pending connection plus an
-  `authorization_url`. The client must send the user to that URL to complete Microsoft consent.
-
-Components and UI code should persist and pass only the returned `connection_id`. Do not store OAuth codes,
-access tokens, refresh tokens, encrypted refresh tokens, or client secrets in flow JSON.
-
-## Mock mode flow
-
-Mock mode is the default development flow for Microsoft canvas components and route tests that should not
-depend on a Microsoft tenant. Required settings are:
+Example local environment:
 
 ```bash
 export LANGFLOW_MICROSOFT_CONNECTOR_ENABLED=true
 export LANGFLOW_MICROSOFT_CONNECTOR_MODE=mock
-export LANGFLOW_MICROSOFT_CONNECTOR_INTERNAL_API_KEY="replace-with-local-dev-secret"
+export LANGFLOW_MICROSOFT_CONNECTOR_INTERNAL_API_KEY=fake-local-dev-key
 ```
 
-Mock mode intentionally does not require `LANGFLOW_MICROSOFT_CLIENT_ID`,
-`LANGFLOW_MICROSOFT_CLIENT_SECRET`, `LANGFLOW_MICROSOFT_REDIRECT_URI`, or tenant allowlist settings. When a
-client calls `POST /api/v1/microsoft/connections`, the service creates a deterministic mock connection with
-`status=active`, grants the requested scopes, omits `authorization_url`, and returns a stable
-`mconn_mock_...` style connection identifier. Mock mode must not call Microsoft authorization, token, Graph,
-Power BI, Fabric, or Dataverse network endpoints.
-
-The mock adapter supports every operation in the registry without calling the Microsoft network. Its response
-shape is allow-listed by each operation's `OperationSpec.response_fields`; until a separate Phase 1/2/3
-Confluence schema source is committed to this repo, those registry fields are the mock adapter's source of
-truth. This lets app teams develop components without a Microsoft tenant by using a mock `connection_id` with
-`/invoke`.
-
-## Live OAuth flow
-
-Live mode uses Microsoft Entra OAuth and requires deployment-owned process settings:
-
-```bash
-export LANGFLOW_MICROSOFT_CONNECTOR_ENABLED=true
-export LANGFLOW_MICROSOFT_CONNECTOR_MODE=live
-export LANGFLOW_MICROSOFT_CLIENT_ID="<entra-application-client-id>"
-export LANGFLOW_MICROSOFT_CLIENT_SECRET="<entra-application-client-secret>"
-export LANGFLOW_MICROSOFT_REDIRECT_URI="https://<langflow-host>/api/v1/microsoft/oauth/callback"
-export LANGFLOW_MICROSOFT_TENANT_MODE="common" # common, organizations, or tenant
-# Required only when LANGFLOW_MICROSOFT_TENANT_MODE=tenant:
-export LANGFLOW_MICROSOFT_TENANT_ID="<tenant-id>"
-```
-
-Optional `LANGFLOW_MICROSOFT_ALLOWED_TENANTS` and `LANGFLOW_MICROSOFT_BLOCKED_TENANTS` values constrain
-which Microsoft tenants can complete authorization. The blocklist wins over the allowlist.
-
-Live sequence:
-
-1. The authenticated client calls `POST /api/v1/microsoft/connections` with the requested Microsoft service,
-   tenant, and scopes.
-2. Langflow creates a pending connection and returns an `authorization_url` for the Microsoft authorization
-   endpoint.
-3. The browser redirects the user to the returned Microsoft authorization URL.
-4. After consent, Microsoft redirects the browser to `/api/v1/microsoft/oauth/callback` with `code` and
-   `state` query parameters.
-5. The callback validates `state`, exchanges `code` with Microsoft's token endpoint, stores only the
-   encrypted refresh token, updates connection metadata, and activates the connection.
-6. The callback response returns public connection state such as `connection_id`, `status`,
-   `granted_scopes`, and refresh timestamps, but never raw or encrypted token material.
-
-For operation execution, the live adapter receives a short-lived access token from the token service. It does
-not read an arbitrary URL or path from the invoke payload. A registered operation without a live adapter mapping
-returns the controlled `OPERATION_NOT_IMPLEMENTED` error.
-
-Live tests must mock the Microsoft token endpoint with `respx` and `httpx`; they must not perform real
-Microsoft network calls or require live tenant credentials.
-
-### Adding live operation mappings safely
-
-When implementing a registered operation in live mode:
-
-- Add the operation only to the internal mapping of its corresponding adapter.
-- Keep the adapter base URL fixed; never derive it from invoke payload data.
-- Build path templates only from request fields declared by the operation registry.
-- Add tests for HTTP 429 responses, `httpx` errors, the `Authorization` header, and the absence of token leaks.
-- Keep the mock adapter covering every operation in the registry.
-
-## Invoke operation contract
-
-Internal connector callers execute registered Microsoft operations through the invoke route:
-
-```http
-POST /api/v1/microsoft/invoke
-Content-Type: application/json
-X-Langflow-Microsoft-Connector-Key: fake-local-dev-key
-```
-
-The submitted key must match `LANGFLOW_MICROSOFT_CONNECTOR_INTERNAL_API_KEY`. The key is a deployment-owned
-shared secret for backend-internal route calls only; never place it in a flow, component input, audit context,
-example payload, or log line.
-
-Request body:
-
-```json
-{
-  "operation": "graph.me.get",
-  "connection_id": "mconn_fake_doc_example_00000000",
-  "application": "Microsoft Graph",
-  "service": "graph",
-  "api_family": "microsoft_graph",
-  "risk_level": "read",
-  "payload": {},
-  "context": {
-    "flow_id": "flow_fake_doc_example",
-    "session_id": "session_fake_doc_example",
-    "component_id": "component_fake_doc_example"
-  }
-}
-```
-
-Response body:
-
-```json
-{
-  "operation": "graph.me.get",
-  "success": true,
-  "audit_id": "maudit_fake_doc_example_00000000",
-  "result": {
-    "id": "user_fake_doc_example",
-    "displayName": "Ada Lovelace",
-    "mail": "ada@example.test"
-  },
-  "error": null,
-  "confirmation": null,
-  "metadata": {}
-}
-```
-
-The optional `application`, `service`, `api_family`, and `risk_level` fields are caller-side guardrails. If
-present, they must match the registered operation metadata or the service returns `INVALID_INPUT`. Responses
-are sanitized before leaving the route and must not contain raw access tokens, refresh tokens, encrypted token
-material, client secrets, or internal API keys. Validation, connection-policy, permission, and confirmation failures
-happen before adapter dispatch and return `audit_id: null`; after the service creates a `started` audit, every
-execution result includes the corresponding `maudit_...` ID.
-
-### Invoke context header fallback
-
-Invoke callers may provide non-secret runtime context in the body or in whitelisted headers. Body `context`
-values take priority. Missing values can be filled from:
-
-- `X-Langflow-Microsoft-Tenant-Id`
-- `X-Langflow-Microsoft-User-Id`
-- `X-Langflow-Correlation-Id`
-- `X-Request-Id`
-- `X-JAI-Flow-Id`
-- `X-JAI-Session-Id`
-- `X-JAI-Component`
-- `X-JAI-Tool`
-
-Do not send bearer tokens, refresh tokens, API keys, or client secrets through these context headers.
-
-### High-risk confirmation through invoke
-
-`write_high` operations require a two-step invoke flow. The first call omits `confirmation`, returns
-`CONFIRMATION_REQUIRED`, and creates a sanitized preview tied to the exact payload hash:
-
-```json
-{
-  "operation": "graph.mail.send",
-  "success": false,
-  "audit_id": null,
-  "result": {},
-  "error": {
-    "code": "CONFIRMATION_REQUIRED",
-    "message": "Microsoft operation requires confirmation.",
-    "details": {"confirmation_id": "mconf_fake_doc_example_00000000"}
-  },
-  "confirmation": {
-    "confirmation_id": "mconf_fake_doc_example_00000000",
-    "status": "pending",
-    "payload_hash": "payload_hash_fake_doc_example",
-    "message": "User approval is required before this operation can execute."
-  },
-  "metadata": {}
-}
-```
-
-After the user approves the confirmation, repeat the same operation with the unchanged payload and the
-matching confirmation object:
-
-```json
-{
-  "operation": "graph.mail.send",
-  "connection_id": "mconn_fake_doc_example_00000000",
-  "payload": {
-    "to": ["recipient@example.test"],
-    "subject": "Hello",
-    "body": "This example contains no token material."
-  },
-  "confirmation": {
-    "confirmation_id": "mconf_fake_doc_example_00000000",
-    "payload_hash": "payload_hash_fake_doc_example"
-  }
-}
-```
-
-A valid confirmation is single-use. The invoke workflow consumes it only when the payload hash, operation,
-connection, approval state, and expiry all match.
-
-## Shared Connector Client
-
-Microsoft canvas components must use the shared asynchronous connector client instead of constructing
-connector HTTP requests themselves. Keep the connector route, header, envelope validation, confirmation
-handling, and secret redaction in `MicrosoftConnectorClient`; component code should pass only the stable
-`connection_id`, operation name, sanitized payload, and non-secret invoke context.
-
-Do **not** add `connector_api_key` to flow or component inputs. The internal API key is deployment-owned
-process configuration and must never be copied into component inputs, saved flow JSON, invoke `context`,
-audit metadata, logs, exception messages, mock fixtures, or tool responses. If a component catches a
-connector exception, return the exception's sanitized `to_dict()` payload rather than formatting raw request
-objects or headers.
-
-Successful component tool responses should return the normalized invoke envelope so downstream nodes can see
-`audit_id`, `result`, `metadata`, and the absence or presence of `confirmation` without parsing logs. When a
-confirmation is required, return a tool response with `success: false`, the sanitized `audit_id` from the
-exception, and the exception's `confirmation` object. The `confirmation` data is intentionally public enough
-for the UI or caller to display an approval prompt and must be passed back unchanged after approval; do not
-hide it in context or mutate the payload between the preview and confirmed invoke.
-
-`invoke()` accepts the registry guardrails `application`, `service`, `api_family`, `risk_level`, and
-`required_scopes`. Components should pass them when they already know the operation contract; the connector
-rejects any value that differs from the authoritative registry metadata. A confirmed invocation may pass the
-returned confirmation object directly with `confirmation=...`, or use the convenience pair `confirmation_id`
-and `payload_hash`. Do not combine the two confirmation forms.
-
-The example below receives `MicrosoftConnectorSettings` from process configuration or dependency injection, not from a
-component input.
-
-Minimal asynchronous component helper:
-
-```python
-from typing import Any
-
-from lfx.components.microsoft.connector_client import (
-    ConnectorConfirmationRequired,
-    MicrosoftConnectorClient,
-    build_context,
-    normalize_tool_response,
-)
-from lfx.components.microsoft.connector_service.settings import MicrosoftConnectorSettings
-
-
-def _confirmation_to_dict(exc: ConnectorConfirmationRequired) -> dict[str, Any] | None:
-    confirmation = exc.confirmation
-    if confirmation is None:
-        return None
-    if hasattr(confirmation, "model_dump"):
-        return confirmation.model_dump(mode="json")
-    return dict(confirmation)
-
-
-async def run_microsoft_operations(
-    *,
-    connector_base_url: str,
-    settings: MicrosoftConnectorSettings,
-    connection_id: str,
-    user_id: str,
-    flow_id: str | None,
-    session_id: str | None,
-) -> dict[str, Any]:
-    context = build_context(
-        component_name="MicrosoftGraphMailComponent",
-        tool_name="send_mail_preview",
-        flow_id=flow_id,
-        session_id=session_id,
-    )
-    if settings.connector_internal_api_key is None:
-        raise RuntimeError("Microsoft connector internal API key is not configured.")
-    internal_api_key = settings.connector_internal_api_key.get_secret_value()
-    client = MicrosoftConnectorClient(
-        connector_base_url=connector_base_url,
-        connector_api_key=internal_api_key,
-        connection_id=connection_id,
-        default_context=context,
-        user_id=user_id,
-    )
-
-    # Read operation: returns a MicrosoftInvokeResponse containing result and audit_id.
-    profile_response = await client.invoke(operation="graph.me.get", context=context)
-
-    payload = {
-        "to": ["recipient@example.test"],
-        "subject": "Hello",
-        "body": "This example contains no token material.",
-    }
-    try:
-        # High-risk operation: the first call raises until the user approves the confirmation.
-        send_response = await client.invoke(operation="graph.mail.send", body=payload, context=context)
-    except ConnectorConfirmationRequired as exc:
-        confirmation = _confirmation_to_dict(exc)
-        tool_response = {
-            "success": False,
-            "audit_id": exc.audit_id,
-            "error": exc.to_dict(),
-            "confirmation": confirmation,
-        }
-        # Return tool_response to the component/UI here and ask the user to approve the preview.
-        # After approval, carry the returned confirmation_id and payload_hash into the next invoke.
-        if confirmation is None:
-            return tool_response
-        approved = await client.approve_confirmation(confirmation["confirmation_id"])
-        send_response = await client.invoke(
-            operation="graph.mail.send",
-            body=payload,
-            context=context,
-            confirmation_id=approved.confirmation_id,
-            payload_hash=approved.payload_hash,
-        )
-
-    return {
-        "profile": normalize_tool_response(profile_response),
-        "send": normalize_tool_response(send_response),
-    }
-```
-
-Component unit tests should inject `MockMicrosoftConnectorClient` so tests exercise the same registry,
-confirmation, and audit response contracts without Microsoft network access or a real connector API key:
-
-```python
-import pytest
-
-from lfx.components.microsoft.connector_client import (
-    ConnectorConfirmationRequired,
-    MockMicrosoftConnectorClient,
-    build_context,
-    require_confirmation_response,
-)
-
-
-@pytest.mark.asyncio
-async def test_component_uses_shared_mock_connector_client() -> None:
-    context = build_context("MicrosoftGraphMailComponent", "send_mail_preview", flow_id="flow_test")
-    client = MockMicrosoftConnectorClient(
-        connector_base_url="http://connector.test/api/v1/microsoft",
-        connector_api_key="fake-test-key",
-        connection_id="mconn_mock_unit_test",
-        default_context=context,
-        user_id="user_test",
-    )
-
-    read_response = await client.invoke(operation="graph.me.get", context=context)
-    assert read_response.audit_id is not None
-
-    payload = {"to": ["recipient@example.test"], "subject": "Hello", "body": "No secrets."}
-    with pytest.raises(ConnectorConfirmationRequired) as exc_info:
-        require_confirmation_response(
-            await client.invoke(operation="graph.mail.send", body=payload, context=context)
-        )
-
-    confirmation = exc_info.value.confirmation
-    assert confirmation is not None
-    approved = await client.approve_confirmation(confirmation.confirmation_id)
-    confirmed = await client.invoke(
-        operation="graph.mail.send",
-        body=payload,
-        context=context,
-        confirmation_id=approved.confirmation_id,
-        payload_hash=approved.payload_hash,
-    )
-    assert confirmed.success is True
-    assert confirmed.audit_id is not None
-```
-
-### Destructive operation policy
-
-Destructive operations, such as delete operations, are disabled by default even though their registry entries
-also require confirmation. With the default `LANGFLOW_MICROSOFT_DESTRUCTIVE_OPERATIONS_ENABLED=false`, invoke
-returns `OPERATION_NOT_ALLOWED` and does not execute the adapter. Enable destructive operations only by
-explicit deployment policy and only after the caller has a user-visible confirmation step.
-
-## Route examples
-
-### Create connection
-
-```http
-POST /api/v1/microsoft/connections
-Content-Type: application/json
-
-{
-  "service": "graph",
-  "tenant_id": "common",
-  "requested_scopes": ["User.Read", "offline_access"]
-}
-```
-
-Mock response example:
-
-```json
-{
-  "connection_id": "mconn_mock_...",
-  "status": "active",
-  "tenant_id": "common",
-  "granted_scopes": ["User.Read", "offline_access"],
-  "authorization_url": null
-}
-```
-
-Live response example:
-
-```json
-{
-  "connection_id": "...",
-  "status": "pending",
-  "tenant_id": "common",
-  "granted_scopes": [],
-  "authorization_url": "https://login.microsoftonline.com/common/oauth2/v2.0/authorize?..."
-}
-```
-
-### Confirm high-risk operations
-
-High-risk operations require a short-lived, one-time confirmation. The confirmation must describe the exact
-operation and payload that will be invoked; changing the operation or payload after approval invalidates it.
-
-1. Create the confirmation and include a user-facing preview of the operation:
-
-   ```http
-   POST /api/v1/microsoft/confirmations
-   Content-Type: application/json
-
-   {
-     "connection_id": "mconn_...",
-     "operation": "<high-risk-operation>",
-     "risk_level": "write_high",
-     "payload_hash": "<hash-of-the-exact-operation-payload>",
-     "preview": {"summary": "<describe what the operation will change>"}
-   }
-   ```
-
-2. Present the sanitized `preview` and returned `confirmation_id` to the user before asking for approval.
-3. Approve the confirmation:
-
-   ```http
-   POST /api/v1/microsoft/confirmations/{confirmation_id}/approve
-   ```
-
-4. Invoke the unchanged high-risk operation through its Microsoft component or connector operation request,
-   supplying the approved `confirmation_id` and the matching payload hash.
-
-Confirmations expire after `LANGFLOW_MICROSOFT_CONFIRMATION_TTL_SECONDS` (default: `600` seconds). After
-the approved operation consumes a confirmation, that confirmation cannot be reused; create and approve a new
-confirmation for another invocation.
-
-### Query audit events
-
-Use the audit route to filter Microsoft connector activity by connection, operation, application, or status.
-The route supports cursor or offset pagination; do not send both pagination modes in one request.
-
-```http
-GET /api/v1/microsoft/audit?connection_id=...
-GET /api/v1/microsoft/audit?operation=...&status=success
-GET /api/v1/microsoft/audit?application=...&limit=50&offset=0
-```
-
-Audit responses are sanitized and never include access tokens, refresh tokens, encrypted token material,
-client secrets, or other secrets.
-
-### Complete OAuth callback
-
-```http
-GET /api/v1/microsoft/oauth/callback?code=authorization-code&state=opaque-state
-```
-
-Successful live callbacks activate the pending connection and return the same public response shape as the
-connection status route.
-
-### Get connection status
-
-```http
-GET /api/v1/microsoft/connections/{connection_id}
-```
-
-Returns public state for the authenticated user's connection, including lifecycle timestamps when available.
-
-### Revoke connection
-
-```http
-DELETE /api/v1/microsoft/connections/{connection_id}
-```
-
-Marks the connection revoked and returns public revoked state. Revocation responses must also omit token
-material.
-
-## Security notes
-
-- API responses must never expose `access_token`, `refresh_token`, `encrypted_refresh_token`,
-  `encrypted_token`, or any other raw or encrypted token field.
-- Client secrets are process configuration only; never copy them into flow JSON, audit records, mock
-  fixtures, logs, or API responses.
-- OAuth authorization `code` and `state` values are callback-only inputs and must not be persisted in saved
-  flows.
-- Live tests must mock Microsoft's token endpoint with `respx`/`httpx` and assert responses do not leak raw
-  or encrypted token material.
-
-### Local mock mode example
-
-Use mock mode for local component development and tests that should not depend on a live Microsoft tenant:
-
-```bash
-export LANGFLOW_MICROSOFT_CONNECTOR_ENABLED=true
-export LANGFLOW_MICROSOFT_CONNECTOR_MODE=mock
-export LANGFLOW_MICROSOFT_CONNECTOR_INTERNAL_API_KEY="replace-with-local-dev-secret"
-```
-
-Mock mode intentionally does not require OAuth client settings. If you switch to
-`LANGFLOW_MICROSOFT_CONNECTOR_MODE=live`, provide the Microsoft Entra client ID, client secret, redirect
-URI, and tenant settings required by the deployment.
-
-## Connection lifecycle
-
-Microsoft account authorization is created through the backend route base `/api/v1/microsoft`.
-Canvas components should store and pass only the returned `connection_id`; raw access tokens, refresh
-tokens, encrypted refresh-token values, and client secrets must stay inside the connector service runtime.
-
-### Create a connection
-
-Authenticated users start setup by calling `POST /api/v1/microsoft/connections` with the target service,
-requested OAuth scopes, and an optional tenant or redirect URI override:
-
-```bash
-curl -X POST "$LANGFLOW_URL/api/v1/microsoft/connections" \
-  -H "Authorization: Bearer $LANGFLOW_TOKEN" \
-  -H "Content-Type: application/json" \
-  -d '{
-    "service": "graph",
-    "tenant_id": "common",
-    "requested_scopes": ["User.Read", "offline_access"]
-  }'
-```
-
-The response never contains token material. In live mode it includes a `pending` connection plus an
-`authorization_url`; in mock mode it includes an `active` deterministic connection and
-`authorization_url: null`.
-
-### Mock mode flow
-
-Mock mode is the default development mode and never calls Microsoft endpoints. The service derives a stable
-mock connection ID from the Langflow user, tenant, service, and requested scopes, then returns an active
-connection with those scopes granted. Repeating the same setup request returns the same connection ID, which
-lets component teams build and test in parallel without a Microsoft tenant.
-
-```bash
-export LANGFLOW_MICROSOFT_CONNECTOR_ENABLED=true
-export LANGFLOW_MICROSOFT_CONNECTOR_MODE=mock
-
-curl -X POST "$LANGFLOW_URL/api/v1/microsoft/connections" \
-  -H "Authorization: Bearer $LANGFLOW_TOKEN" \
-  -H "Content-Type: application/json" \
-  -d '{"service":"graph","tenant_id":"common","requested_scopes":["User.Read"]}'
-```
-
-Example response:
-
-```json
-{
-  "connection_id": "mconn_mock_...",
-  "status": "active",
-  "tenant_id": "common",
-  "granted_scopes": ["User.Read"],
-  "authorization_url": null
-}
-```
-
-### Live OAuth flow
-
-Live mode requires Microsoft Entra OAuth settings and uses signed state bound to the Langflow user,
-connection ID, requested scopes, tenant, redirect URI, creation time, and nonce. The nonce and full state are
-also hashed into non-secret connection metadata so the callback can reject tampered, expired, or mismatched
-state before exchanging the authorization code.
-
-```bash
-export LANGFLOW_MICROSOFT_CONNECTOR_ENABLED=true
-export LANGFLOW_MICROSOFT_CONNECTOR_MODE=live
-export LANGFLOW_MICROSOFT_CLIENT_ID="..."
-export LANGFLOW_MICROSOFT_CLIENT_SECRET="..."
-export LANGFLOW_MICROSOFT_REDIRECT_URI="https://app.example.com/api/v1/microsoft/oauth/callback"
-```
-
-Flow:
-
-1. `POST /api/v1/microsoft/connections` creates a `pending` connection and returns `authorization_url`.
-2. The browser opens `authorization_url` and signs in through Microsoft.
-3. Microsoft redirects to `GET /api/v1/microsoft/oauth/callback?code=...&state=...`.
-4. The callback validates state, exchanges the code with the Microsoft token endpoint, encrypts the returned
-   refresh token before database persistence, marks the connection `active`, and returns public connection
-   status only.
-
-Callback responses intentionally do not include `access_token`, `refresh_token`, or encrypted token values.
-Tests for live token exchange must mock the Microsoft token endpoint with `respx`/`httpx`; unit tests must not
-depend on real Microsoft network access.
-
-### Status and disconnect routes
-
-Use the connection status route to check whether the current user still has an active connection:
-
-```bash
-curl "$LANGFLOW_URL/api/v1/microsoft/connections/$CONNECTION_ID" \
-  -H "Authorization: Bearer $LANGFLOW_TOKEN"
-```
-
-Use the delete route to disconnect a connection. The service marks the record `revoked` and returns public
-lifecycle metadata only:
-
-```bash
-curl -X DELETE "$LANGFLOW_URL/api/v1/microsoft/connections/$CONNECTION_ID" \
-  -H "Authorization: Bearer $LANGFLOW_TOKEN"
-```
-
-## Secret handling
-
-Refresh tokens and client secrets are secret material. They must never be logged, echoed in errors, written
-to audit metadata, committed in mock fixtures, or stored in flow JSON. Persist only encrypted refresh-token
-material through the connector token storage path, and pass client secrets only through process environment
-configuration.
-
-## Refresh token encryption wiring
-
-The `lfx` connector service exposes `encrypt_refresh_token()` and `decrypt_refresh_token()` as the only
-public refresh-token storage helpers. Because `lfx` must remain import-safe without `langflow`, backend
-integration code must install the concrete encryption provider before persisting or reading refresh-token
-records:
-
-```python
-from langflow.services.auth.microsoft_token_crypto import install_microsoft_refresh_token_crypto
-
-install_microsoft_refresh_token_crypto()
-```
-
-That installer wires the connector helpers to the existing Langflow auth encryption functions
-(`encrypt_api_key` / `decrypt_api_key`) so Microsoft refresh tokens use the same project-managed secret-key
-material as other stored credentials. Do not call the connector token helpers with raw refresh tokens in
-logs, debug payloads, test names, or exception messages.
-
-## Directory ownership
-
-- `src/lfx/src/lfx/components/microsoft/`: contract, operation registry, connector client, service domain logic, adapters, mock catalog.
-- `src/backend/base/langflow/api/v1/microsoft.py`: FastAPI router thin wrapper only, delegating to lfx service code.
-- `src/backend/base/langflow/services/database/models/microsoft_connector/`: SQLModel table models only, for backend database model registration.
-
-## Persistence foundation
-
-The connector persists durable authorization metadata, encrypted refresh-token records, operation
-confirmations, and audit records. OAuth exchange orchestration lives in the lfx connector service layer.
-Domain contracts and repository orchestration stay in
-`src/lfx/src/lfx/components/microsoft/connector_service/`, while backend SQLModel table classes live
-in `src/backend/base/langflow/services/database/models/microsoft_connector/` so the database model
-registry can import them into `SQLModel.metadata`.
-
-Persistent records:
-
-- `MicrosoftConnection`: per-user Microsoft connection status, tenant/user identifiers, granted scopes,
-  consent flags, lifecycle timestamps, and non-secret metadata.
-- `MicrosoftTokenRecord`: encrypted refresh-token material plus access-token expiry metadata and scope
-  snapshots. Do not persist raw long-lived access tokens or unencrypted refresh tokens.
-- `MicrosoftConfirmation`: confirmation records for protected operations, including payload hashes,
-  previews, expiry, and the `pending -> approved -> consumed` lifecycle.
-- `MicrosoftAuditLog`: append-only operation audit events keyed by connection, tenant/user context,
-  operation metadata, status, request hash, response status, and sanitized error context.
-
-`MicrosoftConnectorRepository` requires callers to inject the database session and table classes instead
-of importing `langflow.*` from lfx. Keep that dependency boundary intact when wiring the repository from
-backend routes or services.
-
-
-## Internal connector route security
-
-Connector service route wrappers must authenticate internal calls before invoking service-domain logic. Use
-`verify_internal_api_key(request, settings)` from `connector_service/security.py` and pass the active
-`MicrosoftConnectorSettings` instance. The helper reads the expected key from
-`settings.connector_internal_api_key` (environment variable
-`LANGFLOW_MICROSOFT_CONNECTOR_INTERNAL_API_KEY`) and accepts the submitted key only from this stable
-internal header:
-
-- `X-Langflow-Microsoft-Connector-Key`
-
-Submitted API keys, client secrets, and refresh tokens are secrets. Do not write them to logs, audit context,
-error messages, flow JSON, mock fixtures, or connector metadata. Use `extract_connector_headers(request)` only
-for sanitized non-secret metadata such as tenant, user, correlation, and request identifiers. Use
-`require_connector_enabled(settings)` before executing connector operations so disabled deployments fail with a
-controlled response.
-
-## Shared contract layer
-
-The `_shared/` package contains stable contracts used by Microsoft canvas components, connector
-client code, connector service code, tests, and future backend route wrappers. These models and enum
-values are user-facing because they can appear in flow JSON, audit records, API responses, and mock
-fixtures.
-
-Stable enums:
-
-- `RiskLevel`: `read`, `write_low`, `write_high`, `destructive`
-- `ApiFamily`: `microsoft_graph`, `powerbi_rest`, `fabric_rest`, `dataverse_web_api`
-- `ServiceName`: `graph`, `powerbi`, `fabric`, `dataverse`
-- `OperationPhase`: `phase_1`, `phase_2`, `phase_3`
-- `ConnectionStatus`: `pending`, `active`, `expired`, `revoked`, `failed`
-- `ConfirmationStatus`: `pending`, `approved`, `expired`, `consumed`, `rejected`
-
-Stable error codes live in `_shared/errors.py`. Do not replace controlled Microsoft connector errors
-with raw exceptions at API or component boundaries. Unknown operations must raise a controlled
-Microsoft error such as `OPERATION_NOT_IMPLEMENTED`, not `KeyError`.
+In mock mode:
+
+1. `POST /api/v1/microsoft/connections` creates a fake active connection or deterministic authorization response, depending on the backend path under test.
+2. Connection IDs and audit/confirmation IDs are local test artifacts only.
+3. `MockMicrosoftConnectorClient` in `mock_client.py` can be used by component tests to avoid backend startup.
+4. Mock adapters return deterministic payloads for registered operations and should cover every operation declared with `supports_mock=True`.
+5. OAuth token endpoints and Microsoft APIs are not called.
+
+## Live mode setup
+
+Live mode uses Microsoft Entra OAuth and live Microsoft service adapters.
+
+1. Create or choose a Microsoft Entra application registration.
+2. Configure the Entra app as a confidential client with a backend-held client secret.
+3. Add API permissions matching the operation registry `required_scopes` values for the operations/components you intend to expose.
+4. Register the redirect URI exactly as the backend callback URL, for example `https://<host>/api/v1/microsoft/oauth/callback` for deployed environments or `http://localhost:7860/api/v1/microsoft/oauth/callback` for local development.
+5. Choose tenant mode:
+   - `common` allows Microsoft personal and organizational account routing where supported by the operation set and tenant policy.
+   - `organizations` restricts OAuth routing to organizational tenants.
+   - `tenant` routes OAuth and token exchange through a specific tenant and requires `LANGFLOW_MICROSOFT_TENANT_ID`.
+6. Set `LANGFLOW_MICROSOFT_CONNECTOR_MODE=live`, enable the connector, and provide client ID, client secret, redirect URI, state secret, tenant mode, and any tenant allow/block policy.
+7. Start Langflow and create a connection. The returned authorization URL sends the browser to Microsoft. Microsoft redirects back to `/api/v1/microsoft/oauth/callback` with `code` and `state` query parameters.
+8. The OAuth callback validates state, exchanges the authorization code server-side, stores only encrypted refresh token material, updates connection metadata, and returns public connection status.
+
+Live tests must mock Microsoft endpoints with HTTP test doubles; they must not require real tenant credentials or make real Microsoft network calls.
+
+## Connection flow
+
+1. A canvas component or UI page asks the backend to create a Microsoft connection through `/api/v1/microsoft/connections`.
+2. The backend validates connector settings and creates a connection record owned by the current user.
+3. Mock mode can return an immediately usable fake connection for local testing.
+4. Live mode returns an authorization URL that includes a signed state value and requested scopes derived from the operation registry.
+5. The user completes Microsoft consent and Microsoft calls `/api/v1/microsoft/oauth/callback`.
+6. The callback validates `state`, exchanges the OAuth authorization code, applies tenant policy, stores encrypted refresh-token material, records granted scopes/expiry metadata, and marks the connection active.
+7. Status and revoke operations use `/api/v1/microsoft/connections/{connection_id}`. Internal status lookup is available for backend-owned component invocation with connector headers.
+
+## Invoke flow
+
+1. Application components pass `connection_id`, `operation`, sanitized `payload`, and non-secret `context` to `MicrosoftConnectorClient.invoke(...)`.
+2. `MicrosoftConnectorClient` posts the request envelope to `/api/v1/microsoft/invoke` with the internal connector key from process configuration.
+3. The route validates the internal key, merges whitelisted non-secret context headers, validates the request schema, and ensures the connector is enabled.
+4. The invoke service resolves the operation in `operations.py`, validates optional caller guardrails such as application/service/API family/risk level, verifies connection status and required scopes, and enforces confirmation/destructive-operation policy.
+5. If no confirmation is needed, or a valid approved confirmation is supplied, the service selects the adapter by operation service/API family.
+6. Live adapters obtain a short-lived access token through backend token services and execute a fixed internal operation mapping. Mock adapters return deterministic data.
+7. The response includes `operation`, `success`, `audit_id` when execution reached audited adapter dispatch, sanitized `result`, sanitized `error`, optional `confirmation`, and metadata.
+
+## Confirmation flow
+
+High-risk operations use a two-step flow:
+
+1. The first invoke for an operation with `requires_confirmation=True` omits confirmation data.
+2. The service computes a stable payload hash, creates a sanitized preview, and returns a `CONFIRMATION_REQUIRED` response with `confirmation.confirmation_id` and `confirmation.payload_hash`.
+3. A user or internal caller approves the confirmation through `/api/v1/microsoft/confirmations/{confirmation_id}/approve` or the internal approval route.
+4. The component repeats the same invoke with the unchanged payload and matching confirmation fields.
+5. The service verifies connection ownership, operation match, risk level policy, payload hash, approval status, TTL, and single-use state.
+6. The confirmation is consumed only when the protected operation proceeds.
+
+Confirmations must not contain raw tokens, encrypted token material, client secrets, connector API keys, or arbitrary sensitive payload fields in previews/context.
+
+## Audit flow
+
+Audit storage records sanitized connector activity for traceability without leaking credentials.
+
+1. The invoke pipeline creates an audit record when execution reaches the adapter stage.
+2. Audit context is sanitized before persistence and removes common secret-bearing keys and values.
+3. Successful adapter responses mark the audit entry as success and merge sanitized result metadata.
+4. Adapter failures mark the audit entry as failure and persist sanitized error metadata.
+5. Public audit queries use `/api/v1/microsoft/audit` and support filters such as connection, operation, application, status, limit, cursor, and offset.
+6. Internal audit queries use `/api/v1/microsoft/internal/audit` and are scoped by asserted internal user headers.
 
 ## Operation registry
 
-The connector service registry lives under `connector_service/registry/`:
+The operation registry is `src/lfx/src/lfx/components/microsoft/connector_service/registry/operations.py`. It is the source of truth for the stable operation contract used by components, backend routes, confirmation policy, adapters, examples, and tests.
 
-- `operation_spec.py` defines `OperationSpec`, the stable metadata shape for invokable operations.
-- `operations.py` registers Phase 1, Phase 2, and Phase 3 Microsoft operations.
-- `__init__.py` exports registry helpers for callers.
+Each `OperationSpec` declares:
 
-Registry helpers:
+- `operation`: stable operation name, for example `graph.me.get`.
+- `application`: user-facing Microsoft application grouping.
+- `service`: connector service family used for adapter selection.
+- `api_family`: Microsoft API family.
+- `risk_level`: `read`, `write_low`, `write_high`, or `destructive`.
+- `phase`: rollout phase derived from service unless explicitly set.
+- `required_scopes`: Microsoft OAuth scopes required before invocation.
+- `description`: short user-facing operation description.
+- `supports_mock`: whether deterministic mock execution is supported.
+- `requires_confirmation`: whether invoke requires the confirmation flow.
+- `request_fields` and `response_fields`: stable field contract for payload/result examples and validation guardrails.
 
-- `get_operation_spec(operation: str) -> OperationSpec`
-- `list_operation_specs() -> list[OperationSpec]`
-- `validate_required_scopes(request_scopes, granted_scopes)`
-- `operation_requires_confirmation(operation: str) -> bool`
+Existing operation names, required scopes, risk semantics, and field names are user-visible contracts. Append new operations; do not repurpose existing ones.
 
-## Rules for adding operations
+## How to add a new operation
 
-Downstream teams adding a Microsoft operation must append a new `OperationSpec` in
-`connector_service/registry/operations.py` and must not repurpose an existing operation name.
-Operation names are backwards-compatible contracts for saved flows, mocks, audit records, and service
-adapters.
+1. Add an `OperationSpec` entry to `src/lfx/src/lfx/components/microsoft/connector_service/registry/operations.py`.
+2. Choose a stable operation name. Do not rename or change shipped operation names.
+3. Set the correct `application`, `service`, and `api_family` so route filtering and adapter selection remain accurate.
+4. Declare the minimal required Microsoft OAuth scopes in `required_scopes`.
+5. Choose the correct `risk_level`. Use `requires_confirmation=True` for `write_high` and `destructive`; `OperationSpec` enforces this policy.
+6. Decide whether mock mode is supported with `supports_mock`. If true, update the mock adapter/client behavior so examples and tests can run without Microsoft network calls.
+7. Add or update live adapter mapping in the relevant adapter module under `src/lfx/src/lfx/components/microsoft/connector_service/adapters/`. Adapter mappings must use fixed base URLs and registered request fields; they must not accept arbitrary URLs from invoke payloads.
+8. Add tests for the registry contract, scope validation, risk/confirmation behavior, mock support, adapter mapping, error handling, and audit sanitization as appropriate. Existing Microsoft connector tests live under `src/lfx/tests/unit/components/microsoft/` and `src/backend/tests/unit/components/microsoft/`.
+9. Update examples/docs only with fake IDs and sanitized payloads.
 
-Each new operation must define:
+## How application components should use MicrosoftConnectorClient
 
-- `operation`: unique stable string identifier. Do not rename after release.
-- `application`: user-readable Microsoft product area.
-- `service`: one of the stable `ServiceName` values.
-- `api_family`: one of the stable `ApiFamily` values.
-- `risk_level`: one of the stable `RiskLevel` values.
-- `phase`: one of the stable `OperationPhase` values. Existing registry entries derive this from the service family.
-- `required_scopes`: the exact Microsoft OAuth scopes required before invocation.
-- `description`: concise behavior summary for UI, audit, and documentation surfaces.
-- `supports_mock`: whether mock execution is available for component development.
-- `requires_confirmation`: whether user confirmation is required before execution.
-- `request_fields` and `response_fields`: stable field names used by adapters, mocks, and docs.
+Application components should call the shared async client in `src/lfx/src/lfx/components/microsoft/connector_client/client.py`. Tests and local examples that do not need backend routing can use `src/lfx/src/lfx/components/microsoft/connector_client/mock_client.py`.
 
-Risk policy is enforced by `OperationSpec`: every `write_high` and `destructive` operation must set
-`requires_confirmation=True`. If an operation can send messages, alter business records, delete data,
-or create externally visible effects, classify it conservatively and require confirmation.
+Minimal async example:
 
-## Backward compatibility expectations
+```python
+from lfx.components.microsoft.connector_client.client import MicrosoftConnectorClient
 
-- Do not change enum values, error code strings, operation names, or published request/response field
-  names once released.
-- To replace behavior, add a new operation name and mark the old downstream implementation as legacy
-  where applicable.
-- Expanding optional metadata is acceptable when old requests and saved flows continue to validate.
-- Tightening required scopes is a breaking change for existing connections; prefer introducing a new
-  operation if the permission contract changes materially.
-- Keep mock support aligned with registry metadata so component teams can build in parallel without
-  live Microsoft tenants.
+
+async def read_profile(connection_id: str) -> dict:
+    async with MicrosoftConnectorClient(
+        base_url="http://localhost:7860/api/v1/microsoft",
+        internal_api_key="fake-local-dev-key",
+    ) as client:
+        response = await client.invoke(
+            operation="graph.me.get",
+            connection_id=connection_id,
+            payload={},
+            context={"component_id": "microsoft_profile_component"},
+        )
+        return response.result
+```
+
+Component code should pass stable `connection_id`, operation name, sanitized payload fields, optional non-secret context, and confirmation fields when repeating a confirmed high-risk invoke. Keep route construction, connector headers, envelope validation, confirmation exception mapping, and secret redaction inside the shared client.
+
+## Security rules
+
+- Application components must never directly process OAuth authorization codes, access tokens, refresh tokens, encrypted refresh tokens, client secrets, or token encryption/decryption.
+- Application components must pass `connection_id` and invoke registered operations through `MicrosoftConnectorClient`.
+- Do not add connector API keys, OAuth client secrets, access tokens, refresh tokens, encrypted refresh tokens, token material, authorization codes, or encryption keys to component inputs, saved flow JSON, payloads, context, audit metadata, logs, exceptions, examples, screenshots, or tests.
+- Live adapters must use fixed Microsoft service base URLs and internal operation mappings. They must not derive arbitrary target URLs, hosts, or paths from invoke payloads.
+- Confirmation previews and audit context must be sanitized and should include only the minimum non-secret data needed for user approval and troubleshooting.
+- Existing operation contracts are backwards-compatibility commitments because saved flows are persistent user artifacts.
+
+## Testing commands
+
+Run the focused Microsoft checks for changes in this area:
+
+```bash
+uv run pytest src/backend/tests/unit/components/microsoft/test_examples_parse.py
+uv run ruff check src/lfx/src/lfx/components/microsoft
+uv run pytest src/lfx/tests/unit/components/microsoft/connector_service src/lfx/tests/unit/components/microsoft/connector_client
+```
+
+Additional backend route/service coverage that is often useful:
+
+```bash
+uv run pytest src/backend/tests/unit/api/v1/test_microsoft_invoke_route.py src/backend/tests/unit/api/v1/test_microsoft_connections_routes.py src/backend/tests/unit/api/v1/test_microsoft_confirmation_routes.py src/backend/tests/unit/api/v1/test_microsoft_audit_routes.py
+uv run pytest src/backend/tests/unit/components/microsoft
+```
