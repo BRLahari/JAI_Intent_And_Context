@@ -248,6 +248,164 @@ matching confirmation object:
 A valid confirmation is single-use. The invoke workflow consumes it only when the payload hash, operation,
 connection, approval state, and expiry all match.
 
+## Shared Connector Client
+
+Microsoft canvas components must use the shared asynchronous connector client instead of constructing
+connector HTTP requests themselves. Keep the connector route, header, envelope validation, confirmation
+handling, and secret redaction in `MicrosoftConnectorClient`; component code should pass only the stable
+`connection_id`, operation name, sanitized payload, and non-secret invoke context.
+
+Do **not** add `connector_api_key` to flow or component inputs. The internal API key is deployment-owned
+process configuration and must never be copied into component inputs, saved flow JSON, invoke `context`,
+audit metadata, logs, exception messages, mock fixtures, or tool responses. If a component catches a
+connector exception, return the exception's sanitized `to_dict()` payload rather than formatting raw request
+objects or headers.
+
+Successful component tool responses should return the normalized invoke envelope so downstream nodes can see
+`audit_id`, `result`, `metadata`, and the absence or presence of `confirmation` without parsing logs. When a
+confirmation is required, return a tool response with `success: false`, the sanitized `audit_id` from the
+exception, and the exception's `confirmation` object. The `confirmation` data is intentionally public enough
+for the UI or caller to display an approval prompt and must be passed back unchanged after approval; do not
+hide it in context or mutate the payload between the preview and confirmed invoke.
+
+The example below receives `MicrosoftConnectorSettings` from process configuration or dependency injection, not from a
+component input.
+
+Minimal asynchronous component helper:
+
+```python
+from typing import Any
+
+from lfx.components.microsoft.connector_client import (
+    ConnectorConfirmationRequired,
+    MicrosoftConnectorClient,
+    build_context,
+    normalize_tool_response,
+)
+from lfx.components.microsoft.connector_service.settings import MicrosoftConnectorSettings
+
+
+def _confirmation_to_dict(exc: ConnectorConfirmationRequired) -> dict[str, Any] | None:
+    confirmation = exc.confirmation
+    if confirmation is None:
+        return None
+    if hasattr(confirmation, "model_dump"):
+        return confirmation.model_dump(mode="json")
+    return dict(confirmation)
+
+
+async def run_microsoft_operations(
+    *,
+    connector_base_url: str,
+    settings: MicrosoftConnectorSettings,
+    connection_id: str,
+    user_id: str,
+    flow_id: str | None,
+    session_id: str | None,
+) -> dict[str, Any]:
+    context = build_context(
+        component_name="MicrosoftGraphMailComponent",
+        tool_name="send_mail_preview",
+        flow_id=flow_id,
+        session_id=session_id,
+    )
+    if settings.connector_internal_api_key is None:
+        raise RuntimeError("Microsoft connector internal API key is not configured.")
+    internal_api_key = settings.connector_internal_api_key.get_secret_value()
+    client = MicrosoftConnectorClient(
+        connector_base_url=connector_base_url,
+        connector_api_key=internal_api_key,
+        connection_id=connection_id,
+        default_context=context,
+        user_id=user_id,
+    )
+
+    # Read operation: returns a MicrosoftInvokeResponse containing result and audit_id.
+    profile_response = await client.invoke(operation="graph.me.get", context=context)
+
+    payload = {
+        "to": ["recipient@example.test"],
+        "subject": "Hello",
+        "body": "This example contains no token material.",
+    }
+    try:
+        # High-risk operation: the first call raises until the user approves the confirmation.
+        send_response = await client.invoke(operation="graph.mail.send", body=payload, context=context)
+    except ConnectorConfirmationRequired as exc:
+        confirmation = _confirmation_to_dict(exc)
+        tool_response = {
+            "success": False,
+            "audit_id": exc.audit_id,
+            "error": exc.to_dict(),
+            "confirmation": confirmation,
+        }
+        # Return tool_response to the component/UI here and ask the user to approve the preview.
+        # After approval, carry the returned confirmation_id and payload_hash into the next invoke.
+        if confirmation is None:
+            return tool_response
+        approved = await client.approve_confirmation(confirmation["confirmation_id"])
+        send_response = await client.invoke(
+            operation="graph.mail.send",
+            body=payload,
+            context=context,
+            confirmation_id=approved.confirmation_id,
+            payload_hash=approved.payload_hash,
+        )
+
+    return {
+        "profile": normalize_tool_response(profile_response),
+        "send": normalize_tool_response(send_response),
+    }
+```
+
+Component unit tests should inject `MockMicrosoftConnectorClient` so tests exercise the same registry,
+confirmation, and audit response contracts without Microsoft network access or a real connector API key:
+
+```python
+import pytest
+
+from lfx.components.microsoft.connector_client import (
+    ConnectorConfirmationRequired,
+    MockMicrosoftConnectorClient,
+    build_context,
+    require_confirmation_response,
+)
+
+
+@pytest.mark.asyncio
+async def test_component_uses_shared_mock_connector_client() -> None:
+    context = build_context("MicrosoftGraphMailComponent", "send_mail_preview", flow_id="flow_test")
+    client = MockMicrosoftConnectorClient(
+        connector_base_url="http://connector.test/api/v1/microsoft",
+        connector_api_key="fake-test-key",
+        connection_id="mconn_mock_unit_test",
+        default_context=context,
+        user_id="user_test",
+    )
+
+    read_response = await client.invoke(operation="graph.me.get", context=context)
+    assert read_response.audit_id is not None
+
+    payload = {"to": ["recipient@example.test"], "subject": "Hello", "body": "No secrets."}
+    with pytest.raises(ConnectorConfirmationRequired) as exc_info:
+        require_confirmation_response(
+            await client.invoke(operation="graph.mail.send", body=payload, context=context)
+        )
+
+    confirmation = exc_info.value.confirmation
+    assert confirmation is not None
+    approved = await client.approve_confirmation(confirmation.confirmation_id)
+    confirmed = await client.invoke(
+        operation="graph.mail.send",
+        body=payload,
+        context=context,
+        confirmation_id=approved.confirmation_id,
+        payload_hash=approved.payload_hash,
+    )
+    assert confirmed.success is True
+    assert confirmed.audit_id is not None
+```
+
 ### Destructive operation policy
 
 Destructive operations, such as delete operations, are disabled by default even though their registry entries
