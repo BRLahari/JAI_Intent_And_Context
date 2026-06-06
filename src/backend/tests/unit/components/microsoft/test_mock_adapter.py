@@ -36,7 +36,7 @@ async def test_mock_adapter_returns_registered_response_fields_for_every_operati
             _ACCESS_TOKEN,
         )
 
-        assert set(operation_spec.response_fields).issubset(result), operation_spec.operation
+        assert set(result) == set(operation_spec.response_fields), operation_spec.operation
         assert _ACCESS_TOKEN not in repr(result), operation_spec.operation
 
 

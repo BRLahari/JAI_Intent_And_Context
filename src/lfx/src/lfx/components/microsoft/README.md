@@ -72,8 +72,10 @@ client calls `POST /api/v1/microsoft/connections`, the service creates a determi
 Power BI, Fabric, or Dataverse network endpoints.
 
 The mock adapter supports every operation in the registry without calling the Microsoft network. Its response
-shape comes from each operation's `OperationSpec.response_fields` and the Phase 1/2/3 schemas. This lets app
-teams develop components without a Microsoft tenant by using a mock `connection_id` with `/invoke`.
+shape is allow-listed by each operation's `OperationSpec.response_fields`; until a separate Phase 1/2/3
+Confluence schema source is committed to this repo, those registry fields are the mock adapter's source of
+truth. This lets app teams develop components without a Microsoft tenant by using a mock `connection_id` with
+`/invoke`.
 
 ## Live OAuth flow
 
