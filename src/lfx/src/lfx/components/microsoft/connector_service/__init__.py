@@ -5,9 +5,11 @@ from lfx.components.microsoft.connector_service.repositories import (
     MicrosoftConnectorRepository,
     MicrosoftConnectorRepositoryModels,
 )
+from lfx.components.microsoft.connector_service.settings import MicrosoftConnectorSettings
 
 __all__ = [
     "ConfirmationTransitionError",
     "MicrosoftConnectorRepository",
     "MicrosoftConnectorRepositoryModels",
+    "MicrosoftConnectorSettings",
 ]
