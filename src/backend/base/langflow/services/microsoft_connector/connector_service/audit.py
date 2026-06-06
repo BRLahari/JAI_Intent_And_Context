@@ -17,6 +17,7 @@ from ._database import commit_refresh, execute, use_session
 _SECRET_KEY_PARTS = {
     "access_token",
     "authorization",
+    "authorization_header",
     "client_secret",
     "cookie",
     "encrypted_refresh_token",
