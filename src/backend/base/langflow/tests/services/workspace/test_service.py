@@ -29,6 +29,7 @@ from langflow.services.workspace import service as workspace_service
 from langflow.services.workspace.schemas import (
     WorkspaceApprovalRequestResolve,
     WorkspaceRunBranchCreate,
+    WorkspaceRunCancelRequest,
     WorkspaceRunCreate,
     WorkspaceRunExport,
     WorkspaceRunMessageCreate,
@@ -1554,6 +1555,107 @@ async def test_update_title_succeeds_for_owned_run(db: AsyncSession, user: User,
 
     assert response.id == run.id
     assert response.title == "New title"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "initial_status", [WorkspaceRunStatus.PENDING, WorkspaceRunStatus.RUNNING, WorkspaceRunStatus.BLOCKED]
+)
+async def test_cancel_run_marks_active_run_failed_with_cancel_metadata_and_event(
+    db: AsyncSession, user: User, flow: Flow, initial_status: WorkspaceRunStatus
+) -> None:
+    run = await _create_run(
+        db,
+        flow_id=flow.id,
+        created_by=user.id,
+        title=f"{initial_status.value} run",
+        status=initial_status,
+        metadata_json={"safe": "kept"},
+    )
+
+    response = await WorkspaceRunService.cancel_run(
+        db, user, run.id, WorkspaceRunCancelRequest(reason="User stopped it")
+    )
+
+    refreshed = await db.get(WorkspaceRun, run.id)
+    event = (await db.exec(select(WorkspaceRunEvent).where(WorkspaceRunEvent.run_id == run.id))).one()
+    assert refreshed is not None
+    assert refreshed.status == WorkspaceRunStatus.FAILED
+    assert refreshed.failed_at is not None
+    assert refreshed.metadata_json is not None
+    assert refreshed.metadata_json["safe"] == "kept"
+    assert refreshed.metadata_json["cancelled"] is True
+    assert refreshed.metadata_json["cancelled_at"]
+    assert refreshed.metadata_json["cancel_reason"] == "User stopped it"
+    assert refreshed.metadata_json["cancelled_by"] == str(user.id)
+    assert response.cancelled is True
+    assert response.status == WorkspaceRunStatus.FAILED
+    assert response.event_id == event.id
+    assert response.metadata == {
+        "cancelled": True,
+        "cancelled_at": refreshed.metadata_json["cancelled_at"],
+        "cancel_reason": "User stopped it",
+        "cancelled_by": str(user.id),
+    }
+    assert event.event_type == "run.failed"
+    assert event.payload_json is not None
+    assert event.payload_json["cancelled"] is True
+    assert event.payload_json["run_id"] == str(run.id)
+    assert event.payload_json["status"] == WorkspaceRunStatus.FAILED.value
+
+
+@pytest.mark.asyncio
+async def test_cancel_run_omits_blank_cancel_reason(db: AsyncSession, user: User, flow: Flow) -> None:
+    run = await _create_run(
+        db, flow_id=flow.id, created_by=user.id, title="Running run", status=WorkspaceRunStatus.RUNNING
+    )
+
+    response = await WorkspaceRunService.cancel_run(db, user, run.id, WorkspaceRunCancelRequest(reason="   "))
+
+    refreshed = await db.get(WorkspaceRun, run.id)
+    assert refreshed is not None
+    assert refreshed.metadata_json is not None
+    assert "cancel_reason" not in refreshed.metadata_json
+    assert "cancel_reason" not in response.metadata
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("terminal_status", [WorkspaceRunStatus.COMPLETED, WorkspaceRunStatus.FAILED])
+async def test_cancel_run_rejects_terminal_runs_with_conflict(
+    db: AsyncSession, user: User, flow: Flow, terminal_status: WorkspaceRunStatus
+) -> None:
+    run = await _create_run(db, flow_id=flow.id, created_by=user.id, title="Terminal run", status=terminal_status)
+
+    with pytest.raises(HTTPException) as exc_info:
+        await WorkspaceRunService.cancel_run(db, user, run.id, WorkspaceRunCancelRequest(reason="too late"))
+
+    assert exc_info.value.status_code == 409
+
+
+@pytest.mark.asyncio
+async def test_cancel_run_missing_run_raises_not_found(db: AsyncSession, user: User) -> None:
+    with pytest.raises(HTTPException) as exc_info:
+        await WorkspaceRunService.cancel_run(db, user, uuid4(), WorkspaceRunCancelRequest(reason="missing"))
+
+    assert exc_info.value.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_cancel_run_foreign_user_run_raises_not_found(
+    db: AsyncSession, user: User, foreign_user: User, flow: Flow
+) -> None:
+    run = await _create_run(
+        db,
+        flow_id=flow.id,
+        created_by=foreign_user.id,
+        title="Foreign run",
+        status=WorkspaceRunStatus.RUNNING,
+    )
+
+    with pytest.raises(HTTPException) as exc_info:
+        await WorkspaceRunService.cancel_run(db, user, run.id, WorkspaceRunCancelRequest(reason="not mine"))
+
+    assert exc_info.value.status_code == 404
 
 
 @pytest.mark.asyncio
