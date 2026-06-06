@@ -1699,7 +1699,7 @@ describe("AgentWorkspacePage", () => {
     [
       "shell fallback",
       { approval: {} },
-      "Open approvals, no approvals pending",
+      "Open approvals, 0 approvals pending",
       "No approvals pending",
     ],
   ] as const)(
@@ -1723,7 +1723,7 @@ describe("AgentWorkspacePage", () => {
         name: accessibleName,
       });
       expect(approvalsButton).toHaveTextContent(visibleText);
-      if (accessibleName.includes("no approvals")) {
+      if (visibleText === "No approvals pending") {
         expect(approvalsButton).toBeDisabled();
       } else {
         expect(approvalsButton).not.toBeDisabled();
@@ -1759,6 +1759,264 @@ describe("AgentWorkspacePage", () => {
       expect.objectContaining({
         runId: "run-created-1",
         activeTab: "guardrails",
+      }),
+      expect.objectContaining({ enabled: true, retry: false }),
+    );
+  });
+
+  it("clicking Refresh refetches selected run detail and messages", async () => {
+    render(<AgentWorkspacePage />);
+
+    await bindDefaultSessionToWorkspaceRun();
+    mockRefetchWorkspaceRunDetail.mockClear();
+    mockRefetchWorkspaceRunMessages.mockClear();
+    mockRefetchWorkspaceRunTraceSummary.mockClear();
+    mockRefetchWorkspaceRunTrace.mockClear();
+    mockRefetchWorkspaceRunGuardrails.mockClear();
+    mockRefetchWorkspaceRunEvidence.mockClear();
+    mockRefetchWorkspaceRunMemory.mockClear();
+    mockRefetchWorkspaceRunOps.mockClear();
+
+    fireEvent.click(screen.getByRole("button", { name: "Refresh run" }));
+
+    expect(mockRefetchWorkspaceRunDetail).toHaveBeenCalledTimes(1);
+    expect(mockRefetchWorkspaceRunMessages).toHaveBeenCalledTimes(1);
+    expect(mockRefetchWorkspaceRunTraceSummary).not.toHaveBeenCalled();
+    expect(mockRefetchWorkspaceRunTrace).not.toHaveBeenCalled();
+    expect(mockRefetchWorkspaceRunGuardrails).not.toHaveBeenCalled();
+    expect(mockRefetchWorkspaceRunEvidence).not.toHaveBeenCalled();
+    expect(mockRefetchWorkspaceRunMemory).not.toHaveBeenCalled();
+    expect(mockRefetchWorkspaceRunOps).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    {
+      activeTab: "trace",
+      label: "Trace",
+      content: "Trace API lane",
+      expectedRefetches: [
+        mockRefetchWorkspaceRunTraceSummary,
+        mockRefetchWorkspaceRunTrace,
+      ],
+      unexpectedRefetches: [
+        mockRefetchWorkspaceRunGuardrails,
+        mockRefetchWorkspaceRunEvidence,
+        mockRefetchWorkspaceRunMemory,
+        mockRefetchWorkspaceRunOps,
+      ],
+    },
+    {
+      activeTab: "guardrails",
+      label: "Guardrails",
+      content: "Guardrails API check",
+      expectedRefetches: [mockRefetchWorkspaceRunGuardrails],
+      unexpectedRefetches: [
+        mockRefetchWorkspaceRunTraceSummary,
+        mockRefetchWorkspaceRunTrace,
+        mockRefetchWorkspaceRunEvidence,
+        mockRefetchWorkspaceRunMemory,
+        mockRefetchWorkspaceRunOps,
+      ],
+    },
+    {
+      activeTab: "evidence",
+      label: "Evidence",
+      content: "Evidence API source",
+      expectedRefetches: [mockRefetchWorkspaceRunEvidence],
+      unexpectedRefetches: [
+        mockRefetchWorkspaceRunTraceSummary,
+        mockRefetchWorkspaceRunTrace,
+        mockRefetchWorkspaceRunGuardrails,
+        mockRefetchWorkspaceRunMemory,
+        mockRefetchWorkspaceRunOps,
+      ],
+    },
+    {
+      activeTab: "memory",
+      label: "Memory",
+      content: "memory_api_key",
+      expectedRefetches: [mockRefetchWorkspaceRunMemory],
+      unexpectedRefetches: [
+        mockRefetchWorkspaceRunTraceSummary,
+        mockRefetchWorkspaceRunTrace,
+        mockRefetchWorkspaceRunGuardrails,
+        mockRefetchWorkspaceRunEvidence,
+        mockRefetchWorkspaceRunOps,
+      ],
+    },
+    {
+      activeTab: "ops",
+      label: "Ops",
+      content: "Ops API eval",
+      expectedRefetches: [mockRefetchWorkspaceRunOps],
+      unexpectedRefetches: [
+        mockRefetchWorkspaceRunTraceSummary,
+        mockRefetchWorkspaceRunTrace,
+        mockRefetchWorkspaceRunGuardrails,
+        mockRefetchWorkspaceRunEvidence,
+        mockRefetchWorkspaceRunMemory,
+      ],
+    },
+  ] as const)(
+    "clicking Refresh on $activeTab refetches base data plus only active panel data",
+    async ({ label, content, expectedRefetches, unexpectedRefetches }) => {
+      render(<AgentWorkspacePage />);
+
+      const mainPanel = await bindDefaultSessionToWorkspaceRun();
+      fireEvent.click(within(mainPanel).getByRole("tab", { name: label }));
+      expect(await screen.findByText(content)).toBeInTheDocument();
+
+      mockRefetchWorkspaceRunDetail.mockClear();
+      mockRefetchWorkspaceRunMessages.mockClear();
+      for (const refetchMock of [
+        mockRefetchWorkspaceRunTraceSummary,
+        mockRefetchWorkspaceRunTrace,
+        mockRefetchWorkspaceRunGuardrails,
+        mockRefetchWorkspaceRunEvidence,
+        mockRefetchWorkspaceRunMemory,
+        mockRefetchWorkspaceRunOps,
+      ]) {
+        refetchMock.mockClear();
+      }
+
+      fireEvent.click(screen.getByRole("button", { name: "Refresh run" }));
+
+      expect(mockRefetchWorkspaceRunDetail).toHaveBeenCalledTimes(1);
+      expect(mockRefetchWorkspaceRunMessages).toHaveBeenCalledTimes(1);
+      for (const refetchMock of expectedRefetches) {
+        expect(refetchMock).toHaveBeenCalledTimes(1);
+      }
+      for (const refetchMock of unexpectedRefetches) {
+        expect(refetchMock).not.toHaveBeenCalled();
+      }
+    },
+  );
+
+  it("clicking Scope Lock patches the selected run with the toggled value", async () => {
+    mockPatchWorkspaceRun.mockReset();
+    mockPatchWorkspaceRun.mockResolvedValue(
+      buildWorkspaceRunDetail({
+        display: { scopeLocked: true },
+      }),
+    );
+
+    render(<AgentWorkspacePage />);
+
+    await bindDefaultSessionToWorkspaceRun();
+    fireEvent.click(screen.getByRole("button", { name: "Toggle scope lock" }));
+
+    await waitFor(() => {
+      expect(mockPatchWorkspaceRun).toHaveBeenCalledWith({
+        runId: "run-created-1",
+        title: "API workspace run detail",
+        pinned: false,
+        scopeLocked: true,
+      });
+    });
+    expectPayloadToExcludeUnsupportedSchemaFields(
+      mockPatchWorkspaceRun.mock.calls[0][0],
+    );
+  });
+
+  it("rolls back the top bar Scope Lock UI when PATCH fails", async () => {
+    mockUseGetWorkspaceRunDetail.mockImplementation(
+      (params: { runId?: string }, options?: { enabled?: boolean }) => ({
+        data:
+          params.runId === "run-created-1" && options?.enabled !== false
+            ? buildWorkspaceRunDetail({ display: { scopeLocked: false } })
+            : undefined,
+        isLoading: false,
+        refetch: mockRefetchWorkspaceRunDetail,
+      }),
+    );
+    mockPatchWorkspaceRun.mockReset();
+    mockPatchWorkspaceRun.mockRejectedValueOnce(new Error("Patch failed"));
+
+    render(<AgentWorkspacePage />);
+
+    await bindDefaultSessionToWorkspaceRun();
+    fireEvent.click(screen.getByRole("button", { name: "Toggle scope lock" }));
+
+    await waitFor(() => {
+      expect(mockSetErrorData).toHaveBeenCalledWith({
+        title: "Unable to update run",
+        list: ["Patch failed"],
+      });
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Open run menu" }));
+    expect(
+      screen.getByRole("button", { name: "Lock scope" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Unlock scope" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("disables Scope Lock for a local shell before a run is persisted", async () => {
+    render(<AgentWorkspacePage />);
+
+    await findSessionButton("Default Session");
+
+    expect(
+      screen.getByRole("button", { name: "Toggle scope lock" }),
+    ).toBeDisabled();
+  });
+
+  it("keeps notification aria-label counts synchronized with the badge", async () => {
+    mockUseGetWorkspaceRunDetail.mockImplementation(
+      (params: { runId?: string }, options?: { enabled?: boolean }) => ({
+        data:
+          params.runId === "run-created-1" && options?.enabled !== false
+            ? buildWorkspaceRunDetail({
+                display: { unreadNotificationsCount: 7 },
+              })
+            : undefined,
+        isLoading: false,
+        refetch: mockRefetchWorkspaceRunDetail,
+      }),
+    );
+
+    render(<AgentWorkspacePage />);
+
+    await bindDefaultSessionToWorkspaceRun();
+    const notificationsButton = screen.getByRole("button", {
+      name: "Open notifications, 7 attention items",
+    });
+
+    expect(within(notificationsButton).getByText("7")).toBeInTheDocument();
+  });
+
+  it("routes top bar notifications to the trace panel for the selected run", async () => {
+    mockUseGetWorkspaceRunDetail.mockImplementation(
+      (params: { runId?: string }, options?: { enabled?: boolean }) => ({
+        data:
+          params.runId === "run-created-1" && options?.enabled !== false
+            ? buildWorkspaceRunDetail({
+                display: { unreadNotificationsCount: 3 },
+              })
+            : undefined,
+        isLoading: false,
+        refetch: mockRefetchWorkspaceRunDetail,
+      }),
+    );
+
+    render(<AgentWorkspacePage />);
+
+    await bindDefaultSessionToWorkspaceRun();
+    expect(screen.queryByText("Trace API lane")).not.toBeInTheDocument();
+
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Open notifications, 3 attention items",
+      }),
+    );
+
+    expect(await screen.findByText("Trace API lane")).toBeInTheDocument();
+    expect(mockUseGetWorkspaceRunTrace).toHaveBeenCalledWith(
+      expect.objectContaining({
+        runId: "run-created-1",
+        activeTab: "trace",
       }),
       expect.objectContaining({ enabled: true, retry: false }),
     );
