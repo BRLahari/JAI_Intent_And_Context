@@ -2805,11 +2805,36 @@ export default function AgentWorkspacePage() {
     stopPrompt("topbar");
   }, [stopPrompt]);
 
-  const handleToggleScopeLockFromTopBar = useCallback(() => {
-    // TODO: unify this with RunMenu-owned draft state in the later
-    // RunMenu/draft-state refactor.
-    void handleToggleScopeLockRun();
-  }, [handleToggleScopeLockRun]);
+  const handleTopBarToggleScopeLock = useCallback(() => {
+    if (
+      !selectedRunId ||
+      !selectedWorkspaceRun ||
+      !selectedPersistedRunSession
+    ) {
+      return;
+    }
+
+    const nextScopeLocked = !(
+      selectedWorkspaceRun.display?.scopeLocked === true
+    );
+
+    void patchSelectedRun({
+      title: selectedWorkspaceRun.title,
+      pinned: selectedWorkspaceRun.display?.pinned === true,
+      scopeLocked: nextScopeLocked,
+    });
+  }, [
+    patchSelectedRun,
+    selectedPersistedRunSession,
+    selectedRunId,
+    selectedWorkspaceRun,
+  ]);
+
+  const isTopBarScopeLockDisabled =
+    selectedSession?.isLocalShell === true ||
+    !selectedRunId ||
+    !selectedWorkspaceRun ||
+    !selectedPersistedRunSession;
 
   if (isLoading) {
     return (
@@ -2880,7 +2905,8 @@ export default function AgentWorkspacePage() {
             onRefresh={handleTopBarRefresh}
             isRefreshDisabled={isTopBarRefreshDisabled}
             isRefreshing={isTopBarRefreshLoading}
-            onToggleLock={handleToggleScopeLockFromTopBar}
+            onToggleLock={handleTopBarToggleScopeLock}
+            isLockDisabled={isTopBarScopeLockDisabled}
             approvalPendingCount={workspaceRunForChrome.approval.pendingCount}
             notificationAttentionCount={
               workspaceRunForChrome.display?.unreadNotificationsCount

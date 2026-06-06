@@ -27,6 +27,7 @@ type WorkspaceTopBarProps = {
   isRefreshDisabled?: boolean;
   isRefreshing?: boolean;
   onToggleLock?: () => void;
+  isLockDisabled?: boolean;
   onOpenApprovals?: () => void;
   onOpenNotifications?: () => void;
 };
@@ -96,6 +97,7 @@ export function WorkspaceTopBar({
   isRefreshDisabled = false,
   isRefreshing = false,
   onToggleLock,
+  isLockDisabled = false,
   onOpenApprovals,
   onOpenNotifications,
 }: WorkspaceTopBarProps) {
@@ -253,6 +255,7 @@ export function WorkspaceTopBar({
         <IconButton
           label="Toggle scope lock"
           onClick={onToggleLock ?? NOOP}
+          disabled={isLockDisabled}
           theme={theme}
         >
           <IconLock theme={theme} />
