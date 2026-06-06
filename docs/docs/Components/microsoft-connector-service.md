@@ -27,6 +27,47 @@ The `X-Langflow-Microsoft-Connector-Key` value must match the deployment setting
 `LANGFLOW_MICROSOFT_CONNECTOR_INTERNAL_API_KEY`. Treat this header as secret material and never expose it to
 users or flow JSON.
 
+## Operation registry discovery
+
+Internal callers can discover registered Microsoft operations with `GET /api/v1/microsoft/operations` before
+wiring connector components to the invoke endpoint. Component teams use this registry endpoint to verify stable
+operation names, required permissions, and operation metadata before shipping or updating Microsoft connector
+components.
+
+```http
+GET /api/v1/microsoft/operations?application=Outlook%20Mail&service=graph&api_family=microsoft_graph&risk_level=write_high&phase=preview
+X-Langflow-Microsoft-Connector-Key: fake-ms-connector-api-key
+```
+
+The response is an object with an `operations` array:
+
+```json
+{
+  "operations": [
+    {
+      "name": "graph.mail.send",
+      "application": "Outlook Mail",
+      "service": "graph",
+      "api_family": "microsoft_graph",
+      "risk_level": "write_high",
+      "phase": "preview",
+      "requires_confirmation": true,
+      "required_scopes": ["Mail.Send"],
+      "request_fields": ["to", "subject", "body"],
+      "response_fields": ["message_id"]
+    }
+  ]
+}
+```
+
+Frontend and testing tools can read `required_scopes`, `risk_level`, `requires_confirmation`, `request_fields`,
+and `response_fields` from each registry entry to build UI affordances, validate fixtures, and assert connector
+contracts without invoking an operation. Supported query filters are `application`, `service`, `api_family`,
+`risk_level`, and `phase`.
+
+Use only fake internal API key values in examples and tests, as shown above. Do not expose production connector
+keys in frontend code, saved flows, logs, docs, or test fixtures.
+
 ## Read operation example
 
 This example reads the signed-in Microsoft Graph profile for a fake connection.
