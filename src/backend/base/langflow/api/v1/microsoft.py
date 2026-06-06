@@ -425,10 +425,10 @@ async def get_microsoft_audit_events(
     offset: Annotated[int | None, Query(ge=0)] = None,
 ) -> list[MicrosoftAuditEventResponse]:
     _ensure_connector_enabled()
-    del current_user
     try:
         events = await list_audit_events(
             connection_id=connection_id,
+            user_id=_actor_user_id(current_user),
             operation=operation,
             application=application,
             status=audit_status,
