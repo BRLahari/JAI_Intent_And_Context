@@ -11,6 +11,7 @@ export interface WorkspaceRunMessageRequest {
   files?: string[];
   evidenceScopeId?: string;
   agentName?: string;
+  signal?: AbortSignal;
 }
 
 export interface WorkspaceRunMessageResponse {
@@ -49,7 +50,7 @@ export const usePostWorkspaceRunMessage: useMutationFunctionType<
   const postRunMessageFn = async (
     payload: WorkspaceRunMessageRequest,
   ): Promise<WorkspaceRunMessageResponse> => {
-    const { runId, text, files, evidenceScopeId, agentName } = payload;
+    const { runId, text, files, evidenceScopeId, agentName, signal } = payload;
     const requestPayload: Pick<WorkspaceRunMessageRequest, "text"> & {
       files?: string[];
       evidenceScopeId?: string;
@@ -71,6 +72,7 @@ export const usePostWorkspaceRunMessage: useMutationFunctionType<
     const response = await api.post<WorkspaceRunMessageResponse>(
       `${getURL("WORKSPACE")}/runs/${runId}/messages`,
       requestPayload,
+      { signal },
     );
     return response.data;
   };

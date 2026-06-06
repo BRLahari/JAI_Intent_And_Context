@@ -137,6 +137,12 @@ const getErrorStatus = (error: unknown) =>
 const isSharedWorkspaceIdentityGateError = (error: unknown) =>
   getErrorStatus(error) === 401 || getErrorStatus(error) === 403;
 
+const isPromptCancellationError = (error: unknown) =>
+  typeof error === "object" &&
+  error !== null &&
+  "name" in error &&
+  (error.name === "CanceledError" || error.name === "AbortError");
+
 const buildWorkspaceSessionGroups = (
   sessions: WorkspaceSidebarSessionItem[],
 ): WorkspaceSessionGroup[] => [
@@ -2062,9 +2068,15 @@ export default function AgentWorkspacePage() {
   }, [selectedWorkspaceRun?.evidence.warehouse]);
   const isSubmittingWorkspacePrompt =
     isSendingWorkspaceRunMessage || isCreatingSharedWorkspaceRun;
+  const activePromptAbortControllerRef = useRef<AbortController | null>(null);
+  const isStoppingPromptRef = useRef(false);
+  const [isPromptCancellable, setIsPromptCancellable] = useState(false);
 
   const executeSharedPromptExecution = useCallback(
-    async (payload: WorkspacePromptSubmitPayload) => {
+    async (
+      payload: WorkspacePromptSubmitPayload,
+      abortController: AbortController,
+    ) => {
       const trimmedPrompt = payload.text.trim();
       if (!trimmedPrompt || !id || !selectedSession) {
         return false;
@@ -2080,6 +2092,7 @@ export default function AgentWorkspacePage() {
               ? { evidenceScopeId: payload.evidenceScopeId }
               : {}),
             agentName: payload.agentName,
+            signal: abortController.signal,
           });
           setSelectedRunId(
             response.executionMetadata?.runId ?? selectedSession.runId,
@@ -2088,10 +2101,12 @@ export default function AgentWorkspacePage() {
           await refetchWorkspaceRunMessages();
           return true;
         } catch (error) {
-          setErrorData({
-            title: "Unable to send workspace message",
-            list: [error instanceof Error ? error.message : "Try again."],
-          });
+          if (!isPromptCancellationError(error)) {
+            setErrorData({
+              title: "Unable to send workspace message",
+              list: [error instanceof Error ? error.message : "Try again."],
+            });
+          }
           return false;
         }
       }
@@ -2121,6 +2136,7 @@ export default function AgentWorkspacePage() {
           sessionId: promotingSession.id,
           title: promotingSession.title,
           initialMessage: trimmedPrompt,
+          signal: abortController.signal,
         });
 
         // Local UI shells are intentionally ephemeral: they become persisted
@@ -2156,10 +2172,12 @@ export default function AgentWorkspacePage() {
         );
         setSelectedSessionId(promotingSession.id);
         setSelectedRunId(undefined);
-        setErrorData({
-          title: "Unable to start workspace run",
-          list: [error instanceof Error ? error.message : "Try again."],
-        });
+        if (!isPromptCancellationError(error)) {
+          setErrorData({
+            title: "Unable to start workspace run",
+            list: [error instanceof Error ? error.message : "Try again."],
+          });
+        }
         return false;
       } finally {
         pendingPromotionSessionIdsRef.current.delete(promotingSession.id);
@@ -2179,11 +2197,54 @@ export default function AgentWorkspacePage() {
   );
 
   const handleSubmitPrompt = useCallback(
-    (
+    async (
       payload: WorkspacePromptSubmitPayload,
       _source: WorkspacePromptSubmitSource,
-    ) => executeSharedPromptExecution(payload),
+    ) => {
+      const abortController = new AbortController();
+      activePromptAbortControllerRef.current = abortController;
+      isStoppingPromptRef.current = false;
+      setIsPromptCancellable(true);
+
+      try {
+        return await executeSharedPromptExecution(payload, abortController);
+      } finally {
+        if (activePromptAbortControllerRef.current === abortController) {
+          activePromptAbortControllerRef.current = null;
+          isStoppingPromptRef.current = false;
+          setIsPromptCancellable(false);
+        }
+      }
+    },
     [executeSharedPromptExecution],
+  );
+
+  // This only cancels the local in-flight HTTP prompt request. Persisted
+  // backend run cancellation needs a future workspace-run cancel API.
+  const stopPrompt = useCallback(
+    (source: WorkspacePromptSubmitSource) => {
+      if (isStoppingPromptRef.current) {
+        return;
+      }
+
+      const activePromptAbortController =
+        activePromptAbortControllerRef.current;
+      if (
+        activePromptAbortController &&
+        !activePromptAbortController.signal.aborted
+      ) {
+        isStoppingPromptRef.current = true;
+        activePromptAbortController.abort();
+        return;
+      }
+
+      if (source === "topbar") {
+        setErrorData({
+          title: "Backend run cancellation is not available yet.",
+        });
+      }
+    },
+    [setErrorData],
   );
 
   const shouldBlockSharedPromptSubmit = useCallback(() => {
@@ -2610,17 +2671,14 @@ export default function AgentWorkspacePage() {
   }, [submitPrompt]);
 
   const handleStopRunFromTopBar = useCallback(() => {
-    // TODO: wire to the shared prompt execution cancellation path once the
-    // composer and top-bar run controls share execution state.
-  }, []);
+    stopPrompt("topbar");
+  }, [stopPrompt]);
 
   const handleToggleScopeLockFromTopBar = useCallback(() => {
     // TODO: unify this with RunMenu-owned draft state in the later
     // RunMenu/draft-state refactor.
     void handleToggleScopeLockRun();
   }, [handleToggleScopeLockRun]);
-
-  const isSelectedRunStoppable = selectedWorkspaceRun?.status === "RUNNING";
 
   if (isLoading) {
     return (
@@ -2696,7 +2754,7 @@ export default function AgentWorkspacePage() {
             }
             isRunningPrompt={isSubmittingWorkspacePrompt}
             isRunDisabled={!canSubmitPrompt}
-            isStopDisabled={!selectedRunId || !isSelectedRunStoppable}
+            isStopDisabled={!isPromptCancellable}
           />
           <div
             className="flex min-h-0 flex-1"
