@@ -53,6 +53,25 @@ def _default_run_header_chip_values() -> dict[str, str]:
     return {"runId": "—", "path": "—"}
 
 
+class WorkspaceRunTopBarMetricsText(WorkspaceReadSchema):
+    step: str = "—"
+    elapsed: str = "—"
+    events: str = "—"
+    p95: str = "—"
+    tokens: str = "—"
+    cost: str = "—"
+
+
+class WorkspaceRunTopBarApprovalSummary(WorkspaceReadSchema):
+    pending_count: int = 0
+
+
+class WorkspaceRunTopBarNotificationSummary(WorkspaceReadSchema):
+    warning_count: int = 0
+    error_count: int = 0
+    attention_count: int = 0
+
+
 class WorkspaceRunDisplayInfo(WorkspaceReadSchema):
     environment_chip_text: str = "—"
     scope_chip_text: str = "—"
@@ -65,6 +84,13 @@ class WorkspaceRunDisplayInfo(WorkspaceReadSchema):
     approvals_text: str = "—"
     unread_notifications_count: int = 0
     run_header_chip_values: dict[str, str] = Field(default_factory=_default_run_header_chip_values)
+
+
+class WorkspaceRunTopBarStage(WorkspaceReadSchema):
+    id: uuid.UUID
+    label: str
+    status: WorkspaceStageStatus
+    position: int
 
 
 class WorkspaceRunStageRead(WorkspaceReadSchema):
@@ -297,6 +323,22 @@ class WorkspaceRunSummary(WorkspaceReadSchema):
 
 
 _WORKSPACE_RUN_CANCEL_METADATA_KEYS = ("cancelled", "cancelled_at", "cancel_reason", "cancelled_by")
+
+
+class WorkspaceRunTopBarResponse(WorkspaceReadSchema):
+    id: uuid.UUID
+    title: str = "Untitled run"
+    status: WorkspaceRunStatus
+    environment: str = "—"
+    scope: str = "—"
+    tenant: str = "—"
+    display: WorkspaceRunDisplayInfo
+    stages: list[WorkspaceRunTopBarStage] = Field(default_factory=list)
+    metrics_text: WorkspaceRunTopBarMetricsText = Field(default_factory=WorkspaceRunTopBarMetricsText)
+    approval_summary: WorkspaceRunTopBarApprovalSummary = Field(default_factory=WorkspaceRunTopBarApprovalSummary)
+    notification_summary: WorkspaceRunTopBarNotificationSummary = Field(
+        default_factory=WorkspaceRunTopBarNotificationSummary
+    )
 
 
 class WorkspaceRunCancelResponse(WorkspaceReadSchema):

@@ -43,6 +43,7 @@ All currently implemented routes are listed below. Detailed Phase 4–6 behavior
 | `POST` | `/api/v1/workspace/runs/{run_id}/branch` | Create a child run from an owned source run. |
 | `PATCH` | `/api/v1/workspace/runs/{run_id}` | Update safe mutable fields on an owned run. |
 | `GET` | `/api/v1/workspace/runs/{run_id}` | Return frontend-ready run detail. |
+| `GET` | `/api/v1/workspace/runs/{run_id}/topbar` | Return the payload-free run TopBar summary. |
 | `GET` | `/api/v1/workspace/runs/{run_id}/export` | Export a sanitized run as JSON or Markdown. |
 | `GET` | `/api/v1/workspace/runs/{run_id}/memory` | Return the sanitized memory ledger. |
 | `GET` | `/api/v1/workspace/runs/{run_id}/memory/export` | Export the sanitized memory ledger. |
@@ -461,6 +462,16 @@ When `initialMessage` is present, creation persists that text through the existi
 `PATCH /api/v1/workspace/runs/{run_id}`
 
 The update schema is `WorkspaceRunUpdate` and accepts only `title`, `scopeLocked`/`scope_locked`, `pinned`, and `metadata`. `metadata` is not a generic raw-metadata write surface: the service copies only safe display flags (`scope_locked`, `scopeLocked`, and `pinned`) into stored run metadata and ignores unrelated metadata keys. Unknown or protected top-level fields are rejected with `422`; the route does not allow arbitrary ownership, tenant, scope, status, timestamps, session, trace, parent, environment, or execution-context mutation.
+
+### Run TopBar summary
+
+`GET /api/v1/workspace/runs/{run_id}/topbar`
+
+The TopBar response is a deliberately narrow, camelCase read contract. It contains the run ID, title, lifecycle status, environment, scope, tenant display value, safe display information, ordered stage summaries, formatted metrics text, pending-approval count, and notification counts. It never includes run metadata, event payloads, messages, memory, evidence, trace data, tool choices, guardrail details, or raw payload fields.
+
+Notification levels use the same normalization as event-list reads: values are converted to strings, trimmed, and lowercased. `warningCount` counts normalized `warning` events, `errorCount` counts normalized `error` events, and `attentionCount` counts all events whose normalized level is `warning`, `error`, or `attention`.
+
+Only pending approvals and grouped event-level counts are aggregated; approval and event rows are not loaded. TopBar metrics are restricted to the latest p95, token, and cost metric families, ordered by `recorded_at DESC, id DESC`, while retaining the documented aliases for each family.
 
 ### Run detail
 

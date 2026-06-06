@@ -344,6 +344,125 @@ async def workspace_run_with_related_records(
     return workspace_run
 
 
+@pytest.fixture
+async def workspace_run_with_topbar_records(
+    async_session: AsyncSession,
+    workspace_run: WorkspaceRun,
+) -> WorkspaceRun:
+    recorded_at = datetime(2026, 1, 1, 12, 5, tzinfo=timezone.utc)
+    records = [
+        WorkspaceRunStage(
+            run_id=workspace_run.id,
+            label="Execute",
+            status=WorkspaceStageStatus.ACTIVE,
+            position=2,
+            started_at=recorded_at,
+        ),
+        WorkspaceRunStage(run_id=workspace_run.id, label="Plan", status=WorkspaceStageStatus.DONE, position=1),
+        WorkspaceApprovalRequest(run_id=workspace_run.id, title="Approve deployment", status="PENDING"),
+        WorkspaceApprovalRequest(run_id=workspace_run.id, title="Already approved", status="APPROVED"),
+        WorkspaceRunEvent(run_id=workspace_run.id, sequence=1, event_type="one", payload_json={"level": " Warning "}),
+        WorkspaceRunEvent(run_id=workspace_run.id, sequence=2, event_type="two", payload_json={"level": "ERROR"}),
+        WorkspaceRunEvent(run_id=workspace_run.id, sequence=3, event_type="three", payload_json={"level": "attention"}),
+        WorkspaceRunEvent(run_id=workspace_run.id, sequence=4, event_type="four", payload_json={"level": "info"}),
+        WorkspaceRunEvent(run_id=workspace_run.id, sequence=5, event_type="five", payload_json={"raw": "hidden"}),
+        WorkspaceOpsMetric(
+            id=UUID(int=1), run_id=workspace_run.id, name="p95", value=100, unit="ms", recorded_at=recorded_at
+        ),
+        WorkspaceOpsMetric(
+            id=UUID(int=2),
+            run_id=workspace_run.id,
+            name="latency_p95_ms",
+            value=250,
+            unit="ms",
+            recorded_at=recorded_at,
+        ),
+        WorkspaceOpsMetric(run_id=workspace_run.id, name="total_tokens", value=1200, recorded_at=recorded_at),
+        WorkspaceOpsMetric(run_id=workspace_run.id, name="cost_usd", value=1.5, unit="USD", recorded_at=recorded_at),
+        WorkspaceOpsMetric(run_id=workspace_run.id, name="accuracy", value=0.99, recorded_at=recorded_at),
+    ]
+    await _persist(async_session, *records)
+    return workspace_run
+
+
+def test_get_workspace_run_topbar_returns_payload_free_summary(
+    async_session: AsyncSession,
+    current_user: User,
+    workspace_run_with_topbar_records: WorkspaceRun,
+):
+    app = _workspace_test_app(current_user=current_user, session=async_session)
+    client = TestClient(app)
+
+    response = client.get(f"/api/v1/workspace/runs/{workspace_run_with_topbar_records.id}/topbar")
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert set(payload) == {
+        "id",
+        "title",
+        "status",
+        "environment",
+        "scope",
+        "tenant",
+        "display",
+        "stages",
+        "metricsText",
+        "approvalSummary",
+        "notificationSummary",
+    }
+    assert [stage["label"] for stage in payload["stages"]] == ["Plan", "Execute"]
+    assert all(set(stage) == {"id", "label", "status", "position"} for stage in payload["stages"])
+    assert payload["metricsText"] == {
+        "step": "1/2",
+        "elapsed": payload["metricsText"]["elapsed"],
+        "events": "5",
+        "p95": "250 ms",
+        "tokens": "1200",
+        "cost": "1.5 USD",
+    }
+    assert payload["display"]["metricsText"] == payload["metricsText"]
+    assert payload["approvalSummary"] == {"pendingCount": 1}
+    assert payload["notificationSummary"] == {"warningCount": 1, "errorCount": 1, "attentionCount": 3}
+
+    serialized = json.dumps(payload).lower()
+    for forbidden in (
+        "metadatajson",
+        "payload",
+        "messages",
+        "memory",
+        "evidence",
+        "trace",
+        "toolchoices",
+        "guardrail",
+        "raw",
+    ):
+        assert forbidden not in serialized
+
+    events_response = client.get(f"/api/v1/workspace/runs/{workspace_run_with_topbar_records.id}/events")
+    assert events_response.status_code == 200
+    assert [item["level"] for item in events_response.json()["items"]] == [
+        "warning",
+        "error",
+        "attention",
+        "info",
+        None,
+    ]
+
+
+def test_get_workspace_run_topbar_missing_and_unauthorized_are_non_disclosing(
+    async_session: AsyncSession,
+    current_user: User,
+    foreign_workspace_run: WorkspaceRun,
+):
+    app = _workspace_test_app(current_user=current_user, session=async_session)
+    client = TestClient(app)
+
+    for run_id in (uuid4(), foreign_workspace_run.id):
+        response = client.get(f"/api/v1/workspace/runs/{run_id}/topbar")
+        assert response.status_code == 404
+        assert response.json() == {"detail": "Run not found"}
+
+
 SENSITIVE_WORKSPACE_RESPONSE_STRINGS = (
     "sk-secret-workspace-api-key",
     "db-password-private",
@@ -1436,9 +1555,7 @@ async def test_cancel_workspace_run_persists_run_failed_event_payload_and_stream
         WorkspaceRunCancelRequest(reason="User changed plans"),
     )
 
-    event = (
-        await async_session.exec(select(WorkspaceRunEvent).where(WorkspaceRunEvent.id == response.event_id))
-    ).one()
+    event = (await async_session.exec(select(WorkspaceRunEvent).where(WorkspaceRunEvent.id == response.event_id))).one()
 
     assert event.event_type == "run.failed"
     assert event.payload_json["run_id"] == str(workspace_run.id)
@@ -1466,9 +1583,7 @@ async def test_cancel_workspace_run_omits_blank_cancel_reason_from_event_payload
         WorkspaceRunCancelRequest(reason="   "),
     )
 
-    event = (
-        await async_session.exec(select(WorkspaceRunEvent).where(WorkspaceRunEvent.id == response.event_id))
-    ).one()
+    event = (await async_session.exec(select(WorkspaceRunEvent).where(WorkspaceRunEvent.id == response.event_id))).one()
 
     assert event.event_type == "run.failed"
     assert event.payload_json["status"] == WorkspaceRunStatus.FAILED.value
