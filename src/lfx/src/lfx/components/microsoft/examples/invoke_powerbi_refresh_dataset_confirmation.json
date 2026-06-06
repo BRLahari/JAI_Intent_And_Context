@@ -5,7 +5,7 @@
     "application": "Power BI",
     "service": "powerbi",
     "api_family": "powerbi_rest",
-    "risk_level": "write_low",
+    "risk_level": "write_high",
     "required_scopes": [
       "Dataset.ReadWrite.All"
     ],

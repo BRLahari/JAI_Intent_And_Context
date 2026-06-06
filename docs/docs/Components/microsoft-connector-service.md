@@ -23,10 +23,10 @@ fixtures, or tests.
 
 Use these files as the implementation references when building or reviewing Microsoft connector work:
 
-- [Microsoft connector component README](../../../src/lfx/src/lfx/components/microsoft/README.md)
-- [Component-facing connector client](../../../src/lfx/src/lfx/components/microsoft/connector_client/client.py)
-- [Operation registry](../../../src/lfx/src/lfx/components/microsoft/connector_service/registry/operations.py)
-- [Microsoft bundle development guide](./microsoft-bundle-development.md) once that guide is added.
+- `src/lfx/src/lfx/components/microsoft/README.md`
+- `src/lfx/src/lfx/components/microsoft/connector_client/client.py`
+- `src/lfx/src/lfx/components/microsoft/connector_service/registry/operations.py`
+- [Microsoft bundle development guide](./microsoft-bundle-development.md).
 
 ## Architecture overview for component teams
 
