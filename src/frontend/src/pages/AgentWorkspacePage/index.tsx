@@ -93,6 +93,7 @@ const SHARED_PERSISTENCE_SIGN_IN_REQUIRED_MESSAGE =
 const SHARED_WORKSPACE_SESSIONS_LIMIT = 50;
 
 type SharedPersistenceMode = "unknown" | "available" | "unavailable";
+type WorkspacePromptSubmitSource = "composer" | "topbar";
 
 const isMacLikePlatform = () =>
   typeof navigator !== "undefined" &&
@@ -2060,7 +2061,7 @@ export default function AgentWorkspacePage() {
   const isSubmittingWorkspacePrompt =
     isSendingWorkspaceRunMessage || isCreatingSharedWorkspaceRun;
 
-  const executePrompt = useCallback(
+  const executeSharedPromptExecution = useCallback(
     async (payload: WorkspacePromptSubmitPayload) => {
       const trimmedPrompt = payload.text.trim();
       if (!trimmedPrompt || !id || !selectedSession) {
@@ -2175,6 +2176,14 @@ export default function AgentWorkspacePage() {
     ],
   );
 
+  const handleSubmitPrompt = useCallback(
+    (
+      payload: WorkspacePromptSubmitPayload,
+      _source: WorkspacePromptSubmitSource,
+    ) => executeSharedPromptExecution(payload),
+    [executeSharedPromptExecution],
+  );
+
   const promptComposer = useWorkspacePromptComposer({
     defaults: {
       evidenceScopeId: selectedEvidenceScopeIdForPrompt,
@@ -2183,7 +2192,7 @@ export default function AgentWorkspacePage() {
     isSubmittingPrompt: isSubmittingWorkspacePrompt,
     canSubmitPrompt:
       Boolean(id) && Boolean(selectedSession) && !isWorkspaceRunDetailLoading,
-    onSubmitPrompt: executePrompt,
+    onSubmitPrompt: handleSubmitPrompt,
   });
   const { canSubmitPrompt, submitPrompt } = promptComposer;
 
