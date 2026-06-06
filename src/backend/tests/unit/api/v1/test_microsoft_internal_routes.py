@@ -58,12 +58,42 @@ async def test_internal_key_protects_operations_and_owned_connection_status(
     )
 
     assert operations.status_code == 200
-    assert operations.json()
-    assert {"operation", "risk_level", "required_scopes"} <= operations.json()[0].keys()
+    assert operations.json()["operations"]
+    assert {"operation", "risk_level", "phase", "required_scopes"} <= operations.json()["operations"][0].keys()
     assert status_response.status_code == 200
     assert status_response.json()["connection_id"] == connection_id
     assert wrong_key.status_code == 403
     assert wrong_owner.status_code == 404
+
+
+async def test_operations_support_metadata_filters(client: AsyncClient) -> None:
+    response = await client.get(
+        "/api/v1/microsoft/operations",
+        headers={INTERNAL_API_KEY_HEADER: INTERNAL_API_KEY},
+        params={
+            "application": "Microsoft Graph",
+            "service": "graph",
+            "api_family": "microsoft_graph",
+            "risk_level": "read",
+            "phase": "phase_1",
+        },
+    )
+    empty_response = await client.get(
+        "/api/v1/microsoft/operations",
+        headers={INTERNAL_API_KEY_HEADER: INTERNAL_API_KEY},
+        params={"phase": "phase_3", "service": "graph"},
+    )
+
+    assert response.status_code == 200
+    operations = response.json()["operations"]
+    assert operations
+    assert all(operation["application"] == "Microsoft Graph" for operation in operations)
+    assert all(operation["service"] == "graph" for operation in operations)
+    assert all(operation["api_family"] == "microsoft_graph" for operation in operations)
+    assert all(operation["risk_level"] == "read" for operation in operations)
+    assert all(operation["phase"] == "phase_1" for operation in operations)
+    assert empty_response.status_code == 200
+    assert empty_response.json() == {"operations": []}
 
 
 async def test_internal_confirmation_keeps_owner_and_approver_identity(

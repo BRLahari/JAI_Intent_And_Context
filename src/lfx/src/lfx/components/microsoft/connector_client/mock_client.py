@@ -387,6 +387,7 @@ def _operation_metadata(spec: OperationSpec) -> MicrosoftOperationMetadata:
         service=spec.service,
         api_family=spec.api_family,
         risk_level=spec.risk_level,
+        phase=spec.phase,
         required_scopes=list(spec.required_scopes),
         description=spec.description,
         supports_mock=spec.supports_mock,

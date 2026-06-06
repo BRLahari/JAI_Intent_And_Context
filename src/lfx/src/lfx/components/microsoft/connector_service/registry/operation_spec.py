@@ -3,6 +3,7 @@
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from lfx.components.microsoft._shared.api_family import ApiFamily, ServiceName
+from lfx.components.microsoft._shared.operation_phase import OperationPhase
 from lfx.components.microsoft._shared.risk import RiskLevel
 
 
@@ -16,6 +17,7 @@ class OperationSpec(BaseModel):
     service: ServiceName
     api_family: ApiFamily
     risk_level: RiskLevel
+    phase: OperationPhase
     required_scopes: tuple[str, ...]
     description: str
     supports_mock: bool = True

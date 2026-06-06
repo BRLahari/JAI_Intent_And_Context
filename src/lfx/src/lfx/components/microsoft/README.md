@@ -742,6 +742,7 @@ Stable enums:
 - `RiskLevel`: `read`, `write_low`, `write_high`, `destructive`
 - `ApiFamily`: `microsoft_graph`, `powerbi_rest`, `fabric_rest`, `dataverse_web_api`
 - `ServiceName`: `graph`, `powerbi`, `fabric`, `dataverse`
+- `OperationPhase`: `phase_1`, `phase_2`, `phase_3`
 - `ConnectionStatus`: `pending`, `active`, `expired`, `revoked`, `failed`
 - `ConfirmationStatus`: `pending`, `approved`, `expired`, `consumed`, `rejected`
 
@@ -778,6 +779,7 @@ Each new operation must define:
 - `service`: one of the stable `ServiceName` values.
 - `api_family`: one of the stable `ApiFamily` values.
 - `risk_level`: one of the stable `RiskLevel` values.
+- `phase`: one of the stable `OperationPhase` values. Existing registry entries derive this from the service family.
 - `required_scopes`: the exact Microsoft OAuth scopes required before invocation.
 - `description`: concise behavior summary for UI, audit, and documentation surfaces.
 - `supports_mock`: whether mock execution is available for component development.

@@ -114,6 +114,8 @@ class MicrosoftConnectorClient:
     async def list_operations(self) -> list[MicrosoftOperationMetadata]:
         """List operation metadata over the connector-key-protected HTTP API."""
         payload = await self._request("GET", "/operations")
+        if isinstance(payload, dict) and "operations" in payload:
+            payload = payload["operations"]
         return self._validate_response_list(MicrosoftOperationMetadata, payload)
 
     async def invoke(

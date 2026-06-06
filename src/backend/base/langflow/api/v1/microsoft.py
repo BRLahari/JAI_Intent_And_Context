@@ -5,8 +5,10 @@ from typing import Annotated, Any
 from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Query, Request, status
+from lfx.components.microsoft._shared.api_family import ApiFamily, ServiceName
 from lfx.components.microsoft._shared.confirmation import ConfirmationStatus
 from lfx.components.microsoft._shared.errors import MicrosoftConnectorError, MicrosoftErrorCode
+from lfx.components.microsoft._shared.operation_phase import OperationPhase
 from lfx.components.microsoft._shared.risk import RiskLevel
 from lfx.components.microsoft._shared.schemas import (
     ConnectionStatus,
@@ -152,6 +154,12 @@ class MicrosoftConfirmationResponse(MicrosoftContractModel):
     updated_at: datetime
 
 
+class MicrosoftOperationsResponse(MicrosoftContractModel):
+    """Public Microsoft operation registry response."""
+
+    operations: list[MicrosoftOperationMetadata]
+
+
 class MicrosoftAuditEventResponse(MicrosoftContractModel):
     """Public sanitized Microsoft connector audit event."""
 
@@ -178,11 +186,49 @@ async def microsoft_connector_health() -> dict[str, str]:
     return {"status": "ok", "service": "microsoft-connector"}
 
 
-@router.get("/operations", response_model=list[MicrosoftOperationMetadata])
-async def list_microsoft_operations(request: Request) -> list[MicrosoftOperationMetadata]:
+@router.get("/operations", response_model=MicrosoftOperationsResponse)
+async def list_microsoft_operations(
+    request: Request,
+    application: Annotated[str | None, Query(min_length=1)] = None,
+    service: ServiceName | None = None,
+    api_family: ApiFamily | None = None,
+    risk_level: RiskLevel | None = None,
+    phase: OperationPhase | None = None,
+) -> MicrosoftOperationsResponse:
     """Return stable registry metadata to authenticated internal connector clients."""
     verify_internal_api_key(request)
-    return [MicrosoftOperationMetadata.model_validate(spec.model_dump()) for spec in list_operation_specs()]
+    operations = [
+        MicrosoftOperationMetadata.model_validate(spec.model_dump())
+        for spec in list_operation_specs()
+        if _matches_operation_filters(
+            spec,
+            application=application,
+            service=service,
+            api_family=api_family,
+            risk_level=risk_level,
+            phase=phase,
+        )
+    ]
+    return MicrosoftOperationsResponse(operations=operations)
+
+
+def _matches_operation_filters(
+    spec: Any,
+    *,
+    application: str | None,
+    service: ServiceName | None,
+    api_family: ApiFamily | None,
+    risk_level: RiskLevel | None,
+    phase: OperationPhase | None,
+) -> bool:
+    """Return whether an operation spec matches the optional operation registry filters."""
+    return (
+        (application is None or spec.application == application)
+        and (service is None or spec.service == service)
+        and (api_family is None or spec.api_family == api_family)
+        and (risk_level is None or spec.risk_level == risk_level)
+        and (phase is None or spec.phase == phase)
+    )
 
 
 @router.post(

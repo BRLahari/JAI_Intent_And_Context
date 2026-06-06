@@ -6,6 +6,7 @@ operations must be appended; existing names, scopes, and field names must not be
 
 from lfx.components.microsoft._shared.api_family import ApiFamily, ServiceName
 from lfx.components.microsoft._shared.errors import INVALID_INPUT, OPERATION_NOT_IMPLEMENTED, MicrosoftConnectorError
+from lfx.components.microsoft._shared.operation_phase import OperationPhase
 from lfx.components.microsoft._shared.permissions import validate_required_scopes
 from lfx.components.microsoft._shared.risk import RiskLevel
 from lfx.components.microsoft._shared.schemas import MicrosoftInvokeRequest
@@ -21,6 +22,7 @@ def _spec(
     required_scopes: tuple[str, ...],
     description: str,
     *,
+    phase: OperationPhase | None = None,
     supports_mock: bool = True,
     requires_confirmation: bool = False,
     request_fields: tuple[str, ...] = (),
@@ -32,6 +34,7 @@ def _spec(
         service=service,
         api_family=api_family,
         risk_level=risk_level,
+        phase=phase or _operation_phase_for_service(service),
         required_scopes=required_scopes,
         description=description,
         supports_mock=supports_mock,
@@ -39,6 +42,18 @@ def _spec(
         request_fields=request_fields,
         response_fields=response_fields,
     )
+
+
+def _operation_phase_for_service(service: ServiceName) -> OperationPhase:
+    """Return the rollout phase associated with a Microsoft service family."""
+    if service == ServiceName.GRAPH:
+        return OperationPhase.PHASE_1
+    if service in {ServiceName.POWERBI, ServiceName.FABRIC}:
+        return OperationPhase.PHASE_2
+    if service == ServiceName.DATAVERSE:
+        return OperationPhase.PHASE_3
+    msg = f"Unsupported Microsoft service for operation phase: {service}"
+    raise ValueError(msg)
 
 
 OPERATION_SPECS: tuple[OperationSpec, ...] = (
