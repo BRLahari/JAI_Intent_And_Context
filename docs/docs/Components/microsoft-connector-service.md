@@ -54,7 +54,7 @@ Successful response:
 {
   "operation": "graph.me.get",
   "success": true,
-  "audit_id": "audit_fake_doc_example_00000000",
+  "audit_id": "maudit_fake_doc_example_00000000",
   "result": {
     "id": "user_fake_doc_example",
     "displayName": "Ada Lovelace",
@@ -140,7 +140,7 @@ Successful confirmed response:
 {
   "operation": "graph.mail.send",
   "success": true,
-  "audit_id": "audit_fake_doc_example_00000001",
+  "audit_id": "maudit_fake_doc_example_00000001",
   "result": {
     "message_id": "message_fake_doc_example"
   },
@@ -162,7 +162,7 @@ For example, a connection missing Microsoft Graph `User.Read` permission returns
 {
   "operation": "graph.me.get",
   "success": false,
-  "audit_id": "audit_fake_doc_example_00000002",
+  "audit_id": null,
   "result": {},
   "error": {
     "code": "MISSING_PERMISSION",
@@ -177,8 +177,10 @@ For example, a connection missing Microsoft Graph `User.Read` permission returns
 }
 ```
 
-Errors that occur after audit creation include the same `audit_id` in the response and in the audit record so
-operators can correlate failures without exposing token material.
+Validation, connection-policy, permission, and confirmation failures happen before adapter execution and therefore
+return `audit_id: null`. Once the service creates the `started` audit immediately before adapter dispatch, every
+success or failure response includes the same `maudit_...` ID so operators can correlate execution attempts without
+exposing token material.
 
 ## Destructive operations
 

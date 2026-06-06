@@ -53,7 +53,11 @@ if TYPE_CHECKING:
 
 
 async def invoke_microsoft_operation(request: MicrosoftInvokeRequest) -> MicrosoftInvokeResponse:
-    """Validate and asynchronously execute a registered Microsoft operation."""
+    """Validate and asynchronously execute a registered Microsoft operation.
+
+    Validation and confirmation failures happen before an execution audit exists. An audit is created
+    immediately before adapter dispatch, and every response after that boundary carries its ``audit_id``.
+    """
     audit_id: str | None = None
     repository: Any = None
     try:

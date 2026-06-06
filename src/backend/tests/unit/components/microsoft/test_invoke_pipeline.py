@@ -320,6 +320,40 @@ async def test_destructive_operation_is_blocked_by_default() -> None:
     assert repository.audits == {}
 
 
+async def test_destructive_operation_executes_when_policy_and_confirmation_are_valid(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("LANGFLOW_MICROSOFT_DESTRUCTIVE_OPERATIONS_ENABLED", "true")
+    repository = FakeRepository()
+    adapter = _install(repository, MockAdapter({"deleted": True}), "graph.calendar.events.delete")
+    payload = {"event_id": "evt-1"}
+    confirmation = await repository.create_confirmation(
+        connection_id=CONNECTION_ID,
+        operation="graph.calendar.events.delete",
+        risk_level="destructive",
+        payload_hash=_payload_hash(payload),
+        expires_at=datetime.now(UTC) + timedelta(minutes=5),
+        preview=payload,
+        context={},
+    )
+    confirmation.status = ConfirmationStatus.APPROVED.value
+    confirmation.approved_at = datetime.now(UTC)
+
+    response = await invoke_microsoft_operation(
+        _request(
+            "graph.calendar.events.delete",
+            payload=payload,
+            confirmation={"confirmation_id": confirmation.confirmation_id, "payload_hash": _payload_hash(payload)},
+        )
+    )
+
+    assert response.success is True
+    assert response.result == {"deleted": True}
+    assert len(adapter.calls) == 1
+    assert repository.consumed_confirmation_ids == [confirmation.confirmation_id]
+    assert repository.successful_audit_ids == ["audit_1"]
+
+
 async def test_adapter_failure_returns_microsoft_api_error_and_marks_audit_failure() -> None:
     repository = FakeRepository()
     _install(repository, MockAdapter(error=RuntimeError(f"boom api_key={RAW_API_KEY}")))
