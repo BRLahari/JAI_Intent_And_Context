@@ -2,11 +2,14 @@ from __future__ import annotations
 
 import json
 from typing import TYPE_CHECKING, Any
+from uuid import UUID, uuid4
 
 import pytest
+from langflow.services.database.models.microsoft_connector.model import MicrosoftConnection
+from langflow.services.deps import session_scope
 from lfx.components.microsoft._shared.errors import MicrosoftErrorCode
 from lfx.components.microsoft._shared.schemas import MicrosoftError, MicrosoftInvokeRequest, MicrosoftInvokeResponse
-from lfx.components.microsoft.connector_service.security import INTERNAL_API_KEY_HEADER
+from lfx.components.microsoft.connector_service.security import INTERNAL_API_KEY_HEADER, USER_ID_HEADER
 
 if TYPE_CHECKING:
     from httpx import AsyncClient
@@ -16,6 +19,8 @@ pytestmark = pytest.mark.asyncio
 INTERNAL_API_KEY = "fake-ms-connector-route-key"
 RAW_ACCESS_TOKEN = "route-access-token-material"  # noqa: S105
 RAW_REFRESH_TOKEN = "route-refresh-token-material"  # noqa: S105
+OWNER_USER_ID = UUID("00000000-0000-0000-0000-000000000111")
+FOREIGN_USER_ID = UUID("00000000-0000-0000-0000-000000000222")
 
 
 @pytest.fixture(autouse=True)
@@ -27,8 +32,26 @@ def enable_microsoft_connector(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("langflow.api.v1.microsoft.reset_repository_factory", lambda: None)
 
 
-def _headers(**extra: str) -> dict[str, str]:
-    return {INTERNAL_API_KEY_HEADER: INTERNAL_API_KEY, **extra}
+def _headers(user_id: UUID | str = OWNER_USER_ID, **extra: str) -> dict[str, str]:
+    return {INTERNAL_API_KEY_HEADER: INTERNAL_API_KEY, USER_ID_HEADER: str(user_id), **extra}
+
+
+async def _create_connection(user_id: UUID, connection_id: str | None = None) -> str:
+    connection_id = connection_id or f"test-invoke-connection-{uuid4().hex}"
+    async with session_scope() as session:
+        connection = MicrosoftConnection(
+            connection_id=connection_id,
+            user_id=user_id,
+            tenant_id="tenant-id",
+            microsoft_user_id=f"microsoft-user-{uuid4().hex}",
+            user_principal_name=f"{connection_id}@example.test",
+            status="active",
+            granted_scopes=["User.Read", "Mail.Send"],
+            metadata={},
+        )
+        session.add(connection)
+        await session.commit()
+    return connection_id
 
 
 def _body(**overrides: Any) -> dict[str, Any]:
@@ -50,10 +73,59 @@ async def test_invoke_route_requires_internal_api_key(client: AsyncClient) -> No
     assert INTERNAL_API_KEY not in json.dumps(payload)
 
 
-async def test_invoke_route_uses_full_endpoint_path_and_internal_api_key(
+async def test_invoke_route_requires_internal_user_id(client: AsyncClient) -> None:
+    response = await client.post(
+        "/api/v1/microsoft/invoke",
+        headers={INTERNAL_API_KEY_HEADER: INTERNAL_API_KEY},
+        json=_body(),
+    )
+
+    assert response.status_code == 401
+    assert response.json()["detail"] == "Microsoft connector internal user identity is required."
+
+
+async def test_invoke_route_rejects_invalid_internal_user_id(client: AsyncClient) -> None:
+    response = await client.post(
+        "/api/v1/microsoft/invoke",
+        headers=_headers(user_id="not-a-uuid"),
+        json=_body(),
+    )
+
+    assert response.status_code == 403
+    assert response.json()["detail"] == "Microsoft connector internal user identity is invalid."
+
+
+async def test_invoke_route_rejects_connection_owned_by_different_user(
     client: AsyncClient,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    connection_id = await _create_connection(FOREIGN_USER_ID)
+    invoked = False
+
+    async def fake_invoke(request: MicrosoftInvokeRequest) -> MicrosoftInvokeResponse:
+        nonlocal invoked
+        invoked = True
+        return MicrosoftInvokeResponse(operation=request.operation, success=True)
+
+    monkeypatch.setattr("langflow.api.v1.microsoft.invoke_microsoft_operation", fake_invoke)
+
+    response = await client.post(
+        "/api/v1/microsoft/invoke", headers=_headers(), json=_body(connection_id=connection_id)
+    )
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["success"] is False
+    assert payload["error"]["code"] == MicrosoftErrorCode.OPERATION_NOT_ALLOWED.value
+    assert payload["error"]["message"] == "Microsoft connection belongs to a different user."
+    assert invoked is False
+
+
+async def test_invoke_route_allows_connection_owned_by_internal_user(
+    client: AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    connection_id = await _create_connection(OWNER_USER_ID)
     captured: dict[str, MicrosoftInvokeRequest] = {}
 
     async def fake_invoke(request: MicrosoftInvokeRequest) -> MicrosoftInvokeResponse:
@@ -62,7 +134,31 @@ async def test_invoke_route_uses_full_endpoint_path_and_internal_api_key(
 
     monkeypatch.setattr("langflow.api.v1.microsoft.invoke_microsoft_operation", fake_invoke)
 
-    response = await client.post("/api/v1/microsoft/invoke", headers=_headers(), json=_body())
+    response = await client.post(
+        "/api/v1/microsoft/invoke", headers=_headers(), json=_body(connection_id=connection_id)
+    )
+
+    assert response.status_code == 200
+    assert response.json()["success"] is True
+    assert captured["request"].connection_id == connection_id
+
+
+async def test_invoke_route_uses_full_endpoint_path_and_internal_api_key(
+    client: AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    connection_id = await _create_connection(OWNER_USER_ID)
+    captured: dict[str, MicrosoftInvokeRequest] = {}
+
+    async def fake_invoke(request: MicrosoftInvokeRequest) -> MicrosoftInvokeResponse:
+        captured["request"] = request
+        return MicrosoftInvokeResponse(operation=request.operation, success=True, result={"id": "user-1"})
+
+    monkeypatch.setattr("langflow.api.v1.microsoft.invoke_microsoft_operation", fake_invoke)
+
+    response = await client.post(
+        "/api/v1/microsoft/invoke", headers=_headers(), json=_body(connection_id=connection_id)
+    )
 
     assert response.status_code == 200
     payload = response.json()
@@ -75,13 +171,14 @@ async def test_invoke_route_uses_full_endpoint_path_and_internal_api_key(
         "confirmation": None,
         "metadata": {},
     }
-    assert captured["request"].connection_id == "mconn_fake_doc_example_00000000"
+    assert captured["request"].connection_id == connection_id
 
 
 async def test_body_context_takes_priority_over_headers_and_x_jai_headers_fill_missing_context(
     client: AsyncClient,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    connection_id = await _create_connection(OWNER_USER_ID)
     captured: dict[str, MicrosoftInvokeRequest] = {}
 
     async def fake_invoke(request: MicrosoftInvokeRequest) -> MicrosoftInvokeResponse:
@@ -102,11 +199,12 @@ async def test_body_context_takes_priority_over_headers_and_x_jai_headers_fill_m
             }
         ),
         json=_body(
+            connection_id=connection_id,
             context={
                 "flow_id": "body-flow-id",
                 "session_id": None,
                 "request_id": "body-request-id",
-            }
+            },
         ),
     )
 
@@ -123,6 +221,8 @@ async def test_body_context_takes_priority_over_headers_and_x_jai_headers_fill_m
 async def test_invoke_route_returns_standard_error_response(
     client: AsyncClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    connection_id = await _create_connection(OWNER_USER_ID)
+
     async def fake_invoke(request: MicrosoftInvokeRequest) -> MicrosoftInvokeResponse:
         return MicrosoftInvokeResponse(
             operation=request.operation,
@@ -136,7 +236,9 @@ async def test_invoke_route_returns_standard_error_response(
 
     monkeypatch.setattr("langflow.api.v1.microsoft.invoke_microsoft_operation", fake_invoke)
 
-    response = await client.post("/api/v1/microsoft/invoke", headers=_headers(), json=_body())
+    response = await client.post(
+        "/api/v1/microsoft/invoke", headers=_headers(), json=_body(connection_id=connection_id)
+    )
 
     assert response.status_code == 200
     payload = response.json()
@@ -153,6 +255,8 @@ async def test_invoke_route_sanitizes_token_material_from_success_response(
     client: AsyncClient,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    connection_id = await _create_connection(OWNER_USER_ID)
+
     async def fake_invoke(request: MicrosoftInvokeRequest) -> MicrosoftInvokeResponse:
         return MicrosoftInvokeResponse(
             operation=request.operation,
@@ -167,7 +271,9 @@ async def test_invoke_route_sanitizes_token_material_from_success_response(
 
     monkeypatch.setattr("langflow.api.v1.microsoft.invoke_microsoft_operation", fake_invoke)
 
-    response = await client.post("/api/v1/microsoft/invoke", headers=_headers(), json=_body())
+    response = await client.post(
+        "/api/v1/microsoft/invoke", headers=_headers(), json=_body(connection_id=connection_id)
+    )
 
     assert response.status_code == 200
     payload = response.json()
