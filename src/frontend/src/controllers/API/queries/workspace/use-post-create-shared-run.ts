@@ -13,6 +13,7 @@ export type SharedWorkspaceCreateRunRequest = Omit<
   "flowId"
 > & {
   sourceFlowId: string;
+  signal?: AbortSignal;
 };
 
 export const usePostCreateSharedWorkspaceRun: useMutationFunctionType<
@@ -25,10 +26,11 @@ export const usePostCreateSharedWorkspaceRun: useMutationFunctionType<
   const postCreateSharedRunFn = async (
     payload: SharedWorkspaceCreateRunRequest,
   ): Promise<WorkspaceCreateRunResponse> => {
-    const { sourceFlowId, ...requestPayload } = payload;
+    const { sourceFlowId, signal, ...requestPayload } = payload;
     const response = await api.post<WorkspaceCreateRunResponse>(
       `${getURL("WORKSPACE")}/shared/flows/${sourceFlowId}/runs`,
       requestPayload,
+      { signal },
     );
     return response.data;
   };

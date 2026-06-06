@@ -2783,12 +2783,15 @@ describe("AgentWorkspacePage", () => {
     fireEvent.click(screen.getByRole("button", { name: /send/i }));
 
     await waitFor(() => {
-      expect(mockCreateSharedWorkspaceRun).toHaveBeenCalledWith({
-        sourceFlowId: "flow-1",
-        sessionId: "default-session",
-        title: "Default Session",
-        initialMessage: "Start detail-backed run",
-      });
+      expect(mockCreateSharedWorkspaceRun).toHaveBeenCalledWith(
+        expect.objectContaining({
+          sourceFlowId: "flow-1",
+          sessionId: "default-session",
+          title: "Default Session",
+          initialMessage: "Start detail-backed run",
+          signal: expect.any(AbortSignal),
+        }),
+      );
     });
     await waitFor(() => {
       expect(mockUseGetWorkspaceRunDetail).toHaveBeenCalledWith(
@@ -2831,12 +2834,15 @@ describe("AgentWorkspacePage", () => {
     fireEvent.click(screen.getByRole("button", { name: /send/i }));
 
     await waitFor(() => {
-      expect(mockCreateSharedWorkspaceRun).toHaveBeenCalledWith({
-        sourceFlowId: "flow-1",
-        sessionId: "default-session",
-        title: "Default Session",
-        initialMessage: "Start default run",
-      });
+      expect(mockCreateSharedWorkspaceRun).toHaveBeenCalledWith(
+        expect.objectContaining({
+          sourceFlowId: "flow-1",
+          sessionId: "default-session",
+          title: "Default Session",
+          initialMessage: "Start default run",
+          signal: expect.any(AbortSignal),
+        }),
+      );
     });
     expect(mockCreateSharedWorkspaceRun).toHaveBeenCalledTimes(1);
     // usePostCreateSharedWorkspaceRun posts this payload to
@@ -2874,12 +2880,15 @@ describe("AgentWorkspacePage", () => {
     fireEvent.click(screen.getByRole("button", { name: "Run prompt" }));
 
     await waitFor(() => {
-      expect(mockCreateSharedWorkspaceRun).toHaveBeenCalledWith({
-        sourceFlowId: "flow-1",
-        sessionId: "default-session",
-        title: "Default Session",
-        initialMessage: "Start default run from topbar",
-      });
+      expect(mockCreateSharedWorkspaceRun).toHaveBeenCalledWith(
+        expect.objectContaining({
+          sourceFlowId: "flow-1",
+          sessionId: "default-session",
+          title: "Default Session",
+          initialMessage: "Start default run from topbar",
+          signal: expect.any(AbortSignal),
+        }),
+      );
     });
     expect(mockCreateSharedWorkspaceRun).toHaveBeenCalledTimes(1);
     // usePostCreateSharedWorkspaceRun posts this payload to
@@ -2934,12 +2943,15 @@ describe("AgentWorkspacePage", () => {
     fireEvent.click(screen.getByRole("button", { name: /send/i }));
 
     await waitFor(() => {
-      expect(mockCreateSharedWorkspaceRun).toHaveBeenCalledWith({
-        sourceFlowId: "flow-1",
-        sessionId: "local-workspace-session-generated-client-id",
-        title: "Renamed local session",
-        initialMessage: "Start workspace run",
-      });
+      expect(mockCreateSharedWorkspaceRun).toHaveBeenCalledWith(
+        expect.objectContaining({
+          sourceFlowId: "flow-1",
+          sessionId: "local-workspace-session-generated-client-id",
+          title: "Renamed local session",
+          initialMessage: "Start workspace run",
+          signal: expect.any(AbortSignal),
+        }),
+      );
     });
 
     const createRunPayload = mockCreateSharedWorkspaceRun.mock.calls[0][0];
@@ -2976,12 +2988,15 @@ describe("AgentWorkspacePage", () => {
     fireEvent.click(screen.getByRole("button", { name: /send/i }));
 
     await waitFor(() => {
-      expect(mockCreateSharedWorkspaceRun).toHaveBeenCalledWith({
-        sourceFlowId: "flow-1",
-        sessionId: "default-session",
-        title: "Default Session",
-        initialMessage: "Start workspace run",
-      });
+      expect(mockCreateSharedWorkspaceRun).toHaveBeenCalledWith(
+        expect.objectContaining({
+          sourceFlowId: "flow-1",
+          sessionId: "default-session",
+          title: "Default Session",
+          initialMessage: "Start workspace run",
+          signal: expect.any(AbortSignal),
+        }),
+      );
     });
     await waitFor(() => {
       expect(mockSetErrorData).toHaveBeenCalledWith({
@@ -3192,12 +3207,15 @@ describe("AgentWorkspacePage", () => {
     fireEvent.click(screen.getByRole("button", { name: /send/i }));
 
     await waitFor(() => {
-      expect(mockSendWorkspaceRunMessage).toHaveBeenCalledWith({
-        runId: "run-created-1",
-        text: "Follow-up prompt",
-        files: ["uploaded-follow-up.csv"],
-        agentName: "api_detail_agent",
-      });
+      expect(mockSendWorkspaceRunMessage).toHaveBeenCalledWith(
+        expect.objectContaining({
+          runId: "run-created-1",
+          text: "Follow-up prompt",
+          files: ["uploaded-follow-up.csv"],
+          agentName: "api_detail_agent",
+          signal: expect.any(AbortSignal),
+        }),
+      );
     });
     expect(mockCreateSharedWorkspaceRun).toHaveBeenCalledTimes(1);
     expect(getSessionButton("Default Session")).toHaveAttribute(
@@ -3299,12 +3317,15 @@ describe("AgentWorkspacePage", () => {
     fireEvent.click(screen.getByRole("button", { name: /send/i }));
 
     await waitFor(() => {
-      expect(mockSendWorkspaceRunMessage).toHaveBeenCalledWith({
-        runId: "run-persisted-1",
-        text: "Persisted follow-up prompt",
-        files: [],
-        agentName: "api_detail_agent",
-      });
+      expect(mockSendWorkspaceRunMessage).toHaveBeenCalledWith(
+        expect.objectContaining({
+          runId: "run-persisted-1",
+          text: "Persisted follow-up prompt",
+          files: [],
+          agentName: "api_detail_agent",
+          signal: expect.any(AbortSignal),
+        }),
+      );
     });
     expect(mockCreateSharedWorkspaceRun).not.toHaveBeenCalled();
     expect(mockCreateOwnerPrivateWorkspaceRun).not.toHaveBeenCalled();
@@ -3334,13 +3355,16 @@ describe("AgentWorkspacePage", () => {
     fireEvent.click(screen.getByRole("button", { name: /send/i }));
 
     await waitFor(() => {
-      expect(mockSendWorkspaceRunMessage).toHaveBeenCalledWith({
-        runId: "run-persisted-1",
-        text: "Composer persisted prompt",
-        files: [uploadedFileId],
-        evidenceScopeId: "123e4567-e89b-12d3-a456-426614174000",
-        agentName: "Revenue agent",
-      });
+      expect(mockSendWorkspaceRunMessage).toHaveBeenCalledWith(
+        expect.objectContaining({
+          runId: "run-persisted-1",
+          text: "Composer persisted prompt",
+          files: [uploadedFileId],
+          evidenceScopeId: "123e4567-e89b-12d3-a456-426614174000",
+          agentName: "Revenue agent",
+          signal: expect.any(AbortSignal),
+        }),
+      );
     });
     // usePostWorkspaceRunMessage posts this payload to
     // POST /api/v1/workspace/runs/{run_id}/messages.
@@ -3359,13 +3383,16 @@ describe("AgentWorkspacePage", () => {
     fireEvent.click(screen.getByRole("button", { name: "Run prompt" }));
 
     await waitFor(() => {
-      expect(mockSendWorkspaceRunMessage).toHaveBeenLastCalledWith({
-        runId: "run-persisted-1",
-        text: "TopBar persisted prompt",
-        files: [uploadedTopBarFileId],
-        evidenceScopeId: "123e4567-e89b-12d3-a456-426614174000",
-        agentName: "Revenue agent",
-      });
+      expect(mockSendWorkspaceRunMessage).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          runId: "run-persisted-1",
+          text: "TopBar persisted prompt",
+          files: [uploadedTopBarFileId],
+          evidenceScopeId: "123e4567-e89b-12d3-a456-426614174000",
+          agentName: "Revenue agent",
+          signal: expect.any(AbortSignal),
+        }),
+      );
     });
     expect(mockSendWorkspaceRunMessage).toHaveBeenCalledTimes(2);
     await waitFor(() => {
@@ -3438,12 +3465,15 @@ describe("AgentWorkspacePage", () => {
     await waitFor(() => {
       expect(mockCreateSharedWorkspaceRun).toHaveBeenCalledTimes(1);
     });
-    expect(mockCreateSharedWorkspaceRun).toHaveBeenCalledWith({
-      sourceFlowId: "flow-1",
-      sessionId: "default-session",
-      title: "Default Session",
-      initialMessage: "Local duplicate guard prompt",
-    });
+    expect(mockCreateSharedWorkspaceRun).toHaveBeenCalledWith(
+      expect.objectContaining({
+        sourceFlowId: "flow-1",
+        sessionId: "default-session",
+        title: "Default Session",
+        initialMessage: "Local duplicate guard prompt",
+        signal: expect.any(AbortSignal),
+      }),
+    );
 
     createRunDeferred.resolve({
       id: "run-local-duplicate-guard",
@@ -3499,12 +3529,15 @@ describe("AgentWorkspacePage", () => {
     await waitFor(() => {
       expect(mockSendWorkspaceRunMessage).toHaveBeenCalledTimes(1);
     });
-    expect(mockSendWorkspaceRunMessage).toHaveBeenCalledWith({
-      runId: "run-persisted-1",
-      text: "Persisted duplicate guard prompt",
-      files: [],
-      agentName: "api_detail_agent",
-    });
+    expect(mockSendWorkspaceRunMessage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        runId: "run-persisted-1",
+        text: "Persisted duplicate guard prompt",
+        files: [],
+        agentName: "api_detail_agent",
+        signal: expect.any(AbortSignal),
+      }),
+    );
 
     resolveSendMessage!({
       id: "message-persisted-duplicate-guard",
