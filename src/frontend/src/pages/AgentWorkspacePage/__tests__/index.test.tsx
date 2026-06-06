@@ -560,7 +560,14 @@ const selectEvidenceScope = async (scopeId: string) => {
   );
 };
 
-const setupPersistedWorkspaceSession = async () => {
+const setupPersistedWorkspaceSession = async (
+  status:
+    | "PENDING"
+    | "RUNNING"
+    | "BLOCKED"
+    | "COMPLETED"
+    | "FAILED" = "RUNNING",
+) => {
   mockUseGetWorkspaceEvidenceScopes.mockReturnValue({
     data: {
       items: [
@@ -581,6 +588,8 @@ const setupPersistedWorkspaceSession = async () => {
           ? buildWorkspaceRunDetail({
               id: "run-persisted-1",
               agentName: "Revenue agent",
+              status,
+              display: { statusText: status },
               evidence: {
                 warehouse: "123e4567-e89b-12d3-a456-426614174000",
               },
@@ -597,6 +606,7 @@ const setupPersistedWorkspaceSession = async () => {
           runId: "run-persisted-1",
           isLocalShell: false,
           agentName: "Revenue agent",
+          status,
         }),
       ],
       nextCursor: null,
@@ -3798,6 +3808,106 @@ describe("AgentWorkspacePage", () => {
     expect(textarea.value).toBe("Canceled follow-up");
   });
 
+  it.each(["PENDING", "RUNNING", "BLOCKED"] as const)(
+    "cancels a selected persisted %s run when no prompt request is in flight",
+    async (status) => {
+      await setupPersistedWorkspaceSession(status);
+
+      fireEvent.click(screen.getByRole("button", { name: "Stop run" }));
+
+      await waitFor(() => {
+        expect(mockCancelWorkspaceRun).toHaveBeenCalledWith({
+          runId: "run-persisted-1",
+        });
+      });
+      expect(mockCancelWorkspaceRun).toHaveBeenCalledTimes(1);
+      expect(mockRefetchWorkspaceRunDetail).toHaveBeenCalled();
+      expect(mockGetSharedWorkspaceSessions).toHaveBeenCalled();
+    },
+  );
+
+  it.each(["COMPLETED", "FAILED"] as const)(
+    "disables Stop and does not cancel a selected persisted %s run",
+    async (status) => {
+      await setupPersistedWorkspaceSession(status);
+
+      const topBarStop = screen.getByRole("button", { name: "Stop run" });
+      expect(topBarStop).toBeDisabled();
+      expect(
+        screen.queryByTestId("workspace-prompt-stop"),
+      ).not.toBeInTheDocument();
+
+      fireEvent.click(topBarStop);
+      expect(mockCancelWorkspaceRun).not.toHaveBeenCalled();
+    },
+  );
+
+  it("updates the matching sidebar session status after cancellation succeeds", async () => {
+    mockCancelWorkspaceRun.mockResolvedValueOnce({
+      status: "FAILED",
+      run: {
+        id: "run-persisted-1",
+        status: "FAILED",
+        title: "Persisted shared session",
+      },
+    });
+    const session = await setupPersistedWorkspaceSession("RUNNING");
+    mockRefetchWorkspaceRunDetail.mockReturnValue(new Promise(() => undefined));
+    mockGetSharedWorkspaceSessions.mockReturnValue(
+      new Promise(() => undefined),
+    );
+    const statusIndicator = session.querySelector("span");
+    expect(statusIndicator).toHaveStyle({ backgroundColor: "#2e6bf0" });
+
+    fireEvent.click(screen.getByRole("button", { name: "Stop run" }));
+
+    await waitFor(() => {
+      const matchingSession = screen
+        .getAllByTestId("workspace-session-item")
+        .find((item) => item.getAttribute("data-run-id") === "run-persisted-1");
+      expect(matchingSession?.querySelector("span")).toHaveStyle({
+        backgroundColor: "#dc2626",
+      });
+    });
+  });
+
+  it("refetches selected run and shared sessions after cancellation fails", async () => {
+    mockCancelWorkspaceRun.mockRejectedValueOnce(new Error("Cancel failed"));
+    await setupPersistedWorkspaceSession("RUNNING");
+    mockRefetchWorkspaceRunDetail.mockClear();
+    mockGetSharedWorkspaceSessions.mockClear();
+
+    fireEvent.click(screen.getByRole("button", { name: "Stop run" }));
+
+    await waitFor(() => {
+      expect(mockRefetchWorkspaceRunDetail).toHaveBeenCalled();
+      expect(mockGetSharedWorkspaceSessions).toHaveBeenCalled();
+      expect(mockSetErrorData).toHaveBeenCalledWith({
+        title: "Unable to stop run",
+        list: ["Cancel failed"],
+      });
+    });
+  });
+
+  it.each([
+    ["TopBar Stop", () => screen.getByRole("button", { name: "Stop run" })],
+    ["composer Stop", () => screen.getByTestId("workspace-prompt-stop")],
+  ] as const)(
+    "routes %s through persisted run cancellation",
+    async (_label, getStop) => {
+      await setupPersistedWorkspaceSession("RUNNING");
+
+      fireEvent.click(getStop());
+
+      await waitFor(() => {
+        expect(mockCancelWorkspaceRun).toHaveBeenCalledWith({
+          runId: "run-persisted-1",
+        });
+      });
+      expect(mockCancelWorkspaceRun).toHaveBeenCalledTimes(1);
+    },
+  );
+
   it("aborts an in-flight shared create-run from TopBar Stop without promoting the local session", async () => {
     let capturedSignal: AbortSignal | undefined;
     mockCreateSharedWorkspaceRun.mockImplementationOnce((payload) => {
@@ -3822,6 +3932,7 @@ describe("AgentWorkspacePage", () => {
     fireEvent.click(screen.getByRole("button", { name: "Stop run" }));
 
     expect(capturedSignal?.aborted).toBe(true);
+    expect(mockCancelWorkspaceRun).not.toHaveBeenCalled();
     expect(defaultSession).not.toHaveAttribute("data-run-id");
     expect(textarea.value).toBe("Cancel first prompt");
     expect(mockSetErrorData).not.toHaveBeenCalledWith(
