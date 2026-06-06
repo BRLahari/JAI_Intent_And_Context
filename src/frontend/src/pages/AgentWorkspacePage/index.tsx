@@ -48,18 +48,13 @@ import useAlertStore from "@/stores/alertStore";
 import { useDarkStore } from "@/stores/darkStore";
 import useFlowsManagerStore from "@/stores/flowsManagerStore";
 import { useUtilityStore } from "@/stores/utilityStore";
-import { isUuidEvidenceScopeId } from "@/utils/evidenceScope";
 import { getInputsAndOutputs } from "@/utils/storeUtils";
 import { type CookieOptions, getCookie, setCookie } from "@/utils/utils";
 import { ResizeHandle } from "./components/ResizeHandle";
 import { RunInspectorPanel } from "./components/RunInspectorPanel";
 import { RunMainPanel } from "./components/RunMainPanel";
 import { RunSidebar } from "./components/RunSidebar";
-import type {
-  WorkspacePromptComposer,
-  WorkspacePromptFileChip,
-  WorkspacePromptSubmitPayload,
-} from "./components/WorkspacePromptInput";
+import type { WorkspacePromptSubmitPayload } from "./components/WorkspacePromptInput";
 import { WorkspaceTopBar } from "./components/WorkspaceTopBar";
 import {
   DEFAULT_INSPECTOR_WIDTH,
@@ -77,6 +72,7 @@ import {
   clampResizableValue,
   useResizablePanel,
 } from "./hooks/useResizablePanel";
+import { useWorkspacePromptComposer } from "./hooks/useWorkspacePromptComposer";
 import { useWorkspaceRunEventsStream } from "./hooks/useWorkspaceRunEventsStream";
 import {
   applyWorkspaceRunEventReduction,
@@ -97,52 +93,6 @@ const SHARED_PERSISTENCE_SIGN_IN_REQUIRED_MESSAGE =
 const SHARED_WORKSPACE_SESSIONS_LIMIT = 50;
 
 type SharedPersistenceMode = "unknown" | "available" | "unavailable";
-
-// TopBar Run and composer Send intentionally call the same prompt execution path.
-const useWorkspacePromptComposer = (defaults: {
-  evidenceScopeId: string;
-  agentName: string;
-}) => {
-  const [prompt, setPrompt] = useState("");
-  const [pendingFiles, setPendingFiles] = useState<WorkspacePromptFileChip[]>(
-    [],
-  );
-  const [selectedEvidenceScopeId, setSelectedEvidenceScopeId] = useState(
-    defaults.evidenceScopeId,
-  );
-  const [selectedAgentName, setSelectedAgentName] = useState(
-    defaults.agentName,
-  );
-
-  useEffect(() => {
-    setSelectedEvidenceScopeId(defaults.evidenceScopeId);
-  }, [defaults.evidenceScopeId]);
-
-  useEffect(() => {
-    setSelectedAgentName(defaults.agentName);
-  }, [defaults.agentName]);
-
-  const resetComposer = useCallback(() => {
-    setPrompt("");
-    setPendingFiles([]);
-  }, []);
-
-  const composer = useMemo<WorkspacePromptComposer>(
-    () => ({
-      prompt,
-      pendingFiles,
-      selectedEvidenceScopeId,
-      selectedAgentName,
-      setPrompt,
-      setPendingFiles,
-      setSelectedEvidenceScopeId,
-      setSelectedAgentName,
-    }),
-    [pendingFiles, prompt, selectedAgentName, selectedEvidenceScopeId],
-  );
-
-  return { composer, resetComposer };
-};
 
 const isMacLikePlatform = () =>
   typeof navigator !== "undefined" &&
@@ -2107,19 +2057,8 @@ export default function AgentWorkspacePage() {
       ? runEvidenceScope
       : "finance_curated";
   }, [selectedWorkspaceRun?.evidence.warehouse]);
-  const { composer: promptComposer, resetComposer: resetPromptComposer } =
-    useWorkspacePromptComposer({
-      evidenceScopeId: selectedEvidenceScopeIdForPrompt,
-      agentName: selectedAgentNameForPrompt ?? "agent",
-    });
   const isSubmittingWorkspacePrompt =
     isSendingWorkspaceRunMessage || isCreatingSharedWorkspaceRun;
-  const canSubmitPrompt =
-    promptComposer.prompt.trim().length > 0 &&
-    Boolean(id) &&
-    Boolean(selectedSession) &&
-    !isSubmittingWorkspacePrompt &&
-    !isWorkspaceRunDetailLoading;
 
   const executePrompt = useCallback(
     async (payload: WorkspacePromptSubmitPayload) => {
@@ -2236,28 +2175,17 @@ export default function AgentWorkspacePage() {
     ],
   );
 
-  const submitPrompt = useCallback(
-    async (_source: "composer" | "topbar") => {
-      const evidenceScopeId = isUuidEvidenceScopeId(
-        promptComposer.selectedEvidenceScopeId,
-      )
-        ? promptComposer.selectedEvidenceScopeId
-        : undefined;
-      const didSubmit = await executePrompt({
-        text: promptComposer.prompt,
-        files: promptComposer.pendingFiles.map((file) => file.id),
-        ...(evidenceScopeId ? { evidenceScopeId } : {}),
-        agentName: promptComposer.selectedAgentName,
-      });
-
-      if (didSubmit) {
-        resetPromptComposer();
-      }
-
-      return didSubmit;
+  const promptComposer = useWorkspacePromptComposer({
+    defaults: {
+      evidenceScopeId: selectedEvidenceScopeIdForPrompt,
+      agentName: selectedAgentNameForPrompt ?? "agent",
     },
-    [executePrompt, promptComposer, resetPromptComposer],
-  );
+    isSubmittingPrompt: isSubmittingWorkspacePrompt,
+    canSubmitPrompt:
+      Boolean(id) && Boolean(selectedSession) && !isWorkspaceRunDetailLoading,
+    onSubmitPrompt: executePrompt,
+  });
+  const { canSubmitPrompt, submitPrompt } = promptComposer;
 
   const handleCreateRun = useCallback(() => {
     if (createRunGuardRef.current) {
