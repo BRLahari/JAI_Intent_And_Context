@@ -77,6 +77,7 @@ async def test_invoke_joins_base_url_sends_connector_key_and_standard_envelope(
             "service": None,
             "api_family": None,
             "risk_level": None,
+            "required_scopes": None,
             "payload": {"select": ["displayName"]},
             "context": {
                 "user_id": None,
@@ -93,6 +94,35 @@ async def test_invoke_joins_base_url_sends_connector_key_and_standard_envelope(
             "confirmation": None,
         },
     }
+
+
+@pytest.mark.asyncio
+async def test_invoke_sends_guardrails_and_complete_confirmation(monkeypatch: pytest.MonkeyPatch) -> None:
+    captured: dict[str, Any] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured.update(json.loads(request.content))
+        return httpx.Response(200, json=_invoke_success(), request=request)
+
+    _install_mock_transport(monkeypatch, handler)
+    client = MicrosoftConnectorClient(BASE_URL, API_KEY, CONNECTION_ID)
+
+    await client.invoke(
+        operation="graph.me.get",
+        application="Microsoft Graph",
+        service="graph",
+        api_family="microsoft_graph",
+        risk_level="read",
+        required_scopes=["User.Read"],
+        confirmation={"confirmation_id": "confirmation-1", "payload_hash": "payload-hash-1"},
+    )
+
+    assert captured["application"] == "Microsoft Graph"
+    assert captured["service"] == "graph"
+    assert captured["api_family"] == "microsoft_graph"
+    assert captured["risk_level"] == "read"
+    assert captured["required_scopes"] == ["User.Read"]
+    assert captured["confirmation"] == {"confirmation_id": "confirmation-1", "payload_hash": "payload-hash-1"}
 
 
 @pytest.mark.asyncio

@@ -79,6 +79,7 @@ class MicrosoftInvokeRequest(MicrosoftContractModel):
     service: ServiceName | None = None
     api_family: ApiFamily | None = None
     risk_level: RiskLevel | None = None
+    required_scopes: list[str] | None = None
     payload: dict[str, Any] = Field(default_factory=dict)
     context: MicrosoftInvokeContext | None = None
     confirmation: MicrosoftConfirmationInput | None = None

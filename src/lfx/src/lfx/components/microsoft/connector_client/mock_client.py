@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any
 
 from pydantic import ValidationError
 
+from lfx.components.microsoft._shared.api_family import ServiceName
 from lfx.components.microsoft._shared.confirmation import ConfirmationStatus
 from lfx.components.microsoft._shared.errors import (
     CONFIRMATION_EXPIRED,
@@ -21,6 +22,7 @@ from lfx.components.microsoft._shared.errors import (
 from lfx.components.microsoft._shared.schemas import (
     ConnectionStatus,
     MicrosoftConfirmationInfo,
+    MicrosoftConfirmationInput,
     MicrosoftConnectionStatusResponse,
     MicrosoftError,
     MicrosoftInvokeContext,
@@ -39,6 +41,8 @@ from lfx.components.microsoft.connector_service.adapters.mock import MockMicroso
 from lfx.components.microsoft.connector_service.registry import list_operation_specs, resolve_operation_spec
 
 if TYPE_CHECKING:
+    from lfx.components.microsoft._shared.api_family import ApiFamily
+    from lfx.components.microsoft._shared.risk import RiskLevel
     from lfx.components.microsoft.connector_service.registry.operation_spec import OperationSpec
 
 _INVALID_PAYLOAD_MESSAGE = "Microsoft operation payload must be JSON serializable."
@@ -86,7 +90,7 @@ class MockMicrosoftConnectorClient:
         scopes = sorted({scope for spec in self._operation_specs.values() for scope in spec.required_scopes})
         return MicrosoftConnectionStatusResponse(
             connection_id=self.connection_id,
-            service="graph",
+            service=ServiceName.GRAPH,
             status=ConnectionStatus.ACTIVE,
             tenant_id=_MOCK_TENANT_ID,
             granted_scopes=scopes,
@@ -104,9 +108,15 @@ class MockMicrosoftConnectorClient:
         *,
         operation: str | None = None,
         connection_id: str | None = None,
+        application: str | None = None,
+        service: ServiceName | None = None,
+        api_family: ApiFamily | None = None,
+        risk_level: RiskLevel | None = None,
+        required_scopes: list[str] | None = None,
         params: dict[str, Any] | None = None,
         body: dict[str, Any] | None = None,
         context: MicrosoftInvokeContext | dict[str, Any] | None = None,
+        confirmation: MicrosoftConfirmationInput | dict[str, Any] | None = None,
         confirmation_id: str | None = None,
         payload_hash: str | None = None,
     ) -> MicrosoftInvokeResponse:
@@ -118,9 +128,15 @@ class MockMicrosoftConnectorClient:
                 connection_id=connection_id
                 if connection_id is not None
                 else (None if request is not None else self.connection_id),
+                application=application,
+                service=service,
+                api_family=api_family,
+                risk_level=risk_level,
+                required_scopes=required_scopes,
                 params=params,
                 body=body,
                 context=self._merged_context(context) if request is None else context,
+                confirmation=confirmation,
                 confirmation_id=confirmation_id,
                 payload_hash=payload_hash,
             ).to_invoke_request()
@@ -153,7 +169,7 @@ class MockMicrosoftConnectorClient:
     async def create_confirmation(
         self,
         operation: str,
-        risk_level: str,
+        risk_level: RiskLevel,
         payload_hash: str,
         *,
         preview: dict[str, Any] | None = None,

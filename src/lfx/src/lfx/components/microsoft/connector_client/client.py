@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import httpx
 from pydantic import ValidationError
 
 from lfx.components.microsoft._shared.errors import CONFIRMATION_REQUIRED
 from lfx.components.microsoft._shared.schemas import (
+    MicrosoftConfirmationInput,
     MicrosoftConnectionStatusResponse,
     MicrosoftInvokeContext,
     MicrosoftInvokeRequest,
@@ -27,6 +28,10 @@ from lfx.components.microsoft.connector_client.models import (
     MicrosoftConfirmationResponse,
     MicrosoftInvokeArguments,
 )
+
+if TYPE_CHECKING:
+    from lfx.components.microsoft._shared.api_family import ApiFamily, ServiceName
+    from lfx.components.microsoft._shared.risk import RiskLevel
 
 CONNECTOR_API_KEY_HEADER = "X-Langflow-Microsoft-Connector-Key"
 CONNECTOR_USER_ID_HEADER = "X-Langflow-Microsoft-User-Id"
@@ -117,9 +122,15 @@ class MicrosoftConnectorClient:
         *,
         operation: str | None = None,
         connection_id: str | None = None,
+        application: str | None = None,
+        service: ServiceName | None = None,
+        api_family: ApiFamily | None = None,
+        risk_level: RiskLevel | None = None,
+        required_scopes: list[str] | None = None,
         params: dict[str, Any] | None = None,
         body: dict[str, Any] | None = None,
         context: MicrosoftInvokeContext | dict[str, Any] | None = None,
+        confirmation: MicrosoftConfirmationInput | dict[str, Any] | None = None,
         confirmation_id: str | None = None,
         payload_hash: str | None = None,
     ) -> MicrosoftInvokeResponse:
@@ -130,9 +141,15 @@ class MicrosoftConnectorClient:
             connection_id=connection_id
             if connection_id is not None
             else (None if request is not None else self.connection_id),
+            application=application,
+            service=service,
+            api_family=api_family,
+            risk_level=risk_level,
+            required_scopes=required_scopes,
             params=params,
             body=body,
             context=self._merged_context(context) if request is None else context,
+            confirmation=confirmation,
             confirmation_id=confirmation_id,
             payload_hash=payload_hash,
         ).to_invoke_request()
@@ -145,7 +162,7 @@ class MicrosoftConnectorClient:
     async def create_confirmation(
         self,
         operation: str,
-        risk_level: str,
+        risk_level: RiskLevel,
         payload_hash: str,
         *,
         preview: dict[str, Any] | None = None,
@@ -252,7 +269,8 @@ class MicrosoftConnectorClient:
         envelope = payload if isinstance(payload, dict) else {}
         detail = envelope.get("detail", envelope)
         detail = detail if isinstance(detail, dict) else {}
-        error = envelope.get("error") if isinstance(envelope.get("error"), dict) else detail
+        error_value = envelope.get("error")
+        error: dict[str, Any] = error_value if isinstance(error_value, dict) else detail
         error_code = error.get("code") or f"HTTP_{status_code}"
         message = error.get("message") or "Microsoft connector request failed."
         exception_type = ConnectorAuthError if status_code in {401, 403} else ConnectorOperationError
