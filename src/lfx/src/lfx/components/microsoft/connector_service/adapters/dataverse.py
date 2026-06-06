@@ -198,8 +198,8 @@ class DataverseAdapter(BaseMicrosoftAdapter):
             metadata_value = connection_metadata.get("environment_url")
             trusted_environment_url = metadata_value if isinstance(metadata_value, str) else None
         if trusted_environment_url is None:
-            msg = "Dataverse environment URL is missing from trusted connection metadata."
-            raise MicrosoftAdapterError(msg, code=MicrosoftErrorCode.INVALID_INPUT)
+            self._environment_url = None
+            return
 
         try:
             normalized_url = normalize_environment_url(trusted_environment_url)
@@ -223,6 +223,9 @@ class DataverseAdapter(BaseMicrosoftAdapter):
         operation = _DATAVERSE_OPERATIONS.get(operation_spec.operation)
         if operation is None:
             raise MicrosoftAdapterError.operation_not_implemented(operation_spec.operation)
+        if self._environment_url is None:
+            msg = "Dataverse environment URL is missing from trusted connection metadata."
+            raise MicrosoftAdapterError(msg, code=MicrosoftErrorCode.INVALID_INPUT)
 
         dataverse_request = operation.build_request(invoke_request.payload)
         response = await self._send(operation_spec.operation, dataverse_request, access_token)

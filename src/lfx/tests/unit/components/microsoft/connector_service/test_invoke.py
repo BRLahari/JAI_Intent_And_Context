@@ -84,6 +84,15 @@ class RateLimitedAdapter:
         raise MicrosoftRateLimitError(message)
 
 
+class DirectAdapter:
+    def __init__(self) -> None:
+        self.access_token: str | None = None
+
+    async def execute(self, _operation: Any, _request: Any, access_token: str) -> dict[str, Any]:
+        self.access_token = access_token
+        return {"messages": [{"id": "message-1"}], "metadata": {"access_token": access_token}}
+
+
 @pytest.fixture(autouse=True)
 def reset_injections(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.delenv("LANGFLOW_MICROSOFT_DESTRUCTIVE_OPERATIONS_ENABLED", raising=False)
@@ -182,24 +191,76 @@ async def test_invoke_blocks_destructive_operation_even_with_confirmation_when_p
     assert repository.confirmations == {}
 
 
-async def test_invoke_maps_unknown_adapter_and_rate_limit_errors_and_marks_audit_failed() -> None:
+async def test_invoke_uses_mock_factory_fallback_without_access_token(monkeypatch: pytest.MonkeyPatch) -> None:
     repository = FakeRepository(scopes=["Mail.Read"])
     configure_repository_factory(lambda: repository)  # type: ignore[arg-type]
+    adapter = DirectAdapter()
 
-    unknown_response = await invoke_microsoft_operation(
+    async def unexpected_refresh(_connection_id: str) -> str:
+        pytest.fail("mock mode must not refresh an access token")
+
+    monkeypatch.setattr("lfx.components.microsoft.connector_service.invoke.refresh_access_token", unexpected_refresh)
+    monkeypatch.setattr(
+        "lfx.components.microsoft.connector_service.invoke.get_adapter", lambda *_args, **_kwargs: adapter
+    )
+
+    response = await invoke_microsoft_operation(
         MicrosoftInvokeRequest(operation="graph.mail.messages.list", connection_id="conn-1")
     )
-    assert unknown_response.error is not None
-    assert unknown_response.error.code == MicrosoftErrorCode.OPERATION_NOT_IMPLEMENTED.value
-    assert repository.audits["audit-1"].status == "failed"
 
+    assert response.success is True
+    assert adapter.access_token == ""
+    assert repository.audits["audit-1"].status == "success"
+
+
+async def test_invoke_live_factory_refreshes_token_after_audit_and_redacts_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    repository = FakeRepository(scopes=["Mail.Read"])
+    configure_repository_factory(lambda: repository)  # type: ignore[arg-type]
+    adapter = DirectAdapter()
+    access_token = "secret-live-access-token"  # noqa: S105
+
+    async def refresh_access_token(_connection_id: str) -> str:
+        assert repository.audits["audit-1"].status == "started"
+        return access_token
+
+    monkeypatch.setattr(
+        "lfx.components.microsoft.connector_service.invoke.MicrosoftConnectorSettings",
+        lambda: SimpleNamespace(
+            connector_mode="live",
+            destructive_operations_enabled=False,
+            allowed_tenants=(),
+            blocked_tenants=(),
+        ),
+    )
+    monkeypatch.setattr("lfx.components.microsoft.connector_service.invoke.refresh_access_token", refresh_access_token)
+    monkeypatch.setattr(
+        "lfx.components.microsoft.connector_service.invoke.get_adapter", lambda *_args, **_kwargs: adapter
+    )
+
+    response = await invoke_microsoft_operation(
+        MicrosoftInvokeRequest(operation="graph.mail.messages.list", connection_id="conn-1")
+    )
+
+    assert adapter.access_token == access_token
+    assert access_token not in response.model_dump_json()
+    assert response.result == {"messages": [{"id": "message-1"}], "metadata": {"access_token": "[REDACTED]"}}
+    assert access_token not in json.dumps(vars(repository.audits["audit-1"]))
+
+
+async def test_invoke_maps_injected_rate_limit_error_and_marks_audit_failed() -> None:
+    repository = FakeRepository(scopes=["Mail.Read"])
+    configure_repository_factory(lambda: repository)  # type: ignore[arg-type]
     registry = MicrosoftAdapterRegistry()
     registry.register("graph.mail.messages.list", RateLimitedAdapter())
     configure_adapter_registry(registry)
+
     limited_response = await invoke_microsoft_operation(
         MicrosoftInvokeRequest(operation="graph.mail.messages.list", connection_id="conn-1")
     )
+
     assert limited_response.error is not None
     assert limited_response.error.code == MicrosoftErrorCode.RATE_LIMITED.value
     assert "must-not-leak" not in limited_response.model_dump_json()
-    assert repository.audits["audit-2"].status == "failed"
+    assert repository.audits["audit-1"].status == "failed"

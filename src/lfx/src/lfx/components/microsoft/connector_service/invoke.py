@@ -21,11 +21,13 @@ from lfx.components.microsoft._shared.schemas import (
 )
 from lfx.components.microsoft.connector_service.adapters import (
     MicrosoftRateLimitError,
+    get_adapter,
     get_configured_adapter_registry,
 )
 from lfx.components.microsoft.connector_service.oauth import (
     configure_repository_factory,
     get_configured_repository,
+    refresh_access_token,
     reset_repository_factory,
 )
 from lfx.components.microsoft.connector_service.registry import operations
@@ -98,9 +100,19 @@ async def invoke_microsoft_operation(request: MicrosoftInvokeRequest) -> Microso
         audit_id = str(_get_attr(audit, "audit_id"))
 
         try:
-            result = await get_configured_adapter_registry().execute(
-                operation=spec, request=request, connection=connection
-            )
+            registry = get_configured_adapter_registry()
+            if registry.is_registered(spec.operation):
+                result = await registry.execute(operation=spec, request=request, connection=connection)
+            else:
+                adapter = get_adapter(
+                    spec.service,
+                    settings.connector_mode,
+                    connection_metadata=_connection_metadata(connection),
+                )
+                access_token = (
+                    "" if settings.connector_mode == "mock" else await refresh_access_token(request.connection_id)
+                )
+                result = await adapter.execute(spec, request, access_token)
             normalized_result = _normalize_result(result)
         except MicrosoftConnectorError as exc:
             await repository.mark_audit_failure(
@@ -321,6 +333,13 @@ def _get_attr(value: Any, name: str, default: Any = None) -> Any:
     if isinstance(value, Mapping):
         return value.get(name, default)
     return getattr(value, name, default)
+
+
+def _connection_metadata(connection: Any) -> Mapping[str, Any]:
+    metadata = _get_attr(connection, "metadata_")
+    if not isinstance(metadata, Mapping):
+        metadata = _get_attr(connection, "metadata", {})
+    return metadata if isinstance(metadata, Mapping) else {}
 
 
 def _enum_value(value: Any) -> Any:
