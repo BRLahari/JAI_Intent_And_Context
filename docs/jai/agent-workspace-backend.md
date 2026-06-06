@@ -726,6 +726,12 @@ Phase 5 backend coverage includes tests for:
 
 Phase 6 keeps the Agent Workspace API under `/api/v1/workspace`. Run-scoped memory and ops endpoints first verify that the workspace run belongs to a flow owned by the current user and that the run was created by the current user. Endpoints that also address a memory entry join the entry back to the verified run before mutating it. Foreign resources must not disclose existence: foreign runs, entries attached to another run, entries on a foreign flow, and entries owned by another user return `404 Run not found` or an equivalent non-leaking not-found response.
 
+### Run soft cancel
+
+`POST /api/v1/workspace/runs/{run_id}/cancel` provides the backend entry point for the Agent Workspace Stop control on persisted active runs. The operation is intentionally a soft cancel: it persists the run as `FAILED`, sets `failed_at`, stores only safe cancellation metadata (`cancelled`, `cancelled_at`, optional `cancel_reason`, and `cancelled_by`), and appends a `run.failed` event with `payload.cancelled === true` for existing stream compatibility. The endpoint does not claim to terminate an execution worker or background job unless a future implementation wires in a tested task/job cancellation handle.
+
+The cancel route uses the same owned-run access verification as other run mutations. Missing runs, foreign-flow runs, and runs created by another user return `404 Run not found`; terminal `COMPLETED` or `FAILED` runs return `409 Conflict`. The response metadata is narrower than raw run metadata and must not expose unrelated metadata, secrets, credentials, prompts, hidden reasoning, or raw tool payloads.
+
 ### Memory ledger
 
 `GET /api/v1/workspace/runs/{run_id}/memory`
