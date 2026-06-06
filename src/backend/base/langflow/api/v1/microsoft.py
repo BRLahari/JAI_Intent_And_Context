@@ -366,7 +366,7 @@ async def create_microsoft_confirmation(
     current_user: CurrentActiveUser,
 ) -> MicrosoftConfirmationResponse:
     _ensure_connector_enabled()
-    del current_user
+    await _require_connection_owner(payload.connection_id, session, current_user)
     try:
         confirmation = await create_confirmation(
             payload.connection_id,
@@ -391,11 +391,12 @@ async def approve_microsoft_confirmation(
 ) -> MicrosoftConfirmationResponse:
     _ensure_connector_enabled()
     del payload
+    confirmation = await _get_owned_confirmation(confirmation_id, session, current_user)
     try:
-        confirmation = await approve_confirmation(confirmation_id, current_user=current_user, session=session)
+        approved = await approve_confirmation(confirmation.confirmation_id, current_user=current_user, session=session)
     except ConfirmationError as exc:
         raise _http_error_from_confirmation_error(exc) from exc
-    return _confirmation_response(confirmation)
+    return _confirmation_response(approved)
 
 
 @router.get("/confirmations/{confirmation_id}", response_model=MicrosoftConfirmationResponse)
@@ -405,10 +406,7 @@ async def get_microsoft_confirmation(
     current_user: CurrentActiveUser,
 ) -> MicrosoftConfirmationResponse:
     _ensure_connector_enabled()
-    del current_user
-    confirmation = await get_confirmation(confirmation_id, session=session)
-    if confirmation is None:
-        raise _confirmation_required_error()
+    confirmation = await _get_owned_confirmation(confirmation_id, session, current_user)
     return _confirmation_response(confirmation)
 
 
@@ -704,7 +702,12 @@ async def _get_owned_confirmation(confirmation_id: str, session: Any, actor: Any
     confirmation = await get_confirmation(confirmation_id, session=session)
     if confirmation is None:
         raise _confirmation_required_error()
-    await _require_connection_owner(confirmation.connection_id, session, actor)
+    try:
+        await _require_connection_owner(confirmation.connection_id, session, actor)
+    except HTTPException as exc:
+        if exc.status_code == status.HTTP_404_NOT_FOUND:
+            raise _confirmation_required_error() from exc
+        raise
     return confirmation
 
 
