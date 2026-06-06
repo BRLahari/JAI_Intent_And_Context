@@ -1597,7 +1597,13 @@ class WorkspaceRunService:
         run_id: UUID,
         payload: WorkspaceRunCancelRequest,
     ) -> WorkspaceRunCancelResponse:
-        """Soft-cancel an owned workspace run without guaranteeing the execution worker/task is stopped."""
+        """Soft-cancel an owned workspace run without guaranteeing the execution worker/task is stopped.
+
+        The persisted run is marked as failed and a ``run.failed`` event is appended
+        for stream compatibility. This method does not hold or invoke an execution
+        worker/task cancellation handle, so callers must treat it as a persisted
+        run-state transition rather than proof that background execution stopped.
+        """
         run = await WorkspaceRunService.verify_owned_run_access(session, current_user, run_id)
         if run.status in _TERMINAL_RUN_STATUSES:
             raise HTTPException(status_code=409, detail="Run is already terminal")

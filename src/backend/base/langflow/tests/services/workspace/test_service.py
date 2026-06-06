@@ -1591,7 +1591,7 @@ async def test_cancel_run_marks_active_run_failed_with_cancel_metadata_and_event
     assert response.cancelled is True
     assert response.status == WorkspaceRunStatus.FAILED
     assert response.event_id == event.id
-    assert response.metadata == {
+    assert response.metadata_ == {
         "cancelled": True,
         "cancelled_at": refreshed.metadata_json["cancelled_at"],
         "cancel_reason": "User stopped it",
@@ -1616,7 +1616,7 @@ async def test_cancel_run_omits_blank_cancel_reason(db: AsyncSession, user: User
     assert refreshed is not None
     assert refreshed.metadata_json is not None
     assert "cancel_reason" not in refreshed.metadata_json
-    assert "cancel_reason" not in response.metadata
+    assert "cancel_reason" not in response.metadata_
 
 
 @pytest.mark.asyncio

@@ -185,7 +185,7 @@ Deleting Default Session keeps the stable Default Session row locally in both mo
 ### RunHeader action availability
 - `RunHeader` actions are available only when the selected sidebar item is backed by a persisted workspace run (`runId` exists and the session is not a local shell). Local prompt-ready shells do not expose Branch, Export, or More-menu mutations because there is no run-scoped backend resource to mutate or export yet.
 - While the selected persisted run detail is loading, or while Branch, Export, or PATCH mutations are in flight, the header action buttons are disabled to prevent overlapping run-scoped mutations.
-- The Branch action calls `POST /api/v1/workspace/runs/{run_id}/branch`; Export calls `GET /api/v1/workspace/runs/{run_id}/export`; More-menu edits call `PATCH /api/v1/workspace/runs/{run_id}`.
+- The Branch action calls `POST /api/v1/workspace/runs/{run_id}/branch`; Stop calls `POST /api/v1/workspace/runs/{run_id}/cancel`; Export calls `GET /api/v1/workspace/runs/{run_id}/export`; More-menu edits call `PATCH /api/v1/workspace/runs/{run_id}`.
 
 ### Unwanted bar root cause and fix
 - The visual noise came from stacked header/tabs density and spacing, not a separate functional row.
@@ -231,7 +231,7 @@ Deleting Default Session keeps the stable Default Session row locally in both mo
 
 | Group | Canonical event names | High-level effect |
 | --- | --- | --- |
-| Run status/stage | `run.created`, `run.status.updated`, `run.stage.updated`, `run.completed`, `run.failed` | Refetch run detail. Status-bearing events also update `workspaceRunsById[runId].status` and the matching sidebar session status; terminal shorthand events map to `COMPLETED` or `FAILED` when no explicit status is present. |
+| Run status/stage | `run.created`, `run.status.updated`, `run.stage.updated`, `run.completed`, `run.failed` | Refetch run detail. Status-bearing events also update `workspaceRunsById[runId].status` and the matching sidebar session status; terminal shorthand events map to `COMPLETED` or `FAILED` when no explicit status is present. Soft-cancel uses `run.failed` with `payload.cancelled === true`, so reducers do not need a separate `run.cancelled` event. |
 | Messages | `message.created` | Append a complete streamed message to the run message query cache when the payload includes the full display message shape, then invalidate/refetch the run message list so the persisted transcript remains authoritative. |
 | Trace | `trace.event.created` | Append a deduplicated display-safe trace event to `workspaceRunsById[runId].traceEvents`, then invalidate/refetch trace detail and trace summary queries. This updates trace content only; it does not collapse, expand, or resize the trace console. |
 | Guardrails | `guardrail.check.updated` | Invalidate/refetch guardrail query data and run detail so guardrail summaries, checks, and any top-bar/header display derived from run detail stay current. |
@@ -639,6 +639,56 @@ The frontend Branch action currently sends a generated title (`Branch of {source
 - `404 Not Found`: returned when the source run does not exist or is not authorized for the current user.
 - `422 Unprocessable Entity`: returned by FastAPI/Pydantic path/body validation.
 
+#### `POST /api/v1/workspace/runs/{run_id}/cancel`
+
+Soft-cancels one persisted active workspace run owned by the current active user. This endpoint is a persisted run-state transition for the TopBar/RunHeader Stop control: it marks the run as failed, records safe cancellation metadata, and appends a `run.failed` workspace event with `payload.cancelled === true`. It does **not** guarantee that an already-running execution worker or background task has been killed.
+
+**Request**
+
+- Authentication: required; caller must resolve through the current active user dependency.
+- Path parameters:
+  - `run_id: UUID` — persisted workspace run identifier. The run must belong to a flow owned by the current user and must have been created by the current user.
+- Body:
+
+```ts
+type WorkspaceRunCancelRequest = {
+  reason?: string | null; // optional, max 10,000 chars; blank strings are ignored
+};
+```
+
+**Success behavior**
+
+- Active `PENDING`, `RUNNING`, and `BLOCKED` runs are stored as `FAILED` because the workspace contract does not currently expose a `CANCELLED` status enum.
+- `failedAt` and `updatedAt` are set to the cancel timestamp.
+- Run metadata receives only the safe cancellation keys `cancelled`, `cancelled_at`, `cancel_reason` when provided, and `cancelled_by`.
+- A `run.failed` event is appended with `run_id`, `status: "FAILED"`, `cancelled: true`, and the safe cancellation metadata. Existing stream reducers handle this event as a terminal failed status update.
+
+**Response**
+
+```ts
+type WorkspaceRunCancelResponse = {
+  cancelled: true;
+  eventId: string; // UUID of the appended workspace event
+  status: "FAILED";
+  metadata: {
+    cancelled: true;
+    cancelled_at: string; // ISO datetime
+    cancel_reason?: string;
+    cancelled_by: string; // UUID
+  };
+  run?: WorkspaceRunSummary | null;
+};
+```
+
+The response metadata is intentionally narrower than raw run metadata and must not expose secrets, prompts, hidden reasoning, credentials, raw tool payloads, or unrelated stored metadata keys.
+
+**Responses**
+
+- `200 OK`: returns `WorkspaceRunCancelResponse`.
+- `404 Not Found`: returned when the run does not exist, belongs to a foreign flow, or belongs to an owned flow but was created by another user. These cases intentionally share the missing-run response to avoid cross-user existence leaks.
+- `409 Conflict`: returned when the run is already terminal (`COMPLETED` or `FAILED`).
+- `422 Unprocessable Entity`: returned by FastAPI/Pydantic path/body validation.
+
 #### `GET /api/v1/workspace/runs/{run_id}/export`
 
 **RunMainPanel export action child-page equivalent:** `RunMainPanel` exposes `onExportRun` and passes export loading state down to `RunHeader`; export orchestration and browser download creation stay in `AgentWorkspacePage`, not in presentational header code.
@@ -717,7 +767,7 @@ The patch response preserves the sensitive-data boundary: it does not expose raw
 **RunHeader child-page equivalent: actions and More-menu behavior**
 
 - `RunHeader` is presentational: it receives `onBranchRun`, `onExportRun`, `onOpenRunMenu`, `isBranchingRun`, `isExportingRun`, `isUpdatingRun`, and `actionsDisabled` from `RunMainPanel`/`AgentWorkspacePage`, and it does not import or call API hooks.
-- Branch, Export, and More buttons have explicit accessible labels and are disabled while another run action is pending so duplicate branch/export/update requests cannot be started from the header.
+- Branch, Stop, Export, and More buttons have explicit accessible labels and are disabled while another run action is pending so duplicate branch/cancel/export/update requests cannot be started from the header.
 - The More menu is available only for the selected persisted run. Opening it seeds draft state from the selected run title, `display.pinned`, and `display.scopeLocked`.
 - Saving the menu renames the run title through `PATCH /api/v1/workspace/runs/{run_id}` with `title`, `pinned`, and `scopeLocked`. Pin/unpin and scope lock/unlock controls call the same patch route immediately with the toggled flag plus the current title and companion flag.
 - The UI applies an optimistic update to the selected run detail and both in-memory sidebar session lists before awaiting the backend response. The optimistic update changes the visible title and selected run display flags (`pinned`, `scopeLocked`) without altering immutable run identity, status, tenant, scope, timestamps, or session ids.

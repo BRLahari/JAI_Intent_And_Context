@@ -303,10 +303,10 @@ class WorkspaceRunCancelResponse(WorkspaceReadSchema):
     cancelled: bool = True
     event_id: uuid.UUID
     status: WorkspaceRunStatus
-    metadata: dict[str, Any] = Field(default_factory=dict)
+    metadata_: dict[str, Any] = Field(default_factory=dict, alias="metadata")
     run: WorkspaceRunSummary | None = None
 
-    @field_validator("metadata")
+    @field_validator("metadata_")
     @classmethod
     def filter_public_metadata(cls, value: dict[str, Any]) -> dict[str, Any]:
         return {key: value[key] for key in _WORKSPACE_RUN_CANCEL_METADATA_KEYS if key in value}
@@ -496,8 +496,10 @@ class WorkspaceSessionRenameRequest(WorkspaceWriteSchema):
 
     title: str = Field(min_length=1, max_length=255)
 
+
 MAX_SESSION_ID_LENGTH = 255
 SESSION_ID_PATTERN = re.compile(r"^[A-Za-z0-9_.:-]+$")
+
 
 class WorkspaceRunCreate(WorkspaceWriteSchema):
     title: str = Field(default="Untitled run", min_length=1, max_length=255)
