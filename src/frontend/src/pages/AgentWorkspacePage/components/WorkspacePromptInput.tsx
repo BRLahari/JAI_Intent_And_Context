@@ -48,6 +48,9 @@ export type WorkspacePromptInputProps = {
   onAttach?: () => void;
   onSelectEvidenceScope?: () => void;
   onSelectAgent?: () => void;
+  isLoading?: boolean;
+  isSubmittingPrompt?: boolean;
+  allowInitialRunCreation?: boolean;
 };
 
 export function WorkspacePromptInput({
@@ -64,14 +67,20 @@ export function WorkspacePromptInput({
   onAttach,
   onSelectEvidenceScope,
   onSelectAgent,
+  isLoading = false,
+  isSubmittingPrompt = false,
+  allowInitialRunCreation = false,
 }: WorkspacePromptInputProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const { mutate: uploadWorkspaceRunAttachment } =
-    usePostWorkspaceRunAttachment();
+  const {
+    mutate: uploadWorkspaceRunAttachment,
+    isPending: isAttachmentMutationPending = false,
+  } = usePostWorkspaceRunAttachment();
   const [prompt, setPrompt] = useState("");
   const [pendingFiles, setPendingFiles] = useState<WorkspacePromptFileChip[]>(
     [],
   );
+  const [uploadInFlightCount, setUploadInFlightCount] = useState(0);
 
   const defaultEvidenceScopeId = useMemo(() => {
     const runEvidenceScope = run?.evidence?.warehouse;
@@ -97,9 +106,23 @@ export function WorkspacePromptInput({
   const { data: evidenceScopesData, isLoading: isLoadingEvidenceScopes } =
     useGetWorkspaceEvidenceScopes({ flowId, tenantId });
   const resolvedRunId = runIdProp ?? run?.id;
+  const trimmedPrompt = prompt.trim();
+  const isPromptEmpty = trimmedPrompt.length === 0;
+  const hasPersistedRunId = Boolean(run?.id);
+  const canCreateInitialPersistedRun = allowInitialRunCreation && !run?.id;
+  const isUploadInFlight =
+    isAttachmentMutationPending || uploadInFlightCount > 0;
+  const isSubmitInFlight = isSubmittingPrompt;
+  const isComposerLoading = isLoading;
+  const isSendDisabled =
+    isPromptEmpty ||
+    isComposerLoading ||
+    isSubmitInFlight ||
+    isUploadInFlight ||
+    (!hasPersistedRunId && !canCreateInitialPersistedRun);
   const isAttachDisabled = !resolvedRunId;
   const attachUnavailableTitle =
-    "Attachments are enabled after the first prompt creates a run.";
+    "Attachments are enabled after this session has a persisted workspace run.";
   const attachButtonTitle = isAttachDisabled
     ? attachUnavailableTitle
     : "Attach files to this workspace run";
@@ -153,15 +176,18 @@ export function WorkspacePromptInput({
   const handleSubmit = async (event?: FormEvent) => {
     event?.preventDefault();
 
+    if (isSendDisabled) {
+      return;
+    }
+
     const evidenceScopeId = isUuidEvidenceScopeId(selectedEvidenceScopeId)
       ? selectedEvidenceScopeId
       : undefined;
     const payload: WorkspacePromptSubmitPayload = {
       text: prompt,
       files: pendingFiles.map((file) => file.id),
-      // TODO: expand the backend create-run schema to accept evidenceScopeId,
-      // agentName, and attachment ids so first-run prompts can persist the
-      // same structured composer state that follow-up run messages already send.
+      // Follow-up workspace messages preserve the selected composer context in
+      // the backend message payload.
       ...(evidenceScopeId ? { evidenceScopeId } : {}),
       agentName: selectedAgentName,
     };
@@ -218,6 +244,10 @@ export function WorkspacePromptInput({
       return;
     }
 
+    setUploadInFlightCount(
+      (currentCount) => currentCount + selectedFiles.length,
+    );
+
     for (const file of selectedFiles) {
       const evidenceScopeId = isUuidEvidenceScopeId(selectedEvidenceScopeId)
         ? selectedEvidenceScopeId
@@ -242,6 +272,11 @@ export function WorkspacePromptInput({
                 status: "uploaded" as const,
               },
             ]);
+          },
+          onSettled: () => {
+            setUploadInFlightCount((currentCount) =>
+              Math.max(0, currentCount - 1),
+            );
           },
         },
       );
@@ -477,8 +512,9 @@ export function WorkspacePromptInput({
             <div className="flex shrink-0 items-center gap-3">
               <span>⌘↵ to send</span>
               <button
-                className="rounded px-3 py-1.5 text-[12px]"
+                className="rounded px-3 py-1.5 text-[12px] disabled:cursor-not-allowed disabled:opacity-60"
                 data-testid="workspace-prompt-send"
+                disabled={isSendDisabled}
                 style={{ backgroundColor: theme.primary, color: theme.surface }}
                 type="submit"
               >

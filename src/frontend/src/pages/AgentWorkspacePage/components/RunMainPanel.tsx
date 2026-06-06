@@ -81,6 +81,7 @@ type RunMainPanelProps = {
   isExportingRun?: boolean;
   isUpdatingRun?: boolean;
   actionsDisabled?: boolean;
+  isSubmittingPrompt?: boolean;
   onSubmitPrompt?: (
     payload: WorkspacePromptSubmitPayload,
   ) => boolean | Promise<boolean>;
@@ -142,6 +143,7 @@ export function RunMainPanel({
   isExportingRun = false,
   isUpdatingRun = false,
   actionsDisabled = false,
+  isSubmittingPrompt = false,
   onSubmitPrompt,
   traceHeight = DEFAULT_TRACE_HEIGHT,
   onTraceHeightChange,
@@ -246,6 +248,9 @@ export function RunMainPanel({
             run={run}
             runId={runId}
             theme={theme}
+            isLoading={isLoadingRun}
+            isSubmittingPrompt={isSubmittingPrompt}
+            allowInitialRunCreation
             onSubmitPrompt={onSubmitPrompt}
           />
         </div>
@@ -356,6 +361,8 @@ export function RunMainPanel({
           run={run}
           runId={runId}
           theme={theme}
+          isLoading={isLoadingRun}
+          isSubmittingPrompt={isSubmittingPrompt}
           onSubmitPrompt={onSubmitPrompt}
         />
       </div>

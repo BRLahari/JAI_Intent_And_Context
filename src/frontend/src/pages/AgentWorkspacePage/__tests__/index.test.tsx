@@ -17,6 +17,8 @@ const mockGetFlow = jest.fn();
 const mockCreateOwnerPrivateWorkspaceRun = jest.fn();
 const mockCreateSharedWorkspaceRun = jest.fn();
 const mockSendWorkspaceRunMessage = jest.fn();
+let mockIsCreatingSharedWorkspaceRun = false;
+let mockIsSendingWorkspaceRunMessage = false;
 const mockBranchWorkspaceRun = jest.fn();
 const mockExportWorkspaceRun = jest.fn();
 const mockPatchWorkspaceRun = jest.fn();
@@ -51,6 +53,7 @@ const mockUsePostCreateOwnerPrivateWorkspaceRun: jest.Mock = jest.fn(() => ({
 }));
 const mockUsePostCreateSharedWorkspaceRun: jest.Mock = jest.fn(() => ({
   mutateAsync: mockCreateSharedWorkspaceRun,
+  isPending: mockIsCreatingSharedWorkspaceRun,
 }));
 const mockUseGetSharedWorkspaceSessions: jest.Mock = jest.fn(() => ({
   refetch: mockGetSharedWorkspaceSessions,
@@ -237,6 +240,7 @@ jest.mock("@/controllers/API/queries/workspace", () => ({
     mockUsePostCreateSharedWorkspaceRun(options),
   usePostWorkspaceRunMessage: () => ({
     mutateAsync: mockSendWorkspaceRunMessage,
+    isPending: mockIsSendingWorkspaceRunMessage,
   }),
   usePostWorkspaceRunBranch: () => ({
     mutateAsync: mockBranchWorkspaceRun,
@@ -560,6 +564,8 @@ describe("AgentWorkspacePage", () => {
     jest.clearAllMocks();
     installMockEventSource();
     mockSharedWorkspaceSessionsQueryState = {};
+    mockIsCreatingSharedWorkspaceRun = false;
+    mockIsSendingWorkspaceRunMessage = false;
     mockRouteParams = { id: "flow-1" };
     mockGetCookie.mockReturnValue("existing-client-id");
     mockGetFlow.mockResolvedValue(publicFlow);
@@ -575,6 +581,7 @@ describe("AgentWorkspacePage", () => {
         sizeBytes: payload.file.size,
         createdAt: "2026-01-03T12:00:00Z",
       });
+      options?.onSettled?.();
     });
     mockCreateOwnerPrivateWorkspaceRun.mockImplementation(() => {
       throw new Error(
@@ -2893,6 +2900,64 @@ describe("AgentWorkspacePage", () => {
         "run-created-1",
       );
     });
+  });
+
+  it("disables local initial prompt submission while create-run is pending", async () => {
+    mockIsCreatingSharedWorkspaceRun = true;
+
+    render(<AgentWorkspacePage />);
+
+    await findSessionButton("Default Session");
+    const textarea = screen.getByRole("textbox", {
+      name: "Continue run prompt",
+    });
+    const sendButton = screen.getByTestId("workspace-prompt-send");
+
+    fireEvent.change(textarea, { target: { value: "Start while pending" } });
+
+    expect(sendButton).toBeDisabled();
+    fireEvent.click(sendButton);
+    fireEvent.keyDown(textarea, { key: "Enter", ctrlKey: true });
+
+    expect(mockCreateSharedWorkspaceRun).not.toHaveBeenCalled();
+  });
+
+  it("disables persisted run message submission while a message is pending", async () => {
+    mockIsSendingWorkspaceRunMessage = true;
+    mockGetSharedWorkspaceSessions.mockResolvedValue({
+      data: {
+        items: [
+          buildSharedSession("persisted-1", "Persisted shared session", {
+            runId: "run-persisted-1",
+            isLocalShell: false,
+          }),
+        ],
+        nextCursor: null,
+      },
+    });
+
+    render(<AgentWorkspacePage />);
+
+    const persistedSession = await findSessionButton(
+      "Persisted shared session",
+    );
+    fireEvent.click(persistedSession);
+
+    await screen.findByTestId("workspace-run-detail");
+    const textarea = screen.getByRole("textbox", {
+      name: "Continue run prompt",
+    });
+    const sendButton = screen.getByTestId("workspace-prompt-send");
+
+    fireEvent.change(textarea, {
+      target: { value: "Follow up while pending" },
+    });
+
+    expect(sendButton).toBeDisabled();
+    fireEvent.click(sendButton);
+    fireEvent.keyDown(textarea, { key: "Enter", metaKey: true });
+
+    expect(mockSendWorkspaceRunMessage).not.toHaveBeenCalled();
   });
 
   it("continues an already-bound session without creating a duplicate workspace run", async () => {
