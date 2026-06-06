@@ -2968,7 +2968,7 @@ export default function AgentWorkspacePage() {
             isRefreshDisabled={isTopBarRefreshDisabled}
             isRefreshing={isTopBarRefreshLoading}
             onToggleLock={handleTopBarToggleScopeLock}
-            isLockDisabled={isTopBarScopeLockDisabled}
+            isScopeLockDisabled={isTopBarScopeLockDisabled}
             onOpenApprovals={handleTopBarOpenApprovals}
             isApprovalsDisabled={isTopBarApprovalsDisabled}
             approvalPendingCount={workspaceRunForChrome.approval.pendingCount}
