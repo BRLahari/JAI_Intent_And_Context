@@ -2194,6 +2194,7 @@ export default function AgentWorkspacePage() {
     return pendingPromotionSessionIdsRef.current.has(selectedSession.id);
   }, [selectedSession]);
 
+  // TopBar Run and composer Send intentionally call the same prompt execution path.
   const promptComposer = useWorkspacePromptComposer({
     defaults: {
       evidenceScopeId: selectedEvidenceScopeIdForPrompt,
