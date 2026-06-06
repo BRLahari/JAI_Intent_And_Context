@@ -31,6 +31,10 @@ from lfx.components.microsoft.connector_service.repositories import (
 from lfx.components.microsoft.connector_service.security import (
     CORRELATION_ID_HEADER,
     INTERNAL_API_KEY_HEADER,
+    JAI_COMPONENT_HEADER,
+    JAI_FLOW_ID_HEADER,
+    JAI_SESSION_ID_HEADER,
+    JAI_TOOL_HEADER,
     REQUEST_ID_HEADER,
     TENANT_ID_HEADER,
     USER_ID_HEADER,
@@ -44,6 +48,10 @@ from lfx.components.microsoft.connector_service.tenant_policy import is_tenant_a
 __all__ = [
     "CORRELATION_ID_HEADER",
     "INTERNAL_API_KEY_HEADER",
+    "JAI_COMPONENT_HEADER",
+    "JAI_FLOW_ID_HEADER",
+    "JAI_SESSION_ID_HEADER",
+    "JAI_TOOL_HEADER",
     "REQUEST_ID_HEADER",
     "TENANT_ID_HEADER",
     "USER_ID_HEADER",

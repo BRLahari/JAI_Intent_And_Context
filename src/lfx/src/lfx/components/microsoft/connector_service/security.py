@@ -21,11 +21,19 @@ TENANT_ID_HEADER = "X-Langflow-Microsoft-Tenant-Id"
 USER_ID_HEADER = "X-Langflow-Microsoft-User-Id"
 CORRELATION_ID_HEADER = "X-Langflow-Correlation-Id"
 REQUEST_ID_HEADER = "X-Request-Id"
+JAI_FLOW_ID_HEADER = "X-JAI-Flow-Id"
+JAI_SESSION_ID_HEADER = "X-JAI-Session-Id"
+JAI_COMPONENT_HEADER = "X-JAI-Component"
+JAI_TOOL_HEADER = "X-JAI-Tool"
 
 _CONNECTOR_METADATA_HEADERS: dict[str, str] = {
     TENANT_ID_HEADER: "tenant_id",
     USER_ID_HEADER: "user_id",
     CORRELATION_ID_HEADER: "correlation_id",
+    JAI_FLOW_ID_HEADER: "flow_id",
+    JAI_SESSION_ID_HEADER: "session_id",
+    JAI_COMPONENT_HEADER: "component_id",
+    JAI_TOOL_HEADER: "tool",
     REQUEST_ID_HEADER: "request_id",
 }
 _MAX_METADATA_VALUE_LENGTH = 512
@@ -95,9 +103,9 @@ def verify_internal_api_key(request: Any, settings: MicrosoftConnectorSettings |
 def extract_connector_headers(request: Any) -> dict[str, str]:
     """Return sanitized non-secret connector metadata from a request.
 
-    Only whitelisted tenant, user, correlation, and request identifiers are
-    returned. Secrets such as client secrets, refresh tokens, bearer tokens, and
-    submitted internal API keys are intentionally excluded.
+    Only whitelisted tenant, user, correlation, JAI runtime, and request
+    identifiers are returned. Secrets such as client secrets, refresh tokens,
+    bearer tokens, and submitted internal API keys are intentionally excluded.
     """
     metadata: dict[str, str] = {}
     for header_name, metadata_key in _CONNECTOR_METADATA_HEADERS.items():
@@ -122,6 +130,10 @@ def require_connector_enabled(settings: MicrosoftConnectorSettings) -> None:
 __all__ = [
     "CORRELATION_ID_HEADER",
     "INTERNAL_API_KEY_HEADER",
+    "JAI_COMPONENT_HEADER",
+    "JAI_FLOW_ID_HEADER",
+    "JAI_SESSION_ID_HEADER",
+    "JAI_TOOL_HEADER",
     "REQUEST_ID_HEADER",
     "TENANT_ID_HEADER",
     "USER_ID_HEADER",

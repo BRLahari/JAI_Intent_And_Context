@@ -4,7 +4,7 @@ from datetime import datetime
 from typing import Annotated, Any
 from uuid import UUID
 
-from fastapi import APIRouter, HTTPException, Query, status
+from fastapi import APIRouter, HTTPException, Query, Request, status
 from lfx.components.microsoft._shared.confirmation import ConfirmationStatus
 from lfx.components.microsoft._shared.errors import MicrosoftConnectorError, MicrosoftErrorCode
 from lfx.components.microsoft._shared.risk import RiskLevel
@@ -12,6 +12,9 @@ from lfx.components.microsoft._shared.schemas import (
     ConnectionStatus,
     MicrosoftConnectionCreateRequest,
     MicrosoftContractModel,
+    MicrosoftError,
+    MicrosoftInvokeRequest,
+    MicrosoftInvokeResponse,
 )
 from lfx.components.microsoft.connector_service.connections import (
     complete_oauth_callback,
@@ -21,10 +24,12 @@ from lfx.components.microsoft.connector_service.connections import (
     reset_repository_factory,
     revoke_connection,
 )
+from lfx.components.microsoft.connector_service.invoke import invoke_microsoft_operation
 from lfx.components.microsoft.connector_service.repositories import (
     MicrosoftConnectorRepository,
     MicrosoftConnectorRepositoryModels,
 )
+from lfx.components.microsoft.connector_service.security import extract_connector_headers, verify_internal_api_key
 from lfx.components.microsoft.connector_service.settings import MicrosoftConnectorSettings
 from pydantic import Field, ValidationError
 
@@ -165,6 +170,68 @@ class MicrosoftAuditEventResponse(MicrosoftContractModel):
 @router.get("/health", status_code=200)
 async def microsoft_connector_health() -> dict[str, str]:
     return {"status": "ok", "service": "microsoft-connector"}
+
+
+@router.post(
+    "/invoke",
+    response_model=MicrosoftInvokeResponse,
+    openapi_extra={
+        "requestBody": {
+            "required": True,
+            "content": {"application/json": {"schema": MicrosoftInvokeRequest.model_json_schema()}},
+        }
+    },
+)
+async def invoke_microsoft_connector_operation(
+    request: Request,
+    session: DbSession,
+) -> MicrosoftInvokeResponse:
+    verify_internal_api_key(request)
+    operation = "unknown"
+    try:
+        payload = await request.json()
+        if isinstance(payload, dict):
+            operation_value = payload.get("operation")
+            if isinstance(operation_value, str) and operation_value:
+                operation = operation_value
+        invoke_request = MicrosoftInvokeRequest.model_validate(payload)
+        invoke_request = _merge_connector_header_context(invoke_request, extract_connector_headers(request))
+        _ensure_connector_enabled()
+        _configure_repository(session)
+        try:
+            response = await invoke_microsoft_operation(invoke_request)
+        finally:
+            reset_repository_factory()
+    except ValidationError as exc:
+        response = _invoke_error_response(
+            operation,
+            MicrosoftErrorCode.INVALID_INPUT,
+            "Microsoft invoke request is invalid.",
+            details={"validation_errors": exc.errors(include_url=False)},
+        )
+    except ValueError as exc:
+        response = _invoke_error_response(
+            operation,
+            MicrosoftErrorCode.INVALID_INPUT,
+            "Microsoft invoke request body must be valid JSON.",
+            details={"error": str(exc)},
+        )
+    except MicrosoftConnectorError as exc:
+        response = _invoke_error_response(operation, exc.code, exc.message, details=exc.details)
+    except HTTPException as exc:
+        response = _invoke_error_response(
+            operation,
+            _invoke_error_code_from_http_exception(exc),
+            _invoke_error_message_from_http_exception(exc),
+        )
+    except Exception as exc:  # noqa: BLE001
+        response = _invoke_error_response(
+            operation,
+            MicrosoftErrorCode.MICROSOFT_API_ERROR,
+            "Microsoft connector operation failed.",
+            details={"exception_type": type(exc).__name__},
+        )
+    return MicrosoftInvokeResponse.model_validate(_sanitize_response(response.model_dump(mode="json")))
 
 
 @router.post("/connections", response_model=MicrosoftConnectionResponse, status_code=status.HTTP_201_CREATED)
@@ -365,6 +432,57 @@ def _audit_event_response(event: MicrosoftAuditLog) -> MicrosoftAuditEventRespon
             "created_at": event.created_at,
         }
     )
+
+
+def _merge_connector_header_context(
+    payload: MicrosoftInvokeRequest, header_context: dict[str, str]
+) -> MicrosoftInvokeRequest:
+    if not header_context:
+        return payload
+    context = payload.context.model_dump(mode="python") if payload.context is not None else {}
+    merged_context = {**header_context, **{key: value for key, value in context.items() if value is not None}}
+    if merged_context == context:
+        return payload
+    payload_data = payload.model_dump(mode="python")
+    payload_data["context"] = merged_context
+    return MicrosoftInvokeRequest.model_validate(payload_data)
+
+
+def _invoke_error_response(
+    operation: str,
+    code: MicrosoftErrorCode | str,
+    message: str,
+    *,
+    details: dict[str, Any] | None = None,
+) -> MicrosoftInvokeResponse:
+    safe_message = sanitize_text(message) or "Microsoft invoke request failed."
+    return MicrosoftInvokeResponse(
+        operation=operation,
+        success=False,
+        error=MicrosoftError(code=code, message=safe_message, details=sanitize_context(details or {})),
+    )
+
+
+def _invoke_error_code_from_http_exception(exc: HTTPException) -> MicrosoftErrorCode | str:
+    detail = exc.detail
+    if isinstance(detail, dict):
+        code = detail.get("code")
+        if isinstance(code, str) and code in {known_code.value for known_code in MicrosoftErrorCode}:
+            return code
+    if exc.status_code == status.HTTP_503_SERVICE_UNAVAILABLE:
+        return MicrosoftErrorCode.OPERATION_NOT_ALLOWED
+    return MicrosoftErrorCode.INVALID_INPUT
+
+
+def _invoke_error_message_from_http_exception(exc: HTTPException) -> str:
+    detail = exc.detail
+    if isinstance(detail, str):
+        return detail
+    if isinstance(detail, dict):
+        message = detail.get("message") or detail.get("detail")
+        if isinstance(message, str):
+            return message
+    return "Microsoft invoke request failed."
 
 
 def _confirmation_required_error() -> HTTPException:
