@@ -920,6 +920,13 @@ describe("AgentWorkspacePage", () => {
     expect(topBar).toBeInTheDocument();
     expect(topBar?.parentElement).toBe(rightColumn);
     expect(layoutRow.firstElementChild).toBe(sidebar);
+
+    expect(
+      within(topBar as HTMLElement).getByRole("button", { name: "Run prompt" }),
+    ).toBeInTheDocument();
+    expect(
+      within(topBar as HTMLElement).getByRole("button", { name: "Stop run" }),
+    ).toBeInTheDocument();
   });
 
   it("opens exactly one EventSource stream for the selected run", async () => {
