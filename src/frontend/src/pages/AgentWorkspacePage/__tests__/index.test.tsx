@@ -3165,6 +3165,76 @@ describe("AgentWorkspacePage", () => {
     );
   });
 
+  it("guards rapid composer send and topbar run clicks for a persisted shared session", async () => {
+    let resolveSendMessage: (value: WorkspaceRunMessageRead) => void;
+    mockSendWorkspaceRunMessage.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveSendMessage = resolve;
+        }),
+    );
+    mockGetSharedWorkspaceSessions.mockResolvedValue({
+      data: {
+        items: [
+          buildSharedSession("persisted-1", "Persisted shared session", {
+            runId: "run-persisted-1",
+            isLocalShell: false,
+          }),
+        ],
+        nextCursor: null,
+      },
+    });
+
+    render(<AgentWorkspacePage />);
+
+    const persistedSession = await findSessionButton(
+      "Persisted shared session",
+    );
+    fireEvent.click(persistedSession);
+
+    await screen.findByTestId("workspace-run-detail");
+    fireEvent.change(
+      screen.getByRole("textbox", { name: "Continue run prompt" }),
+      { target: { value: "Persisted duplicate guard prompt" } },
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /send/i }));
+    fireEvent.click(screen.getByRole("button", { name: "Run prompt" }));
+
+    await waitFor(() => {
+      expect(mockSendWorkspaceRunMessage).toHaveBeenCalledTimes(1);
+    });
+    expect(mockSendWorkspaceRunMessage).toHaveBeenCalledWith({
+      runId: "run-persisted-1",
+      text: "Persisted duplicate guard prompt",
+      files: [],
+      agentName: "api_detail_agent",
+    });
+
+    resolveSendMessage!({
+      id: "message-persisted-duplicate-guard",
+      sessionId: "persisted-1",
+      timestamp: "2026-01-03T12:04:00Z",
+      actor: "user",
+      sender: "User",
+      senderName: "User",
+      text: "Persisted duplicate guard prompt",
+      files: [],
+      error: false,
+      edit: false,
+      category: "message",
+      contentBlocks: [],
+      executionMetadata: {
+        runId: "run-persisted-1",
+        runStatus: "RUNNING",
+      },
+    });
+
+    await waitFor(() => {
+      expect(mockRefetchWorkspaceRunMessages).toHaveBeenCalled();
+    });
+  });
+
   it("guards duplicate New run clicks while local shell creation is in flight", async () => {
     render(<AgentWorkspacePage />);
 

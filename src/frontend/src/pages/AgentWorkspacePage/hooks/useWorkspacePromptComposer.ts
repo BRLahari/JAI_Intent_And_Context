@@ -4,6 +4,7 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
 import { isUuidEvidenceScopeId } from "@/utils/evidenceScope";
@@ -22,6 +23,8 @@ type UseWorkspacePromptComposerOptions = {
   defaults: UseWorkspacePromptComposerDefaults;
   isSubmittingPrompt?: boolean;
   canSubmitPrompt?: boolean;
+  isAttachmentUploadInFlight?: boolean;
+  shouldBlockSubmit?: () => boolean;
   onSubmitPrompt: (
     payload: WorkspacePromptSubmitPayload,
     source: "composer" | "topbar",
@@ -52,6 +55,8 @@ export const useWorkspacePromptComposer = ({
   defaults,
   isSubmittingPrompt = false,
   canSubmitPrompt: canSubmitPromptContext = true,
+  isAttachmentUploadInFlight = false,
+  shouldBlockSubmit,
   onSubmitPrompt,
 }: UseWorkspacePromptComposerOptions): UseWorkspacePromptComposerResult => {
   const [prompt, setPrompt] = useState("");
@@ -63,6 +68,7 @@ export const useWorkspacePromptComposer = ({
   const [selectedAgentName, setSelectedAgentName] = useSyncedComposerValue(
     defaults.agentName,
   );
+  const isSubmitGuardActiveRef = useRef(false);
 
   const clearComposerAfterSuccess = useCallback(() => {
     setPrompt("");
@@ -74,45 +80,67 @@ export const useWorkspacePromptComposer = ({
     // intact so users can retry a failed workspace submission.
   }, []);
 
+  const trimmedPrompt = prompt.trim();
   const canSubmitPrompt =
-    prompt.trim().length > 0 && canSubmitPromptContext && !isSubmittingPrompt;
+    trimmedPrompt.length > 0 &&
+    canSubmitPromptContext &&
+    !isSubmittingPrompt &&
+    !isAttachmentUploadInFlight &&
+    !shouldBlockSubmit?.();
 
   const submitPrompt = useCallback(
     async (source: "composer" | "topbar") => {
-      if (!canSubmitPrompt) {
+      if (
+        isSubmitGuardActiveRef.current ||
+        isSubmittingPrompt ||
+        isAttachmentUploadInFlight ||
+        !canSubmitPromptContext ||
+        !trimmedPrompt ||
+        shouldBlockSubmit?.()
+      ) {
         return false;
       }
+
+      isSubmitGuardActiveRef.current = true;
 
       const evidenceScopeId = isUuidEvidenceScopeId(selectedEvidenceScopeId)
         ? selectedEvidenceScopeId
         : undefined;
-      const didSubmit = await onSubmitPrompt(
-        {
-          text: prompt,
-          files: pendingFiles.map((file) => file.id),
-          ...(evidenceScopeId ? { evidenceScopeId } : {}),
-          agentName: selectedAgentName,
-        },
-        source,
-      );
+      try {
+        const didSubmit = await onSubmitPrompt(
+          {
+            text: prompt,
+            files: pendingFiles.map((file) => file.id),
+            ...(evidenceScopeId ? { evidenceScopeId } : {}),
+            agentName: selectedAgentName,
+          },
+          source,
+        );
 
-      if (didSubmit) {
-        clearComposerAfterSuccess();
-      } else {
-        preserveComposerAfterFailure();
+        if (didSubmit) {
+          clearComposerAfterSuccess();
+        } else {
+          preserveComposerAfterFailure();
+        }
+
+        return didSubmit;
+      } finally {
+        isSubmitGuardActiveRef.current = false;
       }
-
-      return didSubmit;
     },
     [
-      canSubmitPrompt,
+      canSubmitPromptContext,
       clearComposerAfterSuccess,
+      isAttachmentUploadInFlight,
+      isSubmittingPrompt,
       onSubmitPrompt,
       pendingFiles,
       preserveComposerAfterFailure,
       prompt,
       selectedAgentName,
       selectedEvidenceScopeId,
+      shouldBlockSubmit,
+      trimmedPrompt,
     ],
   );
 

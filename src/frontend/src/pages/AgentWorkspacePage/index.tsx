@@ -825,6 +825,8 @@ export default function AgentWorkspacePage() {
   const [draftPinned, setDraftPinned] = useState(false);
   const [draftScopeLocked, setDraftScopeLocked] = useState(false);
   const [isCreatingLocalRun, setIsCreatingLocalRun] = useState(false);
+  const [isAttachmentUploadInFlight, setIsAttachmentUploadInFlight] =
+    useState(false);
   const [sharedPersistenceMode, setSharedPersistenceMode] =
     useState<SharedPersistenceMode>("unknown");
   const [workspaceSessions, setWorkspaceSessions] = useState<
@@ -2184,6 +2186,14 @@ export default function AgentWorkspacePage() {
     [executeSharedPromptExecution],
   );
 
+  const shouldBlockSharedPromptSubmit = useCallback(() => {
+    if (!selectedSession?.isLocalShell) {
+      return false;
+    }
+
+    return pendingPromotionSessionIdsRef.current.has(selectedSession.id);
+  }, [selectedSession]);
+
   const promptComposer = useWorkspacePromptComposer({
     defaults: {
       evidenceScopeId: selectedEvidenceScopeIdForPrompt,
@@ -2192,6 +2202,8 @@ export default function AgentWorkspacePage() {
     isSubmittingPrompt: isSubmittingWorkspacePrompt,
     canSubmitPrompt:
       Boolean(id) && Boolean(selectedSession) && !isWorkspaceRunDetailLoading,
+    isAttachmentUploadInFlight,
+    shouldBlockSubmit: shouldBlockSharedPromptSubmit,
     onSubmitPrompt: handleSubmitPrompt,
   });
   const { canSubmitPrompt, submitPrompt } = promptComposer;
@@ -2729,6 +2741,7 @@ export default function AgentWorkspacePage() {
               onTraceHeightChange={setTraceHeight}
               isSubmittingPrompt={isSubmittingWorkspacePrompt}
               onSubmitPrompt={() => submitPrompt("composer")}
+              onAttachmentUploadInFlightChange={setIsAttachmentUploadInFlight}
               promptComposer={promptComposer}
               onBranchRun={handleBranchRun}
               onExportRun={handleExportRun}
