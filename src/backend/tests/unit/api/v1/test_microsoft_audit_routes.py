@@ -48,6 +48,7 @@ async def _create_event(**overrides):
 async def test_audit_query_filters_connection_operation_application_and_status(
     client: AsyncClient,
     logged_in_headers: dict[str, str],
+    active_user,
 ) -> None:
     suffix = uuid4().hex
     matching_values = {
@@ -56,8 +57,9 @@ async def test_audit_query_filters_connection_operation_application_and_status(
         "application": f"matching-application-{suffix}",
         "status": f"matching-status-{suffix}",
     }
-    matching = await _create_event(**matching_values)
+    matching = await _create_event(**matching_values, user_id=active_user.id)
     await _create_event(
+        user_id=active_user.id,
         connection_id=f"other-connection-{suffix}",
         operation=f"other-operation-{suffix}",
         application=f"other-application-{suffix}",
@@ -78,6 +80,7 @@ async def test_audit_query_filters_connection_operation_application_and_status(
 async def test_audit_response_never_includes_secret_material(
     client: AsyncClient,
     logged_in_headers: dict[str, str],
+    active_user,
 ) -> None:
     connection_id = f"secret-audit-{uuid4().hex}"
     secret_values = {
@@ -92,6 +95,7 @@ async def test_audit_response_never_includes_secret_material(
     }
     await _create_event(
         connection_id=connection_id,
+        user_id=active_user.id,
         context={
             **secret_values,
             "message": "Request used Bearer free-text-bearer-value",
@@ -130,3 +134,33 @@ async def test_audit_response_never_includes_secret_material(
                 assert_forbidden_keys_absent(nested_value)
 
     assert_forbidden_keys_absent(payload)
+
+
+async def test_audit_route_only_returns_logged_in_user_events(
+    client: AsyncClient,
+    logged_in_headers: dict[str, str],
+    active_user,
+) -> None:
+    connection_id = f"user-scoped-audit-{uuid4().hex}"
+    logged_in_event = await _create_event(
+        connection_id=connection_id,
+        user_id=active_user.id,
+        request_hash="logged-in-user-event",
+        context={"owner": "logged-in"},
+    )
+    other_user_event = await _create_event(
+        connection_id=connection_id,
+        user_id=uuid4(),
+        request_hash="other-user-event",
+        context={"owner": "other"},
+    )
+
+    response = await client.get(
+        "/api/v1/microsoft/audit",
+        headers=logged_in_headers,
+        params={"connection_id": connection_id},
+    )
+
+    assert response.status_code == 200
+    assert [event["audit_id"] for event in response.json()] == [logged_in_event.audit_id]
+    assert other_user_event.audit_id not in {event["audit_id"] for event in response.json()}

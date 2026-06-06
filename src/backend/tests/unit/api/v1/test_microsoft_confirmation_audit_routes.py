@@ -3,7 +3,6 @@ from __future__ import annotations
 import json
 from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING, Any
-from uuid import uuid4
 
 import pytest
 from langflow.api.v1.microsoft import _http_error_from_confirmation_error
@@ -171,6 +170,7 @@ async def test_confirmation_error_mapping_is_stable(
 async def test_audit_route_filters_pages_and_sanitizes(
     client: AsyncClient,
     logged_in_headers: dict[str, str],
+    active_user,
 ) -> None:
     async with session_scope() as session:
         common = {
@@ -181,7 +181,7 @@ async def test_audit_route_filters_pages_and_sanitizes(
             "risk_level": "write_high",
             "service": "graph",
             "api_family": "mail",
-            "user_id": uuid4(),
+            "user_id": active_user.id,
             "tenant_id": "tenant",
             "session": session,
         }
