@@ -92,7 +92,7 @@ High-risk Microsoft connector operations require one-time approval before invoca
 3. Approve it with `POST /api/v1/microsoft/confirmations/{confirmation_id}/approve`.
 4. Invoke the unchanged high-risk operation with the approved `confirmation_id`.
 
-Confirmations expire after `LANGFLOW_MICROSOFT_CONFIRMATION_TTL_SECONDS` (default: `600` seconds). A
+Confirmations expire after `LANGFLOW_MICROSOFT_CONFIRMATION_TTL_SECONDS` (default: `900` seconds). A
 confirmation is consumed by its approved operation and cannot be reused.
 
 Query sanitized Microsoft connector audit events with filters and pagination:

@@ -159,7 +159,7 @@ operation and payload that will be invoked; changing the operation or payload af
    {
      "connection_id": "mconn_...",
      "operation": "<high-risk-operation>",
-     "risk_level": "high",
+     "risk_level": "write_high",
      "payload_hash": "<hash-of-the-exact-operation-payload>",
      "preview": {"summary": "<describe what the operation will change>"}
    }
@@ -175,7 +175,7 @@ operation and payload that will be invoked; changing the operation or payload af
 4. Invoke the unchanged high-risk operation through its Microsoft component or connector operation request,
    supplying the approved `confirmation_id` and the matching payload hash.
 
-Confirmations expire after `LANGFLOW_MICROSOFT_CONFIRMATION_TTL_SECONDS` (default: `600` seconds). After
+Confirmations expire after `LANGFLOW_MICROSOFT_CONFIRMATION_TTL_SECONDS` (default: `900` seconds). After
 the approved operation consumes a confirmation, that confirmation cannot be reused; create and approve a new
 confirmation for another invocation.
 
