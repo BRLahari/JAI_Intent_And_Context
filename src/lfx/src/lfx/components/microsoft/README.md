@@ -71,6 +71,10 @@ client calls `POST /api/v1/microsoft/connections`, the service creates a determi
 `mconn_mock_...` style connection identifier. Mock mode must not call Microsoft authorization, token, Graph,
 Power BI, Fabric, or Dataverse network endpoints.
 
+The mock adapter supports every operation in the registry without calling the Microsoft network. Its response
+shape comes from each operation's `OperationSpec.response_fields` and the Phase 1/2/3 schemas. This lets app
+teams develop components without a Microsoft tenant by using a mock `connection_id` with `/invoke`.
+
 ## Live OAuth flow
 
 Live mode uses Microsoft Entra OAuth and requires deployment-owned process settings:
@@ -103,8 +107,22 @@ Live sequence:
 6. The callback response returns public connection state such as `connection_id`, `status`,
    `granted_scopes`, and refresh timestamps, but never raw or encrypted token material.
 
+For operation execution, the live adapter receives a short-lived access token from the token service. It does
+not read an arbitrary URL or path from the invoke payload. A registered operation without a live adapter mapping
+returns the controlled `OPERATION_NOT_IMPLEMENTED` error.
+
 Live tests must mock the Microsoft token endpoint with `respx` and `httpx`; they must not perform real
 Microsoft network calls or require live tenant credentials.
+
+### Adding live operation mappings safely
+
+When implementing a registered operation in live mode:
+
+- Add the operation only to the internal mapping of its corresponding adapter.
+- Keep the adapter base URL fixed; never derive it from invoke payload data.
+- Build path templates only from request fields declared by the operation registry.
+- Add tests for HTTP 429 responses, `httpx` errors, the `Authorization` header, and the absence of token leaks.
+- Keep the mock adapter covering every operation in the registry.
 
 ## Invoke operation contract
 
