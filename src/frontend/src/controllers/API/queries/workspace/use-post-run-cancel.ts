@@ -67,6 +67,15 @@ export const usePostWorkspaceRunCancel: useMutationFunctionType<
         queryKey: ["useGetWorkspaceRunMessages", cancelVariables?.runId],
       });
       queryClient.invalidateQueries({
+        queryKey: ["useGetWorkspaceRunTrace", cancelVariables?.runId],
+      });
+      queryClient.invalidateQueries({
+        queryKey: ["useGetWorkspaceRunTraceSummary", cancelVariables?.runId],
+      });
+      queryClient.invalidateQueries({
+        queryKey: ["useGetWorkspaceRunGuardrails", cancelVariables?.runId],
+      });
+      queryClient.invalidateQueries({
         queryKey: ["useGetWorkspaceRunOps", cancelVariables?.runId],
       });
     },

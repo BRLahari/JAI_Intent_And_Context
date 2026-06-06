@@ -456,6 +456,15 @@ describe("shared workspace hooks", () => {
       queryKey: ["useGetWorkspaceRunMessages", "run-1"],
     });
     expect(mockInvalidateQueries).toHaveBeenCalledWith({
+      queryKey: ["useGetWorkspaceRunTrace", "run-1"],
+    });
+    expect(mockInvalidateQueries).toHaveBeenCalledWith({
+      queryKey: ["useGetWorkspaceRunTraceSummary", "run-1"],
+    });
+    expect(mockInvalidateQueries).toHaveBeenCalledWith({
+      queryKey: ["useGetWorkspaceRunGuardrails", "run-1"],
+    });
+    expect(mockInvalidateQueries).toHaveBeenCalledWith({
       queryKey: ["useGetWorkspaceRunOps", "run-1"],
     });
     expect(result).toEqual(cancelledRun);
