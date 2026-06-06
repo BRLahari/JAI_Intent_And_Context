@@ -64,6 +64,19 @@ async def test_mock_client_supports_every_registry_operation() -> None:
 
 
 @pytest.mark.asyncio
+async def test_mock_client_validates_required_scope_guardrail() -> None:
+    response = await _client().invoke(operation="graph.me.get", required_scopes=["Mail.Read"])
+
+    assert response.success is False
+    assert response.error is not None
+    assert response.error.code == "INVALID_INPUT"
+    assert response.error.details["mismatches"]["required_scopes"] == {
+        "provided": ["Mail.Read"],
+        "expected": ["User.Read"],
+    }
+
+
+@pytest.mark.asyncio
 async def test_confirmation_operations_support_create_approve_and_reinvoke_flow() -> None:
     for spec in list_operation_specs():
         if not spec.requires_confirmation:

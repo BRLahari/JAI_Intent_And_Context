@@ -268,6 +268,12 @@ exception, and the exception's `confirmation` object. The `confirmation` data is
 for the UI or caller to display an approval prompt and must be passed back unchanged after approval; do not
 hide it in context or mutate the payload between the preview and confirmed invoke.
 
+`invoke()` accepts the registry guardrails `application`, `service`, `api_family`, `risk_level`, and
+`required_scopes`. Components should pass them when they already know the operation contract; the connector
+rejects any value that differs from the authoritative registry metadata. A confirmed invocation may pass the
+returned confirmation object directly with `confirmation=...`, or use the convenience pair `confirmation_id`
+and `payload_hash`. Do not combine the two confirmation forms.
+
 The example below receives `MicrosoftConnectorSettings` from process configuration or dependency injection, not from a
 component input.
 

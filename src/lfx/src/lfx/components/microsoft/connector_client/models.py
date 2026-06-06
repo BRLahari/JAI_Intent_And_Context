@@ -7,10 +7,12 @@ from typing import Any
 
 from pydantic import Field, model_validator
 
+from lfx.components.microsoft._shared.api_family import ApiFamily, ServiceName  # noqa: TC001
 from lfx.components.microsoft._shared.confirmation import ConfirmationStatus  # noqa: TC001
 from lfx.components.microsoft._shared.risk import RiskLevel  # noqa: TC001
 from lfx.components.microsoft._shared.schemas import (
     MicrosoftAuditRecordRead,
+    MicrosoftConfirmationInput,
     MicrosoftConnectionStatusResponse,
     MicrosoftContractModel,
     MicrosoftInvokeContext,
@@ -32,9 +34,15 @@ class MicrosoftInvokeArguments(MicrosoftContractModel):
     request: MicrosoftInvokeRequest | None = None
     operation: str | None = None
     connection_id: str | None = None
+    application: str | None = None
+    service: ServiceName | None = None
+    api_family: ApiFamily | None = None
+    risk_level: RiskLevel | None = None
+    required_scopes: list[str] | None = None
     params: dict[str, Any] | None = None
     body: dict[str, Any] | None = None
     context: MicrosoftInvokeContext | dict[str, Any] | None = None
+    confirmation: MicrosoftConfirmationInput | dict[str, Any] | None = None
     confirmation_id: str | None = None
     payload_hash: str | None = None
 
@@ -44,9 +52,15 @@ class MicrosoftInvokeArguments(MicrosoftContractModel):
         individual_values = (
             self.operation,
             self.connection_id,
+            self.application,
+            self.service,
+            self.api_family,
+            self.risk_level,
+            self.required_scopes,
             self.params,
             self.body,
             self.context,
+            self.confirmation,
             self.confirmation_id,
             self.payload_hash,
         )
@@ -59,6 +73,9 @@ class MicrosoftInvokeArguments(MicrosoftContractModel):
         if (self.confirmation_id is None) != (self.payload_hash is None):
             msg = "confirmation_id and payload_hash must be provided together"
             raise ValueError(msg)
+        if self.confirmation is not None and self.confirmation_id is not None:
+            msg = "confirmation cannot be combined with confirmation_id and payload_hash"
+            raise ValueError(msg)
         return self
 
     def to_invoke_request(self) -> MicrosoftInvokeRequest:
@@ -67,15 +84,22 @@ class MicrosoftInvokeArguments(MicrosoftContractModel):
             return self.request.model_copy(deep=True)
         payload = dict(self.params or {})
         payload.update(self.body or {})
-        confirmation = None
+        confirmation = self.confirmation
         if self.confirmation_id is not None and self.payload_hash is not None:
             confirmation = {"confirmation_id": self.confirmation_id, "payload_hash": self.payload_hash}
-        return MicrosoftInvokeRequest(
-            operation=self.operation or "",
-            connection_id=self.connection_id or "",
-            payload=payload,
-            context=self.context,
-            confirmation=confirmation,
+        return MicrosoftInvokeRequest.model_validate(
+            {
+                "operation": self.operation or "",
+                "connection_id": self.connection_id or "",
+                "application": self.application,
+                "service": self.service,
+                "api_family": self.api_family,
+                "risk_level": self.risk_level,
+                "required_scopes": self.required_scopes,
+                "payload": payload,
+                "context": self.context,
+                "confirmation": confirmation,
+            }
         )
 
 

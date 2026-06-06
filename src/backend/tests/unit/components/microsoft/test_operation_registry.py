@@ -67,6 +67,7 @@ def test_microsoft_invoke_request_accepts_matching_operation_metadata() -> None:
         service="graph",
         api_family="microsoft_graph",
         risk_level="read",
+        required_scopes=["User.Read"],
     )
 
     spec = resolve_operation_spec(request)
@@ -104,6 +105,23 @@ def test_microsoft_invoke_request_rejects_operation_metadata_mismatch(field: str
     assert exc_info.value.details == {
         "operation": "graph.me.get",
         "mismatches": {field: {"provided": provided, "expected": expected}},
+    }
+
+
+def test_microsoft_invoke_request_rejects_required_scope_mismatch() -> None:
+    request = MicrosoftInvokeRequest(
+        operation="graph.me.get",
+        connection_id="conn_123",
+        required_scopes=["Mail.Read"],
+    )
+
+    with pytest.raises(MicrosoftConnectorError) as exc_info:
+        resolve_operation_spec(request)
+
+    assert exc_info.value.code == "INVALID_INPUT"
+    assert exc_info.value.details == {
+        "operation": "graph.me.get",
+        "mismatches": {"required_scopes": {"provided": ["Mail.Read"], "expected": ["User.Read"]}},
     }
 
 

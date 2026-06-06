@@ -406,6 +406,11 @@ def resolve_operation_spec(request: MicrosoftInvokeRequest) -> OperationSpec:
         for field in metadata_fields
         if getattr(request, field) is not None and getattr(request, field) != getattr(spec, field)
     }
+    if request.required_scopes is not None and tuple(request.required_scopes) != spec.required_scopes:
+        mismatches["required_scopes"] = {
+            "provided": request.required_scopes,
+            "expected": list(spec.required_scopes),
+        }
     if mismatches:
         raise MicrosoftConnectorError(
             code=INVALID_INPUT,
