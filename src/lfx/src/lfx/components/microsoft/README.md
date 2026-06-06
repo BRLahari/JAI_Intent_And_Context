@@ -53,6 +53,24 @@ to audit metadata, committed in mock fixtures, or stored in flow JSON. Persist o
 material through the connector token storage path, and pass client secrets only through process environment
 configuration.
 
+## Refresh token encryption wiring
+
+The `lfx` connector service exposes `encrypt_refresh_token()` and `decrypt_refresh_token()` as the only
+public refresh-token storage helpers. Because `lfx` must remain import-safe without `langflow`, backend
+integration code must install the concrete encryption provider before persisting or reading refresh-token
+records:
+
+```python
+from langflow.services.auth.microsoft_token_crypto import install_microsoft_refresh_token_crypto
+
+install_microsoft_refresh_token_crypto()
+```
+
+That installer wires the connector helpers to the existing Langflow auth encryption functions
+(`encrypt_api_key` / `decrypt_api_key`) so Microsoft refresh tokens use the same project-managed secret-key
+material as other stored credentials. Do not call the connector token helpers with raw refresh tokens in
+logs, debug payloads, test names, or exception messages.
+
 ## Directory ownership
 
 - `src/lfx/src/lfx/components/microsoft/`: contract, operation registry, connector client, service domain logic, adapters, mock catalog.
