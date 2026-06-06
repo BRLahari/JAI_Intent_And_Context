@@ -2555,6 +2555,17 @@ export default function AgentWorkspacePage() {
     }
   }, [draftPinned, draftScopeLocked, draftTitle, patchSelectedRun]);
 
+  const handleRefreshWorkspaceRun = useCallback(() => {
+    if (!selectedRunId) {
+      return;
+    }
+
+    void refetchWorkspaceRunDetail();
+    void refetchWorkspaceRunMessages();
+  }, [refetchWorkspaceRunDetail, refetchWorkspaceRunMessages, selectedRunId]);
+
+  const isSelectedRunStoppable = selectedWorkspaceRun?.status === "RUNNING";
+
   if (isLoading) {
     return (
       <div
@@ -2616,7 +2627,24 @@ export default function AgentWorkspacePage() {
           className="flex min-w-0 flex-1 flex-col"
           data-testid="agent-workspace-right-column"
         >
-          <WorkspaceTopBar run={workspaceRunForChrome} theme={theme} />
+          <WorkspaceTopBar
+            run={workspaceRunForChrome}
+            theme={theme}
+            onRun={() => {
+              /* TODO: wire to shared prompt execution path; do not implement a second send flow here. */
+            }}
+            onStop={() => {
+              /* TODO: wire to shared prompt execution cancellation path. */
+            }}
+            onRefresh={handleRefreshWorkspaceRun}
+            onToggleLock={() => {
+              // TODO: unify this with RunMenu-owned draft state in the later RunMenu/draft-state refactor.
+              void handleToggleScopeLockRun();
+            }}
+            isRunningPrompt={isSubmittingWorkspacePrompt}
+            isRunDisabled
+            isStopDisabled={!selectedRunId || !isSelectedRunStoppable}
+          />
           <div
             className="flex min-h-0 flex-1"
             data-testid="agent-workspace-content-row"
