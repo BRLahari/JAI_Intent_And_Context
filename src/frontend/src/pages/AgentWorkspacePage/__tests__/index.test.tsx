@@ -3036,6 +3036,50 @@ describe("AgentWorkspacePage", () => {
     });
   });
 
+  it("keeps canceled local-session promotion retryable without showing an error", async () => {
+    const cancellationError = new Error("Request canceled");
+    cancellationError.name = "CanceledError";
+    mockCreateSharedWorkspaceRun.mockRejectedValueOnce(cancellationError);
+
+    render(<AgentWorkspacePage />);
+
+    const defaultSession = await findSessionButton("Default Session");
+    const textarea = screen.getByRole("textbox", {
+      name: "Continue run prompt",
+    }) as HTMLTextAreaElement;
+
+    fireEvent.change(textarea, { target: { value: "Start workspace run" } });
+    fireEvent.click(screen.getByRole("button", { name: /send/i }));
+
+    await waitFor(() => {
+      expect(mockCreateSharedWorkspaceRun).toHaveBeenCalledTimes(1);
+    });
+
+    expect(mockSetErrorData).not.toHaveBeenCalled();
+    expect(defaultSession).toHaveAttribute("aria-current", "true");
+    expect(defaultSession).not.toHaveAttribute("data-run-id");
+    expect(screen.getByTestId("empty-workspace-session")).toBeInTheDocument();
+    expect(textarea.value).toBe("Start workspace run");
+
+    mockCreateSharedWorkspaceRun.mockResolvedValueOnce({
+      id: "run-created-after-cancel-retry",
+      sessionId: "default-session",
+      status: "RUNNING",
+      title: "Default Session",
+    });
+    fireEvent.click(screen.getByRole("button", { name: /send/i }));
+
+    await waitFor(() => {
+      expect(mockCreateSharedWorkspaceRun).toHaveBeenCalledTimes(2);
+    });
+    await waitFor(() => {
+      expect(defaultSession).toHaveAttribute(
+        "data-run-id",
+        "run-created-after-cancel-retry",
+      );
+    });
+  });
+
   it("ignores duplicate in-flight promotions for the selected local session", async () => {
     let resolveCreateRun: (value: {
       id: string;
@@ -3340,6 +3384,36 @@ describe("AgentWorkspacePage", () => {
     expect(screen.getByTestId("workspace-message")).not.toHaveTextContent(
       "Persisted follow-up prompt",
     );
+  });
+
+  it("ignores canceled persisted run prompts without erroring or refetching messages", async () => {
+    await setupPersistedWorkspaceSession();
+    mockSetErrorData.mockClear();
+    mockRefetchWorkspaceRunMessages.mockClear();
+
+    const cancellationError = new Error("Request aborted");
+    cancellationError.name = "AbortError";
+    mockSendWorkspaceRunMessage.mockRejectedValueOnce(cancellationError);
+
+    const textarea = screen.getByRole("textbox", {
+      name: "Continue run prompt",
+    }) as HTMLTextAreaElement;
+    fireEvent.change(textarea, { target: { value: "Canceled follow-up" } });
+    fireEvent.click(screen.getByRole("button", { name: /send/i }));
+
+    await waitFor(() => {
+      expect(mockSendWorkspaceRunMessage).toHaveBeenCalledWith(
+        expect.objectContaining({
+          runId: "run-persisted-1",
+          text: "Canceled follow-up",
+          signal: expect.any(AbortSignal),
+        }),
+      );
+    });
+
+    expect(mockSetErrorData).not.toHaveBeenCalled();
+    expect(mockRefetchWorkspaceRunMessages).not.toHaveBeenCalled();
+    expect(textarea.value).toBe("Canceled follow-up");
   });
 
   it("submits persisted run prompts from composer Send and TopBar Run with matching message payloads", async () => {
