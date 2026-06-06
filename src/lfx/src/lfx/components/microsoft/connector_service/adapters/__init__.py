@@ -6,6 +6,12 @@ from contextvars import ContextVar
 from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
 from lfx.components.microsoft._shared.errors import MicrosoftConnectorError, MicrosoftErrorCode
+from lfx.components.microsoft.connector_service.adapters.base import (
+    BaseMicrosoftAdapter,
+    MicrosoftAdapterError,
+    PermissionAdapterError,
+    RateLimitError,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -29,8 +35,8 @@ class MicrosoftAdapterExecutor(Protocol):
         ...
 
 
-class MicrosoftRateLimitError(RuntimeError):
-    """Adapter exception indicating that Microsoft throttled the request."""
+class MicrosoftRateLimitError(RateLimitError):
+    """Backward-compatible alias for Microsoft adapter rate-limit errors."""
 
 
 class MicrosoftAdapterRegistry:
@@ -91,9 +97,13 @@ def reset_adapter_registry() -> None:
 
 
 __all__ = [
+    "BaseMicrosoftAdapter",
+    "MicrosoftAdapterError",
     "MicrosoftAdapterExecutor",
     "MicrosoftAdapterRegistry",
     "MicrosoftRateLimitError",
+    "PermissionAdapterError",
+    "RateLimitError",
     "configure_adapter_registry",
     "get_configured_adapter_registry",
     "reset_adapter_registry",
