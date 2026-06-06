@@ -59,6 +59,7 @@ describe("usePostCreateWorkspaceRun", () => {
         title: "Default Session",
         initialMessage: "Start run",
       },
+      expect.objectContaining({ signal: undefined }),
     );
     expect(result).toEqual(createdRun);
   });
@@ -84,6 +85,7 @@ describe("usePostCreateWorkspaceRun", () => {
         title: "Default Session",
         initialMessage: "Start run",
       },
+      expect.objectContaining({ signal: undefined }),
     );
   });
 });
