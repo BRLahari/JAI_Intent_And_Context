@@ -1,4 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
+import axios from "axios";
 import {
   type PointerEvent as ReactPointerEvent,
   useCallback,
@@ -137,11 +138,28 @@ const getErrorStatus = (error: unknown) =>
 const isSharedWorkspaceIdentityGateError = (error: unknown) =>
   getErrorStatus(error) === 401 || getErrorStatus(error) === 403;
 
-const isPromptCancellationError = (error: unknown) =>
+const getErrorStringProperty = (error: unknown, property: "code" | "name") =>
   typeof error === "object" &&
   error !== null &&
-  "name" in error &&
-  (error.name === "CanceledError" || error.name === "AbortError");
+  property in error &&
+  typeof error[property] === "string"
+    ? error[property]
+    : undefined;
+
+const isPromptCancellationError = (error: unknown) => {
+  if (axios.isCancel(error)) {
+    return true;
+  }
+
+  const errorName = getErrorStringProperty(error, "name");
+  const errorCode = getErrorStringProperty(error, "code");
+
+  return (
+    errorName === "CanceledError" ||
+    errorName === "AbortError" ||
+    errorCode === "ERR_CANCELED"
+  );
+};
 
 const buildWorkspaceSessionGroups = (
   sessions: WorkspaceSidebarSessionItem[],
@@ -2159,6 +2177,10 @@ export default function AgentWorkspacePage() {
         setSelectedRunId(response.id);
         return true;
       } catch (error) {
+        if (isPromptCancellationError(error)) {
+          return false;
+        }
+
         syncWorkspaceSessions((currentSessions) =>
           currentSessions.map((session) =>
             session.id === promotingSession.id
@@ -2172,12 +2194,10 @@ export default function AgentWorkspacePage() {
         );
         setSelectedSessionId(promotingSession.id);
         setSelectedRunId(undefined);
-        if (!isPromptCancellationError(error)) {
-          setErrorData({
-            title: "Unable to start workspace run",
-            list: [error instanceof Error ? error.message : "Try again."],
-          });
-        }
+        setErrorData({
+          title: "Unable to start workspace run",
+          list: [error instanceof Error ? error.message : "Try again."],
+        });
         return false;
       } finally {
         pendingPromotionSessionIdsRef.current.delete(promotingSession.id);
@@ -2202,6 +2222,7 @@ export default function AgentWorkspacePage() {
       _source: WorkspacePromptSubmitSource,
     ) => {
       const abortController = new AbortController();
+      const promptSessionId = selectedSession?.id;
       activePromptAbortControllerRef.current = abortController;
       isStoppingPromptRef.current = false;
       setIsPromptCancellable(true);
@@ -2210,13 +2231,16 @@ export default function AgentWorkspacePage() {
         return await executeSharedPromptExecution(payload, abortController);
       } finally {
         if (activePromptAbortControllerRef.current === abortController) {
+          if (promptSessionId) {
+            pendingPromotionSessionIdsRef.current.delete(promptSessionId);
+          }
           activePromptAbortControllerRef.current = null;
           isStoppingPromptRef.current = false;
           setIsPromptCancellable(false);
         }
       }
     },
-    [executeSharedPromptExecution],
+    [executeSharedPromptExecution, selectedSession?.id],
   );
 
   // This only cancels the local in-flight HTTP prompt request. Persisted
