@@ -63,7 +63,7 @@ describe("WorkspaceTopBar", () => {
       name: "Stop run",
     });
     const approvalsButton = within(actions).getByRole("button", {
-      name: "Open approvals",
+      name: "Open approvals, 1 approval pending",
     });
     expect(approvalsButton).toHaveTextContent("1 approval pending");
     const notificationsButton = within(actions).getByRole("button", {
@@ -263,12 +263,17 @@ describe("WorkspaceTopBar", () => {
   });
 
   it.each([
-    [0, null],
-    [1, "1 approval pending"],
-    [2, "2 approvals pending"],
+    [0, "No approvals pending", "Open approvals, no approvals pending", true],
+    [1, "1 approval pending", "Open approvals, 1 approval pending", false],
+    [2, "2 approvals pending", "Open approvals, 2 approvals pending", false],
   ] as const)(
     "renders the approval pending state for %i approval(s)",
-    (approvalPendingCount, expectedApprovalText) => {
+    (
+      approvalPendingCount,
+      expectedApprovalText,
+      accessibleName,
+      expectedDisabled,
+    ) => {
       render(
         <WorkspaceTopBar
           run={MOCK_AGENT_WORKSPACE_RUN}
@@ -277,14 +282,25 @@ describe("WorkspaceTopBar", () => {
         />,
       );
 
-      const approvalsButton = screen.queryByRole("button", {
-        name: "Open approvals",
+      const approvalsButton = screen.getByRole("button", {
+        name: accessibleName,
       });
 
-      if (expectedApprovalText === null) {
-        expect(approvalsButton).not.toBeInTheDocument();
+      expect(approvalsButton).toHaveTextContent(expectedApprovalText);
+      if (expectedDisabled) {
+        expect(approvalsButton).toBeDisabled();
+        expect(approvalsButton).toHaveStyle({
+          backgroundColor: workspaceLightTheme.pillBg,
+          borderColor: workspaceLightTheme.pillBorder,
+          color: workspaceLightTheme.textSecondary,
+        });
       } else {
-        expect(approvalsButton).toHaveTextContent(expectedApprovalText);
+        expect(approvalsButton).not.toBeDisabled();
+        expect(approvalsButton).toHaveStyle({
+          backgroundColor: workspaceLightTheme.surfaceWarning,
+          borderColor: workspaceLightTheme.warningBorder,
+          color: workspaceLightTheme.warning,
+        });
       }
     },
   );

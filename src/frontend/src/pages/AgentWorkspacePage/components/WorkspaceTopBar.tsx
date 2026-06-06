@@ -104,10 +104,12 @@ export function WorkspaceTopBar({
   const notificationCount =
     notificationAttentionCount ?? run.display?.unreadNotificationsCount ?? 0;
   const approvalsCount = approvalPendingCount ?? 0;
-  const approvalsLabel =
+  const approvalsStatusLabel =
     approvalsCount === 0
-      ? "No approvals pending"
+      ? "no approvals pending"
       : `${approvalsCount} approval${approvalsCount === 1 ? "" : "s"} pending`;
+  const approvalsLabel =
+    approvalsCount === 0 ? "No approvals pending" : approvalsStatusLabel;
   const notificationItemsLabel = `${notificationCount} attention ${
     notificationCount === 1 ? "item" : "items"
   }`;
@@ -274,22 +276,24 @@ export function WorkspaceTopBar({
           <IconStopOutline theme={theme} />
         </IconButton>
         <TopBarDivider theme={theme} />
-        {approvalsCount > 0 ? (
-          <button
-            type="button"
-            aria-label="Open approvals"
-            onClick={onOpenApprovals ?? NOOP}
-            className="hidden h-6 shrink-0 items-center whitespace-nowrap rounded-md px-2 text-[10px] lg:inline-flex"
-            style={{
-              backgroundColor: theme.surfaceWarning,
-              border: `1px solid ${theme.warningBorder}`,
-              color: theme.warning,
-            }}
-          >
-            <IconShield theme={theme} />
-            {approvalsLabel}
-          </button>
-        ) : null}
+        <button
+          type="button"
+          aria-label={`Open approvals, ${approvalsStatusLabel}`}
+          onClick={onOpenApprovals ?? NOOP}
+          disabled={approvalsCount === 0}
+          className="hidden h-6 shrink-0 items-center whitespace-nowrap rounded-md px-2 text-[10px] disabled:cursor-not-allowed disabled:opacity-70 lg:inline-flex"
+          style={{
+            backgroundColor:
+              approvalsCount > 0 ? theme.surfaceWarning : theme.pillBg,
+            border: `1px solid ${
+              approvalsCount > 0 ? theme.warningBorder : theme.pillBorder
+            }`,
+            color: approvalsCount > 0 ? theme.warning : theme.textSecondary,
+          }}
+        >
+          <IconShield theme={theme} />
+          {approvalsLabel}
+        </button>
         <button
           type="button"
           aria-label={`Open notifications, ${notificationItemsLabel}`}

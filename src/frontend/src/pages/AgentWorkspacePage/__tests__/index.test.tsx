@@ -1661,6 +1661,76 @@ describe("AgentWorkspacePage", () => {
     );
   });
 
+  it.each([
+    [
+      "approval.pendingCount",
+      {
+        approval: { pendingCount: 4 },
+        approvalRequests: [{ status: "pending" }],
+        display: { approvalsText: "2 approvals pending" },
+      },
+      "Open approvals, 4 approvals pending",
+      "4 approvals pending",
+    ],
+    [
+      "approval request statuses",
+      {
+        approval: {},
+        approvalRequests: [
+          { status: "pending" },
+          { state: "PENDING" },
+          { decision: "blocked" },
+          { status: "awaiting_review" },
+          { status: "approved" },
+        ],
+      },
+      "Open approvals, 4 approvals pending",
+      "4 approvals pending",
+    ],
+    [
+      "display approvals text",
+      {
+        approval: {},
+        display: { approvalsText: "2 approvals pending" },
+      },
+      "Open approvals, 2 approvals pending",
+      "2 approvals pending",
+    ],
+    [
+      "shell fallback",
+      { approval: {} },
+      "Open approvals, no approvals pending",
+      "No approvals pending",
+    ],
+  ] as const)(
+    "maps approval pending count from %s",
+    async (_source, detailOverrides, accessibleName, visibleText) => {
+      mockUseGetWorkspaceRunDetail.mockImplementation(
+        (params: { runId?: string }, options?: { enabled?: boolean }) => ({
+          data:
+            params.runId === "run-created-1" && options?.enabled !== false
+              ? buildWorkspaceRunDetail(detailOverrides)
+              : undefined,
+          isLoading: false,
+          refetch: mockRefetchWorkspaceRunDetail,
+        }),
+      );
+
+      render(<AgentWorkspacePage />);
+
+      await bindDefaultSessionToWorkspaceRun();
+      const approvalsButton = screen.getByRole("button", {
+        name: accessibleName,
+      });
+      expect(approvalsButton).toHaveTextContent(visibleText);
+      if (accessibleName.includes("no approvals")) {
+        expect(approvalsButton).toBeDisabled();
+      } else {
+        expect(approvalsButton).not.toBeDisabled();
+      }
+    },
+  );
+
   it("exports the selected run without mutating selected run or sidebar state", async () => {
     if (!("createObjectURL" in URL)) {
       Object.defineProperty(URL, "createObjectURL", {

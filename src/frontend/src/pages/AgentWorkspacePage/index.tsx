@@ -535,6 +535,56 @@ const buildWorkspaceRunShell = (
   latencySamples: [],
 });
 
+const PENDING_APPROVAL_STATUSES = new Set([
+  "pending",
+  "blocked",
+  "awaiting_review",
+  "awaiting review",
+]);
+
+const asPendingApprovalCount = (value: unknown) =>
+  typeof value === "number" && Number.isFinite(value) && value >= 0
+    ? value
+    : undefined;
+
+const isPendingApprovalRequest = (request: Record<string, unknown>) =>
+  [request.status, request.state, request.decision].some((value) => {
+    if (typeof value !== "string") {
+      return false;
+    }
+
+    return PENDING_APPROVAL_STATUSES.has(value.trim().toLowerCase());
+  });
+
+const getApprovalPendingCount = (
+  detail: Partial<WorkspaceRunDetail>,
+  approvalRecord: Record<string, unknown>,
+  fallbackCount: number,
+) => {
+  const explicitPendingCount = asPendingApprovalCount(
+    approvalRecord.pendingCount,
+  );
+  if (explicitPendingCount !== undefined) {
+    return explicitPendingCount;
+  }
+
+  if (Array.isArray(detail.approvalRequests)) {
+    return detail.approvalRequests
+      .map(asRecord)
+      .filter(isPendingApprovalRequest).length;
+  }
+
+  const approvalsText = detail.display?.approvalsText;
+  if (typeof approvalsText === "string") {
+    const leadingCount = approvalsText.trim().match(/^(\d+)\b/);
+    if (leadingCount?.[1]) {
+      return Number(leadingCount[1]);
+    }
+  }
+
+  return fallbackCount;
+};
+
 const mapWorkspaceRunDetail = (
   detail: WorkspaceRunSummary | WorkspaceRunDetail,
   selectedSession?: WorkspaceSidebarSessionItem,
@@ -627,8 +677,9 @@ const mapWorkspaceRunDetail = (
     },
     approval: {
       id: asString(approval.id, shell.approval.id),
-      pendingCount: asNumber(
-        approval.pendingCount,
+      pendingCount: getApprovalPendingCount(
+        richDetail,
+        approval,
         shell.approval.pendingCount,
       ),
       title: asString(approval.title, shell.approval.title),
