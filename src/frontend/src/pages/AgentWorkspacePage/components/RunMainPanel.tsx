@@ -34,6 +34,7 @@ import { RunHeader } from "./RunHeader";
 import { TraceConsoleBar } from "./TraceConsoleBar";
 import {
   WorkspacePromptInput,
+  type WorkspacePromptComposer,
   type WorkspacePromptSubmitPayload,
 } from "./WorkspacePromptInput";
 import { WorkspaceTabs } from "./WorkspaceTabs";
@@ -85,6 +86,7 @@ type RunMainPanelProps = {
   onSubmitPrompt?: (
     payload: WorkspacePromptSubmitPayload,
   ) => boolean | Promise<boolean>;
+  promptComposer?: WorkspacePromptComposer;
   traceHeight?: number;
   onTraceHeightChange?: (height: number) => void;
 };
@@ -145,6 +147,7 @@ export function RunMainPanel({
   actionsDisabled = false,
   isSubmittingPrompt = false,
   onSubmitPrompt,
+  promptComposer,
   traceHeight = DEFAULT_TRACE_HEIGHT,
   onTraceHeightChange,
 }: RunMainPanelProps) {
@@ -252,6 +255,7 @@ export function RunMainPanel({
             isSubmittingPrompt={isSubmittingPrompt}
             allowInitialRunCreation
             onSubmitPrompt={onSubmitPrompt}
+            composer={promptComposer}
           />
         </div>
       </main>
@@ -364,6 +368,7 @@ export function RunMainPanel({
           isLoading={isLoadingRun}
           isSubmittingPrompt={isSubmittingPrompt}
           onSubmitPrompt={onSubmitPrompt}
+          composer={promptComposer}
         />
       </div>
       <div
