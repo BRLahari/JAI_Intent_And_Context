@@ -27,6 +27,7 @@ from langflow.services.database.models.workspace import (
     WorkspaceToolChoice,
 )
 from langflow.services.workspace.schemas import (
+    WorkspaceRunCancelRequest,
     WorkspaceRunDetail,
     WorkspaceRunDisplayInfo,
     WorkspaceRunListItem,
@@ -1421,6 +1422,58 @@ async def test_workspace_run_service_is_archived_run_only_matches_boolean_true(o
     assert WorkspaceRunService._is_archived_run(archived_run) is True
     assert WorkspaceRunService._is_archived_run(string_archived_run) is False
     assert WorkspaceRunService._is_archived_run(unarchived_run) is False
+
+
+async def test_cancel_workspace_run_persists_run_failed_event_payload_and_stream_envelope(
+    async_session: AsyncSession,
+    current_user: User,
+    workspace_run: WorkspaceRun,
+):
+    response = await WorkspaceRunService.cancel_run(
+        async_session,
+        current_user,
+        workspace_run.id,
+        WorkspaceRunCancelRequest(reason="User changed plans"),
+    )
+
+    event = (
+        await async_session.exec(select(WorkspaceRunEvent).where(WorkspaceRunEvent.id == response.event_id))
+    ).one()
+
+    assert event.event_type == "run.failed"
+    assert event.payload_json["run_id"] == str(workspace_run.id)
+    assert event.payload_json["status"] == WorkspaceRunStatus.FAILED.value
+    assert event.payload_json["cancelled"] is True
+    assert event.payload_json["cancelled_at"]
+    assert event.payload_json["cancel_reason"] == "User changed plans"
+
+    envelope = WorkspaceRunService._build_run_event_stream_envelope(event)
+
+    assert envelope["event"] == "run.failed"
+    assert envelope["payload"]["event_type"] == "run.failed"
+    assert envelope["payload"]["payload"] == event.payload_json
+
+
+async def test_cancel_workspace_run_omits_blank_cancel_reason_from_event_payload(
+    async_session: AsyncSession,
+    current_user: User,
+    workspace_run: WorkspaceRun,
+):
+    response = await WorkspaceRunService.cancel_run(
+        async_session,
+        current_user,
+        workspace_run.id,
+        WorkspaceRunCancelRequest(reason="   "),
+    )
+
+    event = (
+        await async_session.exec(select(WorkspaceRunEvent).where(WorkspaceRunEvent.id == response.event_id))
+    ).one()
+
+    assert event.event_type == "run.failed"
+    assert event.payload_json["status"] == WorkspaceRunStatus.FAILED.value
+    assert event.payload_json["cancelled"] is True
+    assert "cancel_reason" not in event.payload_json
 
 
 async def test_list_workspace_sessions_excludes_archived_runs(
