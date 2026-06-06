@@ -14,6 +14,7 @@ from lfx.components.microsoft.connector_service.adapters.base import (
 )
 from lfx.components.microsoft.connector_service.adapters.dataverse import DataverseAdapter
 from lfx.components.microsoft.connector_service.adapters.fabric import FabricAdapter
+from lfx.components.microsoft.connector_service.adapters.factory import get_adapter
 from lfx.components.microsoft.connector_service.adapters.graph import MicrosoftGraphAdapter
 from lfx.components.microsoft.connector_service.adapters.mock import MockMicrosoftAdapter
 from lfx.components.microsoft.connector_service.adapters.powerbi import PowerBIAdapter
@@ -53,6 +54,10 @@ class MicrosoftAdapterRegistry:
     def register(self, operation: str, executor: MicrosoftAdapterExecutor) -> None:
         """Register or replace the executor for an operation."""
         self._executors[operation] = executor
+
+    def is_registered(self, operation: str) -> bool:
+        """Return whether an injected executor exists for an operation."""
+        return operation in self._executors
 
     def unregister(self, operation: str) -> None:
         """Remove an operation executor if it is registered."""
@@ -115,6 +120,7 @@ __all__ = [
     "PowerBIAdapter",
     "RateLimitError",
     "configure_adapter_registry",
+    "get_adapter",
     "get_configured_adapter_registry",
     "reset_adapter_registry",
 ]
