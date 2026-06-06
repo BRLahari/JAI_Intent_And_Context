@@ -1,0 +1,162 @@
+from __future__ import annotations
+
+import json
+from typing import Any
+
+import httpx
+import pytest
+from lfx.components.microsoft._shared.schemas import MicrosoftInvokeRequest
+from lfx.components.microsoft.connector_client import (
+    CONNECTOR_API_KEY_HEADER,
+    ConnectorAuthError,
+    ConnectorClientError,
+    ConnectorConfirmationRequired,
+    ConnectorOperationError,
+    MicrosoftConnectorClient,
+    MicrosoftInvokeArguments,
+    build_context,
+    normalize_tool_response,
+    require_confirmation_response,
+)
+from pydantic import ValidationError
+
+API_KEY = "fake-secret-connector-key"
+
+
+def test_invoke_arguments_merge_params_then_body_without_mutating_callers() -> None:
+    params = {"shared": "params", "top": 10}
+    body = {"shared": "body", "subject": "hello"}
+
+    request = MicrosoftInvokeArguments(
+        operation="graph.mail.send", connection_id="conn-1", params=params, body=body
+    ).to_invoke_request()
+
+    assert request.payload == {"shared": "body", "top": 10, "subject": "hello"}
+    assert params == {"shared": "params", "top": 10}
+    assert body == {"shared": "body", "subject": "hello"}
+
+
+def test_invoke_arguments_reject_complete_request_mixed_with_individual_fields() -> None:
+    request = MicrosoftInvokeRequest(operation="graph.me.get", connection_id="conn-1")
+
+    with pytest.raises(ValidationError, match="request cannot be combined"):
+        MicrosoftInvokeArguments(request=request, body={"unexpected": True})
+
+
+def test_build_context_and_client_context_merge_do_not_mutate_callers() -> None:
+    default_context = {"flow_id": "flow-1", "metadata": {"source": "default"}}
+    call_context = {"session_id": "session-1", "metadata": {"source": "call"}}
+    client = MicrosoftConnectorClient("https://connector.test", API_KEY, "conn-1", default_context=default_context)
+
+    merged = client._merged_context(call_context)
+    built = build_context("component-1", "graph.me.get", request_id="request-1")
+
+    assert merged.flow_id == "flow-1"
+    assert merged.session_id == "session-1"
+    assert merged.metadata == {"source": "call"}
+    assert default_context == {"flow_id": "flow-1", "metadata": {"source": "default"}}
+    assert call_context == {"session_id": "session-1", "metadata": {"source": "call"}}
+    assert built.component_id == "component-1"
+    assert built.tool == "graph.me.get"
+    assert built.request_id == "request-1"
+
+
+def test_normalize_and_require_confirmation_preserve_audit_and_confirmation() -> None:
+    success = {
+        "operation": "graph.me.get",
+        "success": True,
+        "audit_id": "audit-1",
+        "result": {"id": "user-1"},
+    }
+    required = {
+        "operation": "graph.mail.send",
+        "success": False,
+        "audit_id": "audit-2",
+        "error": {"code": "CONFIRMATION_REQUIRED", "message": "Approval required.", "details": {}},
+        "confirmation": {
+            "confirmation_id": "confirmation-1",
+            "status": "pending",
+            "payload_hash": "hash-1",
+        },
+    }
+
+    assert normalize_tool_response(success)["audit_id"] == "audit-1"
+    with pytest.raises(ConnectorConfirmationRequired) as exc_info:
+        require_confirmation_response(required)
+
+    assert exc_info.value.audit_id == "audit-2"
+    assert exc_info.value.confirmation is not None
+    assert exc_info.value.confirmation.confirmation_id == "confirmation-1"
+
+
+@pytest.mark.asyncio
+async def test_invoke_builds_central_request_and_maps_envelope_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    captured: dict[str, Any] = {}
+
+    async def fake_request(self: httpx.AsyncClient, method: str, url: str, **kwargs: Any) -> httpx.Response:
+        captured.update(method=method, url=url, headers=dict(self.headers), kwargs=kwargs, timeout=self.timeout)
+        return httpx.Response(
+            200,
+            json={
+                "operation": "graph.mail.messages.list",
+                "success": False,
+                "audit_id": "audit-1",
+                "error": {"code": "MISSING_PERMISSION", "message": "Permission missing.", "details": {}},
+            },
+        )
+
+    monkeypatch.setattr(httpx.AsyncClient, "request", fake_request)
+    client = MicrosoftConnectorClient("https://connector.test/api/v1/microsoft/", API_KEY, "conn-1", 12)
+
+    with pytest.raises(ConnectorOperationError) as exc_info:
+        await client.invoke(operation="graph.mail.messages.list", params={"top": 5}, body={"top": 10})
+
+    assert captured["method"] == "POST"
+    assert captured["url"] == "https://connector.test/api/v1/microsoft/invoke"
+    assert captured["headers"][CONNECTOR_API_KEY_HEADER.lower()] == API_KEY
+    assert captured["kwargs"]["json"]["payload"] == {"top": 10}
+    assert exc_info.value.error_code == "MISSING_PERMISSION"
+    assert exc_info.value.audit_id == "audit-1"
+    assert API_KEY not in str(exc_info.value)
+
+
+@pytest.mark.asyncio
+async def test_http_auth_error_is_sanitized(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def fake_request(_self: httpx.AsyncClient, _method: str, _url: str, **_kwargs: Any) -> httpx.Response:
+        return httpx.Response(
+            401,
+            json={
+                "detail": {
+                    "code": "AUTH_FAILED",
+                    "message": f"Authentication failed for {API_KEY}.",
+                    "details": {"api_key": API_KEY, "reason": f"invalid {API_KEY}"},
+                }
+            },
+        )
+
+    monkeypatch.setattr(httpx.AsyncClient, "request", fake_request)
+    client = MicrosoftConnectorClient("https://connector.test", API_KEY, "conn-1")
+
+    with pytest.raises(ConnectorAuthError) as exc_info:
+        await client.list_operations()
+
+    assert exc_info.value.status_code == 401
+    assert exc_info.value.details == {"reason": "invalid [REDACTED]"}
+    assert API_KEY not in json.dumps(exc_info.value.to_dict())
+    assert API_KEY not in str(exc_info.value)
+
+
+@pytest.mark.asyncio
+async def test_timeout_maps_to_safe_client_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def fake_request(_self: httpx.AsyncClient, _method: str, _url: str, **_kwargs: Any) -> httpx.Response:
+        message = "timeout included unsafe diagnostics"
+        raise httpx.ReadTimeout(message)
+
+    monkeypatch.setattr(httpx.AsyncClient, "request", fake_request)
+    client = MicrosoftConnectorClient("https://connector.test", API_KEY, "conn-1")
+
+    with pytest.raises(ConnectorClientError) as exc_info:
+        await client.list_operations()
+
+    assert exc_info.value.error_code == "CONNECTOR_TIMEOUT"
+    assert "unsafe diagnostics" not in str(exc_info.value)

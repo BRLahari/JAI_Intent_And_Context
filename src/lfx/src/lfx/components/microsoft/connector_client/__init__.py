@@ -1,0 +1,49 @@
+"""Stable public API for the asynchronous Microsoft connector client."""
+
+from lfx.components.microsoft.connector_client.client import (
+    CONNECTOR_API_KEY_HEADER,
+    MicrosoftConnectorClient,
+    build_context,
+    normalize_tool_response,
+    require_confirmation_response,
+)
+from lfx.components.microsoft.connector_client.exceptions import (
+    ConnectorAuthError,
+    ConnectorClientError,
+    ConnectorConfirmationRequired,
+    ConnectorOperationError,
+)
+from lfx.components.microsoft.connector_client.models import (
+    MicrosoftAuditEventResponse,
+    MicrosoftAuditRecordRead,
+    MicrosoftConfirmationCreateRequest,
+    MicrosoftConfirmationResponse,
+    MicrosoftConnectionStatusResponse,
+    MicrosoftInvokeArguments,
+    MicrosoftInvokeContext,
+    MicrosoftInvokeRequest,
+    MicrosoftInvokeResponse,
+    MicrosoftOperationMetadata,
+)
+
+__all__ = [
+    "CONNECTOR_API_KEY_HEADER",
+    "ConnectorAuthError",
+    "ConnectorClientError",
+    "ConnectorConfirmationRequired",
+    "ConnectorOperationError",
+    "MicrosoftAuditEventResponse",
+    "MicrosoftAuditRecordRead",
+    "MicrosoftConfirmationCreateRequest",
+    "MicrosoftConfirmationResponse",
+    "MicrosoftConnectionStatusResponse",
+    "MicrosoftConnectorClient",
+    "MicrosoftInvokeArguments",
+    "MicrosoftInvokeContext",
+    "MicrosoftInvokeRequest",
+    "MicrosoftInvokeResponse",
+    "MicrosoftOperationMetadata",
+    "build_context",
+    "normalize_tool_response",
+    "require_confirmation_response",
+]
