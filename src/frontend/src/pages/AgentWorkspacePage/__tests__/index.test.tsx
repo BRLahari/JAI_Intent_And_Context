@@ -1731,6 +1731,39 @@ describe("AgentWorkspacePage", () => {
     },
   );
 
+  it("routes top bar approvals to the guardrails panel for the selected run", async () => {
+    mockUseGetWorkspaceRunDetail.mockImplementation(
+      (params: { runId?: string }, options?: { enabled?: boolean }) => ({
+        data:
+          params.runId === "run-created-1" && options?.enabled !== false
+            ? buildWorkspaceRunDetail({ approval: { pendingCount: 1 } })
+            : undefined,
+        isLoading: false,
+        refetch: mockRefetchWorkspaceRunDetail,
+      }),
+    );
+
+    render(<AgentWorkspacePage />);
+
+    await bindDefaultSessionToWorkspaceRun();
+    expect(screen.queryByText("Guardrails API check")).not.toBeInTheDocument();
+
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Open approvals, 1 approval pending",
+      }),
+    );
+
+    expect(await screen.findByText("Guardrails API check")).toBeInTheDocument();
+    expect(mockUseGetWorkspaceRunGuardrails).toHaveBeenCalledWith(
+      expect.objectContaining({
+        runId: "run-created-1",
+        activeTab: "guardrails",
+      }),
+      expect.objectContaining({ enabled: true, retry: false }),
+    );
+  });
+
   it("exports the selected run without mutating selected run or sidebar state", async () => {
     if (!("createObjectURL" in URL)) {
       Object.defineProperty(URL, "createObjectURL", {

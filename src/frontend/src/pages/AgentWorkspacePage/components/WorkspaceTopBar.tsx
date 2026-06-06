@@ -29,6 +29,7 @@ type WorkspaceTopBarProps = {
   onToggleLock?: () => void;
   isLockDisabled?: boolean;
   onOpenApprovals?: () => void;
+  isApprovalsDisabled?: boolean;
   onOpenNotifications?: () => void;
 };
 const NOOP = () => {};
@@ -99,6 +100,7 @@ export function WorkspaceTopBar({
   onToggleLock,
   isLockDisabled = false,
   onOpenApprovals,
+  isApprovalsDisabled = false,
   onOpenNotifications,
 }: WorkspaceTopBarProps) {
   const notificationCount =
@@ -280,7 +282,7 @@ export function WorkspaceTopBar({
           type="button"
           aria-label={`Open approvals, ${approvalsStatusLabel}`}
           onClick={onOpenApprovals ?? NOOP}
-          disabled={approvalsCount === 0}
+          disabled={isApprovalsDisabled || approvalsCount === 0}
           className="hidden h-6 shrink-0 items-center whitespace-nowrap rounded-md px-2 text-[10px] disabled:cursor-not-allowed disabled:opacity-70 lg:inline-flex"
           style={{
             backgroundColor:
