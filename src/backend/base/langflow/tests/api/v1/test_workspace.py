@@ -15,7 +15,7 @@ from langflow.services.auth.utils import get_current_active_user
 from langflow.services.database.models.flow.model import AccessTypeEnum, Flow
 from langflow.services.database.models.message.model import MessageTable
 from langflow.services.database.models.user.model import User
-from langflow.services.database.models.workspace import WorkspaceRun
+from langflow.services.database.models.workspace import WorkspaceRun, WorkspaceRunEvent
 from langflow.services.workspace.schemas import (
     WorkspaceApprovalRequestListResponse,
     WorkspaceApprovalRequestRead,
@@ -29,7 +29,7 @@ from lfx.services.deps import injectable_session_scope
 from sqlalchemy import event
 from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.pool import StaticPool
-from sqlmodel import SQLModel
+from sqlmodel import SQLModel, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 
@@ -123,6 +123,21 @@ def _workspace_test_app(*, current_user: User, session: AsyncSession) -> FastAPI
     return app
 
 
+def _workspace_api_test_app(*, current_user: User, session: AsyncSession) -> FastAPI:
+    app = FastAPI()
+
+    async def fake_current_user():
+        return current_user
+
+    async def fake_session():
+        return session
+
+    app.dependency_overrides[get_current_active_user] = fake_current_user
+    app.dependency_overrides[injectable_session_scope] = fake_session
+    app.include_router(api_router)
+    return app
+
+
 def _workspace_user(username: str = "workspace-user") -> User:
     return User(username=username, password="hashed", is_active=True)  # noqa: S106
 
@@ -144,6 +159,7 @@ def _workspace_run(
     status: WorkspaceRunStatus,
     session_id: str,
     updated_at: datetime,
+    metadata_json: dict | None = None,
 ) -> WorkspaceRun:
     return WorkspaceRun(
         flow_id=flow_id,
@@ -153,6 +169,7 @@ def _workspace_run(
         session_id=session_id,
         created_at=updated_at,
         updated_at=updated_at,
+        metadata_json=metadata_json,
     )
 
 
@@ -169,6 +186,105 @@ def _workspace_message(*, flow_id, current_user: User, session_id: str, timestam
         category="message",
         session_metadata={"user_id": str(current_user.id)},
     )
+
+
+async def test_cancel_workspace_run_api_returns_cancel_payload_and_safe_metadata(
+    workspace_db: AsyncSession,
+) -> None:
+    current_user = _workspace_user()
+    owned_flow = _workspace_flow(current_user)
+    await _persist_workspace_records(workspace_db, current_user, owned_flow)
+    run = _workspace_run(
+        flow_id=owned_flow.id,
+        created_by=current_user.id,
+        title="Running run",
+        status=WorkspaceRunStatus.RUNNING,
+        session_id="running-session",
+        updated_at=datetime(2026, 1, 3, tzinfo=timezone.utc),
+        metadata_json={
+            "agent_name": "Visible Agent",
+            "rawToolPayload": {"token": "secret"},
+            "safe_existing": "must not leak through cancel response",
+        },
+    )
+    await _persist_workspace_records(workspace_db, run)
+
+    response = TestClient(_workspace_api_test_app(current_user=current_user, session=workspace_db)).post(
+        f"/api/v1/workspace/runs/{run.id}/cancel", json={"reason": "Stop requested"}
+    )
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["cancelled"] is True
+    assert payload["eventId"]
+    assert payload["status"] == "FAILED"
+    assert payload["metadata"]["cancelled"] is True
+    assert payload["metadata"]["cancelled_at"]
+    assert payload["metadata"]["cancel_reason"] == "Stop requested"
+    assert payload["metadata"]["cancelled_by"] == str(current_user.id)
+    assert "rawToolPayload" not in payload["metadata"]
+    assert "safeExisting" not in payload["metadata"]
+    assert "safe_existing" not in payload["metadata"]
+    assert "agentName" not in payload["metadata"]
+    assert "secret" not in str(payload)
+    assert payload["run"]["id"] == str(run.id)
+    assert payload["run"]["status"] == "FAILED"
+    event = (await workspace_db.exec(select(WorkspaceRunEvent).where(WorkspaceRunEvent.run_id == run.id))).one()
+    assert payload["eventId"] == str(event.id)
+
+
+async def test_cancel_workspace_run_api_foreign_run_returns_not_found(workspace_db: AsyncSession) -> None:
+    current_user = _workspace_user()
+    foreign_user = _workspace_user("foreign-workspace-user")
+    owned_flow = _workspace_flow(current_user)
+    await _persist_workspace_records(workspace_db, current_user, foreign_user, owned_flow)
+    run = _workspace_run(
+        flow_id=owned_flow.id,
+        created_by=foreign_user.id,
+        title="Foreign run",
+        status=WorkspaceRunStatus.RUNNING,
+        session_id="foreign-session",
+        updated_at=datetime(2026, 1, 3, tzinfo=timezone.utc),
+    )
+    await _persist_workspace_records(workspace_db, run)
+
+    response = TestClient(_workspace_api_test_app(current_user=current_user, session=workspace_db)).post(
+        f"/api/v1/workspace/runs/{run.id}/cancel", json={}
+    )
+
+    assert response.status_code == 404
+
+
+async def test_cancel_workspace_run_api_missing_run_returns_not_found(workspace_db: AsyncSession) -> None:
+    current_user = _workspace_user()
+    await _persist_workspace_records(workspace_db, current_user)
+
+    response = TestClient(_workspace_api_test_app(current_user=current_user, session=workspace_db)).post(
+        f"/api/v1/workspace/runs/{uuid4()}/cancel", json={}
+    )
+
+    assert response.status_code == 404
+
+
+async def test_cancel_workspace_run_api_terminal_run_returns_conflict(workspace_db: AsyncSession) -> None:
+    current_user = _workspace_user()
+    owned_flow = _workspace_flow(current_user)
+    await _persist_workspace_records(workspace_db, current_user, owned_flow)
+    run = _workspace_run(
+        flow_id=owned_flow.id,
+        created_by=current_user.id,
+        title="Completed run",
+        status=WorkspaceRunStatus.COMPLETED,
+        session_id="completed-session",
+        updated_at=datetime(2026, 1, 3, tzinfo=timezone.utc),
+    )
+    await _persist_workspace_records(workspace_db, run)
+
+    response = TestClient(_workspace_api_test_app(current_user=current_user, session=workspace_db)).post(
+        f"/api/v1/workspace/runs/{run.id}/cancel", json={}
+    )
+
+    assert response.status_code == 409
 
 
 async def test_list_workspace_sessions_status_filter_keeps_default_and_hides_message_only_sessions(
