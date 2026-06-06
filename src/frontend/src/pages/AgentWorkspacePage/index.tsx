@@ -2086,6 +2086,7 @@ export default function AgentWorkspacePage() {
   }, [selectedWorkspaceRun?.evidence.warehouse]);
   const isSubmittingWorkspacePrompt =
     isSendingWorkspaceRunMessage || isCreatingSharedWorkspaceRun;
+  const canCancelPersistedRunYet = false;
   const activePromptAbortControllerRef = useRef<AbortController | null>(null);
   const isStoppingPromptRef = useRef(false);
   const [isPromptCancellable, setIsPromptCancellable] = useState(false);
@@ -2694,7 +2695,7 @@ export default function AgentWorkspacePage() {
     void submitPrompt("topbar");
   }, [submitPrompt]);
 
-  const handleStopRunFromTopBar = useCallback(() => {
+  const stopPromptFromTopBar = useCallback(() => {
     stopPrompt("topbar");
   }, [stopPrompt]);
 
@@ -2769,7 +2770,7 @@ export default function AgentWorkspacePage() {
             run={workspaceRunForChrome}
             theme={theme}
             onRun={handleRunPromptFromTopBar}
-            onStop={handleStopRunFromTopBar}
+            onStop={stopPromptFromTopBar}
             onRefresh={handleRefreshWorkspaceRun}
             onToggleLock={handleToggleScopeLockFromTopBar}
             approvalPendingCount={workspaceRunForChrome.approval.pendingCount}
@@ -2778,7 +2779,7 @@ export default function AgentWorkspacePage() {
             }
             isRunningPrompt={isSubmittingWorkspacePrompt}
             isRunDisabled={!canSubmitPrompt}
-            isStopDisabled={!isPromptCancellable}
+            isStopDisabled={!isPromptCancellable && !canCancelPersistedRunYet}
           />
           <div
             className="flex min-h-0 flex-1"
