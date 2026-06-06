@@ -13,6 +13,7 @@ describe("WorkspaceTopBar", () => {
       <WorkspaceTopBar
         run={MOCK_AGENT_WORKSPACE_RUN}
         theme={workspaceLightTheme}
+        approvalPendingCount={1}
       />,
     );
 
@@ -66,7 +67,7 @@ describe("WorkspaceTopBar", () => {
     });
     expect(approvalsButton).toHaveTextContent("1 approval pending");
     const notificationsButton = within(actions).getByRole("button", {
-      name: "Open notifications, 3 unread",
+      name: "Open notifications, 3 attention items",
     });
     const shieldIcon = within(approvalsButton).getByTestId("icon-shield");
     expect(shieldIcon.tagName.toLowerCase()).toBe("svg");
@@ -131,9 +132,50 @@ describe("WorkspaceTopBar", () => {
       screen.getByRole("button", { name: "Open approvals" }),
     ).toHaveTextContent("2 approvals pending");
     expect(
-      screen.getByRole("button", { name: "Open notifications, 5 unread" }),
+      screen.getByRole("button", {
+        name: "Open notifications, 5 attention items",
+      }),
     ).toBeInTheDocument();
     expect(screen.getByText("5")).toBeInTheDocument();
+  });
+
+  it("uses singular labels for one notification and one approval", () => {
+    render(
+      <WorkspaceTopBar
+        run={MOCK_AGENT_WORKSPACE_RUN}
+        theme={workspaceLightTheme}
+        approvalPendingCount={1}
+        notificationAttentionCount={1}
+      />,
+    );
+
+    expect(
+      screen.getByRole("button", { name: "Open approvals" }),
+    ).toHaveTextContent("1 approval pending");
+    expect(
+      screen.getByRole("button", {
+        name: "Open notifications, 1 attention item",
+      }),
+    ).toBeInTheDocument();
+    expect(screen.getByText("1")).toBeInTheDocument();
+  });
+
+  it("hides approvals button when approval prop is omitted and labels zero attention items", () => {
+    render(
+      <WorkspaceTopBar
+        run={MOCK_AGENT_WORKSPACE_RUN}
+        theme={workspaceLightTheme}
+        notificationAttentionCount={0}
+      />,
+    );
+
+    expect(
+      screen.queryByRole("button", { name: "Open approvals" }),
+    ).not.toBeInTheDocument();
+    const notificationsButton = screen.getByRole("button", {
+      name: "Open notifications, 0 attention items",
+    });
+    expect(within(notificationsButton).getByText("0")).toBeInTheDocument();
   });
 
   it("disables run and stop controls from presentational state", () => {
@@ -180,7 +222,7 @@ describe("WorkspaceTopBar", () => {
       expect(stopButton).not.toHaveStyle({ color: "#be123c" });
 
       const notificationsButton = screen.getByRole("button", {
-        name: "Open notifications, 3 unread",
+        name: "Open notifications, 3 attention items",
       });
       expect(notificationsButton).toHaveStyle({
         backgroundColor: theme.pillBg,
@@ -207,5 +249,7 @@ describe("WorkspaceTopBar", () => {
     expect(source).not.toContain('borderColor: "#fecdd3"');
     expect(source).not.toContain('color: "#be123c"');
     expect(source).not.toContain('backgroundColor: "#ffffff"');
+    expect(source).not.toContain("3 unread");
+    expect(source).not.toContain(" unread");
   });
 });
