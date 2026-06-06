@@ -39,6 +39,24 @@ Persistent records:
 of importing `langflow.*` from lfx. Keep that dependency boundary intact when wiring the repository from
 backend routes or services.
 
+
+## Internal connector route security
+
+Connector service route wrappers must authenticate internal calls before invoking service-domain logic. Use
+`verify_internal_api_key(request, settings)` from `connector_service/security.py` and pass the active
+`MicrosoftConnectorSettings` instance. The helper reads the expected key from
+`settings.connector_internal_api_key` (environment variable
+`LANGFLOW_MICROSOFT_CONNECTOR_INTERNAL_API_KEY`) and accepts the submitted key only from this stable
+internal header:
+
+- `X-Langflow-Microsoft-Connector-Key`
+
+Submitted API keys, client secrets, and refresh tokens are secrets. Do not write them to logs, audit context,
+error messages, flow JSON, mock fixtures, or connector metadata. Use `extract_connector_headers(request)` only
+for sanitized non-secret metadata such as tenant, user, correlation, and request identifiers. Use
+`require_connector_enabled(settings)` before executing connector operations so disabled deployments fail with a
+controlled response.
+
 ## Shared contract layer
 
 The `_shared/` package contains stable contracts used by Microsoft canvas components, connector
