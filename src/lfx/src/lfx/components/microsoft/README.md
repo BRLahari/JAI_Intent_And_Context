@@ -46,6 +46,106 @@ Mock mode intentionally does not require OAuth client settings. If you switch to
 `LANGFLOW_MICROSOFT_CONNECTOR_MODE=live`, provide the Microsoft Entra client ID, client secret, redirect
 URI, and tenant settings required by the deployment.
 
+## Connection lifecycle
+
+Microsoft account authorization is created through the backend route base `/api/v1/microsoft`.
+Canvas components should store and pass only the returned `connection_id`; raw access tokens, refresh
+tokens, encrypted refresh-token values, and client secrets must stay inside the connector service runtime.
+
+### Create a connection
+
+Authenticated users start setup by calling `POST /api/v1/microsoft/connections` with the target service,
+requested OAuth scopes, and an optional tenant or redirect URI override:
+
+```bash
+curl -X POST "$LANGFLOW_URL/api/v1/microsoft/connections" \
+  -H "Authorization: Bearer $LANGFLOW_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "service": "graph",
+    "tenant_id": "common",
+    "requested_scopes": ["User.Read", "offline_access"]
+  }'
+```
+
+The response never contains token material. In live mode it includes a `pending` connection plus an
+`authorization_url`; in mock mode it includes an `active` deterministic connection and
+`authorization_url: null`.
+
+### Mock mode flow
+
+Mock mode is the default development mode and never calls Microsoft endpoints. The service derives a stable
+mock connection ID from the Langflow user, tenant, service, and requested scopes, then returns an active
+connection with those scopes granted. Repeating the same setup request returns the same connection ID, which
+lets component teams build and test in parallel without a Microsoft tenant.
+
+```bash
+export LANGFLOW_MICROSOFT_CONNECTOR_ENABLED=true
+export LANGFLOW_MICROSOFT_CONNECTOR_MODE=mock
+
+curl -X POST "$LANGFLOW_URL/api/v1/microsoft/connections" \
+  -H "Authorization: Bearer $LANGFLOW_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"service":"graph","tenant_id":"common","requested_scopes":["User.Read"]}'
+```
+
+Example response:
+
+```json
+{
+  "connection_id": "mconn_mock_...",
+  "status": "active",
+  "tenant_id": "common",
+  "granted_scopes": ["User.Read"],
+  "authorization_url": null
+}
+```
+
+### Live OAuth flow
+
+Live mode requires Microsoft Entra OAuth settings and uses signed state bound to the Langflow user,
+connection ID, requested scopes, tenant, redirect URI, creation time, and nonce. The nonce and full state are
+also hashed into non-secret connection metadata so the callback can reject tampered, expired, or mismatched
+state before exchanging the authorization code.
+
+```bash
+export LANGFLOW_MICROSOFT_CONNECTOR_ENABLED=true
+export LANGFLOW_MICROSOFT_CONNECTOR_MODE=live
+export LANGFLOW_MICROSOFT_CLIENT_ID="..."
+export LANGFLOW_MICROSOFT_CLIENT_SECRET="..."
+export LANGFLOW_MICROSOFT_REDIRECT_URI="https://app.example.com/api/v1/microsoft/oauth/callback"
+```
+
+Flow:
+
+1. `POST /api/v1/microsoft/connections` creates a `pending` connection and returns `authorization_url`.
+2. The browser opens `authorization_url` and signs in through Microsoft.
+3. Microsoft redirects to `GET /api/v1/microsoft/oauth/callback?code=...&state=...`.
+4. The callback validates state, exchanges the code with the Microsoft token endpoint, encrypts the returned
+   refresh token before database persistence, marks the connection `active`, and returns public connection
+   status only.
+
+Callback responses intentionally do not include `access_token`, `refresh_token`, or encrypted token values.
+Tests for live token exchange must mock the Microsoft token endpoint with `respx`/`httpx`; unit tests must not
+depend on real Microsoft network access.
+
+### Status and disconnect routes
+
+Use the connection status route to check whether the current user still has an active connection:
+
+```bash
+curl "$LANGFLOW_URL/api/v1/microsoft/connections/$CONNECTION_ID" \
+  -H "Authorization: Bearer $LANGFLOW_TOKEN"
+```
+
+Use the delete route to disconnect a connection. The service marks the record `revoked` and returns public
+lifecycle metadata only:
+
+```bash
+curl -X DELETE "$LANGFLOW_URL/api/v1/microsoft/connections/$CONNECTION_ID" \
+  -H "Authorization: Bearer $LANGFLOW_TOKEN"
+```
+
 ## Secret handling
 
 Refresh tokens and client secrets are secret material. They must never be logged, echoed in errors, written
@@ -79,8 +179,9 @@ logs, debug payloads, test names, or exception messages.
 
 ## Persistence foundation
 
-The connector persists only durable authorization metadata and operation records; OAuth exchanges are
-intentionally out of scope for this layer. Domain contracts and repository orchestration stay in
+The connector persists durable authorization metadata, encrypted refresh-token records, operation
+confirmations, and audit records. OAuth exchange orchestration lives in the lfx connector service layer.
+Domain contracts and repository orchestration stay in
 `src/lfx/src/lfx/components/microsoft/connector_service/`, while backend SQLModel table classes live
 in `src/backend/base/langflow/services/database/models/microsoft_connector/` so the database model
 registry can import them into `SQLModel.metadata`.

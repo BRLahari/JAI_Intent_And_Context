@@ -9,6 +9,7 @@ short-lived bearer token to invoke Microsoft APIs.
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
+from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -29,7 +30,9 @@ _TOKEN_PATH = "oauth2/v2.0/token"  # noqa: S105
 _SCOPE_SEPARATOR = " "
 
 RepositoryFactory = Callable[[], MicrosoftConnectorRepository[Any, Any, Any, Any]]
-_repository_factory: RepositoryFactory | None = None
+_repository_factory: ContextVar[RepositoryFactory | None] = ContextVar(
+    "microsoft_connector_repository_factory", default=None
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -51,8 +54,9 @@ def configure_repository_factory(factory: RepositoryFactory | None) -> None:
     the current request/session context.  ``lfx`` does not import backend models
     or session providers directly.
     """
-    global _repository_factory  # noqa: PLW0603
-    _repository_factory = factory
+    # Context-local storage avoids leaking one request's database session into
+    # another concurrent OAuth callback/status request.
+    _repository_factory.set(factory)
 
 
 def reset_repository_factory() -> None:
@@ -279,12 +283,13 @@ async def _post_token_request(
 
 
 def get_configured_repository() -> MicrosoftConnectorRepository[Any, Any, Any, Any]:
-    if _repository_factory is None:
+    repository_factory = _repository_factory.get()
+    if repository_factory is None:
         raise MicrosoftConnectorError(
             code=MicrosoftErrorCode.INVALID_INPUT,
             message="Microsoft connector repository is not configured.",
         )
-    return _repository_factory()
+    return repository_factory()
 
 
 def _require_live_settings(settings: MicrosoftConnectorSettings) -> None:

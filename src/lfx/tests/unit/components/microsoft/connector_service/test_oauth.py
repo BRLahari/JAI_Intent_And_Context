@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from types import SimpleNamespace
@@ -12,6 +13,7 @@ from lfx.components.microsoft.connector_service import token_crypto
 from lfx.components.microsoft.connector_service.oauth import (
     build_authorization_url,
     configure_repository_factory,
+    get_configured_repository,
     normalize_token_response,
     refresh_access_token,
     reset_repository_factory,
@@ -154,3 +156,24 @@ async def test_refresh_access_token_rotates_encrypted_refresh_token(monkeypatch:
     assert access_token == "runtime-access-token"  # noqa: S105
     assert repository.saved_tokens[0]["encrypted_refresh_token"] == "encrypted::rotated-refresh-token"  # noqa: S105
     assert repository.saved_tokens[0]["scope_snapshot"] == ["User.Read", "Mail.Read"]
+
+
+async def test_repository_factory_is_context_local_for_concurrent_requests() -> None:
+    repository_a = FakeRepository(connection=SimpleNamespace(connection_id="conn-a", tenant_id="tenant-id"))
+    repository_b = FakeRepository(connection=SimpleNamespace(connection_id="conn-b", tenant_id="tenant-id"))
+    both_configured = asyncio.Event()
+    configured_count = 0
+
+    async def configure_and_read(repository: FakeRepository) -> FakeRepository:
+        nonlocal configured_count
+        configure_repository_factory(lambda: repository)  # type: ignore[arg-type]
+        configured_count += 1
+        if configured_count == 2:
+            both_configured.set()
+        await both_configured.wait()
+        return get_configured_repository()  # type: ignore[return-value]
+
+    selected_a, selected_b = await asyncio.gather(configure_and_read(repository_a), configure_and_read(repository_b))
+
+    assert selected_a is repository_a
+    assert selected_b is repository_b
