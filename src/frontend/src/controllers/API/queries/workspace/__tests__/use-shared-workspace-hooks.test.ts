@@ -243,6 +243,7 @@ describe("shared workspace hooks", () => {
         title: "Default Session",
         initialMessage: "Start run",
       },
+      expect.objectContaining({ signal: undefined }),
     );
     expect(mockApiPost).not.toHaveBeenCalledWith(
       "/api/v1/workspace/flows/source-flow-1/runs",
@@ -251,6 +252,36 @@ describe("shared workspace hooks", () => {
     expect(mockInvalidateQueries).toHaveBeenCalledWith({
       queryKey: ["useGetSharedWorkspaceSessions", "source-flow-1"],
     });
+    expect(result).toEqual(createdRun);
+  });
+
+  it("forwards abort signals when creating shared workspace runs", async () => {
+    const createdRun = {
+      id: "run-2",
+      sessionId: "session-2",
+      status: "PENDING",
+      title: "Abortable Session",
+    };
+    const controller = new AbortController();
+    mockApiPost.mockResolvedValue({ data: createdRun });
+
+    const mutation = usePostCreateSharedWorkspaceRun();
+    const result = await mutation.mutate({
+      sourceFlowId: "source-flow-2",
+      sessionId: "session-2",
+      title: "Abortable Session",
+      signal: controller.signal,
+    });
+
+    expect(mockApiPost).toHaveBeenCalledWith(
+      "/api/v1/workspace/shared/flows/source-flow-2/runs",
+      {
+        sessionId: "session-2",
+        title: "Abortable Session",
+      },
+      { signal: controller.signal },
+    );
+    expect(mockApiPost.mock.calls[0][1]).not.toHaveProperty("signal");
     expect(result).toEqual(createdRun);
   });
 
@@ -435,6 +466,7 @@ describe("shared workspace hooks", () => {
         evidenceScopeId: WORKSPACE_UUID_SCOPE_ID,
         agentName: "legal_agent",
       },
+      expect.objectContaining({ signal: undefined }),
     );
     expect(result).toEqual(createdMessage);
   });
@@ -467,7 +499,43 @@ describe("shared workspace hooks", () => {
       {
         text: "Follow up without agent",
       },
+      expect.objectContaining({ signal: undefined }),
     );
+  });
+
+  it("forwards abort signals when posting workspace run messages", async () => {
+    const controller = new AbortController();
+    mockApiPost.mockResolvedValue({
+      data: {
+        id: "message-3",
+        sessionId: "session-1",
+        timestamp: "2026-01-03T12:06:00Z",
+        sender: "User",
+        senderName: "User",
+        text: "Abortable follow up",
+        files: [],
+        error: false,
+        edit: false,
+        category: "message",
+        contentBlocks: [],
+      },
+    });
+
+    const mutation = usePostWorkspaceRunMessage();
+    await mutation.mutate({
+      runId: "run-1",
+      text: "Abortable follow up",
+      signal: controller.signal,
+    });
+
+    expect(mockApiPost).toHaveBeenCalledWith(
+      "/api/v1/workspace/runs/run-1/messages",
+      {
+        text: "Abortable follow up",
+      },
+      { signal: controller.signal },
+    );
+    expect(mockApiPost.mock.calls[0][1]).not.toHaveProperty("signal");
   });
 
   it("posts workspace run attachments as FormData using the file field", async () => {
