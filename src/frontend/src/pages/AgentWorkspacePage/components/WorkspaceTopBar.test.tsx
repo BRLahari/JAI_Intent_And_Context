@@ -108,6 +108,90 @@ describe("WorkspaceTopBar", () => {
     expect(within(notificationsButton).getByText("3")).toBeInTheDocument();
   });
 
+  it("gives icon-only actions stable accessible names", () => {
+    render(
+      <WorkspaceTopBar
+        run={MOCK_AGENT_WORKSPACE_RUN}
+        theme={workspaceLightTheme}
+        approvalPendingCount={2}
+        notificationAttentionCount={4}
+      />,
+    );
+
+    expect(
+      screen.getByRole("button", { name: "Run prompt" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Refresh run" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Toggle scope lock" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Stop run" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", {
+        name: "Open approvals, 2 approvals pending",
+      }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", {
+        name: "Open notifications, 4 attention items",
+      }),
+    ).toBeInTheDocument();
+  });
+
+  it("respects disabled states for Refresh, Scope Lock, Approvals, and Notifications", () => {
+    const onRefresh = jest.fn();
+    const onToggleLock = jest.fn();
+    const onOpenApprovals = jest.fn();
+    const onOpenNotifications = jest.fn();
+
+    render(
+      <WorkspaceTopBar
+        run={MOCK_AGENT_WORKSPACE_RUN}
+        theme={workspaceLightTheme}
+        onRefresh={onRefresh}
+        isRefreshDisabled
+        onToggleLock={onToggleLock}
+        isScopeLockDisabled
+        approvalPendingCount={2}
+        onOpenApprovals={onOpenApprovals}
+        isApprovalsDisabled
+        notificationAttentionCount={4}
+        onOpenNotifications={onOpenNotifications}
+        isNotificationsDisabled
+      />,
+    );
+
+    const refreshButton = screen.getByRole("button", { name: "Refresh run" });
+    const scopeLockButton = screen.getByRole("button", {
+      name: "Toggle scope lock",
+    });
+    const approvalsButton = screen.getByRole("button", {
+      name: "Open approvals, 2 approvals pending",
+    });
+    const notificationsButton = screen.getByRole("button", {
+      name: "Open notifications, 4 attention items",
+    });
+
+    expect(refreshButton).toBeDisabled();
+    expect(scopeLockButton).toBeDisabled();
+    expect(approvalsButton).toBeDisabled();
+    expect(notificationsButton).toBeDisabled();
+
+    fireEvent.click(refreshButton);
+    fireEvent.click(scopeLockButton);
+    fireEvent.click(approvalsButton);
+    fireEvent.click(notificationsButton);
+
+    expect(onRefresh).not.toHaveBeenCalled();
+    expect(onToggleLock).not.toHaveBeenCalled();
+    expect(onOpenApprovals).not.toHaveBeenCalled();
+    expect(onOpenNotifications).not.toHaveBeenCalled();
+  });
+
   it("calls onRun when the run button is clicked", () => {
     const onRun = jest.fn();
 

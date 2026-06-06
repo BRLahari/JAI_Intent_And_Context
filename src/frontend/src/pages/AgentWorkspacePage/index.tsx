@@ -2857,6 +2857,15 @@ export default function AgentWorkspacePage() {
     setActiveTab("guardrails");
   }, [selectedRunId]);
 
+  const handleTopBarOpenNotifications = useCallback(() => {
+    if (!selectedRunId) {
+      return;
+    }
+
+    // TODO: Move notifications into a dedicated notifications tab/drawer when the UI contract exists.
+    setActiveTab("trace");
+  }, [selectedRunId]);
+
   const handleRunPromptFromTopBar = useCallback(() => {
     void submitPrompt("topbar");
   }, [submitPrompt]);
@@ -2896,6 +2905,8 @@ export default function AgentWorkspacePage() {
     !selectedWorkspaceRun ||
     !selectedPersistedRunSession;
   const isTopBarApprovalsDisabled =
+    selectedSession?.isLocalShell === true || !selectedRunId;
+  const isTopBarNotificationsDisabled =
     selectedSession?.isLocalShell === true || !selectedRunId;
 
   if (isLoading) {
@@ -2971,6 +2982,8 @@ export default function AgentWorkspacePage() {
             isScopeLockDisabled={isTopBarScopeLockDisabled}
             onOpenApprovals={handleTopBarOpenApprovals}
             isApprovalsDisabled={isTopBarApprovalsDisabled}
+            onOpenNotifications={handleTopBarOpenNotifications}
+            isNotificationsDisabled={isTopBarNotificationsDisabled}
             approvalPendingCount={workspaceRunForChrome.approval.pendingCount}
             notificationAttentionCount={
               workspaceRunForChrome.display?.unreadNotificationsCount

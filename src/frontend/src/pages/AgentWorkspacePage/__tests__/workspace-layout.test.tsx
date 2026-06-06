@@ -214,7 +214,9 @@ describe("Agent workspace header and tabs", () => {
       screen.getByRole("button", { name: "Toggle scope lock" }),
     ).toBeInTheDocument();
     expect(
-      screen.getByRole("button", { name: "Open approvals" }),
+      screen.getByRole("button", {
+        name: "Open approvals, 1 approval pending",
+      }),
     ).toHaveTextContent("1 approval pending");
     expect(
       screen.getByRole("button", {
