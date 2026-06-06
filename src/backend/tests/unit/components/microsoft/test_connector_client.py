@@ -13,6 +13,7 @@ from lfx.components.microsoft._shared.errors import CONFIRMATION_REQUIRED
 from lfx.components.microsoft._shared.schemas import MicrosoftInvokeResponse
 from lfx.components.microsoft.connector_client import (
     CONNECTOR_API_KEY_HEADER,
+    CONNECTOR_USER_ID_HEADER,
     ConnectorAuthError,
     ConnectorClientError,
     ConnectorConfirmationRequired,
@@ -94,6 +95,28 @@ async def test_invoke_joins_base_url_sends_connector_key_and_standard_envelope(
             "confirmation": None,
         },
     }
+
+
+@pytest.mark.asyncio
+async def test_invoke_sends_user_identity_when_initialized_with_user_id(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    captured: dict[str, Any] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured["headers"] = dict(request.headers)
+        captured["payload"] = json.loads(request.content)
+        return httpx.Response(200, json=_invoke_success(), request=request)
+
+    _install_mock_transport(monkeypatch, handler)
+    client = MicrosoftConnectorClient(BASE_URL, API_KEY, CONNECTION_ID, user_id="00000000-0000-0000-0000-000000000111")
+
+    response = await client.invoke(operation="graph.me.get")
+
+    assert response.success is True
+    assert captured["headers"][CONNECTOR_API_KEY_HEADER.lower()] == API_KEY
+    assert captured["headers"][CONNECTOR_USER_ID_HEADER.lower()] == "00000000-0000-0000-0000-000000000111"
+    assert captured["payload"]["connection_id"] == CONNECTION_ID
 
 
 @pytest.mark.asyncio

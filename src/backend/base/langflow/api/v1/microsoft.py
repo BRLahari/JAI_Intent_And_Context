@@ -40,6 +40,7 @@ from lfx.components.microsoft.connector_service.security import (
 )
 from lfx.components.microsoft.connector_service.settings import MicrosoftConnectorSettings
 from pydantic import Field, ValidationError
+from sqlmodel import select
 
 from langflow.api.utils import CurrentActiveUser, DbSession
 from langflow.services.auth.microsoft_token_crypto import install_microsoft_refresh_token_crypto
@@ -245,7 +246,7 @@ async def invoke_microsoft_connector_operation(
     request: Request,
     session: DbSession,
 ) -> MicrosoftInvokeResponse:
-    verify_internal_api_key(request)
+    user_id = verify_internal_user_request(request)
     operation = "unknown"
     try:
         payload = await request.json()
@@ -256,6 +257,7 @@ async def invoke_microsoft_connector_operation(
         invoke_request = MicrosoftInvokeRequest.model_validate(payload)
         invoke_request = _merge_connector_header_context(invoke_request, extract_connector_headers(request))
         _ensure_connector_enabled()
+        await _require_connection_owner(invoke_request.connection_id, session, user_id)
         _configure_repository(session)
         try:
             response = await invoke_microsoft_operation(invoke_request)
@@ -695,7 +697,26 @@ async def _get_owned_connection_response(connection_id: str, session: Any, actor
 
 
 async def _require_connection_owner(connection_id: str, session: Any, actor: Any) -> None:
-    await _get_owned_connection_response(connection_id, session, actor)
+    user_id = _actor_user_id(actor)
+    connection = (
+        await session.exec(select(MicrosoftConnection).where(MicrosoftConnection.connection_id == connection_id))
+    ).first()
+    if connection is None:
+        raise _http_error_from_microsoft_error(
+            MicrosoftConnectorError(
+                code=MicrosoftErrorCode.CONNECTION_NOT_FOUND,
+                message="Microsoft connection was not found.",
+                details={"connection_id": connection_id},
+            )
+        )
+    if connection.user_id != user_id:
+        raise _http_error_from_microsoft_error(
+            MicrosoftConnectorError(
+                code=MicrosoftErrorCode.OPERATION_NOT_ALLOWED,
+                message="Microsoft connection belongs to a different user.",
+                details={"connection_id": connection_id},
+            )
+        )
 
 
 async def _get_owned_confirmation(confirmation_id: str, session: Any, actor: Any) -> MicrosoftConfirmation:
