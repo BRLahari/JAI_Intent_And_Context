@@ -272,8 +272,9 @@ async def _clear_connection_oauth_state(
 
 def _metadata(connection: Any) -> Mapping[str, Any]:
     metadata = _get_attr(connection, "metadata")
-    if metadata is None:
-        metadata = _get_attr(connection, "metadata_")
+    if isinstance(metadata, Mapping):
+        return metadata
+    metadata = _get_attr(connection, "metadata_")
     return metadata if isinstance(metadata, Mapping) else {}
 
 
