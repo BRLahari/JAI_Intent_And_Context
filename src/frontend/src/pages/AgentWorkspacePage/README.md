@@ -72,6 +72,13 @@ associate the visitor with a real authenticated identity.
   backend session state through the shared workspace backend APIs before the UI
   returns to the fresh Default Session.
 
+- **Prompt execution has one shared entry point.** The bottom composer owns the
+  editable prompt context through the page-level prompt composer state, and both
+  composer Send and TopBar Run call the same shared submission path. Local shells
+  are promoted with the shared create-run endpoint, persisted runs send follow-up
+  messages to the run message endpoint, and successful submissions clear prompt
+  text plus pending file chips while failed submissions preserve them for retry.
+
 ## Deferred integration work
 
 The current contract intentionally leaves several production behaviors as follow-up

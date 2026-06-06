@@ -7,6 +7,7 @@ import {
   within,
 } from "@testing-library/react";
 import type { WorkspaceRunMessageRead } from "@/controllers/API/queries/workspace/use-get-run-messages";
+import type { WorkspaceRunMessageResponse } from "@/controllers/API/queries/workspace/use-post-run-message";
 import AgentWorkspacePage from "../index";
 
 const mockNavigate = jest.fn();
@@ -3460,7 +3461,7 @@ describe("AgentWorkspacePage", () => {
   });
 
   it("guards rapid composer send and topbar run clicks for a persisted shared session", async () => {
-    let resolveSendMessage: (value: WorkspaceRunMessageRead) => void;
+    let resolveSendMessage: (value: WorkspaceRunMessageResponse) => void;
     mockSendWorkspaceRunMessage.mockImplementationOnce(
       () =>
         new Promise((resolve) => {
