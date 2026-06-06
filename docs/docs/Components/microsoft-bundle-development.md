@@ -87,7 +87,7 @@ The normalized response is a plain dictionary with the connector envelope fields
 
 Registered operation names, risk levels, scopes, request fields, response fields, mock support, and confirmation
 requirements are defined in
-[`src/lfx/src/lfx/components/microsoft/connector_service/registry/operations.py`](../../../src/lfx/src/lfx/components/microsoft/connector_service/registry/operations.py).
+`src/lfx/src/lfx/components/microsoft/connector_service/registry/operations.py`.
 Choose from that registry before adding component code.
 
 When selecting an operation:
@@ -192,7 +192,7 @@ body, file IDs, event IDs, or other operation inputs requires a new confirmation
 ## Write mock client tests
 
 Use `MockMicrosoftConnectorClient` from
-[`src/lfx/src/lfx/components/microsoft/connector_client/mock_client.py`](../../../src/lfx/src/lfx/components/microsoft/connector_client/mock_client.py)
+`src/lfx/src/lfx/components/microsoft/connector_client/mock_client.py`
 for component tests. The mock is async, deterministic, registry-backed, and token-blind. It exercises the same operation
 names, request fields, response fields, and confirmation requirements as connector mock mode without network I/O.
 

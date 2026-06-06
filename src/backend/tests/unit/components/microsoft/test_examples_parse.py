@@ -2,11 +2,18 @@ import json
 from pathlib import Path
 from typing import Any
 
+from lfx.components.microsoft.connector_service.registry import get_operation_spec, operation_requires_confirmation
+
 REQUIRED_EXAMPLES = (
     "invoke_outlook_search_emails.json",
     "invoke_calendar_create_event_confirmation.json",
     "invoke_powerbi_refresh_dataset_confirmation.json",
     "connection_create_mock.json",
+)
+
+CONFIRMATION_EXAMPLES = (
+    "invoke_calendar_create_event_confirmation.json",
+    "invoke_powerbi_refresh_dataset_confirmation.json",
 )
 
 FORBIDDEN_TOKEN_MATERIAL = (
@@ -50,6 +57,15 @@ def _assert_no_forbidden_token_material(value: str, path: str) -> None:
             raise AssertionError(msg)
 
 
+def _invoke_payload(example: dict[str, Any]) -> dict[str, Any] | None:
+    if "operation" in example:
+        return example
+    initial_request = example.get("initial_invoke_request")
+    if isinstance(initial_request, dict) and "operation" in initial_request:
+        return initial_request
+    return None
+
+
 def test_microsoft_examples_parse_as_objects_without_token_material() -> None:
     examples_dir = _examples_dir()
 
@@ -61,3 +77,35 @@ def test_microsoft_examples_parse_as_objects_without_token_material() -> None:
 
         assert isinstance(parsed, dict), f"Expected {example_path} to parse as a JSON object"
         _scan_for_forbidden_token_material(parsed, filename)
+
+
+def test_microsoft_invoke_examples_match_operation_registry_metadata() -> None:
+    examples_dir = _examples_dir()
+
+    for filename in REQUIRED_EXAMPLES:
+        parsed = json.loads((examples_dir / filename).read_text(encoding="utf-8"))
+        invoke_request = _invoke_payload(parsed)
+        if invoke_request is None:
+            continue
+
+        spec = get_operation_spec(str(invoke_request["operation"]))
+
+        assert invoke_request.get("application") == spec.application
+        assert invoke_request.get("service") == spec.service
+        assert invoke_request.get("api_family") == spec.api_family
+        assert invoke_request.get("risk_level") == spec.risk_level
+        assert invoke_request.get("required_scopes") == list(spec.required_scopes)
+
+
+def test_microsoft_confirmation_examples_use_confirmation_protected_operations() -> None:
+    examples_dir = _examples_dir()
+
+    for filename in CONFIRMATION_EXAMPLES:
+        parsed = json.loads((examples_dir / filename).read_text(encoding="utf-8"))
+        invoke_request = _invoke_payload(parsed)
+
+        assert invoke_request is not None, f"{filename} must include an invoke request"
+        operation = str(invoke_request["operation"])
+        spec = get_operation_spec(operation)
+        assert operation_requires_confirmation(operation), f"{operation} must require confirmation"
+        assert spec.risk_level == "write_high"

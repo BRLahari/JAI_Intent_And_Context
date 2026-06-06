@@ -5,7 +5,7 @@
     "application": "Outlook Calendar",
     "service": "graph",
     "api_family": "microsoft_graph",
-    "risk_level": "write_low",
+    "risk_level": "write_high",
     "required_scopes": [
       "Calendars.ReadWrite"
     ],
