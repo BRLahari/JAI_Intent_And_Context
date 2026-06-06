@@ -12,8 +12,10 @@ from lfx.components.microsoft.connector_service.adapters.base import (
     PermissionAdapterError,
     RateLimitError,
 )
+from lfx.components.microsoft.connector_service.adapters.fabric import FabricAdapter
 from lfx.components.microsoft.connector_service.adapters.graph import MicrosoftGraphAdapter
 from lfx.components.microsoft.connector_service.adapters.mock import MockMicrosoftAdapter
+from lfx.components.microsoft.connector_service.adapters.powerbi import PowerBIAdapter
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -100,6 +102,7 @@ def reset_adapter_registry() -> None:
 
 __all__ = [
     "BaseMicrosoftAdapter",
+    "FabricAdapter",
     "MicrosoftAdapterError",
     "MicrosoftAdapterExecutor",
     "MicrosoftAdapterRegistry",
@@ -107,6 +110,7 @@ __all__ = [
     "MicrosoftRateLimitError",
     "MockMicrosoftAdapter",
     "PermissionAdapterError",
+    "PowerBIAdapter",
     "RateLimitError",
     "configure_adapter_registry",
     "get_configured_adapter_registry",
