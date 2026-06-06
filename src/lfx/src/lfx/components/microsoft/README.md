@@ -145,7 +145,7 @@ Response body:
 {
   "operation": "graph.me.get",
   "success": true,
-  "audit_id": "audit_fake_doc_example_00000000",
+  "audit_id": "maudit_fake_doc_example_00000000",
   "result": {
     "id": "user_fake_doc_example",
     "displayName": "Ada Lovelace",
@@ -160,7 +160,9 @@ Response body:
 The optional `application`, `service`, `api_family`, and `risk_level` fields are caller-side guardrails. If
 present, they must match the registered operation metadata or the service returns `INVALID_INPUT`. Responses
 are sanitized before leaving the route and must not contain raw access tokens, refresh tokens, encrypted token
-material, client secrets, or internal API keys.
+material, client secrets, or internal API keys. Validation, connection-policy, permission, and confirmation failures
+happen before adapter dispatch and return `audit_id: null`; after the service creates a `started` audit, every
+execution result includes the corresponding `maudit_...` ID.
 
 ### Invoke context header fallback
 
