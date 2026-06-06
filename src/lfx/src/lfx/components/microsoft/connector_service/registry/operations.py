@@ -5,9 +5,10 @@ operations must be appended; existing names, scopes, and field names must not be
 """
 
 from lfx.components.microsoft._shared.api_family import ApiFamily, ServiceName
-from lfx.components.microsoft._shared.errors import OPERATION_NOT_IMPLEMENTED, MicrosoftConnectorError
+from lfx.components.microsoft._shared.errors import INVALID_INPUT, OPERATION_NOT_IMPLEMENTED, MicrosoftConnectorError
 from lfx.components.microsoft._shared.permissions import validate_required_scopes
 from lfx.components.microsoft._shared.risk import RiskLevel
+from lfx.components.microsoft._shared.schemas import MicrosoftInvokeRequest
 from lfx.components.microsoft.connector_service.registry.operation_spec import OperationSpec
 
 
@@ -396,6 +397,24 @@ def get_operation_spec(operation: str) -> OperationSpec:
         ) from exc
 
 
+def resolve_operation_spec(request: MicrosoftInvokeRequest) -> OperationSpec:
+    """Resolve authoritative metadata for an invocation and reject caller metadata mismatches."""
+    spec = get_operation_spec(request.operation)
+    metadata_fields = ("application", "service", "api_family", "risk_level")
+    mismatches = {
+        field: {"provided": getattr(request, field), "expected": getattr(spec, field)}
+        for field in metadata_fields
+        if getattr(request, field) is not None and getattr(request, field) != getattr(spec, field)
+    }
+    if mismatches:
+        raise MicrosoftConnectorError(
+            code=INVALID_INPUT,
+            message=f"Microsoft invoke metadata does not match registered operation: {request.operation}",
+            details={"operation": request.operation, "mismatches": mismatches},
+        )
+    return spec
+
+
 def list_operation_specs() -> list[OperationSpec]:
     """Return all registered operation specs in registry order."""
     return list(OPERATION_SPECS)
@@ -411,5 +430,6 @@ __all__ = [
     "get_operation_spec",
     "list_operation_specs",
     "operation_requires_confirmation",
+    "resolve_operation_spec",
     "validate_required_scopes",
 ]
