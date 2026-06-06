@@ -66,6 +66,7 @@ import { usePatchWorkspaceRun } from "../use-patch-run";
 import { usePostCreateSharedWorkspaceRun } from "../use-post-create-shared-run";
 import { usePostWorkspaceRunAttachment } from "../use-post-run-attachment";
 import { usePostWorkspaceRunBranch } from "../use-post-run-branch";
+import { usePostWorkspaceRunCancel } from "../use-post-run-cancel";
 import { usePostWorkspaceRunMessage } from "../use-post-run-message";
 
 describe("shared workspace hooks", () => {
@@ -413,6 +414,76 @@ describe("shared workspace hooks", () => {
     expect(result).not.toHaveProperty("stages");
     expect(result).not.toHaveProperty("events");
     expect(result).not.toHaveProperty("metrics");
+  });
+
+  it("cancels workspace runs with an optional reason and refreshes run data", async () => {
+    const cancelledRun = {
+      cancelled: true,
+      eventId: "event-cancel-1",
+      status: "FAILED",
+      metadata: {
+        cancelled: true,
+        cancelled_at: "2026-01-03T12:20:00Z",
+        cancel_reason: "User requested cancellation",
+        cancelled_by: "api-user@example.com",
+      },
+      run: {
+        id: "run-1",
+        title: "Cancelled run",
+        status: "FAILED",
+      },
+    };
+    mockApiPost.mockResolvedValue({ data: cancelledRun });
+
+    const mutation = usePostWorkspaceRunCancel();
+    const result = await mutation.mutate({
+      runId: "run-1",
+      reason: "User requested cancellation",
+    });
+
+    expect(mockApiPost).toHaveBeenCalledWith(
+      "/api/v1/workspace/runs/run-1/cancel",
+      { reason: "User requested cancellation" },
+    );
+    expect(mockApiPost.mock.calls[0][1]).not.toHaveProperty("runId");
+    expect(mockInvalidateQueries).toHaveBeenCalledWith({
+      queryKey: ["useGetWorkspaceRunDetail", "run-1"],
+    });
+    expect(mockInvalidateQueries).toHaveBeenCalledWith({
+      queryKey: ["useGetSharedWorkspaceSessions"],
+    });
+    expect(mockInvalidateQueries).toHaveBeenCalledWith({
+      queryKey: ["useGetWorkspaceRunMessages", "run-1"],
+    });
+    expect(mockInvalidateQueries).toHaveBeenCalledWith({
+      queryKey: ["useGetWorkspaceRunOps", "run-1"],
+    });
+    expect(result).toEqual(cancelledRun);
+  });
+
+  it("omits the cancel reason payload field when no reason is provided", async () => {
+    mockApiPost.mockResolvedValue({
+      data: {
+        cancelled: true,
+        eventId: "event-cancel-2",
+        status: "FAILED",
+        metadata: {
+          cancelled: true,
+          cancelled_at: "2026-01-03T12:25:00Z",
+          cancelled_by: "api-user@example.com",
+        },
+        run: null,
+      },
+    });
+
+    const mutation = usePostWorkspaceRunCancel();
+    await mutation.mutate({ runId: "run-2" });
+
+    expect(mockApiPost).toHaveBeenCalledWith(
+      "/api/v1/workspace/runs/run-2/cancel",
+      {},
+    );
+    expect(mockApiPost.mock.calls[0][1]).not.toHaveProperty("reason");
   });
 
   it("downloads workspace run exports as blobs with response headers", async () => {
