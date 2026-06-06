@@ -1621,7 +1621,7 @@ class WorkspaceRunService:
             redact_workspace_event_payload(
                 {
                     "run_id": str(run.id),
-                    "status": run.status.value,
+                    "status": WorkspaceRunStatus.FAILED.value,
                     **cancel_metadata,
                 }
             )
