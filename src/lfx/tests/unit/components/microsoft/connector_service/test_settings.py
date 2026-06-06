@@ -19,6 +19,7 @@ def clear_microsoft_connector_env(monkeypatch: pytest.MonkeyPatch) -> None:
         "LANGFLOW_MICROSOFT_ALLOWED_TENANTS",
         "LANGFLOW_MICROSOFT_BLOCKED_TENANTS",
         "LANGFLOW_MICROSOFT_CONFIRMATION_TTL_SECONDS",
+        "LANGFLOW_MICROSOFT_DESTRUCTIVE_OPERATIONS_ENABLED",
         "LANGFLOW_MICROSOFT_HTTP_TIMEOUT_SECONDS",
     )
     for env_var in env_vars:
@@ -37,6 +38,7 @@ def test_reads_supported_environment_variables(monkeypatch: pytest.MonkeyPatch) 
     monkeypatch.setenv("LANGFLOW_MICROSOFT_ALLOWED_TENANTS", "tenant-a, tenant-b,, tenant-c ")
     monkeypatch.setenv("LANGFLOW_MICROSOFT_BLOCKED_TENANTS", "blocked-a,blocked-b")
     monkeypatch.setenv("LANGFLOW_MICROSOFT_CONFIRMATION_TTL_SECONDS", "900")
+    monkeypatch.setenv("LANGFLOW_MICROSOFT_DESTRUCTIVE_OPERATIONS_ENABLED", "true")
     monkeypatch.setenv("LANGFLOW_MICROSOFT_HTTP_TIMEOUT_SECONDS", "12.5")
 
     settings = MicrosoftConnectorSettings()
@@ -54,6 +56,7 @@ def test_reads_supported_environment_variables(monkeypatch: pytest.MonkeyPatch) 
     assert settings.allowed_tenants == ("tenant-a", "tenant-b", "tenant-c")
     assert settings.blocked_tenants == ("blocked-a", "blocked-b")
     assert settings.confirmation_ttl_seconds == 900
+    assert settings.destructive_operations_enabled is True
     assert settings.http_timeout_seconds == 12.5
 
 
@@ -87,6 +90,7 @@ def test_mock_mode_does_not_require_oauth_fields() -> None:
     assert settings.client_id is None
     assert settings.client_secret is None
     assert settings.redirect_uri is None
+    assert settings.destructive_operations_enabled is False
 
 
 def test_secrets_are_redacted_in_repr_and_model_dump() -> None:

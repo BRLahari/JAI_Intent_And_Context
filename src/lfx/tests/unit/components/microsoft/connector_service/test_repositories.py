@@ -155,6 +155,7 @@ async def test_confirmation_transitions_disallow_reusing_consumed_confirmation(
         expires_at=datetime.now(timezone.utc) + timedelta(minutes=5),
     )
     assert confirmation.status == ConfirmationStatus.PENDING.value
+    assert await repository.get_confirmation("conf_1") == confirmation
 
     approved = await repository.approve_confirmation("conf_1")
     assert approved is not None
@@ -241,6 +242,18 @@ async def test_list_audit_logs_filters_and_orders_newest_first(repository: Micro
     logs = await repository.list_audit_logs(connection_id="conn_1", user_id="user_1", tenant_id="tenant_1")
     assert [log.audit_id for log in logs] == ["audit_newer", "audit_older"]
     assert logs[0].context["confirmation_id"] == "conf_1"
+
+    marked_success = await repository.mark_audit_success("audit_older", response_status=200)
+    assert marked_success is not None
+    assert marked_success.status == "success"
+    assert marked_success.response_status == 200
+
+    marked_failure = await repository.mark_audit_failure(
+        "audit_newer", response_status=429, error_code="RATE_LIMITED", error_message="Rate limited."
+    )
+    assert marked_failure is not None
+    assert marked_failure.status == "failed"
+    assert marked_failure.error_code == "RATE_LIMITED"
 
     operation_logs = await repository.list_audit_logs(operation="mail.send")
     assert [log.audit_id for log in operation_logs] == ["audit_other_tenant", "audit_newer"]
