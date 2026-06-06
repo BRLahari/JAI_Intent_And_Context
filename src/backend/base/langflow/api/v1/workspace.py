@@ -17,6 +17,8 @@ from langflow.services.workspace.schemas import (
     WorkspaceMemoryRollbackResponse,
     WorkspaceRunAttachmentRead,
     WorkspaceRunBranchCreate,
+    WorkspaceRunCancelRequest,
+    WorkspaceRunCancelResponse,
     WorkspaceRunCreate,
     WorkspaceRunDetail,
     WorkspaceRunEventListResponse,
@@ -275,6 +277,17 @@ async def branch_workspace_run(
 ) -> WorkspaceRunSummary:
     """Create a child workspace run from a run owned by the current user."""
     return await WorkspaceRunService.branch_run(session, current_user, run_id, payload)
+
+
+@router.post("/runs/{run_id}/cancel", response_model=WorkspaceRunCancelResponse)  # noqa: FAST001
+async def cancel_workspace_run(
+    session: DbSession,
+    current_user: CurrentActiveUser,
+    run_id: UUID,
+    payload: WorkspaceRunCancelRequest,
+) -> WorkspaceRunCancelResponse:
+    """Cancel a workspace run owned by the current user."""
+    return await WorkspaceRunService.cancel_run(session, current_user, run_id, payload)
 
 
 @router.patch("/runs/{run_id}", response_model=WorkspaceRunSummary)  # noqa: FAST001
