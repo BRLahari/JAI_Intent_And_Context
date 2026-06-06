@@ -71,6 +71,14 @@ export type WorkspacePromptInputProps = {
   isSubmittingPrompt?: boolean;
   allowInitialRunCreation?: boolean;
   composer?: WorkspacePromptComposer;
+  prompt?: string;
+  setPrompt?: Dispatch<SetStateAction<string>>;
+  pendingFiles?: WorkspacePromptFileChip[];
+  setPendingFiles?: Dispatch<SetStateAction<WorkspacePromptFileChip[]>>;
+  selectedEvidenceScopeId?: string;
+  setSelectedEvidenceScopeId?: Dispatch<SetStateAction<string>>;
+  selectedAgentName?: string;
+  setSelectedAgentName?: Dispatch<SetStateAction<string>>;
 };
 
 export function WorkspacePromptInput({
@@ -91,6 +99,14 @@ export function WorkspacePromptInput({
   isSubmittingPrompt = false,
   allowInitialRunCreation = false,
   composer,
+  prompt: controlledPrompt,
+  setPrompt: setControlledPrompt,
+  pendingFiles: controlledPendingFiles,
+  setPendingFiles: setControlledPendingFiles,
+  selectedEvidenceScopeId: controlledSelectedEvidenceScopeId,
+  setSelectedEvidenceScopeId: setControlledSelectedEvidenceScopeId,
+  selectedAgentName: controlledSelectedAgentName,
+  setSelectedAgentName: setControlledSelectedAgentName,
 }: WorkspacePromptInputProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const {
@@ -121,18 +137,31 @@ export function WorkspacePromptInput({
     useState(defaultEvidenceScopeId);
   const [localSelectedAgentName, setLocalSelectedAgentName] =
     useState(defaultAgentName);
-  const prompt = composer?.prompt ?? localPrompt;
-  const setPrompt = composer?.setPrompt ?? setLocalPrompt;
-  const pendingFiles = composer?.pendingFiles ?? localPendingFiles;
-  const setPendingFiles = composer?.setPendingFiles ?? setLocalPendingFiles;
+  const prompt = controlledPrompt ?? composer?.prompt ?? localPrompt;
+  const setPrompt =
+    setControlledPrompt ?? composer?.setPrompt ?? setLocalPrompt;
+  const pendingFiles =
+    controlledPendingFiles ?? composer?.pendingFiles ?? localPendingFiles;
+  const setPendingFiles =
+    setControlledPendingFiles ??
+    composer?.setPendingFiles ??
+    setLocalPendingFiles;
   const selectedEvidenceScopeId =
-    composer?.selectedEvidenceScopeId ?? localSelectedEvidenceScopeId;
+    controlledSelectedEvidenceScopeId ??
+    composer?.selectedEvidenceScopeId ??
+    localSelectedEvidenceScopeId;
   const setSelectedEvidenceScopeId =
-    composer?.setSelectedEvidenceScopeId ?? setLocalSelectedEvidenceScopeId;
+    setControlledSelectedEvidenceScopeId ??
+    composer?.setSelectedEvidenceScopeId ??
+    setLocalSelectedEvidenceScopeId;
   const selectedAgentName =
-    composer?.selectedAgentName ?? localSelectedAgentName;
+    controlledSelectedAgentName ??
+    composer?.selectedAgentName ??
+    localSelectedAgentName;
   const setSelectedAgentName =
-    composer?.setSelectedAgentName ?? setLocalSelectedAgentName;
+    setControlledSelectedAgentName ??
+    composer?.setSelectedAgentName ??
+    setLocalSelectedAgentName;
   const [isEvidenceScopePopoverOpen, setIsEvidenceScopePopoverOpen] =
     useState(false);
   const [isAgentPopoverOpen, setIsAgentPopoverOpen] = useState(false);
@@ -199,12 +228,12 @@ export function WorkspacePromptInput({
 
   useEffect(() => {
     setSelectedEvidenceScopeId(defaultEvidenceScopeId);
-  }, [defaultEvidenceScopeId]);
+  }, [defaultEvidenceScopeId, setSelectedEvidenceScopeId]);
 
   useEffect(() => {
     setSelectedAgentName(defaultAgentName);
     setIsAgentPopoverOpen(false);
-  }, [defaultAgentName]);
+  }, [defaultAgentName, setSelectedAgentName]);
 
   const handleSubmit = async (event?: FormEvent) => {
     event?.preventDefault();
