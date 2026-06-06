@@ -24,6 +24,8 @@ type WorkspaceTopBarProps = {
   approvalPendingCount?: number;
   notificationAttentionCount?: number;
   onRefresh?: () => void;
+  isRefreshDisabled?: boolean;
+  isRefreshing?: boolean;
   onToggleLock?: () => void;
   onOpenApprovals?: () => void;
   onOpenNotifications?: () => void;
@@ -91,6 +93,8 @@ export function WorkspaceTopBar({
   approvalPendingCount,
   notificationAttentionCount,
   onRefresh,
+  isRefreshDisabled = false,
+  isRefreshing = false,
   onToggleLock,
   onOpenApprovals,
   onOpenNotifications,
@@ -239,8 +243,9 @@ export function WorkspaceTopBar({
           ▶
         </IconButton>
         <IconButton
-          label="Refresh run"
+          label={isRefreshing ? "Refreshing run…" : "Refresh run"}
           onClick={onRefresh ?? NOOP}
+          disabled={isRefreshDisabled || isRefreshing}
           theme={theme}
         >
           ↻
