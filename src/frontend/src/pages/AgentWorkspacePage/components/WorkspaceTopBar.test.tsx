@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 
 import { MOCK_AGENT_WORKSPACE_RUN } from "../__fixtures__/agentWorkspaceRunFixtures";
 import { workspaceDarkTheme, workspaceLightTheme } from "../theme";
@@ -40,10 +40,10 @@ describe("WorkspaceTopBar", () => {
     ).toBeInTheDocument();
     expect(within(front).getAllByTestId("topbar-divider")).toHaveLength(2);
 
-    const actions = screen.getByRole("button", { name: "Pause run" })
+    const actions = screen.getByRole("button", { name: "Run prompt" })
       .parentElement as HTMLElement;
     const buttons = within(actions).getAllByRole("button");
-    expect(buttons[0]).toHaveAccessibleName("Pause run");
+    expect(buttons[0]).toHaveAccessibleName("Run prompt");
     expect(buttons[1]).toHaveAccessibleName("Refresh run");
     expect(buttons[2]).toHaveAccessibleName("Toggle scope lock");
     const actionLockIcon = within(buttons[2]).getByTestId("icon-lock");
@@ -105,6 +105,61 @@ describe("WorkspaceTopBar", () => {
       bellIcon.querySelector(`path[d="M10 20a2 2 0 0 0 4 0"]`),
     ).toBeInTheDocument();
     expect(within(notificationsButton).getByText("3")).toBeInTheDocument();
+  });
+
+  it("routes run and stop actions through presentational callbacks", () => {
+    const onRun = jest.fn();
+    const onStop = jest.fn();
+
+    render(
+      <WorkspaceTopBar
+        run={MOCK_AGENT_WORKSPACE_RUN}
+        theme={workspaceLightTheme}
+        onRun={onRun}
+        onStop={onStop}
+        approvalPendingCount={2}
+        notificationAttentionCount={5}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Run prompt" }));
+    fireEvent.click(screen.getByRole("button", { name: "Stop run" }));
+
+    expect(onRun).toHaveBeenCalledTimes(1);
+    expect(onStop).toHaveBeenCalledTimes(1);
+    expect(
+      screen.getByRole("button", { name: "Open approvals" }),
+    ).toHaveTextContent("2 approvals pending");
+    expect(
+      screen.getByRole("button", { name: "Open notifications, 5 unread" }),
+    ).toBeInTheDocument();
+    expect(screen.getByText("5")).toBeInTheDocument();
+  });
+
+  it("disables run and stop controls from presentational state", () => {
+    const onRun = jest.fn();
+    const onStop = jest.fn();
+
+    render(
+      <WorkspaceTopBar
+        run={MOCK_AGENT_WORKSPACE_RUN}
+        theme={workspaceLightTheme}
+        onRun={onRun}
+        onStop={onStop}
+        isRunningPrompt
+        isStopDisabled
+      />,
+    );
+
+    const runButton = screen.getByRole("button", { name: "Running…" });
+    const stopButton = screen.getByRole("button", { name: "Stop run" });
+
+    expect(runButton).toBeDisabled();
+    expect(stopButton).toBeDisabled();
+    fireEvent.click(runButton);
+    fireEvent.click(stopButton);
+    expect(onRun).not.toHaveBeenCalled();
+    expect(onStop).not.toHaveBeenCalled();
   });
 
   it.each([

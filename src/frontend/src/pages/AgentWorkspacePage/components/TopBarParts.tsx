@@ -10,7 +10,14 @@ type PillProps = {
   ariaCurrent?: AriaAttributes["aria-current"];
 };
 
-export function TopBarPill({ children, theme, style, className, ariaLabel, ariaCurrent }: PillProps) {
+export function TopBarPill({
+  children,
+  theme,
+  style,
+  className,
+  ariaLabel,
+  ariaCurrent,
+}: PillProps) {
   return (
     <span
       aria-label={ariaLabel}
@@ -29,11 +36,24 @@ export function TopBarPill({ children, theme, style, className, ariaLabel, ariaC
 }
 
 export function TopBarDivider({ theme }: { theme: WorkspaceTheme }) {
-  return <span className="mx-1 h-5 w-px shrink-0" style={{ backgroundColor: theme.panelBorder }} aria-hidden="true" data-testid="topbar-divider" />;
+  return (
+    <span
+      className="mx-1 h-5 w-px shrink-0"
+      style={{ backgroundColor: theme.panelBorder }}
+      aria-hidden="true"
+      data-testid="topbar-divider"
+    />
+  );
 }
 
 export function StatusDot({ color }: { color: string }) {
-  return <span className="mr-1.5 inline-block size-[7px] rounded-full" style={{ backgroundColor: color }} aria-hidden="true" />;
+  return (
+    <span
+      className="mr-1.5 inline-block size-[7px] rounded-full"
+      style={{ backgroundColor: color }}
+      aria-hidden="true"
+    />
+  );
 }
 
 export function IconLock({
@@ -66,12 +86,45 @@ export function IconLock({
 }
 
 export function IconStopOutline({ theme }: { theme: WorkspaceTheme }) {
-  return <span className="inline-block h-[10px] w-[10px] border" style={{ borderColor: theme.error }} aria-hidden="true" data-testid="icon-stop-outline" />;
+  return (
+    <span
+      className="inline-block h-[10px] w-[10px] border"
+      style={{ borderColor: theme.error }}
+      aria-hidden="true"
+      data-testid="icon-stop-outline"
+    />
+  );
 }
 
-export function IconButton({ label, onClick, children, theme, style }: { label: string; onClick: () => void; children: ReactNode; theme: WorkspaceTheme; style?: CSSProperties }) {
+export function IconButton({
+  label,
+  onClick,
+  children,
+  theme,
+  style,
+  disabled = false,
+}: {
+  label: string;
+  onClick: () => void;
+  children: ReactNode;
+  theme: WorkspaceTheme;
+  style?: CSSProperties;
+  disabled?: boolean;
+}) {
   return (
-    <button type="button" aria-label={label} onClick={onClick} className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md border text-[12px]" style={{ borderColor: theme.pillBorder, backgroundColor: theme.pillBg, color: theme.textSecondary, ...style }}>
+    <button
+      type="button"
+      aria-label={label}
+      onClick={onClick}
+      disabled={disabled}
+      className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md border text-[12px] disabled:cursor-not-allowed disabled:opacity-50"
+      style={{
+        borderColor: theme.pillBorder,
+        backgroundColor: theme.pillBg,
+        color: theme.textSecondary,
+        ...style,
+      }}
+    >
       {children}
     </button>
   );

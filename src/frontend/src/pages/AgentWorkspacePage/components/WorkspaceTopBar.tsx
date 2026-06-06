@@ -1,3 +1,5 @@
+import type { WorkspaceTheme } from "../theme";
+import type { AgentWorkspaceRun, RunStage, StepStatus } from "../types";
 import {
   IconBell,
   IconButton,
@@ -8,16 +10,21 @@ import {
   TopBarDivider,
   TopBarPill,
 } from "./TopBarParts";
-import type { WorkspaceTheme } from "../theme";
-import type { AgentWorkspaceRun, RunStage, StepStatus } from "../types";
 
+// WorkspaceTopBar is presentational only; sending, stopping, and API
+// mutations must be managed by the parent component or a shared hook.
 type WorkspaceTopBarProps = {
   run: AgentWorkspaceRun;
   theme: WorkspaceTheme;
-  onCreateRun?: () => void;
+  onRun?: () => void;
+  onStop?: () => void;
+  isRunDisabled?: boolean;
+  isStopDisabled?: boolean;
+  isRunningPrompt?: boolean;
+  approvalPendingCount?: number;
+  notificationAttentionCount?: number;
   onRefresh?: () => void;
   onToggleLock?: () => void;
-  onToggleLayout?: () => void;
   onOpenApprovals?: () => void;
   onOpenNotifications?: () => void;
 };
@@ -76,14 +83,23 @@ function getStageTone(theme: WorkspaceTheme, status: StepStatus) {
 export function WorkspaceTopBar({
   run,
   theme,
-  onCreateRun,
+  onRun,
+  onStop,
+  isRunDisabled = false,
+  isStopDisabled = false,
+  isRunningPrompt = false,
+  approvalPendingCount,
+  notificationAttentionCount,
   onRefresh,
   onToggleLock,
-  onToggleLayout,
   onOpenApprovals,
   onOpenNotifications,
 }: WorkspaceTopBarProps) {
-  const notificationCount = run.display?.unreadNotificationsCount ?? 0;
+  const notificationCount =
+    notificationAttentionCount ?? run.display?.unreadNotificationsCount ?? 0;
+  const pendingApprovalCount =
+    approvalPendingCount ?? run.approval.pendingCount ?? 0;
+  const approvalsLabel = `${pendingApprovalCount} approval${pendingApprovalCount === 1 ? "" : "s"} pending`;
   const normalizedStages = STAGE_LABEL_ORDER.map((stageLabel) => ({
     label: stageLabel,
     status: getStageStatus(run.stages, TOP_BAR_STAGE_TO_INTERNAL[stageLabel]),
@@ -205,8 +221,9 @@ export function WorkspaceTopBar({
         style={{ color: theme.textSecondary }}
       >
         <IconButton
-          label="Pause run"
-          onClick={onCreateRun ?? NOOP}
+          label={isRunningPrompt ? "Running…" : "Run prompt"}
+          onClick={onRun ?? NOOP}
+          disabled={isRunDisabled || isRunningPrompt}
           theme={theme}
           style={{
             backgroundColor: theme.surfaceBlue,
@@ -214,7 +231,7 @@ export function WorkspaceTopBar({
             color: theme.primaryStrong,
           }}
         >
-          ⏸
+          ▶
         </IconButton>
         <IconButton
           label="Refresh run"
@@ -232,7 +249,8 @@ export function WorkspaceTopBar({
         </IconButton>
         <IconButton
           label="Stop run"
-          onClick={onToggleLayout ?? NOOP}
+          onClick={onStop ?? NOOP}
+          disabled={isStopDisabled}
           theme={theme}
           style={{
             backgroundColor: theme.surfaceError,
@@ -254,11 +272,12 @@ export function WorkspaceTopBar({
             color: theme.warning,
           }}
         >
-          <IconShield theme={theme} />1 approval pending
+          <IconShield theme={theme} />
+          {approvalsLabel}
         </button>
         <button
           type="button"
-          aria-label="Open notifications, 3 unread"
+          aria-label={`Open notifications, ${notificationCount} unread`}
           onClick={onOpenNotifications ?? NOOP}
           className="relative inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md border"
           style={{
