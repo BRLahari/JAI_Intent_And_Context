@@ -145,6 +145,54 @@ Live response example:
 }
 ```
 
+### Confirm high-risk operations
+
+High-risk operations require a short-lived, one-time confirmation. The confirmation must describe the exact
+operation and payload that will be invoked; changing the operation or payload after approval invalidates it.
+
+1. Create the confirmation and include a user-facing preview of the operation:
+
+   ```http
+   POST /api/v1/microsoft/confirmations
+   Content-Type: application/json
+
+   {
+     "connection_id": "mconn_...",
+     "operation": "<high-risk-operation>",
+     "risk_level": "high",
+     "payload_hash": "<hash-of-the-exact-operation-payload>",
+     "preview": {"summary": "<describe what the operation will change>"}
+   }
+   ```
+
+2. Present the sanitized `preview` and returned `confirmation_id` to the user before asking for approval.
+3. Approve the confirmation:
+
+   ```http
+   POST /api/v1/microsoft/confirmations/{confirmation_id}/approve
+   ```
+
+4. Invoke the unchanged high-risk operation through its Microsoft component or connector operation request,
+   supplying the approved `confirmation_id` and the matching payload hash.
+
+Confirmations expire after `LANGFLOW_MICROSOFT_CONFIRMATION_TTL_SECONDS` (default: `600` seconds). After
+the approved operation consumes a confirmation, that confirmation cannot be reused; create and approve a new
+confirmation for another invocation.
+
+### Query audit events
+
+Use the audit route to filter Microsoft connector activity by connection, operation, application, or status.
+The route supports cursor or offset pagination; do not send both pagination modes in one request.
+
+```http
+GET /api/v1/microsoft/audit?connection_id=...
+GET /api/v1/microsoft/audit?operation=...&status=success
+GET /api/v1/microsoft/audit?application=...&limit=50&offset=0
+```
+
+Audit responses are sanitized and never include access tokens, refresh tokens, encrypted token material,
+client secrets, or other secrets.
+
 ### Complete OAuth callback
 
 ```http
