@@ -506,6 +506,38 @@ describe("WorkspacePromptInput", () => {
     expect(screen.getByRole("button", { name: /stop/i })).toBeInTheDocument();
   });
 
+  it("delegates both cancellable and submitting Stop states to the same stop callback", () => {
+    const sharedStopPrompt = jest.fn();
+    const onSubmitPrompt = jest.fn();
+
+    const { rerender } = render(
+      <WorkspacePromptInput
+        isPromptCancellable
+        run={MOCK_AGENT_WORKSPACE_RUN}
+        theme={workspaceDarkTheme}
+        onStopPrompt={sharedStopPrompt}
+        onSubmitPrompt={onSubmitPrompt}
+      />,
+    );
+
+    fireEvent.click(screen.getByTestId("workspace-prompt-stop"));
+
+    rerender(
+      <WorkspacePromptInput
+        isSubmittingPrompt
+        run={MOCK_AGENT_WORKSPACE_RUN}
+        theme={workspaceDarkTheme}
+        onStopPrompt={sharedStopPrompt}
+        onSubmitPrompt={onSubmitPrompt}
+      />,
+    );
+
+    fireEvent.click(screen.getByTestId("workspace-prompt-stop"));
+
+    expect(sharedStopPrompt).toHaveBeenCalledTimes(2);
+    expect(onSubmitPrompt).not.toHaveBeenCalled();
+  });
+
   it("preserves prompt text and pending files after Stop", () => {
     const onStopPrompt = jest.fn();
     const onSubmitPrompt = jest.fn();

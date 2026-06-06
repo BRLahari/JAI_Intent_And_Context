@@ -285,6 +285,67 @@ describe("shared workspace hooks", () => {
     expect(result).toEqual(createdRun);
   });
 
+  it("passes shared create-run abort signals through the axios config only", async () => {
+    const controller = new AbortController();
+    mockApiPost.mockResolvedValue({
+      data: {
+        id: "run-config-signal",
+        sessionId: "session-config-signal",
+        status: "RUNNING",
+        title: "Config signal session",
+      },
+    });
+
+    const mutation = usePostCreateSharedWorkspaceRun();
+    await mutation.mutate({
+      sourceFlowId: "source-flow-config",
+      sessionId: "session-config-signal",
+      title: "Config signal session",
+      initialMessage: "Signal belongs in config",
+      signal: controller.signal,
+    });
+
+    const [, requestBody, axiosConfig] = mockApiPost.mock.calls[0];
+    expect(requestBody).toEqual({
+      sessionId: "session-config-signal",
+      title: "Config signal session",
+      initialMessage: "Signal belongs in config",
+    });
+    expect(requestBody).not.toHaveProperty("signal");
+    expect(axiosConfig).toEqual({ signal: controller.signal });
+  });
+
+  it("passes workspace message abort signals through the axios config only", async () => {
+    const controller = new AbortController();
+    mockApiPost.mockResolvedValue({
+      data: {
+        id: "message-config-signal",
+        sessionId: "session-1",
+        timestamp: "2026-01-03T12:07:00Z",
+        sender: "User",
+        senderName: "User",
+        text: "Signal belongs in config",
+        files: [],
+        error: false,
+        edit: false,
+        category: "message",
+        contentBlocks: [],
+      },
+    });
+
+    const mutation = usePostWorkspaceRunMessage();
+    await mutation.mutate({
+      runId: "run-config-signal",
+      text: "Signal belongs in config",
+      signal: controller.signal,
+    });
+
+    const [, requestBody, axiosConfig] = mockApiPost.mock.calls[0];
+    expect(requestBody).toEqual({ text: "Signal belongs in config" });
+    expect(requestBody).not.toHaveProperty("signal");
+    expect(axiosConfig).toEqual({ signal: controller.signal });
+  });
+
   it("branches a workspace run with only supported branch fields", async () => {
     const branchedRun = {
       id: "child-run-1",

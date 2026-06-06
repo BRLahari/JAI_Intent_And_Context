@@ -467,6 +467,12 @@ const createDeferred = <T,>() => {
   return { promise, resolve };
 };
 
+const createAbortError = () => {
+  const error = new Error("Request aborted");
+  error.name = "AbortError";
+  return error;
+};
+
 const findSessionButton = async (title: string) => {
   let session: HTMLElement | undefined;
   await waitFor(() => {
@@ -3414,6 +3420,254 @@ describe("AgentWorkspacePage", () => {
     expect(mockSetErrorData).not.toHaveBeenCalled();
     expect(mockRefetchWorkspaceRunMessages).not.toHaveBeenCalled();
     expect(textarea.value).toBe("Canceled follow-up");
+  });
+
+  it("aborts an in-flight shared create-run from TopBar Stop without promoting the local session", async () => {
+    let capturedSignal: AbortSignal | undefined;
+    mockCreateSharedWorkspaceRun.mockImplementationOnce((payload) => {
+      capturedSignal = payload.signal;
+      mockIsCreatingSharedWorkspaceRun = true;
+      return new Promise(() => undefined);
+    });
+
+    render(<AgentWorkspacePage />);
+    const defaultSession = await findSessionButton("Default Session");
+    const textarea = screen.getByRole("textbox", {
+      name: "Continue run prompt",
+    }) as HTMLTextAreaElement;
+
+    fireEvent.change(textarea, { target: { value: "Cancel first prompt" } });
+    fireEvent.click(screen.getByRole("button", { name: /send/i }));
+
+    await waitFor(() => {
+      expect(capturedSignal).toBeDefined();
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Stop run" }));
+
+    expect(capturedSignal?.aborted).toBe(true);
+    expect(defaultSession).not.toHaveAttribute("data-run-id");
+    expect(textarea.value).toBe("Cancel first prompt");
+    expect(mockSetErrorData).not.toHaveBeenCalledWith(
+      expect.objectContaining({ title: "Unable to start workspace run" }),
+    );
+    expect(mockSetErrorData).not.toHaveBeenCalledWith(
+      expect.objectContaining({ title: "Unable to send workspace message" }),
+    );
+  });
+
+  it("aborts an in-flight shared create-run started from TopBar Run without selecting the eventual response", async () => {
+    let capturedSignal: AbortSignal | undefined;
+    mockCreateSharedWorkspaceRun.mockImplementationOnce((payload) => {
+      capturedSignal = payload.signal;
+      mockIsCreatingSharedWorkspaceRun = true;
+      return new Promise(() => undefined);
+    });
+
+    render(<AgentWorkspacePage />);
+    const defaultSession = await findSessionButton("Default Session");
+    const textarea = screen.getByRole("textbox", {
+      name: "Continue run prompt",
+    }) as HTMLTextAreaElement;
+
+    fireEvent.change(textarea, { target: { value: "Cancel topbar prompt" } });
+    fireEvent.click(screen.getByRole("button", { name: "Run prompt" }));
+
+    await waitFor(() => {
+      expect(mockCreateSharedWorkspaceRun).toHaveBeenCalledWith(
+        expect.objectContaining({
+          initialMessage: "Cancel topbar prompt",
+          signal: expect.any(AbortSignal),
+        }),
+      );
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Stop run" }));
+
+    expect(capturedSignal?.aborted).toBe(true);
+    expect(defaultSession).not.toHaveAttribute("data-run-id");
+    expect(textarea.value).toBe("Cancel topbar prompt");
+    expect(mockSetErrorData).not.toHaveBeenCalledWith(
+      expect.objectContaining({ title: "Unable to start workspace run" }),
+    );
+  });
+
+  it("aborts an in-flight persisted run message without appending optimistic messages or surfacing send failure", async () => {
+    await setupPersistedWorkspaceSession();
+    mockSetErrorData.mockClear();
+    let capturedSignal: AbortSignal | undefined;
+    mockSendWorkspaceRunMessage.mockImplementationOnce((payload) => {
+      capturedSignal = payload.signal;
+      mockIsSendingWorkspaceRunMessage = true;
+      return new Promise(() => undefined);
+    });
+
+    const textarea = screen.getByRole("textbox", {
+      name: "Continue run prompt",
+    }) as HTMLTextAreaElement;
+    fireEvent.change(textarea, { target: { value: "Abort follow-up" } });
+    fireEvent.click(screen.getByRole("button", { name: /send/i }));
+
+    await waitFor(() => {
+      expect(mockSendWorkspaceRunMessage).toHaveBeenCalledWith(
+        expect.objectContaining({
+          runId: "run-persisted-1",
+          text: "Abort follow-up",
+          signal: expect.any(AbortSignal),
+        }),
+      );
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Stop run" }));
+
+    expect(capturedSignal?.aborted).toBe(true);
+    expect(textarea.value).toBe("Abort follow-up");
+    expect(screen.queryAllByTestId("workspace-message")).toHaveLength(0);
+    expect(mockRefetchWorkspaceRunMessages).not.toHaveBeenCalled();
+    expect(mockSetErrorData).not.toHaveBeenCalledWith(
+      expect.objectContaining({ title: "Unable to send workspace message" }),
+    );
+  });
+
+  it("routes composer Stop and TopBar Stop through the same active prompt abort controller", async () => {
+    const abortSpy = jest.spyOn(AbortController.prototype, "abort");
+    const capturedSignals: AbortSignal[] = [];
+    mockCreateSharedWorkspaceRun.mockImplementation((payload) => {
+      capturedSignals.push(payload.signal);
+      mockIsCreatingSharedWorkspaceRun = true;
+      return new Promise(() => undefined);
+    });
+
+    try {
+      const { unmount } = render(<AgentWorkspacePage />);
+      await findSessionButton("Default Session");
+      const textarea = screen.getByRole("textbox", {
+        name: "Continue run prompt",
+      }) as HTMLTextAreaElement;
+
+      fireEvent.change(textarea, {
+        target: { value: "Composer shared stop" },
+      });
+      fireEvent.click(screen.getByRole("button", { name: /send/i }));
+      await waitFor(() => expect(capturedSignals).toHaveLength(1));
+      fireEvent.click(screen.getByTestId("workspace-prompt-stop"));
+
+      expect(capturedSignals[0].aborted).toBe(true);
+
+      mockIsCreatingSharedWorkspaceRun = false;
+      const firstSignal = capturedSignals[0];
+      unmount();
+
+      render(<AgentWorkspacePage />);
+      await findSessionButton("Default Session");
+      const topbarTextarea = screen.getByRole("textbox", {
+        name: "Continue run prompt",
+      }) as HTMLTextAreaElement;
+      fireEvent.change(topbarTextarea, {
+        target: { value: "TopBar shared stop" },
+      });
+      fireEvent.click(screen.getByRole("button", { name: "Run prompt" }));
+      await waitFor(() => expect(capturedSignals).toHaveLength(2));
+      fireEvent.click(screen.getByRole("button", { name: "Stop run" }));
+
+      expect(capturedSignals[1]).not.toBe(firstSignal);
+      expect(capturedSignals[1].aborted).toBe(true);
+      expect(abortSpy).toHaveBeenCalledTimes(2);
+      expect(mockSetErrorData).not.toHaveBeenCalledWith(
+        expect.objectContaining({ title: "Unable to start workspace run" }),
+      );
+    } finally {
+      abortSpy.mockRestore();
+    }
+  });
+
+  it("treats duplicate Stop clicks as a single abort without alerting", async () => {
+    const abortSpy = jest.spyOn(AbortController.prototype, "abort");
+    let capturedSignal: AbortSignal | undefined;
+    mockCreateSharedWorkspaceRun.mockImplementationOnce((payload) => {
+      capturedSignal = payload.signal;
+      mockIsCreatingSharedWorkspaceRun = true;
+      return new Promise(() => undefined);
+    });
+
+    try {
+      render(<AgentWorkspacePage />);
+      await findSessionButton("Default Session");
+      const textarea = screen.getByRole("textbox", {
+        name: "Continue run prompt",
+      }) as HTMLTextAreaElement;
+
+      fireEvent.change(textarea, { target: { value: "Duplicate stop" } });
+      fireEvent.click(screen.getByRole("button", { name: /send/i }));
+      await waitFor(() => expect(capturedSignal).toBeDefined());
+
+      const stopButton = screen.getByRole("button", { name: "Stop run" });
+      fireEvent.click(stopButton);
+      fireEvent.click(stopButton);
+
+      expect(capturedSignal?.aborted).toBe(true);
+      expect(abortSpy).toHaveBeenCalledTimes(1);
+      expect(mockSetErrorData).not.toHaveBeenCalled();
+    } finally {
+      abortSpy.mockRestore();
+    }
+  });
+
+  it("can submit again with a new abort signal after cancellation settles", async () => {
+    const capturedSignals: AbortSignal[] = [];
+    mockCreateSharedWorkspaceRun.mockImplementation((payload) => {
+      capturedSignals.push(payload.signal);
+      if (capturedSignals.length === 1) {
+        mockIsCreatingSharedWorkspaceRun = true;
+        return new Promise((_, reject) => {
+          payload.signal.addEventListener(
+            "abort",
+            () => {
+              mockIsCreatingSharedWorkspaceRun = false;
+              reject(createAbortError());
+            },
+            { once: true },
+          );
+        });
+      }
+
+      return Promise.resolve({
+        id: "run-created-after-cancel",
+        sessionId: "default-session",
+        status: "RUNNING",
+        title: "Default Session",
+      });
+    });
+
+    render(<AgentWorkspacePage />);
+    await findSessionButton("Default Session");
+    const textarea = screen.getByRole("textbox", {
+      name: "Continue run prompt",
+    }) as HTMLTextAreaElement;
+
+    fireEvent.change(textarea, { target: { value: "Retry after cancel" } });
+    fireEvent.click(screen.getByRole("button", { name: /send/i }));
+    await waitFor(() => expect(capturedSignals).toHaveLength(1));
+
+    fireEvent.click(screen.getByRole("button", { name: "Stop run" }));
+    await waitFor(() => expect(capturedSignals[0].aborted).toBe(true));
+    await waitFor(() => expect(textarea.value).toBe("Retry after cancel"));
+
+    fireEvent.click(screen.getByRole("button", { name: /send/i }));
+
+    await waitFor(() => expect(capturedSignals).toHaveLength(2));
+    expect(capturedSignals[1]).not.toBe(capturedSignals[0]);
+    expect(capturedSignals[1].aborted).toBe(false);
+    expect(mockCreateSharedWorkspaceRun).toHaveBeenCalledTimes(2);
+    await waitFor(() => {
+      expect(getSessionButton("Default Session")).toHaveAttribute(
+        "data-run-id",
+        "run-created-after-cancel",
+      );
+    });
+    expect(mockSetErrorData).not.toHaveBeenCalledWith(
+      expect.objectContaining({ title: "Unable to start workspace run" }),
+    );
   });
 
   it("submits persisted run prompts from composer Send and TopBar Run with matching message payloads", async () => {

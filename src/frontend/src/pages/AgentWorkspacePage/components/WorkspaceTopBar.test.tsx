@@ -231,6 +231,37 @@ describe("WorkspaceTopBar", () => {
     expect(onStop).not.toHaveBeenCalled();
   });
 
+  it("keeps Stop disabled for a terminal run when no request is in flight", () => {
+    const onStop = jest.fn();
+    const terminalRun = {
+      ...MOCK_AGENT_WORKSPACE_RUN,
+      status: "COMPLETED" as const,
+      display: {
+        ...MOCK_AGENT_WORKSPACE_RUN.display,
+        statusText: "COMPLETED",
+      },
+      stages: MOCK_AGENT_WORKSPACE_RUN.stages.map((stage) => ({
+        ...stage,
+        status: "DONE" as const,
+      })),
+    };
+
+    render(
+      <WorkspaceTopBar
+        run={terminalRun}
+        theme={workspaceLightTheme}
+        onStop={onStop}
+        isStopDisabled
+      />,
+    );
+
+    const stopButton = screen.getByRole("button", { name: "Stop run" });
+
+    expect(stopButton).toBeDisabled();
+    fireEvent.click(stopButton);
+    expect(onStop).not.toHaveBeenCalled();
+  });
+
   it.each([
     [0, null],
     [1, "1 approval pending"],
