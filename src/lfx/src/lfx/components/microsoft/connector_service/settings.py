@@ -61,6 +61,7 @@ class MicrosoftConnectorSettings(BaseSettings):
     connector_enabled: bool = False
     connector_mode: ConnectorMode = "mock"
     connector_internal_api_key: SecretStr | None = Field(default=None, repr=False)
+    oauth_state_secret: SecretStr | None = Field(default=None, repr=False)
 
     client_id: str | None = None
     client_secret: SecretStr | None = Field(default=None, repr=False)
@@ -71,6 +72,7 @@ class MicrosoftConnectorSettings(BaseSettings):
     blocked_tenants: tuple[str, ...] = Field(default_factory=tuple)
 
     confirmation_ttl_seconds: int = Field(default=600, gt=0)
+    oauth_state_ttl_seconds: int = Field(default=600, gt=0)
     http_timeout_seconds: float = Field(default=30.0, gt=0)
 
     @field_validator("client_id", "tenant_id", "redirect_uri", mode="before")
@@ -81,7 +83,7 @@ class MicrosoftConnectorSettings(BaseSettings):
             return value or None
         return value
 
-    @field_validator("connector_internal_api_key", "client_secret", mode="before")
+    @field_validator("connector_internal_api_key", "oauth_state_secret", "client_secret", mode="before")
     @classmethod
     def _blank_secrets_to_none(cls, value: Any) -> Any:
         if _is_blank_secret(value):
@@ -93,7 +95,7 @@ class MicrosoftConnectorSettings(BaseSettings):
     def _parse_tenant_lists(cls, value: Any) -> tuple[str, ...]:
         return _parse_csv(value)
 
-    @field_serializer("connector_internal_api_key", "client_secret", when_used="always")
+    @field_serializer("connector_internal_api_key", "oauth_state_secret", "client_secret", when_used="always")
     def _serialize_secret(self, value: SecretStr | None) -> str | None:
         """Keep dumps/logging redacted while retaining SecretStr field access."""
         if value is None:

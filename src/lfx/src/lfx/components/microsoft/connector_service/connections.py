@@ -2,16 +2,12 @@
 
 from __future__ import annotations
 
-import base64
 import hashlib
 import hmac
-import json
 import secrets
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
-
-from pydantic import SecretStr
 
 from lfx.components.microsoft._shared.errors import MicrosoftConnectorError, MicrosoftErrorCode
 from lfx.components.microsoft._shared.schemas import ConnectionStatus
@@ -27,11 +23,18 @@ from lfx.components.microsoft.connector_service.oauth import (
 
 if TYPE_CHECKING:
     from lfx.components.microsoft.connector_service.repositories import MicrosoftConnectorRepository
+    from lfx.components.microsoft.connector_service.state import MicrosoftOAuthStatePayload
 from lfx.components.microsoft.connector_service.settings import MicrosoftConnectorSettings
+from lfx.components.microsoft.connector_service.state import (
+    ExpiredMicrosoftOAuthStateError,
+    InvalidMicrosoftOAuthStateError,
+    build_oauth_state_payload,
+    hash_state_value,
+    sign_oauth_state,
+    verify_oauth_state,
+)
 from lfx.components.microsoft.connector_service.tenant_policy import validate_tenant_or_raise
 
-_STATE_VERSION = 1
-_STATE_OPERATION = "microsoft_oauth"
 _STATE_METADATA_KEY = "oauth_state"
 _DEFAULT_SCOPES = ("offline_access", "User.Read")
 
@@ -75,28 +78,28 @@ async def create_connection(current_user: Any, payload: Any) -> dict[str, Any]:
         metadata={"service": service, "mock": False},
     )
     connection_id = str(_get_attr(connection, "connection_id"))
-    state_payload = {
-        "v": _STATE_VERSION,
-        "op": _STATE_OPERATION,
-        "connection_id": connection_id,
-        "user_id": user_id,
-        "tenant_id": tenant,
-        "scopes": requested_scopes,
-        "nonce": nonce,
-        "exp": int(expires_at.timestamp()),
-    }
-    state = _sign_state(state_payload, settings)
+    state_payload = build_oauth_state_payload(
+        user_id=user_id,
+        connection_id=connection_id,
+        requested_scopes=requested_scopes,
+        tenant_id=tenant,
+        redirect_uri=str(redirect_uri),
+        nonce=nonce,
+    )
+    state = sign_oauth_state(state_payload, settings)
     await _store_connection_metadata(
         repository,
         connection,
         {
             _STATE_METADATA_KEY: {
-                "nonce_hash": _hash_value(nonce),
-                "state_hash": _hash_value(state),
+                "nonce_hash": hash_state_value(nonce),
+                "state_hash": hash_state_value(state),
                 "expires_at": expires_at.isoformat(),
+                "created_at": state_payload.created_at.isoformat(),
                 "user_id": user_id,
                 "tenant_id": tenant,
-                "scopes": requested_scopes,
+                "redirect_uri": str(redirect_uri),
+                "requested_scopes": requested_scopes,
             }
         },
     )
@@ -109,8 +112,8 @@ async def complete_oauth_callback(code: str, state: str) -> dict[str, Any]:
     settings = MicrosoftConnectorSettings()
     _require_live_settings(settings)
     repository = _get_repository()
-    state_payload = _verify_state(state, settings)
-    connection_id = str(state_payload["connection_id"])
+    state_payload = verify_oauth_state(state, settings)
+    connection_id = state_payload.connection_id
     connection = await repository.get_connection(connection_id)
     if connection is None:
         raise MicrosoftConnectorError(
@@ -119,9 +122,9 @@ async def complete_oauth_callback(code: str, state: str) -> dict[str, Any]:
             details={"connection_id": connection_id},
         )
     _validate_pending_state(connection, state_payload, state)
-    validate_tenant_or_raise(str(state_payload["tenant_id"]), settings)
+    validate_tenant_or_raise(state_payload.tenant_id, settings)
 
-    token_response = await exchange_code_for_token(code, settings.redirect_uri)
+    token_response = await exchange_code_for_token(code, state_payload.redirect_uri)
     if token_response.refresh_token is None:
         raise MicrosoftConnectorError(
             code=MicrosoftErrorCode.TOKEN_REFRESH_FAILED,
@@ -217,61 +220,36 @@ def _connection_response(
     return response
 
 
-def _validate_pending_state(connection: Any, state_payload: Mapping[str, Any], raw_state: str) -> None:
+def _validate_pending_state(connection: Any, state_payload: MicrosoftOAuthStatePayload, raw_state: str) -> None:
     metadata = _metadata(connection)
     stored_state = metadata.get(_STATE_METADATA_KEY) if isinstance(metadata, Mapping) else None
     if not isinstance(stored_state, Mapping):
         _raise_invalid_state("Microsoft OAuth state was not found for the connection.")
     if _status_value(_get_attr(connection, "status")) != ConnectionStatus.PENDING.value:
         _raise_invalid_state("Microsoft OAuth connection is not pending.")
-    nonce = str(state_payload.get("nonce", ""))
-    if not nonce or not hmac.compare_digest(str(stored_state.get("nonce_hash", "")), _hash_value(nonce)):
+    nonce = state_payload.nonce
+    if not hmac.compare_digest(str(stored_state.get("nonce_hash", "")), hash_state_value(nonce)):
         _raise_invalid_state("Microsoft OAuth state nonce is invalid.")
-    if not hmac.compare_digest(str(stored_state.get("state_hash", "")), _hash_value(raw_state)):
+    if not hmac.compare_digest(str(stored_state.get("state_hash", "")), hash_state_value(raw_state)):
         _raise_invalid_state("Microsoft OAuth state storage validation failed.")
-    if str(_get_attr(connection, "user_id")) != str(state_payload.get("user_id")):
+    if str(_get_attr(connection, "user_id")) != state_payload.user_id:
         _raise_invalid_state("Microsoft OAuth state user binding is invalid.")
-    if str(_get_attr(connection, "tenant_id")) != str(state_payload.get("tenant_id")):
+    if str(_get_attr(connection, "tenant_id")) != state_payload.tenant_id:
         _raise_invalid_state("Microsoft OAuth state tenant binding is invalid.")
     expected_scopes = list(_get_attr(connection, "granted_scopes") or [])
-    if expected_scopes != list(state_payload.get("scopes") or []):
+    if expected_scopes != list(state_payload.requested_scopes):
         _raise_invalid_state("Microsoft OAuth state scopes are invalid.")
+    if str(stored_state.get("tenant_id", "")) != state_payload.tenant_id:
+        _raise_invalid_state("Microsoft OAuth state stored tenant binding is invalid.")
+    if str(stored_state.get("user_id", "")) != state_payload.user_id:
+        _raise_invalid_state("Microsoft OAuth state stored user binding is invalid.")
+    if list(stored_state.get("requested_scopes") or []) != list(state_payload.requested_scopes):
+        _raise_invalid_state("Microsoft OAuth state stored scopes are invalid.")
+    if str(stored_state.get("redirect_uri", "")) != state_payload.redirect_uri:
+        _raise_invalid_state("Microsoft OAuth state redirect binding is invalid.")
     expires_at = _coerce_expires_at(stored_state.get("expires_at"))
     if expires_at <= datetime.now(UTC):
-        _raise_invalid_state("Microsoft OAuth state has expired.")
-
-
-def _sign_state(payload: Mapping[str, Any], settings: MicrosoftConnectorSettings) -> str:
-    payload_json = json.dumps(payload, separators=(",", ":"), sort_keys=True).encode()
-    encoded_payload = _base64url_encode(payload_json)
-    signature = hmac.new(_state_secret(settings), encoded_payload.encode(), hashlib.sha256).digest()
-    return f"{encoded_payload}.{_base64url_encode(signature)}"
-
-
-def _verify_state(state: str, settings: MicrosoftConnectorSettings) -> dict[str, Any]:
-    try:
-        encoded_payload, encoded_signature = state.split(".", 1)
-    except ValueError as exc:
-        message = "Microsoft OAuth state format is invalid."
-        raise _invalid_state_error(message) from exc
-    expected_signature = _base64url_encode(
-        hmac.new(_state_secret(settings), encoded_payload.encode(), hashlib.sha256).digest()
-    )
-    if not hmac.compare_digest(encoded_signature, expected_signature):
-        _raise_invalid_state("Microsoft OAuth state signature is invalid.")
-    try:
-        payload = json.loads(_base64url_decode(encoded_payload))
-    except (json.JSONDecodeError, ValueError) as exc:
-        message = "Microsoft OAuth state payload is invalid."
-        raise _invalid_state_error(message) from exc
-    if not isinstance(payload, dict):
-        _raise_invalid_state("Microsoft OAuth state payload is invalid.")
-    required_fields = {"v", "op", "connection_id", "user_id", "tenant_id", "scopes", "nonce", "exp"}
-    if required_fields - payload.keys() or payload.get("v") != _STATE_VERSION or payload.get("op") != _STATE_OPERATION:
-        _raise_invalid_state("Microsoft OAuth state payload is incomplete.")
-    if int(payload["exp"]) <= int(datetime.now(UTC).timestamp()):
-        _raise_invalid_state("Microsoft OAuth state has expired.")
-    return payload
+        raise ExpiredMicrosoftOAuthStateError
 
 
 async def _store_connection_metadata(
@@ -351,30 +329,6 @@ def _mock_connection_id(*, user_id: str, tenant_id: str, scopes: Sequence[str], 
     return f"mconn_mock_{digest}"
 
 
-def _state_secret(settings: MicrosoftConnectorSettings) -> bytes:
-    secret = settings.connector_internal_api_key or settings.client_secret
-    value = secret.get_secret_value() if isinstance(secret, SecretStr) else str(secret or "")
-    if not value:
-        raise MicrosoftConnectorError(
-            code=MicrosoftErrorCode.INVALID_INPUT,
-            message="Microsoft OAuth state signing secret is not configured.",
-        )
-    return value.encode()
-
-
-def _base64url_encode(value: bytes) -> str:
-    return base64.urlsafe_b64encode(value).rstrip(b"=").decode()
-
-
-def _base64url_decode(value: str) -> str:
-    padding = "=" * (-len(value) % 4)
-    return base64.urlsafe_b64decode(f"{value}{padding}").decode()
-
-
-def _hash_value(value: str) -> str:
-    return hashlib.sha256(value.encode()).hexdigest()
-
-
 def _coerce_expires_at(value: Any) -> datetime:
     if isinstance(value, datetime):
         expires_at = value
@@ -407,12 +361,8 @@ def _require_live_settings(settings: MicrosoftConnectorSettings) -> None:
         )
 
 
-def _invalid_state_error(message: str) -> MicrosoftConnectorError:
-    return MicrosoftConnectorError(code=MicrosoftErrorCode.INVALID_INPUT, message=message)
-
-
 def _raise_invalid_state(message: str) -> None:
-    raise _invalid_state_error(message)
+    raise InvalidMicrosoftOAuthStateError(message)
 
 
 __all__ = [
