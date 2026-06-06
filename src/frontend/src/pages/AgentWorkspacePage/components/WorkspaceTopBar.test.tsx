@@ -262,6 +262,49 @@ describe("WorkspaceTopBar", () => {
     expect(onStop).not.toHaveBeenCalled();
   });
 
+  it("calls onOpenApprovals when the approvals action is clicked", () => {
+    const onOpenApprovals = jest.fn();
+
+    render(
+      <WorkspaceTopBar
+        run={MOCK_AGENT_WORKSPACE_RUN}
+        theme={workspaceLightTheme}
+        approvalPendingCount={1}
+        onOpenApprovals={onOpenApprovals}
+      />,
+    );
+
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Open approvals, 1 approval pending",
+      }),
+    );
+
+    expect(onOpenApprovals).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps approvals disabled when parent marks the action inapplicable", () => {
+    const onOpenApprovals = jest.fn();
+
+    render(
+      <WorkspaceTopBar
+        run={MOCK_AGENT_WORKSPACE_RUN}
+        theme={workspaceLightTheme}
+        approvalPendingCount={1}
+        onOpenApprovals={onOpenApprovals}
+        isApprovalsDisabled
+      />,
+    );
+
+    const approvalsButton = screen.getByRole("button", {
+      name: "Open approvals, 1 approval pending",
+    });
+
+    expect(approvalsButton).toBeDisabled();
+    fireEvent.click(approvalsButton);
+    expect(onOpenApprovals).not.toHaveBeenCalled();
+  });
+
   it.each([
     [0, "No approvals pending", "Open approvals, no approvals pending", true],
     [1, "1 approval pending", "Open approvals, 1 approval pending", false],
