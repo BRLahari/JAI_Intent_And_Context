@@ -1,19 +1,25 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
+from urllib.parse import parse_qs, urlparse
 
 import pytest
 from lfx.components.microsoft._shared.errors import MicrosoftConnectorError, MicrosoftErrorCode
 from lfx.components.microsoft._shared.schemas import ConnectionStatus
 from lfx.components.microsoft.connector_service.connections import (
+    complete_oauth_callback,
     create_connection,
     get_connection_status,
     revoke_connection,
 )
-from lfx.components.microsoft.connector_service.oauth import configure_repository_factory, reset_repository_factory
+from lfx.components.microsoft.connector_service.oauth import (
+    NormalizedTokenResponse,
+    configure_repository_factory,
+    reset_repository_factory,
+)
 
 
 @dataclass
@@ -22,6 +28,7 @@ class FakeRepository:
     token_records: dict[str, SimpleNamespace] = field(default_factory=dict)
 
     async def create_connection(self, **values: Any) -> SimpleNamespace:
+        values.setdefault("connection_id", f"conn-{len(self.connections) + 1}")
         connection = SimpleNamespace(
             **values, revoked_at=None, updated_at=datetime.now(UTC), metadata_=values.get("metadata", {})
         )
@@ -33,6 +40,11 @@ class FakeRepository:
 
     async def get_token_record(self, connection_id: str) -> SimpleNamespace | None:
         return self.token_records.get(connection_id)
+
+    async def save_refresh_token(self, connection_id: str, **values: Any) -> SimpleNamespace:
+        token_record = SimpleNamespace(connection_id=connection_id, updated_at=datetime.now(UTC), **values)
+        self.token_records[connection_id] = token_record
+        return token_record
 
     async def update_connection_status(
         self, connection_id: str, status: ConnectionStatus, **values: Any
@@ -120,3 +132,47 @@ async def test_revoke_connection_marks_revoked_without_decrypting_tokens() -> No
     assert response["revoked_at"] is not None
     assert "refresh_token" not in response
     assert "access_token" not in response
+
+
+async def test_complete_oauth_callback_rejects_scope_binding_mismatch_before_token_exchange(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("LANGFLOW_MICROSOFT_CONNECTOR_MODE", "live")
+    monkeypatch.setenv("LANGFLOW_MICROSOFT_CLIENT_ID", "client-id")
+    monkeypatch.setenv("LANGFLOW_MICROSOFT_CLIENT_SECRET", "client-secret")
+    monkeypatch.setenv("LANGFLOW_MICROSOFT_TENANT_MODE", "tenant")
+    monkeypatch.setenv("LANGFLOW_MICROSOFT_TENANT_ID", "tenant-id")
+    monkeypatch.setenv("LANGFLOW_MICROSOFT_REDIRECT_URI", "https://example.test/callback")
+    monkeypatch.setenv("LANGFLOW_MICROSOFT_OAUTH_STATE_SECRET", "state-secret")
+    repository = FakeRepository()
+    configure_repository_factory(lambda: repository)  # type: ignore[arg-type]
+    response = await create_connection(
+        {"id": "user-1"},
+        {"service": "graph", "tenant_id": "tenant-id", "requested_scopes": ["User.Read", "Mail.Read"]},
+    )
+    state = parse_qs(urlparse(response["authorization_url"]).query)["state"][0]
+    connection = repository.connections[response["connection_id"]]
+    connection.granted_scopes = ["User.Read"]
+    token_exchange_called = False
+
+    async def fake_exchange_code_for_token(_code: str, _redirect_uri: str | None) -> NormalizedTokenResponse:
+        nonlocal token_exchange_called
+        token_exchange_called = True
+        return NormalizedTokenResponse(
+            access_token="access-token",  # noqa: S106
+            refresh_token="refresh-token",  # noqa: S106
+            expires_in=60,
+            scope=["User.Read"],
+            token_type="Bearer",  # noqa: S106
+            access_token_expires_at=datetime.now(UTC) + timedelta(minutes=1),
+        )
+
+    monkeypatch.setattr(
+        "lfx.components.microsoft.connector_service.connections.exchange_code_for_token", fake_exchange_code_for_token
+    )
+
+    with pytest.raises(MicrosoftConnectorError) as exc_info:
+        await complete_oauth_callback("code", state)
+
+    assert exc_info.value.code == MicrosoftErrorCode.INVALID_OAUTH_STATE.value
+    assert token_exchange_called is False
