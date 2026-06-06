@@ -16,6 +16,29 @@ Service route base: `/api/v1/microsoft`
 - `src/backend/base/langflow/api/v1/microsoft.py`: FastAPI router thin wrapper only, delegating to lfx service code.
 - `src/backend/base/langflow/services/database/models/microsoft_connector/`: SQLModel table models only, for backend database model registration.
 
+## Persistence foundation
+
+The connector persists only durable authorization metadata and operation records; OAuth exchanges are
+intentionally out of scope for this layer. Domain contracts and repository orchestration stay in
+`src/lfx/src/lfx/components/microsoft/connector_service/`, while backend SQLModel table classes live
+in `src/backend/base/langflow/services/database/models/microsoft_connector/` so the database model
+registry can import them into `SQLModel.metadata`.
+
+Persistent records:
+
+- `MicrosoftConnection`: per-user Microsoft connection status, tenant/user identifiers, granted scopes,
+  consent flags, lifecycle timestamps, and non-secret metadata.
+- `MicrosoftTokenRecord`: encrypted refresh-token material plus access-token expiry metadata and scope
+  snapshots. Do not persist raw long-lived access tokens or unencrypted refresh tokens.
+- `MicrosoftConfirmation`: confirmation records for protected operations, including payload hashes,
+  previews, expiry, and the `pending -> approved -> consumed` lifecycle.
+- `MicrosoftAuditLog`: append-only operation audit events keyed by connection, tenant/user context,
+  operation metadata, status, request hash, response status, and sanitized error context.
+
+`MicrosoftConnectorRepository` requires callers to inject the database session and table classes instead
+of importing `langflow.*` from lfx. Keep that dependency boundary intact when wiring the repository from
+backend routes or services.
+
 ## Shared contract layer
 
 The `_shared/` package contains stable contracts used by Microsoft canvas components, connector
