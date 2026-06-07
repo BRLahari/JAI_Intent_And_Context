@@ -1630,10 +1630,11 @@ describe("AgentWorkspacePage", () => {
     });
   });
 
-  it("enables workspace run events when the raw trace console tab opens", async () => {
+  it("keeps overview selected and enables workspace run events when the raw trace console tab opens", async () => {
     render(<AgentWorkspacePage />);
 
-    await bindDefaultSessionToWorkspaceRun();
+    const mainPanel = await bindDefaultSessionToWorkspaceRun();
+    mockUseGetWorkspaceRunTrace.mockClear();
     fireEvent.click(
       within(screen.getByTestId("trace-console-bar")).getByRole("button", {
         name: "Open Raw events tab",
@@ -1641,11 +1642,21 @@ describe("AgentWorkspacePage", () => {
     );
 
     await waitFor(() => {
+      expect(
+        within(mainPanel).getByRole("tab", { name: "Overview" }),
+      ).toHaveAttribute("aria-selected", "true");
       expect(mockUseGetWorkspaceRunEvents).toHaveBeenCalledWith(
         { runId: "run-created-1", limit: 100 },
         { enabled: true, retry: false },
       );
     });
+    expect(
+      getWorkspaceQueryCalls(mockUseGetWorkspaceRunTrace, {
+        runId: "run-created-1",
+        activeTab: "overview",
+        enabled: true,
+      }),
+    ).toHaveLength(0);
   });
 
   it("prefers normalized workspace run event rows over trace raw events", async () => {
@@ -1791,10 +1802,15 @@ describe("AgentWorkspacePage", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("disables console-specific trace, guardrails, and ops queries when the console is collapsed", async () => {
+  it("disables console-specific trace, events, guardrails, and ops queries when the console is collapsed", async () => {
     render(<AgentWorkspacePage />);
 
     await bindDefaultSessionToWorkspaceRun();
+    fireEvent.click(
+      within(screen.getByTestId("trace-console-bar")).getByRole("button", {
+        name: "Open Raw events tab",
+      }),
+    );
     mockUseGetWorkspaceRunTraceSummary.mockClear();
     mockUseGetWorkspaceRunTrace.mockClear();
     mockUseGetWorkspaceRunEvents.mockClear();
@@ -1823,6 +1839,10 @@ describe("AgentWorkspacePage", () => {
     ]) {
       expect(getWorkspaceQueryCalls(hook, { enabled: true })).toHaveLength(0);
     }
+    expect(mockUseGetWorkspaceRunEvents).toHaveBeenCalledWith(
+      { runId: "run-created-1", limit: 100 },
+      { enabled: false, retry: false },
+    );
   });
 
   it.each([
