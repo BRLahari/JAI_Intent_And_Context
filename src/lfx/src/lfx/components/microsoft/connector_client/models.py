@@ -11,15 +11,31 @@ from lfx.components.microsoft._shared.api_family import ApiFamily, ServiceName  
 from lfx.components.microsoft._shared.confirmation import ConfirmationStatus  # noqa: TC001
 from lfx.components.microsoft._shared.risk import RiskLevel  # noqa: TC001
 from lfx.components.microsoft._shared.schemas import (
+    ConnectionStatus,
     MicrosoftAuditRecordRead,
     MicrosoftConfirmationInput,
-    MicrosoftConnectionStatusResponse,
     MicrosoftContractModel,
     MicrosoftInvokeContext,
     MicrosoftInvokeRequest,
     MicrosoftInvokeResponse,
     MicrosoftOperationMetadata,
 )
+
+
+class MicrosoftConnectionResponse(MicrosoftContractModel):
+    """Public Microsoft connection state returned by connector routes."""
+
+    connection_id: str
+    status: ConnectionStatus
+    tenant_id: str | None = None
+    granted_scopes: list[str] = Field(default_factory=list)
+    expires_at: datetime | None = None
+    revoked_at: datetime | None = None
+    last_refreshed_at: datetime | None = None
+    authorization_url: str | None = None
+
+
+MicrosoftConnectionStatusResponse = MicrosoftConnectionResponse
 
 
 class MicrosoftInvokeArguments(MicrosoftContractModel):
@@ -68,19 +84,7 @@ class MicrosoftInvokeArguments(MicrosoftContractModel):
             msg = "request cannot be combined with individual invoke arguments"
             raise ValueError(msg)
         if self.request is None:
-            missing = [
-                field
-                for field in (
-                    "operation",
-                    "connection_id",
-                    "application",
-                    "service",
-                    "api_family",
-                    "risk_level",
-                    "required_scopes",
-                )
-                if getattr(self, field) in (None, "")
-            ]
+            missing = [field for field in ("operation", "connection_id") if getattr(self, field) in (None, "")]
             if missing:
                 msg = f"{', '.join(missing)} are required when request is not provided"
                 raise ValueError(msg)
@@ -96,6 +100,9 @@ class MicrosoftInvokeArguments(MicrosoftContractModel):
         """Build the stable service request without mutating caller dictionaries."""
         if self.request is not None:
             return self.request.model_copy(deep=True)
+        from lfx.components.microsoft.connector_service.registry import get_operation_spec
+
+        spec = get_operation_spec(self.operation or "")
         confirmation = self.confirmation
         if self.confirmation_id is not None and self.payload_hash is not None:
             confirmation = {"confirmation_id": self.confirmation_id, "payload_hash": self.payload_hash}
@@ -103,11 +110,13 @@ class MicrosoftInvokeArguments(MicrosoftContractModel):
             {
                 "operation": self.operation or "",
                 "connection_id": self.connection_id or "",
-                "application": self.application,
-                "service": self.service,
-                "api_family": self.api_family,
-                "risk_level": self.risk_level,
-                "required_scopes": self.required_scopes,
+                "application": self.application if self.application is not None else spec.application,
+                "service": self.service if self.service is not None else spec.service,
+                "api_family": self.api_family if self.api_family is not None else spec.api_family,
+                "risk_level": self.risk_level if self.risk_level is not None else spec.risk_level,
+                "required_scopes": (
+                    self.required_scopes if self.required_scopes is not None else list(spec.required_scopes)
+                ),
                 "params": dict(self.params or {}),
                 "body": dict(self.body or {}),
                 "context": self.context,

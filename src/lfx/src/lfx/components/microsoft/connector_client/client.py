@@ -10,7 +10,6 @@ from pydantic import ValidationError
 from lfx.components.microsoft._shared.errors import CONFIRMATION_REQUIRED
 from lfx.components.microsoft._shared.schemas import (
     MicrosoftConfirmationInput,
-    MicrosoftConnectionStatusResponse,
     MicrosoftInvokeContext,
     MicrosoftInvokeRequest,
     MicrosoftInvokeResponse,
@@ -26,6 +25,7 @@ from lfx.components.microsoft.connector_client.models import (
     MicrosoftAuditEventResponse,
     MicrosoftConfirmationCreateRequest,
     MicrosoftConfirmationResponse,
+    MicrosoftConnectionResponse,
     MicrosoftInvokeArguments,
 )
 
@@ -95,21 +95,21 @@ class MicrosoftConnectorClient:
         connector_base_url: str,
         connector_api_key: str,
         connection_id: str,
+        user_id: str,
         timeout_seconds: float = 30.0,
         default_context: MicrosoftInvokeContext | dict[str, Any] | None = None,
-        user_id: str | None = None,
     ) -> None:
         self.connector_base_url = connector_base_url.rstrip("/")
         self._connector_api_key = connector_api_key
         self.connection_id = connection_id
+        self.user_id = user_id
         self.timeout_seconds = timeout_seconds
         self.default_context = MicrosoftInvokeContext.model_validate(default_context or {})
-        self.user_id = user_id
 
-    async def get_connection_status(self) -> MicrosoftConnectionStatusResponse:
+    async def get_connection_status(self) -> MicrosoftConnectionResponse:
         """Return the connection status through the user-scoped internal API."""
         payload = await self._user_request("GET", f"/internal/connections/{self.connection_id}")
-        return self._validate_response(MicrosoftConnectionStatusResponse, payload)
+        return self._validate_response(MicrosoftConnectionResponse, payload)
 
     async def list_operations(self) -> list[MicrosoftOperationMetadata]:
         """List operation metadata over the connector-key-protected HTTP API."""
@@ -131,12 +131,51 @@ class MicrosoftConnectorClient:
         required_scopes: list[str] | None = None,
         params: dict[str, Any] | None = None,
         body: dict[str, Any] | None = None,
-        context: MicrosoftInvokeContext | dict[str, Any] | None = None,
         confirmation: MicrosoftConfirmationInput | dict[str, Any] | None = None,
+        context: MicrosoftInvokeContext | dict[str, Any] | None = None,
         confirmation_id: str | None = None,
         payload_hash: str | None = None,
     ) -> MicrosoftInvokeResponse:
-        """Invoke an operation using a complete request or unambiguous individual fields."""
+        """Invoke an operation and raise typed exceptions for ``ok=false`` envelopes."""
+        response = await self.raw_invoke(
+            request=request,
+            operation=operation,
+            connection_id=connection_id,
+            application=application,
+            service=service,
+            api_family=api_family,
+            risk_level=risk_level,
+            required_scopes=required_scopes,
+            params=params,
+            body=body,
+            confirmation=confirmation,
+            context=context,
+            confirmation_id=confirmation_id,
+            payload_hash=payload_hash,
+        )
+        if not response.ok:
+            self._raise_envelope_error(response)
+        return response
+
+    async def raw_invoke(
+        self,
+        request: MicrosoftInvokeRequest | None = None,
+        *,
+        operation: str | None = None,
+        connection_id: str | None = None,
+        application: str | None = None,
+        service: ServiceName | None = None,
+        api_family: ApiFamily | None = None,
+        risk_level: RiskLevel | None = None,
+        required_scopes: list[str] | None = None,
+        params: dict[str, Any] | None = None,
+        body: dict[str, Any] | None = None,
+        confirmation: MicrosoftConfirmationInput | dict[str, Any] | None = None,
+        context: MicrosoftInvokeContext | dict[str, Any] | None = None,
+        confirmation_id: str | None = None,
+        payload_hash: str | None = None,
+    ) -> MicrosoftInvokeResponse:
+        """Invoke an operation and return the standard ``ok/data/requires_confirmation`` envelope."""
         invoke_request = MicrosoftInvokeArguments(
             request=request,
             operation=operation,
@@ -156,10 +195,7 @@ class MicrosoftConnectorClient:
             payload_hash=payload_hash,
         ).to_invoke_request()
         payload = await self._request("POST", "/invoke", json=invoke_request.model_dump(mode="json"))
-        response = self._validate_response(MicrosoftInvokeResponse, payload)
-        if not response.ok:
-            self._raise_envelope_error(response)
-        return response
+        return self._validate_response(MicrosoftInvokeResponse, payload)
 
     async def create_confirmation(
         self,
@@ -225,7 +261,7 @@ class MicrosoftConnectorClient:
 
     async def _user_request(self, method: str, path: str, **kwargs: Any) -> Any:
         """Issue a user-scoped internal request only when the actor identity is configured."""
-        if self.user_id is None:
+        if not self.user_id:
             raise ConnectorAuthError(
                 _USER_ID_REQUIRED_MESSAGE,
                 status_code=401,
@@ -292,7 +328,9 @@ class MicrosoftConnectorClient:
         message = error.message if error is not None else "Microsoft connector operation failed."
         details = error.details if error is not None else {}
         exception_type = (
-            ConnectorConfirmationRequired if error_code == CONFIRMATION_REQUIRED else ConnectorOperationError
+            ConnectorConfirmationRequired
+            if error_code == CONFIRMATION_REQUIRED or response.requires_confirmation
+            else ConnectorOperationError
         )
         raise exception_type(
             message,
@@ -327,6 +365,7 @@ class MicrosoftConnectorClient:
 __all__ = [
     "CONNECTOR_API_KEY_HEADER",
     "CONNECTOR_USER_ID_HEADER",
+    "MicrosoftConnectionResponse",
     "MicrosoftConnectorClient",
     "build_context",
     "normalize_tool_response",

@@ -41,10 +41,10 @@ def _install_mock_transport(
 
 def _invoke_success(audit_id: str = "audit-success") -> dict[str, Any]:
     return {
-        "operation": "graph.me.get",
-        "success": True,
+        "operation": "outlook.search_emails",
+        "ok": True,
         "audit_id": audit_id,
-        "result": {"id": "user-1"},
+        "data": {"id": "user-1"},
     }
 
 
@@ -58,28 +58,31 @@ async def test_invoke_joins_base_url_sends_connector_key_and_standard_envelope(
         captured["method"] = request.method
         captured["url"] = str(request.url)
         captured["api_key"] = request.headers[CONNECTOR_API_KEY_HEADER]
+        captured["user_id"] = request.headers[CONNECTOR_USER_ID_HEADER]
         captured["payload"] = json.loads(request.content)
         return httpx.Response(200, json=_invoke_success(), request=request)
 
     _install_mock_transport(monkeypatch, handler)
-    client = MicrosoftConnectorClient(BASE_URL, API_KEY, CONNECTION_ID)
+    client = MicrosoftConnectorClient(BASE_URL, API_KEY, CONNECTION_ID, "user-1")
 
-    response = await client.invoke(operation="graph.me.get", params={"select": ["displayName"]})
+    response = await client.invoke(operation="outlook.search_emails", params={"select": ["displayName"]})
 
     assert response.audit_id == "audit-success"
     assert captured == {
         "method": "POST",
         "url": "https://connector.example.invalid/api/v1/microsoft/invoke",
         "api_key": API_KEY,
+        "user_id": "user-1",
         "payload": {
-            "operation": "graph.me.get",
+            "operation": "outlook.search_emails",
             "connection_id": CONNECTION_ID,
-            "application": None,
-            "service": None,
-            "api_family": None,
-            "risk_level": None,
-            "required_scopes": None,
-            "payload": {"select": ["displayName"]},
+            "application": "outlook_mail",
+            "service": "graph",
+            "api_family": "microsoft_graph",
+            "risk_level": "read",
+            "required_scopes": ["Mail.Read"],
+            "params": {"select": ["displayName"]},
+            "body": {},
             "context": {
                 "user_id": None,
                 "tenant_id": None,
@@ -109,14 +112,56 @@ async def test_invoke_sends_user_identity_when_initialized_with_user_id(
         return httpx.Response(200, json=_invoke_success(), request=request)
 
     _install_mock_transport(monkeypatch, handler)
-    client = MicrosoftConnectorClient(BASE_URL, API_KEY, CONNECTION_ID, user_id="00000000-0000-0000-0000-000000000111")
+    client = MicrosoftConnectorClient(BASE_URL, API_KEY, CONNECTION_ID, "00000000-0000-0000-0000-000000000111")
 
-    response = await client.invoke(operation="graph.me.get")
+    response = await client.invoke(operation="outlook.search_emails")
 
-    assert response.success is True
+    assert response.ok is True
     assert captured["headers"][CONNECTOR_API_KEY_HEADER.lower()] == API_KEY
     assert captured["headers"][CONNECTOR_USER_ID_HEADER.lower()] == "00000000-0000-0000-0000-000000000111"
     assert captured["payload"]["connection_id"] == CONNECTION_ID
+
+
+@pytest.mark.asyncio
+async def test_get_connection_status_parses_route_response_and_sends_user_identity(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    captured: dict[str, Any] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured["method"] = request.method
+        captured["url"] = str(request.url)
+        captured["api_key"] = request.headers[CONNECTOR_API_KEY_HEADER]
+        captured["user_id"] = request.headers[CONNECTOR_USER_ID_HEADER]
+        return httpx.Response(
+            200,
+            json={
+                "connection_id": CONNECTION_ID,
+                "status": "active",
+                "tenant_id": "tenant-1",
+                "granted_scopes": ["Mail.Read"],
+                "expires_at": None,
+                "revoked_at": None,
+                "last_refreshed_at": None,
+                "authorization_url": None,
+            },
+            request=request,
+        )
+
+    _install_mock_transport(monkeypatch, handler)
+    client = MicrosoftConnectorClient(BASE_URL, API_KEY, CONNECTION_ID, "user-1")
+
+    response = await client.get_connection_status()
+
+    assert response.connection_id == CONNECTION_ID
+    assert response.status == "active"
+    assert response.granted_scopes == ["Mail.Read"]
+    assert captured == {
+        "method": "GET",
+        "url": "https://connector.example.invalid/api/v1/microsoft/internal/connections/conn-1",
+        "api_key": API_KEY,
+        "user_id": "user-1",
+    }
 
 
 @pytest.mark.asyncio
@@ -128,23 +173,23 @@ async def test_invoke_sends_guardrails_and_complete_confirmation(monkeypatch: py
         return httpx.Response(200, json=_invoke_success(), request=request)
 
     _install_mock_transport(monkeypatch, handler)
-    client = MicrosoftConnectorClient(BASE_URL, API_KEY, CONNECTION_ID)
+    client = MicrosoftConnectorClient(BASE_URL, API_KEY, CONNECTION_ID, "user-1")
 
     await client.invoke(
-        operation="graph.me.get",
-        application="Microsoft Graph",
+        operation="outlook.search_emails",
+        application="outlook_mail",
         service="graph",
         api_family="microsoft_graph",
         risk_level="read",
-        required_scopes=["User.Read"],
+        required_scopes=["Mail.Read"],
         confirmation={"confirmation_id": "confirmation-1", "payload_hash": "payload-hash-1"},
     )
 
-    assert captured["application"] == "Microsoft Graph"
+    assert captured["application"] == "outlook_mail"
     assert captured["service"] == "graph"
     assert captured["api_family"] == "microsoft_graph"
     assert captured["risk_level"] == "read"
-    assert captured["required_scopes"] == ["User.Read"]
+    assert captured["required_scopes"] == ["Mail.Read"]
     assert captured["confirmation"] == {"confirmation_id": "confirmation-1", "payload_hash": "payload-hash-1"}
 
 
@@ -159,9 +204,9 @@ async def test_invoke_merges_default_context_without_mutating_callers(monkeypatc
         return httpx.Response(200, json=_invoke_success(), request=request)
 
     _install_mock_transport(monkeypatch, handler)
-    client = MicrosoftConnectorClient(BASE_URL, API_KEY, CONNECTION_ID, default_context=default_context)
+    client = MicrosoftConnectorClient(BASE_URL, API_KEY, CONNECTION_ID, "user-1", default_context=default_context)
 
-    await client.invoke(operation="graph.me.get", context=call_context)
+    await client.invoke(operation="outlook.search_emails", context=call_context)
 
     assert captured["context"] == {
         "user_id": None,
@@ -187,8 +232,8 @@ async def test_success_and_failure_envelopes_preserve_audit_id(monkeypatch: pyte
             httpx.Response(
                 200,
                 json={
-                    "operation": "graph.me.get",
-                    "success": False,
+                    "operation": "outlook.search_emails",
+                    "ok": False,
                     "audit_id": "audit-failure",
                     "error": {"code": "MICROSOFT_API_ERROR", "message": "Microsoft API failed.", "details": {}},
                 },
@@ -202,11 +247,11 @@ async def test_success_and_failure_envelopes_preserve_audit_id(monkeypatch: pyte
         return response
 
     _install_mock_transport(monkeypatch, handler)
-    client = MicrosoftConnectorClient(BASE_URL, API_KEY, CONNECTION_ID)
+    client = MicrosoftConnectorClient(BASE_URL, API_KEY, CONNECTION_ID, "user-1")
 
-    success = await client.invoke(operation="graph.me.get")
+    success = await client.invoke(operation="outlook.search_emails")
     with pytest.raises(ConnectorOperationError) as exc_info:
-        await client.invoke(operation="graph.me.get")
+        await client.invoke(operation="outlook.search_emails")
 
     assert success.audit_id == "audit-success"
     assert exc_info.value.audit_id == "audit-failure"
@@ -220,8 +265,8 @@ async def test_confirmation_required_envelope_maps_to_exception_and_preserves_au
         return httpx.Response(
             200,
             json={
-                "operation": "graph.mail.send",
-                "success": False,
+                "operation": "outlook.send_draft",
+                "ok": False,
                 "audit_id": "audit-confirmation",
                 "error": {
                     "code": CONFIRMATION_REQUIRED,
@@ -238,10 +283,10 @@ async def test_confirmation_required_envelope_maps_to_exception_and_preserves_au
         )
 
     _install_mock_transport(monkeypatch, handler)
-    client = MicrosoftConnectorClient(BASE_URL, API_KEY, CONNECTION_ID)
+    client = MicrosoftConnectorClient(BASE_URL, API_KEY, CONNECTION_ID, "user-1")
 
     with pytest.raises(ConnectorConfirmationRequired) as exc_info:
-        await client.invoke(operation="graph.mail.send", body={"to": "person@example.invalid"})
+        await client.invoke(operation="outlook.send_draft", body={"to": "person@example.invalid"})
 
     assert exc_info.value.error_code == CONFIRMATION_REQUIRED
     assert exc_info.value.audit_id == "audit-confirmation"
@@ -258,13 +303,14 @@ async def test_list_operations_accepts_operations_envelope(monkeypatch: pytest.M
             json={
                 "operations": [
                     {
-                        "operation": "graph.me.get",
-                        "application": "Microsoft Graph",
+                        "operation": "outlook.search_emails",
+                        "application": "outlook_mail",
+                        "display_name": "Outlook Mail",
                         "service": "graph",
                         "api_family": "microsoft_graph",
                         "risk_level": "read",
                         "phase": "phase_1",
-                        "required_scopes": ["User.Read"],
+                        "required_scopes": ["Mail.Read"],
                         "description": "Read the signed-in user's profile.",
                     }
                 ]
@@ -273,12 +319,12 @@ async def test_list_operations_accepts_operations_envelope(monkeypatch: pytest.M
         )
 
     _install_mock_transport(monkeypatch, handler)
-    client = MicrosoftConnectorClient(BASE_URL, API_KEY, CONNECTION_ID)
+    client = MicrosoftConnectorClient(BASE_URL, API_KEY, CONNECTION_ID, "user-1")
 
     operations = await client.list_operations()
 
     assert len(operations) == 1
-    assert operations[0].operation == "graph.me.get"
+    assert operations[0].operation == "outlook.search_emails"
     assert operations[0].phase == "phase_1"
 
 
@@ -300,7 +346,7 @@ async def test_auth_http_statuses_map_to_auth_error(monkeypatch: pytest.MonkeyPa
         )
 
     _install_mock_transport(monkeypatch, handler)
-    client = MicrosoftConnectorClient(BASE_URL, API_KEY, CONNECTION_ID)
+    client = MicrosoftConnectorClient(BASE_URL, API_KEY, CONNECTION_ID, "user-1")
 
     with pytest.raises(ConnectorAuthError) as exc_info:
         await client.list_operations()
@@ -317,7 +363,7 @@ async def test_timeout_maps_to_connector_client_error(monkeypatch: pytest.Monkey
         raise httpx.ReadTimeout(message, request=request)
 
     _install_mock_transport(monkeypatch, handler)
-    client = MicrosoftConnectorClient(BASE_URL, API_KEY, CONNECTION_ID, timeout_seconds=0.01)
+    client = MicrosoftConnectorClient(BASE_URL, API_KEY, CONNECTION_ID, "user-1", timeout_seconds=0.01)
 
     with pytest.raises(ConnectorClientError) as exc_info:
         await client.list_operations()
@@ -333,7 +379,7 @@ async def test_transport_error_maps_to_connector_client_error(monkeypatch: pytes
         raise httpx.ConnectError(message, request=request)
 
     _install_mock_transport(monkeypatch, handler)
-    client = MicrosoftConnectorClient(BASE_URL, API_KEY, CONNECTION_ID)
+    client = MicrosoftConnectorClient(BASE_URL, API_KEY, CONNECTION_ID, "user-1")
 
     with pytest.raises(ConnectorClientError) as exc_info:
         await client.list_operations()
@@ -363,10 +409,10 @@ async def test_non_success_http_status_maps_to_operation_error_and_preserves_aud
         )
 
     _install_mock_transport(monkeypatch, handler)
-    client = MicrosoftConnectorClient(BASE_URL, API_KEY, CONNECTION_ID)
+    client = MicrosoftConnectorClient(BASE_URL, API_KEY, CONNECTION_ID, "user-1")
 
     with pytest.raises(ConnectorOperationError) as exc_info:
-        await client.invoke(operation="graph.me.get")
+        await client.invoke(operation="outlook.search_emails")
 
     assert exc_info.value.status_code == 500
     assert exc_info.value.error_code == "CONNECTOR_UPSTREAM_ERROR"
@@ -397,11 +443,11 @@ async def test_api_key_is_sanitized_from_repr_exceptions_details_and_logs(
         )
 
     _install_mock_transport(monkeypatch, handler)
-    client = MicrosoftConnectorClient(BASE_URL, API_KEY, CONNECTION_ID)
+    client = MicrosoftConnectorClient(BASE_URL, API_KEY, CONNECTION_ID, "user-1")
 
     assert API_KEY not in repr(client)
     with pytest.raises(ConnectorOperationError) as exc_info:
-        await client.invoke(operation="graph.me.get")
+        await client.invoke(operation="outlook.search_emails")
 
     logger = logging.getLogger("tests.microsoft.connector_client")
     with caplog.at_level(logging.ERROR, logger=logger.name):

@@ -22,7 +22,6 @@ from lfx.components.microsoft._shared.schemas import (
     ConnectionStatus,
     MicrosoftConfirmationInfo,
     MicrosoftConfirmationInput,
-    MicrosoftConnectionStatusResponse,
     MicrosoftError,
     MicrosoftInvokeContext,
     MicrosoftInvokeRequest,
@@ -34,6 +33,7 @@ from lfx.components.microsoft.connector_client.models import (
     MicrosoftAuditEventResponse,
     MicrosoftConfirmationCreateRequest,
     MicrosoftConfirmationResponse,
+    MicrosoftConnectionResponse,
     MicrosoftInvokeArguments,
 )
 from lfx.components.microsoft.connector_service.adapters.mock import MockMicrosoftAdapter
@@ -67,16 +67,16 @@ class MockMicrosoftConnectorClient:
         connector_base_url: str,
         connector_api_key: str,
         connection_id: str,
+        user_id: str,
         timeout_seconds: float = 30.0,
         default_context: MicrosoftInvokeContext | dict[str, Any] | None = None,
-        user_id: str | None = None,
     ) -> None:
         self.connector_base_url = connector_base_url.rstrip("/")
         self._connector_api_key = connector_api_key
         self.connection_id = connection_id
+        self.user_id = user_id
         self.timeout_seconds = timeout_seconds
         self.default_context = MicrosoftInvokeContext.model_validate(default_context or {})
-        self.user_id = user_id
         self._adapter = MockMicrosoftAdapter()
         self._audit_sequence = 0
         self._confirmation_sequence = 0
@@ -84,10 +84,10 @@ class MockMicrosoftConnectorClient:
         self._audit_events: list[MicrosoftAuditEventResponse] = []
         self._operation_specs = {spec.operation: spec for spec in list_operation_specs()}
 
-    async def get_connection_status(self) -> MicrosoftConnectionStatusResponse:
+    async def get_connection_status(self) -> MicrosoftConnectionResponse:
         """Return a deterministic active connection status for the mock connection."""
         scopes = sorted({scope for spec in self._operation_specs.values() for scope in spec.required_scopes})
-        return MicrosoftConnectionStatusResponse(
+        return MicrosoftConnectionResponse(
             connection_id=self.connection_id,
             status=ConnectionStatus.ACTIVE,
             tenant_id=_MOCK_TENANT_ID,
