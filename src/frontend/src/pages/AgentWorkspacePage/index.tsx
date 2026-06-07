@@ -46,6 +46,7 @@ import {
   type WorkspaceRunSummary,
   type WorkspaceSessionListItem,
   type WorkspaceTraceRawEvent,
+  type WorkspaceTraceRetryGroup,
   type WorkspaceTraceSegment,
 } from "@/controllers/API/queries/workspace";
 import { useCustomNavigate } from "@/customization/hooks/use-custom-navigate";
@@ -87,6 +88,7 @@ import { workspaceDarkTheme, workspaceLightTheme } from "./theme";
 import type {
   AgentWorkspaceRun,
   RunFilter,
+  TraceRetryGroup,
   TraceTab,
   WorkspaceSessionGroup,
   WorkspaceSidebarSessionItem,
@@ -497,6 +499,117 @@ const mapWorkspaceRunEventToTraceEvent = (
   message: event.summary ?? event.message ?? event.type ?? "Workspace event",
 });
 
+// Backend may return either `count` or `events`; frontend normalizes these into a display count.
+const mapWorkspaceTraceRetryGroups = (
+  groups: WorkspaceTraceRetryGroup[] = [],
+): TraceRetryGroup[] =>
+  groups.map((group, index) => ({
+    id: asString(group.id, `retry-group-${index}`),
+    label: asString(group.label ?? group.reason, `Retry group ${index + 1}`),
+    reason: group.reason ? asString(group.reason) : undefined,
+    count: asNumber(group.count, group.events?.length ?? 0),
+    eventCount: group.events?.length,
+  }));
+
+const sumTraceRetryGroupDisplayCounts = (retryGroups?: TraceRetryGroup[]) => {
+  if (!retryGroups?.length) {
+    return undefined;
+  }
+
+  return retryGroups.reduce((sum, group) => sum + asNumber(group.count), 0);
+};
+
+const getOpsSummaryMetricValue = (
+  summary: Record<string, unknown>,
+  snakeName: string,
+  camelName: string,
+) => {
+  const value = summary[snakeName] ?? summary[camelName];
+  return value === undefined || value === null ? undefined : value;
+};
+
+const getOpsItemsMetricValue = (
+  items: Array<{ name?: string; value?: unknown }> | undefined,
+  snakeName: string,
+  camelName: string,
+) =>
+  items?.find((item) => item.name === snakeName || item.name === camelName)
+    ?.value;
+
+const getOpsMetricValue = (
+  opsResponse:
+    | {
+        summary?: Record<string, unknown> | null;
+        items?: Array<{ name?: string; value?: unknown }>;
+      }
+    | null
+    | undefined,
+  snakeName: string,
+  camelName: string,
+) => {
+  const summary = asRecord(opsResponse?.summary);
+  const summaryValue = getOpsSummaryMetricValue(summary, snakeName, camelName);
+  if (summaryValue !== undefined) {
+    return summaryValue;
+  }
+
+  return getOpsItemsMetricValue(opsResponse?.items, snakeName, camelName);
+};
+
+const mergeWorkspaceRunMetrics = ({
+  fallbackMetrics,
+  normalizedEventCount,
+  opsResponse,
+  retryGroups,
+}: {
+  fallbackMetrics: AgentWorkspaceRun["metrics"];
+  normalizedEventCount?: number;
+  opsResponse?: {
+    summary?: Record<string, unknown> | null;
+    items?: Array<{ name?: string; value?: unknown }>;
+  } | null;
+  retryGroups?: TraceRetryGroup[];
+}): AgentWorkspaceRun["metrics"] => {
+  const opsEventCount = getOpsMetricValue(
+    opsResponse,
+    "event_count",
+    "eventCount",
+  );
+  const opsRetryCount = getOpsMetricValue(
+    opsResponse,
+    "retry_count",
+    "retryCount",
+  );
+  const opsSpikeCount = getOpsMetricValue(
+    opsResponse,
+    "spike_count",
+    "spikeCount",
+  );
+  const opsBudgetUsedLabel = getOpsMetricValue(
+    opsResponse,
+    "budget_used_label",
+    "budgetUsedLabel",
+  );
+  const retryGroupCount = sumTraceRetryGroupDisplayCounts(retryGroups);
+
+  return {
+    ...fallbackMetrics,
+    eventCount: asNumber(
+      normalizedEventCount ?? opsEventCount,
+      fallbackMetrics.eventCount,
+    ),
+    retryCount: asNumber(
+      opsRetryCount ?? retryGroupCount,
+      fallbackMetrics.retryCount,
+    ),
+    spikeCount: asNumber(opsSpikeCount, fallbackMetrics.spikeCount),
+    budgetUsedLabel: asString(
+      opsBudgetUsedLabel,
+      fallbackMetrics.budgetUsedLabel,
+    ),
+  };
+};
+
 const buildWorkspaceRunShell = (
   runId: string,
   selectedSession?: WorkspaceSidebarSessionItem,
@@ -623,6 +736,11 @@ const mapWorkspaceRunDetail = (
   const metricsByName = new Map(
     (richDetail.metrics ?? []).map((metric) => [metric.name, metric.value]),
   );
+  const traceRetryGroups = Array.isArray(trace.retryGroups)
+    ? mapWorkspaceTraceRetryGroups(
+        trace.retryGroups as WorkspaceTraceRetryGroup[],
+      )
+    : shell.trace.retryGroups;
 
   const notificationAttentionCount =
     detail.display?.notificationAttentionCount ??
@@ -673,31 +791,32 @@ const mapWorkspaceRunDetail = (
     })),
     toolChoices: richDetail.toolChoices ?? [],
     metrics: {
-      p95Ms:
-        metricsByName.get("p95_ms") ??
-        metricsByName.get("p95Ms") ??
+      p95Ms: asNumber(
+        metricsByName.get("p95_ms") ?? metricsByName.get("p95Ms"),
         shell.metrics.p95Ms,
-      tokenCount:
-        metricsByName.get("token_count") ??
-        metricsByName.get("tokenCount") ??
+      ),
+      tokenCount: asNumber(
+        metricsByName.get("token_count") ?? metricsByName.get("tokenCount"),
         shell.metrics.tokenCount,
-      costUsd:
-        metricsByName.get("cost_usd") ??
-        metricsByName.get("costUsd") ??
+      ),
+      costUsd: asNumber(
+        metricsByName.get("cost_usd") ?? metricsByName.get("costUsd"),
         shell.metrics.costUsd,
-      eventCount:
+      ),
+      eventCount: asNumber(
         metricsByName.get("event_count") ??
-        metricsByName.get("eventCount") ??
-        richDetail.events?.length ??
+          metricsByName.get("eventCount") ??
+          richDetail.events?.length,
         shell.metrics.eventCount,
-      retryCount:
-        metricsByName.get("retry_count") ??
-        metricsByName.get("retryCount") ??
+      ),
+      retryCount: asNumber(
+        metricsByName.get("retry_count") ?? metricsByName.get("retryCount"),
         shell.metrics.retryCount,
-      spikeCount:
-        metricsByName.get("spike_count") ??
-        metricsByName.get("spikeCount") ??
+      ),
+      spikeCount: asNumber(
+        metricsByName.get("spike_count") ?? metricsByName.get("spikeCount"),
         shell.metrics.spikeCount,
+      ),
       budgetUsedLabel: asString(
         metricsByName.get("budget_used_label") ??
           metricsByName.get("budgetUsedLabel"),
@@ -752,6 +871,7 @@ const mapWorkspaceRunDetail = (
       ...trace,
       activeTab: "timeline",
       tabs: ["timeline", "raw", "guardrails", "retries"],
+      retryGroups: traceRetryGroups,
     },
     events: (richDetail.events ?? []).map((event) => ({
       id: event.id,
@@ -1769,6 +1889,21 @@ export default function AgentWorkspacePage() {
         : selectedTraceEvents.length
           ? selectedTraceEvents
           : workspaceRunForChrome.traceEvents;
+    const normalizedTraceEventCount =
+      consoleWorkspaceRunEventRows.length > 0 ||
+      consoleRawTraceEvents.length > 0 ||
+      selectedTraceEvents.length > 0
+        ? traceEvents.length
+        : undefined;
+    const traceRetryGroups = consoleWorkspaceRunTrace
+      ? mapWorkspaceTraceRetryGroups(consoleWorkspaceRunTrace.retryGroups)
+      : baseTraceConsoleRun.trace.retryGroups;
+    const metrics = mergeWorkspaceRunMetrics({
+      fallbackMetrics: baseTraceConsoleRun.metrics,
+      normalizedEventCount: normalizedTraceEventCount,
+      opsResponse: consoleWorkspaceRunOps,
+      retryGroups: traceRetryGroups,
+    });
     const consoleGuardrailsSummary = asRecord(
       consoleWorkspaceRunGuardrails?.summary,
     );
@@ -1809,9 +1944,11 @@ export default function AgentWorkspacePage() {
                 tone: asTraceSegmentTone(segment.tone),
               }),
             ),
+            retryGroups: traceRetryGroups,
           }
         : baseTraceConsoleRun.trace,
       traceEvents,
+      metrics,
       guardrails: hasConsoleGuardrailsData
         ? {
             passed: asNumber(consoleGuardrailsSummary.passed),
@@ -1864,6 +2001,16 @@ export default function AgentWorkspacePage() {
     selectedWorkspaceRun,
     workspaceRunForChrome,
   ]);
+
+  const mainTraceRetryGroups = workspaceRunTrace
+    ? mapWorkspaceTraceRetryGroups(workspaceRunTrace.retryGroups)
+    : selectedWorkspaceRun?.trace.retryGroups;
+  const mainOpsMetrics = mergeWorkspaceRunMetrics({
+    fallbackMetrics:
+      selectedWorkspaceRun?.metrics ?? workspaceRunForChrome.metrics,
+    opsResponse: workspaceRunOps,
+    retryGroups: mainTraceRetryGroups,
+  });
 
   const mainPanelData = {
     messages: {
@@ -1950,6 +2097,7 @@ export default function AgentWorkspacePage() {
                   tone: asTraceSegmentTone(segment.tone),
                 }),
               ),
+              retryGroups: mainTraceRetryGroups,
             },
             traceEvents:
               workspaceRunTrace.rawEvents.length > 0
@@ -1967,6 +2115,7 @@ export default function AgentWorkspacePage() {
                         index,
                       ),
                   ),
+            retryGroups: mainTraceRetryGroups,
             latencySamples: selectedWorkspaceRun?.latencySamples ?? [],
             metrics:
               selectedWorkspaceRun?.metrics ?? workspaceRunForChrome.metrics,
@@ -2016,10 +2165,7 @@ export default function AgentWorkspacePage() {
                 status: asOpsStatus(metric.status),
               }),
             ),
-            metrics: workspaceRunOps.items.length
-              ? workspaceRunOps.items
-              : (selectedWorkspaceRun?.metrics ??
-                workspaceRunForChrome.metrics),
+            metrics: mainOpsMetrics,
             opsSignals: workspaceRunOps.opsSignals,
             regressionWatch: workspaceRunOps.regressionWatch,
             latencySamples: workspaceRunOps.latencySamples.map(

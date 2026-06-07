@@ -9,10 +9,22 @@ export interface WorkspaceOpsMetricRead {
   id: string;
   runId?: string;
   name: string;
-  value: number;
+  value: number | string;
   unit: string | null;
   status: string | null;
   recordedAt: string;
+}
+
+export interface WorkspaceRunOpsSummary {
+  retry_count?: number;
+  retryCount?: number;
+  spike_count?: number;
+  spikeCount?: number;
+  event_count?: number;
+  eventCount?: number;
+  budget_used_label?: string;
+  budgetUsedLabel?: string;
+  [key: string]: unknown;
 }
 
 export interface WorkspaceOpsEvalMetric {
@@ -43,6 +55,7 @@ export interface WorkspaceRegressionWatch {
 }
 
 export interface WorkspaceRunOpsResponse {
+  summary?: WorkspaceRunOpsSummary | null;
   items: WorkspaceOpsMetricRead[];
   opsEvalMetrics: WorkspaceOpsEvalMetric[];
   opsSignals: WorkspaceOpsSignal[];
