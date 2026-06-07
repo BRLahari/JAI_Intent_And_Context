@@ -104,6 +104,81 @@ describe("ConversationThread", () => {
     expect(screen.getByText("AI")).toBeInTheDocument();
   });
 
+  it("renders a streaming assistant badge and waiting state before the first token", () => {
+    render(
+      <ConversationThread
+        run={MOCK_AGENT_WORKSPACE_RUN}
+        theme={workspaceDarkTheme}
+        messages={[
+          createMessage({
+            id: "streaming-assistant-message",
+            actor: "assistant",
+            sender: "assistant",
+            senderName: "Revenue assistant",
+            timestamp: "2026-01-03T12:04:00Z",
+            text: "",
+            streaming: true,
+          }),
+        ]}
+      />,
+    );
+
+    expect(screen.getByText("Streaming…")).toBeInTheDocument();
+    expect(
+      screen.getByTestId("workspace-message-streaming"),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Waiting for response…")).toBeInTheDocument();
+    expect(
+      screen.getByTestId("workspace-message-streaming-waiting"),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("No message content.")).not.toBeInTheDocument();
+  });
+
+  it("updates one streaming assistant bubble across multiple token deltas", () => {
+    const baseStreamingMessage = createMessage({
+      id: "streaming-assistant-message",
+      actor: "assistant",
+      sender: "assistant",
+      senderName: "Revenue assistant",
+      timestamp: "2026-01-03T12:04:00Z",
+      text: "",
+      streaming: true,
+      clientOnly: true,
+    });
+
+    const { rerender } = render(
+      <ConversationThread
+        run={MOCK_AGENT_WORKSPACE_RUN}
+        theme={workspaceDarkTheme}
+        messages={[baseStreamingMessage]}
+      />,
+    );
+
+    rerender(
+      <ConversationThread
+        run={MOCK_AGENT_WORKSPACE_RUN}
+        theme={workspaceDarkTheme}
+        messages={[{ ...baseStreamingMessage, text: "Hello" }]}
+      />,
+    );
+
+    expect(screen.getAllByTestId("workspace-message")).toHaveLength(1);
+    expect(screen.getByText("Hello")).toBeInTheDocument();
+
+    rerender(
+      <ConversationThread
+        run={MOCK_AGENT_WORKSPACE_RUN}
+        theme={workspaceDarkTheme}
+        messages={[{ ...baseStreamingMessage, text: "Hello world" }]}
+      />,
+    );
+
+    expect(screen.getAllByTestId("workspace-message")).toHaveLength(1);
+    expect(screen.getByText("Hello world")).toBeInTheDocument();
+    expect(screen.queryByText("Hello")).not.toBeInTheDocument();
+    expect(screen.getByText("Streaming…")).toBeInTheDocument();
+  });
+
   it("renders tool messages from message hook data", () => {
     render(
       <ConversationThread

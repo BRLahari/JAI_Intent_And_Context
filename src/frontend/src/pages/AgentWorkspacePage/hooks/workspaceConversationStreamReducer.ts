@@ -38,11 +38,6 @@ export type WorkspaceConversationStreamReduction = {
   messages?: WorkspaceRunMessageListResponse;
 };
 
-type WorkspaceConversationMessage = WorkspaceRunMessageRead & {
-  streaming?: boolean;
-  clientOnly?: boolean;
-};
-
 const STREAM_EVENT_TYPES = new Set<string>([
   "message.created",
   "message.delta",
@@ -190,7 +185,7 @@ const makePartialAssistantMessage = ({
   runId?: string;
   chunk: string;
   payload: Record<string, unknown>;
-}): WorkspaceConversationMessage => ({
+}): WorkspaceRunMessageRead => ({
   id: messageId,
   flowId: null,
   sessionId:
@@ -219,7 +214,7 @@ const makeErrorMessage = ({
   runId?: string;
   error: string;
   payload: Record<string, unknown>;
-}): WorkspaceConversationMessage => ({
+}): WorkspaceRunMessageRead => ({
   id:
     asString(payload.id ?? payload.messageId ?? payload.message_id) ??
     `workspace-error-${runId ?? "unknown"}`,
@@ -308,7 +303,7 @@ const applyDeltaMessage = (
         text: `${message.text}${chunk}`,
         streaming: true,
         clientOnly: true,
-      } as WorkspaceConversationMessage;
+      };
     }),
   };
 };

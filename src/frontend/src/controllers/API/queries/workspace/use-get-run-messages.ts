@@ -19,6 +19,8 @@ export interface WorkspaceRunMessageRead {
   category: string;
   contentBlocks: Array<Record<string, unknown>>;
   sessionMetadata?: Record<string, unknown> | null;
+  streaming?: boolean;
+  clientOnly?: boolean;
 }
 
 export interface WorkspaceRunMessageListResponse {
