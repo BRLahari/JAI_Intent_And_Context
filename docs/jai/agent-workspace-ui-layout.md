@@ -25,8 +25,8 @@ The top bar controls run and execution context for the workspace content area, n
 
 ### Commands run and results
 - `npm install --no-fund` ⚠️ failed due to npm registry access policy (`403 Forbidden` in this environment).
-- `npm run lint` ⚠️ failed due pre-existing repository-wide Biome issues unrelated to this change.
-- `npm run type-check` ⚠️ failed due pre-existing repository-wide TypeScript issues unrelated to this change.
+- `npm run lint` ⚠️ failed with repository-wide Biome diagnostics outside this docs/layout scope; representative messages in the latest validation include `NodeDescription/index.tsx:194 lint/a11y/noStaticElementInteractions`, Playwright utility `noConsole`, and GenericNode/ListSelection `noExplicitAny` diagnostics.
+- `npm run type-check` ⚠️ failed with repository-wide TypeScript diagnostics outside this docs/layout scope; representative messages in the latest validation include GenericNode `TS2739` fixture/prop errors, `NodeInputField` missing `inspectionPanel`, and dropdown test prop-shape errors.
 - `npm run test -- src/pages/AgentWorkspacePage/__tests__/workspace-layout.test.tsx src/pages/AgentWorkspacePage/__tests__/index.test.tsx src/pages/AgentWorkspacePage/__tests__/conversation-components.test.tsx` ✅ passed.
 - `npm run test -- src/controllers/API/queries/workspace/__tests__/use-shared-workspace-hooks.test.ts src/pages/AgentWorkspacePage/components/RunHeader.test.tsx` ✅ passed.
 - `npm run build` ✅ passed.
@@ -226,12 +226,14 @@ Deleting Default Session keeps the stable Default Session row locally in both mo
 ### Step 3 normalized Raw events console data loading
 - Workspace run query hooks no longer enforce the main `WorkspaceTabs.activeTab` internally. Callers own `options.enabled` and must pass an enabled condition that matches the surface they are rendering.
 - Main center-tab data loading remains keyed to the controlled main tab: trace queries are enabled only when `WorkspaceTabs.activeTab` is `trace`, guardrails queries are enabled only when it is `guardrails`, and ops queries are enabled only when it is `ops`.
-- Bottom-console data loading is driven by the page-owned `traceConsoleTab` and expanded state, not by the main center tab. While the console is expanded, Timeline, Raw events, and Retries enable trace data. Raw events additionally enables the normalized run-events query so the Raw tab can prefer `/events` and still fall back to `/trace.rawEvents`; Guardrails enables guardrails data; Retries also enables ops data. The bottom **Retries / latency** console uses `/ops.latencySamples` as the latency source and `/trace.retryGroups` as the retry-group source. Retry groups are normalized into `TraceState.retryGroups` on the display run.
-- Raw events data uses this priority order for the bottom Trace Console Raw events tab: first render compatible rows from `GET /api/v1/workspace/runs/{run_id}/events`; if that response is empty, fall back to `/trace.rawEvents`; if trace detail does not provide usable raw events, fall back to selected run detail `traceEvents`, then the chrome run model `traceEvents`. Events-query errors remain local to the Raw events tab and show retry UI instead of being mixed with the main Trace tab error state.
+- Bottom-console data loading is driven by the page-owned `traceConsoleTab` and expanded state, not by the main center tab. While the console is expanded, Timeline, Raw events, and Retries all enable the trace query. Raw events additionally enables the normalized run-events query so the Raw tab can prefer `/events` and still fall back to `/trace.rawEvents`; Guardrails enables guardrails data; Retries also enables ops data.
+- Raw events data uses this fallback priority for the bottom Trace Console Raw events tab: `/events -> /trace.rawEvents -> selected run detail traceEvents -> chrome run traceEvents`. Events-query errors remain local to the Raw events tab and show retry UI instead of being mixed with the main Trace tab error state.
 - The frontend workspace events hook exposes an `eventType` parameter, but the HTTP request sends that value as backend query parameter `type` rather than `eventType`.
 - Raw event response parsing is compatibility-oriented: clients must accept either `events[]` or `items[]` arrays on the events endpoint response and normalize both shapes into the same display-safe event rows.
 - Collapsing the Trace Console disables all console-specific trace, normalized-events, guardrails, and ops queries, even if the last selected bottom-console tab would otherwise need those domains.
 - `traceConsoleRun` is a page-layer bottom-console display model that merges selected-run chrome with the query data needed by the active console view. It is for `TraceConsoleBar` presentation only.
+- Bottom Guardrails uses `/guardrails` query data when available, then falls back to run detail `guardrails`, `guardrailChecks`, and `guardrailEvents`. It must not render hard-coded fake cards; absent data renders loading, error/retry, or explicit empty states.
+- The bottom **Retries / latency** console uses `/ops.latencySamples` as the latency source. Retry groups come from `/trace.retryGroups` and are normalized into `TraceState.retryGroups` on the display run. Retry/latency metrics merge ops summary/items, normalized events, retry groups, and run detail fallback so the tab remains data-backed across compatible response shapes.
 - `mainPanelData` remains the center-tab data model and must not be replaced by, derived from, or aliased to `traceConsoleRun`. Main center Trace and Ops panels remain backed by `mainPanelData`, even though the bottom Retries console also reads trace-domain retry groups and ops-domain latency samples.
 - Review validation on 2026-06-07 confirmed the focused Agent Workspace page and workspace query hook tests cover caller-owned query enabling for main tabs, bottom-console tabs, and collapsed-console disabled states.
 
@@ -246,6 +248,7 @@ Deleting Default Session keeps the stable Default Session row locally in both mo
 - The stream hook accepts both named SSE frames (for example `event: run.status.updated`) and default `message` frames whose JSON envelope carries a canonical `type`, `event`, or `eventType`; both paths enter the same reducer so backend transport formatting does not split state ownership.
 - The stream reducer is intentionally limited to canonicalizing SSE events into display-state deltas and refetch signals. It may update run/session display state, append complete streamed messages, append deduplicated display-safe trace events, and request invalidation/refetch of run-scoped queries.
 - The stream reducer must not own `traceConsoleTab`, `traceCollapsed`, or `traceHeight`. `traceConsoleTab` and `traceCollapsed` are page-owned Trace Console UI state, while `traceHeight` remains page-owned resizable UI state persisted through the page's resizable-panel storage. Stream-fed trace changes must preserve all three values. Because `traceCollapsed` is visible at the page layer, page-owned trace-console queries can use it for console-specific query enabling without coupling that decision to the main `WorkspaceTabs.activeTab`.
+- Stream event reducers for `trace.event.created`, `guardrail.check.updated`, and `ops.metric.updated` refresh or append data only. They must not change layout state, including `traceConsoleTab`, `traceCollapsed`, or `traceHeight`.
 - Unknown, malformed, or stale events are ignored by the page integration. A stale event is an event with a `runId` different from the currently selected `runId`; the reducer can parse it, but the page must not let it mutate the active workspace view.
 
 #### Canonical reducer event groups
@@ -268,7 +271,7 @@ Deleting Default Session keeps the stable Default Session row locally in both mo
   - synchronized tab state between main tabs and inspector tabs.
 
 ### Commands run and results
-- `cd src/frontend && npm run lint` ⚠️ failed due existing repository-wide lint violations outside `AgentWorkspacePage`.
+- `cd src/frontend && npm run lint` ⚠️ failed with repository-wide lint violations outside `AgentWorkspacePage`; representative current diagnostics include `NodeDescription/index.tsx:194 lint/a11y/noStaticElementInteractions`, Playwright utility `noConsole`, and GenericNode/ListSelection `noExplicitAny` findings.
 - `cd src/frontend && npm run type-check` ⚠️ command script includes `vite` after `tsc` and does not terminate in this non-interactive check workflow.
 - `cd src/frontend && npm run test -- src/pages/AgentWorkspacePage/__tests__/workspace-layout.test.tsx src/pages/AgentWorkspacePage/__tests__/index.test.tsx` ✅ passed.
 - `cd src/frontend && npm run build` ✅ passed.
@@ -371,7 +374,7 @@ First prompt promotion is different because no `runId` exists yet. The page prom
 
 ### Commands run and results
 - `cd src/frontend && npm run test -- src/pages/AgentWorkspacePage/__tests__/conversation-components.test.tsx src/pages/AgentWorkspacePage/__tests__/workspace-layout.test.tsx src/pages/AgentWorkspacePage/__tests__/index.test.tsx` ✅ passed.
-- `cd src/frontend && npm run lint` ⚠️ failed due existing repository-wide lint violations outside `AgentWorkspacePage` scope.
+- `cd src/frontend && npm run lint` ⚠️ failed with repository-wide lint violations outside `AgentWorkspacePage` scope; representative current diagnostics include `NodeDescription/index.tsx:194 lint/a11y/noStaticElementInteractions`, Playwright utility `noConsole`, and GenericNode/ListSelection `noExplicitAny` findings.
 - `cd src/frontend && npm run type-check` ⚠️ script runs `tsc` followed by `vite` and does not produce a finite non-interactive completion signal for this workflow.
 - `cd src/frontend && npm run build` ✅ passed.
 
@@ -390,8 +393,8 @@ First prompt promotion is different because no `runId` exists yet. The page prom
 - The bottom console remains a collapsible debugging drawer for timeline/raw/guardrail/retry views. It is not the primary center-panel Trace tab; bottom console tab clicks and stream updates should not move focus, change the page's controlled main tab, or change the `RunInspectorPanel` active tab.
 - The bottom Guardrails console is data-backed. `TraceGuardrailsView` must render guardrail summary, checks, and events from run-scoped data instead of placeholder content.
 - Bottom Guardrails console source priority is:
-  1. `/guardrails` query data first.
-  2. Run detail guardrail fields only as fallback when `/guardrails` has no summary, check, or event data.
+  1. `/guardrails` query data first when available.
+  2. Run detail `guardrails`, `guardrailChecks`, and `guardrailEvents` only as fallback when `/guardrails` has no summary, check, or event data.
 - `TraceGuardrailsView` must not render fake/static guardrail cards. If neither `/guardrails` nor run detail fallback fields provide displayable guardrail data, it must show `No guardrail checks or events recorded.` rather than synthetic cards.
 - Guardrails console loading, error, and retry states are local to the bottom `TraceConsoleBar` Guardrails tab and must not alter or reuse the main `MainGuardrailsPanel` loading/error state.
 - Guardrails status badges normalize both `warn` and `warning` to warning styling, `failed` to error styling, and `pass` to success styling so checks and events remain visually consistent across backend status spellings.
@@ -399,7 +402,7 @@ First prompt promotion is different because no `runId` exists yet. The page prom
 
 #### Step 7 final validation for TraceConsoleBar / run stream on 2026-06-07
 
-This is the current Step 7 final validation record for the TraceConsoleBar and Agent Workspace run-stream area. Older Phase 5, Phase 6, 2026-06-05, and TopBar-specific command blocks in this document are historical context only; do not read them as the final Step 7 verification state. This pass updated Trace Console tests and this documentation; failures outside `docs/jai/agent-workspace-ui-layout.md` and the touched Agent Workspace test files are classified as repository-wide pre-existing failures unless the failing file/message is in this changed scope.
+This is the current Step 7 final validation record for the TraceConsoleBar and Agent Workspace run-stream area. Older Phase 5, Phase 6, 2026-06-05, and TopBar-specific command blocks in this document are historical context only; do not read them as the final Step 7 verification state. This pass updated only `docs/jai/agent-workspace-ui-layout.md`; backend validation was not required because no backend schemas, services, or routes changed.
 
 - Focused Agent Workspace and workspace query Jest regression:
 
@@ -407,7 +410,7 @@ This is the current Step 7 final validation record for the TraceConsoleBar and A
 cd src/frontend && npm run test -- src/pages/AgentWorkspacePage/__tests__/trace-console-inspector.test.tsx src/pages/AgentWorkspacePage/__tests__/workspace-layout.test.tsx src/pages/AgentWorkspacePage/__tests__/index.test.tsx src/controllers/API/queries/workspace/__tests__/*.test.ts
 ```
 
-Result: passed, exit status `0`. Jest ran `6` suites and `242` tests: `Test Suites: 6 passed, 6 total`; `Tests: 242 passed, 242 total`; `Snapshots: 0 total`; `Time: 34.361 s`. The shell expanded the workspace query glob to `use-post-create-run.test.ts`, `use-post-run-cancel.test.ts`, and `use-shared-workspace-hooks.test.ts`. npm emitted `Unknown env config "http-proxy"`; this warning did not affect the passing result.
+Result: passed, exit status `0`. Jest ran `6` suites and `241` tests: `Test Suites: 6 passed, 6 total`; `Tests: 241 passed, 241 total`; `Snapshots: 0 total`; `Time: 38.152 s`. The shell expanded the workspace query glob to `use-post-create-run.test.ts`, `use-post-run-cancel.test.ts`, and `use-shared-workspace-hooks.test.ts`. npm emitted `Unknown env config "http-proxy"`; this warning did not affect the passing result. This confirms the changed scope's targeted tests passed.
 
 - Frontend production build:
 
@@ -415,7 +418,7 @@ Result: passed, exit status `0`. Jest ran `6` suites and `242` tests: `Test Suit
 cd src/frontend && npm run build
 ```
 
-Result: passed, exit status `0`. Vite transformed `6559` modules and completed with `✓ built in 1m 49s`. Existing build warnings remained limited to the mixed-unit Tailwind `screens` configuration, static/dynamic import chunking notes for `src/locales/en.json` and `src/controllers/API/index.ts`, and chunks larger than `500 kB` after minification. npm emitted `Unknown env config "http-proxy"`; this warning did not affect the build result.
+Result: passed, exit status `0`. Vite transformed `6559` modules and completed with `✓ built in 1m 45s`. Existing build warnings remained limited to the mixed-unit Tailwind `screens` configuration, static/dynamic import chunking notes for `src/locales/en.json` and `src/controllers/API/index.ts`, and chunks larger than `500 kB` after minification. npm emitted `Unknown env config "http-proxy"`; this warning did not affect the build result.
 
 - Repository-wide frontend lint:
 
@@ -423,7 +426,7 @@ Result: passed, exit status `0`. Vite transformed `6559` modules and completed w
 cd src/frontend && npm run lint
 ```
 
-Result: failed, exit status `1`. This is a repository-wide pre-existing failure outside the changed Agent Workspace files. Exact representative failing files/messages from the command output:
+Result: failed, exit status `1`. This is a repository-wide failure outside the changed docs-only scope; the changed scope's targeted tests passed in the focused Jest command above. Exact representative failing files/messages from the command output:
 
   - `src/CustomNodes/GenericNode/components/NodeDescription/index.tsx:194:9 lint/a11y/noStaticElementInteractions` — `Static Elements should not be interactive.`
   - `tests/utils/select-anthropic-model.ts:20:7 lint/suspicious/noConsole` — `Don't use console.`
@@ -432,8 +435,7 @@ Result: failed, exit status `1`. This is a repository-wide pre-existing failure 
   - `src/CustomNodes/GenericNode/__tests__/restore-dismissed-node.test.tsx:18:35 lint/suspicious/noExplicitAny` — `Unexpected any. Specify a different type.`
   - `src/CustomNodes/GenericNode/components/ListSelectionComponent/index.tsx:9:10 lint/correctness/noUnusedImports` — `Several of these imports are unused.`
   - `src/CustomNodes/GenericNode/components/NodeOutputParameter/NodeOutputs.tsx:17:12 lint/suspicious/noExplicitAny` — `Unexpected any. Specify a different type.`
-  - `tests/utils/auth-helpers.ts:3:45 lint/suspicious/noExplicitAny` — `Unexpected any. Specify a different type.`
-  - Biome summary: `Checked 2124 files in 2s. No fixes applied.`; `Found 1084 errors.`; `Found 179 warnings.`; `Diagnostics not shown: 1243.`
+  - Summary: Biome checked `2124` files, reported `Found 1084 errors` and `Found 179 warnings`, and stopped detailed reporting at `Diagnostics not shown: 1243`.
 
 - Repository-wide frontend type check:
 
@@ -441,26 +443,16 @@ Result: failed, exit status `1`. This is a repository-wide pre-existing failure 
 cd src/frontend && npm run type-check
 ```
 
-Result: failed, exit status `2`. This is a repository-wide pre-existing failure after the changed Agent Workspace test type issue was fixed; a follow-up `npx tsc --noEmit --pretty false --project tsconfig.json 2>&1 | rg -n "AgentWorkspacePage|error TS" | sed -n '1,120p'` showed no remaining `AgentWorkspacePage` diagnostics. Exact representative failing files/messages from the command output:
+Result: failed, exit status `2`. This is a repository-wide failure outside the changed docs-only scope; the changed scope's targeted tests passed in the focused Jest command above. Exact representative failing files/messages from the command output:
 
   - `src/CustomNodes/GenericNode/__tests__/restore-dismissed-node.test.tsx:292:15 TS2739` — `Type '{ value: string; }' is missing the following properties from type 'InputFieldType': type, required, list, show, readonly`.
   - `src/CustomNodes/GenericNode/components/NodeDialogComponent/index.tsx:256:16 TS2739` — `ParameterRenderComponent` props are missing `showParameter` and `inspectionPanel`.
   - `src/CustomNodes/GenericNode/components/NodeDialogComponent/index.tsx:268:20 TS2352` — conversion of `InputFieldType` to `{ disabled: boolean }` may be a mistake.
   - `src/CustomNodes/GenericNode/components/NodeInputField/index.tsx:190:12 TS2741` — `inspectionPanel` is missing for `CustomParameterComponent`.
   - `src/CustomNodes/GenericNode/components/outputModal/index.tsx:35:27 TS2339` — `Property 'message' does not exist on type 'OutputLogType | LogsLogType[]'.`
+  - `src/CustomNodes/helpers/__tests__/check-code-validity.test.ts:4:31 TS2352` — conversion of an incomplete custom component fixture to `NodeDataType` may be a mistake because `id` is missing.
   - `src/components/core/canvasControlsComponent/__tests__/Dropdowns.test.tsx:97:23 TS2322` — `Property 'isOpen' does not exist on type 'IntrinsicAttributes'.`
   - `src/components/core/dropdownComponent/__tests__/dropdownValueReset.test.tsx:140:8 TS2739` — `Dropdown` props are missing `editNode`, `handleOnNewValue`, and `disabled`.
-
-- Full frontend Jest suite, recorded because `src/frontend/package.json` still contains a `test` script (`"test": "jest"`):
-
-```bash
-cd src/frontend && npm run test
-```
-
-Result: failed, exit status `1`. This is a repository-wide pre-existing failure outside the changed Agent Workspace files. Exact failing file/message from the command output:
-
-  - `src/stores/__tests__/storeStore.test.ts` failed before tests ran with `ReferenceError: Cannot access 'mockCheckHasStore' before initialization` at `src/stores/__tests__/storeStore.test.ts:15:18`, inside the `jest.mock("../../controllers/API", ...)` factory where `checkHasStore: mockCheckHasStore` is referenced.
-  - Jest summary: `Test Suites: 1 failed, 306 passed, 307 total`; `Tests: 4419 passed, 4419 total`; `Snapshots: 0 total`; `Time: 159.339 s`; `Ran all test suites.`
 
 ### Trace Console height and overflow strategy
 - Replaced fixed `41/162` assumptions at the main panel level with clearer compact/expanded sizing:
@@ -489,8 +481,9 @@ Result: failed, exit status `1`. This is a repository-wide pre-existing failure 
 - **Retries / latency**:
   - Refined bar row spacing and timestamp/value alignment.
   - Preserved metric cards (`p50/p95/max/retries`).
-  - Data source priority is data-backed from `GET /api/v1/workspace/runs/{run_id}/ops` `latencySamples` and `GET /api/v1/workspace/runs/{run_id}/trace` `retryGroups`, with selected run detail used only as a safe fallback.
+  - Latency source priority is data-backed from `GET /api/v1/workspace/runs/{run_id}/ops` `latencySamples` (`/ops.latencySamples`). Retry groups come from `GET /api/v1/workspace/runs/{run_id}/trace` `retryGroups` (`/trace.retryGroups`), with selected run detail used only as a safe fallback.
   - Retry groups live on the frontend trace domain as `TraceState.retryGroups?: TraceRetryGroup[]`; the bottom console maps backend groups into display-safe `{ id, label, reason, count, eventCount }` rows without changing the main trace panel retry-group contract.
+  - Metrics merge ops summary/items, normalized events, retry groups, and run detail fallback so `p50`, `p95`, `max`, and `retries` remain populated from the best available compatible source.
   - Latency samples and retry groups have explicit combined empty states: no latency, no retry groups, and no latency-or-retry-groups are distinct user-visible states.
 
 ### Right inspector width and scroll strategy
@@ -514,8 +507,8 @@ Result: failed, exit status `1`. This is a repository-wide pre-existing failure 
 
 ### Commands run and results
 - `cd src/frontend && npm run test -- src/pages/AgentWorkspacePage/__tests__/trace-console-inspector.test.tsx src/pages/AgentWorkspacePage/__tests__/conversation-components.test.tsx src/pages/AgentWorkspacePage/__tests__/workspace-layout.test.tsx src/pages/AgentWorkspacePage/__tests__/index.test.tsx` ✅ passed.
-- `cd src/frontend && npm run lint` ⚠️ failed due pre-existing repository-wide Biome issues outside `AgentWorkspacePage` scope.
-- `cd src/frontend && npm run type-check` ⚠️ project script runs `tsc` followed by `vite`; in this non-interactive workflow it does not provide a finite completion signal for this validation step.
+- `cd src/frontend && npm run lint` ⚠️ failed with repository-wide Biome diagnostics outside `AgentWorkspacePage` scope; representative current diagnostics include `NodeDescription/index.tsx:194 lint/a11y/noStaticElementInteractions`, Playwright utility `noConsole`, and GenericNode/ListSelection `noExplicitAny` findings.
+- `cd src/frontend && npm run type-check` ⚠️ failed with repository-wide TypeScript diagnostics outside `AgentWorkspacePage` scope; representative current diagnostics include GenericNode `TS2739` fixture/prop errors, `NodeInputField` missing `inspectionPanel`, and dropdown test prop-shape errors. See the Step 7 final validation section for the exact latest command result.
 - `cd src/frontend && npm run build` ✅ passed.
 
 ## Phase 6: Final Regression Pass
@@ -550,10 +543,12 @@ Result: failed, exit status `1`. This is a repository-wide pre-existing failure 
 - `AgentWorkspacePage` owns the global Cmd/Ctrl+K keydown listener that focuses the `RunSidebar` search input. `RunSidebar` stays presentational/controlled for this shortcut: it renders the search input, renders the platform-aware hint (`⌘K` on macOS-like platforms, `Ctrl K` otherwise), and forwards `searchInputRef`; it must not register a global `window` keydown listener.
 
 ### Final test plan and commands run
-- `cd src/frontend && npm run check-format` (fails due unrelated repository-wide Biome diagnostics).
-- `cd src/frontend && npm run lint` (same unrelated repository-wide diagnostics).
-- `cd src/frontend && npm run test -- src/pages/AgentWorkspacePage/__tests__/index.test.tsx src/pages/AgentWorkspacePage/__tests__/RunSidebar.test.tsx src/pages/AgentWorkspacePage/__tests__/workspace-layout.test.tsx src/pages/AgentWorkspacePage/__tests__/conversation-components.test.tsx src/pages/AgentWorkspacePage/__tests__/trace-console-inspector.test.tsx` (pass).
-- `cd src/frontend && npm run build` (pass).
+This section reflects the final validation commands actually run on 2026-06-07 for the current docs-only update. Backend validation not required because no backend schemas/services/routes changed.
+
+- `cd src/frontend && npm run test -- src/pages/AgentWorkspacePage/__tests__/trace-console-inspector.test.tsx src/pages/AgentWorkspacePage/__tests__/workspace-layout.test.tsx src/pages/AgentWorkspacePage/__tests__/index.test.tsx src/controllers/API/queries/workspace/__tests__/*.test.ts` — passed, exit status `0`; `6` suites and `241` tests passed.
+- `cd src/frontend && npm run build` — passed, exit status `0`; Vite transformed `6559` modules and completed with `✓ built in 1m 45s`, with existing Tailwind/import/chunk-size warnings only.
+- `cd src/frontend && npm run lint` — failed, exit status `1`; representative repository-wide Biome diagnostics included `src/CustomNodes/GenericNode/components/NodeDescription/index.tsx:194:9 lint/a11y/noStaticElementInteractions`, `tests/utils/select-anthropic-model.ts:20:7 lint/suspicious/noConsole`, `tests/utils/upload-file.ts:50:12 lint/correctness/noUnusedVariables`, and GenericNode/ListSelection `noExplicitAny` diagnostics. Biome checked `2124` files and reported `1084` errors plus `179` warnings. The changed scope's targeted tests passed.
+- `cd src/frontend && npm run type-check` — failed, exit status `2`; representative repository-wide TypeScript diagnostics included `src/CustomNodes/GenericNode/__tests__/restore-dismissed-node.test.tsx:292:15 TS2739`, `src/CustomNodes/GenericNode/components/NodeDialogComponent/index.tsx:256:16 TS2739`, `src/CustomNodes/GenericNode/components/NodeInputField/index.tsx:190:12 TS2741`, `src/CustomNodes/GenericNode/components/outputModal/index.tsx:35:27 TS2339`, and `src/components/core/dropdownComponent/__tests__/dropdownValueReset.test.tsx:140:8 TS2739`. The changed scope's targeted tests passed.
 
 ### Known limitations
 - UI still uses `MOCK_AGENT_WORKSPACE_RUN` for workspace run payloads.
