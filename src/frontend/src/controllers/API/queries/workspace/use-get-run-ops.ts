@@ -75,10 +75,7 @@ export const useGetWorkspaceRunOps: useQueryFunctionType<
     {
       refetchOnWindowFocus: false,
       ...options,
-      enabled:
-        !!params.runId &&
-        params.activeTab === "ops" &&
-        (options?.enabled ?? true),
+      enabled: !!params.runId && (options?.enabled ?? true),
     },
   );
 
