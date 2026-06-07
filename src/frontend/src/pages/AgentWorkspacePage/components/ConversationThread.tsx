@@ -178,6 +178,9 @@ function MessageArticle({
 }) {
   const role = normalizeRole(message);
   const body = getMessageBody(message);
+  const isStreaming = message.streaming === true;
+  const showStreamingWaitingState =
+    isStreaming && role === "assistant" && body.length === 0;
 
   return (
     <article className="flex items-start gap-3" data-testid="workspace-message">
@@ -211,6 +214,24 @@ function MessageArticle({
               Error
             </span>
           ) : null}
+          {isStreaming ? (
+            <span
+              className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] uppercase tracking-[0.08em]"
+              data-testid="workspace-message-streaming"
+              style={{
+                backgroundColor: theme.surfaceBlue,
+                border: `1px solid ${theme.surfaceBlueBorder}`,
+                color: theme.primaryStrong,
+              }}
+            >
+              <span
+                aria-hidden="true"
+                className="h-1.5 w-1.5 animate-pulse rounded-full"
+                style={{ backgroundColor: theme.primaryStrong }}
+              />
+              Streaming…
+            </span>
+          ) : null}
           <span style={{ color: theme.textTertiary }}>{message.timestamp}</span>
         </div>
         <div
@@ -234,6 +255,19 @@ function MessageArticle({
                 {text}
               </p>
             ))
+          ) : showStreamingWaitingState ? (
+            <p
+              className="inline-flex items-center gap-2 text-sm italic"
+              data-testid="workspace-message-streaming-waiting"
+              style={{ color: theme.textTertiary }}
+            >
+              <span
+                aria-hidden="true"
+                className="h-1.5 w-1.5 animate-pulse rounded-full"
+                style={{ backgroundColor: theme.textTertiary }}
+              />
+              Waiting for response…
+            </p>
           ) : (
             <p className="text-sm italic" style={{ color: theme.textTertiary }}>
               No message content.
