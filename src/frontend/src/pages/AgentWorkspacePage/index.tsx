@@ -1769,6 +1769,22 @@ export default function AgentWorkspacePage() {
         : selectedTraceEvents.length
           ? selectedTraceEvents
           : workspaceRunForChrome.traceEvents;
+    const consoleGuardrailsSummary = asRecord(
+      consoleWorkspaceRunGuardrails?.summary,
+    );
+    const consoleGuardrailChecks = consoleWorkspaceRunGuardrails?.checks ?? [];
+    const consoleGuardrailEvents = consoleWorkspaceRunGuardrails?.events ?? [];
+    const hasMeaningfulConsoleGuardrailsSummary =
+      asNumber(consoleGuardrailsSummary.passed) > 0 ||
+      asNumber(consoleGuardrailsSummary.total) > 0 ||
+      consoleGuardrailsSummary.status === "warning" ||
+      consoleGuardrailsSummary.status === "failed";
+    const hasConsoleGuardrailsData = Boolean(
+      consoleWorkspaceRunGuardrails &&
+        (hasMeaningfulConsoleGuardrailsSummary ||
+          consoleGuardrailChecks.length > 0 ||
+          consoleGuardrailEvents.length > 0),
+    );
 
     // Keep center main-tab data separate from the bottom debug drawer display model.
     return {
@@ -1796,22 +1812,18 @@ export default function AgentWorkspacePage() {
           }
         : baseTraceConsoleRun.trace,
       traceEvents,
-      guardrails: consoleWorkspaceRunGuardrails
+      guardrails: hasConsoleGuardrailsData
         ? {
-            passed: asNumber(
-              asRecord(consoleWorkspaceRunGuardrails.summary).passed,
-            ),
+            passed: asNumber(consoleGuardrailsSummary.passed),
             total: asNumber(
-              asRecord(consoleWorkspaceRunGuardrails.summary).total,
-              consoleWorkspaceRunGuardrails.checks.length,
+              consoleGuardrailsSummary.total,
+              consoleGuardrailChecks.length,
             ),
-            status: asGuardrailsStatus(
-              asRecord(consoleWorkspaceRunGuardrails.summary).status,
-            ),
+            status: asGuardrailsStatus(consoleGuardrailsSummary.status),
           }
         : baseTraceConsoleRun.guardrails,
-      guardrailChecks: consoleWorkspaceRunGuardrails
-        ? consoleWorkspaceRunGuardrails.checks.map((check, index) => ({
+      guardrailChecks: hasConsoleGuardrailsData
+        ? consoleGuardrailChecks.map((check, index) => ({
             id: asString(check.id, `guardrail-check-${index}`),
             name: asString(check.name, "Guardrail check"),
             status:
@@ -1823,8 +1835,8 @@ export default function AgentWorkspacePage() {
             detail: asString(check.detail, "—"),
           }))
         : baseTraceConsoleRun.guardrailChecks,
-      guardrailEvents: consoleWorkspaceRunGuardrails
-        ? consoleWorkspaceRunGuardrails.events.map((event, index) => ({
+      guardrailEvents: hasConsoleGuardrailsData
+        ? consoleGuardrailEvents.map((event, index) => ({
             id: asString(event.id, `guardrail-event-${index}`),
             timestamp: asString(event.createdAt ?? event.timestamp, "—"),
             checkId: asString(event.checkId, "—"),
