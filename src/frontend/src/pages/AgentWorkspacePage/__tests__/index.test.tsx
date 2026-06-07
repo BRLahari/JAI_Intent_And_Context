@@ -1474,6 +1474,75 @@ describe("AgentWorkspacePage", () => {
     ).toBeInTheDocument();
   });
 
+  it("keeps cached conversation messages visible when the messages request is canceled", async () => {
+    mockUseGetWorkspaceRunMessages.mockImplementation(
+      (params: { runId?: string }, options?: { enabled?: boolean }) => ({
+        data:
+          params.runId === "run-created-1" && options?.enabled !== false
+            ? {
+                items: [
+                  buildWorkspaceRunMessage({
+                    id: "cached-message-after-cancel",
+                    text: "Cached message survives cancellation",
+                  }),
+                ],
+                nextCursor: null,
+              }
+            : undefined,
+        isLoading: false,
+        error:
+          params.runId === "run-created-1" && options?.enabled !== false
+            ? {
+                name: "CanceledError",
+                code: "ERR_CANCELED",
+                message: "canceled",
+              }
+            : null,
+        refetch: mockRefetchWorkspaceRunMessages,
+      }),
+    );
+
+    render(<AgentWorkspacePage />);
+
+    await bindDefaultSessionToWorkspaceRun();
+
+    expect(
+      screen.getByText("Cached message survives cancellation"),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText("Could not load conversation messages."),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByText("canceled")).not.toBeInTheDocument();
+  });
+
+  it("renders the conversation messages error card for non-cancellation errors", async () => {
+    mockUseGetWorkspaceRunMessages.mockImplementation(
+      (params: { runId?: string }, options?: { enabled?: boolean }) => ({
+        data:
+          params.runId === "run-created-1" && options?.enabled !== false
+            ? { items: [], nextCursor: null }
+            : undefined,
+        isLoading: false,
+        error:
+          params.runId === "run-created-1" && options?.enabled !== false
+            ? new Error("Network unavailable")
+            : null,
+        refetch: mockRefetchWorkspaceRunMessages,
+      }),
+    );
+
+    render(<AgentWorkspacePage />);
+
+    await bindDefaultSessionToWorkspaceRun();
+
+    expect(screen.getByTestId("workspace-messages-error")).toBeInTheDocument();
+    expect(
+      screen.getByText("Could not load conversation messages."),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Network unavailable")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /retry/i })).toBeInTheDocument();
+  });
+
   it.each([
     [
       "trace.event.created",
@@ -4432,6 +4501,163 @@ describe("AgentWorkspacePage", () => {
     ).toBeInTheDocument();
   });
 
+  it("promotes a local New run first prompt and renders the persisted user message", async () => {
+    mockCreateSharedWorkspaceRun.mockResolvedValueOnce({
+      id: "run-new-initial",
+      sessionId: "local-workspace-session-generated-client-id",
+      status: "RUNNING",
+      title: "New run",
+    });
+    mockUseGetWorkspaceRunMessages.mockImplementation(
+      (params: { runId?: string }, options?: { enabled?: boolean }) => ({
+        data:
+          params.runId === "run-new-initial" && options?.enabled !== false
+            ? {
+                items: [
+                  buildWorkspaceRunMessage({
+                    id: "new-run-initial-message",
+                    sessionId: "local-workspace-session-generated-client-id",
+                    text: "Start from New run",
+                  }),
+                ],
+                nextCursor: null,
+              }
+            : undefined,
+        isLoading: false,
+        error:
+          params.runId === "run-new-initial" && options?.enabled !== false
+            ? {
+                name: "CanceledError",
+                code: "ERR_CANCELED",
+                message: "canceled",
+              }
+            : null,
+        refetch: mockRefetchWorkspaceRunMessages,
+      }),
+    );
+
+    render(<AgentWorkspacePage />);
+
+    await findSessionButton("Default Session");
+    fireEvent.click(screen.getByRole("button", { name: "Create new run" }));
+    const newRunSession = await findSessionButton("New run");
+
+    fireEvent.change(
+      screen.getByRole("textbox", { name: "Continue run prompt" }),
+      { target: { value: "Start from New run" } },
+    );
+    fireEvent.click(screen.getByRole("button", { name: /send/i }));
+
+    await waitFor(() => {
+      expect(mockCreateSharedWorkspaceRun).toHaveBeenCalledWith(
+        expect.objectContaining({
+          sourceFlowId: "flow-1",
+          sessionId: "local-workspace-session-generated-client-id",
+          title: "New run",
+          initialMessage: "Start from New run",
+          signal: expect.any(AbortSignal),
+        }),
+      );
+    });
+    await waitFor(() => {
+      expect(newRunSession).toHaveAttribute("data-run-id", "run-new-initial");
+    });
+
+    expect(screen.getByText("Start from New run")).toBeInTheDocument();
+    expect(
+      screen.queryByText("Could not load conversation messages."),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByText("canceled")).not.toBeInTheDocument();
+  });
+
+  it("suppresses canceled message errors while switching sessions but keeps real errors visible", async () => {
+    mockGetSharedWorkspaceSessions.mockResolvedValue({
+      data: {
+        items: [
+          buildSharedSession("default-session", "Default Session", {
+            runId: "run-default-1",
+            isDefault: true,
+          }),
+        ],
+        nextCursor: null,
+      },
+    });
+    mockCreateSharedWorkspaceRun.mockResolvedValueOnce({
+      id: "run-new-switch",
+      sessionId: "local-workspace-session-generated-client-id",
+      status: "RUNNING",
+      title: "New run",
+    });
+    mockUseGetWorkspaceRunMessages.mockImplementation(
+      (params: { runId?: string }, options?: { enabled?: boolean }) => {
+        if (params.runId === "run-new-switch" && options?.enabled !== false) {
+          return {
+            data: {
+              items: [
+                buildWorkspaceRunMessage({
+                  id: "new-switch-message",
+                  sessionId: "local-workspace-session-generated-client-id",
+                  text: "Switching should keep this message",
+                }),
+              ],
+              nextCursor: null,
+            },
+            isLoading: false,
+            error: {
+              name: "CanceledError",
+              code: "ERR_CANCELED",
+              message: "canceled",
+            },
+            refetch: mockRefetchWorkspaceRunMessages,
+          };
+        }
+
+        return {
+          data:
+            params.runId === "run-default-1" && options?.enabled !== false
+              ? { items: [], nextCursor: null }
+              : undefined,
+          isLoading: false,
+          error:
+            params.runId === "run-default-1" && options?.enabled !== false
+              ? new Error("Network unavailable")
+              : null,
+          refetch: mockRefetchWorkspaceRunMessages,
+        };
+      },
+    );
+
+    render(<AgentWorkspacePage />);
+
+    await findSessionButton("Default Session");
+    fireEvent.click(screen.getByRole("button", { name: "Create new run" }));
+    const newRunSession = await findSessionButton("New run");
+    fireEvent.change(
+      screen.getByRole("textbox", { name: "Continue run prompt" }),
+      { target: { value: "Switching should keep this message" } },
+    );
+    fireEvent.click(screen.getByRole("button", { name: /send/i }));
+
+    await waitFor(() => {
+      expect(newRunSession).toHaveAttribute("data-run-id", "run-new-switch");
+    });
+    expect(
+      screen.getByText("Switching should keep this message"),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText("Could not load conversation messages."),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByText("canceled")).not.toBeInTheDocument();
+
+    fireEvent.click(getSessionButton("Default Session"));
+
+    expect(
+      await screen.findByText("Could not load conversation messages."),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Network unavailable")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /retry/i })).toBeInTheDocument();
+  });
+
   it("selects a local session and keeps the workspace prompt-ready", async () => {
     render(<AgentWorkspacePage />);
 
@@ -5024,23 +5250,27 @@ describe("AgentWorkspacePage", () => {
   });
 
   it("submits follow-up prompts for a persisted shared session through the message endpoint", async () => {
-    mockSendWorkspaceRunMessage.mockResolvedValueOnce({
-      id: "message-persisted-1",
-      sessionId: "persisted-session",
-      timestamp: "2026-01-03T12:04:00Z",
-      actor: "user",
-      sender: "User",
-      senderName: "User",
-      text: "Persisted follow-up prompt",
-      files: [],
-      error: false,
-      edit: false,
-      category: "message",
-      contentBlocks: [],
-      executionMetadata: {
-        runId: "run-persisted-1",
-        runStatus: "RUNNING",
-      },
+    let submittedPersistedFollowUp = false;
+    mockSendWorkspaceRunMessage.mockImplementationOnce(async () => {
+      submittedPersistedFollowUp = true;
+      return {
+        id: "message-persisted-1",
+        sessionId: "persisted-session",
+        timestamp: "2026-01-03T12:04:00Z",
+        actor: "user",
+        sender: "User",
+        senderName: "User",
+        text: "Persisted follow-up prompt",
+        files: [],
+        error: false,
+        edit: false,
+        category: "message",
+        contentBlocks: [],
+        executionMetadata: {
+          runId: "run-persisted-1",
+          runStatus: "RUNNING",
+        },
+      };
     });
     mockGetSharedWorkspaceSessions.mockResolvedValue({
       data: {
@@ -5073,13 +5303,15 @@ describe("AgentWorkspacePage", () => {
         data:
           params.runId === "run-persisted-1" && options?.enabled !== false
             ? {
-                items: [
-                  buildWorkspaceRunMessage({
-                    id: "persisted-hook-message",
-                    sessionId: "persisted-session",
-                    text: "Persisted message from messages hook",
-                  }),
-                ],
+                items: submittedPersistedFollowUp
+                  ? [
+                      buildWorkspaceRunMessage({
+                        id: "message-persisted-1",
+                        sessionId: "persisted-session",
+                        text: "Persisted follow-up prompt",
+                      }),
+                    ]
+                  : [],
                 nextCursor: null,
               }
             : undefined,
@@ -5089,7 +5321,7 @@ describe("AgentWorkspacePage", () => {
       }),
     );
 
-    render(<AgentWorkspacePage />);
+    const view = render(<AgentWorkspacePage />);
 
     const persistedSession = await findSessionButton(
       "Persisted shared session",
@@ -5127,16 +5359,14 @@ describe("AgentWorkspacePage", () => {
     expect(mockCreateSharedWorkspaceRun).not.toHaveBeenCalled();
     expect(mockCreateOwnerPrivateWorkspaceRun).not.toHaveBeenCalled();
     expect(persistedSession).toHaveAttribute("data-run-id", "run-persisted-1");
-    await waitFor(() => {
-      expect(mockRefetchWorkspaceRunMessages).toHaveBeenCalled();
-    });
+    expect(mockRefetchWorkspaceRunMessages).not.toHaveBeenCalled();
+    view.rerender(<AgentWorkspacePage />);
+    expect(screen.getByText("Persisted follow-up prompt")).toBeInTheDocument();
     expect(
-      screen.getByText("Persisted message from messages hook"),
-    ).toBeInTheDocument();
+      screen.queryByText("Could not load conversation messages."),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByText("canceled")).not.toBeInTheDocument();
     expect(screen.getAllByTestId("workspace-message")).toHaveLength(1);
-    expect(screen.getByTestId("workspace-message")).not.toHaveTextContent(
-      "Persisted follow-up prompt",
-    );
   });
 
   it("ignores canceled persisted run prompts without erroring or refetching messages", async () => {
@@ -5734,9 +5964,7 @@ describe("AgentWorkspacePage", () => {
       },
     });
 
-    await waitFor(() => {
-      expect(mockRefetchWorkspaceRunMessages).toHaveBeenCalled();
-    });
+    expect(mockRefetchWorkspaceRunMessages).not.toHaveBeenCalled();
   });
 
   it("guards duplicate New run clicks while local shell creation is in flight", async () => {
