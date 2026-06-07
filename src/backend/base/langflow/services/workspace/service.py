@@ -1682,7 +1682,7 @@ class WorkspaceRunService:
         run_id: UUID,
         payload: WorkspaceRunCancelRequest,
     ) -> WorkspaceRunCancelResponse:
-        """Soft-cancel an owned workspace run without guaranteeing the execution worker/task is stopped.
+        """Soft-cancel an accessible workspace run without guaranteeing the execution worker/task is stopped.
 
         The persisted run is marked as failed and a ``run.failed`` event is appended
         for stream compatibility. This method does not hold or invoke an execution
@@ -1743,7 +1743,7 @@ class WorkspaceRunService:
 
     @staticmethod
     async def get_run_topbar(session: AsyncSession, current_user: User, run_id: UUID) -> WorkspaceRunTopBarResponse:
-        """Return the payload-free TopBar summary for a run owned by the current user."""
+        """Return the payload-free TopBar summary for an accessible workspace run."""
         run = await WorkspaceRunService.verify_accessible_run_access(
             session, current_user, run_id, require_run_ownership=True
         )
@@ -1823,7 +1823,7 @@ class WorkspaceRunService:
 
     @staticmethod
     async def get_run_detail(session: AsyncSession, current_user: User, run_id: UUID) -> WorkspaceRunDetail:
-        """Return a run detail payload after verifying flow and run ownership."""
+        """Return a run detail payload after verifying generic workspace run access."""
         run = await WorkspaceRunService.verify_accessible_run_access(
             session, current_user, run_id, require_run_ownership=True
         )
@@ -2030,7 +2030,7 @@ class WorkspaceRunService:
         limit: int = _DEFAULT_EVENT_LIST_LIMIT,
         cursor: str | None = None,
     ) -> WorkspaceRunEventListResponse:
-        """Return paginated, redacted events for a workspace run owned by the current user."""
+        """Return paginated, redacted events for an accessible workspace run."""
         await WorkspaceRunService.verify_accessible_run_access(
             session, current_user, run_id, require_run_ownership=True
         )
@@ -2127,7 +2127,7 @@ class WorkspaceRunService:
 
     @staticmethod
     async def get_run_trace(session: AsyncSession, current_user: User, run_id: UUID) -> WorkspaceTraceResponse:
-        """Return safe trace lanes, segments, events, and retry groups after verifying run ownership."""
+        """Return safe trace lanes, segments, events, and retry groups after verifying run access."""
         run = await WorkspaceRunService.verify_accessible_run_access(
             session, current_user, run_id, require_run_ownership=True
         )
@@ -2163,7 +2163,7 @@ class WorkspaceRunService:
     async def get_run_trace_summary(
         session: AsyncSession, current_user: User, run_id: UUID
     ) -> WorkspaceTraceSummaryResponse:
-        """Return a compact, payload-free trace summary for a workspace run owned by the current user."""
+        """Return a compact, payload-free trace summary for an accessible workspace run."""
         run = await WorkspaceRunService.verify_accessible_run_access(
             session, current_user, run_id, require_run_ownership=True
         )
@@ -2206,7 +2206,7 @@ class WorkspaceRunService:
     async def get_run_guardrails(
         session: AsyncSession, current_user: User, run_id: UUID
     ) -> WorkspaceRunGuardrailsResponse:
-        """Return guardrail checks and events for a workspace run owned by the current user."""
+        """Return guardrail checks and events for an accessible workspace run."""
         await WorkspaceRunService.verify_accessible_run_access(
             session, current_user, run_id, require_run_ownership=True
         )
@@ -2366,7 +2366,7 @@ class WorkspaceRunService:
 
     @staticmethod
     async def get_run_evidence(session: AsyncSession, current_user: User, run_id: UUID) -> WorkspaceRunEvidenceResponse:
-        """Return evidence summary and sources for a workspace run owned by the current user."""
+        """Return evidence summary and sources for an accessible workspace run."""
         run = await WorkspaceRunService.verify_accessible_run_access(
             session, current_user, run_id, require_run_ownership=True
         )
@@ -2624,7 +2624,7 @@ class WorkspaceRunService:
 
     @staticmethod
     def _can_read_memory_scope(current_user: User, run: WorkspaceRun, scope: str | None) -> bool:
-        """Return whether an owned run's memory scope is readable by this server identity."""
+        """Return whether an accessible run's memory scope is readable by this server identity."""
         if not WorkspaceRunService._run_is_owned_by_user(current_user, run):
             return False
         if not WorkspaceRunService._scope_is_tenant(scope):
@@ -2638,7 +2638,7 @@ class WorkspaceRunService:
 
     @staticmethod
     def _can_rollback_memory_scope(current_user: User, run: WorkspaceRun, entry: WorkspaceMemoryEntry) -> bool:
-        """Return whether an owned run's memory entry can be rolled back by this server identity."""
+        """Return whether an accessible run's memory entry can be rolled back by this server identity."""
         if not WorkspaceRunService._run_is_owned_by_user(current_user, run):
             return False
         if not WorkspaceRunService._can_read_memory_scope(current_user, run, entry.scope):
@@ -3036,7 +3036,7 @@ class WorkspaceRunService:
 
     @staticmethod
     async def get_run_memory(session: AsyncSession, current_user: User, run_id: UUID) -> WorkspaceRunMemoryResponse:
-        """Return scoped, redacted memory ledger rows for a workspace run owned by the current user."""
+        """Return scoped, redacted memory ledger rows for an accessible workspace run."""
         run = await WorkspaceRunService.verify_accessible_run_access(
             session, current_user, run_id, require_run_ownership=True
         )
@@ -3059,7 +3059,7 @@ class WorkspaceRunService:
         memory_entry_id: UUID,
         payload: WorkspaceMemoryRollbackRequest | None = None,
     ) -> WorkspaceMemoryRollbackResponse:
-        """Append a rollback record for a workspace memory entry owned by the current user."""
+        """Append a rollback record for a workspace memory entry on an accessible run."""
         run = await WorkspaceRunService.verify_accessible_run_access(
             session, current_user, run_id, require_run_ownership=True
         )
@@ -3122,7 +3122,7 @@ class WorkspaceRunService:
     async def export_run_memory(
         session: AsyncSession, current_user: User, run_id: UUID, export_format: str = "json"
     ) -> WorkspaceRunMemoryExportResponse:
-        """Export sanitized memory ledger rows for a workspace run owned by the current user."""
+        """Export sanitized memory ledger rows for an accessible workspace run."""
         normalized_format = export_format.strip().lower()
         if normalized_format != "json":
             raise HTTPException(status_code=422, detail="Invalid export format. Allowed: json")
@@ -3164,7 +3164,7 @@ class WorkspaceRunService:
 
     @staticmethod
     async def get_run_ops(session: AsyncSession, current_user: User, run_id: UUID) -> WorkspaceRunOpsResponse:
-        """Return structured ops metrics for a workspace run owned by the current user."""
+        """Return structured ops metrics for an accessible workspace run."""
         await WorkspaceRunService.verify_accessible_run_access(
             session, current_user, run_id, require_run_ownership=True
         )
@@ -3190,7 +3190,7 @@ class WorkspaceRunService:
     async def list_run_approvals(
         session: AsyncSession, current_user: User, run_id: UUID
     ) -> WorkspaceApprovalRequestListResponse:
-        """Return approvals for a workspace run owned by the current user."""
+        """Return approvals for an accessible workspace run."""
         await WorkspaceRunService.verify_accessible_run_access(
             session, current_user, run_id, require_run_ownership=True
         )
@@ -3214,7 +3214,7 @@ class WorkspaceRunService:
         approval_id: UUID,
         payload: WorkspaceApprovalRequestResolve,
     ) -> WorkspaceApprovalRequestRead:
-        """Resolve an approval only when its run is owned by the current user."""
+        """Resolve an approval only when its run is accessible to the current user."""
         approval = (
             await session.exec(select(WorkspaceApprovalRequest).where(WorkspaceApprovalRequest.id == approval_id))
         ).first()
@@ -3312,7 +3312,7 @@ class WorkspaceRunService:
         payload: WorkspaceRunMessageCreate,
         continuation_adapter: WorkspaceRunContinuationAdapter | None = None,
     ) -> WorkspaceRunMessageCreateResponse:
-        """Accept and persist a user message for a workspace run owned by the current user."""
+        """Accept and persist a user message for an accessible workspace run."""
         run = await WorkspaceRunService.verify_accessible_run_access(
             session, current_user, run_id, require_run_ownership=True
         )
@@ -3386,7 +3386,7 @@ class WorkspaceRunService:
         purpose: str | None,
         evidence_scope_id: UUID | None,
     ) -> WorkspaceRunAttachmentRead:
-        """Persist an uploaded file and attach it to a workspace run owned by the current user."""
+        """Persist an uploaded file and attach it to an accessible workspace run."""
         run = await WorkspaceRunService.verify_accessible_run_access(
             session, current_user, run_id, require_run_ownership=True
         )
