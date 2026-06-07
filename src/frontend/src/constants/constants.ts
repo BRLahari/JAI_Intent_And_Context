@@ -817,6 +817,11 @@ export const AUTHORIZED_DUPLICATE_REQUESTS = [
   "/refresh",
   "/login",
   "/auto_login",
+  // React Query, SSE `message.created`, and mutation invalidation can legitimately
+  // trigger short-interval workspace refetches, so the legacy duplicate GET guard
+  // must not cancel these workspace endpoints.
+  "/workspace/runs/",
+  "/workspace/shared/flows/",
 ];
 
 export const BROKEN_EDGES_WARNING =
