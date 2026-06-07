@@ -34,7 +34,7 @@ def _payload_for(operation: str, fields: tuple[str, ...] | list[str]) -> dict[st
 
 
 def _client() -> MockMicrosoftConnectorClient:
-    return MockMicrosoftConnectorClient("mock://connector", API_KEY, CONNECTION_ID, user_id="user-1")
+    return MockMicrosoftConnectorClient("mock://connector", API_KEY, CONNECTION_ID, "user-1")
 
 
 @pytest.mark.asyncio
@@ -52,27 +52,27 @@ async def test_mock_client_supports_every_registry_operation() -> None:
         assert response.operation == spec.operation, spec.operation
         assert response.metadata == {"mock": True}, spec.operation
         if spec.requires_confirmation:
-            assert response.success is False, spec.operation
+            assert response.ok is False, spec.operation
             assert response.error is not None, spec.operation
             assert response.error.code == CONFIRMATION_REQUIRED, spec.operation
             assert response.confirmation is not None, spec.operation
             assert response.confirmation.status == "pending", spec.operation
         else:
-            assert response.success is True, spec.operation
+            assert response.ok is True, spec.operation
             assert response.audit_id is not None, spec.operation
-            assert set(response.result) == set(spec.response_fields), spec.operation
+            assert set(response.data) == set(spec.response_fields), spec.operation
 
 
 @pytest.mark.asyncio
 async def test_mock_client_validates_required_scope_guardrail() -> None:
-    response = await _client().invoke(operation="graph.me.get", required_scopes=["Mail.Read"])
+    response = await _client().invoke(operation="outlook.search_emails", required_scopes=["User.Read"])
 
-    assert response.success is False
+    assert response.ok is False
     assert response.error is not None
     assert response.error.code == "INVALID_INPUT"
     assert response.error.details["mismatches"]["required_scopes"] == {
-        "provided": ["Mail.Read"],
-        "expected": ["User.Read"],
+        "provided": ["User.Read"],
+        "expected": ["Mail.Read"],
     }
 
 
@@ -86,7 +86,7 @@ async def test_confirmation_operations_support_create_approve_and_reinvoke_flow(
         payload = _payload_for(spec.operation, spec.request_fields)
         first_response = await client.invoke(operation=spec.operation, body=payload)
 
-        assert first_response.success is False, spec.operation
+        assert first_response.ok is False, spec.operation
         assert first_response.confirmation is not None, spec.operation
         confirmation = await client.create_confirmation(
             spec.operation,
@@ -104,9 +104,9 @@ async def test_confirmation_operations_support_create_approve_and_reinvoke_flow(
         audit = await client.list_audit(operation=spec.operation)
 
         assert approved.status == "approved", spec.operation
-        assert reinvoked.success is True, spec.operation
+        assert reinvoked.ok is True, spec.operation
         assert reinvoked.audit_id is not None, spec.operation
-        assert set(reinvoked.result) == set(spec.response_fields), spec.operation
+        assert set(reinvoked.data) == set(spec.response_fields), spec.operation
         assert [event.audit_id for event in audit] == [reinvoked.audit_id], spec.operation
         assert audit[0].status == "success", spec.operation
 
@@ -119,7 +119,7 @@ async def test_same_input_returns_deterministic_result_and_audit_id_from_same_in
     first = await _client().invoke(operation=comparable_spec.operation, body=payload)
     second = await _client().invoke(operation=comparable_spec.operation, body=payload)
 
-    assert first.success is True
-    assert second.success is True
-    assert first.result == second.result
+    assert first.ok is True
+    assert second.ok is True
+    assert first.data == second.data
     assert first.audit_id == second.audit_id == "mock-audit-000001"

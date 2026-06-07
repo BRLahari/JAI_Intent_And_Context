@@ -6,14 +6,14 @@ This directory contains the Microsoft connector contracts that Langflow canvas c
 
 The Microsoft connector is split so application components remain canvas-facing and token-blind while the connector service owns security-sensitive Microsoft integration work:
 
-- **Application components** live at the canvas layer. They collect user-visible inputs such as `connection_id`, operation-specific payload fields, and non-secret context. They must not implement Microsoft OAuth, token refresh, direct Graph/Power BI/Fabric/Dataverse calls, confirmation persistence, or audit persistence.
+- **Application components** live at the canvas layer. They collect user-visible inputs such as `connection_id`, operation-specific params/body fields, and non-secret context. They must not implement Microsoft OAuth, token refresh, direct Graph/Power BI/Fabric/Dataverse calls, confirmation persistence, or audit persistence.
 - **`connector_client`** is the component-facing async client layer in `src/lfx/src/lfx/components/microsoft/connector_client/`. `client.py` wraps backend connector routes, validates envelopes, normalizes confirmation responses, and redacts connector errors. `mock_client.py` provides deterministic local behavior without backend or Microsoft network calls.
 - **Connector service** code in `src/lfx/src/lfx/components/microsoft/connector_service/` owns shared connector logic that can be imported by the backend: OAuth URL/callback processing, tenant policy, state validation, invoke policy, operation resolution, token crypto integration points, repositories, and adapter selection.
 - **Backend routes under `/api/v1/microsoft`** are implemented by the Langflow backend router and expose health, operation metadata, connection creation/status/revocation, OAuth callback completion, invoke, confirmations, and audit queries. Public user routes use normal Langflow auth. Internal routes use connector-owned headers and `LANGFLOW_MICROSOFT_CONNECTOR_INTERNAL_API_KEY`.
 - **Operation registry** in `src/lfx/src/lfx/components/microsoft/connector_service/registry/operations.py` is the stable contract for every operation name, application, service, API family, risk level, rollout phase, required scopes, mock support flag, confirmation requirement, request fields, and response fields.
 - **Adapters** in `src/lfx/src/lfx/components/microsoft/connector_service/adapters/` execute registered operations. Mock adapters return deterministic responses. Live adapters map registered operation names to fixed Microsoft API paths and never accept arbitrary URLs from invoke payloads.
 - **Confirmations** protect high-risk operations. The invoke pipeline creates or validates one-time confirmation records tied to the exact operation, connection, payload hash, approval state, and expiry before adapter execution.
-- **Audit storage** records sanitized operation lifecycle events. Audit entries capture operation metadata, connection/user context, status, timestamps, and sanitized result/error details without access tokens, refresh tokens, encrypted token material, client secrets, or connector API keys.
+- **Audit storage** records sanitized operation lifecycle events. Audit entries capture operation metadata, connection/user context, status, timestamps, and sanitized data/error details without access tokens, refresh tokens, encrypted token material, client secrets, or connector API keys.
 
 ## Development branch
 
@@ -129,13 +129,13 @@ Live tests must mock Microsoft endpoints with HTTP test doubles; they must not r
 
 ## Invoke flow
 
-1. Application components pass `connection_id`, `operation`, sanitized `payload`, and non-secret `context` to `MicrosoftConnectorClient.invoke(...)`.
+1. Application components pass `connection_id`, `operation`, sanitized `params`/`body`, optional operation guardrails, confirmation data, and non-secret `context` to `MicrosoftConnectorClient.invoke(...)`.
 2. `MicrosoftConnectorClient` posts the request envelope to `/api/v1/microsoft/invoke` with the internal connector key and asserted user identity header from process configuration.
 3. The route validates the internal key, requires `X-Langflow-Microsoft-User-Id`, merges whitelisted non-secret context headers, validates the request schema, enforces connection ownership for that user, and ensures the connector is enabled.
 4. The invoke service resolves the operation in `operations.py`, validates optional caller guardrails such as application/service/API family/risk level, verifies connection status and required scopes, and enforces confirmation/destructive-operation policy.
 5. If no confirmation is needed, or a valid approved confirmation is supplied, the service selects the adapter by operation service/API family.
 6. Live adapters obtain a short-lived access token through backend token services and execute a fixed internal operation mapping. Mock adapters return deterministic data.
-7. The response includes `operation`, `success`, `audit_id` when execution reached audited adapter dispatch, sanitized `result`, sanitized `error`, optional `confirmation`, and metadata.
+7. The response is the standard envelope with `operation`, `ok`, `data`, `requires_confirmation`, `audit_id` when execution reached audited adapter dispatch, sanitized `error`, optional `confirmation`, and metadata. `MicrosoftConnectorClient.invoke(...)` raises `ConnectorConfirmationRequired` for `CONFIRMATION_REQUIRED` envelopes and `ConnectorOperationError` for other `ok=false` envelopes; `raw_invoke(...)` returns the envelope without raising.
 
 ## Confirmation flow
 
@@ -144,7 +144,7 @@ High-risk operations use a two-step flow:
 1. The first invoke for an operation with `requires_confirmation=True` omits confirmation data.
 2. The service computes a stable payload hash, creates a sanitized preview, and returns a `CONFIRMATION_REQUIRED` response with `confirmation.confirmation_id` and `confirmation.payload_hash`.
 3. A user or internal caller approves the confirmation through `/api/v1/microsoft/confirmations/{confirmation_id}/approve` or the internal approval route.
-4. The component repeats the same invoke with the unchanged payload and matching confirmation fields.
+4. The component repeats the same invoke with the unchanged params/body and matching confirmation fields.
 5. The service verifies connection ownership, operation match, risk level policy, payload hash, approval status, TTL, and single-use state.
 6. The confirmation is consumed only when the protected operation proceeds.
 
@@ -156,7 +156,7 @@ Audit storage records sanitized connector activity for traceability without leak
 
 1. The invoke pipeline creates an audit record when execution reaches the adapter stage.
 2. Audit context is sanitized before persistence and removes common secret-bearing keys and values.
-3. Successful adapter responses mark the audit entry as success and merge sanitized result metadata.
+3. Successful adapter responses mark the audit entry as success and merge sanitized data metadata.
 4. Adapter failures mark the audit entry as failure and persist sanitized error metadata.
 5. Public audit queries use `/api/v1/microsoft/audit` and support filters such as connection, operation, application, status, limit, cursor, and offset.
 6. Internal audit queries use `/api/v1/microsoft/internal/audit` and are scoped by the required asserted internal `X-Langflow-Microsoft-User-Id` header.
@@ -178,7 +178,7 @@ Each `OperationSpec` declares:
 - `description`: short user-facing operation description.
 - `supports_mock`: whether deterministic mock execution is supported.
 - `requires_confirmation`: whether invoke requires the confirmation flow.
-- `request_fields` and `response_fields`: stable field contract for payload/result examples and validation guardrails.
+- `request_fields` and `response_fields`: stable field contract for params/body and data examples and validation guardrails.
 
 Existing operation names, required scopes, risk semantics, and field names are user-visible contracts. Append new application-level operations; do not repurpose existing ones. Service/API-family names are internal routing metadata, not component-team contract names.
 
@@ -204,21 +204,23 @@ Minimal async example:
 from lfx.components.microsoft.connector_client.client import MicrosoftConnectorClient
 
 
-async def search_emails(connection_id: str, query: str) -> dict:
-    async with MicrosoftConnectorClient(
-        base_url="http://localhost:7860/api/v1/microsoft",
-        internal_api_key="fake-local-dev-key",
-    ) as client:
-        response = await client.invoke(
-            operation="outlook.search_emails",
-            connection_id=connection_id,
-            payload={"query": query, "top": 10},
-            context={"component_id": "outlook_search_component"},
-        )
-        return response.result
+async def search_emails(connection_id: str, user_id: str, query: str) -> dict:
+    client = MicrosoftConnectorClient(
+        connector_base_url="http://localhost:7860/api/v1/microsoft",
+        connector_api_key="fake-local-dev-key",
+        connection_id=connection_id,
+        user_id=user_id,
+    )
+    response = await client.invoke(
+        operation="outlook.search_emails",
+        params={"top": 10},
+        body={"query": query},
+        context={"component_id": "outlook_search_component"},
+    )
+    return response.data
 ```
 
-Component code should pass stable `connection_id`, operation name, sanitized payload fields, optional non-secret context, and confirmation fields when repeating a confirmed high-risk invoke. Keep route construction, connector headers, envelope validation, confirmation exception mapping, and secret redaction inside the shared client.
+For high-risk operations, catch `ConnectorConfirmationRequired`, send `confirmation.confirmation_id` and `confirmation.payload_hash` through the user approval flow, then repeat the same invoke with the unchanged `params`/`body` and a `confirmation={"confirmation_id": ..., "payload_hash": ...}` value. Component code should pass stable `connection_id`, operation name, sanitized params/body fields, optional non-secret context, and confirmation fields when repeating a confirmed high-risk invoke. Keep route construction, connector headers, envelope validation, confirmation exception mapping, and secret redaction inside the shared client.
 
 ## Security rules
 

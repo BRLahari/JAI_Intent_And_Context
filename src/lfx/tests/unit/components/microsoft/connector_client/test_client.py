@@ -43,7 +43,7 @@ def test_invoke_arguments_merge_params_then_body_without_mutating_callers() -> N
     body = {"shared": "body", "subject": "hello"}
 
     request = MicrosoftInvokeArguments(
-        **_invoke_kwargs("graph.mail.send"), connection_id="conn-1", params=params, body=body
+        **_invoke_kwargs("outlook.send_draft"), connection_id="conn-1", params=params, body=body
     ).to_invoke_request()
 
     assert request.params == {"shared": "params", "top": 10}
@@ -54,7 +54,7 @@ def test_invoke_arguments_merge_params_then_body_without_mutating_callers() -> N
 
 
 def test_invoke_arguments_reject_complete_request_mixed_with_individual_fields() -> None:
-    request = MicrosoftInvokeRequest(**_invoke_kwargs("graph.me.get"), connection_id="conn-1")
+    request = MicrosoftInvokeRequest(**_invoke_kwargs("outlook.search_emails"), connection_id="conn-1")
 
     with pytest.raises(ValidationError, match="request cannot be combined"):
         MicrosoftInvokeArguments(request=request, body={"unexpected": True})
@@ -63,10 +63,12 @@ def test_invoke_arguments_reject_complete_request_mixed_with_individual_fields()
 def test_build_context_and_client_context_merge_do_not_mutate_callers() -> None:
     default_context = {"flow_id": "flow-1", "metadata": {"source": "default"}}
     call_context = {"session_id": "session-1", "metadata": {"source": "call"}}
-    client = MicrosoftConnectorClient("https://connector.test", API_KEY, "conn-1", default_context=default_context)
+    client = MicrosoftConnectorClient(
+        "https://connector.test", API_KEY, "conn-1", "user-1", default_context=default_context
+    )
 
     merged = client._merged_context(call_context)
-    built = build_context("component-1", "graph.me.get", request_id="request-1")
+    built = build_context("component-1", "outlook.search_emails", request_id="request-1")
 
     assert merged.flow_id == "flow-1"
     assert merged.session_id == "session-1"
@@ -74,19 +76,19 @@ def test_build_context_and_client_context_merge_do_not_mutate_callers() -> None:
     assert default_context == {"flow_id": "flow-1", "metadata": {"source": "default"}}
     assert call_context == {"session_id": "session-1", "metadata": {"source": "call"}}
     assert built.component_id == "component-1"
-    assert built.tool == "graph.me.get"
+    assert built.tool == "outlook.search_emails"
     assert built.request_id == "request-1"
 
 
 def test_normalize_and_require_confirmation_preserve_audit_and_confirmation() -> None:
     success = {
-        "operation": "graph.me.get",
+        "operation": "outlook.search_emails",
         "ok": True,
         "audit_id": "audit-1",
         "data": {"id": "user-1"},
     }
     required = {
-        "operation": "graph.mail.send",
+        "operation": "outlook.send_draft",
         "ok": False,
         "audit_id": "audit-2",
         "error": {"code": "CONFIRMATION_REQUIRED", "message": "Approval required.", "details": {}},
@@ -115,7 +117,7 @@ async def test_invoke_builds_central_request_and_maps_envelope_error(monkeypatch
         return httpx.Response(
             200,
             json={
-                "operation": "graph.mail.messages.list",
+                "operation": "outlook.search_emails",
                 "ok": False,
                 "audit_id": "audit-1",
                 "error": {"code": "MISSING_PERMISSION", "message": "Permission missing.", "details": {}},
@@ -123,10 +125,12 @@ async def test_invoke_builds_central_request_and_maps_envelope_error(monkeypatch
         )
 
     monkeypatch.setattr(httpx.AsyncClient, "request", fake_request)
-    client = MicrosoftConnectorClient("https://connector.test/api/v1/microsoft/", API_KEY, "conn-1", 12)
+    client = MicrosoftConnectorClient(
+        "https://connector.test/api/v1/microsoft/", API_KEY, "conn-1", "user-1", timeout_seconds=12
+    )
 
     with pytest.raises(ConnectorOperationError) as exc_info:
-        await client.invoke(**_invoke_kwargs("graph.mail.messages.list"), params={"top": 5}, body={"top": 10})
+        await client.invoke(**_invoke_kwargs("outlook.search_emails"), params={"top": 5}, body={"top": 10})
 
     assert captured["method"] == "POST"
     assert captured["url"] == "https://connector.test/api/v1/microsoft/invoke"
@@ -154,7 +158,7 @@ async def test_http_auth_error_is_sanitized(monkeypatch: pytest.MonkeyPatch) -> 
         )
 
     monkeypatch.setattr(httpx.AsyncClient, "request", fake_request)
-    client = MicrosoftConnectorClient("https://connector.test", API_KEY, "conn-1")
+    client = MicrosoftConnectorClient("https://connector.test", API_KEY, "conn-1", "user-1")
 
     with pytest.raises(ConnectorAuthError) as exc_info:
         await client.list_operations()
@@ -172,7 +176,7 @@ async def test_timeout_maps_to_safe_client_error(monkeypatch: pytest.MonkeyPatch
         raise httpx.ReadTimeout(message)
 
     monkeypatch.setattr(httpx.AsyncClient, "request", fake_request)
-    client = MicrosoftConnectorClient("https://connector.test", API_KEY, "conn-1")
+    client = MicrosoftConnectorClient("https://connector.test", API_KEY, "conn-1", "user-1")
 
     with pytest.raises(ConnectorClientError) as exc_info:
         await client.list_operations()
@@ -184,7 +188,7 @@ async def test_timeout_maps_to_safe_client_error(monkeypatch: pytest.MonkeyPatch
 @pytest.mark.asyncio
 async def test_user_scoped_methods_require_and_send_user_identity(monkeypatch: pytest.MonkeyPatch) -> None:
     with pytest.raises(ConnectorAuthError, match="user identity is required") as exc_info:
-        await MicrosoftConnectorClient("https://connector.test", API_KEY, "conn-1").get_connection_status()
+        await MicrosoftConnectorClient("https://connector.test", API_KEY, "conn-1", "").get_connection_status()
     assert exc_info.value.error_code == "CONNECTOR_USER_ID_REQUIRED"
 
     captured: dict[str, Any] = {}
@@ -194,7 +198,7 @@ async def test_user_scoped_methods_require_and_send_user_identity(monkeypatch: p
         return httpx.Response(200, json=[])
 
     monkeypatch.setattr(httpx.AsyncClient, "request", fake_request)
-    client = MicrosoftConnectorClient("https://connector.test/api/v1/microsoft", API_KEY, "conn-1", user_id="user-1")
+    client = MicrosoftConnectorClient("https://connector.test/api/v1/microsoft", API_KEY, "conn-1", "user-1")
     await client.list_audit()
 
     assert captured["url"] == "https://connector.test/api/v1/microsoft/internal/audit"
@@ -204,7 +208,7 @@ async def test_user_scoped_methods_require_and_send_user_identity(monkeypatch: p
 
 @pytest.mark.asyncio
 async def test_mock_client_lists_registry_operations_and_supports_connection_status() -> None:
-    client = MockMicrosoftConnectorClient("mock://connector", API_KEY, "conn-1", user_id="user-1")
+    client = MockMicrosoftConnectorClient("mock://connector", API_KEY, "conn-1", "user-1")
 
     status = await client.get_connection_status()
     operations = await client.list_operations()
@@ -217,7 +221,7 @@ async def test_mock_client_lists_registry_operations_and_supports_connection_sta
 
 @pytest.mark.asyncio
 async def test_mock_client_invokes_all_registry_operations_or_returns_confirmation_required() -> None:
-    client = MockMicrosoftConnectorClient("mock://connector", API_KEY, "conn-1", user_id="user-1")
+    client = MockMicrosoftConnectorClient("mock://connector", API_KEY, "conn-1", "user-1")
 
     for spec in list_operation_specs():
         body = {field: f"{field}-1" for field in spec.request_fields}
@@ -245,29 +249,29 @@ async def test_mock_client_invokes_all_registry_operations_or_returns_confirmati
 
 @pytest.mark.asyncio
 async def test_mock_client_confirmation_lifecycle_reinvokes_and_records_audit() -> None:
-    client = MockMicrosoftConnectorClient("mock://connector", API_KEY, "conn-1", user_id="user-1")
+    client = MockMicrosoftConnectorClient("mock://connector", API_KEY, "conn-1", "user-1")
     payload = {"to": "person@example.invalid", "subject": "Hello", "body": "Body"}
 
-    first_response = await client.invoke(**_invoke_kwargs("graph.mail.send"), body=payload)
-    assert first_response.success is False
+    first_response = await client.invoke(**_invoke_kwargs("outlook.send_draft"), body=payload)
+    assert first_response.ok is False
     assert first_response.confirmation is not None
 
     confirmation = await client.approve_confirmation(first_response.confirmation.confirmation_id)
     response = await client.invoke(
-        **_invoke_kwargs("graph.mail.send"),
+        **_invoke_kwargs("outlook.send_draft"),
         body=payload,
         confirmation_id=confirmation.confirmation_id,
         payload_hash=confirmation.payload_hash,
     )
-    audit = await client.list_audit(operation="graph.mail.send")
+    audit = await client.list_audit(operation="outlook.send_draft")
 
     assert response.ok is True
     assert response.audit_id == "mock-audit-000001"
-    assert response.data == {"message_id": response.data["message_id"]}
+    assert set(response.data) == {"message_id", "sent"}
     assert audit[0].audit_id == response.audit_id
     assert audit[0].status == "success"
     reuse_response = await client.invoke(
-        **_invoke_kwargs("graph.mail.send"),
+        **_invoke_kwargs("outlook.send_draft"),
         body=payload,
         confirmation_id=confirmation.confirmation_id,
         payload_hash=confirmation.payload_hash,
