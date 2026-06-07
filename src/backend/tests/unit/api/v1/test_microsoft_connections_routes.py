@@ -12,6 +12,8 @@ from langflow.services.auth.microsoft_token_crypto import install_microsoft_refr
 from langflow.services.database.models.microsoft_connector.model import MicrosoftConnection, MicrosoftTokenRecord
 from langflow.services.deps import session_scope
 from lfx.components.microsoft._shared.schemas import ConnectionStatus
+from lfx.components.microsoft.connector_client.models import MicrosoftConnectionStatusResponse
+from lfx.components.microsoft.connector_service.security import INTERNAL_API_KEY_HEADER, USER_ID_HEADER
 from sqlmodel import select
 
 pytestmark = pytest.mark.asyncio
@@ -81,6 +83,7 @@ async def test_create_connection_returns_mock_active_connection_with_granted_sco
     assert response.status_code == 201
     payload = response.json()
     assert payload["connection_id"].startswith("mconn_mock_")
+    assert payload["service"] == "graph"
     assert payload["status"] == ConnectionStatus.ACTIVE.value
     assert payload["granted_scopes"] == ["User.Read", "Mail.Read"]
     assert payload["authorization_url"] is None
@@ -103,6 +106,7 @@ async def test_create_connection_returns_live_pending_connection_and_authorizati
 
     assert response.status_code == 201
     payload = response.json()
+    assert payload["service"] == "graph"
     assert payload["status"] == ConnectionStatus.PENDING.value
     assert payload["authorization_url"].startswith("https://login.microsoftonline.com/common/oauth2/v2.0/authorize?")
     assert parse_qs(urlparse(payload["authorization_url"]).query)["state"]
@@ -175,7 +179,10 @@ async def test_callback_with_mocked_token_response_stores_encrypted_refresh_toke
     )
     assert status_response.status_code == 200
     status_payload = status_response.json()
+    assert status_payload["service"] == "graph"
     assert status_payload["last_refreshed_at"] is not None
+    parsed_status = MicrosoftConnectionStatusResponse.model_validate(status_payload)
+    assert parsed_status.service == "graph"
     _assert_no_token_fields(status_payload)
     _assert_raw_tokens_absent(status_payload)
 
@@ -205,3 +212,69 @@ async def test_delete_marks_connection_revoked_without_returning_token_material(
     assert connection is not None
     assert connection.status == ConnectionStatus.REVOKED.value
     assert connection.revoked_at is not None
+
+
+async def test_public_and_internal_connection_status_routes_share_schema_without_tokens(
+    client: AsyncClient,
+    logged_in_headers: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("LANGFLOW_MICROSOFT_CONNECTOR_MODE", "mock")
+    monkeypatch.setenv("LANGFLOW_MICROSOFT_CONNECTOR_INTERNAL_API_KEY", "fake-ms-connector-route-key")
+    create_response = await client.post(
+        "/api/v1/microsoft/connections",
+        json={"service": "graph", "tenant_id": "common", "requested_scopes": ["User.Read"]},
+        headers=logged_in_headers,
+    )
+    assert create_response.status_code == 201
+    connection_id = create_response.json()["connection_id"]
+    connection = await _fetch_connection(connection_id)
+    assert connection is not None
+
+    public_response = await client.get(f"/api/v1/microsoft/connections/{connection_id}", headers=logged_in_headers)
+    internal_response = await client.get(
+        f"/api/v1/microsoft/internal/connections/{connection_id}",
+        headers={
+            INTERNAL_API_KEY_HEADER: "fake-ms-connector-route-key",
+            USER_ID_HEADER: str(connection.user_id),
+        },
+    )
+
+    assert public_response.status_code == 200
+    assert internal_response.status_code == 200
+    public_payload = public_response.json()
+    internal_payload = internal_response.json()
+    assert public_payload == internal_payload
+    assert public_payload["service"] == "graph"
+    parsed_status = MicrosoftConnectionStatusResponse.model_validate(internal_payload)
+    assert parsed_status.connection_id == connection_id
+    assert parsed_status.service == "graph"
+    _assert_no_token_fields(public_payload)
+    _assert_no_token_fields(internal_payload)
+
+
+async def test_internal_connection_status_returns_403_for_connection_owned_by_different_user(
+    client: AsyncClient,
+    logged_in_headers: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("LANGFLOW_MICROSOFT_CONNECTOR_MODE", "mock")
+    monkeypatch.setenv("LANGFLOW_MICROSOFT_CONNECTOR_INTERNAL_API_KEY", "fake-ms-connector-route-key")
+    create_response = await client.post(
+        "/api/v1/microsoft/connections",
+        json={"service": "graph", "tenant_id": "common", "requested_scopes": ["User.Read"]},
+        headers=logged_in_headers,
+    )
+    assert create_response.status_code == 201
+    connection_id = create_response.json()["connection_id"]
+
+    response = await client.get(
+        f"/api/v1/microsoft/internal/connections/{connection_id}",
+        headers={
+            INTERNAL_API_KEY_HEADER: "fake-ms-connector-route-key",
+            USER_ID_HEADER: "00000000-0000-0000-0000-000000000999",
+        },
+    )
+
+    assert response.status_code == 403
+    assert response.json()["detail"]["code"] == "OPERATION_NOT_ALLOWED"

@@ -1,19 +1,13 @@
 {
-  "operation": "graph.mail.messages.list",
+  "operation": "outlook.search_emails",
   "connection_id": "mconn_mock_outlook_read_001",
-  "application": "Outlook Mail",
+  "application": "outlook_mail",
   "service": "graph",
   "api_family": "microsoft_graph",
   "risk_level": "read",
   "required_scopes": [
     "Mail.Read"
   ],
-  "payload": {
-    "folder_id": "inbox",
-    "top": 10,
-    "filter": "contains(subject,'Quarterly planning')",
-    "select": "id,subject,from,receivedDateTime,webLink"
-  },
   "context": {
     "user_id": "user_mock_001",
     "tenant_id": "tenant_mock_common",
@@ -27,5 +21,13 @@
     "metadata": {
       "example": true
     }
+  },
+  "params": {
+    "folder_id": "inbox",
+    "top": 10,
+    "select": "id,subject,from,receivedDateTime,webLink"
+  },
+  "body": {
+    "query": "contains(subject,'Quarterly planning')"
   }
 }

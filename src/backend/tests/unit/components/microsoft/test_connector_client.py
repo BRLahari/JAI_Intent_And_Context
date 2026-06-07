@@ -137,6 +137,7 @@ async def test_get_connection_status_parses_route_response_and_sends_user_identi
             200,
             json={
                 "connection_id": CONNECTION_ID,
+                "service": "graph",
                 "status": "active",
                 "tenant_id": "tenant-1",
                 "granted_scopes": ["Mail.Read"],
@@ -154,6 +155,7 @@ async def test_get_connection_status_parses_route_response_and_sends_user_identi
     response = await client.get_connection_status()
 
     assert response.connection_id == CONNECTION_ID
+    assert response.service == "graph"
     assert response.status == "active"
     assert response.granted_scopes == ["Mail.Read"]
     assert captured == {

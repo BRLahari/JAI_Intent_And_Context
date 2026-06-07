@@ -188,6 +188,7 @@ The response contains public connection state and, when authorization is still r
 ```json
 {
   "connection_id": "mconn_fake_doc_example_00000000",
+  "service": "graph",
   "status": "pending",
   "tenant_id": "tenant_fake_doc_example",
   "granted_scopes": [],
@@ -215,6 +216,7 @@ crypto integration, records public connection fields, and returns sanitized stat
 ```json
 {
   "connection_id": "mconn_fake_doc_example_00000000",
+  "service": "graph",
   "status": "active",
   "tenant_id": "tenant_fake_doc_example",
   "granted_scopes": ["User.Read", "Mail.Read"],
@@ -260,6 +262,7 @@ sanitized connection state:
 ```json
 {
   "connection_id": "mconn_fake_doc_example_00000000",
+  "service": "graph",
   "status": "revoked",
   "tenant_id": "tenant_fake_doc_example",
   "granted_scopes": ["User.Read", "Mail.Read"],
@@ -284,7 +287,7 @@ X-Langflow-Microsoft-Connector-Key: fake-ms-connector-api-key
 ```
 
 The invoke route accepts a registered `operation`, a `connection_id`, optional registry metadata copied from discovery,
-sanitized `payload`, optional non-secret `context`, and optional `confirmation` for confirmed retries.
+sanitized `params`/`body`, optional non-secret `context`, and optional `confirmation` for confirmed retries.
 
 ### Low-risk and read operations
 
@@ -294,13 +297,19 @@ support before dispatch.
 
 ```json
 {
-  "operation": "graph.me.get",
+  "operation": "outlook.search_emails",
   "connection_id": "mconn_fake_doc_example_00000000",
-  "application": "Microsoft Graph",
+  "application": "outlook_mail",
   "service": "graph",
   "api_family": "microsoft_graph",
   "risk_level": "read",
-  "payload": {},
+  "params": {
+    "top": 10,
+    "select": "id,subject,from,receivedDateTime,webLink"
+  },
+  "body": {
+    "query": "Quarterly planning"
+  },
   "context": {
     "flow_id": "flow_fake_doc_example",
     "session_id": "session_fake_doc_example",
@@ -314,10 +323,10 @@ Successful response:
 
 ```json
 {
-  "operation": "graph.me.get",
-  "success": true,
+  "operation": "outlook.search_emails",
+  "ok": true,
   "audit_id": "maudit_fake_doc_example_00000000",
-  "result": {
+  "data": {
     "id": "user_fake_doc_example",
     "displayName": "Ada Lovelace",
     "mail": "ada@example.test"
@@ -339,32 +348,34 @@ approval inside automatic retries.
 
 ### Confirmation-required response
 
-The first invoke of a confirmation-protected operation returns `success: false`, a stable `CONFIRMATION_REQUIRED`
+The first invoke of a confirmation-protected operation returns `ok: false`, a stable `CONFIRMATION_REQUIRED`
 error, and a confirmation object tied to the exact payload hash. Adapter execution does not happen yet, so
 `audit_id` can be `null`.
 
 ```json
 {
-  "operation": "graph.mail.send",
+  "operation": "calendar.create_event",
   "connection_id": "mconn_fake_doc_example_00000000",
-  "application": "Outlook Mail",
+  "application": "calendar",
   "service": "graph",
   "api_family": "microsoft_graph",
   "risk_level": "write_high",
-  "payload": {
-    "to": ["recipient@example.test"],
+  "body": {
+    "calendar_id": "primary",
     "subject": "Project update",
-    "body": "This fake example contains no token material."
+    "start": {"dateTime": "2026-06-06T15:00:00", "timeZone": "UTC"},
+    "end": {"dateTime": "2026-06-06T16:00:00", "timeZone": "UTC"},
+    "body": {"contentType": "text", "content": "This fake example contains no token material."}
   }
 }
 ```
 
 ```json
 {
-  "operation": "graph.mail.send",
-  "success": false,
+  "operation": "calendar.create_event",
+  "ok": false,
   "audit_id": null,
-  "result": {},
+  "data": {},
   "error": {
     "code": "CONFIRMATION_REQUIRED",
     "message": "Microsoft operation requires confirmation.",
@@ -387,17 +398,19 @@ error, and a confirmation object tied to the exact payload hash. Adapter executi
 
 ### Confirmed retry
 
-After a user approves the confirmation, retry the same operation with the unchanged payload and matching confirmation
+After a user approves the confirmation, retry the same operation with the unchanged params/body and matching confirmation
 fields:
 
 ```json
 {
-  "operation": "graph.mail.send",
+  "operation": "calendar.create_event",
   "connection_id": "mconn_fake_doc_example_00000000",
-  "payload": {
-    "to": ["recipient@example.test"],
+  "body": {
+    "calendar_id": "primary",
     "subject": "Project update",
-    "body": "This fake example contains no token material."
+    "start": {"dateTime": "2026-06-06T15:00:00", "timeZone": "UTC"},
+    "end": {"dateTime": "2026-06-06T16:00:00", "timeZone": "UTC"},
+    "body": {"contentType": "text", "content": "This fake example contains no token material."}
   },
   "confirmation": {
     "confirmation_id": "mconf_fake_doc_example_00000000",
@@ -410,11 +423,11 @@ Successful confirmed response:
 
 ```json
 {
-  "operation": "graph.mail.send",
-  "success": true,
+  "operation": "calendar.create_event",
+  "ok": true,
   "audit_id": "maudit_fake_doc_example_00000001",
-  "result": {
-    "message_id": "message_fake_doc_example"
+  "data": {
+    "event": {"id": "event_fake_doc_example"}
   },
   "error": null,
   "confirmation": null,
@@ -431,13 +444,13 @@ user-visible confirmation.
 The connector service creates audit records around adapter execution and exposes sanitized audit views through:
 
 ```http
-GET /api/v1/microsoft/audit?connection_id=mconn_fake_doc_example_00000000&operation=graph.me.get&limit=100
+GET /api/v1/microsoft/audit?connection_id=mconn_fake_doc_example_00000000&operation=outlook.search_emails&limit=100
 ```
 
 Internal tooling should use the user-scoped internal audit route through the connector client:
 
 ```http
-GET /api/v1/microsoft/internal/audit?operation=graph.me.get&status=succeeded&limit=100
+GET /api/v1/microsoft/internal/audit?operation=outlook.search_emails&status=succeeded&limit=100
 X-Langflow-Microsoft-Connector-Key: fake-ms-connector-api-key
 X-Langflow-Microsoft-User-Id: 00000000-0000-0000-0000-000000000000
 ```
@@ -466,7 +479,7 @@ Sanitized audit constraints:
 Discover registered operations before adding tools or changing existing component behavior:
 
 ```http
-GET /api/v1/microsoft/operations?application=Outlook%20Mail&service=graph&api_family=microsoft_graph&risk_level=write_high&phase=phase_1
+GET /api/v1/microsoft/operations?application=calendar&service=graph&api_family=microsoft_graph&risk_level=write_high&phase=phase_1
 X-Langflow-Microsoft-Connector-Key: fake-ms-connector-api-key
 ```
 
@@ -476,18 +489,18 @@ The response is an object with an `operations` array:
 {
   "operations": [
     {
-      "operation": "graph.mail.send",
-      "application": "Outlook Mail",
+      "operation": "calendar.create_event",
+      "application": "calendar",
       "service": "graph",
       "api_family": "microsoft_graph",
       "risk_level": "write_high",
       "phase": "phase_1",
-      "required_scopes": ["Mail.Send"],
+      "required_scopes": ["Calendars.ReadWrite"],
       "supports_mock": true,
       "requires_confirmation": true,
-      "description": "Send an email message.",
-      "request_fields": ["to", "subject", "body"],
-      "response_fields": ["message_id"]
+      "description": "Create an Outlook calendar event.",
+      "request_fields": ["calendar_id", "subject", "start", "end", "attendees", "body", "location"],
+      "response_fields": ["event"]
     }
   ]
 }

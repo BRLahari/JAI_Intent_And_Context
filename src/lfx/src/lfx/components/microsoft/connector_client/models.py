@@ -11,9 +11,9 @@ from lfx.components.microsoft._shared.api_family import ApiFamily, ServiceName  
 from lfx.components.microsoft._shared.confirmation import ConfirmationStatus  # noqa: TC001
 from lfx.components.microsoft._shared.risk import RiskLevel  # noqa: TC001
 from lfx.components.microsoft._shared.schemas import (
-    ConnectionStatus,
     MicrosoftAuditRecordRead,
     MicrosoftConfirmationInput,
+    MicrosoftConnectionStatusResponse,
     MicrosoftContractModel,
     MicrosoftInvokeContext,
     MicrosoftInvokeRequest,
@@ -21,21 +21,7 @@ from lfx.components.microsoft._shared.schemas import (
     MicrosoftOperationMetadata,
 )
 
-
-class MicrosoftConnectionResponse(MicrosoftContractModel):
-    """Public Microsoft connection state returned by connector routes."""
-
-    connection_id: str
-    status: ConnectionStatus
-    tenant_id: str | None = None
-    granted_scopes: list[str] = Field(default_factory=list)
-    expires_at: datetime | None = None
-    revoked_at: datetime | None = None
-    last_refreshed_at: datetime | None = None
-    authorization_url: str | None = None
-
-
-MicrosoftConnectionStatusResponse = MicrosoftConnectionResponse
+MicrosoftConnectionResponse = MicrosoftConnectionStatusResponse
 
 
 class MicrosoftInvokeArguments(MicrosoftContractModel):

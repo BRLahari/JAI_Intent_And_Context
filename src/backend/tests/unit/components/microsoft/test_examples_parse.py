@@ -1,4 +1,5 @@
 import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -22,6 +23,21 @@ FORBIDDEN_TOKEN_MATERIAL = (
     "encrypted_refresh_token",
     "client_secret",
     "Bearer ",
+)
+
+FORBIDDEN_LEGACY_EXAMPLE_TEXT = (
+    "graph.mail.messages.list",
+    "graph.mail.send",
+    "graph.calendar.events.create",
+    '"payload"',
+    '"success"',
+    '"result"',
+    '"application": "Outlook Mail"',
+)
+
+MARKDOWN_EXAMPLE_DOCS = (
+    Path("src/lfx/src/lfx/components/microsoft/README.md"),
+    Path("docs/docs/Components/microsoft-connector-service.md"),
 )
 
 
@@ -109,3 +125,36 @@ def test_microsoft_confirmation_examples_use_confirmation_protected_operations()
         spec = get_operation_spec(operation)
         assert operation_requires_confirmation(operation), f"{operation} must require confirmation"
         assert spec.risk_level == "write_high"
+
+
+def _repo_file(relative_path: Path) -> Path:
+    for parent in Path(__file__).resolve().parents:
+        candidate = parent / relative_path
+        if candidate.is_file():
+            return candidate
+    msg = f"Could not locate {relative_path} from {__file__}"
+    raise AssertionError(msg)
+
+
+def _json_code_blocks(markdown: str) -> list[str]:
+    return re.findall(r"```json\n(.*?)\n```", markdown, flags=re.DOTALL)
+
+
+def test_microsoft_markdown_json_examples_parse() -> None:
+    for relative_path in MARKDOWN_EXAMPLE_DOCS:
+        path = _repo_file(relative_path)
+        blocks = _json_code_blocks(path.read_text(encoding="utf-8"))
+        assert blocks, f"Expected JSON examples in {path}"
+        for index, block in enumerate(blocks, start=1):
+            parsed = json.loads(block)
+            assert isinstance(parsed, dict), f"Expected JSON block {index} in {path} to parse as an object"
+            _scan_for_forbidden_token_material(parsed, f"{relative_path} JSON block {index}")
+
+
+def test_microsoft_examples_do_not_use_legacy_operation_or_envelope_names() -> None:
+    paths = [*sorted(_examples_dir().glob("*.json")), *[_repo_file(path) for path in MARKDOWN_EXAMPLE_DOCS]]
+
+    for path in paths:
+        text = path.read_text(encoding="utf-8")
+        for forbidden in FORBIDDEN_LEGACY_EXAMPLE_TEXT:
+            assert forbidden not in text, f"Legacy Microsoft example text {forbidden!r} found in {path}"

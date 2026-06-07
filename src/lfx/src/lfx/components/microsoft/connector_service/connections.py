@@ -9,6 +9,7 @@ from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
+from lfx.components.microsoft._shared.api_family import ServiceName
 from lfx.components.microsoft._shared.errors import MicrosoftConnectorError, MicrosoftErrorCode
 from lfx.components.microsoft._shared.schemas import ConnectionStatus
 from lfx.components.microsoft.connector_service import token_crypto
@@ -210,8 +211,13 @@ async def _get_owned_connection(
 def _connection_response(
     connection: Any, *, token_record: Any | None = None, authorization_url: str | None
 ) -> dict[str, Any]:
+    metadata = _metadata(connection)
+    service = metadata.get("service") or ServiceName.GRAPH.value
+    if isinstance(service, ServiceName):
+        service = service.value
     response = {
         "connection_id": _get_attr(connection, "connection_id"),
+        "service": str(service),
         "status": _status_value(_get_attr(connection, "status")),
         "tenant_id": _get_attr(connection, "tenant_id"),
         "granted_scopes": list(_get_attr(connection, "granted_scopes") or []),

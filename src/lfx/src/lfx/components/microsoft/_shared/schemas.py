@@ -199,9 +199,10 @@ class MicrosoftConnectionCreateRequest(MicrosoftContractModel):
 
 
 class MicrosoftConnectionStatusResponse(MicrosoftContractModel):
-    """Current state of a Microsoft connection."""
+    """Current public state of a Microsoft connection without token material."""
 
     connection_id: str
+    service: ServiceName | str = ServiceName.GRAPH
     status: ConnectionStatus
     tenant_id: str | None = None
     granted_scopes: list[str] = Field(default_factory=list)
