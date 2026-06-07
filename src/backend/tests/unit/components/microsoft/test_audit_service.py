@@ -60,11 +60,12 @@ async def test_audit_log_is_created_on_success(session) -> None:
 async def test_audit_log_is_created_on_failure(session) -> None:
     event = await _create_event(session)
 
-    failed = await mark_audit_failure(microsoft_repository(session),
+    failed = await mark_audit_failure(
+        microsoft_repository(session),
         event.audit_id,
         500,
         error_code="INVOKE_FAILED",
-        error_message="Microsoft request failed"
+        error_message="Microsoft request failed",
     )
 
     assert failed.status == "failed"
@@ -89,3 +90,37 @@ async def test_audit_query_filters(session, filter_name: str, filter_value: str)
     events = await list_audit_events(microsoft_repository(session), **{filter_name: filter_value})
 
     assert [event.audit_id for event in events] == [matching.audit_id]
+
+
+@pytest.mark.asyncio
+async def test_audit_query_returns_confirmation_required_and_success_events(session) -> None:
+    confirmation = await _create_event(
+        session,
+        operation="calendar.create_event",
+        status="confirmation_required",
+        context={
+            "confirmation_id": "mconf_audit_1",
+            "access_token": "audit-access-token",
+            "refresh_token": "audit-refresh-token",
+            "connector_api_key": "audit-api-key",
+            "client_secret": "audit-client-secret",
+            "note": "Bearer audit-bearer-token",
+        },
+    )
+    success = await _create_event(session, operation="calendar.create_event", status="success")
+
+    events = await list_audit_events(microsoft_repository(session), operation="calendar.create_event")
+    confirmation_events = await list_audit_events(
+        microsoft_repository(session), operation="calendar.create_event", status="confirmation_required"
+    )
+    success_events = await list_audit_events(
+        microsoft_repository(session), operation="calendar.create_event", status="success"
+    )
+
+    assert {event.audit_id for event in events} == {confirmation.audit_id, success.audit_id}
+    assert [event.audit_id for event in confirmation_events] == [confirmation.audit_id]
+    assert [event.audit_id for event in success_events] == [success.audit_id]
+    assert confirmation_events[0].context == {
+        "confirmation_id": "mconf_audit_1",
+        "note": "Bearer [REDACTED]",
+    }
