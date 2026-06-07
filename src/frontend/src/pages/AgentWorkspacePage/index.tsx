@@ -86,6 +86,7 @@ import { workspaceDarkTheme, workspaceLightTheme } from "./theme";
 import type {
   AgentWorkspaceRun,
   RunFilter,
+  TraceTab,
   WorkspaceSessionGroup,
   WorkspaceSidebarSessionItem,
   WorkspaceTab,
@@ -915,6 +916,9 @@ export default function AgentWorkspacePage() {
   const isDark = useDarkStore((state) => state.dark);
   const theme = isDark ? workspaceDarkTheme : workspaceLightTheme;
   const [activeTab, setActiveTab] = useState<WorkspaceTab>("overview");
+  const [traceConsoleTab, setTraceConsoleTab] =
+    useState<TraceTab>("timeline");
+  const [traceCollapsed, setTraceCollapsed] = useState(false);
   const [selectedSessionId, setSelectedSessionId] = useState<string>();
   const [selectedRunId, setSelectedRunId] = useState<string>();
   const [isRunMenuOpen, setIsRunMenuOpen] = useState(false);
@@ -3280,6 +3284,10 @@ export default function AgentWorkspacePage() {
               emptySessionAgentName={selectedSession?.agentName}
               activeTab={activeTab}
               onTabChange={setActiveTab}
+              traceConsoleTab={traceConsoleTab}
+              onTraceConsoleTabChange={setTraceConsoleTab}
+              traceCollapsed={traceCollapsed}
+              onTraceCollapsedChange={setTraceCollapsed}
               traceHeight={traceHeight}
               onTraceHeightChange={setTraceHeight}
               isSubmittingPrompt={isSubmittingWorkspacePrompt}
