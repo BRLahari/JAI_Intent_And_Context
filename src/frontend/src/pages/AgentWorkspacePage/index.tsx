@@ -1015,6 +1015,17 @@ export default function AgentWorkspacePage() {
     { runId: selectedRunId, limit: 50, order_by: "timestamp" },
     { enabled: !!selectedRunId, retry: false },
   );
+  const mainTraceEnabled = !!selectedRunId && activeTab === "trace";
+  const mainGuardrailsEnabled = !!selectedRunId && activeTab === "guardrails";
+  const mainOpsEnabled = !!selectedRunId && activeTab === "ops";
+  const consoleTraceEnabled =
+    !!selectedRunId &&
+    !traceCollapsed &&
+    ["timeline", "raw", "retries"].includes(traceConsoleTab);
+  const consoleGuardrailsEnabled =
+    !!selectedRunId && !traceCollapsed && traceConsoleTab === "guardrails";
+  const consoleOpsEnabled =
+    !!selectedRunId && !traceCollapsed && traceConsoleTab === "retries";
   const {
     data: workspaceRunGuardrails,
     isLoading: isWorkspaceRunGuardrailsLoading,
@@ -1023,7 +1034,7 @@ export default function AgentWorkspacePage() {
     refetch: refetchWorkspaceRunGuardrails,
   } = useGetWorkspaceRunGuardrails(
     { runId: selectedRunId, activeTab },
-    { enabled: !!selectedRunId, retry: false },
+    { enabled: mainGuardrailsEnabled, retry: false },
   );
   const {
     data: workspaceRunEvidence,
@@ -1043,7 +1054,7 @@ export default function AgentWorkspacePage() {
     refetch: refetchWorkspaceRunTraceSummary,
   } = useGetWorkspaceRunTraceSummary(
     { runId: selectedRunId, activeTab },
-    { enabled: !!selectedRunId && activeTab === "trace", retry: false },
+    { enabled: mainTraceEnabled, retry: false },
   );
   const {
     data: workspaceRunTrace,
@@ -1053,7 +1064,7 @@ export default function AgentWorkspacePage() {
     refetch: refetchWorkspaceRunTrace,
   } = useGetWorkspaceRunTrace(
     { runId: selectedRunId, activeTab },
-    { enabled: !!selectedRunId && activeTab === "trace", retry: false },
+    { enabled: mainTraceEnabled, retry: false },
   );
   const {
     data: workspaceRunMemory,
@@ -1073,7 +1084,24 @@ export default function AgentWorkspacePage() {
     refetch: refetchWorkspaceRunOps,
   } = useGetWorkspaceRunOps(
     { runId: selectedRunId, activeTab },
-    { enabled: !!selectedRunId, retry: false },
+    { enabled: mainOpsEnabled, retry: false },
+  );
+  const { data: consoleWorkspaceRunTraceSummary } =
+    useGetWorkspaceRunTraceSummary(
+      { runId: selectedRunId, activeTab },
+      { enabled: consoleTraceEnabled, retry: false },
+    );
+  const { data: consoleWorkspaceRunTrace } = useGetWorkspaceRunTrace(
+    { runId: selectedRunId, activeTab },
+    { enabled: consoleTraceEnabled, retry: false },
+  );
+  const { data: consoleWorkspaceRunGuardrails } = useGetWorkspaceRunGuardrails(
+    { runId: selectedRunId, activeTab },
+    { enabled: consoleGuardrailsEnabled, retry: false },
+  );
+  const { data: consoleWorkspaceRunOps } = useGetWorkspaceRunOps(
+    { runId: selectedRunId, activeTab },
+    { enabled: consoleOpsEnabled, retry: false },
   );
   const requestRef = useRef(0);
 
@@ -1672,6 +1700,93 @@ export default function AgentWorkspacePage() {
     selectedSession,
   );
   const workspaceRunForChrome = selectedWorkspaceRun ?? workspaceRunShell;
+  const traceConsoleRun = useMemo<AgentWorkspaceRun>(() => {
+    const baseTraceConsoleRun = selectedWorkspaceRun ?? workspaceRunForChrome;
+    const consoleRawTraceEvents = consoleWorkspaceRunTrace?.rawEvents ?? [];
+
+    // Center main-tab data and bottom debug-drawer data are intentionally separated.
+    return {
+      ...baseTraceConsoleRun,
+      trace: consoleWorkspaceRunTrace
+        ? {
+            ...baseTraceConsoleRun.trace,
+            axisLabels: (consoleWorkspaceRunTraceSummary?.timeline ?? [])
+              .map((item) => asString(item.time ?? item.timestamp, ""))
+              .filter(Boolean),
+            lanes: consoleWorkspaceRunTrace.lanes.map((lane, index) => ({
+              id: asString(lane.id, `trace-lane-${index}`),
+              label: asString(lane.label, "Trace"),
+            })),
+            segments: consoleWorkspaceRunTrace.segments.map(
+              (segment: WorkspaceTraceSegment, index) => ({
+                id: asString(segment.id, `trace-segment-${index}`),
+                left: asNumber(segment.left),
+                top: asNumber(segment.top),
+                width: asNumber(segment.width),
+                height: asNumber(segment.height),
+                tone: asTraceSegmentTone(segment.tone),
+              }),
+            ),
+          }
+        : baseTraceConsoleRun.trace,
+      traceEvents: consoleRawTraceEvents.length
+        ? consoleRawTraceEvents.map(mapWorkspaceTraceEvent)
+        : baseTraceConsoleRun.traceEvents,
+      guardrails: consoleWorkspaceRunGuardrails
+        ? {
+            passed: asNumber(
+              asRecord(consoleWorkspaceRunGuardrails.summary).passed,
+            ),
+            total: asNumber(
+              asRecord(consoleWorkspaceRunGuardrails.summary).total,
+              consoleWorkspaceRunGuardrails.checks.length,
+            ),
+            status: asGuardrailsStatus(
+              asRecord(consoleWorkspaceRunGuardrails.summary).status,
+            ),
+          }
+        : baseTraceConsoleRun.guardrails,
+      guardrailChecks: consoleWorkspaceRunGuardrails
+        ? consoleWorkspaceRunGuardrails.checks.map((check, index) => ({
+            id: asString(check.id, `guardrail-check-${index}`),
+            name: asString(check.name, "Guardrail check"),
+            status:
+              check.status === "warn" ||
+              check.status === "warning" ||
+              check.status === "failed"
+                ? check.status
+                : "pass",
+            detail: asString(check.detail, "—"),
+          }))
+        : baseTraceConsoleRun.guardrailChecks,
+      guardrailEvents: consoleWorkspaceRunGuardrails
+        ? consoleWorkspaceRunGuardrails.events.map((event, index) => ({
+            id: asString(event.id, `guardrail-event-${index}`),
+            timestamp: asString(event.createdAt ?? event.timestamp, "—"),
+            checkId: asString(event.checkId, "—"),
+            status: asGuardrailsStatus(event.status),
+            message: asString(event.message, "Guardrail event"),
+          }))
+        : baseTraceConsoleRun.guardrailEvents,
+      latencySamples: consoleWorkspaceRunOps
+        ? consoleWorkspaceRunOps.latencySamples.map(
+            (sample: WorkspaceLatencySample, index) => ({
+              timestamp: asString(sample.timestamp, `sample-${index}`),
+              p50Ms: asNumber(sample.p50Ms),
+              p95Ms: asNumber(sample.p95Ms),
+            }),
+          )
+        : baseTraceConsoleRun.latencySamples,
+    };
+  }, [
+    consoleWorkspaceRunGuardrails,
+    consoleWorkspaceRunOps,
+    consoleWorkspaceRunTrace,
+    consoleWorkspaceRunTraceSummary,
+    selectedWorkspaceRun,
+    workspaceRunForChrome,
+  ]);
+
   const mainPanelData = {
     messages: {
       data: workspaceRunMessages?.items ?? [],
@@ -1696,7 +1811,7 @@ export default function AgentWorkspacePage() {
             guardrailEvents: workspaceRunGuardrails.events,
           }
         : undefined,
-      loading: !!selectedRunId && isWorkspaceRunGuardrailsLoading,
+      loading: mainGuardrailsEnabled && isWorkspaceRunGuardrailsLoading,
       error: asError(workspaceRunGuardrailsError),
       retry: () => void refetchWorkspaceRunGuardrails(),
     },
@@ -1780,7 +1895,7 @@ export default function AgentWorkspacePage() {
           }
         : undefined,
       loading:
-        !!selectedRunId &&
+        mainTraceEnabled &&
         (isWorkspaceRunTraceLoading || isWorkspaceRunTraceSummaryLoading),
       error: asError(workspaceRunTraceError ?? workspaceRunTraceSummaryError),
       retry: () => {
@@ -1838,7 +1953,7 @@ export default function AgentWorkspacePage() {
             ),
           }
         : undefined,
-      loading: !!selectedRunId && isWorkspaceRunOpsLoading,
+      loading: mainOpsEnabled && isWorkspaceRunOpsLoading,
       error: asError(workspaceRunOpsError),
       retry: () => void refetchWorkspaceRunOps(),
     },
@@ -3249,6 +3364,7 @@ export default function AgentWorkspacePage() {
           >
             <RunMainPanel
               run={selectedWorkspaceRun}
+              traceConsoleRun={traceConsoleRun}
               flowId={id}
               runId={selectedRunIdForPrompt}
               agentName={selectedAgentNameForPrompt}
