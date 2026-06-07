@@ -1155,7 +1155,7 @@ export default function AgentWorkspacePage() {
   const consoleTraceEnabled =
     !!selectedRunId &&
     !traceCollapsed &&
-    ["timeline", "retries"].includes(traceConsoleTab);
+    ["timeline", "raw", "retries"].includes(traceConsoleTab);
   const consoleRawEventsEnabled =
     !!selectedRunId && !traceCollapsed && traceConsoleTab === "raw";
   const consoleGuardrailsEnabled =
