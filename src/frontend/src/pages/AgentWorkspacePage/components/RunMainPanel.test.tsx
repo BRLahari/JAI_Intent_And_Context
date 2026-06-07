@@ -281,6 +281,61 @@ describe("RunMainPanel", () => {
     },
   );
 
+  it("keeps bottom raw events state independent from the main trace panel retry state", () => {
+    const onRetryTrace = jest.fn();
+    const onRetryBottomRawEvents = jest.fn();
+
+    const { rerender } = render(
+      <RunMainPanel
+        run={MOCK_AGENT_WORKSPACE_RUN}
+        theme={workspaceDarkTheme}
+        activeTab="overview"
+        traceConsoleTab="raw"
+        traceError={new Error("Main trace API failed")}
+        onRetryTrace={onRetryTrace}
+      />,
+    );
+
+    expect(screen.queryByText("Main trace API failed")).not.toBeInTheDocument();
+    expect(screen.getByText("Execution plan finalized")).toBeInTheDocument();
+
+    rerender(
+      <RunMainPanel
+        run={MOCK_AGENT_WORKSPACE_RUN}
+        theme={workspaceDarkTheme}
+        activeTab="overview"
+        traceConsoleTab="raw"
+        bottomRawEventsError={new Error("Bottom raw events API failed")}
+        onRetryBottomRawEvents={onRetryBottomRawEvents}
+        traceError={new Error("Main trace API failed")}
+        onRetryTrace={onRetryTrace}
+      />,
+    );
+
+    expect(
+      screen.getByText("Bottom raw events API failed"),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Main trace API failed")).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(onRetryBottomRawEvents).toHaveBeenCalledTimes(1);
+    expect(onRetryTrace).not.toHaveBeenCalled();
+  });
+
+  it("forwards bottom raw events loading state to the raw trace console tab", () => {
+    render(
+      <RunMainPanel
+        run={{ ...MOCK_AGENT_WORKSPACE_RUN, traceEvents: [] }}
+        theme={workspaceDarkTheme}
+        traceConsoleTab="raw"
+        bottomRawEventsLoading
+      />,
+    );
+
+    expect(screen.getByTestId("trace-raw-events-loading")).toBeInTheDocument();
+    expect(screen.getByText("Loading raw events...")).toBeInTheDocument();
+  });
+
   it("passes selected-run loading state to the composer send gate", () => {
     const onSubmitPrompt = jest.fn();
 

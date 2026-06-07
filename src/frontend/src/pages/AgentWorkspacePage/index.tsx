@@ -1764,11 +1764,6 @@ export default function AgentWorkspacePage() {
           ? selectedTraceEvents
           : workspaceRunForChrome.traceEvents;
 
-    void isConsoleWorkspaceRunEventsLoading;
-    void isConsoleWorkspaceRunEventsFetching;
-    void consoleWorkspaceRunEventsError;
-    void refetchConsoleWorkspaceRunEvents;
-
     // Keep center main-tab data separate from the bottom debug drawer display model.
     return {
       ...baseTraceConsoleRun,
@@ -1843,14 +1838,11 @@ export default function AgentWorkspacePage() {
     };
   }, [
     consoleWorkspaceRunEvents,
-    consoleWorkspaceRunEventsError,
     consoleWorkspaceRunGuardrails,
     consoleWorkspaceRunOps,
     consoleWorkspaceRunTrace,
     consoleWorkspaceRunTraceSummary,
-    isConsoleWorkspaceRunEventsFetching,
-    isConsoleWorkspaceRunEventsLoading,
-    refetchConsoleWorkspaceRunEvents,
+    selectedRunId,
     selectedWorkspaceRun,
     workspaceRunForChrome,
   ]);
@@ -3454,6 +3446,14 @@ export default function AgentWorkspacePage() {
               isLoadingTrace={mainPanelData.trace.loading}
               traceError={mainPanelData.trace.error}
               onRetryTrace={mainPanelData.trace.retry}
+              bottomRawEventsLoading={
+                isConsoleWorkspaceRunEventsLoading ||
+                isConsoleWorkspaceRunEventsFetching
+              }
+              bottomRawEventsError={asError(consoleWorkspaceRunEventsError)}
+              onRetryBottomRawEvents={() =>
+                void refetchConsoleWorkspaceRunEvents()
+              }
               memoryData={mainPanelData.memory.data}
               isLoadingMemory={mainPanelData.memory.loading}
               memoryError={mainPanelData.memory.error}
