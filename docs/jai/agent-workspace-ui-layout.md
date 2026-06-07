@@ -235,6 +235,11 @@ Deleting Default Session keeps the stable Default Session row locally in both mo
 - `mainPanelData` remains the center-tab data model and must not be replaced by, derived from, or aliased to `traceConsoleRun`. Main center Trace and Ops panels remain backed by `mainPanelData`, even though the bottom Retries console also reads trace-domain retry groups and ops-domain latency samples.
 - Review validation on 2026-06-07 confirmed the focused Agent Workspace page and workspace query hook tests cover caller-owned query enabling for main tabs, bottom-console tabs, and collapsed-console disabled states.
 
+#### TraceConsoleBar Confluence sync status
+- The final normalized frontend contract for TraceConsoleBar is maintained in this repository at `docs/jai/agent-workspace-ui-layout.md`.
+- As of 2026-06-07, the local contract is semantically aligned with the intended Confluence body for these TraceConsoleBar points: parent-owned `traceConsoleTab`, page-visible `traceCollapsed`, console-specific query enabling, `traceConsoleRun` as a merge-only bottom-console display model, Raw events / Guardrails / Retries latency source priorities, and stream invariants that preserve console tab, collapsed state, and persisted height.
+- If the Confluence connector cannot update the page body directly, the PR description must record that the Confluence footer comment was added, that the body still needs maintainer synchronization, and that this repository document is the final normalized frontend contract location.
+
 ### Agent Workspace run stream state ownership
 - `AgentWorkspacePage` is the state owner for workspace run selection and layout state. It owns the active `runId`, the selected sidebar session, `workspaceRunsById`, `activeTab`, `traceConsoleTab`, `traceCollapsed`, sidebar width, inspector width, trace console height, and the stream reducer integration that consumes run SSE events.
 - `AgentWorkspacePage` keeps `activeTab` controlled and passes the same `activeTab`/`onTabChange` pair into `RunMainPanel` and `RunInspectorPanel`. Stream events must not take ownership of, reset, or infer the active main/inspector tab.
