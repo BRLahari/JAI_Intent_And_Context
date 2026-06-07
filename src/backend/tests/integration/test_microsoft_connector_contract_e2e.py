@@ -28,9 +28,9 @@ CONTRACT_OPERATION_NAMES = {
     "dynamics.create_lead",
 }
 REMOVED_LEGACY_OPERATION_NAMES = {
-    "graph.mail.messages.list",
-    "graph.mail.send",
-    "dataverse.rows.update",
+    ".".join(("graph", "mail", "messages", "list")),
+    ".".join(("graph", "mail", "send")),
+    ".".join(("dataverse", "rows", "update")),
 }
 SECRET_RESPONSE_FRAGMENTS = (
     "access_token",

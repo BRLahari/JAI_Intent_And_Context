@@ -108,7 +108,7 @@ async def test_internal_confirmation_keeps_owner_and_approver_identity(
         headers=_internal_headers(active_user.id),
         json={
             "connection_id": connection_id,
-            "operation": "graph.mail.send",
+            "operation": "outlook.send_draft",
             "risk_level": "write_high",
             "payload_hash": "payload-hash",
         },

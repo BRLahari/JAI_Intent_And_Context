@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import hashlib
 import json
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
@@ -18,6 +17,8 @@ from lfx.components.microsoft.connector_service.adapters import (
 )
 from lfx.components.microsoft.connector_service.invoke import invoke_microsoft_operation
 from lfx.components.microsoft.connector_service.oauth import configure_repository_factory, reset_repository_factory
+from lfx.components.microsoft.connector_service.payload_hash import compute_invoke_payload_hash
+from lfx.components.microsoft.connector_service.registry import get_operation_spec
 
 
 class FakeRepository:
@@ -103,21 +104,39 @@ def reset_injections(monkeypatch: pytest.MonkeyPatch):
     reset_adapter_registry()
 
 
+def _invoke_request(
+    operation: str,
+    *,
+    connection_id: str = "conn-1",
+    payload: dict[str, Any] | None = None,
+    confirmation: dict[str, str] | None = None,
+) -> MicrosoftInvokeRequest:
+    spec = get_operation_spec(operation)
+    return MicrosoftInvokeRequest(
+        operation=operation,
+        connection_id=connection_id,
+        service=spec.service,
+        application=spec.application,
+        api_family=spec.api_family,
+        risk_level=spec.risk_level,
+        required_scopes=list(spec.required_scopes),
+        payload=payload or {},
+        confirmation=confirmation,
+    )
+
+
 def payload_hash(payload: dict[str, Any]) -> str:
-    serialized = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
-    return hashlib.sha256(serialized.encode()).hexdigest()
+    return compute_invoke_payload_hash(body=payload)
 
 
 async def test_invoke_executes_registered_adapter_and_updates_started_audit() -> None:
     repository = FakeRepository(scopes=["Mail.Read"])
     configure_repository_factory(lambda: repository)  # type: ignore[arg-type]
     registry = MicrosoftAdapterRegistry()
-    registry.register("graph.mail.messages.list", ResultAdapter())
+    registry.register("outlook.search_emails", ResultAdapter())
     configure_adapter_registry(registry)
 
-    response = await invoke_microsoft_operation(
-        MicrosoftInvokeRequest(operation="graph.mail.messages.list", connection_id="conn-1", payload={"top": 10})
-    )
+    response = await invoke_microsoft_operation(_invoke_request("outlook.search_emails", payload={"top": 10}))
 
     assert response.success is True
     assert response.audit_id == "audit-1"
@@ -130,9 +149,7 @@ async def test_invoke_creates_sanitized_pending_confirmation_for_write_high() ->
     configure_repository_factory(lambda: repository)  # type: ignore[arg-type]
     payload = {"subject": "hello", "access_token": "must-not-leak", "nested": {"refresh-token": "secret"}}
 
-    response = await invoke_microsoft_operation(
-        MicrosoftInvokeRequest(operation="graph.mail.send", connection_id="conn-1", payload=payload)
-    )
+    response = await invoke_microsoft_operation(_invoke_request("outlook.send_draft", payload=payload))
 
     assert response.success is False
     assert response.error is not None
@@ -149,23 +166,22 @@ async def test_invoke_consumes_valid_approved_confirmation_before_execution() ->
     repository = FakeRepository(scopes=["Mail.Send"])
     configure_repository_factory(lambda: repository)  # type: ignore[arg-type]
     registry = MicrosoftAdapterRegistry()
-    registry.register("graph.mail.send", ResultAdapter())
+    registry.register("outlook.send_draft", ResultAdapter())
     configure_adapter_registry(registry)
     payload = {"subject": "hello"}
     expected_hash = payload_hash(payload)
     repository.confirmations["conf-approved"] = SimpleNamespace(
         confirmation_id="conf-approved",
         connection_id="conn-1",
-        operation="graph.mail.send",
+        operation="outlook.send_draft",
         payload_hash=expected_hash,
         status=ConfirmationStatus.APPROVED.value,
         expires_at=datetime.now(UTC) + timedelta(minutes=5),
     )
 
     response = await invoke_microsoft_operation(
-        MicrosoftInvokeRequest(
-            operation="graph.mail.send",
-            connection_id="conn-1",
+        _invoke_request(
+            "outlook.send_draft",
             payload=payload,
             confirmation={"confirmation_id": "conf-approved", "payload_hash": expected_hash},
         )
@@ -181,9 +197,7 @@ async def test_invoke_blocks_destructive_operation_even_with_confirmation_when_p
     configure_repository_factory(lambda: repository)  # type: ignore[arg-type]
     payload = {"event_id": "event-1"}
 
-    response = await invoke_microsoft_operation(
-        MicrosoftInvokeRequest(operation="graph.calendar.events.delete", connection_id="conn-1", payload=payload)
-    )
+    response = await invoke_microsoft_operation(_invoke_request("calendar.cancel_event", payload=payload))
 
     assert response.success is False
     assert response.error is not None
@@ -204,9 +218,7 @@ async def test_invoke_uses_mock_factory_fallback_without_access_token(monkeypatc
         "lfx.components.microsoft.connector_service.invoke.get_adapter", lambda *_args, **_kwargs: adapter
     )
 
-    response = await invoke_microsoft_operation(
-        MicrosoftInvokeRequest(operation="graph.mail.messages.list", connection_id="conn-1")
-    )
+    response = await invoke_microsoft_operation(_invoke_request("outlook.search_emails"))
 
     assert response.success is True
     assert adapter.access_token == ""
@@ -239,9 +251,7 @@ async def test_invoke_live_factory_refreshes_token_after_audit_and_redacts_it(
         "lfx.components.microsoft.connector_service.invoke.get_adapter", lambda *_args, **_kwargs: adapter
     )
 
-    response = await invoke_microsoft_operation(
-        MicrosoftInvokeRequest(operation="graph.mail.messages.list", connection_id="conn-1")
-    )
+    response = await invoke_microsoft_operation(_invoke_request("outlook.search_emails"))
 
     assert adapter.access_token == access_token
     assert access_token not in response.model_dump_json()
@@ -253,12 +263,10 @@ async def test_invoke_maps_injected_rate_limit_error_and_marks_audit_failed() ->
     repository = FakeRepository(scopes=["Mail.Read"])
     configure_repository_factory(lambda: repository)  # type: ignore[arg-type]
     registry = MicrosoftAdapterRegistry()
-    registry.register("graph.mail.messages.list", RateLimitedAdapter())
+    registry.register("outlook.search_emails", RateLimitedAdapter())
     configure_adapter_registry(registry)
 
-    limited_response = await invoke_microsoft_operation(
-        MicrosoftInvokeRequest(operation="graph.mail.messages.list", connection_id="conn-1")
-    )
+    limited_response = await invoke_microsoft_operation(_invoke_request("outlook.search_emails"))
 
     assert limited_response.error is not None
     assert limited_response.error.code == MicrosoftErrorCode.RATE_LIMITED.value
