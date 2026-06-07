@@ -20,9 +20,20 @@ from lfx.components.microsoft._shared.schemas import (
     MicrosoftInvokeResponse,
     MicrosoftOperationMetadata,
 )
+from lfx.components.microsoft.connector_service.audit import (
+    is_sensitive_key,
+    list_audit_events,
+    sanitize_context,
+    sanitize_text,
+)
+from lfx.components.microsoft.connector_service.confirmations import (
+    ConfirmationError,
+    approve_confirmation,
+    create_confirmation,
+    get_confirmation,
+)
 from lfx.components.microsoft.connector_service.connections import (
     complete_oauth_callback,
-    configure_repository_factory,
     create_connection,
     get_connection_status,
     reset_repository_factory,
@@ -30,10 +41,6 @@ from lfx.components.microsoft.connector_service.connections import (
 )
 from lfx.components.microsoft.connector_service.invoke import invoke_microsoft_operation
 from lfx.components.microsoft.connector_service.registry import list_operation_specs
-from lfx.components.microsoft.connector_service.repositories import (
-    MicrosoftConnectorRepository,
-    MicrosoftConnectorRepositoryModels,
-)
 from lfx.components.microsoft.connector_service.security import (
     extract_connector_headers,
     verify_internal_api_key,
@@ -41,39 +48,17 @@ from lfx.components.microsoft.connector_service.security import (
 )
 from lfx.components.microsoft.connector_service.settings import MicrosoftConnectorSettings
 from pydantic import Field, ValidationError
-from sqlmodel import select
 
 from langflow.api.utils import CurrentActiveUser, DbSession
-from langflow.services.auth.microsoft_token_crypto import install_microsoft_refresh_token_crypto
-from langflow.services.database.models.microsoft_connector.model import (
-    MicrosoftAuditLog,
-    MicrosoftConfirmation,
-    MicrosoftConnection,
-    MicrosoftTokenRecord,
+from langflow.api.v1.microsoft_dependencies import (
+    actor_user_id,
+    configure_microsoft_repository,
+    microsoft_repository,
+    require_connection_owner,
 )
-from langflow.services.microsoft_connector.connector_service.audit import (
-    is_sensitive_key,
-    list_audit_events,
-    sanitize_context,
-    sanitize_text,
-)
-from langflow.services.microsoft_connector.connector_service.confirmations import (
-    ConfirmationError,
-    approve_confirmation,
-    create_confirmation,
-    get_confirmation,
-)
-
-install_microsoft_refresh_token_crypto()
+from langflow.services.database.models.microsoft_connector.model import MicrosoftAuditLog, MicrosoftConfirmation
 
 router = APIRouter(prefix="/microsoft", tags=["Microsoft Connector"])
-
-MICROSOFT_REPOSITORY_MODELS = MicrosoftConnectorRepositoryModels(
-    connection=MicrosoftConnection,
-    token_record=MicrosoftTokenRecord,
-    confirmation=MicrosoftConfirmation,
-    audit_log=MicrosoftAuditLog,
-)
 
 _CONFIRMATION_CODE_CONTRACTS = {
     "CONFIRMATION_EXPIRED": ("The confirmation has expired.", status.HTTP_409_CONFLICT),
@@ -253,8 +238,8 @@ async def invoke_microsoft_connector_operation(
         invoke_request = MicrosoftInvokeRequest.model_validate(payload)
         invoke_request = _merge_connector_header_context(invoke_request, extract_connector_headers(request))
         _ensure_connector_enabled()
-        await _require_connection_owner(invoke_request.connection_id, session, user_id)
-        _configure_repository(session)
+        await require_connection_owner_or_route(invoke_request.connection_id, session, user_id)
+        configure_microsoft_repository(session)
         try:
             response = await invoke_microsoft_operation(invoke_request)
         finally:
@@ -304,7 +289,7 @@ async def create_microsoft_connection(
     current_user: CurrentActiveUser,
 ) -> MicrosoftConnectionResponse:
     _ensure_connector_enabled()
-    _configure_repository(session)
+    configure_microsoft_repository(session)
     try:
         response = await create_connection(current_user, payload)
     except MicrosoftConnectorError as exc:
@@ -321,7 +306,7 @@ async def complete_microsoft_oauth_callback(
     state: Annotated[str, Query(min_length=1)],
 ) -> MicrosoftConnectionResponse:
     _ensure_connector_enabled()
-    _configure_repository(session)
+    configure_microsoft_repository(session)
     try:
         response = await complete_oauth_callback(code, state)
     except MicrosoftConnectorError as exc:
@@ -338,7 +323,7 @@ async def get_microsoft_connection(
     current_user: CurrentActiveUser,
 ) -> MicrosoftConnectionResponse:
     _ensure_connector_enabled()
-    _configure_repository(session)
+    configure_microsoft_repository(session)
     try:
         response = await get_connection_status(connection_id, current_user)
     except MicrosoftConnectorError as exc:
@@ -370,16 +355,16 @@ async def create_microsoft_confirmation(
     current_user: CurrentActiveUser,
 ) -> MicrosoftConfirmationResponse:
     _ensure_connector_enabled()
-    await _require_connection_owner(payload.connection_id, session, current_user)
+    await require_connection_owner_or_route(payload.connection_id, session, current_user)
     try:
         confirmation = await create_confirmation(
+            microsoft_repository(session),
             payload.connection_id,
             payload.operation,
             payload.risk_level,
             payload.payload_hash,
             payload.preview,
             payload.context,
-            session=session,
         )
     except ConfirmationError as exc:
         raise _http_error_from_confirmation_error(exc) from exc
@@ -397,7 +382,9 @@ async def approve_microsoft_confirmation(
     del payload
     confirmation = await _get_owned_confirmation(confirmation_id, session, current_user)
     try:
-        approved = await approve_confirmation(confirmation.confirmation_id, current_user=current_user, session=session)
+        approved = await approve_confirmation(
+            microsoft_repository(session), confirmation.confirmation_id, current_user=current_user
+        )
     except ConfirmationError as exc:
         raise _http_error_from_confirmation_error(exc) from exc
     return _confirmation_response(approved)
@@ -429,15 +416,15 @@ async def get_microsoft_audit_events(
     _ensure_connector_enabled()
     try:
         events = await list_audit_events(
+            microsoft_repository(session),
             connection_id=connection_id,
-            user_id=_actor_user_id(current_user),
+            user_id=actor_user_id(current_user),
             operation=operation,
             application=application,
             status=audit_status,
             limit=limit,
             cursor=cursor,
             offset=offset,
-            session=session,
         )
     except ValueError as exc:
         raise HTTPException(
@@ -458,16 +445,16 @@ async def create_internal_microsoft_confirmation(
     session: DbSession,
 ) -> MicrosoftConfirmationResponse:
     user_id = verify_internal_user_request(request)
-    await _require_connection_owner(payload.connection_id, session, user_id)
+    await require_connection_owner_or_route(payload.connection_id, session, user_id)
     try:
         confirmation = await create_confirmation(
+            microsoft_repository(session),
             payload.connection_id,
             payload.operation,
             payload.risk_level,
             payload.payload_hash,
             payload.preview,
             payload.context,
-            session=session,
         )
     except ConfirmationError as exc:
         raise _http_error_from_confirmation_error(exc) from exc
@@ -484,7 +471,7 @@ async def approve_internal_microsoft_confirmation(
     confirmation = await _get_owned_confirmation(confirmation_id, session, user_id)
     try:
         approved = await approve_confirmation(
-            confirmation.confirmation_id, current_user={"user_id": user_id}, session=session
+            microsoft_repository(session), confirmation.confirmation_id, current_user={"user_id": user_id}
         )
     except ConfirmationError as exc:
         raise _http_error_from_confirmation_error(exc) from exc
@@ -506,6 +493,7 @@ async def get_internal_microsoft_audit_events(
     user_id = verify_internal_user_request(request)
     try:
         events = await list_audit_events(
+            microsoft_repository(session),
             connection_id=connection_id,
             user_id=UUID(user_id),
             operation=operation,
@@ -514,7 +502,6 @@ async def get_internal_microsoft_audit_events(
             limit=limit,
             cursor=cursor,
             offset=offset,
-            session=session,
         )
     except ValueError as exc:
         raise HTTPException(
@@ -531,7 +518,7 @@ async def delete_microsoft_connection(
     current_user: CurrentActiveUser,
 ) -> MicrosoftConnectionResponse:
     _ensure_connector_enabled()
-    _configure_repository(session)
+    configure_microsoft_repository(session)
     try:
         response = await revoke_connection(connection_id, current_user)
     except MicrosoftConnectorError as exc:
@@ -673,40 +660,11 @@ def _http_error_from_confirmation_error(exc: ConfirmationError) -> HTTPException
     )
 
 
-class MicrosoftBackendConnectorRepository(MicrosoftConnectorRepository):
-    """Backend repository adapter that preserves SQLModel UUID column types."""
-
-    async def create_connection(self, **kwargs: Any) -> Any:
-        kwargs["user_id"] = _coerce_uuid(kwargs["user_id"])
-        return await super().create_connection(**kwargs)
-
-    async def create_audit_log(self, **kwargs: Any) -> Any:
-        kwargs["user_id"] = _coerce_uuid(kwargs["user_id"])
-        return await super().create_audit_log(**kwargs)
-
-
-def _configure_repository(session: Any) -> None:
-    configure_repository_factory(
-        lambda: MicrosoftBackendConnectorRepository(session, models=MICROSOFT_REPOSITORY_MODELS)
-    )
-
-
-def _coerce_uuid(value: Any) -> UUID:
-    if isinstance(value, UUID):
-        return value
-    return UUID(str(value))
-
-
-def _actor_user_id(actor: Any) -> UUID:
-    value = actor.get("user_id") if isinstance(actor, dict) else getattr(actor, "id", actor)
-    return UUID(str(value))
-
-
 async def _get_owned_connection_response(connection_id: str, session: Any, actor: Any) -> MicrosoftConnectionResponse:
     _ensure_connector_enabled()
-    _configure_repository(session)
+    configure_microsoft_repository(session)
     try:
-        response = await get_connection_status(connection_id, {"user_id": str(_actor_user_id(actor))})
+        response = await get_connection_status(connection_id, {"user_id": str(actor_user_id(actor))})
     except MicrosoftConnectorError as exc:
         raise _http_error_from_microsoft_error(exc) from exc
     finally:
@@ -714,35 +672,19 @@ async def _get_owned_connection_response(connection_id: str, session: Any, actor
     return MicrosoftConnectionResponse.model_validate(_sanitize_response(response))
 
 
-async def _require_connection_owner(connection_id: str, session: Any, actor: Any) -> None:
-    user_id = _actor_user_id(actor)
-    connection = (
-        await session.exec(select(MicrosoftConnection).where(MicrosoftConnection.connection_id == connection_id))
-    ).first()
-    if connection is None:
-        raise _http_error_from_microsoft_error(
-            MicrosoftConnectorError(
-                code=MicrosoftErrorCode.CONNECTION_NOT_FOUND,
-                message="Microsoft connection was not found.",
-                details={"connection_id": connection_id},
-            )
-        )
-    if connection.user_id != user_id:
-        raise _http_error_from_microsoft_error(
-            MicrosoftConnectorError(
-                code=MicrosoftErrorCode.OPERATION_NOT_ALLOWED,
-                message="Microsoft connection belongs to a different user.",
-                details={"connection_id": connection_id},
-            )
-        )
+async def require_connection_owner_or_route(connection_id: str, session: Any, actor: Any) -> None:
+    try:
+        await require_connection_owner(connection_id, session, actor)
+    except MicrosoftConnectorError as exc:
+        raise _http_error_from_microsoft_error(exc) from exc
 
 
 async def _get_owned_confirmation(confirmation_id: str, session: Any, actor: Any) -> MicrosoftConfirmation:
-    confirmation = await get_confirmation(confirmation_id, session=session)
+    confirmation = await get_confirmation(microsoft_repository(session), confirmation_id)
     if confirmation is None:
         raise _confirmation_required_error()
     try:
-        await _require_connection_owner(confirmation.connection_id, session, actor)
+        await require_connection_owner_or_route(confirmation.connection_id, session, actor)
     except HTTPException as exc:
         if exc.status_code == status.HTTP_404_NOT_FOUND:
             raise _confirmation_required_error() from exc

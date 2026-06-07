@@ -1,18 +1,13 @@
-# ruff: noqa: TRY003, EM101, EM102
 """Sanitized Microsoft connector operation audit events."""
 
 from __future__ import annotations
 
 import re
 from collections.abc import Mapping
-from typing import Any, cast
-from uuid import UUID, uuid4
+from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import select
-
-from langflow.services.database.models.microsoft_connector.model import MicrosoftAuditLog
-
-from ._database import commit_refresh, execute, use_session
+if TYPE_CHECKING:
+    from lfx.components.microsoft.connector_service.repositories import MicrosoftConnectorRepository
 
 _SECRET_KEY_PARTS = {
     "access_token",
@@ -100,6 +95,7 @@ def _sanitize_value(value: Any) -> Any:
 
 
 async def create_audit_event(
+    repository: MicrosoftConnectorRepository,
     *,
     request_hash: str,
     operation: str,
@@ -115,11 +111,9 @@ async def create_audit_event(
     error_code: str | None = None,
     error_message: str | None = None,
     context: Mapping[str, Any] | None = None,
-    session: Any | None = None,
-) -> MicrosoftAuditLog:
+) -> Any:
     """Persist a sanitized audit event for a Microsoft connector operation."""
-    event = MicrosoftAuditLog(
-        audit_id=f"maudit_{uuid4().hex}",
+    return await repository.create_audit_log(
         request_hash=request_hash,
         operation=operation,
         application=application,
@@ -135,128 +129,91 @@ async def create_audit_event(
         error_message=sanitize_text(error_message),
         context=sanitize_context(context),
     )
-    async with use_session(session) as db:
-        await commit_refresh(db, event)
-    return event
-
-
-async def _get_audit_event(db: Any, audit_id: str, *, lock: bool = False) -> MicrosoftAuditLog | None:
-    model = cast("Any", MicrosoftAuditLog)
-    statement = select(model).where(model.audit_id == audit_id)
-    if lock:
-        statement = statement.with_for_update()
-    result = await execute(db, statement)
-    return result.scalars().first()
 
 
 async def mark_audit_success(
+    repository: MicrosoftConnectorRepository,
     audit_id: str,
     response_status: int | None = None,
     *,
     context: Mapping[str, Any] | None = None,
-    session: Any | None = None,
-) -> MicrosoftAuditLog:
+) -> Any:
     """Mark an audit event successful and merge sanitized result context."""
-    return await _mark_audit_event(
+    return await repository.mark_audit_success(
         audit_id,
-        status="success",
         response_status=response_status,
-        context=context,
-        session=session,
+        context=sanitize_context(context) if context is not None else None,
     )
 
 
 async def mark_audit_failure(
+    repository: MicrosoftConnectorRepository,
     audit_id: str,
     response_status: int | None = None,
     *,
     error_code: str | None = None,
     error_message: str | None = None,
     context: Mapping[str, Any] | None = None,
-    session: Any | None = None,
-) -> MicrosoftAuditLog:
+) -> Any:
     """Mark an audit event failed while ensuring failure details are sanitized."""
-    return await _mark_audit_event(
+    return await repository.mark_audit_failure(
         audit_id,
-        status="failed",
         response_status=response_status,
         error_code=error_code,
-        error_message=error_message,
-        context=context,
-        session=session,
+        error_message=sanitize_text(error_message),
+        context=sanitize_context(context) if context is not None else None,
     )
 
 
-async def _mark_audit_event(
-    audit_id: str,
-    *,
-    status: str,
-    response_status: int | None,
-    error_code: str | None = None,
-    error_message: str | None = None,
-    context: Mapping[str, Any] | None = None,
-    session: Any | None,
-) -> MicrosoftAuditLog:
-    async with use_session(session) as db:
-        event = await _get_audit_event(db, audit_id, lock=True)
-        if event is None:
-            raise ValueError(f"Audit event {audit_id!r} was not found.")
-        event.status = status
-        event.response_status = response_status
-        event.error_code = error_code
-        event.error_message = sanitize_text(error_message)
-        event.context = sanitize_context({**event.context, **(context or {})})
-        await commit_refresh(db, event)
-        return event
-
-
 async def list_audit_events(
+    repository: MicrosoftConnectorRepository,
     *,
     connection_id: str | None = None,
-    user_id: UUID | None = None,
+    user_id: Any | None = None,
     operation: str | None = None,
     application: str | None = None,
     status: str | None = None,
     limit: int = 100,
     cursor: str | None = None,
     offset: int | None = None,
-    session: Any | None = None,
-) -> list[MicrosoftAuditLog]:
-    """List sanitized audit events in newest-first order with cursor or offset pagination."""
+) -> list[Any]:
+    """List sanitized audit events using stable newest-first cursor/offset pagination."""
     if limit < 1 or limit > _MAX_PAGE_SIZE:
-        raise ValueError("limit must be between 1 and 1000.")
-    if cursor is not None and offset is not None:
-        raise ValueError("Use either cursor or offset pagination, not both.")
+        msg = f"limit must be between 1 and {_MAX_PAGE_SIZE}."
+        raise ValueError(msg)
     if offset is not None and offset < 0:
-        raise ValueError("offset must not be negative.")
+        msg = "offset must be greater than or equal to zero."
+        raise ValueError(msg)
 
-    async with use_session(session) as db:
-        model = cast("Any", MicrosoftAuditLog)
-        statement = select(model)
-        columns = model
-        for field, value in (
-            (columns.connection_id, connection_id),
-            (columns.user_id, user_id),
-            (columns.operation, operation),
-            (columns.application, application),
-            (columns.status, status),
-        ):
-            if value is not None:
-                statement = statement.where(field == value)
-        if cursor is not None:
-            cursor_event = await _get_audit_event(db, cursor)
-            if cursor_event is None:
-                raise ValueError(f"Audit cursor {cursor!r} was not found.")
-            statement = statement.where(
-                (columns.created_at < cursor_event.created_at)
-                | ((columns.created_at == cursor_event.created_at) & (columns.id < cursor_event.id))
-            )
-        statement = statement.order_by(columns.created_at.desc(), columns.id.desc()).limit(limit)
-        if offset is not None:
-            statement = statement.offset(offset)
-        result = await execute(db, statement)
-        events = list(result.scalars().all())
-        for event in events:
-            event.context = sanitize_context(event.context)
-            event.error_message = sanitize_text(event.error_message)
-        return events
+    events = await repository.list_audit_logs(
+        connection_id=connection_id,
+        user_id=user_id,
+        operation=operation,
+        application=application,
+        status=status,
+        limit=None,
+    )
+    if cursor is not None:
+        events = _apply_cursor(events, cursor)
+    if offset:
+        events = events[offset:]
+    return events[:limit]
+
+
+def _apply_cursor(events: list[Any], cursor: str) -> list[Any]:
+    for index, event in enumerate(events):
+        if getattr(event, "audit_id", None) == cursor:
+            return events[index + 1 :]
+    return []
+
+
+__all__ = [
+    "create_audit_event",
+    "is_sensitive_key",
+    "list_audit_events",
+    "mark_audit_failure",
+    "mark_audit_success",
+    "normalize_sensitive_key",
+    "sanitize_context",
+    "sanitize_text",
+]

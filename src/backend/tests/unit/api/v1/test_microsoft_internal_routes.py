@@ -4,8 +4,9 @@ from typing import TYPE_CHECKING
 from uuid import uuid4
 
 import pytest
+from langflow.api.v1.microsoft_dependencies import microsoft_repository
 from langflow.services.deps import session_scope
-from langflow.services.microsoft_connector.connector_service.audit import create_audit_event
+from lfx.components.microsoft.connector_service.audit import create_audit_event
 from lfx.components.microsoft.connector_service.security import INTERNAL_API_KEY_HEADER, USER_ID_HEADER
 
 if TYPE_CHECKING:
@@ -137,6 +138,7 @@ async def test_internal_audit_is_scoped_to_asserted_user(
     async with session_scope() as session:
         for user_id, connection_id in ((active_user.id, "owned-connection"), (other_user_id, "other-connection")):
             await create_audit_event(
+                microsoft_repository(session),
                 request_hash="request-hash",
                 operation="graph.me.get",
                 application="microsoft_graph",
@@ -147,7 +149,6 @@ async def test_internal_audit_is_scoped_to_asserted_user(
                 api_family="users",
                 user_id=user_id,
                 tenant_id="tenant-id",
-                session=session,
             )
 
     response = await client.get("/api/v1/microsoft/internal/audit", headers=_internal_headers(active_user.id))

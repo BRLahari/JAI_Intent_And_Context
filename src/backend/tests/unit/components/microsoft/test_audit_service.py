@@ -1,8 +1,9 @@
 from uuid import uuid4
 
 import pytest
+from langflow.api.v1.microsoft_dependencies import microsoft_repository
 from langflow.services.database.models.microsoft_connector.model import MicrosoftAuditLog
-from langflow.services.microsoft_connector.connector_service.audit import (
+from lfx.components.microsoft.connector_service.audit import (
     create_audit_event,
     list_audit_events,
     mark_audit_failure,
@@ -40,17 +41,16 @@ async def _create_event(session, **overrides) -> MicrosoftAuditLog:
         "api_family": "mail",
         "user_id": uuid4(),
         "tenant_id": "tenant-id",
-        "session": session,
     }
     values.update(overrides)
-    return await create_audit_event(**values)
+    return await create_audit_event(microsoft_repository(session), **values)
 
 
 @pytest.mark.asyncio
 async def test_audit_log_is_created_on_success(session) -> None:
     event = await _create_event(session)
 
-    successful = await mark_audit_success(event.audit_id, 200, session=session)
+    successful = await mark_audit_success(microsoft_repository(session), event.audit_id, 200)
 
     assert successful.status == "success"
     assert successful.response_status == 200
@@ -60,12 +60,11 @@ async def test_audit_log_is_created_on_success(session) -> None:
 async def test_audit_log_is_created_on_failure(session) -> None:
     event = await _create_event(session)
 
-    failed = await mark_audit_failure(
+    failed = await mark_audit_failure(microsoft_repository(session),
         event.audit_id,
         500,
         error_code="INVOKE_FAILED",
-        error_message="Microsoft request failed",
-        session=session,
+        error_message="Microsoft request failed"
     )
 
     assert failed.status == "failed"
@@ -87,6 +86,6 @@ async def test_audit_query_filters(session, filter_name: str, filter_value: str)
     matching = await _create_event(session, **{filter_name: filter_value})
     await _create_event(session)
 
-    events = await list_audit_events(session=session, **{filter_name: filter_value})
+    events = await list_audit_events(microsoft_repository(session), **{filter_name: filter_value})
 
     assert [event.audit_id for event in events] == [matching.audit_id]

@@ -233,6 +233,12 @@ class MicrosoftConnectorRepository(Generic[ConnectionModelT, TokenRecordModelT, 
         """Return a confirmation by its stable ``confirmation_id``."""
         return await self._get_confirmation(confirmation_id)
 
+    async def save_confirmation(self, confirmation: ConfirmationModelT) -> ConfirmationModelT:
+        """Persist in-memory confirmation domain changes."""
+        self._touch_updated_at(confirmation)
+        await self._commit_refresh(confirmation)
+        return confirmation
+
     async def approve_confirmation(self, confirmation_id: str) -> ConfirmationModelT | None:
         """Transition a confirmation from ``pending`` to ``approved``."""
         confirmation = await self._get_confirmation(confirmation_id)
@@ -315,11 +321,16 @@ class MicrosoftConnectorRepository(Generic[ConnectionModelT, TokenRecordModelT, 
         await self._add_commit_refresh(record)
         return record
 
+    async def get_audit_log(self, audit_id: str) -> AuditLogModelT | None:
+        """Return an audit log by its stable ``audit_id``."""
+        return await self._one_by(self.models.audit_log, "audit_id", audit_id)
+
     async def mark_audit_success(
         self,
         audit_id: str,
         *,
         response_status: int | None = None,
+        context: dict[str, Any] | None = None,
     ) -> AuditLogModelT | None:
         """Mark an audit record successful by its stable ``audit_id``."""
         return await self._mark_audit(
@@ -328,6 +339,7 @@ class MicrosoftConnectorRepository(Generic[ConnectionModelT, TokenRecordModelT, 
             response_status=response_status,
             error_code=None,
             error_message=None,
+            context=context,
         )
 
     async def mark_audit_failure(
@@ -337,6 +349,7 @@ class MicrosoftConnectorRepository(Generic[ConnectionModelT, TokenRecordModelT, 
         response_status: int | None = None,
         error_code: str | None = None,
         error_message: str | None = None,
+        context: dict[str, Any] | None = None,
     ) -> AuditLogModelT | None:
         """Mark an audit record failed by its stable ``audit_id``."""
         return await self._mark_audit(
@@ -345,6 +358,7 @@ class MicrosoftConnectorRepository(Generic[ConnectionModelT, TokenRecordModelT, 
             response_status=response_status,
             error_code=error_code,
             error_message=error_message,
+            context=context,
         )
 
     async def _mark_audit(
@@ -355,6 +369,7 @@ class MicrosoftConnectorRepository(Generic[ConnectionModelT, TokenRecordModelT, 
         response_status: int | None,
         error_code: str | None,
         error_message: str | None,
+        context: dict[str, Any] | None,
     ) -> AuditLogModelT | None:
         audit = await self._one_by(self.models.audit_log, "audit_id", audit_id)
         if audit is None:
@@ -367,6 +382,8 @@ class MicrosoftConnectorRepository(Generic[ConnectionModelT, TokenRecordModelT, 
         ):
             if self._has_model_attr(audit, key):
                 setattr(audit, key, value)
+        if context is not None and self._has_model_attr(audit, "context"):
+            audit.context = {**dict(getattr(audit, "context", {}) or {}), **context}
         self._touch_updated_at(audit)
         await self._commit_refresh(audit)
         return audit
@@ -378,6 +395,8 @@ class MicrosoftConnectorRepository(Generic[ConnectionModelT, TokenRecordModelT, 
         user_id: Any | None = None,
         tenant_id: str | None = None,
         operation: str | None = None,
+        application: str | None = None,
+        status: str | None = None,
         limit: int | None = None,
     ) -> list[AuditLogModelT]:
         """List audit logs with optional filters in newest-first stable order."""
@@ -388,6 +407,8 @@ class MicrosoftConnectorRepository(Generic[ConnectionModelT, TokenRecordModelT, 
             ("user_id", user_id),
             ("tenant_id", tenant_id),
             ("operation", operation),
+            ("application", application),
+            ("status", status),
         ):
             if value is not None:
                 statement = statement.where(getattr(model, attr_name) == value)
