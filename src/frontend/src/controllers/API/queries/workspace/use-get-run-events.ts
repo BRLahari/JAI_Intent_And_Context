@@ -10,16 +10,20 @@ export interface WorkspaceRunEventItem {
   id: string;
   runId: string;
   sequence: number;
-  eventType: string;
+  type?: string | null;
+  eventType?: string | null;
   actor?: string | null;
   summary?: string | null;
-  createdAt: string;
+  message?: string | null;
+  timestamp?: string | null;
+  createdAt?: string | null;
   level?: WorkspaceRunEventLevel | null;
   payload: Record<string, unknown>;
 }
 
 export interface WorkspaceRunEventsResponse {
-  items: WorkspaceRunEventItem[];
+  events?: WorkspaceRunEventItem[];
+  items?: WorkspaceRunEventItem[];
   nextCursor?: string | null;
 }
 

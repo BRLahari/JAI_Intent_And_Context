@@ -18,6 +18,7 @@ import {
   useGetSharedWorkspaceSessions,
   useGetWorkspaceRunDetail,
   useGetWorkspaceRunEvidence,
+  useGetWorkspaceRunEvents,
   useGetWorkspaceRunExport,
   useGetWorkspaceRunGuardrails,
   useGetWorkspaceRunMemory,
@@ -33,6 +34,7 @@ import {
   usePostWorkspaceRunCancel,
   usePostWorkspaceRunMessage,
   type WorkspaceEvidenceSourceItem,
+  type WorkspaceRunEventItem,
   type WorkspaceLatencySample,
   type WorkspaceMemoryLedgerRow,
   type WorkspaceOpsEvalMetric,
@@ -481,6 +483,18 @@ const mapWorkspaceTraceEvent = (
     event.message ?? event.summary ?? event.title,
     "Trace event",
   ),
+});
+
+// Support both events[]/items[] and type/eventType because the API docs and
+// implementation may differ in naming while the workspace endpoint stabilizes.
+const mapWorkspaceRunEventToTraceEvent = (
+  event: WorkspaceRunEventItem,
+): AgentWorkspaceRun["traceEvents"][number] => ({
+  id: event.id,
+  timestamp: event.timestamp ?? event.createdAt ?? "—",
+  laneId: event.type ?? event.eventType ?? event.actor ?? "event",
+  level: asTraceEventLevel(event.level),
+  message: event.summary ?? event.message ?? event.type ?? "Workspace event",
 });
 
 const buildWorkspaceRunShell = (
@@ -1022,6 +1036,8 @@ export default function AgentWorkspacePage() {
     !!selectedRunId &&
     !traceCollapsed &&
     ["timeline", "raw", "retries"].includes(traceConsoleTab);
+  const consoleRawEventsEnabled =
+    !!selectedRunId && !traceCollapsed && traceConsoleTab === "raw";
   const consoleGuardrailsEnabled =
     !!selectedRunId && !traceCollapsed && traceConsoleTab === "guardrails";
   const consoleOpsEnabled =
@@ -1094,6 +1110,16 @@ export default function AgentWorkspacePage() {
   const { data: consoleWorkspaceRunTrace } = useGetWorkspaceRunTrace(
     { runId: selectedRunId, activeTab },
     { enabled: consoleTraceEnabled, retry: false },
+  );
+  const {
+    data: consoleWorkspaceRunEvents,
+    isLoading: isConsoleWorkspaceRunEventsLoading,
+    isFetching: isConsoleWorkspaceRunEventsFetching,
+    error: consoleWorkspaceRunEventsError,
+    refetch: refetchConsoleWorkspaceRunEvents,
+  } = useGetWorkspaceRunEvents(
+    { runId: selectedRunId, limit: 100 },
+    { enabled: consoleRawEventsEnabled, retry: false },
   );
   const { data: consoleWorkspaceRunGuardrails } = useGetWorkspaceRunGuardrails(
     { runId: selectedRunId, activeTab },
@@ -1702,7 +1728,24 @@ export default function AgentWorkspacePage() {
   const workspaceRunForChrome = selectedWorkspaceRun ?? workspaceRunShell;
   const traceConsoleRun = useMemo<AgentWorkspaceRun>(() => {
     const baseTraceConsoleRun = selectedWorkspaceRun ?? workspaceRunForChrome;
+    const consoleWorkspaceRunEventRows =
+      consoleWorkspaceRunEvents?.events ??
+      consoleWorkspaceRunEvents?.items ??
+      [];
     const consoleRawTraceEvents = consoleWorkspaceRunTrace?.rawEvents ?? [];
+    const selectedTraceEvents = selectedWorkspaceRun?.traceEvents ?? [];
+    const traceEvents = consoleWorkspaceRunEventRows.length
+      ? consoleWorkspaceRunEventRows.map(mapWorkspaceRunEventToTraceEvent)
+      : consoleRawTraceEvents.length
+        ? consoleRawTraceEvents.map(mapWorkspaceTraceEvent)
+        : selectedTraceEvents.length
+          ? selectedTraceEvents
+          : workspaceRunForChrome.traceEvents;
+
+    void isConsoleWorkspaceRunEventsLoading;
+    void isConsoleWorkspaceRunEventsFetching;
+    void consoleWorkspaceRunEventsError;
+    void refetchConsoleWorkspaceRunEvents;
 
     // Keep center main-tab data separate from the bottom debug drawer display model.
     return {
@@ -1729,9 +1772,7 @@ export default function AgentWorkspacePage() {
             ),
           }
         : baseTraceConsoleRun.trace,
-      traceEvents: consoleRawTraceEvents.length
-        ? consoleRawTraceEvents.map(mapWorkspaceTraceEvent)
-        : baseTraceConsoleRun.traceEvents,
+      traceEvents,
       guardrails: consoleWorkspaceRunGuardrails
         ? {
             passed: asNumber(
@@ -1779,10 +1820,15 @@ export default function AgentWorkspacePage() {
         : baseTraceConsoleRun.latencySamples,
     };
   }, [
+    consoleWorkspaceRunEvents,
+    consoleWorkspaceRunEventsError,
     consoleWorkspaceRunGuardrails,
     consoleWorkspaceRunOps,
     consoleWorkspaceRunTrace,
     consoleWorkspaceRunTraceSummary,
+    isConsoleWorkspaceRunEventsFetching,
+    isConsoleWorkspaceRunEventsLoading,
+    refetchConsoleWorkspaceRunEvents,
     selectedWorkspaceRun,
     workspaceRunForChrome,
   ]);
