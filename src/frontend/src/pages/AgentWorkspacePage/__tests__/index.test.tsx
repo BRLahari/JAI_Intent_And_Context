@@ -40,6 +40,7 @@ const mockRefetchWorkspaceRunTopBar = jest.fn();
 const mockUseGetWorkspaceRunMessages = jest.fn();
 const mockUseGetWorkspaceRunGuardrails = jest.fn();
 const mockUseGetWorkspaceRunEvidence = jest.fn();
+const mockUseGetWorkspaceRunEvents = jest.fn();
 const mockUseGetWorkspaceRunTraceSummary = jest.fn();
 const mockUseGetWorkspaceRunTrace = jest.fn();
 const mockUseGetWorkspaceRunMemory = jest.fn();
@@ -48,6 +49,7 @@ const mockUseGetWorkspaceEvidenceScopes = jest.fn();
 const mockUploadWorkspaceRunAttachment = jest.fn();
 const mockRefetchWorkspaceRunGuardrails = jest.fn();
 const mockRefetchWorkspaceRunEvidence = jest.fn();
+const mockRefetchWorkspaceRunEvents = jest.fn();
 const mockRefetchWorkspaceRunTraceSummary = jest.fn();
 const mockRefetchWorkspaceRunTrace = jest.fn();
 const mockRefetchWorkspaceRunMemory = jest.fn();
@@ -232,6 +234,8 @@ jest.mock("@/controllers/API/queries/workspace", () => ({
     mockUseGetWorkspaceRunGuardrails(params, options),
   useGetWorkspaceRunEvidence: (params: unknown, options?: unknown) =>
     mockUseGetWorkspaceRunEvidence(params, options),
+  useGetWorkspaceRunEvents: (params: unknown, options?: unknown) =>
+    mockUseGetWorkspaceRunEvents(params, options),
   useGetWorkspaceRunTraceSummary: (params: unknown, options?: unknown) =>
     mockUseGetWorkspaceRunTraceSummary(params, options),
   useGetWorkspaceRunTrace: (params: unknown, options?: unknown) =>
@@ -656,7 +660,7 @@ const buildPanelQueryResult = <T,>(
 });
 
 type WorkspaceQueryCall = [
-  params: { runId?: string; activeTab?: string },
+  params: { runId?: string; activeTab?: string; limit?: number },
   options?: { enabled?: boolean },
 ];
 
@@ -759,6 +763,9 @@ describe("AgentWorkspacePage", () => {
     mockRefetchWorkspaceRunDetail.mockResolvedValue({ data: undefined });
     mockRefetchWorkspaceRunTopBar.mockResolvedValue({ data: undefined });
     mockRefetchWorkspaceRunMessages.mockResolvedValue({
+      data: { items: [], nextCursor: null },
+    });
+    mockRefetchWorkspaceRunEvents.mockResolvedValue({
       data: { items: [], nextCursor: null },
     });
     const defaultRunDetailsById = new Map<
@@ -874,6 +881,18 @@ describe("AgentWorkspacePage", () => {
             freshness: "4m",
           },
           mockRefetchWorkspaceRunEvidence,
+        ),
+    );
+    mockUseGetWorkspaceRunEvents.mockImplementation(
+      (
+        params: { runId?: string; limit?: number },
+        options?: { enabled?: boolean },
+      ) =>
+        buildPanelQueryResult(
+          params,
+          options,
+          { items: [], nextCursor: null },
+          mockRefetchWorkspaceRunEvents,
         ),
     );
     mockUseGetWorkspaceRunTraceSummary.mockImplementation(
@@ -1611,12 +1630,174 @@ describe("AgentWorkspacePage", () => {
     });
   });
 
+  it("enables workspace run events when the raw trace console tab opens", async () => {
+    render(<AgentWorkspacePage />);
+
+    await bindDefaultSessionToWorkspaceRun();
+    fireEvent.click(
+      within(screen.getByTestId("trace-console-bar")).getByRole("button", {
+        name: "Open Raw events tab",
+      }),
+    );
+
+    await waitFor(() => {
+      expect(mockUseGetWorkspaceRunEvents).toHaveBeenCalledWith(
+        { runId: "run-created-1", limit: 100 },
+        { enabled: true, retry: false },
+      );
+    });
+  });
+
+  it("prefers normalized workspace run event rows over trace raw events", async () => {
+    mockUseGetWorkspaceRunEvents.mockImplementation(
+      (
+        params: { runId?: string; limit?: number },
+        options?: { enabled?: boolean },
+      ) =>
+        buildPanelQueryResult(
+          params,
+          options,
+          {
+            events: [
+              {
+                id: "workspace-event-normalized",
+                runId: "run-created-1",
+                sequence: 1,
+                type: "workspace.normalized",
+                eventType: "workspace.event_type",
+                actor: "agent",
+                summary: "Normalized workspace event",
+                message: "Normalized message fallback",
+                timestamp: "12:05",
+                createdAt: "2026-01-03T12:05:00Z",
+                level: "warning",
+                payload: {},
+              },
+            ],
+            items: [
+              {
+                id: "workspace-event-item",
+                runId: "run-created-1",
+                sequence: 2,
+                eventType: "workspace.item",
+                summary: "Items fallback event",
+                createdAt: "2026-01-03T12:06:00Z",
+                level: "info",
+                payload: {},
+              },
+            ],
+          },
+          mockRefetchWorkspaceRunEvents,
+        ),
+    );
+
+    render(<AgentWorkspacePage />);
+
+    await bindDefaultSessionToWorkspaceRun();
+    fireEvent.click(
+      within(screen.getByTestId("trace-console-bar")).getByRole("button", {
+        name: "Open Raw events tab",
+      }),
+    );
+
+    const traceConsole = screen.getByTestId("trace-console-bar");
+    await waitFor(() => {
+      expect(
+        within(traceConsole).getByText("Normalized workspace event"),
+      ).toBeInTheDocument();
+    });
+    expect(
+      within(traceConsole).getByText("workspace.normalized"),
+    ).toBeInTheDocument();
+    expect(
+      within(traceConsole).queryByText("Trace API raw detail"),
+    ).not.toBeInTheDocument();
+  });
+
+  it("falls back from empty normalized events to trace raw events", async () => {
+    render(<AgentWorkspacePage />);
+
+    await bindDefaultSessionToWorkspaceRun();
+    fireEvent.click(
+      within(screen.getByTestId("trace-console-bar")).getByRole("button", {
+        name: "Open Raw events tab",
+      }),
+    );
+
+    const traceConsole = screen.getByTestId("trace-console-bar");
+    await waitFor(() => {
+      expect(
+        within(traceConsole).getByText("Trace API raw detail"),
+      ).toBeInTheDocument();
+    });
+  });
+
+  it("falls back from empty normalized and trace raw events to selected run trace events", async () => {
+    mockUseGetWorkspaceRunTrace.mockImplementation(
+      (
+        params: { runId?: string; activeTab?: string },
+        options?: { enabled?: boolean },
+      ) =>
+        buildPanelQueryResult(
+          params,
+          options,
+          {
+            lanes: [],
+            segments: [],
+            rawEvents: [],
+          },
+          mockRefetchWorkspaceRunTrace,
+        ),
+    );
+    mockUseGetWorkspaceRunDetail.mockImplementation(
+      (params: { runId?: string }, options?: { enabled?: boolean }) => ({
+        data:
+          params.runId && options?.enabled !== false
+            ? buildWorkspaceRunDetail({
+                id: params.runId,
+                traceEvents: [
+                  {
+                    id: "selected-trace-event",
+                    timestamp: "12:07",
+                    laneId: "selected.trace",
+                    level: "error",
+                    message: "Selected run trace event",
+                  },
+                ],
+              })
+            : undefined,
+        isLoading: false,
+        refetch: mockRefetchWorkspaceRunDetail,
+      }),
+    );
+
+    render(<AgentWorkspacePage />);
+
+    await bindDefaultSessionToWorkspaceRun();
+    fireEvent.click(
+      within(screen.getByTestId("trace-console-bar")).getByRole("button", {
+        name: "Open Raw events tab",
+      }),
+    );
+
+    const traceConsole = screen.getByTestId("trace-console-bar");
+    await waitFor(() => {
+      expect(
+        within(traceConsole).getByText("Selected run trace event"),
+      ).toBeInTheDocument();
+    });
+    expect(
+      within(traceConsole).queryByText("Trace API raw detail"),
+    ).not.toBeInTheDocument();
+  });
+
   it("disables console-specific trace, guardrails, and ops queries when the console is collapsed", async () => {
     render(<AgentWorkspacePage />);
 
     await bindDefaultSessionToWorkspaceRun();
     mockUseGetWorkspaceRunTraceSummary.mockClear();
     mockUseGetWorkspaceRunTrace.mockClear();
+    mockUseGetWorkspaceRunEvents.mockClear();
     mockUseGetWorkspaceRunGuardrails.mockClear();
     mockUseGetWorkspaceRunOps.mockClear();
 
@@ -1628,6 +1809,7 @@ describe("AgentWorkspacePage", () => {
 
     await waitFor(() => {
       expect(mockUseGetWorkspaceRunTrace).toHaveBeenCalled();
+      expect(mockUseGetWorkspaceRunEvents).toHaveBeenCalled();
       expect(mockUseGetWorkspaceRunGuardrails).toHaveBeenCalled();
       expect(mockUseGetWorkspaceRunOps).toHaveBeenCalled();
     });
@@ -1635,6 +1817,7 @@ describe("AgentWorkspacePage", () => {
     for (const hook of [
       mockUseGetWorkspaceRunTraceSummary,
       mockUseGetWorkspaceRunTrace,
+      mockUseGetWorkspaceRunEvents,
       mockUseGetWorkspaceRunGuardrails,
       mockUseGetWorkspaceRunOps,
     ]) {
