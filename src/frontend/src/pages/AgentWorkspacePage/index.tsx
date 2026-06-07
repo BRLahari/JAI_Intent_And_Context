@@ -2645,7 +2645,6 @@ export default function AgentWorkspacePage() {
             response.executionMetadata?.runId ?? selectedSession.runId,
           );
           upsertWorkspaceRunFromMessage(response, selectedSession.runId);
-          await refetchWorkspaceRunMessages();
           return true;
         } catch (error) {
           if (!isRequestCancellationError(error)) {
@@ -2737,7 +2736,6 @@ export default function AgentWorkspacePage() {
     [
       createSharedWorkspaceRun,
       sendWorkspaceRunMessage,
-      refetchWorkspaceRunMessages,
       upsertWorkspaceRunFromMessage,
       id,
       selectedSession,
