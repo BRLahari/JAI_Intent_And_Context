@@ -166,6 +166,7 @@ async def test_contract_discovery_connection_invoke_confirmation_and_audit_are_c
     assert confirmation_payload["ok"] is False
     assert confirmation_payload["requires_confirmation"] is True
     assert confirmation_payload["confirmation"]["confirmation_id"]
+    assert confirmation_payload["audit_id"]
 
     approve_response = await client.post(
         f"/api/v1/microsoft/confirmations/{confirmation_payload['confirmation']['confirmation_id']}/approve",
@@ -193,6 +194,7 @@ async def test_contract_discovery_connection_invoke_confirmation_and_audit_are_c
     assert confirmed_payload["ok"] is True
     assert confirmed_payload["data"]["event"]
     assert confirmed_payload["audit_id"]
+    assert confirmed_payload["audit_id"] != confirmation_payload["audit_id"]
 
     audit_response = await client.get(
         "/api/v1/microsoft/internal/audit",
@@ -204,7 +206,35 @@ async def test_contract_discovery_connection_invoke_confirmation_and_audit_are_c
     responses.append(audit_payload)
     audited_operations = {event["operation"] for event in audit_payload}
     assert {"outlook.search_emails", "calendar.create_event"} <= audited_operations
-    assert {event["status"] for event in audit_payload if event["operation"] == "calendar.create_event"} == {"success"}
+    calendar_events = [event for event in audit_payload if event["operation"] == "calendar.create_event"]
+    assert {event["status"] for event in calendar_events} == {"confirmation_required", "success"}
+    confirmation_audits = [event for event in calendar_events if event["status"] == "confirmation_required"]
+    success_audits = [event for event in calendar_events if event["status"] == "success"]
+    assert [event["audit_id"] for event in confirmation_audits] == [confirmation_payload["audit_id"]]
+    assert [event["audit_id"] for event in success_audits] == [confirmed_payload["audit_id"]]
+    assert (
+        confirmation_audits[0]["context"]["confirmation_id"] == confirmation_payload["confirmation"]["confirmation_id"]
+    )
+
+    confirmation_audit_response = await client.get(
+        "/api/v1/microsoft/internal/audit",
+        headers=internal_headers,
+        params={"connection_id": connection["connection_id"], "status": "confirmation_required"},
+    )
+    assert confirmation_audit_response.status_code == 200
+    responses.append(confirmation_audit_response.json())
+    assert [event["audit_id"] for event in confirmation_audit_response.json()] == [confirmation_payload["audit_id"]]
+
+    success_audit_response = await client.get(
+        "/api/v1/microsoft/internal/audit",
+        headers=internal_headers,
+        params={"connection_id": connection["connection_id"], "status": "success"},
+    )
+    assert success_audit_response.status_code == 200
+    responses.append(success_audit_response.json())
+    success_audit_ids = {event["audit_id"] for event in success_audit_response.json()}
+    assert confirmed_payload["audit_id"] in success_audit_ids
+    assert read_payload["audit_id"] in success_audit_ids
 
     _assert_no_secrets(responses)
 

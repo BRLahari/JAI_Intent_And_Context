@@ -22,6 +22,7 @@ from lfx.components.microsoft.connector_service.adapters import (
     get_adapter,
     get_configured_adapter_registry,
 )
+from lfx.components.microsoft.connector_service.audit import sanitize_context
 from lfx.components.microsoft.connector_service.oauth import (
     configure_repository_factory,
     get_configured_repository,
@@ -89,7 +90,9 @@ async def invoke_microsoft_operation(request: MicrosoftInvokeRequest) -> Microso
             )
         if spec.risk_level in _PROTECTED_RISK_LEVELS:
             if request.confirmation is None:
-                return await _confirmation_required_response(repository, request, spec, payload_hash, settings)
+                return await _confirmation_required_response(
+                    repository, request, spec, payload_hash, settings, connection
+                )
             confirmation = await _validate_and_consume_confirmation(repository, request, payload_hash)
 
         audit = await repository.create_audit_log(
@@ -182,6 +185,7 @@ async def _confirmation_required_response(
     spec: OperationSpec,
     payload_hash: str,
     settings: MicrosoftConnectorSettings,
+    connection: Any,
 ) -> MicrosoftInvokeResponse:
     confirmation = await repository.create_confirmation(
         connection_id=request.connection_id,
@@ -193,12 +197,29 @@ async def _confirmation_required_response(
         context=_safe_context(request),
     )
     info = _confirmation_info(confirmation, message="User approval is required before this operation can execute.")
+    audit_context = _safe_context(request)
+    audit_context["confirmation_id"] = info.confirmation_id
+    audit = await repository.create_audit_log(
+        connection_id=request.connection_id,
+        user_id=_get_attr(connection, "user_id"),
+        tenant_id=_get_attr(connection, "tenant_id"),
+        application=spec.application,
+        operation=spec.operation,
+        service=spec.service,
+        api_family=spec.api_family,
+        risk_level=spec.risk_level,
+        status="confirmation_required",
+        request_hash=payload_hash,
+        confirmation_id=info.confirmation_id,
+        context=audit_context,
+    )
+    audit_id = str(_get_attr(audit, "audit_id"))
     error = MicrosoftConnectorError(
         code=MicrosoftErrorCode.CONFIRMATION_REQUIRED,
         message="Microsoft operation requires confirmation.",
         details={"confirmation_id": info.confirmation_id},
     )
-    response = _error_response(request.operation, error, request=request, spec=spec)
+    response = _error_response(request.operation, error, audit_id=audit_id, request=request, spec=spec)
     return response.model_copy(update={"confirmation": info, "requires_confirmation": True})
 
 
@@ -335,7 +356,7 @@ def _confirmation_info(confirmation: Any, *, message: str | None = None) -> Micr
 
 
 def _safe_context(request: MicrosoftInvokeRequest) -> dict[str, Any]:
-    return _sanitize(request.context.model_dump(mode="json") if request.context is not None else {})
+    return sanitize_context(request.context.model_dump(mode="json") if request.context is not None else {})
 
 
 def _sanitize(value: Any) -> Any:

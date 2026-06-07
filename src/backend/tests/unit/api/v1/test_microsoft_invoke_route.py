@@ -8,7 +8,12 @@ import pytest
 from langflow.services.database.models.microsoft_connector.model import MicrosoftConnection
 from langflow.services.deps import session_scope
 from lfx.components.microsoft._shared.errors import MicrosoftErrorCode
-from lfx.components.microsoft._shared.schemas import MicrosoftError, MicrosoftInvokeRequest, MicrosoftInvokeResponse
+from lfx.components.microsoft._shared.schemas import (
+    MicrosoftConfirmationInfo,
+    MicrosoftError,
+    MicrosoftInvokeRequest,
+    MicrosoftInvokeResponse,
+)
 from lfx.components.microsoft.connector_service.registry import operations
 from lfx.components.microsoft.connector_service.security import INTERNAL_API_KEY_HEADER, USER_ID_HEADER
 
@@ -285,6 +290,69 @@ async def test_invoke_route_returns_standard_error_response(
     assert payload["error"]["details"] == {"required_scopes": ["User.Read"]}
     serialized = json.dumps(payload)
     assert "secret-value" not in serialized
+    assert RAW_REFRESH_TOKEN not in serialized
+    assert RAW_CLIENT_SECRET not in serialized
+    assert RAW_AUTHORIZATION_HEADER not in serialized
+    assert RAW_CONNECTOR_API_KEY not in serialized
+
+
+async def test_invoke_route_sanitizes_confirmation_required_response(
+    client: AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    connection_id = await _create_connection(OWNER_USER_ID)
+
+    async def fake_invoke(request: MicrosoftInvokeRequest) -> MicrosoftInvokeResponse:
+        return MicrosoftInvokeResponse(
+            operation=request.operation,
+            ok=False,
+            requires_confirmation=True,
+            audit_id="audit-confirmation-required",
+            confirmation=MicrosoftConfirmationInfo(
+                confirmation_id="mconf-route-1",
+                status="pending",
+                payload_hash="payload-hash",
+                expires_at="2099-01-01T00:00:00Z",
+            ),
+            error=MicrosoftError(
+                code=MicrosoftErrorCode.CONFIRMATION_REQUIRED.value,
+                message=f"Approve request before using authorization_header={RAW_AUTHORIZATION_HEADER}.",
+                details={
+                    "confirmation_id": "mconf-route-1",
+                    "refresh_token": RAW_REFRESH_TOKEN,
+                    "connector_api_key": RAW_CONNECTOR_API_KEY,
+                    "client_secret": RAW_CLIENT_SECRET,
+                },
+            ),
+            metadata={"note": f"Bearer {RAW_ACCESS_TOKEN}"},
+        )
+
+    monkeypatch.setattr("langflow.api.v1.microsoft.invoke_microsoft_operation", fake_invoke)
+
+    response = await client.post(
+        "/api/v1/microsoft/invoke",
+        headers=_headers(),
+        json=_body(
+            connection_id=connection_id,
+            body={
+                "access_token": RAW_ACCESS_TOKEN,
+                "refresh_token": RAW_REFRESH_TOKEN,
+                "connector_api_key": RAW_CONNECTOR_API_KEY,
+                "client_secret": RAW_CLIENT_SECRET,
+            },
+        ),
+    )
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["ok"] is False
+    assert payload["audit_id"] == "audit-confirmation-required"
+    assert payload["requires_confirmation"] is True
+    assert payload["confirmation"]["confirmation_id"] == "mconf-route-1"
+    assert payload["error"]["code"] == MicrosoftErrorCode.CONFIRMATION_REQUIRED.value
+    assert payload["error"]["details"] == {"confirmation_id": "mconf-route-1"}
+    serialized = json.dumps(payload)
+    assert RAW_ACCESS_TOKEN not in serialized
     assert RAW_REFRESH_TOKEN not in serialized
     assert RAW_CLIENT_SECRET not in serialized
     assert RAW_AUTHORIZATION_HEADER not in serialized
