@@ -1,129 +1,192 @@
 @baseUrl = http://localhost:7860
-@connectorKey = fake-ms-connector-api-key
-@connectionId = mconn_fake_example
-@confirmationId = mconf_fake_example
-@payloadHash = sha256_fake_mail_send_payload_hash
+@connectorKey = fake-local-ms-connector-key
 @userId = 00000000-0000-0000-0000-000000000000
+@connectionId = mconn_mock_outlook_read_001
+@confirmationId = confirmation_mock_calendar_create_001
+@payloadHash = hash_mock_calendar_create_001
 
-### Health - Microsoft connector health route
-GET {{baseUrl}}/api/v1/microsoft/health
-Accept: application/json
+### List Microsoft connector operations
+GET {{baseUrl}}/api/v1/microsoft/operations
+X-Langflow-Microsoft-Connector-Key: {{connectorKey}}
 
-### Create connection
+### Create a mock Microsoft connection
 POST {{baseUrl}}/api/v1/microsoft/connections
 Content-Type: application/json
-Accept: application/json
-Authorization: Bearer fake-langflow-user-session-token
 
 {
   "service": "graph",
-  "tenant_id": "tenant_fake_example",
-  "requested_scopes": ["User.Read", "Mail.Read", "Mail.Send"],
+  "api_family": "microsoft_graph",
+  "requested_scopes": ["User.Read", "Mail.Read", "Calendars.ReadWrite"],
+  "tenant_id": "common",
   "redirect_uri": "http://localhost:7860/api/v1/microsoft/oauth/callback",
   "metadata": {
-    "source": "rest-client-example"
+    "mode": "mock",
+    "example": true
   }
 }
 
-### Get status
-GET {{baseUrl}}/api/v1/microsoft/connections/{{connectionId}}
-Accept: application/json
-Authorization: Bearer fake-langflow-user-session-token
+### Get sanitized connection state
+GET {{baseUrl}}/api/v1/microsoft/internal/connections/{{connectionId}}
+X-Langflow-Microsoft-Connector-Key: {{connectorKey}}
+X-Langflow-Microsoft-User-Id: {{userId}}
 
-### Invoke read
+### Invoke Outlook email search
 POST {{baseUrl}}/api/v1/microsoft/invoke
 Content-Type: application/json
-Accept: application/json
 X-Langflow-Microsoft-Connector-Key: {{connectorKey}}
 X-Langflow-Microsoft-User-Id: {{userId}}
 
 {
-  "operation": "graph.me.get",
+  "operation": "outlook.search_emails",
   "connection_id": "{{connectionId}}",
-  "application": "Microsoft Graph",
+  "application": "outlook_mail",
   "service": "graph",
   "api_family": "microsoft_graph",
   "risk_level": "read",
-  "required_scopes": ["User.Read"],
-  "payload": {},
+  "required_scopes": ["Mail.Read"],
+  "params": {
+    "folder_id": "inbox",
+    "top": 10,
+    "select": "id,subject,from,receivedDateTime,webLink"
+  },
+  "body": {
+    "query": "contains(subject,'Quarterly planning')"
+  },
+  "confirmation": null,
   "context": {
     "user_id": "{{userId}}",
-    "tenant_id": "tenant_fake_example",
-    "workspace_id": "workspace_fake_example",
-    "flow_id": "flow_fake_example",
-    "component_id": "component_fake_example",
-    "tool": "rest-client-example",
-    "mock": true
+    "tenant_id": "tenant_mock_common",
+    "workspace_id": "workspace_mock_001",
+    "flow_id": "flow_mock_outlook_search",
+    "session_id": "session_mock_001",
+    "component_id": "component_mock_outlook_search",
+    "tool": "outlook_mail_search",
+    "request_id": "request_mock_outlook_search_001",
+    "mock": true,
+    "metadata": {
+      "example": true
+    }
   }
 }
 
-### Create confirmation - public user route
-POST {{baseUrl}}/api/v1/microsoft/confirmations
-Content-Type: application/json
-Accept: application/json
-Authorization: Bearer fake-langflow-user-session-token
+### Expected Outlook email search response shape
+# {
+#   "ok": true,
+#   "service": "graph",
+#   "application": "outlook_mail",
+#   "operation": "outlook.search_emails",
+#   "api_family": "microsoft_graph",
+#   "risk_level": "read",
+#   "data": {"messages": [], "next_link": null},
+#   "requires_confirmation": false,
+#   "confirmation": null,
+#   "audit_id": "audit_mock_outlook_search_001",
+#   "warnings": [],
+#   "error": null,
+#   "metadata": {"mock": true}
+# }
 
-{
-  "connection_id": "{{connectionId}}",
-  "operation": "graph.mail.send",
-  "risk_level": "write_high",
-  "payload_hash": "{{payloadHash}}",
-  "preview": {
-    "to": ["recipient@example.invalid"],
-    "subject": "Fake confirmation example",
-    "body": "This is fake example content for documentation."
-  },
-  "context": {
-    "source": "rest-client-example",
-    "mock": true
-  }
-}
-
-### Approve confirmation - public user route
-POST {{baseUrl}}/api/v1/microsoft/confirmations/{{confirmationId}}/approve
-Content-Type: application/json
-Accept: application/json
-Authorization: Bearer fake-langflow-user-session-token
-
-{}
-
-### Invoke confirmed high-risk operation
-# The operation and payload below are intentionally unchanged from the confirmation example above.
+### Invoke Calendar create event and receive confirmation challenge
 POST {{baseUrl}}/api/v1/microsoft/invoke
 Content-Type: application/json
-Accept: application/json
 X-Langflow-Microsoft-Connector-Key: {{connectorKey}}
 X-Langflow-Microsoft-User-Id: {{userId}}
 
 {
-  "operation": "graph.mail.send",
-  "connection_id": "{{connectionId}}",
-  "application": "Outlook Mail",
+  "operation": "calendar.create_event",
+  "connection_id": "mconn_mock_calendar_write_001",
+  "application": "calendar",
   "service": "graph",
   "api_family": "microsoft_graph",
   "risk_level": "write_high",
-  "required_scopes": ["Mail.Send"],
-  "payload": {
-    "to": ["recipient@example.invalid"],
-    "subject": "Fake confirmation example",
-    "body": "This is fake example content for documentation."
+  "required_scopes": ["Calendars.ReadWrite"],
+  "params": {},
+  "body": {
+    "calendar_id": "primary",
+    "subject": "Mock project kickoff",
+    "start": {
+      "dateTime": "2026-07-01T15:00:00",
+      "timeZone": "UTC"
+    },
+    "end": {
+      "dateTime": "2026-07-01T16:00:00",
+      "timeZone": "UTC"
+    }
   },
+  "confirmation": null,
   "context": {
     "user_id": "{{userId}}",
-    "tenant_id": "tenant_fake_example",
-    "workspace_id": "workspace_fake_example",
-    "flow_id": "flow_fake_example",
-    "component_id": "component_fake_example",
-    "tool": "rest-client-example",
+    "tool": "calendar_event_create",
     "mock": true
+  }
+}
+
+### Approve confirmation
+POST {{baseUrl}}/api/v1/microsoft/confirmations
+Content-Type: application/json
+
+{
+  "confirmation_id": "{{confirmationId}}",
+  "approved": true,
+  "reason": "User approved the mock calendar event creation."
+}
+
+### Retry Calendar create event with confirmation
+POST {{baseUrl}}/api/v1/microsoft/invoke
+Content-Type: application/json
+X-Langflow-Microsoft-Connector-Key: {{connectorKey}}
+X-Langflow-Microsoft-User-Id: {{userId}}
+
+{
+  "operation": "calendar.create_event",
+  "connection_id": "mconn_mock_calendar_write_001",
+  "application": "calendar",
+  "service": "graph",
+  "api_family": "microsoft_graph",
+  "risk_level": "write_high",
+  "required_scopes": ["Calendars.ReadWrite"],
+  "params": {},
+  "body": {
+    "calendar_id": "primary",
+    "subject": "Mock project kickoff",
+    "start": {
+      "dateTime": "2026-07-01T15:00:00",
+      "timeZone": "UTC"
+    },
+    "end": {
+      "dateTime": "2026-07-01T16:00:00",
+      "timeZone": "UTC"
+    }
   },
   "confirmation": {
     "confirmation_id": "{{confirmationId}}",
     "payload_hash": "{{payloadHash}}"
+  },
+  "context": {
+    "user_id": "{{userId}}",
+    "tool": "calendar_event_create",
+    "mock": true
   }
 }
 
-### Audit query
-GET {{baseUrl}}/api/v1/microsoft/audit?connection_id={{connectionId}}&operation=graph.mail.send&application=Outlook%20Mail&status=success&limit=25
-Accept: application/json
-Authorization: Bearer fake-langflow-user-session-token
+### Expected Calendar response shape after approval
+# {
+#   "ok": true,
+#   "service": "graph",
+#   "application": "calendar",
+#   "operation": "calendar.create_event",
+#   "api_family": "microsoft_graph",
+#   "risk_level": "write_high",
+#   "data": {"event": {"id": "mock-calendar-event-001"}},
+#   "requires_confirmation": false,
+#   "confirmation": null,
+#   "audit_id": "audit_mock_calendar_create_002",
+#   "warnings": [],
+#   "error": null,
+#   "metadata": {"mock": true}
+# }
+
+### Query audit with new operation name
+GET {{baseUrl}}/api/v1/microsoft/audit?connection_id={{connectionId}}&operation=outlook.search_emails&application=outlook_mail&status=completed&limit=25
+X-Langflow-Microsoft-Connector-Key: {{connectorKey}}
+X-Langflow-Microsoft-User-Id: {{userId}}

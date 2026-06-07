@@ -29,5 +29,25 @@
   },
   "body": {
     "query": "contains(subject,'Quarterly planning')"
+  },
+  "expected_response_shape": {
+    "ok": true,
+    "service": "graph",
+    "application": "outlook_mail",
+    "operation": "outlook.search_emails",
+    "api_family": "microsoft_graph",
+    "risk_level": "read",
+    "data": {
+      "messages": [],
+      "next_link": null
+    },
+    "requires_confirmation": false,
+    "confirmation": null,
+    "audit_id": "audit_mock_outlook_search_001",
+    "warnings": [],
+    "error": null,
+    "metadata": {
+      "mock": true
+    }
   }
 }

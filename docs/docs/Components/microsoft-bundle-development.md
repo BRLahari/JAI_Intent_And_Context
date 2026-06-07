@@ -1,402 +1,256 @@
----
-title: Microsoft bundle development
-description: Developer guide for adding Microsoft application components as Langflow Tools with registered connector operations, confirmation handling, mock tests, and security boundaries.
-slug: /microsoft-bundle-development
----
+# Microsoft Bundle Development Guide
 
-The Microsoft bundle adds canvas components for Microsoft applications such as Outlook, OneDrive, Teams, Power BI,
-Fabric, Excel, SharePoint, Planner, and To Do. Each application component must stay a thin Langflow Tool wrapper around
-a registered Microsoft connector operation. The connector service owns Microsoft OAuth, token handling, policy,
-confirmation, audit, and adapter dispatch.
+This guide is for teams adding Microsoft application components and tools to Langflow. The connector service is already the contract boundary; application bundles should stay small, canvas-first, and registry-driven.
 
-Use this guide when you add or update a Microsoft application component in `src/lfx/src/lfx/components/microsoft/`.
-For the backend connector architecture and route contract, see [Microsoft Connector Service](./microsoft-connector-service.md).
+## Required ownership model
 
-:::warning Components are flow contracts
-Saved flows reference component class names, component `name` values, input names, output names, and tool/operation
-semantics. Treat those values as stable once shipped. To replace behavior that would break saved flows, add a new
-component or operation and mark the old component as legacy instead of renaming or removing it.
-:::
+- Each application component codebase must live in `src/lfx/src/lfx/components/microsoft/<application>/`.
+- Each application component test mirror should live in `src/lfx/tests/unit/components/microsoft/<application>/` when it can run in `lfx` without backend fixtures.
+- Backend-dependent tests may live under `src/backend/tests/unit/components/microsoft/`, but should still mirror application names in file names or subfolders.
+- The connector service owns OAuth, token handling, route definitions, confirmations, audit, registry metadata, and live/mock adapter dispatch.
 
-:::info Safe examples only
-Examples on this page use fake connection IDs, fake user IDs, and deterministic mock data. Do not put access tokens,
-refresh tokens, authorization codes, client secrets, encrypted token values, connector API keys, tenant secrets, or
-bearer headers in components, docs, saved flows, logs, fixtures, or tests.
-:::
+Example layout:
 
-## Application folder ownership
+```text
+src/lfx/src/lfx/components/microsoft/outlook_mail/
+├── __init__.py
+├── search_emails.py
+└── tools.py
 
-Shared contract, service, and client code may remain in `_shared`, `connector_service`, and `connector_client`.
-Application component code must live in the corresponding application directory under
-`src/lfx/src/lfx/components/microsoft/`. Each application's Component classes, tool schemas, operation wrappers, mock
-fixtures, README, and unit test helpers must be kept in that directory or in the corresponding test mirror. Do not
-scatter application-specific code in the Microsoft component root directory.
-
-Application components may only call the Microsoft Graph Connector Service through `MicrosoftConnectorClient`. They
-must not directly handle OAuth, refresh tokens, client secrets, or direct Microsoft API calls.
-
-| Application directory | `application` value |
-| --- | --- |
-| `graph_connection` | `graph_connection` |
-| `outlook_mail` | `outlook_mail` |
-| `calendar` | `calendar` |
-| `sharepoint` | `sharepoint` |
-| `teams` | `teams` |
-| `excel` | `excel` |
-| `todo` | `todo` |
-| `onedrive` | `onedrive` |
-| `planner` | `planner` |
-| `onenote` | `onenote` |
-| `bookings` | `bookings` |
-| `powerbi` | `powerbi` |
-| `fabric` | `fabric` |
-| `dataverse` | `dataverse` |
-| `dynamics` | `dynamics` |
-| `e2e_testing` | `e2e_testing` |
-
-## Add a Langflow Tool from a Microsoft application component
-
-Every Microsoft application component should expose a Langflow Tool by mapping user-visible component inputs to one
-registered connector operation:
-
-1. Keep the component class name and `name` attribute stable after release.
-2. Keep input names, input types, output names, and output types backwards-compatible.
-3. Add new optional inputs instead of changing or removing existing inputs.
-4. Preserve Tool Mode behavior: the tool should accept the same visible fields a user can configure on the canvas and
-   return a JSON-serializable result that an Agent can inspect.
-5. Keep the connector operation name stable. The operation string is part of the component's runtime contract, not an
-   implementation detail.
-6. Use visible inputs for flow-specific values such as `connection_id`, message IDs, file IDs, query filters, or send
-   bodies. Do not rely on hidden globals or side-channel state.
-
-A component should collect only the values needed for a single job, build an invoke context, invoke the connector
-client, and normalize the response for the tool output.
-
-```python
-from lfx.components.microsoft.connector_client import (
-    MicrosoftConnectorClient,
-    build_context,
-    normalize_tool_response,
-)
-
-OPERATION = "graph.drive.files.list"
-
-
-async def list_drive_files(
-    *,
-    connector_base_url: str,
-    connector_api_key: str,
-    connection_id: str,
-    user_id: str,
-    folder_id: str | None = None,
-    top: int = 25,
-) -> dict:
-    client = MicrosoftConnectorClient(
-        connector_base_url=connector_base_url,
-        connector_api_key=connector_api_key,
-        connection_id=connection_id,
-        user_id=user_id,
-        default_context=build_context(
-            component_name="MicrosoftOneDriveFiles",
-            tool_name="list_drive_files",
-        ),
-    )
-
-    response = await client.invoke(
-        operation=OPERATION,
-        params={"folder_id": folder_id, "top": top},
-        context={"request_id": "example-request-id"},
-    )
-    return normalize_tool_response(response)
+src/lfx/tests/unit/components/microsoft/outlook_mail/
+├── test_search_emails_schema.py
+├── test_search_emails_mock_client.py
+└── test_search_emails_permissions.py
 ```
 
-The normalized response is a plain dictionary with the connector envelope fields, including `operation`, `success`,
-`audit_id`, `result`, `error`, `confirmation`, and `metadata`. Tool callers should read business data from `result`.
+## Non-negotiable rules
 
-## Choose and reference a registered operation
+- Application components must not call Microsoft APIs directly.
+- Application components must not process OAuth, callback codes, access tokens, refresh tokens, token refresh, token storage, or token encryption.
+- All tools call `MicrosoftConnectorClient`; tests may use `MockMicrosoftConnectorClient`.
+- Components use application-level operation names from the registry, such as `outlook.search_emails`, `calendar.create_event`, or `powerbi.refresh_dataset`.
+- `service` and `api_family` are routing metadata only. They are not operation names.
+- Put query-style inputs in `params` and document-style inputs in `body`.
+- Read response business data from `data`.
 
-Registered operation names, risk levels, scopes, request fields, response fields, mock support, and confirmation
-requirements are defined in
-`src/lfx/src/lfx/components/microsoft/connector_service/registry/operations.py`.
-Choose from that registry before adding component code.
+## Operation registry contract
 
-When selecting an operation:
+The source of truth is `src/lfx/src/lfx/components/microsoft/connector_service/registry/operations.py`. Every component must map to a registered operation and copy the registry metadata into tests.
 
-- Pick the exact operation for the component's single job. For example, list files with `graph.drive.files.list`; do
-  not make a generic component that switches among unrelated mail, drive, and calendar operations.
-- Match component inputs to the operation's `request_fields`. If a field is not in the registry, add it to the
-  registry and adapter contract before using it from a component.
-- Match component output parsing to the operation's `response_fields`. Do not invent response fields in component code.
-- Preserve the operation string after release. If semantics need to change incompatibly, register a new operation name
-  and migrate new components to it.
-- Respect `requires_confirmation=True`. High-risk or destructive operations must support the connector confirmation
-  flow instead of bypassing it.
+An operation spec defines:
 
-For example, a send-mail component should reference the registered `graph.mail.send` operation because that entry owns
-its application label, Microsoft service/API family, risk level, required scopes, request fields, response fields, and
-confirmation requirement.
+- `operation`: stable application-level operation name.
+- `application`: owning application folder and UI/tool domain.
+- `service`: connector service route family, for example Graph or Power BI.
+- `api_family`: concrete adapter family.
+- `risk_level`: read, low-risk write, high-risk write, or destructive.
+- `required_scopes`: permission set required before execution.
+- `request_fields`: operation-specific fields accepted in `params` or `body`.
+- `response_fields`: fields expected under the normalized `data` object.
+- `requires_confirmation`: whether the first invoke must return a confirmation challenge.
 
-## Use `MicrosoftConnectorClient`
+## Standard client usage
 
-Import the connector client from `lfx.components.microsoft.connector_client`.
+Use the actual constructor signature for both live client and mock client:
 
 ```python
-from lfx.components.microsoft.connector_client import MicrosoftConnectorClient, normalize_tool_response
+from lfx.components.microsoft.connector_client import MicrosoftConnectorClient
 
 client = MicrosoftConnectorClient(
-    connector_base_url="http://langflow.example.invalid/api/v1/microsoft",
-    connector_api_key="fake-internal-key-for-example-only",
-    connection_id="conn_example_123",
-    user_id="user_example_456",
-)
-
-response = await client.invoke(
-    operation="graph.mail.messages.list",
-    params={"folder_id": "inbox", "top": 10},
-    body={},
-    context={
-        "component_id": "MicrosoftOutlookMail",
-        "tool": "list_messages",
-        "flow_id": "flow_example_789",
-        "session_id": "session_example_abc",
-        "request_id": "request_example_def",
+    connector_base_url="http://localhost:7860/api/v1/microsoft",
+    connector_api_key="fake-server-side-connector-key",
+    connection_id="mconn_mock_outlook_read_001",
+    user_id="user_mock_001",
+    timeout_seconds=30.0,
+    default_context={
+        "workspace_id": "workspace_mock_001",
+        "flow_id": "flow_mock_outlook_search",
+        "component_id": "component_mock_outlook_search",
+        "tool": "outlook_mail_search",
+        "mock": True,
     },
 )
 
-payload = normalize_tool_response(response)
-messages = payload["result"]["messages"]
+response = await client.invoke(
+    operation="outlook.search_emails",
+    application="outlook_mail",
+    service="graph",
+    api_family="microsoft_graph",
+    risk_level="read",
+    required_scopes=["Mail.Read"],
+    params={"folder_id": "inbox", "top": 10},
+    body={"query": "contains(subject,'Quarterly planning')"},
+)
+messages = response.data["messages"]
 ```
 
-`connection_id` selects the user's saved Microsoft connection. The component should pass operation arguments through
-`params` and `body`; the client merges them into the connector invoke payload. Use `context` for sanitized execution
-metadata only, such as component ID, tool name, flow ID, session ID, request ID, user ID, or tenant ID. Never put token
-material or secrets in `params`, `body`, or `context`.
+## Confirmation-required operations
 
-## Handle `ConnectorConfirmationRequired`
-
-Operations with `requires_confirmation=True` return a confirmation challenge until the user approves the exact payload
-hash. Application components must surface that approval requirement to the UI or agent caller and retry only with the
-confirmation data returned by the connector.
+High-risk operations return a normalized challenge before execution. Component code must not guess or recalculate the hash.
 
 ```python
-from lfx.components.microsoft.connector_client import ConnectorConfirmationRequired, MicrosoftConnectorClient
-
-client = MicrosoftConnectorClient(
-    connector_base_url="http://langflow.example.invalid/api/v1/microsoft",
-    connector_api_key="fake-internal-key-for-example-only",
-    connection_id="conn_example_123",
-    user_id="user_example_456",
-)
-
-operation = "graph.mail.send"
-payload = {
-    "to": ["recipient@example.invalid"],
-    "subject": "Quarterly update",
-    "body": "Mock body for documentation.",
-}
+from lfx.components.microsoft.connector_client import ConnectorConfirmationRequired
 
 try:
-    first_response = await client.invoke(operation=operation, body=payload)
-except ConnectorConfirmationRequired as exc:
-    confirmation = exc.confirmation
-    if confirmation is None:
-        raise
-
-    # User approval step: render confirmation.message and a sanitized preview in the UI.
-    # The approval call records that the user approved this exact confirmation.
-    approved = await client.approve_confirmation(confirmation.confirmation_id)
-
-    # Confirmed retry: submit both values returned by the connector confirmation contract.
-    confirmed_response = await client.invoke(
-        operation=operation,
-        body=payload,
-        confirmation_id=approved.confirmation_id,
-        payload_hash=approved.payload_hash,
-    )
-```
-
-Do not recalculate, alter, or guess the payload hash in component code. Use the `confirmation_id` and `payload_hash`
-returned by the connector. The retry payload must match the payload that was approved; changing recipients, message
-body, file IDs, event IDs, or other operation inputs requires a new confirmation.
-
-## Write mock client tests
-
-Use `MockMicrosoftConnectorClient` from
-`src/lfx/src/lfx/components/microsoft/connector_client/mock_client.py`
-for component tests. The mock is async, deterministic, registry-backed, and token-blind. It exercises the same operation
-names, request fields, response fields, and confirmation requirements as connector mock mode without network I/O.
-
-### Test a read operation success
-
-```python
-import pytest
-
-from lfx.components.microsoft.connector_client import MockMicrosoftConnectorClient, normalize_tool_response
-
-
-@pytest.mark.asyncio
-async def test_drive_files_list_success():
-    client = MockMicrosoftConnectorClient(
-        connector_base_url="http://mock.invalid/api/v1/microsoft",
-        connector_api_key="fake-test-key",
-        connection_id="conn_test_123",
-        user_id="user_test_456",
-    )
-
-    response = await client.invoke(
-        operation="graph.drive.files.list",
-        params={"folder_id": "root", "top": 1},
-        context={"component_id": "MicrosoftOneDriveFiles", "tool": "list_drive_files"},
-    )
-    payload = normalize_tool_response(response)
-
-    assert payload["success"] is True
-    assert payload["operation"] == "graph.drive.files.list"
-    assert payload["result"]["files"][0]["id"].startswith("mock-file-")
-```
-
-### Test high-risk confirmation required
-
-The mock returns a confirmation-required envelope for operations that require approval. Use
-`require_confirmation_response` if the component helper expects the same exception shape as the HTTP client.
-
-```python
-import pytest
-
-from lfx.components.microsoft.connector_client import (
-    ConnectorConfirmationRequired,
-    MockMicrosoftConnectorClient,
-    require_confirmation_response,
-)
-
-
-@pytest.mark.asyncio
-async def test_send_mail_requires_confirmation():
-    client = MockMicrosoftConnectorClient(
-        connector_base_url="http://mock.invalid/api/v1/microsoft",
-        connector_api_key="fake-test-key",
-        connection_id="conn_test_123",
-        user_id="user_test_456",
-    )
-
-    response = await client.invoke(
-        operation="graph.mail.send",
+    await client.invoke(
+        operation="calendar.create_event",
+        application="calendar",
+        service="graph",
+        api_family="microsoft_graph",
+        risk_level="write_high",
+        required_scopes=["Calendars.ReadWrite"],
         body={
-            "to": ["recipient@example.invalid"],
-            "subject": "Mock subject",
-            "body": "Mock body",
+            "calendar_id": "primary",
+            "subject": "Mock project kickoff",
+            "start": {"dateTime": "2026-07-01T15:00:00", "timeZone": "UTC"},
+            "end": {"dateTime": "2026-07-01T16:00:00", "timeZone": "UTC"},
+        },
+    )
+except ConnectorConfirmationRequired as challenge:
+    confirmation = challenge.confirmation
+    approved = await wait_for_user_approval(confirmation.confirmation_id)
+    response = await client.invoke(
+        operation="calendar.create_event",
+        application="calendar",
+        service="graph",
+        api_family="microsoft_graph",
+        risk_level="write_high",
+        required_scopes=["Calendars.ReadWrite"],
+        body={
+            "calendar_id": "primary",
+            "subject": "Mock project kickoff",
+            "start": {"dateTime": "2026-07-01T15:00:00", "timeZone": "UTC"},
+            "end": {"dateTime": "2026-07-01T16:00:00", "timeZone": "UTC"},
+        },
+        confirmation={
+            "confirmation_id": approved.confirmation_id,
+            "payload_hash": approved.payload_hash,
+        },
+    )
+```
+
+The retry must keep the same operation, `params`, and `body` that the user approved.
+
+## Required PR test coverage
+
+Every application component PR must add:
+
+- Operation-specific tool schema tests.
+- Mock client tests.
+- Confirmation required tests for high-risk and destructive operations.
+- Missing permission tests.
+- Normalized response tests that assert business data is read from `data`.
+
+Recommended test names:
+
+```text
+test_<application>_<operation>_tool_schema_matches_registry
+test_<application>_<operation>_mock_client_returns_normalized_data
+test_<application>_<operation>_requires_confirmation_when_registered
+test_<application>_<operation>_rejects_missing_permission
+test_<application>_<operation>_normalizes_response_envelope
+```
+
+## Mock client test pattern
+
+```python
+import pytest
+
+from lfx.components.microsoft.connector_client import MockMicrosoftConnectorClient
+
+
+@pytest.mark.asyncio
+async def test_outlook_search_emails_mock_client_returns_normalized_data():
+    client = MockMicrosoftConnectorClient(
+        connector_base_url="http://localhost:7860/api/v1/microsoft",
+        connector_api_key="fake-server-side-connector-key",
+        connection_id="mconn_mock_outlook_read_001",
+        user_id="user_mock_001",
+        default_context={"tool": "outlook_mail_search", "mock": True},
+    )
+
+    response = await client.invoke(
+        operation="outlook.search_emails",
+        application="outlook_mail",
+        service="graph",
+        api_family="microsoft_graph",
+        risk_level="read",
+        required_scopes=["Mail.Read"],
+        params={"folder_id": "inbox", "top": 5},
+        body={"query": "contains(subject,'Quarterly planning')"},
+    )
+
+    assert response.ok is True
+    assert response.operation == "outlook.search_emails"
+    assert "messages" in response.data
+```
+
+## Missing permission test pattern
+
+```python
+import pytest
+
+from lfx.components.microsoft._shared.permissions import MissingMicrosoftScopeError, validate_required_scopes
+
+
+def test_outlook_search_emails_rejects_missing_permission():
+    with pytest.raises(MissingMicrosoftScopeError):
+        validate_required_scopes(required_scopes=["Mail.Read"], granted_scopes=["User.Read"])
+```
+
+## Normalized response test pattern
+
+```python
+async def test_calendar_create_event_normalizes_response_envelope(mock_calendar_client):
+    response = await mock_calendar_client.invoke(
+        operation="calendar.create_event",
+        application="calendar",
+        service="graph",
+        api_family="microsoft_graph",
+        risk_level="write_high",
+        required_scopes=["Calendars.ReadWrite"],
+        body={
+            "calendar_id": "primary",
+            "subject": "Mock project kickoff",
+            "start": {"dateTime": "2026-07-01T15:00:00", "timeZone": "UTC"},
+            "end": {"dateTime": "2026-07-01T16:00:00", "timeZone": "UTC"},
+        },
+        confirmation={
+            "confirmation_id": "confirmation_mock_calendar_create_001",
+            "payload_hash": "hash_mock_calendar_create_001",
         },
     )
 
-    with pytest.raises(ConnectorConfirmationRequired) as raised:
-        require_confirmation_response(response)
-
-    confirmation = raised.value.confirmation
-    assert confirmation is not None
-    assert confirmation.confirmation_id.startswith("mock-confirmation-")
+    assert response.ok is True
+    assert response.application == "calendar"
+    assert response.operation == "calendar.create_event"
+    assert response.data["event"]["id"].startswith("mock-")
 ```
 
-### Test an approved confirmation retry
+## Adding a new application component
 
-```python
-import pytest
+1. Create the application folder if it does not exist.
+2. Add a focused component or tool module for one user-visible job.
+3. Add canvas metadata and stable inputs/outputs.
+4. Accept `connection_id` and operation-specific non-secret inputs.
+5. Call `MicrosoftConnectorClient.invoke` with registry metadata.
+6. Return normalized `data` to the tool or component output.
+7. Add the required tests and update docs/examples.
 
-from lfx.components.microsoft.connector_client import (
-    ConnectorConfirmationRequired,
-    MockMicrosoftConnectorClient,
-    require_confirmation_response,
-)
+## Adding a new operation
 
+1. Register the operation in the registry with an application-level name.
+2. Define required scopes, risk level, request fields, response fields, and confirmation policy.
+3. Add operation validation.
+4. Add deterministic mock adapter support.
+5. Add live adapter routing with fixed service base URLs.
+6. Add application component/tool code under the application folder.
+7. Add required test coverage and sanitized docs/examples.
 
-@pytest.mark.asyncio
-async def test_send_mail_approved_confirmation_retry():
-    client = MockMicrosoftConnectorClient(
-        connector_base_url="http://mock.invalid/api/v1/microsoft",
-        connector_api_key="fake-test-key",
-        connection_id="conn_test_123",
-        user_id="user_test_456",
-    )
-    body = {
-        "to": ["recipient@example.invalid"],
-        "subject": "Mock subject",
-        "body": "Mock body",
-    }
+## Commands
 
-    first_response = await client.invoke(operation="graph.mail.send", body=body)
-    with pytest.raises(ConnectorConfirmationRequired) as raised:
-        require_confirmation_response(first_response)
-    confirmation = raised.value.confirmation
-    assert confirmation is not None
-
-    approved = await client.approve_confirmation(confirmation.confirmation_id)
-    retry_response = await client.invoke(
-        operation="graph.mail.send",
-        body=body,
-        confirmation_id=approved.confirmation_id,
-        payload_hash=approved.payload_hash,
-    )
-
-    assert retry_response.success is True
-    assert retry_response.result["message_id"].startswith("mock-message-")
+```bash
+uv run pytest src/backend/tests/unit/components/microsoft/test_examples_parse.py
+uv run pytest src/backend/tests/unit/components/microsoft/test_docs_no_legacy_contract.py
+uv run ruff check src/backend/tests/unit/components/microsoft/test_docs_no_legacy_contract.py
 ```
-
-### Assert token material never appears in mock responses
-
-Add a regression assertion that serializes the response and checks that secret-looking inputs are absent. The mock
-adapter ignores token material and must not echo connector API keys, access tokens, refresh tokens, or authorization
-headers.
-
-```python
-import json
-
-import pytest
-
-from lfx.components.microsoft.connector_client import MockMicrosoftConnectorClient, normalize_tool_response
-
-
-@pytest.mark.asyncio
-async def test_mock_response_does_not_expose_tokens():
-    client = MockMicrosoftConnectorClient(
-        connector_base_url="http://mock.invalid/api/v1/microsoft",
-        connector_api_key="fake-test-key",
-        connection_id="conn_test_123",
-        user_id="user_test_456",
-    )
-
-    response = await client.invoke(operation="graph.me.get")
-    serialized = json.dumps(normalize_tool_response(response), sort_keys=True)
-
-    forbidden = [
-        "fake-test-key",
-        "access_token",
-        "refresh_token",
-        "authorization",
-        "Bearer ",
-    ]
-    assert all(value not in serialized for value in forbidden)
-```
-
-## Security rules for Microsoft application components
-
-Application components must stay token-blind. They must not implement or duplicate connector-service responsibilities.
-
-Microsoft application components **must not**:
-
-- Implement OAuth authorization or OAuth callback handling.
-- Store refresh tokens, access tokens, authorization codes, encrypted token values, client secrets, connector API keys,
-  or bearer headers.
-- Refresh Microsoft tokens.
-- Encrypt or decrypt token material.
-- Call Microsoft Graph, Power BI, Fabric, SharePoint, Excel, Planner, To Do, or other Microsoft APIs directly.
-- Accept arbitrary Microsoft URLs from users and send connector-owned credentials to them.
-- Write token material or private connector headers to logs, traces, audit context, saved flows, mock responses, or test
-  snapshots.
-
-Microsoft application components **should only**:
-
-- Accept and pass `connection_id` for the user's Microsoft connection.
-- Invoke registered operation names through `MicrosoftConnectorClient` or `MockMicrosoftConnectorClient` in tests.
-- Pass operation inputs as sanitized `params` and `body` data.
-- Pass sanitized component/tool metadata in `context`.
-- Return normalized connector responses that preserve `audit_id` and hide token details.
-
