@@ -446,20 +446,151 @@ describe("trace views", () => {
         run={{
           ...MOCK_AGENT_WORKSPACE_RUN,
           latencySamples: [
-            { timestamp: "12:00", p50Ms: 100, p95Ms: 300 },
-            { timestamp: "12:01", p50Ms: 200, p95Ms: 500 },
+            { timestamp: "15:01:00", p50Ms: 120, p95Ms: 240 },
+            { timestamp: "15:01:10", p50Ms: 140, p95Ms: 320 },
           ],
-          metrics: { ...MOCK_AGENT_WORKSPACE_RUN.metrics, retryCount: 7 },
           trace: { ...MOCK_AGENT_WORKSPACE_RUN.trace, retryGroups: [] },
         }}
         theme={workspaceDarkTheme}
       />,
     );
 
-    expect(screen.getByText("12:00")).toBeInTheDocument();
-    expect(screen.getByText("300ms")).toBeInTheDocument();
-    expect(screen.getByText("12:01")).toBeInTheDocument();
-    expect(screen.getByText("500ms")).toBeInTheDocument();
+    expect(screen.getByText("15:01:00")).toBeInTheDocument();
+    expect(screen.getByText("240ms")).toBeInTheDocument();
+    expect(screen.getByText("15:01:10")).toBeInTheDocument();
+    expect(screen.getByText("320ms")).toBeInTheDocument();
+  });
+
+  it("retries calculate p50, p95, and max from multiple latency samples", () => {
+    render(
+      <TraceRetriesView
+        run={{
+          ...MOCK_AGENT_WORKSPACE_RUN,
+          latencySamples: [
+            { timestamp: "15:02:00", p50Ms: 100, p95Ms: 300 },
+            { timestamp: "15:02:10", p50Ms: 200, p95Ms: 500 },
+            { timestamp: "15:02:20", p50Ms: 150, p95Ms: 900 },
+          ],
+          trace: { ...MOCK_AGENT_WORKSPACE_RUN.trace, retryGroups: [] },
+        }}
+        theme={workspaceDarkTheme}
+      />,
+    );
+
+    expect(screen.getByText("150 ms")).toBeInTheDocument();
+    expect(screen.getByText("567 ms")).toBeInTheDocument();
+    expect(screen.getByText("900 ms")).toBeInTheDocument();
+  });
+
+  it("retries display the merged run metrics retry count", () => {
+    render(
+      <TraceRetriesView
+        run={{
+          ...MOCK_AGENT_WORKSPACE_RUN,
+          metrics: { ...MOCK_AGENT_WORKSPACE_RUN.metrics, retryCount: 9 },
+          latencySamples: [],
+          trace: { ...MOCK_AGENT_WORKSPACE_RUN.trace, retryGroups: [] },
+        }}
+        theme={workspaceDarkTheme}
+      />,
+    );
+
+    const retriesCard = screen.getByText("retries").closest("div");
+    expect(retriesCard).not.toBeNull();
+    expect(within(retriesCard!).getByText("9")).toBeInTheDocument();
+  });
+
+  it("retries render retry groups with label, reason, count, and event count", () => {
+    render(
+      <TraceRetriesView
+        run={{
+          ...MOCK_AGENT_WORKSPACE_RUN,
+          latencySamples: [],
+          trace: {
+            ...MOCK_AGENT_WORKSPACE_RUN.trace,
+            retryGroups: [
+              {
+                id: "retry-group-api",
+                label: "planner retries",
+                reason: "tool timeout",
+                count: 3,
+                eventCount: 5,
+              },
+            ],
+          },
+        }}
+        theme={workspaceDarkTheme}
+      />,
+    );
+
+    const group = screen.getByText("planner retries").closest("div");
+    expect(group).not.toBeNull();
+    expect(screen.getByText("tool timeout")).toBeInTheDocument();
+    expect(screen.getByText("count")).toBeInTheDocument();
+    expect(screen.getByText("events")).toBeInTheDocument();
+    expect(screen.getByText("3")).toBeInTheDocument();
+    expect(screen.getByText("5")).toBeInTheDocument();
+  });
+
+  it("retries render a retry-group empty state when only latency samples exist", () => {
+    render(
+      <TraceRetriesView
+        run={{
+          ...MOCK_AGENT_WORKSPACE_RUN,
+          latencySamples: [{ timestamp: "15:03:00", p50Ms: 110, p95Ms: 220 }],
+          trace: { ...MOCK_AGENT_WORKSPACE_RUN.trace, retryGroups: [] },
+        }}
+        theme={workspaceDarkTheme}
+      />,
+    );
+
+    expect(screen.getByText("15:03:00")).toBeInTheDocument();
+    expect(screen.getByText("No retry groups recorded.")).toBeInTheDocument();
+  });
+
+  it("retries render a latency empty state when only retry groups exist", () => {
+    render(
+      <TraceRetriesView
+        run={{
+          ...MOCK_AGENT_WORKSPACE_RUN,
+          latencySamples: [],
+          trace: {
+            ...MOCK_AGENT_WORKSPACE_RUN.trace,
+            retryGroups: [
+              {
+                id: "retry-group-only",
+                label: "validator retries",
+                reason: "schema mismatch",
+                count: 2,
+              },
+            ],
+          },
+        }}
+        theme={workspaceDarkTheme}
+      />,
+    );
+
+    expect(
+      screen.getByText("No latency samples available."),
+    ).toBeInTheDocument();
+    expect(screen.getByText("validator retries")).toBeInTheDocument();
+  });
+
+  it("retries render a combined empty state when latency and retry groups are empty", () => {
+    render(
+      <TraceRetriesView
+        run={{
+          ...MOCK_AGENT_WORKSPACE_RUN,
+          latencySamples: [],
+          trace: { ...MOCK_AGENT_WORKSPACE_RUN.trace, retryGroups: [] },
+        }}
+        theme={workspaceDarkTheme}
+      />,
+    );
+
+    expect(
+      screen.getByText("No latency samples or retry groups available."),
+    ).toBeInTheDocument();
     expect(screen.getByText("p50")).toBeInTheDocument();
     expect(screen.getByText("150 ms")).toBeInTheDocument();
     expect(screen.getByText("p95")).toBeInTheDocument();
