@@ -67,7 +67,7 @@ export const LIVE_RUN_PREVIEW_DATA: LiveRunPreviewData = {
   ],
   badges: [
     { label: "● Guardrails 12/12 pass", tone: "success" },
-    { label: "● 1 approval pending", tone: "warning" },
+    { label: "● Approval gate preview", tone: "warning" },
     { label: "● 2 agents active", tone: "info" },
   ],
   cost: "$0.014",
