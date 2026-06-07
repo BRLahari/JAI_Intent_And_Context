@@ -1,3 +1,4 @@
+import asyncio
 import json
 from datetime import datetime, timezone
 from types import SimpleNamespace
@@ -31,6 +32,7 @@ from langflow.services.workspace.schemas import (
     WorkspaceRunDetail,
     WorkspaceRunDisplayInfo,
     WorkspaceRunListItem,
+    WorkspaceRunMessageCreate,
     WorkspaceRunStatus,
     WorkspaceRunUpdate,
     WorkspaceStageStatus,
@@ -3723,3 +3725,196 @@ async def test_export_run_empty_state_export(
     assert payload["messages"] == []
     assert payload["evidence"] == {"summary": {}, "sources": []}
     assert payload["opsMetrics"] == []
+
+
+class _WorkspaceStreamFakeEventManager:
+    def on_end(self, *, data):  # noqa: ARG002
+        return None
+
+
+class _WorkspaceStreamFakeQueueService:
+    def __init__(self):
+        self.queue: asyncio.Queue | None = None
+        self.event_task: asyncio.Task | None = None
+        self.event_manager = _WorkspaceStreamFakeEventManager()
+
+    def set_events(self, events: list[dict[str, object]]) -> None:
+        self.queue = asyncio.Queue()
+        for event in events:
+            self.queue.put_nowait((event["event"], (json.dumps(event) + "\n\n").encode(), 0.0))
+        self.queue.put_nowait((None, None, 0.0))
+        self.event_task = asyncio.create_task(asyncio.sleep(3600))
+
+    def get_queue_data(self, job_id: str):  # noqa: ARG002
+        assert self.queue is not None
+        return self.queue, self.event_manager, self.event_task, None
+
+
+async def _collect_workspace_stream_events(stream) -> list[dict[str, object]]:
+    return [json.loads(payload["data"]) async for payload in stream]
+
+
+async def test_stream_workspace_run_message_updates_status_persists_messages_and_maps_events(
+    async_session: AsyncSession,
+    current_user: User,
+    workspace_run: WorkspaceRun,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    workspace_run.status = WorkspaceRunStatus.PENDING
+    await _persist(async_session, workspace_run)
+    fake_queue_service = _WorkspaceStreamFakeQueueService()
+    assistant_message = MessageTable(
+        text="Hello from the assistant",
+        sender="Machine",
+        sender_name="AI",
+        session_id=workspace_run.session_id,
+        flow_id=workspace_run.flow_id,
+        content_blocks=[],
+        category="message",
+    )
+
+    async def fake_start_flow_build(**kwargs):
+        assert kwargs["flow_id"] == workspace_run.flow_id
+        assert kwargs["inputs"].input_value == "Hello workspace"
+        assert kwargs["inputs"].session == workspace_run.session_id
+        assert kwargs["inputs"].type == "chat"
+        async_session.add(assistant_message)
+        await async_session.commit()
+        await async_session.refresh(assistant_message)
+        fake_queue_service.set_events(
+            [
+                {"event": "token", "data": {"chunk": "Hello"}},
+                {
+                    "event": "add_message",
+                    "data": {"id": str(assistant_message.id), "properties": {"state": "complete"}},
+                },
+                {"event": "end", "data": {}},
+            ]
+        )
+        return "workspace-stream-job"
+
+    monkeypatch.setattr("langflow.services.workspace.service.get_queue_service", lambda: fake_queue_service)
+    monkeypatch.setattr("langflow.services.workspace.service._start_workspace_flow_build", fake_start_flow_build)
+
+    events = await _collect_workspace_stream_events(
+        WorkspaceRunService.stream_run_message(
+            session=async_session,
+            current_user=current_user,
+            run=workspace_run,
+            payload=WorkspaceRunMessageCreate(text="Hello workspace"),
+        )
+    )
+
+    event_names = [event["event"] for event in events]
+    assert event_names == [
+        "run.status.updated",
+        "message.created",
+        "message.delta",
+        "message.created",
+        "message.completed",
+        "run.status.updated",
+    ]
+    assert events[0]["payload"]["payload"]["status"] == "RUNNING"
+    assert events[2]["payload"] == {"delta": "Hello", "message_id": ""}
+    assert events[4]["payload"]["id"] == str(assistant_message.id)
+    assert events[-1]["payload"]["payload"]["status"] == "COMPLETED"
+
+    await async_session.refresh(workspace_run)
+    assert workspace_run.status == WorkspaceRunStatus.COMPLETED
+    messages = await WorkspaceRunService.list_run_messages(async_session, current_user, workspace_run.id)
+    assert {message.text for message in messages.items} == {"Hello workspace", "Hello from the assistant"}
+    actor_by_text = {message.text: message.actor for message in messages.items}
+    assert actor_by_text == {"Hello workspace": "user", "Hello from the assistant": "assistant"}
+
+
+async def test_stream_workspace_run_message_error_emits_workspace_error_and_marks_failed(
+    async_session: AsyncSession,
+    current_user: User,
+    workspace_run: WorkspaceRun,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    fake_queue_service = _WorkspaceStreamFakeQueueService()
+
+    async def fake_start_flow_build(**kwargs):  # noqa: ARG001
+        fake_queue_service.set_events([{"event": "error", "data": {"message": "boom", "api_key": "secret"}}])
+        return "workspace-stream-error-job"
+
+    monkeypatch.setattr("langflow.services.workspace.service.get_queue_service", lambda: fake_queue_service)
+    monkeypatch.setattr("langflow.services.workspace.service._start_workspace_flow_build", fake_start_flow_build)
+
+    events = await _collect_workspace_stream_events(
+        WorkspaceRunService.stream_run_message(
+            session=async_session,
+            current_user=current_user,
+            run=workspace_run,
+            payload=WorkspaceRunMessageCreate(text="Trigger failure"),
+        )
+    )
+
+    event_names = [event["event"] for event in events]
+    assert "workspace.error" in event_names
+    assert event_names[-1] == "run.status.updated"
+    error_event = next(event for event in events if event["event"] == "workspace.error")
+    assert error_event["payload"] == {"message": "boom"}
+    assert events[-1]["payload"]["payload"]["status"] == "FAILED"
+    await async_session.refresh(workspace_run)
+    assert workspace_run.status == WorkspaceRunStatus.FAILED
+
+
+async def test_stream_workspace_run_message_access_check_hides_foreign_run(
+    async_session: AsyncSession,
+    current_user: User,
+    foreign_owned_workspace_run_on_owned_flow: WorkspaceRun,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    async def fail_start_flow_build(**kwargs):  # noqa: ARG001
+        pytest.fail("stream endpoint must verify run access before starting a build")
+
+    monkeypatch.setattr("langflow.services.workspace.service._start_workspace_flow_build", fail_start_flow_build)
+    app = _workspace_test_app(current_user=current_user, session=async_session)
+
+    response = TestClient(app).post(
+        f"/api/v1/workspace/runs/{foreign_owned_workspace_run_on_owned_flow.id}/messages/stream",
+        json={"text": "Forbidden stream"},
+    )
+
+    assert response.status_code == 404
+    assert response.json() == {"detail": "Run not found"}
+
+
+async def test_stream_workspace_run_message_abort_cancels_build_and_marks_failed(
+    async_session: AsyncSession,
+    current_user: User,
+    workspace_run: WorkspaceRun,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    fake_queue_service = _WorkspaceStreamFakeQueueService()
+
+    async def fake_start_flow_build(**kwargs):  # noqa: ARG001
+        fake_queue_service.queue = asyncio.Queue()
+        fake_queue_service.event_task = asyncio.create_task(asyncio.sleep(3600))
+        return "workspace-stream-abort-job"
+
+    monkeypatch.setattr("langflow.services.workspace.service.get_queue_service", lambda: fake_queue_service)
+    monkeypatch.setattr("langflow.services.workspace.service._start_workspace_flow_build", fake_start_flow_build)
+    stream = WorkspaceRunService.stream_run_message(
+        session=async_session,
+        current_user=current_user,
+        run=workspace_run,
+        payload=WorkspaceRunMessageCreate(text="Abort me"),
+    )
+
+    first_event = await anext(stream)
+    second_event = await anext(stream)
+    assert json.loads(first_event["data"])["event"] == "run.status.updated"
+    assert json.loads(second_event["data"])["event"] == "message.created"
+    blocked_read = asyncio.create_task(anext(stream))
+    await asyncio.sleep(0)
+    blocked_read.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await blocked_read
+
+    await async_session.refresh(workspace_run)
+    assert workspace_run.status == WorkspaceRunStatus.FAILED
+    assert fake_queue_service.event_task is not None
+    assert fake_queue_service.event_task.cancelled() or fake_queue_service.event_task.cancelling()

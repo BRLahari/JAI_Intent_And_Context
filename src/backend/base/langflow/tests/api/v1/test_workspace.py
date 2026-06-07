@@ -1033,6 +1033,29 @@ def test_stream_workspace_run_events_routes_to_service(
     assert called["run_id"] == run_id
 
 
+def test_stream_workspace_run_message_routes_to_service(
+    workspace_client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run_id = uuid4()
+    called: dict[str, object] = {}
+
+    async def fake_stream_run_message_response(session, current_user, route_run_id, payload):
+        called["session"] = session
+        called["current_user"] = current_user
+        called["run_id"] = route_run_id
+        called["payload_text"] = payload.text
+        return Response("", media_type="text/event-stream")
+
+    monkeypatch.setattr(WorkspaceRunService, "stream_run_message_response", fake_stream_run_message_response)
+
+    response = workspace_client.post(f"/workspace/runs/{run_id}/messages/stream", json={"text": "hello"})
+
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/event-stream")
+    assert called["run_id"] == run_id
+    assert called["payload_text"] == "hello"
+
+
 def test_workspace_approval_handlers_route_to_service(
     workspace_client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
