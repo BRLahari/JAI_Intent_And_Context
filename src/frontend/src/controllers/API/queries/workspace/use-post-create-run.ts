@@ -16,6 +16,10 @@ export interface WorkspaceCreateRunRequest {
   title: string;
   sessionId?: string;
   initialMessage?: string;
+  files?: string[];
+  evidenceScopeId?: string;
+  agentName?: string;
+  signal?: AbortSignal;
 }
 
 export interface WorkspaceCreateRunResponse {
@@ -37,10 +41,11 @@ export const usePostCreateWorkspaceRun: useMutationFunctionType<
   const postCreateRunFn = async (
     payload: WorkspaceCreateRunRequest,
   ): Promise<WorkspaceCreateRunResponse> => {
-    const { flowId, ...requestPayload } = payload;
+    const { flowId, signal, ...requestPayload } = payload;
     const response = await api.post<WorkspaceCreateRunResponse>(
       `${getURL("WORKSPACE")}/flows/${flowId}/runs`,
       requestPayload,
+      { signal },
     );
     return response.data;
   };

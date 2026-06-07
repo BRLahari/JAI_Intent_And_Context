@@ -53,6 +53,25 @@ def _default_run_header_chip_values() -> dict[str, str]:
     return {"runId": "—", "path": "—"}
 
 
+class WorkspaceRunTopBarMetricsText(WorkspaceReadSchema):
+    step: str = "—"
+    elapsed: str = "—"
+    events: str = "—"
+    p95: str = "—"
+    tokens: str = "—"
+    cost: str = "—"
+
+
+class WorkspaceRunTopBarApprovalSummary(WorkspaceReadSchema):
+    pending_count: int = 0
+
+
+class WorkspaceRunTopBarNotificationSummary(WorkspaceReadSchema):
+    warning_count: int = 0
+    error_count: int = 0
+    attention_count: int = 0
+
+
 class WorkspaceRunDisplayInfo(WorkspaceReadSchema):
     environment_chip_text: str = "—"
     scope_chip_text: str = "—"
@@ -63,8 +82,35 @@ class WorkspaceRunDisplayInfo(WorkspaceReadSchema):
     progress_letters: list[str] = Field(default_factory=list)
     metrics_text: dict[str, str] = Field(default_factory=_default_run_metrics_text)
     approvals_text: str = "—"
+    notification_attention_count: int = 0
+    # Backward-compatible alias for older frontend payload consumers. This is an attention count,
+    # not an unread/read-state count; remove only after all clients consume notificationAttentionCount.
     unread_notifications_count: int = 0
     run_header_chip_values: dict[str, str] = Field(default_factory=_default_run_header_chip_values)
+
+    @model_validator(mode="before")
+    @classmethod
+    def sync_notification_attention_aliases(cls, values: Any) -> Any:
+        """Keep the legacy unread field aligned with attention-count semantics."""
+        if isinstance(values, dict):
+            next_values = dict(values)
+            attention_keys = ("notification_attention_count", "notificationAttentionCount")
+            unread_keys = ("unread_notifications_count", "unreadNotificationsCount")
+            attention_value = next((next_values[key] for key in attention_keys if key in next_values), None)
+            unread_value = next((next_values[key] for key in unread_keys if key in next_values), None)
+            if attention_value is None and unread_value is not None:
+                next_values["notification_attention_count"] = unread_value
+            if unread_value is None and attention_value is not None:
+                next_values["unread_notifications_count"] = attention_value
+            return next_values
+        return values
+
+
+class WorkspaceRunTopBarStage(WorkspaceReadSchema):
+    id: uuid.UUID
+    label: str
+    status: WorkspaceStageStatus
+    position: int
 
 
 class WorkspaceRunStageRead(WorkspaceReadSchema):
@@ -296,6 +342,38 @@ class WorkspaceRunSummary(WorkspaceReadSchema):
     display: WorkspaceRunDisplayInfo | None = None
 
 
+_WORKSPACE_RUN_CANCEL_METADATA_KEYS = ("cancelled", "cancelled_at", "cancel_reason", "cancelled_by")
+
+
+class WorkspaceRunTopBarResponse(WorkspaceReadSchema):
+    id: uuid.UUID
+    title: str = "Untitled run"
+    status: WorkspaceRunStatus
+    environment: str = "—"
+    scope: str = "—"
+    tenant: str = "—"
+    display: WorkspaceRunDisplayInfo
+    stages: list[WorkspaceRunTopBarStage] = Field(default_factory=list)
+    metrics_text: WorkspaceRunTopBarMetricsText = Field(default_factory=WorkspaceRunTopBarMetricsText)
+    approval_summary: WorkspaceRunTopBarApprovalSummary = Field(default_factory=WorkspaceRunTopBarApprovalSummary)
+    notification_summary: WorkspaceRunTopBarNotificationSummary = Field(
+        default_factory=WorkspaceRunTopBarNotificationSummary
+    )
+
+
+class WorkspaceRunCancelResponse(WorkspaceReadSchema):
+    cancelled: bool = True
+    event_id: uuid.UUID
+    status: WorkspaceRunStatus
+    metadata_: dict[str, Any] = Field(default_factory=dict, alias="metadata")
+    run: WorkspaceRunSummary | None = None
+
+    @field_validator("metadata_")
+    @classmethod
+    def filter_public_metadata(cls, value: dict[str, Any]) -> dict[str, Any]:
+        return {key: value[key] for key in _WORKSPACE_RUN_CANCEL_METADATA_KEYS if key in value}
+
+
 class WorkspaceRunListItem(WorkspaceReadSchema):
     id: uuid.UUID
     title: str
@@ -480,8 +558,10 @@ class WorkspaceSessionRenameRequest(WorkspaceWriteSchema):
 
     title: str = Field(min_length=1, max_length=255)
 
+
 MAX_SESSION_ID_LENGTH = 255
 SESSION_ID_PATTERN = re.compile(r"^[A-Za-z0-9_.:-]+$")
+
 
 class WorkspaceRunCreate(WorkspaceWriteSchema):
     title: str = Field(default="Untitled run", min_length=1, max_length=255)
@@ -490,6 +570,9 @@ class WorkspaceRunCreate(WorkspaceWriteSchema):
     tenant_id: str | None = Field(default=None, max_length=255)
     environment: str | None = Field(default=None, max_length=255)
     scope: str | None = Field(default=None, max_length=255)
+    files: list[str] = Field(default_factory=list, max_length=20)
+    evidence_scope_id: uuid.UUID | None = None
+    agent_name: str | None = Field(default=None, max_length=255)
 
     @field_validator("session_id", mode="before")
     @classmethod
@@ -527,6 +610,18 @@ class WorkspaceRunUpdate(WorkspaceWriteSchema):
     scope_locked: bool | None = None
     pinned: bool | None = None
     metadata: dict[str, Any] | None = None
+
+
+class WorkspaceRunCancelRequest(WorkspaceWriteSchema):
+    reason: str | None = Field(default=None, max_length=10_000)
+
+    @field_validator("reason", mode="before")
+    @classmethod
+    def strip_blank_reason(cls, value: Any) -> Any:
+        if value is None or not isinstance(value, str):
+            return value
+        stripped = value.strip()
+        return stripped or None
 
 
 class WorkspaceApprovalRequestResolve(WorkspaceWriteSchema):

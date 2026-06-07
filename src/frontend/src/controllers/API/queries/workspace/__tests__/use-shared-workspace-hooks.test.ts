@@ -43,9 +43,14 @@ jest.mock("@/controllers/API/services/request-processor", () => ({
     mutate: jest.fn(
       (_key: unknown, fn: MockMutationFn, options?: MockMutationOptions) => ({
         mutate: async (payload: Record<string, unknown>) => {
-          const result = await fn(payload);
-          options?.onSettled?.(result, null, payload);
-          return result;
+          try {
+            const result = await fn(payload);
+            options?.onSettled?.(result, null, payload);
+            return result;
+          } catch (error) {
+            options?.onSettled?.(undefined, error, payload);
+            throw error;
+          }
         },
       }),
     ),
@@ -60,12 +65,14 @@ import { useDeleteSharedWorkspaceSession } from "../use-delete-shared-session";
 import { useGetWorkspaceEvidenceScopes } from "../use-get-evidence-scopes";
 import { useGetWorkspaceRunExport } from "../use-get-run-export";
 import { useGetWorkspaceRunMessages } from "../use-get-run-messages";
+import { useGetWorkspaceRunTopBar } from "../use-get-run-topbar";
 import { useGetSharedWorkspaceSessions } from "../use-get-shared-sessions";
 import { usePatchRenameSharedWorkspaceSession } from "../use-patch-rename-shared-session";
 import { usePatchWorkspaceRun } from "../use-patch-run";
 import { usePostCreateSharedWorkspaceRun } from "../use-post-create-shared-run";
 import { usePostWorkspaceRunAttachment } from "../use-post-run-attachment";
 import { usePostWorkspaceRunBranch } from "../use-post-run-branch";
+import { usePostWorkspaceRunCancel } from "../use-post-run-cancel";
 import { usePostWorkspaceRunMessage } from "../use-post-run-message";
 
 describe("shared workspace hooks", () => {
@@ -219,6 +226,74 @@ describe("shared workspace hooks", () => {
     expect(mockApiGet).not.toHaveBeenCalled();
   });
 
+  it("gets workspace run TopBar summary by run id", async () => {
+    const summary = {
+      id: "run-1",
+      title: "TopBar run",
+      status: "RUNNING",
+      environment: "PROD",
+      scope: "finance_ro",
+      tenant: "tenant: acme",
+      display: {},
+      stages: [],
+      metricsText: {
+        step: "step 1/2",
+        elapsed: "00:00:02",
+        events: "∞ 7",
+        p95: "p95 120ms",
+        tokens: "tok 42",
+        cost: "$ 0.001",
+      },
+      approvalSummary: { pendingCount: 0 },
+      notificationSummary: {
+        warningCount: 0,
+        errorCount: 0,
+        attentionCount: 0,
+      },
+    };
+    mockApiGet.mockResolvedValue({ data: summary });
+
+    const query = useGetWorkspaceRunTopBar({ runId: "run-1" });
+    const result = await query.refetch();
+
+    expect(mockQuery).toHaveBeenCalledWith(
+      ["useGetWorkspaceRunTopBar", "run-1"],
+      expect.any(Function),
+      expect.objectContaining({
+        enabled: true,
+        refetchOnWindowFocus: false,
+      }),
+    );
+    expect(mockApiGet).toHaveBeenCalledWith(
+      "/api/v1/workspace/runs/run-1/topbar",
+    );
+    expect(result).toEqual(summary);
+  });
+
+  it("keeps workspace run TopBar summary disabled without a run id", () => {
+    useGetWorkspaceRunTopBar({ runId: undefined });
+
+    expect(mockQuery).toHaveBeenLastCalledWith(
+      ["useGetWorkspaceRunTopBar", undefined],
+      expect.any(Function),
+      expect.objectContaining({
+        enabled: false,
+        refetchOnWindowFocus: false,
+      }),
+    );
+    expect(mockApiGet).not.toHaveBeenCalled();
+  });
+
+  it("does not allow query options to enable TopBar summary without a run id", () => {
+    useGetWorkspaceRunTopBar({ runId: undefined }, { enabled: true });
+
+    expect(mockQuery).toHaveBeenLastCalledWith(
+      ["useGetWorkspaceRunTopBar", undefined],
+      expect.any(Function),
+      expect.objectContaining({ enabled: false }),
+    );
+  });
+
   it("posts shared workspace run creation to the source flow", async () => {
     const createdRun = {
       id: "run-1",
@@ -234,6 +309,9 @@ describe("shared workspace hooks", () => {
       sessionId: "session-1",
       title: "Default Session",
       initialMessage: "Start run",
+      files: ["file-1"],
+      evidenceScopeId: "123e4567-e89b-12d3-a456-426614174000",
+      agentName: "finance_sql_agent",
     });
 
     expect(mockApiPost).toHaveBeenCalledWith(
@@ -242,7 +320,11 @@ describe("shared workspace hooks", () => {
         sessionId: "session-1",
         title: "Default Session",
         initialMessage: "Start run",
+        files: ["file-1"],
+        evidenceScopeId: "123e4567-e89b-12d3-a456-426614174000",
+        agentName: "finance_sql_agent",
       },
+      expect.objectContaining({ signal: undefined }),
     );
     expect(mockApiPost).not.toHaveBeenCalledWith(
       "/api/v1/workspace/flows/source-flow-1/runs",
@@ -252,6 +334,97 @@ describe("shared workspace hooks", () => {
       queryKey: ["useGetSharedWorkspaceSessions", "source-flow-1"],
     });
     expect(result).toEqual(createdRun);
+  });
+
+  it("forwards abort signals when creating shared workspace runs", async () => {
+    const createdRun = {
+      id: "run-2",
+      sessionId: "session-2",
+      status: "PENDING",
+      title: "Abortable Session",
+    };
+    const controller = new AbortController();
+    mockApiPost.mockResolvedValue({ data: createdRun });
+
+    const mutation = usePostCreateSharedWorkspaceRun();
+    const result = await mutation.mutate({
+      sourceFlowId: "source-flow-2",
+      sessionId: "session-2",
+      title: "Abortable Session",
+      signal: controller.signal,
+    });
+
+    expect(mockApiPost).toHaveBeenCalledWith(
+      "/api/v1/workspace/shared/flows/source-flow-2/runs",
+      {
+        sessionId: "session-2",
+        title: "Abortable Session",
+      },
+      { signal: controller.signal },
+    );
+    expect(mockApiPost.mock.calls[0][1]).not.toHaveProperty("signal");
+    expect(result).toEqual(createdRun);
+  });
+
+  it("passes shared create-run abort signals through the axios config only", async () => {
+    const controller = new AbortController();
+    mockApiPost.mockResolvedValue({
+      data: {
+        id: "run-config-signal",
+        sessionId: "session-config-signal",
+        status: "RUNNING",
+        title: "Config signal session",
+      },
+    });
+
+    const mutation = usePostCreateSharedWorkspaceRun();
+    await mutation.mutate({
+      sourceFlowId: "source-flow-config",
+      sessionId: "session-config-signal",
+      title: "Config signal session",
+      initialMessage: "Signal belongs in config",
+      signal: controller.signal,
+    });
+
+    const [, requestBody, axiosConfig] = mockApiPost.mock.calls[0];
+    expect(requestBody).toEqual({
+      sessionId: "session-config-signal",
+      title: "Config signal session",
+      initialMessage: "Signal belongs in config",
+    });
+    expect(requestBody).not.toHaveProperty("signal");
+    expect(axiosConfig).toEqual({ signal: controller.signal });
+  });
+
+  it("passes workspace message abort signals through the axios config only", async () => {
+    const controller = new AbortController();
+    mockApiPost.mockResolvedValue({
+      data: {
+        id: "message-config-signal",
+        sessionId: "session-1",
+        timestamp: "2026-01-03T12:07:00Z",
+        sender: "User",
+        senderName: "User",
+        text: "Signal belongs in config",
+        files: [],
+        error: false,
+        edit: false,
+        category: "message",
+        contentBlocks: [],
+      },
+    });
+
+    const mutation = usePostWorkspaceRunMessage();
+    await mutation.mutate({
+      runId: "run-config-signal",
+      text: "Signal belongs in config",
+      signal: controller.signal,
+    });
+
+    const [, requestBody, axiosConfig] = mockApiPost.mock.calls[0];
+    expect(requestBody).toEqual({ text: "Signal belongs in config" });
+    expect(requestBody).not.toHaveProperty("signal");
+    expect(axiosConfig).toEqual({ signal: controller.signal });
   });
 
   it("branches a workspace run with only supported branch fields", async () => {
@@ -321,6 +494,111 @@ describe("shared workspace hooks", () => {
     expect(result).not.toHaveProperty("stages");
     expect(result).not.toHaveProperty("events");
     expect(result).not.toHaveProperty("metrics");
+  });
+
+  it("cancels workspace runs with an optional reason and refreshes run data", async () => {
+    const cancelledRun = {
+      cancelled: true,
+      eventId: "event-cancel-1",
+      status: "FAILED",
+      metadata: {
+        cancelled: true,
+        cancelled_at: "2026-01-03T12:20:00Z",
+        cancel_reason: "User requested cancellation",
+        cancelled_by: "api-user@example.com",
+      },
+      run: {
+        id: "run-1",
+        title: "Cancelled run",
+        status: "FAILED",
+      },
+    };
+    mockApiPost.mockResolvedValue({ data: cancelledRun });
+
+    const mutation = usePostWorkspaceRunCancel();
+    const result = await mutation.mutate({
+      runId: "run-1",
+      reason: "User requested cancellation",
+    });
+
+    expect(mockApiPost).toHaveBeenCalledWith(
+      "/api/v1/workspace/runs/run-1/cancel",
+      { reason: "User requested cancellation" },
+    );
+    expect(mockApiPost.mock.calls[0][1]).not.toHaveProperty("runId");
+    expect(mockInvalidateQueries).toHaveBeenCalledWith({
+      queryKey: ["useGetWorkspaceRunDetail", "run-1"],
+    });
+    expect(mockInvalidateQueries).toHaveBeenCalledWith({
+      queryKey: ["useGetWorkspaceRunTopBar", "run-1"],
+    });
+    expect(mockInvalidateQueries).toHaveBeenCalledWith({
+      queryKey: ["useGetSharedWorkspaceSessions"],
+    });
+    expect(mockInvalidateQueries).toHaveBeenCalledWith({
+      queryKey: ["useGetWorkspaceRunMessages", "run-1"],
+    });
+    expect(mockInvalidateQueries).toHaveBeenCalledWith({
+      queryKey: ["useGetWorkspaceRunTrace", "run-1"],
+    });
+    expect(mockInvalidateQueries).toHaveBeenCalledWith({
+      queryKey: ["useGetWorkspaceRunTraceSummary", "run-1"],
+    });
+    expect(mockInvalidateQueries).toHaveBeenCalledWith({
+      queryKey: ["useGetWorkspaceRunGuardrails", "run-1"],
+    });
+    expect(mockInvalidateQueries).toHaveBeenCalledWith({
+      queryKey: ["useGetWorkspaceRunOps", "run-1"],
+    });
+    expect(result).toEqual(cancelledRun);
+  });
+
+  it("invalidates TopBar summary when cancel mutation settles after failure", async () => {
+    const cancelError = new Error("Cancel failed");
+    mockApiPost.mockRejectedValue(cancelError);
+
+    const mutation = usePostWorkspaceRunCancel();
+    await expect(mutation.mutate({ runId: "run-failed" })).rejects.toThrow(
+      "Cancel failed",
+    );
+
+    expect(mockInvalidateQueries).toHaveBeenCalledWith({
+      queryKey: ["useGetWorkspaceRunDetail", "run-failed"],
+    });
+    expect(mockInvalidateQueries).toHaveBeenCalledWith({
+      queryKey: ["useGetWorkspaceRunTopBar", "run-failed"],
+    });
+    expect(mockInvalidateQueries).toHaveBeenCalledWith({
+      queryKey: ["useGetSharedWorkspaceSessions"],
+    });
+    expect(mockInvalidateQueries).toHaveBeenCalledWith({
+      queryKey: ["useGetWorkspaceRunMessages", "run-failed"],
+    });
+  });
+
+  it("omits the cancel reason payload field when no reason is provided", async () => {
+    mockApiPost.mockResolvedValue({
+      data: {
+        cancelled: true,
+        eventId: "event-cancel-2",
+        status: "FAILED",
+        metadata: {
+          cancelled: true,
+          cancelled_at: "2026-01-03T12:25:00Z",
+          cancelled_by: "api-user@example.com",
+        },
+        run: null,
+      },
+    });
+
+    const mutation = usePostWorkspaceRunCancel();
+    await mutation.mutate({ runId: "run-2" });
+
+    expect(mockApiPost).toHaveBeenCalledWith(
+      "/api/v1/workspace/runs/run-2/cancel",
+      {},
+    );
+    expect(mockApiPost.mock.calls[0][1]).not.toHaveProperty("reason");
   });
 
   it("downloads workspace run exports as blobs with response headers", async () => {
@@ -435,6 +713,7 @@ describe("shared workspace hooks", () => {
         evidenceScopeId: WORKSPACE_UUID_SCOPE_ID,
         agentName: "legal_agent",
       },
+      expect.objectContaining({ signal: undefined }),
     );
     expect(result).toEqual(createdMessage);
   });
@@ -467,7 +746,43 @@ describe("shared workspace hooks", () => {
       {
         text: "Follow up without agent",
       },
+      expect.objectContaining({ signal: undefined }),
     );
+  });
+
+  it("forwards abort signals when posting workspace run messages", async () => {
+    const controller = new AbortController();
+    mockApiPost.mockResolvedValue({
+      data: {
+        id: "message-3",
+        sessionId: "session-1",
+        timestamp: "2026-01-03T12:06:00Z",
+        sender: "User",
+        senderName: "User",
+        text: "Abortable follow up",
+        files: [],
+        error: false,
+        edit: false,
+        category: "message",
+        contentBlocks: [],
+      },
+    });
+
+    const mutation = usePostWorkspaceRunMessage();
+    await mutation.mutate({
+      runId: "run-1",
+      text: "Abortable follow up",
+      signal: controller.signal,
+    });
+
+    expect(mockApiPost).toHaveBeenCalledWith(
+      "/api/v1/workspace/runs/run-1/messages",
+      {
+        text: "Abortable follow up",
+      },
+      { signal: controller.signal },
+    );
+    expect(mockApiPost.mock.calls[0][1]).not.toHaveProperty("signal");
   });
 
   it("posts workspace run attachments as FormData using the file field", async () => {

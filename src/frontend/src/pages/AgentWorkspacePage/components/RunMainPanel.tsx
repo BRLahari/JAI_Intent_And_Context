@@ -33,6 +33,7 @@ import { ResizeHandle } from "./ResizeHandle";
 import { RunHeader } from "./RunHeader";
 import { TraceConsoleBar } from "./TraceConsoleBar";
 import {
+  type WorkspacePromptComposer,
   WorkspacePromptInput,
   type WorkspacePromptSubmitPayload,
 } from "./WorkspacePromptInput";
@@ -81,9 +82,15 @@ type RunMainPanelProps = {
   isExportingRun?: boolean;
   isUpdatingRun?: boolean;
   actionsDisabled?: boolean;
+  isSubmittingPrompt?: boolean;
+  isPromptCancellable?: boolean;
+  isStopLoading?: boolean;
+  onStopPrompt?: () => void | Promise<void>;
   onSubmitPrompt?: (
     payload: WorkspacePromptSubmitPayload,
   ) => boolean | Promise<boolean>;
+  onAttachmentUploadInFlightChange?: (isUploadInFlight: boolean) => void;
+  promptComposer?: WorkspacePromptComposer;
   traceHeight?: number;
   onTraceHeightChange?: (height: number) => void;
 };
@@ -142,7 +149,13 @@ export function RunMainPanel({
   isExportingRun = false,
   isUpdatingRun = false,
   actionsDisabled = false,
+  isSubmittingPrompt = false,
+  isPromptCancellable = false,
+  isStopLoading = false,
+  onStopPrompt,
   onSubmitPrompt,
+  onAttachmentUploadInFlightChange,
+  promptComposer,
   traceHeight = DEFAULT_TRACE_HEIGHT,
   onTraceHeightChange,
 }: RunMainPanelProps) {
@@ -246,7 +259,15 @@ export function RunMainPanel({
             run={run}
             runId={runId}
             theme={theme}
+            isLoading={isLoadingRun}
+            isSubmittingPrompt={isSubmittingPrompt}
+            isPromptCancellable={isPromptCancellable}
+            isStopLoading={isStopLoading}
+            allowInitialRunCreation
             onSubmitPrompt={onSubmitPrompt}
+            onStopPrompt={onStopPrompt}
+            onAttachmentUploadInFlightChange={onAttachmentUploadInFlightChange}
+            composer={promptComposer}
           />
         </div>
       </main>
@@ -356,7 +377,14 @@ export function RunMainPanel({
           run={run}
           runId={runId}
           theme={theme}
+          isLoading={isLoadingRun}
+          isSubmittingPrompt={isSubmittingPrompt}
+          isPromptCancellable={isPromptCancellable}
+          isStopLoading={isStopLoading}
           onSubmitPrompt={onSubmitPrompt}
+          onStopPrompt={onStopPrompt}
+          onAttachmentUploadInFlightChange={onAttachmentUploadInFlightChange}
+          composer={promptComposer}
         />
       </div>
       <div

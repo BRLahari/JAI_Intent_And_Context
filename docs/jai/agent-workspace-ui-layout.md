@@ -58,6 +58,10 @@ The current `AgentWorkspacePage` UI uses shared/public workspace identity only. 
 - Shared session and run queries are isolated by the authenticated user's identity plus the public `source_flow_id`; different signed-in users opening the same public flow must not share sidebar sessions or run state.
 - Anonymous/AUTO_LOGIN fallback visitors are local-only for shared persistence. If shared session list returns the explicit identity-gate response, keep the Default Session/local shells in memory, mark shared persistence unavailable for first-prompt promotion, and do not fall back to owner/private `/flows/{flow_id}` endpoints for the public source flow. Shared create-run is skipped while unavailable, so local-only visitors do not make invalid persistence calls on first prompt.
 - Private, foreign, missing, or non-public source flows must navigate away or show a generic unavailable state based on the existing non-leaking backend errors; the UI should not distinguish “private but exists” from “not found.”
+- Generic runtime endpoints under `/api/v1/workspace/runs/{run_id}/...` accept both owner/private real-flow runs and current-user shared/public virtual-flow runs. Shared/public detail, TopBar, messages, events, cancel, safe display-metadata patch, and branch operations are verified from the persisted run plus server-derived `current_user.id + source_flow_id`, not from any client-provided virtual namespace.
+- `PATCH /api/v1/workspace/runs/{run_id}` is shared-aware and may update only safe display metadata such as `title`, `scopeLocked` / `scope_locked`, and `pinned`. It must not be used to update status, real `flow_id`, `created_by`, tenant authority, source-flow authority, or virtual-flow authority.
+- `POST /api/v1/workspace/runs/{run_id}/branch` is supported for shared/public runs while the Branch control is exposed. The child run keeps the server-owned source provenance (`source_flow_id`) and continues to use the virtual workspace namespace derived from `current_user.id + source_flow_id`; the client must not pass or persist `virtual_flow_id` as authority. If Branch is disabled by product policy in the future, the frontend must hide or disable the control instead of calling this endpoint.
+- Cross-user access to shared/public runs through generic runtime endpoints must continue to return non-leaking `404 Run not found` responses, including patch and branch attempts.
 
 ### Shared workspace request examples
 
@@ -183,9 +187,9 @@ Deleting Default Session keeps the stable Default Session row locally in both mo
 - `WorkspaceTabs` has been reconnected in `RunMainPanel` directly below `RunHeader`, and the layout no longer introduces any extra empty separator row between header/tabs/content.
 
 ### RunHeader action availability
-- `RunHeader` actions are available only when the selected sidebar item is backed by a persisted workspace run (`runId` exists and the session is not a local shell). Local prompt-ready shells do not expose Branch, Export, or More-menu mutations because there is no run-scoped backend resource to mutate or export yet.
+- `RunHeader` actions are limited to Branch, Export, and More-menu mutations. They are available only when the selected sidebar item is backed by a persisted workspace run (`runId` exists and the session is not a local shell). Local prompt-ready shells do not expose Branch, Export, or More-menu mutations because there is no run-scoped backend resource to mutate or export yet.
 - While the selected persisted run detail is loading, or while Branch, Export, or PATCH mutations are in flight, the header action buttons are disabled to prevent overlapping run-scoped mutations.
-- The Branch action calls `POST /api/v1/workspace/runs/{run_id}/branch`; Export calls `GET /api/v1/workspace/runs/{run_id}/export`; More-menu edits call `PATCH /api/v1/workspace/runs/{run_id}`.
+- The Branch action calls `POST /api/v1/workspace/runs/{run_id}/branch`; Export calls `GET /api/v1/workspace/runs/{run_id}/export`; More-menu edits call `PATCH /api/v1/workspace/runs/{run_id}`. The stop/cancel control belongs to `WorkspaceTopBar` and the chat composer, not the header.
 
 ### Unwanted bar root cause and fix
 - The visual noise came from stacked header/tabs density and spacing, not a separate functional row.
@@ -231,7 +235,7 @@ Deleting Default Session keeps the stable Default Session row locally in both mo
 
 | Group | Canonical event names | High-level effect |
 | --- | --- | --- |
-| Run status/stage | `run.created`, `run.status.updated`, `run.stage.updated`, `run.completed`, `run.failed` | Refetch run detail. Status-bearing events also update `workspaceRunsById[runId].status` and the matching sidebar session status; terminal shorthand events map to `COMPLETED` or `FAILED` when no explicit status is present. |
+| Run status/stage | `run.created`, `run.status.updated`, `run.stage.updated`, `run.completed`, `run.failed` | Refetch run detail. Status-bearing events also update `workspaceRunsById[runId].status` and the matching sidebar session status; terminal shorthand events map to `COMPLETED` or `FAILED` when no explicit status is present. Soft-cancel uses `run.failed` with `payload.cancelled === true`, so reducers do not need a separate `run.cancelled` event; the direct cancel mutation also invalidates messages, trace, trace summary, guardrails, and ops so the UI remains fresh if SSE delivery lags. |
 | Messages | `message.created` | Append a complete streamed message to the run message query cache when the payload includes the full display message shape, then invalidate/refetch the run message list so the persisted transcript remains authoritative. |
 | Trace | `trace.event.created` | Append a deduplicated display-safe trace event to `workspaceRunsById[runId].traceEvents`, then invalidate/refetch trace detail and trace summary queries. This updates trace content only; it does not collapse, expand, or resize the trace console. |
 | Guardrails | `guardrail.check.updated` | Invalidate/refetch guardrail query data and run detail so guardrail summaries, checks, and any top-bar/header display derived from run detail stay current. |
@@ -604,7 +608,7 @@ New runs start as `PENDING` and return only the sanitized summary fields above. 
 
 **RunMainPanel branch action child-page equivalent:** `RunMainPanel` exposes `onBranchRun` and receives loading/disabled state from `AgentWorkspacePage`; it never calls workspace APIs directly. `RunHeader` renders the button only when `RunMainPanel` has a persisted run, so local shells without a `runId` do not expose Branch.
 
-Creates a child workspace run from a persisted source run owned by the current active user.
+Creates a child workspace run from a persisted owner/private source run owned by the current active user. Shared/public virtual runs are not branchable through this owner/private route yet.
 
 **Request**
 
@@ -636,7 +640,57 @@ The frontend Branch action currently sends a generated title (`Branch of {source
 **Responses**
 
 - `200 OK`: returns `WorkspaceRunSummary` for the child run.
-- `404 Not Found`: returned when the source run does not exist or is not authorized for the current user.
+- `404 Not Found`: returned when the source run does not exist, is a shared/public virtual run, or is not authorized for the current user.
+- `422 Unprocessable Entity`: returned by FastAPI/Pydantic path/body validation.
+
+#### `POST /api/v1/workspace/runs/{run_id}/cancel`
+
+Soft-cancels one persisted active workspace run owned by the current active user. This endpoint is a persisted run-state transition for the `WorkspaceTopBar` Stop control and the chat composer Stop control: it marks the run as failed, records safe cancellation metadata, and appends a `run.failed` workspace event with `payload.cancelled === true`. It does **not** guarantee that an already-running execution worker or background task has been killed.
+
+**Request**
+
+- Authentication: required; caller must resolve through the current active user dependency.
+- Path parameters:
+  - `run_id: UUID` — persisted workspace run identifier. The run must belong to a flow owned by the current user and must have been created by the current user.
+- Body:
+
+```ts
+type WorkspaceRunCancelRequest = {
+  reason?: string | null; // optional, max 10,000 chars; blank strings are ignored
+};
+```
+
+**Success behavior**
+
+- Active `PENDING`, `RUNNING`, and `BLOCKED` runs are stored as `FAILED` because the workspace contract does not currently expose a `CANCELLED` status enum.
+- `failedAt` and `updatedAt` are set to the cancel timestamp.
+- Run metadata receives only the safe cancellation keys `cancelled`, `cancelled_at`, `cancel_reason` when provided, and `cancelled_by`.
+- A `run.failed` event is appended with `run_id`, `status: "FAILED"`, `cancelled: true`, and the safe cancellation metadata. Existing stream reducers handle this event as a terminal failed status update.
+
+**Response**
+
+```ts
+type WorkspaceRunCancelResponse = {
+  cancelled: true;
+  eventId: string; // UUID of the appended workspace event
+  status: "FAILED";
+  metadata: {
+    cancelled: true;
+    cancelled_at: string; // ISO datetime
+    cancel_reason?: string;
+    cancelled_by: string; // UUID
+  };
+  run?: WorkspaceRunSummary | null;
+};
+```
+
+The response metadata is intentionally narrower than raw run metadata and must not expose secrets, prompts, hidden reasoning, credentials, raw tool payloads, or unrelated stored metadata keys.
+
+**Responses**
+
+- `200 OK`: returns `WorkspaceRunCancelResponse`.
+- `404 Not Found`: returned when the run does not exist, belongs to a foreign flow, or belongs to an owned flow but was created by another user. These cases intentionally share the missing-run response to avoid cross-user existence leaks.
+- `409 Conflict`: returned when the run is already terminal (`COMPLETED` or `FAILED`).
 - `422 Unprocessable Entity`: returned by FastAPI/Pydantic path/body validation.
 
 #### `GET /api/v1/workspace/runs/{run_id}/export`
@@ -709,7 +763,7 @@ Forbidden immutable fields include run identity, ownership, tenancy, execution s
 **Responses**
 
 - `200 OK`: returns the updated `WorkspaceRunSummary`.
-- `404 Not Found`: returned when the run does not exist, belongs to a foreign flow, or belongs to an owned flow but was created by another user. These foreign-resource cases intentionally use the same missing-run response so the API does not leak cross-user run existence.
+- `404 Not Found`: returned when the run does not exist, is a shared/public virtual run, belongs to a foreign flow, or belongs to an owned flow but was created by another user. These foreign-resource cases intentionally use the same missing-run response so the API does not leak cross-user run existence. Shared session display changes should use the shared session rename/delete routes instead of this owner/private patch route.
 - `422 Unprocessable Entity`: returned by FastAPI/Pydantic path/body validation, including attempts to send forbidden immutable fields as unknown top-level body fields.
 
 The patch response preserves the sensitive-data boundary: it does not expose raw secrets, prompts, hidden reasoning, credentials, raw tool payloads, or arbitrary raw metadata payloads.
@@ -717,7 +771,7 @@ The patch response preserves the sensitive-data boundary: it does not expose raw
 **RunHeader child-page equivalent: actions and More-menu behavior**
 
 - `RunHeader` is presentational: it receives `onBranchRun`, `onExportRun`, `onOpenRunMenu`, `isBranchingRun`, `isExportingRun`, `isUpdatingRun`, and `actionsDisabled` from `RunMainPanel`/`AgentWorkspacePage`, and it does not import or call API hooks.
-- Branch, Export, and More buttons have explicit accessible labels and are disabled while another run action is pending so duplicate branch/export/update requests cannot be started from the header.
+- Branch, Export, and More buttons have explicit accessible labels and are disabled while another run action is pending so duplicate branch/export/update requests cannot be started from the header. The stopping/cancellation behavior is intentionally excluded from this header and is owned by `WorkspaceTopBar` plus the chat composer stop control.
 - The More menu is available only for the selected persisted run. Opening it seeds draft state from the selected run title, `display.pinned`, and `display.scopeLocked`.
 - Saving the menu renames the run title through `PATCH /api/v1/workspace/runs/{run_id}` with `title`, `pinned`, and `scopeLocked`. Pin/unpin and scope lock/unlock controls call the same patch route immediately with the toggled flag plus the current title and companion flag.
 - The UI applies an optimistic update to the selected run detail and both in-memory sidebar session lists before awaiting the backend response. The optimistic update changes the visible title and selected run display flags (`pinned`, `scopeLocked`) without altering immutable run identity, status, tenant, scope, timestamps, or session ids.
@@ -820,7 +874,7 @@ type WorkspaceRunDisplayInfo = {
     cost: string;
   };
   approvalsText: string;
-  unreadNotificationsCount: number;
+  notificationAttentionCount: number;
   runHeaderChipValues: {
     runId: string;
     path: string;
@@ -828,7 +882,7 @@ type WorkspaceRunDisplayInfo = {
 };
 ```
 
-The display contract explicitly includes `environmentChipText`, `scopeChipText`, `scopeLocked`, `tenantChipText`, `topBarTitle`, `statusText`, `metricsText.step`, `metricsText.elapsed`, `metricsText.events`, `metricsText.p95`, `metricsText.tokens`, `metricsText.cost`, `approvalsText`, `unreadNotificationsCount`, `runHeaderChipValues.runId`, and `runHeaderChipValues.path`.
+The display contract explicitly treats notifications as attention counts, not unread counts unless a future read-state API is introduced. It includes `environmentChipText`, `scopeChipText`, `scopeLocked`, `tenantChipText`, `topBarTitle`, `statusText`, `metricsText.step`, `metricsText.elapsed`, `metricsText.events`, `metricsText.p95`, `metricsText.tokens`, `metricsText.cost`, `approvalsText`, `notificationAttentionCount`, `runHeaderChipValues.runId`, and `runHeaderChipValues.path`.
 
 **Trace and sensitive-data boundary**
 
@@ -1283,3 +1337,77 @@ Concise evidence for remaining repository-wide issues:
 | Record the exact frontend type-check command result. | Pass | The frontend type-check failed with exit status `2`; representative repository-wide TypeScript evidence is listed above. |
 | If repository-wide lint/type/format failures remain, include command, exit status, and concise evidence naming representative files/errors. | Pass | `npm run check-format`, `npm run lint`, and `npm run type-check` include failing command, exit status, totals, and representative file/error evidence. |
 | Final manual acceptance checklist includes pass/fail/blocked status for each requested item. | Pass | This checklist records status and evidence for every requested item. |
+
+## Final Agent Workspace TopBar/Run/Stop validation on 2026-06-07
+
+### Static contract review
+
+- `WorkspaceTopBar` remains presentational but owns the always-visible Run, Stop, Refresh, Scope Lock, Approvals, and Notifications action surfaces. It delegates behavior through page-owned handlers rather than importing API hooks directly.
+- `RunHeader` owns only Branch, Export, and More-menu mutations. The always-visible top-bar controls listed above stay out of the header action set.
+- TopBar Run and chat composer Send share the same prompt execution path through the page-level `WorkspacePromptComposer`. The TopBar calls `submitPrompt("topbar")`; the composer calls `submitPrompt("composer")`; both paths then call the same `handleSubmitPrompt` and `executeSharedPromptExecution` implementation.
+- Stop is intentionally two-stage. It first handles an in-flight local create-run or post-message HTTP request with a local `AbortController` abort. If no local request is in flight and the selected persisted run is `PENDING`, `RUNNING`, or `BLOCKED`, Stop calls the persisted run cancel/soft-stop endpoint. Completed and failed runs keep Stop disabled in the UI and are also rejected by the backend as terminal.
+- Persisted-run Stop is a soft persisted-state transition, not a proven worker/task kill. The backend persists `FAILED` with safe cancellation metadata and emits a `run.failed` event for existing stream/reducer compatibility unless a real execution-layer cancellation handle is added later.
+- TopBar Refresh currently refreshes the lightweight TopBar summary, messages, and the current active tab data. It does not necessarily refetch full run detail unless that query is explicitly wired into the refresh path.
+- Scope lock remains a safe run metadata/display flag patched through `PATCH /api/v1/workspace/runs/{run_id}`. It does not switch the active evidence, memory, tenant, or execution scope.
+- Notification badges represent attention counts from TopBar summary/display data. They must not be described as unread counts unless a real per-user read-state model is added. A standalone notifications summary API remains optional and is only needed for a dedicated bell list or drawer.
+
+### Targeted frontend verification
+
+```bash
+cd src/frontend
+npm test -- AgentWorkspacePage WorkspaceTopBar WorkspacePromptInput workspaceRunEventsReducer
+```
+
+Result on 2026-06-07: passed (`16` suites, `318` tests).
+
+```bash
+cd src/frontend
+npm test -- use-shared-workspace-hooks use-post-create-run
+```
+
+Result on 2026-06-07: passed (`2` suites, `26` tests). This covers the workspace API hooks touched by the run creation, post-message, cancel hook, TopBar refresh, and shared workspace work.
+
+### Frontend repository-wide checks
+
+```bash
+cd src/frontend
+npm run build
+```
+
+Result on 2026-06-07: passed. Vite completed the production build; warnings were limited to existing Tailwind mixed-unit screen variants, dynamic/static import chunking notes, and large chunk size warnings.
+
+```bash
+cd src/frontend
+npm run lint
+```
+
+Result on 2026-06-07: failed on pre-existing repository-wide Biome findings outside the Agent Workspace work area. Representative failures include `src/CustomNodes/GenericNode/components/NodeDescription/index.tsx` (`lint/a11y/noStaticElementInteractions`), Playwright helper `console.log` usage in `tests/utils/select-anthropic-model.ts` and `tests/utils/select-gpt-model.ts`, and numerous existing `noExplicitAny` diagnostics in generic-node components/tests.
+
+```bash
+cd src/frontend
+npm run type-check
+```
+
+Result on 2026-06-07: failed on existing repository-wide TypeScript errors outside the Agent Workspace work area. Representative failures include GenericNode test fixture shape mismatches, missing `inspectionPanel` props in generic node parameter components, and existing type errors in dropdown/component tests. The command was run with a shell timeout guard because the configured script runs `tsc --noEmit --pretty --project tsconfig.json && vite`.
+
+### Manual scenario checklist status
+
+The code paths needed for the requested scenarios were statically verified, but no browser session was launched in this validation pass. The checklist remains:
+
+| Scenario | Status | Notes |
+| --- | --- | --- |
+| Open public shared Agent Workspace page. | Not manually run | Covered indirectly by shared workspace route/hook tests. |
+| Default Session visible. | Not manually run | Covered by AgentWorkspacePage focused tests. |
+| Type prompt and click chat Send. | Not manually run | Composer path covered by focused Jest tests and shared execution-path review. |
+| Type prompt and click TopBar Run. | Not manually run | TopBar path covered by focused Jest tests and shared execution-path review. |
+| Confirm both create/promote run identically from local shell. | Not manually run | Static review confirms shared frontend execution path; backend/frontend tests cover initial context preservation. |
+| Select persisted run, send follow-up via chat Send. | Not manually run | Covered by post-message focused tests. |
+| Select persisted run, send follow-up via TopBar Run. | Not manually run | Shares the same composer submit path as chat Send. |
+| Trigger Stop during in-flight create-run. | Not manually run | Static review confirms active create-run requests are aborted locally. |
+| Trigger Stop during in-flight post-message. | Not manually run | Static review confirms active post-message requests are aborted locally. |
+| Trigger Stop on active persisted run if cancel API exists. | Not manually run | Covered by frontend cancel hook tests and backend cancel API/service tests. |
+| Confirm terminal runs disable Stop. | Not manually run | Static review confirms frontend terminal disable state; backend tests confirm terminal cancel returns conflict. |
+| Toggle scope lock. | Not manually run | Covered by patch-run path and docs; scope lock is metadata only. |
+| Refresh TopBar summary, messages, and current active tab data. | Not manually run | Covered by TopBar focused tests and backend TopBar API tests; full run detail is not implied unless explicitly wired. |
+| Open approvals/notifications. | Not manually run | Covered by TopBar focused tests. |
+| Confirm stream updates still reconcile run status and sidebar status. | Not manually run | Covered by `workspaceRunEventsReducer` focused tests. |

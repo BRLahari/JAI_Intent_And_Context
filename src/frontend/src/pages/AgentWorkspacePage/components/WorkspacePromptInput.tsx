@@ -1,7 +1,9 @@
 import {
   type ChangeEvent,
+  type Dispatch,
   type FormEvent,
   type KeyboardEvent,
+  type SetStateAction,
   useEffect,
   useMemo,
   useRef,
@@ -29,6 +31,23 @@ export type WorkspacePromptSubmitPayload = {
   agentName: string;
 };
 
+export type WorkspacePromptComposerState = {
+  prompt: string;
+  pendingFiles: WorkspacePromptFileChip[];
+  selectedEvidenceScopeId: string;
+  selectedAgentName: string;
+};
+
+export type WorkspacePromptComposerActions = {
+  setPrompt: Dispatch<SetStateAction<string>>;
+  setPendingFiles: Dispatch<SetStateAction<WorkspacePromptFileChip[]>>;
+  setSelectedEvidenceScopeId: Dispatch<SetStateAction<string>>;
+  setSelectedAgentName: Dispatch<SetStateAction<string>>;
+};
+
+export type WorkspacePromptComposer = WorkspacePromptComposerState &
+  WorkspacePromptComposerActions;
+
 // WorkspacePromptInput is intentionally a smart composer child: it owns
 // evidence scope discovery and run attachment uploads so each parent only
 // supplies run context plus the final prompt-submission callback.
@@ -48,6 +67,22 @@ export type WorkspacePromptInputProps = {
   onAttach?: () => void;
   onSelectEvidenceScope?: () => void;
   onSelectAgent?: () => void;
+  onAttachmentUploadInFlightChange?: (isUploadInFlight: boolean) => void;
+  isLoading?: boolean;
+  isSubmittingPrompt?: boolean;
+  isPromptCancellable?: boolean;
+  isStopLoading?: boolean;
+  onStopPrompt?: () => void | Promise<void>;
+  allowInitialRunCreation?: boolean;
+  composer?: WorkspacePromptComposer;
+  prompt?: string;
+  setPrompt?: Dispatch<SetStateAction<string>>;
+  pendingFiles?: WorkspacePromptFileChip[];
+  setPendingFiles?: Dispatch<SetStateAction<WorkspacePromptFileChip[]>>;
+  selectedEvidenceScopeId?: string;
+  setSelectedEvidenceScopeId?: Dispatch<SetStateAction<string>>;
+  selectedAgentName?: string;
+  setSelectedAgentName?: Dispatch<SetStateAction<string>>;
 };
 
 export function WorkspacePromptInput({
@@ -64,17 +99,36 @@ export function WorkspacePromptInput({
   onAttach,
   onSelectEvidenceScope,
   onSelectAgent,
+  onAttachmentUploadInFlightChange,
+  isLoading = false,
+  isSubmittingPrompt = false,
+  isPromptCancellable = false,
+  isStopLoading = false,
+  onStopPrompt,
+  allowInitialRunCreation = false,
+  composer,
+  prompt: controlledPrompt,
+  setPrompt: setControlledPrompt,
+  pendingFiles: controlledPendingFiles,
+  setPendingFiles: setControlledPendingFiles,
+  selectedEvidenceScopeId: controlledSelectedEvidenceScopeId,
+  setSelectedEvidenceScopeId: setControlledSelectedEvidenceScopeId,
+  selectedAgentName: controlledSelectedAgentName,
+  setSelectedAgentName: setControlledSelectedAgentName,
 }: WorkspacePromptInputProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const { mutate: uploadWorkspaceRunAttachment } =
-    usePostWorkspaceRunAttachment();
-  const [prompt, setPrompt] = useState("");
-  const [pendingFiles, setPendingFiles] = useState<WorkspacePromptFileChip[]>(
-    [],
-  );
+  const {
+    mutate: uploadWorkspaceRunAttachment,
+    isPending: isAttachmentMutationPending = false,
+  } = usePostWorkspaceRunAttachment();
+  const [localPrompt, setLocalPrompt] = useState("");
+  const [localPendingFiles, setLocalPendingFiles] = useState<
+    WorkspacePromptFileChip[]
+  >([]);
+  const [uploadInFlightCount, setUploadInFlightCount] = useState(0);
 
   const defaultEvidenceScopeId = useMemo(() => {
-    const runEvidenceScope = run?.evidence.warehouse;
+    const runEvidenceScope = run?.evidence?.warehouse;
     return (
       evidenceScopeLabelProp ??
       (runEvidenceScope && runEvidenceScope !== "—"
@@ -82,27 +136,81 @@ export function WorkspacePromptInput({
         : null) ??
       "finance_curated"
     );
-  }, [evidenceScopeLabelProp, run?.evidence.warehouse]);
+  }, [evidenceScopeLabelProp, run?.evidence?.warehouse]);
   const defaultAgentName = useMemo(
     () => agentName ?? run?.agentName ?? "agent",
     [agentName, run?.agentName],
   );
-  const [selectedEvidenceScopeId, setSelectedEvidenceScopeId] = useState(
-    defaultEvidenceScopeId,
-  );
-  const [selectedAgentName, setSelectedAgentName] = useState(defaultAgentName);
+  const [localSelectedEvidenceScopeId, setLocalSelectedEvidenceScopeId] =
+    useState(defaultEvidenceScopeId);
+  const [localSelectedAgentName, setLocalSelectedAgentName] =
+    useState(defaultAgentName);
+  const prompt = controlledPrompt ?? composer?.prompt ?? localPrompt;
+  const setPrompt =
+    setControlledPrompt ?? composer?.setPrompt ?? setLocalPrompt;
+  const pendingFiles =
+    controlledPendingFiles ?? composer?.pendingFiles ?? localPendingFiles;
+  const setPendingFiles =
+    setControlledPendingFiles ??
+    composer?.setPendingFiles ??
+    setLocalPendingFiles;
+  const selectedEvidenceScopeId =
+    controlledSelectedEvidenceScopeId ??
+    composer?.selectedEvidenceScopeId ??
+    localSelectedEvidenceScopeId;
+  const setSelectedEvidenceScopeId =
+    setControlledSelectedEvidenceScopeId ??
+    composer?.setSelectedEvidenceScopeId ??
+    setLocalSelectedEvidenceScopeId;
+  const selectedAgentName =
+    controlledSelectedAgentName ??
+    composer?.selectedAgentName ??
+    localSelectedAgentName;
+  const setSelectedAgentName =
+    setControlledSelectedAgentName ??
+    composer?.setSelectedAgentName ??
+    setLocalSelectedAgentName;
   const [isEvidenceScopePopoverOpen, setIsEvidenceScopePopoverOpen] =
     useState(false);
   const [isAgentPopoverOpen, setIsAgentPopoverOpen] = useState(false);
   const { data: evidenceScopesData, isLoading: isLoadingEvidenceScopes } =
     useGetWorkspaceEvidenceScopes({ flowId, tenantId });
   const resolvedRunId = runIdProp ?? run?.id;
+  const trimmedPrompt = prompt.trim();
+  const isPromptEmpty = trimmedPrompt.length === 0;
+  const hasPersistedRunId = Boolean(run?.id);
+  const canCreateInitialPersistedRun = allowInitialRunCreation && !run?.id;
+  const isUploadInFlight =
+    isAttachmentMutationPending || uploadInFlightCount > 0;
+  const isSubmitInFlight = isSubmittingPrompt;
+  const shouldShowStopPrompt = isPromptCancellable || isStopLoading;
+  const isStopPromptDisabled = !isPromptCancellable || isStopLoading;
+  const stopPromptLabel = isStopLoading ? "Stopping…" : "Stop";
+  const isComposerLoading = isLoading;
+  const isSendDisabled =
+    isPromptEmpty ||
+    isComposerLoading ||
+    isSubmitInFlight ||
+    isUploadInFlight ||
+    (!hasPersistedRunId && !canCreateInitialPersistedRun);
   const isAttachDisabled = !resolvedRunId;
   const attachUnavailableTitle =
-    "Attachments are enabled after the first prompt creates a run.";
+    "Attachments are enabled after this session has a persisted workspace run.";
   const attachButtonTitle = isAttachDisabled
     ? attachUnavailableTitle
     : "Attach files to this workspace run";
+
+  useEffect(() => {
+    onAttachmentUploadInFlightChange?.(isUploadInFlight);
+  }, [isUploadInFlight, onAttachmentUploadInFlightChange]);
+
+  useEffect(
+    () => () => {
+      onAttachmentUploadInFlightChange?.(false);
+    },
+    [onAttachmentUploadInFlightChange],
+  );
+
   const evidenceScopes = useMemo(() => {
     const scopes = evidenceScopesData?.items ?? [];
     if (scopes.some((item) => item.scope === selectedEvidenceScopeId)) {
@@ -143,15 +251,19 @@ export function WorkspacePromptInput({
 
   useEffect(() => {
     setSelectedEvidenceScopeId(defaultEvidenceScopeId);
-  }, [defaultEvidenceScopeId]);
+  }, [defaultEvidenceScopeId, setSelectedEvidenceScopeId]);
 
   useEffect(() => {
     setSelectedAgentName(defaultAgentName);
     setIsAgentPopoverOpen(false);
-  }, [defaultAgentName]);
+  }, [defaultAgentName, setSelectedAgentName]);
 
   const handleSubmit = async (event?: FormEvent) => {
     event?.preventDefault();
+
+    if (isSendDisabled) {
+      return;
+    }
 
     const evidenceScopeId = isUuidEvidenceScopeId(selectedEvidenceScopeId)
       ? selectedEvidenceScopeId
@@ -159,9 +271,8 @@ export function WorkspacePromptInput({
     const payload: WorkspacePromptSubmitPayload = {
       text: prompt,
       files: pendingFiles.map((file) => file.id),
-      // TODO: expand the backend create-run schema to accept evidenceScopeId,
-      // agentName, and attachment ids so first-run prompts can persist the
-      // same structured composer state that follow-up run messages already send.
+      // Follow-up workspace messages preserve the selected composer context in
+      // the backend message payload.
       ...(evidenceScopeId ? { evidenceScopeId } : {}),
       agentName: selectedAgentName,
     };
@@ -218,6 +329,10 @@ export function WorkspacePromptInput({
       return;
     }
 
+    setUploadInFlightCount(
+      (currentCount) => currentCount + selectedFiles.length,
+    );
+
     for (const file of selectedFiles) {
       const evidenceScopeId = isUuidEvidenceScopeId(selectedEvidenceScopeId)
         ? selectedEvidenceScopeId
@@ -242,6 +357,11 @@ export function WorkspacePromptInput({
                 status: "uploaded" as const,
               },
             ]);
+          },
+          onSettled: () => {
+            setUploadInFlightCount((currentCount) =>
+              Math.max(0, currentCount - 1),
+            );
           },
         },
       );
@@ -285,6 +405,10 @@ export function WorkspacePromptInput({
   const handleSelectAgent = (selectedAgent: string) => {
     setSelectedAgentName(selectedAgent);
     setIsAgentPopoverOpen(false);
+  };
+
+  const handleStopPrompt = () => {
+    void onStopPrompt?.();
   };
 
   return (
@@ -476,9 +600,28 @@ export function WorkspacePromptInput({
             </div>
             <div className="flex shrink-0 items-center gap-3">
               <span>⌘↵ to send</span>
+              {shouldShowStopPrompt ? (
+                <button
+                  className="rounded px-3 py-1.5 text-[12px] disabled:cursor-not-allowed disabled:opacity-60"
+                  aria-busy={isStopLoading || undefined}
+                  aria-label={stopPromptLabel}
+                  data-testid="workspace-prompt-stop"
+                  disabled={isStopPromptDisabled}
+                  style={{
+                    border: `1px solid ${theme.panelBorder}`,
+                    backgroundColor: theme.surfaceMuted,
+                    color: theme.textPrimary,
+                  }}
+                  type="button"
+                  onClick={handleStopPrompt}
+                >
+                  ■ {stopPromptLabel}
+                </button>
+              ) : null}
               <button
-                className="rounded px-3 py-1.5 text-[12px]"
+                className="rounded px-3 py-1.5 text-[12px] disabled:cursor-not-allowed disabled:opacity-60"
                 data-testid="workspace-prompt-send"
+                disabled={isSendDisabled}
                 style={{ backgroundColor: theme.primary, color: theme.surface }}
                 type="submit"
               >

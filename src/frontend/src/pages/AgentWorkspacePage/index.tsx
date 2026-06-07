@@ -1,4 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
+import axios from "axios";
 import {
   type PointerEvent as ReactPointerEvent,
   useCallback,
@@ -22,12 +23,14 @@ import {
   useGetWorkspaceRunMemory,
   useGetWorkspaceRunMessages,
   useGetWorkspaceRunOps,
+  useGetWorkspaceRunTopBar,
   useGetWorkspaceRunTrace,
   useGetWorkspaceRunTraceSummary,
   usePatchRenameSharedWorkspaceSession,
   usePatchWorkspaceRun,
   usePostCreateSharedWorkspaceRun,
   usePostWorkspaceRunBranch,
+  usePostWorkspaceRunCancel,
   usePostWorkspaceRunMessage,
   type WorkspaceEvidenceSourceItem,
   type WorkspaceLatencySample,
@@ -72,11 +75,13 @@ import {
   clampResizableValue,
   useResizablePanel,
 } from "./hooks/useResizablePanel";
+import { useWorkspacePromptComposer } from "./hooks/useWorkspacePromptComposer";
 import { useWorkspaceRunEventsStream } from "./hooks/useWorkspaceRunEventsStream";
 import {
   applyWorkspaceRunEventReduction,
   reduceWorkspaceRunEvent,
 } from "./hooks/workspaceRunEventsReducer";
+import { mergeWorkspaceRunTopBarSummary } from "./workspaceRunTopBarSummary";
 import { workspaceDarkTheme, workspaceLightTheme } from "./theme";
 import type {
   AgentWorkspaceRun,
@@ -92,6 +97,13 @@ const SHARED_PERSISTENCE_SIGN_IN_REQUIRED_MESSAGE =
 const SHARED_WORKSPACE_SESSIONS_LIMIT = 50;
 
 type SharedPersistenceMode = "unknown" | "available" | "unavailable";
+type WorkspacePromptSubmitSource = "composer" | "topbar";
+
+const CANCELLABLE_WORKSPACE_RUN_STATUSES: WorkspaceRunStatus[] = [
+  "PENDING",
+  "RUNNING",
+  "BLOCKED",
+];
 
 const isMacLikePlatform = () =>
   typeof navigator !== "undefined" &&
@@ -134,6 +146,29 @@ const getErrorStatus = (error: unknown) =>
 
 const isSharedWorkspaceIdentityGateError = (error: unknown) =>
   getErrorStatus(error) === 401 || getErrorStatus(error) === 403;
+
+const getErrorStringProperty = (error: unknown, property: "code" | "name") =>
+  typeof error === "object" &&
+  error !== null &&
+  property in error &&
+  typeof error[property] === "string"
+    ? error[property]
+    : undefined;
+
+const isPromptCancellationError = (error: unknown) => {
+  if (axios.isCancel(error)) {
+    return true;
+  }
+
+  const errorName = getErrorStringProperty(error, "name");
+  const errorCode = getErrorStringProperty(error, "code");
+
+  return (
+    errorName === "CanceledError" ||
+    errorName === "AbortError" ||
+    errorCode === "ERR_CANCELED"
+  );
+};
 
 const buildWorkspaceSessionGroups = (
   sessions: WorkspaceSidebarSessionItem[],
@@ -509,6 +544,56 @@ const buildWorkspaceRunShell = (
   latencySamples: [],
 });
 
+const PENDING_APPROVAL_STATUSES = new Set([
+  "pending",
+  "blocked",
+  "awaiting_review",
+  "awaiting review",
+]);
+
+const asPendingApprovalCount = (value: unknown) =>
+  typeof value === "number" && Number.isFinite(value) && value >= 0
+    ? value
+    : undefined;
+
+const isPendingApprovalRequest = (request: Record<string, unknown>) =>
+  [request.status, request.state, request.decision].some((value) => {
+    if (typeof value !== "string") {
+      return false;
+    }
+
+    return PENDING_APPROVAL_STATUSES.has(value.trim().toLowerCase());
+  });
+
+const getApprovalPendingCount = (
+  detail: Partial<WorkspaceRunDetail>,
+  approvalRecord: Record<string, unknown>,
+  fallbackCount: number,
+) => {
+  const explicitPendingCount = asPendingApprovalCount(
+    approvalRecord.pendingCount,
+  );
+  if (explicitPendingCount !== undefined) {
+    return explicitPendingCount;
+  }
+
+  if (Array.isArray(detail.approvalRequests)) {
+    return detail.approvalRequests
+      .map(asRecord)
+      .filter(isPendingApprovalRequest).length;
+  }
+
+  const approvalsText = detail.display?.approvalsText;
+  if (typeof approvalsText === "string") {
+    const leadingCount = approvalsText.trim().match(/^(\d+)\b/);
+    if (leadingCount?.[1]) {
+      return Number(leadingCount[1]);
+    }
+  }
+
+  return fallbackCount;
+};
+
 const mapWorkspaceRunDetail = (
   detail: WorkspaceRunSummary | WorkspaceRunDetail,
   selectedSession?: WorkspaceSidebarSessionItem,
@@ -524,6 +609,10 @@ const mapWorkspaceRunDetail = (
     (richDetail.metrics ?? []).map((metric) => [metric.name, metric.value]),
   );
 
+  const notificationAttentionCount =
+    detail.display?.notificationAttentionCount ??
+    detail.display?.unreadNotificationsCount;
+
   return {
     ...shell,
     title: detail.title ?? shell.title,
@@ -537,6 +626,7 @@ const mapWorkspaceRunDetail = (
     display: detail.display
       ? {
           ...detail.display,
+          notificationAttentionCount,
           pinned:
             richDetail.metadataJson?.pinned === true ||
             richDetail.metadataJson?.pinned === "true",
@@ -601,8 +691,9 @@ const mapWorkspaceRunDetail = (
     },
     approval: {
       id: asString(approval.id, shell.approval.id),
-      pendingCount: asNumber(
-        approval.pendingCount,
+      pendingCount: getApprovalPendingCount(
+        richDetail,
+        approval,
         shell.approval.pendingCount,
       ),
       title: asString(approval.title, shell.approval.title),
@@ -735,10 +826,14 @@ const getWorkspaceRunDetailUiSignature = (run: AgentWorkspaceRun) =>
       statusText: run.display?.statusText,
       environmentChipText: run.display?.environmentChipText,
       scopeChipText: run.display?.scopeChipText,
+      scopeLocked: run.display?.scopeLocked,
       tenantChipText: run.display?.tenantChipText,
+      progressLetters: run.display?.progressLetters,
       metricsText: run.display?.metricsText,
       approvalsText: run.display?.approvalsText,
-      unreadNotificationsCount: run.display?.unreadNotificationsCount,
+      notificationAttentionCount:
+        run.display?.notificationAttentionCount ??
+        run.display?.unreadNotificationsCount,
       runHeaderChipValues: run.display?.runHeaderChipValues,
     },
     stages: run.stages.map(({ id, label, status }) => ({ id, label, status })),
@@ -769,11 +864,20 @@ export default function AgentWorkspacePage() {
   const navigate = useCustomNavigate();
   const queryClient = useQueryClient();
   const { mutateAsync: getFlow } = useGetFlow();
-  const { mutateAsync: createSharedWorkspaceRun } =
-    usePostCreateSharedWorkspaceRun();
-  const { mutateAsync: sendWorkspaceRunMessage } = usePostWorkspaceRunMessage();
+  const {
+    mutateAsync: createSharedWorkspaceRun,
+    isPending: isCreatingSharedWorkspaceRun = false,
+  } = usePostCreateSharedWorkspaceRun();
+  const {
+    mutateAsync: sendWorkspaceRunMessage,
+    isPending: isSendingWorkspaceRunMessage = false,
+  } = usePostWorkspaceRunMessage();
   const { mutateAsync: branchWorkspaceRun, isPending: isBranchingRun } =
     usePostWorkspaceRunBranch();
+  const {
+    mutateAsync: cancelWorkspaceRun,
+    isPending: isCancelingWorkspaceRun = false,
+  } = usePostWorkspaceRunCancel();
   const { mutateAsync: exportWorkspaceRun, isPending: isExportingRun } =
     useGetWorkspaceRunExport();
   const { mutateAsync: patchWorkspaceRun, isPending: isUpdatingRun } =
@@ -818,6 +922,8 @@ export default function AgentWorkspacePage() {
   const [draftPinned, setDraftPinned] = useState(false);
   const [draftScopeLocked, setDraftScopeLocked] = useState(false);
   const [isCreatingLocalRun, setIsCreatingLocalRun] = useState(false);
+  const [isAttachmentUploadInFlight, setIsAttachmentUploadInFlight] =
+    useState(false);
   const [sharedPersistenceMode, setSharedPersistenceMode] =
     useState<SharedPersistenceMode>("unknown");
   const [workspaceSessions, setWorkspaceSessions] = useState<
@@ -888,8 +994,18 @@ export default function AgentWorkspacePage() {
     { enabled: !!selectedRunId, retry: false },
   );
   const {
+    data: workspaceRunTopBarSummary,
+    isLoading: isWorkspaceRunTopBarLoading,
+    isFetching: isWorkspaceRunTopBarFetching,
+    refetch: refetchWorkspaceRunTopBar,
+  } = useGetWorkspaceRunTopBar(
+    { runId: selectedRunId },
+    { enabled: !!selectedRunId, retry: false },
+  );
+  const {
     data: workspaceRunMessages,
     isLoading: isWorkspaceRunMessagesLoading,
+    isFetching: isWorkspaceRunMessagesFetching,
     error: workspaceRunMessagesError,
     refetch: refetchWorkspaceRunMessages,
   } = useGetWorkspaceRunMessages(
@@ -899,6 +1015,7 @@ export default function AgentWorkspacePage() {
   const {
     data: workspaceRunGuardrails,
     isLoading: isWorkspaceRunGuardrailsLoading,
+    isFetching: isWorkspaceRunGuardrailsFetching,
     error: workspaceRunGuardrailsError,
     refetch: refetchWorkspaceRunGuardrails,
   } = useGetWorkspaceRunGuardrails(
@@ -908,6 +1025,7 @@ export default function AgentWorkspacePage() {
   const {
     data: workspaceRunEvidence,
     isLoading: isWorkspaceRunEvidenceLoading,
+    isFetching: isWorkspaceRunEvidenceFetching,
     error: workspaceRunEvidenceError,
     refetch: refetchWorkspaceRunEvidence,
   } = useGetWorkspaceRunEvidence(
@@ -917,6 +1035,7 @@ export default function AgentWorkspacePage() {
   const {
     data: workspaceRunTraceSummary,
     isLoading: isWorkspaceRunTraceSummaryLoading,
+    isFetching: isWorkspaceRunTraceSummaryFetching,
     error: workspaceRunTraceSummaryError,
     refetch: refetchWorkspaceRunTraceSummary,
   } = useGetWorkspaceRunTraceSummary(
@@ -926,6 +1045,7 @@ export default function AgentWorkspacePage() {
   const {
     data: workspaceRunTrace,
     isLoading: isWorkspaceRunTraceLoading,
+    isFetching: isWorkspaceRunTraceFetching,
     error: workspaceRunTraceError,
     refetch: refetchWorkspaceRunTrace,
   } = useGetWorkspaceRunTrace(
@@ -935,6 +1055,7 @@ export default function AgentWorkspacePage() {
   const {
     data: workspaceRunMemory,
     isLoading: isWorkspaceRunMemoryLoading,
+    isFetching: isWorkspaceRunMemoryFetching,
     error: workspaceRunMemoryError,
     refetch: refetchWorkspaceRunMemory,
   } = useGetWorkspaceRunMemory(
@@ -944,6 +1065,7 @@ export default function AgentWorkspacePage() {
   const {
     data: workspaceRunOps,
     isLoading: isWorkspaceRunOpsLoading,
+    isFetching: isWorkspaceRunOpsFetching,
     error: workspaceRunOpsError,
     refetch: refetchWorkspaceRunOps,
   } = useGetWorkspaceRunOps(
@@ -1262,6 +1384,15 @@ export default function AgentWorkspacePage() {
           }
         }
 
+        if (reduction.shouldRefetchTopBar) {
+          queryClient.invalidateQueries({
+            queryKey: ["useGetWorkspaceRunTopBar", eventRunId],
+          });
+          if (eventRunId === currentSelectedRunId) {
+            void refetchWorkspaceRunTopBar();
+          }
+        }
+
         if (reduction.shouldRefetchMessages) {
           queryClient.invalidateQueries({
             queryKey: ["useGetWorkspaceRunMessages", eventRunId],
@@ -1322,6 +1453,7 @@ export default function AgentWorkspacePage() {
       queryClient,
       reconcileWorkspaceSessionFromStream,
       refetchWorkspaceRunDetail,
+      refetchWorkspaceRunTopBar,
       refetchWorkspaceRunGuardrails,
       refetchWorkspaceRunMemory,
       refetchWorkspaceRunMessages,
@@ -1455,6 +1587,79 @@ export default function AgentWorkspacePage() {
       return changed ? nextSessions : currentSessions;
     });
   }, [syncWorkspaceSessions, workspaceRunDetail]);
+
+  useEffect(() => {
+    if (!workspaceRunTopBarSummary) return;
+
+    const selectedRunId = selectedRunIdRef.current;
+    if (workspaceRunTopBarSummary.id !== selectedRunId) return;
+
+    const currentRun =
+      workspaceRunsByIdRef.current[workspaceRunTopBarSummary.id];
+    if (!currentRun) return;
+
+    const mergedRun = mergeWorkspaceRunTopBarSummary(
+      currentRun,
+      workspaceRunTopBarSummary,
+    );
+    if (
+      getWorkspaceRunDetailUiSignature(currentRun) ===
+      getWorkspaceRunDetailUiSignature(mergedRun)
+    ) {
+      return;
+    }
+
+    setWorkspaceRunsById((currentRuns) => {
+      if (workspaceRunTopBarSummary.id !== selectedRunIdRef.current) {
+        return currentRuns;
+      }
+
+      const existingRun = currentRuns[workspaceRunTopBarSummary.id];
+      if (!existingRun) {
+        return currentRuns;
+      }
+
+      const nextRun = mergeWorkspaceRunTopBarSummary(
+        existingRun,
+        workspaceRunTopBarSummary,
+      );
+      if (
+        getWorkspaceRunDetailUiSignature(existingRun) ===
+        getWorkspaceRunDetailUiSignature(nextRun)
+      ) {
+        return currentRuns;
+      }
+
+      return {
+        ...currentRuns,
+        [workspaceRunTopBarSummary.id]: nextRun,
+      };
+    });
+
+    syncWorkspaceSessions((currentSessions) => {
+      let changed = false;
+      const nextSessions = currentSessions.map((session) => {
+        if (session.runId !== workspaceRunTopBarSummary.id) {
+          return session;
+        }
+
+        const nextSession = {
+          ...session,
+          title: workspaceRunTopBarSummary.title,
+          status: asRunStatus(workspaceRunTopBarSummary.status),
+        };
+
+        changed =
+          changed ||
+          session.title !== nextSession.title ||
+          session.status !== nextSession.status;
+
+        return nextSession;
+      });
+
+      return changed ? nextSessions : currentSessions;
+    });
+  }, [syncWorkspaceSessions, workspaceRunTopBarSummary]);
 
   const selectedWorkspaceRun: AgentWorkspaceRun | undefined = selectedRunId
     ? workspaceRunsById[selectedRunId]
@@ -2045,9 +2250,35 @@ export default function AgentWorkspacePage() {
   const selectedRunIdForPrompt = selectedSession?.runId ?? selectedRunId;
   const selectedAgentNameForPrompt =
     selectedWorkspaceRun?.agentName ?? selectedSession?.agentName;
+  const selectedEvidenceScopeIdForPrompt = useMemo(() => {
+    const runEvidenceScope = selectedWorkspaceRun?.evidence.warehouse;
+    return runEvidenceScope && runEvidenceScope !== "—"
+      ? runEvidenceScope
+      : "finance_curated";
+  }, [selectedWorkspaceRun?.evidence.warehouse]);
+  const isSubmittingWorkspacePrompt =
+    isSendingWorkspaceRunMessage || isCreatingSharedWorkspaceRun;
+  const canCancelPersistedRunYet =
+    !!selectedRunId &&
+    !!selectedWorkspaceRun &&
+    CANCELLABLE_WORKSPACE_RUN_STATUSES.includes(selectedWorkspaceRun.status);
+  const activePromptAbortControllerRef = useRef<AbortController | null>(null);
+  const isStoppingPromptRef = useRef(false);
+  const isStoppingRunRef = useRef(false);
+  const [isPromptCancellable, setIsPromptCancellable] = useState(false);
+  const [isStoppingPrompt, setIsStoppingPrompt] = useState(false);
+  const [isStoppingRun, setIsStoppingRun] = useState(false);
+  const isCancelingRun = isStoppingRun || isCancelingWorkspaceRun;
+  const isStopLoading = isStoppingPrompt || isCancelingRun;
+  const canStopPrompt =
+    (isPromptCancellable || canCancelPersistedRunYet) && !isStopLoading;
+  const isStopDisabled = !canStopPrompt;
 
-  const handleSubmitPrompt = useCallback(
-    async (payload: WorkspacePromptSubmitPayload) => {
+  const executeSharedPromptExecution = useCallback(
+    async (
+      payload: WorkspacePromptSubmitPayload,
+      abortController: AbortController,
+    ) => {
       const trimmedPrompt = payload.text.trim();
       if (!trimmedPrompt || !id || !selectedSession) {
         return false;
@@ -2063,6 +2294,7 @@ export default function AgentWorkspacePage() {
               ? { evidenceScopeId: payload.evidenceScopeId }
               : {}),
             agentName: payload.agentName,
+            signal: abortController.signal,
           });
           setSelectedRunId(
             response.executionMetadata?.runId ?? selectedSession.runId,
@@ -2071,10 +2303,12 @@ export default function AgentWorkspacePage() {
           await refetchWorkspaceRunMessages();
           return true;
         } catch (error) {
-          setErrorData({
-            title: "Unable to send workspace message",
-            list: [error instanceof Error ? error.message : "Try again."],
-          });
+          if (!isPromptCancellationError(error)) {
+            setErrorData({
+              title: "Unable to send workspace message",
+              list: [error instanceof Error ? error.message : "Try again."],
+            });
+          }
           return false;
         }
       }
@@ -2096,14 +2330,17 @@ export default function AgentWorkspacePage() {
       try {
         // The first prompt is sent with create-run so backend persistence can bind
         // the local shell and initial message to the same workspace_run.
-        // TODO: expand the shared create-run schema to accept files,
-        // evidenceScopeId, and agentName so first-run prompts match the follow-up
-        // POST /api/v1/workspace/runs/{run_id}/messages payload.
         const response = await createSharedWorkspaceRun({
           sourceFlowId: id,
           sessionId: promotingSession.id,
           title: promotingSession.title,
           initialMessage: trimmedPrompt,
+          files: payload.files,
+          ...(payload.evidenceScopeId
+            ? { evidenceScopeId: payload.evidenceScopeId }
+            : {}),
+          agentName: payload.agentName,
+          signal: abortController.signal,
         });
 
         // Local UI shells are intentionally ephemeral: they become persisted
@@ -2126,6 +2363,10 @@ export default function AgentWorkspacePage() {
         setSelectedRunId(response.id);
         return true;
       } catch (error) {
+        if (isPromptCancellationError(error)) {
+          return false;
+        }
+
         syncWorkspaceSessions((currentSessions) =>
           currentSessions.map((session) =>
             session.id === promotingSession.id
@@ -2160,6 +2401,207 @@ export default function AgentWorkspacePage() {
       syncWorkspaceSessions,
     ],
   );
+
+  const handleSubmitPrompt = useCallback(
+    async (
+      payload: WorkspacePromptSubmitPayload,
+      _source: WorkspacePromptSubmitSource,
+    ) => {
+      const abortController = new AbortController();
+      const promptSessionId = selectedSession?.id;
+      activePromptAbortControllerRef.current = abortController;
+      isStoppingPromptRef.current = false;
+      setIsStoppingPrompt(false);
+      setIsPromptCancellable(true);
+
+      try {
+        return await executeSharedPromptExecution(payload, abortController);
+      } finally {
+        if (activePromptAbortControllerRef.current === abortController) {
+          if (promptSessionId) {
+            pendingPromotionSessionIdsRef.current.delete(promptSessionId);
+          }
+          activePromptAbortControllerRef.current = null;
+          isStoppingPromptRef.current = false;
+          setIsStoppingPrompt(false);
+          setIsPromptCancellable(false);
+        }
+      }
+    },
+    [executeSharedPromptExecution, selectedSession?.id],
+  );
+
+  const refreshSelectedRunAndSharedSessions = useCallback(async () => {
+    await Promise.allSettled([
+      selectedRunId ? refetchWorkspaceRunDetail() : Promise.resolve(),
+      getSharedWorkspaceSessions().then((sharedSessionsResult) => {
+        const refreshedSessions =
+          sharedSessionsResult.data?.items.map(mapSharedWorkspaceSession) ?? [];
+        setPersistedWorkspaceSessions(refreshedSessions);
+        setNextCursor(sharedSessionsResult.data?.nextCursor ?? null);
+        reconcilePersistedSharedSessions(refreshedSessions);
+      }),
+    ]);
+  }, [
+    getSharedWorkspaceSessions,
+    reconcilePersistedSharedSessions,
+    refetchWorkspaceRunDetail,
+    selectedRunId,
+  ]);
+
+  // Stop first aborts an active create/message HTTP request with AbortSignal. If
+  // none is in flight, a selected persisted PENDING/RUNNING/BLOCKED run receives
+  // POST /workspace/runs/{runId}/cancel. This soft cancel stores FAILED with
+  // cancellation metadata because the workspace status enum has no CANCELLED;
+  // the cancel mutation then refreshes run/sidebar state and run-scoped caches.
+  const stopPrompt = useCallback(() => {
+    if (
+      isStoppingPromptRef.current ||
+      isStoppingRunRef.current ||
+      isCancelingWorkspaceRun
+    ) {
+      return;
+    }
+
+    const activePromptAbortController = activePromptAbortControllerRef.current;
+    if (
+      activePromptAbortController &&
+      !activePromptAbortController.signal.aborted
+    ) {
+      isStoppingPromptRef.current = true;
+      setIsStoppingPrompt(true);
+      activePromptAbortController.abort();
+      return;
+    }
+
+    if (
+      !selectedRunId ||
+      !selectedWorkspaceRun ||
+      !CANCELLABLE_WORKSPACE_RUN_STATUSES.includes(
+        selectedWorkspaceRun.status,
+      ) ||
+      isCancelingWorkspaceRun
+    ) {
+      return;
+    }
+
+    isStoppingRunRef.current = true;
+    setIsStoppingRun(true);
+
+    void cancelWorkspaceRun({ runId: selectedRunId })
+      .then(async (response) => {
+        const responseRun = response.run;
+        const nextStatus = asRunStatus(responseRun?.status ?? response.status);
+        const selectedRunStatus =
+          response.status === "FAILED" ? "FAILED" : nextStatus;
+
+        if (responseRun) {
+          const mappedResponseRun = mapWorkspaceRunDetail(
+            {
+              ...responseRun,
+              status:
+                responseRun.id === selectedRunId
+                  ? selectedRunStatus
+                  : nextStatus,
+            },
+            selectedSessionRef.current,
+          );
+
+          setWorkspaceRunsById((currentRuns) => ({
+            ...currentRuns,
+            [responseRun.id]: {
+              ...(currentRuns[responseRun.id] ?? selectedWorkspaceRun),
+              ...mappedResponseRun,
+            },
+          }));
+        }
+
+        if (response.status === "FAILED") {
+          setWorkspaceRunsById((currentRuns) => {
+            const previousRun =
+              currentRuns[selectedRunId] ?? selectedWorkspaceRun;
+            return {
+              ...currentRuns,
+              [selectedRunId]: {
+                ...previousRun,
+                status: "FAILED",
+              },
+            };
+          });
+        }
+
+        const markSelectedRunSessionFailed = (
+          session: WorkspaceSidebarSessionItem,
+        ): WorkspaceSidebarSessionItem =>
+          session.runId === selectedRunId
+            ? {
+                ...session,
+                status: "FAILED",
+                timeLabel: formatWorkspaceRunTimeLabel(
+                  responseRun?.updatedAt ?? undefined,
+                ),
+              }
+            : session;
+
+        setWorkspaceSessions((currentSessions) =>
+          currentSessions.map(markSelectedRunSessionFailed),
+        );
+        setPersistedWorkspaceSessions((currentSessions) =>
+          currentSessions.map(markSelectedRunSessionFailed),
+        );
+
+        await refreshSelectedRunAndSharedSessions();
+      })
+      .catch((error) => {
+        void refreshSelectedRunAndSharedSessions().finally(() => {
+          if (getErrorStatus(error) === 409) {
+            setErrorData({
+              title: "Run already finished.",
+            });
+            return;
+          }
+
+          setErrorData({
+            title: "Unable to stop run",
+            list: [error instanceof Error ? error.message : "Try again."],
+          });
+        });
+      })
+      .finally(() => {
+        isStoppingRunRef.current = false;
+        setIsStoppingRun(false);
+      });
+  }, [
+    cancelWorkspaceRun,
+    isCancelingWorkspaceRun,
+    refreshSelectedRunAndSharedSessions,
+    selectedRunId,
+    selectedWorkspaceRun,
+    setErrorData,
+  ]);
+
+  const shouldBlockSharedPromptSubmit = useCallback(() => {
+    if (!selectedSession?.isLocalShell) {
+      return false;
+    }
+
+    return pendingPromotionSessionIdsRef.current.has(selectedSession.id);
+  }, [selectedSession]);
+
+  // TopBar Run and composer Send intentionally call the same prompt execution path.
+  const promptComposer = useWorkspacePromptComposer({
+    defaults: {
+      evidenceScopeId: selectedEvidenceScopeIdForPrompt,
+      agentName: selectedAgentNameForPrompt ?? "agent",
+    },
+    isSubmittingPrompt: isSubmittingWorkspacePrompt,
+    canSubmitPrompt:
+      Boolean(id) && Boolean(selectedSession) && !isWorkspaceRunDetailLoading,
+    isAttachmentUploadInFlight,
+    shouldBlockSubmit: shouldBlockSharedPromptSubmit,
+    onSubmitPrompt: handleSubmitPrompt,
+  });
+  const { canSubmitPrompt, submitPrompt } = promptComposer;
 
   const handleCreateRun = useCallback(() => {
     if (createRunGuardRef.current) {
@@ -2548,6 +2990,172 @@ export default function AgentWorkspacePage() {
     }
   }, [draftPinned, draftScopeLocked, draftTitle, patchSelectedRun]);
 
+  const isTopBarRefreshLoading = useMemo(() => {
+    const isBaseRefreshLoading =
+      isWorkspaceRunTopBarLoading ||
+      isWorkspaceRunTopBarFetching ||
+      isWorkspaceRunMessagesLoading ||
+      isWorkspaceRunMessagesFetching;
+
+    switch (activeTab) {
+      case "trace":
+        return (
+          isBaseRefreshLoading ||
+          isWorkspaceRunTraceSummaryLoading ||
+          isWorkspaceRunTraceSummaryFetching ||
+          isWorkspaceRunTraceLoading ||
+          isWorkspaceRunTraceFetching
+        );
+      case "guardrails":
+        return (
+          isBaseRefreshLoading ||
+          isWorkspaceRunGuardrailsLoading ||
+          isWorkspaceRunGuardrailsFetching
+        );
+      case "evidence":
+        return (
+          isBaseRefreshLoading ||
+          isWorkspaceRunEvidenceLoading ||
+          isWorkspaceRunEvidenceFetching
+        );
+      case "memory":
+        return (
+          isBaseRefreshLoading ||
+          isWorkspaceRunMemoryLoading ||
+          isWorkspaceRunMemoryFetching
+        );
+      case "ops":
+        return (
+          isBaseRefreshLoading ||
+          isWorkspaceRunOpsLoading ||
+          isWorkspaceRunOpsFetching
+        );
+      case "overview":
+      default:
+        return isBaseRefreshLoading;
+    }
+  }, [
+    activeTab,
+    isWorkspaceRunTopBarFetching,
+    isWorkspaceRunTopBarLoading,
+    isWorkspaceRunEvidenceFetching,
+    isWorkspaceRunEvidenceLoading,
+    isWorkspaceRunGuardrailsFetching,
+    isWorkspaceRunGuardrailsLoading,
+    isWorkspaceRunMemoryFetching,
+    isWorkspaceRunMemoryLoading,
+    isWorkspaceRunMessagesFetching,
+    isWorkspaceRunMessagesLoading,
+    isWorkspaceRunOpsFetching,
+    isWorkspaceRunOpsLoading,
+    isWorkspaceRunTraceFetching,
+    isWorkspaceRunTraceLoading,
+    isWorkspaceRunTraceSummaryFetching,
+    isWorkspaceRunTraceSummaryLoading,
+  ]);
+  const isTopBarRefreshDisabled = !selectedRunId || isTopBarRefreshLoading;
+
+  const handleTopBarRefresh = useCallback(() => {
+    if (!selectedRunId || isTopBarRefreshLoading) {
+      return;
+    }
+
+    void refetchWorkspaceRunTopBar();
+    void refetchWorkspaceRunMessages();
+
+    switch (activeTab) {
+      case "trace":
+        void refetchWorkspaceRunTraceSummary();
+        void refetchWorkspaceRunTrace();
+        break;
+      case "guardrails":
+        void refetchWorkspaceRunGuardrails();
+        break;
+      case "evidence":
+        void refetchWorkspaceRunEvidence();
+        break;
+      case "memory":
+        void refetchWorkspaceRunMemory();
+        break;
+      case "ops":
+        void refetchWorkspaceRunOps();
+        break;
+      case "overview":
+        break;
+    }
+  }, [
+    activeTab,
+    isTopBarRefreshLoading,
+    refetchWorkspaceRunTopBar,
+    refetchWorkspaceRunEvidence,
+    refetchWorkspaceRunGuardrails,
+    refetchWorkspaceRunMemory,
+    refetchWorkspaceRunMessages,
+    refetchWorkspaceRunOps,
+    refetchWorkspaceRunTrace,
+    refetchWorkspaceRunTraceSummary,
+    selectedRunId,
+  ]);
+
+  const handleTopBarOpenApprovals = useCallback(() => {
+    if (!selectedRunId) {
+      return;
+    }
+
+    // TODO(workspace-approvals): replace the guardrails fallback with a
+    // dedicated approvals tab/drawer once that UI contract exists.
+    setActiveTab("guardrails");
+  }, [selectedRunId]);
+
+  const handleTopBarOpenNotifications = useCallback(() => {
+    if (!selectedRunId) {
+      return;
+    }
+
+    // TODO(workspace-notifications): replace the trace fallback with a
+    // dedicated notifications/events drawer once that UI contract exists.
+    setActiveTab("trace");
+  }, [selectedRunId]);
+
+  const handleRunPromptFromTopBar = useCallback(() => {
+    void submitPrompt("topbar");
+  }, [submitPrompt]);
+
+  const handleTopBarToggleScopeLock = useCallback(() => {
+    if (
+      !selectedRunId ||
+      !selectedWorkspaceRun ||
+      !selectedPersistedRunSession
+    ) {
+      return;
+    }
+
+    const nextScopeLocked = !(
+      selectedWorkspaceRun.display?.scopeLocked === true
+    );
+
+    void patchSelectedRun({
+      title: selectedWorkspaceRun.title,
+      pinned: selectedWorkspaceRun.display?.pinned === true,
+      scopeLocked: nextScopeLocked,
+    });
+  }, [
+    patchSelectedRun,
+    selectedPersistedRunSession,
+    selectedRunId,
+    selectedWorkspaceRun,
+  ]);
+
+  const isTopBarScopeLockDisabled =
+    selectedSession?.isLocalShell === true ||
+    !selectedRunId ||
+    !selectedWorkspaceRun ||
+    !selectedPersistedRunSession;
+  const isTopBarApprovalsDisabled =
+    selectedSession?.isLocalShell === true || !selectedRunId;
+  const isTopBarNotificationsDisabled =
+    selectedSession?.isLocalShell === true || !selectedRunId;
+
   if (isLoading) {
     return (
       <div
@@ -2609,7 +3217,29 @@ export default function AgentWorkspacePage() {
           className="flex min-w-0 flex-1 flex-col"
           data-testid="agent-workspace-right-column"
         >
-          <WorkspaceTopBar run={workspaceRunForChrome} theme={theme} />
+          <WorkspaceTopBar
+            run={workspaceRunForChrome}
+            theme={theme}
+            onRun={handleRunPromptFromTopBar}
+            onStop={stopPrompt}
+            onRefresh={handleTopBarRefresh}
+            isRefreshDisabled={isTopBarRefreshDisabled}
+            isRefreshing={isTopBarRefreshLoading}
+            onToggleLock={handleTopBarToggleScopeLock}
+            isScopeLockDisabled={isTopBarScopeLockDisabled}
+            onOpenApprovals={handleTopBarOpenApprovals}
+            isApprovalsDisabled={isTopBarApprovalsDisabled}
+            onOpenNotifications={handleTopBarOpenNotifications}
+            isNotificationsDisabled={isTopBarNotificationsDisabled}
+            approvalPendingCount={workspaceRunForChrome.approval.pendingCount}
+            notificationAttentionCount={
+              workspaceRunForChrome.display?.notificationAttentionCount
+            }
+            isRunningPrompt={isSubmittingWorkspacePrompt}
+            isRunDisabled={!canSubmitPrompt}
+            isStopDisabled={isStopDisabled}
+            isStopLoading={isStopLoading}
+          />
           <div
             className="flex min-h-0 flex-1"
             data-testid="agent-workspace-content-row"
@@ -2652,7 +3282,13 @@ export default function AgentWorkspacePage() {
               onTabChange={setActiveTab}
               traceHeight={traceHeight}
               onTraceHeightChange={setTraceHeight}
-              onSubmitPrompt={handleSubmitPrompt}
+              isSubmittingPrompt={isSubmittingWorkspacePrompt}
+              isPromptCancellable={canStopPrompt}
+              isStopLoading={isStopLoading}
+              onSubmitPrompt={() => submitPrompt("composer")}
+              onStopPrompt={stopPrompt}
+              onAttachmentUploadInFlightChange={setIsAttachmentUploadInFlight}
+              promptComposer={promptComposer}
               onBranchRun={handleBranchRun}
               onExportRun={handleExportRun}
               onOpenRunMenu={handleOpenRunMenu}

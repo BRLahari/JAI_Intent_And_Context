@@ -1,12 +1,12 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from urllib.parse import urlencode
 from uuid import uuid4
 
 import pytest
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException, status
 from fastapi.responses import Response
 from fastapi.testclient import TestClient
 from langflow.api.router import router as api_router
@@ -15,7 +15,13 @@ from langflow.services.auth.utils import get_current_active_user
 from langflow.services.database.models.flow.model import AccessTypeEnum, Flow
 from langflow.services.database.models.message.model import MessageTable
 from langflow.services.database.models.user.model import User
-from langflow.services.database.models.workspace import WorkspaceRun
+from langflow.services.database.models.workspace import (
+    WorkspaceApprovalRequest,
+    WorkspaceOpsMetric,
+    WorkspaceRun,
+    WorkspaceRunEvent,
+    WorkspaceRunStage,
+)
 from langflow.services.workspace.schemas import (
     WorkspaceApprovalRequestListResponse,
     WorkspaceApprovalRequestRead,
@@ -23,13 +29,14 @@ from langflow.services.workspace.schemas import (
     WorkspaceRunListResponse,
     WorkspaceRunStatus,
     WorkspaceSessionListItem,
+    WorkspaceStageStatus,
 )
 from langflow.services.workspace.service import WorkspaceRunService, compute_virtual_flow_id
 from lfx.services.deps import injectable_session_scope
 from sqlalchemy import event
 from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.pool import StaticPool
-from sqlmodel import SQLModel
+from sqlmodel import SQLModel, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 
@@ -123,6 +130,21 @@ def _workspace_test_app(*, current_user: User, session: AsyncSession) -> FastAPI
     return app
 
 
+def _workspace_api_test_app(*, current_user: User, session: AsyncSession) -> FastAPI:
+    app = FastAPI()
+
+    async def fake_current_user():
+        return current_user
+
+    async def fake_session():
+        return session
+
+    app.dependency_overrides[get_current_active_user] = fake_current_user
+    app.dependency_overrides[injectable_session_scope] = fake_session
+    app.include_router(api_router)
+    return app
+
+
 def _workspace_user(username: str = "workspace-user") -> User:
     return User(username=username, password="hashed", is_active=True)  # noqa: S106
 
@@ -144,6 +166,7 @@ def _workspace_run(
     status: WorkspaceRunStatus,
     session_id: str,
     updated_at: datetime,
+    metadata_json: dict | None = None,
 ) -> WorkspaceRun:
     return WorkspaceRun(
         flow_id=flow_id,
@@ -153,6 +176,7 @@ def _workspace_run(
         session_id=session_id,
         created_at=updated_at,
         updated_at=updated_at,
+        metadata_json=metadata_json,
     )
 
 
@@ -169,6 +193,275 @@ def _workspace_message(*, flow_id, current_user: User, session_id: str, timestam
         category="message",
         session_metadata={"user_id": str(current_user.id)},
     )
+
+
+def _collect_mapping_key_paths(value: object, prefix: tuple[str, ...] = ()) -> set[tuple[str, ...]]:
+    if isinstance(value, dict):
+        paths = {(*prefix, str(key)) for key in value}
+        for key, child in value.items():
+            paths.update(_collect_mapping_key_paths(child, (*prefix, str(key))))
+        return paths
+    if isinstance(value, list):
+        paths: set[tuple[str, ...]] = set()
+        for child in value:
+            paths.update(_collect_mapping_key_paths(child, prefix))
+        return paths
+    return set()
+
+
+def _raw_workspace_key_paths(value: object) -> set[tuple[str, ...]]:
+    raw_keys = {
+        "payload",
+        "payloadJson",
+        "metadataJson",
+        "events",
+        "messages",
+        "memory",
+        "evidence",
+        "trace",
+        "traceEvents",
+    }
+    allowed_metric_event_paths = {("metricsText", "events"), ("display", "metricsText", "events")}
+    return {
+        path
+        for path in _collect_mapping_key_paths(value)
+        if path[-1] in raw_keys and path not in allowed_metric_event_paths
+    }
+
+
+def _topbar_workspace_run(*, flow_id, created_by, now: datetime) -> WorkspaceRun:
+    return WorkspaceRun(
+        flow_id=flow_id,
+        created_by=created_by,
+        title="Route topbar run",
+        status=WorkspaceRunStatus.RUNNING,
+        session_id="route-topbar-session",
+        tenant_id="tenant-route",
+        environment="prod",
+        scope="route-scope",
+        created_at=now,
+        updated_at=now,
+        started_at=now,
+        completed_at=now + timedelta(seconds=10),
+        metadata_json={
+            "scope_locked": True,
+            "payload": {"secret": "must-not-leak"},
+            "traceEvents": [{"secret": "must-not-leak"}],
+        },
+    )
+
+
+async def test_cancel_workspace_run_api_returns_cancel_payload_and_safe_metadata(
+    workspace_db: AsyncSession,
+) -> None:
+    current_user = _workspace_user()
+    owned_flow = _workspace_flow(current_user)
+    await _persist_workspace_records(workspace_db, current_user, owned_flow)
+    run = _workspace_run(
+        flow_id=owned_flow.id,
+        created_by=current_user.id,
+        title="Running run",
+        status=WorkspaceRunStatus.RUNNING,
+        session_id="running-session",
+        updated_at=datetime(2026, 1, 3, tzinfo=timezone.utc),
+        metadata_json={
+            "agent_name": "Visible Agent",
+            "rawToolPayload": {"token": "secret"},
+            "safe_existing": "must not leak through cancel response",
+        },
+    )
+    await _persist_workspace_records(workspace_db, run)
+
+    response = TestClient(_workspace_api_test_app(current_user=current_user, session=workspace_db)).post(
+        f"/api/v1/workspace/runs/{run.id}/cancel", json={"reason": "Stop requested"}
+    )
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["cancelled"] is True
+    assert payload["eventId"]
+    assert payload["status"] == "FAILED"
+    assert payload["metadata"]["cancelled"] is True
+    assert payload["metadata"]["cancelled_at"]
+    assert payload["metadata"]["cancel_reason"] == "Stop requested"
+    assert payload["metadata"]["cancelled_by"] == str(current_user.id)
+    assert "rawToolPayload" not in payload["metadata"]
+    assert "safeExisting" not in payload["metadata"]
+    assert "safe_existing" not in payload["metadata"]
+    assert "agentName" not in payload["metadata"]
+    assert "secret" not in str(payload)
+    assert payload["run"]["id"] == str(run.id)
+    assert payload["run"]["status"] == "FAILED"
+    event = (await workspace_db.exec(select(WorkspaceRunEvent).where(WorkspaceRunEvent.run_id == run.id))).one()
+    assert payload["eventId"] == str(event.id)
+
+
+async def test_cancel_workspace_run_api_foreign_run_returns_not_found(workspace_db: AsyncSession) -> None:
+    current_user = _workspace_user()
+    foreign_user = _workspace_user("foreign-workspace-user")
+    owned_flow = _workspace_flow(current_user)
+    await _persist_workspace_records(workspace_db, current_user, foreign_user, owned_flow)
+    run = _workspace_run(
+        flow_id=owned_flow.id,
+        created_by=foreign_user.id,
+        title="Foreign run",
+        status=WorkspaceRunStatus.RUNNING,
+        session_id="foreign-session",
+        updated_at=datetime(2026, 1, 3, tzinfo=timezone.utc),
+    )
+    await _persist_workspace_records(workspace_db, run)
+
+    response = TestClient(_workspace_api_test_app(current_user=current_user, session=workspace_db)).post(
+        f"/api/v1/workspace/runs/{run.id}/cancel", json={}
+    )
+
+    assert response.status_code == 404
+
+
+async def test_cancel_workspace_run_api_missing_run_returns_not_found(workspace_db: AsyncSession) -> None:
+    current_user = _workspace_user()
+    await _persist_workspace_records(workspace_db, current_user)
+
+    response = TestClient(_workspace_api_test_app(current_user=current_user, session=workspace_db)).post(
+        f"/api/v1/workspace/runs/{uuid4()}/cancel", json={}
+    )
+
+    assert response.status_code == 404
+
+
+async def test_get_workspace_run_topbar_api_returns_camel_case_payload(workspace_db: AsyncSession) -> None:
+    current_user = _workspace_user()
+    owned_flow = _workspace_flow(current_user)
+    await _persist_workspace_records(workspace_db, current_user, owned_flow)
+    now = datetime(2026, 1, 5, 12, 0, tzinfo=timezone.utc)
+    run = _topbar_workspace_run(flow_id=owned_flow.id, created_by=current_user.id, now=now)
+    await _persist_workspace_records(workspace_db, run)
+    await _persist_workspace_records(
+        workspace_db,
+        WorkspaceRunStage(run_id=run.id, label="Second", status=WorkspaceStageStatus.ACTIVE, position=20),
+        WorkspaceRunStage(run_id=run.id, label="First", status=WorkspaceStageStatus.DONE, position=10),
+        WorkspaceApprovalRequest(run_id=run.id, title="Pending", status="PENDING"),
+        WorkspaceApprovalRequest(run_id=run.id, title="Resolved", status="APPROVED", resolved_at=now),
+        WorkspaceRunEvent(run_id=run.id, sequence=1, event_type="stage.updated", payload_json={"level": "warning"}),
+        WorkspaceRunEvent(run_id=run.id, sequence=2, event_type="stage.updated", payload_json={"level": "error"}),
+        WorkspaceOpsMetric(run_id=run.id, name="p95_ms", value=120, unit="ms", recorded_at=now),
+        WorkspaceOpsMetric(run_id=run.id, name="tokens", value=250, recorded_at=now + timedelta(seconds=1)),
+        WorkspaceOpsMetric(
+            run_id=run.id, name="cost_usd", value=0.25, unit="USD", recorded_at=now + timedelta(seconds=2)
+        ),
+    )
+
+    client = TestClient(_workspace_api_test_app(current_user=current_user, session=workspace_db))
+    patch_response = client.patch(f"/api/v1/workspace/runs/{run.id}", json={"scopeLocked": False})
+    assert patch_response.status_code == 200
+
+    response = client.get(f"/api/v1/workspace/runs/{run.id}/topbar")
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["id"] == str(run.id)
+    assert payload["title"] == "Route topbar run"
+    assert payload["status"] == "RUNNING"
+    assert payload["environment"] == "prod"
+    assert payload["scope"] == "route-scope"
+    assert payload["tenant"] == "tenant-route"
+    assert [stage["label"] for stage in payload["stages"]] == ["First", "Second"]
+    assert [stage["status"] for stage in payload["stages"]] == ["DONE", "ACTIVE"]
+    assert payload["metricsText"] == {
+        "step": "1/2",
+        "elapsed": "10s",
+        "events": "2",
+        "p95": "120 ms",
+        "tokens": "250",
+        "cost": "0.25 USD",
+    }
+    assert payload["approvalSummary"] == {"pendingCount": 1}
+    assert payload["notificationSummary"] == {"warningCount": 1, "errorCount": 1, "attentionCount": 2}
+    assert payload["display"]["topBarTitle"] == "Route topbar run"
+    assert payload["display"]["scopeLocked"] is False
+    assert payload["display"]["metricsText"]["events"] == "2"
+    assert not _raw_workspace_key_paths(payload)
+    assert "must-not-leak" not in str(payload)
+
+
+async def test_get_workspace_run_topbar_api_requires_authentication(
+    workspace_db: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app = FastAPI()
+
+    async def fake_session():
+        return workspace_db
+
+    class AuthRequiredService:
+        async def get_current_user(self, *_args):
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Not authenticated")
+
+    monkeypatch.setattr("langflow.services.auth.utils._auth_service", lambda: AuthRequiredService())
+    app.dependency_overrides[injectable_session_scope] = fake_session
+    app.include_router(api_router)
+
+    response = TestClient(app).get(f"/api/v1/workspace/runs/{uuid4()}/topbar")
+
+    assert response.status_code == 401
+    assert response.json()["detail"] == "Not authenticated"
+
+
+async def test_get_workspace_run_topbar_api_missing_run_returns_not_found(workspace_db: AsyncSession) -> None:
+    current_user = _workspace_user()
+    await _persist_workspace_records(workspace_db, current_user)
+
+    response = TestClient(_workspace_api_test_app(current_user=current_user, session=workspace_db)).get(
+        f"/api/v1/workspace/runs/{uuid4()}/topbar"
+    )
+
+    assert response.status_code == 404
+    assert response.json()["detail"] == "Run not found"
+
+
+async def test_get_workspace_run_topbar_api_unauthorized_run_returns_not_found(
+    workspace_db: AsyncSession,
+) -> None:
+    current_user = _workspace_user()
+    foreign_user = _workspace_user("foreign-route-user")
+    owned_flow = _workspace_flow(current_user)
+    await _persist_workspace_records(workspace_db, current_user, foreign_user, owned_flow)
+    run = _workspace_run(
+        flow_id=owned_flow.id,
+        created_by=foreign_user.id,
+        title="Unauthorized topbar run",
+        status=WorkspaceRunStatus.RUNNING,
+        session_id="unauthorized-topbar-session",
+        updated_at=datetime(2026, 1, 5, tzinfo=timezone.utc),
+    )
+    await _persist_workspace_records(workspace_db, run)
+
+    response = TestClient(_workspace_api_test_app(current_user=current_user, session=workspace_db)).get(
+        f"/api/v1/workspace/runs/{run.id}/topbar"
+    )
+
+    assert response.status_code == 404
+    assert response.json()["detail"] == "Run not found"
+
+
+async def test_cancel_workspace_run_api_terminal_run_returns_conflict(workspace_db: AsyncSession) -> None:
+    current_user = _workspace_user()
+    owned_flow = _workspace_flow(current_user)
+    await _persist_workspace_records(workspace_db, current_user, owned_flow)
+    run = _workspace_run(
+        flow_id=owned_flow.id,
+        created_by=current_user.id,
+        title="Completed run",
+        status=WorkspaceRunStatus.COMPLETED,
+        session_id="completed-session",
+        updated_at=datetime(2026, 1, 3, tzinfo=timezone.utc),
+    )
+    await _persist_workspace_records(workspace_db, run)
+
+    response = TestClient(_workspace_api_test_app(current_user=current_user, session=workspace_db)).post(
+        f"/api/v1/workspace/runs/{run.id}/cancel", json={}
+    )
+
+    assert response.status_code == 409
 
 
 async def test_list_workspace_sessions_status_filter_keeps_default_and_hides_message_only_sessions(

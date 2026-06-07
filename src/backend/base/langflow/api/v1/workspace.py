@@ -17,6 +17,8 @@ from langflow.services.workspace.schemas import (
     WorkspaceMemoryRollbackResponse,
     WorkspaceRunAttachmentRead,
     WorkspaceRunBranchCreate,
+    WorkspaceRunCancelRequest,
+    WorkspaceRunCancelResponse,
     WorkspaceRunCreate,
     WorkspaceRunDetail,
     WorkspaceRunEventListResponse,
@@ -30,6 +32,7 @@ from langflow.services.workspace.schemas import (
     WorkspaceRunMessageListResponse,
     WorkspaceRunOpsResponse,
     WorkspaceRunSummary,
+    WorkspaceRunTopBarResponse,
     WorkspaceRunUpdate,
     WorkspaceSessionListItem,
     WorkspaceSessionListResponse,
@@ -123,10 +126,14 @@ async def list_shared_workspace_sessions(
 ) -> WorkspaceSessionListResponse:
     """Return sessions for a public shared source flow scoped to the current real authenticated user."""
     _require_shared_workspace_identity(request)
+    virtual_flow_id = await WorkspaceRunService.shared_workspace_flow_id_for_source(
+        session, current_user, source_flow_id
+    )
     return await WorkspaceRunService.list_shared_sessions(
         session=session,
         current_user=current_user,
         source_flow_id=source_flow_id,
+        virtual_flow_id=virtual_flow_id,
         q=q,
         status=",".join(status) if status else None,
         limit=limit,
@@ -170,10 +177,14 @@ async def rename_shared_workspace_session(
 ) -> WorkspaceSessionListItem:
     """Rename a real authenticated user's workspace session for a public shared source flow."""
     _require_shared_workspace_identity(request)
+    virtual_flow_id = await WorkspaceRunService.shared_workspace_flow_id_for_source(
+        session, current_user, source_flow_id
+    )
     return await WorkspaceRunService.rename_shared_session(
         session=session,
         current_user=current_user,
         source_flow_id=source_flow_id,
+        virtual_flow_id=virtual_flow_id,
         session_id=session_id,
         payload=payload,
     )
@@ -209,10 +220,14 @@ async def delete_shared_workspace_session(
 ) -> Response:
     """Delete real authenticated user workspace session state for a public shared source flow."""
     _require_shared_workspace_identity(request)
+    virtual_flow_id = await WorkspaceRunService.shared_workspace_flow_id_for_source(
+        session, current_user, source_flow_id
+    )
     await WorkspaceRunService.delete_shared_session(
         session=session,
         current_user=current_user,
         source_flow_id=source_flow_id,
+        virtual_flow_id=virtual_flow_id,
         session_id=session_id,
     )
     return Response(status_code=204)
@@ -277,6 +292,17 @@ async def branch_workspace_run(
     return await WorkspaceRunService.branch_run(session, current_user, run_id, payload)
 
 
+@router.post("/runs/{run_id}/cancel", response_model=WorkspaceRunCancelResponse)  # noqa: FAST001
+async def cancel_workspace_run(
+    session: DbSession,
+    current_user: CurrentActiveUser,
+    run_id: UUID,
+    payload: WorkspaceRunCancelRequest,
+) -> WorkspaceRunCancelResponse:
+    """Cancel an owner/private or current-user shared workspace run."""
+    return await WorkspaceRunService.cancel_run(session, current_user, run_id, payload)
+
+
 @router.patch("/runs/{run_id}", response_model=WorkspaceRunSummary)  # noqa: FAST001
 async def update_workspace_run(
     session: DbSession,
@@ -288,13 +314,23 @@ async def update_workspace_run(
     return await WorkspaceRunService.update_run(session, current_user, run_id, payload)
 
 
+@router.get("/runs/{run_id}/topbar", response_model=WorkspaceRunTopBarResponse)  # noqa: FAST001
+async def get_workspace_run_topbar(
+    session: DbSession,
+    current_user: CurrentActiveUser,
+    run_id: UUID,
+) -> WorkspaceRunTopBarResponse:
+    """Return the payload-free TopBar summary for an accessible workspace run."""
+    return await WorkspaceRunService.get_run_topbar(session, current_user, run_id)
+
+
 @router.get("/runs/{run_id}", response_model=WorkspaceRunDetail)  # noqa: FAST001
 async def get_workspace_run_detail(
     session: DbSession,
     current_user: CurrentActiveUser,
     run_id: UUID,
 ) -> WorkspaceRunDetail:
-    """Return a workspace run detail payload for a run owned by the current user."""
+    """Return a workspace run detail payload for an accessible workspace run."""
     return await WorkspaceRunService.get_run_detail(session, current_user, run_id)
 
 
@@ -335,7 +371,7 @@ async def get_workspace_run_memory(
     current_user: CurrentActiveUser,
     run_id: UUID,
 ) -> WorkspaceRunMemoryResponse:
-    """Return memory entries for a workspace run owned by the current user."""
+    """Return memory entries for an accessible workspace run."""
     return await WorkspaceRunService.get_run_memory(session, current_user, run_id)
 
 
@@ -346,7 +382,7 @@ async def export_workspace_run_memory(
     run_id: UUID,
     format: Annotated[str, Query(alias="format")] = "json",  # noqa: A002
 ) -> WorkspaceRunMemoryExportResponse:
-    """Export memory entries for a workspace run owned by the current user."""
+    """Export memory entries for an accessible workspace run."""
     return await WorkspaceRunService.export_run_memory(session, current_user, run_id, format)
 
 
@@ -361,7 +397,7 @@ async def rollback_workspace_run_memory_entry(
     memory_entry_id: UUID,
     payload: WorkspaceMemoryRollbackRequest,
 ) -> WorkspaceMemoryRollbackResponse:
-    """Rollback a memory entry for a workspace run owned by the current user."""
+    """Rollback a memory entry for an accessible workspace run."""
     return await WorkspaceRunService.rollback_memory_entry(session, current_user, run_id, memory_entry_id, payload)
 
 
@@ -371,7 +407,7 @@ async def get_workspace_run_ops(
     current_user: CurrentActiveUser,
     run_id: UUID,
 ) -> WorkspaceRunOpsResponse:
-    """Return ops metrics for a workspace run owned by the current user."""
+    """Return ops metrics for an accessible workspace run."""
     return await WorkspaceRunService.get_run_ops(session, current_user, run_id)
 
 
@@ -384,7 +420,7 @@ async def list_workspace_run_messages(
     limit: Annotated[int, Query(ge=1, le=100)] = 50,
     cursor: str | None = None,
 ) -> WorkspaceRunMessageListResponse:
-    """Return messages for a workspace run owned by the current user."""
+    """Return messages for an accessible workspace run."""
     return await WorkspaceRunService.list_run_messages(
         session=session,
         current_user=current_user,
@@ -402,7 +438,7 @@ async def send_workspace_run_message(
     run_id: UUID,
     payload: WorkspaceRunMessageCreate,
 ) -> WorkspaceRunMessageCreateResponse:
-    """Persist a user message for a workspace run owned by the current user."""
+    """Persist a user message for an accessible workspace run."""
     return await WorkspaceRunService.send_run_message(session, current_user, run_id, payload)
 
 
@@ -431,7 +467,7 @@ async def list_workspace_run_approvals(
     current_user: CurrentActiveUser,
     run_id: UUID,
 ) -> WorkspaceApprovalRequestListResponse:
-    """Return approvals for a workspace run owned by the current user."""
+    """Return approvals for an accessible workspace run."""
     return await WorkspaceRunService.list_run_approvals(session, current_user, run_id)
 
 
@@ -442,7 +478,7 @@ async def resolve_workspace_approval(
     approval_id: UUID,
     payload: WorkspaceApprovalRequestResolve,
 ) -> WorkspaceApprovalRequestRead:
-    """Resolve an approval for a workspace run owned by the current user."""
+    """Resolve an approval for an accessible workspace run."""
     return await WorkspaceRunService.resolve_approval(session, current_user, approval_id, payload)
 
 
@@ -456,7 +492,7 @@ async def list_workspace_run_events(
     limit: Annotated[int, Query(ge=1, le=100)] = 100,
     cursor: Annotated[str | None, Query()] = None,
 ) -> WorkspaceRunEventListResponse:
-    """Return paginated workspace run events for a run owned by the current user."""
+    """Return paginated workspace run events for an accessible workspace run."""
     return await WorkspaceRunService.list_run_events(
         session=session,
         current_user=current_user,
@@ -474,7 +510,7 @@ async def get_workspace_run_trace_summary(
     current_user: CurrentActiveUser,
     run_id: UUID,
 ) -> WorkspaceTraceSummaryResponse:
-    """Return trace summary metadata for a workspace run owned by the current user."""
+    """Return trace summary metadata for an accessible workspace run."""
     return await WorkspaceRunService.get_run_trace_summary(session, current_user, run_id)
 
 
@@ -484,7 +520,7 @@ async def get_workspace_run_trace(
     current_user: CurrentActiveUser,
     run_id: UUID,
 ) -> WorkspaceTraceResponse:
-    """Return trace metadata for a workspace run owned by the current user."""
+    """Return trace metadata for an accessible workspace run."""
     return await WorkspaceRunService.get_run_trace(session, current_user, run_id)
 
 
@@ -494,7 +530,7 @@ async def get_workspace_run_guardrails(
     current_user: CurrentActiveUser,
     run_id: UUID,
 ) -> WorkspaceRunGuardrailsResponse:
-    """Return guardrail data for a workspace run owned by the current user."""
+    """Return guardrail data for an accessible workspace run."""
     return await WorkspaceRunService.get_run_guardrails(session, current_user, run_id)
 
 
@@ -504,7 +540,7 @@ async def get_workspace_run_evidence(
     current_user: CurrentActiveUser,
     run_id: UUID,
 ) -> WorkspaceRunEvidenceResponse:
-    """Return evidence data for a workspace run owned by the current user."""
+    """Return evidence data for an accessible workspace run."""
     return await WorkspaceRunService.get_run_evidence(session, current_user, run_id)
 
 
@@ -531,7 +567,7 @@ async def attach_workspace_run_attachment(
     purpose: Annotated[str | None, Form(max_length=255)] = None,
     evidence_scope_id: Annotated[UUID | None, Form()] = None,
 ) -> WorkspaceRunAttachmentRead:
-    """Attach an uploaded file to a workspace run owned by the current user."""
+    """Attach an uploaded file to an accessible workspace run."""
     return await _attach_workspace_run_upload(
         session=session,
         current_user=current_user,
@@ -549,5 +585,5 @@ async def stream_workspace_run_events(
     current_user: CurrentActiveUser,
     run_id: UUID,
 ) -> EventSourceResponse:
-    """Stream sanitized workspace run events for a run owned by the current user."""
+    """Stream sanitized workspace run events for an accessible workspace run."""
     return await WorkspaceRunService.stream_run_events_response(session, current_user, run_id)

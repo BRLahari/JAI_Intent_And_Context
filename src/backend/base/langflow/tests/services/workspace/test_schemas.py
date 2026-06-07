@@ -71,8 +71,22 @@ def test_workspace_run_display_info_has_required_safe_defaults():
         "cost": "—",
     }
     assert payload["approvalsText"] == "—"
+    assert payload["notificationAttentionCount"] == 0
     assert payload["unreadNotificationsCount"] == 0
     assert payload["runHeaderChipValues"] == {"runId": "—", "path": "—"}
+
+
+def test_workspace_run_display_info_serializes_explicit_scope_lock_with_camel_case_alias():
+    payload = WorkspaceRunDisplayInfo(scope_locked=True).model_dump(by_alias=True)
+
+    assert payload["scopeLocked"] is True
+
+
+def test_workspace_run_display_info_syncs_legacy_notification_attention_alias():
+    payload = WorkspaceRunDisplayInfo(unreadNotificationsCount=5).model_dump(by_alias=True)
+
+    assert payload["notificationAttentionCount"] == 5
+    assert payload["unreadNotificationsCount"] == 5
 
 
 def test_workspace_run_message_read_serializes_message_fields_with_aliases():
@@ -182,6 +196,9 @@ def test_workspace_run_create_accepts_session_id_alias_and_preserves_existing_fi
             "tenantId": "tenant-1",
             "environment": "dev",
             "scope": "global",
+            "files": ["file-1"],
+            "evidenceScopeId": "123e4567-e89b-12d3-a456-426614174000",
+            "agentName": "finance_sql_agent",
         }
     )
 
@@ -191,11 +208,16 @@ def test_workspace_run_create_accepts_session_id_alias_and_preserves_existing_fi
     assert payload.tenant_id == "tenant-1"
     assert payload.environment == "dev"
     assert payload.scope == "global"
+    assert payload.files == ["file-1"]
+    assert str(payload.evidence_scope_id) == "123e4567-e89b-12d3-a456-426614174000"
+    assert payload.agent_name == "finance_sql_agent"
 
     serialized = payload.model_dump(by_alias=True)
     assert serialized["initialMessage"] == "Start here"
     assert serialized["sessionId"] == "session_123-abc.def:456"
     assert serialized["tenantId"] == "tenant-1"
+    assert serialized["evidenceScopeId"] == payload.evidence_scope_id
+    assert serialized["agentName"] == "finance_sql_agent"
 
 
 def test_workspace_run_create_rejects_invalid_session_id_values():

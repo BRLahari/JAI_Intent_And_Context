@@ -72,6 +72,51 @@ associate the visitor with a real authenticated identity.
   backend session state through the shared workspace backend APIs before the UI
   returns to the fresh Default Session.
 
+- **Prompt execution has one shared entry point.** The bottom composer owns the
+  editable prompt context through the page-level prompt composer state, and both
+  composer Send and TopBar Run call the same shared submission path. Local shells
+  are promoted with the shared create-run endpoint, persisted runs send follow-up
+  messages to the run message endpoint, and successful submissions clear prompt
+  text plus pending file chips while failed submissions preserve them for retry.
+- **Stop uses a two-layer cancellation model.** Composer Stop and TopBar Stop
+  share the same cancellation path. The first layer aborts the active frontend
+  create/message HTTP request with `AbortSignal`. If no request is in flight, the
+  second layer checks whether the selected persisted run is `PENDING`, `RUNNING`,
+  or `BLOCKED` and calls `POST /workspace/runs/{runId}/cancel` for a persisted
+  soft cancel. Soft cancel stores the run as `FAILED` with cancellation metadata
+  because the current workspace status enum has no `CANCELLED` status. The cancel
+  mutation refreshes selected run detail plus the shared session list and
+  invalidates run-scoped message, trace, guardrail, and ops caches so persisted
+  state remains authoritative even if the SSE event arrives late.
+
+## TopBar action contract
+
+The TopBar owns the always-visible Run, Stop, Refresh, Scope Lock, Approvals,
+and Notifications action surfaces, but only calls frontend-owned handlers; it
+does not introduce standalone backend APIs. Actions are enabled only when the
+selected workspace item has the run state needed by that action.
+
+- **Refresh** requires a selected run id. It currently refreshes the lightweight
+  TopBar summary, messages, and only the data for the currently active inspector
+  tab (`trace`, `guardrails`, `evidence`, `memory`, or `ops`). It does not
+  necessarily refetch full run detail unless the full-detail query is explicitly
+  wired into this refresh path. The button exposes busy state while those selected
+  queries are already loading or fetching.
+- **Scope Lock** requires a persisted selected run. It patches the selected run
+  with the current title and pinned state plus the toggled `display.scopeLocked`
+  value, reusing the shared optimistic update and rollback path. Local shell runs
+  keep this action disabled because there is no backend run to patch.
+- **Approvals** displays the pending count derived from run approval fields,
+  approval request status, or backend display text. Until a dedicated approvals
+  tab or drawer exists, clicking the action switches to Guardrails as the closest
+  existing review surface.
+- **Notifications** displays the attention count from TopBar summary/display data
+  (`notificationSummary.attentionCount` or `display.notificationAttentionCount`).
+  The UI intentionally says "attention items" rather than "unread" because
+  there is no per-user read-state model. A standalone notifications summary API is
+  optional and only needed for a dedicated bell list or drawer. Until a dedicated
+  notifications/events panel exists, clicking the action switches to Trace.
+
 ## Deferred integration work
 
 The current contract intentionally leaves several production behaviors as follow-up

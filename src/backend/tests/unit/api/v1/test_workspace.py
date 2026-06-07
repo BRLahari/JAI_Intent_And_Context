@@ -27,6 +27,7 @@ from langflow.services.database.models.workspace import (
     WorkspaceToolChoice,
 )
 from langflow.services.workspace.schemas import (
+    WorkspaceRunCancelRequest,
     WorkspaceRunDetail,
     WorkspaceRunDisplayInfo,
     WorkspaceRunListItem,
@@ -142,7 +143,8 @@ async def test_list_shared_workspace_sessions_computes_virtual_flow_id_server_si
 
     app = _workspace_test_app(current_user=current_user, session=async_session)
     response = TestClient(app).get(
-        f"/api/v1/workspace/shared/flows/{public_foreign_flow.id}/sessions?status=active&status=FAILED"
+        f"/api/v1/workspace/shared/flows/{public_foreign_flow.id}/sessions?status=active&status=FAILED",
+        headers=_workspace_auth_headers(),
     )
 
     assert response.status_code == 200
@@ -177,9 +179,13 @@ async def test_shared_workspace_session_mutation_routes_pass_source_and_virtual_
     session_id = "shared-session"
     rename_response = client.patch(
         f"/api/v1/workspace/shared/flows/{public_foreign_flow.id}/sessions/{session_id}",
+        headers=_workspace_auth_headers(),
         json={"title": "Renamed shared session"},
     )
-    delete_response = client.delete(f"/api/v1/workspace/shared/flows/{public_foreign_flow.id}/sessions/{session_id}")
+    delete_response = client.delete(
+        f"/api/v1/workspace/shared/flows/{public_foreign_flow.id}/sessions/{session_id}",
+        headers=_workspace_auth_headers(),
+    )
 
     assert rename_response.status_code == 200
     assert delete_response.status_code == 204
@@ -200,6 +206,7 @@ async def test_create_shared_workspace_run_uses_virtual_flow_id_and_stores_sourc
     app = _workspace_test_app(current_user=current_user, session=async_session)
     response = TestClient(app).post(
         f"/api/v1/workspace/shared/flows/{public_foreign_flow.id}/runs",
+        headers=_workspace_auth_headers(),
         json={"title": "Shared run", "sessionId": "shared-session", "initialMessage": "hello"},
     )
 
@@ -218,6 +225,463 @@ async def test_create_shared_workspace_run_uses_virtual_flow_id_and_stores_sourc
     assert messages[0].session_id == "shared-session"
 
 
+def _workspace_auth_headers() -> dict[str, str]:
+    return {"Authorization": "Bearer workspace-test-token"}
+
+
+def _workspace_run_id(payload: dict) -> UUID:
+    return UUID(payload.get("runId", payload["id"]))
+
+
+def _workspace_event_types(events_payload: dict) -> list[str]:
+    return [item["eventType"] for item in events_payload["items"]]
+
+
+def _workspace_message_texts(messages_payload: dict) -> list[str]:
+    return [item["text"] for item in messages_payload["items"]]
+
+
+async def test_shared_workspace_run_generic_endpoints_messages_events_cancel_and_sessions(
+    async_session: AsyncSession,
+    current_user: User,
+    public_foreign_flow: Flow,
+) -> None:
+    app = _workspace_test_app(current_user=current_user, session=async_session)
+    client = TestClient(app)
+    session_id = "shared-session-api"
+    initial_message = "hello shared workspace"
+
+    create_response = client.post(
+        f"/api/v1/workspace/shared/flows/{public_foreign_flow.id}/runs",
+        headers=_workspace_auth_headers(),
+        json={
+            "sessionId": session_id,
+            "title": "Shared API run",
+            "initialMessage": initial_message,
+            "files": [],
+            "agentName": "Shared API agent",
+        },
+    )
+
+    assert create_response.status_code == 200
+    create_payload = create_response.json()
+    assert "id" in create_payload
+    run_id = _workspace_run_id(create_payload)
+    assert create_payload["sessionId"] == session_id
+
+    generic_get_paths = (
+        f"/api/v1/workspace/runs/{run_id}",
+        f"/api/v1/workspace/runs/{run_id}/topbar",
+        f"/api/v1/workspace/runs/{run_id}/messages",
+        f"/api/v1/workspace/runs/{run_id}/events",
+        f"/api/v1/workspace/runs/{run_id}/ops",
+        f"/api/v1/workspace/runs/{run_id}/trace/summary",
+        f"/api/v1/workspace/runs/{run_id}/trace",
+        f"/api/v1/workspace/runs/{run_id}/guardrails",
+        f"/api/v1/workspace/runs/{run_id}/evidence",
+    )
+    responses_by_path = {path: client.get(path) for path in generic_get_paths}
+    assert all(response.status_code == 200 for response in responses_by_path.values())
+
+    topbar_payload = responses_by_path[f"/api/v1/workspace/runs/{run_id}/topbar"].json()
+    assert "approvalSummary" in topbar_payload
+    assert "notificationSummary" in topbar_payload
+    assert "approval_summary" not in topbar_payload
+    assert "notification_summary" not in topbar_payload
+
+    messages_payload = responses_by_path[f"/api/v1/workspace/runs/{run_id}/messages"].json()
+    assert initial_message in _workspace_message_texts(messages_payload)
+
+    events_payload = responses_by_path[f"/api/v1/workspace/runs/{run_id}/events"].json()
+    event_types = _workspace_event_types(events_payload)
+    assert "session.promoted" in event_types
+    assert "run.created" in event_types
+    assert "message.created" in event_types
+    assert event_types.count("message.created") == 1
+
+    follow_up_response = client.post(
+        f"/api/v1/workspace/runs/{run_id}/messages",
+        json={"text": "follow-up", "files": [], "agentName": "Shared API agent"},
+    )
+    assert follow_up_response.status_code in {200, 201}
+
+    messages_after_follow_up = client.get(f"/api/v1/workspace/runs/{run_id}/messages")
+    assert messages_after_follow_up.status_code == 200
+    assert "follow-up" in _workspace_message_texts(messages_after_follow_up.json())
+
+    events_after_follow_up = client.get(f"/api/v1/workspace/runs/{run_id}/events")
+    assert events_after_follow_up.status_code == 200
+    event_types_after_follow_up = _workspace_event_types(events_after_follow_up.json())
+    assert event_types_after_follow_up.count("message.created") == 2
+
+    cancel_response = client.post(
+        f"/api/v1/workspace/runs/{run_id}/cancel",
+        json={"reason": "test cancel"},
+    )
+    assert cancel_response.status_code == 200
+    cancel_payload = cancel_response.json()
+    assert cancel_payload["cancelled"] is True
+    assert cancel_payload["eventId"]
+    assert cancel_payload["status"] == "FAILED"
+    assert cancel_payload["metadata"]["cancelled"] is True
+    assert cancel_payload["metadata"]["cancel_reason"] == "test cancel"
+
+    run_after_cancel = client.get(f"/api/v1/workspace/runs/{run_id}")
+    topbar_after_cancel = client.get(f"/api/v1/workspace/runs/{run_id}/topbar")
+    assert run_after_cancel.status_code == 200
+    assert topbar_after_cancel.status_code == 200
+    assert run_after_cancel.json()["status"] == "FAILED"
+    assert topbar_after_cancel.json()["status"] == "FAILED"
+
+    events_after_cancel = client.get(f"/api/v1/workspace/runs/{run_id}/events")
+    assert events_after_cancel.status_code == 200
+    assert "run.failed" in _workspace_event_types(events_after_cancel.json())
+
+    duplicate_cancel_response = client.post(
+        f"/api/v1/workspace/runs/{run_id}/cancel",
+        json={"reason": "test cancel"},
+    )
+    assert duplicate_cancel_response.status_code == 409
+
+    sessions_response = client.get(
+        f"/api/v1/workspace/shared/flows/{public_foreign_flow.id}/sessions?limit=50",
+        headers=_workspace_auth_headers(),
+    )
+    assert sessions_response.status_code == 200
+    matching_sessions = [
+        item
+        for item in sessions_response.json()["items"]
+        if item["id"] == session_id or item.get("runId") == str(run_id)
+    ]
+    assert len(matching_sessions) == 1
+    assert matching_sessions[0]["status"] == "FAILED"
+
+
+async def test_shared_workspace_run_generic_routes_are_isolated_between_users(
+    async_session: AsyncSession,
+    current_user: User,
+    another_user: User,
+    public_foreign_flow: Flow,
+) -> None:
+    user_a_client = TestClient(_workspace_test_app(current_user=current_user, session=async_session))
+    create_response = user_a_client.post(
+        f"/api/v1/workspace/shared/flows/{public_foreign_flow.id}/runs",
+        headers=_workspace_auth_headers(),
+        json={
+            "sessionId": "shared-user-a-session",
+            "title": "Shared user A run",
+            "initialMessage": "user A starts",
+            "files": [],
+            "agentName": "Shared API agent",
+        },
+    )
+    assert create_response.status_code == 200
+    run_id = _workspace_run_id(create_response.json())
+
+    user_b_client = TestClient(_workspace_test_app(current_user=another_user, session=async_session))
+    non_leaking_requests = (
+        user_b_client.get(f"/api/v1/workspace/runs/{run_id}"),
+        user_b_client.get(f"/api/v1/workspace/runs/{run_id}/topbar"),
+        user_b_client.get(f"/api/v1/workspace/runs/{run_id}/messages"),
+        user_b_client.post(
+            f"/api/v1/workspace/runs/{run_id}/messages",
+            json={"text": "follow-up", "files": [], "agentName": "Shared API agent"},
+        ),
+        user_b_client.post(f"/api/v1/workspace/runs/{run_id}/cancel", json={"reason": "test cancel"}),
+    )
+    for response in non_leaking_requests:
+        assert response.status_code == 404
+        assert response.json() == {"detail": "Run not found"}
+
+
+async def test_owned_private_workspace_run_owner_routes_still_work_and_non_owner_isolated(
+    async_session: AsyncSession,
+    current_user: User,
+    another_user: User,
+    owned_flow: Flow,
+) -> None:
+    owner_client = TestClient(_workspace_test_app(current_user=current_user, session=async_session))
+    create_response = owner_client.post(
+        f"/api/v1/workspace/flows/{owned_flow.id}/runs",
+        json={
+            "sessionId": "owner-private-session",
+            "title": "Owner private run",
+            "initialMessage": "owner starts",
+            "files": [],
+            "agentName": "Owner API agent",
+        },
+    )
+    assert create_response.status_code == 200
+    run_id = _workspace_run_id(create_response.json())
+
+    assert owner_client.get(f"/api/v1/workspace/runs/{run_id}").status_code == 200
+    assert owner_client.get(f"/api/v1/workspace/runs/{run_id}/topbar").status_code == 200
+    owner_message_response = owner_client.post(
+        f"/api/v1/workspace/runs/{run_id}/messages",
+        json={"text": "owner follow-up", "files": [], "agentName": "Owner API agent"},
+    )
+    assert owner_message_response.status_code in {200, 201}
+    owner_cancel_response = owner_client.post(
+        f"/api/v1/workspace/runs/{run_id}/cancel",
+        json={"reason": "owner cancel"},
+    )
+    assert owner_cancel_response.status_code == 200
+
+    non_owner_client = TestClient(_workspace_test_app(current_user=another_user, session=async_session))
+    non_owner_requests = (
+        non_owner_client.get(f"/api/v1/workspace/runs/{run_id}"),
+        non_owner_client.get(f"/api/v1/workspace/runs/{run_id}/topbar"),
+        non_owner_client.post(
+            f"/api/v1/workspace/runs/{run_id}/messages",
+            json={"text": "non-owner follow-up", "files": [], "agentName": "Owner API agent"},
+        ),
+        non_owner_client.post(f"/api/v1/workspace/runs/{run_id}/cancel", json={"reason": "non-owner cancel"}),
+    )
+    for response in non_owner_requests:
+        assert response.status_code == 404
+        assert response.json() == {"detail": "Run not found"}
+
+
+async def test_shared_run_patch_is_accessible_to_creator(
+    async_session: AsyncSession,
+    current_user: User,
+    public_foreign_flow: Flow,
+) -> None:
+    client = TestClient(_workspace_test_app(current_user=current_user, session=async_session))
+    create_response = client.post(
+        f"/api/v1/workspace/shared/flows/{public_foreign_flow.id}/runs",
+        headers=_workspace_auth_headers(),
+        json={
+            "sessionId": "shared-mutation-session",
+            "title": "Shared Mutation Source",
+            "initialMessage": "hello",
+            "files": [],
+            "agentName": "shared-mutation-agent",
+        },
+    )
+    assert create_response.status_code == 200
+    run_id = _workspace_run_id(create_response.json())
+
+    patch_response = client.patch(
+        f"/api/v1/workspace/runs/{run_id}",
+        headers=_workspace_auth_headers(),
+        json={"title": "Patched Shared Run", "scopeLocked": True, "pinned": True},
+    )
+    assert patch_response.status_code == 200
+    patch_payload = patch_response.json()
+    assert patch_payload["id"] == str(run_id)
+    assert patch_payload["title"] == "Patched Shared Run"
+
+    detail_response = client.get(f"/api/v1/workspace/runs/{run_id}", headers=_workspace_auth_headers())
+    assert detail_response.status_code == 200
+    detail_payload = detail_response.json()
+    assert detail_payload["title"] == "Patched Shared Run"
+    assert detail_payload["display"]["topBarTitle"] == "Patched Shared Run"
+    assert detail_payload["display"]["scopeLocked"] is True
+
+    topbar_response = client.get(f"/api/v1/workspace/runs/{run_id}/topbar", headers=_workspace_auth_headers())
+    assert topbar_response.status_code == 200
+    topbar_payload = topbar_response.json()
+    assert topbar_payload["title"] == "Patched Shared Run"
+    assert topbar_payload["display"]["topBarTitle"] == "Patched Shared Run"
+    assert topbar_payload["display"]["scopeLocked"] is True
+
+    run = (await async_session.exec(select(WorkspaceRun).where(WorkspaceRun.id == run_id))).one()
+    assert run.metadata_json["scope_locked"] is True
+    assert run.metadata_json["pinned"] is True
+    assert run.metadata_json["source_flow_id"] == str(public_foreign_flow.id)
+
+
+async def test_shared_run_branch_child_is_accessible_to_creator(
+    async_session: AsyncSession,
+    current_user: User,
+    public_foreign_flow: Flow,
+) -> None:
+    client = TestClient(_workspace_test_app(current_user=current_user, session=async_session))
+    create_response = client.post(
+        f"/api/v1/workspace/shared/flows/{public_foreign_flow.id}/runs",
+        headers=_workspace_auth_headers(),
+        json={
+            "sessionId": "shared-branch-session",
+            "title": "Shared Branch Source",
+            "initialMessage": "hello",
+            "files": [],
+            "agentName": "shared-branch-agent",
+        },
+    )
+    assert create_response.status_code == 200
+    run_id = _workspace_run_id(create_response.json())
+
+    branch_response = client.post(
+        f"/api/v1/workspace/runs/{run_id}/branch",
+        headers=_workspace_auth_headers(),
+        json={
+            "title": "Branch of Shared Run",
+            "copyEvidenceScope": False,
+            "copyMemoryScope": False,
+            "copyToolChoices": False,
+        },
+    )
+    assert branch_response.status_code == 200
+    child_run_id = _workspace_run_id(branch_response.json())
+    assert child_run_id != run_id
+
+    child_detail_response = client.get(f"/api/v1/workspace/runs/{child_run_id}", headers=_workspace_auth_headers())
+    assert child_detail_response.status_code == 200
+    child_detail = child_detail_response.json()
+    assert child_detail["parentRunId"] == str(run_id)
+    assert child_detail["title"] == "Branch of Shared Run"
+
+    child_topbar_response = client.get(
+        f"/api/v1/workspace/runs/{child_run_id}/topbar", headers=_workspace_auth_headers()
+    )
+    assert child_topbar_response.status_code == 200
+    assert child_topbar_response.json()["title"] == "Branch of Shared Run"
+
+    child_run = (await async_session.exec(select(WorkspaceRun).where(WorkspaceRun.id == child_run_id))).one()
+    virtual_flow_id = compute_virtual_flow_id(current_user.id, public_foreign_flow.id)
+    assert child_run.flow_id == virtual_flow_id
+    assert child_run.created_by == current_user.id
+    assert child_run.parent_run_id == run_id
+    assert child_run.metadata_json["source_flow_id"] == str(public_foreign_flow.id)
+    assert await WorkspaceRunService.verify_accessible_run_access(
+        async_session, current_user, child_run_id, require_run_ownership=True
+    )
+
+
+async def test_shared_run_patch_and_branch_are_hidden_from_other_users(
+    async_session: AsyncSession,
+    current_user: User,
+    another_user: User,
+    public_foreign_flow: Flow,
+) -> None:
+    user_a_client = TestClient(_workspace_test_app(current_user=current_user, session=async_session))
+    create_response = user_a_client.post(
+        f"/api/v1/workspace/shared/flows/{public_foreign_flow.id}/runs",
+        headers=_workspace_auth_headers(),
+        json={
+            "sessionId": "shared-isolation-mutation-session",
+            "title": "Shared Isolation Source",
+            "initialMessage": "user A starts",
+            "files": [],
+            "agentName": "shared-isolation-agent",
+        },
+    )
+    assert create_response.status_code == 200
+    run_id = _workspace_run_id(create_response.json())
+
+    user_b_client = TestClient(_workspace_test_app(current_user=another_user, session=async_session))
+    patch_response = user_b_client.patch(
+        f"/api/v1/workspace/runs/{run_id}",
+        headers=_workspace_auth_headers(),
+        json={"title": "user B should not mutate", "scopeLocked": True, "pinned": True},
+    )
+    branch_response = user_b_client.post(
+        f"/api/v1/workspace/runs/{run_id}/branch",
+        headers=_workspace_auth_headers(),
+        json={"title": "user B branch"},
+    )
+    for response in (patch_response, branch_response):
+        assert response.status_code == 404
+        assert response.json() == {"detail": "Run not found"}
+        assert "forbidden" not in response.text.lower()
+        assert "permission" not in response.text.lower()
+        assert "not authorized" not in response.text.lower()
+
+    assert user_a_client.get(f"/api/v1/workspace/runs/{run_id}", headers=_workspace_auth_headers()).status_code == 200
+    assert (
+        user_a_client.get(f"/api/v1/workspace/runs/{run_id}/topbar", headers=_workspace_auth_headers()).status_code
+        == 200
+    )
+
+
+async def test_owner_private_patch_and_branch_still_work(
+    async_session: AsyncSession,
+    current_user: User,
+    another_user: User,
+    owned_flow: Flow,
+) -> None:
+    owner_client = TestClient(_workspace_test_app(current_user=current_user, session=async_session))
+    create_response = owner_client.post(
+        f"/api/v1/workspace/flows/{owned_flow.id}/runs",
+        json={
+            "sessionId": "owner-private-mutation-session",
+            "title": "Owner Private Source",
+            "initialMessage": "owner starts",
+            "files": [],
+            "agentName": "owner-private-agent",
+        },
+    )
+    assert create_response.status_code == 200
+    run_id = _workspace_run_id(create_response.json())
+
+    patch_response = owner_client.patch(
+        f"/api/v1/workspace/runs/{run_id}",
+        json={"title": "Patched Owner Private Run", "scopeLocked": True, "pinned": True},
+    )
+    assert patch_response.status_code == 200
+    assert patch_response.json()["title"] == "Patched Owner Private Run"
+
+    branch_response = owner_client.post(
+        f"/api/v1/workspace/runs/{run_id}/branch",
+        json={"title": "Branch of Owner Private Run"},
+    )
+    assert branch_response.status_code == 200
+    child_run_id = _workspace_run_id(branch_response.json())
+    assert child_run_id != run_id
+    child_detail_response = owner_client.get(f"/api/v1/workspace/runs/{child_run_id}")
+    assert child_detail_response.status_code == 200
+    assert child_detail_response.json()["parentRunId"] == str(run_id)
+
+    non_owner_client = TestClient(_workspace_test_app(current_user=another_user, session=async_session))
+    non_owner_patch = non_owner_client.patch(
+        f"/api/v1/workspace/runs/{run_id}",
+        json={"title": "non-owner patch"},
+    )
+    non_owner_branch = non_owner_client.post(
+        f"/api/v1/workspace/runs/{run_id}/branch",
+        json={"title": "non-owner branch"},
+    )
+    for response in (non_owner_patch, non_owner_branch):
+        assert response.status_code == 404
+        assert response.json() == {"detail": "Run not found"}
+
+
+async def test_shared_workspace_persistence_rejects_auto_login_without_explicit_identity(
+    async_session: AsyncSession,
+    current_user: User,
+    public_foreign_flow: Flow,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        "langflow.api.v1.workspace.get_settings_service",
+        lambda: SimpleNamespace(auth_settings=SimpleNamespace(AUTO_LOGIN=True)),
+    )
+
+    async def fail_if_called(**_kwargs):
+        msg = "shared workspace persistence must not use AUTO_LOGIN fallback identity"
+        raise AssertionError(msg)
+
+    monkeypatch.setattr(WorkspaceRunService, "create_shared_run", fail_if_called)
+    monkeypatch.setattr(WorkspaceRunService, "list_shared_sessions", fail_if_called)
+
+    client = TestClient(_workspace_test_app(current_user=current_user, session=async_session))
+    create_response = client.post(
+        f"/api/v1/workspace/shared/flows/{public_foreign_flow.id}/runs",
+        cookies={"client_id": "public-browser-id"},
+        json={"title": "Rejected shared run", "files": []},
+    )
+    list_response = client.get(
+        f"/api/v1/workspace/shared/flows/{public_foreign_flow.id}/sessions?limit=50",
+        cookies={"client_id": "public-browser-id"},
+    )
+
+    assert create_response.status_code == 403
+    assert create_response.json() == {"detail": "Authentication required"}
+    assert list_response.status_code == 403
+    assert list_response.json() == {"detail": "Authentication required"}
+
+
 async def test_shared_workspace_routes_reject_private_or_missing_source_flow(
     async_session: AsyncSession,
     current_user: User,
@@ -231,13 +695,36 @@ async def test_shared_workspace_routes_reject_private_or_missing_source_flow(
     monkeypatch.setattr(WorkspaceRunService, "list_shared_sessions", fail_if_called)
 
     app = _workspace_test_app(current_user=current_user, session=async_session)
-    private_response = TestClient(app).get(f"/api/v1/workspace/shared/flows/{foreign_flow.id}/sessions")
-    missing_response = TestClient(app).get(f"/api/v1/workspace/shared/flows/{uuid4()}/sessions")
+    private_response = TestClient(app).get(
+        f"/api/v1/workspace/shared/flows/{foreign_flow.id}/sessions",
+        headers=_workspace_auth_headers(),
+    )
+    missing_response = TestClient(app).get(
+        f"/api/v1/workspace/shared/flows/{uuid4()}/sessions",
+        headers=_workspace_auth_headers(),
+    )
 
     assert private_response.status_code == 404
     assert private_response.json() == {"detail": "Run not found"}
     assert missing_response.status_code == 404
     assert missing_response.json() == {"detail": "Run not found"}
+
+
+def _expected_workspace_time_label(reference_time: datetime) -> str:
+    elapsed = datetime.now(timezone.utc) - reference_time.astimezone(timezone.utc)
+    total_seconds = max(0, int(elapsed.total_seconds()))
+    if total_seconds < 60:
+        return "now"
+    minutes = total_seconds // 60
+    if minutes < 60:
+        return f"{minutes}m"
+    hours = minutes // 60
+    if hours < 24:
+        return f"{hours}h"
+    days = hours // 24
+    if days == 1:
+        return "yest"
+    return f"{days}d"
 
 
 def _workspace_run(flow: Flow, *, created_by: UUID | None, title: str = "Workspace run") -> WorkspaceRun:
@@ -341,6 +828,125 @@ async def workspace_run_with_related_records(
         memory_entry,
     )
     return workspace_run
+
+
+@pytest.fixture
+async def workspace_run_with_topbar_records(
+    async_session: AsyncSession,
+    workspace_run: WorkspaceRun,
+) -> WorkspaceRun:
+    recorded_at = datetime(2026, 1, 1, 12, 5, tzinfo=timezone.utc)
+    records = [
+        WorkspaceRunStage(
+            run_id=workspace_run.id,
+            label="Execute",
+            status=WorkspaceStageStatus.ACTIVE,
+            position=2,
+            started_at=recorded_at,
+        ),
+        WorkspaceRunStage(run_id=workspace_run.id, label="Plan", status=WorkspaceStageStatus.DONE, position=1),
+        WorkspaceApprovalRequest(run_id=workspace_run.id, title="Approve deployment", status="PENDING"),
+        WorkspaceApprovalRequest(run_id=workspace_run.id, title="Already approved", status="APPROVED"),
+        WorkspaceRunEvent(run_id=workspace_run.id, sequence=1, event_type="one", payload_json={"level": " Warning "}),
+        WorkspaceRunEvent(run_id=workspace_run.id, sequence=2, event_type="two", payload_json={"level": "ERROR"}),
+        WorkspaceRunEvent(run_id=workspace_run.id, sequence=3, event_type="three", payload_json={"level": "attention"}),
+        WorkspaceRunEvent(run_id=workspace_run.id, sequence=4, event_type="four", payload_json={"level": "info"}),
+        WorkspaceRunEvent(run_id=workspace_run.id, sequence=5, event_type="five", payload_json={"raw": "hidden"}),
+        WorkspaceOpsMetric(
+            id=UUID(int=1), run_id=workspace_run.id, name="p95", value=100, unit="ms", recorded_at=recorded_at
+        ),
+        WorkspaceOpsMetric(
+            id=UUID(int=2),
+            run_id=workspace_run.id,
+            name="latency_p95_ms",
+            value=250,
+            unit="ms",
+            recorded_at=recorded_at,
+        ),
+        WorkspaceOpsMetric(run_id=workspace_run.id, name="total_tokens", value=1200, recorded_at=recorded_at),
+        WorkspaceOpsMetric(run_id=workspace_run.id, name="cost_usd", value=1.5, unit="USD", recorded_at=recorded_at),
+        WorkspaceOpsMetric(run_id=workspace_run.id, name="accuracy", value=0.99, recorded_at=recorded_at),
+    ]
+    await _persist(async_session, *records)
+    return workspace_run
+
+
+def test_get_workspace_run_topbar_returns_payload_free_summary(
+    async_session: AsyncSession,
+    current_user: User,
+    workspace_run_with_topbar_records: WorkspaceRun,
+):
+    app = _workspace_test_app(current_user=current_user, session=async_session)
+    client = TestClient(app)
+
+    response = client.get(f"/api/v1/workspace/runs/{workspace_run_with_topbar_records.id}/topbar")
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert set(payload) == {
+        "id",
+        "title",
+        "status",
+        "environment",
+        "scope",
+        "tenant",
+        "display",
+        "stages",
+        "metricsText",
+        "approvalSummary",
+        "notificationSummary",
+    }
+    assert [stage["label"] for stage in payload["stages"]] == ["Plan", "Execute"]
+    assert all(set(stage) == {"id", "label", "status", "position"} for stage in payload["stages"])
+    assert payload["metricsText"] == {
+        "step": "1/2",
+        "elapsed": payload["metricsText"]["elapsed"],
+        "events": "5",
+        "p95": "250 ms",
+        "tokens": "1200",
+        "cost": "1.5 USD",
+    }
+    assert payload["display"]["metricsText"] == payload["metricsText"]
+    assert payload["approvalSummary"] == {"pendingCount": 1}
+    assert payload["notificationSummary"] == {"warningCount": 1, "errorCount": 1, "attentionCount": 3}
+
+    serialized = json.dumps(payload).lower()
+    for forbidden in (
+        "metadatajson",
+        "payload",
+        "messages",
+        "memory",
+        "evidence",
+        "trace",
+        "toolchoices",
+        "guardrail",
+        "raw",
+    ):
+        assert forbidden not in serialized
+
+    events_response = client.get(f"/api/v1/workspace/runs/{workspace_run_with_topbar_records.id}/events")
+    assert events_response.status_code == 200
+    assert [item["level"] for item in events_response.json()["items"]] == [
+        "warning",
+        "error",
+        "attention",
+        "info",
+        None,
+    ]
+
+
+def test_get_workspace_run_topbar_missing_and_unauthorized_are_non_disclosing(
+    async_session: AsyncSession,
+    current_user: User,
+    foreign_workspace_run: WorkspaceRun,
+):
+    app = _workspace_test_app(current_user=current_user, session=async_session)
+    client = TestClient(app)
+
+    for run_id in (uuid4(), foreign_workspace_run.id):
+        response = client.get(f"/api/v1/workspace/runs/{run_id}/topbar")
+        assert response.status_code == 404
+        assert response.json() == {"detail": "Run not found"}
 
 
 SENSITIVE_WORKSPACE_RESPONSE_STRINGS = (
@@ -1342,7 +1948,7 @@ async def test_list_workspace_sessions_returns_message_only_session_with_message
             "status": None,
             "agentName": "—",
             "updatedAt": "2026-01-02T12:00:00",
-            "timeLabel": "152d",
+            "timeLabel": _expected_workspace_time_label(datetime(2026, 1, 2, 12, 0, tzinfo=timezone.utc)),
             "isDefault": False,
         }
     ]
@@ -1375,7 +1981,7 @@ async def test_list_workspace_sessions_returns_run_backed_session_fields(
             "status": "BLOCKED",
             "agentName": "Revenue agent",
             "updatedAt": "2026-01-01T12:00:00",
-            "timeLabel": "153d",
+            "timeLabel": _expected_workspace_time_label(datetime(2026, 1, 1, 12, 0, tzinfo=timezone.utc)),
             "isDefault": False,
         }
     ]
@@ -1421,6 +2027,54 @@ async def test_workspace_run_service_is_archived_run_only_matches_boolean_true(o
     assert WorkspaceRunService._is_archived_run(archived_run) is True
     assert WorkspaceRunService._is_archived_run(string_archived_run) is False
     assert WorkspaceRunService._is_archived_run(unarchived_run) is False
+
+
+async def test_cancel_workspace_run_persists_run_failed_event_payload_and_stream_envelope(
+    async_session: AsyncSession,
+    current_user: User,
+    workspace_run: WorkspaceRun,
+):
+    response = await WorkspaceRunService.cancel_run(
+        async_session,
+        current_user,
+        workspace_run.id,
+        WorkspaceRunCancelRequest(reason="User changed plans"),
+    )
+
+    event = (await async_session.exec(select(WorkspaceRunEvent).where(WorkspaceRunEvent.id == response.event_id))).one()
+
+    assert event.event_type == "run.failed"
+    assert event.payload_json["run_id"] == str(workspace_run.id)
+    assert event.payload_json["status"] == WorkspaceRunStatus.FAILED.value
+    assert event.payload_json["cancelled"] is True
+    assert event.payload_json["cancelled_at"]
+    assert event.payload_json["cancel_reason"] == "User changed plans"
+
+    envelope = WorkspaceRunService._build_run_event_stream_envelope(event)
+
+    assert envelope["event"] == "run.failed"
+    assert envelope["payload"]["event_type"] == "run.failed"
+    assert envelope["payload"]["payload"] == event.payload_json
+
+
+async def test_cancel_workspace_run_omits_blank_cancel_reason_from_event_payload(
+    async_session: AsyncSession,
+    current_user: User,
+    workspace_run: WorkspaceRun,
+):
+    response = await WorkspaceRunService.cancel_run(
+        async_session,
+        current_user,
+        workspace_run.id,
+        WorkspaceRunCancelRequest(reason="   "),
+    )
+
+    event = (await async_session.exec(select(WorkspaceRunEvent).where(WorkspaceRunEvent.id == response.event_id))).one()
+
+    assert event.event_type == "run.failed"
+    assert event.payload_json["status"] == WorkspaceRunStatus.FAILED.value
+    assert event.payload_json["cancelled"] is True
+    assert "cancel_reason" not in event.payload_json
 
 
 async def test_list_workspace_sessions_excludes_archived_runs(
@@ -1587,7 +2241,7 @@ async def test_list_workspace_sessions_matches_run_list_filters_and_status_norma
             "status": "COMPLETED",
             "agentName": "Revenue agent",
             "updatedAt": "2026-01-01T12:00:00Z",
-            "timeLabel": "153d",
+            "timeLabel": _expected_workspace_time_label(datetime(2026, 1, 1, 12, 0, tzinfo=timezone.utc)),
             "isDefault": False,
         }
     ]
@@ -1868,6 +2522,9 @@ async def test_create_workspace_run_with_initial_message_uses_selected_session_i
             "title": "Initial message workspace run",
             "initialMessage": "Start the analysis",
             "sessionId": session_id,
+            "files": ["evidence.txt"],
+            "evidenceScopeId": "123e4567-e89b-12d3-a456-426614174000",
+            "agentName": "finance_sql_agent",
         },
     )
 
@@ -1894,17 +2551,21 @@ async def test_create_workspace_run_with_initial_message_uses_selected_session_i
     assert stored_message.id == message_id
     assert stored_message.session_id == session_id
     assert stored_message.flow_id == stored.flow_id
+    assert stored_message.files == ["evidence.txt"]
     assert stored_message.session_metadata == {
         "workspace_run_id": str(stored.id),
         "user_id": str(current_user.id),
+        "evidence_scope_id": "123e4567-e89b-12d3-a456-426614174000",
+        "agent_name": "finance_sql_agent",
     }
     assert message_created_event.payload_json == {
         "message_id": str(stored_message.id),
         "flow_id": str(stored_message.flow_id),
         "session_id": session_id,
         "workspace_run_id": str(stored.id),
-        "files_count": 0,
-        "evidence_scope_id": None,
+        "files_count": 1,
+        "evidence_scope_id": "123e4567-e89b-12d3-a456-426614174000",
+        "agent_name": "finance_sql_agent",
         "text_length": len("Start the analysis"),
     }
 
@@ -2550,7 +3211,7 @@ async def test_send_workspace_run_message_creates_session_event_and_resumes_bloc
             "text": "Continue with safe details",
             "files": ["evidence.txt"],
             "evidenceScopeId": str(evidence_scope_id),
-            "agentName": "ignored client value",
+            "agentName": "finance_sql_agent",
         },
     )
 
@@ -2561,6 +3222,7 @@ async def test_send_workspace_run_message_creates_session_event_and_resumes_bloc
         "workspace_run_id": str(workspace_run.id),
         "user_id": str(current_user.id),
         "evidence_scope_id": str(evidence_scope_id),
+        "agent_name": "finance_sql_agent",
     }
     assert payload["executionMetadata"] == {
         "run_id": str(workspace_run.id),
@@ -2601,6 +3263,7 @@ async def test_send_workspace_run_message_creates_session_event_and_resumes_bloc
         "workspace_run_id": str(workspace_run.id),
         "files_count": 1,
         "evidence_scope_id": str(evidence_scope_id),
+        "agent_name": "finance_sql_agent",
         "text_length": len("Continue with safe details"),
     }
 

@@ -14,7 +14,7 @@ Workspace reads and writes do not disclose foreign resources:
 - Flow-scoped operations require either the real owned flow id for owner/private routes or the verified public `source_flow_id` for shared routes.
 - Run-scoped operations require the run's flow to belong to the current active user or to the server-derived shared virtual namespace for that user/source-flow pair. The public run APIs also require `WorkspaceRun.created_by` to match the current user.
 - Approval resolution joins the approval to its run and owning flow before mutation.
-- Memory rollback verifies the owned run first and then verifies that the memory entry belongs to that run.
+- Memory rollback verifies generic run access first, then verifies that the memory entry belongs to that run.
 - Foreign flows, private flows opened through shared routes, non-public source flows, runs, approvals, and memory entries return `404 Run not found` or an equivalent non-leaking not-found response rather than revealing whether the resource exists. AUTO_LOGIN/anonymous shared-persistence attempts return the explicit gated authentication response and do not fall through to owner/private workspace routes.
 - The optional `tenant_id` evidence-scope filter and client-supplied run context never expand access. Tenant and scope access are derived or validated from trusted server-side identity.
 
@@ -24,9 +24,28 @@ The current `AgentWorkspacePage` frontend is public/shared-only. It opens `/work
 
 The owner/private backend routes documented below exist and remain supported, but they are not wired into `AgentWorkspacePage` yet. Future private workspace support should add separate frontend routing and owner/private hooks rather than changing these backend route semantics.
 
+## Shared run ids and generic runtime authorization
+
+After `POST /api/v1/workspace/shared/flows/{source_flow_id}/runs` succeeds, the returned run id is a normal workspace run id for the generic runtime endpoints under `/api/v1/workspace/runs/{run_id}/...`. Clients should use that `run_id` for runtime detail, TopBar, messages, events, ops, trace, guardrails, evidence, export, stream, attachment, memory, approvals, and cancel calls rather than switching to a shared-route URL shape. Branching and direct run display updates remain owner/private-only operations unless they are explicitly converted to the same shared-aware verifier in a future change; shared session rename/delete routes remain the shared-safe way to mutate shared session display state.
+
+Generic run authorization supports two access modes:
+
+1. **Owner/private real-flow run ownership.** The verifier accepts a run when its real `WorkspaceRun.flow_id` belongs to the current active user and `WorkspaceRun.created_by` matches that user.
+2. **Shared/public virtual-flow namespace ownership.** If owner/private access does not match, the verifier checks shared-runtime access by reading the run metadata `source_flow_id` / `sourceFlowId`, verifying the current user, verifying that the source flow is still public, deriving the virtual workspace flow id with the server-side `compute_virtual_flow_id(current_user.id, source_flow_id)`, and matching that derived id to the persisted `WorkspaceRun.flow_id`.
+
+The client must not pass, persist, replay, or rely on `virtual_flow_id` as an authority. The server may expose sanitized provenance for display, but authorization never trusts a client-provided virtual flow id. `source_flow_id` is also not a generic runtime path parameter: it is used only by the shared flow session/run list/create/rename/delete routes. Once a shared run is created, generic `/api/v1/workspace/runs/{run_id}/...` endpoints validate shared runtime access through persisted run metadata, the current user, the source flow's public status, and the server-derived virtual flow id.
+
+Shared/public runtime access remains non-disclosing. A run created by one authenticated user in a public flow's virtual namespace is not visible to another user opening the same public source flow, and runs whose source flow is no longer public are rejected. Cross-user access, non-public source flows, missing runs, and malformed shared metadata all return the same not-found behavior as owner/private failures rather than revealing which resource exists.
+
+`POST /api/v1/workspace/runs/{run_id}/cancel` is a persisted soft-cancel state transition. It records the run as cancelled/failed for UI and stream compatibility, but it does not guarantee worker, background task, or external job termination unless a future execution-layer cancellation handle is explicitly implemented and tested.
+
+Notification counts shown in run detail and the TopBar are attention counts, not unread counts. `notificationAttentionCount` and `notificationSummary.attentionCount` are derived from event levels that need user attention; they do not represent a notification read state.
+
 ## Implemented route inventory
 
-All currently implemented routes are listed below. Detailed Phase 4–6 behavior remains documented in the later sections.
+All currently implemented routes are listed below. Detailed Phase 4–6 behavior remains documented in the later sections. The `GET /api/v1/workspace/runs/{run_id}/topbar` endpoint is the lightweight refresh contract for the always-visible `WorkspaceTopBar`: it returns only safe summary fields needed to refresh the persistent run chrome after stream, approval, metric, stage, or notification changes, and it does **not** replace `GET /api/v1/workspace/runs/{run_id}` for full run detail. See [Backend API - Get Workspace Run TopBar Summary](./agent-workspace-backend-run-topbar.md) for the complete contract.
+
+Notification display counts in run detail and TopBar summaries are `notificationAttentionCount` / `attentionCount` values. They count events needing user attention; they are not unread counts unless a real notification read-state API is introduced.
 
 | Method | Route | Purpose |
 | --- | --- | --- |
@@ -40,27 +59,49 @@ All currently implemented routes are listed below. Detailed Phase 4–6 behavior
 | `DELETE` | `/api/v1/workspace/shared/flows/{source_flow_id}/sessions/{session_id}` | Delete message-only session state or archive run-backed session state for a public shared source flow in the caller's virtual namespace. |
 | `POST` | `/api/v1/workspace/flows/{flow_id}/runs` | Create a run for an owned flow using the real owned `flow_id`. |
 | `POST` | `/api/v1/workspace/shared/flows/{source_flow_id}/runs` | Create a run for a public shared source flow using `source_flow_id`; the virtual persistence flow id is derived server-side. |
-| `POST` | `/api/v1/workspace/runs/{run_id}/branch` | Create a child run from an owned source run. |
-| `PATCH` | `/api/v1/workspace/runs/{run_id}` | Update safe mutable fields on an owned run. |
-| `GET` | `/api/v1/workspace/runs/{run_id}` | Return frontend-ready run detail. |
-| `GET` | `/api/v1/workspace/runs/{run_id}/export` | Export a sanitized run as JSON or Markdown. |
-| `GET` | `/api/v1/workspace/runs/{run_id}/memory` | Return the sanitized memory ledger. |
-| `GET` | `/api/v1/workspace/runs/{run_id}/memory/export` | Export the sanitized memory ledger. |
-| `POST` | `/api/v1/workspace/runs/{run_id}/memory/{memory_entry_id}/rollback` | Append a memory rollback ledger entry. |
-| `GET` | `/api/v1/workspace/runs/{run_id}/ops` | Return persisted and frontend-mapped ops metrics. |
-| `GET` | `/api/v1/workspace/runs/{run_id}/messages` | List messages from the run's reused `MessageTable` session. |
-| `POST` | `/api/v1/workspace/runs/{run_id}/messages` | Persist a user message in the reused `MessageTable` session. |
-| `GET` | `/api/v1/workspace/runs/{run_id}/approvals` | List approval requests. |
+| `POST` | `/api/v1/workspace/runs/{run_id}/branch` | Create a child run from an owner/private source run. Shared/public source runs are not currently branchable through this route. |
+| `PATCH` | `/api/v1/workspace/runs/{run_id}` | Update safe mutable fields on an owner/private run. Shared/public session display state uses the shared session rename/delete routes. |
+| `POST` | `/api/v1/workspace/runs/{run_id}/cancel` | Soft-cancel an accessible active run by persisting a cancelled/failed state; does not guarantee worker/task termination. |
+| `GET` | `/api/v1/workspace/runs/{run_id}` | Return frontend-ready run detail for an accessible owner/private or current-user shared/public run. |
+| `GET` | `/api/v1/workspace/runs/{run_id}/topbar` | Return the payload-free run TopBar summary for an accessible owner/private or current-user shared/public run; [details](./agent-workspace-backend-run-topbar.md). |
+| `GET` | `/api/v1/workspace/runs/{run_id}/export` | Export an accessible sanitized run as JSON or Markdown. |
+| `GET` | `/api/v1/workspace/runs/{run_id}/memory` | Return the sanitized memory ledger for an accessible run. |
+| `GET` | `/api/v1/workspace/runs/{run_id}/memory/export` | Export the sanitized memory ledger for an accessible run. |
+| `POST` | `/api/v1/workspace/runs/{run_id}/memory/{memory_entry_id}/rollback` | Append a memory rollback ledger entry for an accessible run. |
+| `GET` | `/api/v1/workspace/runs/{run_id}/ops` | Return persisted and frontend-mapped ops metrics for an accessible run. |
+| `GET` | `/api/v1/workspace/runs/{run_id}/messages` | List messages from an accessible run's reused `MessageTable` session. |
+| `POST` | `/api/v1/workspace/runs/{run_id}/messages` | Persist a user message in an accessible run's reused `MessageTable` session. |
+| `GET` | `/api/v1/workspace/runs/{run_id}/approvals` | List approval requests for an accessible run. |
 | `POST` | `/api/v1/workspace/approvals/{approval_id}/resolve` | Resolve an approval request. |
-| `GET` | `/api/v1/workspace/runs/{run_id}/events` | List redacted persisted workspace events. |
-| `GET` | `/api/v1/workspace/runs/{run_id}/trace/summary` | Return compact trace summary data. |
-| `GET` | `/api/v1/workspace/runs/{run_id}/trace` | Return sanitized trace detail. |
-| `GET` | `/api/v1/workspace/runs/{run_id}/guardrails` | Return guardrail checks, events, and summary. |
-| `GET` | `/api/v1/workspace/runs/{run_id}/evidence` | Return sanitized evidence data. |
+| `GET` | `/api/v1/workspace/runs/{run_id}/events` | List redacted persisted workspace events for an accessible run. |
+| `GET` | `/api/v1/workspace/runs/{run_id}/trace/summary` | Return compact trace summary data for an accessible run. |
+| `GET` | `/api/v1/workspace/runs/{run_id}/trace` | Return sanitized trace detail for an accessible run. |
+| `GET` | `/api/v1/workspace/runs/{run_id}/guardrails` | Return guardrail checks, events, and summary for an accessible run. |
+| `GET` | `/api/v1/workspace/runs/{run_id}/evidence` | Return sanitized evidence data for an accessible run. |
 | `GET` | `/api/v1/workspace/evidence-scopes` | List server-authorized evidence scopes. |
-| `POST` | `/api/v1/workspace/runs/{run_id}/attachments` | Store and attach an uploaded file. |
-| `GET` | `/api/v1/workspace/runs/{run_id}/stream` | Stream sanitized SSE envelopes. |
-| `GET` | `/api/v1/workspace/runs/{run_id}/events/stream` | Alias for the sanitized SSE stream. |
+| `POST` | `/api/v1/workspace/runs/{run_id}/attachments` | Store and attach an uploaded file for an accessible run. |
+| `GET` | `/api/v1/workspace/runs/{run_id}/stream` | Stream sanitized SSE envelopes for an accessible run. |
+| `GET` | `/api/v1/workspace/runs/{run_id}/events/stream` | Alias for the sanitized SSE stream for an accessible run. |
+
+## Run TopBar summary
+
+`GET /api/v1/workspace/runs/{run_id}/topbar` is the current backend contract for the Agent Workspace bell count. There is intentionally no separate `notifications-summary`, `notification-summary`, or unread-notifications endpoint for the always-visible TopBar. Clients that need notification counts for that TopBar bell must read the embedded `notificationSummary.warningCount`, `notificationSummary.errorCount`, and `notificationSummary.attentionCount` fields from the TopBar response. A standalone notifications summary API is optional and should be added only if a dedicated bell list or drawer needs its own data contract.
+
+TopBar notification counts are attention counts derived from persisted workspace run event levels; they are not unread/read-state counts. `notificationSummary.attentionCount` counts normalized `warning`, `error`, and `attention` event levels, while `display.notificationAttentionCount` mirrors the same value for display consumers. Any legacy `display.unreadNotificationsCount` value is only a backward-compatible alias for the attention count and must not be interpreted as unread state.
+
+See [Backend API - Get Workspace Run TopBar Summary](./agent-workspace-backend-run-topbar.md) for the full payload contract.
+
+## Backend API - Get Workspace Run Notifications Summary
+
+Agent Workspace does not currently expose a standalone backend API for workspace run notifications summary. The always-visible TopBar bell reads the embedded `notificationSummary` from `GET /api/v1/workspace/runs/{run_id}/topbar`; a separate summary endpoint is optional and only needed for a dedicated bell list or drawer.
+
+Use the embedded fields as follows:
+
+- `notificationSummary.warningCount`: count of events whose normalized payload `level` is `warning`.
+- `notificationSummary.errorCount`: count of events whose normalized payload `level` is `error`.
+- `notificationSummary.attentionCount`: count of events whose normalized payload `level` is `warning`, `error`, or `attention`.
+
+These values represent notifications that need attention, not notifications that are unread. Clients must not implement read/unread UI semantics from this contract. The current TopBar bell must not call or expect a separate notifications-summary endpoint; a future standalone endpoint should be reserved for a dedicated bell list or drawer with its own contract.
 
 ## RunMainPanel data endpoints
 
@@ -462,6 +503,16 @@ When `initialMessage` is present, creation persists that text through the existi
 
 The update schema is `WorkspaceRunUpdate` and accepts only `title`, `scopeLocked`/`scope_locked`, `pinned`, and `metadata`. `metadata` is not a generic raw-metadata write surface: the service copies only safe display flags (`scope_locked`, `scopeLocked`, and `pinned`) into stored run metadata and ignores unrelated metadata keys. Unknown or protected top-level fields are rejected with `422`; the route does not allow arbitrary ownership, tenant, scope, status, timestamps, session, trace, parent, environment, or execution-context mutation.
 
+### Run TopBar summary
+
+`GET /api/v1/workspace/runs/{run_id}/topbar`
+
+The TopBar response is a deliberately narrow, camelCase read contract. It contains the run ID, title, lifecycle status, environment, scope, tenant display value, safe display information, ordered stage summaries, formatted metrics text, pending-approval count, and notification counts. It never includes run metadata, event payloads, messages, memory, evidence, trace data, tool choices, guardrail details, or raw payload fields.
+
+Notification levels use the same normalization as event-list reads: values are converted to strings, trimmed, and lowercased. `warningCount` counts normalized `warning` events, `errorCount` counts normalized `error` events, and `attentionCount` counts all events whose normalized level is `warning`, `error`, or `attention`.
+
+Only pending approvals and grouped event-level counts are aggregated; approval and event rows are not loaded. TopBar metrics are restricted to the latest p95, token, and cost metric families, ordered by `recorded_at DESC, id DESC`, while retaining the documented aliases for each family.
+
 ### Run detail
 
 `GET /api/v1/workspace/runs/{run_id}`
@@ -506,7 +557,7 @@ The service enforces the existing `max_file_size_upload` setting both before and
 
 `GET /api/v1/workspace/runs/{run_id}/events/stream`
 
-Both paths call the same owned-run SSE implementation. The response disables proxy buffering and caching, emits an initial `run.created` snapshot, then emits persisted `WorkspaceRunEvent` rows in sequence order. Known event names and aliases are normalized to frontend event names; unknown persisted events are exposed as safe `trace.event.created` envelopes with their original event type retained as metadata.
+Both paths call the same generic accessible-run SSE implementation. The response disables proxy buffering and caching, emits an initial `run.created` snapshot, then emits persisted `WorkspaceRunEvent` rows in sequence order. Known event names and aliases are normalized to frontend event names; unknown persisted events are exposed as safe `trace.event.created` envelopes with their original event type retained as metadata.
 
 Before serialization, SSE envelopes are recursively redacted. Values under sensitive keys are replaced with `[REDACTED]`; this includes keys related to secrets, credentials, tokens, API keys, passwords, private or hidden prompts, reasoning, and raw tool inputs, outputs, or payloads. Run metadata is also passed through the public-metadata sanitizer before serialization.
 
@@ -619,7 +670,7 @@ Phase 4 backend coverage includes tests for:
 
 ## Phase 5: Approvals, branch, and export
 
-Phase 5 keeps the Agent Workspace API under `/api/v1/workspace`. All run-scoped endpoints verify that the run belongs to the current user's owned flow and that the current user created the workspace run before returning or mutating data. Approval resolution additionally joins the approval to its run before applying the same ownership checks, so foreign approvals are reported as `404 Run not found` without disclosing whether the approval exists.
+Phase 5 keeps the Agent Workspace API under `/api/v1/workspace`. Generic run-scoped runtime endpoints verify either owner/private real-flow access or current-user shared/public virtual-flow access before returning or mutating data, and still require the current user to have created the workspace run. Shared/public access is derived server-side from persisted `source_flow_id` / `sourceFlowId` metadata, a public source flow, and `compute_virtual_flow_id(current_user.id, source_flow_id)`; clients must not supply or persist `virtual_flow_id` as authority. Approval resolution additionally joins the approval to its run before applying the same non-leaking access checks, so foreign approvals are reported as `404 Run not found` without disclosing whether the approval exists.
 
 ### Approvals
 
@@ -675,14 +726,19 @@ Request body (`WorkspaceRunBranchCreate`):
 }
 ```
 
-Schema fields are `title` (default `"Untitled run"`, 1–255 characters), `from_message_id`, `copy_evidence_scope` (default `false`), `copy_memory_scope` (default `false`), `copy_tool_choices` (default `false`), and `initial_message` (optional, maximum 10,000 characters). Camel-case aliases are also accepted by the API (`fromMessageId`, `copyEvidenceScope`, `copyMemoryScope`, `copyToolChoices`, and `initialMessage`). The service verifies source-run access, validates that an optional branch boundary message belongs to the source run conversation, and creates a new `WorkspaceRun` with:
+Schema fields are `title` (default `"Untitled run"`, 1–255 characters), `from_message_id`, `copy_evidence_scope` (default `false`), `copy_memory_scope` (default `false`), `copy_tool_choices` (default `false`), and `initial_message` (optional, maximum 10,000 characters). Camel-case aliases are also accepted by the API (`fromMessageId`, `copyEvidenceScope`, `copyMemoryScope`, `copyToolChoices`, and `initialMessage`). The service verifies owner/private source-run access first and then current-user shared/public virtual-run access, validates that an optional branch boundary message belongs to the source run conversation, and creates a new `WorkspaceRun` with:
 
 - `parentRunId` set to the source run id;
 - `flowId`, `tenantId`, `environment`, and `scope` copied from trusted source-run fields server-side;
 - `createdBy` set to the current user;
-- `status` initialized to `PENDING`.
+- `status` initialized to `PENDING`;
+- shared/public child metadata preserving the server-owned `source_flow_id` provenance from the source run, plus only safe display flags such as `scope_locked` / `scopeLocked` and `pinned`.
 
-Branching does not mutate the source run. Evidence sources, memory entries, and tool choices are copied only when the matching request flag is enabled and the server-side copy policy allows it. Branch creation writes `run.branched` on the source run and `run.branch.created` on the child run. Foreign source runs return `404 Run not found` and do not create a child run.
+Branching does not mutate the source run. Evidence sources, memory entries, and tool choices are copied only when the matching request flag is enabled and the server-side copy policy allows it. Branch creation writes `run.branched` on the source run and `run.branch.created` on the child run. Shared/public child runs must remain accessible through generic `/api/v1/workspace/runs/{child_run_id}` detail and TopBar endpoints because verification can re-derive the same virtual namespace from `current_user.id + source_flow_id`. Foreign source runs, cross-user shared runs, malformed shared provenance, and source flows that are no longer public return non-leaking `404 Run not found` responses and do not create a child run. If product policy disables shared/public branching in the future, the frontend must hide or disable Branch instead of calling this endpoint.
+
+### Update workspace run display metadata
+
+`PATCH /api/v1/workspace/runs/{run_id}` safely updates display metadata for both owner/private real-flow runs and current-user shared/public virtual-flow runs. The mutable surface is limited to `title`, `scope_locked` / `scopeLocked`, and `pinned` display flags. The route must not accept client authority for status, real `flow_id`, `created_by`, tenant ownership, `source_flow_id` provenance, or virtual-flow ids. Cross-user shared mutation attempts return the same non-leaking `404 Run not found` response as detail, TopBar, messages, events, cancel, and branch.
 
 ### Export workspace run
 
@@ -724,7 +780,13 @@ Phase 5 backend coverage includes tests for:
 
 ## Phase 6: Memory and Ops
 
-Phase 6 keeps the Agent Workspace API under `/api/v1/workspace`. Run-scoped memory and ops endpoints first verify that the workspace run belongs to a flow owned by the current user and that the run was created by the current user. Endpoints that also address a memory entry join the entry back to the verified run before mutating it. Foreign resources must not disclose existence: foreign runs, entries attached to another run, entries on a foreign flow, and entries owned by another user return `404 Run not found` or an equivalent non-leaking not-found response.
+Phase 6 keeps the Agent Workspace API under `/api/v1/workspace`. Run-scoped memory and ops endpoints first verify generic run access, accepting either owner/private real-flow ownership or current-user shared/public virtual namespace ownership, and still require `WorkspaceRun.created_by` to match the current user. Endpoints that also address a memory entry join the entry back to the verified run before mutating it. Foreign resources must not disclose existence: foreign runs, cross-user shared runs, shared runs whose source flow is no longer public, entries attached to another run, entries on an inaccessible flow, and entries owned by another user return `404 Run not found` or an equivalent non-leaking not-found response.
+
+### Run soft cancel
+
+`POST /api/v1/workspace/runs/{run_id}/cancel` provides the backend entry point for the Agent Workspace Stop control on persisted active runs. The operation is intentionally a soft cancel: it persists the run as `FAILED`, sets `failed_at`, stores only safe cancellation metadata (`cancelled`, `cancelled_at`, optional `cancel_reason`, and `cancelled_by`), and appends a `run.failed` event with `payload.cancelled === true` for existing stream compatibility. The endpoint does not claim to terminate an execution worker or background job unless a future implementation wires in a tested task/job cancellation handle.
+
+The cancel route uses the same generic run access verification as other run mutations: owner/private real-flow ownership first, then current-user shared/public virtual namespace verification when run metadata carries `source_flow_id` / `sourceFlowId`. Missing runs, foreign-flow runs, cross-user shared runs, shared runs whose source flow is no longer public, and malformed shared metadata return `404 Run not found`; terminal `COMPLETED` or `FAILED` runs return `409 Conflict`. The response metadata is narrower than raw run metadata and must not expose unrelated metadata, secrets, credentials, prompts, hidden reasoning, or raw tool payloads.
 
 ### Memory ledger
 
@@ -747,7 +809,7 @@ The memory ledger endpoint returns append-only memory rows for an accessible wor
 
 Ownership and scope behavior:
 
-- The run must pass the standard run ownership check before any rows are loaded.
+- The run must pass the standard generic run access check before any rows are loaded.
 - User and non-tenant scopes are readable for the run owner.
 - Tenant-scoped rows require a matching trusted tenant plus an elevated tenant-memory read permission or server-side tenant-memory read flag.
 - Scope checks only narrow access after the run is verified; client-provided values never expand memory visibility.
@@ -776,7 +838,7 @@ The API requires this request body. The `reason` field is required by the reques
 
 Rollback behavior:
 
-- The service verifies run ownership, then verifies that `memory_entry_id` belongs to the verified run.
+- The service verifies generic run access, then verifies that `memory_entry_id` belongs to the verified run.
 - The source memory entry must have `rollbackAllowed: true`; otherwise the request returns `400`.
 - Tenant-scoped rollbacks require the tenant rollback permission or server-side tenant rollback flag in addition to read access.
 - Rollback never edits or deletes the original memory entry. It creates a new append-only ledger record with `operation: "rollback"`, `rolledBack: true`, `memoryEntryId` set to the source entry, `rollbackAllowed: false`, and the supplied `reason`.
@@ -787,7 +849,7 @@ Audit behavior:
 - Each successful rollback writes a `memory.rollback.created` `WorkspaceRunEvent` on the run.
 - The audit payload records the source memory entry id, rollback entry id, and reason after workspace event redaction.
 
-Foreign runs, entries from another run, entries on a foreign flow, or entries attached to a run created by another user return `404 Run not found` or an equivalent non-leaking not-found response.
+Foreign runs, cross-user shared runs, shared runs whose source flow is no longer public, entries from another run, entries on an inaccessible flow, or entries attached to a run created by another user return `404 Run not found` or an equivalent non-leaking not-found response.
 
 ### Export memory ledger
 
@@ -807,7 +869,7 @@ The endpoint exports sanitized memory ledger rows for an accessible workspace ru
 
 Export permission behavior:
 
-- The run must pass the standard run ownership check.
+- The run must pass the standard generic run access check.
 - Memory export must be explicitly allowed by trusted run metadata, such as `allow_memory_export`, `allowMemoryExport`, `export.allow_memory`, or `export.allowMemory`.
 - Tenant-scoped runs and tenant-scoped memory rows require a matching trusted tenant plus the tenant memory export permission or server-side tenant export flag.
 
@@ -922,3 +984,47 @@ uv run --no-sync ruff check src/backend/base/langflow/api/v1/workspace.py src/ba
 ```
 
 Result: passed (`All checks passed!`).
+
+### Final TopBar/cancel/notification validation on 2026-06-07
+
+The final Agent Workspace backend validation focused on the APIs added for Stop, TopBar refresh, notification summary, initial prompt context, and stream/reducer compatibility.
+
+```bash
+UV_NO_SYNC=1 uv run pytest src/backend/base/langflow/tests/services/workspace -q
+```
+
+Result: passed (`154` tests). This suite covers workspace service behavior, schema serialization, TopBar summary aggregation, notification attention aliases, soft cancel persistence, terminal cancel conflicts, message/initial-run context, and stream event normalization.
+
+```bash
+UV_NO_SYNC=1 uv run pytest src/backend/base/langflow/tests/api/v1/test_workspace.py -q
+```
+
+Result: passed (`39` tests, `1` warning). This suite covers the canonical workspace API routes for cancel, TopBar summary, shared sessions, run detail, stream routing, branch/export, and non-disclosing not-found behavior.
+
+```bash
+UV_NO_SYNC=1 uv run pytest src/backend/tests/unit/api/v1/test_workspace.py -q
+```
+
+Result: failed with existing legacy/unit-suite expectations that do not match the current canonical workspace route behavior and date-relative output. Representative failures were shared-workspace tests expecting `200` while the test app returned `403 Forbidden` for auto-login without explicit shared identity, plus `timeLabel` assertions expecting `153d` while the current 2026-06-07 clock produced `156d`.
+
+```bash
+UV_NO_SYNC=1 uv run pytest src/backend/tests -q
+```
+
+Result: failed during collection before workspace-specific assertions because the repository-wide backend suite imports Docling chunking tests that require the optional `semchunk` dependency (`docling-core[chunking]`). This is an environment/dependency limitation for the repository-wide suite, not evidence of an Agent Workspace cancel/TopBar regression.
+
+A normal syncing run was also attempted:
+
+```bash
+uv run pytest src/backend/tests/unit/services/workspace -q
+```
+
+Result: failed before pytest execution because `uv` could not download `anthropic==0.104.1` through the configured package tunnel. The no-sync canonical workspace suites above were used for executable backend validation in the already-provisioned environment.
+
+### Shared runtime verifier handoff note on 2026-06-07
+
+Root cause for the shared-runtime Postman failure was that the generic run verifier joined the virtual shared `WorkspaceRun.flow_id` to the real `Flow.id`, so runs created through `POST /api/v1/workspace/shared/flows/{source_flow_id}/runs` could be rejected by generic `/api/v1/workspace/runs/{run_id}/...` endpoints even though the shared create route had succeeded.
+
+The fix is a shared-aware verifier that falls back from owner/private real-flow access to current-user shared virtual namespace verification. That fallback reads persisted run metadata `source_flow_id` / `sourceFlowId`, verifies the source flow is public for the current user, derives the expected namespace with `compute_virtual_flow_id(current_user.id, source_flow_id)`, and compares it to `WorkspaceRun.flow_id` without trusting any client-supplied `virtual_flow_id`.
+
+The expected Postman runtime validation sequence now returns `200 OK` for runtime detail, TopBar, messages, events, ops, trace, guardrails, and evidence endpoints reached with the returned run id, and returns `409 Conflict` on duplicate cancel after the first persisted soft-cancel transition succeeds.

@@ -29,6 +29,7 @@ from langflow.services.workspace import service as workspace_service
 from langflow.services.workspace.schemas import (
     WorkspaceApprovalRequestResolve,
     WorkspaceRunBranchCreate,
+    WorkspaceRunCancelRequest,
     WorkspaceRunCreate,
     WorkspaceRunExport,
     WorkspaceRunMessageCreate,
@@ -219,11 +220,248 @@ async def _create_message(
     return message
 
 
+def _collect_mapping_key_paths(value: object, prefix: tuple[str, ...] = ()) -> set[tuple[str, ...]]:
+    if isinstance(value, dict):
+        paths = {(*prefix, str(key)) for key in value}
+        for key, child in value.items():
+            paths.update(_collect_mapping_key_paths(child, (*prefix, str(key))))
+        return paths
+    if isinstance(value, list):
+        paths: set[tuple[str, ...]] = set()
+        for child in value:
+            paths.update(_collect_mapping_key_paths(child, prefix))
+        return paths
+    return set()
+
+
+def _raw_workspace_key_paths(value: object) -> set[tuple[str, ...]]:
+    raw_keys = {
+        "payload",
+        "payloadJson",
+        "metadataJson",
+        "events",
+        "messages",
+        "memory",
+        "evidence",
+        "trace",
+        "traceEvents",
+    }
+    allowed_metric_event_paths = {("metricsText", "events"), ("display", "metricsText", "events")}
+    return {
+        path
+        for path in _collect_mapping_key_paths(value)
+        if path[-1] in raw_keys and path not in allowed_metric_event_paths
+    }
+
+
+async def _create_topbar_fixture_run(db: AsyncSession, *, flow: Flow, user: User) -> WorkspaceRun:
+    now = datetime(2026, 1, 5, 12, 0, tzinfo=timezone.utc)
+    run = await _create_run(
+        db,
+        flow_id=flow.id,
+        created_by=user.id,
+        title="Escalation review",
+        status=WorkspaceRunStatus.RUNNING,
+        created_at=now,
+        tenant_id="tenant-alpha",
+        environment="prod",
+        scope="customer-42",
+        metadata_json={
+            "agent_path": "agents/escalation",
+            "scope_locked": False,
+            "payload": {"secret": "must-not-leak"},
+            "payloadJson": {"secret": "must-not-leak"},
+            "events": [{"payload": "must-not-leak"}],
+            "messages": ["must-not-leak"],
+            "memory": {"private": "must-not-leak"},
+            "evidence": {"private": "must-not-leak"},
+            "trace": {"private": "must-not-leak"},
+            "traceEvents": [{"private": "must-not-leak"}],
+        },
+    )
+    run.started_at = now
+    run.completed_at = now + timedelta(seconds=75)
+
+    stage_records = [
+        WorkspaceRunStage(
+            run_id=run.id,
+            label="Respond",
+            status=WorkspaceStageStatus.PENDING,
+            position=30,
+            started_at=now + timedelta(seconds=3),
+            metadata_json={"payload": "must-not-leak"},
+        ),
+        WorkspaceRunStage(
+            run_id=run.id,
+            label="Plan",
+            status=WorkspaceStageStatus.DONE,
+            position=10,
+            started_at=now + timedelta(seconds=1),
+        ),
+        WorkspaceRunStage(
+            run_id=run.id,
+            label="Act",
+            status=WorkspaceStageStatus.ACTIVE,
+            position=20,
+            started_at=now + timedelta(seconds=2),
+        ),
+    ]
+    approval_records = [
+        WorkspaceApprovalRequest(run_id=run.id, title="Pending approval", status="pending"),
+        WorkspaceApprovalRequest(run_id=run.id, title="Resolved approval", status="APPROVED", resolved_at=now),
+    ]
+    event_records = [
+        WorkspaceRunEvent(run_id=run.id, sequence=1, event_type="stage.updated", payload_json={"level": "warning"}),
+        WorkspaceRunEvent(run_id=run.id, sequence=2, event_type="stage.updated", payload_json={"level": "error"}),
+        WorkspaceRunEvent(
+            run_id=run.id, sequence=3, event_type="approval.requested", payload_json={"level": "attention"}
+        ),
+        WorkspaceRunEvent(run_id=run.id, sequence=4, event_type="trace.event.created", payload_json={"level": "info"}),
+        WorkspaceRunEvent(run_id=run.id, sequence=5, event_type="trace.event.created", payload_json={}),
+    ]
+    same_recorded_at = now + timedelta(seconds=20)
+    metric_records = [
+        WorkspaceOpsMetric(
+            id=UUID("00000000-0000-0000-0000-000000000010"),
+            run_id=run.id,
+            name="p95_ms",
+            value=111,
+            unit="ms",
+            recorded_at=now,
+            metadata_json={"payload": "must-not-leak"},
+        ),
+        WorkspaceOpsMetric(
+            id=UUID("00000000-0000-0000-0000-000000000011"),
+            run_id=run.id,
+            name="latency_p95_ms",
+            value=222,
+            unit="ms",
+            recorded_at=now + timedelta(seconds=10),
+        ),
+        WorkspaceOpsMetric(
+            id=UUID("00000000-0000-0000-0000-000000000020"),
+            run_id=run.id,
+            name="tokens",
+            value=1000,
+            recorded_at=same_recorded_at,
+        ),
+        WorkspaceOpsMetric(
+            id=UUID("00000000-0000-0000-0000-000000000021"),
+            run_id=run.id,
+            name="tokens",
+            value=1001,
+            recorded_at=same_recorded_at,
+        ),
+        WorkspaceOpsMetric(
+            id=UUID("00000000-0000-0000-0000-000000000030"),
+            run_id=run.id,
+            name="cost_usd",
+            value=1.23,
+            unit="USD",
+            recorded_at=now + timedelta(seconds=5),
+        ),
+        WorkspaceOpsMetric(
+            id=UUID("00000000-0000-0000-0000-000000000031"),
+            run_id=run.id,
+            name="cost",
+            value=2.34,
+            unit="USD",
+            recorded_at=now + timedelta(seconds=30),
+        ),
+        WorkspaceOpsMetric(
+            id=UUID("00000000-0000-0000-0000-000000000040"),
+            run_id=run.id,
+            name="event_count",
+            value=500,
+            recorded_at=now + timedelta(seconds=15),
+        ),
+        WorkspaceOpsMetric(
+            id=UUID("00000000-0000-0000-0000-000000000041"),
+            run_id=run.id,
+            name="total_events",
+            value=777,
+            recorded_at=now + timedelta(seconds=40),
+        ),
+    ]
+    db.add(run)
+    db.add_all([*stage_records, *approval_records, *event_records, *metric_records])
+    await db.commit()
+    await db.refresh(run)
+    return run
+
+
 async def _assert_not_found(coro) -> None:
     with pytest.raises(HTTPException) as exc_info:
         await coro
     assert exc_info.value.status_code == 404
     assert exc_info.value.detail == "Run not found"
+
+
+@pytest.mark.asyncio
+async def test_get_run_topbar_returns_payload_free_owned_run_summary(db: AsyncSession, flow: Flow, user: User) -> None:
+    run = await _create_topbar_fixture_run(db, flow=flow, user=user)
+
+    response = await WorkspaceRunService.get_run_topbar(db, user, run.id)
+
+    assert response.title == "Escalation review"
+    assert response.status == WorkspaceRunStatus.RUNNING
+    assert response.environment == "prod"
+    assert response.scope == "customer-42"
+    assert response.display.scope_locked is False
+    assert response.tenant == "tenant-alpha"
+    assert [(stage.label, stage.status, stage.position) for stage in response.stages] == [
+        ("Plan", WorkspaceStageStatus.DONE, 10),
+        ("Act", WorkspaceStageStatus.ACTIVE, 20),
+        ("Respond", WorkspaceStageStatus.PENDING, 30),
+    ]
+    assert response.display.progress_letters == ["P", "A", "R"]
+    assert response.approval_summary.pending_count == 1
+    assert response.display.approvals_text == "1 pending"
+    assert response.notification_summary.warning_count == 1
+    assert response.notification_summary.error_count == 1
+    assert response.notification_summary.attention_count == 3
+    assert response.display.notification_attention_count == 3
+    assert response.display.unread_notifications_count == 3
+    assert response.metrics_text.events == "777"
+    assert response.display.metrics_text["events"] == "777"
+    assert response.metrics_text.step == "1/3"
+    assert response.metrics_text.elapsed == "1m 15s"
+    assert response.metrics_text.p95 == "222 ms"
+    assert response.metrics_text.tokens == "1001"
+    assert response.metrics_text.cost == "2.34 USD"
+
+    payload = response.model_dump(mode="json", by_alias=True)
+    assert "metricsText" in payload
+    assert "approvalSummary" in payload
+    assert "notificationSummary" in payload
+    assert "pendingCount" in payload["approvalSummary"]
+    assert "warningCount" in payload["notificationSummary"]
+    assert "topBarTitle" in payload["display"]
+    assert not _raw_workspace_key_paths(payload)
+    assert "must-not-leak" not in str(payload)
+
+
+@pytest.mark.asyncio
+async def test_get_run_topbar_missing_run_returns_not_found(db: AsyncSession, user: User) -> None:
+    await _assert_not_found(WorkspaceRunService.get_run_topbar(db, user, uuid4()))
+
+
+@pytest.mark.asyncio
+async def test_get_run_topbar_foreign_flow_run_returns_not_found(
+    db: AsyncSession, user: User, foreign_flow: Flow, foreign_user: User
+) -> None:
+    run = await _create_run(db, flow_id=foreign_flow.id, created_by=foreign_user.id, title="Foreign flow run")
+
+    await _assert_not_found(WorkspaceRunService.get_run_topbar(db, user, run.id))
+
+
+@pytest.mark.asyncio
+async def test_get_run_topbar_owned_flow_run_created_by_other_user_returns_not_found(
+    db: AsyncSession, flow: Flow, user: User, foreign_user: User
+) -> None:
+    run = await _create_run(db, flow_id=flow.id, created_by=foreign_user.id, title="Foreign creator run")
+
+    await _assert_not_found(WorkspaceRunService.get_run_topbar(db, user, run.id))
 
 
 @pytest.mark.asyncio
@@ -635,6 +873,60 @@ async def test_verify_shared_run_access_requires_user_virtual_namespace(
     assert verified.id == run.id
     await _assert_not_found(WorkspaceRunService._verify_shared_run_access(db, foreign_user, run.id))
     await _assert_not_found(WorkspaceRunService._verify_shared_run_access(db, user, wrong_namespace_run.id))
+
+
+@pytest.mark.asyncio
+async def test_verify_accessible_run_access_falls_back_to_current_user_shared_run(
+    db: AsyncSession, user: User, public_flow: Flow
+) -> None:
+    shared_run = await WorkspaceRunService.create_shared_run(
+        db,
+        user,
+        public_flow.id,
+        WorkspaceRunCreate(title="Accessible shared runtime run", initial_message="Shared hello"),
+    )
+
+    verified = await WorkspaceRunService.verify_accessible_run_access(
+        db, user, shared_run.id, require_run_ownership=True
+    )
+    detail = await WorkspaceRunService.get_run_detail(db, user, shared_run.id)
+    messages = await WorkspaceRunService.list_run_messages(db, user, shared_run.id)
+
+    assert verified.id == shared_run.id
+    assert verified.flow_id == compute_virtual_flow_id(user.id, public_flow.id)
+    assert detail.id == shared_run.id
+    assert detail.title == "Accessible shared runtime run"
+    assert [message.text for message in messages.items] == ["Shared hello"]
+
+
+@pytest.mark.asyncio
+async def test_verify_accessible_run_access_preserves_owned_private_run(
+    db: AsyncSession, user: User, flow: Flow
+) -> None:
+    run = await _create_run(db, flow_id=flow.id, created_by=user.id, title="Owned private run")
+
+    verified = await WorkspaceRunService.verify_accessible_run_access(db, user, run.id, require_run_ownership=True)
+
+    assert verified.id == run.id
+    assert verified.flow_id == flow.id
+
+
+@pytest.mark.asyncio
+async def test_verify_accessible_run_access_requires_public_source_metadata(
+    db: AsyncSession, user: User, flow: Flow
+) -> None:
+    forged_virtual_flow_id = compute_virtual_flow_id(user.id, flow.id)
+    forged_run = await _create_run(
+        db,
+        flow_id=forged_virtual_flow_id,
+        created_by=user.id,
+        title="Forged private-source shared run",
+        metadata_json={"sourceFlowId": str(flow.id)},
+    )
+
+    await _assert_not_found(
+        WorkspaceRunService.verify_accessible_run_access(db, user, forged_run.id, require_run_ownership=True)
+    )
 
 
 @pytest.mark.asyncio
@@ -1059,7 +1351,13 @@ async def test_create_run_persists_initial_message_with_generated_session(
         db,
         user,
         flow.id,
-        WorkspaceRunCreate(title="Initial message run", initial_message="Start the analysis"),
+        WorkspaceRunCreate(
+            title="Initial message run",
+            initial_message="Start the analysis",
+            files=["file-1"],
+            evidence_scope_id=uuid4(),
+            agent_name="finance_sql_agent",
+        ),
     )
 
     message = (
@@ -1073,10 +1371,12 @@ async def test_create_run_persists_initial_message_with_generated_session(
     assert message is not None
     assert message.text == "Start the analysis"
     assert message.sender == "User"
-    assert message.session_metadata == {
-        "workspace_run_id": str(response.id),
-        "user_id": str(user.id),
-    }
+    assert message.files == ["file-1"]
+    assert message.session_metadata is not None
+    assert message.session_metadata["workspace_run_id"] == str(response.id)
+    assert message.session_metadata["user_id"] == str(user.id)
+    assert message.session_metadata["evidence_scope_id"]
+    assert message.session_metadata["agent_name"] == "finance_sql_agent"
 
 
 @pytest.mark.asyncio
@@ -1127,6 +1427,9 @@ async def test_create_run_records_initial_message_event_with_sanitized_payload(
             title="Initial message event run",
             initial_message="Start the analysis",
             session_id="existing_session-123",
+            files=["evidence.txt"],
+            evidence_scope_id=UUID("123e4567-e89b-12d3-a456-426614174000"),
+            agent_name="finance_sql_agent",
         ),
     )
 
@@ -1157,8 +1460,9 @@ async def test_create_run_records_initial_message_event_with_sanitized_payload(
         "flow_id": str(flow.id),
         "session_id": "existing_session-123",
         "workspace_run_id": str(response.id),
-        "files_count": 0,
-        "evidence_scope_id": None,
+        "files_count": 1,
+        "evidence_scope_id": "123e4567-e89b-12d3-a456-426614174000",
+        "agent_name": "finance_sql_agent",
         "text_length": len("Start the analysis"),
     }
 
@@ -1554,6 +1858,107 @@ async def test_update_title_succeeds_for_owned_run(db: AsyncSession, user: User,
 
     assert response.id == run.id
     assert response.title == "New title"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "initial_status", [WorkspaceRunStatus.PENDING, WorkspaceRunStatus.RUNNING, WorkspaceRunStatus.BLOCKED]
+)
+async def test_cancel_run_marks_active_run_failed_with_cancel_metadata_and_event(
+    db: AsyncSession, user: User, flow: Flow, initial_status: WorkspaceRunStatus
+) -> None:
+    run = await _create_run(
+        db,
+        flow_id=flow.id,
+        created_by=user.id,
+        title=f"{initial_status.value} run",
+        status=initial_status,
+        metadata_json={"safe": "kept"},
+    )
+
+    response = await WorkspaceRunService.cancel_run(
+        db, user, run.id, WorkspaceRunCancelRequest(reason="User stopped it")
+    )
+
+    refreshed = await db.get(WorkspaceRun, run.id)
+    event = (await db.exec(select(WorkspaceRunEvent).where(WorkspaceRunEvent.run_id == run.id))).one()
+    assert refreshed is not None
+    assert refreshed.status == WorkspaceRunStatus.FAILED
+    assert refreshed.failed_at is not None
+    assert refreshed.metadata_json is not None
+    assert refreshed.metadata_json["safe"] == "kept"
+    assert refreshed.metadata_json["cancelled"] is True
+    assert refreshed.metadata_json["cancelled_at"]
+    assert refreshed.metadata_json["cancel_reason"] == "User stopped it"
+    assert refreshed.metadata_json["cancelled_by"] == str(user.id)
+    assert response.cancelled is True
+    assert response.status == WorkspaceRunStatus.FAILED
+    assert response.event_id == event.id
+    assert response.metadata_ == {
+        "cancelled": True,
+        "cancelled_at": refreshed.metadata_json["cancelled_at"],
+        "cancel_reason": "User stopped it",
+        "cancelled_by": str(user.id),
+    }
+    assert event.event_type == "run.failed"
+    assert event.payload_json is not None
+    assert event.payload_json["cancelled"] is True
+    assert event.payload_json["run_id"] == str(run.id)
+    assert event.payload_json["status"] == WorkspaceRunStatus.FAILED.value
+
+
+@pytest.mark.asyncio
+async def test_cancel_run_omits_blank_cancel_reason(db: AsyncSession, user: User, flow: Flow) -> None:
+    run = await _create_run(
+        db, flow_id=flow.id, created_by=user.id, title="Running run", status=WorkspaceRunStatus.RUNNING
+    )
+
+    response = await WorkspaceRunService.cancel_run(db, user, run.id, WorkspaceRunCancelRequest(reason="   "))
+
+    refreshed = await db.get(WorkspaceRun, run.id)
+    assert refreshed is not None
+    assert refreshed.metadata_json is not None
+    assert "cancel_reason" not in refreshed.metadata_json
+    assert "cancel_reason" not in response.metadata_
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("terminal_status", [WorkspaceRunStatus.COMPLETED, WorkspaceRunStatus.FAILED])
+async def test_cancel_run_rejects_terminal_runs_with_conflict(
+    db: AsyncSession, user: User, flow: Flow, terminal_status: WorkspaceRunStatus
+) -> None:
+    run = await _create_run(db, flow_id=flow.id, created_by=user.id, title="Terminal run", status=terminal_status)
+
+    with pytest.raises(HTTPException) as exc_info:
+        await WorkspaceRunService.cancel_run(db, user, run.id, WorkspaceRunCancelRequest(reason="too late"))
+
+    assert exc_info.value.status_code == 409
+
+
+@pytest.mark.asyncio
+async def test_cancel_run_missing_run_raises_not_found(db: AsyncSession, user: User) -> None:
+    with pytest.raises(HTTPException) as exc_info:
+        await WorkspaceRunService.cancel_run(db, user, uuid4(), WorkspaceRunCancelRequest(reason="missing"))
+
+    assert exc_info.value.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_cancel_run_foreign_user_run_raises_not_found(
+    db: AsyncSession, user: User, foreign_user: User, flow: Flow
+) -> None:
+    run = await _create_run(
+        db,
+        flow_id=flow.id,
+        created_by=foreign_user.id,
+        title="Foreign run",
+        status=WorkspaceRunStatus.RUNNING,
+    )
+
+    with pytest.raises(HTTPException) as exc_info:
+        await WorkspaceRunService.cancel_run(db, user, run.id, WorkspaceRunCancelRequest(reason="not mine"))
+
+    assert exc_info.value.status_code == 404
 
 
 @pytest.mark.asyncio
@@ -3192,6 +3597,59 @@ async def test_resolve_approval_persists_resolution_and_audit_event(
         "resolved_by": str(user.id),
         "comment": "Reviewed by owner",
     }
+
+
+@pytest.mark.asyncio
+async def test_resolve_approval_allows_current_user_shared_run(db: AsyncSession, user: User, public_flow: Flow) -> None:
+    shared_run = await WorkspaceRunService.create_shared_run(
+        db,
+        user,
+        public_flow.id,
+        WorkspaceRunCreate(title="Shared approval run", initial_message="Approve shared action"),
+    )
+    approval = await _create_approval(db, run_id=shared_run.id)
+
+    response = await WorkspaceRunService.resolve_approval(
+        db, user, approval.id, WorkspaceApprovalRequestResolve(action="approve", comment="Shared approved")
+    )
+
+    assert response.status == "APPROVED"
+    assert response.resolved_by == user.id
+    event = (
+        await db.exec(
+            select(WorkspaceRunEvent)
+            .where(WorkspaceRunEvent.run_id == shared_run.id)
+            .where(WorkspaceRunEvent.event_type == "approval.resolved")
+        )
+    ).one()
+    assert event.payload_json == {
+        "approval_id": str(approval.id),
+        "action": "approve",
+        "status": "APPROVED",
+        "resolved_by": str(user.id),
+        "comment": "Shared approved",
+    }
+
+
+@pytest.mark.asyncio
+async def test_resolve_approval_hides_cross_user_shared_approval(
+    db: AsyncSession, user: User, foreign_user: User, public_flow: Flow
+) -> None:
+    foreign_shared_run = await WorkspaceRunService.create_shared_run(
+        db,
+        foreign_user,
+        public_flow.id,
+        WorkspaceRunCreate(title="Foreign shared approval run", initial_message="Do not leak"),
+    )
+    approval = await _create_approval(db, run_id=foreign_shared_run.id)
+
+    await _assert_not_found(
+        WorkspaceRunService.resolve_approval(
+            db, user, approval.id, WorkspaceApprovalRequestResolve(action="approve", comment="Should not work")
+        )
+    )
+    await db.refresh(approval)
+    assert approval.status == "PENDING"
 
 
 @pytest.mark.asyncio

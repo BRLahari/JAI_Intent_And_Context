@@ -1,3 +1,5 @@
+import type { WorkspaceTheme } from "../theme";
+import type { AgentWorkspaceRun, RunStage, StepStatus } from "../types";
 import {
   IconBell,
   IconButton,
@@ -8,18 +10,29 @@ import {
   TopBarDivider,
   TopBarPill,
 } from "./TopBarParts";
-import type { WorkspaceTheme } from "../theme";
-import type { AgentWorkspaceRun, RunStage, StepStatus } from "../types";
 
+// WorkspaceTopBar is presentational only; sending, stopping, and API
+// mutations must be managed by the parent component or a shared hook.
 type WorkspaceTopBarProps = {
   run: AgentWorkspaceRun;
   theme: WorkspaceTheme;
-  onCreateRun?: () => void;
+  onRun?: () => void;
+  onStop?: () => void;
+  isRunDisabled?: boolean;
+  isStopDisabled?: boolean;
+  isStopLoading?: boolean;
+  isRunningPrompt?: boolean;
+  approvalPendingCount?: number;
+  notificationAttentionCount?: number;
   onRefresh?: () => void;
+  isRefreshDisabled?: boolean;
+  isRefreshing?: boolean;
   onToggleLock?: () => void;
-  onToggleLayout?: () => void;
+  isScopeLockDisabled?: boolean;
   onOpenApprovals?: () => void;
+  isApprovalsDisabled?: boolean;
   onOpenNotifications?: () => void;
+  isNotificationsDisabled?: boolean;
 };
 const NOOP = () => {};
 const STAGE_LABEL_ORDER = [
@@ -76,14 +89,40 @@ function getStageTone(theme: WorkspaceTheme, status: StepStatus) {
 export function WorkspaceTopBar({
   run,
   theme,
-  onCreateRun,
+  onRun,
+  onStop,
+  isRunDisabled = false,
+  isStopDisabled = false,
+  isStopLoading = false,
+  isRunningPrompt = false,
+  approvalPendingCount,
+  notificationAttentionCount,
   onRefresh,
+  isRefreshDisabled = false,
+  isRefreshing = false,
   onToggleLock,
-  onToggleLayout,
+  isScopeLockDisabled = false,
   onOpenApprovals,
+  isApprovalsDisabled = false,
   onOpenNotifications,
+  isNotificationsDisabled = false,
 }: WorkspaceTopBarProps) {
-  const notificationCount = run.display?.unreadNotificationsCount ?? 0;
+  const legacyNotificationAttentionCount =
+    run.display?.unreadNotificationsCount;
+  const notificationCount =
+    notificationAttentionCount ??
+    run.display?.notificationAttentionCount ??
+    legacyNotificationAttentionCount ??
+    0;
+  const approvalsCount = approvalPendingCount ?? 0;
+  const approvalsStatusLabel = `${approvalsCount} approval${
+    approvalsCount === 1 ? "" : "s"
+  } pending`;
+  const approvalsLabel =
+    approvalsCount === 0 ? "No approvals pending" : approvalsStatusLabel;
+  const notificationItemsLabel = `${notificationCount} attention ${
+    notificationCount === 1 ? "item" : "items"
+  }`;
   const normalizedStages = STAGE_LABEL_ORDER.map((stageLabel) => ({
     label: stageLabel,
     status: getStageStatus(run.stages, TOP_BAR_STAGE_TO_INTERNAL[stageLabel]),
@@ -205,8 +244,9 @@ export function WorkspaceTopBar({
         style={{ color: theme.textSecondary }}
       >
         <IconButton
-          label="Pause run"
-          onClick={onCreateRun ?? NOOP}
+          label={isRunningPrompt ? "Running…" : "Run prompt"}
+          onClick={onRun ?? NOOP}
+          disabled={isRunDisabled || isRunningPrompt}
           theme={theme}
           style={{
             backgroundColor: theme.surfaceBlue,
@@ -214,26 +254,31 @@ export function WorkspaceTopBar({
             color: theme.primaryStrong,
           }}
         >
-          ⏸
+          ▶
         </IconButton>
         <IconButton
-          label="Refresh run"
+          label={isRefreshing ? "Refreshing run…" : "Refresh run"}
           onClick={onRefresh ?? NOOP}
+          disabled={isRefreshDisabled || isRefreshing}
           theme={theme}
+          ariaBusy={isRefreshing || undefined}
         >
           ↻
         </IconButton>
         <IconButton
           label="Toggle scope lock"
           onClick={onToggleLock ?? NOOP}
+          disabled={isScopeLockDisabled}
           theme={theme}
         >
           <IconLock theme={theme} />
         </IconButton>
         <IconButton
-          label="Stop run"
-          onClick={onToggleLayout ?? NOOP}
+          label={isStopLoading ? "Stopping run…" : "Stop run"}
+          onClick={onStop ?? NOOP}
+          disabled={isStopDisabled}
           theme={theme}
+          ariaBusy={isStopLoading || undefined}
           style={{
             backgroundColor: theme.surfaceError,
             borderColor: theme.surfaceErrorBorder,
@@ -245,22 +290,28 @@ export function WorkspaceTopBar({
         <TopBarDivider theme={theme} />
         <button
           type="button"
-          aria-label="Open approvals"
+          aria-label={`Open approvals, ${approvalsStatusLabel}`}
           onClick={onOpenApprovals ?? NOOP}
-          className="hidden h-6 shrink-0 items-center whitespace-nowrap rounded-md px-2 text-[10px] lg:inline-flex"
+          disabled={isApprovalsDisabled || approvalsCount === 0}
+          className="hidden h-6 shrink-0 items-center whitespace-nowrap rounded-md px-2 text-[10px] disabled:cursor-not-allowed disabled:opacity-70 lg:inline-flex"
           style={{
-            backgroundColor: theme.surfaceWarning,
-            border: `1px solid ${theme.warningBorder}`,
-            color: theme.warning,
+            backgroundColor:
+              approvalsCount > 0 ? theme.surfaceWarning : theme.pillBg,
+            border: `1px solid ${
+              approvalsCount > 0 ? theme.warningBorder : theme.pillBorder
+            }`,
+            color: approvalsCount > 0 ? theme.warning : theme.textSecondary,
           }}
         >
-          <IconShield theme={theme} />1 approval pending
+          <IconShield theme={theme} />
+          {approvalsLabel}
         </button>
         <button
           type="button"
-          aria-label="Open notifications, 3 unread"
+          aria-label={`Open notifications, ${notificationItemsLabel}`}
           onClick={onOpenNotifications ?? NOOP}
-          className="relative inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md border"
+          disabled={isNotificationsDisabled}
+          className="relative inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md border disabled:cursor-not-allowed disabled:opacity-50"
           style={{
             borderColor: theme.pillBorder,
             backgroundColor: theme.pillBg,
