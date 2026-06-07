@@ -598,7 +598,7 @@ def _invoke_error_response(
     safe_message = sanitize_text(message) or "Microsoft invoke request failed."
     return MicrosoftInvokeResponse(
         operation=operation,
-        success=False,
+        ok=False,
         error=MicrosoftError(code=code, message=safe_message, details=sanitize_context(details or {})),
     )
 

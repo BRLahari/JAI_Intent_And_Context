@@ -135,7 +135,14 @@ async def invoke_microsoft_operation(request: MicrosoftInvokeRequest) -> Microso
 
         await repository.mark_audit_success(audit_id)
         return MicrosoftInvokeResponse(
-            operation=request.operation, success=True, audit_id=audit_id, result=normalized_result
+            operation=request.operation,
+            ok=True,
+            service=spec.service,
+            application=spec.application,
+            api_family=spec.api_family,
+            risk_level=spec.risk_level,
+            audit_id=audit_id,
+            data=normalized_result,
         )
     except MicrosoftConnectorError as exc:
         return _error_response(request.operation, exc, audit_id=audit_id)
@@ -204,7 +211,7 @@ async def _confirmation_required_response(
         details={"confirmation_id": info.confirmation_id},
     )
     response = _error_response(request.operation, error)
-    return response.model_copy(update={"confirmation": info})
+    return response.model_copy(update={"confirmation": info, "requires_confirmation": True})
 
 
 async def _validate_and_consume_confirmation(
@@ -295,7 +302,7 @@ def _error_response(
 ) -> MicrosoftInvokeResponse:
     return MicrosoftInvokeResponse(
         operation=operation,
-        success=False,
+        ok=False,
         audit_id=audit_id,
         error=MicrosoftError(code=exc.code, message=_sanitize_text(exc.message), details=_sanitize(exc.details)),
     )

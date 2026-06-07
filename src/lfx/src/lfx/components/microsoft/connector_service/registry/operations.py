@@ -4,6 +4,8 @@ Operation names are stable public contracts for components and downstream servic
 operations must be appended; existing names, scopes, and field names must not be repurposed.
 """
 
+import re
+
 from lfx.components.microsoft._shared.api_family import ApiFamily, ServiceName
 from lfx.components.microsoft._shared.errors import INVALID_INPUT, OPERATION_NOT_IMPLEMENTED, MicrosoftConnectorError
 from lfx.components.microsoft._shared.operation_phase import OperationPhase
@@ -15,7 +17,7 @@ from lfx.components.microsoft.connector_service.registry.operation_spec import O
 
 def _spec(
     operation: str,
-    application: str,
+    display_name: str,
     service: ServiceName,
     api_family: ApiFamily,
     risk_level: RiskLevel,
@@ -30,7 +32,8 @@ def _spec(
 ) -> OperationSpec:
     return OperationSpec(
         operation=operation,
-        application=application,
+        application=_application_value(display_name),
+        display_name=display_name,
         service=service,
         api_family=api_family,
         risk_level=risk_level,
@@ -43,6 +46,11 @@ def _spec(
         response_fields=response_fields,
     )
 
+
+def _application_value(display_name: str) -> str:
+    """Convert a human-readable application label into its stable machine value."""
+    value = re.sub(r"[^a-zA-Z0-9]+", "_", display_name).strip("_").lower()
+    return value or "microsoft_application"
 
 def _operation_phase_for_service(service: ServiceName) -> OperationPhase:
     """Return the rollout phase associated with a Microsoft service family."""

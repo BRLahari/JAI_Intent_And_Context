@@ -20,10 +20,22 @@ from lfx.components.microsoft.connector_client import (
     normalize_tool_response,
     require_confirmation_response,
 )
-from lfx.components.microsoft.connector_service.registry import list_operation_specs
+from lfx.components.microsoft.connector_service.registry import get_operation_spec, list_operation_specs
 from pydantic import ValidationError
 
 API_KEY = "fake-secret-connector-key"
+
+
+def _invoke_kwargs(operation: str) -> dict[str, Any]:
+    spec = get_operation_spec(operation)
+    return {
+        "operation": spec.operation,
+        "application": spec.application,
+        "service": spec.service,
+        "api_family": spec.api_family,
+        "risk_level": spec.risk_level,
+        "required_scopes": list(spec.required_scopes),
+    }
 
 
 def test_invoke_arguments_merge_params_then_body_without_mutating_callers() -> None:
@@ -31,16 +43,18 @@ def test_invoke_arguments_merge_params_then_body_without_mutating_callers() -> N
     body = {"shared": "body", "subject": "hello"}
 
     request = MicrosoftInvokeArguments(
-        operation="graph.mail.send", connection_id="conn-1", params=params, body=body
+        **_invoke_kwargs("graph.mail.send"), connection_id="conn-1", params=params, body=body
     ).to_invoke_request()
 
+    assert request.params == {"shared": "params", "top": 10}
+    assert request.body == {"shared": "body", "subject": "hello"}
     assert request.payload == {"shared": "body", "top": 10, "subject": "hello"}
     assert params == {"shared": "params", "top": 10}
     assert body == {"shared": "body", "subject": "hello"}
 
 
 def test_invoke_arguments_reject_complete_request_mixed_with_individual_fields() -> None:
-    request = MicrosoftInvokeRequest(operation="graph.me.get", connection_id="conn-1")
+    request = MicrosoftInvokeRequest(**_invoke_kwargs("graph.me.get"), connection_id="conn-1")
 
     with pytest.raises(ValidationError, match="request cannot be combined"):
         MicrosoftInvokeArguments(request=request, body={"unexpected": True})
@@ -67,13 +81,13 @@ def test_build_context_and_client_context_merge_do_not_mutate_callers() -> None:
 def test_normalize_and_require_confirmation_preserve_audit_and_confirmation() -> None:
     success = {
         "operation": "graph.me.get",
-        "success": True,
+        "ok": True,
         "audit_id": "audit-1",
-        "result": {"id": "user-1"},
+        "data": {"id": "user-1"},
     }
     required = {
         "operation": "graph.mail.send",
-        "success": False,
+        "ok": False,
         "audit_id": "audit-2",
         "error": {"code": "CONFIRMATION_REQUIRED", "message": "Approval required.", "details": {}},
         "confirmation": {
@@ -102,7 +116,7 @@ async def test_invoke_builds_central_request_and_maps_envelope_error(monkeypatch
             200,
             json={
                 "operation": "graph.mail.messages.list",
-                "success": False,
+                "ok": False,
                 "audit_id": "audit-1",
                 "error": {"code": "MISSING_PERMISSION", "message": "Permission missing.", "details": {}},
             },
@@ -112,12 +126,14 @@ async def test_invoke_builds_central_request_and_maps_envelope_error(monkeypatch
     client = MicrosoftConnectorClient("https://connector.test/api/v1/microsoft/", API_KEY, "conn-1", 12)
 
     with pytest.raises(ConnectorOperationError) as exc_info:
-        await client.invoke(operation="graph.mail.messages.list", params={"top": 5}, body={"top": 10})
+        await client.invoke(**_invoke_kwargs("graph.mail.messages.list"), params={"top": 5}, body={"top": 10})
 
     assert captured["method"] == "POST"
     assert captured["url"] == "https://connector.test/api/v1/microsoft/invoke"
     assert captured["headers"][CONNECTOR_API_KEY_HEADER.lower()] == API_KEY
-    assert captured["kwargs"]["json"]["payload"] == {"top": 10}
+    assert captured["kwargs"]["json"]["params"] == {"top": 5}
+    assert captured["kwargs"]["json"]["body"] == {"top": 10}
+    assert "payload" not in captured["kwargs"]["json"]
     assert exc_info.value.error_code == "MISSING_PERMISSION"
     assert exc_info.value.audit_id == "audit-1"
     assert API_KEY not in str(exc_info.value)
@@ -205,18 +221,26 @@ async def test_mock_client_invokes_all_registry_operations_or_returns_confirmati
 
     for spec in list_operation_specs():
         body = {field: f"{field}-1" for field in spec.request_fields}
-        response = await client.invoke(operation=spec.operation, body=body)
+        response = await client.invoke(
+            operation=spec.operation,
+            application=spec.application,
+            service=spec.service,
+            api_family=spec.api_family,
+            risk_level=spec.risk_level,
+            required_scopes=list(spec.required_scopes),
+            body=body,
+        )
         assert response.operation == spec.operation
         if spec.requires_confirmation:
-            assert response.success is False
+            assert response.ok is False
             assert response.error is not None
             assert response.error.code == "CONFIRMATION_REQUIRED"
             assert response.confirmation is not None
             assert response.confirmation.status == "pending"
         else:
-            assert response.success is True
+            assert response.ok is True
             assert response.audit_id is not None
-            assert response.result.keys() == set(spec.response_fields)
+            assert response.data.keys() == set(spec.response_fields)
 
 
 @pytest.mark.asyncio
@@ -224,26 +248,26 @@ async def test_mock_client_confirmation_lifecycle_reinvokes_and_records_audit() 
     client = MockMicrosoftConnectorClient("mock://connector", API_KEY, "conn-1", user_id="user-1")
     payload = {"to": "person@example.invalid", "subject": "Hello", "body": "Body"}
 
-    first_response = await client.invoke(operation="graph.mail.send", body=payload)
+    first_response = await client.invoke(**_invoke_kwargs("graph.mail.send"), body=payload)
     assert first_response.success is False
     assert first_response.confirmation is not None
 
     confirmation = await client.approve_confirmation(first_response.confirmation.confirmation_id)
     response = await client.invoke(
-        operation="graph.mail.send",
+        **_invoke_kwargs("graph.mail.send"),
         body=payload,
         confirmation_id=confirmation.confirmation_id,
         payload_hash=confirmation.payload_hash,
     )
     audit = await client.list_audit(operation="graph.mail.send")
 
-    assert response.success is True
+    assert response.ok is True
     assert response.audit_id == "mock-audit-000001"
-    assert response.result == {"message_id": response.result["message_id"]}
+    assert response.data == {"message_id": response.data["message_id"]}
     assert audit[0].audit_id == response.audit_id
     assert audit[0].status == "success"
     reuse_response = await client.invoke(
-        operation="graph.mail.send",
+        **_invoke_kwargs("graph.mail.send"),
         body=payload,
         confirmation_id=confirmation.confirmation_id,
         payload_hash=confirmation.payload_hash,

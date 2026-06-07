@@ -26,9 +26,9 @@ class MicrosoftInvokeArguments(MicrosoftContractModel):
     """Arguments accepted by :meth:`MicrosoftConnectorClient.invoke`.
 
     Callers may pass either a complete ``request`` or the individual invoke
-    fields. When individual fields are used, ``params`` are copied first and
-    ``body`` values overwrite matching keys to form the stable request
-    ``payload``. A complete ``request`` cannot be mixed with individual fields.
+    fields. When individual fields are used, ``params`` and ``body`` are
+    preserved as separate stable request envelope fields. A complete ``request``
+    cannot be mixed with individual fields.
     """
 
     request: MicrosoftInvokeRequest | None = None
@@ -67,9 +67,23 @@ class MicrosoftInvokeArguments(MicrosoftContractModel):
         if self.request is not None and any(value is not None for value in individual_values):
             msg = "request cannot be combined with individual invoke arguments"
             raise ValueError(msg)
-        if self.request is None and (not self.operation or not self.connection_id):
-            msg = "operation and connection_id are required when request is not provided"
-            raise ValueError(msg)
+        if self.request is None:
+            missing = [
+                field
+                for field in (
+                    "operation",
+                    "connection_id",
+                    "application",
+                    "service",
+                    "api_family",
+                    "risk_level",
+                    "required_scopes",
+                )
+                if getattr(self, field) in (None, "")
+            ]
+            if missing:
+                msg = f"{', '.join(missing)} are required when request is not provided"
+                raise ValueError(msg)
         if (self.confirmation_id is None) != (self.payload_hash is None):
             msg = "confirmation_id and payload_hash must be provided together"
             raise ValueError(msg)
@@ -82,8 +96,6 @@ class MicrosoftInvokeArguments(MicrosoftContractModel):
         """Build the stable service request without mutating caller dictionaries."""
         if self.request is not None:
             return self.request.model_copy(deep=True)
-        payload = dict(self.params or {})
-        payload.update(self.body or {})
         confirmation = self.confirmation
         if self.confirmation_id is not None and self.payload_hash is not None:
             confirmation = {"confirmation_id": self.confirmation_id, "payload_hash": self.payload_hash}
@@ -96,7 +108,8 @@ class MicrosoftInvokeArguments(MicrosoftContractModel):
                 "api_family": self.api_family,
                 "risk_level": self.risk_level,
                 "required_scopes": self.required_scopes,
-                "payload": payload,
+                "params": dict(self.params or {}),
+                "body": dict(self.body or {}),
                 "context": self.context,
                 "confirmation": confirmation,
             }

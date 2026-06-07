@@ -1,10 +1,11 @@
 """Pydantic contracts shared by Microsoft connector components and services."""
 
+import re
 from datetime import datetime
 from enum import Enum
-from typing import Any
+from typing import Any, Self
 
-from pydantic import AliasChoices, BaseModel, ConfigDict, Field
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field, model_validator
 
 from lfx.components.microsoft._shared.api_family import ApiFamily, ServiceName
 from lfx.components.microsoft._shared.confirmation import ConfirmationStatus
@@ -74,28 +75,117 @@ class MicrosoftInvokeContext(MicrosoftContractModel):
 class MicrosoftInvokeRequest(MicrosoftContractModel):
     """Request to invoke a registered Microsoft connector operation."""
 
-    operation: str
     connection_id: str
-    application: str | None = None
-    service: ServiceName | None = None
-    api_family: ApiFamily | None = None
-    risk_level: RiskLevel | None = None
-    required_scopes: list[str] | None = None
-    payload: dict[str, Any] = Field(default_factory=dict)
-    context: MicrosoftInvokeContext | None = None
+    service: ServiceName
+    application: str
+    operation: str
+    api_family: ApiFamily
+    risk_level: RiskLevel
+    required_scopes: list[str]
+    params: dict[str, Any] = Field(default_factory=dict)
+    body: dict[str, Any] = Field(default_factory=dict)
     confirmation: MicrosoftConfirmationInput | None = None
+    context: MicrosoftInvokeContext | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def accept_legacy_payload(cls, data: Any) -> Any:
+        """Temporarily accept the legacy ``payload`` input field as request body."""
+        if isinstance(data, dict) and "payload" in data:
+            normalized = dict(data)
+            legacy_payload = normalized.pop("payload")
+            if "body" not in normalized and "params" not in normalized:
+                normalized["body"] = legacy_payload
+            else:
+                body = dict(normalized.get("body") or {})
+                if isinstance(legacy_payload, dict):
+                    body.update(legacy_payload)
+                normalized["body"] = body
+            context = normalized.get("context")
+            context_data = dict(context) if isinstance(context, dict) else {}
+            metadata = dict(context_data.get("metadata") or {})
+            warnings = list(metadata.get("warnings") or [])
+            warnings.append("payload is deprecated; use params and body instead.")
+            metadata["warnings"] = warnings
+            metadata["deprecated_fields"] = [*list(metadata.get("deprecated_fields") or []), "payload"]
+            context_data["metadata"] = metadata
+            normalized["context"] = context_data
+            return normalized
+        return data
+
+    @model_validator(mode="after")
+    def validate_application_machine_value(self) -> Self:
+        """Require the application identifier to be a snake_case machine value."""
+        if re.fullmatch(r"[a-z][a-z0-9]*(?:_[a-z0-9]+)*", self.application) is None:
+            msg = "application must be a snake_case machine value"
+            raise ValueError(msg)
+        return self
+
+    @property
+    def payload(self) -> dict[str, Any]:
+        """Compatibility view combining params and body; not part of the serialized contract."""
+        payload = dict(self.params)
+        payload.update(self.body)
+        return payload
 
 
 class MicrosoftInvokeResponse(MicrosoftContractModel):
     """Response from a Microsoft connector operation invocation."""
 
+    ok: bool
+    service: ServiceName | None = None
+    application: str | None = None
     operation: str
-    success: bool
-    audit_id: str | None = None
-    result: dict[str, Any] = Field(default_factory=dict)
-    error: MicrosoftError | None = None
+    api_family: ApiFamily | None = None
+    risk_level: RiskLevel | None = None
+    data: dict[str, Any] = Field(default_factory=dict)
+    requires_confirmation: bool = False
     confirmation: MicrosoftConfirmationInfo | None = None
+    audit_id: str | None = None
+    warnings: list[str] = Field(default_factory=list)
+    error: MicrosoftError | None = None
     metadata: dict[str, Any] = Field(default_factory=dict)
+
+    @model_validator(mode="before")
+    @classmethod
+    def accept_legacy_envelope(cls, data: Any) -> Any:
+        """Temporarily accept legacy ``success``/``result`` response fields."""
+        if not isinstance(data, dict):
+            return data
+        normalized = dict(data)
+        used_legacy_fields: list[str] = []
+        if "success" in normalized and "ok" not in normalized:
+            normalized["ok"] = normalized.pop("success")
+            used_legacy_fields.append("success")
+        if "result" in normalized and "data" not in normalized:
+            normalized["data"] = normalized.pop("result")
+            used_legacy_fields.append("result")
+        if used_legacy_fields:
+            warnings = list(normalized.get("warnings") or [])
+            warnings.append("success/result are deprecated; use ok/data instead.")
+            normalized["warnings"] = warnings
+            metadata = dict(normalized.get("metadata") or {})
+            metadata["deprecated_fields"] = [*list(metadata.get("deprecated_fields") or []), *used_legacy_fields]
+            normalized["metadata"] = metadata
+        return normalized
+
+    @model_validator(mode="after")
+    def validate_application_machine_value(self) -> Self:
+        """Require response application metadata to use snake_case when present."""
+        if self.application is not None and re.fullmatch(r"[a-z][a-z0-9]*(?:_[a-z0-9]+)*", self.application) is None:
+            msg = "application must be a snake_case machine value"
+            raise ValueError(msg)
+        return self
+
+    @property
+    def success(self) -> bool:
+        """Backward-compatible read-only alias for ``ok``."""
+        return self.ok
+
+    @property
+    def result(self) -> dict[str, Any]:
+        """Backward-compatible read-only alias for ``data``."""
+        return self.data
 
 
 class MicrosoftConnectionCreateRequest(MicrosoftContractModel):
@@ -112,12 +202,13 @@ class MicrosoftConnectionStatusResponse(MicrosoftContractModel):
     """Current state of a Microsoft connection."""
 
     connection_id: str
-    service: ServiceName
     status: ConnectionStatus
     tenant_id: str | None = None
     granted_scopes: list[str] = Field(default_factory=list)
     expires_at: datetime | None = None
+    revoked_at: datetime | None = None
     last_refreshed_at: datetime | None = None
+    authorization_url: str | None = None
     error: MicrosoftError | None = None
 
 
@@ -145,6 +236,7 @@ class MicrosoftOperationMetadata(MicrosoftContractModel):
 
     operation: str
     application: str
+    display_name: str
     service: ServiceName
     api_family: ApiFamily
     risk_level: RiskLevel
@@ -155,3 +247,11 @@ class MicrosoftOperationMetadata(MicrosoftContractModel):
     requires_confirmation: bool = False
     request_fields: list[str] = Field(default_factory=list)
     response_fields: list[str] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def validate_application_machine_value(self) -> Self:
+        """Require the application identifier to be a snake_case machine value."""
+        if re.fullmatch(r"[a-z][a-z0-9]*(?:_[a-z0-9]+)*", self.application) is None:
+            msg = "application must be a snake_case machine value"
+            raise ValueError(msg)
+        return self
