@@ -83,7 +83,9 @@ describe("TraceConsoleBar", () => {
     );
 
     expect(screen.getByText("Execution plan finalized")).toBeInTheDocument();
-    expect(screen.queryByText("Prompt injection scan")).not.toBeInTheDocument();
+    expect(
+      screen.queryByText("Policy: warehouse_scope"),
+    ).not.toBeInTheDocument();
 
     rerender(
       <TraceConsoleBar
@@ -280,36 +282,107 @@ describe("trace views", () => {
     expect(retry).toHaveBeenCalledTimes(1);
   });
 
-  it("guardrails and retries render cards and empty state", () => {
+  it("guardrails summary cards display passed, total, and status", () => {
     render(
       <TraceGuardrailsView
         run={MOCK_AGENT_WORKSPACE_RUN}
         theme={workspaceDarkTheme}
       />,
     );
+
     expect(screen.getByText("Status")).toBeInTheDocument();
     expect(screen.getByText("Passed")).toBeInTheDocument();
     expect(screen.getByText("Total")).toBeInTheDocument();
     expect(screen.getByText("Warnings/Failures")).toBeInTheDocument();
+    expect(screen.getAllByText("warning")[0]).toHaveStyle({
+      color: workspaceDarkTheme.warning,
+    });
     expect(screen.getByText("13")).toBeInTheDocument();
     expect(screen.getByText("14")).toBeInTheDocument();
-    expect(screen.getByText("2")).toBeInTheDocument();
-    expect(screen.getByText("Prompt injection scan")).toBeInTheDocument();
-    expect(screen.getByText("grev-1")).toBeInTheDocument();
+  });
 
+  it("guardrails check rows display name, status, and detail", () => {
     render(
-      <TraceRetriesView
-        run={{ ...MOCK_AGENT_WORKSPACE_RUN, latencySamples: [] }}
+      <TraceGuardrailsView
+        run={MOCK_AGENT_WORKSPACE_RUN}
         theme={workspaceDarkTheme}
       />,
     );
+
+    const checkCard = screen.getByText("Policy: warehouse_scope").parentElement
+      ?.parentElement?.parentElement;
+    expect(checkCard).not.toBeNull();
+    expect(within(checkCard!).getByText("pass")).toHaveStyle({
+      color: workspaceDarkTheme.success,
+    });
     expect(
-      screen.getByText("No latency samples available."),
+      within(checkCard!).getByText("finance_curated only"),
     ).toBeInTheDocument();
-    expect(screen.getByText("p50")).toBeInTheDocument();
-    expect(screen.getByText("p95")).toBeInTheDocument();
-    expect(screen.getByText("max")).toBeInTheDocument();
-    expect(screen.getByText("retries")).toBeInTheDocument();
+  });
+
+  it("guardrails event rows display timestamp, checkId, status, and message", () => {
+    render(
+      <TraceGuardrailsView
+        run={MOCK_AGENT_WORKSPACE_RUN}
+        theme={workspaceDarkTheme}
+      />,
+    );
+
+    const eventCard = screen
+      .getByText("Informal phrase flagged in paragraph 2")
+      .closest("div");
+    expect(eventCard).not.toBeNull();
+    expect(within(eventCard!).getByText("14:22:24")).toBeInTheDocument();
+    expect(within(eventCard!).getByText("check-tone")).toBeInTheDocument();
+    expect(within(eventCard!).getByText("warning")).toHaveStyle({
+      color: workspaceDarkTheme.warning,
+    });
+  });
+
+  it("guardrails maps warn, warning, and failed statuses to matching badge styles", () => {
+    render(
+      <TraceGuardrailsView
+        run={{
+          ...MOCK_AGENT_WORKSPACE_RUN,
+          guardrails: { passed: 1, total: 3, status: "failed" },
+          guardrailChecks: [
+            {
+              id: "check-warn",
+              name: "Warn shorthand check",
+              status: "warn",
+              detail: "Warn shorthand detail",
+            },
+            {
+              id: "check-warning",
+              name: "Warning check",
+              status: "warning",
+              detail: "Warning detail",
+            },
+            {
+              id: "check-failed",
+              name: "Failed check",
+              status: "failed",
+              detail: "Failed detail",
+            },
+          ],
+          guardrailEvents: [],
+        }}
+        theme={workspaceDarkTheme}
+      />,
+    );
+
+    expect(screen.getByText("warn")).toHaveStyle({
+      color: workspaceDarkTheme.warning,
+      backgroundColor: workspaceDarkTheme.surfaceWarning,
+    });
+    expect(screen.getAllByText("warning")[0]).toHaveStyle({
+      color: workspaceDarkTheme.warning,
+      backgroundColor: workspaceDarkTheme.surfaceWarning,
+    });
+    expect(screen.getAllByText("failed")[0]).toHaveStyle({
+      color: workspaceDarkTheme.error,
+      backgroundColor: workspaceDarkTheme.surfaceError,
+    });
   });
 
   it("guardrails renders the exact empty state when no guardrail data exists", () => {
@@ -332,6 +405,56 @@ describe("trace views", () => {
     expect(
       screen.getByText("No guardrail checks or events recorded."),
     ).toBeInTheDocument();
+  });
+
+  it("guardrails renders loading state", () => {
+    render(
+      <TraceGuardrailsView
+        run={MOCK_AGENT_WORKSPACE_RUN}
+        theme={workspaceDarkTheme}
+        isLoading
+      />,
+    );
+
+    expect(screen.getByTestId("trace-guardrails-loading")).toBeInTheDocument();
+    expect(screen.getByText("Loading guardrails...")).toBeInTheDocument();
+  });
+
+  it("guardrails renders error state and calls retry", async () => {
+    const user = userEvent.setup();
+    const retry = jest.fn();
+
+    render(
+      <TraceGuardrailsView
+        run={MOCK_AGENT_WORKSPACE_RUN}
+        theme={workspaceDarkTheme}
+        error={new Error("Guardrail API failed")}
+        onRetry={retry}
+      />,
+    );
+
+    expect(screen.getByTestId("trace-guardrails-error")).toBeInTheDocument();
+    expect(screen.getByText("Guardrail API failed")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+    expect(retry).toHaveBeenCalledTimes(1);
+  });
+
+  it("retries render cards and empty state", () => {
+    render(
+      <TraceRetriesView
+        run={{ ...MOCK_AGENT_WORKSPACE_RUN, latencySamples: [] }}
+        theme={workspaceDarkTheme}
+      />,
+    );
+
+    expect(
+      screen.getByText("No latency samples available."),
+    ).toBeInTheDocument();
+    expect(screen.getByText("p50")).toBeInTheDocument();
+    expect(screen.getByText("p95")).toBeInTheDocument();
+    expect(screen.getByText("max")).toBeInTheDocument();
+    expect(screen.getByText("retries")).toBeInTheDocument();
   });
 });
 
