@@ -23,9 +23,9 @@ import {
   useGetWorkspaceRunMemory,
   useGetWorkspaceRunMessages,
   useGetWorkspaceRunOps,
+  useGetWorkspaceRunTopBar,
   useGetWorkspaceRunTrace,
   useGetWorkspaceRunTraceSummary,
-  useGetWorkspaceRunTopBar,
   usePatchRenameSharedWorkspaceSession,
   usePatchWorkspaceRun,
   usePostCreateSharedWorkspaceRun,
@@ -1066,7 +1066,6 @@ export default function AgentWorkspacePage() {
   const {
     data: workspaceRunDetail,
     isLoading: isWorkspaceRunDetailLoading,
-    isFetching: isWorkspaceRunDetailFetching,
     refetch: refetchWorkspaceRunDetail,
   } = useGetWorkspaceRunDetail(
     { runId: selectedRunId },
@@ -1074,6 +1073,8 @@ export default function AgentWorkspacePage() {
   );
   const {
     data: workspaceRunTopBarSummary,
+    isLoading: isWorkspaceRunTopBarLoading,
+    isFetching: isWorkspaceRunTopBarFetching,
     refetch: refetchWorkspaceRunTopBar,
   } = useGetWorkspaceRunTopBar(
     { runId: selectedRunId },
@@ -1456,11 +1457,16 @@ export default function AgentWorkspacePage() {
           queryClient.invalidateQueries({
             queryKey: ["useGetWorkspaceRunDetail", eventRunId],
           });
+          if (eventRunId === currentSelectedRunId) {
+            void refetchWorkspaceRunDetail();
+          }
+        }
+
+        if (reduction.shouldRefetchTopBar) {
           queryClient.invalidateQueries({
             queryKey: ["useGetWorkspaceRunTopBar", eventRunId],
           });
           if (eventRunId === currentSelectedRunId) {
-            void refetchWorkspaceRunDetail();
             void refetchWorkspaceRunTopBar();
           }
         }
@@ -3074,8 +3080,8 @@ export default function AgentWorkspacePage() {
 
   const isTopBarRefreshLoading = useMemo(() => {
     const isBaseRefreshLoading =
-      isWorkspaceRunDetailLoading ||
-      isWorkspaceRunDetailFetching ||
+      isWorkspaceRunTopBarLoading ||
+      isWorkspaceRunTopBarFetching ||
       isWorkspaceRunMessagesLoading ||
       isWorkspaceRunMessagesFetching;
 
@@ -3118,8 +3124,8 @@ export default function AgentWorkspacePage() {
     }
   }, [
     activeTab,
-    isWorkspaceRunDetailFetching,
-    isWorkspaceRunDetailLoading,
+    isWorkspaceRunTopBarFetching,
+    isWorkspaceRunTopBarLoading,
     isWorkspaceRunEvidenceFetching,
     isWorkspaceRunEvidenceLoading,
     isWorkspaceRunGuardrailsFetching,
@@ -3142,7 +3148,7 @@ export default function AgentWorkspacePage() {
       return;
     }
 
-    void refetchWorkspaceRunDetail();
+    void refetchWorkspaceRunTopBar();
     void refetchWorkspaceRunMessages();
 
     switch (activeTab) {
@@ -3168,7 +3174,7 @@ export default function AgentWorkspacePage() {
   }, [
     activeTab,
     isTopBarRefreshLoading,
-    refetchWorkspaceRunDetail,
+    refetchWorkspaceRunTopBar,
     refetchWorkspaceRunEvidence,
     refetchWorkspaceRunGuardrails,
     refetchWorkspaceRunMemory,
