@@ -1333,3 +1333,75 @@ Concise evidence for remaining repository-wide issues:
 | Record the exact frontend type-check command result. | Pass | The frontend type-check failed with exit status `2`; representative repository-wide TypeScript evidence is listed above. |
 | If repository-wide lint/type/format failures remain, include command, exit status, and concise evidence naming representative files/errors. | Pass | `npm run check-format`, `npm run lint`, and `npm run type-check` include failing command, exit status, totals, and representative file/error evidence. |
 | Final manual acceptance checklist includes pass/fail/blocked status for each requested item. | Pass | This checklist records status and evidence for every requested item. |
+
+## Final Agent Workspace TopBar/Run/Stop validation on 2026-06-07
+
+### Static contract review
+
+- `WorkspaceTopBar` remains presentational: it exposes `onRun` and `onStop`, but no longer owns create-run, layout-toggle, or pause semantics.
+- TopBar Run and chat composer Send share the same prompt execution path through the page-level `WorkspacePromptComposer`. The TopBar calls `submitPrompt("topbar")`; the composer calls `submitPrompt("composer")`; both paths then call the same `handleSubmitPrompt` and `executeSharedPromptExecution` implementation.
+- Stop is intentionally two-stage. During an in-flight create-run or post-message HTTP request, Stop performs a local `AbortController` abort. If no local request is active and the selected persisted run is `PENDING`, `RUNNING`, or `BLOCKED`, Stop calls the backend cancel endpoint. Completed and failed runs keep Stop disabled in the UI and are also rejected by the backend as terminal.
+- Persisted-run Stop is a soft cancel, not a proven worker/task kill. The backend persists `FAILED` with safe cancellation metadata and emits a `run.failed` event for existing stream/reducer compatibility.
+- Scope lock remains a safe run metadata/display flag patched through `PATCH /api/v1/workspace/runs/{run_id}`. It does not switch the active evidence, memory, tenant, or execution scope.
+- Notification badges represent attention counts. They must not be described as unread counts unless a real read-state API is added.
+
+### Targeted frontend verification
+
+```bash
+cd src/frontend
+npm test -- AgentWorkspacePage WorkspaceTopBar WorkspacePromptInput RunMainPanel workspaceRunEventsReducer
+```
+
+Result on 2026-06-07: passed (`16` suites, `318` tests).
+
+```bash
+cd src/frontend
+npm test -- use-shared-workspace-hooks use-post-create-run
+```
+
+Result on 2026-06-07: passed (`2` suites, `26` tests). This covers the workspace API hooks touched by the run creation, post-message, cancel, TopBar refresh, and shared workspace work.
+
+### Frontend repository-wide checks
+
+```bash
+cd src/frontend
+npm run build
+```
+
+Result on 2026-06-07: passed. Vite completed the production build; warnings were limited to existing Tailwind mixed-unit screen variants, dynamic/static import chunking notes, and large chunk size warnings.
+
+```bash
+cd src/frontend
+npm run lint
+```
+
+Result on 2026-06-07: failed on pre-existing repository-wide Biome findings outside the Agent Workspace work area. Representative failures include `src/CustomNodes/GenericNode/components/NodeDescription/index.tsx` (`lint/a11y/noStaticElementInteractions`), Playwright helper `console.log` usage in `tests/utils/select-anthropic-model.ts` and `tests/utils/select-gpt-model.ts`, and numerous existing `noExplicitAny` diagnostics in generic-node components/tests.
+
+```bash
+cd src/frontend
+npm run type-check
+```
+
+Result on 2026-06-07: failed on existing repository-wide TypeScript errors outside the Agent Workspace work area. Representative failures include GenericNode test fixture shape mismatches, missing `inspectionPanel` props in generic node parameter components, and existing type errors in dropdown/component tests. The command was run with a shell timeout guard because the configured script runs `tsc --noEmit --pretty --project tsconfig.json && vite`.
+
+### Manual scenario checklist status
+
+The code paths needed for the requested scenarios were statically verified, but no browser session was launched in this validation pass. The checklist remains:
+
+| Scenario | Status | Notes |
+| --- | --- | --- |
+| Open public shared Agent Workspace page. | Not manually run | Covered indirectly by shared workspace route/hook tests. |
+| Default Session visible. | Not manually run | Covered by AgentWorkspacePage focused tests. |
+| Type prompt and click chat Send. | Not manually run | Composer path covered by focused Jest tests and shared execution-path review. |
+| Type prompt and click TopBar Run. | Not manually run | TopBar path covered by focused Jest tests and shared execution-path review. |
+| Confirm both create/promote run identically from local shell. | Not manually run | Static review confirms shared frontend execution path; backend/frontend tests cover initial context preservation. |
+| Select persisted run, send follow-up via chat Send. | Not manually run | Covered by post-message focused tests. |
+| Select persisted run, send follow-up via TopBar Run. | Not manually run | Shares the same composer submit path as chat Send. |
+| Trigger Stop during in-flight create-run. | Not manually run | Static review confirms active create-run requests are aborted locally. |
+| Trigger Stop during in-flight post-message. | Not manually run | Static review confirms active post-message requests are aborted locally. |
+| Trigger Stop on active persisted run if cancel API exists. | Not manually run | Covered by frontend cancel hook tests and backend cancel API/service tests. |
+| Confirm terminal runs disable Stop. | Not manually run | Static review confirms frontend terminal disable state; backend tests confirm terminal cancel returns conflict. |
+| Toggle scope lock. | Not manually run | Covered by patch-run path and docs; scope lock is metadata only. |
+| Refresh TopBar/run detail. | Not manually run | Covered by TopBar focused tests and backend TopBar API tests. |
+| Open approvals/notifications. | Not manually run | Covered by TopBar focused tests. |
+| Confirm stream updates still reconcile run status and sidebar status. | Not manually run | Covered by `workspaceRunEventsReducer` focused tests. |
