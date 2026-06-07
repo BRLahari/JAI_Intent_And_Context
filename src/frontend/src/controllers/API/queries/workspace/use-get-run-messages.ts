@@ -20,6 +20,7 @@ export interface WorkspaceRunMessageRead {
   contentBlocks: Array<Record<string, unknown>>;
   sessionMetadata?: Record<string, unknown> | null;
   streaming?: boolean;
+  streamStopped?: boolean;
   clientOnly?: boolean;
 }
 

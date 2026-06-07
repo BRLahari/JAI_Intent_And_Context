@@ -5551,7 +5551,10 @@ describe("AgentWorkspacePage", () => {
     });
 
     expect(mockSetErrorData).not.toHaveBeenCalled();
-    expect(mockRefetchWorkspaceRunMessages).not.toHaveBeenCalled();
+    expect(mockRefetchWorkspaceRunMessages).toHaveBeenCalled();
+    expect(mockRefetchWorkspaceRunDetail).toHaveBeenCalled();
+    expect(mockRefetchWorkspaceRunTopBar).toHaveBeenCalled();
+    expect(mockRefetchWorkspaceRunEvents).toHaveBeenCalled();
     expect(textarea.value).toBe("Canceled follow-up");
   });
 
@@ -5757,6 +5760,131 @@ describe("AgentWorkspacePage", () => {
     expect(textarea.value).toBe("Abort follow-up");
     expect(screen.queryAllByTestId("workspace-message")).toHaveLength(0);
     expect(mockRefetchWorkspaceRunMessages).not.toHaveBeenCalled();
+    expect(mockSetErrorData).not.toHaveBeenCalledWith(
+      expect.objectContaining({ title: "Unable to send workspace message" }),
+    );
+  });
+
+  it("stops an active message stream, ignores later deltas, refreshes run data, and does not show the generic send alert", async () => {
+    await setupPersistedWorkspaceSession();
+    mockSetErrorData.mockClear();
+    mockRefetchWorkspaceRunMessages.mockClear();
+    mockRefetchWorkspaceRunDetail.mockClear();
+    mockRefetchWorkspaceRunTopBar.mockClear();
+    mockRefetchWorkspaceRunEvents.mockClear();
+
+    let capturedSignal: AbortSignal | undefined;
+    let capturedOnEvent:
+      | ((event: { type: string; data?: string; lastEventId?: string }) => void)
+      | undefined;
+    let setQueriesDataCalls = 0;
+    let stoppedStreamingMessage: WorkspaceRunMessageRead | undefined;
+    mockQueryClient.setQueriesData.mockImplementation((_query, updater) => {
+      setQueriesDataCalls += 1;
+      if (typeof updater === "function") {
+        const updatedMessages = updater({
+          items: [
+            buildWorkspaceRunMessage({
+              id: "streaming-assistant-run-persisted-1",
+              actor: "assistant",
+              sender: "assistant",
+              senderName: "assistant",
+              text: "Partial",
+              streaming: true,
+              clientOnly: true,
+            }),
+          ],
+          nextCursor: null,
+        });
+        stoppedStreamingMessage = updatedMessages?.items.find(
+          (message) => message.streamStopped,
+        );
+      }
+    });
+    mockSendWorkspaceRunMessage.mockImplementationOnce((payload) => {
+      capturedSignal = payload.signal;
+      capturedOnEvent = payload.onEvent;
+      mockIsSendingWorkspaceRunMessage = true;
+      return new Promise((_, reject) => {
+        payload.signal.addEventListener(
+          "abort",
+          () => {
+            mockIsSendingWorkspaceRunMessage = false;
+            reject(createAbortError());
+          },
+          { once: true },
+        );
+      });
+    });
+
+    const textarea = screen.getByRole("textbox", {
+      name: "Continue run prompt",
+    }) as HTMLTextAreaElement;
+    fireEvent.change(textarea, { target: { value: "Abort streaming" } });
+    fireEvent.click(screen.getByRole("button", { name: /send/i }));
+
+    await waitFor(() => {
+      expect(mockSendWorkspaceRunMessage).toHaveBeenCalledWith(
+        expect.objectContaining({
+          runId: "run-persisted-1",
+          text: "Abort streaming",
+          signal: expect.any(AbortSignal),
+          onEvent: expect.any(Function),
+        }),
+      );
+    });
+
+    act(() => {
+      capturedOnEvent?.({
+        type: "message.delta",
+        data: JSON.stringify({
+          type: "message.delta",
+          runId: "run-persisted-1",
+          payload: {
+            runId: "run-persisted-1",
+            messageId: "streaming-assistant-run-persisted-1",
+            delta: " first",
+          },
+        }),
+      });
+    });
+    expect(setQueriesDataCalls).toBeGreaterThan(0);
+    const callsBeforeStop = setQueriesDataCalls;
+
+    fireEvent.click(screen.getByRole("button", { name: "Stop run" }));
+
+    expect(capturedSignal?.aborted).toBe(true);
+    expect(mockCancelWorkspaceRun).not.toHaveBeenCalled();
+
+    act(() => {
+      capturedOnEvent?.({
+        type: "message.delta",
+        data: JSON.stringify({
+          type: "message.delta",
+          runId: "run-persisted-1",
+          payload: {
+            runId: "run-persisted-1",
+            messageId: "streaming-assistant-run-persisted-1",
+            delta: " ignored",
+          },
+        }),
+      });
+    });
+    expect(setQueriesDataCalls).toBe(callsBeforeStop);
+
+    await waitFor(() => {
+      expect(mockRefetchWorkspaceRunMessages).toHaveBeenCalled();
+      expect(mockRefetchWorkspaceRunDetail).toHaveBeenCalled();
+      expect(mockRefetchWorkspaceRunTopBar).toHaveBeenCalled();
+      expect(mockRefetchWorkspaceRunEvents).toHaveBeenCalled();
+    });
+    expect(stoppedStreamingMessage).toEqual(
+      expect.objectContaining({
+        id: "streaming-assistant-run-persisted-1",
+        streaming: false,
+        streamStopped: true,
+      }),
+    );
     expect(mockSetErrorData).not.toHaveBeenCalledWith(
       expect.objectContaining({ title: "Unable to send workspace message" }),
     );

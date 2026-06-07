@@ -166,11 +166,18 @@ const isRequestCancellationError = (error: unknown) => {
 
   const errorName = getErrorStringProperty(error, "name");
   const errorCode = getErrorStringProperty(error, "code");
+  const errorMessage =
+    error instanceof Error ? error.message.toLowerCase() : undefined;
 
   return (
     errorName === "CanceledError" ||
     errorName === "AbortError" ||
-    errorCode === "ERR_CANCELED"
+    errorCode === "ERR_CANCELED" ||
+    errorMessage === "canceled" ||
+    errorMessage === "cancelled" ||
+    errorMessage === "fetch aborted" ||
+    errorMessage === "request aborted" ||
+    errorMessage?.includes("aborted") === true
   );
 };
 
@@ -1426,6 +1433,15 @@ export default function AgentWorkspacePage() {
       let streamStatus = metadataReduction.status;
       let streamError = metadataReduction.error;
 
+      if (
+        metadataReduction.type !== "message.created" &&
+        metadataReduction.type !== "message.delta" &&
+        metadataReduction.type !== "message.completed" &&
+        metadataReduction.type !== "workspace.error"
+      ) {
+        return { status: streamStatus, error: streamError };
+      }
+
       queryClient.setQueriesData<WorkspaceRunMessageListResponse>(
         { queryKey: ["useGetWorkspaceRunMessages", runId] },
         (currentMessages) => {
@@ -1440,6 +1456,34 @@ export default function AgentWorkspacePage() {
       );
 
       return { status: streamStatus, error: streamError };
+    },
+    [queryClient],
+  );
+
+  const markWorkspaceRunStreamingMessagesStopped = useCallback(
+    (runId: string) => {
+      queryClient.setQueriesData<WorkspaceRunMessageListResponse>(
+        { queryKey: ["useGetWorkspaceRunMessages", runId] },
+        (currentMessages) => {
+          if (!currentMessages) {
+            return currentMessages;
+          }
+
+          return {
+            ...currentMessages,
+            items: currentMessages.items.map((message) =>
+              message.streaming
+                ? {
+                    ...message,
+                    streaming: false,
+                    streamStopped: true,
+                    clientOnly: true,
+                  }
+                : message,
+            ),
+          };
+        },
+      );
     },
     [queryClient],
   );
@@ -2595,6 +2639,41 @@ export default function AgentWorkspacePage() {
     (isPromptCancellable || canCancelPersistedRunYet) && !isStopLoading;
   const isStopDisabled = !canStopPrompt;
 
+  const refreshAbortedPromptRunData = useCallback(
+    async (runId: string) => {
+      queryClient.invalidateQueries({
+        queryKey: ["useGetWorkspaceRunMessages", runId],
+      });
+      queryClient.invalidateQueries({
+        queryKey: ["useGetWorkspaceRunDetail", runId],
+      });
+      queryClient.invalidateQueries({
+        queryKey: ["useGetWorkspaceRunTopBar", runId],
+      });
+      queryClient.invalidateQueries({
+        queryKey: ["useGetWorkspaceRunEvents", runId],
+      });
+
+      if (runId !== selectedRunIdRef.current) {
+        return;
+      }
+
+      await Promise.allSettled([
+        refetchWorkspaceRunMessages(),
+        refetchWorkspaceRunDetail(),
+        refetchWorkspaceRunTopBar(),
+        refetchConsoleWorkspaceRunEvents(),
+      ]);
+    },
+    [
+      queryClient,
+      refetchConsoleWorkspaceRunEvents,
+      refetchWorkspaceRunDetail,
+      refetchWorkspaceRunMessages,
+      refetchWorkspaceRunTopBar,
+    ],
+  );
+
   const executeSharedPromptExecution = useCallback(
     async (
       payload: WorkspacePromptSubmitPayload,
@@ -2605,7 +2684,29 @@ export default function AgentWorkspacePage() {
         return false;
       }
 
+      const getActivePromptSignal = () =>
+        activePromptAbortControllerRef.current?.signal ??
+        abortController.signal;
+      const buildGuardedStreamEventHandler =
+        (signal: AbortSignal) =>
+        (event: Parameters<typeof handleWorkspaceRunStreamEvent>[0]) => {
+          if (signal.aborted || isStoppingPromptRef.current) {
+            return;
+          }
+
+          handleWorkspaceRunStreamEvent(event);
+        };
+      const handlePromptStreamAbort = async (runId: string) => {
+        markWorkspaceRunStreamingMessagesStopped(runId);
+        await refreshAbortedPromptRunData(runId);
+      };
+      const isIntentionalPromptStop = (error: unknown) =>
+        isStoppingPromptRef.current ||
+        getActivePromptSignal().aborted ||
+        isRequestCancellationError(error);
+
       if (selectedSession.runId) {
+        const promptSignal = getActivePromptSignal();
         try {
           await streamWorkspaceRunMessage({
             runId: selectedSession.runId,
@@ -2615,14 +2716,16 @@ export default function AgentWorkspacePage() {
               ? { evidenceScopeId: payload.evidenceScopeId }
               : {}),
             agentName: payload.agentName,
-            signal: abortController.signal,
-            onEvent: handleWorkspaceRunStreamEvent,
+            signal: promptSignal,
+            onEvent: buildGuardedStreamEventHandler(promptSignal),
             refetchTraceOnSuccess: mainTraceEnabled || consoleTraceEnabled,
           });
           setSelectedRunId(selectedSession.runId);
           return true;
         } catch (error) {
-          if (!isRequestCancellationError(error)) {
+          if (isIntentionalPromptStop(error)) {
+            await handlePromptStreamAbort(selectedSession.runId);
+          } else {
             setErrorData({
               title: "Unable to send workspace message",
               list: [error instanceof Error ? error.message : "Try again."],
@@ -2651,7 +2754,7 @@ export default function AgentWorkspacePage() {
           sourceFlowId: id,
           sessionId: promotingSession.id,
           title: promotingSession.title,
-          signal: abortController.signal,
+          signal: getActivePromptSignal(),
         });
 
         // Local UI shells are intentionally ephemeral: they become persisted
@@ -2674,6 +2777,7 @@ export default function AgentWorkspacePage() {
         setSelectedRunId(response.id);
 
         try {
+          const promptSignal = getActivePromptSignal();
           await streamWorkspaceRunMessage({
             runId: response.id,
             text: trimmedPrompt,
@@ -2682,12 +2786,14 @@ export default function AgentWorkspacePage() {
               ? { evidenceScopeId: payload.evidenceScopeId }
               : {}),
             agentName: payload.agentName,
-            signal: abortController.signal,
-            onEvent: handleWorkspaceRunStreamEvent,
+            signal: promptSignal,
+            onEvent: buildGuardedStreamEventHandler(promptSignal),
             refetchTraceOnSuccess: mainTraceEnabled || consoleTraceEnabled,
           });
         } catch (error) {
-          if (!isRequestCancellationError(error)) {
+          if (isIntentionalPromptStop(error)) {
+            await handlePromptStreamAbort(response.id);
+          } else {
             setErrorData({
               title: "Unable to send workspace message",
               list: [error instanceof Error ? error.message : "Try again."],
@@ -2698,7 +2804,7 @@ export default function AgentWorkspacePage() {
 
         return true;
       } catch (error) {
-        if (isRequestCancellationError(error)) {
+        if (isIntentionalPromptStop(error)) {
           return false;
         }
 
@@ -2731,6 +2837,8 @@ export default function AgentWorkspacePage() {
       mainTraceEnabled,
       consoleTraceEnabled,
       id,
+      markWorkspaceRunStreamingMessagesStopped,
+      refreshAbortedPromptRunData,
       selectedSession,
       setErrorData,
       sharedPersistenceMode,

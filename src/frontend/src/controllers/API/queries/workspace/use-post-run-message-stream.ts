@@ -164,6 +164,10 @@ export async function postWorkspaceRunMessageStream({
       for (const eventBlock of eventBlocks) {
         const event = parseWorkspaceStreamEvent(eventBlock);
 
+        if (signal?.aborted) {
+          return { runId };
+        }
+
         if (event) {
           onEvent?.(event);
         }
@@ -172,6 +176,10 @@ export async function postWorkspaceRunMessageStream({
 
     buffer += decoder.decode();
     const finalEvent = parseWorkspaceStreamEvent(buffer);
+
+    if (signal?.aborted) {
+      return { runId };
+    }
 
     if (finalEvent) {
       onEvent?.(finalEvent);
