@@ -15,7 +15,7 @@ import {
 } from "../constants";
 import { clampResizableValue } from "../hooks/useResizablePanel";
 import type { WorkspaceTheme } from "../theme";
-import type { AgentWorkspaceRun, WorkspaceTab } from "../types";
+import type { AgentWorkspaceRun, TraceTab, WorkspaceTab } from "../types";
 import { ConversationThread } from "./ConversationThread";
 import {
   MainEvidencePanel,
@@ -91,6 +91,11 @@ type RunMainPanelProps = {
   ) => boolean | Promise<boolean>;
   onAttachmentUploadInFlightChange?: (isUploadInFlight: boolean) => void;
   promptComposer?: WorkspacePromptComposer;
+  traceConsoleRun?: AgentWorkspaceRun;
+  traceConsoleTab?: TraceTab;
+  onTraceConsoleTabChange?: (tab: TraceTab) => void;
+  traceCollapsed?: boolean;
+  onTraceCollapsedChange?: (collapsed: boolean) => void;
   traceHeight?: number;
   onTraceHeightChange?: (height: number) => void;
 };
@@ -156,10 +161,15 @@ export function RunMainPanel({
   onSubmitPrompt,
   onAttachmentUploadInFlightChange,
   promptComposer,
+  traceConsoleRun,
+  traceConsoleTab,
+  onTraceConsoleTabChange,
+  traceCollapsed,
+  onTraceCollapsedChange,
   traceHeight = DEFAULT_TRACE_HEIGHT,
   onTraceHeightChange,
 }: RunMainPanelProps) {
-  const [traceCollapsed, setTraceCollapsed] = useState(false);
+  const [internalTraceCollapsed, setInternalTraceCollapsed] = useState(false);
   const dragCleanupRef = useRef<(() => void) | null>(null);
 
   useEffect(
@@ -169,9 +179,21 @@ export function RunMainPanel({
     [],
   );
 
+  const resolvedTraceCollapsed = traceCollapsed ?? internalTraceCollapsed;
+
+  const handleTraceCollapsedChange = useCallback(
+    (collapsed: boolean) => {
+      if (traceCollapsed === undefined) {
+        setInternalTraceCollapsed(collapsed);
+      }
+      onTraceCollapsedChange?.(collapsed);
+    },
+    [traceCollapsed, onTraceCollapsedChange],
+  );
+
   const startTraceResize = useCallback(
     (event: ReactPointerEvent<HTMLDivElement>) => {
-      if (traceCollapsed) {
+      if (resolvedTraceCollapsed) {
         return;
       }
 
@@ -214,10 +236,10 @@ export function RunMainPanel({
       document.addEventListener("pointercancel", stopResize);
       dragCleanupRef.current = stopResize;
     },
-    [onTraceHeightChange, traceCollapsed, traceHeight],
+    [onTraceHeightChange, resolvedTraceCollapsed, traceHeight],
   );
 
-  const consoleHeight = traceCollapsed
+  const consoleHeight = resolvedTraceCollapsed
     ? COLLAPSED_TRACE_HEIGHT
     : clampResizableValue(traceHeight, MIN_TRACE_HEIGHT, getMaxTraceHeight());
 
@@ -391,7 +413,7 @@ export function RunMainPanel({
         className="relative shrink-0 min-h-0"
         style={{ height: consoleHeight }}
       >
-        {!traceCollapsed ? (
+        {!resolvedTraceCollapsed ? (
           <ResizeHandle
             ariaLabel="Resize trace console"
             className="absolute left-0 top-0 z-10"
@@ -401,10 +423,12 @@ export function RunMainPanel({
           />
         ) : null}
         <TraceConsoleBar
-          run={run}
+          run={traceConsoleRun ?? run}
           theme={theme}
-          collapsed={traceCollapsed}
-          onToggleCollapsed={setTraceCollapsed}
+          activeTab={traceConsoleTab}
+          onTraceTabChange={onTraceConsoleTabChange}
+          collapsed={resolvedTraceCollapsed}
+          onToggleCollapsed={handleTraceCollapsedChange}
         />
       </div>
     </main>
