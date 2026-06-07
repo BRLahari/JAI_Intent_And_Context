@@ -186,17 +186,93 @@ PY
 - This summary does not move OAuth, refresh-token, access-token, client-secret, confirmation, audit, or adapter execution responsibilities into application component code.
 - Operation names are stable public contracts. Renaming, removing, or changing shipped operation names requires a compatibility plan rather than an in-place edit.
 
-## Instructions for downstream application component teams
+## Step 13 downstream handoff rules
 
-1. All application component code must live under `src/lfx/src/lfx/components/microsoft/<application>/`.
-2. `application` must be one of: `outlook_mail`, `calendar`, `sharepoint`, `teams`, `excel`, `todo`, `onedrive`, `planner`, `onenote`, `bookings`, `powerbi`, `fabric`, `dataverse`, `dynamics`.
-3. Operation names must be application-level names such as `outlook.search_emails`, `calendar.list_events`, `todo.create_task`.
-4. `service` and `api_family` are Connector Service routing metadata only, not operation names.
-5. All components must call the Connector Service through `MicrosoftConnectorClient` via `POST /api/v1/microsoft/invoke`.
-6. Components must not directly call Microsoft Graph, Power BI REST, Fabric REST, or Dataverse Web API.
-7. Components must not handle OAuth code, access token, refresh token, or client secret.
-8. `write_high` and `destructive` operations must implement the confirmation flow.
-9. Every component PR must include operation schema tests, mock client tests, confirmation-required tests, missing-permission tests, normalized-response tests, and docs updates.
+This section is the Step 13 handoff artifact for downstream Microsoft application component teams. `README.md` remains the stable developer-facing contract documentation; this summary carries the downstream-team rules that must be copied into planning notes, PR descriptions, and review checklists for application work.
+
+### Allowed application list
+
+Application component code must live under one of these exact application folders and must use the matching machine-readable `application` value:
+
+| Application value | Component folder |
+| --- | --- |
+| `outlook_mail` | `src/lfx/src/lfx/components/microsoft/outlook_mail/` |
+| `calendar` | `src/lfx/src/lfx/components/microsoft/calendar/` |
+| `sharepoint` | `src/lfx/src/lfx/components/microsoft/sharepoint/` |
+| `teams` | `src/lfx/src/lfx/components/microsoft/teams/` |
+| `excel` | `src/lfx/src/lfx/components/microsoft/excel/` |
+| `todo` | `src/lfx/src/lfx/components/microsoft/todo/` |
+| `onedrive` | `src/lfx/src/lfx/components/microsoft/onedrive/` |
+| `planner` | `src/lfx/src/lfx/components/microsoft/planner/` |
+| `onenote` | `src/lfx/src/lfx/components/microsoft/onenote/` |
+| `bookings` | `src/lfx/src/lfx/components/microsoft/bookings/` |
+| `powerbi` | `src/lfx/src/lfx/components/microsoft/powerbi/` |
+| `fabric` | `src/lfx/src/lfx/components/microsoft/fabric/` |
+| `dataverse` | `src/lfx/src/lfx/components/microsoft/dataverse/` |
+| `dynamics` | `src/lfx/src/lfx/components/microsoft/dynamics/` |
+
+`graph_connection`, `connector_client`, and `connector_service` are service/client infrastructure folders, not public downstream application folders.
+
+### Operation naming rule
+
+Operation names must be stable application-level public contracts in the form `<application-prefix>.<verb_object>`, such as `outlook.search_emails`, `calendar.create_event`, `todo.create_task`, or `powerbi.refresh_dataset`.
+
+Downstream teams must not create service-level public operation names such as `graph.*`, `powerbi_rest.*`, `fabric_rest.*`, or `dataverse_web_api.*`. Renaming, removing, or changing shipped operation names requires a compatibility plan rather than an in-place edit.
+
+### `service`/`api_family` routing metadata rule
+
+`service` and `api_family` are Connector Service routing metadata for registry entries, policy checks, adapters, audit records, and mock coverage. They are not operation names and must not be composed into public names.
+
+Application components must use the registry operation's declared `application`, `service`, `api_family`, `risk_level`, and `required_scopes` metadata when invoking an operation. Components must not invent routing metadata or infer Microsoft API hosts from user input.
+
+### `MicrosoftConnectorClient` invoke rule
+
+All application components must call the Connector Service through `MicrosoftConnectorClient` using `POST /api/v1/microsoft/invoke`. Tests may use `MockMicrosoftConnectorClient` with the same constructor and async invoke shape.
+
+Invokes must use the final envelope:
+
+- `params` for query-string style controls.
+- `body` for operation input documents.
+- `confirmation` only for service-issued confirmation identifiers and payload hashes.
+- `context` only for sanitized request context.
+
+New application component code, tests, docs, and examples must not use a top-level `payload` request field, root `success` response field, or root `result` response field. Components must read business output from response `data`.
+
+### No-direct-Microsoft-API rule
+
+Application components must not directly call Microsoft Graph, Power BI REST, Fabric REST, Dataverse Web API, or any other Microsoft API endpoint. Components must not accept arbitrary Microsoft API URLs, hosts, paths, or headers for routing.
+
+Live Microsoft API dispatch, fixed service base URLs, adapter execution, retry behavior, response normalization, audit, and policy enforcement remain Connector Service responsibilities.
+
+### No-OAuth/token/secret-handling rule
+
+Application components must not implement or handle OAuth authorization code exchange, token refresh, token storage, token encryption, access tokens, refresh tokens, encrypted tokens, connector API keys, client secrets, or raw Microsoft credentials.
+
+Do not put OAuth codes, access tokens, refresh tokens, encrypted tokens, connector API keys, client secrets, raw credentials, or unsanitized Microsoft data in `params`, `body`, `confirmation`, `context`, component inputs, frontend state, saved flow JSON, examples, fixtures, logs, or audit summaries. Components should store only durable non-secret identifiers such as `connection_id`.
+
+### Confirmation-flow rule
+
+Operations registered with `requires_confirmation=True`, typically `risk_level="write_high"` or `risk_level="destructive"`, must implement the Connector Service confirmation flow:
+
+1. The component invokes the operation with the final `params` and `body`.
+2. The service validates connection ownership, scopes, risk policy, and operation metadata.
+3. The service returns `ok=false`, `requires_confirmation=true`, `error.code="CONFIRMATION_REQUIRED"`, and a `confirmation` object containing `confirmation_id`, `payload_hash`, `expires_at`, and a sanitized message.
+4. The UI or agent approval flow asks the user to approve the exact operation details.
+5. The component retries the same operation with the same `params` and `body`, plus `confirmation.confirmation_id` and `confirmation.payload_hash`.
+6. The service verifies operation match, ownership, approval, TTL, single-use state, and body hash before adapter execution.
+
+Application components must not generate, recalculate, alter, guess, or bypass confirmation payload hashes. Destructive operations must stay behind confirmation and deployment policy.
+
+### Required PR test checklist
+
+Every downstream application component PR must include evidence for this exact checklist:
+
+- Operation schema tests for registered request fields, response fields, application value, operation name, `service`, `api_family`, `risk_level`, `required_scopes`, phase, and mock support.
+- Mock client tests using `MockMicrosoftConnectorClient` or the shared mock connector path, with no live Microsoft network calls.
+- Confirmation-required tests for every `requires_confirmation=True`, `write_high`, or `destructive` operation path.
+- Missing-permission tests for required-scope failures.
+- Normalized-response tests that assert `ok`/`data` envelopes and reject legacy root `success`/`result` usage.
+- Docs and sanitized examples updates that show `params`/`body` request fields, `ok`/`data` response fields, fake identifiers, and no secrets.
 
 Downstream implementation checklist:
 
