@@ -6,6 +6,7 @@ import httpx
 import pytest
 from lfx.components.microsoft._shared.api_family import ApiFamily, ServiceName
 from lfx.components.microsoft._shared.errors import MicrosoftErrorCode
+from lfx.components.microsoft._shared.operation_phase import OperationPhase
 from lfx.components.microsoft._shared.risk import RiskLevel
 from lfx.components.microsoft._shared.schemas import MicrosoftInvokeRequest
 from lfx.components.microsoft.connector_service.adapters.base import MicrosoftAdapterError
@@ -59,9 +60,19 @@ def fake_dataverse_client(monkeypatch: pytest.MonkeyPatch) -> type[_FakeAsyncCli
 
 
 async def _execute(operation: str, payload: dict[str, object] | None = None) -> dict[str, object]:
+    spec = get_operation_spec(operation)
     return await DataverseAdapter(connection_metadata={"environment_url": _ENVIRONMENT_URL}).execute(
-        get_operation_spec(operation),
-        MicrosoftInvokeRequest(operation=operation, connection_id="conn-1", payload=payload or {}),
+        spec,
+        MicrosoftInvokeRequest(
+            operation=operation,
+            connection_id="conn-1",
+            service=spec.service,
+            application=spec.application,
+            api_family=spec.api_family,
+            risk_level=spec.risk_level,
+            required_scopes=list(spec.required_scopes),
+            payload=payload or {},
+        ),
         access_token=_ACCESS_TOKEN,
     )
 
@@ -118,7 +129,7 @@ async def test_dataverse_adapter_uses_trusted_environment_and_internal_operation
     fake_dataverse_client.routes[("GET", "/accounts")] = httpx.Response(200, json={"value": [{"accountid": "1"}]})
 
     result = await _execute(
-        "dataverse.rows.list",
+        "dataverse.query_table",
         {
             "table": "accounts",
             "select": "name",
@@ -128,7 +139,7 @@ async def test_dataverse_adapter_uses_trusted_environment_and_internal_operation
         },
     )
 
-    assert result == {"rows": [{"accountid": "1"}]}
+    assert result == {"records": [{"accountid": "1"}]}
     assert fake_dataverse_client.calls == [
         {
             "method": "GET",
@@ -146,9 +157,9 @@ async def test_dataverse_adapter_encodes_payload_identifiers_as_path_segments(
 ) -> None:
     fake_dataverse_client.routes[("GET", "/accounts%2Fsecret(row%2Fone)")] = httpx.Response(200, json={"id": "row-1"})
 
-    result = await _execute("dataverse.rows.get", {"table": "accounts/secret", "row_id": "row/one"})
+    result = await _execute("dataverse.get_record", {"table": "accounts/secret", "record_id": "row/one"})
 
-    assert result == {"row": {"id": "row-1"}}
+    assert result == {"record": {"id": "row-1"}}
     assert fake_dataverse_client.calls[0]["url"] == f"{_ENVIRONMENT_URL}/api/data/v9.2/accounts%2Fsecret(row%2Fone)"
 
 
@@ -159,14 +170,24 @@ async def test_dataverse_adapter_unmapped_operation_is_not_implemented() -> None
         await DataverseAdapter(_ENVIRONMENT_URL).execute(
             OperationSpec(
                 operation=operation,
-                application="Dataverse",
+                application="dataverse",
+                display_name="Dataverse",
                 service=ServiceName.DATAVERSE,
                 api_family=ApiFamily.DATAVERSE_WEB_API,
                 risk_level=RiskLevel.READ,
+                phase=OperationPhase.PHASE_3,
                 required_scopes=("user_impersonation",),
                 description="Unmapped test operation.",
             ),
-            MicrosoftInvokeRequest(operation=operation, connection_id="conn-1"),
+            MicrosoftInvokeRequest(
+                operation=operation,
+                connection_id="conn-1",
+                service=ServiceName.DATAVERSE,
+                application="dataverse",
+                api_family=ApiFamily.DATAVERSE_WEB_API,
+                risk_level=RiskLevel.READ,
+                required_scopes=["user_impersonation"],
+            ),
             _ACCESS_TOKEN,
         )
 

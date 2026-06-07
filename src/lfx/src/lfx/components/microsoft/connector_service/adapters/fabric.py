@@ -130,17 +130,47 @@ def _items_delete_request(payload: Mapping[str, Any]) -> _FabricRequest:
     )
 
 
+def _operation_status_request(payload: Mapping[str, Any]) -> _FabricRequest:
+    return _FabricRequest("GET", f"/operations/{_segment(payload.get('operation_id'))}")
+
+
+def _pipeline_run_request(payload: Mapping[str, Any]) -> _FabricRequest:
+    parameters = payload.get("parameters")
+    body = {"executionData": {"parameters": parameters}} if isinstance(parameters, Mapping) else {}
+    return _FabricRequest(
+        "POST",
+        f"/workspaces/{_segment(payload.get('workspace_id'))}/items/{_segment(payload.get('pipeline_id'))}/jobs/instances",
+        params={"jobType": "Pipeline"},
+        json=body,
+    )
+
+
+def _status_result(response: httpx.Response) -> dict[str, Any]:
+    body = _json_or_empty(response)
+    if isinstance(body, Mapping) and body:
+        return {"status": dict(body)}
+    return {"status": {"operation_id": _operation_id(response)}}
+
+
+def _pipeline_run_result(response: httpx.Response) -> dict[str, Any]:
+    return {
+        "operation_id": _operation_id(response),
+        "status": "accepted" if response.status_code == httpx.codes.ACCEPTED else "started",
+    }
+
+
 def _workspaces_list_request(payload: Mapping[str, Any]) -> _FabricRequest:
     del payload
     return _FabricRequest("GET", "/workspaces")
 
 
 _FABRIC_OPERATIONS: Mapping[str, _FabricOperation] = {
-    "fabric.workspaces.list": _FabricOperation(_workspaces_list_request, _collection_result("workspaces")),
-    "fabric.items.list": _FabricOperation(_items_list_request, _collection_result("items")),
-    "fabric.items.create": _FabricOperation(_items_create_request, _item_result),
-    "fabric.items.delete": _FabricOperation(_items_delete_request, _delete_result),
+    "fabric.list_workspaces": _FabricOperation(_workspaces_list_request, _collection_result("workspaces")),
+    "fabric.list_items": _FabricOperation(_items_list_request, _collection_result("items")),
+    "fabric.get_operation_status": _FabricOperation(_operation_status_request, _status_result),
+    "fabric.run_pipeline": _FabricOperation(_pipeline_run_request, _pipeline_run_result),
 }
+
 
 
 class FabricAdapter(BaseMicrosoftAdapter):

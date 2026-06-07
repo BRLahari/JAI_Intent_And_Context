@@ -7,7 +7,7 @@ from typing import Any, Self
 
 import httpx
 import pytest
-from lfx.components.microsoft._shared.errors import MicrosoftErrorCode
+from lfx.components.microsoft._shared.errors import MicrosoftConnectorError, MicrosoftErrorCode
 from lfx.components.microsoft._shared.schemas import MicrosoftInvokeRequest
 from lfx.components.microsoft.connector_service.adapters.base import MicrosoftAdapterError, RateLimitError
 from lfx.components.microsoft.connector_service.adapters.graph import MicrosoftGraphAdapter
@@ -55,9 +55,19 @@ def fake_graph_client(monkeypatch: pytest.MonkeyPatch) -> type[_FakeAsyncClient]
 
 
 async def _execute(operation: str, payload: dict[str, object] | None = None) -> dict[str, object]:
+    spec = get_operation_spec(operation)
     return await MicrosoftGraphAdapter().execute(
-        get_operation_spec(operation),
-        MicrosoftInvokeRequest(operation=operation, connection_id="conn-1", payload=payload or {}),
+        spec,
+        MicrosoftInvokeRequest(
+            operation=operation,
+            connection_id="conn-1",
+            service=spec.service,
+            application=spec.application,
+            api_family=spec.api_family,
+            risk_level=spec.risk_level,
+            required_scopes=list(spec.required_scopes),
+            payload=payload or {},
+        ),
         access_token=_ACCESS_TOKEN,
     )
 
@@ -69,7 +79,7 @@ async def test_graph_adapter_uses_fixed_operation_mapping_and_authorization_head
     fake_graph_client.routes[("GET", "/me/messages")] = httpx.Response(200, json={"value": [{"id": "message-1"}]})
 
     result = await _execute(
-        "graph.mail.messages.list",
+        "outlook.search_emails",
         {"url": "https://evil.example/messages", "path": "/users", "endpoint": "/me", "top": 1},
     )
 
@@ -92,34 +102,43 @@ async def test_graph_adapter_encodes_payload_identifiers_as_path_segments(
         200, json={"value": []}
     )
 
-    result = await _execute("graph.mail.messages.list", {"folder_id": "folder/one"})
+    result = await _execute("outlook.search_emails", {"folder_id": "folder/one"})
 
     assert result == {"messages": []}
     assert fake_graph_client.calls[0]["url"] == "https://graph.microsoft.com/v1.0/me/mailFolders/folder%2Fone/messages"
 
 
 @pytest.mark.asyncio
-async def test_graph_adapter_unmapped_operation_is_not_implemented() -> None:
-    with pytest.raises(MicrosoftAdapterError) as exc_info:
-        await _execute("graph.mail.send", {"subject": "hello"})
+async def test_old_graph_public_operation_names_are_not_registered() -> None:
+    with pytest.raises(MicrosoftConnectorError) as exc_info:
+        get_operation_spec("graph.mail.messages.list")
 
     assert exc_info.value.code == MicrosoftErrorCode.OPERATION_NOT_IMPLEMENTED.value
-    assert exc_info.value.details == {"operation": "graph.mail.send"}
+    assert exc_info.value.details == {"operation": "graph.mail.messages.list"}
+
+
+@pytest.mark.asyncio
+async def test_graph_adapter_unmapped_operation_is_not_implemented() -> None:
+    with pytest.raises(MicrosoftAdapterError) as exc_info:
+        await _execute("outlook.send_draft", {"draft_id": "draft-1"})
+
+    assert exc_info.value.code == MicrosoftErrorCode.OPERATION_NOT_IMPLEMENTED.value
+    assert exc_info.value.details == {"operation": "outlook.send_draft"}
 
 
 @pytest.mark.asyncio
 async def test_graph_adapter_maps_429_to_rate_limit_error_without_token_leak(
     fake_graph_client: type[_FakeAsyncClient],
 ) -> None:
-    fake_graph_client.routes[("GET", "/users")] = httpx.Response(
+    fake_graph_client.routes[("GET", "/me/messages")] = httpx.Response(
         429, json={"error": {"message": _ACCESS_TOKEN}}, headers={"request-id": "req-1"}
     )
 
     with pytest.raises(RateLimitError) as exc_info:
-        await _execute("graph.users.list")
+        await _execute("outlook.search_emails")
 
     assert exc_info.value.code == MicrosoftErrorCode.RATE_LIMITED.value
-    assert exc_info.value.details == {"operation": "graph.users.list", "status_code": 429, "request_id": "req-1"}
+    assert exc_info.value.details == {"operation": "outlook.search_emails", "status_code": 429, "request_id": "req-1"}
     assert _ACCESS_TOKEN not in str(exc_info.value.to_dict())
 
 
@@ -133,11 +152,11 @@ async def test_graph_adapter_maps_microsoft_error_without_sensitive_response_bod
     )
 
     with pytest.raises(MicrosoftAdapterError) as exc_info:
-        await _execute("graph.mail.messages.get", {"message_id": "message-1"})
+        await _execute("outlook.read_email", {"message_id": "message-1"})
 
     assert exc_info.value.code == MicrosoftErrorCode.MICROSOFT_API_ERROR.value
     assert exc_info.value.details == {
-        "operation": "graph.mail.messages.get",
+        "operation": "outlook.read_email",
         "status_code": 500,
         "client_request_id": "client-1",
     }
@@ -155,7 +174,7 @@ async def test_graph_adapter_download_returns_base64_content_and_safe_metadata(
         200, content=b"hello", headers={"content-type": "text/plain"}
     )
 
-    result = await _execute("graph.drive.files.download", {"drive_id": "drive-1", "file_id": "file-1"})
+    result = await _execute("onedrive.download_file", {"drive_id": "drive-1", "item_id": "file-1"})
 
     assert result == {
         "content": base64.b64encode(b"hello").decode("ascii"),

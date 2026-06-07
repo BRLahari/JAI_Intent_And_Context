@@ -142,13 +142,18 @@ def _collection_result(field: str) -> _DataverseResultBuilder:
     return build
 
 
-def _row_result(response: httpx.Response) -> dict[str, Any]:
+def _record_result(response: httpx.Response) -> dict[str, Any]:
     body = _json_or_empty(response)
-    return {"row": dict(body) if isinstance(body, Mapping) else {}}
+    return {"record": dict(body) if isinstance(body, Mapping) else {}}
 
 
-def _deleted_result(_response: httpx.Response) -> dict[str, Any]:
-    return {"deleted": True}
+def _action_result(response: httpx.Response) -> dict[str, Any]:
+    body = _json_or_empty(response)
+    return {"result": dict(body) if isinstance(body, Mapping) else body}
+
+
+def _removed_result(_response: httpx.Response) -> dict[str, Any]:
+    return {"removed": True}
 
 
 def _table_path(payload: Mapping[str, Any]) -> str:
@@ -156,30 +161,50 @@ def _table_path(payload: Mapping[str, Any]) -> str:
 
 
 def _row_path(payload: Mapping[str, Any]) -> str:
-    return f"{_table_path(payload)}({_segment(payload.get('row_id'))})"
+    return f"{_table_path(payload)}({_segment(payload.get('record_id'))})"
+
+
+def _action_path(payload: Mapping[str, Any]) -> str:
+    action_name = _segment(payload.get("action_name"))
+    bound_table = payload.get("bound_table")
+    bound_record_id = payload.get("bound_record_id")
+    if bound_table and bound_record_id:
+        return f"/{_segment(bound_table)}({_segment(bound_record_id)})/Microsoft.Dynamics.CRM.{action_name}"
+    return f"/{action_name}"
+
+
+def _parameters(payload: Mapping[str, Any]) -> dict[str, Any]:
+    parameters = payload.get("parameters")
+    return dict(parameters) if isinstance(parameters, Mapping) else {}
 
 
 _DATAVERSE_OPERATIONS: Mapping[str, _DataverseOperation] = {
-    "dataverse.tables.list": _DataverseOperation(
-        lambda _payload: _DataverseRequest("GET", "/EntityDefinitions"), _collection_result("tables")
-    ),
-    "dataverse.rows.list": _DataverseOperation(
+    "dataverse.query_table": _DataverseOperation(
         lambda payload: _DataverseRequest("GET", _table_path(payload), params=_optional_params(payload)),
-        _collection_result("rows"),
+        _collection_result("records"),
     ),
-    "dataverse.rows.get": _DataverseOperation(
-        lambda payload: _DataverseRequest("GET", _row_path(payload), params=_optional_params(payload)), _row_result
+    "dataverse.get_record": _DataverseOperation(
+        lambda payload: _DataverseRequest("GET", _row_path(payload), params=_optional_params(payload)),
+        _record_result,
     ),
-    "dataverse.rows.create": _DataverseOperation(
-        lambda payload: _DataverseRequest("POST", _table_path(payload), json=_values(payload)), _row_result
+    "dataverse.create_record": _DataverseOperation(
+        lambda payload: _DataverseRequest("POST", _table_path(payload), json=_values(payload)),
+        _record_result,
     ),
-    "dataverse.rows.update": _DataverseOperation(
-        lambda payload: _DataverseRequest("PATCH", _row_path(payload), json=_values(payload)), _row_result
+    "dataverse.update_record": _DataverseOperation(
+        lambda payload: _DataverseRequest("PATCH", _row_path(payload), json=_values(payload)),
+        _record_result,
     ),
-    "dataverse.rows.delete": _DataverseOperation(
-        lambda payload: _DataverseRequest("DELETE", _row_path(payload)), _deleted_result
+    "dataverse.remove_record": _DataverseOperation(
+        lambda payload: _DataverseRequest("DELETE", _row_path(payload)),
+        _removed_result,
+    ),
+    "dataverse.execute_action": _DataverseOperation(
+        lambda payload: _DataverseRequest("POST", _action_path(payload), json=_parameters(payload)),
+        _action_result,
     ),
 }
+
 
 
 class DataverseAdapter(BaseMicrosoftAdapter):
@@ -197,6 +222,10 @@ class DataverseAdapter(BaseMicrosoftAdapter):
         if trusted_environment_url is None and connection_metadata is not None:
             metadata_value = connection_metadata.get("environment_url")
             trusted_environment_url = metadata_value if isinstance(metadata_value, str) else None
+            policy_hosts = connection_metadata.get("allowed_environment_hosts")
+            if isinstance(policy_hosts, Sequence) and not isinstance(policy_hosts, str):
+                allowed_environment_hosts = tuple(str(host) for host in policy_hosts)
+            allow_non_microsoft_hosts = bool(connection_metadata.get("allow_non_microsoft_hosts"))
         if trusted_environment_url is None:
             self._environment_url = None
             return

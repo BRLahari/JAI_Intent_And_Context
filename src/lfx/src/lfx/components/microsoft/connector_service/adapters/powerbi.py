@@ -110,12 +110,26 @@ def _export_result(response: httpx.Response) -> dict[str, Any]:
     return {"export_id": _operation_id(response, "id", "exportId"), "status": status or "started"}
 
 
+def _workspace_path(payload: Mapping[str, Any]) -> str:
+    workspace_id = payload.get("workspace_id")
+    return f"/groups/{_segment(workspace_id)}" if workspace_id else ""
+
+
 def _reports_list_request(payload: Mapping[str, Any]) -> _PowerBIRequest:
-    return _PowerBIRequest("GET", f"/groups/{_segment(payload.get('workspace_id'))}/reports")
+    return _PowerBIRequest("GET", f"{_workspace_path(payload)}/reports")
 
 
 def _datasets_list_request(payload: Mapping[str, Any]) -> _PowerBIRequest:
-    return _PowerBIRequest("GET", f"/groups/{_segment(payload.get('workspace_id'))}/datasets")
+    return _PowerBIRequest("GET", f"{_workspace_path(payload)}/datasets")
+
+
+def _report_metadata_request(payload: Mapping[str, Any]) -> _PowerBIRequest:
+    return _PowerBIRequest("GET", f"{_workspace_path(payload)}/reports/{_segment(payload.get('report_id'))}")
+
+
+def _report_result(response: httpx.Response) -> dict[str, Any]:
+    body = _json_or_empty(response)
+    return {"report": dict(body) if isinstance(body, Mapping) else {}}
 
 
 def _dataset_refresh_request(payload: Mapping[str, Any]) -> _PowerBIRequest:
@@ -135,15 +149,16 @@ def _report_export_request(payload: Mapping[str, Any]) -> _PowerBIRequest:
 
 
 _POWERBI_OPERATIONS: Mapping[str, _PowerBIOperation] = {
-    "powerbi.workspaces.list": _PowerBIOperation(
+    "powerbi.list_workspaces": _PowerBIOperation(
         lambda payload: _PowerBIRequest("GET", "/groups", _optional_params(payload, "top", "filter")),
         _collection_result("workspaces"),
     ),
-    "powerbi.reports.list": _PowerBIOperation(_reports_list_request, _collection_result("reports")),
-    "powerbi.datasets.list": _PowerBIOperation(_datasets_list_request, _collection_result("datasets")),
-    "powerbi.datasets.refresh": _PowerBIOperation(_dataset_refresh_request, _refresh_result),
-    "powerbi.reports.export": _PowerBIOperation(_report_export_request, _export_result),
+    "powerbi.list_reports": _PowerBIOperation(_reports_list_request, _collection_result("reports")),
+    "powerbi.list_datasets": _PowerBIOperation(_datasets_list_request, _collection_result("datasets")),
+    "powerbi.get_report_metadata": _PowerBIOperation(_report_metadata_request, _report_result),
+    "powerbi.refresh_dataset": _PowerBIOperation(_dataset_refresh_request, _refresh_result),
 }
+
 
 
 class PowerBIAdapter(BaseMicrosoftAdapter):
