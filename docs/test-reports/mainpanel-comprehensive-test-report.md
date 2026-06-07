@@ -1,6 +1,6 @@
 # MainPanel comprehensive test report
 
-_Last updated: 2026-06-06_
+_Last updated: 2026-06-07_
 
 ## WorkspacePromptInput send disabled semantics
 
@@ -51,25 +51,28 @@ npm test -- --runTestsByPath src/pages/AgentWorkspacePage/__tests__/conversation
 
 ### Root cause
 
-A legacy duplicate GET guard treated rapid workspace message refetches as duplicate requests and canceled legitimate `/workspaces/{workspace_id}/runs/{run_id}/messages` updates. That cancellation path made fresh messages appear unreliable after send, retry, or session switching even when the backend had accepted and persisted the user message.
+A legacy duplicate GET guard treated rapid workspace message refetches as duplicate requests and canceled legitimate `/workspace/runs/{run_id}/messages` updates. That cancellation path made fresh messages appear unreliable after send, retry, or session switching even when the backend had accepted and persisted the user message.
 
 ### Fix points
 
-- Workspace run message endpoints are allowlisted from the duplicate GET cancellation guard so valid message refetches can complete.
+- Workspace run and shared-flow workspace endpoints are allowlisted from the duplicate GET cancellation guard so valid message and session refetches can complete.
 - Canceled workspace message query errors are filtered before they reach `ConversationThread`, preventing cancellation noise from rendering as a user-facing conversation error.
 - The send-success path now avoids an extra redundant message refetch and relies on the focused invalidation/refetch sequence that keeps the selected run synchronized.
 
 ### Test results
 
-- Focused Jest: `npm test -- --runTestsByPath src/pages/AgentWorkspacePage/__tests__/index.test.tsx src/pages/AgentWorkspacePage/components/RunMainPanel.test.tsx src/pages/AgentWorkspacePage/__tests__/conversation-components.test.tsx --runInBand` — passed.
-- Lint: `npm run lint` — passed.
-- Build: `npm run build` — passed.
+- Focused Jest: `npm test -- --runTestsByPath src/pages/AgentWorkspacePage/__tests__/index.test.tsx src/pages/AgentWorkspacePage/components/RunMainPanel.test.tsx src/pages/AgentWorkspacePage/__tests__/conversation-components.test.tsx src/pages/AgentWorkspacePage/hooks/workspaceRunEventsReducer.test.ts src/controllers/API/helpers/__tests__/check-duplicate-requests.test.ts --runInBand` — passed (225 tests).
+- Focused lint: `npm run lint -- src/constants/constants.ts src/controllers/API/helpers/check-duplicate-requests.ts src/controllers/API/helpers/__tests__/check-duplicate-requests.test.ts src/pages/AgentWorkspacePage/index.tsx src/pages/AgentWorkspacePage/components/ConversationThread.tsx src/pages/AgentWorkspacePage/components/WorkspacePromptInput.tsx src/pages/AgentWorkspacePage/__tests__/index.test.tsx src/pages/AgentWorkspacePage/components/RunMainPanel.test.tsx src/pages/AgentWorkspacePage/__tests__/conversation-components.test.tsx` — passed.
+- Build: `npm run build` — passed with existing Vite/Tailwind chunk-size and mixed-screen-unit warnings.
+- Full Jest: `npm test -- --runInBand` — completed with the known unrelated `src/stores/__tests__/storeStore.test.ts` mock-hoisting failure; all other suites passed (309 passed, 1 failed; 4,428 tests passed).
 
 ### Manual validation
 
-- New run send: submitting the first prompt in a New run persists the user message and the message remains visible after the workspace messages refetch completes.
-- Default Session / New run switching: switching between the persisted Default Session and a New run no longer surfaces canceled-refetch errors in the conversation pane, and each selection shows the expected message state.
-- Retry behavior: retrying a workspace message no longer gets blocked by the duplicate GET guard; the conversation remains stable while the focused messages refetch updates the selected run.
+Manual browser validation is recommended after deployment with the same scenarios covered by the focused tests:
+
+- New run send: submit the first prompt in a New run and confirm the user message persists and remains visible after the workspace messages refetch completes.
+- Default Session / New run switching: switch between the persisted Default Session and a New run and confirm canceled-refetch errors do not appear in the conversation pane.
+- Retry behavior: trigger a real messages error and confirm Retry still refetches messages while cancellation noise remains hidden.
 
 ### Backend note
 
