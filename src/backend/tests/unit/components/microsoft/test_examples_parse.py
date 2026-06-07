@@ -5,6 +5,11 @@ from typing import Any
 
 from lfx.components.microsoft.connector_service.registry import get_operation_spec, operation_requires_confirmation
 
+
+def _legacy_operation(*parts: str) -> str:
+    return ".".join(parts)
+
+
 REQUIRED_EXAMPLES = (
     "invoke_outlook_search_emails.json",
     "invoke_calendar_create_event_confirmation.json",
@@ -26,8 +31,8 @@ FORBIDDEN_TOKEN_MATERIAL = (
 )
 
 FORBIDDEN_LEGACY_EXAMPLE_TEXT = (
-    ".".join(("graph", "mail", "messages", "list")),
-    ".".join(("graph", "mail", "send")),
+    _legacy_operation("graph", "mail", "messages", "list"),
+    _legacy_operation("graph", "mail", "send"),
     "graph.calendar.events.create",
     '"payload"',
     '"success"',

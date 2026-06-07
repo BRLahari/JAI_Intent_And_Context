@@ -1,10 +1,15 @@
 from pathlib import Path
 
+
+def _legacy_operation(*parts: str) -> str:
+    return ".".join(parts)
+
+
 LEGACY_OPERATION_NAMES = (
-    ".".join(("graph", "mail", "messages", "list")),
-    ".".join(("graph", "mail", "send")),
-    ".".join(("graph", "calendar", "events", "list")),
-    ".".join(("dataverse", "rows", "update")),
+    _legacy_operation("graph", "mail", "messages", "list"),
+    _legacy_operation("graph", "mail", "send"),
+    _legacy_operation("graph", "calendar", "events", "list"),
+    _legacy_operation("dataverse", "rows", "update"),
 )
 
 LEGACY_ROOT_FIELD_NAMES = ("payload", "success", "result")

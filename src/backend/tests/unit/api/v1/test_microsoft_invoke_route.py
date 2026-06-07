@@ -32,7 +32,7 @@ def enable_microsoft_connector(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("LANGFLOW_MICROSOFT_CONNECTOR_ENABLED", "true")
     monkeypatch.setenv("LANGFLOW_MICROSOFT_CONNECTOR_MODE", "mock")
     monkeypatch.setenv("LANGFLOW_MICROSOFT_CONNECTOR_INTERNAL_API_KEY", INTERNAL_API_KEY)
-    monkeypatch.setattr("langflow.api.v1.microsoft._configure_repository", lambda _: None)
+    monkeypatch.setattr("langflow.api.v1.microsoft.configure_microsoft_repository", lambda _: None)
     monkeypatch.setattr("langflow.api.v1.microsoft.reset_repository_factory", lambda: None)
 
 

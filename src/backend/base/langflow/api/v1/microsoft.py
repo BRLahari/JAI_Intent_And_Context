@@ -676,7 +676,7 @@ async def _get_owned_confirmation(confirmation_id: str, session: Any, actor: Any
     try:
         await require_connection_owner_or_route(confirmation.connection_id, session, actor)
     except HTTPException as exc:
-        if exc.status_code == status.HTTP_404_NOT_FOUND:
+        if exc.status_code in {status.HTTP_403_FORBIDDEN, status.HTTP_404_NOT_FOUND}:
             raise _confirmation_required_error() from exc
         raise
     return confirmation

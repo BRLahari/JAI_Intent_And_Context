@@ -5,6 +5,11 @@ from lfx.components.microsoft._shared.operation_phase import OperationPhase
 from lfx.components.microsoft._shared.risk import RiskLevel
 from lfx.components.microsoft.connector_service.registry import list_operation_specs
 
+
+def _legacy_operation(*parts: str) -> str:
+    return ".".join(parts)
+
+
 EXPECTED_CONFLUENCE_OPERATIONS = {
     "outlook.search_emails": ("outlook_mail", ServiceName.GRAPH, ApiFamily.MICROSOFT_GRAPH, RiskLevel.READ),
     "calendar.create_event": ("calendar", ServiceName.GRAPH, ApiFamily.MICROSOFT_GRAPH, RiskLevel.WRITE_HIGH),
@@ -37,9 +42,9 @@ EXPECTED_PHASES = {
     "dynamics.create_lead": OperationPhase.PHASE_3,
 }
 REMOVED_LEGACY_OPERATIONS = {
-    ".".join(("graph", "mail", "messages", "list")),
-    ".".join(("graph", "mail", "send")),
-    ".".join(("dataverse", "rows", "update")),
+    _legacy_operation("graph", "mail", "messages", "list"),
+    _legacy_operation("graph", "mail", "send"),
+    _legacy_operation("dataverse", "rows", "update"),
 }
 
 

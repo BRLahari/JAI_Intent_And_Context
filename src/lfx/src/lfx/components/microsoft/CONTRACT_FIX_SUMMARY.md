@@ -152,32 +152,61 @@ The static registry in `src/lfx/src/lfx/components/microsoft/connector_service/r
 
 ## Test commands run
 
-The contract-fix validation commands are:
+Run this full final quality gate before handing Microsoft application work to downstream teams:
 
 ```bash
+uv run pytest src/backend/tests/unit/components/microsoft/test_operation_registry.py
+uv run pytest src/backend/tests/unit/components/microsoft/test_operation_registry_confluence_contract.py
+uv run pytest src/backend/tests/unit/components/microsoft/test_contract_no_legacy_operations.py
+uv run pytest src/backend/tests/unit/components/microsoft/test_contract_confluence_operation_set.py
+uv run pytest src/backend/tests/unit/components/microsoft/test_invoke_contract_schema.py
+uv run pytest src/backend/tests/unit/api/v1/test_microsoft_operations_route.py
+uv run pytest src/backend/tests/unit/api/v1/test_microsoft_invoke_route.py
+uv run pytest src/backend/tests/unit/api/v1/test_microsoft_connections_routes.py
+uv run pytest src/backend/tests/unit/api/v1/test_microsoft_confirmation_routes.py
+uv run pytest src/backend/tests/unit/api/v1/test_microsoft_audit_routes.py
+uv run pytest src/backend/tests/unit/components/microsoft/test_invoke_pipeline.py
+uv run pytest src/backend/tests/unit/components/microsoft/test_mock_adapter.py
+uv run pytest src/backend/tests/unit/components/microsoft/test_connector_client.py
+uv run pytest src/backend/tests/unit/components/microsoft/test_mock_connector_client.py
+uv run pytest src/backend/tests/unit/components/microsoft/test_payload_hash.py
+uv run pytest src/backend/tests/unit/components/microsoft/test_audit_service.py
+uv run pytest src/backend/tests/unit/components/microsoft/test_confirmation_service.py
+uv run pytest src/backend/tests/unit/components/microsoft/test_tenant_policy.py
+uv run pytest src/backend/tests/unit/components/microsoft/test_token_crypto.py
+uv run pytest src/backend/tests/integration/test_microsoft_connector_service_flow.py
+uv run pytest src/backend/tests/integration/test_microsoft_connector_contract_e2e.py
+uv run pytest src/backend/tests/unit/alembic/test_microsoft_connector_migration.py
 uv run pytest src/backend/tests/unit/components/microsoft/test_examples_parse.py
 uv run pytest src/backend/tests/unit/components/microsoft/test_docs_no_legacy_contract.py
-uv run ruff check src/backend/tests/unit/components/microsoft/test_docs_no_legacy_contract.py
-python - <<'PY'
-from collections import Counter
-from pathlib import Path
-import re
-
-source = Path("src/lfx/src/lfx/components/microsoft/connector_service/registry/operations.py").read_text()
-entries = []
-for part in source.split("_spec(")[1:]:
-    if not part.lstrip().startswith('"'):
-        continue
-    match = re.match(r'\s*"([^"]+)",\s*\n\s*"([^"]+)"', part)
-    phase = re.search(r"OperationPhase\.(PHASE_\d+)", part)
-    if match and phase:
-        entries.append((match.group(1), match.group(2), phase.group(1)))
-
-print(len(entries))
-print(Counter(phase for _, _, phase in entries))
-print(Counter((phase, application) for _, application, phase in entries))
-PY
+uv run ruff check \
+  src/lfx/src/lfx/components/microsoft \
+  src/lfx/tests/unit/components/microsoft \
+  src/backend/base/langflow/api/v1/microsoft.py \
+  src/backend/base/langflow/api/v1/microsoft_dependencies.py \
+  src/backend/base/langflow/services/database/models/microsoft_connector \
+  src/backend/tests/unit/components/microsoft \
+  src/backend/tests/unit/api/v1/test_microsoft* \
+  src/backend/tests/integration/test_microsoft_connector*
 ```
+
+Run LFX tests in the isolated `lfx` package environment so the package-boundary guard can prove `langflow` is not installed:
+
+```bash
+cd src/lfx
+uv sync
+uv run pytest tests/unit/components/microsoft
+uv run pytest tests/unit/components/microsoft/test_application_folder_layout.py
+```
+
+Run these manual contract scans from the repository root:
+
+```bash
+rg -n "graph\.mail\.messages\.list|graph\.mail\.messages\.get|graph\.mail\.send|graph\.calendar\.events\.list|graph\.drive\.files\.list|dataverse\.rows\.update" . -g '!**/.git/**'
+rg -n '\"(payload|success|result)\"' docs src/lfx/src/lfx/components/microsoft -g '*.md' -g '*.json' -g '*.http' -g '!**/.git/**'
+```
+
+The first scan should return no current public contract hits outside legacy planning material. The second scan may return explanatory text, nested non-invoke fields, or legacy-planning material, but current public Microsoft docs and examples must not use `payload` as the primary invoke field or root `success`/`result` as primary response fields.
 
 ## Known limitations
 

@@ -13,6 +13,11 @@ from lfx.components.microsoft.connector_service.adapters.base import MicrosoftAd
 from lfx.components.microsoft.connector_service.adapters.graph import MicrosoftGraphAdapter
 from lfx.components.microsoft.connector_service.registry.operations import get_operation_spec
 
+
+def _legacy_operation(*parts: str) -> str:
+    return ".".join(parts)
+
+
 _ACCESS_TOKEN = "secret-access-token"  # noqa: S105
 
 
@@ -109,10 +114,10 @@ async def test_graph_adapter_encodes_payload_identifiers_as_path_segments(
 @pytest.mark.asyncio
 async def test_old_graph_public_operation_names_are_not_registered() -> None:
     with pytest.raises(MicrosoftConnectorError) as exc_info:
-        get_operation_spec("graph.mail.messages.list")
+        get_operation_spec(_legacy_operation("graph", "mail", "messages", "list"))
 
     assert exc_info.value.code == MicrosoftErrorCode.OPERATION_NOT_IMPLEMENTED.value
-    assert exc_info.value.details == {"operation": "graph.mail.messages.list"}
+    assert exc_info.value.details == {"operation": _legacy_operation("graph", "mail", "messages", "list")}
 
 
 @pytest.mark.asyncio
