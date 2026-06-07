@@ -268,6 +268,7 @@ async def _create_topbar_fixture_run(db: AsyncSession, *, flow: Flow, user: User
         scope="customer-42",
         metadata_json={
             "agent_path": "agents/escalation",
+            "scope_locked": False,
             "payload": {"secret": "must-not-leak"},
             "payloadJson": {"secret": "must-not-leak"},
             "events": [{"payload": "must-not-leak"}],
@@ -406,6 +407,7 @@ async def test_get_run_topbar_returns_payload_free_owned_run_summary(db: AsyncSe
     assert response.status == WorkspaceRunStatus.RUNNING
     assert response.environment == "prod"
     assert response.scope == "customer-42"
+    assert response.display.scope_locked is False
     assert response.tenant == "tenant-alpha"
     assert [(stage.label, stage.status, stage.position) for stage in response.stages] == [
         ("Plan", WorkspaceStageStatus.DONE, 10),

@@ -243,7 +243,11 @@ def _topbar_workspace_run(*, flow_id, created_by, now: datetime) -> WorkspaceRun
         updated_at=now,
         started_at=now,
         completed_at=now + timedelta(seconds=10),
-        metadata_json={"payload": {"secret": "must-not-leak"}, "traceEvents": [{"secret": "must-not-leak"}]},
+        metadata_json={
+            "scope_locked": True,
+            "payload": {"secret": "must-not-leak"},
+            "traceEvents": [{"secret": "must-not-leak"}],
+        },
     )
 
 
@@ -347,9 +351,11 @@ async def test_get_workspace_run_topbar_api_returns_camel_case_payload(workspace
         ),
     )
 
-    response = TestClient(_workspace_api_test_app(current_user=current_user, session=workspace_db)).get(
-        f"/api/v1/workspace/runs/{run.id}/topbar"
-    )
+    client = TestClient(_workspace_api_test_app(current_user=current_user, session=workspace_db))
+    patch_response = client.patch(f"/api/v1/workspace/runs/{run.id}", json={"scopeLocked": False})
+    assert patch_response.status_code == 200
+
+    response = client.get(f"/api/v1/workspace/runs/{run.id}/topbar")
 
     assert response.status_code == 200
     payload = response.json()
@@ -372,6 +378,7 @@ async def test_get_workspace_run_topbar_api_returns_camel_case_payload(workspace
     assert payload["approvalSummary"] == {"pendingCount": 1}
     assert payload["notificationSummary"] == {"warningCount": 1, "errorCount": 1, "attentionCount": 2}
     assert payload["display"]["topBarTitle"] == "Route topbar run"
+    assert payload["display"]["scopeLocked"] is False
     assert payload["display"]["metricsText"]["events"] == "2"
     assert not _raw_workspace_key_paths(payload)
     assert "must-not-leak" not in str(payload)
