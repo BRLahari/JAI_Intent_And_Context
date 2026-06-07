@@ -1427,7 +1427,24 @@ export default function AgentWorkspacePage() {
           }
 
           if (currentMessages.items.some((item) => item.id === message.id)) {
-            return currentMessages;
+            return {
+              ...currentMessages,
+              items: currentMessages.items.map((item) => {
+                if (item.id !== message.id) {
+                  return item;
+                }
+
+                if (message.sessionMetadata?.streamState === "delta") {
+                  return {
+                    ...item,
+                    ...message,
+                    text: `${item.text}${message.text}`,
+                  };
+                }
+
+                return { ...item, ...message };
+              }),
+            };
           }
 
           return {
@@ -2622,18 +2639,10 @@ export default function AgentWorkspacePage() {
 
       pendingPromotionSessionIdsRef.current.add(promotingSession.id);
       try {
-        // The first prompt is sent with create-run so backend persistence can bind
-        // the local shell and initial message to the same workspace_run.
         const response = await createSharedWorkspaceRun({
           sourceFlowId: id,
           sessionId: promotingSession.id,
           title: promotingSession.title,
-          initialMessage: trimmedPrompt,
-          files: payload.files,
-          ...(payload.evidenceScopeId
-            ? { evidenceScopeId: payload.evidenceScopeId }
-            : {}),
-          agentName: payload.agentName,
           signal: abortController.signal,
         });
 
@@ -2655,6 +2664,30 @@ export default function AgentWorkspacePage() {
           ),
         );
         setSelectedRunId(response.id);
+
+        try {
+          await streamWorkspaceRunMessage({
+            runId: response.id,
+            text: trimmedPrompt,
+            files: payload.files,
+            ...(payload.evidenceScopeId
+              ? { evidenceScopeId: payload.evidenceScopeId }
+              : {}),
+            agentName: payload.agentName,
+            signal: abortController.signal,
+            onEvent: handleWorkspaceRunStreamEvent,
+            refetchTraceOnSuccess: mainTraceEnabled || consoleTraceEnabled,
+          });
+        } catch (error) {
+          if (!isRequestCancellationError(error)) {
+            setErrorData({
+              title: "Unable to send workspace message",
+              list: [error instanceof Error ? error.message : "Try again."],
+            });
+          }
+          return false;
+        }
+
         return true;
       } catch (error) {
         if (isRequestCancellationError(error)) {

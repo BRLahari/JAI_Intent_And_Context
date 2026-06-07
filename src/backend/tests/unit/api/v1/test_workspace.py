@@ -243,6 +243,50 @@ def _workspace_message_texts(messages_payload: dict) -> list[str]:
     return [item["text"] for item in messages_payload["items"]]
 
 
+async def test_create_shared_workspace_run_without_initial_message_promotes_session_without_messages(
+    async_session: AsyncSession,
+    current_user: User,
+    public_foreign_flow: Flow,
+) -> None:
+    app = _workspace_test_app(current_user=current_user, session=async_session)
+    session_id = "shared-session-no-initial"
+    response = TestClient(app).post(
+        f"/api/v1/workspace/shared/flows/{public_foreign_flow.id}/runs",
+        headers=_workspace_auth_headers(),
+        json={"title": "Shared run without initial", "sessionId": session_id},
+    )
+
+    assert response.status_code == 200
+    payload = response.json()
+    run_id = UUID(payload["id"])
+    virtual_flow_id = compute_virtual_flow_id(current_user.id, public_foreign_flow.id)
+    assert payload["flowId"] == str(virtual_flow_id)
+    assert payload["sessionId"] == session_id
+
+    run = (await async_session.exec(select(WorkspaceRun).where(WorkspaceRun.id == run_id))).one()
+    assert run.flow_id == virtual_flow_id
+    assert run.session_id == session_id
+    assert run.metadata_json == {"source_flow_id": str(public_foreign_flow.id)}
+
+    messages = (
+        await async_session.exec(
+            select(MessageTable)
+            .where(MessageTable.flow_id == virtual_flow_id)
+            .where(MessageTable.session_id == session_id)
+        )
+    ).all()
+    assert messages == []
+
+    events = (
+        await async_session.exec(
+            select(WorkspaceRunEvent).where(WorkspaceRunEvent.run_id == run_id).order_by(WorkspaceRunEvent.sequence)
+        )
+    ).all()
+    assert [event.event_type for event in events] == ["session.promoted", "run.created"]
+    assert events[0].payload_json["session_id"] == session_id
+    assert events[0].payload_json["session_id_client_provided"] is True
+
+
 async def test_shared_workspace_run_generic_endpoints_messages_events_cancel_and_sessions(
     async_session: AsyncSession,
     current_user: User,
