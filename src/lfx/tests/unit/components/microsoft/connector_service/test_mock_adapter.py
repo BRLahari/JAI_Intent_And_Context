@@ -1,116 +1,193 @@
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Any
 
+from lfx.components.microsoft._shared.risk import RiskLevel
 from lfx.components.microsoft._shared.schemas import MicrosoftInvokeRequest
-from lfx.components.microsoft.connector_service.adapters.mock import MockMicrosoftAdapter, get_mock_operation_spec
+from lfx.components.microsoft.connector_service.adapters.mock import MockMicrosoftAdapter, build_mock_adapter_registry
 from lfx.components.microsoft.connector_service.registry.operations import OPERATION_SPECS
 
+_ACCESS_TOKEN = "must-not-affect-mock-results"  # noqa: S105
+_STABLE_PAYLOAD: dict[str, Any] = {
+    "query": "mock query",
+    "message_id": "message-1",
+    "draft_id": "draft-1",
+    "event_id": "event-1",
+    "calendar_id": "calendar-1",
+    "drive_id": "drive-1",
+    "item_id": "item-1",
+    "folder_id": "folder-1",
+    "workspace_id": "workspace-1",
+    "dataset_id": "dataset-1",
+    "pipeline_id": "pipeline-1",
+    "task_list_id": "list-1",
+    "task_id": "task-1",
+    "record_id": "record-1",
+    "table": "accounts",
+    "title": "Mock task title",
+    "subject": "Mock subject",
+    "values": {"name": "Mock account"},
+    "client_secret": "must-not-leak",
+    "access_token": "must-not-leak",
+}
+_SECRET_FRAGMENTS = ("token", "secret", "password", "authorization", "api_key", "client_secret")
 
-async def _execute(operation: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:
-    spec = get_mock_operation_spec(operation)
-    return await MockMicrosoftAdapter().execute(
-        operation_spec=spec,
-        invoke_request=MicrosoftInvokeRequest(operation=operation, connection_id="conn-1", payload=payload or {}),
-        access_token="must-be-ignored",  # noqa: S106
+
+def _request(operation: str, payload: dict[str, Any] | None = None) -> MicrosoftInvokeRequest:
+    spec = next(spec for spec in OPERATION_SPECS if spec.operation == operation)
+    return MicrosoftInvokeRequest(
+        operation=operation,
+        connection_id="conn-1",
+        service=spec.service,
+        application=spec.application,
+        api_family=spec.api_family,
+        risk_level=spec.risk_level,
+        required_scopes=list(spec.required_scopes),
+        payload=payload or _STABLE_PAYLOAD,
     )
 
 
-async def test_mock_adapter_returns_only_registered_response_fields_for_every_operation() -> None:
+async def _execute(operation: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:
+    spec = next(spec for spec in OPERATION_SPECS if spec.operation == operation)
+    return await MockMicrosoftAdapter().execute(spec, _request(operation, payload), _ACCESS_TOKEN)
+
+
+def _assert_no_secret_keys(value: Any) -> None:
+    if isinstance(value, Mapping):
+        for key, nested in value.items():
+            normalized = str(key).lower().replace("-", "_")
+            assert not any(fragment in normalized for fragment in _SECRET_FRAGMENTS), key
+            _assert_no_secret_keys(nested)
+    elif isinstance(value, list):
+        for item in value:
+            _assert_no_secret_keys(item)
+
+
+async def test_mock_adapter_registry_covers_every_mockable_operation() -> None:
+    registry = build_mock_adapter_registry()
+    mockable_operations = {spec.operation for spec in OPERATION_SPECS if spec.supports_mock}
+
+    assert set(registry) == mockable_operations
+
+
+async def test_every_mockable_operation_returns_dict_with_registered_top_level_fields() -> None:
     adapter = MockMicrosoftAdapter()
 
     for operation_spec in OPERATION_SPECS:
-        result = await adapter.execute(
-            operation_spec=operation_spec,
-            invoke_request=MicrosoftInvokeRequest(
-                operation=operation_spec.operation,
-                connection_id="conn-1",
-                payload={"id": "stable-id", "message_id": "message-1", "event_id": "event-1", "row_id": "row-1"},
-            ),
-            access_token="must-not-affect-result",  # noqa: S106
-        )
+        if not operation_spec.supports_mock:
+            continue
 
-        assert set(result) == set(operation_spec.response_fields)
-        assert "must-not-affect-result" not in repr(result)
+        result = await adapter.execute(operation_spec, _request(operation_spec.operation), _ACCESS_TOKEN)
+
+        assert isinstance(result, dict), operation_spec.operation
+        assert set(result) == set(operation_spec.response_fields), operation_spec.operation
+        _assert_no_secret_keys(result)
+        assert _ACCESS_TOKEN not in repr(result), operation_spec.operation
+        assert "must-not-leak" not in repr(result), operation_spec.operation
 
 
-async def test_graph_me_get_returns_stable_profile_fields() -> None:
-    first = await _execute("graph.me.get", {"user_id": "user-123", "ignored": "first"})
-    second = await _execute("graph.me.get", {"user_id": "user-123", "ignored": "second"})
+async def test_mock_results_are_deterministic_from_operation_and_params_body() -> None:
+    spec = next(spec for spec in OPERATION_SPECS if spec.operation == "outlook.read_email")
+    first = await MockMicrosoftAdapter().execute(
+        spec,
+        MicrosoftInvokeRequest(
+            operation=spec.operation,
+            connection_id="conn-1",
+            service=spec.service,
+            application=spec.application,
+            api_family=spec.api_family,
+            risk_level=spec.risk_level,
+            required_scopes=list(spec.required_scopes),
+            params={"select": ["subject"]},
+            body={"message_id": "message-1"},
+        ),
+        "first-token",
+    )
+    second = await MockMicrosoftAdapter().execute(
+        spec,
+        MicrosoftInvokeRequest(
+            operation=spec.operation,
+            connection_id="conn-1",
+            service=spec.service,
+            application=spec.application,
+            api_family=spec.api_family,
+            risk_level=spec.risk_level,
+            required_scopes=list(spec.required_scopes),
+            params={"select": ["subject"]},
+            body={"message_id": "message-1"},
+        ),
+        "second-token",
+    )
+    changed = await MockMicrosoftAdapter().execute(
+        spec,
+        MicrosoftInvokeRequest(
+            operation=spec.operation,
+            connection_id="conn-1",
+            service=spec.service,
+            application=spec.application,
+            api_family=spec.api_family,
+            risk_level=spec.risk_level,
+            required_scopes=list(spec.required_scopes),
+            params={"select": ["subject"]},
+            body={"message_id": "message-2"},
+        ),
+        "first-token",
+    )
 
     assert first == second
-    assert set(first) == {"id", "displayName", "mail", "userPrincipalName"}
-    assert first["id"].startswith("mock-user-")
-    assert first["displayName"] == "Mock Microsoft User"
-    assert first["mail"] == f"{first['id']}@example.invalid"
-    assert first["userPrincipalName"] == f"{first['id']}@example.invalid"
+    assert first != changed
 
 
-async def test_list_operations_return_corresponding_collection_fields() -> None:
-    expectations = {
-        "graph.users.list": "users",
-        "graph.mail.messages.list": "messages",
-        "graph.calendar.events.list": "events",
-        "graph.drive.files.list": "files",
-        "powerbi.workspaces.list": "workspaces",
-        "powerbi.reports.list": "reports",
-        "powerbi.datasets.list": "datasets",
-        "fabric.items.list": "items",
-        "dataverse.tables.list": "tables",
-        "dataverse.rows.list": "rows",
+async def test_sample_application_operations_return_semantic_nested_fields() -> None:
+    outlook = await _execute("outlook.search_emails")
+    assert outlook["messages"][0] == {
+        "message_id": outlook["messages"][0]["message_id"],
+        "subject": "Mock subject",
+        "from": {"email": "sender@example.invalid", "name": "Mock Sender"},
+        "received_at": "2025-01-15T12:00:00Z",
+        "body_preview": "Deterministic mock message body.",
     }
 
-    for operation, collection_field in expectations.items():
-        result = await _execute(operation, {"workspace_id": "workspace-1", "table": "accounts"})
+    calendar = await _execute("calendar.list_events")
+    assert set(calendar["events"][0]) == {"event_id", "subject", "start", "end", "location"}
+    assert calendar["events"][0]["location"] == "Mock location"
 
-        assert set(result) == {collection_field}
-        assert isinstance(result[collection_field], list)
-        assert result[collection_field][0]["id"].startswith(f"mock-{collection_field.removesuffix('s')}-")
+    todo = await _execute("todo.create_task")
+    assert set(todo["task"]) == {"task_id", "list_id", "title", "status"}
+    assert todo["task"]["status"] == "notStarted"
 
+    onedrive = await _execute("onedrive.search_files")
+    assert set(onedrive["files"][0]) == {"drive_id", "item_id", "name", "web_url", "last_modified"}
+    assert onedrive["files"][0]["name"] == "mock-file.txt"
 
-async def test_get_create_update_operations_return_corresponding_object_fields() -> None:
-    expectations = {
-        "graph.mail.messages.get": "message",
-        "graph.calendar.events.create": "event",
-        "graph.calendar.events.update": "event",
-        "graph.drive.files.upload": "file",
-        "graph.teams.messages.send": "message",
-        "fabric.items.create": "item",
-        "dataverse.rows.get": "row",
-        "dataverse.rows.create": "row",
-        "dataverse.rows.update": "row",
+    powerbi = await _execute("powerbi.refresh_dataset")
+    assert powerbi == {"refresh_id": powerbi["refresh_id"], "status": "requested"}
+    assert powerbi["refresh_id"].startswith("mock-refresh-")
+
+    fabric = await _execute("fabric.run_pipeline")
+    assert fabric == {"operation_id": fabric["operation_id"], "status": "running"}
+    assert fabric["operation_id"].startswith("mock-fabric-operation-")
+
+    dataverse = await _execute("dataverse.update_record")
+    assert dataverse["record"] == {
+        "table": "accounts",
+        "record_id": dataverse["record"]["record_id"],
+        "updated": True,
+        "changed_fields": ["name"],
     }
-
-    for operation, object_field in expectations.items():
-        result = await _execute(operation, {"message_id": "message-1", "event_id": "event-1", "row_id": "row-1"})
-
-        assert set(result) == {object_field}
-        assert result[object_field]["id"].startswith(f"mock-{object_field}-")
 
 
 async def test_write_high_and_destructive_operations_return_mock_success_after_confirmation_layer() -> None:
-    sent_message = await _execute("graph.mail.send", {"message_id": "existing-message"})
-    deleted_event = await _execute("graph.calendar.events.delete", {"event_id": "event-1"})
-    deleted_file = await _execute("graph.drive.files.delete", {"file_id": "file-1"})
-    deleted_item = await _execute("fabric.items.delete", {"item_id": "item-1"})
-    updated_row = await _execute("dataverse.rows.update", {"row_id": "row-1"})
-    deleted_row = await _execute("dataverse.rows.delete", {"row_id": "row-1"})
+    adapter = MockMicrosoftAdapter()
+    confirmed_risks = {RiskLevel.WRITE_HIGH.value, RiskLevel.DESTRUCTIVE.value}
 
-    assert sent_message == {"message_id": sent_message["message_id"]}
-    assert sent_message["message_id"].startswith("mock-message-")
-    assert deleted_event == {"deleted": True}
-    assert deleted_file == {"deleted": True}
-    assert deleted_item == {"deleted": True}
-    assert updated_row["row"]["id"].startswith("mock-row-")
-    assert deleted_row == {"deleted": True}
+    for operation_spec in OPERATION_SPECS:
+        if operation_spec.risk_level not in confirmed_risks or not operation_spec.supports_mock:
+            continue
 
+        result = await adapter.execute(operation_spec, _request(operation_spec.operation), _ACCESS_TOKEN)
 
-async def test_mock_ids_are_deterministic_from_operation_and_payload_ids_only() -> None:
-    first = await _execute("graph.mail.messages.get", {"message_id": "message-1", "subject": "first"})
-    second = await _execute("graph.mail.messages.get", {"message_id": "message-1", "subject": "second"})
-    different_id = await _execute("graph.mail.messages.get", {"message_id": "message-2", "subject": "first"})
-    different_operation = await _execute("graph.teams.messages.send", {"message_id": "message-1", "subject": "first"})
-
-    assert first == second
-    assert first["message"]["id"] != different_id["message"]["id"]
-    assert first["message"]["id"] != different_operation["message"]["id"]
+        assert isinstance(result, dict), operation_spec.operation
+        assert set(result) == set(operation_spec.response_fields), operation_spec.operation
+        assert result, operation_spec.operation
