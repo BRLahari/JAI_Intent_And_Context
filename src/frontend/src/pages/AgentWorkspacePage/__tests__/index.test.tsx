@@ -2121,7 +2121,7 @@ describe("AgentWorkspacePage", () => {
         data:
           params.runId === "run-created-1" && options?.enabled !== false
             ? buildWorkspaceRunDetail({
-                display: { unreadNotificationsCount: 7 },
+                display: { notificationAttentionCount: 7 },
               })
             : undefined,
         isLoading: false,
@@ -2145,7 +2145,7 @@ describe("AgentWorkspacePage", () => {
         data:
           params.runId === "run-created-1" && options?.enabled !== false
             ? buildWorkspaceRunDetail({
-                display: { unreadNotificationsCount: 3 },
+                display: { notificationAttentionCount: 3 },
               })
             : undefined,
         isLoading: false,

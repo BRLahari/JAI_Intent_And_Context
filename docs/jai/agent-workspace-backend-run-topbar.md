@@ -59,7 +59,7 @@ type WorkspaceRunTopBarResponse = {
       cost: string;
     };
     approvalsText: string;
-    unreadNotificationsCount: number;
+    notificationAttentionCount: number;
     runHeaderChipValues: {
       runId: string;
       path: string;
@@ -117,7 +117,7 @@ type WorkspaceRunTopBarResponse = {
       "cost": "0.25 USD"
     },
     "approvalsText": "1 pending",
-    "unreadNotificationsCount": 2,
+    "notificationAttentionCount": 2,
     "runHeaderChipValues": {
       "runId": "RUN-3F6F4C0B",
       "path": "planner > executor"
@@ -172,7 +172,7 @@ Stages are returned in ascending `position` order. If two stages have the same `
 - `notificationSummary.errorCount` counts run events whose normalized payload `level` is `error`.
 - `notificationSummary.attentionCount` counts run events whose normalized payload `level` is one of `warning`, `error`, or `attention`.
 - Event level normalization trims surrounding whitespace and lowercases the value. Missing or blank levels do not contribute to warning, error, or attention counts. They contribute to the persisted-event fallback used by `metricsText.events` when no event-count metric exists.
-- `display.unreadNotificationsCount` mirrors `notificationSummary.attentionCount` so the full-detail and lightweight TopBar display contracts use the same attention semantics.
+- `display.notificationAttentionCount` mirrors `notificationSummary.attentionCount` so the full-detail and lightweight TopBar display contracts use the same attention semantics. Any legacy `display.unreadNotificationsCount` field is a backward-compatible alias for the same attention count, not read state.
 
 ## Metric selection rules
 
@@ -196,7 +196,7 @@ Additional metric display values:
 The response is limited to the following safe, display-oriented fields:
 
 - Run summary: `id`, `title`, `status`, `environment`, `scope`, and `tenant`.
-- Display chips and labels: `display.environmentChipText`, `display.scopeChipText`, `display.scopeLocked`, `display.tenantChipText`, `display.topBarTitle`, `display.statusText`, `display.progressLetters`, `display.approvalsText`, `display.unreadNotificationsCount`, and `display.runHeaderChipValues`.
+- Display chips and labels: `display.environmentChipText`, `display.scopeChipText`, `display.scopeLocked`, `display.tenantChipText`, `display.topBarTitle`, `display.statusText`, `display.progressLetters`, `display.approvalsText`, `display.notificationAttentionCount`, and `display.runHeaderChipValues`.
 - Display metrics: `display.metricsText` and top-level `metricsText` with `step`, `elapsed`, `events`, `p95`, `tokens`, and `cost`.
 - Stage summaries: `stages[].id`, `stages[].label`, `stages[].status`, and `stages[].position`.
 - Counts: `approvalSummary.pendingCount`, `notificationSummary.warningCount`, `notificationSummary.errorCount`, and `notificationSummary.attentionCount`.

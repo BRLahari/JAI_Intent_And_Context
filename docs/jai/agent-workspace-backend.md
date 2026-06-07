@@ -28,6 +28,8 @@ The owner/private backend routes documented below exist and remain supported, bu
 
 All currently implemented routes are listed below. Detailed Phase 4–6 behavior remains documented in the later sections. The `GET /api/v1/workspace/runs/{run_id}/topbar` endpoint is the lightweight refresh contract for the always-visible `WorkspaceTopBar`: it returns only safe summary fields needed to refresh the persistent run chrome after stream, approval, metric, stage, or notification changes, and it does **not** replace `GET /api/v1/workspace/runs/{run_id}` for full run detail. See [Backend API - Get Workspace Run TopBar Summary](./agent-workspace-backend-run-topbar.md) for the complete contract.
 
+Notification display counts in run detail and TopBar summaries are `notificationAttentionCount` / `attentionCount` values. They count events needing user attention; they are not unread counts unless a real notification read-state API is introduced.
+
 | Method | Route | Purpose |
 | --- | --- | --- |
 | `GET` | `/api/v1/workspace` | Schema-hidden authenticated router registration check. |

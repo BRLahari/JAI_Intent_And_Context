@@ -3456,7 +3456,7 @@ class WorkspaceRunService:
                 completed_at=run.completed_at,
             ),
             approvals_text=f"{pending_approval_count} pending" if pending_approval_count else "—",
-            unread_notifications_count=notification_attention_count,
+            notification_attention_count=notification_attention_count,
             run_header_chip_values={
                 "runId": WorkspaceRunService._format_run_display_id(run.id),
                 "path": agent_path,

@@ -100,7 +100,7 @@ export const MOCK_AGENT_WORKSPACE_RUN: AgentWorkspaceRun = {
       cost: "$ 0.014",
     },
     approvalsText: "1 approval pending",
-    unreadNotificationsCount: 3,
+    notificationAttentionCount: 3,
     runHeaderChipValues: {
       runId: "run · _8f2c14a",
       path: "finance_sql_agent → chart_agent",

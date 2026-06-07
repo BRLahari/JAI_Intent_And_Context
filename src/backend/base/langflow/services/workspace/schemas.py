@@ -82,8 +82,28 @@ class WorkspaceRunDisplayInfo(WorkspaceReadSchema):
     progress_letters: list[str] = Field(default_factory=list)
     metrics_text: dict[str, str] = Field(default_factory=_default_run_metrics_text)
     approvals_text: str = "—"
+    notification_attention_count: int = 0
+    # Backward-compatible alias for older frontend payload consumers. This is an attention count,
+    # not an unread/read-state count; remove only after all clients consume notificationAttentionCount.
     unread_notifications_count: int = 0
     run_header_chip_values: dict[str, str] = Field(default_factory=_default_run_header_chip_values)
+
+    @model_validator(mode="before")
+    @classmethod
+    def sync_notification_attention_aliases(cls, values: Any) -> Any:
+        """Keep the legacy unread field aligned with attention-count semantics."""
+        if isinstance(values, dict):
+            next_values = dict(values)
+            attention_keys = ("notification_attention_count", "notificationAttentionCount")
+            unread_keys = ("unread_notifications_count", "unreadNotificationsCount")
+            attention_value = next((next_values[key] for key in attention_keys if key in next_values), None)
+            unread_value = next((next_values[key] for key in unread_keys if key in next_values), None)
+            if attention_value is None and unread_value is not None:
+                next_values["notification_attention_count"] = unread_value
+            if unread_value is None and attention_value is not None:
+                next_values["unread_notifications_count"] = attention_value
+            return next_values
+        return values
 
 
 class WorkspaceRunTopBarStage(WorkspaceReadSchema):
