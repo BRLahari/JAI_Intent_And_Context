@@ -167,19 +167,20 @@ The operation registry is `src/lfx/src/lfx/components/microsoft/connector_servic
 
 Each `OperationSpec` declares:
 
-- `operation`: stable operation name, for example `graph.me.get`.
-- `application`: user-facing Microsoft application grouping.
-- `service`: connector service family used for adapter selection.
-- `api_family`: Microsoft API family.
+- `operation`: stable application-level operation name, for example `outlook.search_emails`, `calendar.list_events`, or `dataverse.update_record`. Operation names are the public contract exposed to component teams. Never expose `graph.*`, `dataverse.rows.*`, or other service-level adapter names as public operation names.
+- `application`: snake_case machine application value such as `outlook_mail`, `calendar`, `sharepoint`, or `powerbi`.
+- `display_name`: human-readable application label such as `Outlook Mail`, `Outlook Calendar`, `SharePoint`, or `Power BI`.
+- `service`: connector service family used only for routing and adapter selection.
+- `api_family`: Microsoft API family used only for routing and adapter selection.
 - `risk_level`: `read`, `write_low`, `write_high`, or `destructive`.
-- `phase`: rollout phase derived from service unless explicitly set.
+- `phase`: explicit rollout phase for the operation. Do not infer phase from `service`.
 - `required_scopes`: Microsoft OAuth scopes required before invocation.
 - `description`: short user-facing operation description.
 - `supports_mock`: whether deterministic mock execution is supported.
 - `requires_confirmation`: whether invoke requires the confirmation flow.
 - `request_fields` and `response_fields`: stable field contract for payload/result examples and validation guardrails.
 
-Existing operation names, required scopes, risk semantics, and field names are user-visible contracts. Append new operations; do not repurpose existing ones.
+Existing operation names, required scopes, risk semantics, and field names are user-visible contracts. Append new application-level operations; do not repurpose existing ones. Service/API-family names are internal routing metadata, not component-team contract names.
 
 ## How to add a new operation
 
@@ -203,16 +204,16 @@ Minimal async example:
 from lfx.components.microsoft.connector_client.client import MicrosoftConnectorClient
 
 
-async def read_profile(connection_id: str) -> dict:
+async def search_emails(connection_id: str, query: str) -> dict:
     async with MicrosoftConnectorClient(
         base_url="http://localhost:7860/api/v1/microsoft",
         internal_api_key="fake-local-dev-key",
     ) as client:
         response = await client.invoke(
-            operation="graph.me.get",
+            operation="outlook.search_emails",
             connection_id=connection_id,
-            payload={},
-            context={"component_id": "microsoft_profile_component"},
+            payload={"query": query, "top": 10},
+            context={"component_id": "outlook_search_component"},
         )
         return response.result
 ```
