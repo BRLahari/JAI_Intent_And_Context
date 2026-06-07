@@ -9,6 +9,7 @@ from langflow.services.database.models.microsoft_connector.model import Microsof
 from langflow.services.deps import session_scope
 from lfx.components.microsoft._shared.errors import MicrosoftErrorCode
 from lfx.components.microsoft._shared.schemas import MicrosoftError, MicrosoftInvokeRequest, MicrosoftInvokeResponse
+from lfx.components.microsoft.connector_service.registry import operations
 from lfx.components.microsoft.connector_service.security import INTERNAL_API_KEY_HEADER, USER_ID_HEADER
 
 if TYPE_CHECKING:
@@ -58,10 +59,17 @@ async def _create_connection(user_id: UUID, connection_id: str | None = None) ->
 
 
 def _body(**overrides: Any) -> dict[str, Any]:
+    spec = operations.get_operation_spec("outlook.search_emails")
     body: dict[str, Any] = {
-        "operation": "graph.me.get",
+        "operation": spec.operation,
         "connection_id": "mconn_fake_doc_example_00000000",
-        "payload": {},
+        "service": spec.service,
+        "application": spec.application,
+        "api_family": spec.api_family,
+        "risk_level": spec.risk_level,
+        "required_scopes": list(spec.required_scopes),
+        "params": {},
+        "body": {},
     }
     body.update(overrides)
     return body
@@ -74,6 +82,17 @@ async def test_invoke_route_requires_internal_api_key(client: AsyncClient) -> No
     payload = response.json()
     assert payload["detail"] == "Microsoft connector internal authentication is required."
     assert INTERNAL_API_KEY not in json.dumps(payload)
+
+
+async def test_invoke_route_rejects_invalid_internal_api_key(client: AsyncClient) -> None:
+    response = await client.post(
+        "/api/v1/microsoft/invoke",
+        headers={INTERNAL_API_KEY_HEADER: "wrong-key", USER_ID_HEADER: str(OWNER_USER_ID)},
+        json=_body(),
+    )
+
+    assert response.status_code == 403
+    assert response.json()["detail"] == "Microsoft connector internal authentication failed."
 
 
 async def test_invoke_route_requires_internal_user_id(client: AsyncClient) -> None:
@@ -108,7 +127,7 @@ async def test_invoke_route_rejects_connection_owned_by_different_user(
     async def fake_invoke(request: MicrosoftInvokeRequest) -> MicrosoftInvokeResponse:
         nonlocal invoked
         invoked = True
-        return MicrosoftInvokeResponse(operation=request.operation, success=True)
+        return MicrosoftInvokeResponse(operation=request.operation, ok=True)
 
     monkeypatch.setattr("langflow.api.v1.microsoft.invoke_microsoft_operation", fake_invoke)
 
@@ -118,7 +137,7 @@ async def test_invoke_route_rejects_connection_owned_by_different_user(
 
     assert response.status_code == 200
     payload = response.json()
-    assert payload["success"] is False
+    assert payload["ok"] is False
     assert payload["error"]["code"] == MicrosoftErrorCode.OPERATION_NOT_ALLOWED.value
     assert payload["error"]["message"] == "Microsoft connection belongs to a different user."
     assert invoked is False
@@ -133,7 +152,7 @@ async def test_invoke_route_allows_connection_owned_by_internal_user(
 
     async def fake_invoke(request: MicrosoftInvokeRequest) -> MicrosoftInvokeResponse:
         captured["request"] = request
-        return MicrosoftInvokeResponse(operation=request.operation, success=True, result={"id": "user-1"})
+        return MicrosoftInvokeResponse(operation=request.operation, ok=True, data={"id": "user-1"})
 
     monkeypatch.setattr("langflow.api.v1.microsoft.invoke_microsoft_operation", fake_invoke)
 
@@ -142,7 +161,7 @@ async def test_invoke_route_allows_connection_owned_by_internal_user(
     )
 
     assert response.status_code == 200
-    assert response.json()["success"] is True
+    assert response.json()["ok"] is True
     assert captured["request"].connection_id == connection_id
 
 
@@ -155,7 +174,7 @@ async def test_invoke_route_uses_full_endpoint_path_and_internal_api_key(
 
     async def fake_invoke(request: MicrosoftInvokeRequest) -> MicrosoftInvokeResponse:
         captured["request"] = request
-        return MicrosoftInvokeResponse(operation=request.operation, success=True, result={"id": "user-1"})
+        return MicrosoftInvokeResponse(operation=request.operation, ok=True, data={"id": "user-1"})
 
     monkeypatch.setattr("langflow.api.v1.microsoft.invoke_microsoft_operation", fake_invoke)
 
@@ -166,12 +185,18 @@ async def test_invoke_route_uses_full_endpoint_path_and_internal_api_key(
     assert response.status_code == 200
     payload = response.json()
     assert payload == {
-        "operation": "graph.me.get",
-        "success": True,
-        "audit_id": None,
-        "result": {"id": "user-1"},
-        "error": None,
+        "operation": "outlook.search_emails",
+        "ok": True,
+        "service": None,
+        "application": None,
+        "api_family": None,
+        "risk_level": None,
+        "data": {"id": "user-1"},
+        "requires_confirmation": False,
         "confirmation": None,
+        "audit_id": None,
+        "warnings": [],
+        "error": None,
         "metadata": {},
     }
     assert captured["request"].connection_id == connection_id
@@ -186,7 +211,7 @@ async def test_body_context_takes_priority_over_headers_and_x_jai_headers_fill_m
 
     async def fake_invoke(request: MicrosoftInvokeRequest) -> MicrosoftInvokeResponse:
         captured["request"] = request
-        return MicrosoftInvokeResponse(operation=request.operation, success=True)
+        return MicrosoftInvokeResponse(operation=request.operation, ok=True)
 
     monkeypatch.setattr("langflow.api.v1.microsoft.invoke_microsoft_operation", fake_invoke)
 
@@ -229,7 +254,7 @@ async def test_invoke_route_returns_standard_error_response(
     async def fake_invoke(request: MicrosoftInvokeRequest) -> MicrosoftInvokeResponse:
         return MicrosoftInvokeResponse(
             operation=request.operation,
-            success=False,
+            ok=False,
             error=MicrosoftError(
                 code=MicrosoftErrorCode.MISSING_PERMISSION.value,
                 message=(
@@ -254,8 +279,8 @@ async def test_invoke_route_returns_standard_error_response(
 
     assert response.status_code == 200
     payload = response.json()
-    assert payload["operation"] == "graph.me.get"
-    assert payload["success"] is False
+    assert payload["operation"] == "outlook.search_emails"
+    assert payload["ok"] is False
     assert payload["error"]["code"] == MicrosoftErrorCode.MISSING_PERMISSION.value
     assert payload["error"]["details"] == {"required_scopes": ["User.Read"]}
     serialized = json.dumps(payload)
@@ -275,8 +300,8 @@ async def test_invoke_route_sanitizes_token_material_from_success_response(
     async def fake_invoke(request: MicrosoftInvokeRequest) -> MicrosoftInvokeResponse:
         return MicrosoftInvokeResponse(
             operation=request.operation,
-            success=True,
-            result={
+            ok=True,
+            data={
                 "displayName": "Ada Lovelace",
                 "access_token": RAW_ACCESS_TOKEN,
                 "client_secret": RAW_CLIENT_SECRET,
@@ -297,8 +322,8 @@ async def test_invoke_route_sanitizes_token_material_from_success_response(
 
     assert response.status_code == 200
     payload = response.json()
-    assert payload["success"] is True
-    assert payload["result"] == {
+    assert payload["ok"] is True
+    assert payload["data"] == {
         "displayName": "Ada Lovelace",
         "nested": {},
         "token_expires_at": "2099-01-01T00:00:00Z",

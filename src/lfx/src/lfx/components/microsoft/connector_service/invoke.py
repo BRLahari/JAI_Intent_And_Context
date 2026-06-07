@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
-import json
 import re
 from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta
@@ -30,6 +28,7 @@ from lfx.components.microsoft.connector_service.oauth import (
     refresh_access_token,
     reset_repository_factory,
 )
+from lfx.components.microsoft.connector_service.payload_hash import compute_invoke_payload_hash
 from lfx.components.microsoft.connector_service.registry import operations
 from lfx.components.microsoft.connector_service.settings import MicrosoftConnectorSettings
 from lfx.components.microsoft.connector_service.tenant_policy import validate_tenant_or_raise
@@ -71,6 +70,7 @@ async def invoke_microsoft_operation(request: MicrosoftInvokeRequest) -> Microso
     """
     audit_id: str | None = None
     repository: Any = None
+    spec: OperationSpec | None = None
     try:
         spec = _resolve_operation_spec(request)
         settings = MicrosoftConnectorSettings()
@@ -79,7 +79,7 @@ async def invoke_microsoft_operation(request: MicrosoftInvokeRequest) -> Microso
         _validate_connection(connection, request.connection_id, settings)
         operations.validate_required_scopes(spec.required_scopes, _get_attr(connection, "granted_scopes", []))
 
-        payload_hash = _payload_hash(request.payload)
+        payload_hash = _payload_hash(request)
         confirmation = None
         if spec.risk_level == RiskLevel.DESTRUCTIVE.value and not settings.destructive_operations_enabled:
             raise MicrosoftConnectorError(
@@ -127,11 +127,11 @@ async def invoke_microsoft_operation(request: MicrosoftInvokeRequest) -> Microso
             await repository.mark_audit_failure(
                 audit_id, error_code=exc.code, error_message=_sanitize_text(exc.message)
             )
-            return _error_response(request.operation, exc, audit_id=audit_id)
+            return _error_response(request.operation, exc, audit_id=audit_id, request=request, spec=spec)
         except Exception as exc:  # noqa: BLE001
             error = _adapter_error(exc)
             await repository.mark_audit_failure(audit_id, error_code=error.code, error_message=error.message)
-            return _error_response(request.operation, error, audit_id=audit_id)
+            return _error_response(request.operation, error, audit_id=audit_id, request=request, spec=spec)
 
         await repository.mark_audit_success(audit_id)
         return MicrosoftInvokeResponse(
@@ -145,30 +145,18 @@ async def invoke_microsoft_operation(request: MicrosoftInvokeRequest) -> Microso
             data=normalized_result,
         )
     except MicrosoftConnectorError as exc:
-        return _error_response(request.operation, exc, audit_id=audit_id)
+        return _error_response(request.operation, exc, audit_id=audit_id, request=request, spec=spec)
     except Exception as exc:  # noqa: BLE001
         error = MicrosoftConnectorError(
             code=MicrosoftErrorCode.MICROSOFT_API_ERROR,
             message="Microsoft connector operation failed.",
             details={"exception_type": type(exc).__name__},
         )
-        return _error_response(request.operation, error, audit_id=audit_id)
+        return _error_response(request.operation, error, audit_id=audit_id, request=request, spec=spec)
 
 
 def _resolve_operation_spec(request: MicrosoftInvokeRequest) -> OperationSpec:
-    spec = operations.get_operation_spec(request.operation)
-    mismatches = {
-        field: {"provided": getattr(request, field), "expected": getattr(spec, field)}
-        for field in ("application", "service", "api_family", "risk_level")
-        if getattr(request, field) is not None and getattr(request, field) != getattr(spec, field)
-    }
-    if mismatches:
-        raise MicrosoftConnectorError(
-            code=MicrosoftErrorCode.INVALID_INPUT,
-            message="Microsoft invoke metadata does not match the registered operation.",
-            details={"operation": request.operation, "mismatches": mismatches},
-        )
-    return spec
+    return operations.resolve_operation_spec(request)
 
 
 def _validate_connection(connection: Any, connection_id: str, settings: MicrosoftConnectorSettings) -> None:
@@ -210,7 +198,7 @@ async def _confirmation_required_response(
         message="Microsoft operation requires confirmation.",
         details={"confirmation_id": info.confirmation_id},
     )
-    response = _error_response(request.operation, error)
+    response = _error_response(request.operation, error, request=request, spec=spec)
     return response.model_copy(update={"confirmation": info, "requires_confirmation": True})
 
 
@@ -253,7 +241,14 @@ async def _validate_and_consume_confirmation(
             message="Microsoft confirmation has expired.",
             details={"confirmation_id": submitted.confirmation_id},
         )
-    if _enum_value(_get_attr(confirmation, "status")) != ConfirmationStatus.APPROVED.value:
+    status = _enum_value(_get_attr(confirmation, "status"))
+    if status == ConfirmationStatus.CONSUMED.value:
+        raise MicrosoftConnectorError(
+            code="CONFIRMATION_CONSUMED",
+            message="Microsoft confirmation has already been consumed.",
+            details={"confirmation_id": submitted.confirmation_id},
+        )
+    if status != ConfirmationStatus.APPROVED.value:
         raise MicrosoftConnectorError(
             code=MicrosoftErrorCode.CONFIRMATION_REQUIRED,
             message="Microsoft confirmation is not approved.",
@@ -262,15 +257,14 @@ async def _validate_and_consume_confirmation(
     return await repository.consume_confirmation(submitted.confirmation_id)
 
 
-def _payload_hash(payload: Mapping[str, Any]) -> str:
+def _payload_hash(request: MicrosoftInvokeRequest) -> str:
     try:
-        serialized = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
+        return compute_invoke_payload_hash(params=request.params, body=request.body)
     except (TypeError, ValueError) as exc:
         raise MicrosoftConnectorError(
             code=MicrosoftErrorCode.INVALID_INPUT,
             message="Microsoft operation payload must be JSON serializable.",
         ) from exc
-    return hashlib.sha256(serialized.encode("utf-8")).hexdigest()
 
 
 def _normalize_result(result: Mapping[str, Any]) -> dict[str, Any]:
@@ -298,14 +292,34 @@ def _adapter_error(exc: Exception) -> MicrosoftConnectorError:
 
 
 def _error_response(
-    operation: str, exc: MicrosoftConnectorError, *, audit_id: str | None = None
+    operation: str,
+    exc: MicrosoftConnectorError,
+    *,
+    audit_id: str | None = None,
+    request: MicrosoftInvokeRequest | None = None,
+    spec: OperationSpec | None = None,
 ) -> MicrosoftInvokeResponse:
     return MicrosoftInvokeResponse(
         operation=operation,
         ok=False,
         audit_id=audit_id,
+        **_response_metadata(request=request, spec=spec),
         error=MicrosoftError(code=exc.code, message=_sanitize_text(exc.message), details=_sanitize(exc.details)),
     )
+
+
+def _response_metadata(
+    *, request: MicrosoftInvokeRequest | None = None, spec: OperationSpec | None = None
+) -> dict[str, Any]:
+    source = spec if spec is not None else request
+    if source is None:
+        return {}
+    return {
+        "service": _get_attr(source, "service"),
+        "application": _get_attr(source, "application"),
+        "api_family": _get_attr(source, "api_family"),
+        "risk_level": _get_attr(source, "risk_level"),
+    }
 
 
 def _confirmation_info(confirmation: Any, *, message: str | None = None) -> MicrosoftConfirmationInfo:
