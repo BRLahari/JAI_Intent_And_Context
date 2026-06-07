@@ -1775,12 +1775,137 @@ describe("AgentWorkspacePage", () => {
     });
   });
 
-  it("keeps overview selected and enables bottom Retries ops and trace queries", async () => {
+  it("keeps overview selected while bottom Retries renders ops latency, trace retry groups, and ops metric precedence", async () => {
+    mockUseGetWorkspaceRunDetail.mockImplementation(
+      (params: { runId?: string }, options?: { enabled?: boolean }) => ({
+        data:
+          params.runId && options?.enabled !== false
+            ? buildWorkspaceRunDetail({
+                id: params.runId,
+                metrics: [
+                  {
+                    id: "detail-retries",
+                    name: "retry_count",
+                    value: 2,
+                    unit: null,
+                  },
+                  {
+                    id: "detail-events",
+                    name: "event_count",
+                    value: 11,
+                    unit: null,
+                  },
+                ],
+                latencySamples: [
+                  { timestamp: "detail-latency", p50Ms: 10, p95Ms: 20 },
+                ],
+              })
+            : undefined,
+        isLoading: false,
+        refetch: mockRefetchWorkspaceRunDetail,
+      }),
+    );
+    mockUseGetWorkspaceRunOps.mockImplementation(
+      (
+        params: { runId?: string; activeTab?: string },
+        options?: { enabled?: boolean },
+      ) =>
+        buildPanelQueryResult(
+          params,
+          options,
+          {
+            items: [
+              {
+                id: "ops-retry-count",
+                name: "retry_count",
+                value: 7,
+                unit: null,
+                status: "pass",
+                recordedAt: "12:05",
+              },
+              {
+                id: "ops-spike-count",
+                name: "spike_count",
+                value: 3,
+                unit: null,
+                status: "warning",
+                recordedAt: "12:05",
+              },
+            ],
+            opsEvalMetrics: [
+              {
+                id: "ops-eval-retries",
+                name: "Ops retries eval",
+                score: 0.88,
+                threshold: 0.8,
+                status: "pass",
+              },
+            ],
+            opsSignals: [
+              {
+                id: "ops-signal-retries",
+                label: "Ops retries signal",
+                value: "watching",
+              },
+            ],
+            latencySamples: [
+              { timestamp: "12:05", p50Ms: 210, p95Ms: 410 },
+              { timestamp: "12:06", p50Ms: 230, p95Ms: 530 },
+            ],
+            regressionWatch: {
+              openCount: 1,
+              label: "Ops retries regression watch",
+              trendPoints: [1, 2, 3],
+            },
+            computedAt: "2026-01-03T12:05:00Z",
+          },
+          mockRefetchWorkspaceRunOps,
+        ),
+    );
+    mockUseGetWorkspaceRunTrace.mockImplementation(
+      (
+        params: { runId?: string; activeTab?: string },
+        options?: { enabled?: boolean },
+      ) =>
+        buildPanelQueryResult(
+          params,
+          options,
+          {
+            lanes: [{ id: "trace-lane-retries", label: "Trace retries lane" }],
+            segments: [
+              {
+                id: "trace-segment-retries",
+                left: 1,
+                top: 1,
+                width: 10,
+                height: 8,
+                tone: "blue",
+              },
+            ],
+            rawEvents: [],
+            retryGroups: [
+              {
+                id: "trace-retry-group-api",
+                label: "Trace API retry group",
+                reason: "tool timeout",
+                count: 4,
+                events: [
+                  { id: "retry-event-1", message: "retry event 1" },
+                  { id: "retry-event-2", message: "retry event 2" },
+                ],
+              },
+            ],
+          },
+          mockRefetchWorkspaceRunTrace,
+        ),
+    );
+
     render(<AgentWorkspacePage />);
 
     const mainPanel = await bindDefaultSessionToWorkspaceRun();
+    const traceConsole = screen.getByTestId("trace-console-bar");
     fireEvent.click(
-      within(screen.getByTestId("trace-console-bar")).getByRole("button", {
+      within(traceConsole).getByRole("button", {
         name: "Open Retries / latency tab",
       }),
     );
@@ -1804,7 +1929,230 @@ describe("AgentWorkspacePage", () => {
         activeTab: "overview",
         enabled: true,
       });
+      expect(within(traceConsole).getByText("12:05")).toBeInTheDocument();
+      expect(within(traceConsole).getByText("410ms")).toBeInTheDocument();
+      expect(within(traceConsole).getByText("12:06")).toBeInTheDocument();
+      expect(within(traceConsole).getByText("530ms")).toBeInTheDocument();
+      expect(
+        within(traceConsole).getByText("Trace API retry group"),
+      ).toBeInTheDocument();
+      expect(
+        within(traceConsole).getByText("tool timeout"),
+      ).toBeInTheDocument();
     });
+    expect(
+      within(traceConsole).queryByText("detail-latency"),
+    ).not.toBeInTheDocument();
+    const retryMetricCard = within(traceConsole)
+      .getByText("retries")
+      .closest("div");
+    expect(retryMetricCard).not.toBeNull();
+    expect(within(retryMetricCard!).getByText("7")).toBeInTheDocument();
+
+    fireEvent.click(within(mainPanel).getByRole("tab", { name: "Trace" }));
+    const mainTracePanel = await screen.findByTestId("main-trace-panel");
+    expect(
+      within(mainTracePanel).getByText("Trace retries lane"),
+    ).toBeInTheDocument();
+    expect(
+      within(mainTracePanel).getByText("Trace API retry group"),
+    ).toBeInTheDocument();
+
+    fireEvent.click(within(mainPanel).getByRole("tab", { name: "Ops" }));
+    const mainOpsPanel = await screen.findByTestId("main-ops-panel");
+    expect(
+      within(mainOpsPanel).getByText("Ops retries eval"),
+    ).toBeInTheDocument();
+    expect(
+      within(mainOpsPanel).getByText("Ops retries signal"),
+    ).toBeInTheDocument();
+    expect(within(mainOpsPanel).getByText("p95 410 ms")).toBeInTheDocument();
+  });
+
+  it("falls back to run detail retry metrics when bottom Retries has no ops or retry-group count", async () => {
+    mockUseGetWorkspaceRunDetail.mockImplementation(
+      (params: { runId?: string }, options?: { enabled?: boolean }) => ({
+        data:
+          params.runId && options?.enabled !== false
+            ? buildWorkspaceRunDetail({
+                id: params.runId,
+                metrics: [
+                  {
+                    id: "detail-retries",
+                    name: "retry_count",
+                    value: 2,
+                    unit: null,
+                  },
+                ],
+              })
+            : undefined,
+        isLoading: false,
+        refetch: mockRefetchWorkspaceRunDetail,
+      }),
+    );
+    mockUseGetWorkspaceRunOps.mockImplementation(
+      (
+        params: { runId?: string; activeTab?: string },
+        options?: { enabled?: boolean },
+      ) =>
+        buildPanelQueryResult(
+          params,
+          options,
+          {
+            items: [],
+            opsEvalMetrics: [],
+            opsSignals: [],
+            latencySamples: [],
+            regressionWatch: {
+              openCount: 0,
+              label: "No regression watch",
+              trendPoints: [],
+            },
+            computedAt: "2026-01-03T12:06:00Z",
+          },
+          mockRefetchWorkspaceRunOps,
+        ),
+    );
+    mockUseGetWorkspaceRunTrace.mockImplementation(
+      (
+        params: { runId?: string; activeTab?: string },
+        options?: { enabled?: boolean },
+      ) =>
+        buildPanelQueryResult(
+          params,
+          options,
+          { lanes: [], segments: [], rawEvents: [], retryGroups: [] },
+          mockRefetchWorkspaceRunTrace,
+        ),
+    );
+
+    render(<AgentWorkspacePage />);
+
+    await bindDefaultSessionToWorkspaceRun();
+    const traceConsole = screen.getByTestId("trace-console-bar");
+    fireEvent.click(
+      within(traceConsole).getByRole("button", {
+        name: "Open Retries / latency tab",
+      }),
+    );
+
+    await waitFor(() => {
+      const retryMetricCard = within(traceConsole)
+        .getByText("retries")
+        .closest("div");
+      expect(retryMetricCard).not.toBeNull();
+      expect(within(retryMetricCard!).getByText("2")).toBeInTheDocument();
+    });
+  });
+
+  it("normalizes retry-group fallbacks and invalid ops metrics for bottom Retries", async () => {
+    mockUseGetWorkspaceRunDetail.mockImplementation(
+      (params: { runId?: string }, options?: { enabled?: boolean }) => ({
+        data:
+          params.runId && options?.enabled !== false
+            ? buildWorkspaceRunDetail({
+                id: params.runId,
+                metrics: [
+                  { id: "detail-retries", name: "retry_count", value: 2 },
+                ],
+              })
+            : undefined,
+        isLoading: false,
+        refetch: mockRefetchWorkspaceRunDetail,
+      }),
+    );
+    mockUseGetWorkspaceRunOps.mockImplementation(
+      (
+        params: { runId?: string; activeTab?: string },
+        options?: { enabled?: boolean },
+      ) =>
+        buildPanelQueryResult(
+          params,
+          options,
+          {
+            summary: {
+              retry_count: Number.NaN,
+              spike_count: Number.NaN,
+              budget_used_label: undefined,
+            },
+            items: [
+              {
+                id: "ops-invalid-retry",
+                name: "retry_count",
+                value: Number.NaN,
+                unit: null,
+                status: null,
+                recordedAt: "12:07",
+              },
+            ],
+            opsEvalMetrics: [],
+            opsSignals: [],
+            latencySamples: [
+              {
+                timestamp: "invalid-latency",
+                p50Ms: Number.NaN,
+                p95Ms: Number.NaN,
+              },
+            ],
+            regressionWatch: {
+              openCount: 0,
+              label: "Invalid metrics regression watch",
+              trendPoints: [],
+            },
+            computedAt: "2026-01-03T12:07:00Z",
+          },
+          mockRefetchWorkspaceRunOps,
+        ),
+    );
+    mockUseGetWorkspaceRunTrace.mockImplementation(
+      (
+        params: { runId?: string; activeTab?: string },
+        options?: { enabled?: boolean },
+      ) =>
+        buildPanelQueryResult(
+          params,
+          options,
+          {
+            lanes: [],
+            segments: [],
+            rawEvents: [],
+            retryGroups: [{ id: "retry-group-missing-fields" }],
+          },
+          mockRefetchWorkspaceRunTrace,
+        ),
+    );
+
+    render(<AgentWorkspacePage />);
+
+    await bindDefaultSessionToWorkspaceRun();
+    const traceConsole = screen.getByTestId("trace-console-bar");
+    fireEvent.click(
+      within(traceConsole).getByRole("button", {
+        name: "Open Retries / latency tab",
+      }),
+    );
+
+    await waitFor(() => {
+      expect(
+        within(traceConsole).getByText("Retry group 1"),
+      ).toBeInTheDocument();
+      expect(
+        within(traceConsole).getByText("invalid-latency"),
+      ).toBeInTheDocument();
+      const retryMetricCard = within(traceConsole)
+        .getByText("retries")
+        .closest("div");
+      expect(retryMetricCard).not.toBeNull();
+      expect(within(retryMetricCard!).getByText("2")).toBeInTheDocument();
+    });
+    const groupCard = within(traceConsole)
+      .getByText("Retry group 1")
+      .closest(".rounded");
+    expect(groupCard).not.toBeNull();
+    expect(within(groupCard!).getByText("0")).toBeInTheDocument();
+    expect(within(groupCard!).queryByText("events")).not.toBeInTheDocument();
+    expect(traceConsole).not.toHaveTextContent("NaN");
+    expect(traceConsole).not.toHaveTextContent("undefined");
   });
 
   it("keeps overview selected and enables workspace run events when the raw trace console tab opens", async () => {
