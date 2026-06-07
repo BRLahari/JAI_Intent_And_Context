@@ -1137,7 +1137,13 @@ export default function AgentWorkspacePage() {
     };
   }
 
-  const { data: consoleWorkspaceRunGuardrails } = useGetWorkspaceRunGuardrails(
+  const {
+    data: consoleWorkspaceRunGuardrails,
+    isLoading: isConsoleWorkspaceRunGuardrailsLoading,
+    isFetching: isConsoleWorkspaceRunGuardrailsFetching,
+    error: consoleWorkspaceRunGuardrailsError,
+    refetch: refetchConsoleWorkspaceRunGuardrails,
+  } = useGetWorkspaceRunGuardrails(
     { runId: selectedRunId, activeTab },
     { enabled: consoleGuardrailsEnabled, retry: false },
   );
@@ -3453,6 +3459,16 @@ export default function AgentWorkspacePage() {
               bottomRawEventsError={asError(consoleWorkspaceRunEventsError)}
               onRetryBottomRawEvents={() =>
                 void refetchConsoleWorkspaceRunEvents()
+              }
+              bottomGuardrailsLoading={
+                isConsoleWorkspaceRunGuardrailsLoading ||
+                isConsoleWorkspaceRunGuardrailsFetching
+              }
+              bottomGuardrailsError={asError(
+                consoleWorkspaceRunGuardrailsError,
+              )}
+              onRetryBottomGuardrails={() =>
+                void refetchConsoleWorkspaceRunGuardrails()
               }
               memoryData={mainPanelData.memory.data}
               isLoadingMemory={mainPanelData.memory.loading}

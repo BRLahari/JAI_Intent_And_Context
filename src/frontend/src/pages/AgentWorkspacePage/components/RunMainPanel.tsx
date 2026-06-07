@@ -97,6 +97,9 @@ type RunMainPanelProps = {
   bottomRawEventsLoading?: boolean;
   bottomRawEventsError?: Error | string | null;
   onRetryBottomRawEvents?: () => void;
+  bottomGuardrailsLoading?: boolean;
+  bottomGuardrailsError?: Error | string | null;
+  onRetryBottomGuardrails?: () => void;
   traceCollapsed?: boolean;
   onTraceCollapsedChange?: (collapsed: boolean) => void;
   traceHeight?: number;
@@ -170,6 +173,9 @@ export function RunMainPanel({
   bottomRawEventsLoading = false,
   bottomRawEventsError = null,
   onRetryBottomRawEvents,
+  bottomGuardrailsLoading = false,
+  bottomGuardrailsError = null,
+  onRetryBottomGuardrails,
   traceCollapsed,
   onTraceCollapsedChange,
   traceHeight = DEFAULT_TRACE_HEIGHT,
@@ -436,6 +442,9 @@ export function RunMainPanel({
           rawEventsLoading={bottomRawEventsLoading}
           rawEventsError={bottomRawEventsError}
           onRetryRawEvents={onRetryBottomRawEvents}
+          guardrailsLoading={bottomGuardrailsLoading}
+          guardrailsError={bottomGuardrailsError}
+          onRetryGuardrails={onRetryBottomGuardrails}
           collapsed={resolvedTraceCollapsed}
           onToggleCollapsed={handleTraceCollapsedChange}
         />

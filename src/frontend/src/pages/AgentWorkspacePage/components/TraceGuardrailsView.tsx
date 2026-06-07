@@ -79,13 +79,29 @@ function StatusBadge({
   );
 }
 
+type TraceGuardrailsViewProps = {
+  run: AgentWorkspaceRun;
+  theme: WorkspaceTheme;
+  isLoading?: boolean;
+  error?: Error | string | null;
+  onRetry?: () => void;
+};
+
+function getErrorMessage(error: Error | string | null | undefined) {
+  if (error instanceof Error) {
+    return error.message || "Failed to load guardrails.";
+  }
+
+  return error || "Failed to load guardrails.";
+}
+
 export function TraceGuardrailsView({
   run,
   theme,
-}: {
-  run: AgentWorkspaceRun;
-  theme: WorkspaceTheme;
-}) {
+  isLoading = false,
+  error = null,
+  onRetry,
+}: TraceGuardrailsViewProps) {
   const checks = run.guardrailChecks ?? [];
   const events = run.guardrailEvents ?? [];
   const summaryStatus = normalizeGuardrailStatus(run.guardrails?.status ?? "");
@@ -96,6 +112,45 @@ export function TraceGuardrailsView({
   const warningsFailures = [...checks, ...events].filter((item) =>
     isWarningOrFailure(item.status),
   ).length;
+  const hasError = error !== null && error !== undefined;
+
+  if (isLoading) {
+    return (
+      <div
+        className="h-full min-h-0 overflow-auto px-3 py-2 text-xs"
+        data-testid="trace-guardrails-loading"
+        style={{ color: theme.textSecondary }}
+      >
+        Loading guardrails...
+      </div>
+    );
+  }
+
+  if (hasError) {
+    return (
+      <div
+        className="h-full min-h-0 overflow-auto px-3 py-2 text-xs"
+        data-testid="trace-guardrails-error"
+        style={{ color: theme.textSecondary }}
+      >
+        <div className="flex items-center gap-3">
+          <p style={{ color: theme.error }}>{getErrorMessage(error)}</p>
+          <button
+            type="button"
+            className="rounded-full border px-3 py-1 text-xs font-semibold"
+            onClick={() => onRetry?.()}
+            style={{
+              borderColor: theme.error,
+              color: theme.error,
+              backgroundColor: theme.surfaceError,
+            }}
+          >
+            Retry
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   if (!hasUsableSummary && checks.length === 0 && events.length === 0) {
     return (
