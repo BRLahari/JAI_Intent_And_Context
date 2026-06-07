@@ -20,6 +20,9 @@ type TraceConsoleBarProps = {
   rawEventsLoading?: boolean;
   rawEventsError?: Error | string | null;
   onRetryRawEvents?: () => void;
+  guardrailsLoading?: boolean;
+  guardrailsError?: Error | string | null;
+  onRetryGuardrails?: () => void;
 };
 
 const FALLBACK_TABS: TraceTab[] = ["timeline", "raw", "guardrails", "retries"];
@@ -36,6 +39,9 @@ export function TraceConsoleBar({
   rawEventsLoading = false,
   rawEventsError = null,
   onRetryRawEvents,
+  guardrailsLoading = false,
+  guardrailsError = null,
+  onRetryGuardrails,
 }: TraceConsoleBarProps) {
   const availableTabs = run.trace.tabs.length ? run.trace.tabs : FALLBACK_TABS;
   const initialTab = useMemo(() => {
@@ -97,7 +103,13 @@ export function TraceConsoleBar({
             />
           )}
           {resolvedActiveTab === "guardrails" && (
-            <TraceGuardrailsView run={run} theme={theme} />
+            <TraceGuardrailsView
+              run={run}
+              theme={theme}
+              isLoading={guardrailsLoading}
+              error={guardrailsError}
+              onRetry={onRetryGuardrails}
+            />
           )}
           {resolvedActiveTab === "retries" && (
             <TraceRetriesView run={run} theme={theme} />
