@@ -670,7 +670,7 @@ Phase 4 backend coverage includes tests for:
 
 ## Phase 5: Approvals, branch, and export
 
-Phase 5 keeps the Agent Workspace API under `/api/v1/workspace`. All run-scoped endpoints verify that the run belongs to the current user's owned flow and that the current user created the workspace run before returning or mutating data. Approval resolution additionally joins the approval to its run before applying the same ownership checks, so foreign approvals are reported as `404 Run not found` without disclosing whether the approval exists.
+Phase 5 keeps the Agent Workspace API under `/api/v1/workspace`. Generic run-scoped runtime endpoints verify either owner/private real-flow access or current-user shared/public virtual-flow access before returning or mutating data, and still require the current user to have created the workspace run. Shared/public access is derived server-side from persisted `source_flow_id` / `sourceFlowId` metadata, a public source flow, and `compute_virtual_flow_id(current_user.id, source_flow_id)`; clients must not supply or persist `virtual_flow_id` as authority. Approval resolution additionally joins the approval to its run before applying the same non-leaking access checks, so foreign approvals are reported as `404 Run not found` without disclosing whether the approval exists.
 
 ### Approvals
 
@@ -726,14 +726,19 @@ Request body (`WorkspaceRunBranchCreate`):
 }
 ```
 
-Schema fields are `title` (default `"Untitled run"`, 1–255 characters), `from_message_id`, `copy_evidence_scope` (default `false`), `copy_memory_scope` (default `false`), `copy_tool_choices` (default `false`), and `initial_message` (optional, maximum 10,000 characters). Camel-case aliases are also accepted by the API (`fromMessageId`, `copyEvidenceScope`, `copyMemoryScope`, `copyToolChoices`, and `initialMessage`). The service verifies owner/private source-run access, validates that an optional branch boundary message belongs to the source run conversation, and creates a new `WorkspaceRun` with:
+Schema fields are `title` (default `"Untitled run"`, 1–255 characters), `from_message_id`, `copy_evidence_scope` (default `false`), `copy_memory_scope` (default `false`), `copy_tool_choices` (default `false`), and `initial_message` (optional, maximum 10,000 characters). Camel-case aliases are also accepted by the API (`fromMessageId`, `copyEvidenceScope`, `copyMemoryScope`, `copyToolChoices`, and `initialMessage`). The service verifies owner/private source-run access first and then current-user shared/public virtual-run access, validates that an optional branch boundary message belongs to the source run conversation, and creates a new `WorkspaceRun` with:
 
 - `parentRunId` set to the source run id;
 - `flowId`, `tenantId`, `environment`, and `scope` copied from trusted source-run fields server-side;
 - `createdBy` set to the current user;
-- `status` initialized to `PENDING`.
+- `status` initialized to `PENDING`;
+- shared/public child metadata preserving the server-owned `source_flow_id` provenance from the source run, plus only safe display flags such as `scope_locked` / `scopeLocked` and `pinned`.
 
-Branching does not mutate the source run. Evidence sources, memory entries, and tool choices are copied only when the matching request flag is enabled and the server-side copy policy allows it. Branch creation writes `run.branched` on the source run and `run.branch.created` on the child run. Foreign source runs and shared/public virtual source runs that do not have a real owned `Flow` row return `404 Run not found` and do not create a child run.
+Branching does not mutate the source run. Evidence sources, memory entries, and tool choices are copied only when the matching request flag is enabled and the server-side copy policy allows it. Branch creation writes `run.branched` on the source run and `run.branch.created` on the child run. Shared/public child runs must remain accessible through generic `/api/v1/workspace/runs/{child_run_id}` detail and TopBar endpoints because verification can re-derive the same virtual namespace from `current_user.id + source_flow_id`. Foreign source runs, cross-user shared runs, malformed shared provenance, and source flows that are no longer public return non-leaking `404 Run not found` responses and do not create a child run. If product policy disables shared/public branching in the future, the frontend must hide or disable Branch instead of calling this endpoint.
+
+### Update workspace run display metadata
+
+`PATCH /api/v1/workspace/runs/{run_id}` safely updates display metadata for both owner/private real-flow runs and current-user shared/public virtual-flow runs. The mutable surface is limited to `title`, `scope_locked` / `scopeLocked`, and `pinned` display flags. The route must not accept client authority for status, real `flow_id`, `created_by`, tenant ownership, `source_flow_id` provenance, or virtual-flow ids. Cross-user shared mutation attempts return the same non-leaking `404 Run not found` response as detail, TopBar, messages, events, cancel, and branch.
 
 ### Export workspace run
 
