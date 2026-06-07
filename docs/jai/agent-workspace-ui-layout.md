@@ -418,9 +418,9 @@ First prompt promotion is different because no `runId` exists yet. The page prom
 - **Retries / latency**:
   - Refined bar row spacing and timestamp/value alignment.
   - Preserved metric cards (`p50/p95/max/retries`).
-  - Added explicit empty state for no latency samples.
-  - Data sources are `/ops.latencySamples` for latency rows and `/trace.retryGroups` for retry groups; the final normalized retry-group location is `TraceState.retryGroups`.
-  - Main center Trace/Ops tabs continue to receive their panel payloads through `mainPanelData`; the bottom Retries console is a separate `traceConsoleRun` presentation merge and must not become the center-tab data contract.
+  - Data source priority is data-backed from `GET /api/v1/workspace/runs/{run_id}/ops` `latencySamples` and `GET /api/v1/workspace/runs/{run_id}/trace` `retryGroups`, with selected run detail used only as a safe fallback.
+  - Retry groups live on the frontend trace domain as `TraceState.retryGroups?: TraceRetryGroup[]`; the bottom console maps backend groups into display-safe `{ id, label, reason, count, eventCount }` rows without changing the main trace panel retry-group contract.
+  - Latency samples and retry groups have explicit combined empty states: no latency, no retry groups, and no latency-or-retry-groups are distinct user-visible states.
 
 ### Right inspector width and scroll strategy
 - Inspector width adjusted to `360px` to balance readability and preserve central workspace width.
@@ -878,7 +878,7 @@ type WorkspaceRunDetail = {
 };
 ```
 
-The frontend-required camelCase fields include `runDisplayId`, `agentName`, `agentPath`, `startedAt`, `initiatedBy`, `currentStep`, `totalSteps`, `toolChoices`, `guardrailChecks`, `guardrailEvents`, `evidenceSources`, `traceEvents`, `memoryLedger`, `opsEvalMetrics`, and `latencySamples`.
+The frontend-required camelCase fields include `runDisplayId`, `agentName`, `agentPath`, `startedAt`, `initiatedBy`, `currentStep`, `totalSteps`, `toolChoices`, `guardrailChecks`, `guardrailEvents`, `evidenceSources`, `traceEvents`, `memoryLedger`, `opsEvalMetrics`, and `latencySamples`. Trace retry groups are normalized into the frontend trace domain at `TraceState.retryGroups?: TraceRetryGroup[]`.
 
 Repository-level events compatibility strategy: Raw events consumers should prefer `GET /api/v1/workspace/runs/{run_id}/events`, normalize endpoint responses that expose either `events[]` or `items[]`, and only then fall back to `/trace.rawEvents`, selected run detail `traceEvents`, and the chrome run model `traceEvents`. The frontend hook's `eventType` filter is serialized to the backend query parameter `type`; the frontend does not send a separate `eventType` query parameter unless the backend contract changes.
 
