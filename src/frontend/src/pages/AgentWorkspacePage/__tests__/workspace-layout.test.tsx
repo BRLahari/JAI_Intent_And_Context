@@ -555,6 +555,72 @@ describe("Agent workspace header and tabs", () => {
     ).toBeInTheDocument();
   });
 
+  it("clicking the bottom Guardrails tab does not change the main Overview tab", async () => {
+    const user = userEvent.setup();
+    render(<SynchronizedWorkspaceHarness />);
+
+    const mainPanel = screen.getByRole("region", { name: "Main panel" });
+    const traceConsoleBar = screen.getByTestId("trace-console-bar");
+    const main = within(mainPanel);
+    const consoleBar = within(traceConsoleBar);
+
+    expect(main.getByRole("tab", { name: "Overview" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    expect(main.getByText(CONVERSATION_USER_PROMPT)).toBeInTheDocument();
+
+    await user.click(
+      consoleBar.getByRole("button", { name: "Open Guardrails tab" }),
+    );
+
+    expect(consoleBar.getByText("Policy: warehouse_scope")).toBeInTheDocument();
+    expect(main.getByRole("tab", { name: "Overview" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    expect(main.getByText(CONVERSATION_USER_PROMPT)).toBeInTheDocument();
+    expect(main.queryByTestId("main-guardrails-panel")).not.toBeInTheDocument();
+  });
+
+  it("main Guardrails tab renders through MainGuardrailsPanel independently of TraceGuardrailsView", async () => {
+    const user = userEvent.setup();
+    render(<SynchronizedWorkspaceHarness />);
+
+    const mainPanel = screen.getByRole("region", { name: "Main panel" });
+    const traceConsoleBar = screen.getByTestId("trace-console-bar");
+    const main = within(mainPanel);
+    const consoleBar = within(traceConsoleBar);
+
+    await user.click(main.getByRole("tab", { name: "Guardrails" }));
+
+    const mainGuardrailsPanel = main.getByTestId("main-guardrails-panel");
+    expect(mainGuardrailsPanel).toBeInTheDocument();
+    expect(
+      within(mainGuardrailsPanel).getByText("Prompt security center"),
+    ).toBeInTheDocument();
+    expect(
+      within(mainGuardrailsPanel).getByText("Prompt injection scan"),
+    ).toBeInTheDocument();
+    expect(
+      consoleBar.queryByTestId("trace-guardrails-loading"),
+    ).not.toBeInTheDocument();
+    expect(
+      consoleBar.queryByText("Policy: warehouse_scope"),
+    ).not.toBeInTheDocument();
+
+    await user.click(
+      consoleBar.getByRole("button", { name: "Open Guardrails tab" }),
+    );
+
+    expect(main.getByRole("tab", { name: "Guardrails" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    expect(main.getByTestId("main-guardrails-panel")).toBeInTheDocument();
+    expect(consoleBar.getByText("Policy: warehouse_scope")).toBeInTheDocument();
+  });
+
   it("keeps the trace console collapsed after switching bottom console tabs", async () => {
     const user = userEvent.setup();
     render(<SynchronizedWorkspaceHarness />);

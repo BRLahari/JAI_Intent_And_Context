@@ -1571,12 +1571,14 @@ describe("AgentWorkspacePage", () => {
     });
   });
 
-  it("keeps overview selected and enables the bottom Guardrails query", async () => {
+  it("keeps the main tab on Overview while the bottom Guardrails tab opens and loads guardrails", async () => {
     render(<AgentWorkspacePage />);
 
     const mainPanel = await bindDefaultSessionToWorkspaceRun();
+    const traceConsole = screen.getByTestId("trace-console-bar");
+
     fireEvent.click(
-      within(screen.getByTestId("trace-console-bar")).getByRole("button", {
+      within(traceConsole).getByRole("button", {
         name: "Open Guardrails tab",
       }),
     );
@@ -1585,6 +1587,12 @@ describe("AgentWorkspacePage", () => {
       expect(
         within(mainPanel).getByRole("tab", { name: "Overview" }),
       ).toHaveAttribute("aria-selected", "true");
+      expect(
+        within(mainPanel).queryByTestId("main-guardrails-panel"),
+      ).not.toBeInTheDocument();
+      expect(
+        within(traceConsole).getByText("Guardrails API check"),
+      ).toBeInTheDocument();
       expectWorkspaceQueryCall(mockUseGetWorkspaceRunGuardrails, {
         runId: "run-created-1",
         activeTab: "overview",
@@ -1595,6 +1603,175 @@ describe("AgentWorkspacePage", () => {
         activeTab: "overview",
         enabled: true,
       });
+    });
+  });
+
+  it("uses non-empty guardrails data over run detail fallback in the bottom Guardrails tab", async () => {
+    mockUseGetWorkspaceRunDetail.mockImplementation(
+      (params: { runId?: string }, options?: { enabled?: boolean }) => ({
+        data:
+          params.runId && options?.enabled !== false
+            ? buildWorkspaceRunDetail({
+                id: params.runId,
+                guardrails: { passed: 1, total: 1, status: "warning" },
+                guardrailChecks: [
+                  {
+                    id: "detail-fallback-check",
+                    name: "Detail fallback guardrail check",
+                    status: "warning",
+                    detail: "Detail fallback should not render",
+                  },
+                ],
+                guardrailEvents: [
+                  {
+                    id: "detail-fallback-event",
+                    timestamp: "12:01",
+                    checkId: "detail-check",
+                    status: "warning",
+                    message: "Detail fallback event should not render",
+                  },
+                ],
+              })
+            : undefined,
+        isLoading: false,
+        refetch: mockRefetchWorkspaceRunDetail,
+      }),
+    );
+
+    render(<AgentWorkspacePage />);
+
+    await bindDefaultSessionToWorkspaceRun();
+    const traceConsole = screen.getByTestId("trace-console-bar");
+    fireEvent.click(
+      within(traceConsole).getByRole("button", {
+        name: "Open Guardrails tab",
+      }),
+    );
+
+    await waitFor(() => {
+      expect(
+        within(traceConsole).getByText("Guardrails API check"),
+      ).toBeInTheDocument();
+    });
+    expect(
+      within(traceConsole).queryByText("Detail fallback guardrail check"),
+    ).not.toBeInTheDocument();
+    expect(
+      within(traceConsole).queryByText(
+        "Detail fallback event should not render",
+      ),
+    ).not.toBeInTheDocument();
+  });
+
+  it("falls back to run detail guardrail fields when the bottom guardrails response is empty", async () => {
+    mockUseGetWorkspaceRunGuardrails.mockImplementation(
+      (
+        params: { runId?: string; activeTab?: string },
+        options?: { enabled?: boolean },
+      ) =>
+        buildPanelQueryResult(
+          params,
+          options,
+          {
+            summary: { passed: 0, total: 0, status: "pass" },
+            checks: [],
+            events: [],
+          },
+          mockRefetchWorkspaceRunGuardrails,
+        ),
+    );
+    mockUseGetWorkspaceRunDetail.mockImplementation(
+      (params: { runId?: string }, options?: { enabled?: boolean }) => ({
+        data:
+          params.runId && options?.enabled !== false
+            ? buildWorkspaceRunDetail({
+                id: params.runId,
+                guardrails: { passed: 3, total: 4, status: "warning" },
+                guardrailChecks: [
+                  {
+                    id: "detail-fallback-check",
+                    name: "Detail fallback guardrail check",
+                    status: "warning",
+                    detail: "Detail fallback renders when API is empty",
+                  },
+                ],
+                guardrailEvents: [
+                  {
+                    id: "detail-fallback-event",
+                    timestamp: "12:02",
+                    checkId: "detail-check",
+                    status: "warning",
+                    message: "Detail fallback guardrail event",
+                  },
+                ],
+              })
+            : undefined,
+        isLoading: false,
+        refetch: mockRefetchWorkspaceRunDetail,
+      }),
+    );
+
+    render(<AgentWorkspacePage />);
+
+    await bindDefaultSessionToWorkspaceRun();
+    const traceConsole = screen.getByTestId("trace-console-bar");
+    fireEvent.click(
+      within(traceConsole).getByRole("button", {
+        name: "Open Guardrails tab",
+      }),
+    );
+
+    await waitFor(() => {
+      expect(
+        within(traceConsole).getByText("Detail fallback guardrail check"),
+      ).toBeInTheDocument();
+    });
+    expect(
+      within(traceConsole).getByText(
+        "Detail fallback renders when API is empty",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      within(traceConsole).getByText("Detail fallback guardrail event"),
+    ).toBeInTheDocument();
+    expect(
+      within(traceConsole).queryByText("Guardrails API check"),
+    ).not.toBeInTheDocument();
+  });
+
+  it("keeps the main Guardrails tab on MainGuardrailsPanel when the bottom Guardrails drawer changes", async () => {
+    render(<AgentWorkspacePage />);
+
+    const mainPanel = await bindDefaultSessionToWorkspaceRun();
+    fireEvent.click(within(mainPanel).getByRole("tab", { name: "Guardrails" }));
+
+    const mainGuardrailsPanel = await screen.findByTestId(
+      "main-guardrails-panel",
+    );
+    expect(
+      within(mainGuardrailsPanel).getByText("Prompt security center"),
+    ).toBeInTheDocument();
+    expect(
+      within(mainGuardrailsPanel).getByText("Guardrails API check"),
+    ).toBeInTheDocument();
+
+    const traceConsole = screen.getByTestId("trace-console-bar");
+    fireEvent.click(
+      within(traceConsole).getByRole("button", {
+        name: "Open Guardrails tab",
+      }),
+    );
+
+    await waitFor(() => {
+      expect(
+        within(mainPanel).getByRole("tab", { name: "Guardrails" }),
+      ).toHaveAttribute("aria-selected", "true");
+      expect(
+        within(mainPanel).getByTestId("main-guardrails-panel"),
+      ).toBeInTheDocument();
+      expect(
+        within(traceConsole).getByText("Guardrails API event"),
+      ).toBeInTheDocument();
     });
   });
 
