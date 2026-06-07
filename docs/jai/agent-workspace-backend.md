@@ -65,6 +65,26 @@ Notification display counts in run detail and TopBar summaries are `notification
 | `GET` | `/api/v1/workspace/runs/{run_id}/stream` | Stream sanitized SSE envelopes. |
 | `GET` | `/api/v1/workspace/runs/{run_id}/events/stream` | Alias for the sanitized SSE stream. |
 
+## Run TopBar summary
+
+`GET /api/v1/workspace/runs/{run_id}/topbar` is the only backend contract for the Agent Workspace notification summary. There is intentionally no separate `notifications-summary`, `notification-summary`, or unread-notifications endpoint. Clients that need notification counts for the always-visible TopBar must read the embedded `notificationSummary.warningCount`, `notificationSummary.errorCount`, and `notificationSummary.attentionCount` fields from the TopBar response.
+
+TopBar notification counts are attention counts derived from persisted workspace run event levels; they are not unread/read-state counts. `notificationSummary.attentionCount` counts normalized `warning`, `error`, and `attention` event levels, while `display.notificationAttentionCount` mirrors the same value for display consumers. Any legacy `display.unreadNotificationsCount` value is only a backward-compatible alias for the attention count and must not be interpreted as unread state.
+
+See [Backend API - Get Workspace Run TopBar Summary](./agent-workspace-backend-run-topbar.md) for the full payload contract.
+
+## Backend API - Get Workspace Run Notifications Summary
+
+Agent Workspace does not expose a standalone backend API for workspace run notifications summary. The notifications summary contract is embedded only in `GET /api/v1/workspace/runs/{run_id}/topbar` as `notificationSummary`.
+
+Use the embedded fields as follows:
+
+- `notificationSummary.warningCount`: count of events whose normalized payload `level` is `warning`.
+- `notificationSummary.errorCount`: count of events whose normalized payload `level` is `error`.
+- `notificationSummary.attentionCount`: count of events whose normalized payload `level` is `warning`, `error`, or `attention`.
+
+These values represent notifications that need attention, not notifications that are unread. Clients must not implement read/unread UI semantics from this contract and must not call or expect a separate notifications-summary endpoint.
+
 ## RunMainPanel data endpoints
 
 The frontend RunMainPanel data hooks consume the following run-scoped endpoints under the versioned `/api/v1/workspace` mount. The endpoint paths below use `{runId}` to match frontend hook parameters; the FastAPI implementation still names the path parameter `run_id` internally. Responses serialize with frontend camelCase aliases. Each endpoint requires authentication, verifies that the run is accessible to the current active user, and uses the same non-disclosing not-found behavior for missing or unauthorized runs.
