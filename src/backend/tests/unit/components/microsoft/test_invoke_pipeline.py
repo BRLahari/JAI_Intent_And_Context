@@ -19,6 +19,8 @@ from lfx.components.microsoft.connector_service.invoke import (
     invoke_microsoft_operation,
     reset_repository_factory,
 )
+from lfx.components.microsoft.connector_service.payload_hash import compute_invoke_payload_hash
+from lfx.components.microsoft.connector_service.registry import operations
 
 pytestmark = pytest.mark.asyncio
 
@@ -34,7 +36,7 @@ class FakeConnection:
     status: str = ConnectionStatus.ACTIVE.value
     user_id: str = "user-00000000"
     tenant_id: str = "tenant-00000000"
-    granted_scopes: list[str] = field(default_factory=lambda: ["User.Read", "Mail.Send", "Calendars.ReadWrite"])
+    granted_scopes: list[str] = field(default_factory=lambda: ["Mail.Read", "Mail.Send", "Calendars.ReadWrite"])
 
 
 @dataclass
@@ -133,33 +135,47 @@ class MockAdapter:
 
 
 def _request(
-    operation: str = "graph.me.get",
+    operation: str = "outlook.search_emails",
     *,
     connection_id: str = CONNECTION_ID,
     payload: dict[str, Any] | None = None,
     **kwargs: Any,
 ) -> MicrosoftInvokeRequest:
+    try:
+        spec = operations.get_operation_spec(operation)
+        metadata = {
+            "service": spec.service,
+            "application": spec.application,
+            "api_family": spec.api_family,
+            "risk_level": spec.risk_level,
+            "required_scopes": list(spec.required_scopes),
+        }
+    except MicrosoftConnectorError:
+        metadata = {
+            "service": "graph",
+            "application": "legacy_graph",
+            "api_family": "microsoft_graph",
+            "risk_level": "read",
+            "required_scopes": ["User.Read"],
+        }
+    metadata.update(kwargs)
     return MicrosoftInvokeRequest(
         operation=operation,
         connection_id=connection_id,
-        payload=payload or {},
-        **kwargs,
+        body=payload or {},
+        **metadata,
     )
 
 
 def _payload_hash(payload: dict[str, Any]) -> str:
-    import hashlib
-
-    return hashlib.sha256(
-        json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False).encode()
-    ).hexdigest()
+    return compute_invoke_payload_hash(body=payload)
 
 
 def _install(repository: FakeRepository, adapter: MockAdapter | None = None, *operations: str) -> MockAdapter:
     configure_repository_factory(lambda: repository)
     registry = MicrosoftAdapterRegistry()
     adapter = adapter or MockAdapter()
-    for operation in operations or ("graph.me.get",):
+    for operation in operations or ("outlook.search_emails",):
         registry.register(operation, adapter)
     configure_adapter_registry(registry)
     return adapter
@@ -190,7 +206,8 @@ async def test_unknown_operation_returns_not_implemented() -> None:
 @pytest.mark.parametrize(
     ("field_name", "provided"),
     [
-        ("application", "Wrong Application"),
+        ("application", "calendar"),
+        ("required_scopes", ["Mail.Send"]),
         ("service", "powerbi"),
         ("api_family", "powerbi_rest"),
         ("risk_level", "write_low"),
@@ -242,14 +259,14 @@ async def test_read_operation_calls_mock_adapter_and_marks_audit_success() -> No
     assert response.audit_id == "audit_1"
     assert response.result == {"displayName": "Ada", "access_token": "[REDACTED]"}
     assert len(adapter.calls) == 1
-    assert adapter.calls[0]["request"].operation == "graph.me.get"
+    assert adapter.calls[0]["request"].operation == "outlook.search_emails"
     assert repository.successful_audit_ids == ["audit_1"]
     assert repository.audits["audit_1"].status == "success"
 
 
 async def test_write_high_without_confirmation_requires_confirmation_and_creates_redacted_preview() -> None:
     repository = FakeRepository()
-    _install(repository, MockAdapter(), "graph.mail.send")
+    _install(repository, MockAdapter(), "outlook.send_draft")
     payload = {
         "to": ["recipient@example.test"],
         "subject": "hello",
@@ -257,7 +274,7 @@ async def test_write_high_without_confirmation_requires_confirmation_and_creates
         "refresh_token": RAW_REFRESH_TOKEN,
     }
 
-    response = await invoke_microsoft_operation(_request("graph.mail.send", payload=payload))
+    response = await invoke_microsoft_operation(_request("outlook.send_draft", payload=payload))
 
     assert response.success is False
     assert response.error is not None
@@ -276,11 +293,11 @@ async def test_write_high_without_confirmation_requires_confirmation_and_creates
 
 async def test_write_high_with_valid_confirmation_executes_and_consumes_confirmation() -> None:
     repository = FakeRepository()
-    adapter = _install(repository, MockAdapter({"message_id": "msg-1"}), "graph.mail.send")
+    adapter = _install(repository, MockAdapter({"message_id": "msg-1"}), "outlook.send_draft")
     payload = {"to": ["recipient@example.test"], "subject": "hello"}
     confirmation = await repository.create_confirmation(
         connection_id=CONNECTION_ID,
-        operation="graph.mail.send",
+        operation="outlook.send_draft",
         risk_level="write_high",
         payload_hash=_payload_hash(payload),
         expires_at=datetime.now(UTC) + timedelta(minutes=5),
@@ -292,7 +309,7 @@ async def test_write_high_with_valid_confirmation_executes_and_consumes_confirma
 
     response = await invoke_microsoft_operation(
         _request(
-            "graph.mail.send",
+            "outlook.send_draft",
             payload=payload,
             confirmation={"confirmation_id": confirmation.confirmation_id, "payload_hash": _payload_hash(payload)},
         )
@@ -306,11 +323,73 @@ async def test_write_high_with_valid_confirmation_executes_and_consumes_confirma
     assert repository.successful_audit_ids == ["audit_1"]
 
 
+async def test_consumed_confirmation_cannot_be_reused() -> None:
+    repository = FakeRepository()
+    adapter = _install(repository, MockAdapter({"message_id": "msg-1"}), "outlook.send_draft")
+    payload = {"draft_id": "draft-1"}
+    confirmation = await repository.create_confirmation(
+        connection_id=CONNECTION_ID,
+        operation="outlook.send_draft",
+        risk_level="write_high",
+        payload_hash=_payload_hash(payload),
+        expires_at=datetime.now(UTC) + timedelta(minutes=5),
+        preview=payload,
+        context={},
+    )
+    confirmation.status = ConfirmationStatus.CONSUMED.value
+    confirmation.consumed_at = datetime.now(UTC)
+
+    response = await invoke_microsoft_operation(
+        _request(
+            "outlook.send_draft",
+            payload=payload,
+            confirmation={"confirmation_id": confirmation.confirmation_id, "payload_hash": _payload_hash(payload)},
+        )
+    )
+
+    assert response.ok is False
+    assert response.error is not None
+    assert response.error.code == "CONFIRMATION_CONSUMED"
+    assert adapter.calls == []
+    assert repository.audits == {}
+
+
+async def test_payload_hash_mismatch_returns_payload_hash_mismatch() -> None:
+    repository = FakeRepository()
+    adapter = _install(repository, MockAdapter({"message_id": "msg-1"}), "outlook.send_draft")
+    payload = {"draft_id": "draft-1"}
+    confirmation = await repository.create_confirmation(
+        connection_id=CONNECTION_ID,
+        operation="outlook.send_draft",
+        risk_level="write_high",
+        payload_hash=_payload_hash({"draft_id": "different"}),
+        expires_at=datetime.now(UTC) + timedelta(minutes=5),
+        preview=payload,
+        context={},
+    )
+    confirmation.status = ConfirmationStatus.APPROVED.value
+    confirmation.approved_at = datetime.now(UTC)
+
+    response = await invoke_microsoft_operation(
+        _request(
+            "outlook.send_draft",
+            payload=payload,
+            confirmation={"confirmation_id": confirmation.confirmation_id, "payload_hash": _payload_hash(payload)},
+        )
+    )
+
+    assert response.ok is False
+    assert response.error is not None
+    assert response.error.code == MicrosoftErrorCode.PAYLOAD_HASH_MISMATCH.value
+    assert adapter.calls == []
+    assert repository.audits == {}
+
+
 async def test_destructive_operation_is_blocked_by_default() -> None:
     repository = FakeRepository()
-    adapter = _install(repository, MockAdapter(), "graph.calendar.events.delete")
+    adapter = _install(repository, MockAdapter(), "calendar.cancel_event")
 
-    response = await invoke_microsoft_operation(_request("graph.calendar.events.delete", payload={"event_id": "evt-1"}))
+    response = await invoke_microsoft_operation(_request("calendar.cancel_event", payload={"event_id": "evt-1"}))
 
     assert response.success is False
     assert response.error is not None
@@ -325,11 +404,11 @@ async def test_destructive_operation_executes_when_policy_and_confirmation_are_v
 ) -> None:
     monkeypatch.setenv("LANGFLOW_MICROSOFT_DESTRUCTIVE_OPERATIONS_ENABLED", "true")
     repository = FakeRepository()
-    adapter = _install(repository, MockAdapter({"deleted": True}), "graph.calendar.events.delete")
+    adapter = _install(repository, MockAdapter({"deleted": True}), "calendar.cancel_event")
     payload = {"event_id": "evt-1"}
     confirmation = await repository.create_confirmation(
         connection_id=CONNECTION_ID,
-        operation="graph.calendar.events.delete",
+        operation="calendar.cancel_event",
         risk_level="destructive",
         payload_hash=_payload_hash(payload),
         expires_at=datetime.now(UTC) + timedelta(minutes=5),
@@ -341,7 +420,7 @@ async def test_destructive_operation_executes_when_policy_and_confirmation_are_v
 
     response = await invoke_microsoft_operation(
         _request(
-            "graph.calendar.events.delete",
+            "calendar.cancel_event",
             payload=payload,
             confirmation={"confirmation_id": confirmation.confirmation_id, "payload_hash": _payload_hash(payload)},
         )

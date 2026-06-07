@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from datetime import datetime
 from typing import Annotated, Any
 from uuid import UUID
@@ -241,12 +242,14 @@ async def invoke_microsoft_connector_operation(
 ) -> MicrosoftInvokeResponse:
     user_id = verify_internal_user_request(request)
     operation = "unknown"
+    response_metadata: dict[str, Any] = {}
     try:
         payload = await request.json()
         if isinstance(payload, dict):
             operation_value = payload.get("operation")
             if isinstance(operation_value, str) and operation_value:
                 operation = operation_value
+            response_metadata = _extract_invoke_response_metadata(payload)
         invoke_request = MicrosoftInvokeRequest.model_validate(payload)
         invoke_request = _merge_connector_header_context(invoke_request, extract_connector_headers(request))
         _ensure_connector_enabled()
@@ -262,6 +265,7 @@ async def invoke_microsoft_connector_operation(
             MicrosoftErrorCode.INVALID_INPUT,
             "Microsoft invoke request is invalid.",
             details={"validation_errors": exc.errors(include_url=False)},
+            metadata=response_metadata,
         )
     except ValueError as exc:
         response = _invoke_error_response(
@@ -269,14 +273,18 @@ async def invoke_microsoft_connector_operation(
             MicrosoftErrorCode.INVALID_INPUT,
             "Microsoft invoke request body must be valid JSON.",
             details={"error": str(exc)},
+            metadata=response_metadata,
         )
     except MicrosoftConnectorError as exc:
-        response = _invoke_error_response(operation, exc.code, exc.message, details=exc.details)
+        response = _invoke_error_response(
+            operation, exc.code, exc.message, details=exc.details, metadata=response_metadata
+        )
     except HTTPException as exc:
         response = _invoke_error_response(
             operation,
             _invoke_error_code_from_http_exception(exc),
             _invoke_error_message_from_http_exception(exc),
+            metadata=response_metadata,
         )
     except Exception as exc:  # noqa: BLE001
         response = _invoke_error_response(
@@ -284,6 +292,7 @@ async def invoke_microsoft_connector_operation(
             MicrosoftErrorCode.MICROSOFT_API_ERROR,
             "Microsoft connector operation failed.",
             details={"exception_type": type(exc).__name__},
+            metadata=response_metadata,
         )
     return MicrosoftInvokeResponse.model_validate(_sanitize_response(response.model_dump(mode="json")))
 
@@ -594,13 +603,29 @@ def _invoke_error_response(
     message: str,
     *,
     details: dict[str, Any] | None = None,
+    metadata: dict[str, Any] | None = None,
 ) -> MicrosoftInvokeResponse:
     safe_message = sanitize_text(message) or "Microsoft invoke request failed."
     return MicrosoftInvokeResponse(
         operation=operation,
         ok=False,
+        **(metadata or {}),
         error=MicrosoftError(code=code, message=safe_message, details=sanitize_context(details or {})),
     )
+
+
+def _extract_invoke_response_metadata(payload: dict[str, Any]) -> dict[str, Any]:
+    metadata: dict[str, Any] = {}
+    if payload.get("service") in {service.value for service in ServiceName}:
+        metadata["service"] = payload["service"]
+    application = payload.get("application")
+    if isinstance(application, str) and re.fullmatch(r"[a-z][a-z0-9]*(?:_[a-z0-9]+)*", application) is not None:
+        metadata["application"] = application
+    if payload.get("api_family") in {api_family.value for api_family in ApiFamily}:
+        metadata["api_family"] = payload["api_family"]
+    if payload.get("risk_level") in {risk_level.value for risk_level in RiskLevel}:
+        metadata["risk_level"] = payload["risk_level"]
+    return metadata
 
 
 def _invoke_error_code_from_http_exception(exc: HTTPException) -> MicrosoftErrorCode | str:
