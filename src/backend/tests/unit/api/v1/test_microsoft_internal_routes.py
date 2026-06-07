@@ -71,7 +71,7 @@ async def test_operations_support_metadata_filters(client: AsyncClient) -> None:
         "/api/v1/microsoft/operations",
         headers={INTERNAL_API_KEY_HEADER: INTERNAL_API_KEY},
         params={
-            "application": "Microsoft Graph",
+            "application": "outlook_mail",
             "service": "graph",
             "api_family": "microsoft_graph",
             "risk_level": "read",
@@ -81,13 +81,13 @@ async def test_operations_support_metadata_filters(client: AsyncClient) -> None:
     empty_response = await client.get(
         "/api/v1/microsoft/operations",
         headers={INTERNAL_API_KEY_HEADER: INTERNAL_API_KEY},
-        params={"phase": "phase_3", "service": "graph"},
+        params={"application": "not_a_real_app", "service": "graph"},
     )
 
     assert response.status_code == 200
     operations = response.json()["operations"]
     assert operations
-    assert all(operation["application"] == "Microsoft Graph" for operation in operations)
+    assert all(operation["application"] == "outlook_mail" for operation in operations)
     assert all(operation["service"] == "graph" for operation in operations)
     assert all(operation["api_family"] == "microsoft_graph" for operation in operations)
     assert all(operation["risk_level"] == "read" for operation in operations)
