@@ -42,7 +42,6 @@ import {
   type WorkspaceRunMessageResponse,
   type WorkspaceRunStatus,
   type WorkspaceRunSummary,
-  type WorkspaceRunTopBarResponse,
   type WorkspaceSessionListItem,
   type WorkspaceTraceRawEvent,
   type WorkspaceTraceSegment,
@@ -82,6 +81,7 @@ import {
   applyWorkspaceRunEventReduction,
   reduceWorkspaceRunEvent,
 } from "./hooks/workspaceRunEventsReducer";
+import { mergeWorkspaceRunTopBarSummary } from "./workspaceRunTopBarSummary";
 import { workspaceDarkTheme, workspaceLightTheme } from "./theme";
 import type {
   AgentWorkspaceRun,
@@ -798,91 +798,6 @@ const mapWorkspaceRunDetail = (
       p50Ms: asNumber(sample.p50Ms, 0),
       p95Ms: asNumber(sample.p95Ms, 0),
     })),
-  };
-};
-
-const parseWorkspaceRunTopBarNumber = (value?: string) => {
-  if (!value) {
-    return undefined;
-  }
-
-  const match = value.replaceAll(",", "").match(/-?\d+(?:\.\d+)?/);
-  if (!match) {
-    return undefined;
-  }
-
-  const parsedValue = Number(match[0]);
-  return Number.isFinite(parsedValue) ? parsedValue : undefined;
-};
-
-const parseWorkspaceRunTopBarStep = (value?: string) => {
-  if (!value) {
-    return undefined;
-  }
-
-  const match = value.match(/(\d+)\s*\/\s*(\d+)/);
-  if (!match?.[1] || !match[2]) {
-    return undefined;
-  }
-
-  const currentStep = Number(match[1]);
-  const totalSteps = Number(match[2]);
-  if (!Number.isFinite(currentStep) || !Number.isFinite(totalSteps)) {
-    return undefined;
-  }
-
-  return { currentStep, totalSteps };
-};
-
-const mergeWorkspaceRunTopBarSummary = (
-  existingRun: AgentWorkspaceRun,
-  summary: WorkspaceRunTopBarResponse,
-): AgentWorkspaceRun => {
-  const parsedStep = parseWorkspaceRunTopBarStep(summary.metricsText.step);
-  const p95Ms = parseWorkspaceRunTopBarNumber(summary.metricsText.p95);
-  const tokenCount = parseWorkspaceRunTopBarNumber(summary.metricsText.tokens);
-  const costUsd = parseWorkspaceRunTopBarNumber(summary.metricsText.cost);
-  const eventCount = parseWorkspaceRunTopBarNumber(summary.metricsText.events);
-
-  return {
-    ...existingRun,
-    title: summary.title,
-    status: asRunStatus(summary.status),
-    environment: summary.environment,
-    scope: summary.scope,
-    tenant: summary.tenant,
-    display: {
-      ...existingRun.display,
-      environmentChipText: summary.display.environmentChipText,
-      scopeChipText: summary.display.scopeChipText,
-      scopeLocked: summary.display.scopeLocked,
-      tenantChipText: summary.display.tenantChipText,
-      topBarTitle: summary.display.topBarTitle,
-      statusText: summary.display.statusText,
-      progressLetters: summary.display.progressLetters,
-      metricsText: summary.metricsText,
-      approvalsText: summary.display.approvalsText,
-      unreadNotificationsCount: summary.notificationSummary.attentionCount,
-      runHeaderChipValues: summary.display.runHeaderChipValues,
-    },
-    currentStep: parsedStep?.currentStep ?? existingRun.currentStep,
-    totalSteps: parsedStep?.totalSteps ?? existingRun.totalSteps,
-    stages: summary.stages.map((stage) => ({
-      id: stage.id,
-      label: stage.label,
-      status: asStepStatus(stage.status),
-    })),
-    metrics: {
-      ...existingRun.metrics,
-      p95Ms: p95Ms ?? existingRun.metrics.p95Ms,
-      tokenCount: tokenCount ?? existingRun.metrics.tokenCount,
-      costUsd: costUsd ?? existingRun.metrics.costUsd,
-      eventCount: eventCount ?? existingRun.metrics.eventCount,
-    },
-    approval: {
-      ...existingRun.approval,
-      pendingCount: summary.approvalSummary.pendingCount,
-    },
   };
 };
 

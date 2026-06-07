@@ -150,6 +150,35 @@ describe("workspaceRunEventsReducer", () => {
     expect(reduction.shouldRefetchTopBar).toBe(true);
   });
 
+  it("does not refetch TopBar summary for non-error messages that do not affect notification attention", () => {
+    const reduction = reduceWorkspaceRunEvent(
+      {
+        type: "message.created",
+        data: JSON.stringify({
+          runId: "run-1",
+          payload: {
+            message: {
+              id: "message-ok-1",
+              sessionId: "session-1",
+              timestamp: "2026-01-03T12:03:00Z",
+              sender: "Assistant",
+              senderName: "Assistant",
+              text: "Tool completed",
+              files: [],
+              error: false,
+              edit: false,
+              category: "message",
+              contentBlocks: [],
+            },
+          },
+        }),
+      },
+      "run-1",
+    );
+
+    expect(reduction.shouldRefetchTopBar).toBe(false);
+  });
+
   it("applies stream reductions by replacing only the affected run data fields", () => {
     const unaffectedRun = {
       ...MOCK_AGENT_WORKSPACE_RUN,
