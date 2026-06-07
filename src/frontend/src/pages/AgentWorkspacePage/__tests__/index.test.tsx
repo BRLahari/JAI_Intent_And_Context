@@ -2153,8 +2153,11 @@ describe("AgentWorkspacePage", () => {
       .getByText("Retry group 1")
       .closest(".rounded");
     expect(groupCard).not.toBeNull();
-    expect(within(groupCard!).getByText("0")).toBeInTheDocument();
-    expect(within(groupCard!).queryByText("events")).not.toBeInTheDocument();
+    const groupCardElement = groupCard as HTMLElement;
+    expect(within(groupCardElement).getByText("0")).toBeInTheDocument();
+    expect(
+      within(groupCardElement).queryByText("events"),
+    ).not.toBeInTheDocument();
     expect(traceConsole).not.toHaveTextContent("NaN");
     expect(traceConsole).not.toHaveTextContent("undefined");
   });

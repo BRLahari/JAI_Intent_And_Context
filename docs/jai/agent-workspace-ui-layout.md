@@ -399,7 +399,7 @@ First prompt promotion is different because no `runId` exists yet. The page prom
 
 #### Step 7 final validation for TraceConsoleBar / run stream on 2026-06-07
 
-This is the current Step 7 final validation record for the TraceConsoleBar and Agent Workspace run-stream area. Older Phase 5, Phase 6, 2026-06-05, and TopBar-specific command blocks in this document are historical context only; do not read them as the final Step 7 verification state. This pass changed documentation only, so failures outside `docs/jai/agent-workspace-ui-layout.md` are classified as repository-wide pre-existing failures unless the failing file/message is in this documentation file or in the TraceConsoleBar / run-stream files changed by this pass.
+This is the current Step 7 final validation record for the TraceConsoleBar and Agent Workspace run-stream area. Older Phase 5, Phase 6, 2026-06-05, and TopBar-specific command blocks in this document are historical context only; do not read them as the final Step 7 verification state. This pass updated Trace Console tests and this documentation; failures outside `docs/jai/agent-workspace-ui-layout.md` and the touched Agent Workspace test files are classified as repository-wide pre-existing failures unless the failing file/message is in this changed scope.
 
 - Focused Agent Workspace and workspace query Jest regression:
 
@@ -407,7 +407,7 @@ This is the current Step 7 final validation record for the TraceConsoleBar and A
 cd src/frontend && npm run test -- src/pages/AgentWorkspacePage/__tests__/trace-console-inspector.test.tsx src/pages/AgentWorkspacePage/__tests__/workspace-layout.test.tsx src/pages/AgentWorkspacePage/__tests__/index.test.tsx src/controllers/API/queries/workspace/__tests__/*.test.ts
 ```
 
-Result: passed, exit status `0`. Jest ran `6` suites and `240` tests: `Test Suites: 6 passed, 6 total`; `Tests: 240 passed, 240 total`; `Snapshots: 0 total`; `Time: 34.688 s`. The shell expanded the workspace query glob to `use-post-create-run.test.ts`, `use-post-run-cancel.test.ts`, and `use-shared-workspace-hooks.test.ts`. npm emitted `Unknown env config "http-proxy"`; this warning did not affect the passing result.
+Result: passed, exit status `0`. Jest ran `6` suites and `242` tests: `Test Suites: 6 passed, 6 total`; `Tests: 242 passed, 242 total`; `Snapshots: 0 total`; `Time: 34.361 s`. The shell expanded the workspace query glob to `use-post-create-run.test.ts`, `use-post-run-cancel.test.ts`, and `use-shared-workspace-hooks.test.ts`. npm emitted `Unknown env config "http-proxy"`; this warning did not affect the passing result.
 
 - Frontend production build:
 
@@ -415,7 +415,7 @@ Result: passed, exit status `0`. Jest ran `6` suites and `240` tests: `Test Suit
 cd src/frontend && npm run build
 ```
 
-Result: passed, exit status `0`. Vite transformed `6559` modules and completed with `✓ built in 1m 43s`. Existing build warnings remained limited to the mixed-unit Tailwind `screens` configuration, static/dynamic import chunking notes for `src/locales/en.json` and `src/controllers/API/index.ts`, and chunks larger than `500 kB` after minification. npm emitted `Unknown env config "http-proxy"`; this warning did not affect the build result.
+Result: passed, exit status `0`. Vite transformed `6559` modules and completed with `✓ built in 1m 49s`. Existing build warnings remained limited to the mixed-unit Tailwind `screens` configuration, static/dynamic import chunking notes for `src/locales/en.json` and `src/controllers/API/index.ts`, and chunks larger than `500 kB` after minification. npm emitted `Unknown env config "http-proxy"`; this warning did not affect the build result.
 
 - Repository-wide frontend lint:
 
@@ -423,15 +423,16 @@ Result: passed, exit status `0`. Vite transformed `6559` modules and completed w
 cd src/frontend && npm run lint
 ```
 
-Result: failed, exit status `1`. This is a repository-wide pre-existing failure, not introduced by this documentation-only Step 7 update. Exact representative failing files/messages from the command output:
+Result: failed, exit status `1`. This is a repository-wide pre-existing failure outside the changed Agent Workspace files. Exact representative failing files/messages from the command output:
 
   - `src/CustomNodes/GenericNode/components/NodeDescription/index.tsx:194:9 lint/a11y/noStaticElementInteractions` — `Static Elements should not be interactive.`
-  - `tests/fixtures.ts:40:11 lint/suspicious/noConsole` — `Don't use console.`
   - `tests/utils/select-anthropic-model.ts:20:7 lint/suspicious/noConsole` — `Don't use console.`
   - `tests/utils/select-gpt-model.ts:20:7 lint/suspicious/noConsole` — `Don't use console.`
   - `tests/utils/upload-file.ts:50:12 lint/correctness/noUnusedVariables` — `This variable error is unused.`
   - `src/CustomNodes/GenericNode/__tests__/restore-dismissed-node.test.tsx:18:35 lint/suspicious/noExplicitAny` — `Unexpected any. Specify a different type.`
   - `src/CustomNodes/GenericNode/components/ListSelectionComponent/index.tsx:9:10 lint/correctness/noUnusedImports` — `Several of these imports are unused.`
+  - `src/CustomNodes/GenericNode/components/NodeOutputParameter/NodeOutputs.tsx:17:12 lint/suspicious/noExplicitAny` — `Unexpected any. Specify a different type.`
+  - `tests/utils/auth-helpers.ts:3:45 lint/suspicious/noExplicitAny` — `Unexpected any. Specify a different type.`
   - Biome summary: `Checked 2124 files in 2s. No fixes applied.`; `Found 1084 errors.`; `Found 179 warnings.`; `Diagnostics not shown: 1243.`
 
 - Repository-wide frontend type check:
@@ -440,7 +441,7 @@ Result: failed, exit status `1`. This is a repository-wide pre-existing failure,
 cd src/frontend && npm run type-check
 ```
 
-Result: failed, exit status `2`. This is a repository-wide pre-existing failure, not introduced by this documentation-only Step 7 update. Exact representative failing files/messages from the command output:
+Result: failed, exit status `2`. This is a repository-wide pre-existing failure after the changed Agent Workspace test type issue was fixed; a follow-up `npx tsc --noEmit --pretty false --project tsconfig.json 2>&1 | rg -n "AgentWorkspacePage|error TS" | sed -n '1,120p'` showed no remaining `AgentWorkspacePage` diagnostics. Exact representative failing files/messages from the command output:
 
   - `src/CustomNodes/GenericNode/__tests__/restore-dismissed-node.test.tsx:292:15 TS2739` — `Type '{ value: string; }' is missing the following properties from type 'InputFieldType': type, required, list, show, readonly`.
   - `src/CustomNodes/GenericNode/components/NodeDialogComponent/index.tsx:256:16 TS2739` — `ParameterRenderComponent` props are missing `showParameter` and `inspectionPanel`.
@@ -456,10 +457,10 @@ Result: failed, exit status `2`. This is a repository-wide pre-existing failure,
 cd src/frontend && npm run test
 ```
 
-Result: failed, exit status `1`. This is a repository-wide pre-existing failure, not introduced by this documentation-only Step 7 update. Exact failing file/message from the command output:
+Result: failed, exit status `1`. This is a repository-wide pre-existing failure outside the changed Agent Workspace files. Exact failing file/message from the command output:
 
   - `src/stores/__tests__/storeStore.test.ts` failed before tests ran with `ReferenceError: Cannot access 'mockCheckHasStore' before initialization` at `src/stores/__tests__/storeStore.test.ts:15:18`, inside the `jest.mock("../../controllers/API", ...)` factory where `checkHasStore: mockCheckHasStore` is referenced.
-  - Jest summary: `Test Suites: 1 failed, 306 passed, 307 total`; `Tests: 4417 passed, 4417 total`; `Snapshots: 0 total`; `Time: 155.631 s`; `Ran all test suites.`
+  - Jest summary: `Test Suites: 1 failed, 306 passed, 307 total`; `Tests: 4419 passed, 4419 total`; `Snapshots: 0 total`; `Time: 159.339 s`; `Ran all test suites.`
 
 ### Trace Console height and overflow strategy
 - Replaced fixed `41/162` assumptions at the main panel level with clearer compact/expanded sizing:

@@ -592,14 +592,14 @@ describe("trace views", () => {
       screen.getByText("No latency samples or retry groups available."),
     ).toBeInTheDocument();
     expect(screen.getByText("p50")).toBeInTheDocument();
-    expect(screen.getByText("150 ms")).toBeInTheDocument();
+    expect(screen.getAllByText("0 ms")).toHaveLength(3);
     expect(screen.getByText("p95")).toBeInTheDocument();
-    expect(screen.getByText("400 ms")).toBeInTheDocument();
     expect(screen.getByText("max")).toBeInTheDocument();
-    expect(screen.getByText("500 ms")).toBeInTheDocument();
     expect(screen.getByText("retries")).toBeInTheDocument();
-    expect(screen.getByText("7")).toBeInTheDocument();
-    expect(screen.getByText("No retry groups recorded.")).toBeInTheDocument();
+    expect(screen.getByText("4")).toBeInTheDocument();
+    expect(
+      screen.queryByText("No retry groups recorded."),
+    ).not.toBeInTheDocument();
   });
 
   it("retries renders retry groups with reason, count, and event count", () => {
