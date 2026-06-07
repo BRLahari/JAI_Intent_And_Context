@@ -94,6 +94,9 @@ type RunMainPanelProps = {
   traceConsoleRun?: AgentWorkspaceRun;
   traceConsoleTab?: TraceTab;
   onTraceConsoleTabChange?: (tab: TraceTab) => void;
+  bottomRawEventsLoading?: boolean;
+  bottomRawEventsError?: Error | string | null;
+  onRetryBottomRawEvents?: () => void;
   traceCollapsed?: boolean;
   onTraceCollapsedChange?: (collapsed: boolean) => void;
   traceHeight?: number;
@@ -164,6 +167,9 @@ export function RunMainPanel({
   traceConsoleRun,
   traceConsoleTab,
   onTraceConsoleTabChange,
+  bottomRawEventsLoading = false,
+  bottomRawEventsError = null,
+  onRetryBottomRawEvents,
   traceCollapsed,
   onTraceCollapsedChange,
   traceHeight = DEFAULT_TRACE_HEIGHT,
@@ -427,6 +433,9 @@ export function RunMainPanel({
           theme={theme}
           activeTab={traceConsoleTab}
           onTraceTabChange={onTraceConsoleTabChange}
+          rawEventsLoading={bottomRawEventsLoading}
+          rawEventsError={bottomRawEventsError}
+          onRetryRawEvents={onRetryBottomRawEvents}
           collapsed={resolvedTraceCollapsed}
           onToggleCollapsed={handleTraceCollapsedChange}
         />

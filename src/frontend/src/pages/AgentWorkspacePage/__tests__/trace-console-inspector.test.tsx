@@ -100,6 +100,55 @@ describe("TraceConsoleBar", () => {
     ).not.toBeInTheDocument();
   });
 
+  it("passes raw events request state only to the raw tab content", async () => {
+    const user = userEvent.setup();
+    const onRetryRawEvents = jest.fn();
+    const { rerender } = render(
+      <TraceConsoleBar
+        run={MOCK_AGENT_WORKSPACE_RUN}
+        theme={workspaceDarkTheme}
+        activeTab="timeline"
+        rawEventsLoading
+        rawEventsError={new Error("Raw events query failed")}
+        onRetryRawEvents={onRetryRawEvents}
+      />,
+    );
+
+    expect(screen.getByText("planner_agent")).toBeInTheDocument();
+    expect(
+      screen.queryByTestId("trace-raw-events-loading"),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByText("Raw events query failed"),
+    ).not.toBeInTheDocument();
+
+    rerender(
+      <TraceConsoleBar
+        run={MOCK_AGENT_WORKSPACE_RUN}
+        theme={workspaceDarkTheme}
+        activeTab="raw"
+        rawEventsLoading
+        onRetryRawEvents={onRetryRawEvents}
+      />,
+    );
+
+    expect(screen.getByTestId("trace-raw-events-loading")).toBeInTheDocument();
+
+    rerender(
+      <TraceConsoleBar
+        run={MOCK_AGENT_WORKSPACE_RUN}
+        theme={workspaceDarkTheme}
+        activeTab="raw"
+        rawEventsError={new Error("Raw events query failed")}
+        onRetryRawEvents={onRetryRawEvents}
+      />,
+    );
+
+    expect(screen.getByText("Raw events query failed")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+    expect(onRetryRawEvents).toHaveBeenCalledTimes(1);
+  });
+
   it("uses fallback tabs when no trace tabs are provided", () => {
     render(
       <TraceConsoleBar
