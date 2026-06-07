@@ -387,7 +387,9 @@ First prompt promotion is different because no `runId` exists yet. The page prom
 - Bottom Guardrails console source priority is:
   1. `/guardrails` query data first.
   2. Run detail guardrail fields only as fallback when `/guardrails` has no summary, check, or event data.
-- `TraceGuardrailsView` must not render fake/static guardrail cards. If neither `/guardrails` nor run detail fallback fields provide displayable guardrail data, it must show the appropriate empty, loading, or error state rather than synthetic cards.
+- `TraceGuardrailsView` must not render fake/static guardrail cards. If neither `/guardrails` nor run detail fallback fields provide displayable guardrail data, it must show `No guardrail checks or events recorded.` rather than synthetic cards.
+- Guardrails console loading, error, and retry states are local to the bottom `TraceConsoleBar` Guardrails tab and must not alter or reuse the main `MainGuardrailsPanel` loading/error state.
+- Guardrails status badges normalize both `warn` and `warning` to warning styling, `failed` to error styling, and `pass` to success styling so checks and events remain visually consistent across backend status spellings.
 
 ### Trace Console height and overflow strategy
 - Replaced fixed `41/162` assumptions at the main panel level with clearer compact/expanded sizing:
@@ -409,8 +411,8 @@ First prompt promotion is different because no `runId` exists yet. The page prom
   - Data source priority is `GET /api/v1/workspace/runs/{run_id}/events`, then `/trace.rawEvents`, then selected run detail `traceEvents`, then chrome run model `traceEvents`; all sources are display-safe sanitized event envelopes, not raw hidden prompts or tool payload dumps.
   - The events endpoint response is accepted with either `events[]` or `items[]`; UI code must normalize both before rendering the Raw events tab.
 - **Guardrails**:
-  - Metric grid made responsive (`2 / 3 / 6` columns at narrow/medium/wide).
-  - Improved metric text hierarchy for labels and values.
+  - Summary cards render Status, Passed, Total, and Warnings/Failures from `run.guardrails`, `run.guardrailChecks`, and `run.guardrailEvents`.
+  - The compact card grid is responsive (`2 / 4` columns at narrow/wide widths) and sits above stacked/two-column Checks and Events sections.
   - Rendering is data-backed with `/guardrails` query data taking precedence over run detail fallback fields; fallback fields are used only when `/guardrails` has no summary, check, or event data.
   - Fake/static guardrail cards are prohibited; absent data must render empty/loading/error states instead of synthetic guardrail content.
 - **Retries / latency**:
