@@ -946,6 +946,18 @@ describe("AgentWorkspacePage", () => {
                 level: "info",
               },
             ],
+            retryGroups: [
+              {
+                id: "trace-retry-api",
+                label: "Trace API retry group",
+                reason: "Trace API retry reason",
+                count: 2,
+                events: [
+                  { id: "retry-event-api-1", message: "retry event 1" },
+                  { id: "retry-event-api-2", message: "retry event 2" },
+                ],
+              },
+            ],
           },
           mockRefetchWorkspaceRunTrace,
         ),
@@ -994,6 +1006,38 @@ describe("AgentWorkspacePage", () => {
                 value: 320,
                 unit: "ms",
                 status: "pass",
+                recordedAt: "12:04",
+              },
+              {
+                id: "ops-retry-count-api",
+                name: "retry_count",
+                value: 7,
+                unit: null,
+                status: "warning",
+                recordedAt: "12:04",
+              },
+              {
+                id: "ops-spike-count-api",
+                name: "spikeCount",
+                value: 5,
+                unit: null,
+                status: "warning",
+                recordedAt: "12:04",
+              },
+              {
+                id: "ops-event-count-api",
+                name: "event_count",
+                value: 42,
+                unit: null,
+                status: "pass",
+                recordedAt: "12:04",
+              },
+              {
+                id: "ops-budget-label-api",
+                name: "budgetUsedLabel",
+                value: "$0.700 / $1.000",
+                unit: null,
+                status: "warning",
                 recordedAt: "12:04",
               },
             ],
@@ -1775,12 +1819,13 @@ describe("AgentWorkspacePage", () => {
     });
   });
 
-  it("keeps overview selected and enables bottom Retries ops and trace queries", async () => {
+  it("keeps overview selected and renders bottom Retries data from ops and trace", async () => {
     render(<AgentWorkspacePage />);
 
     const mainPanel = await bindDefaultSessionToWorkspaceRun();
+    const traceConsole = screen.getByTestId("trace-console-bar");
     fireEvent.click(
-      within(screen.getByTestId("trace-console-bar")).getByRole("button", {
+      within(traceConsole).getByRole("button", {
         name: "Open Retries / latency tab",
       }),
     );
@@ -1804,6 +1849,15 @@ describe("AgentWorkspacePage", () => {
         activeTab: "overview",
         enabled: true,
       });
+      expect(within(traceConsole).getByText("12:04")).toBeInTheDocument();
+      expect(within(traceConsole).getByText("320ms")).toBeInTheDocument();
+      expect(
+        within(traceConsole).getByText("Trace API retry group"),
+      ).toBeInTheDocument();
+      expect(
+        within(traceConsole).getByText("Trace API retry reason"),
+      ).toBeInTheDocument();
+      expect(within(traceConsole).getByText("7")).toBeInTheDocument();
     });
   });
 

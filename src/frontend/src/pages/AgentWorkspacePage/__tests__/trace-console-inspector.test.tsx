@@ -440,10 +440,56 @@ describe("trace views", () => {
     expect(retry).toHaveBeenCalledTimes(1);
   });
 
-  it("retries render cards and empty state", () => {
+  it("retries renders latency samples and aggregate cards", () => {
     render(
       <TraceRetriesView
-        run={{ ...MOCK_AGENT_WORKSPACE_RUN, latencySamples: [] }}
+        run={{
+          ...MOCK_AGENT_WORKSPACE_RUN,
+          latencySamples: [
+            { timestamp: "12:00", p50Ms: 100, p95Ms: 300 },
+            { timestamp: "12:01", p50Ms: 200, p95Ms: 500 },
+          ],
+          metrics: { ...MOCK_AGENT_WORKSPACE_RUN.metrics, retryCount: 7 },
+          trace: { ...MOCK_AGENT_WORKSPACE_RUN.trace, retryGroups: [] },
+        }}
+        theme={workspaceDarkTheme}
+      />,
+    );
+
+    expect(screen.getByText("12:00")).toBeInTheDocument();
+    expect(screen.getByText("300ms")).toBeInTheDocument();
+    expect(screen.getByText("12:01")).toBeInTheDocument();
+    expect(screen.getByText("500ms")).toBeInTheDocument();
+    expect(screen.getByText("p50")).toBeInTheDocument();
+    expect(screen.getByText("150 ms")).toBeInTheDocument();
+    expect(screen.getByText("p95")).toBeInTheDocument();
+    expect(screen.getByText("400 ms")).toBeInTheDocument();
+    expect(screen.getByText("max")).toBeInTheDocument();
+    expect(screen.getByText("500 ms")).toBeInTheDocument();
+    expect(screen.getByText("retries")).toBeInTheDocument();
+    expect(screen.getByText("7")).toBeInTheDocument();
+    expect(screen.getByText("No retry groups recorded.")).toBeInTheDocument();
+  });
+
+  it("retries renders retry groups with reason, count, and event count", () => {
+    render(
+      <TraceRetriesView
+        run={{
+          ...MOCK_AGENT_WORKSPACE_RUN,
+          latencySamples: [],
+          trace: {
+            ...MOCK_AGENT_WORKSPACE_RUN.trace,
+            retryGroups: [
+              {
+                id: "retry-group-api",
+                label: "Tool retry group",
+                reason: "rate limit",
+                count: 3,
+                eventCount: 2,
+              },
+            ],
+          },
+        }}
         theme={workspaceDarkTheme}
       />,
     );
@@ -451,10 +497,29 @@ describe("trace views", () => {
     expect(
       screen.getByText("No latency samples available."),
     ).toBeInTheDocument();
-    expect(screen.getByText("p50")).toBeInTheDocument();
-    expect(screen.getByText("p95")).toBeInTheDocument();
-    expect(screen.getByText("max")).toBeInTheDocument();
-    expect(screen.getByText("retries")).toBeInTheDocument();
+    expect(screen.getByText("Tool retry group")).toBeInTheDocument();
+    expect(screen.getByText("rate limit")).toBeInTheDocument();
+    expect(screen.getByText("count")).toBeInTheDocument();
+    expect(screen.getByText("3")).toBeInTheDocument();
+    expect(screen.getByText("events")).toBeInTheDocument();
+    expect(screen.getByText("2")).toBeInTheDocument();
+  });
+
+  it("retries renders the combined empty state when no latency or retry groups exist", () => {
+    render(
+      <TraceRetriesView
+        run={{
+          ...MOCK_AGENT_WORKSPACE_RUN,
+          latencySamples: [],
+          trace: { ...MOCK_AGENT_WORKSPACE_RUN.trace, retryGroups: [] },
+        }}
+        theme={workspaceDarkTheme}
+      />,
+    );
+
+    expect(
+      screen.getByText("No latency samples or retry groups available."),
+    ).toBeInTheDocument();
   });
 });
 
