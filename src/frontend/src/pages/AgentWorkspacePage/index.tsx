@@ -1665,9 +1665,10 @@ export default function AgentWorkspacePage() {
     ],
   );
 
-  // TODO: finalize the backend run event stream contract for
-  // GET /api/v1/workspace/runs/{run_id}/events/stream, including the SSE event
-  // names and payload schema consumed by reduceWorkspaceRunEvent.
+  // TODO: resolve the run event stream schema drift before treating the docs
+  // as the final stream contract: docs/jai/agent-workspace-ui-layout.md lists
+  // session lifecycle reducer events but its SSE envelope omits session.renamed,
+  // session.deleted, and session.archived from the supported event names.
   const workspaceRunStreamState = useWorkspaceRunEventsStream(
     selectedRunId,
     { onCanonicalEvent: handleWorkspaceRunStreamEvent },
