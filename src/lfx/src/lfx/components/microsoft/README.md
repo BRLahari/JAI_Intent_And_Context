@@ -95,13 +95,13 @@ Live tests must mock Microsoft endpoints with HTTP test doubles; they must not r
 4. Live mode returns an authorization URL that includes a signed state value and requested scopes derived from the operation registry.
 5. The user completes Microsoft consent and Microsoft calls `/api/v1/microsoft/oauth/callback`.
 6. The callback validates `state`, exchanges the OAuth authorization code, applies tenant policy, stores encrypted refresh-token material, records granted scopes/expiry metadata, and marks the connection active.
-7. Status and revoke operations use `/api/v1/microsoft/connections/{connection_id}`. Internal status lookup is available for backend-owned component invocation with connector headers.
+7. Status and revoke operations use `/api/v1/microsoft/connections/{connection_id}`. Internal status lookup is available for backend-owned component invocation with the connector key and `X-Langflow-Microsoft-User-Id`; the asserted user must own the connection.
 
 ## Invoke flow
 
 1. Application components pass `connection_id`, `operation`, sanitized `payload`, and non-secret `context` to `MicrosoftConnectorClient.invoke(...)`.
-2. `MicrosoftConnectorClient` posts the request envelope to `/api/v1/microsoft/invoke` with the internal connector key from process configuration.
-3. The route validates the internal key, merges whitelisted non-secret context headers, validates the request schema, and ensures the connector is enabled.
+2. `MicrosoftConnectorClient` posts the request envelope to `/api/v1/microsoft/invoke` with the internal connector key and asserted user identity header from process configuration.
+3. The route validates the internal key, requires `X-Langflow-Microsoft-User-Id`, merges whitelisted non-secret context headers, validates the request schema, enforces connection ownership for that user, and ensures the connector is enabled.
 4. The invoke service resolves the operation in `operations.py`, validates optional caller guardrails such as application/service/API family/risk level, verifies connection status and required scopes, and enforces confirmation/destructive-operation policy.
 5. If no confirmation is needed, or a valid approved confirmation is supplied, the service selects the adapter by operation service/API family.
 6. Live adapters obtain a short-lived access token through backend token services and execute a fixed internal operation mapping. Mock adapters return deterministic data.
@@ -129,7 +129,7 @@ Audit storage records sanitized connector activity for traceability without leak
 3. Successful adapter responses mark the audit entry as success and merge sanitized result metadata.
 4. Adapter failures mark the audit entry as failure and persist sanitized error metadata.
 5. Public audit queries use `/api/v1/microsoft/audit` and support filters such as connection, operation, application, status, limit, cursor, and offset.
-6. Internal audit queries use `/api/v1/microsoft/internal/audit` and are scoped by asserted internal user headers.
+6. Internal audit queries use `/api/v1/microsoft/internal/audit` and are scoped by the required asserted internal `X-Langflow-Microsoft-User-Id` header.
 
 ## Operation registry
 

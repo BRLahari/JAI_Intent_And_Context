@@ -1,10 +1,11 @@
 from __future__ import annotations
 
+import base64
 import json
 from typing import TYPE_CHECKING, Any
 
 import pytest
-from lfx.components.microsoft.connector_service.security import INTERNAL_API_KEY_HEADER
+from lfx.components.microsoft.connector_service.security import INTERNAL_API_KEY_HEADER, USER_ID_HEADER
 
 if TYPE_CHECKING:
     from httpx import AsyncClient
@@ -24,8 +25,16 @@ def configure_microsoft_connector(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("LANGFLOW_MICROSOFT_CONNECTOR_INTERNAL_API_KEY", INTERNAL_API_KEY)
 
 
-def _internal_headers() -> dict[str, str]:
-    return {INTERNAL_API_KEY_HEADER: INTERNAL_API_KEY}
+def _user_id_from_auth_headers(headers: dict[str, str]) -> str:
+    token = headers["Authorization"].removeprefix("Bearer ")
+    payload_segment = token.split(".", maxsplit=2)[1]
+    padding = "=" * (-len(payload_segment) % 4)
+    payload = json.loads(base64.urlsafe_b64decode(f"{payload_segment}{padding}"))
+    return str(payload["sub"])
+
+
+def _internal_headers(user_id: str) -> dict[str, str]:
+    return {INTERNAL_API_KEY_HEADER: INTERNAL_API_KEY, USER_ID_HEADER: user_id}
 
 
 def _connection_body(scopes: list[str]) -> dict[str, Any]:
@@ -49,6 +58,7 @@ async def test_microsoft_connector_mock_flow_from_connection_to_audit(
     logged_in_headers: dict[str, str],
 ) -> None:
     response_bodies: list[Any] = []
+    internal_headers = _internal_headers(_user_id_from_auth_headers(logged_in_headers))
 
     health_response = await client.get("/api/v1/microsoft/health")
     assert health_response.status_code == 200
@@ -70,7 +80,7 @@ async def test_microsoft_connector_mock_flow_from_connection_to_audit(
 
     read_response = await client.post(
         "/api/v1/microsoft/invoke",
-        headers=_internal_headers(),
+        headers=internal_headers,
         json=_invoke_body(connection_id, READ_OPERATION, {"top": 1}),
     )
     assert read_response.status_code == 200
@@ -83,7 +93,7 @@ async def test_microsoft_connector_mock_flow_from_connection_to_audit(
     send_payload = _send_payload()
     unconfirmed_send_response = await client.post(
         "/api/v1/microsoft/invoke",
-        headers=_internal_headers(),
+        headers=internal_headers,
         json=_invoke_body(connection_id, SEND_OPERATION, send_payload),
     )
     assert unconfirmed_send_response.status_code == 200
@@ -109,7 +119,7 @@ async def test_microsoft_connector_mock_flow_from_connection_to_audit(
     confirmed_send_body["confirmation"] = {"confirmation_id": confirmation_id, "payload_hash": payload_hash}
     confirmed_send_response = await client.post(
         "/api/v1/microsoft/invoke",
-        headers=_internal_headers(),
+        headers=internal_headers,
         json=confirmed_send_body,
     )
     assert confirmed_send_response.status_code == 200
@@ -142,7 +152,7 @@ async def test_microsoft_connector_mock_flow_from_connection_to_audit(
 
     missing_permission_response = await client.post(
         "/api/v1/microsoft/invoke",
-        headers=_internal_headers(),
+        headers=internal_headers,
         json=_invoke_body(limited_create_payload["connection_id"], SEND_OPERATION, send_payload),
     )
     assert missing_permission_response.status_code == 200

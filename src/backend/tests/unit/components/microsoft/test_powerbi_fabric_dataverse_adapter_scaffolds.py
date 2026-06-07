@@ -3,6 +3,7 @@ from __future__ import annotations
 import pytest
 from lfx.components.microsoft._shared.api_family import ApiFamily, ServiceName
 from lfx.components.microsoft._shared.errors import MicrosoftErrorCode
+from lfx.components.microsoft._shared.operation_phase import OperationPhase
 from lfx.components.microsoft._shared.risk import RiskLevel
 from lfx.components.microsoft._shared.schemas import MicrosoftInvokeRequest
 from lfx.components.microsoft.connector_service.adapters.base import MicrosoftAdapterError
@@ -14,6 +15,12 @@ from lfx.components.microsoft.connector_service.registry.operation_spec import O
 _ACCESS_TOKEN = "secret-access-token"  # noqa: S105
 
 
+def _operation_phase(service: ServiceName) -> OperationPhase:
+    if service in {ServiceName.POWERBI, ServiceName.FABRIC}:
+        return OperationPhase.PHASE_2
+    return OperationPhase.PHASE_3
+
+
 def _unmapped_spec(service: ServiceName, api_family: ApiFamily) -> OperationSpec:
     return OperationSpec(
         operation=f"{service.value}.future.operation",
@@ -21,6 +28,7 @@ def _unmapped_spec(service: ServiceName, api_family: ApiFamily) -> OperationSpec
         service=service,
         api_family=api_family,
         risk_level=RiskLevel.READ,
+        phase=_operation_phase(service),
         required_scopes=("Read.All",),
         description="Unmapped test operation.",
     )
