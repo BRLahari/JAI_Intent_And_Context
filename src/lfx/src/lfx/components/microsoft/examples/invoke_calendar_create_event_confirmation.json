@@ -1,0 +1,115 @@
+{
+  "initial_invoke_request": {
+    "operation": "calendar.create_event",
+    "connection_id": "mconn_mock_calendar_write_001",
+    "application": "calendar",
+    "service": "graph",
+    "api_family": "microsoft_graph",
+    "risk_level": "write_high",
+    "required_scopes": [
+      "Calendars.ReadWrite"
+    ],
+    "context": {
+      "user_id": "user_mock_002",
+      "tenant_id": "tenant_mock_common",
+      "workspace_id": "workspace_mock_002",
+      "flow_id": "flow_mock_calendar_create",
+      "session_id": "session_mock_002",
+      "component_id": "component_mock_calendar_create",
+      "tool": "calendar_event_create",
+      "request_id": "request_mock_calendar_create_001",
+      "mock": true,
+      "metadata": {
+        "example": true,
+        "confirmation_expected": true
+      }
+    },
+    "body": {
+      "calendar_id": "primary",
+      "subject": "Mock project kickoff",
+      "start": {
+        "dateTime": "2026-07-01T15:00:00",
+        "timeZone": "UTC"
+      },
+      "end": {
+        "dateTime": "2026-07-01T16:00:00",
+        "timeZone": "UTC"
+      },
+      "attendees": [
+        {
+          "emailAddress": {
+            "address": "attendee@example.invalid",
+            "name": "Mock Attendee"
+          },
+          "type": "required"
+        }
+      ],
+      "body": {
+        "contentType": "text",
+        "content": "Example mock calendar event created by a Langflow Microsoft connector flow."
+      }
+    }
+  },
+  "confirmation_required_response_shape": {
+    "ok": false,
+    "service": "graph",
+    "application": "calendar",
+    "operation": "calendar.create_event",
+    "api_family": "microsoft_graph",
+    "risk_level": "write_high",
+    "data": {},
+    "requires_confirmation": true,
+    "confirmation": {
+      "confirmation_id": "confirmation_mock_calendar_create_001",
+      "status": "pending",
+      "payload_hash": "replace_with_payload_hash_returned_by_initial_invoke",
+      "expires_at": "2026-07-01T15:10:00Z",
+      "approved_at": null,
+      "consumed_at": null,
+      "message": "Approve this calendar event creation before resubmitting the invoke request."
+    },
+    "audit_id": "audit_mock_calendar_create_event_001",
+    "warnings": [],
+    "error": {
+      "code": "CONFIRMATION_REQUIRED",
+      "message": "Microsoft confirmation is required before executing this operation.",
+      "details": {}
+    },
+    "metadata": {
+      "mock": true
+    }
+  },
+  "confirmed_invoke_request": {
+    "operation": "calendar.create_event",
+    "connection_id": "mconn_mock_calendar_write_001",
+    "confirmation": {
+      "confirmation_id": "confirmation_mock_calendar_create_001",
+      "payload_hash": "replace_with_payload_hash_returned_by_initial_invoke"
+    },
+    "body": {
+      "calendar_id": "primary",
+      "subject": "Mock project kickoff",
+      "start": {
+        "dateTime": "2026-07-01T15:00:00",
+        "timeZone": "UTC"
+      },
+      "end": {
+        "dateTime": "2026-07-01T16:00:00",
+        "timeZone": "UTC"
+      },
+      "attendees": [
+        {
+          "emailAddress": {
+            "address": "attendee@example.invalid",
+            "name": "Mock Attendee"
+          },
+          "type": "required"
+        }
+      ],
+      "body": {
+        "contentType": "text",
+        "content": "Example mock calendar event created by a Langflow Microsoft connector flow."
+      }
+    }
+  }
+}

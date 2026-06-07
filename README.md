@@ -83,6 +83,31 @@ Open http://localhost:3000 for the development UI (hot reload enabled).
 
 For more contributor workflows and troubleshooting, see [DEVELOPMENT.md](./DEVELOPMENT.md).
 
+## Microsoft connector confirmations and audit
+
+High-risk Microsoft connector operations require one-time approval before invocation:
+
+1. Create a confirmation with `POST /api/v1/microsoft/confirmations`.
+2. Present the returned sanitized `preview` and `confirmation_id` to the user.
+3. Approve it with `POST /api/v1/microsoft/confirmations/{confirmation_id}/approve`.
+4. Invoke the unchanged high-risk operation with the approved `confirmation_id`.
+
+Confirmations expire after `LANGFLOW_MICROSOFT_CONFIRMATION_TTL_SECONDS` (default: `900` seconds). A
+confirmation is consumed by its approved operation and cannot be reused.
+
+Query sanitized Microsoft connector audit events with filters and pagination:
+
+```http
+GET /api/v1/microsoft/audit?connection_id=...
+GET /api/v1/microsoft/audit?operation=...&status=success
+GET /api/v1/microsoft/audit?application=...&limit=50&offset=0
+```
+
+Audit responses are sanitized and never include tokens or secrets. Confirmation challenges are recorded
+with `status=confirmation_required`; a later confirmed execution produces a separate success or failure
+audit event so the challenge and execution are independently traceable. For request examples and
+confirmation payload details, see the [Microsoft connector component documentation](./src/lfx/src/lfx/components/microsoft/README.md).
+
 ## 📦 Other install options
 
 ### Python CLI install

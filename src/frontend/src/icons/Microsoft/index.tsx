@@ -1,0 +1,1 @@
+export { MicrosoftIcon } from "./Microsoft";

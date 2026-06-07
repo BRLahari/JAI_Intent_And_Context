@@ -63,6 +63,7 @@ import { LMStudioIcon } from "@/icons/LMStudio";
 import { MaritalkIcon } from "@/icons/Maritalk";
 import { Mem0 } from "@/icons/Mem0";
 import { MetaIcon } from "@/icons/Meta";
+import { MicrosoftIcon } from "@/icons/Microsoft";
 import { MidjourneyIcon } from "@/icons/Midjorney";
 import { MilvusIcon } from "@/icons/Milvus";
 import { MongoDBIcon } from "@/icons/MongoDB";
@@ -136,6 +137,7 @@ export const eagerIconsMapping = {
   AWS: AWSIcon,
   AWSInverted: AWSInvertedIcon,
   Azure: AzureIcon,
+  Microsoft: MicrosoftIcon,
   Bing: BingIcon,
   BotMessageSquare: BotMessageSquareIcon,
   BWPython: BWPythonIcon,

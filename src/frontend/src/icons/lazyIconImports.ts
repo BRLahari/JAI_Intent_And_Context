@@ -106,6 +106,10 @@ export const lazyIconsMapping = {
     })),
   Azure: () =>
     import("@/icons/Azure").then((mod) => ({ default: mod.AzureIcon })),
+  Microsoft: () =>
+    import("@/icons/Microsoft").then((mod) => ({
+      default: mod.MicrosoftIcon,
+    })),
   Bing: () => import("@/icons/Bing").then((mod) => ({ default: mod.BingIcon })),
   Bolna: () =>
     import("@/icons/Bolna").then((mod) => ({ default: mod.BolnaIcon })),

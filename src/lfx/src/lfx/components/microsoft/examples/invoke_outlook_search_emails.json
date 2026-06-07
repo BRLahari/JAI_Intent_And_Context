@@ -1,0 +1,64 @@
+{
+  "operation": "outlook.search_emails",
+  "connection_id": "mconn_mock_outlook_read_001",
+  "application": "outlook_mail",
+  "service": "graph",
+  "api_family": "microsoft_graph",
+  "risk_level": "read",
+  "required_scopes": [
+    "Mail.Read"
+  ],
+  "context": {
+    "user_id": "user_mock_001",
+    "tenant_id": "tenant_mock_common",
+    "workspace_id": "workspace_mock_001",
+    "flow_id": "flow_mock_outlook_search",
+    "session_id": "session_mock_001",
+    "component_id": "component_mock_outlook_search",
+    "tool": "outlook_mail_search",
+    "request_id": "request_mock_outlook_search_001",
+    "mock": true,
+    "metadata": {
+      "example": true
+    }
+  },
+  "params": {
+    "folder_id": "inbox",
+    "top": 10,
+    "select": "message_id,subject,from,received_at,body_preview"
+  },
+  "body": {
+    "query": "contains(subject,'Quarterly planning')"
+  },
+  "expected_response_shape": {
+    "ok": true,
+    "service": "graph",
+    "application": "outlook_mail",
+    "operation": "outlook.search_emails",
+    "api_family": "microsoft_graph",
+    "risk_level": "read",
+    "data": {
+      "messages": [
+        {
+          "message_id": "mock-message-001",
+          "subject": "Quarterly planning",
+          "from": {
+            "email": "sender@example.invalid",
+            "name": "Mock Sender"
+          },
+          "received_at": "2026-07-01T14:00:00Z",
+          "body_preview": "Quarterly planning summary..."
+        }
+      ],
+      "next_link": null
+    },
+    "requires_confirmation": false,
+    "confirmation": null,
+    "audit_id": "audit_mock_outlook_search_001",
+    "warnings": [],
+    "error": null,
+    "metadata": {
+      "mock": true
+    }
+  }
+}
