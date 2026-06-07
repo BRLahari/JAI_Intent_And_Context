@@ -580,11 +580,14 @@ Query parameters:
 | Name | Type | Default | Notes |
 | --- | --- | --- | --- |
 | `level` | string | `null` | Optional comma-separated or repeated filter. Matched against the normalized event payload `level`. |
-| `event_type` | string | `null` | Optional comma-separated or repeated filter. |
+| `type` | string | `null` | Optional comma-separated or repeated event type filter. The frontend hook parameter is named `eventType`, but it is serialized on the wire as backend query parameter `type`. |
+| `event_type` | string | `null` | Legacy-compatible spelling for the same event type filter where supported by deployed backends. Prefer `type` for new frontend calls. |
 | `limit` | integer | `100` | Must be between `1` and `100`. |
 | `cursor` | string | `null` | Cursor returned by a previous response. |
 
-The endpoint returns `items` and `nextCursor`. Events are ordered by `createdAt`, `sequence`, and `id`. Event payloads are recursively redacted before serialization; sensitive keys such as tokens, credentials, private prompts, hidden reasoning, and raw tool payloads are replaced with `[REDACTED]`.
+The endpoint response is compatibility-normalized by frontend consumers: clients must accept either `events` or `items` as the event array field, plus `nextCursor` when pagination continues. Current backend responses may expose `items`; newer or adapter-backed responses may expose `events`. Events are ordered by `createdAt`, `sequence`, and `id`. Event payloads are recursively redacted before serialization; sensitive keys such as tokens, credentials, private prompts, hidden reasoning, and raw tool payloads are replaced with `[REDACTED]`.
+
+Repository-level Raw events source priority is: prefer this events endpoint, fall back to trace detail `rawEvents`, and finally fall back to run detail `traceEvents` only when the higher-priority sources are unavailable or empty. All three sources remain sanitized display envelopes and must not be treated as raw hidden prompts, credentials, reasoning, or tool payload dumps.
 
 ### Trace
 
