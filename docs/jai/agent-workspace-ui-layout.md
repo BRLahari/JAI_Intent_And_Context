@@ -230,6 +230,7 @@ Deleting Default Session keeps the stable Default Session row locally in both mo
 - Collapsing the Trace Console disables all console-specific trace, guardrails, and ops queries, even if the last selected bottom-console tab would otherwise need those domains.
 - `traceConsoleRun` is a page-layer bottom-console display model that merges selected-run chrome with the query data needed by the active console view. It is for `TraceConsoleBar` presentation only.
 - `mainPanelData` remains the center-tab data model and must not be replaced by, derived from, or aliased to `traceConsoleRun`.
+- Review validation on 2026-06-07 confirmed the focused Agent Workspace page and workspace query hook tests cover caller-owned query enabling for main tabs, bottom-console tabs, and collapsed-console disabled states.
 
 ### Agent Workspace run stream state ownership
 - `AgentWorkspacePage` is the state owner for workspace run selection and layout state. It owns the active `runId`, the selected sidebar session, `workspaceRunsById`, `activeTab`, `traceConsoleTab`, `traceCollapsed`, sidebar width, inspector width, trace console height, and the stream reducer integration that consumes run SSE events.
