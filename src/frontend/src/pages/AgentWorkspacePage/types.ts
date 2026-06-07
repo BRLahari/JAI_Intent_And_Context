@@ -132,12 +132,21 @@ export type TraceLane = {
   label: string;
 };
 
+export type TraceRetryGroup = {
+  id: string;
+  label: string;
+  reason?: string;
+  count: number;
+  eventCount?: number;
+};
+
 export type TraceState = {
   activeTab: TraceTab;
   tabs: TraceTab[];
   axisLabels: string[];
   lanes: TraceLane[];
   segments: TraceSegment[];
+  retryGroups?: TraceRetryGroup[];
 };
 
 export type GuardrailCheck = {
