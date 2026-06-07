@@ -1169,7 +1169,7 @@ export default function AgentWorkspacePage() {
     error: workspaceRunGuardrailsError,
     refetch: refetchWorkspaceRunGuardrails,
   } = useGetWorkspaceRunGuardrails(
-    { runId: selectedRunId, activeTab },
+    { runId: selectedRunId },
     { enabled: mainGuardrailsEnabled, retry: false },
   );
   const {
@@ -1189,7 +1189,7 @@ export default function AgentWorkspacePage() {
     error: workspaceRunTraceSummaryError,
     refetch: refetchWorkspaceRunTraceSummary,
   } = useGetWorkspaceRunTraceSummary(
-    { runId: selectedRunId, activeTab },
+    { runId: selectedRunId },
     { enabled: mainTraceEnabled, retry: false },
   );
   const {
@@ -1199,7 +1199,7 @@ export default function AgentWorkspacePage() {
     error: workspaceRunTraceError,
     refetch: refetchWorkspaceRunTrace,
   } = useGetWorkspaceRunTrace(
-    { runId: selectedRunId, activeTab },
+    { runId: selectedRunId },
     { enabled: mainTraceEnabled, retry: false },
   );
   const {
@@ -1219,16 +1219,16 @@ export default function AgentWorkspacePage() {
     error: workspaceRunOpsError,
     refetch: refetchWorkspaceRunOps,
   } = useGetWorkspaceRunOps(
-    { runId: selectedRunId, activeTab },
+    { runId: selectedRunId },
     { enabled: mainOpsEnabled, retry: false },
   );
   const { data: consoleWorkspaceRunTraceSummary } =
     useGetWorkspaceRunTraceSummary(
-      { runId: selectedRunId, activeTab },
+      { runId: selectedRunId },
       { enabled: consoleTraceEnabled, retry: false },
     );
   const { data: consoleWorkspaceRunTrace } = useGetWorkspaceRunTrace(
-    { runId: selectedRunId, activeTab },
+    { runId: selectedRunId },
     { enabled: consoleTraceEnabled, retry: false },
   );
   const {
@@ -1264,11 +1264,11 @@ export default function AgentWorkspacePage() {
     error: consoleWorkspaceRunGuardrailsError,
     refetch: refetchConsoleWorkspaceRunGuardrails,
   } = useGetWorkspaceRunGuardrails(
-    { runId: selectedRunId, activeTab },
+    { runId: selectedRunId },
     { enabled: consoleGuardrailsEnabled, retry: false },
   );
   const { data: consoleWorkspaceRunOps } = useGetWorkspaceRunOps(
-    { runId: selectedRunId, activeTab },
+    { runId: selectedRunId },
     { enabled: consoleOpsEnabled, retry: false },
   );
   const requestRef = useRef(0);
