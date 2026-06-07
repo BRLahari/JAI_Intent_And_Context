@@ -1,0 +1,75 @@
+{
+  "initial_invoke_request": {
+    "operation": "powerbi.refresh_dataset",
+    "connection_id": "mconn_mock_powerbi_write_001",
+    "application": "powerbi",
+    "service": "powerbi",
+    "api_family": "powerbi_rest",
+    "risk_level": "write_high",
+    "required_scopes": [
+      "Dataset.ReadWrite.All"
+    ],
+    "context": {
+      "user_id": "user_mock_003",
+      "tenant_id": "tenant_mock_common",
+      "workspace_id": "workspace_mock_003",
+      "flow_id": "flow_mock_powerbi_refresh",
+      "session_id": "session_mock_003",
+      "component_id": "component_mock_powerbi_refresh",
+      "tool": "powerbi_dataset_refresh",
+      "request_id": "request_mock_powerbi_refresh_001",
+      "mock": true,
+      "metadata": {
+        "example": true,
+        "confirmation_expected": true
+      }
+    },
+    "body": {
+      "workspace_id": "workspace-mock-powerbi-001",
+      "dataset_id": "dataset-mock-powerbi-001",
+      "notify_option": "MailOnCompletion"
+    }
+  },
+  "confirmation_required_response_shape": {
+    "ok": false,
+    "service": "powerbi",
+    "application": "powerbi",
+    "operation": "powerbi.refresh_dataset",
+    "api_family": "powerbi_rest",
+    "risk_level": "write_high",
+    "data": {},
+    "requires_confirmation": true,
+    "confirmation": {
+      "confirmation_id": "confirmation_mock_powerbi_refresh_001",
+      "status": "pending",
+      "payload_hash": "replace_with_payload_hash_returned_by_initial_invoke",
+      "expires_at": "2026-07-01T15:10:00Z",
+      "approved_at": null,
+      "consumed_at": null,
+      "message": "Approve this Power BI dataset refresh before resubmitting the invoke request."
+    },
+    "audit_id": "audit_mock_powerbi_refresh_dataset_001",
+    "warnings": [],
+    "error": {
+      "code": "CONFIRMATION_REQUIRED",
+      "message": "Microsoft confirmation is required before executing this operation.",
+      "details": {}
+    },
+    "metadata": {
+      "mock": true
+    }
+  },
+  "confirmed_invoke_request": {
+    "operation": "powerbi.refresh_dataset",
+    "connection_id": "mconn_mock_powerbi_write_001",
+    "confirmation": {
+      "confirmation_id": "confirmation_mock_powerbi_refresh_001",
+      "payload_hash": "replace_with_payload_hash_returned_by_initial_invoke"
+    },
+    "body": {
+      "workspace_id": "workspace-mock-powerbi-001",
+      "dataset_id": "dataset-mock-powerbi-001",
+      "notify_option": "MailOnCompletion"
+    }
+  }
+}

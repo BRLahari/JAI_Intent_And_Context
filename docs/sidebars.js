@@ -442,6 +442,8 @@ module.exports = {
             "Components/bundles-maritalk",
             "Components/bundles-mem0",
             "Components/bundles-milvus",
+            "Components/microsoft-connector-service",
+            "Components/microsoft-bundle-development",
             "Components/bundles-mistralai",
             "Components/bundles-mongodb",
             "Components/bundles-notion",
