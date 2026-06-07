@@ -31,12 +31,14 @@
     }
   },
   "confirmation_required_response_shape": {
+    "ok": false,
+    "service": "powerbi",
+    "application": "powerbi",
     "operation": "powerbi.refresh_dataset",
-    "error": {
-      "code": "CONFIRMATION_REQUIRED",
-      "message": "Microsoft confirmation is required before executing this operation.",
-      "details": {}
-    },
+    "api_family": "powerbi_rest",
+    "risk_level": "write_high",
+    "data": {},
+    "requires_confirmation": true,
     "confirmation": {
       "confirmation_id": "confirmation_mock_powerbi_refresh_001",
       "status": "pending",
@@ -46,8 +48,16 @@
       "consumed_at": null,
       "message": "Approve this Power BI dataset refresh before resubmitting the invoke request."
     },
-    "ok": false,
-    "data": {}
+    "audit_id": "audit_mock_powerbi_refresh_dataset_001",
+    "warnings": [],
+    "error": {
+      "code": "CONFIRMATION_REQUIRED",
+      "message": "Microsoft confirmation is required before executing this operation.",
+      "details": {}
+    },
+    "metadata": {
+      "mock": true
+    }
   },
   "confirmed_invoke_request": {
     "operation": "powerbi.refresh_dataset",
