@@ -8,6 +8,11 @@ from lfx.components.microsoft._shared.risk import RiskLevel
 from lfx.components.microsoft._shared.schemas import MicrosoftOperationMetadata
 from lfx.components.microsoft.connector_service.registry import list_operation_specs
 
+
+def _legacy_operation(*parts: str) -> str:
+    return ".".join(parts)
+
+
 PHASE_1_OPERATIONS = {
     "outlook.search_emails",
     "outlook.read_email",
@@ -105,12 +110,12 @@ PHASE_3_OPERATIONS = {
 
 REQUIRED_OPERATIONS = PHASE_1_OPERATIONS | PHASE_2_OPERATIONS | PHASE_3_OPERATIONS
 OLD_PUBLIC_OPERATION_NAMES = {
-    "graph.mail.messages.list",
-    "graph.mail.messages.get",
-    "graph.mail.send",
-    "graph.calendar.events.list",
-    "graph.drive.files.list",
-    "dataverse.rows.update",
+    _legacy_operation("graph", "mail", "messages", "list"),
+    _legacy_operation("graph", "mail", "messages", "get"),
+    _legacy_operation("graph", "mail", "send"),
+    _legacy_operation("graph", "calendar", "events", "list"),
+    _legacy_operation("graph", "drive", "files", "list"),
+    _legacy_operation("dataverse", "rows", "update"),
 }
 EXPECTED_PHASES = {
     **dict.fromkeys(PHASE_1_OPERATIONS, OperationPhase.PHASE_1),

@@ -10,7 +10,7 @@ from lfx.components.microsoft.connector_service.registry import get_operation_sp
 from pydantic import ValidationError
 
 
-def _standard_request_payload(operation: str = "graph.me.get") -> dict[str, object]:
+def _standard_request_payload(operation: str = "outlook.search_emails") -> dict[str, object]:
     spec = get_operation_spec(operation)
     return {
         "connection_id": "conn-1",
@@ -29,7 +29,7 @@ def test_standard_request_envelope_validates() -> None:
     request = MicrosoftInvokeRequest.model_validate(_standard_request_payload())
 
     assert request.connection_id == "conn-1"
-    assert request.application == "microsoft_graph"
+    assert request.application == "outlook_mail"
     assert request.params == {"select": ["displayName", "mail"]}
     assert request.body == {}
     assert "payload" not in request.model_dump(mode="json")
@@ -64,8 +64,8 @@ def test_standard_response_envelope_outputs_new_contract_fields() -> None:
     response = MicrosoftInvokeResponse(
         ok=True,
         service="graph",
-        application="microsoft_graph",
-        operation="graph.me.get",
+        application="outlook_mail",
+        operation="outlook.search_emails",
         api_family="microsoft_graph",
         risk_level="read",
         data={"id": "user-1"},
@@ -82,7 +82,7 @@ def test_standard_response_envelope_outputs_new_contract_fields() -> None:
 
 def test_response_accepts_legacy_success_result_as_input_only() -> None:
     response = MicrosoftInvokeResponse.model_validate(
-        {"operation": "graph.me.get", "success": True, "result": {"id": "user-1"}}
+        {"operation": "outlook.search_emails", "success": True, "result": {"id": "user-1"}}
     )
     dumped = response.model_dump(mode="json")
 
@@ -99,9 +99,9 @@ def test_application_must_be_snake_case(model: type) -> None:
         payload = _standard_request_payload()
         payload["application"] = "Microsoft Graph"
     elif model is MicrosoftInvokeResponse:
-        payload = {"ok": True, "operation": "graph.me.get", "application": "Microsoft Graph"}
+        payload = {"ok": True, "operation": "outlook.search_emails", "application": "Microsoft Graph"}
     else:
-        spec = get_operation_spec("graph.me.get")
+        spec = get_operation_spec("outlook.search_emails")
         payload = {
             "operation": spec.operation,
             "application": "Microsoft Graph",

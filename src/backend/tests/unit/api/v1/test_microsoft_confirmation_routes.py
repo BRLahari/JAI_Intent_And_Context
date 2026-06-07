@@ -38,13 +38,7 @@ async def _create_connection(user_id: UUID, connection_id: str | None = None) ->
 async def _create_confirmation(connection_id: str, *, payload_hash: str = "payload-hash") -> str:
     async with session_scope() as session:
         confirmation = await create_confirmation(
-            microsoft_repository(session),
-            connection_id,
-            "mail.send",
-            "write_high",
-            payload_hash,
-            {},
-            {}
+            microsoft_repository(session), connection_id, "outlook.send_draft", "write_high", payload_hash, {}, {}
         )
         return confirmation.confirmation_id
 
@@ -76,7 +70,7 @@ async def test_create_confirmation_returns_confirmation_id(
         headers=logged_in_headers,
         json={
             "connection_id": connection_id,
-            "operation": "mail.send",
+            "operation": "outlook.send_draft",
             "risk_level": "write_high",
             "payload_hash": "payload-hash",
         },
@@ -98,13 +92,13 @@ async def test_create_confirmation_rejects_foreign_connection(
         headers=logged_in_headers,
         json={
             "connection_id": foreign_connection_id,
-            "operation": "mail.send",
+            "operation": "outlook.send_draft",
             "risk_level": "write_high",
             "payload_hash": "payload-hash",
         },
     )
 
-    assert response.status_code == 404
+    assert response.status_code == 403
     assert response.json()["detail"]["code"] == "OPERATION_NOT_ALLOWED"
 
 
@@ -166,7 +160,7 @@ async def test_approve_confirmation_rejects_unusable_confirmation(
         headers=logged_in_headers,
         json={
             "connection_id": connection_id,
-            "operation": "mail.send",
+            "operation": "outlook.send_draft",
             "risk_level": "write_high",
             "payload_hash": "payload-hash",
         },

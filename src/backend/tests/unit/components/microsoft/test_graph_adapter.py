@@ -9,6 +9,11 @@ from lfx.components.microsoft.connector_service.adapters.base import MicrosoftAd
 from lfx.components.microsoft.connector_service.adapters.graph import MicrosoftGraphAdapter
 from lfx.components.microsoft.connector_service.registry.operations import get_operation_spec
 
+
+def _legacy_operation(*parts: str) -> str:
+    return ".".join(parts)
+
+
 _ACCESS_TOKEN = "secret-access-token"  # noqa: S105
 _GRAPH_MESSAGES_URL = "https://graph.microsoft.com/v1.0/me/messages"
 
@@ -59,10 +64,10 @@ async def test_graph_adapter_uses_application_operation_authorization_and_ignore
 @respx.mock
 async def test_old_graph_public_operation_names_are_not_accepted() -> None:
     with pytest.raises(MicrosoftConnectorError) as exc_info:
-        get_operation_spec(".".join(("graph", "mail", "messages", "list")))
+        get_operation_spec(_legacy_operation("graph", "mail", "messages", "list"))
 
     assert exc_info.value.code == MicrosoftErrorCode.OPERATION_NOT_IMPLEMENTED.value
-    assert exc_info.value.details == {"operation": ".".join(("graph", "mail", "messages", "list"))}
+    assert exc_info.value.details == {"operation": _legacy_operation("graph", "mail", "messages", "list")}
     assert not respx.calls
 
 

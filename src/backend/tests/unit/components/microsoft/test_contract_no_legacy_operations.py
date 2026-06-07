@@ -4,10 +4,15 @@ import re
 
 from lfx.components.microsoft.connector_service.registry import list_operation_specs
 
+
+def _legacy_operation(*parts: str) -> str:
+    return ".".join(parts)
+
+
 LEGACY_OPERATION_NAMES = {
-    ".".join(("graph", "mail", "messages", "list")),
-    ".".join(("graph", "mail", "send")),
-    ".".join(("dataverse", "rows", "update")),
+    _legacy_operation("graph", "mail", "messages", "list"),
+    _legacy_operation("graph", "mail", "send"),
+    _legacy_operation("dataverse", "rows", "update"),
 }
 LEGACY_PREFIXES = ("graph.", "dataverse.rows.")
 SECRET_FIELD_NAMES = {
