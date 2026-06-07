@@ -383,6 +383,11 @@ First prompt promotion is different because no `runId` exists yet. The page prom
 - `TraceConsoleBar` receives trace content plus its selected `traceConsoleTab` and `traceCollapsed` values from page-owned run/layout state and run-scoped trace queries. Stream events feed it indirectly through the reducer's `trace.event.created` handling and trace query invalidation/refetch; the bar does not subscribe to SSE, own stream parsing, or own the canonical page-level Trace Console tab/collapse state itself.
 - Collapse, console-tab selection, and resize are UI concerns, not stream data concerns. Stream-fed trace updates must preserve the current `traceConsoleTab`, collapsed/expanded state, and persisted trace height so new trace rows can arrive without changing the user's console layout.
 - The bottom console remains a collapsible debugging drawer for timeline/raw/guardrail/retry views. It is not the primary center-panel Trace tab; bottom console tab clicks and stream updates should not move focus, change the page's controlled main tab, or change the `RunInspectorPanel` active tab.
+- The bottom Guardrails console is data-backed. `TraceGuardrailsView` must render guardrail summary, checks, and events from run-scoped data instead of placeholder content.
+- Bottom Guardrails console source priority is:
+  1. `/guardrails` query data first.
+  2. Run detail guardrail fields only as fallback when `/guardrails` has no summary, check, or event data.
+- `TraceGuardrailsView` must not render fake/static guardrail cards. If neither `/guardrails` nor run detail fallback fields provide displayable guardrail data, it must show the appropriate empty, loading, or error state rather than synthetic cards.
 
 ### Trace Console height and overflow strategy
 - Replaced fixed `41/162` assumptions at the main panel level with clearer compact/expanded sizing:
@@ -406,6 +411,8 @@ First prompt promotion is different because no `runId` exists yet. The page prom
 - **Guardrails**:
   - Metric grid made responsive (`2 / 3 / 6` columns at narrow/medium/wide).
   - Improved metric text hierarchy for labels and values.
+  - Rendering is data-backed with `/guardrails` query data taking precedence over run detail fallback fields; fallback fields are used only when `/guardrails` has no summary, check, or event data.
+  - Fake/static guardrail cards are prohibited; absent data must render empty/loading/error states instead of synthetic guardrail content.
 - **Retries / latency**:
   - Refined bar row spacing and timestamp/value alignment.
   - Preserved metric cards (`p50/p95/max/retries`).
@@ -423,7 +430,10 @@ First prompt promotion is different because no `runId` exists yet. The page prom
   - `TraceConsoleBar` collapsed/expanded behavior and fallback tabs.
   - `TraceTimeline` lane and axis rendering checks.
   - `TraceRawEvents` table/header/status mapping visibility checks.
-  - `TraceGuardrailsView` card rendering.
+  - `TraceGuardrailsView` data-backed summary rendering.
+  - `TraceGuardrailsView` data-backed checks rendering.
+  - `TraceGuardrailsView` data-backed events rendering.
+  - `TraceGuardrailsView` empty, loading, and error states.
   - `TraceRetriesView` metrics and empty-state handling.
   - `RunInspectorPanel` overview rendering, tab switching callback, and compact `ToolChoiceCard` rendering.
 
