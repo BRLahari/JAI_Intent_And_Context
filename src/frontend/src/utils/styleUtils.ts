@@ -400,6 +400,7 @@ export const SIDEBAR_BUNDLES = [
   { display_name: "arXiv", name: "arxiv", icon: "arXiv" },
   { display_name: "AssemblyAI", name: "assemblyai", icon: "AssemblyAI" },
   { display_name: "Azure", name: "azure", icon: "Azure" },
+  { display_name: "Microsoft", name: "microsoft", icon: "Microsoft" },
   { display_name: "Baidu", name: "baidu", icon: "BaiduQianfan" },
   { display_name: "Bing", name: "bing", icon: "Bing" },
   { display_name: "Cassandra", name: "cassandra", icon: "Cassandra" },
