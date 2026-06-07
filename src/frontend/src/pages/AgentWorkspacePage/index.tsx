@@ -40,7 +40,6 @@ import {
   type WorkspaceRunDetail,
   type WorkspaceRunEventItem,
   type WorkspaceRunMessageListResponse,
-  type WorkspaceRunMessageRead,
   type WorkspaceRunStatus,
   type WorkspaceRunSummary,
   type WorkspaceSessionListItem,
@@ -79,6 +78,7 @@ import {
 } from "./hooks/useResizablePanel";
 import { useWorkspacePromptComposer } from "./hooks/useWorkspacePromptComposer";
 import { useWorkspaceRunEventsStream } from "./hooks/useWorkspaceRunEventsStream";
+import { reduceWorkspaceConversationStreamEvent } from "./hooks/workspaceConversationStreamReducer";
 import {
   applyWorkspaceRunEventReduction,
   reduceWorkspaceRunEvent,
@@ -1417,42 +1417,29 @@ export default function AgentWorkspacePage() {
     sharedPersistenceMode,
   ]);
 
-  const appendWorkspaceRunMessageFromStream = useCallback(
-    (runId: string, message: WorkspaceRunMessageRead) => {
+  const applyWorkspaceConversationStreamEventToCache = useCallback(
+    (runId: string, event: Parameters<typeof reduceWorkspaceRunEvent>[0]) => {
+      const metadataReduction = reduceWorkspaceConversationStreamEvent(
+        undefined,
+        event,
+      );
+      let streamStatus = metadataReduction.status;
+      let streamError = metadataReduction.error;
+
       queryClient.setQueriesData<WorkspaceRunMessageListResponse>(
         { queryKey: ["useGetWorkspaceRunMessages", runId] },
         (currentMessages) => {
-          if (!currentMessages) {
-            return currentMessages;
-          }
-
-          if (currentMessages.items.some((item) => item.id === message.id)) {
-            return {
-              ...currentMessages,
-              items: currentMessages.items.map((item) => {
-                if (item.id !== message.id) {
-                  return item;
-                }
-
-                if (message.sessionMetadata?.streamState === "delta") {
-                  return {
-                    ...item,
-                    ...message,
-                    text: `${item.text}${message.text}`,
-                  };
-                }
-
-                return { ...item, ...message };
-              }),
-            };
-          }
-
-          return {
-            ...currentMessages,
-            items: [...currentMessages.items, message],
-          };
+          const reduction = reduceWorkspaceConversationStreamEvent(
+            currentMessages,
+            event,
+          );
+          streamStatus = reduction.status;
+          streamError = reduction.error;
+          return reduction.messages ?? currentMessages;
         },
       );
+
+      return { status: streamStatus, error: streamError };
     },
     [queryClient],
   );
@@ -1526,8 +1513,29 @@ export default function AgentWorkspacePage() {
         );
       }
 
-      if (eventRunId && reduction.message) {
-        appendWorkspaceRunMessageFromStream(eventRunId, reduction.message);
+      if (eventRunId) {
+        const conversationReduction =
+          applyWorkspaceConversationStreamEventToCache(eventRunId, event);
+
+        if (conversationReduction.status && !reduction.status) {
+          setWorkspaceRunsById((currentRuns) =>
+            applyWorkspaceRunEventReduction(
+              currentRuns,
+              {
+                ...reduction,
+                status: conversationReduction.status,
+              },
+              (runId) => buildWorkspaceRunShell(runId, selectedSession),
+            ),
+          );
+        }
+
+        if (conversationReduction.error) {
+          setErrorData({
+            title: "Workspace run stream error",
+            list: [conversationReduction.error],
+          });
+        }
       }
 
       if (reduction.session) {
@@ -1616,7 +1624,7 @@ export default function AgentWorkspacePage() {
       }
     },
     [
-      appendWorkspaceRunMessageFromStream,
+      applyWorkspaceConversationStreamEventToCache,
       queryClient,
       reconcileWorkspaceSessionFromStream,
       refetchWorkspaceRunDetail,

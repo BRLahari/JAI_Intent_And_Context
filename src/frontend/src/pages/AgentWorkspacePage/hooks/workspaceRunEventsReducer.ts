@@ -17,6 +17,7 @@ export const WORKSPACE_RUN_EVENT_TYPES = [
   "message.created",
   "message.delta",
   "message.completed",
+  "workspace.error",
   "session.promoted",
   "session.renamed",
   "session.deleted",
