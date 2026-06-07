@@ -64,7 +64,11 @@ jest.mock("@/controllers/API/services/request-processor", () => ({
 import { useDeleteSharedWorkspaceSession } from "../use-delete-shared-session";
 import { useGetWorkspaceEvidenceScopes } from "../use-get-evidence-scopes";
 import { useGetWorkspaceRunExport } from "../use-get-run-export";
+import { useGetWorkspaceRunGuardrails } from "../use-get-run-guardrails";
 import { useGetWorkspaceRunMessages } from "../use-get-run-messages";
+import { useGetWorkspaceRunOps } from "../use-get-run-ops";
+import { useGetWorkspaceRunTrace } from "../use-get-run-trace";
+import { useGetWorkspaceRunTraceSummary } from "../use-get-run-trace-summary";
 import { useGetWorkspaceRunTopBar } from "../use-get-run-topbar";
 import { useGetSharedWorkspaceSessions } from "../use-get-shared-sessions";
 import { usePatchRenameSharedWorkspaceSession } from "../use-patch-rename-shared-session";
@@ -282,6 +286,101 @@ describe("shared workspace hooks", () => {
       }),
     );
     expect(mockApiGet).not.toHaveBeenCalled();
+  });
+
+  describe("workspace run detail tab hooks", () => {
+    const hooks = [
+      {
+        hook: useGetWorkspaceRunTrace,
+        key: "useGetWorkspaceRunTrace",
+        endpoint: "/api/v1/workspace/runs/run-1/trace",
+      },
+      {
+        hook: useGetWorkspaceRunTraceSummary,
+        key: "useGetWorkspaceRunTraceSummary",
+        endpoint: "/api/v1/workspace/runs/run-1/trace/summary",
+      },
+      {
+        hook: useGetWorkspaceRunGuardrails,
+        key: "useGetWorkspaceRunGuardrails",
+        endpoint: "/api/v1/workspace/runs/run-1/guardrails",
+      },
+      {
+        hook: useGetWorkspaceRunOps,
+        key: "useGetWorkspaceRunOps",
+        endpoint: "/api/v1/workspace/runs/run-1/ops",
+      },
+    ] as const;
+
+    it.each(hooks)(
+      "keeps $key disabled and does not request when options disable it",
+      ({ hook, key }) => {
+        hook({ runId: "run-1", activeTab: "overview" }, { enabled: false });
+
+        expect(mockQuery).toHaveBeenLastCalledWith(
+          [key, "run-1"],
+          expect.any(Function),
+          expect.objectContaining({
+            enabled: false,
+            refetchOnWindowFocus: false,
+          }),
+        );
+        expect(mockApiGet).not.toHaveBeenCalled();
+      },
+    );
+
+    it.each(hooks)(
+      "requests $key when enabled with a run id on the overview tab",
+      async ({ hook, key, endpoint }) => {
+        mockApiGet.mockResolvedValue({ data: {} });
+
+        const query = hook(
+          { runId: "run-1", activeTab: "overview" },
+          { enabled: true },
+        );
+        await query.refetch();
+
+        expect(mockQuery).toHaveBeenLastCalledWith(
+          [key, "run-1"],
+          expect.any(Function),
+          expect.objectContaining({
+            enabled: true,
+            refetchOnWindowFocus: false,
+          }),
+        );
+        expect(mockApiGet).toHaveBeenCalledWith(endpoint);
+      },
+    );
+
+    it.each(hooks)(
+      "keeps $key disabled and does not request without a run id",
+      ({ hook, key }) => {
+        hook({ runId: undefined, activeTab: "overview" }, { enabled: true });
+
+        expect(mockQuery).toHaveBeenLastCalledWith(
+          [key, undefined],
+          expect.any(Function),
+          expect.objectContaining({
+            enabled: false,
+            refetchOnWindowFocus: false,
+          }),
+        );
+        expect(mockApiGet).not.toHaveBeenCalled();
+      },
+    );
+
+    it.each(hooks)("keeps the $key query key unchanged", ({ hook, key }) => {
+      hook({ runId: "run-1", activeTab: "overview" });
+
+      expect(mockQuery).toHaveBeenLastCalledWith(
+        [key, "run-1"],
+        expect.any(Function),
+        expect.objectContaining({
+          enabled: true,
+          refetchOnWindowFocus: false,
+        }),
+      );
+    });
   });
 
   it("does not allow query options to enable TopBar summary without a run id", () => {
