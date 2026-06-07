@@ -1158,8 +1158,12 @@ describe("AgentWorkspacePage", () => {
     await findSessionButton("Persisted run A");
     fireEvent.click(await findSessionButton("Persisted run B"));
 
-    expect(await screen.findByText("Persisted run B")).toBeInTheDocument();
-    expect(screen.queryByText("Late stale TopBar title")).not.toBeInTheDocument();
+    expect(
+      (await screen.findAllByText("Persisted run B")).length,
+    ).toBeGreaterThan(0);
+    expect(
+      screen.queryByText("Late stale TopBar title"),
+    ).not.toBeInTheDocument();
     expect(getSessionButton("Persisted run B")).toHaveAttribute(
       "aria-current",
       "true",

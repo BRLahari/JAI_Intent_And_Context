@@ -306,7 +306,7 @@ async def _create_topbar_fixture_run(db: AsyncSession, *, flow: Flow, user: User
         ),
     ]
     approval_records = [
-        WorkspaceApprovalRequest(run_id=run.id, title="Pending approval", status="PENDING"),
+        WorkspaceApprovalRequest(run_id=run.id, title="Pending approval", status="pending"),
         WorkspaceApprovalRequest(run_id=run.id, title="Resolved approval", status="APPROVED", resolved_at=now),
     ]
     event_records = [
@@ -367,6 +367,20 @@ async def _create_topbar_fixture_run(db: AsyncSession, *, flow: Flow, user: User
             unit="USD",
             recorded_at=now + timedelta(seconds=30),
         ),
+        WorkspaceOpsMetric(
+            id=UUID("00000000-0000-0000-0000-000000000040"),
+            run_id=run.id,
+            name="event_count",
+            value=500,
+            recorded_at=now + timedelta(seconds=15),
+        ),
+        WorkspaceOpsMetric(
+            id=UUID("00000000-0000-0000-0000-000000000041"),
+            run_id=run.id,
+            name="total_events",
+            value=777,
+            recorded_at=now + timedelta(seconds=40),
+        ),
     ]
     db.add(run)
     db.add_all([*stage_records, *approval_records, *event_records, *metric_records])
@@ -404,8 +418,9 @@ async def test_get_run_topbar_returns_payload_free_owned_run_summary(db: AsyncSe
     assert response.notification_summary.warning_count == 1
     assert response.notification_summary.error_count == 1
     assert response.notification_summary.attention_count == 3
-    assert response.metrics_text.events == "5"
-    assert response.display.metrics_text["events"] == "5"
+    assert response.display.unread_notifications_count == 3
+    assert response.metrics_text.events == "777"
+    assert response.display.metrics_text["events"] == "777"
     assert response.metrics_text.step == "1/3"
     assert response.metrics_text.elapsed == "1m 15s"
     assert response.metrics_text.p95 == "222 ms"
