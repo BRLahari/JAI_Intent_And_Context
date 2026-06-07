@@ -26,7 +26,7 @@ The owner/private backend routes documented below exist and remain supported, bu
 
 ## Implemented route inventory
 
-All currently implemented routes are listed below. Detailed Phase 4–6 behavior remains documented in the later sections.
+All currently implemented routes are listed below. Detailed Phase 4–6 behavior remains documented in the later sections. The `GET /api/v1/workspace/runs/{run_id}/topbar` endpoint is the lightweight refresh contract for the always-visible `WorkspaceTopBar`: it returns only safe summary fields needed to refresh the persistent run chrome after stream, approval, metric, stage, or notification changes, and it does **not** replace `GET /api/v1/workspace/runs/{run_id}` for full run detail. See [Backend API - Get Workspace Run TopBar Summary](./agent-workspace-backend-run-topbar.md) for the complete contract.
 
 | Method | Route | Purpose |
 | --- | --- | --- |
@@ -43,7 +43,7 @@ All currently implemented routes are listed below. Detailed Phase 4–6 behavior
 | `POST` | `/api/v1/workspace/runs/{run_id}/branch` | Create a child run from an owned source run. |
 | `PATCH` | `/api/v1/workspace/runs/{run_id}` | Update safe mutable fields on an owned run. |
 | `GET` | `/api/v1/workspace/runs/{run_id}` | Return frontend-ready run detail. |
-| `GET` | `/api/v1/workspace/runs/{run_id}/topbar` | Return the payload-free run TopBar summary. |
+| `GET` | `/api/v1/workspace/runs/{run_id}/topbar` | Return the payload-free run TopBar summary for the always-visible `WorkspaceTopBar`; [details](./agent-workspace-backend-run-topbar.md). |
 | `GET` | `/api/v1/workspace/runs/{run_id}/export` | Export a sanitized run as JSON or Markdown. |
 | `GET` | `/api/v1/workspace/runs/{run_id}/memory` | Return the sanitized memory ledger. |
 | `GET` | `/api/v1/workspace/runs/{run_id}/memory/export` | Export the sanitized memory ledger. |
