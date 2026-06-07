@@ -24,6 +24,36 @@ refresh tokens, authorization codes, client secrets, encrypted token values, con
 bearer headers in components, docs, saved flows, logs, fixtures, or tests.
 :::
 
+## Application folder ownership
+
+Shared contract, service, and client code may remain in `_shared`, `connector_service`, and `connector_client`.
+Application component code must live in the corresponding application directory under
+`src/lfx/src/lfx/components/microsoft/`. Each application's Component classes, tool schemas, operation wrappers, mock
+fixtures, README, and unit test helpers must be kept in that directory or in the corresponding test mirror. Do not
+scatter application-specific code in the Microsoft component root directory.
+
+Application components may only call the Microsoft Graph Connector Service through `MicrosoftConnectorClient`. They
+must not directly handle OAuth, refresh tokens, client secrets, or direct Microsoft API calls.
+
+| Application directory | `application` value |
+| --- | --- |
+| `graph_connection` | `graph_connection` |
+| `outlook_mail` | `outlook_mail` |
+| `calendar` | `calendar` |
+| `sharepoint` | `sharepoint` |
+| `teams` | `teams` |
+| `excel` | `excel` |
+| `todo` | `todo` |
+| `onedrive` | `onedrive` |
+| `planner` | `planner` |
+| `onenote` | `onenote` |
+| `bookings` | `bookings` |
+| `powerbi` | `powerbi` |
+| `fabric` | `fabric` |
+| `dataverse` | `dataverse` |
+| `dynamics` | `dynamics` |
+| `e2e_testing` | `e2e_testing` |
+
 ## Add a Langflow Tool from a Microsoft application component
 
 Every Microsoft application component should expose a Langflow Tool by mapping user-visible component inputs to one
