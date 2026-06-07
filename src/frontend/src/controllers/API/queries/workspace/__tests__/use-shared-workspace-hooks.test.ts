@@ -304,6 +304,9 @@ describe("shared workspace hooks", () => {
       sessionId: "session-1",
       title: "Default Session",
       initialMessage: "Start run",
+      files: ["file-1"],
+      evidenceScopeId: "123e4567-e89b-12d3-a456-426614174000",
+      agentName: "finance_sql_agent",
     });
 
     expect(mockApiPost).toHaveBeenCalledWith(
@@ -312,6 +315,9 @@ describe("shared workspace hooks", () => {
         sessionId: "session-1",
         title: "Default Session",
         initialMessage: "Start run",
+        files: ["file-1"],
+        evidenceScopeId: "123e4567-e89b-12d3-a456-426614174000",
+        agentName: "finance_sql_agent",
       },
       expect.objectContaining({ signal: undefined }),
     );

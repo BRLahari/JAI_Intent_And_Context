@@ -16,6 +16,9 @@ export interface WorkspaceCreateRunRequest {
   title: string;
   sessionId?: string;
   initialMessage?: string;
+  files?: string[];
+  evidenceScopeId?: string;
+  agentName?: string;
   signal?: AbortSignal;
 }
 

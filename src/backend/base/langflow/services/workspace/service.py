@@ -859,12 +859,14 @@ class WorkspaceRunService:
         run: WorkspaceRun,
         current_user: User,
         evidence_scope_id: UUID | None = None,
+        agent_name: str | None = None,
     ) -> dict[str, str]:
         """Build workspace-safe metadata linking the message to trusted server-side context."""
         return {
             "workspace_run_id": str(run.id),
             "user_id": str(current_user.id),
             **({"evidence_scope_id": str(evidence_scope_id)} if evidence_scope_id else {}),
+            **({"agent_name": agent_name} if agent_name else {}),
         }
 
     @staticmethod
@@ -875,6 +877,7 @@ class WorkspaceRunService:
         text: str,
         files: list[str] | None = None,
         evidence_scope_id: UUID | None = None,
+        agent_name: str | None = None,
     ) -> MessageTable:
         """Build a MessageTable row using the workspace message persistence contract."""
         if not run.session_id:
@@ -892,6 +895,7 @@ class WorkspaceRunService:
                 run=run,
                 current_user=current_user,
                 evidence_scope_id=evidence_scope_id,
+                agent_name=agent_name,
             ),
         )
 
@@ -902,12 +906,18 @@ class WorkspaceRunService:
         flow_id: UUID,
         run: WorkspaceRun,
         initial_message: str,
+        files: list[str] | None = None,
+        evidence_scope_id: UUID | None = None,
+        agent_name: str | None = None,
     ) -> MessageTable:
         """Persist and return a refreshed initial workspace message."""
         message = WorkspaceRunService._build_workspace_message(
             current_user=current_user,
             run=run,
             text=initial_message,
+            files=files,
+            evidence_scope_id=evidence_scope_id,
+            agent_name=agent_name,
         )
         message.flow_id = flow_id
         await aadd_messagetables([message], session)
@@ -1345,16 +1355,28 @@ class WorkspaceRunService:
 
         if payload.initial_message:
             initial_message = await WorkspaceRunService._create_initial_message(
-                session, current_user, flow_id, run, payload.initial_message
+                session,
+                current_user,
+                flow_id,
+                run,
+                payload.initial_message,
+                files=payload.files,
+                evidence_scope_id=payload.evidence_scope_id,
+                agent_name=payload.agent_name,
             )
-            initial_message_payload = WorkspaceRunMessageCreate(text=payload.initial_message)
+            initial_message_payload = WorkspaceRunMessageCreate(
+                text=payload.initial_message,
+                files=payload.files,
+                evidence_scope_id=payload.evidence_scope_id,
+                agent_name=payload.agent_name,
+            )
             session.add(
                 WorkspaceRunEvent(
                     run_id=run.id,
                     sequence=await WorkspaceRunService._next_event_sequence(session, run.id),
                     event_type="message.created",
                     actor="user",
-                    summary=f"Initial user message accepted ({len(payload.initial_message)} chars, 0 files)",
+                    summary=f"Initial user message accepted ({len(payload.initial_message)} chars, {len(payload.files)} files)",
                     payload_json=WorkspaceRunService._build_message_created_event_payload(
                         message=initial_message,
                         run=run,
@@ -3200,6 +3222,7 @@ class WorkspaceRunService:
                 "workspace_run_id": str(run.id),
                 "files_count": len(payload.files),
                 "evidence_scope_id": str(payload.evidence_scope_id) if payload.evidence_scope_id else None,
+                "agent_name": payload.agent_name,
                 "text_length": len(payload.text),
             }
         )
@@ -3233,6 +3256,7 @@ class WorkspaceRunService:
             text=payload.text,
             files=payload.files,
             evidence_scope_id=payload.evidence_scope_id,
+            agent_name=payload.agent_name,
         )
 
         previous_status = run.status

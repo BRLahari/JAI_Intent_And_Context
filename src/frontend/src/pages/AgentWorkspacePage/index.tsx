@@ -2330,14 +2330,16 @@ export default function AgentWorkspacePage() {
       try {
         // The first prompt is sent with create-run so backend persistence can bind
         // the local shell and initial message to the same workspace_run.
-        // TODO: expand the shared create-run schema to accept files,
-        // evidenceScopeId, and agentName so first-run prompts match the follow-up
-        // POST /api/v1/workspace/runs/{run_id}/messages payload.
         const response = await createSharedWorkspaceRun({
           sourceFlowId: id,
           sessionId: promotingSession.id,
           title: promotingSession.title,
           initialMessage: trimmedPrompt,
+          files: payload.files,
+          ...(payload.evidenceScopeId
+            ? { evidenceScopeId: payload.evidenceScopeId }
+            : {}),
+          agentName: payload.agentName,
           signal: abortController.signal,
         });
 

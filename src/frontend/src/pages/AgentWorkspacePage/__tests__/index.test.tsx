@@ -3476,15 +3476,17 @@ describe("AgentWorkspacePage", () => {
           sessionId: "local-workspace-session-generated-client-id",
           title: "Renamed local session",
           initialMessage: "Start workspace run",
+          files: [],
+          agentName: "Public Flow",
           signal: expect.any(AbortSignal),
         }),
       );
     });
 
     const createRunPayload = mockCreateSharedWorkspaceRun.mock.calls[0][0];
-    expect(createRunPayload).not.toHaveProperty("files");
+    expect(createRunPayload.files).toEqual([]);
     expect(createRunPayload).not.toHaveProperty("evidenceScopeId");
-    expect(createRunPayload).not.toHaveProperty("agentName");
+    expect(createRunPayload.agentName).toBe("Public Flow");
 
     await waitFor(() => {
       expect(selectedLocalSession).toHaveAttribute(
