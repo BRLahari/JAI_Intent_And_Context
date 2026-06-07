@@ -14,6 +14,12 @@ LEGACY_OPERATION_NAMES = (
 
 LEGACY_ROOT_FIELD_NAMES = ("payload", "success", "result")
 
+OUTLOOK_PUBLIC_RESPONSE_RAW_FIELD_TOKENS = (
+    "receivedDateTime",
+    "webLink",
+    "emailAddress",
+)
+
 MICROSOFT_DOC_PATHS = (
     Path("src/lfx/src/lfx/components/microsoft/README.md"),
     Path("src/lfx/src/lfx/components/microsoft/examples"),
@@ -81,4 +87,17 @@ def test_microsoft_docs_examples_and_readme_do_not_use_legacy_root_fields() -> N
                     continue
                 assert _is_legacy_exception(path, line), (
                     f"Legacy Microsoft root field {field_name!r} found in {_relative(path)}:{line_number}"
+                )
+
+
+def test_outlook_public_response_examples_do_not_use_raw_graph_message_fields() -> None:
+    for path in _iter_contract_files():
+        text = path.read_text(encoding="utf-8")
+        if "outlook.search_emails" not in text:
+            continue
+        for line_number, line in enumerate(text.splitlines(), start=1):
+            for token in OUTLOOK_PUBLIC_RESPONSE_RAW_FIELD_TOKENS:
+                assert token not in line, (
+                    f"Raw Outlook Graph response field {token!r} found in {_relative(path)}:{line_number}; "
+                    "public Outlook examples must use application-level message fields"
                 )

@@ -40,7 +40,7 @@ Internal calls use `X-Langflow-Microsoft-Connector-Key` and user-scoped internal
   "params": {
     "folder_id": "inbox",
     "top": 10,
-    "select": "id,subject,from,receivedDateTime,webLink"
+    "select": "message_id,subject,from,received_at,body_preview"
   },
   "body": {
     "query": "contains(subject,'Quarterly planning')"
@@ -78,16 +78,14 @@ Use `params` for query-style controls and `body` for operation input documents. 
   "data": {
     "messages": [
       {
-        "id": "message_mock_001",
+        "message_id": "mock-message-001",
         "subject": "Quarterly planning",
         "from": {
-          "emailAddress": {
-            "address": "sender@example.invalid",
-            "name": "Mock Sender"
-          }
+          "email": "sender@example.invalid",
+          "name": "Mock Sender"
         },
-        "receivedDateTime": "2026-07-01T14:00:00Z",
-        "webLink": "https://example.invalid/messages/message_mock_001"
+        "received_at": "2026-07-01T14:00:00Z",
+        "body_preview": "Quarterly planning summary..."
       }
     ],
     "next_link": null

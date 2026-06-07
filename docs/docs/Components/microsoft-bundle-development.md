@@ -182,7 +182,17 @@ async def test_outlook_search_emails_mock_client_returns_normalized_data():
 
     assert response.ok is True
     assert response.operation == "outlook.search_emails"
-    assert "messages" in response.data
+    assert response.data["messages"][0] == {
+        "message_id": "mock-message-001",
+        "subject": "Quarterly planning",
+        "from": {
+            "email": "sender@example.invalid",
+            "name": "Mock Sender",
+        },
+        "received_at": "2026-07-01T14:00:00Z",
+        "body_preview": "Quarterly planning summary...",
+    }
+    assert response.data["next_link"] is None
 ```
 
 ## Missing permission test pattern
