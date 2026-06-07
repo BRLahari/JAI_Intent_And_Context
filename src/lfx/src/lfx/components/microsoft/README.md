@@ -9,7 +9,8 @@ This package contains the Microsoft connector component surface, the shared conn
 - Future Outlook, Calendar, SharePoint, Teams, Excel, To Do, OneDrive, Planner, OneNote, Bookings, Power BI, Fabric, Dataverse, and Dynamics components must appear under the Microsoft bundle.
 - Do not create new top-level frontend bundles for Outlook, OneDrive, Power BI, Fabric, Dataverse, or other Microsoft apps.
 - Application component code must live under `src/lfx/src/lfx/components/microsoft/<application>/`.
-- The current `MicrosoftConnectorServiceInfo` placeholder only makes the bundle visible and exposes development rules.
+- The current `MicrosoftConnectorServiceInfo` placeholder only makes the bundle visible and exposes development rules. It returns static bundle metadata only; it does not accept secrets, OAuth codes, tokens, or connector API keys, and it does not call Microsoft or connector service endpoints.
+- Its placeholder rule metadata must stay aligned with these canonical rules: application components must live under `src/lfx/src/lfx/components/microsoft/<application>/`, must use `MicrosoftConnectorClient`, and must not handle OAuth, tokens, or direct Microsoft API calls.
 - Real application components still need to be implemented later by their owning teams inside their application folders.
 
 ## Contract facts

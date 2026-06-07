@@ -25,6 +25,12 @@ REQUIRED_APPLICATION_FOLDERS = {
 
 SENSITIVE_KEYS = {"token", "refresh_token", "client_secret", "connector_api_key"}
 
+REQUIRED_RULES = {
+    "Application components must live under src/lfx/src/lfx/components/microsoft/<application>/",
+    "Application components must use MicrosoftConnectorClient",
+    "Application components must not handle OAuth, tokens, or direct Microsoft API calls",
+}
+
 
 def _flatten_mapping_keys(value: object) -> set[str]:
     if isinstance(value, Mapping):
@@ -61,6 +67,7 @@ def test_microsoft_connector_service_info_returns_placeholder_bundle_contract() 
     assert data.data["bundle"] == "Microsoft"
     assert data.data["route_base"] == "/api/v1/microsoft"
     assert REQUIRED_APPLICATION_FOLDERS.issubset(data.data["applications"])
+    assert REQUIRED_RULES.issubset(data.data["rules"])
     assert component.status == data
 
 

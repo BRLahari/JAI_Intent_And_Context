@@ -40,12 +40,9 @@ class MicrosoftConnectorServiceInfo(Component):
                 "dynamics",
             ],
             "rules": [
-                "Application components must not call Microsoft APIs directly.",
-                (
-                    "Application components must not process OAuth codes, access tokens, refresh "
-                    "tokens, token refresh, token storage, or token encryption."
-                ),
-                "All tools call MicrosoftConnectorClient; tests may use MockMicrosoftConnectorClient.",
+                "Application components must live under src/lfx/src/lfx/components/microsoft/<application>/",
+                "Application components must use MicrosoftConnectorClient",
+                "Application components must not handle OAuth, tokens, or direct Microsoft API calls",
             ],
         }
         data = Data(data=bundle_info)
