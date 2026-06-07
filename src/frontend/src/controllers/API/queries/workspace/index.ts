@@ -9,6 +9,7 @@ export * from "./use-get-run-messages";
 export * from "./use-get-run-ops";
 export * from "./use-get-run-trace";
 export * from "./use-get-run-trace-summary";
+export * from "./use-get-run-topbar";
 export * from "./use-get-shared-sessions";
 export * from "./use-patch-rename-shared-session";
 export * from "./use-patch-run";
