@@ -3827,6 +3827,78 @@ async def test_stream_workspace_run_message_updates_status_persists_messages_and
     assert actor_by_text == {"Hello workspace": "user", "Hello from the assistant": "assistant"}
 
 
+async def test_shared_workspace_stream_persists_source_add_message_in_run_namespace_for_get_messages(
+    async_session: AsyncSession,
+    current_user: User,
+    public_foreign_flow: Flow,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    virtual_flow_id = compute_virtual_flow_id(current_user.id, public_foreign_flow.id)
+    shared_run = _workspace_run(public_foreign_flow, created_by=current_user.id, title="Shared workspace run")
+    shared_run.flow_id = virtual_flow_id
+    shared_run.session_id = "shared-workspace-session"
+    shared_run.metadata_json = {"source_flow_id": str(public_foreign_flow.id)}
+    shared_run.status = WorkspaceRunStatus.PENDING
+    await _persist(async_session, current_user, shared_run)
+
+    fake_queue_service = _WorkspaceStreamFakeQueueService()
+    assistant_message = MessageTable(
+        text="Assistant response from public source",
+        sender="Machine",
+        sender_name="AI",
+        session_id="source-flow-session",
+        flow_id=public_foreign_flow.id,
+        content_blocks=[],
+        category="message",
+    )
+
+    async def fake_start_flow_build(**kwargs):
+        assert kwargs["flow_id"] == virtual_flow_id
+        assert kwargs["source_flow_id"] == public_foreign_flow.id
+        assert kwargs["inputs"].input_value == "Run the shared flow"
+        assert kwargs["inputs"].session == shared_run.session_id
+        async_session.add(assistant_message)
+        await async_session.commit()
+        await async_session.refresh(assistant_message)
+        fake_queue_service.set_events(
+            [
+                {
+                    "event": "add_message",
+                    "data": {"id": str(assistant_message.id), "properties": {"state": "complete"}},
+                },
+                {"event": "end", "data": {}},
+            ]
+        )
+        return "shared-workspace-stream-job"
+
+    monkeypatch.setattr("langflow.services.workspace.service.get_queue_service", lambda: fake_queue_service)
+    monkeypatch.setattr("langflow.services.workspace.service._start_workspace_flow_build", fake_start_flow_build)
+
+    await _collect_workspace_stream_events(
+        WorkspaceRunService.stream_run_message(
+            session=async_session,
+            current_user=current_user,
+            run=shared_run,
+            payload=WorkspaceRunMessageCreate(text="Run the shared flow"),
+        )
+    )
+
+    await async_session.refresh(assistant_message)
+    assert assistant_message.flow_id == virtual_flow_id
+    assert assistant_message.session_id == shared_run.session_id
+
+    app = _workspace_test_app(current_user=current_user, session=async_session)
+    response = TestClient(app).get(f"/api/v1/workspace/runs/{shared_run.id}/messages")
+
+    assert response.status_code == 200
+    messages = response.json()["items"]
+    actor_by_text = {message["text"]: message["actor"] for message in messages}
+    assert actor_by_text == {
+        "Run the shared flow": "user",
+        "Assistant response from public source": "assistant",
+    }
+
+
 async def test_stream_workspace_run_message_error_emits_workspace_error_and_marks_failed(
     async_session: AsyncSession,
     current_user: User,
