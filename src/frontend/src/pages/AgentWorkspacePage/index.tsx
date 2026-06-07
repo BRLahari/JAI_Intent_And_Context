@@ -25,6 +25,7 @@ import {
   useGetWorkspaceRunOps,
   useGetWorkspaceRunTrace,
   useGetWorkspaceRunTraceSummary,
+  useGetWorkspaceRunTopBar,
   usePatchRenameSharedWorkspaceSession,
   usePatchWorkspaceRun,
   usePostCreateSharedWorkspaceRun,
@@ -41,6 +42,7 @@ import {
   type WorkspaceRunMessageResponse,
   type WorkspaceRunStatus,
   type WorkspaceRunSummary,
+  type WorkspaceRunTopBarResponse,
   type WorkspaceSessionListItem,
   type WorkspaceTraceRawEvent,
   type WorkspaceTraceSegment,
@@ -799,6 +801,91 @@ const mapWorkspaceRunDetail = (
   };
 };
 
+const parseWorkspaceRunTopBarNumber = (value?: string) => {
+  if (!value) {
+    return undefined;
+  }
+
+  const match = value.replaceAll(",", "").match(/-?\d+(?:\.\d+)?/);
+  if (!match) {
+    return undefined;
+  }
+
+  const parsedValue = Number(match[0]);
+  return Number.isFinite(parsedValue) ? parsedValue : undefined;
+};
+
+const parseWorkspaceRunTopBarStep = (value?: string) => {
+  if (!value) {
+    return undefined;
+  }
+
+  const match = value.match(/(\d+)\s*\/\s*(\d+)/);
+  if (!match?.[1] || !match[2]) {
+    return undefined;
+  }
+
+  const currentStep = Number(match[1]);
+  const totalSteps = Number(match[2]);
+  if (!Number.isFinite(currentStep) || !Number.isFinite(totalSteps)) {
+    return undefined;
+  }
+
+  return { currentStep, totalSteps };
+};
+
+const mergeWorkspaceRunTopBarSummary = (
+  existingRun: AgentWorkspaceRun,
+  summary: WorkspaceRunTopBarResponse,
+): AgentWorkspaceRun => {
+  const parsedStep = parseWorkspaceRunTopBarStep(summary.metricsText.step);
+  const p95Ms = parseWorkspaceRunTopBarNumber(summary.metricsText.p95);
+  const tokenCount = parseWorkspaceRunTopBarNumber(summary.metricsText.tokens);
+  const costUsd = parseWorkspaceRunTopBarNumber(summary.metricsText.cost);
+  const eventCount = parseWorkspaceRunTopBarNumber(summary.metricsText.events);
+
+  return {
+    ...existingRun,
+    title: summary.title,
+    status: asRunStatus(summary.status),
+    environment: summary.environment,
+    scope: summary.scope,
+    tenant: summary.tenant,
+    display: {
+      ...existingRun.display,
+      environmentChipText: summary.display.environmentChipText,
+      scopeChipText: summary.display.scopeChipText,
+      scopeLocked: summary.display.scopeLocked,
+      tenantChipText: summary.display.tenantChipText,
+      topBarTitle: summary.display.topBarTitle,
+      statusText: summary.display.statusText,
+      progressLetters: summary.display.progressLetters,
+      metricsText: summary.metricsText,
+      approvalsText: summary.display.approvalsText,
+      unreadNotificationsCount: summary.notificationSummary.attentionCount,
+      runHeaderChipValues: summary.display.runHeaderChipValues,
+    },
+    currentStep: parsedStep?.currentStep ?? existingRun.currentStep,
+    totalSteps: parsedStep?.totalSteps ?? existingRun.totalSteps,
+    stages: summary.stages.map((stage) => ({
+      id: stage.id,
+      label: stage.label,
+      status: asStepStatus(stage.status),
+    })),
+    metrics: {
+      ...existingRun.metrics,
+      p95Ms: p95Ms ?? existingRun.metrics.p95Ms,
+      tokenCount: tokenCount ?? existingRun.metrics.tokenCount,
+      costUsd: costUsd ?? existingRun.metrics.costUsd,
+      eventCount: eventCount ?? existingRun.metrics.eventCount,
+    },
+    approval: {
+      ...existingRun.approval,
+      pendingCount: summary.approvalSummary.pendingCount,
+    },
+  };
+};
+
 const getWorkspaceRunDetailUiSignature = (run: AgentWorkspaceRun) =>
   JSON.stringify({
     title: run.title,
@@ -819,7 +906,9 @@ const getWorkspaceRunDetailUiSignature = (run: AgentWorkspaceRun) =>
       statusText: run.display?.statusText,
       environmentChipText: run.display?.environmentChipText,
       scopeChipText: run.display?.scopeChipText,
+      scopeLocked: run.display?.scopeLocked,
       tenantChipText: run.display?.tenantChipText,
+      progressLetters: run.display?.progressLetters,
       metricsText: run.display?.metricsText,
       approvalsText: run.display?.approvalsText,
       unreadNotificationsCount: run.display?.unreadNotificationsCount,
@@ -980,6 +1069,13 @@ export default function AgentWorkspacePage() {
     isFetching: isWorkspaceRunDetailFetching,
     refetch: refetchWorkspaceRunDetail,
   } = useGetWorkspaceRunDetail(
+    { runId: selectedRunId },
+    { enabled: !!selectedRunId, retry: false },
+  );
+  const {
+    data: workspaceRunTopBarSummary,
+    refetch: refetchWorkspaceRunTopBar,
+  } = useGetWorkspaceRunTopBar(
     { runId: selectedRunId },
     { enabled: !!selectedRunId, retry: false },
   );
@@ -1360,8 +1456,12 @@ export default function AgentWorkspacePage() {
           queryClient.invalidateQueries({
             queryKey: ["useGetWorkspaceRunDetail", eventRunId],
           });
+          queryClient.invalidateQueries({
+            queryKey: ["useGetWorkspaceRunTopBar", eventRunId],
+          });
           if (eventRunId === currentSelectedRunId) {
             void refetchWorkspaceRunDetail();
+            void refetchWorkspaceRunTopBar();
           }
         }
 
@@ -1425,6 +1525,7 @@ export default function AgentWorkspacePage() {
       queryClient,
       reconcileWorkspaceSessionFromStream,
       refetchWorkspaceRunDetail,
+      refetchWorkspaceRunTopBar,
       refetchWorkspaceRunGuardrails,
       refetchWorkspaceRunMemory,
       refetchWorkspaceRunMessages,
@@ -1558,6 +1659,79 @@ export default function AgentWorkspacePage() {
       return changed ? nextSessions : currentSessions;
     });
   }, [syncWorkspaceSessions, workspaceRunDetail]);
+
+  useEffect(() => {
+    if (!workspaceRunTopBarSummary) return;
+
+    const selectedRunId = selectedRunIdRef.current;
+    if (workspaceRunTopBarSummary.id !== selectedRunId) return;
+
+    const currentRun =
+      workspaceRunsByIdRef.current[workspaceRunTopBarSummary.id];
+    if (!currentRun) return;
+
+    const mergedRun = mergeWorkspaceRunTopBarSummary(
+      currentRun,
+      workspaceRunTopBarSummary,
+    );
+    if (
+      getWorkspaceRunDetailUiSignature(currentRun) ===
+      getWorkspaceRunDetailUiSignature(mergedRun)
+    ) {
+      return;
+    }
+
+    setWorkspaceRunsById((currentRuns) => {
+      if (workspaceRunTopBarSummary.id !== selectedRunIdRef.current) {
+        return currentRuns;
+      }
+
+      const existingRun = currentRuns[workspaceRunTopBarSummary.id];
+      if (!existingRun) {
+        return currentRuns;
+      }
+
+      const nextRun = mergeWorkspaceRunTopBarSummary(
+        existingRun,
+        workspaceRunTopBarSummary,
+      );
+      if (
+        getWorkspaceRunDetailUiSignature(existingRun) ===
+        getWorkspaceRunDetailUiSignature(nextRun)
+      ) {
+        return currentRuns;
+      }
+
+      return {
+        ...currentRuns,
+        [workspaceRunTopBarSummary.id]: nextRun,
+      };
+    });
+
+    syncWorkspaceSessions((currentSessions) => {
+      let changed = false;
+      const nextSessions = currentSessions.map((session) => {
+        if (session.runId !== workspaceRunTopBarSummary.id) {
+          return session;
+        }
+
+        const nextSession = {
+          ...session,
+          title: workspaceRunTopBarSummary.title,
+          status: asRunStatus(workspaceRunTopBarSummary.status),
+        };
+
+        changed =
+          changed ||
+          session.title !== nextSession.title ||
+          session.status !== nextSession.status;
+
+        return nextSession;
+      });
+
+      return changed ? nextSessions : currentSessions;
+    });
+  }, [syncWorkspaceSessions, workspaceRunTopBarSummary]);
 
   const selectedWorkspaceRun: AgentWorkspaceRun | undefined = selectedRunId
     ? workspaceRunsById[selectedRunId]
@@ -2450,6 +2624,9 @@ export default function AgentWorkspacePage() {
         await Promise.allSettled([
           queryClient.invalidateQueries({
             queryKey: ["useGetWorkspaceRunDetail", selectedRunId],
+          }),
+          queryClient.invalidateQueries({
+            queryKey: ["useGetWorkspaceRunTopBar", selectedRunId],
           }),
           queryClient.invalidateQueries({
             queryKey: ["useGetSharedWorkspaceSessions"],
