@@ -296,22 +296,42 @@ async def test_onedrive_index_folder_for_rag_write_low_invokes_with_full_scopes_
     assert repository.audits["audit_1"].risk_level == "write_low"
 
 
-async def test_write_high_without_confirmation_requires_confirmation_and_creates_redacted_preview() -> None:
+async def test_write_high_without_confirmation_requires_confirmation_and_creates_redacted_audit() -> None:
     repository = FakeRepository()
-    _install(repository, MockAdapter(), "outlook.send_draft")
+    adapter = _install(repository, MockAdapter(), "outlook.send_draft")
     payload = {
         "to": ["recipient@example.test"],
         "subject": "hello",
         "body": "Bearer secret-body-token",
         "refresh_token": RAW_REFRESH_TOKEN,
     }
+    request = _request(
+        "outlook.send_draft",
+        payload=payload,
+        context={
+            "flow_id": "flow-1",
+            "metadata": {
+                "access_token": RAW_ACCESS_TOKEN,
+                "refresh_token": RAW_REFRESH_TOKEN,
+                "connector_api_key": RAW_API_KEY,
+                "client_secret": "context-client-secret",
+                "note": f"authorization=Bearer {RAW_ACCESS_TOKEN}",
+            },
+        },
+    )
 
-    response = await invoke_microsoft_operation(_request("outlook.send_draft", payload=payload))
+    response = await invoke_microsoft_operation(request)
 
     assert response.success is False
+    assert response.audit_id == "audit_1"
     assert response.error is not None
     assert response.error.code == MicrosoftErrorCode.CONFIRMATION_REQUIRED.value
+    assert response.requires_confirmation is True
     assert response.confirmation is not None
+    assert response.confirmation.confirmation_id == "mconf_1"
+    assert response.confirmation.payload_hash == _payload_hash(payload)
+    assert response.confirmation.expires_at is not None
+    assert adapter.calls == []
     confirmation = repository.created_confirmations[0]
     assert confirmation.preview == {
         "to": ["recipient@example.test"],
@@ -319,14 +339,33 @@ async def test_write_high_without_confirmation_requires_confirmation_and_creates
         "body": "Bearer [REDACTED]",
         "refresh_token": "[REDACTED]",
     }
-    assert RAW_REFRESH_TOKEN not in json.dumps(response.model_dump(mode="json"))
-    assert repository.audits == {}
+    audit = repository.audits[response.audit_id]
+    assert audit.operation == "outlook.send_draft"
+    assert audit.status == "confirmation_required"
+    assert audit.request_hash == _payload_hash(payload)
+    assert audit.confirmation_id == confirmation.confirmation_id
+    assert audit.context["confirmation_id"] == confirmation.confirmation_id
+    assert audit.context["flow_id"] == "flow-1"
+    assert audit.context["metadata"] == {"note": "authorization=[REDACTED] [REDACTED]"}
+    serialized_context = json.dumps(audit.context, sort_keys=True)
+    assert "access_token" not in serialized_context
+    assert "refresh_token" not in serialized_context
+    assert "connector_api_key" not in serialized_context
+    assert "client_secret" not in serialized_context
+    serialized_response = json.dumps(response.model_dump(mode="json"))
+    assert RAW_ACCESS_TOKEN not in serialized_response
+    assert RAW_REFRESH_TOKEN not in serialized_response
+    assert RAW_API_KEY not in serialized_response
+    assert "context-client-secret" not in serialized_response
 
 
 async def test_write_high_with_valid_confirmation_executes_and_consumes_confirmation() -> None:
     repository = FakeRepository()
     adapter = _install(repository, MockAdapter({"message_id": "msg-1"}), "outlook.send_draft")
     payload = {"to": ["recipient@example.test"], "subject": "hello"}
+    confirmation_challenge = await invoke_microsoft_operation(_request("outlook.send_draft", payload=payload))
+    assert confirmation_challenge.audit_id == "audit_1"
+    assert repository.audits["audit_1"].status == "confirmation_required"
     confirmation = await repository.create_confirmation(
         connection_id=CONNECTION_ID,
         operation="outlook.send_draft",
@@ -351,8 +390,11 @@ async def test_write_high_with_valid_confirmation_executes_and_consumes_confirma
     assert response.result == {"message_id": "msg-1"}
     assert len(adapter.calls) == 1
     assert repository.consumed_confirmation_ids == [confirmation.confirmation_id]
-    assert repository.audits["audit_1"].confirmation_id == confirmation.confirmation_id
-    assert repository.successful_audit_ids == ["audit_1"]
+    assert response.audit_id == "audit_2"
+    assert repository.audits["audit_2"].confirmation_id == confirmation.confirmation_id
+    assert repository.audits["audit_2"].status == "success"
+    assert repository.audits["audit_1"].status == "confirmation_required"
+    assert repository.successful_audit_ids == ["audit_2"]
 
 
 async def test_consumed_confirmation_cannot_be_reused() -> None:

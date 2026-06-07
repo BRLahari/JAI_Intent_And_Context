@@ -178,6 +178,7 @@ Never recalculate, alter, or guess the hash in component code. Use the values re
 - Audit records must not contain token material, connector keys, OAuth codes, client credentials, or unsanitized message/file/event contents.
 - A started adapter dispatch and its terminal response should share the same `audit_id` whenever the service reaches execution.
 - Confirmation challenges should have an audit entry even when the adapter is not executed.
+- Confirmation challenge audit entries use `status=confirmation_required`; the later confirmed execution produces a separate `success` or `failed` audit event.
 
 ## Security rules
 

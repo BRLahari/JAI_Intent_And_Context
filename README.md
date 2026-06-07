@@ -103,8 +103,10 @@ GET /api/v1/microsoft/audit?operation=...&status=success
 GET /api/v1/microsoft/audit?application=...&limit=50&offset=0
 ```
 
-Audit responses are sanitized and never include tokens or secrets. For request examples and confirmation
-payload details, see the [Microsoft connector component documentation](./src/lfx/src/lfx/components/microsoft/README.md).
+Audit responses are sanitized and never include tokens or secrets. Confirmation challenges are recorded
+with `status=confirmation_required`; a later confirmed execution produces a separate success or failure
+audit event so the challenge and execution are independently traceable. For request examples and
+confirmation payload details, see the [Microsoft connector component documentation](./src/lfx/src/lfx/components/microsoft/README.md).
 
 ## 📦 Other install options
 
