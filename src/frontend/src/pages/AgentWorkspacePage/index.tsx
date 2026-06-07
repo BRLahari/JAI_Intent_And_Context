@@ -160,7 +160,7 @@ const getErrorStringProperty = (error: unknown, property: "code" | "name") =>
     ? error[property]
     : undefined;
 
-const isPromptCancellationError = (error: unknown) => {
+const isRequestCancellationError = (error: unknown) => {
   if (axios.isCancel(error)) {
     return true;
   }
@@ -2017,7 +2017,9 @@ export default function AgentWorkspacePage() {
     messages: {
       data: workspaceRunMessages?.items ?? [],
       loading: !!selectedRunId && isWorkspaceRunMessagesLoading,
-      error: asError(workspaceRunMessagesError),
+      error: isRequestCancellationError(workspaceRunMessagesError)
+        ? null
+        : asError(workspaceRunMessagesError),
       retry: () => void refetchWorkspaceRunMessages(),
     },
     guardrails: {
@@ -2646,7 +2648,7 @@ export default function AgentWorkspacePage() {
           await refetchWorkspaceRunMessages();
           return true;
         } catch (error) {
-          if (!isPromptCancellationError(error)) {
+          if (!isRequestCancellationError(error)) {
             setErrorData({
               title: "Unable to send workspace message",
               list: [error instanceof Error ? error.message : "Try again."],
@@ -2706,7 +2708,7 @@ export default function AgentWorkspacePage() {
         setSelectedRunId(response.id);
         return true;
       } catch (error) {
-        if (isPromptCancellationError(error)) {
+        if (isRequestCancellationError(error)) {
           return false;
         }
 
