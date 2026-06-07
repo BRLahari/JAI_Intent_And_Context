@@ -124,7 +124,8 @@ _TERMINAL_RUN_STATUSES = {WorkspaceRunStatus.COMPLETED, WorkspaceRunStatus.FAILE
 _P95_METRIC_NAMES = {"p95", "p95_ms", "latency_p95", "latency_p95_ms"}
 _TOKEN_METRIC_NAMES = {"tokens", "token_count", "total_tokens"}
 _COST_METRIC_NAMES = {"cost", "cost_usd", "total_cost"}
-_TOPBAR_METRIC_NAMES = _P95_METRIC_NAMES | _TOKEN_METRIC_NAMES | _COST_METRIC_NAMES
+_EVENT_COUNT_METRIC_NAMES = {"events", "event_count", "total_events"}
+_TOPBAR_METRIC_NAMES = _P95_METRIC_NAMES | _TOKEN_METRIC_NAMES | _COST_METRIC_NAMES | _EVENT_COUNT_METRIC_NAMES
 _ATTENTION_EVENT_LEVELS = {"warning", "error", "attention"}
 _RESUMABLE_RUN_STATUSES = {WorkspaceRunStatus.PENDING, WorkspaceRunStatus.BLOCKED}
 _SSE_REDACTED_VALUE = "[REDACTED]"
@@ -1683,7 +1684,7 @@ class WorkspaceRunService:
                 select(func.count())
                 .select_from(WorkspaceApprovalRequest)
                 .where(WorkspaceApprovalRequest.run_id == run.id)
-                .where(WorkspaceApprovalRequest.status == "PENDING")
+                .where(func.upper(WorkspaceApprovalRequest.status) == "PENDING")
             )
         ).one()
 
@@ -1720,6 +1721,7 @@ class WorkspaceRunService:
             metrics,
             pending_approval_count=int(pending_approval_count),
             event_count=event_count,
+            notification_attention_count=attention_count,
         )
         metrics_text = WorkspaceRunTopBarMetricsText.model_validate(display.metrics_text)
 
@@ -1847,6 +1849,7 @@ class WorkspaceRunService:
                 metrics,
                 pending_approval_count=sum(1 for request in approval_requests if request.status.upper() == "PENDING"),
                 event_count=len(events),
+                notification_attention_count=WorkspaceRunService._count_attention_events(events),
             ),
             run_display_id=WorkspaceRunService._format_run_display_id(run.id),
             agent_name=WorkspaceRunService._metadata_text(run.metadata_json, "agent_name", "agentName"),
@@ -1917,6 +1920,11 @@ class WorkspaceRunService:
         payload = event.payload_json or {}
         level = payload.get("level") if isinstance(payload, dict) else None
         return WorkspaceRunService._normalize_event_level(level)
+
+    @staticmethod
+    def _count_attention_events(events: list[WorkspaceRunEvent]) -> int:
+        """Count events whose normalized level needs TopBar attention."""
+        return sum(WorkspaceRunService._event_payload_level(event) in _ATTENTION_EVENT_LEVELS for event in events)
 
     @staticmethod
     def _build_event_list_item(event: WorkspaceRunEvent) -> WorkspaceRunEventItem:
@@ -3423,10 +3431,10 @@ class WorkspaceRunService:
         *,
         pending_approval_count: int,
         event_count: int,
+        notification_attention_count: int,
     ) -> WorkspaceRunDisplayInfo:
         """Build frontend-oriented display metadata without requiring raw child payloads."""
         stage_summary = WorkspaceRunService._build_stage_summary(stages)
-        active_count = stage_summary.get("ACTIVE", 0)
         completed_count = stage_summary.get("DONE", 0)
         total_count = len(stages)
         agent_path = WorkspaceRunService._metadata_text(run.metadata_json, "agent_path", "agentPath")
@@ -3448,7 +3456,7 @@ class WorkspaceRunService:
                 completed_at=run.completed_at,
             ),
             approvals_text=f"{pending_approval_count} pending" if pending_approval_count else "—",
-            unread_notifications_count=active_count,
+            unread_notifications_count=notification_attention_count,
             run_header_chip_values={
                 "runId": WorkspaceRunService._format_run_display_id(run.id),
                 "path": agent_path,
@@ -3572,12 +3580,12 @@ class WorkspaceRunService:
         return str(value)
 
     @staticmethod
-    def _metric_value(metrics: list[WorkspaceOpsMetric], *names: str) -> str:
+    def _metric_value(metrics: list[WorkspaceOpsMetric], *names: str, fallback: str = "—") -> str:
         wanted = {name.lower() for name in names}
         for metric in metrics:
             if metric.name.lower() in wanted:
                 return f"{metric.value:g}{f' {metric.unit}' if metric.unit else ''}"
-        return "—"
+        return fallback
 
     @staticmethod
     def _format_elapsed(started_at: datetime | None, completed_at: datetime | None) -> str:
@@ -3606,7 +3614,7 @@ class WorkspaceRunService:
         return {
             "step": step_text,
             "elapsed": WorkspaceRunService._format_elapsed(started_at, completed_at),
-            "events": str(event_count),
+            "events": WorkspaceRunService._metric_value(metrics, *_EVENT_COUNT_METRIC_NAMES, fallback=str(event_count)),
             "p95": WorkspaceRunService._metric_value(metrics, *_P95_METRIC_NAMES),
             "tokens": WorkspaceRunService._metric_value(metrics, *_TOKEN_METRIC_NAMES),
             "cost": WorkspaceRunService._metric_value(metrics, *_COST_METRIC_NAMES),

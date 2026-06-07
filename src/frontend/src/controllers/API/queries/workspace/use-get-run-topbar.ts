@@ -67,9 +67,9 @@ export const useGetWorkspaceRunTopBar: useQueryFunctionType<
     ["useGetWorkspaceRunTopBar", params.runId],
     getWorkspaceRunTopBarFn,
     {
-      enabled: !!params.runId && (options?.enabled ?? true),
       refetchOnWindowFocus: false,
       ...options,
+      enabled: !!params.runId && (options?.enabled ?? true),
     },
   );
 

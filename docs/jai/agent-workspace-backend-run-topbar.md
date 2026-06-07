@@ -117,7 +117,7 @@ type WorkspaceRunTopBarResponse = {
       "cost": "0.25 USD"
     },
     "approvalsText": "1 pending",
-    "unreadNotificationsCount": 1,
+    "unreadNotificationsCount": 2,
     "runHeaderChipValues": {
       "runId": "RUN-3F6F4C0B",
       "path": "planner > executor"
@@ -166,13 +166,13 @@ Stages are returned in ascending `position` order. If two stages have the same `
 
 ## Approval and notification counts
 
-- `approvalSummary.pendingCount` counts `WorkspaceApprovalRequest` rows for the run whose status is exactly `PENDING`.
+- `approvalSummary.pendingCount` counts `WorkspaceApprovalRequest` rows whose case-normalized status is `PENDING`.
 - `display.approvalsText` is `"{pendingCount} pending"` when one or more pending approvals exist; otherwise it is `"—"`.
 - `notificationSummary.warningCount` counts run events whose normalized payload `level` is `warning`.
 - `notificationSummary.errorCount` counts run events whose normalized payload `level` is `error`.
 - `notificationSummary.attentionCount` counts run events whose normalized payload `level` is one of `warning`, `error`, or `attention`.
-- Event level normalization trims surrounding whitespace and lowercases the value. Missing or blank levels do not contribute to warning, error, or attention counts, but they still contribute to the total event count shown in `metricsText.events`.
-- `display.unreadNotificationsCount` is derived from the number of active stages in the stage summary, not from warning/error event totals.
+- Event level normalization trims surrounding whitespace and lowercases the value. Missing or blank levels do not contribute to warning, error, or attention counts. They contribute to the persisted-event fallback used by `metricsText.events` when no event-count metric exists.
+- `display.unreadNotificationsCount` mirrors `notificationSummary.attentionCount` so the full-detail and lightweight TopBar display contracts use the same attention semantics.
 
 ## Metric selection rules
 
@@ -183,13 +183,13 @@ The endpoint reads only TopBar metric names and returns display strings rather t
 | `metricsText.p95` | `p95`, `p95_ms`, `latency_p95`, `latency_p95_ms` | Select the first matching metric after sorting all TopBar metrics by `recorded_at` descending and then `id` descending. Format as `<value>` plus ` <unit>` when a unit exists. |
 | `metricsText.tokens` | `tokens`, `token_count`, `total_tokens` | Uses the same newest-matching selection and display formatting. |
 | `metricsText.cost` | `cost`, `cost_usd`, `total_cost` | Uses the same newest-matching selection and display formatting. |
-| `metricsText.events` | Count of persisted `WorkspaceRunEvent` rows for the run | Returned as a string count. |
+| `metricsText.events` | `events`, `event_count`, `total_events` | Select the newest matching metric and format it like the other metric values. If no event-count metric exists, fall back to the count of persisted `WorkspaceRunEvent` rows. |
 
 Additional metric display values:
 
 - `metricsText.step` is `"{completedStages}/{totalStages}"` when stages exist; otherwise it is `"—"`.
 - `metricsText.elapsed` is computed from `started_at` to `completed_at` when the run is complete, or from `started_at` to the current time while still running. Runs without `started_at` return `"—"`.
-- Missing p95, token, or cost metrics return `"—"`.
+- Missing p95, token, or cost metrics return `"—"`; missing event-count metrics fall back to the persisted run-event count.
 
 ## Safe fields allowlist
 

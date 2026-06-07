@@ -279,6 +279,16 @@ describe("shared workspace hooks", () => {
     expect(mockApiGet).not.toHaveBeenCalled();
   });
 
+  it("does not allow query options to enable TopBar summary without a run id", () => {
+    useGetWorkspaceRunTopBar({ runId: undefined }, { enabled: true });
+
+    expect(mockQuery).toHaveBeenLastCalledWith(
+      ["useGetWorkspaceRunTopBar", undefined],
+      expect.any(Function),
+      expect.objectContaining({ enabled: false }),
+    );
+  });
+
   it("posts shared workspace run creation to the source flow", async () => {
     const createdRun = {
       id: "run-1",

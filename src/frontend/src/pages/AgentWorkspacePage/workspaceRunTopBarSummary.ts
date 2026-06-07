@@ -31,12 +31,18 @@ const parseWorkspaceRunTopBarNumber = (value?: string) => {
     return undefined;
   }
 
-  const match = value.replaceAll(",", "").match(/-?\d+(?:\.\d+)?/);
-  if (!match) {
+  // TopBar labels can contain digits before the value (for example,
+  // `p95 815 ms`), so the final numeric token is the metric value.
+  const matches = value
+    .replaceAll(",", "")
+    .replace(/\bp95\b/gi, "")
+    .match(/-?\d+(?:\.\d+)?/g);
+  const metricValue = matches?.at(-1);
+  if (!metricValue) {
     return undefined;
   }
 
-  const parsedValue = Number(match[0]);
+  const parsedValue = Number(metricValue);
   return Number.isFinite(parsedValue) ? parsedValue : undefined;
 };
 
