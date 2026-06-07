@@ -772,6 +772,7 @@ const clearWorkspaceStreamRefetchMocks = () => {
 describe("AgentWorkspacePage", () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    mockQueryClient.setQueriesData.mockImplementation(() => undefined);
     installMockEventSource();
     mockSharedWorkspaceSessionsQueryState = {};
     mockIsCreatingSharedWorkspaceRun = false;
@@ -4558,7 +4559,6 @@ describe("AgentWorkspacePage", () => {
           sourceFlowId: "flow-1",
           sessionId: "local-workspace-session-generated-client-id",
           title: "New run",
-          initialMessage: "Start from New run",
           signal: expect.any(AbortSignal),
         }),
       );
@@ -4753,7 +4753,6 @@ describe("AgentWorkspacePage", () => {
           sourceFlowId: "flow-1",
           sessionId: "default-session",
           title: "Default Session",
-          initialMessage: "Start detail-backed run",
           signal: expect.any(AbortSignal),
         }),
       );
@@ -4804,7 +4803,6 @@ describe("AgentWorkspacePage", () => {
           sourceFlowId: "flow-1",
           sessionId: "default-session",
           title: "Default Session",
-          initialMessage: "Start default run",
           signal: expect.any(AbortSignal),
         }),
       );
@@ -4850,7 +4848,6 @@ describe("AgentWorkspacePage", () => {
           sourceFlowId: "flow-1",
           sessionId: "default-session",
           title: "Default Session",
-          initialMessage: "Start default run from topbar",
           signal: expect.any(AbortSignal),
         }),
       );
@@ -4913,18 +4910,16 @@ describe("AgentWorkspacePage", () => {
           sourceFlowId: "flow-1",
           sessionId: "local-workspace-session-generated-client-id",
           title: "Renamed local session",
-          initialMessage: "Start workspace run",
-          files: [],
-          agentName: "Public Flow",
           signal: expect.any(AbortSignal),
         }),
       );
     });
 
     const createRunPayload = mockCreateSharedWorkspaceRun.mock.calls[0][0];
-    expect(createRunPayload.files).toEqual([]);
+    expect(createRunPayload).not.toHaveProperty("initialMessage");
+    expect(createRunPayload).not.toHaveProperty("files");
     expect(createRunPayload).not.toHaveProperty("evidenceScopeId");
-    expect(createRunPayload.agentName).toBe("Public Flow");
+    expect(createRunPayload).not.toHaveProperty("agentName");
 
     await waitFor(() => {
       expect(selectedLocalSession).toHaveAttribute(
@@ -4938,6 +4933,164 @@ describe("AgentWorkspacePage", () => {
     ).not.toBeInTheDocument();
     expect(mockUsePostCreateOwnerPrivateWorkspaceRun).not.toHaveBeenCalled();
     expect(mockCreateOwnerPrivateWorkspaceRun).not.toHaveBeenCalled();
+  });
+
+  it("creates one shared run then streams the first local prompt into one user message and assistant output", async () => {
+    let messageQueryData = {
+      items: [] as WorkspaceRunMessageRead[],
+      nextCursor: null,
+    };
+    const completeAssistantMessage = createDeferred<void>();
+
+    mockCreateSharedWorkspaceRun.mockResolvedValueOnce({
+      id: "run-streamed-first-prompt",
+      sessionId: "local-workspace-session-generated-client-id",
+      status: "RUNNING",
+      title: "New run",
+    });
+    mockUseGetWorkspaceRunMessages.mockImplementation(
+      (params: { runId?: string }, options?: { enabled?: boolean }) => ({
+        data:
+          params.runId === "run-streamed-first-prompt" &&
+          options?.enabled !== false
+            ? messageQueryData
+            : undefined,
+        isLoading: false,
+        error: null,
+        refetch: mockRefetchWorkspaceRunMessages,
+      }),
+    );
+    mockQueryClient.setQueriesData.mockImplementation((_filters, updater) => {
+      messageQueryData = updater(messageQueryData) ?? messageQueryData;
+    });
+    mockSendWorkspaceRunMessage.mockImplementationOnce(async (payload) => {
+      payload.onEvent?.({
+        type: "message.created",
+        data: JSON.stringify({
+          type: "message.created",
+          runId: "run-streamed-first-prompt",
+          payload: {
+            message: buildWorkspaceRunMessage({
+              id: "first-user-message",
+              sessionId: "local-workspace-session-generated-client-id",
+              text: "First streamed local prompt",
+              actor: "user",
+              sender: "User",
+              senderName: "User",
+            }),
+          },
+        }),
+      });
+      payload.onEvent?.({
+        type: "message.delta",
+        data: JSON.stringify({
+          type: "message.delta",
+          runId: "run-streamed-first-prompt",
+          payload: {
+            messageId: "assistant-message-1",
+            sessionId: "local-workspace-session-generated-client-id",
+            delta: "Assistant delta",
+          },
+        }),
+      });
+
+      await completeAssistantMessage.promise;
+
+      payload.onEvent?.({
+        type: "message.completed",
+        data: JSON.stringify({
+          type: "message.completed",
+          runId: "run-streamed-first-prompt",
+          payload: {
+            message: buildWorkspaceRunMessage({
+              id: "assistant-message-1",
+              sessionId: "local-workspace-session-generated-client-id",
+              text: "Assistant completed message",
+              actor: "assistant",
+              sender: "assistant",
+              senderName: "api_detail_agent",
+            }),
+          },
+        }),
+      });
+
+      return { runId: payload.runId };
+    });
+
+    const view = render(<AgentWorkspacePage />);
+
+    await findSessionButton("Default Session");
+    fireEvent.click(screen.getByRole("button", { name: "Create new run" }));
+    const newRunSession = await findSessionButton("New run");
+    fireEvent.change(
+      screen.getByRole("textbox", { name: "Continue run prompt" }),
+      { target: { value: "First streamed local prompt" } },
+    );
+    fireEvent.click(screen.getByRole("button", { name: /send/i }));
+
+    await waitFor(() => {
+      expect(mockCreateSharedWorkspaceRun).toHaveBeenCalledTimes(1);
+    });
+    expect(mockCreateSharedWorkspaceRun).toHaveBeenCalledWith(
+      expect.objectContaining({
+        sourceFlowId: "flow-1",
+        sessionId: "local-workspace-session-generated-client-id",
+        title: "New run",
+        signal: expect.any(AbortSignal),
+      }),
+    );
+    expect(mockCreateSharedWorkspaceRun.mock.calls[0][0]).not.toHaveProperty(
+      "initialMessage",
+    );
+
+    await waitFor(() => {
+      expect(mockSendWorkspaceRunMessage).toHaveBeenCalledWith(
+        expect.objectContaining({
+          runId: "run-streamed-first-prompt",
+          text: "First streamed local prompt",
+          files: [],
+          agentName: "Public Flow",
+          signal: expect.any(AbortSignal),
+          onEvent: expect.any(Function),
+        }),
+      );
+    });
+    view.rerender(<AgentWorkspacePage />);
+
+    expect(
+      messageQueryData.items.filter((message) => message.actor === "user"),
+    ).toHaveLength(1);
+    expect(messageQueryData.items[0]).toMatchObject({
+      id: "first-user-message",
+      sessionId: "local-workspace-session-generated-client-id",
+      text: "First streamed local prompt",
+    });
+    expect(await screen.findByText("Assistant delta")).toBeInTheDocument();
+    expect(newRunSession).toHaveAttribute(
+      "data-run-id",
+      "run-streamed-first-prompt",
+    );
+
+    await act(async () => {
+      completeAssistantMessage.resolve();
+    });
+    await waitFor(() => {
+      expect(mockSendWorkspaceRunMessage).toHaveBeenCalledTimes(1);
+    });
+    view.rerender(<AgentWorkspacePage />);
+
+    expect(
+      await screen.findByText("Assistant completed message"),
+    ).toBeInTheDocument();
+    expect(messageQueryData.items).toHaveLength(2);
+    expect(
+      messageQueryData.items.filter((message) => message.actor === "user"),
+    ).toHaveLength(1);
+    expect(messageQueryData.items[1]).toMatchObject({
+      id: "assistant-message-1",
+      sessionId: "local-workspace-session-generated-client-id",
+      text: "Assistant completed message",
+    });
   });
 
   it("keeps a failed local-session promotion retryable", async () => {
@@ -4960,7 +5113,6 @@ describe("AgentWorkspacePage", () => {
           sourceFlowId: "flow-1",
           sessionId: "default-session",
           title: "Default Session",
-          initialMessage: "Start workspace run",
           signal: expect.any(AbortSignal),
         }),
       );
@@ -5558,7 +5710,6 @@ describe("AgentWorkspacePage", () => {
     await waitFor(() => {
       expect(mockCreateSharedWorkspaceRun).toHaveBeenCalledWith(
         expect.objectContaining({
-          initialMessage: "Cancel topbar prompt",
           signal: expect.any(AbortSignal),
         }),
       );
@@ -5880,7 +6031,6 @@ describe("AgentWorkspacePage", () => {
         sourceFlowId: "flow-1",
         sessionId: "default-session",
         title: "Default Session",
-        initialMessage: "Local duplicate guard prompt",
         signal: expect.any(AbortSignal),
       }),
     );

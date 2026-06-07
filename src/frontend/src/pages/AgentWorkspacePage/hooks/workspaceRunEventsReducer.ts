@@ -15,6 +15,8 @@ export const WORKSPACE_RUN_EVENT_TYPES = [
   "run.status.updated",
   "run.stage.updated",
   "message.created",
+  "message.delta",
+  "message.completed",
   "session.promoted",
   "session.renamed",
   "session.deleted",
@@ -285,6 +287,37 @@ const getCompleteMessage = (
   };
 };
 
+const getDeltaMessage = (
+  payload: Record<string, unknown>,
+  runId?: string,
+): WorkspaceRunMessageRead | undefined => {
+  const delta = asString(payload.delta ?? payload.text ?? payload.chunk);
+
+  if (delta === undefined || !runId) {
+    return undefined;
+  }
+
+  return {
+    id:
+      asString(payload.messageId ?? payload.message_id ?? payload.id) ??
+      `streaming-assistant-${runId}`,
+    flowId: null,
+    sessionId: asString(payload.sessionId ?? payload.session_id) ?? runId,
+    timestamp: asString(payload.timestamp) ?? new Date().toISOString(),
+    actor: "assistant",
+    sender: "assistant",
+    senderName:
+      asString(payload.senderName ?? payload.sender_name) ?? "assistant",
+    text: delta,
+    files: [],
+    error: false,
+    edit: false,
+    category: "message",
+    contentBlocks: [],
+    sessionMetadata: { streamState: "delta" },
+  };
+};
+
 const getCompleteSession = (
   payload: Record<string, unknown>,
 ): WorkspaceSidebarSessionItem | undefined => {
@@ -387,13 +420,21 @@ export const reduceWorkspaceRunEvent = (
         shouldRefetchRunDetail: !!runId,
         shouldRefetchTopBar: !!runId,
       };
-    case "message.created": {
+    case "message.created":
+    case "message.completed": {
       const message = getCompleteMessage(payload);
       return {
         ...base,
         message,
         shouldRefetchMessages: !!runId,
         shouldRefetchTopBar: !!runId && message?.error === true,
+      };
+    }
+    case "message.delta": {
+      const message = getDeltaMessage(payload, runId);
+      return {
+        ...base,
+        message,
       };
     }
     case "trace.event.created":
