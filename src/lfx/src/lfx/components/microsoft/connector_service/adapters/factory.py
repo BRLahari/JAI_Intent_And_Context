@@ -49,6 +49,15 @@ def get_adapter(
             message=f"Microsoft service adapter is not implemented: {normalized_service}",
             details={"service": normalized_service},
         )
+    return _build_live_adapter(adapter_type, connection_metadata=connection_metadata)
+
+
+def _build_live_adapter(
+    adapter_type: type[BaseMicrosoftAdapter],
+    *,
+    connection_metadata: Mapping[str, Any] | None,
+) -> BaseMicrosoftAdapter:
+    """Instantiate live adapters without letting connection metadata choose request paths."""
     if adapter_type is DataverseAdapter:
         return DataverseAdapter(connection_metadata=connection_metadata)
     return adapter_type()
