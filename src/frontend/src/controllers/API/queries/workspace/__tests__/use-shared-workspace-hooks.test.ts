@@ -63,13 +63,14 @@ jest.mock("@/controllers/API/services/request-processor", () => ({
 
 import { useDeleteSharedWorkspaceSession } from "../use-delete-shared-session";
 import { useGetWorkspaceEvidenceScopes } from "../use-get-evidence-scopes";
+import { useGetWorkspaceRunEvents } from "../use-get-run-events";
 import { useGetWorkspaceRunExport } from "../use-get-run-export";
 import { useGetWorkspaceRunGuardrails } from "../use-get-run-guardrails";
 import { useGetWorkspaceRunMessages } from "../use-get-run-messages";
 import { useGetWorkspaceRunOps } from "../use-get-run-ops";
+import { useGetWorkspaceRunTopBar } from "../use-get-run-topbar";
 import { useGetWorkspaceRunTrace } from "../use-get-run-trace";
 import { useGetWorkspaceRunTraceSummary } from "../use-get-run-trace-summary";
-import { useGetWorkspaceRunTopBar } from "../use-get-run-topbar";
 import { useGetSharedWorkspaceSessions } from "../use-get-shared-sessions";
 import { usePatchRenameSharedWorkspaceSession } from "../use-patch-rename-shared-session";
 import { usePatchWorkspaceRun } from "../use-patch-run";
@@ -146,6 +147,129 @@ describe("shared workspace hooks", () => {
       },
     );
     expect(result).toEqual(scopes);
+  });
+
+  it("gets workspace run events with filters and maps eventType to backend type", async () => {
+    const events = {
+      items: [
+        {
+          id: "event-1",
+          runId: "run-1",
+          sequence: 1,
+          eventType: "trace.event.created",
+          actor: "agent",
+          summary: "Trace event recorded",
+          createdAt: "2026-01-03T12:00:00Z",
+          level: "warning",
+          payload: { level: "warning" },
+        },
+      ],
+      nextCursor: "cursor-2",
+    };
+    mockApiGet.mockResolvedValue({ data: events });
+
+    const query = useGetWorkspaceRunEvents({
+      runId: "run-1",
+      level: "warning",
+      eventType: "trace.event.created",
+      limit: 25,
+      cursor: "cursor-1",
+    });
+    const result = await query.refetch();
+
+    expect(mockQuery).toHaveBeenCalledWith(
+      [
+        "useGetWorkspaceRunEvents",
+        "run-1",
+        "warning",
+        "trace.event.created",
+        25,
+        "cursor-1",
+      ],
+      expect.any(Function),
+      expect.objectContaining({
+        enabled: true,
+        refetchOnWindowFocus: false,
+      }),
+    );
+    expect(mockApiGet).toHaveBeenCalledWith(
+      "/api/v1/workspace/runs/run-1/events",
+      {
+        params: {
+          level: "warning",
+          type: "trace.event.created",
+          limit: 25,
+          cursor: "cursor-1",
+        },
+      },
+    );
+    expect(result).toEqual(events);
+  });
+
+  it("keeps workspace run events disabled without a run id or when options disable it", () => {
+    useGetWorkspaceRunEvents({
+      runId: undefined,
+      level: "error",
+      eventType: "approval.created",
+      limit: 10,
+      cursor: "cursor-1",
+    });
+
+    expect(mockQuery).toHaveBeenLastCalledWith(
+      [
+        "useGetWorkspaceRunEvents",
+        undefined,
+        "error",
+        "approval.created",
+        10,
+        "cursor-1",
+      ],
+      expect.any(Function),
+      expect.objectContaining({
+        enabled: false,
+        refetchOnWindowFocus: false,
+      }),
+    );
+    expect(mockApiGet).not.toHaveBeenCalled();
+
+    useGetWorkspaceRunEvents({ runId: "run-1" }, { enabled: false });
+
+    expect(mockQuery).toHaveBeenLastCalledWith(
+      [
+        "useGetWorkspaceRunEvents",
+        "run-1",
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+      ],
+      expect.any(Function),
+      expect.objectContaining({
+        enabled: false,
+        refetchOnWindowFocus: false,
+      }),
+    );
+    expect(mockApiGet).not.toHaveBeenCalled();
+  });
+
+  it("does not allow query options to enable workspace run events without a run id", () => {
+    useGetWorkspaceRunEvents({ runId: undefined }, { enabled: true });
+
+    expect(mockQuery).toHaveBeenLastCalledWith(
+      [
+        "useGetWorkspaceRunEvents",
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+      ],
+      expect.any(Function),
+      expect.objectContaining({
+        enabled: false,
+        refetchOnWindowFocus: false,
+      }),
+    );
   });
 
   it("gets workspace run messages with pagination params", async () => {
