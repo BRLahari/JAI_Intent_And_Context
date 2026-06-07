@@ -108,25 +108,27 @@ def _invoke_request(
     operation: str,
     *,
     connection_id: str = "conn-1",
-    payload: dict[str, Any] | None = None,
+    params: dict[str, Any] | None = None,
+    body: dict[str, Any] | None = None,
     confirmation: dict[str, str] | None = None,
 ) -> MicrosoftInvokeRequest:
     spec = get_operation_spec(operation)
     return MicrosoftInvokeRequest(
-        operation=operation,
         connection_id=connection_id,
         service=spec.service,
         application=spec.application,
+        operation=operation,
         api_family=spec.api_family,
         risk_level=spec.risk_level,
         required_scopes=list(spec.required_scopes),
-        payload=payload or {},
+        params=params or {},
+        body=body or {},
         confirmation=confirmation,
     )
 
 
-def payload_hash(payload: dict[str, Any]) -> str:
-    return compute_invoke_payload_hash(body=payload)
+def payload_hash(*, params: dict[str, Any] | None = None, body: dict[str, Any] | None = None) -> str:
+    return compute_invoke_payload_hash(params=params, body=body)
 
 
 async def test_invoke_executes_registered_adapter_and_updates_started_audit() -> None:
@@ -136,11 +138,11 @@ async def test_invoke_executes_registered_adapter_and_updates_started_audit() ->
     registry.register("outlook.search_emails", ResultAdapter())
     configure_adapter_registry(registry)
 
-    response = await invoke_microsoft_operation(_invoke_request("outlook.search_emails", payload={"top": 10}))
+    response = await invoke_microsoft_operation(_invoke_request("outlook.search_emails", params={"top": 10}))
 
-    assert response.success is True
+    assert response.ok is True
     assert response.audit_id == "audit-1"
-    assert response.result == {"messages": [{"id": "message-1"}], "access_token": "[REDACTED]"}
+    assert response.data == {"messages": [{"id": "message-1"}], "access_token": "[REDACTED]"}
     assert repository.audits["audit-1"].status == "success"
 
 
@@ -149,16 +151,16 @@ async def test_invoke_creates_sanitized_pending_confirmation_for_write_high() ->
     configure_repository_factory(lambda: repository)  # type: ignore[arg-type]
     payload = {"subject": "hello", "access_token": "must-not-leak", "nested": {"refresh-token": "secret"}}
 
-    response = await invoke_microsoft_operation(_invoke_request("outlook.send_draft", payload=payload))
+    response = await invoke_microsoft_operation(_invoke_request("outlook.send_draft", body=payload))
 
-    assert response.success is False
+    assert response.ok is False
     assert response.error is not None
     assert response.error.code == MicrosoftErrorCode.CONFIRMATION_REQUIRED.value
     assert response.confirmation is not None
     confirmation = repository.confirmations[response.confirmation.confirmation_id]
     assert confirmation.preview["access_token"] == "[REDACTED]"  # noqa: S105
     assert confirmation.preview["nested"]["refresh-token"] == "[REDACTED]"
-    assert confirmation.payload_hash == payload_hash(payload)
+    assert confirmation.payload_hash == payload_hash(body=payload)
     assert repository.audits == {}
 
 
@@ -169,7 +171,7 @@ async def test_invoke_consumes_valid_approved_confirmation_before_execution() ->
     registry.register("outlook.send_draft", ResultAdapter())
     configure_adapter_registry(registry)
     payload = {"subject": "hello"}
-    expected_hash = payload_hash(payload)
+    expected_hash = payload_hash(body=payload)
     repository.confirmations["conf-approved"] = SimpleNamespace(
         confirmation_id="conf-approved",
         connection_id="conn-1",
@@ -182,12 +184,12 @@ async def test_invoke_consumes_valid_approved_confirmation_before_execution() ->
     response = await invoke_microsoft_operation(
         _invoke_request(
             "outlook.send_draft",
-            payload=payload,
+            body=payload,
             confirmation={"confirmation_id": "conf-approved", "payload_hash": expected_hash},
         )
     )
 
-    assert response.success is True
+    assert response.ok is True
     assert repository.confirmations["conf-approved"].status == ConfirmationStatus.CONSUMED.value
     assert repository.audits["audit-1"].confirmation_id == "conf-approved"
 
@@ -197,9 +199,9 @@ async def test_invoke_blocks_destructive_operation_even_with_confirmation_when_p
     configure_repository_factory(lambda: repository)  # type: ignore[arg-type]
     payload = {"event_id": "event-1"}
 
-    response = await invoke_microsoft_operation(_invoke_request("calendar.cancel_event", payload=payload))
+    response = await invoke_microsoft_operation(_invoke_request("calendar.cancel_event", body=payload))
 
-    assert response.success is False
+    assert response.ok is False
     assert response.error is not None
     assert response.error.code == MicrosoftErrorCode.OPERATION_NOT_ALLOWED.value
     assert repository.confirmations == {}
@@ -220,7 +222,7 @@ async def test_invoke_uses_mock_factory_fallback_without_access_token(monkeypatc
 
     response = await invoke_microsoft_operation(_invoke_request("outlook.search_emails"))
 
-    assert response.success is True
+    assert response.ok is True
     assert adapter.access_token == ""
     assert repository.audits["audit-1"].status == "success"
 
@@ -255,7 +257,7 @@ async def test_invoke_live_factory_refreshes_token_after_audit_and_redacts_it(
 
     assert adapter.access_token == access_token
     assert access_token not in response.model_dump_json()
-    assert response.result == {"messages": [{"id": "message-1"}], "metadata": {"access_token": "[REDACTED]"}}
+    assert response.data == {"messages": [{"id": "message-1"}], "metadata": {"access_token": "[REDACTED]"}}
     assert access_token not in json.dumps(vars(repository.audits["audit-1"]))
 
 

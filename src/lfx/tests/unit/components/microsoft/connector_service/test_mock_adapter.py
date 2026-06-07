@@ -44,7 +44,7 @@ def _request(operation: str, payload: dict[str, Any] | None = None) -> Microsoft
         api_family=spec.api_family,
         risk_level=spec.risk_level,
         required_scopes=list(spec.required_scopes),
-        payload=payload or _STABLE_PAYLOAD,
+        body=payload or _STABLE_PAYLOAD,
     )
 
 
