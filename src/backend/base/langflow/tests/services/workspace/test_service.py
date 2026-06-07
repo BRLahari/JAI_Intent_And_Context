@@ -220,11 +220,230 @@ async def _create_message(
     return message
 
 
+def _collect_mapping_key_paths(value: object, prefix: tuple[str, ...] = ()) -> set[tuple[str, ...]]:
+    if isinstance(value, dict):
+        paths = {(*prefix, str(key)) for key in value}
+        for key, child in value.items():
+            paths.update(_collect_mapping_key_paths(child, (*prefix, str(key))))
+        return paths
+    if isinstance(value, list):
+        paths: set[tuple[str, ...]] = set()
+        for child in value:
+            paths.update(_collect_mapping_key_paths(child, prefix))
+        return paths
+    return set()
+
+
+def _raw_workspace_key_paths(value: object) -> set[tuple[str, ...]]:
+    raw_keys = {
+        "payload",
+        "payloadJson",
+        "metadataJson",
+        "events",
+        "messages",
+        "memory",
+        "evidence",
+        "trace",
+        "traceEvents",
+    }
+    allowed_metric_event_paths = {("metricsText", "events"), ("display", "metricsText", "events")}
+    return {
+        path
+        for path in _collect_mapping_key_paths(value)
+        if path[-1] in raw_keys and path not in allowed_metric_event_paths
+    }
+
+
+async def _create_topbar_fixture_run(db: AsyncSession, *, flow: Flow, user: User) -> WorkspaceRun:
+    now = datetime(2026, 1, 5, 12, 0, tzinfo=timezone.utc)
+    run = await _create_run(
+        db,
+        flow_id=flow.id,
+        created_by=user.id,
+        title="Escalation review",
+        status=WorkspaceRunStatus.RUNNING,
+        created_at=now,
+        tenant_id="tenant-alpha",
+        environment="prod",
+        scope="customer-42",
+        metadata_json={
+            "agent_path": "agents/escalation",
+            "payload": {"secret": "must-not-leak"},
+            "payloadJson": {"secret": "must-not-leak"},
+            "events": [{"payload": "must-not-leak"}],
+            "messages": ["must-not-leak"],
+            "memory": {"private": "must-not-leak"},
+            "evidence": {"private": "must-not-leak"},
+            "trace": {"private": "must-not-leak"},
+            "traceEvents": [{"private": "must-not-leak"}],
+        },
+    )
+    run.started_at = now
+    run.completed_at = now + timedelta(seconds=75)
+
+    stage_records = [
+        WorkspaceRunStage(
+            run_id=run.id,
+            label="Respond",
+            status=WorkspaceStageStatus.PENDING,
+            position=30,
+            started_at=now + timedelta(seconds=3),
+            metadata_json={"payload": "must-not-leak"},
+        ),
+        WorkspaceRunStage(
+            run_id=run.id,
+            label="Plan",
+            status=WorkspaceStageStatus.DONE,
+            position=10,
+            started_at=now + timedelta(seconds=1),
+        ),
+        WorkspaceRunStage(
+            run_id=run.id,
+            label="Act",
+            status=WorkspaceStageStatus.ACTIVE,
+            position=20,
+            started_at=now + timedelta(seconds=2),
+        ),
+    ]
+    approval_records = [
+        WorkspaceApprovalRequest(run_id=run.id, title="Pending approval", status="PENDING"),
+        WorkspaceApprovalRequest(run_id=run.id, title="Resolved approval", status="APPROVED", resolved_at=now),
+    ]
+    event_records = [
+        WorkspaceRunEvent(run_id=run.id, sequence=1, event_type="stage.updated", payload_json={"level": "warning"}),
+        WorkspaceRunEvent(run_id=run.id, sequence=2, event_type="stage.updated", payload_json={"level": "error"}),
+        WorkspaceRunEvent(
+            run_id=run.id, sequence=3, event_type="approval.requested", payload_json={"level": "attention"}
+        ),
+        WorkspaceRunEvent(run_id=run.id, sequence=4, event_type="trace.event.created", payload_json={"level": "info"}),
+        WorkspaceRunEvent(run_id=run.id, sequence=5, event_type="trace.event.created", payload_json={}),
+    ]
+    same_recorded_at = now + timedelta(seconds=20)
+    metric_records = [
+        WorkspaceOpsMetric(
+            id=UUID("00000000-0000-0000-0000-000000000010"),
+            run_id=run.id,
+            name="p95_ms",
+            value=111,
+            unit="ms",
+            recorded_at=now,
+            metadata_json={"payload": "must-not-leak"},
+        ),
+        WorkspaceOpsMetric(
+            id=UUID("00000000-0000-0000-0000-000000000011"),
+            run_id=run.id,
+            name="latency_p95_ms",
+            value=222,
+            unit="ms",
+            recorded_at=now + timedelta(seconds=10),
+        ),
+        WorkspaceOpsMetric(
+            id=UUID("00000000-0000-0000-0000-000000000020"),
+            run_id=run.id,
+            name="tokens",
+            value=1000,
+            recorded_at=same_recorded_at,
+        ),
+        WorkspaceOpsMetric(
+            id=UUID("00000000-0000-0000-0000-000000000021"),
+            run_id=run.id,
+            name="tokens",
+            value=1001,
+            recorded_at=same_recorded_at,
+        ),
+        WorkspaceOpsMetric(
+            id=UUID("00000000-0000-0000-0000-000000000030"),
+            run_id=run.id,
+            name="cost_usd",
+            value=1.23,
+            unit="USD",
+            recorded_at=now + timedelta(seconds=5),
+        ),
+        WorkspaceOpsMetric(
+            id=UUID("00000000-0000-0000-0000-000000000031"),
+            run_id=run.id,
+            name="cost",
+            value=2.34,
+            unit="USD",
+            recorded_at=now + timedelta(seconds=30),
+        ),
+    ]
+    db.add(run)
+    db.add_all([*stage_records, *approval_records, *event_records, *metric_records])
+    await db.commit()
+    await db.refresh(run)
+    return run
+
+
 async def _assert_not_found(coro) -> None:
     with pytest.raises(HTTPException) as exc_info:
         await coro
     assert exc_info.value.status_code == 404
     assert exc_info.value.detail == "Run not found"
+
+
+@pytest.mark.asyncio
+async def test_get_run_topbar_returns_payload_free_owned_run_summary(db: AsyncSession, flow: Flow, user: User) -> None:
+    run = await _create_topbar_fixture_run(db, flow=flow, user=user)
+
+    response = await WorkspaceRunService.get_run_topbar(db, user, run.id)
+
+    assert response.title == "Escalation review"
+    assert response.status == WorkspaceRunStatus.RUNNING
+    assert response.environment == "prod"
+    assert response.scope == "customer-42"
+    assert response.tenant == "tenant-alpha"
+    assert [(stage.label, stage.status, stage.position) for stage in response.stages] == [
+        ("Plan", WorkspaceStageStatus.DONE, 10),
+        ("Act", WorkspaceStageStatus.ACTIVE, 20),
+        ("Respond", WorkspaceStageStatus.PENDING, 30),
+    ]
+    assert response.display.progress_letters == ["P", "A", "R"]
+    assert response.approval_summary.pending_count == 1
+    assert response.display.approvals_text == "1 pending"
+    assert response.notification_summary.warning_count == 1
+    assert response.notification_summary.error_count == 1
+    assert response.notification_summary.attention_count == 3
+    assert response.metrics_text.events == "5"
+    assert response.display.metrics_text["events"] == "5"
+    assert response.metrics_text.step == "1/3"
+    assert response.metrics_text.elapsed == "1m 15s"
+    assert response.metrics_text.p95 == "222 ms"
+    assert response.metrics_text.tokens == "1001"
+    assert response.metrics_text.cost == "2.34 USD"
+
+    payload = response.model_dump(mode="json", by_alias=True)
+    assert "metricsText" in payload
+    assert "approvalSummary" in payload
+    assert "notificationSummary" in payload
+    assert "pendingCount" in payload["approvalSummary"]
+    assert "warningCount" in payload["notificationSummary"]
+    assert "topBarTitle" in payload["display"]
+    assert not _raw_workspace_key_paths(payload)
+    assert "must-not-leak" not in str(payload)
+
+
+@pytest.mark.asyncio
+async def test_get_run_topbar_missing_run_returns_not_found(db: AsyncSession, user: User) -> None:
+    await _assert_not_found(WorkspaceRunService.get_run_topbar(db, user, uuid4()))
+
+
+@pytest.mark.asyncio
+async def test_get_run_topbar_foreign_flow_run_returns_not_found(
+    db: AsyncSession, user: User, foreign_flow: Flow, foreign_user: User
+) -> None:
+    run = await _create_run(db, flow_id=foreign_flow.id, created_by=foreign_user.id, title="Foreign flow run")
+
+    await _assert_not_found(WorkspaceRunService.get_run_topbar(db, user, run.id))
+
+
+@pytest.mark.asyncio
+async def test_get_run_topbar_owned_flow_run_created_by_other_user_returns_not_found(
+    db: AsyncSession, flow: Flow, user: User, foreign_user: User
+) -> None:
+    run = await _create_run(db, flow_id=flow.id, created_by=foreign_user.id, title="Foreign creator run")
+
+    await _assert_not_found(WorkspaceRunService.get_run_topbar(db, user, run.id))
 
 
 @pytest.mark.asyncio
