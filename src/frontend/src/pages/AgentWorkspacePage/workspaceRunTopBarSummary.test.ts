@@ -96,7 +96,7 @@ describe("mergeWorkspaceRunTopBarSummary", () => {
         progressLetters: ["p", "r", "v"],
         metricsText: summary.metricsText,
         approvalsText: "2 approvals pending",
-        unreadNotificationsCount: 7,
+        notificationAttentionCount: 7,
         runHeaderChipValues: {
           runId: "run · summary",
           path: "summary_agent → reviewer",

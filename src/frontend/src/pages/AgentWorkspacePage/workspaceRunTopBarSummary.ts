@@ -93,7 +93,7 @@ export const mergeWorkspaceRunTopBarSummary = (
       progressLetters: summary.display.progressLetters,
       metricsText: summary.metricsText,
       approvalsText: summary.display.approvalsText,
-      unreadNotificationsCount: summary.notificationSummary.attentionCount,
+      notificationAttentionCount: summary.notificationSummary.attentionCount,
       runHeaderChipValues: summary.display.runHeaderChipValues,
     },
     currentStep: parsedStep?.currentStep ?? existingRun.currentStep,

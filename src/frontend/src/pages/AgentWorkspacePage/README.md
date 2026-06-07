@@ -107,7 +107,7 @@ run state needed by that action.
   approval request status, or backend display text. Until a dedicated approvals
   tab or drawer exists, clicking the action switches to Guardrails as the closest
   existing review surface.
-- **Notifications** displays `display.unreadNotificationsCount` as an attention
+- **Notifications** displays `display.notificationAttentionCount` as an attention
   item count, but the UI intentionally says "attention items" rather than
   "unread" because there is no notifications API yet. Until a dedicated
   notifications/events panel exists, clicking the action switches to Trace.

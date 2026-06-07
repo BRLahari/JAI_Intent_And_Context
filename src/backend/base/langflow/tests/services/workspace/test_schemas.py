@@ -71,8 +71,16 @@ def test_workspace_run_display_info_has_required_safe_defaults():
         "cost": "—",
     }
     assert payload["approvalsText"] == "—"
+    assert payload["notificationAttentionCount"] == 0
     assert payload["unreadNotificationsCount"] == 0
     assert payload["runHeaderChipValues"] == {"runId": "—", "path": "—"}
+
+
+def test_workspace_run_display_info_syncs_legacy_notification_attention_alias():
+    payload = WorkspaceRunDisplayInfo(unreadNotificationsCount=5).model_dump(by_alias=True)
+
+    assert payload["notificationAttentionCount"] == 5
+    assert payload["unreadNotificationsCount"] == 5
 
 
 def test_workspace_run_message_read_serializes_message_fields_with_aliases():

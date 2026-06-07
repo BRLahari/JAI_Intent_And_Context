@@ -107,8 +107,13 @@ export function WorkspaceTopBar({
   onOpenNotifications,
   isNotificationsDisabled = false,
 }: WorkspaceTopBarProps) {
+  const legacyNotificationAttentionCount =
+    run.display?.unreadNotificationsCount;
   const notificationCount =
-    notificationAttentionCount ?? run.display?.unreadNotificationsCount ?? 0;
+    notificationAttentionCount ??
+    run.display?.notificationAttentionCount ??
+    legacyNotificationAttentionCount ??
+    0;
   const approvalsCount = approvalPendingCount ?? 0;
   const approvalsStatusLabel = `${approvalsCount} approval${
     approvalsCount === 1 ? "" : "s"

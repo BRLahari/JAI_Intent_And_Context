@@ -870,7 +870,7 @@ type WorkspaceRunDisplayInfo = {
     cost: string;
   };
   approvalsText: string;
-  unreadNotificationsCount: number;
+  notificationAttentionCount: number;
   runHeaderChipValues: {
     runId: string;
     path: string;
@@ -878,7 +878,7 @@ type WorkspaceRunDisplayInfo = {
 };
 ```
 
-The display contract explicitly includes `environmentChipText`, `scopeChipText`, `scopeLocked`, `tenantChipText`, `topBarTitle`, `statusText`, `metricsText.step`, `metricsText.elapsed`, `metricsText.events`, `metricsText.p95`, `metricsText.tokens`, `metricsText.cost`, `approvalsText`, `unreadNotificationsCount`, `runHeaderChipValues.runId`, and `runHeaderChipValues.path`.
+The display contract explicitly treats notifications as attention counts, not unread counts unless a future read-state API is introduced. It includes `environmentChipText`, `scopeChipText`, `scopeLocked`, `tenantChipText`, `topBarTitle`, `statusText`, `metricsText.step`, `metricsText.elapsed`, `metricsText.events`, `metricsText.p95`, `metricsText.tokens`, `metricsText.cost`, `approvalsText`, `notificationAttentionCount`, `runHeaderChipValues.runId`, and `runHeaderChipValues.path`.
 
 **Trace and sensitive-data boundary**
 

@@ -609,6 +609,10 @@ const mapWorkspaceRunDetail = (
     (richDetail.metrics ?? []).map((metric) => [metric.name, metric.value]),
   );
 
+  const notificationAttentionCount =
+    detail.display?.notificationAttentionCount ??
+    detail.display?.unreadNotificationsCount;
+
   return {
     ...shell,
     title: detail.title ?? shell.title,
@@ -622,6 +626,7 @@ const mapWorkspaceRunDetail = (
     display: detail.display
       ? {
           ...detail.display,
+          notificationAttentionCount,
           pinned:
             richDetail.metadataJson?.pinned === true ||
             richDetail.metadataJson?.pinned === "true",
@@ -826,7 +831,9 @@ const getWorkspaceRunDetailUiSignature = (run: AgentWorkspaceRun) =>
       progressLetters: run.display?.progressLetters,
       metricsText: run.display?.metricsText,
       approvalsText: run.display?.approvalsText,
-      unreadNotificationsCount: run.display?.unreadNotificationsCount,
+      notificationAttentionCount:
+        run.display?.notificationAttentionCount ??
+        run.display?.unreadNotificationsCount,
       runHeaderChipValues: run.display?.runHeaderChipValues,
     },
     stages: run.stages.map(({ id, label, status }) => ({ id, label, status })),
@@ -3236,7 +3243,7 @@ export default function AgentWorkspacePage() {
             isNotificationsDisabled={isTopBarNotificationsDisabled}
             approvalPendingCount={workspaceRunForChrome.approval.pendingCount}
             notificationAttentionCount={
-              workspaceRunForChrome.display?.unreadNotificationsCount
+              workspaceRunForChrome.display?.notificationAttentionCount
             }
             isRunningPrompt={isSubmittingWorkspacePrompt}
             isRunDisabled={!canSubmitPrompt}

@@ -418,6 +418,7 @@ async def test_get_run_topbar_returns_payload_free_owned_run_summary(db: AsyncSe
     assert response.notification_summary.warning_count == 1
     assert response.notification_summary.error_count == 1
     assert response.notification_summary.attention_count == 3
+    assert response.display.notification_attention_count == 3
     assert response.display.unread_notifications_count == 3
     assert response.metrics_text.events == "777"
     assert response.display.metrics_text["events"] == "777"

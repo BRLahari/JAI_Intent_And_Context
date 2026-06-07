@@ -254,6 +254,8 @@ export type RunDisplayInfo = {
     cost?: string;
   };
   approvalsText?: string;
+  notificationAttentionCount?: number;
+  /** @deprecated Backward-compatible API field; value is an attention count, not unread state. */
   unreadNotificationsCount?: number;
   runHeaderChipValues?: {
     runId?: string;

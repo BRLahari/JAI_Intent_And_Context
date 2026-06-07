@@ -23,7 +23,7 @@ describe("WorkspaceTopBar", () => {
           tokens: "tok 9,876",
           cost: "$ 12.34",
         },
-        unreadNotificationsCount: 7,
+        notificationAttentionCount: 7,
       },
       status: "BLOCKED" as const,
       stages: [
@@ -57,9 +57,10 @@ describe("WorkspaceTopBar", () => {
       "Validate",
       "Respond",
     ]);
-    expect(
-      within(front).getByLabelText("Tool stage, active"),
-    ).toHaveAttribute("aria-current", "step");
+    expect(within(front).getByLabelText("Tool stage, active")).toHaveAttribute(
+      "aria-current",
+      "step",
+    );
     expect(within(front).getByText("Summary TopBar title")).toBeInTheDocument();
     [
       "step 6/9",
@@ -628,6 +629,28 @@ describe("WorkspaceTopBar", () => {
       expect(notificationsButton).not.toHaveTextContent("3 unread");
     },
   );
+
+  it("falls back to the legacy display attention count field", () => {
+    render(
+      <WorkspaceTopBar
+        run={{
+          ...MOCK_AGENT_WORKSPACE_RUN,
+          display: {
+            ...MOCK_AGENT_WORKSPACE_RUN.display,
+            notificationAttentionCount: undefined,
+            unreadNotificationsCount: 5,
+          },
+        }}
+        theme={workspaceLightTheme}
+      />,
+    );
+
+    const notificationsButton = screen.getByRole("button", {
+      name: "Open notifications, 5 attention items",
+    });
+
+    expect(within(notificationsButton).getByText("5")).toBeInTheDocument();
+  });
 
   it.each([
     ["light", workspaceLightTheme],
