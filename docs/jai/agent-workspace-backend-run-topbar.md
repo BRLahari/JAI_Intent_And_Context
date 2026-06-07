@@ -166,7 +166,7 @@ Stages are returned in ascending `position` order. If two stages have the same `
 
 ## Approval and notification counts
 
-The notification summary is intentionally embedded only in this TopBar response. There is no separate notifications-summary endpoint; clients must read `notificationSummary.warningCount`, `notificationSummary.errorCount`, and `notificationSummary.attentionCount` from `GET /api/v1/workspace/runs/{run_id}/topbar`. These are attention counts derived from event levels, not unread counts or read-state counts.
+The notification summary used by the current TopBar bell is intentionally embedded in this TopBar response. There is no separate notifications-summary endpoint for the always-visible TopBar; clients must read `notificationSummary.warningCount`, `notificationSummary.errorCount`, and `notificationSummary.attentionCount` from `GET /api/v1/workspace/runs/{run_id}/topbar`. A standalone notifications summary API is optional and only needed for a dedicated bell list or drawer. These are attention counts derived from event levels, not unread counts or read-state counts.
 
 - `approvalSummary.pendingCount` counts `WorkspaceApprovalRequest` rows whose case-normalized status is `PENDING`.
 - `display.approvalsText` is `"{pendingCount} pending"` when one or more pending approvals exist; otherwise it is `"—"`.
