@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MOCK_AGENT_WORKSPACE_RUN } from "../__fixtures__/agentWorkspaceRunFixtures";
 import { RunInspectorPanel } from "../components/RunInspectorPanel";
@@ -139,18 +139,96 @@ describe("trace views", () => {
     expect(screen.getByText("now")).toBeInTheDocument();
   });
 
-  it("raw events renders headers and status", () => {
+  it("raw events renders timestamp, type, message, and status rows", () => {
     render(
       <TraceRawEvents
         run={MOCK_AGENT_WORKSPACE_RUN}
         theme={workspaceDarkTheme}
       />,
     );
+
     expect(screen.getByText("time")).toBeInTheDocument();
     expect(screen.getByText("event")).toBeInTheDocument();
-    expect(screen.getAllByText("ok").length).toBeGreaterThan(0);
-    expect(screen.getByText("warning")).toBeInTheDocument();
-    expect(screen.getByText("error")).toBeInTheDocument();
+    expect(screen.getByText("detail")).toBeInTheDocument();
+    expect(screen.getByText("status")).toBeInTheDocument();
+
+    const planRow = screen.getByText("Execution plan finalized").closest("tr");
+    expect(planRow).not.toBeNull();
+    expect(within(planRow!).getByText("14:22:06")).toBeInTheDocument();
+    expect(within(planRow!).getByText("lane-planner")).toBeInTheDocument();
+    expect(within(planRow!).getByText("ok")).toHaveStyle({
+      color: workspaceDarkTheme.success,
+    });
+  });
+
+  it("raw events maps warning and error levels to matching badges", () => {
+    render(
+      <TraceRawEvents
+        run={MOCK_AGENT_WORKSPACE_RUN}
+        theme={workspaceDarkTheme}
+      />,
+    );
+
+    const warningRow = screen
+      .getByText("Tone drift detected; soft rewrite triggered")
+      .closest("tr");
+    const errorRow = screen
+      .getByText("Post blocked awaiting approval checkpoint")
+      .closest("tr");
+
+    expect(warningRow).not.toBeNull();
+    expect(errorRow).not.toBeNull();
+    expect(within(warningRow!).getByText("warning")).toHaveStyle({
+      color: workspaceDarkTheme.warning,
+    });
+    expect(within(errorRow!).getByText("error")).toHaveStyle({
+      color: workspaceDarkTheme.error,
+    });
+  });
+
+  it("raw events renders empty state when no events are available", () => {
+    render(
+      <TraceRawEvents
+        run={{ ...MOCK_AGENT_WORKSPACE_RUN, traceEvents: [] }}
+        theme={workspaceDarkTheme}
+      />,
+    );
+
+    expect(screen.getByTestId("trace-raw-events-empty")).toBeInTheDocument();
+    expect(screen.getByText("No raw events available.")).toBeInTheDocument();
+  });
+
+  it("raw events renders loading state", () => {
+    render(
+      <TraceRawEvents
+        run={{ ...MOCK_AGENT_WORKSPACE_RUN, traceEvents: [] }}
+        theme={workspaceDarkTheme}
+        isLoading
+      />,
+    );
+
+    expect(screen.getByTestId("trace-raw-events-loading")).toBeInTheDocument();
+    expect(screen.getByText("Loading raw events...")).toBeInTheDocument();
+  });
+
+  it("raw events renders error state and calls retry", async () => {
+    const user = userEvent.setup();
+    const retry = jest.fn();
+
+    render(
+      <TraceRawEvents
+        run={MOCK_AGENT_WORKSPACE_RUN}
+        theme={workspaceDarkTheme}
+        error={new Error("Raw event API failed")}
+        onRetry={retry}
+      />,
+    );
+
+    expect(screen.getByTestId("trace-raw-events-error")).toBeInTheDocument();
+    expect(screen.getByText("Raw event API failed")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+    expect(retry).toHaveBeenCalledTimes(1);
   });
 
   it("guardrails and retries render cards and empty state", () => {
