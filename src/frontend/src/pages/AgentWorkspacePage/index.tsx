@@ -1035,7 +1035,7 @@ export default function AgentWorkspacePage() {
   const consoleTraceEnabled =
     !!selectedRunId &&
     !traceCollapsed &&
-    ["timeline", "raw", "retries"].includes(traceConsoleTab);
+    ["timeline", "retries"].includes(traceConsoleTab);
   const consoleRawEventsEnabled =
     !!selectedRunId && !traceCollapsed && traceConsoleTab === "raw";
   const consoleGuardrailsEnabled =
@@ -1121,6 +1121,22 @@ export default function AgentWorkspacePage() {
     { runId: selectedRunId, limit: 100 },
     { enabled: consoleRawEventsEnabled, retry: false },
   );
+  const lastConsoleWorkspaceRunTraceRef = useRef<{
+    runId?: string;
+    trace?: typeof consoleWorkspaceRunTrace;
+  }>({});
+
+  if (selectedRunId !== lastConsoleWorkspaceRunTraceRef.current.runId) {
+    lastConsoleWorkspaceRunTraceRef.current = { runId: selectedRunId };
+  }
+
+  if (consoleWorkspaceRunTrace) {
+    lastConsoleWorkspaceRunTraceRef.current = {
+      runId: selectedRunId,
+      trace: consoleWorkspaceRunTrace,
+    };
+  }
+
   const { data: consoleWorkspaceRunGuardrails } = useGetWorkspaceRunGuardrails(
     { runId: selectedRunId, activeTab },
     { enabled: consoleGuardrailsEnabled, retry: false },
@@ -1732,7 +1748,13 @@ export default function AgentWorkspacePage() {
       consoleWorkspaceRunEvents?.events ??
       consoleWorkspaceRunEvents?.items ??
       [];
-    const consoleRawTraceEvents = consoleWorkspaceRunTrace?.rawEvents ?? [];
+    const fallbackConsoleWorkspaceRunTrace =
+      lastConsoleWorkspaceRunTraceRef.current.runId === selectedRunId
+        ? lastConsoleWorkspaceRunTraceRef.current.trace
+        : undefined;
+    const consoleRawTraceEvents =
+      (consoleWorkspaceRunTrace ?? fallbackConsoleWorkspaceRunTrace)
+        ?.rawEvents ?? [];
     const selectedTraceEvents = selectedWorkspaceRun?.traceEvents ?? [];
     const traceEvents = consoleWorkspaceRunEventRows.length
       ? consoleWorkspaceRunEventRows.map(mapWorkspaceRunEventToTraceEvent)
