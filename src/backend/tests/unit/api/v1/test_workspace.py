@@ -442,6 +442,211 @@ async def test_owned_private_workspace_run_owner_routes_still_work_and_non_owner
         assert response.json() == {"detail": "Run not found"}
 
 
+async def test_shared_run_patch_is_accessible_to_creator(
+    async_session: AsyncSession,
+    current_user: User,
+    public_foreign_flow: Flow,
+) -> None:
+    client = TestClient(_workspace_test_app(current_user=current_user, session=async_session))
+    create_response = client.post(
+        f"/api/v1/workspace/shared/flows/{public_foreign_flow.id}/runs",
+        headers=_workspace_auth_headers(),
+        json={
+            "sessionId": "shared-mutation-session",
+            "title": "Shared Mutation Source",
+            "initialMessage": "hello",
+            "files": [],
+            "agentName": "shared-mutation-agent",
+        },
+    )
+    assert create_response.status_code == 200
+    run_id = _workspace_run_id(create_response.json())
+
+    patch_response = client.patch(
+        f"/api/v1/workspace/runs/{run_id}",
+        headers=_workspace_auth_headers(),
+        json={"title": "Patched Shared Run", "scopeLocked": True, "pinned": True},
+    )
+    assert patch_response.status_code == 200
+    patch_payload = patch_response.json()
+    assert patch_payload["id"] == str(run_id)
+    assert patch_payload["title"] == "Patched Shared Run"
+
+    detail_response = client.get(f"/api/v1/workspace/runs/{run_id}", headers=_workspace_auth_headers())
+    assert detail_response.status_code == 200
+    detail_payload = detail_response.json()
+    assert detail_payload["title"] == "Patched Shared Run"
+    assert detail_payload["display"]["topBarTitle"] == "Patched Shared Run"
+    assert detail_payload["display"]["scopeLocked"] is True
+
+    topbar_response = client.get(f"/api/v1/workspace/runs/{run_id}/topbar", headers=_workspace_auth_headers())
+    assert topbar_response.status_code == 200
+    topbar_payload = topbar_response.json()
+    assert topbar_payload["title"] == "Patched Shared Run"
+    assert topbar_payload["display"]["topBarTitle"] == "Patched Shared Run"
+    assert topbar_payload["display"]["scopeLocked"] is True
+
+    run = (await async_session.exec(select(WorkspaceRun).where(WorkspaceRun.id == run_id))).one()
+    assert run.metadata_json["scope_locked"] is True
+    assert run.metadata_json["pinned"] is True
+    assert run.metadata_json["source_flow_id"] == str(public_foreign_flow.id)
+
+
+async def test_shared_run_branch_child_is_accessible_to_creator(
+    async_session: AsyncSession,
+    current_user: User,
+    public_foreign_flow: Flow,
+) -> None:
+    client = TestClient(_workspace_test_app(current_user=current_user, session=async_session))
+    create_response = client.post(
+        f"/api/v1/workspace/shared/flows/{public_foreign_flow.id}/runs",
+        headers=_workspace_auth_headers(),
+        json={
+            "sessionId": "shared-branch-session",
+            "title": "Shared Branch Source",
+            "initialMessage": "hello",
+            "files": [],
+            "agentName": "shared-branch-agent",
+        },
+    )
+    assert create_response.status_code == 200
+    run_id = _workspace_run_id(create_response.json())
+
+    branch_response = client.post(
+        f"/api/v1/workspace/runs/{run_id}/branch",
+        headers=_workspace_auth_headers(),
+        json={
+            "title": "Branch of Shared Run",
+            "copyEvidenceScope": False,
+            "copyMemoryScope": False,
+            "copyToolChoices": False,
+        },
+    )
+    assert branch_response.status_code == 200
+    child_run_id = _workspace_run_id(branch_response.json())
+    assert child_run_id != run_id
+
+    child_detail_response = client.get(f"/api/v1/workspace/runs/{child_run_id}", headers=_workspace_auth_headers())
+    assert child_detail_response.status_code == 200
+    child_detail = child_detail_response.json()
+    assert child_detail["parentRunId"] == str(run_id)
+    assert child_detail["title"] == "Branch of Shared Run"
+
+    child_topbar_response = client.get(
+        f"/api/v1/workspace/runs/{child_run_id}/topbar", headers=_workspace_auth_headers()
+    )
+    assert child_topbar_response.status_code == 200
+    assert child_topbar_response.json()["title"] == "Branch of Shared Run"
+
+    child_run = (await async_session.exec(select(WorkspaceRun).where(WorkspaceRun.id == child_run_id))).one()
+    virtual_flow_id = compute_virtual_flow_id(current_user.id, public_foreign_flow.id)
+    assert child_run.flow_id == virtual_flow_id
+    assert child_run.created_by == current_user.id
+    assert child_run.parent_run_id == run_id
+    assert child_run.metadata_json["source_flow_id"] == str(public_foreign_flow.id)
+    assert await WorkspaceRunService.verify_accessible_run_access(
+        async_session, current_user, child_run_id, require_run_ownership=True
+    )
+
+
+async def test_shared_run_patch_and_branch_are_hidden_from_other_users(
+    async_session: AsyncSession,
+    current_user: User,
+    another_user: User,
+    public_foreign_flow: Flow,
+) -> None:
+    user_a_client = TestClient(_workspace_test_app(current_user=current_user, session=async_session))
+    create_response = user_a_client.post(
+        f"/api/v1/workspace/shared/flows/{public_foreign_flow.id}/runs",
+        headers=_workspace_auth_headers(),
+        json={
+            "sessionId": "shared-isolation-mutation-session",
+            "title": "Shared Isolation Source",
+            "initialMessage": "user A starts",
+            "files": [],
+            "agentName": "shared-isolation-agent",
+        },
+    )
+    assert create_response.status_code == 200
+    run_id = _workspace_run_id(create_response.json())
+
+    user_b_client = TestClient(_workspace_test_app(current_user=another_user, session=async_session))
+    patch_response = user_b_client.patch(
+        f"/api/v1/workspace/runs/{run_id}",
+        headers=_workspace_auth_headers(),
+        json={"title": "user B should not mutate", "scopeLocked": True, "pinned": True},
+    )
+    branch_response = user_b_client.post(
+        f"/api/v1/workspace/runs/{run_id}/branch",
+        headers=_workspace_auth_headers(),
+        json={"title": "user B branch"},
+    )
+    for response in (patch_response, branch_response):
+        assert response.status_code == 404
+        assert response.json() == {"detail": "Run not found"}
+        assert "forbidden" not in response.text.lower()
+        assert "permission" not in response.text.lower()
+        assert "not authorized" not in response.text.lower()
+
+    assert user_a_client.get(f"/api/v1/workspace/runs/{run_id}", headers=_workspace_auth_headers()).status_code == 200
+    assert (
+        user_a_client.get(f"/api/v1/workspace/runs/{run_id}/topbar", headers=_workspace_auth_headers()).status_code
+        == 200
+    )
+
+
+async def test_owner_private_patch_and_branch_still_work(
+    async_session: AsyncSession,
+    current_user: User,
+    another_user: User,
+    owned_flow: Flow,
+) -> None:
+    owner_client = TestClient(_workspace_test_app(current_user=current_user, session=async_session))
+    create_response = owner_client.post(
+        f"/api/v1/workspace/flows/{owned_flow.id}/runs",
+        json={
+            "sessionId": "owner-private-mutation-session",
+            "title": "Owner Private Source",
+            "initialMessage": "owner starts",
+            "files": [],
+            "agentName": "owner-private-agent",
+        },
+    )
+    assert create_response.status_code == 200
+    run_id = _workspace_run_id(create_response.json())
+
+    patch_response = owner_client.patch(
+        f"/api/v1/workspace/runs/{run_id}",
+        json={"title": "Patched Owner Private Run", "scopeLocked": True, "pinned": True},
+    )
+    assert patch_response.status_code == 200
+    assert patch_response.json()["title"] == "Patched Owner Private Run"
+
+    branch_response = owner_client.post(
+        f"/api/v1/workspace/runs/{run_id}/branch",
+        json={"title": "Branch of Owner Private Run"},
+    )
+    assert branch_response.status_code == 200
+    child_run_id = _workspace_run_id(branch_response.json())
+    assert child_run_id != run_id
+    child_detail_response = owner_client.get(f"/api/v1/workspace/runs/{child_run_id}")
+    assert child_detail_response.status_code == 200
+    assert child_detail_response.json()["parentRunId"] == str(run_id)
+
+    non_owner_client = TestClient(_workspace_test_app(current_user=another_user, session=async_session))
+    non_owner_patch = non_owner_client.patch(
+        f"/api/v1/workspace/runs/{run_id}",
+        json={"title": "non-owner patch"},
+    )
+    non_owner_branch = non_owner_client.post(
+        f"/api/v1/workspace/runs/{run_id}/branch",
+        json={"title": "non-owner branch"},
+    )
+    for response in (non_owner_patch, non_owner_branch):
+        assert response.status_code == 404
+        assert response.json() == {"detail": "Run not found"}
+
+
 async def test_shared_workspace_persistence_rejects_auto_login_without_explicit_identity(
     async_session: AsyncSession,
     current_user: User,

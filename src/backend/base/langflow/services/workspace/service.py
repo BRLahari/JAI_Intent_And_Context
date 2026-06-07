@@ -1514,8 +1514,10 @@ class WorkspaceRunService:
         source_run_id: UUID,
         payload: WorkspaceRunBranchCreate,
     ) -> WorkspaceRunSummary:
-        """Create a child run from an owned source without mutating the source record."""
-        source_run = await WorkspaceRunService.verify_owned_run_access(session, current_user, source_run_id)
+        """Create a child run from an owner/private or current-user shared source without mutating it."""
+        source_run = await WorkspaceRunService.verify_accessible_run_access(
+            session, current_user, source_run_id, require_run_ownership=True
+        )
         await WorkspaceRunService._verify_branch_boundary_message(session, source_run, payload.from_message_id)
 
         if payload.copy_evidence_scope:
@@ -1536,6 +1538,14 @@ class WorkspaceRunService:
 
         child_id = uuid4()
         now = datetime.now(timezone.utc)
+        source_metadata = source_run.metadata_json or {}
+        child_metadata = {
+            **WorkspaceRunService._safe_metadata_updates({"metadata": source_metadata}),
+        }
+        source_flow_id = WorkspaceRunService._metadata_uuid(source_metadata, "source_flow_id", "sourceFlowId")
+        if source_flow_id is not None:
+            child_metadata["source_flow_id"] = str(source_flow_id)
+
         child_run = WorkspaceRun(
             id=child_id,
             flow_id=source_run.flow_id,
@@ -1549,9 +1559,7 @@ class WorkspaceRunService:
             parent_run_id=source_run.id,
             created_at=now,
             updated_at=now,
-            metadata_json=(
-                WorkspaceRunService._safe_metadata_updates({"metadata": source_run.metadata_json or {}}) or None
-            ),
+            metadata_json=child_metadata or None,
         )
         session.add(child_run)
         await session.flush()
@@ -1658,8 +1666,10 @@ class WorkspaceRunService:
         run_id: UUID,
         payload: WorkspaceRunUpdate,
     ) -> WorkspaceRunSummary:
-        """Update safe display fields for a workspace run after verifying ownership."""
-        run = await WorkspaceRunService._verify_run_access(session, current_user, run_id, require_run_ownership=True)
+        """Update safe display fields for an owner/private or current-user shared workspace run."""
+        run = await WorkspaceRunService.verify_accessible_run_access(
+            session, current_user, run_id, require_run_ownership=True
+        )
         update_data = payload.model_dump(exclude_unset=True)
 
         if "title" in update_data:
