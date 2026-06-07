@@ -171,6 +171,7 @@ Handshake rules:
 - Components store and pass only `connection_id` plus non-secret operation inputs.
 - Live adapters use fixed Microsoft service base URLs and explicit operation mappings.
 - Destructive and high-risk writes require confirmation and deployment policy approval.
+- Operations that create Langflow/JAI-local side effects are writes even if they only read Microsoft data. `onedrive.index_folder_for_rag` keeps the read-only `Files.Read.All` Microsoft scope because it reads OneDrive files, but it is `write_low` because it creates a local RAG indexing job or persisted index metadata. It does not require confirmation by default, and the invoke must be audited.
 
 ## Mock mode usage
 
@@ -230,8 +231,8 @@ messages = response.data["messages"]
 ## Adding a new operation
 
 1. Register the operation in `connector_service/registry/operations.py` with an application-level name.
-2. Define `application`, `service`, `api_family`, `risk_level`, `required_scopes`, request fields, and response fields.
-3. Add confirmation policy for high-risk or destructive writes.
+2. Define `application`, `service`, `api_family`, `risk_level`, `required_scopes`, request fields, and response fields. Use `write_low` when an operation creates local connector side effects such as RAG indexing metadata without writing back to Microsoft files.
+3. Add confirmation policy for high-risk or destructive writes. Low-risk writes such as `onedrive.index_folder_for_rag` do not require confirmation by default, but they must be audited.
 4. Add operation-specific validation, mock adapter support, and live adapter routing.
 5. Add operation-specific tool schema tests, mock client tests, confirmation-required tests, missing-permission tests, and normalized-response tests.
 6. Update sanitized docs/examples with `params`/`body` and `ok`/`data` envelopes.

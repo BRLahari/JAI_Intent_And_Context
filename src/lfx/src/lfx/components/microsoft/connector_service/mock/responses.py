@@ -67,6 +67,11 @@ def _operation_overrides(
 
     if operation == "onedrive.search_files":
         return {"files": [_drive_file(operation_spec, invoke_request)]}
+    if operation == "onedrive.index_folder_for_rag":
+        return {
+            "indexed_files": [_drive_file(operation_spec, invoke_request)],
+            "index_id": _id("index", operation_spec, invoke_request, "folder_id"),
+        }
 
     if operation == "powerbi.refresh_dataset":
         return {"refresh_id": _id("refresh", operation_spec, invoke_request, "dataset_id"), "status": "requested"}

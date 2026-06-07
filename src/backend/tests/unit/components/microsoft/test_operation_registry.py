@@ -67,6 +67,15 @@ def test_registry_specs_use_snake_case_application_and_display_name() -> None:
         assert spec.phase
 
 
+def test_onedrive_index_folder_for_rag_registry_contract() -> None:
+    spec = get_operation_spec("onedrive.index_folder_for_rag")
+
+    assert spec.risk_level == "write_low"
+    assert spec.requires_confirmation is False
+    assert spec.required_scopes == ("Files.Read.All",)
+    assert spec.application == "onedrive"
+
+
 def test_operation_metadata_can_serialize_every_spec() -> None:
     for spec in list_operation_specs():
         metadata = MicrosoftOperationMetadata.model_validate(spec.model_dump())

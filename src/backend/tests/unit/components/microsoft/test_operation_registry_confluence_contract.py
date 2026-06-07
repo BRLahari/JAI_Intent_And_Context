@@ -196,6 +196,16 @@ def test_phase_matches_confluence_expectations() -> None:
         assert specs[operation].phase == phase
 
 
+def test_onedrive_index_folder_for_rag_confluence_contract() -> None:
+    spec = _specs_by_operation()["onedrive.index_folder_for_rag"]
+
+    assert spec.risk_level == "write_low"
+    assert spec.requires_confirmation is False
+    assert spec.required_scopes == ("Files.Read.All",)
+    assert spec.phase == OperationPhase.PHASE_2
+    assert spec.application == "onedrive"
+
+
 def test_write_high_and_destructive_operations_require_confirmation() -> None:
     for spec in list_operation_specs():
         if spec.risk_level in {RiskLevel.WRITE_HIGH, RiskLevel.DESTRUCTIVE}:

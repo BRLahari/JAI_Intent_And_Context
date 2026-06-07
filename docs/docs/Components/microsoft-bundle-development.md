@@ -43,8 +43,8 @@ An operation spec defines:
 - `application`: owning application folder and UI/tool domain.
 - `service`: connector service route family, for example Graph or Power BI.
 - `api_family`: concrete adapter family.
-- `risk_level`: read, low-risk write, high-risk write, or destructive.
-- `required_scopes`: permission set required before execution.
+- `risk_level`: read, low-risk write, high-risk write, or destructive. Use `write_low` for operations that create Langflow/JAI-local side effects, such as `onedrive.index_folder_for_rag` creating a RAG indexing job or persisted index metadata, even when Microsoft Graph access is read-only.
+- `required_scopes`: permission set required before execution. Keep `onedrive.index_folder_for_rag` on `Files.Read.All` unless indexing writes back to Microsoft files.
 - `request_fields`: operation-specific fields accepted in `params` or `body`.
 - `response_fields`: fields expected under the normalized `data` object.
 - `requires_confirmation`: whether the first invoke must return a confirmation challenge.
@@ -240,7 +240,7 @@ async def test_calendar_create_event_normalizes_response_envelope(mock_calendar_
 ## Adding a new operation
 
 1. Register the operation in the registry with an application-level name.
-2. Define required scopes, risk level, request fields, response fields, and confirmation policy.
+2. Define required scopes, risk level, request fields, response fields, and confirmation policy. Low-risk writes such as `onedrive.index_folder_for_rag` do not require confirmation by default, but they must be audited.
 3. Add operation validation.
 4. Add deterministic mock adapter support.
 5. Add live adapter routing with fixed service base URLs.

@@ -190,6 +190,7 @@ Never recalculate, alter, or guess the hash in component code. Use the values re
 - Keep connector internal API keys on the backend/server side only. Never expose them to the frontend or save them in flow JSON.
 - Validate required scopes against the registry before execution.
 - Keep destructive operations behind confirmation and deployment policy.
+- Treat operations that create local Langflow/JAI side effects as writes even when Microsoft Graph is read-only. For example, `onedrive.index_folder_for_rag` uses `Files.Read.All` because it only reads OneDrive content, but it is `write_low` because it creates a local RAG indexing job or persisted index metadata. It does not require confirmation by default, and every execution must be audited.
 
 ## Mock mode usage
 
@@ -256,8 +257,8 @@ For tests, use `MockMicrosoftConnectorClient` with the same constructor shape. T
 ## Adding a new operation
 
 1. Add an `OperationSpec` in `connector_service/registry/operations.py` with an application-level operation name such as `<application>.<verb_object>`.
-2. Set `application`, `display_name`, `service`, `api_family`, `risk_level`, `phase`, `required_scopes`, `request_fields`, `response_fields`, and `supports_mock`.
-3. Set `requires_confirmation=True` for high-risk or destructive operations.
+2. Set `application`, `display_name`, `service`, `api_family`, `risk_level`, `phase`, `required_scopes`, `request_fields`, `response_fields`, and `supports_mock`. Use `write_low` for local side effects such as `onedrive.index_folder_for_rag` creating RAG indexing jobs or index metadata, even when the Microsoft permission remains read-only.
+3. Set `requires_confirmation=True` for high-risk or destructive operations. Low-risk writes such as `onedrive.index_folder_for_rag` do not require confirmation by default, but they must still create audit records.
 4. Add validation for operation-specific fields.
 5. Add mock adapter support for deterministic tests.
 6. Add live adapter routing using fixed service base URLs and explicit field mapping.

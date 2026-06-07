@@ -718,7 +718,7 @@ OPERATION_SPECS: tuple[OperationSpec, ...] = (
         "OneDrive",
         ServiceName.GRAPH,
         ApiFamily.MICROSOFT_GRAPH,
-        RiskLevel.READ,
+        RiskLevel.WRITE_LOW,
         OperationPhase.PHASE_2,
         ("Files.Read.All",),
         "Index a OneDrive folder for retrieval-augmented generation.",
