@@ -17,7 +17,6 @@ APPLICATION_DIRECTORIES = (
     "fabric",
     "dataverse",
     "dynamics",
-    "e2e_testing",
 )
 
 
@@ -34,3 +33,8 @@ def test_microsoft_readme_documents_application_folder_ownership() -> None:
     readme = MICROSOFT_COMPONENTS_DIR / "README.md"
 
     assert "Application folder ownership" in readme.read_text(encoding="utf-8")
+
+
+def test_internal_only_testing_is_not_a_public_application_folder() -> None:
+    assert "e2e_testing" not in APPLICATION_DIRECTORIES
+    assert not (MICROSOFT_COMPONENTS_DIR / "e2e_testing").exists()

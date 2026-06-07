@@ -101,21 +101,16 @@ PHASE_3_OPERATIONS = {
     "fabric.run_pipeline",
     "fabric.get_operation_status",
     "fabric.query_warehouse",
-    "e2e.connection_smoke_test",
-    "e2e.read_operation_test",
-    "e2e.high_risk_confirmation_test",
-    "e2e.permission_failure_test",
-    "e2e.error_normalization_test",
 }
 
 REQUIRED_OPERATIONS = PHASE_1_OPERATIONS | PHASE_2_OPERATIONS | PHASE_3_OPERATIONS
 OLD_PUBLIC_OPERATION_NAMES = {
-    ".".join(("graph", "mail", "messages", "list")),
-    ".".join(("graph", "mail", "messages", "get")),
-    ".".join(("graph", "mail", "send")),
-    ".".join(("graph", "calendar", "events", "list")),
-    ".".join(("graph", "drive", "files", "list")),
-    ".".join(("dataverse", "rows", "update")),
+    "graph.mail.messages.list",
+    "graph.mail.messages.get",
+    "graph.mail.send",
+    "graph.calendar.events.list",
+    "graph.drive.files.list",
+    "dataverse.rows.update",
 }
 EXPECTED_PHASES = {
     **dict.fromkeys(PHASE_1_OPERATIONS, OperationPhase.PHASE_1),
@@ -136,7 +131,17 @@ EXPECTED_DISPLAY_NAMES = {
     "fabric": "Microsoft Fabric",
     "dataverse": "Dataverse",
     "dynamics": "Dynamics 365",
-    "e2e_testing": "End-to-end Testing",
+}
+
+INTERNAL_ONLY_TEST_APPLICATIONS = {"e2e_testing"}
+INTERNAL_ONLY_TEST_OPERATION_PREFIXES = ("e2e.",)
+
+INTERNAL_SMOKE_PUBLIC_OPERATIONS = {
+    "connection_smoke": "outlook.search_emails",
+    "read_operation": "outlook.search_emails",
+    "high_risk_confirmation": "outlook.send_draft",
+    "permission_failure": "outlook.search_emails",
+    "error_normalization": "outlook.search_emails",
 }
 
 
@@ -154,6 +159,21 @@ def test_no_old_service_level_public_operation_names_remain() -> None:
     specs = _specs_by_operation()
 
     assert OLD_PUBLIC_OPERATION_NAMES.isdisjoint(specs)
+
+
+def test_internal_only_test_operations_are_not_public_registry_contracts() -> None:
+    for spec in list_operation_specs():
+        assert spec.application not in INTERNAL_ONLY_TEST_APPLICATIONS
+        assert not spec.operation.startswith(INTERNAL_ONLY_TEST_OPERATION_PREFIXES)
+
+
+def test_internal_smoke_coverage_uses_public_application_operations() -> None:
+    specs = _specs_by_operation()
+
+    assert set(INTERNAL_SMOKE_PUBLIC_OPERATIONS.values()) <= specs.keys()
+    assert specs[INTERNAL_SMOKE_PUBLIC_OPERATIONS["high_risk_confirmation"]].requires_confirmation is True
+    for operation in INTERNAL_SMOKE_PUBLIC_OPERATIONS.values():
+        assert specs[operation].application not in INTERNAL_ONLY_TEST_APPLICATIONS
 
 
 def test_application_is_snake_case_and_display_name_exists() -> None:
@@ -184,8 +204,9 @@ def test_every_operation_declares_scopes_request_fields_and_response_fields() ->
         assert spec.response_fields
 
 
-def test_operations_metadata_can_serialize_every_spec() -> None:
+def test_operations_response_can_serialize_every_public_spec_without_internal_testing_applications() -> None:
     metadata = [MicrosoftOperationMetadata.model_validate(spec.model_dump()) for spec in list_operation_specs()]
     response = MicrosoftOperationsResponse(operations=metadata)
 
     assert response.model_dump_json()
+    assert {operation.application for operation in response.operations}.isdisjoint(INTERNAL_ONLY_TEST_APPLICATIONS)
