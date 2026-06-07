@@ -1,0 +1,154 @@
+import type { WorkspaceRunTopBarResponse } from "@/controllers/API/queries/workspace";
+import { MOCK_AGENT_WORKSPACE_RUN } from "./__fixtures__/agentWorkspaceRunFixtures";
+import { mergeWorkspaceRunTopBarSummary } from "./workspaceRunTopBarSummary";
+
+const buildTopBarSummary = (
+  overrides: Partial<WorkspaceRunTopBarResponse> = {},
+): WorkspaceRunTopBarResponse => ({
+  id: "A-2026-0526",
+  title: "Summary title from TopBar",
+  status: "BLOCKED",
+  environment: "PROD · eu-central-1",
+  scope: "finance_write",
+  tenant: "tenant: summary",
+  display: {
+    environmentChipText: "PROD · eu-central-1",
+    scopeChipText: "finance_write",
+    scopeLocked: false,
+    tenantChipText: "tenant: summary",
+    topBarTitle: "Summary TopBar title",
+    statusText: "BLOCKED",
+    progressLetters: ["p", "r", "v"],
+    approvalsText: "2 approvals pending",
+    runHeaderChipValues: {
+      runId: "run · summary",
+      path: "summary_agent → reviewer",
+    },
+  },
+  stages: [
+    { id: "stage-plan-summary", label: "Plan", status: "DONE", position: 1 },
+    {
+      id: "stage-validate-summary",
+      label: "Validate",
+      status: "ACTIVE",
+      position: 2,
+    },
+    {
+      id: "stage-respond-summary",
+      label: "Respond",
+      status: "PENDING",
+      position: 3,
+    },
+  ],
+  metricsText: {
+    step: "step 6/9",
+    elapsed: "00:01:42",
+    events: "∞ 1,024",
+    p95: "p95 815ms",
+    tokens: "tok 9,876",
+    cost: "$ 12.34",
+  },
+  approvalSummary: { pendingCount: 2 },
+  notificationSummary: {
+    warningCount: 3,
+    errorCount: 4,
+    attentionCount: 7,
+  },
+  ...overrides,
+});
+
+describe("mergeWorkspaceRunTopBarSummary", () => {
+  it("updates only TopBar-safe summary fields and keeps full detail references", () => {
+    const existingRun = {
+      ...MOCK_AGENT_WORKSPACE_RUN,
+      trace: { ...MOCK_AGENT_WORKSPACE_RUN.trace },
+      evidence: { ...MOCK_AGENT_WORKSPACE_RUN.evidence },
+      memoryLedger: [...MOCK_AGENT_WORKSPACE_RUN.memoryLedger],
+      events: [...MOCK_AGENT_WORKSPACE_RUN.events],
+      traceEvents: [...MOCK_AGENT_WORKSPACE_RUN.traceEvents],
+      evidenceSources: [...MOCK_AGENT_WORKSPACE_RUN.evidenceSources],
+      guardrailChecks: [...MOCK_AGENT_WORKSPACE_RUN.guardrailChecks],
+      opsEvalMetrics: [...MOCK_AGENT_WORKSPACE_RUN.opsEvalMetrics],
+    };
+    const summary = buildTopBarSummary();
+
+    const mergedRun = mergeWorkspaceRunTopBarSummary(existingRun, summary);
+
+    expect(mergedRun).toEqual(
+      expect.objectContaining({
+        title: "Summary title from TopBar",
+        status: "BLOCKED",
+        environment: "PROD · eu-central-1",
+        scope: "finance_write",
+        tenant: "tenant: summary",
+        currentStep: 6,
+        totalSteps: 9,
+      }),
+    );
+    expect(mergedRun.display).toEqual(
+      expect.objectContaining({
+        environmentChipText: "PROD · eu-central-1",
+        scopeChipText: "finance_write",
+        scopeLocked: false,
+        tenantChipText: "tenant: summary",
+        topBarTitle: "Summary TopBar title",
+        statusText: "BLOCKED",
+        progressLetters: ["p", "r", "v"],
+        metricsText: summary.metricsText,
+        approvalsText: "2 approvals pending",
+        unreadNotificationsCount: 7,
+        runHeaderChipValues: {
+          runId: "run · summary",
+          path: "summary_agent → reviewer",
+        },
+      }),
+    );
+    expect(mergedRun.stages).toEqual([
+      { id: "stage-plan-summary", label: "Plan", status: "DONE" },
+      { id: "stage-validate-summary", label: "Validate", status: "ACTIVE" },
+      { id: "stage-respond-summary", label: "Respond", status: "PENDING" },
+    ]);
+    expect(mergedRun.metrics).toEqual({
+      ...existingRun.metrics,
+      eventCount: 1024,
+      p95Ms: 815,
+      tokenCount: 9876,
+      costUsd: 12.34,
+    });
+    expect(mergedRun.approval).toEqual({
+      ...existingRun.approval,
+      pendingCount: 2,
+    });
+
+    expect(mergedRun.trace).toBe(existingRun.trace);
+    expect(mergedRun.evidence).toBe(existingRun.evidence);
+    expect(mergedRun.memoryLedger).toBe(existingRun.memoryLedger);
+    expect(mergedRun.events).toBe(existingRun.events);
+    expect(mergedRun.traceEvents).toBe(existingRun.traceEvents);
+    expect(mergedRun.evidenceSources).toBe(existingRun.evidenceSources);
+    expect(mergedRun.guardrailChecks).toBe(existingRun.guardrailChecks);
+    expect(mergedRun.opsEvalMetrics).toBe(existingRun.opsEvalMetrics);
+  });
+
+  it("keeps existing metric values when summary labels are not parseable", () => {
+    const summary = buildTopBarSummary({
+      metricsText: {
+        step: "step unknown",
+        elapsed: "00:01:42",
+        events: "∞ many",
+        p95: "p95 unknown",
+        tokens: "tok many",
+        cost: "$ unknown",
+      },
+    });
+
+    const mergedRun = mergeWorkspaceRunTopBarSummary(
+      MOCK_AGENT_WORKSPACE_RUN,
+      summary,
+    );
+
+    expect(mergedRun.currentStep).toBe(MOCK_AGENT_WORKSPACE_RUN.currentStep);
+    expect(mergedRun.totalSteps).toBe(MOCK_AGENT_WORKSPACE_RUN.totalSteps);
+    expect(mergedRun.metrics).toEqual(MOCK_AGENT_WORKSPACE_RUN.metrics);
+  });
+});

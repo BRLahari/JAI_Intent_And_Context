@@ -8,6 +8,80 @@ import { workspaceDarkTheme, workspaceLightTheme } from "../theme";
 import { WorkspaceTopBar } from "./WorkspaceTopBar";
 
 describe("WorkspaceTopBar", () => {
+  it("renders summary-derived approvals, notifications, ordered stages, and formatted metrics", () => {
+    const summaryMergedRun = {
+      ...MOCK_AGENT_WORKSPACE_RUN,
+      display: {
+        ...MOCK_AGENT_WORKSPACE_RUN.display,
+        topBarTitle: "Summary TopBar title",
+        statusText: "BLOCKED" as const,
+        metricsText: {
+          step: "step 6/9",
+          elapsed: "00:01:42",
+          events: "∞ 1,024",
+          p95: "p95 815ms",
+          tokens: "tok 9,876",
+          cost: "$ 12.34",
+        },
+        unreadNotificationsCount: 7,
+      },
+      status: "BLOCKED" as const,
+      stages: [
+        { id: "respond", label: "Respond", status: "PENDING" as const },
+        { id: "tool", label: "Tool", status: "ACTIVE" as const },
+        { id: "validate", label: "Validate", status: "BLOCKED" as const },
+        { id: "plan", label: "Plan", status: "DONE" as const },
+        { id: "reason", label: "Reason", status: "DONE" as const },
+        { id: "retrieve", label: "Retrieve", status: "DONE" as const },
+      ],
+    };
+
+    render(
+      <WorkspaceTopBar
+        run={summaryMergedRun}
+        theme={workspaceLightTheme}
+        approvalPendingCount={2}
+      />,
+    );
+
+    const front = screen.getByLabelText("Top bar run context");
+    const orderedStageLabels = within(front)
+      .getAllByText(/^(Plan|Retrieve|Reason|Tool|Validate|Respond)$/)
+      .map((item) => item.textContent);
+
+    expect(orderedStageLabels).toEqual([
+      "Plan",
+      "Retrieve",
+      "Reason",
+      "Tool",
+      "Validate",
+      "Respond",
+    ]);
+    expect(
+      within(front).getByLabelText("Tool stage, active"),
+    ).toHaveAttribute("aria-current", "step");
+    expect(within(front).getByText("Summary TopBar title")).toBeInTheDocument();
+    [
+      "step 6/9",
+      "00:01:42",
+      "∞ 1,024",
+      "p95 815ms",
+      "tok 9,876",
+      "$ 12.34",
+    ].forEach((metricText) => {
+      expect(within(front).getByText(metricText)).toBeInTheDocument();
+    });
+
+    expect(
+      screen.getByRole("button", {
+        name: "Open approvals, 2 approvals pending",
+      }),
+    ).toHaveTextContent("2 approvals pending");
+    const notificationsButton = screen.getByRole("button", {
+      name: "Open notifications, 7 attention items",
+    });
+    expect(within(notificationsButton).getByText("7")).toBeInTheDocument();
+  });
   it("uses one front scroll container and preserves icons/dividers", () => {
     render(
       <WorkspaceTopBar

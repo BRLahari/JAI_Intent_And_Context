@@ -1095,6 +1095,77 @@ describe("AgentWorkspacePage", () => {
     ]);
   });
 
+  it("ignores stale TopBar summaries that arrive after another run is selected", async () => {
+    mockGetSharedWorkspaceSessions.mockResolvedValue(
+      buildSharedSessionsResponse([
+        buildSharedSession("persisted-a", "Persisted run A", {
+          runId: "run-persisted-a",
+          isDefault: true,
+        }),
+        buildSharedSession("persisted-b", "Persisted run B", {
+          runId: "run-persisted-b",
+          isDefault: false,
+        }),
+      ]),
+    );
+    mockUseGetWorkspaceRunTopBar.mockImplementation(
+      (params: { runId?: string }, options?: { enabled?: boolean }) => ({
+        data:
+          params.runId === "run-persisted-b" && options?.enabled !== false
+            ? {
+                id: "run-persisted-a",
+                title: "Late stale TopBar title",
+                status: "FAILED",
+                environment: "STALE",
+                scope: "stale_scope",
+                tenant: "tenant: stale",
+                display: {
+                  topBarTitle: "Late stale TopBar title",
+                  statusText: "FAILED",
+                },
+                stages: [
+                  {
+                    id: "stale-stage",
+                    label: "Plan",
+                    status: "BLOCKED",
+                    position: 1,
+                  },
+                ],
+                metricsText: {
+                  step: "step 9/9",
+                  elapsed: "00:09:09",
+                  events: "∞ 999",
+                  p95: "p95 999ms",
+                  tokens: "tok 999",
+                  cost: "$ 9.99",
+                },
+                approvalSummary: { pendingCount: 9 },
+                notificationSummary: {
+                  warningCount: 9,
+                  errorCount: 9,
+                  attentionCount: 9,
+                },
+              }
+            : undefined,
+        isLoading: false,
+        isFetching: false,
+        refetch: mockRefetchWorkspaceRunTopBar,
+      }),
+    );
+
+    render(<AgentWorkspacePage />);
+
+    await findSessionButton("Persisted run A");
+    fireEvent.click(await findSessionButton("Persisted run B"));
+
+    expect(await screen.findByText("Persisted run B")).toBeInTheDocument();
+    expect(screen.queryByText("Late stale TopBar title")).not.toBeInTheDocument();
+    expect(getSessionButton("Persisted run B")).toHaveAttribute(
+      "aria-current",
+      "true",
+    );
+  });
+
   it("closes the active EventSource when AgentWorkspacePage unmounts", async () => {
     const view = render(<AgentWorkspacePage />);
 
@@ -1305,6 +1376,7 @@ describe("AgentWorkspacePage", () => {
       await bindDefaultSessionToWorkspaceRun();
       const source = await getActiveMockEventSource();
       mockQueryClient.invalidateQueries.mockClear();
+      mockQueryClient.setQueriesData.mockClear();
       for (const refetchMock of refetchMocks) {
         refetchMock.mockClear();
       }
@@ -1328,6 +1400,7 @@ describe("AgentWorkspacePage", () => {
       for (const refetchMock of refetchMocks) {
         expect(refetchMock).toHaveBeenCalled();
       }
+      expect(mockQueryClient.setQueriesData).not.toHaveBeenCalled();
     },
   );
 

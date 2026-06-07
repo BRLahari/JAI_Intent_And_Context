@@ -60,6 +60,7 @@ import { useDeleteSharedWorkspaceSession } from "../use-delete-shared-session";
 import { useGetWorkspaceEvidenceScopes } from "../use-get-evidence-scopes";
 import { useGetWorkspaceRunExport } from "../use-get-run-export";
 import { useGetWorkspaceRunMessages } from "../use-get-run-messages";
+import { useGetWorkspaceRunTopBar } from "../use-get-run-topbar";
 import { useGetSharedWorkspaceSessions } from "../use-get-shared-sessions";
 import { usePatchRenameSharedWorkspaceSession } from "../use-patch-rename-shared-session";
 import { usePatchWorkspaceRun } from "../use-patch-run";
@@ -211,6 +212,64 @@ describe("shared workspace hooks", () => {
 
     expect(mockQuery).toHaveBeenLastCalledWith(
       ["useGetWorkspaceRunMessages", "run-1", undefined, undefined, undefined],
+      expect.any(Function),
+      expect.objectContaining({
+        enabled: false,
+        refetchOnWindowFocus: false,
+      }),
+    );
+    expect(mockApiGet).not.toHaveBeenCalled();
+  });
+
+  it("gets workspace run TopBar summary by run id", async () => {
+    const summary = {
+      id: "run-1",
+      title: "TopBar run",
+      status: "RUNNING",
+      environment: "PROD",
+      scope: "finance_ro",
+      tenant: "tenant: acme",
+      display: {},
+      stages: [],
+      metricsText: {
+        step: "step 1/2",
+        elapsed: "00:00:02",
+        events: "∞ 7",
+        p95: "p95 120ms",
+        tokens: "tok 42",
+        cost: "$ 0.001",
+      },
+      approvalSummary: { pendingCount: 0 },
+      notificationSummary: {
+        warningCount: 0,
+        errorCount: 0,
+        attentionCount: 0,
+      },
+    };
+    mockApiGet.mockResolvedValue({ data: summary });
+
+    const query = useGetWorkspaceRunTopBar({ runId: "run-1" });
+    const result = await query.refetch();
+
+    expect(mockQuery).toHaveBeenCalledWith(
+      ["useGetWorkspaceRunTopBar", "run-1"],
+      expect.any(Function),
+      expect.objectContaining({
+        enabled: true,
+        refetchOnWindowFocus: false,
+      }),
+    );
+    expect(mockApiGet).toHaveBeenCalledWith(
+      "/api/v1/workspace/runs/run-1/topbar",
+    );
+    expect(result).toEqual(summary);
+  });
+
+  it("keeps workspace run TopBar summary disabled without a run id", () => {
+    useGetWorkspaceRunTopBar({ runId: undefined });
+
+    expect(mockQuery).toHaveBeenLastCalledWith(
+      ["useGetWorkspaceRunTopBar", undefined],
       expect.any(Function),
       expect.objectContaining({
         enabled: false,
