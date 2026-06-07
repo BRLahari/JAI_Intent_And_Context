@@ -2,7 +2,7 @@
 
 ## Overview
 
-`GET /api/v1/workspace/runs/{run_id}/topbar` returns the payload-free summary used by the always-visible `WorkspaceTopBar`. It is optimized for lightweight refreshes after run status, stage, metric, approval, or notification changes, so the frontend can update persistent run chrome without reloading the full run detail payload.
+`GET /api/v1/workspace/runs/{run_id}/topbar` returns the payload-free summary used by the always-visible `WorkspaceTopBar`. It accepts run ids from both owner/private real-flow runs and current-user shared/public virtual runs created through `POST /api/v1/workspace/shared/flows/{source_flow_id}/runs`. It is optimized for lightweight refreshes after run status, stage, metric, approval, or notification changes, so the frontend can update persistent run chrome without reloading the full run detail payload.
 
 This endpoint is **not** a replacement for `GET /api/v1/workspace/runs/{run_id}`. Consumers that need full run detail, tab content, events, messages, memory, evidence, traces, guardrails, or raw operational records must call the dedicated detail or child-resource endpoints.
 
@@ -16,7 +16,7 @@ GET /api/v1/workspace/runs/{run_id}/topbar
 | --- | --- |
 | `run_id` | UUID of the workspace run to summarize. |
 | Authentication | Requires the normal workspace `CurrentActiveUser` authentication dependency. Unauthenticated requests fail with the standard authentication error before run lookup. |
-| Run access | Requires an owned run: the run must be accessible to the current active user and `WorkspaceRun.created_by` must match that user. |
+| Run access | Requires either owner/private real-flow ownership or current-user shared/public virtual-run access. In both modes, `WorkspaceRun.created_by` must match the current user; shared/public access is derived server-side from run metadata `source_flow_id` / `sourceFlowId`, the public source flow, and `compute_virtual_flow_id(current_user.id, source_flow_id)`. |
 
 ## Non-disclosure behavior
 
@@ -28,7 +28,7 @@ Missing and unauthorized runs both return the same not-found response:
 }
 ```
 
-The endpoint intentionally returns `404` for both cases so callers cannot distinguish nonexistent run ids from run ids that exist but belong to another user.
+The endpoint intentionally returns `404` for both cases so callers cannot distinguish nonexistent run ids from run ids that exist but belong to another user, another shared virtual namespace, or a source flow that is not public.
 
 ## Response schema
 
@@ -85,7 +85,7 @@ type WorkspaceRunTopBarResponse = {
   notificationSummary: {
     warningCount: number;
     errorCount: number;
-    attentionCount: number;
+    attentionCount: number; // attention-derived, not unread/read-state
   };
 };
 ```
@@ -172,7 +172,7 @@ The notification summary used by the current TopBar bell is intentionally embedd
 - `display.approvalsText` is `"{pendingCount} pending"` when one or more pending approvals exist; otherwise it is `"—"`.
 - `notificationSummary.warningCount` counts run events whose normalized payload `level` is `warning`.
 - `notificationSummary.errorCount` counts run events whose normalized payload `level` is `error`.
-- `notificationSummary.attentionCount` counts run events whose normalized payload `level` is one of `warning`, `error`, or `attention`.
+- `notificationSummary.attentionCount` counts run events whose normalized payload `level` is one of `warning`, `error`, or `attention`; it is attention-derived and must not be interpreted as unread or read-state.
 - Event level normalization trims surrounding whitespace and lowercases the value. Missing or blank levels do not contribute to warning, error, or attention counts. They contribute to the persisted-event fallback used by `metricsText.events` when no event-count metric exists.
 - `display.notificationAttentionCount` mirrors `notificationSummary.attentionCount` so the full-detail and lightweight TopBar display contracts use the same attention semantics. Any legacy `display.unreadNotificationsCount` field is a backward-compatible alias for the same attention count, not read state.
 
