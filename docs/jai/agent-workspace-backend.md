@@ -26,7 +26,7 @@ The owner/private backend routes documented below exist and remain supported, bu
 
 ## Shared run ids and generic runtime authorization
 
-After `POST /api/v1/workspace/shared/flows/{source_flow_id}/runs` succeeds, the returned run id is a normal workspace run id for the generic runtime endpoints under `/api/v1/workspace/runs/{run_id}/...`. Clients should use that `run_id` for runtime detail, TopBar, messages, events, ops, trace, guardrails, evidence, export, stream, attachment, branch, update, and cancel calls rather than switching to a shared-route URL shape.
+After `POST /api/v1/workspace/shared/flows/{source_flow_id}/runs` succeeds, the returned run id is a normal workspace run id for the generic runtime endpoints under `/api/v1/workspace/runs/{run_id}/...`. Clients should use that `run_id` for runtime detail, TopBar, messages, events, ops, trace, guardrails, evidence, export, stream, attachment, memory, approvals, and cancel calls rather than switching to a shared-route URL shape. Branching and direct run display updates remain owner/private-only operations unless they are explicitly converted to the same shared-aware verifier in a future change; shared session rename/delete routes remain the shared-safe way to mutate shared session display state.
 
 Generic run authorization supports two access modes:
 
@@ -59,8 +59,8 @@ Notification display counts in run detail and TopBar summaries are `notification
 | `DELETE` | `/api/v1/workspace/shared/flows/{source_flow_id}/sessions/{session_id}` | Delete message-only session state or archive run-backed session state for a public shared source flow in the caller's virtual namespace. |
 | `POST` | `/api/v1/workspace/flows/{flow_id}/runs` | Create a run for an owned flow using the real owned `flow_id`. |
 | `POST` | `/api/v1/workspace/shared/flows/{source_flow_id}/runs` | Create a run for a public shared source flow using `source_flow_id`; the virtual persistence flow id is derived server-side. |
-| `POST` | `/api/v1/workspace/runs/{run_id}/branch` | Create a child run from an accessible owner/private or current-user shared/public source run. |
-| `PATCH` | `/api/v1/workspace/runs/{run_id}` | Update safe mutable fields on an accessible owner/private or current-user shared/public run. |
+| `POST` | `/api/v1/workspace/runs/{run_id}/branch` | Create a child run from an owner/private source run. Shared/public source runs are not currently branchable through this route. |
+| `PATCH` | `/api/v1/workspace/runs/{run_id}` | Update safe mutable fields on an owner/private run. Shared/public session display state uses the shared session rename/delete routes. |
 | `POST` | `/api/v1/workspace/runs/{run_id}/cancel` | Soft-cancel an accessible active run by persisting a cancelled/failed state; does not guarantee worker/task termination. |
 | `GET` | `/api/v1/workspace/runs/{run_id}` | Return frontend-ready run detail for an accessible owner/private or current-user shared/public run. |
 | `GET` | `/api/v1/workspace/runs/{run_id}/topbar` | Return the payload-free run TopBar summary for an accessible owner/private or current-user shared/public run; [details](./agent-workspace-backend-run-topbar.md). |
@@ -726,14 +726,14 @@ Request body (`WorkspaceRunBranchCreate`):
 }
 ```
 
-Schema fields are `title` (default `"Untitled run"`, 1–255 characters), `from_message_id`, `copy_evidence_scope` (default `false`), `copy_memory_scope` (default `false`), `copy_tool_choices` (default `false`), and `initial_message` (optional, maximum 10,000 characters). Camel-case aliases are also accepted by the API (`fromMessageId`, `copyEvidenceScope`, `copyMemoryScope`, `copyToolChoices`, and `initialMessage`). The service verifies source-run access, validates that an optional branch boundary message belongs to the source run conversation, and creates a new `WorkspaceRun` with:
+Schema fields are `title` (default `"Untitled run"`, 1–255 characters), `from_message_id`, `copy_evidence_scope` (default `false`), `copy_memory_scope` (default `false`), `copy_tool_choices` (default `false`), and `initial_message` (optional, maximum 10,000 characters). Camel-case aliases are also accepted by the API (`fromMessageId`, `copyEvidenceScope`, `copyMemoryScope`, `copyToolChoices`, and `initialMessage`). The service verifies owner/private source-run access, validates that an optional branch boundary message belongs to the source run conversation, and creates a new `WorkspaceRun` with:
 
 - `parentRunId` set to the source run id;
 - `flowId`, `tenantId`, `environment`, and `scope` copied from trusted source-run fields server-side;
 - `createdBy` set to the current user;
 - `status` initialized to `PENDING`.
 
-Branching does not mutate the source run. Evidence sources, memory entries, and tool choices are copied only when the matching request flag is enabled and the server-side copy policy allows it. Branch creation writes `run.branched` on the source run and `run.branch.created` on the child run. Foreign source runs return `404 Run not found` and do not create a child run.
+Branching does not mutate the source run. Evidence sources, memory entries, and tool choices are copied only when the matching request flag is enabled and the server-side copy policy allows it. Branch creation writes `run.branched` on the source run and `run.branch.created` on the child run. Foreign source runs and shared/public virtual source runs that do not have a real owned `Flow` row return `404 Run not found` and do not create a child run.
 
 ### Export workspace run
 

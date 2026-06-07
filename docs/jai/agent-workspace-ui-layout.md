@@ -604,7 +604,7 @@ New runs start as `PENDING` and return only the sanitized summary fields above. 
 
 **RunMainPanel branch action child-page equivalent:** `RunMainPanel` exposes `onBranchRun` and receives loading/disabled state from `AgentWorkspacePage`; it never calls workspace APIs directly. `RunHeader` renders the button only when `RunMainPanel` has a persisted run, so local shells without a `runId` do not expose Branch.
 
-Creates a child workspace run from a persisted source run owned by the current active user.
+Creates a child workspace run from a persisted owner/private source run owned by the current active user. Shared/public virtual runs are not branchable through this owner/private route yet.
 
 **Request**
 
@@ -636,7 +636,7 @@ The frontend Branch action currently sends a generated title (`Branch of {source
 **Responses**
 
 - `200 OK`: returns `WorkspaceRunSummary` for the child run.
-- `404 Not Found`: returned when the source run does not exist or is not authorized for the current user.
+- `404 Not Found`: returned when the source run does not exist, is a shared/public virtual run, or is not authorized for the current user.
 - `422 Unprocessable Entity`: returned by FastAPI/Pydantic path/body validation.
 
 #### `POST /api/v1/workspace/runs/{run_id}/cancel`
@@ -759,7 +759,7 @@ Forbidden immutable fields include run identity, ownership, tenancy, execution s
 **Responses**
 
 - `200 OK`: returns the updated `WorkspaceRunSummary`.
-- `404 Not Found`: returned when the run does not exist, belongs to a foreign flow, or belongs to an owned flow but was created by another user. These foreign-resource cases intentionally use the same missing-run response so the API does not leak cross-user run existence.
+- `404 Not Found`: returned when the run does not exist, is a shared/public virtual run, belongs to a foreign flow, or belongs to an owned flow but was created by another user. These foreign-resource cases intentionally use the same missing-run response so the API does not leak cross-user run existence. Shared session display changes should use the shared session rename/delete routes instead of this owner/private patch route.
 - `422 Unprocessable Entity`: returned by FastAPI/Pydantic path/body validation, including attempts to send forbidden immutable fields as unknown top-level body fields.
 
 The patch response preserves the sensitive-data boundary: it does not expose raw secrets, prompts, hidden reasoning, credentials, raw tool payloads, or arbitrary raw metadata payloads.
