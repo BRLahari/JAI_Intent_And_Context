@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 from typing import Any
 from uuid import UUID, uuid4
 
-from sqlalchemy import JSON, Boolean, DateTime
+from sqlalchemy import JSON, Boolean, DateTime, Index
 from sqlmodel import Column, Field, SQLModel, Text, func
 
 
@@ -18,6 +18,7 @@ class MicrosoftConnection(SQLModel, table=True):  # type: ignore[call-arg]
     """Persistent Microsoft connector account authorization state."""
 
     __tablename__ = "microsoft_connection"
+    __table_args__ = (Index("ix_microsoft_connection_created_at", "created_at"),)
 
     id: UUID = Field(default_factory=uuid4, primary_key=True)
     connection_id: str = Field(index=True, unique=True, nullable=False)
@@ -83,6 +84,7 @@ class MicrosoftConfirmation(SQLModel, table=True):  # type: ignore[call-arg]
     """User confirmation record for Microsoft connector operations."""
 
     __tablename__ = "microsoft_confirmation"
+    __table_args__ = (Index("ix_microsoft_confirmation_created_at", "created_at"),)
 
     id: UUID = Field(default_factory=uuid4, primary_key=True)
     confirmation_id: str = Field(index=True, unique=True, nullable=False)
@@ -115,6 +117,7 @@ class MicrosoftAuditLog(SQLModel, table=True):  # type: ignore[call-arg]
     """Append-only audit event for Microsoft connector operations."""
 
     __tablename__ = "microsoft_audit_log"
+    __table_args__ = (Index("ix_microsoft_audit_log_created_at", "created_at"),)
 
     id: UUID = Field(default_factory=uuid4, primary_key=True)
     audit_id: str = Field(index=True, unique=True, nullable=False)
