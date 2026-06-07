@@ -91,14 +91,17 @@ associate the visitor with a real authenticated identity.
 
 ## TopBar action contract
 
-The TopBar only calls frontend-owned handlers; it does not introduce standalone
-backend APIs. Actions are enabled only when the selected workspace item has the
-run state needed by that action.
+The TopBar owns the always-visible Run, Stop, Refresh, Scope Lock, Approvals,
+and Notifications action surfaces, but only calls frontend-owned handlers; it
+does not introduce standalone backend APIs. Actions are enabled only when the
+selected workspace item has the run state needed by that action.
 
-- **Refresh** requires a selected run id. It always refetches selected run detail
-  and messages, then refetches only the data for the currently active inspector
-  tab (`trace`, `guardrails`, `evidence`, `memory`, or `ops`). The button exposes
-  busy state while those selected queries are already loading or fetching.
+- **Refresh** requires a selected run id. It currently refreshes the lightweight
+  TopBar summary, messages, and only the data for the currently active inspector
+  tab (`trace`, `guardrails`, `evidence`, `memory`, or `ops`). It does not
+  necessarily refetch full run detail unless the full-detail query is explicitly
+  wired into this refresh path. The button exposes busy state while those selected
+  queries are already loading or fetching.
 - **Scope Lock** requires a persisted selected run. It patches the selected run
   with the current title and pinned state plus the toggled `display.scopeLocked`
   value, reusing the shared optimistic update and rollback path. Local shell runs
@@ -107,9 +110,11 @@ run state needed by that action.
   approval request status, or backend display text. Until a dedicated approvals
   tab or drawer exists, clicking the action switches to Guardrails as the closest
   existing review surface.
-- **Notifications** displays `display.notificationAttentionCount` as an attention
-  item count, but the UI intentionally says "attention items" rather than
-  "unread" because there is no notifications API yet. Until a dedicated
+- **Notifications** displays the attention count from TopBar summary/display data
+  (`notificationSummary.attentionCount` or `display.notificationAttentionCount`).
+  The UI intentionally says "attention items" rather than "unread" because
+  there is no per-user read-state model. A standalone notifications summary API is
+  optional and only needed for a dedicated bell list or drawer. Until a dedicated
   notifications/events panel exists, clicking the action switches to Trace.
 
 ## Deferred integration work

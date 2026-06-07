@@ -67,7 +67,7 @@ Notification display counts in run detail and TopBar summaries are `notification
 
 ## Run TopBar summary
 
-`GET /api/v1/workspace/runs/{run_id}/topbar` is the only backend contract for the Agent Workspace notification summary. There is intentionally no separate `notifications-summary`, `notification-summary`, or unread-notifications endpoint. Clients that need notification counts for the always-visible TopBar must read the embedded `notificationSummary.warningCount`, `notificationSummary.errorCount`, and `notificationSummary.attentionCount` fields from the TopBar response.
+`GET /api/v1/workspace/runs/{run_id}/topbar` is the current backend contract for the Agent Workspace bell count. There is intentionally no separate `notifications-summary`, `notification-summary`, or unread-notifications endpoint for the always-visible TopBar. Clients that need notification counts for that TopBar bell must read the embedded `notificationSummary.warningCount`, `notificationSummary.errorCount`, and `notificationSummary.attentionCount` fields from the TopBar response. A standalone notifications summary API is optional and should be added only if a dedicated bell list or drawer needs its own data contract.
 
 TopBar notification counts are attention counts derived from persisted workspace run event levels; they are not unread/read-state counts. `notificationSummary.attentionCount` counts normalized `warning`, `error`, and `attention` event levels, while `display.notificationAttentionCount` mirrors the same value for display consumers. Any legacy `display.unreadNotificationsCount` value is only a backward-compatible alias for the attention count and must not be interpreted as unread state.
 
@@ -75,7 +75,7 @@ See [Backend API - Get Workspace Run TopBar Summary](./agent-workspace-backend-r
 
 ## Backend API - Get Workspace Run Notifications Summary
 
-Agent Workspace does not expose a standalone backend API for workspace run notifications summary. The notifications summary contract is embedded only in `GET /api/v1/workspace/runs/{run_id}/topbar` as `notificationSummary`.
+Agent Workspace does not currently expose a standalone backend API for workspace run notifications summary. The always-visible TopBar bell reads the embedded `notificationSummary` from `GET /api/v1/workspace/runs/{run_id}/topbar`; a separate summary endpoint is optional and only needed for a dedicated bell list or drawer.
 
 Use the embedded fields as follows:
 
@@ -83,7 +83,7 @@ Use the embedded fields as follows:
 - `notificationSummary.errorCount`: count of events whose normalized payload `level` is `error`.
 - `notificationSummary.attentionCount`: count of events whose normalized payload `level` is `warning`, `error`, or `attention`.
 
-These values represent notifications that need attention, not notifications that are unread. Clients must not implement read/unread UI semantics from this contract and must not call or expect a separate notifications-summary endpoint.
+These values represent notifications that need attention, not notifications that are unread. Clients must not implement read/unread UI semantics from this contract. The current TopBar bell must not call or expect a separate notifications-summary endpoint; a future standalone endpoint should be reserved for a dedicated bell list or drawer with its own contract.
 
 ## RunMainPanel data endpoints
 

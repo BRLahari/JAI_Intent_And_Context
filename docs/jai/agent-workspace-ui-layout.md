@@ -183,9 +183,9 @@ Deleting Default Session keeps the stable Default Session row locally in both mo
 - `WorkspaceTabs` has been reconnected in `RunMainPanel` directly below `RunHeader`, and the layout no longer introduces any extra empty separator row between header/tabs/content.
 
 ### RunHeader action availability
-- `RunHeader` actions are available only when the selected sidebar item is backed by a persisted workspace run (`runId` exists and the session is not a local shell). Local prompt-ready shells do not expose Branch, Export, or More-menu mutations because there is no run-scoped backend resource to mutate or export yet.
+- `RunHeader` actions are limited to Branch, Export, and More-menu mutations. They are available only when the selected sidebar item is backed by a persisted workspace run (`runId` exists and the session is not a local shell). Local prompt-ready shells do not expose Branch, Export, or More-menu mutations because there is no run-scoped backend resource to mutate or export yet.
 - While the selected persisted run detail is loading, or while Branch, Export, or PATCH mutations are in flight, the header action buttons are disabled to prevent overlapping run-scoped mutations.
-- The Branch action calls `POST /api/v1/workspace/runs/{run_id}/branch`; Stop calls `POST /api/v1/workspace/runs/{run_id}/cancel`; Export calls `GET /api/v1/workspace/runs/{run_id}/export`; More-menu edits call `PATCH /api/v1/workspace/runs/{run_id}`.
+- The Branch action calls `POST /api/v1/workspace/runs/{run_id}/branch`; Export calls `GET /api/v1/workspace/runs/{run_id}/export`; More-menu edits call `PATCH /api/v1/workspace/runs/{run_id}`. The stop/cancel control belongs to `WorkspaceTopBar` and the chat composer, not the header.
 
 ### Unwanted bar root cause and fix
 - The visual noise came from stacked header/tabs density and spacing, not a separate functional row.
@@ -641,7 +641,7 @@ The frontend Branch action currently sends a generated title (`Branch of {source
 
 #### `POST /api/v1/workspace/runs/{run_id}/cancel`
 
-Soft-cancels one persisted active workspace run owned by the current active user. This endpoint is a persisted run-state transition for the TopBar/RunHeader Stop control: it marks the run as failed, records safe cancellation metadata, and appends a `run.failed` workspace event with `payload.cancelled === true`. It does **not** guarantee that an already-running execution worker or background task has been killed.
+Soft-cancels one persisted active workspace run owned by the current active user. This endpoint is a persisted run-state transition for the `WorkspaceTopBar` Stop control and the chat composer Stop control: it marks the run as failed, records safe cancellation metadata, and appends a `run.failed` workspace event with `payload.cancelled === true`. It does **not** guarantee that an already-running execution worker or background task has been killed.
 
 **Request**
 
@@ -767,7 +767,7 @@ The patch response preserves the sensitive-data boundary: it does not expose raw
 **RunHeader child-page equivalent: actions and More-menu behavior**
 
 - `RunHeader` is presentational: it receives `onBranchRun`, `onExportRun`, `onOpenRunMenu`, `isBranchingRun`, `isExportingRun`, `isUpdatingRun`, and `actionsDisabled` from `RunMainPanel`/`AgentWorkspacePage`, and it does not import or call API hooks.
-- Branch, Stop, Export, and More buttons have explicit accessible labels and are disabled while another run action is pending so duplicate branch/cancel/export/update requests cannot be started from the header.
+- Branch, Export, and More buttons have explicit accessible labels and are disabled while another run action is pending so duplicate branch/export/update requests cannot be started from the header. The stopping/cancellation behavior is intentionally excluded from this header and is owned by `WorkspaceTopBar` plus the chat composer stop control.
 - The More menu is available only for the selected persisted run. Opening it seeds draft state from the selected run title, `display.pinned`, and `display.scopeLocked`.
 - Saving the menu renames the run title through `PATCH /api/v1/workspace/runs/{run_id}` with `title`, `pinned`, and `scopeLocked`. Pin/unpin and scope lock/unlock controls call the same patch route immediately with the toggled flag plus the current title and companion flag.
 - The UI applies an optimistic update to the selected run detail and both in-memory sidebar session lists before awaiting the backend response. The optimistic update changes the visible title and selected run display flags (`pinned`, `scopeLocked`) without altering immutable run identity, status, tenant, scope, timestamps, or session ids.
@@ -1338,18 +1338,20 @@ Concise evidence for remaining repository-wide issues:
 
 ### Static contract review
 
-- `WorkspaceTopBar` remains presentational: it exposes `onRun` and `onStop`, but no longer owns create-run, layout-toggle, or pause semantics.
+- `WorkspaceTopBar` remains presentational but owns the always-visible Run, Stop, Refresh, Scope Lock, Approvals, and Notifications action surfaces. It delegates behavior through page-owned handlers rather than importing API hooks directly.
+- `RunHeader` owns only Branch, Export, and More-menu mutations. The always-visible top-bar controls listed above stay out of the header action set.
 - TopBar Run and chat composer Send share the same prompt execution path through the page-level `WorkspacePromptComposer`. The TopBar calls `submitPrompt("topbar")`; the composer calls `submitPrompt("composer")`; both paths then call the same `handleSubmitPrompt` and `executeSharedPromptExecution` implementation.
-- Stop is intentionally two-stage. During an in-flight create-run or post-message HTTP request, Stop performs a local `AbortController` abort. If no local request is active and the selected persisted run is `PENDING`, `RUNNING`, or `BLOCKED`, Stop calls the backend cancel endpoint. Completed and failed runs keep Stop disabled in the UI and are also rejected by the backend as terminal.
-- Persisted-run Stop is a soft cancel, not a proven worker/task kill. The backend persists `FAILED` with safe cancellation metadata and emits a `run.failed` event for existing stream/reducer compatibility.
+- Stop is intentionally two-stage. It first handles an in-flight local create-run or post-message HTTP request with a local `AbortController` abort. If no local request is in flight and the selected persisted run is `PENDING`, `RUNNING`, or `BLOCKED`, Stop calls the persisted run cancel/soft-stop endpoint. Completed and failed runs keep Stop disabled in the UI and are also rejected by the backend as terminal.
+- Persisted-run Stop is a soft persisted-state transition, not a proven worker/task kill. The backend persists `FAILED` with safe cancellation metadata and emits a `run.failed` event for existing stream/reducer compatibility unless a real execution-layer cancellation handle is added later.
+- TopBar Refresh currently refreshes the lightweight TopBar summary, messages, and the current active tab data. It does not necessarily refetch full run detail unless that query is explicitly wired into the refresh path.
 - Scope lock remains a safe run metadata/display flag patched through `PATCH /api/v1/workspace/runs/{run_id}`. It does not switch the active evidence, memory, tenant, or execution scope.
-- Notification badges represent attention counts. They must not be described as unread counts unless a real read-state API is added.
+- Notification badges represent attention counts from TopBar summary/display data. They must not be described as unread counts unless a real per-user read-state model is added. A standalone notifications summary API remains optional and is only needed for a dedicated bell list or drawer.
 
 ### Targeted frontend verification
 
 ```bash
 cd src/frontend
-npm test -- AgentWorkspacePage WorkspaceTopBar WorkspacePromptInput RunMainPanel workspaceRunEventsReducer
+npm test -- AgentWorkspacePage WorkspaceTopBar WorkspacePromptInput workspaceRunEventsReducer
 ```
 
 Result on 2026-06-07: passed (`16` suites, `318` tests).
@@ -1359,7 +1361,7 @@ cd src/frontend
 npm test -- use-shared-workspace-hooks use-post-create-run
 ```
 
-Result on 2026-06-07: passed (`2` suites, `26` tests). This covers the workspace API hooks touched by the run creation, post-message, cancel, TopBar refresh, and shared workspace work.
+Result on 2026-06-07: passed (`2` suites, `26` tests). This covers the workspace API hooks touched by the run creation, post-message, cancel hook, TopBar refresh, and shared workspace work.
 
 ### Frontend repository-wide checks
 
@@ -1402,6 +1404,6 @@ The code paths needed for the requested scenarios were statically verified, but 
 | Trigger Stop on active persisted run if cancel API exists. | Not manually run | Covered by frontend cancel hook tests and backend cancel API/service tests. |
 | Confirm terminal runs disable Stop. | Not manually run | Static review confirms frontend terminal disable state; backend tests confirm terminal cancel returns conflict. |
 | Toggle scope lock. | Not manually run | Covered by patch-run path and docs; scope lock is metadata only. |
-| Refresh TopBar/run detail. | Not manually run | Covered by TopBar focused tests and backend TopBar API tests. |
+| Refresh TopBar summary, messages, and current active tab data. | Not manually run | Covered by TopBar focused tests and backend TopBar API tests; full run detail is not implied unless explicitly wired. |
 | Open approvals/notifications. | Not manually run | Covered by TopBar focused tests. |
 | Confirm stream updates still reconcile run status and sidebar status. | Not manually run | Covered by `workspaceRunEventsReducer` focused tests. |
