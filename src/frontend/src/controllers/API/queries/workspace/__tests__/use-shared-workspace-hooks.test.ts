@@ -43,9 +43,14 @@ jest.mock("@/controllers/API/services/request-processor", () => ({
     mutate: jest.fn(
       (_key: unknown, fn: MockMutationFn, options?: MockMutationOptions) => ({
         mutate: async (payload: Record<string, unknown>) => {
-          const result = await fn(payload);
-          options?.onSettled?.(result, null, payload);
-          return result;
+          try {
+            const result = await fn(payload);
+            options?.onSettled?.(result, null, payload);
+            return result;
+          } catch (error) {
+            options?.onSettled?.(undefined, error, payload);
+            throw error;
+          }
         },
       }),
     ),
@@ -525,6 +530,9 @@ describe("shared workspace hooks", () => {
       queryKey: ["useGetWorkspaceRunDetail", "run-1"],
     });
     expect(mockInvalidateQueries).toHaveBeenCalledWith({
+      queryKey: ["useGetWorkspaceRunTopBar", "run-1"],
+    });
+    expect(mockInvalidateQueries).toHaveBeenCalledWith({
       queryKey: ["useGetSharedWorkspaceSessions"],
     });
     expect(mockInvalidateQueries).toHaveBeenCalledWith({
@@ -543,6 +551,29 @@ describe("shared workspace hooks", () => {
       queryKey: ["useGetWorkspaceRunOps", "run-1"],
     });
     expect(result).toEqual(cancelledRun);
+  });
+
+  it("invalidates TopBar summary when cancel mutation settles after failure", async () => {
+    const cancelError = new Error("Cancel failed");
+    mockApiPost.mockRejectedValue(cancelError);
+
+    const mutation = usePostWorkspaceRunCancel();
+    await expect(mutation.mutate({ runId: "run-failed" })).rejects.toThrow(
+      "Cancel failed",
+    );
+
+    expect(mockInvalidateQueries).toHaveBeenCalledWith({
+      queryKey: ["useGetWorkspaceRunDetail", "run-failed"],
+    });
+    expect(mockInvalidateQueries).toHaveBeenCalledWith({
+      queryKey: ["useGetWorkspaceRunTopBar", "run-failed"],
+    });
+    expect(mockInvalidateQueries).toHaveBeenCalledWith({
+      queryKey: ["useGetSharedWorkspaceSessions"],
+    });
+    expect(mockInvalidateQueries).toHaveBeenCalledWith({
+      queryKey: ["useGetWorkspaceRunMessages", "run-failed"],
+    });
   });
 
   it("omits the cancel reason payload field when no reason is provided", async () => {
