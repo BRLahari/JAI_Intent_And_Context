@@ -12,8 +12,8 @@ from lfx.components.microsoft._shared.errors import MicrosoftConnectorError, Mic
 from lfx.components.microsoft._shared.operation_phase import OperationPhase
 from lfx.components.microsoft._shared.risk import RiskLevel
 from lfx.components.microsoft._shared.schemas import (
-    ConnectionStatus,
     MicrosoftConnectionCreateRequest,
+    MicrosoftConnectionStatusResponse,
     MicrosoftContractModel,
     MicrosoftError,
     MicrosoftInvokeRequest,
@@ -89,17 +89,7 @@ _CONFIRMATION_ERROR_CONTRACTS = {
 }
 
 
-class MicrosoftConnectionResponse(MicrosoftContractModel):
-    """Public Microsoft connection state without OAuth token material."""
-
-    connection_id: str
-    status: ConnectionStatus
-    tenant_id: str | None = None
-    granted_scopes: list[str] = Field(default_factory=list)
-    expires_at: datetime | None = None
-    revoked_at: datetime | None = None
-    last_refreshed_at: datetime | None = None
-    authorization_url: str | None = None
+MicrosoftConnectionResponse = MicrosoftConnectionStatusResponse
 
 
 class MicrosoftConfirmationCreateRequest(MicrosoftContractModel):
@@ -715,18 +705,23 @@ def _http_error_from_microsoft_error(exc: MicrosoftConnectorError) -> HTTPExcept
 def _status_code_from_microsoft_error(exc: MicrosoftConnectorError) -> int:
     if exc.code == MicrosoftErrorCode.CONNECTION_NOT_FOUND.value:
         return status.HTTP_404_NOT_FOUND
-    if exc.code == MicrosoftErrorCode.OPERATION_NOT_ALLOWED.value:
-        return status.HTTP_404_NOT_FOUND
+    if exc.code == MicrosoftErrorCode.CONNECTION_INACTIVE.value:
+        return status.HTTP_409_CONFLICT
+    if exc.code in {
+        MicrosoftErrorCode.OPERATION_NOT_ALLOWED.value,
+        MicrosoftErrorCode.MISSING_PERMISSION.value,
+        MicrosoftErrorCode.TENANT_NOT_ALLOWED.value,
+    }:
+        return status.HTTP_403_FORBIDDEN
     if exc.code in {
         MicrosoftErrorCode.INVALID_INPUT.value,
-        MicrosoftErrorCode.TENANT_NOT_ALLOWED.value,
-        MicrosoftErrorCode.MISSING_PERMISSION.value,
+        MicrosoftErrorCode.TOKEN_REFRESH_FAILED.value,
     }:
         return status.HTTP_400_BAD_REQUEST
-    if exc.code == MicrosoftErrorCode.TOKEN_REFRESH_FAILED.value:
-        return status.HTTP_400_BAD_REQUEST
     if exc.code == MicrosoftErrorCode.RATE_LIMITED.value:
-        return status.HTTP_503_SERVICE_UNAVAILABLE
+        return status.HTTP_429_TOO_MANY_REQUESTS
+    if exc.code == MicrosoftErrorCode.OPERATION_NOT_IMPLEMENTED.value:
+        return status.HTTP_501_NOT_IMPLEMENTED
     return status.HTTP_400_BAD_REQUEST
 
 

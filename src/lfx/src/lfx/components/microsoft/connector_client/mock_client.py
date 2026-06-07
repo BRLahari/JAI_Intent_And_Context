@@ -89,6 +89,7 @@ class MockMicrosoftConnectorClient:
         scopes = sorted({scope for spec in self._operation_specs.values() for scope in spec.required_scopes})
         return MicrosoftConnectionResponse(
             connection_id=self.connection_id,
+            service="graph",
             status=ConnectionStatus.ACTIVE,
             tenant_id=_MOCK_TENANT_ID,
             granted_scopes=scopes,

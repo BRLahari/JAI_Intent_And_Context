@@ -1,39 +1,14 @@
 {
   "initial_invoke_request": {
-    "operation": "graph.calendar.events.create",
+    "operation": "calendar.create_event",
     "connection_id": "mconn_mock_calendar_write_001",
-    "application": "Outlook Calendar",
+    "application": "calendar",
     "service": "graph",
     "api_family": "microsoft_graph",
     "risk_level": "write_high",
     "required_scopes": [
       "Calendars.ReadWrite"
     ],
-    "payload": {
-      "calendar_id": "primary",
-      "subject": "Mock project kickoff",
-      "start": {
-        "dateTime": "2026-07-01T15:00:00",
-        "timeZone": "UTC"
-      },
-      "end": {
-        "dateTime": "2026-07-01T16:00:00",
-        "timeZone": "UTC"
-      },
-      "attendees": [
-        {
-          "emailAddress": {
-            "address": "attendee@example.invalid",
-            "name": "Mock Attendee"
-          },
-          "type": "required"
-        }
-      ],
-      "body": {
-        "contentType": "text",
-        "content": "Example mock calendar event created by a Langflow Microsoft connector flow."
-      }
-    },
     "context": {
       "user_id": "user_mock_002",
       "tenant_id": "tenant_mock_common",
@@ -48,30 +23,8 @@
         "example": true,
         "confirmation_expected": true
       }
-    }
-  },
-  "confirmation_required_response_shape": {
-    "operation": "graph.calendar.events.create",
-    "success": false,
-    "error": {
-      "code": "CONFIRMATION_REQUIRED",
-      "message": "Microsoft confirmation is required before executing this operation.",
-      "details": {}
     },
-    "confirmation": {
-      "confirmation_id": "confirmation_mock_calendar_create_001",
-      "status": "pending",
-      "payload_hash": "replace_with_payload_hash_returned_by_initial_invoke",
-      "expires_at": "2026-07-01T15:10:00Z",
-      "approved_at": null,
-      "consumed_at": null,
-      "message": "Approve this calendar event creation before resubmitting the invoke request."
-    }
-  },
-  "confirmed_invoke_request": {
-    "operation": "graph.calendar.events.create",
-    "connection_id": "mconn_mock_calendar_write_001",
-    "payload": {
+    "body": {
       "calendar_id": "primary",
       "subject": "Mock project kickoff",
       "start": {
@@ -95,10 +48,58 @@
         "contentType": "text",
         "content": "Example mock calendar event created by a Langflow Microsoft connector flow."
       }
+    }
+  },
+  "confirmation_required_response_shape": {
+    "operation": "calendar.create_event",
+    "error": {
+      "code": "CONFIRMATION_REQUIRED",
+      "message": "Microsoft confirmation is required before executing this operation.",
+      "details": {}
     },
     "confirmation": {
       "confirmation_id": "confirmation_mock_calendar_create_001",
+      "status": "pending",
+      "payload_hash": "replace_with_payload_hash_returned_by_initial_invoke",
+      "expires_at": "2026-07-01T15:10:00Z",
+      "approved_at": null,
+      "consumed_at": null,
+      "message": "Approve this calendar event creation before resubmitting the invoke request."
+    },
+    "ok": false,
+    "data": {}
+  },
+  "confirmed_invoke_request": {
+    "operation": "calendar.create_event",
+    "connection_id": "mconn_mock_calendar_write_001",
+    "confirmation": {
+      "confirmation_id": "confirmation_mock_calendar_create_001",
       "payload_hash": "replace_with_payload_hash_returned_by_initial_invoke"
+    },
+    "body": {
+      "calendar_id": "primary",
+      "subject": "Mock project kickoff",
+      "start": {
+        "dateTime": "2026-07-01T15:00:00",
+        "timeZone": "UTC"
+      },
+      "end": {
+        "dateTime": "2026-07-01T16:00:00",
+        "timeZone": "UTC"
+      },
+      "attendees": [
+        {
+          "emailAddress": {
+            "address": "attendee@example.invalid",
+            "name": "Mock Attendee"
+          },
+          "type": "required"
+        }
+      ],
+      "body": {
+        "contentType": "text",
+        "content": "Example mock calendar event created by a Langflow Microsoft connector flow."
+      }
     }
   }
 }

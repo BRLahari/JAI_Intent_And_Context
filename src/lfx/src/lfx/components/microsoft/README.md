@@ -220,6 +220,29 @@ async def search_emails(connection_id: str, user_id: str, query: str) -> dict:
     return response.data
 ```
 
+Equivalent invoke request JSON:
+
+```json
+{
+  "operation": "outlook.search_emails",
+  "connection_id": "mconn_fake_readme_example_00000000",
+  "application": "outlook_mail",
+  "service": "graph",
+  "api_family": "microsoft_graph",
+  "risk_level": "read",
+  "required_scopes": ["Mail.Read"],
+  "params": {
+    "top": 10
+  },
+  "body": {
+    "query": "Quarterly planning"
+  },
+  "context": {
+    "component_id": "outlook_search_component"
+  }
+}
+```
+
 For high-risk operations, catch `ConnectorConfirmationRequired`, send `confirmation.confirmation_id` and `confirmation.payload_hash` through the user approval flow, then repeat the same invoke with the unchanged `params`/`body` and a `confirmation={"confirmation_id": ..., "payload_hash": ...}` value. Component code should pass stable `connection_id`, operation name, sanitized params/body fields, optional non-secret context, and confirmation fields when repeating a confirmed high-risk invoke. Keep route construction, connector headers, envelope validation, confirmation exception mapping, and secret redaction inside the shared client.
 
 ## Security rules

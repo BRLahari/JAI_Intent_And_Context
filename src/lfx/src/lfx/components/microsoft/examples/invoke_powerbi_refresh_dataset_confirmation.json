@@ -1,19 +1,14 @@
 {
   "initial_invoke_request": {
-    "operation": "powerbi.datasets.refresh",
+    "operation": "powerbi.refresh_dataset",
     "connection_id": "mconn_mock_powerbi_write_001",
-    "application": "Power BI",
+    "application": "powerbi",
     "service": "powerbi",
     "api_family": "powerbi_rest",
     "risk_level": "write_high",
     "required_scopes": [
       "Dataset.ReadWrite.All"
     ],
-    "payload": {
-      "workspace_id": "workspace-mock-powerbi-001",
-      "dataset_id": "dataset-mock-powerbi-001",
-      "notify_option": "MailOnCompletion"
-    },
     "context": {
       "user_id": "user_mock_003",
       "tenant_id": "tenant_mock_common",
@@ -28,11 +23,15 @@
         "example": true,
         "confirmation_expected": true
       }
+    },
+    "body": {
+      "workspace_id": "workspace-mock-powerbi-001",
+      "dataset_id": "dataset-mock-powerbi-001",
+      "notify_option": "MailOnCompletion"
     }
   },
   "confirmation_required_response_shape": {
-    "operation": "powerbi.datasets.refresh",
-    "success": false,
+    "operation": "powerbi.refresh_dataset",
     "error": {
       "code": "CONFIRMATION_REQUIRED",
       "message": "Microsoft confirmation is required before executing this operation.",
@@ -46,19 +45,21 @@
       "approved_at": null,
       "consumed_at": null,
       "message": "Approve this Power BI dataset refresh before resubmitting the invoke request."
-    }
+    },
+    "ok": false,
+    "data": {}
   },
   "confirmed_invoke_request": {
-    "operation": "powerbi.datasets.refresh",
+    "operation": "powerbi.refresh_dataset",
     "connection_id": "mconn_mock_powerbi_write_001",
-    "payload": {
-      "workspace_id": "workspace-mock-powerbi-001",
-      "dataset_id": "dataset-mock-powerbi-001",
-      "notify_option": "MailOnCompletion"
-    },
     "confirmation": {
       "confirmation_id": "confirmation_mock_powerbi_refresh_001",
       "payload_hash": "replace_with_payload_hash_returned_by_initial_invoke"
+    },
+    "body": {
+      "workspace_id": "workspace-mock-powerbi-001",
+      "dataset_id": "dataset-mock-powerbi-001",
+      "notify_option": "MailOnCompletion"
     }
   }
 }
