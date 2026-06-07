@@ -251,6 +251,10 @@ jest.mock("@/controllers/API/queries/workspace", () => ({
     mockUsePostCreateSharedWorkspaceRun(options),
   usePostWorkspaceRunMessage: () => ({
     mutateAsync: mockSendWorkspaceRunMessage,
+    isPending: false,
+  }),
+  usePostWorkspaceRunMessageStream: () => ({
+    mutateAsync: mockSendWorkspaceRunMessage,
     isPending: mockIsSendingWorkspaceRunMessage,
   }),
   usePostWorkspaceRunCancel: () => ({
@@ -5772,8 +5776,8 @@ describe("AgentWorkspacePage", () => {
         }),
       );
     });
-    // usePostWorkspaceRunMessage posts this payload to
-    // POST /api/v1/workspace/runs/{run_id}/messages.
+    // usePostWorkspaceRunMessageStream posts this payload to
+    // POST /api/v1/workspace/runs/{run_id}/messages/stream.
     await waitFor(() => {
       expect(textarea.value).toBe("");
     });
