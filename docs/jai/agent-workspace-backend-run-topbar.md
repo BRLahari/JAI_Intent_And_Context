@@ -166,6 +166,8 @@ Stages are returned in ascending `position` order. If two stages have the same `
 
 ## Approval and notification counts
 
+The notification summary is intentionally embedded only in this TopBar response. There is no separate notifications-summary endpoint; clients must read `notificationSummary.warningCount`, `notificationSummary.errorCount`, and `notificationSummary.attentionCount` from `GET /api/v1/workspace/runs/{run_id}/topbar`. These are attention counts derived from event levels, not unread counts or read-state counts.
+
 - `approvalSummary.pendingCount` counts `WorkspaceApprovalRequest` rows whose case-normalized status is `PENDING`.
 - `display.approvalsText` is `"{pendingCount} pending"` when one or more pending approvals exist; otherwise it is `"—"`.
 - `notificationSummary.warningCount` counts run events whose normalized payload `level` is `warning`.
