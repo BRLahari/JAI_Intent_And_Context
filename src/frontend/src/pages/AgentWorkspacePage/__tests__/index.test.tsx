@@ -685,6 +685,86 @@ const expectWorkspaceQueryCall = (
   expect(getWorkspaceQueryCalls(hook, expected).length).toBeGreaterThan(0);
 };
 
+const getTraceConsoleBar = () => screen.getByTestId("trace-console-bar");
+
+const getTraceConsoleHeightElement = () => {
+  const heightElement = getTraceConsoleBar().parentElement;
+  if (!heightElement) throw new Error("Trace console height element not found");
+  return heightElement;
+};
+
+const openRawTraceConsoleTab = () => {
+  const traceConsole = getTraceConsoleBar();
+  fireEvent.click(
+    within(traceConsole).getByRole("button", {
+      name: "Open Raw events tab",
+    }),
+  );
+  return traceConsole;
+};
+
+const resizeTraceConsoleTo = (height: number) => {
+  const currentHeight = Number.parseFloat(
+    getTraceConsoleHeightElement().style.height,
+  );
+  const startY = 300;
+  const targetStartHeight = Number.isFinite(currentHeight)
+    ? currentHeight
+    : 260;
+  const clientY = startY - (height - targetStartHeight);
+  const resizeHandle = screen.getByRole("separator", {
+    name: "Resize trace console",
+  });
+
+  fireEvent(
+    resizeHandle,
+    new MouseEvent("pointerdown", { bubbles: true, clientY: startY }),
+  );
+  fireEvent(
+    document,
+    new MouseEvent("pointermove", { bubbles: true, clientY }),
+  );
+  fireEvent(document, new MouseEvent("pointerup", { bubbles: true }));
+};
+
+const expectMainOverviewTabSelected = (mainPanel: HTMLElement) => {
+  expect(
+    within(mainPanel).getByRole("tab", { name: "Overview" }),
+  ).toHaveAttribute("aria-selected", "true");
+};
+
+const expectRawTraceConsoleTabSelected = () => {
+  const traceConsole = getTraceConsoleBar();
+
+  expect(
+    within(traceConsole).getByText("Trace API raw detail"),
+  ).toBeInTheDocument();
+  expect(
+    within(traceConsole).queryByText("Trace API lane"),
+  ).not.toBeInTheDocument();
+};
+
+const expectTraceConsoleExpandedAtHeight = (height: string) => {
+  expect(
+    within(getTraceConsoleBar()).queryByRole("button", {
+      name: "Expand trace console",
+    }),
+  ).not.toBeInTheDocument();
+  expect(getTraceConsoleHeightElement()).toHaveStyle({ height });
+};
+
+const clearWorkspaceStreamRefetchMocks = () => {
+  mockQueryClient.invalidateQueries.mockClear();
+  mockQueryClient.setQueriesData.mockClear();
+  mockRefetchWorkspaceRunDetail.mockClear();
+  mockRefetchWorkspaceRunTopBar.mockClear();
+  mockRefetchWorkspaceRunMessages.mockClear();
+  mockRefetchWorkspaceRunGuardrails.mockClear();
+  mockRefetchWorkspaceRunTrace.mockClear();
+  mockRefetchWorkspaceRunTraceSummary.mockClear();
+  mockRefetchWorkspaceRunOps.mockClear();
+};
+
 describe("AgentWorkspacePage", () => {
   beforeEach(() => {
     jest.clearAllMocks();
@@ -1476,6 +1556,211 @@ describe("AgentWorkspacePage", () => {
       expect(mockQueryClient.setQueriesData).not.toHaveBeenCalled();
     },
   );
+
+  it("keeps page-level trace console UI state stable while data-only stream events refetch", async () => {
+    render(<AgentWorkspacePage />);
+
+    const mainPanel = await bindDefaultSessionToWorkspaceRun();
+    const source = await getActiveMockEventSource();
+
+    expectMainOverviewTabSelected(mainPanel);
+    openRawTraceConsoleTab();
+    await waitFor(expectRawTraceConsoleTabSelected);
+
+    resizeTraceConsoleTo(312);
+    expectTraceConsoleExpandedAtHeight("312px");
+    const traceConsoleHeightElement = getTraceConsoleHeightElement();
+    const preservedHeight = traceConsoleHeightElement.style.height;
+
+    clearWorkspaceStreamRefetchMocks();
+    await emitWorkspaceStreamEvent(source, "trace.event.created", {
+      runId: "run-created-1",
+      traceEvent: {
+        id: "trace-stream-created-1",
+        timestamp: "2026-01-03T12:05:00Z",
+        laneId: "trace",
+        level: "info",
+        title: "Streamed trace event",
+        message: "Streamed trace event only refreshes trace data",
+      },
+    });
+
+    expectMainOverviewTabSelected(mainPanel);
+    expectRawTraceConsoleTabSelected();
+    expectTraceConsoleExpandedAtHeight(preservedHeight);
+    expect(mockQueryClient.invalidateQueries).toHaveBeenCalledWith({
+      queryKey: ["useGetWorkspaceRunTrace", "run-created-1"],
+    });
+    expect(mockQueryClient.invalidateQueries).toHaveBeenCalledWith({
+      queryKey: ["useGetWorkspaceRunTraceSummary", "run-created-1"],
+    });
+    expect(mockQueryClient.invalidateQueries).toHaveBeenCalledWith({
+      queryKey: ["useGetWorkspaceRunTopBar", "run-created-1"],
+    });
+    expect(mockRefetchWorkspaceRunTrace).toHaveBeenCalled();
+    expect(mockRefetchWorkspaceRunTraceSummary).toHaveBeenCalled();
+    expect(mockRefetchWorkspaceRunTopBar).toHaveBeenCalled();
+
+    clearWorkspaceStreamRefetchMocks();
+    await emitWorkspaceStreamEvent(source, "guardrail.check.updated", {
+      runId: "run-created-1",
+      guardrailCheck: {
+        id: "guardrail-stream-updated-1",
+        name: "Streamed guardrail update",
+        status: "pass",
+        detail: "Guardrail stream event only refreshes guardrail data",
+      },
+    });
+
+    expectMainOverviewTabSelected(mainPanel);
+    expectRawTraceConsoleTabSelected();
+    expectTraceConsoleExpandedAtHeight(preservedHeight);
+    expect(mockQueryClient.invalidateQueries).toHaveBeenCalledWith({
+      queryKey: ["useGetWorkspaceRunGuardrails", "run-created-1"],
+    });
+    expect(mockQueryClient.invalidateQueries).toHaveBeenCalledWith({
+      queryKey: ["useGetWorkspaceRunDetail", "run-created-1"],
+    });
+    expect(mockQueryClient.invalidateQueries).toHaveBeenCalledWith({
+      queryKey: ["useGetWorkspaceRunTopBar", "run-created-1"],
+    });
+    expect(mockRefetchWorkspaceRunGuardrails).toHaveBeenCalled();
+    expect(mockRefetchWorkspaceRunDetail).toHaveBeenCalled();
+    expect(mockRefetchWorkspaceRunTopBar).toHaveBeenCalled();
+
+    clearWorkspaceStreamRefetchMocks();
+    await emitWorkspaceStreamEvent(source, "ops.metric.updated", {
+      runId: "run-created-1",
+      metric: {
+        id: "ops-stream-updated-1",
+        name: "latency",
+        value: 312,
+        unit: "ms",
+        status: "pass",
+        recordedAt: "12:05",
+      },
+    });
+
+    expectMainOverviewTabSelected(mainPanel);
+    expectRawTraceConsoleTabSelected();
+    expectTraceConsoleExpandedAtHeight(preservedHeight);
+    expect(mockQueryClient.invalidateQueries).toHaveBeenCalledWith({
+      queryKey: ["useGetWorkspaceRunOps", "run-created-1"],
+    });
+    expect(mockQueryClient.invalidateQueries).toHaveBeenCalledWith({
+      queryKey: ["useGetWorkspaceRunTopBar", "run-created-1"],
+    });
+    expect(mockRefetchWorkspaceRunOps).toHaveBeenCalled();
+    expect(mockRefetchWorkspaceRunTopBar).toHaveBeenCalled();
+    expect(mockQueryClient.setQueriesData).not.toHaveBeenCalled();
+  });
+
+  it("keeps a collapsed page-level trace console collapsed across trace stream refreshes", async () => {
+    render(<AgentWorkspacePage />);
+
+    const mainPanel = await bindDefaultSessionToWorkspaceRun();
+    const source = await getActiveMockEventSource();
+    const traceConsole = openRawTraceConsoleTab();
+    await waitFor(expectRawTraceConsoleTabSelected);
+
+    fireEvent.click(
+      within(traceConsole).getByRole("button", {
+        name: "Collapse trace console",
+      }),
+    );
+    expect(
+      within(traceConsole).getByRole("button", {
+        name: "Expand trace console",
+      }),
+    ).toBeInTheDocument();
+    expect(getTraceConsoleHeightElement()).toHaveStyle({ height: "56px" });
+
+    clearWorkspaceStreamRefetchMocks();
+    await emitWorkspaceStreamEvent(source, "trace.event.created", {
+      runId: "run-created-1",
+      traceEvent: {
+        id: "trace-stream-collapsed-1",
+        timestamp: "2026-01-03T12:06:00Z",
+        laneId: "trace",
+        level: "info",
+        title: "Collapsed trace stream event",
+        message: "Collapsed trace stream event only refreshes data",
+      },
+    });
+
+    expectMainOverviewTabSelected(mainPanel);
+    expect(
+      within(traceConsole).getByRole("button", {
+        name: "Expand trace console",
+      }),
+    ).toBeInTheDocument();
+    expect(getTraceConsoleHeightElement()).toHaveStyle({ height: "56px" });
+    expect(mockRefetchWorkspaceRunTrace).toHaveBeenCalled();
+    expect(mockRefetchWorkspaceRunTraceSummary).toHaveBeenCalled();
+    expect(mockRefetchWorkspaceRunTopBar).toHaveBeenCalled();
+
+    fireEvent.click(
+      within(traceConsole).getByRole("button", {
+        name: "Expand trace console",
+      }),
+    );
+
+    expectMainOverviewTabSelected(mainPanel);
+    expectRawTraceConsoleTabSelected();
+  });
+
+  it("ignores stale and malformed stream events without mutating active page state", async () => {
+    render(<AgentWorkspacePage />);
+
+    const mainPanel = await bindDefaultSessionToWorkspaceRun();
+    const source = await getActiveMockEventSource();
+    openRawTraceConsoleTab();
+    await waitFor(expectRawTraceConsoleTabSelected);
+    resizeTraceConsoleTo(312);
+    expectTraceConsoleExpandedAtHeight("312px");
+    const preservedHeight = getTraceConsoleHeightElement().style.height;
+
+    clearWorkspaceStreamRefetchMocks();
+    await emitWorkspaceStreamEvent(source, "trace.event.created", {
+      runId: "run-stale-1",
+      traceEvent: {
+        id: "trace-stale-1",
+        timestamp: "2026-01-03T12:07:00Z",
+        laneId: "trace",
+        level: "warning",
+        title: "Stale streamed trace event",
+        message: "Stale streamed trace event should not append",
+      },
+    });
+
+    expectMainOverviewTabSelected(mainPanel);
+    expectRawTraceConsoleTabSelected();
+    expectTraceConsoleExpandedAtHeight(preservedHeight);
+    expect(
+      within(getTraceConsoleBar()).queryByText(
+        "Stale streamed trace event should not append",
+      ),
+    ).not.toBeInTheDocument();
+    expect(mockQueryClient.invalidateQueries).not.toHaveBeenCalled();
+    expect(mockRefetchWorkspaceRunTrace).not.toHaveBeenCalled();
+    expect(mockRefetchWorkspaceRunTraceSummary).not.toHaveBeenCalled();
+    expect(mockRefetchWorkspaceRunGuardrails).not.toHaveBeenCalled();
+    expect(mockRefetchWorkspaceRunOps).not.toHaveBeenCalled();
+
+    clearWorkspaceStreamRefetchMocks();
+    await act(async () => {
+      source.emitMessage("{not-valid-json", "trace.event.created");
+    });
+
+    expectMainOverviewTabSelected(mainPanel);
+    expectRawTraceConsoleTabSelected();
+    expectTraceConsoleExpandedAtHeight(preservedHeight);
+    expect(mockQueryClient.invalidateQueries).not.toHaveBeenCalled();
+    expect(mockRefetchWorkspaceRunTrace).not.toHaveBeenCalled();
+    expect(mockRefetchWorkspaceRunTraceSummary).not.toHaveBeenCalled();
+    expect(mockRefetchWorkspaceRunGuardrails).not.toHaveBeenCalled();
+    expect(mockRefetchWorkspaceRunOps).not.toHaveBeenCalled();
+  });
 
   it.each([
     "session.promoted",
