@@ -4,21 +4,21 @@ import { api } from "../../api";
 import { getURL } from "../../helpers/constants";
 import { UseRequestProcessor } from "../../services/request-processor";
 
-export type WorkspaceRunEventLevel = "info" | "warning" | "error";
+export type WorkspaceRunEventLevel = "info" | "warning" | "error" | string;
 
 export interface WorkspaceRunEventItem {
   id: string;
-  runId: string;
-  sequence: number;
+  runId?: string;
+  sequence?: number;
   type?: string | null;
   eventType?: string | null;
   actor?: string | null;
   summary?: string | null;
   message?: string | null;
-  timestamp?: string | null;
-  createdAt?: string | null;
+  timestamp?: string;
+  createdAt?: string;
   level?: WorkspaceRunEventLevel | null;
-  payload: Record<string, unknown>;
+  payload?: Record<string, unknown> | null;
 }
 
 export interface WorkspaceRunEventsResponse {
@@ -29,7 +29,7 @@ export interface WorkspaceRunEventsResponse {
 
 export interface WorkspaceRunEventsParams {
   runId?: string;
-  level?: WorkspaceRunEventLevel;
+  level?: "info" | "warning" | "error";
   eventType?: string;
   limit?: number;
   cursor?: string;

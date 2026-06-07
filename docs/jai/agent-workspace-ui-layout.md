@@ -223,14 +223,14 @@ Deleting Default Session keeps the stable Default Session row locally in both mo
 - Every non-overview tab is backed by a run-scoped hook and endpoint, enabled only for the active tab and selected `runId`: guardrails, evidence, trace summary/detail, memory, and ops.
 - The Trace main tab and `TraceConsoleBar` share trace-domain concepts but have different layout responsibilities. The main tab summarizes run trace data in the center panel; the bottom console is a collapsible debug drawer and should not be described as the primary Trace tab. `traceConsoleTab` is owned by the page and passed down separately from `activeTab`, so selecting Timeline, Raw events, Guardrails, or Retries in the bottom console never changes the main `WorkspaceTabs.activeTab` or the inspector tab.
 
-### Step 2 console-specific Trace Console data loading
+### Step 3 normalized Raw events console data loading
 - Workspace run query hooks no longer enforce the main `WorkspaceTabs.activeTab` internally. Callers own `options.enabled` and must pass an enabled condition that matches the surface they are rendering.
 - Main center-tab data loading remains keyed to the controlled main tab: trace queries are enabled only when `WorkspaceTabs.activeTab` is `trace`, guardrails queries are enabled only when it is `guardrails`, and ops queries are enabled only when it is `ops`.
-- Bottom-console data loading is driven by the page-owned `traceConsoleTab` and expanded state, not by the main center tab. While the console is expanded, Timeline, Raw, and Retries enable trace data; Guardrails enables guardrails data; Retries also enables ops data.
-- Raw events data uses this priority order for both the bottom Trace Console Raw events tab and any RunMainPanel trace surface that needs raw event rows: first load `GET /api/v1/workspace/runs/{run_id}/events`; if that endpoint is unavailable or returns no compatible rows, fall back to `/trace.rawEvents`; if trace detail does not provide usable raw events, fall back to the run detail `traceEvents` array.
+- Bottom-console data loading is driven by the page-owned `traceConsoleTab` and expanded state, not by the main center tab. While the console is expanded, Timeline and Retries enable trace data; Raw events enables the normalized run-events query; Guardrails enables guardrails data; Retries also enables ops data.
+- Raw events data uses this priority order for the bottom Trace Console Raw events tab: first render compatible rows from `GET /api/v1/workspace/runs/{run_id}/events`; if that response is empty, fall back to `/trace.rawEvents`; if trace detail does not provide usable raw events, fall back to selected run detail `traceEvents`, then the chrome run model `traceEvents`. Events-query errors remain local to the Raw events tab and show retry UI instead of being mixed with the main Trace tab error state.
 - The frontend workspace events hook exposes an `eventType` parameter, but the HTTP request sends that value as backend query parameter `type` rather than `eventType`.
 - Raw event response parsing is compatibility-oriented: clients must accept either `events[]` or `items[]` arrays on the events endpoint response and normalize both shapes into the same display-safe event rows.
-- Collapsing the Trace Console disables all console-specific trace, guardrails, and ops queries, even if the last selected bottom-console tab would otherwise need those domains.
+- Collapsing the Trace Console disables all console-specific trace, normalized-events, guardrails, and ops queries, even if the last selected bottom-console tab would otherwise need those domains.
 - `traceConsoleRun` is a page-layer bottom-console display model that merges selected-run chrome with the query data needed by the active console view. It is for `TraceConsoleBar` presentation only.
 - `mainPanelData` remains the center-tab data model and must not be replaced by, derived from, or aliased to `traceConsoleRun`.
 - Review validation on 2026-06-07 confirmed the focused Agent Workspace page and workspace query hook tests cover caller-owned query enabling for main tabs, bottom-console tabs, and collapsed-console disabled states.
@@ -401,7 +401,7 @@ First prompt promotion is different because no `runId` exists yet. The page prom
   - Kept monospace where useful (time/lane columns), normal text for detail.
   - Added badge-like status treatment (`ok`, `warning`, `error`) with theme-consistent surface/border colors.
   - Added minimum table width to keep columns readable with horizontal overflow on narrow layouts.
-  - Data source priority is `GET /api/v1/workspace/runs/{run_id}/events`, then `/trace.rawEvents`, then run detail `traceEvents`; all three sources are display-safe sanitized event envelopes, not raw hidden prompts or tool payload dumps.
+  - Data source priority is `GET /api/v1/workspace/runs/{run_id}/events`, then `/trace.rawEvents`, then selected run detail `traceEvents`, then chrome run model `traceEvents`; all sources are display-safe sanitized event envelopes, not raw hidden prompts or tool payload dumps.
   - The events endpoint response is accepted with either `events[]` or `items[]`; UI code must normalize both before rendering the Raw events tab.
 - **Guardrails**:
   - Metric grid made responsive (`2 / 3 / 6` columns at narrow/medium/wide).
@@ -866,7 +866,7 @@ type WorkspaceRunDetail = {
 
 The frontend-required camelCase fields include `runDisplayId`, `agentName`, `agentPath`, `startedAt`, `initiatedBy`, `currentStep`, `totalSteps`, `toolChoices`, `guardrailChecks`, `guardrailEvents`, `evidenceSources`, `traceEvents`, `memoryLedger`, `opsEvalMetrics`, and `latencySamples`.
 
-Repository-level events compatibility strategy: Raw events consumers should prefer `GET /api/v1/workspace/runs/{run_id}/events`, normalize endpoint responses that expose either `events[]` or `items[]`, and only then fall back to `/trace.rawEvents` and finally run detail `traceEvents`. The frontend hook's `eventType` filter is serialized to the backend query parameter `type`.
+Repository-level events compatibility strategy: Raw events consumers should prefer `GET /api/v1/workspace/runs/{run_id}/events`, normalize endpoint responses that expose either `events[]` or `items[]`, and only then fall back to `/trace.rawEvents`, selected run detail `traceEvents`, and the chrome run model `traceEvents`. The frontend hook's `eventType` filter is serialized to the backend query parameter `type`; the frontend does not send a separate `eventType` query parameter unless the backend contract changes.
 
 **Display object schema**
 
