@@ -46,3 +46,31 @@ Current Agent Workspace behavior still allows the first prompt in a local shell 
 ```bash
 npm test -- --runTestsByPath src/pages/AgentWorkspacePage/__tests__/conversation-components.test.tsx src/pages/AgentWorkspacePage/components/RunMainPanel.test.tsx src/pages/AgentWorkspacePage/__tests__/index.test.tsx --runInBand
 ```
+
+## Workspace Messages Cancellation / Duplicate Refetch Fix
+
+### Root cause
+
+A legacy duplicate GET guard treated rapid workspace message refetches as duplicate requests and canceled legitimate `/workspaces/{workspace_id}/runs/{run_id}/messages` updates. That cancellation path made fresh messages appear unreliable after send, retry, or session switching even when the backend had accepted and persisted the user message.
+
+### Fix points
+
+- Workspace run message endpoints are allowlisted from the duplicate GET cancellation guard so valid message refetches can complete.
+- Canceled workspace message query errors are filtered before they reach `ConversationThread`, preventing cancellation noise from rendering as a user-facing conversation error.
+- The send-success path now avoids an extra redundant message refetch and relies on the focused invalidation/refetch sequence that keeps the selected run synchronized.
+
+### Test results
+
+- Focused Jest: `npm test -- --runTestsByPath src/pages/AgentWorkspacePage/__tests__/index.test.tsx src/pages/AgentWorkspacePage/components/RunMainPanel.test.tsx src/pages/AgentWorkspacePage/__tests__/conversation-components.test.tsx --runInBand` — passed.
+- Lint: `npm run lint` — passed.
+- Build: `npm run build` — passed.
+
+### Manual validation
+
+- New run send: submitting the first prompt in a New run persists the user message and the message remains visible after the workspace messages refetch completes.
+- Default Session / New run switching: switching between the persisted Default Session and a New run no longer surfaces canceled-refetch errors in the conversation pane, and each selection shows the expected message state.
+- Retry behavior: retrying a workspace message no longer gets blocked by the duplicate GET guard; the conversation remains stable while the focused messages refetch updates the selected run.
+
+### Backend note
+
+The backend `send_run_message` path currently persists only the user message. It does not generate an assistant response or trigger agent execution yet, so the validated behavior is user-message persistence and frontend refetch stability rather than end-to-end assistant generation.
