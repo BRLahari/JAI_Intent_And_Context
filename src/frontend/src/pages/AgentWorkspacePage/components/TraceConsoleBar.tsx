@@ -11,6 +11,7 @@ import { TraceTimeline } from "./TraceTimeline";
 type TraceConsoleBarProps = {
   run: AgentWorkspaceRun;
   theme: WorkspaceTheme;
+  activeTab?: TraceTab;
   defaultTab?: TraceTab;
   defaultCollapsed?: boolean;
   collapsed?: boolean;
@@ -23,6 +24,7 @@ const FALLBACK_TABS: TraceTab[] = ["timeline", "raw", "guardrails", "retries"];
 export function TraceConsoleBar({
   run,
   theme,
+  activeTab: activeTabProp,
   defaultTab,
   defaultCollapsed = false,
   collapsed: collapsedProp,
@@ -40,12 +42,17 @@ export function TraceConsoleBar({
     return availableTabs[0] ?? "timeline";
   }, [availableTabs, defaultTab, run.trace.activeTab]);
 
-  const [activeTab, setActiveTab] = useState<TraceTab>(initialTab);
+  // Fallback keeps uncontrolled behavior for standalone usage.
+  const [internalActiveTab, setInternalActiveTab] =
+    useState<TraceTab>(initialTab);
+  const resolvedActiveTab = activeTabProp ?? internalActiveTab;
   const [internalCollapsed, setInternalCollapsed] = useState(defaultCollapsed);
   const collapsed = collapsedProp ?? internalCollapsed;
 
   const handleTabChange = (tab: TraceTab) => {
-    setActiveTab(tab);
+    if (activeTabProp === undefined) {
+      setInternalActiveTab(tab);
+    }
     onTraceTabChange?.(tab);
   };
 
@@ -62,7 +69,7 @@ export function TraceConsoleBar({
       style={{ borderColor: theme.panelBorder, backgroundColor: theme.panelBg }}
     >
       <TraceConsoleHeader
-        activeTab={activeTab}
+        activeTab={resolvedActiveTab}
         collapsed={collapsed}
         onTabChange={handleTabChange}
         onToggleCollapsed={handleToggleCollapsed}
@@ -71,14 +78,16 @@ export function TraceConsoleBar({
       />
       {!collapsed ? (
         <div className="min-h-0 flex-1 overflow-auto">
-          {activeTab === "timeline" && (
+          {resolvedActiveTab === "timeline" && (
             <TraceTimeline run={run} theme={theme} />
           )}
-          {activeTab === "raw" && <TraceRawEvents run={run} theme={theme} />}
-          {activeTab === "guardrails" && (
+          {resolvedActiveTab === "raw" && (
+            <TraceRawEvents run={run} theme={theme} />
+          )}
+          {resolvedActiveTab === "guardrails" && (
             <TraceGuardrailsView run={run} theme={theme} />
           )}
-          {activeTab === "retries" && (
+          {resolvedActiveTab === "retries" && (
             <TraceRetriesView run={run} theme={theme} />
           )}
         </div>
