@@ -7,6 +7,8 @@ This package contains the Microsoft connector component surface, the shared conn
 - **Route base:** `/api/v1/microsoft`
 - **Development branch:** `ms-connector`
 - **Application folder ownership:** each Microsoft application owns its component code under `src/lfx/src/lfx/components/microsoft/<application>/`.
+- **Allowed application folders:** `outlook_mail`, `calendar`, `sharepoint`, `teams`, `excel`, `todo`, `onedrive`, `planner`, `onenote`, `bookings`, `powerbi`, `fabric`, `dataverse`, and `dynamics`.
+- **Service/client infrastructure:** `graph_connection`, `connector_client`, and `connector_service` are connection-management infrastructure, not public application folders.
 - **Test mirror:** application tests should mirror that folder under `src/lfx/tests/unit/components/microsoft/<application>/` when they belong to `lfx`, or under the backend test tree when they require backend fixtures.
 - **Operation registry scope:** the registry is application-level. Operation names are stable contracts such as `outlook.search_emails`, `calendar.create_event`, and `powerbi.refresh_dataset`.
 - **Routing metadata:** `service` and `api_family` are routing metadata for the connector service and adapters. They are not operation names and must not be composed into public names like `graph.*`.
@@ -19,11 +21,12 @@ src/lfx/src/lfx/components/microsoft/
 ├── _shared/                         # Shared enums, schemas, permissions, risk, and errors
 ├── connector_client/                # Client used by all application tools
 ├── connector_service/               # Backend-owned routes, registry, adapters, audit, OAuth, confirmations
+├── graph_connection/                # Connection-management service/client infrastructure
 ├── examples/                        # Sanitized example request/response fixtures
 └── <application>/                   # Application-owned components and tools, for example outlook_mail/
 ```
 
-Application teams own only their `<application>/` component folder and tests. The connector service owns OAuth, token handling, operation registration, confirmation enforcement, audit, routing, and adapter execution.
+Application teams own only their `<application>/` component folder and tests. Service/client infrastructure folders, including `graph_connection`, are owned by the connector platform. The connector service owns OAuth, token handling, operation registration, confirmation enforcement, audit, routing, and adapter execution.
 
 ## Standard invoke request envelope
 

@@ -1,11 +1,9 @@
-# Microsoft Graph Connection
+# Microsoft Graph Connection Infrastructure
 
-This directory is the only code ownership location for the `graph_connection` Microsoft application component area.
+This directory contains Microsoft Graph connection-management service/client infrastructure. It is not a public Microsoft application component folder.
 
-Future Component classes, tool schemas, operation wrappers, mock fixtures, and unit test helpers for `graph_connection` must live here or in the corresponding test mirror.
+Use this area for connection lifecycle helpers that support application components through `MicrosoftConnectorClient` and the connector service.
 
-Do not scatter `graph_connection` application code in the Microsoft component root directory.
+Do not add user-facing application components, tool schemas, or operation wrappers here; those belong in one of the allowed application folders such as `outlook_mail/`, `calendar/`, or `teams/`.
 
-Components in this directory may only call the Microsoft Graph Connector Service through `MicrosoftConnectorClient`.
-
-Components in this directory must not directly handle OAuth, refresh tokens, client secrets, or direct Microsoft API calls.
+Code in this directory must not directly handle OAuth, refresh tokens, client secrets, connector internal API keys, or direct Microsoft API calls outside the connector platform boundary.
