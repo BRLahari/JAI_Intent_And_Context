@@ -3196,19 +3196,14 @@ class WorkspaceRunService:
         payload: WorkspaceApprovalRequestResolve,
     ) -> WorkspaceApprovalRequestRead:
         """Resolve an approval only when its run is owned by the current user."""
-        approval_and_run = (
-            await session.exec(
-                select(WorkspaceApprovalRequest, WorkspaceRun)
-                .join(WorkspaceRun, WorkspaceApprovalRequest.run_id == WorkspaceRun.id)
-                .join(Flow, WorkspaceRun.flow_id == Flow.id)
-                .where(WorkspaceApprovalRequest.id == approval_id)
-                .where(Flow.user_id == current_user.id)
-                .where(WorkspaceRun.created_by == current_user.id)
-            )
+        approval = (
+            await session.exec(select(WorkspaceApprovalRequest).where(WorkspaceApprovalRequest.id == approval_id))
         ).first()
-        if approval_and_run is None:
+        if approval is None:
             raise _run_not_found()
-        approval, run = approval_and_run
+        run = await WorkspaceRunService.verify_accessible_run_access(
+            session, current_user, approval.run_id, require_run_ownership=True
+        )
         if approval.status.upper() != "PENDING":
             raise HTTPException(status_code=409, detail="Approval request has already been resolved")
 

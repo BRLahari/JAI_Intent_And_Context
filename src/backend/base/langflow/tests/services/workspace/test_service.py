@@ -3600,6 +3600,59 @@ async def test_resolve_approval_persists_resolution_and_audit_event(
 
 
 @pytest.mark.asyncio
+async def test_resolve_approval_allows_current_user_shared_run(db: AsyncSession, user: User, public_flow: Flow) -> None:
+    shared_run = await WorkspaceRunService.create_shared_run(
+        db,
+        user,
+        public_flow.id,
+        WorkspaceRunCreate(title="Shared approval run", initial_message="Approve shared action"),
+    )
+    approval = await _create_approval(db, run_id=shared_run.id)
+
+    response = await WorkspaceRunService.resolve_approval(
+        db, user, approval.id, WorkspaceApprovalRequestResolve(action="approve", comment="Shared approved")
+    )
+
+    assert response.status == "APPROVED"
+    assert response.resolved_by == user.id
+    event = (
+        await db.exec(
+            select(WorkspaceRunEvent)
+            .where(WorkspaceRunEvent.run_id == shared_run.id)
+            .where(WorkspaceRunEvent.event_type == "approval.resolved")
+        )
+    ).one()
+    assert event.payload_json == {
+        "approval_id": str(approval.id),
+        "action": "approve",
+        "status": "APPROVED",
+        "resolved_by": str(user.id),
+        "comment": "Shared approved",
+    }
+
+
+@pytest.mark.asyncio
+async def test_resolve_approval_hides_cross_user_shared_approval(
+    db: AsyncSession, user: User, foreign_user: User, public_flow: Flow
+) -> None:
+    foreign_shared_run = await WorkspaceRunService.create_shared_run(
+        db,
+        foreign_user,
+        public_flow.id,
+        WorkspaceRunCreate(title="Foreign shared approval run", initial_message="Do not leak"),
+    )
+    approval = await _create_approval(db, run_id=foreign_shared_run.id)
+
+    await _assert_not_found(
+        WorkspaceRunService.resolve_approval(
+            db, user, approval.id, WorkspaceApprovalRequestResolve(action="approve", comment="Should not work")
+        )
+    )
+    await db.refresh(approval)
+    assert approval.status == "PENDING"
+
+
+@pytest.mark.asyncio
 async def test_resolve_approval_unblocks_blocked_run_after_last_pending_approval(
     db: AsyncSession, user: User, flow: Flow
 ) -> None:
