@@ -101,6 +101,55 @@ describe("workspaceRunEventsReducer", () => {
     expect(reduction.shouldRefetchMessages).toBe(true);
   });
 
+  it.each([
+    "run.created",
+    "run.stage.updated",
+    "run.status.updated",
+    "run.completed",
+    "run.failed",
+    "approval.created",
+    "approval.resolved",
+    "ops.metric.updated",
+    "trace.event.created",
+    "guardrail.check.updated",
+  ])("marks %s for TopBar summary refetch", (eventType) => {
+    const reduction = reduceWorkspaceRunEvent(
+      { type: eventType, data: JSON.stringify({ runId: "run-1" }) },
+      "run-1",
+    );
+
+    expect(reduction.shouldRefetchTopBar).toBe(true);
+  });
+
+  it("marks error messages for TopBar summary refetch because they affect attention counts", () => {
+    const reduction = reduceWorkspaceRunEvent(
+      {
+        type: "message.created",
+        data: JSON.stringify({
+          runId: "run-1",
+          payload: {
+            message: {
+              id: "message-error-1",
+              sessionId: "session-1",
+              timestamp: "2026-01-03T12:03:00Z",
+              sender: "Assistant",
+              senderName: "Assistant",
+              text: "Tool failed",
+              files: [],
+              error: true,
+              edit: false,
+              category: "message",
+              contentBlocks: [],
+            },
+          },
+        }),
+      },
+      "run-1",
+    );
+
+    expect(reduction.shouldRefetchTopBar).toBe(true);
+  });
+
   it("applies stream reductions by replacing only the affected run data fields", () => {
     const unaffectedRun = {
       ...MOCK_AGENT_WORKSPACE_RUN,

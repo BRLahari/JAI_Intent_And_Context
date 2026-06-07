@@ -35,6 +35,8 @@ let mockSharedWorkspaceSessionsQueryState: {
 } = {};
 const mockUseGetWorkspaceRunDetail = jest.fn();
 const mockRefetchWorkspaceRunDetail = jest.fn();
+const mockUseGetWorkspaceRunTopBar = jest.fn();
+const mockRefetchWorkspaceRunTopBar = jest.fn();
 const mockUseGetWorkspaceRunMessages = jest.fn();
 const mockUseGetWorkspaceRunGuardrails = jest.fn();
 const mockUseGetWorkspaceRunEvidence = jest.fn();
@@ -222,6 +224,8 @@ jest.mock("@/controllers/API/queries/workspace", () => ({
     mockUseGetSharedWorkspaceSessions(params, options),
   useGetWorkspaceRunDetail: (params: unknown, options?: unknown) =>
     mockUseGetWorkspaceRunDetail(params, options),
+  useGetWorkspaceRunTopBar: (params: unknown, options?: unknown) =>
+    mockUseGetWorkspaceRunTopBar(params, options),
   useGetWorkspaceRunMessages: (params: unknown, options?: unknown) =>
     mockUseGetWorkspaceRunMessages(params, options),
   useGetWorkspaceRunGuardrails: (params: unknown, options?: unknown) =>
@@ -729,6 +733,7 @@ describe("AgentWorkspacePage", () => {
       data: { items: [], nextCursor: null },
     });
     mockRefetchWorkspaceRunDetail.mockResolvedValue({ data: undefined });
+    mockRefetchWorkspaceRunTopBar.mockResolvedValue({ data: undefined });
     mockRefetchWorkspaceRunMessages.mockResolvedValue({
       data: { items: [], nextCursor: null },
     });
@@ -762,6 +767,14 @@ describe("AgentWorkspacePage", () => {
           refetch: mockRefetchWorkspaceRunDetail,
         };
       },
+    );
+    mockUseGetWorkspaceRunTopBar.mockImplementation(
+      (params: { runId?: string }, options?: { enabled?: boolean }) => ({
+        data: undefined,
+        isLoading: false,
+        isFetching: false,
+        refetch: mockRefetchWorkspaceRunTopBar,
+      }),
     );
     mockUseGetWorkspaceRunMessages.mockImplementation(
       (params: { runId?: string }, options?: { enabled?: boolean }) => ({
@@ -1116,7 +1129,11 @@ describe("AgentWorkspacePage", () => {
       expect(mockQueryClient.invalidateQueries).toHaveBeenCalledWith({
         queryKey: ["useGetWorkspaceRunDetail", "run-created-1"],
       });
+      expect(mockQueryClient.invalidateQueries).toHaveBeenCalledWith({
+        queryKey: ["useGetWorkspaceRunTopBar", "run-created-1"],
+      });
       expect(mockRefetchWorkspaceRunDetail).toHaveBeenCalled();
+      expect(mockRefetchWorkspaceRunTopBar).toHaveBeenCalled();
     },
   );
 
@@ -1152,6 +1169,7 @@ describe("AgentWorkspacePage", () => {
     const source = await getActiveMockEventSource();
     mockQueryClient.invalidateQueries.mockClear();
     mockRefetchWorkspaceRunDetail.mockClear();
+    mockRefetchWorkspaceRunTopBar.mockClear();
 
     await act(async () => {
       source.emitMessage({
@@ -1165,7 +1183,11 @@ describe("AgentWorkspacePage", () => {
     expect(mockQueryClient.invalidateQueries).toHaveBeenCalledWith({
       queryKey: ["useGetWorkspaceRunDetail", "run-created-1"],
     });
+    expect(mockQueryClient.invalidateQueries).toHaveBeenCalledWith({
+      queryKey: ["useGetWorkspaceRunTopBar", "run-created-1"],
+    });
     expect(mockRefetchWorkspaceRunDetail).toHaveBeenCalled();
+    expect(mockRefetchWorkspaceRunTopBar).toHaveBeenCalled();
   });
 
   it("invalidates and refetches messages and appends complete message.created payloads through query cache", async () => {
@@ -1173,6 +1195,14 @@ describe("AgentWorkspacePage", () => {
       items: [] as WorkspaceRunMessageRead[],
       nextCursor: null,
     };
+    mockUseGetWorkspaceRunTopBar.mockImplementation(
+      (params: { runId?: string }, options?: { enabled?: boolean }) => ({
+        data: undefined,
+        isLoading: false,
+        isFetching: false,
+        refetch: mockRefetchWorkspaceRunTopBar,
+      }),
+    );
     mockUseGetWorkspaceRunMessages.mockImplementation(
       (params: { runId?: string }, options?: { enabled?: boolean }) => ({
         data:
@@ -1223,23 +1253,39 @@ describe("AgentWorkspacePage", () => {
   it.each([
     [
       "trace.event.created",
-      ["useGetWorkspaceRunTrace", "useGetWorkspaceRunTraceSummary"],
-      [mockRefetchWorkspaceRunTrace, mockRefetchWorkspaceRunTraceSummary],
+      [
+        "useGetWorkspaceRunTrace",
+        "useGetWorkspaceRunTraceSummary",
+        "useGetWorkspaceRunTopBar",
+      ],
+      [
+        mockRefetchWorkspaceRunTrace,
+        mockRefetchWorkspaceRunTraceSummary,
+        mockRefetchWorkspaceRunTopBar,
+      ],
     ],
     [
       "guardrail.check.updated",
-      ["useGetWorkspaceRunGuardrails", "useGetWorkspaceRunDetail"],
-      [mockRefetchWorkspaceRunGuardrails, mockRefetchWorkspaceRunDetail],
+      [
+        "useGetWorkspaceRunGuardrails",
+        "useGetWorkspaceRunDetail",
+        "useGetWorkspaceRunTopBar",
+      ],
+      [
+        mockRefetchWorkspaceRunGuardrails,
+        mockRefetchWorkspaceRunDetail,
+        mockRefetchWorkspaceRunTopBar,
+      ],
     ],
     [
       "approval.created",
-      ["useGetWorkspaceRunDetail"],
-      [mockRefetchWorkspaceRunDetail],
+      ["useGetWorkspaceRunDetail", "useGetWorkspaceRunTopBar"],
+      [mockRefetchWorkspaceRunDetail, mockRefetchWorkspaceRunTopBar],
     ],
     [
       "approval.resolved",
-      ["useGetWorkspaceRunDetail"],
-      [mockRefetchWorkspaceRunDetail],
+      ["useGetWorkspaceRunDetail", "useGetWorkspaceRunTopBar"],
+      [mockRefetchWorkspaceRunDetail, mockRefetchWorkspaceRunTopBar],
     ],
     [
       "memory.entry.created",
@@ -1248,8 +1294,8 @@ describe("AgentWorkspacePage", () => {
     ],
     [
       "ops.metric.updated",
-      ["useGetWorkspaceRunOps"],
-      [mockRefetchWorkspaceRunOps],
+      ["useGetWorkspaceRunOps", "useGetWorkspaceRunTopBar"],
+      [mockRefetchWorkspaceRunOps, mockRefetchWorkspaceRunTopBar],
     ],
   ])(
     "handles %s with the expected invalidations and refetches",
@@ -1789,11 +1835,12 @@ describe("AgentWorkspacePage", () => {
     );
   });
 
-  it("clicking Refresh refetches selected run detail and messages", async () => {
+  it("clicking Refresh refetches TopBar summary and selected run messages", async () => {
     render(<AgentWorkspacePage />);
 
     await bindDefaultSessionToWorkspaceRun();
     mockRefetchWorkspaceRunDetail.mockClear();
+    mockRefetchWorkspaceRunTopBar.mockClear();
     mockRefetchWorkspaceRunMessages.mockClear();
     mockRefetchWorkspaceRunTraceSummary.mockClear();
     mockRefetchWorkspaceRunTrace.mockClear();
@@ -1804,7 +1851,8 @@ describe("AgentWorkspacePage", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Refresh run" }));
 
-    expect(mockRefetchWorkspaceRunDetail).toHaveBeenCalledTimes(1);
+    expect(mockRefetchWorkspaceRunTopBar).toHaveBeenCalledTimes(1);
+    expect(mockRefetchWorkspaceRunDetail).not.toHaveBeenCalled();
     expect(mockRefetchWorkspaceRunMessages).toHaveBeenCalledTimes(1);
     expect(mockRefetchWorkspaceRunTraceSummary).not.toHaveBeenCalled();
     expect(mockRefetchWorkspaceRunTrace).not.toHaveBeenCalled();
@@ -1883,7 +1931,7 @@ describe("AgentWorkspacePage", () => {
       ],
     },
   ] as const)(
-    "clicking Refresh on $activeTab refetches base data plus only active panel data",
+    "clicking Refresh on $activeTab refetches TopBar summary, messages, and only active panel data",
     async ({ label, content, expectedRefetches, unexpectedRefetches }) => {
       render(<AgentWorkspacePage />);
 
@@ -1892,6 +1940,7 @@ describe("AgentWorkspacePage", () => {
       expect(await screen.findByText(content)).toBeInTheDocument();
 
       mockRefetchWorkspaceRunDetail.mockClear();
+      mockRefetchWorkspaceRunTopBar.mockClear();
       mockRefetchWorkspaceRunMessages.mockClear();
       for (const refetchMock of [
         mockRefetchWorkspaceRunTraceSummary,
@@ -1906,7 +1955,8 @@ describe("AgentWorkspacePage", () => {
 
       fireEvent.click(screen.getByRole("button", { name: "Refresh run" }));
 
-      expect(mockRefetchWorkspaceRunDetail).toHaveBeenCalledTimes(1);
+      expect(mockRefetchWorkspaceRunTopBar).toHaveBeenCalledTimes(1);
+      expect(mockRefetchWorkspaceRunDetail).not.toHaveBeenCalled();
       expect(mockRefetchWorkspaceRunMessages).toHaveBeenCalledTimes(1);
       for (const refetchMock of expectedRefetches) {
         expect(refetchMock).toHaveBeenCalledTimes(1);
@@ -3144,6 +3194,14 @@ describe("AgentWorkspacePage", () => {
         isLoading: false,
       }),
     );
+    mockUseGetWorkspaceRunTopBar.mockImplementation(
+      (params: { runId?: string }, options?: { enabled?: boolean }) => ({
+        data: undefined,
+        isLoading: false,
+        isFetching: false,
+        refetch: mockRefetchWorkspaceRunTopBar,
+      }),
+    );
     mockUseGetWorkspaceRunMessages.mockImplementation(
       (params: { runId?: string }, options?: { enabled?: boolean }) => ({
         data:
@@ -3584,6 +3642,14 @@ describe("AgentWorkspacePage", () => {
       },
       isLoading: false,
     });
+    mockUseGetWorkspaceRunTopBar.mockImplementation(
+      (params: { runId?: string }, options?: { enabled?: boolean }) => ({
+        data: undefined,
+        isLoading: false,
+        isFetching: false,
+        refetch: mockRefetchWorkspaceRunTopBar,
+      }),
+    );
     mockUseGetWorkspaceRunMessages.mockImplementation(
       (params: { runId?: string }, options?: { enabled?: boolean }) => ({
         data:
@@ -3707,6 +3773,14 @@ describe("AgentWorkspacePage", () => {
         nextCursor: null,
       },
     });
+    mockUseGetWorkspaceRunTopBar.mockImplementation(
+      (params: { runId?: string }, options?: { enabled?: boolean }) => ({
+        data: undefined,
+        isLoading: false,
+        isFetching: false,
+        refetch: mockRefetchWorkspaceRunTopBar,
+      }),
+    );
     mockUseGetWorkspaceRunMessages.mockImplementation(
       (params: { runId?: string }, options?: { enabled?: boolean }) => ({
         data:

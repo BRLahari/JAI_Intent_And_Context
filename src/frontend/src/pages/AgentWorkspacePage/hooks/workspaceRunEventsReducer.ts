@@ -61,6 +61,7 @@ export type WorkspaceRunEventsReduction = {
   shouldRemoveSession?: boolean;
   shouldArchiveSession?: boolean;
   shouldRefetchRunDetail?: boolean;
+  shouldRefetchTopBar?: boolean;
   shouldRefetchMessages?: boolean;
   shouldRefetchTrace?: boolean;
   shouldRefetchTraceSummary?: boolean;
@@ -372,7 +373,11 @@ export const reduceWorkspaceRunEvent = (
       };
     case "run.created":
     case "run.stage.updated":
-      return { ...base, shouldRefetchRunDetail: !!runId };
+      return {
+        ...base,
+        shouldRefetchRunDetail: !!runId,
+        shouldRefetchTopBar: !!runId,
+      };
     case "run.status.updated":
     case "run.completed":
     case "run.failed":
@@ -380,33 +385,47 @@ export const reduceWorkspaceRunEvent = (
         ...base,
         status: getStatus(payload, type),
         shouldRefetchRunDetail: !!runId,
+        shouldRefetchTopBar: !!runId,
       };
-    case "message.created":
+    case "message.created": {
+      const message = getCompleteMessage(payload);
       return {
         ...base,
-        message: getCompleteMessage(payload),
+        message,
         shouldRefetchMessages: !!runId,
+        shouldRefetchTopBar: !!runId && message?.error === true,
       };
+    }
     case "trace.event.created":
       return {
         ...base,
         traceEvent: getTraceEvent(payload),
         shouldRefetchTrace: !!runId,
         shouldRefetchTraceSummary: !!runId,
+        shouldRefetchTopBar: !!runId,
       };
     case "guardrail.check.updated":
       return {
         ...base,
         shouldRefetchGuardrails: !!runId,
         shouldRefetchRunDetail: !!runId,
+        shouldRefetchTopBar: !!runId,
       };
     case "approval.created":
     case "approval.resolved":
-      return { ...base, shouldRefetchRunDetail: !!runId };
+      return {
+        ...base,
+        shouldRefetchRunDetail: !!runId,
+        shouldRefetchTopBar: !!runId,
+      };
     case "memory.entry.created":
       return { ...base, shouldRefetchMemory: !!runId };
     case "ops.metric.updated":
-      return { ...base, shouldRefetchOps: !!runId };
+      return {
+        ...base,
+        shouldRefetchOps: !!runId,
+        shouldRefetchTopBar: !!runId,
+      };
     case "session.promoted":
     case "session.renamed":
       return {
