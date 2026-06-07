@@ -3479,8 +3479,9 @@ class WorkspaceRunService:
         )
 
         queue_service = get_queue_service()
+        execution_flow_id, persistence_flow_id = WorkspaceRunService._workspace_run_flow_ids(run)
         job_id = await _start_workspace_flow_build(
-            flow_id=run.flow_id,
+            flow_id=persistence_flow_id,
             background_tasks=BackgroundTasks(),
             inputs=InputValueRequest(input_value=payload.text, session=run.session_id, type="chat"),
             data=None,
@@ -3491,7 +3492,7 @@ class WorkspaceRunService:
             current_user=current_user,
             queue_service=queue_service,
             flow_name=None,
-            source_flow_id=WorkspaceRunService._workspace_build_source_flow_id(run),
+            source_flow_id=execution_flow_id if execution_flow_id != persistence_flow_id else None,
         )
         _, queue_event_manager, event_task, _ = queue_service.get_queue_data(job_id)
         completed = False
@@ -3542,16 +3543,17 @@ class WorkspaceRunService:
             yield _workspace_sse_payload(WorkspaceRunService._build_run_event_stream_envelope(completion_event))
 
     @staticmethod
-    def _workspace_build_source_flow_id(run: WorkspaceRun) -> UUID | None:
+    def _workspace_run_flow_ids(run: WorkspaceRun) -> tuple[UUID, UUID]:
+        """Return the execution and persistence flow IDs for a workspace run."""
         metadata = run.metadata_json or {}
         source_flow_id = metadata.get("source_flow_id") or metadata.get("sourceFlowId")
         if not source_flow_id:
-            return None
+            return run.flow_id, run.flow_id
         try:
-            parsed_source_flow_id = UUID(str(source_flow_id))
+            execution_flow_id = UUID(str(source_flow_id))
         except ValueError:
-            return None
-        return parsed_source_flow_id if parsed_source_flow_id != run.flow_id else None
+            execution_flow_id = run.flow_id
+        return execution_flow_id, run.flow_id
 
     @staticmethod
     async def _workspace_envelopes_from_build_queue(
@@ -3627,8 +3629,8 @@ class WorkspaceRunService:
                 message = await session.get(MessageTable, UUID(str(message_id)))
             except ValueError:
                 message = None
-            if message is not None and message.flow_id == run.flow_id and message.session_id == run.session_id:
-                return message
+            if message is not None:
+                return await WorkspaceRunService._message_in_workspace_run_namespace(session, run, message)
         text = data.get("text")
         sender = data.get("sender")
         sender_name = data.get("sender_name") or data.get("senderName")
@@ -3640,14 +3642,53 @@ class WorkspaceRunService:
             .limit(10)
         )
         for message in (await session.exec(stmt)).all():
-            if isinstance(text, str) and message.text != text:
-                continue
-            if isinstance(sender, str) and message.sender != sender:
-                continue
-            if isinstance(sender_name, str) and message.sender_name != sender_name:
-                continue
-            return message
+            if WorkspaceRunService._message_matches_build_event(message, text, sender, sender_name):
+                return message
+
+        execution_flow_id, persistence_flow_id = WorkspaceRunService._workspace_run_flow_ids(run)
+        if execution_flow_id == persistence_flow_id:
+            return None
+        source_stmt = (
+            select(MessageTable)
+            .where(MessageTable.flow_id == execution_flow_id)
+            .order_by(col(MessageTable.timestamp).desc(), col(MessageTable.id).desc())
+            .limit(10)
+        )
+        for message in (await session.exec(source_stmt)).all():
+            if WorkspaceRunService._message_matches_build_event(message, text, sender, sender_name):
+                return await WorkspaceRunService._message_in_workspace_run_namespace(session, run, message)
         return None
+
+    @staticmethod
+    def _message_matches_build_event(
+        message: MessageTable, text: Any, sender: Any, sender_name: Any
+    ) -> bool:
+        if isinstance(text, str) and message.text != text:
+            return False
+        if isinstance(sender, str) and message.sender != sender:
+            return False
+        return not (isinstance(sender_name, str) and message.sender_name != sender_name)
+
+    @staticmethod
+    async def _message_in_workspace_run_namespace(
+        session: AsyncSession, run: WorkspaceRun, message: MessageTable
+    ) -> MessageTable | None:
+        if message.flow_id == run.flow_id and message.session_id == run.session_id:
+            return message
+
+        execution_flow_id, persistence_flow_id = WorkspaceRunService._workspace_run_flow_ids(run)
+        if execution_flow_id == persistence_flow_id or message.flow_id != execution_flow_id:
+            return None
+
+        message.flow_id = persistence_flow_id
+        message.session_id = run.session_id
+        session_metadata = dict(message.session_metadata or {})
+        session_metadata["workspace_run_id"] = str(run.id)
+        message.session_metadata = session_metadata
+        session.add(message)
+        await session.commit()
+        await session.refresh(message)
+        return message
 
     @staticmethod
     async def _append_run_status_event(
