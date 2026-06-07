@@ -876,6 +876,60 @@ async def test_verify_shared_run_access_requires_user_virtual_namespace(
 
 
 @pytest.mark.asyncio
+async def test_verify_accessible_run_access_falls_back_to_current_user_shared_run(
+    db: AsyncSession, user: User, public_flow: Flow
+) -> None:
+    shared_run = await WorkspaceRunService.create_shared_run(
+        db,
+        user,
+        public_flow.id,
+        WorkspaceRunCreate(title="Accessible shared runtime run", initial_message="Shared hello"),
+    )
+
+    verified = await WorkspaceRunService.verify_accessible_run_access(
+        db, user, shared_run.id, require_run_ownership=True
+    )
+    detail = await WorkspaceRunService.get_run_detail(db, user, shared_run.id)
+    messages = await WorkspaceRunService.list_run_messages(db, user, shared_run.id)
+
+    assert verified.id == shared_run.id
+    assert verified.flow_id == compute_virtual_flow_id(user.id, public_flow.id)
+    assert detail.id == shared_run.id
+    assert detail.title == "Accessible shared runtime run"
+    assert [message.text for message in messages.items] == ["Shared hello"]
+
+
+@pytest.mark.asyncio
+async def test_verify_accessible_run_access_preserves_owned_private_run(
+    db: AsyncSession, user: User, flow: Flow
+) -> None:
+    run = await _create_run(db, flow_id=flow.id, created_by=user.id, title="Owned private run")
+
+    verified = await WorkspaceRunService.verify_accessible_run_access(db, user, run.id, require_run_ownership=True)
+
+    assert verified.id == run.id
+    assert verified.flow_id == flow.id
+
+
+@pytest.mark.asyncio
+async def test_verify_accessible_run_access_requires_public_source_metadata(
+    db: AsyncSession, user: User, flow: Flow
+) -> None:
+    forged_virtual_flow_id = compute_virtual_flow_id(user.id, flow.id)
+    forged_run = await _create_run(
+        db,
+        flow_id=forged_virtual_flow_id,
+        created_by=user.id,
+        title="Forged private-source shared run",
+        metadata_json={"sourceFlowId": str(flow.id)},
+    )
+
+    await _assert_not_found(
+        WorkspaceRunService.verify_accessible_run_access(db, user, forged_run.id, require_run_ownership=True)
+    )
+
+
+@pytest.mark.asyncio
 async def test_list_sessions_excludes_legacy_messages_without_user_id(db: AsyncSession, user: User, flow: Flow) -> None:
     await _create_message(
         db,

@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any, Protocol
 from uuid import UUID, uuid4
 
-from fastapi import HTTPException, UploadFile
+from fastapi import HTTPException, UploadFile, status
 from sqlalchemy import delete, func, or_
 from sqlmodel import col, select
 from sse_starlette.sse import EventSourceResponse
@@ -282,7 +282,7 @@ class NoopWorkspaceRunContinuationAdapter:
 
 
 def _run_not_found() -> HTTPException:
-    return HTTPException(status_code=404, detail=_RUN_NOT_FOUND)
+    return HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=_RUN_NOT_FOUND)
 
 
 def _invalid_cursor() -> HTTPException:
@@ -602,6 +602,25 @@ class WorkspaceRunService:
     async def verify_owned_run_access(session: AsyncSession, current_user: User, run_id: UUID) -> WorkspaceRun:
         """Return a run only when the flow and run are owned by the current user."""
         return await WorkspaceRunService._verify_run_access(session, current_user, run_id, require_run_ownership=True)
+
+    @staticmethod
+    async def verify_accessible_run_access(
+        session: AsyncSession,
+        current_user: User,
+        run_id: UUID,
+        *,
+        require_run_ownership: bool = True,
+    ) -> WorkspaceRun:
+        """Return an owner/private or current-user shared-workspace run without leaking existence."""
+        try:
+            return await WorkspaceRunService._verify_run_access(
+                session, current_user, run_id, require_run_ownership=require_run_ownership
+            )
+        except HTTPException as exc:
+            if exc.status_code != status.HTTP_404_NOT_FOUND:
+                raise
+
+        return await WorkspaceRunService._verify_shared_run_access(session, current_user, run_id)
 
     @staticmethod
     def _normalize_datetime(value: datetime) -> datetime:
@@ -1387,7 +1406,10 @@ class WorkspaceRunService:
                     sequence=await WorkspaceRunService._next_event_sequence(session, run.id),
                     event_type="message.created",
                     actor="user",
-                    summary=f"Initial user message accepted ({len(payload.initial_message)} chars, {len(payload.files)} files)",
+                    summary=(
+                        f"Initial user message accepted ({len(payload.initial_message)} chars, "
+                        f"{len(payload.files)} files)"
+                    ),
                     payload_json=WorkspaceRunService._build_message_created_event_payload(
                         message=initial_message,
                         run=run,
@@ -1648,7 +1670,9 @@ class WorkspaceRunService:
         worker/task cancellation handle, so callers must treat it as a persisted
         run-state transition rather than proof that background execution stopped.
         """
-        run = await WorkspaceRunService.verify_owned_run_access(session, current_user, run_id)
+        run = await WorkspaceRunService.verify_accessible_run_access(
+            session, current_user, run_id, require_run_ownership=True
+        )
         if run.status in _TERMINAL_RUN_STATUSES:
             raise HTTPException(status_code=409, detail="Run is already terminal")
 
@@ -1701,7 +1725,9 @@ class WorkspaceRunService:
     @staticmethod
     async def get_run_topbar(session: AsyncSession, current_user: User, run_id: UUID) -> WorkspaceRunTopBarResponse:
         """Return the payload-free TopBar summary for a run owned by the current user."""
-        run = await WorkspaceRunService.verify_owned_run_access(session, current_user, run_id)
+        run = await WorkspaceRunService.verify_accessible_run_access(
+            session, current_user, run_id, require_run_ownership=True
+        )
 
         stages = list(
             (
@@ -1779,7 +1805,9 @@ class WorkspaceRunService:
     @staticmethod
     async def get_run_detail(session: AsyncSession, current_user: User, run_id: UUID) -> WorkspaceRunDetail:
         """Return a run detail payload after verifying flow and run ownership."""
-        run = await WorkspaceRunService._verify_run_access(session, current_user, run_id, require_run_ownership=True)
+        run = await WorkspaceRunService.verify_accessible_run_access(
+            session, current_user, run_id, require_run_ownership=True
+        )
 
         stages = (
             await session.exec(
@@ -1984,7 +2012,9 @@ class WorkspaceRunService:
         cursor: str | None = None,
     ) -> WorkspaceRunEventListResponse:
         """Return paginated, redacted events for a workspace run owned by the current user."""
-        await WorkspaceRunService._verify_run_access(session, current_user, run_id, require_run_ownership=True)
+        await WorkspaceRunService.verify_accessible_run_access(
+            session, current_user, run_id, require_run_ownership=True
+        )
         normalized_limit = min(max(1, limit), _MAX_WORKSPACE_LIST_LIMIT)
         event_types = WorkspaceRunService._parse_optional_csv_filter(event_type)
         levels = WorkspaceRunService._parse_optional_csv_filter(level)
@@ -2079,7 +2109,9 @@ class WorkspaceRunService:
     @staticmethod
     async def get_run_trace(session: AsyncSession, current_user: User, run_id: UUID) -> WorkspaceTraceResponse:
         """Return safe trace lanes, segments, events, and retry groups after verifying run ownership."""
-        run = await WorkspaceRunService._verify_run_access(session, current_user, run_id, require_run_ownership=True)
+        run = await WorkspaceRunService.verify_accessible_run_access(
+            session, current_user, run_id, require_run_ownership=True
+        )
         if not run.trace_id:
             return WorkspaceRunService._empty_trace_response()
 
@@ -2113,7 +2145,9 @@ class WorkspaceRunService:
         session: AsyncSession, current_user: User, run_id: UUID
     ) -> WorkspaceTraceSummaryResponse:
         """Return a compact, payload-free trace summary for a workspace run owned by the current user."""
-        run = await WorkspaceRunService._verify_run_access(session, current_user, run_id, require_run_ownership=True)
+        run = await WorkspaceRunService.verify_accessible_run_access(
+            session, current_user, run_id, require_run_ownership=True
+        )
         replay_available = False
         if run.trace_id:
             from langflow.services.database.models.traces.model import TraceTable
@@ -2154,7 +2188,9 @@ class WorkspaceRunService:
         session: AsyncSession, current_user: User, run_id: UUID
     ) -> WorkspaceRunGuardrailsResponse:
         """Return guardrail checks and events for a workspace run owned by the current user."""
-        await WorkspaceRunService._verify_run_access(session, current_user, run_id, require_run_ownership=True)
+        await WorkspaceRunService.verify_accessible_run_access(
+            session, current_user, run_id, require_run_ownership=True
+        )
         checks = (
             await session.exec(
                 select(WorkspaceGuardrailCheck)
@@ -2312,7 +2348,9 @@ class WorkspaceRunService:
     @staticmethod
     async def get_run_evidence(session: AsyncSession, current_user: User, run_id: UUID) -> WorkspaceRunEvidenceResponse:
         """Return evidence summary and sources for a workspace run owned by the current user."""
-        run = await WorkspaceRunService._verify_run_access(session, current_user, run_id, require_run_ownership=True)
+        run = await WorkspaceRunService.verify_accessible_run_access(
+            session, current_user, run_id, require_run_ownership=True
+        )
         sources = list(
             (
                 await session.exec(
@@ -2439,7 +2477,9 @@ class WorkspaceRunService:
         cursor: str | None = None,
     ) -> WorkspaceRunMessageListResponse:
         """Return cursor-paginated messages for an accessible workspace run."""
-        run = await WorkspaceRunService._verify_run_access(session, current_user, run_id, require_run_ownership=True)
+        run = await WorkspaceRunService.verify_accessible_run_access(
+            session, current_user, run_id, require_run_ownership=True
+        )
         if not run.session_id:
             return WorkspaceRunMessageListResponse(items=[], next_cursor=None)
 
@@ -2879,7 +2919,9 @@ class WorkspaceRunService:
         if normalized_format not in {"json", "markdown"}:
             raise HTTPException(status_code=422, detail="Invalid export format. Allowed: json, markdown")
 
-        run = await WorkspaceRunService.verify_owned_run_access(session, current_user, run_id)
+        run = await WorkspaceRunService.verify_accessible_run_access(
+            session, current_user, run_id, require_run_ownership=True
+        )
         messages: list[WorkspaceRunExportMessage] = []
         if run.session_id:
             message_rows = (
@@ -2976,7 +3018,9 @@ class WorkspaceRunService:
     @staticmethod
     async def get_run_memory(session: AsyncSession, current_user: User, run_id: UUID) -> WorkspaceRunMemoryResponse:
         """Return scoped, redacted memory ledger rows for a workspace run owned by the current user."""
-        run = await WorkspaceRunService.verify_owned_run_access(session, current_user, run_id)
+        run = await WorkspaceRunService.verify_accessible_run_access(
+            session, current_user, run_id, require_run_ownership=True
+        )
         entries = (
             await session.exec(
                 select(WorkspaceMemoryEntry)
@@ -2997,7 +3041,9 @@ class WorkspaceRunService:
         payload: WorkspaceMemoryRollbackRequest | None = None,
     ) -> WorkspaceMemoryRollbackResponse:
         """Append a rollback record for a workspace memory entry owned by the current user."""
-        run = await WorkspaceRunService.verify_owned_run_access(session, current_user, run_id)
+        run = await WorkspaceRunService.verify_accessible_run_access(
+            session, current_user, run_id, require_run_ownership=True
+        )
         entry = (
             await session.exec(
                 select(WorkspaceMemoryEntry)
@@ -3062,7 +3108,9 @@ class WorkspaceRunService:
         if normalized_format != "json":
             raise HTTPException(status_code=422, detail="Invalid export format. Allowed: json")
 
-        run = await WorkspaceRunService.verify_owned_run_access(session, current_user, run_id)
+        run = await WorkspaceRunService.verify_accessible_run_access(
+            session, current_user, run_id, require_run_ownership=True
+        )
         if not WorkspaceRunService._can_export_memory(current_user, run):
             raise HTTPException(status_code=403, detail="Memory export is not allowed for this run")
 
@@ -3098,7 +3146,9 @@ class WorkspaceRunService:
     @staticmethod
     async def get_run_ops(session: AsyncSession, current_user: User, run_id: UUID) -> WorkspaceRunOpsResponse:
         """Return structured ops metrics for a workspace run owned by the current user."""
-        await WorkspaceRunService.verify_owned_run_access(session, current_user, run_id)
+        await WorkspaceRunService.verify_accessible_run_access(
+            session, current_user, run_id, require_run_ownership=True
+        )
         metrics = list(
             (
                 await session.exec(
@@ -3122,7 +3172,9 @@ class WorkspaceRunService:
         session: AsyncSession, current_user: User, run_id: UUID
     ) -> WorkspaceApprovalRequestListResponse:
         """Return approvals for a workspace run owned by the current user."""
-        await WorkspaceRunService.verify_owned_run_access(session, current_user, run_id)
+        await WorkspaceRunService.verify_accessible_run_access(
+            session, current_user, run_id, require_run_ownership=True
+        )
         approvals = (
             await session.exec(
                 select(WorkspaceApprovalRequest)
@@ -3247,7 +3299,9 @@ class WorkspaceRunService:
         continuation_adapter: WorkspaceRunContinuationAdapter | None = None,
     ) -> WorkspaceRunMessageCreateResponse:
         """Accept and persist a user message for a workspace run owned by the current user."""
-        run = await WorkspaceRunService._verify_run_access(session, current_user, run_id, require_run_ownership=True)
+        run = await WorkspaceRunService.verify_accessible_run_access(
+            session, current_user, run_id, require_run_ownership=True
+        )
         continuation_adapter = continuation_adapter or NoopWorkspaceRunContinuationAdapter()
         terminal_continuation_allowed = False
         if run.status in _TERMINAL_RUN_STATUSES:
@@ -3319,7 +3373,9 @@ class WorkspaceRunService:
         evidence_scope_id: UUID | None,
     ) -> WorkspaceRunAttachmentRead:
         """Persist an uploaded file and attach it to a workspace run owned by the current user."""
-        run = await WorkspaceRunService._verify_run_access(session, current_user, run_id, require_run_ownership=True)
+        run = await WorkspaceRunService.verify_accessible_run_access(
+            session, current_user, run_id, require_run_ownership=True
+        )
         from langflow.services.deps import get_settings_service, get_storage_service
 
         settings_service = get_settings_service()
@@ -3371,7 +3427,9 @@ class WorkspaceRunService:
         run_id: UUID,
     ) -> EventSourceResponse:
         """Return an SSE response after verifying the user can run-access the workspace run."""
-        run = await WorkspaceRunService._verify_run_access(session, current_user, run_id, require_run_ownership=True)
+        run = await WorkspaceRunService.verify_accessible_run_access(
+            session, current_user, run_id, require_run_ownership=True
+        )
         return EventSourceResponse(
             WorkspaceRunService.stream_run_events(session=session, run=run),
             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
@@ -3477,9 +3535,7 @@ class WorkspaceRunService:
         return WorkspaceRunDisplayInfo(
             environment_chip_text=run.environment or "—",
             scope_chip_text=run.scope or "—",
-            scope_locked=WorkspaceRunService._metadata_bool(
-                run.metadata_json, "scope_locked", "scopeLocked"
-            ),
+            scope_locked=WorkspaceRunService._metadata_bool(run.metadata_json, "scope_locked", "scopeLocked"),
             tenant_chip_text=run.tenant_id or "—",
             top_bar_title=run.title or "Untitled run",
             status_text=run.status,
