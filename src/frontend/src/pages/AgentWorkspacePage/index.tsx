@@ -32,7 +32,7 @@ import {
   usePostCreateSharedWorkspaceRun,
   usePostWorkspaceRunBranch,
   usePostWorkspaceRunCancel,
-  usePostWorkspaceRunMessage,
+  usePostWorkspaceRunMessageStream,
   type WorkspaceEvidenceSourceItem,
   type WorkspaceLatencySample,
   type WorkspaceMemoryLedgerRow,
@@ -41,7 +41,6 @@ import {
   type WorkspaceRunEventItem,
   type WorkspaceRunMessageListResponse,
   type WorkspaceRunMessageRead,
-  type WorkspaceRunMessageResponse,
   type WorkspaceRunStatus,
   type WorkspaceRunSummary,
   type WorkspaceSessionListItem,
@@ -1004,9 +1003,9 @@ export default function AgentWorkspacePage() {
     isPending: isCreatingSharedWorkspaceRun = false,
   } = usePostCreateSharedWorkspaceRun();
   const {
-    mutateAsync: sendWorkspaceRunMessage,
-    isPending: isSendingWorkspaceRunMessage = false,
-  } = usePostWorkspaceRunMessage();
+    mutateAsync: streamWorkspaceRunMessage,
+    isPending: isStreamingWorkspaceRunMessage = false,
+  } = usePostWorkspaceRunMessageStream();
   const { mutateAsync: branchWorkspaceRun, isPending: isBranchingRun } =
     usePostWorkspaceRunBranch();
   const {
@@ -1394,54 +1393,6 @@ export default function AgentWorkspacePage() {
     setNextCursor(null);
     setIsLoadingMoreSessions(false);
   }, [debouncedSidebarSearchQuery, sidebarFilter, id]);
-
-  const upsertWorkspaceRunFromMessage = useCallback(
-    (message: WorkspaceRunMessageResponse, fallbackRunId: string) => {
-      const responseRunId = message.executionMetadata?.runId ?? fallbackRunId;
-      const runStatus = message.executionMetadata?.runStatus;
-      const timestamp = message.timestamp ?? new Date().toISOString();
-      setWorkspaceRunsById((currentRuns) => {
-        const previousRun =
-          currentRuns[responseRunId] ??
-          buildWorkspaceRunShell(responseRunId, selectedSession);
-
-        return {
-          ...currentRuns,
-          [responseRunId]: {
-            ...previousRun,
-            status: runStatus ?? previousRun.status,
-            events: [
-              ...previousRun.events,
-              {
-                id: message.id,
-                timestamp: formatWorkspaceRunTimeLabel(timestamp),
-                actor:
-                  message.actor === "assistant" || message.actor === "tool"
-                    ? message.actor
-                    : "user",
-                summary: message.text,
-              },
-            ],
-          },
-        };
-      });
-
-      if (runStatus) {
-        syncWorkspaceSessions((currentSessions) =>
-          currentSessions.map((session) =>
-            session.runId === responseRunId
-              ? {
-                  ...session,
-                  status: runStatus,
-                  timeLabel: formatWorkspaceRunTimeLabel(timestamp),
-                }
-              : session,
-          ),
-        );
-      }
-    },
-    [selectedSession, syncWorkspaceSessions],
-  );
 
   const refreshSharedWorkspaceSessionsFromStream = useCallback(() => {
     if (sharedPersistenceMode !== "available" || !id) {
@@ -2602,7 +2553,7 @@ export default function AgentWorkspacePage() {
       : "finance_curated";
   }, [selectedWorkspaceRun?.evidence.warehouse]);
   const isSubmittingWorkspacePrompt =
-    isSendingWorkspaceRunMessage || isCreatingSharedWorkspaceRun;
+    isStreamingWorkspaceRunMessage || isCreatingSharedWorkspaceRun;
   const canCancelPersistedRunYet =
     !!selectedRunId &&
     !!selectedWorkspaceRun &&
@@ -2631,7 +2582,7 @@ export default function AgentWorkspacePage() {
 
       if (selectedSession.runId) {
         try {
-          const response = await sendWorkspaceRunMessage({
+          await streamWorkspaceRunMessage({
             runId: selectedSession.runId,
             text: trimmedPrompt,
             files: payload.files,
@@ -2640,11 +2591,10 @@ export default function AgentWorkspacePage() {
               : {}),
             agentName: payload.agentName,
             signal: abortController.signal,
+            onEvent: handleWorkspaceRunStreamEvent,
+            refetchTraceOnSuccess: mainTraceEnabled || consoleTraceEnabled,
           });
-          setSelectedRunId(
-            response.executionMetadata?.runId ?? selectedSession.runId,
-          );
-          upsertWorkspaceRunFromMessage(response, selectedSession.runId);
+          setSelectedRunId(selectedSession.runId);
           return true;
         } catch (error) {
           if (!isRequestCancellationError(error)) {
@@ -2735,8 +2685,10 @@ export default function AgentWorkspacePage() {
     },
     [
       createSharedWorkspaceRun,
-      sendWorkspaceRunMessage,
-      upsertWorkspaceRunFromMessage,
+      streamWorkspaceRunMessage,
+      handleWorkspaceRunStreamEvent,
+      mainTraceEnabled,
+      consoleTraceEnabled,
       id,
       selectedSession,
       setErrorData,
