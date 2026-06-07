@@ -824,6 +824,17 @@ class WorkspaceRunService:
         return safe_updates
 
     @staticmethod
+    def _metadata_bool(metadata: dict[str, Any] | None, *keys: str) -> bool:
+        """Return an explicit boolean display flag from run metadata."""
+        if not metadata:
+            return False
+        for key in keys:
+            value = metadata.get(key)
+            if isinstance(value, bool):
+                return value
+        return False
+
+    @staticmethod
     def _derive_tenant_and_scope(current_user: User, payload: WorkspaceRunCreate) -> tuple[str | None, str | None]:
         """Derive tenant/scope values from trusted server-side identity when available.
 
@@ -3466,7 +3477,9 @@ class WorkspaceRunService:
         return WorkspaceRunDisplayInfo(
             environment_chip_text=run.environment or "—",
             scope_chip_text=run.scope or "—",
-            scope_locked=run.scope is not None,
+            scope_locked=WorkspaceRunService._metadata_bool(
+                run.metadata_json, "scope_locked", "scopeLocked"
+            ),
             tenant_chip_text=run.tenant_id or "—",
             top_bar_title=run.title or "Untitled run",
             status_text=run.status,

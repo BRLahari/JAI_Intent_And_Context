@@ -130,6 +130,32 @@ describe("mergeWorkspaceRunTopBarSummary", () => {
     expect(mergedRun.opsEvalMetrics).toBe(existingRun.opsEvalMetrics);
   });
 
+  it("uses TopBar summary scope lock as the backend metadata-derived value", () => {
+    const existingRun = {
+      ...MOCK_AGENT_WORKSPACE_RUN,
+      scope: "finance_ro",
+      display: {
+        ...MOCK_AGENT_WORKSPACE_RUN.display,
+        scopeChipText: "finance_ro",
+        scopeLocked: true,
+      },
+    };
+    const summary = buildTopBarSummary({
+      scope: "finance_ro",
+      display: {
+        ...buildTopBarSummary().display,
+        scopeChipText: "finance_ro",
+        scopeLocked: false,
+      },
+    });
+
+    const mergedRun = mergeWorkspaceRunTopBarSummary(existingRun, summary);
+
+    expect(mergedRun.scope).toBe("finance_ro");
+    expect(mergedRun.display?.scopeChipText).toBe("finance_ro");
+    expect(mergedRun.display?.scopeLocked).toBe(false);
+  });
+
   it("keeps existing metric values when summary labels are not parseable", () => {
     const summary = buildTopBarSummary({
       metricsText: {

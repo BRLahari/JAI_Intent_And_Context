@@ -76,6 +76,12 @@ def test_workspace_run_display_info_has_required_safe_defaults():
     assert payload["runHeaderChipValues"] == {"runId": "—", "path": "—"}
 
 
+def test_workspace_run_display_info_serializes_explicit_scope_lock_with_camel_case_alias():
+    payload = WorkspaceRunDisplayInfo(scope_locked=True).model_dump(by_alias=True)
+
+    assert payload["scopeLocked"] is True
+
+
 def test_workspace_run_display_info_syncs_legacy_notification_attention_alias():
     payload = WorkspaceRunDisplayInfo(unreadNotificationsCount=5).model_dump(by_alias=True)
 
