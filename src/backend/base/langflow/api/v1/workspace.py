@@ -126,10 +126,14 @@ async def list_shared_workspace_sessions(
 ) -> WorkspaceSessionListResponse:
     """Return sessions for a public shared source flow scoped to the current real authenticated user."""
     _require_shared_workspace_identity(request)
+    virtual_flow_id = await WorkspaceRunService.shared_workspace_flow_id_for_source(
+        session, current_user, source_flow_id
+    )
     return await WorkspaceRunService.list_shared_sessions(
         session=session,
         current_user=current_user,
         source_flow_id=source_flow_id,
+        virtual_flow_id=virtual_flow_id,
         q=q,
         status=",".join(status) if status else None,
         limit=limit,
@@ -173,10 +177,14 @@ async def rename_shared_workspace_session(
 ) -> WorkspaceSessionListItem:
     """Rename a real authenticated user's workspace session for a public shared source flow."""
     _require_shared_workspace_identity(request)
+    virtual_flow_id = await WorkspaceRunService.shared_workspace_flow_id_for_source(
+        session, current_user, source_flow_id
+    )
     return await WorkspaceRunService.rename_shared_session(
         session=session,
         current_user=current_user,
         source_flow_id=source_flow_id,
+        virtual_flow_id=virtual_flow_id,
         session_id=session_id,
         payload=payload,
     )
@@ -212,10 +220,14 @@ async def delete_shared_workspace_session(
 ) -> Response:
     """Delete real authenticated user workspace session state for a public shared source flow."""
     _require_shared_workspace_identity(request)
+    virtual_flow_id = await WorkspaceRunService.shared_workspace_flow_id_for_source(
+        session, current_user, source_flow_id
+    )
     await WorkspaceRunService.delete_shared_session(
         session=session,
         current_user=current_user,
         source_flow_id=source_flow_id,
+        virtual_flow_id=virtual_flow_id,
         session_id=session_id,
     )
     return Response(status_code=204)

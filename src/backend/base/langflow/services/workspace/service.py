@@ -560,6 +560,13 @@ class WorkspaceRunService:
         return WorkspaceRunService._shared_workspace_flow_id(current_user, source_flow_id)
 
     @staticmethod
+    async def shared_workspace_flow_id_for_source(
+        session: AsyncSession, current_user: User, source_flow_id: UUID
+    ) -> UUID:
+        """Verify a public source flow and return this user's virtual workspace flow ID."""
+        return await WorkspaceRunService._shared_workspace_flow_id_for_source(session, current_user, source_flow_id)
+
+    @staticmethod
     async def _verify_shared_run_access(session: AsyncSession, current_user: User, run_id: UUID) -> WorkspaceRun:
         """Return a shared-workspace run only when it belongs to the current user namespace."""
         run = (
@@ -1155,15 +1162,19 @@ class WorkspaceRunService:
         session: AsyncSession,
         current_user: User,
         source_flow_id: UUID,
+        virtual_flow_id: UUID | None = None,
         q: str | None = None,
         status: str | None = None,
         limit: int = 20,
         cursor: str | None = None,
     ) -> WorkspaceSessionListResponse:
         """Return workspace sessions for a public source flow in the user's virtual namespace."""
-        virtual_flow_id = await WorkspaceRunService._shared_workspace_flow_id_for_source(
-            session, current_user, source_flow_id
-        )
+        if virtual_flow_id is None:
+            virtual_flow_id = await WorkspaceRunService._shared_workspace_flow_id_for_source(
+                session, current_user, source_flow_id
+            )
+        else:
+            await WorkspaceRunService._verify_public_source_flow(session, source_flow_id)
         return await WorkspaceRunService._list_sessions_for_flow(
             session=session,
             current_user=current_user,
@@ -1236,11 +1247,15 @@ class WorkspaceRunService:
         source_flow_id: UUID,
         session_id: str,
         payload: WorkspaceSessionRenameRequest,
+        virtual_flow_id: UUID | None = None,
     ) -> WorkspaceSessionListItem:
         """Rename a workspace session for a public source flow in the user's virtual namespace."""
-        virtual_flow_id = await WorkspaceRunService._shared_workspace_flow_id_for_source(
-            session, current_user, source_flow_id
-        )
+        if virtual_flow_id is None:
+            virtual_flow_id = await WorkspaceRunService._shared_workspace_flow_id_for_source(
+                session, current_user, source_flow_id
+            )
+        else:
+            await WorkspaceRunService._verify_public_source_flow(session, source_flow_id)
         return await WorkspaceRunService._rename_session_for_flow(
             session, current_user, virtual_flow_id, session_id, payload
         )
@@ -1291,11 +1306,15 @@ class WorkspaceRunService:
         current_user: User,
         source_flow_id: UUID,
         session_id: str,
+        virtual_flow_id: UUID | None = None,
     ) -> None:
         """Delete a workspace session for a public source flow in the user's virtual namespace."""
-        virtual_flow_id = await WorkspaceRunService._shared_workspace_flow_id_for_source(
-            session, current_user, source_flow_id
-        )
+        if virtual_flow_id is None:
+            virtual_flow_id = await WorkspaceRunService._shared_workspace_flow_id_for_source(
+                session, current_user, source_flow_id
+            )
+        else:
+            await WorkspaceRunService._verify_public_source_flow(session, source_flow_id)
         await WorkspaceRunService._delete_session_for_flow(session, current_user, virtual_flow_id, session_id)
 
     @staticmethod
