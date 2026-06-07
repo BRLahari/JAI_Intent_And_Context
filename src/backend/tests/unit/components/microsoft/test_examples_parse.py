@@ -38,6 +38,8 @@ FORBIDDEN_LEGACY_EXAMPLE_TEXT = (
     '"success"',
     '"result"',
     '"application": "Outlook Mail"',
+    "receivedDateTime",
+    "webLink",
 )
 
 MARKDOWN_EXAMPLE_DOCS = (
