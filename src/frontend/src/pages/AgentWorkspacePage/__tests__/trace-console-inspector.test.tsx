@@ -83,7 +83,7 @@ describe("TraceConsoleBar", () => {
     );
 
     expect(screen.getByText("Execution plan finalized")).toBeInTheDocument();
-    expect(screen.queryByText("Injection")).not.toBeInTheDocument();
+    expect(screen.queryByText("Prompt injection scan")).not.toBeInTheDocument();
 
     rerender(
       <TraceConsoleBar
@@ -94,7 +94,7 @@ describe("TraceConsoleBar", () => {
       />,
     );
 
-    expect(screen.getByText("Injection")).toBeInTheDocument();
+    expect(screen.getByText("Prompt injection scan")).toBeInTheDocument();
     expect(
       screen.queryByText("Execution plan finalized"),
     ).not.toBeInTheDocument();
@@ -287,7 +287,15 @@ describe("trace views", () => {
         theme={workspaceDarkTheme}
       />,
     );
-    expect(screen.getByText("Injection")).toBeInTheDocument();
+    expect(screen.getByText("Status")).toBeInTheDocument();
+    expect(screen.getByText("Passed")).toBeInTheDocument();
+    expect(screen.getByText("Total")).toBeInTheDocument();
+    expect(screen.getByText("Warnings/Failures")).toBeInTheDocument();
+    expect(screen.getByText("13")).toBeInTheDocument();
+    expect(screen.getByText("14")).toBeInTheDocument();
+    expect(screen.getByText("2")).toBeInTheDocument();
+    expect(screen.getByText("Prompt injection scan")).toBeInTheDocument();
+    expect(screen.getByText("grev-1")).toBeInTheDocument();
 
     render(
       <TraceRetriesView
@@ -302,6 +310,28 @@ describe("trace views", () => {
     expect(screen.getByText("p95")).toBeInTheDocument();
     expect(screen.getByText("max")).toBeInTheDocument();
     expect(screen.getByText("retries")).toBeInTheDocument();
+  });
+
+  it("guardrails renders the exact empty state when no guardrail data exists", () => {
+    render(
+      <TraceGuardrailsView
+        run={{
+          ...MOCK_AGENT_WORKSPACE_RUN,
+          guardrails: {
+            passed: Number.NaN,
+            total: Number.NaN,
+            status: "warning",
+          },
+          guardrailChecks: [],
+          guardrailEvents: [],
+        }}
+        theme={workspaceDarkTheme}
+      />,
+    );
+
+    expect(
+      screen.getByText("No guardrail checks or events recorded."),
+    ).toBeInTheDocument();
   });
 });
 

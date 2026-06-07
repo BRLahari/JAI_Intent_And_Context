@@ -545,7 +545,7 @@ describe("Agent workspace header and tabs", () => {
       consoleBar.getByRole("button", { name: "Open Guardrails tab" }),
     );
 
-    expect(consoleBar.getByText("Injection")).toBeInTheDocument();
+    expect(consoleBar.getByText("Prompt injection scan")).toBeInTheDocument();
     expect(inspector.getByRole("tab", { name: "Evidence" })).toHaveAttribute(
       "aria-selected",
       "true",
