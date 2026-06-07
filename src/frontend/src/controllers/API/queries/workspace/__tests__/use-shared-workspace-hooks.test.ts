@@ -439,7 +439,7 @@ describe("shared workspace hooks", () => {
     it.each(hooks)(
       "keeps $key disabled and does not request when options disable it",
       ({ hook, key }) => {
-        hook({ runId: "run-1", activeTab: "overview" }, { enabled: false });
+        hook({ runId: "run-1" }, { enabled: false });
 
         expect(mockQuery).toHaveBeenLastCalledWith(
           [key, "run-1"],
@@ -458,10 +458,7 @@ describe("shared workspace hooks", () => {
       async ({ hook, key, endpoint }) => {
         mockApiGet.mockResolvedValue({ data: {} });
 
-        const query = hook(
-          { runId: "run-1", activeTab: "overview" },
-          { enabled: true },
-        );
+        const query = hook({ runId: "run-1" }, { enabled: true });
         await query.refetch();
 
         expect(mockQuery).toHaveBeenLastCalledWith(
@@ -479,7 +476,7 @@ describe("shared workspace hooks", () => {
     it.each(hooks)(
       "keeps $key disabled and does not request without a run id",
       ({ hook, key }) => {
-        hook({ runId: undefined, activeTab: "overview" }, { enabled: true });
+        hook({ runId: undefined }, { enabled: true });
 
         expect(mockQuery).toHaveBeenLastCalledWith(
           [key, undefined],
@@ -494,7 +491,7 @@ describe("shared workspace hooks", () => {
     );
 
     it.each(hooks)("keeps the $key query key unchanged", ({ hook, key }) => {
-      hook({ runId: "run-1", activeTab: "overview" });
+      hook({ runId: "run-1" });
 
       expect(mockQuery).toHaveBeenLastCalledWith(
         [key, "run-1"],

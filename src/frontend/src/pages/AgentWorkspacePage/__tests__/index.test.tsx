@@ -680,7 +680,7 @@ const getWorkspaceQueryCalls = (
 
 const expectWorkspaceQueryCall = (
   hook: jest.Mock,
-  expected: { runId: string; activeTab: string; enabled: boolean },
+  expected: { runId: string; activeTab?: string; enabled: boolean },
 ) => {
   expect(getWorkspaceQueryCalls(hook, expected).length).toBeGreaterThan(0);
 };
@@ -819,10 +819,7 @@ describe("AgentWorkspacePage", () => {
       }),
     );
     mockUseGetWorkspaceRunGuardrails.mockImplementation(
-      (
-        params: { runId?: string; activeTab?: string },
-        options?: { enabled?: boolean },
-      ) =>
+      (params: { runId?: string }, options?: { enabled?: boolean }) =>
         buildPanelQueryResult(
           params,
           options,
@@ -896,10 +893,7 @@ describe("AgentWorkspacePage", () => {
         ),
     );
     mockUseGetWorkspaceRunTraceSummary.mockImplementation(
-      (
-        params: { runId?: string; activeTab?: string },
-        options?: { enabled?: boolean },
-      ) =>
+      (params: { runId?: string }, options?: { enabled?: boolean }) =>
         buildPanelQueryResult(
           params,
           options,
@@ -918,10 +912,7 @@ describe("AgentWorkspacePage", () => {
         ),
     );
     mockUseGetWorkspaceRunTrace.mockImplementation(
-      (
-        params: { runId?: string; activeTab?: string },
-        options?: { enabled?: boolean },
-      ) =>
+      (params: { runId?: string }, options?: { enabled?: boolean }) =>
         buildPanelQueryResult(
           params,
           options,
@@ -991,10 +982,7 @@ describe("AgentWorkspacePage", () => {
         ),
     );
     mockUseGetWorkspaceRunOps.mockImplementation(
-      (
-        params: { runId?: string; activeTab?: string },
-        options?: { enabled?: boolean },
-      ) =>
+      (params: { runId?: string }, options?: { enabled?: boolean }) =>
         buildPanelQueryResult(
           params,
           options,
@@ -1605,12 +1593,10 @@ describe("AgentWorkspacePage", () => {
     ).toHaveAttribute("aria-selected", "true");
     expectWorkspaceQueryCall(mockUseGetWorkspaceRunTrace, {
       runId: "run-created-1",
-      activeTab: "overview",
       enabled: false,
     });
     expectWorkspaceQueryCall(mockUseGetWorkspaceRunTrace, {
       runId: "run-created-1",
-      activeTab: "overview",
       enabled: true,
     });
   });
@@ -1639,12 +1625,10 @@ describe("AgentWorkspacePage", () => {
       ).toBeInTheDocument();
       expectWorkspaceQueryCall(mockUseGetWorkspaceRunGuardrails, {
         runId: "run-created-1",
-        activeTab: "overview",
         enabled: false,
       });
       expectWorkspaceQueryCall(mockUseGetWorkspaceRunGuardrails, {
         runId: "run-created-1",
-        activeTab: "overview",
         enabled: true,
       });
     });
@@ -1709,10 +1693,7 @@ describe("AgentWorkspacePage", () => {
 
   it("falls back to run detail guardrail fields when the bottom guardrails response is empty", async () => {
     mockUseGetWorkspaceRunGuardrails.mockImplementation(
-      (
-        params: { runId?: string; activeTab?: string },
-        options?: { enabled?: boolean },
-      ) =>
+      (params: { runId?: string }, options?: { enabled?: boolean }) =>
         buildPanelQueryResult(
           params,
           options,
@@ -1850,10 +1831,7 @@ describe("AgentWorkspacePage", () => {
       }),
     );
     mockUseGetWorkspaceRunOps.mockImplementation(
-      (
-        params: { runId?: string; activeTab?: string },
-        options?: { enabled?: boolean },
-      ) =>
+      (params: { runId?: string }, options?: { enabled?: boolean }) =>
         buildPanelQueryResult(
           params,
           options,
@@ -1907,10 +1885,7 @@ describe("AgentWorkspacePage", () => {
         ),
     );
     mockUseGetWorkspaceRunTrace.mockImplementation(
-      (
-        params: { runId?: string; activeTab?: string },
-        options?: { enabled?: boolean },
-      ) =>
+      (params: { runId?: string }, options?: { enabled?: boolean }) =>
         buildPanelQueryResult(
           params,
           options,
@@ -1960,17 +1935,14 @@ describe("AgentWorkspacePage", () => {
       ).toHaveAttribute("aria-selected", "true");
       expectWorkspaceQueryCall(mockUseGetWorkspaceRunOps, {
         runId: "run-created-1",
-        activeTab: "overview",
         enabled: false,
       });
       expectWorkspaceQueryCall(mockUseGetWorkspaceRunOps, {
         runId: "run-created-1",
-        activeTab: "overview",
         enabled: true,
       });
       expectWorkspaceQueryCall(mockUseGetWorkspaceRunTrace, {
         runId: "run-created-1",
-        activeTab: "overview",
         enabled: true,
       });
       expect(within(traceConsole).getByText("12:05")).toBeInTheDocument();
@@ -2035,10 +2007,7 @@ describe("AgentWorkspacePage", () => {
       }),
     );
     mockUseGetWorkspaceRunOps.mockImplementation(
-      (
-        params: { runId?: string; activeTab?: string },
-        options?: { enabled?: boolean },
-      ) =>
+      (params: { runId?: string }, options?: { enabled?: boolean }) =>
         buildPanelQueryResult(
           params,
           options,
@@ -2058,10 +2027,7 @@ describe("AgentWorkspacePage", () => {
         ),
     );
     mockUseGetWorkspaceRunTrace.mockImplementation(
-      (
-        params: { runId?: string; activeTab?: string },
-        options?: { enabled?: boolean },
-      ) =>
+      (params: { runId?: string }, options?: { enabled?: boolean }) =>
         buildPanelQueryResult(
           params,
           options,
@@ -2106,10 +2072,7 @@ describe("AgentWorkspacePage", () => {
       }),
     );
     mockUseGetWorkspaceRunOps.mockImplementation(
-      (
-        params: { runId?: string; activeTab?: string },
-        options?: { enabled?: boolean },
-      ) =>
+      (params: { runId?: string }, options?: { enabled?: boolean }) =>
         buildPanelQueryResult(
           params,
           options,
@@ -2149,10 +2112,7 @@ describe("AgentWorkspacePage", () => {
         ),
     );
     mockUseGetWorkspaceRunTrace.mockImplementation(
-      (
-        params: { runId?: string; activeTab?: string },
-        options?: { enabled?: boolean },
-      ) =>
+      (params: { runId?: string }, options?: { enabled?: boolean }) =>
         buildPanelQueryResult(
           params,
           options,
@@ -2222,7 +2182,6 @@ describe("AgentWorkspacePage", () => {
     expect(
       getWorkspaceQueryCalls(mockUseGetWorkspaceRunTrace, {
         runId: "run-created-1",
-        activeTab: "overview",
         enabled: true,
       }),
     ).toHaveLength(0);
@@ -2314,10 +2273,7 @@ describe("AgentWorkspacePage", () => {
 
   it("falls back from empty normalized and trace raw events to selected run trace events", async () => {
     mockUseGetWorkspaceRunTrace.mockImplementation(
-      (
-        params: { runId?: string; activeTab?: string },
-        options?: { enabled?: boolean },
-      ) =>
+      (params: { runId?: string }, options?: { enabled?: boolean }) =>
         buildPanelQueryResult(
           params,
           options,
@@ -2454,7 +2410,6 @@ describe("AgentWorkspacePage", () => {
         for (const hook of hooks) {
           expectWorkspaceQueryCall(hook, {
             runId: "run-created-1",
-            activeTab,
             enabled: true,
           });
         }
@@ -2517,8 +2472,11 @@ describe("AgentWorkspacePage", () => {
       expect(
         within(activePanel).queryByText(inactiveContent),
       ).not.toBeInTheDocument();
+      const expectedParams = ["evidence", "memory"].includes(tab)
+        ? { runId: "run-created-1", activeTab: tab }
+        : { runId: "run-created-1" };
       expect(hook).toHaveBeenCalledWith(
-        expect.objectContaining({ runId: "run-created-1", activeTab: tab }),
+        expect.objectContaining(expectedParams),
         expect.objectContaining({ enabled: true, retry: false }),
       );
     },
@@ -2561,10 +2519,7 @@ describe("AgentWorkspacePage", () => {
         ),
     );
     mockUseGetWorkspaceRunGuardrails.mockImplementation(
-      (
-        params: { runId?: string; activeTab?: string },
-        options?: { enabled?: boolean },
-      ) => ({
+      (params: { runId?: string }, options?: { enabled?: boolean }) => ({
         data: undefined,
         isLoading: false,
         error: isWorkspaceQueryEnabled(params, options)
@@ -2859,10 +2814,7 @@ describe("AgentWorkspacePage", () => {
 
     expect(await screen.findByText("Guardrails API check")).toBeInTheDocument();
     expect(mockUseGetWorkspaceRunGuardrails).toHaveBeenCalledWith(
-      expect.objectContaining({
-        runId: "run-created-1",
-        activeTab: "guardrails",
-      }),
+      expect.objectContaining({ runId: "run-created-1" }),
       expect.objectContaining({ enabled: true, retry: false }),
     );
   });
@@ -3128,10 +3080,7 @@ describe("AgentWorkspacePage", () => {
       ),
     ).toBeInTheDocument();
     expect(mockUseGetWorkspaceRunTrace).toHaveBeenCalledWith(
-      expect.objectContaining({
-        runId: "run-created-1",
-        activeTab: "trace",
-      }),
+      expect.objectContaining({ runId: "run-created-1" }),
       expect.objectContaining({ enabled: true, retry: false }),
     );
   });
