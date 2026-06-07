@@ -89424,6 +89424,81 @@
       }
     ],
     [
+      "microsoft",
+      {
+        "MicrosoftConnectorServiceInfo": {
+          "base_classes": [
+            "JSON"
+          ],
+          "beta": false,
+          "conditional_paths": [],
+          "custom_fields": {},
+          "description": "Microsoft Bundle entry point for Microsoft Graph Connector Service and future Microsoft application components.",
+          "display_name": "Microsoft Connector Service",
+          "documentation": "docs/docs/Components/microsoft-connector-service.md",
+          "edited": false,
+          "field_order": [],
+          "frozen": false,
+          "icon": "Microsoft",
+          "legacy": false,
+          "metadata": {
+            "code_hash": "90d814932e43",
+            "dependencies": {
+              "dependencies": [
+                {
+                  "name": "lfx",
+                  "version": null
+                }
+              ],
+              "total_dependencies": 1
+            },
+            "module": "lfx.components.microsoft.graph_connection.connector_service_info.MicrosoftConnectorServiceInfo"
+          },
+          "minimized": false,
+          "output_types": [],
+          "outputs": [
+            {
+              "allows_loop": false,
+              "cache": true,
+              "display_name": "Bundle Info",
+              "group_outputs": false,
+              "method": "build_info",
+              "name": "data",
+              "selected": "JSON",
+              "tool_mode": true,
+              "types": [
+                "JSON"
+              ],
+              "value": "__UNDEFINED__"
+            }
+          ],
+          "pinned": false,
+          "template": {
+            "_type": "Component",
+            "code": {
+              "advanced": true,
+              "dynamic": true,
+              "fileTypes": [],
+              "file_path": "",
+              "info": "",
+              "list": false,
+              "load_from_db": false,
+              "multiline": true,
+              "name": "code",
+              "password": false,
+              "placeholder": "",
+              "required": true,
+              "show": true,
+              "title_case": false,
+              "type": "code",
+              "value": "\"\"\"Microsoft connector service bundle metadata component.\"\"\"\n\nfrom lfx.custom import Component\nfrom lfx.io import Output\nfrom lfx.schema import Data\n\n\nclass MicrosoftConnectorServiceInfo(Component):\n    display_name = \"Microsoft Connector Service\"\n    name = \"MicrosoftConnectorServiceInfo\"\n    icon = \"Microsoft\"\n    description = \"Microsoft Bundle entry point for Microsoft Graph Connector Service and future Microsoft application components.\"  # noqa: E501\n    documentation = \"docs/docs/Components/microsoft-connector-service.md\"\n\n    inputs = []\n    outputs = [Output(display_name=\"Bundle Info\", name=\"data\", method=\"build_info\")]\n\n    def build_info(self) -> Data:\n        \"\"\"Return static Microsoft bundle information without touching connector runtime state.\"\"\"\n        bundle_info = {\n            \"bundle\": \"Microsoft\",\n            \"category\": \"microsoft\",\n            \"connector_service\": \"Microsoft Graph Connector Service\",\n            \"route_base\": \"/api/v1/microsoft\",\n            \"status\": \"placeholder\",\n            \"applications\": [\n                \"outlook_mail\",\n                \"calendar\",\n                \"sharepoint\",\n                \"teams\",\n                \"excel\",\n                \"todo\",\n                \"onedrive\",\n                \"planner\",\n                \"onenote\",\n                \"bookings\",\n                \"powerbi\",\n                \"fabric\",\n                \"dataverse\",\n                \"dynamics\",\n            ],\n            \"rules\": [\n                \"Application components must not call Microsoft APIs directly.\",\n                (\n                    \"Application components must not process OAuth codes, access tokens, refresh \"\n                    \"tokens, token refresh, token storage, or token encryption.\"\n                ),\n                \"All tools call MicrosoftConnectorClient; tests may use MockMicrosoftConnectorClient.\",\n            ],\n        }\n        data = Data(data=bundle_info)\n        self.status = data\n        return data\n"
+            }
+          },
+          "tool_mode": false
+        }
+      }
+    ],
+    [
       "milvus",
       {
         "Milvus": {
@@ -117880,9 +117955,9 @@
     ]
   ],
   "metadata": {
-    "num_components": 354,
-    "num_modules": 97
+    "num_components": 355,
+    "num_modules": 98
   },
-  "sha256": "e7ecfbc784404ad0c344d04a74f4cee4db667b91ba27d813d8619fd5bdbd7c83",
+  "sha256": "39062e9581eca4d52fbd282d142c3a5a263d641d69564d0ac7b412bf0d13a75b",
   "version": "0.4.6"
 }
