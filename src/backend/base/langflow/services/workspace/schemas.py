@@ -570,6 +570,9 @@ class WorkspaceRunCreate(WorkspaceWriteSchema):
     tenant_id: str | None = Field(default=None, max_length=255)
     environment: str | None = Field(default=None, max_length=255)
     scope: str | None = Field(default=None, max_length=255)
+    files: list[str] = Field(default_factory=list, max_length=20)
+    evidence_scope_id: uuid.UUID | None = None
+    agent_name: str | None = Field(default=None, max_length=255)
 
     @field_validator("session_id", mode="before")
     @classmethod

@@ -1295,7 +1295,13 @@ async def test_create_run_persists_initial_message_with_generated_session(
         db,
         user,
         flow.id,
-        WorkspaceRunCreate(title="Initial message run", initial_message="Start the analysis"),
+        WorkspaceRunCreate(
+            title="Initial message run",
+            initial_message="Start the analysis",
+            files=["file-1"],
+            evidence_scope_id=uuid4(),
+            agent_name="finance_sql_agent",
+        ),
     )
 
     message = (
@@ -1309,10 +1315,12 @@ async def test_create_run_persists_initial_message_with_generated_session(
     assert message is not None
     assert message.text == "Start the analysis"
     assert message.sender == "User"
-    assert message.session_metadata == {
-        "workspace_run_id": str(response.id),
-        "user_id": str(user.id),
-    }
+    assert message.files == ["file-1"]
+    assert message.session_metadata is not None
+    assert message.session_metadata["workspace_run_id"] == str(response.id)
+    assert message.session_metadata["user_id"] == str(user.id)
+    assert message.session_metadata["evidence_scope_id"]
+    assert message.session_metadata["agent_name"] == "finance_sql_agent"
 
 
 @pytest.mark.asyncio
@@ -1363,6 +1371,9 @@ async def test_create_run_records_initial_message_event_with_sanitized_payload(
             title="Initial message event run",
             initial_message="Start the analysis",
             session_id="existing_session-123",
+            files=["evidence.txt"],
+            evidence_scope_id=UUID("123e4567-e89b-12d3-a456-426614174000"),
+            agent_name="finance_sql_agent",
         ),
     )
 
@@ -1393,8 +1404,9 @@ async def test_create_run_records_initial_message_event_with_sanitized_payload(
         "flow_id": str(flow.id),
         "session_id": "existing_session-123",
         "workspace_run_id": str(response.id),
-        "files_count": 0,
-        "evidence_scope_id": None,
+        "files_count": 1,
+        "evidence_scope_id": "123e4567-e89b-12d3-a456-426614174000",
+        "agent_name": "finance_sql_agent",
         "text_length": len("Start the analysis"),
     }
 

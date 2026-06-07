@@ -2036,6 +2036,9 @@ async def test_create_workspace_run_with_initial_message_uses_selected_session_i
             "title": "Initial message workspace run",
             "initialMessage": "Start the analysis",
             "sessionId": session_id,
+            "files": ["evidence.txt"],
+            "evidenceScopeId": "123e4567-e89b-12d3-a456-426614174000",
+            "agentName": "finance_sql_agent",
         },
     )
 
@@ -2062,17 +2065,21 @@ async def test_create_workspace_run_with_initial_message_uses_selected_session_i
     assert stored_message.id == message_id
     assert stored_message.session_id == session_id
     assert stored_message.flow_id == stored.flow_id
+    assert stored_message.files == ["evidence.txt"]
     assert stored_message.session_metadata == {
         "workspace_run_id": str(stored.id),
         "user_id": str(current_user.id),
+        "evidence_scope_id": "123e4567-e89b-12d3-a456-426614174000",
+        "agent_name": "finance_sql_agent",
     }
     assert message_created_event.payload_json == {
         "message_id": str(stored_message.id),
         "flow_id": str(stored_message.flow_id),
         "session_id": session_id,
         "workspace_run_id": str(stored.id),
-        "files_count": 0,
-        "evidence_scope_id": None,
+        "files_count": 1,
+        "evidence_scope_id": "123e4567-e89b-12d3-a456-426614174000",
+        "agent_name": "finance_sql_agent",
         "text_length": len("Start the analysis"),
     }
 
@@ -2718,7 +2725,7 @@ async def test_send_workspace_run_message_creates_session_event_and_resumes_bloc
             "text": "Continue with safe details",
             "files": ["evidence.txt"],
             "evidenceScopeId": str(evidence_scope_id),
-            "agentName": "ignored client value",
+            "agentName": "finance_sql_agent",
         },
     )
 
@@ -2729,6 +2736,7 @@ async def test_send_workspace_run_message_creates_session_event_and_resumes_bloc
         "workspace_run_id": str(workspace_run.id),
         "user_id": str(current_user.id),
         "evidence_scope_id": str(evidence_scope_id),
+        "agent_name": "finance_sql_agent",
     }
     assert payload["executionMetadata"] == {
         "run_id": str(workspace_run.id),
@@ -2769,6 +2777,7 @@ async def test_send_workspace_run_message_creates_session_event_and_resumes_bloc
         "workspace_run_id": str(workspace_run.id),
         "files_count": 1,
         "evidence_scope_id": str(evidence_scope_id),
+        "agent_name": "finance_sql_agent",
         "text_length": len("Continue with safe details"),
     }
 
