@@ -961,3 +961,39 @@ uv run --no-sync ruff check src/backend/base/langflow/api/v1/workspace.py src/ba
 ```
 
 Result: passed (`All checks passed!`).
+
+### Final TopBar/cancel/notification validation on 2026-06-07
+
+The final Agent Workspace backend validation focused on the APIs added for Stop, TopBar refresh, notification summary, initial prompt context, and stream/reducer compatibility.
+
+```bash
+UV_NO_SYNC=1 uv run pytest src/backend/base/langflow/tests/services/workspace -q
+```
+
+Result: passed (`154` tests). This suite covers workspace service behavior, schema serialization, TopBar summary aggregation, notification attention aliases, soft cancel persistence, terminal cancel conflicts, message/initial-run context, and stream event normalization.
+
+```bash
+UV_NO_SYNC=1 uv run pytest src/backend/base/langflow/tests/api/v1/test_workspace.py -q
+```
+
+Result: passed (`39` tests, `1` warning). This suite covers the canonical workspace API routes for cancel, TopBar summary, shared sessions, run detail, stream routing, branch/export, and non-disclosing not-found behavior.
+
+```bash
+UV_NO_SYNC=1 uv run pytest src/backend/tests/unit/api/v1/test_workspace.py -q
+```
+
+Result: failed with existing legacy/unit-suite expectations that do not match the current canonical workspace route behavior and date-relative output. Representative failures were shared-workspace tests expecting `200` while the test app returned `403 Forbidden` for auto-login without explicit shared identity, plus `timeLabel` assertions expecting `153d` while the current 2026-06-07 clock produced `156d`.
+
+```bash
+UV_NO_SYNC=1 uv run pytest src/backend/tests -q
+```
+
+Result: failed during collection before workspace-specific assertions because the repository-wide backend suite imports Docling chunking tests that require the optional `semchunk` dependency (`docling-core[chunking]`). This is an environment/dependency limitation for the repository-wide suite, not evidence of an Agent Workspace cancel/TopBar regression.
+
+A normal syncing run was also attempted:
+
+```bash
+uv run pytest src/backend/tests/unit/services/workspace -q
+```
+
+Result: failed before pytest execution because `uv` could not download `anthropic==0.104.1` through the configured package tunnel. The no-sync canonical workspace suites above were used for executable backend validation in the already-provisioned environment.
