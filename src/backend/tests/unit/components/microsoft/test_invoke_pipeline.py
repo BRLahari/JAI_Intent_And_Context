@@ -264,6 +264,38 @@ async def test_read_operation_calls_mock_adapter_and_marks_audit_success() -> No
     assert repository.audits["audit_1"].status == "success"
 
 
+async def test_onedrive_index_folder_for_rag_write_low_invokes_with_full_scopes_and_audits_success() -> None:
+    repository = FakeRepository(FakeConnection(granted_scopes=["Files.Read.All"]))
+    adapter = _install(
+        repository,
+        MockAdapter(
+            {
+                "indexed_files": [{"item_id": "item-1", "name": "mock-file.txt"}],
+                "index_id": "mock-index-folder-1",
+            }
+        ),
+        "onedrive.index_folder_for_rag",
+    )
+
+    response = await invoke_microsoft_operation(
+        _request("onedrive.index_folder_for_rag", payload={"drive_id": "drive-1", "folder_id": "folder-1"})
+    )
+
+    assert response.ok is True
+    assert response.requires_confirmation is False
+    assert response.risk_level == "write_low"
+    assert response.application == "onedrive"
+    assert response.data["indexed_files"] == [{"item_id": "item-1", "name": "mock-file.txt"}]
+    assert response.data["index_id"] == "mock-index-folder-1"
+    assert len(adapter.calls) == 1
+    assert adapter.calls[0]["request"].operation == "onedrive.index_folder_for_rag"
+    assert repository.created_confirmations == []
+    assert repository.successful_audit_ids == ["audit_1"]
+    assert repository.audits["audit_1"].status == "success"
+    assert repository.audits["audit_1"].operation == "onedrive.index_folder_for_rag"
+    assert repository.audits["audit_1"].risk_level == "write_low"
+
+
 async def test_write_high_without_confirmation_requires_confirmation_and_creates_redacted_preview() -> None:
     repository = FakeRepository()
     _install(repository, MockAdapter(), "outlook.send_draft")

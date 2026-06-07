@@ -161,6 +161,11 @@ async def test_sample_application_operations_return_semantic_nested_fields() -> 
     assert set(onedrive["files"][0]) == {"drive_id", "item_id", "name", "web_url", "last_modified"}
     assert onedrive["files"][0]["name"] == "mock-file.txt"
 
+    onedrive_index = await _execute("onedrive.index_folder_for_rag")
+    assert set(onedrive_index) == {"indexed_files", "index_id"}
+    assert set(onedrive_index["indexed_files"][0]) == {"drive_id", "item_id", "name", "web_url", "last_modified"}
+    assert onedrive_index["index_id"].startswith("mock-index-")
+
     powerbi = await _execute("powerbi.refresh_dataset")
     assert powerbi == {"refresh_id": powerbi["refresh_id"], "status": "requested"}
     assert powerbi["refresh_id"].startswith("mock-refresh-")
