@@ -223,6 +223,14 @@ Deleting Default Session keeps the stable Default Session row locally in both mo
 - Every non-overview tab is backed by a run-scoped hook and endpoint, enabled only for the active tab and selected `runId`: guardrails, evidence, trace summary/detail, memory, and ops.
 - The Trace main tab and `TraceConsoleBar` share trace-domain concepts but have different layout responsibilities. The main tab summarizes run trace data in the center panel; the bottom console is a collapsible debug drawer and should not be described as the primary Trace tab. `traceConsoleTab` is owned by the page and passed down separately from `activeTab`, so selecting Timeline, Raw events, Guardrails, or Retries in the bottom console never changes the main `WorkspaceTabs.activeTab` or the inspector tab.
 
+### Step 2 console-specific Trace Console data loading
+- Workspace run query hooks no longer enforce the main `WorkspaceTabs.activeTab` internally. Callers own `options.enabled` and must pass an enabled condition that matches the surface they are rendering.
+- Main center-tab data loading remains keyed to the controlled main tab: trace queries are enabled only when `WorkspaceTabs.activeTab` is `trace`, guardrails queries are enabled only when it is `guardrails`, and ops queries are enabled only when it is `ops`.
+- Bottom-console data loading is driven by the page-owned `traceConsoleTab` and expanded state, not by the main center tab. While the console is expanded, Timeline, Raw, and Retries enable trace data; Guardrails enables guardrails data; Retries also enables ops data.
+- Collapsing the Trace Console disables all console-specific trace, guardrails, and ops queries, even if the last selected bottom-console tab would otherwise need those domains.
+- `traceConsoleRun` is a page-layer bottom-console display model that merges selected-run chrome with the query data needed by the active console view. It is for `TraceConsoleBar` presentation only.
+- `mainPanelData` remains the center-tab data model and must not be replaced by, derived from, or aliased to `traceConsoleRun`.
+
 ### Agent Workspace run stream state ownership
 - `AgentWorkspacePage` is the state owner for workspace run selection and layout state. It owns the active `runId`, the selected sidebar session, `workspaceRunsById`, `activeTab`, `traceConsoleTab`, `traceCollapsed`, sidebar width, inspector width, trace console height, and the stream reducer integration that consumes run SSE events.
 - `AgentWorkspacePage` keeps `activeTab` controlled and passes the same `activeTab`/`onTabChange` pair into `RunMainPanel` and `RunInspectorPanel`. Stream events must not take ownership of, reset, or infer the active main/inspector tab.
