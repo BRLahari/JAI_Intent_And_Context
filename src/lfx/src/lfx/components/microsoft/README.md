@@ -116,6 +116,14 @@ All connector responses use this envelope:
 
 Application tools should read business data from `data`. New docs, examples, and tests must not use root `success` or root `result` response fields.
 
+## Client invoke semantics
+
+`MicrosoftConnectorClient` and `MockMicrosoftConnectorClient` expose the same invoke behavior:
+
+- `raw_invoke(...)` returns the standard `ok`/`data` envelope exactly as the connector service contract defines it. It does not raise business exceptions for `ok=false` responses such as confirmation challenges or input validation failures.
+- `invoke(...)` calls `raw_invoke(...)` and returns the `MicrosoftInvokeResponse` only when `ok=true`. When the envelope has `ok=false`, it raises `ConnectorConfirmationRequired` for confirmation challenges (`requires_confirmation=true` or `error.code="CONFIRMATION_REQUIRED"`) and raises `ConnectorOperationError` for other operation failures.
+- In tests, prefer `raw_invoke(...)` when asserting the response envelope (`ok`, `data`, `error`, `requires_confirmation`, `confirmation`) and prefer `invoke(...)` when asserting component exception handling.
+
 ## Confirmation handshake
 
 High-risk operations are registered with `requires_confirmation=True` and usually `risk_level="write_high"` or `risk_level="destructive"`.
@@ -230,7 +238,7 @@ response = await client.invoke(
 messages = response.data["messages"]
 ```
 
-For tests, use `MockMicrosoftConnectorClient` with the same constructor shape. The mock client is a drop-in async client backed by the registry and mock adapter.
+For tests, use `MockMicrosoftConnectorClient` with the same constructor shape. The mock client is a drop-in async client backed by the registry and mock adapter, including the same `raw_invoke(...)` envelope-returning behavior and `invoke(...)` exception behavior as the real client.
 
 ## Adding a new application component
 

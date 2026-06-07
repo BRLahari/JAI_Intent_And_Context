@@ -105,6 +105,14 @@ Use `params` for query-style controls and `body` for operation input documents. 
 
 Business data is always under `data`. New examples must not document root `success` or root `result` response fields.
 
+## Client invoke semantics
+
+`MicrosoftConnectorClient` and `MockMicrosoftConnectorClient` expose the same invoke behavior:
+
+- `raw_invoke(...)` returns the standard `ok`/`data` envelope exactly as the connector service contract defines it. It does not raise business exceptions for `ok=false` responses such as confirmation challenges or input validation failures.
+- `invoke(...)` calls `raw_invoke(...)` and returns the `MicrosoftInvokeResponse` only when `ok=true`. When the envelope has `ok=false`, it raises `ConnectorConfirmationRequired` for confirmation challenges (`requires_confirmation=true` or `error.code="CONFIRMATION_REQUIRED"`) and raises `ConnectorOperationError` for other operation failures.
+- In tests, prefer `raw_invoke(...)` when asserting the response envelope (`ok`, `data`, `error`, `requires_confirmation`, `confirmation`) and prefer `invoke(...)` when asserting component exception handling.
+
 ## Confirmation handshake
 
 High-risk operations return a challenge before adapter execution.

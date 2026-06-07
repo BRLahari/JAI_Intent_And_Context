@@ -28,7 +28,11 @@ from lfx.components.microsoft._shared.schemas import (
     MicrosoftInvokeResponse,
     MicrosoftOperationMetadata,
 )
-from lfx.components.microsoft.connector_client.exceptions import ConnectorClientError
+from lfx.components.microsoft.connector_client.exceptions import (
+    ConnectorClientError,
+    ConnectorConfirmationRequired,
+    ConnectorOperationError,
+)
 from lfx.components.microsoft.connector_client.models import (
     MicrosoftAuditEventResponse,
     MicrosoftConfirmationCreateRequest,
@@ -119,7 +123,46 @@ class MockMicrosoftConnectorClient:
         confirmation_id: str | None = None,
         payload_hash: str | None = None,
     ) -> MicrosoftInvokeResponse:
-        """Invoke a registered operation or return its deterministic confirmation requirement."""
+        """Invoke an operation and raise typed exceptions for ``ok=false`` envelopes."""
+        response = await self.raw_invoke(
+            request=request,
+            operation=operation,
+            connection_id=connection_id,
+            application=application,
+            service=service,
+            api_family=api_family,
+            risk_level=risk_level,
+            required_scopes=required_scopes,
+            params=params,
+            body=body,
+            context=context,
+            confirmation=confirmation,
+            confirmation_id=confirmation_id,
+            payload_hash=payload_hash,
+        )
+        if not response.ok:
+            self._raise_envelope_error(response)
+        return response
+
+    async def raw_invoke(
+        self,
+        request: MicrosoftInvokeRequest | None = None,
+        *,
+        operation: str | None = None,
+        connection_id: str | None = None,
+        application: str | None = None,
+        service: ServiceName | None = None,
+        api_family: ApiFamily | None = None,
+        risk_level: RiskLevel | None = None,
+        required_scopes: list[str] | None = None,
+        params: dict[str, Any] | None = None,
+        body: dict[str, Any] | None = None,
+        context: MicrosoftInvokeContext | dict[str, Any] | None = None,
+        confirmation: MicrosoftConfirmationInput | dict[str, Any] | None = None,
+        confirmation_id: str | None = None,
+        payload_hash: str | None = None,
+    ) -> MicrosoftInvokeResponse:
+        """Invoke a registered operation and return its standard envelope without business exceptions."""
         try:
             invoke_request = MicrosoftInvokeArguments(
                 request=request,
@@ -168,6 +211,25 @@ class MockMicrosoftConnectorClient:
                 details={"exception_type": type(exc).__name__},
             )
             return _error_response(operation or (request.operation if request is not None else ""), error)
+
+    def _raise_envelope_error(self, response: MicrosoftInvokeResponse) -> None:
+        error = response.error
+        error_code = str(error.code) if error is not None else "CONNECTOR_OPERATION_FAILED"
+        message = error.message if error is not None else "Microsoft connector operation failed."
+        details = error.details if error is not None else {}
+        exception_type = (
+            ConnectorConfirmationRequired
+            if error_code == CONFIRMATION_REQUIRED or response.requires_confirmation
+            else ConnectorOperationError
+        )
+        raise exception_type(
+            message,
+            error_code=error_code,
+            details=details,
+            confirmation=response.confirmation,
+            audit_id=response.audit_id,
+            secret_values=(self._connector_api_key,),
+        )
 
     async def create_confirmation(
         self,
