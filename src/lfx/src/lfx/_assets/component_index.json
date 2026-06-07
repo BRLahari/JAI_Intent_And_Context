@@ -89442,7 +89442,7 @@
           "icon": "Microsoft",
           "legacy": false,
           "metadata": {
-            "code_hash": "90d814932e43",
+            "code_hash": "04f8ffb54cc4",
             "dependencies": {
               "dependencies": [
                 {
@@ -89491,7 +89491,7 @@
               "show": true,
               "title_case": false,
               "type": "code",
-              "value": "\"\"\"Microsoft connector service bundle metadata component.\"\"\"\n\nfrom lfx.custom import Component\nfrom lfx.io import Output\nfrom lfx.schema import Data\n\n\nclass MicrosoftConnectorServiceInfo(Component):\n    display_name = \"Microsoft Connector Service\"\n    name = \"MicrosoftConnectorServiceInfo\"\n    icon = \"Microsoft\"\n    description = \"Microsoft Bundle entry point for Microsoft Graph Connector Service and future Microsoft application components.\"  # noqa: E501\n    documentation = \"docs/docs/Components/microsoft-connector-service.md\"\n\n    inputs = []\n    outputs = [Output(display_name=\"Bundle Info\", name=\"data\", method=\"build_info\")]\n\n    def build_info(self) -> Data:\n        \"\"\"Return static Microsoft bundle information without touching connector runtime state.\"\"\"\n        bundle_info = {\n            \"bundle\": \"Microsoft\",\n            \"category\": \"microsoft\",\n            \"connector_service\": \"Microsoft Graph Connector Service\",\n            \"route_base\": \"/api/v1/microsoft\",\n            \"status\": \"placeholder\",\n            \"applications\": [\n                \"outlook_mail\",\n                \"calendar\",\n                \"sharepoint\",\n                \"teams\",\n                \"excel\",\n                \"todo\",\n                \"onedrive\",\n                \"planner\",\n                \"onenote\",\n                \"bookings\",\n                \"powerbi\",\n                \"fabric\",\n                \"dataverse\",\n                \"dynamics\",\n            ],\n            \"rules\": [\n                \"Application components must not call Microsoft APIs directly.\",\n                (\n                    \"Application components must not process OAuth codes, access tokens, refresh \"\n                    \"tokens, token refresh, token storage, or token encryption.\"\n                ),\n                \"All tools call MicrosoftConnectorClient; tests may use MockMicrosoftConnectorClient.\",\n            ],\n        }\n        data = Data(data=bundle_info)\n        self.status = data\n        return data\n"
+              "value": "\"\"\"Microsoft connector service bundle metadata component.\"\"\"\n\nfrom lfx.custom import Component\nfrom lfx.io import Output\nfrom lfx.schema import Data\n\n\nclass MicrosoftConnectorServiceInfo(Component):\n    display_name = \"Microsoft Connector Service\"\n    name = \"MicrosoftConnectorServiceInfo\"\n    icon = \"Microsoft\"\n    description = \"Microsoft Bundle entry point for Microsoft Graph Connector Service and future Microsoft application components.\"  # noqa: E501\n    documentation = \"docs/docs/Components/microsoft-connector-service.md\"\n\n    inputs = []\n    outputs = [Output(display_name=\"Bundle Info\", name=\"data\", method=\"build_info\")]\n\n    def build_info(self) -> Data:\n        \"\"\"Return static Microsoft bundle information without touching connector runtime state.\"\"\"\n        bundle_info = {\n            \"bundle\": \"Microsoft\",\n            \"category\": \"microsoft\",\n            \"connector_service\": \"Microsoft Graph Connector Service\",\n            \"route_base\": \"/api/v1/microsoft\",\n            \"status\": \"placeholder\",\n            \"applications\": [\n                \"outlook_mail\",\n                \"calendar\",\n                \"sharepoint\",\n                \"teams\",\n                \"excel\",\n                \"todo\",\n                \"onedrive\",\n                \"planner\",\n                \"onenote\",\n                \"bookings\",\n                \"powerbi\",\n                \"fabric\",\n                \"dataverse\",\n                \"dynamics\",\n            ],\n            \"rules\": [\n                \"Application components must live under src/lfx/src/lfx/components/microsoft/<application>/\",\n                \"Application components must use MicrosoftConnectorClient\",\n                \"Application components must not handle OAuth, tokens, or direct Microsoft API calls\",\n            ],\n        }\n        data = Data(data=bundle_info)\n        self.status = data\n        return data\n"
             }
           },
           "tool_mode": false
@@ -117958,6 +117958,6 @@
     "num_components": 355,
     "num_modules": 98
   },
-  "sha256": "39062e9581eca4d52fbd282d142c3a5a263d641d69564d0ac7b412bf0d13a75b",
+  "sha256": "2c324dc295128cecbcdb52a453efa445f8ee26b32b4f1aa749e10730e3cb26d1",
   "version": "0.4.6"
 }

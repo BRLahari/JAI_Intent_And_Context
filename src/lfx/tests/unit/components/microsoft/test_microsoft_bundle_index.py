@@ -9,6 +9,8 @@ COMPONENT_INDEX_PATH = Path(__file__).parents[4] / "src" / "lfx" / "_assets" / "
 def _load_component_index_entries() -> dict[str, dict[str, object]]:
     component_index = json.loads(COMPONENT_INDEX_PATH.read_text(encoding="utf-8"))
 
+    # The built index stores entries as [category, components] pairs so JSON
+    # preserves deterministic category ordering for production startup.
     return dict(component_index["entries"])
 
 
