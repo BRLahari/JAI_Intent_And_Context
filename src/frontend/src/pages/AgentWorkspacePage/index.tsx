@@ -1704,7 +1704,7 @@ export default function AgentWorkspacePage() {
     const baseTraceConsoleRun = selectedWorkspaceRun ?? workspaceRunForChrome;
     const consoleRawTraceEvents = consoleWorkspaceRunTrace?.rawEvents ?? [];
 
-    // Center main-tab data and bottom debug-drawer data are intentionally separated.
+    // Keep center main-tab data separate from the bottom debug drawer display model.
     return {
       ...baseTraceConsoleRun,
       trace: consoleWorkspaceRunTrace
