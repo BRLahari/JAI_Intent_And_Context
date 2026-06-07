@@ -2162,10 +2162,13 @@ describe("AgentWorkspacePage", () => {
     expect(traceConsole).not.toHaveTextContent("undefined");
   });
 
-  it("keeps overview selected and enables workspace run events when the raw trace console tab opens", async () => {
+  it("keeps overview selected and enables workspace run events plus trace fallback when the raw trace console tab opens", async () => {
     render(<AgentWorkspacePage />);
 
     const mainPanel = await bindDefaultSessionToWorkspaceRun();
+    const contentRow = screen.getByTestId("agent-workspace-content-row");
+    const inspectorPanel = contentRow.querySelector("aside");
+    if (!inspectorPanel) throw new Error("Inspector panel not found");
     mockUseGetWorkspaceRunTrace.mockClear();
     fireEvent.click(
       within(screen.getByTestId("trace-console-bar")).getByRole("button", {
@@ -2177,17 +2180,18 @@ describe("AgentWorkspacePage", () => {
       expect(
         within(mainPanel).getByRole("tab", { name: "Overview" }),
       ).toHaveAttribute("aria-selected", "true");
+      expect(
+        within(inspectorPanel).getByRole("tab", { name: "Overview" }),
+      ).toHaveAttribute("aria-selected", "true");
       expect(mockUseGetWorkspaceRunEvents).toHaveBeenCalledWith(
         { runId: "run-created-1", limit: 100 },
         { enabled: true, retry: false },
       );
-    });
-    expect(
-      getWorkspaceQueryCalls(mockUseGetWorkspaceRunTrace, {
+      expectWorkspaceQueryCall(mockUseGetWorkspaceRunTrace, {
         runId: "run-created-1",
         enabled: true,
-      }),
-    ).toHaveLength(0);
+      });
+    });
   });
 
   it("prefers normalized workspace run event rows over trace raw events", async () => {
@@ -2260,6 +2264,7 @@ describe("AgentWorkspacePage", () => {
     render(<AgentWorkspacePage />);
 
     await bindDefaultSessionToWorkspaceRun();
+    mockUseGetWorkspaceRunTrace.mockClear();
     fireEvent.click(
       within(screen.getByTestId("trace-console-bar")).getByRole("button", {
         name: "Open Raw events tab",
@@ -2271,6 +2276,10 @@ describe("AgentWorkspacePage", () => {
       expect(
         within(traceConsole).getByText("Trace API raw detail"),
       ).toBeInTheDocument();
+      expectWorkspaceQueryCall(mockUseGetWorkspaceRunTrace, {
+        runId: "run-created-1",
+        enabled: true,
+      });
     });
   });
 
