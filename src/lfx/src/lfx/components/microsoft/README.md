@@ -72,7 +72,7 @@ The backend router is mounted under the API v1 prefix, so connector routes are a
 | `LANGFLOW_MICROSOFT_REDIRECT_URI` | unset | live | Redirect URI registered on the Entra app. It must point to the backend OAuth callback, for example `http://localhost:7860/api/v1/microsoft/oauth/callback`. |
 | `LANGFLOW_MICROSOFT_ALLOWED_TENANTS` | empty | live | Optional comma-separated allowlist of tenant IDs accepted by tenant policy. |
 | `LANGFLOW_MICROSOFT_BLOCKED_TENANTS` | empty | live | Optional comma-separated blocklist of tenant IDs rejected by tenant policy. |
-| `LANGFLOW_MICROSOFT_CONFIRMATION_TTL_SECONDS` | `600` in shared settings; `900` in the backend confirmation service fallback | mock/live | Positive integer TTL for pending high-risk operation confirmations. The backend confirmation lifecycle also reads this setting directly from `src/backend/base/langflow/services/microsoft_connector/connector_service/confirmations.py`. |
+| `LANGFLOW_MICROSOFT_CONFIRMATION_TTL_SECONDS` | `600` | mock/live | Positive integer TTL for pending high-risk operation confirmations, read through `MicrosoftConnectorSettings.confirmation_ttl_seconds`. |
 | `LANGFLOW_MICROSOFT_DESTRUCTIVE_OPERATIONS_ENABLED` | `false` | mock/live | Policy gate for destructive operations after confirmation. Keep disabled unless the deployment explicitly allows destructive Microsoft actions. |
 | `LANGFLOW_MICROSOFT_OAUTH_STATE_TTL_SECONDS` | `600` | live | Positive integer TTL for OAuth state records. |
 | `LANGFLOW_MICROSOFT_HTTP_TIMEOUT_SECONDS` | `30.0` | live | Positive HTTP timeout, in seconds, for Microsoft API calls made by live adapters/token exchange code. |

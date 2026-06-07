@@ -1,6 +1,6 @@
 from datetime import datetime, timezone
 
-from langflow.services.microsoft_connector.connector_service.payload_hash import (
+from lfx.components.microsoft.connector_service.payload_hash import (
     compute_invoke_payload_hash,
     compute_payload_hash,
     normalize_payload_for_hash,

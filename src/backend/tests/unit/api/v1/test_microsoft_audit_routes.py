@@ -3,8 +3,9 @@ from uuid import uuid4
 
 import pytest
 from httpx import AsyncClient
+from langflow.api.v1.microsoft_dependencies import microsoft_repository
 from langflow.services.deps import session_scope
-from langflow.services.microsoft_connector.connector_service.audit import create_audit_event
+from lfx.components.microsoft.connector_service.audit import create_audit_event
 
 pytestmark = pytest.mark.asyncio
 
@@ -39,10 +40,9 @@ async def _create_event(**overrides):
             "api_family": "mail",
             "user_id": uuid4(),
             "tenant_id": "tenant-id",
-            "session": session,
         }
         values.update(overrides)
-        return await create_audit_event(**values)
+        return await create_audit_event(microsoft_repository(session), **values)
 
 
 async def test_audit_query_filters_connection_operation_application_and_status(

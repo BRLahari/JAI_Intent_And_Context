@@ -3,9 +3,10 @@ from uuid import UUID, uuid4
 
 import pytest
 from httpx import AsyncClient
+from langflow.api.v1.microsoft_dependencies import microsoft_repository
 from langflow.services.database.models.microsoft_connector.model import MicrosoftConfirmation, MicrosoftConnection
 from langflow.services.deps import session_scope
-from langflow.services.microsoft_connector.connector_service.confirmations import create_confirmation
+from lfx.components.microsoft.connector_service.confirmations import create_confirmation
 from sqlmodel import select
 
 pytestmark = pytest.mark.asyncio
@@ -37,13 +38,13 @@ async def _create_connection(user_id: UUID, connection_id: str | None = None) ->
 async def _create_confirmation(connection_id: str, *, payload_hash: str = "payload-hash") -> str:
     async with session_scope() as session:
         confirmation = await create_confirmation(
+            microsoft_repository(session),
             connection_id,
             "mail.send",
             "write_high",
             payload_hash,
             {},
-            {},
-            session=session,
+            {}
         )
         return confirmation.confirmation_id
 

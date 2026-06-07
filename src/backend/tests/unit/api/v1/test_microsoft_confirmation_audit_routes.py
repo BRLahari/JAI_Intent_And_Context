@@ -7,10 +7,11 @@ from uuid import UUID, uuid4
 
 import pytest
 from langflow.api.v1.microsoft import _http_error_from_confirmation_error
+from langflow.api.v1.microsoft_dependencies import microsoft_repository
 from langflow.services.database.models.microsoft_connector.model import MicrosoftConfirmation, MicrosoftConnection
 from langflow.services.deps import session_scope
-from langflow.services.microsoft_connector.connector_service.audit import create_audit_event
-from langflow.services.microsoft_connector.connector_service.confirmations import ConfirmationError
+from lfx.components.microsoft.connector_service.audit import create_audit_event
+from lfx.components.microsoft.connector_service.confirmations import ConfirmationError
 from sqlmodel import select
 
 if TYPE_CHECKING:
@@ -206,9 +207,9 @@ async def test_audit_route_filters_pages_and_sanitizes(
             "api_family": "mail",
             "user_id": active_user.id,
             "tenant_id": "tenant",
-            "session": session,
         }
         await create_audit_event(
+            microsoft_repository(session),
             **common,
             status="success",
             context={
@@ -218,7 +219,7 @@ async def test_audit_route_filters_pages_and_sanitizes(
                 "request_payload": {"client_secret": "context-secret", "subject": "keep"},
             },
         )
-        await create_audit_event(**common, status="failed")
+        await create_audit_event(microsoft_repository(session), **common, status="failed")
 
     response = await client.get(
         "/api/v1/microsoft/audit",

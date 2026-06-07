@@ -3,12 +3,18 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING
 
 from lfx.components.microsoft._shared.errors import MicrosoftConnectorError, MicrosoftErrorCode
 from lfx.components.microsoft._shared.risk import RiskLevel
+from lfx.components.microsoft.connector_service.confirmations import (
+    ConfirmationError,
+    consume_confirmation,
+    validate_confirmation_for_invoke,
+)
 
-from .confirmations import ConfirmationError, consume_confirmation, validate_confirmation_for_invoke
+if TYPE_CHECKING:
+    from lfx.components.microsoft.connector_service.repositories import MicrosoftConnectorRepository
 
 
 @dataclass(frozen=True, slots=True)
@@ -21,21 +27,15 @@ class ConfirmationPolicyDecision:
 
 
 async def validate_confirmation_policy_for_invoke(
+    repository: MicrosoftConnectorRepository,
     risk_level: RiskLevel | str,
     operation: str,
     payload_hash: str,
     confirmation_id: str | None,
     *,
     allowed_by_policy: bool,
-    session: Any | None = None,
 ) -> ConfirmationPolicyDecision:
-    """Validate the risk policy before invoking a Microsoft operation.
-
-    Callers must create success/failure audit events when ``audit_required`` is
-    true. After a successful protected invocation, pass the returned decision
-    to :func:`consume_confirmation_after_invoke` so the confirmation remains
-    reusable when the invocation itself fails.
-    """
+    """Validate the risk policy before invoking a Microsoft operation."""
     normalized_risk_level = _normalize_risk_level(risk_level)
     if normalized_risk_level == RiskLevel.READ:
         return ConfirmationPolicyDecision(risk_level=normalized_risk_level, audit_required=False)
@@ -53,12 +53,7 @@ async def validate_confirmation_policy_for_invoke(
         )
 
     try:
-        confirmation = await validate_confirmation_for_invoke(
-            confirmation_id,
-            operation,
-            payload_hash,
-            session=session,
-        )
+        confirmation = await validate_confirmation_for_invoke(repository, confirmation_id, operation, payload_hash)
     except ConfirmationError as exc:
         raise MicrosoftConnectorError(code=exc.code, message=str(exc)) from exc
 
@@ -75,15 +70,14 @@ async def validate_confirmation_policy_for_invoke(
 
 
 async def consume_confirmation_after_invoke(
+    repository: MicrosoftConnectorRepository,
     decision: ConfirmationPolicyDecision,
-    *,
-    session: Any | None = None,
 ) -> None:
     """Consume a protected invocation's confirmation after the invoke succeeds."""
     if decision.confirmation_id_to_consume is None:
         return
     try:
-        await consume_confirmation(decision.confirmation_id_to_consume, session=session)
+        await consume_confirmation(repository, decision.confirmation_id_to_consume)
     except ConfirmationError as exc:
         raise MicrosoftConnectorError(code=exc.code, message=str(exc)) from exc
 
@@ -96,3 +90,10 @@ def _normalize_risk_level(risk_level: RiskLevel | str) -> RiskLevel:
             code=MicrosoftErrorCode.INVALID_INPUT,
             message=f"Unknown Microsoft connector risk level: {risk_level!r}.",
         ) from exc
+
+
+__all__ = [
+    "ConfirmationPolicyDecision",
+    "consume_confirmation_after_invoke",
+    "validate_confirmation_policy_for_invoke",
+]
