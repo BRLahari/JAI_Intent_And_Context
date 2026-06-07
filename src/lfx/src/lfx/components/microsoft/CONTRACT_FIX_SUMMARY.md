@@ -34,8 +34,6 @@ Application component code must be organized by machine-readable application fol
 - `src/lfx/src/lfx/components/microsoft/dataverse/`
 - `src/lfx/src/lfx/components/microsoft/dynamics/`
 
-`src/lfx/src/lfx/components/microsoft/e2e_testing/` is present in the static registry as a connector-service validation harness, but it is not an allowed downstream application component folder.
-
 ## Final request envelope using `params` and `body`
 
 All application components must invoke Connector Service operations with the final request envelope. Query-string style controls belong in `params`; operation input documents belong in `body`.
@@ -128,7 +126,7 @@ Response envelope rules:
 
 ## Operation count by phase/application
 
-The static registry in `src/lfx/src/lfx/components/microsoft/connector_service/registry/operations.py` currently contains **91 operations total**.
+The static registry in `src/lfx/src/lfx/components/microsoft/connector_service/registry/operations.py` currently contains **86 operations total**.
 
 | Phase | Application | Operation count |
 | --- | --- | ---: |
@@ -147,11 +145,10 @@ The static registry in `src/lfx/src/lfx/components/microsoft/connector_service/r
 | Phase 3 | `bookings` | 5 |
 | Phase 3 | `powerbi` | 6 |
 | Phase 3 | `fabric` | 6 |
-| Phase 3 | `e2e_testing` | 5 |
-| Phase 3 total |  | 33 |
-| All phases total |  | 91 |
+| Phase 3 total |  | 28 |
+| All phases total |  | 86 |
 
-`onenote` is an allowed downstream application folder, but the static registry currently has no OneNote operations in the 91-operation set.
+`onenote` is an allowed downstream application folder, but the static registry currently has no OneNote operations in the 86-operation set.
 
 ## Test commands run
 
@@ -184,8 +181,7 @@ PY
 
 ## Known limitations
 
-- The static registry includes `e2e_testing` operations for connector-service validation, but downstream application component teams must not use `e2e_testing` as an application folder or production operation namespace.
-- `onenote` is an allowed downstream application folder, but it currently has no registered operations in the 91-operation static registry.
+- `onenote` is an allowed downstream application folder, but it currently has no registered operations in the 86-operation static registry.
 - This summary does not grant permission to add direct Microsoft API calls from application components; all Microsoft API dispatch remains connector-service-owned.
 - This summary does not move OAuth, refresh-token, access-token, client-secret, confirmation, audit, or adapter execution responsibilities into application component code.
 - Operation names are stable public contracts. Renaming, removing, or changing shipped operation names requires a compatibility plan rather than an in-place edit.
