@@ -57,10 +57,7 @@ export const useGetWorkspaceRunGuardrails: useQueryFunctionType<
       {
         refetchOnWindowFocus: false,
         ...options,
-        enabled:
-          !!params.runId &&
-          params.activeTab === "guardrails" &&
-          (options?.enabled ?? true),
+        enabled: !!params.runId && (options?.enabled ?? true),
       },
     );
 

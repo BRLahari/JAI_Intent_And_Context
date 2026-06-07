@@ -47,10 +47,7 @@ export const useGetWorkspaceRunTraceSummary: useQueryFunctionType<
       {
         refetchOnWindowFocus: false,
         ...options,
-        enabled:
-          !!params.runId &&
-          params.activeTab === "trace" &&
-          (options?.enabled ?? true),
+        enabled: !!params.runId && (options?.enabled ?? true),
       },
     );
 
