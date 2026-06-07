@@ -638,24 +638,48 @@ const expectLastSharedSessionQueryParams = (
   );
 };
 
-const isWorkspacePanelQueryEnabled = (
-  params: { runId?: string; activeTab?: string },
-  options: { enabled?: boolean } | undefined,
-  tab: string,
-) => !!params.runId && params.activeTab === tab && (options?.enabled ?? true);
+const isWorkspaceQueryEnabled = (
+  params: { runId?: string },
+  options?: { enabled?: boolean },
+) => !!params.runId && (options?.enabled ?? true);
 
 const buildPanelQueryResult = <T,>(
   params: { runId?: string; activeTab?: string },
   options: { enabled?: boolean } | undefined,
-  tab: string,
   data: T,
   refetch: jest.Mock,
 ) => ({
-  data: isWorkspacePanelQueryEnabled(params, options, tab) ? data : undefined,
+  data: isWorkspaceQueryEnabled(params, options) ? data : undefined,
   isLoading: false,
   error: null,
   refetch,
 });
+
+type WorkspaceQueryCall = [
+  params: { runId?: string; activeTab?: string },
+  options?: { enabled?: boolean },
+];
+
+const getWorkspaceQueryCalls = (
+  hook: jest.Mock,
+  expected: { runId?: string; activeTab?: string; enabled?: boolean },
+) =>
+  (hook.mock.calls as WorkspaceQueryCall[]).filter(([params, options]) => {
+    const optionEnabled = options?.enabled ?? true;
+    return (
+      (expected.runId === undefined || params.runId === expected.runId) &&
+      (expected.activeTab === undefined ||
+        params.activeTab === expected.activeTab) &&
+      (expected.enabled === undefined || optionEnabled === expected.enabled)
+    );
+  });
+
+const expectWorkspaceQueryCall = (
+  hook: jest.Mock,
+  expected: { runId: string; activeTab: string; enabled: boolean },
+) => {
+  expect(getWorkspaceQueryCalls(hook, expected).length).toBeGreaterThan(0);
+};
 
 describe("AgentWorkspacePage", () => {
   beforeEach(() => {
@@ -795,7 +819,6 @@ describe("AgentWorkspacePage", () => {
         buildPanelQueryResult(
           params,
           options,
-          "guardrails",
           {
             summary: { passed: 2, total: 2, status: "pass" },
             checks: [
@@ -826,7 +849,6 @@ describe("AgentWorkspacePage", () => {
         buildPanelQueryResult(
           params,
           options,
-          "evidence",
           {
             summary: {
               warehouse: "api warehouse",
@@ -862,7 +884,6 @@ describe("AgentWorkspacePage", () => {
         buildPanelQueryResult(
           params,
           options,
-          "trace",
           {
             timeline: [
               {
@@ -885,7 +906,6 @@ describe("AgentWorkspacePage", () => {
         buildPanelQueryResult(
           params,
           options,
-          "trace",
           {
             lanes: [{ id: "trace-lane-api", label: "Trace API lane" }],
             segments: [
@@ -919,7 +939,6 @@ describe("AgentWorkspacePage", () => {
         buildPanelQueryResult(
           params,
           options,
-          "memory",
           {
             items: [
               {
@@ -948,7 +967,6 @@ describe("AgentWorkspacePage", () => {
         buildPanelQueryResult(
           params,
           options,
-          "ops",
           {
             items: [
               {
@@ -1514,9 +1532,168 @@ describe("AgentWorkspacePage", () => {
     ).toBeGreaterThan(0);
   });
 
+  it("keeps overview selected and enables the bottom Timeline trace queries", async () => {
+    render(<AgentWorkspacePage />);
+
+    const mainPanel = await bindDefaultSessionToWorkspaceRun();
+
+    expect(
+      within(mainPanel).getByRole("tab", { name: "Overview" }),
+    ).toHaveAttribute("aria-selected", "true");
+    expectWorkspaceQueryCall(mockUseGetWorkspaceRunTrace, {
+      runId: "run-created-1",
+      activeTab: "overview",
+      enabled: false,
+    });
+    expectWorkspaceQueryCall(mockUseGetWorkspaceRunTrace, {
+      runId: "run-created-1",
+      activeTab: "overview",
+      enabled: true,
+    });
+  });
+
+  it("keeps overview selected and enables the bottom Guardrails query", async () => {
+    render(<AgentWorkspacePage />);
+
+    const mainPanel = await bindDefaultSessionToWorkspaceRun();
+    fireEvent.click(
+      within(screen.getByTestId("trace-console-bar")).getByRole("button", {
+        name: "Open Guardrails tab",
+      }),
+    );
+
+    await waitFor(() => {
+      expect(
+        within(mainPanel).getByRole("tab", { name: "Overview" }),
+      ).toHaveAttribute("aria-selected", "true");
+      expectWorkspaceQueryCall(mockUseGetWorkspaceRunGuardrails, {
+        runId: "run-created-1",
+        activeTab: "overview",
+        enabled: false,
+      });
+      expectWorkspaceQueryCall(mockUseGetWorkspaceRunGuardrails, {
+        runId: "run-created-1",
+        activeTab: "overview",
+        enabled: true,
+      });
+    });
+  });
+
+  it("keeps overview selected and enables bottom Retries ops and trace queries", async () => {
+    render(<AgentWorkspacePage />);
+
+    const mainPanel = await bindDefaultSessionToWorkspaceRun();
+    fireEvent.click(
+      within(screen.getByTestId("trace-console-bar")).getByRole("button", {
+        name: "Open Retries / latency tab",
+      }),
+    );
+
+    await waitFor(() => {
+      expect(
+        within(mainPanel).getByRole("tab", { name: "Overview" }),
+      ).toHaveAttribute("aria-selected", "true");
+      expectWorkspaceQueryCall(mockUseGetWorkspaceRunOps, {
+        runId: "run-created-1",
+        activeTab: "overview",
+        enabled: false,
+      });
+      expectWorkspaceQueryCall(mockUseGetWorkspaceRunOps, {
+        runId: "run-created-1",
+        activeTab: "overview",
+        enabled: true,
+      });
+      expectWorkspaceQueryCall(mockUseGetWorkspaceRunTrace, {
+        runId: "run-created-1",
+        activeTab: "overview",
+        enabled: true,
+      });
+    });
+  });
+
+  it("disables console-specific trace, guardrails, and ops queries when the console is collapsed", async () => {
+    render(<AgentWorkspacePage />);
+
+    await bindDefaultSessionToWorkspaceRun();
+    mockUseGetWorkspaceRunTraceSummary.mockClear();
+    mockUseGetWorkspaceRunTrace.mockClear();
+    mockUseGetWorkspaceRunGuardrails.mockClear();
+    mockUseGetWorkspaceRunOps.mockClear();
+
+    fireEvent.click(
+      within(screen.getByTestId("trace-console-bar")).getByRole("button", {
+        name: "Collapse trace console",
+      }),
+    );
+
+    await waitFor(() => {
+      expect(mockUseGetWorkspaceRunTrace).toHaveBeenCalled();
+      expect(mockUseGetWorkspaceRunGuardrails).toHaveBeenCalled();
+      expect(mockUseGetWorkspaceRunOps).toHaveBeenCalled();
+    });
+
+    for (const hook of [
+      mockUseGetWorkspaceRunTraceSummary,
+      mockUseGetWorkspaceRunTrace,
+      mockUseGetWorkspaceRunGuardrails,
+      mockUseGetWorkspaceRunOps,
+    ]) {
+      expect(getWorkspaceQueryCalls(hook, { enabled: true })).toHaveLength(0);
+    }
+  });
+
+  it.each([
+    {
+      label: "Trace",
+      activeTab: "trace",
+      hooks: [mockUseGetWorkspaceRunTraceSummary, mockUseGetWorkspaceRunTrace],
+    },
+    {
+      label: "Ops",
+      activeTab: "ops",
+      hooks: [mockUseGetWorkspaceRunOps],
+    },
+    {
+      label: "Guardrails",
+      activeTab: "guardrails",
+      hooks: [mockUseGetWorkspaceRunGuardrails],
+    },
+  ] as const)(
+    "enables main $label fetching when the main $label tab is selected",
+    async ({ label, activeTab, hooks }) => {
+      render(<AgentWorkspacePage />);
+
+      const mainPanel = await bindDefaultSessionToWorkspaceRun();
+      fireEvent.click(
+        within(screen.getByTestId("trace-console-bar")).getByRole("button", {
+          name: "Collapse trace console",
+        }),
+      );
+      for (const hook of hooks) {
+        hook.mockClear();
+      }
+
+      fireEvent.click(within(mainPanel).getByRole("tab", { name: label }));
+
+      await waitFor(() => {
+        expect(
+          within(mainPanel).getByRole("tab", { name: label }),
+        ).toHaveAttribute("aria-selected", "true");
+        for (const hook of hooks) {
+          expectWorkspaceQueryCall(hook, {
+            runId: "run-created-1",
+            activeTab,
+            enabled: true,
+          });
+        }
+      });
+    },
+  );
+
   it.each([
     {
       tab: "guardrails",
+      panelTestId: "main-guardrails-panel",
       label: "Guardrails",
       hook: mockUseGetWorkspaceRunGuardrails,
       content: "Guardrails API check",
@@ -1524,6 +1701,7 @@ describe("AgentWorkspacePage", () => {
     },
     {
       tab: "evidence",
+      panelTestId: "main-evidence-panel",
       label: "Evidence",
       hook: mockUseGetWorkspaceRunEvidence,
       content: "Evidence API source",
@@ -1531,6 +1709,7 @@ describe("AgentWorkspacePage", () => {
     },
     {
       tab: "trace",
+      panelTestId: "main-trace-panel",
       label: "Trace",
       hook: mockUseGetWorkspaceRunTrace,
       content: "Trace API lane",
@@ -1538,6 +1717,7 @@ describe("AgentWorkspacePage", () => {
     },
     {
       tab: "memory",
+      panelTestId: "main-memory-panel",
       label: "Memory",
       hook: mockUseGetWorkspaceRunMemory,
       content: "memory_api_key",
@@ -1545,6 +1725,7 @@ describe("AgentWorkspacePage", () => {
     },
     {
       tab: "ops",
+      panelTestId: "main-ops-panel",
       label: "Ops",
       hook: mockUseGetWorkspaceRunOps,
       content: "Ops API eval",
@@ -1552,15 +1733,18 @@ describe("AgentWorkspacePage", () => {
     },
   ])(
     "requests and renders the $label main panel only after its workspace tab is active",
-    async ({ tab, label, hook, content, inactiveContent }) => {
+    async ({ tab, panelTestId, label, hook, content, inactiveContent }) => {
       render(<AgentWorkspacePage />);
 
       const mainPanel = await bindDefaultSessionToWorkspaceRun();
-      expect(screen.queryByText(content)).not.toBeInTheDocument();
+      expect(screen.queryByTestId(panelTestId)).not.toBeInTheDocument();
       fireEvent.click(within(mainPanel).getByRole("tab", { name: label }));
 
-      expect(await screen.findByText(content)).toBeInTheDocument();
-      expect(screen.queryByText(inactiveContent)).not.toBeInTheDocument();
+      const activePanel = await screen.findByTestId(panelTestId);
+      expect(within(activePanel).getByText(content)).toBeInTheDocument();
+      expect(
+        within(activePanel).queryByText(inactiveContent),
+      ).not.toBeInTheDocument();
       expect(hook).toHaveBeenCalledWith(
         expect.objectContaining({ runId: "run-created-1", activeTab: tab }),
         expect.objectContaining({ enabled: true, retry: false }),
@@ -1577,7 +1761,6 @@ describe("AgentWorkspacePage", () => {
         buildPanelQueryResult(
           params,
           options,
-          "evidence",
           {
             summary: {
               warehouse: "inspector warehouse",
@@ -1612,7 +1795,7 @@ describe("AgentWorkspacePage", () => {
       ) => ({
         data: undefined,
         isLoading: false,
-        error: isWorkspacePanelQueryEnabled(params, options, "guardrails")
+        error: isWorkspaceQueryEnabled(params, options)
           ? new Error("Inactive guardrails error must not render on evidence")
           : null,
         refetch: mockRefetchWorkspaceRunGuardrails,
@@ -2014,7 +2197,10 @@ describe("AgentWorkspacePage", () => {
 
       const mainPanel = await bindDefaultSessionToWorkspaceRun();
       fireEvent.click(within(mainPanel).getByRole("tab", { name: label }));
-      expect(await screen.findByText(content)).toBeInTheDocument();
+      const activePanel = await screen.findByTestId(
+        `main-${label.toLowerCase()}-panel`,
+      );
+      expect(within(activePanel).getByText(content)).toBeInTheDocument();
 
       mockRefetchWorkspaceRunDetail.mockClear();
       mockRefetchWorkspaceRunTopBar.mockClear();
@@ -2156,7 +2342,7 @@ describe("AgentWorkspacePage", () => {
     render(<AgentWorkspacePage />);
 
     await bindDefaultSessionToWorkspaceRun();
-    expect(screen.queryByText("Trace API lane")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("main-trace-panel")).not.toBeInTheDocument();
 
     fireEvent.click(
       screen.getByRole("button", {
@@ -2164,7 +2350,11 @@ describe("AgentWorkspacePage", () => {
       }),
     );
 
-    expect(await screen.findByText("Trace API lane")).toBeInTheDocument();
+    expect(
+      within(await screen.findByTestId("main-trace-panel")).getByText(
+        "Trace API lane",
+      ),
+    ).toBeInTheDocument();
     expect(mockUseGetWorkspaceRunTrace).toHaveBeenCalledWith(
       expect.objectContaining({
         runId: "run-created-1",
