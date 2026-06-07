@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import json
 from collections import Counter
@@ -9,7 +10,8 @@ from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any, Protocol
 from uuid import UUID, uuid4
 
-from fastapi import HTTPException, UploadFile, status
+from fastapi import BackgroundTasks, HTTPException, UploadFile, status
+from lfx.schema.schema import InputValueRequest
 from sqlalchemy import delete, func, or_
 from sqlmodel import col, select
 from sse_starlette.sse import EventSourceResponse
@@ -32,6 +34,7 @@ from langflow.services.database.models.workspace import (
     WorkspaceRunStage,
     WorkspaceToolChoice,
 )
+from langflow.services.deps import get_queue_service
 from langflow.services.workspace.attachments import WorkspaceAttachmentStorageAdapter
 from langflow.services.workspace.schemas import (
     WorkspaceApprovalRequestListResponse,
@@ -499,6 +502,12 @@ def map_transactions_to_workspace_events(events: list[WorkspaceRunEvent]) -> lis
         }
         for event in sorted(events, key=lambda item: (item.created_at, item.sequence, str(item.id)))
     ]
+
+
+async def _start_workspace_flow_build(**kwargs: Any) -> str:
+    from langflow.api.build import start_flow_build
+
+    return await start_flow_build(**kwargs)
 
 
 def _workspace_sse_payload(envelope: dict[str, Any]) -> dict[str, str]:
@@ -3386,6 +3395,377 @@ class WorkspaceRunService:
             "execution_continued": False,
         }
         return response
+
+    @staticmethod
+    async def stream_run_message_response(
+        session: AsyncSession,
+        current_user: User,
+        run_id: UUID,
+        payload: WorkspaceRunMessageCreate,
+    ) -> EventSourceResponse:
+        """Return an SSE response that executes a workspace run message through the playground pipeline."""
+        run = await WorkspaceRunService.verify_accessible_run_access(
+            session, current_user, run_id, require_run_ownership=True
+        )
+        if not run.session_id:
+            run.session_id = WorkspaceRunService._make_session_id(run.id)
+            session.add(run)
+            await session.commit()
+            await session.refresh(run)
+        return EventSourceResponse(
+            WorkspaceRunService.stream_run_message(
+                session=session,
+                current_user=current_user,
+                run=run,
+                payload=payload,
+            ),
+            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        )
+
+    @staticmethod
+    async def stream_run_message(
+        *,
+        session: AsyncSession,
+        current_user: User,
+        run: WorkspaceRun,
+        payload: WorkspaceRunMessageCreate,
+    ) -> AsyncIterator[dict[str, str]]:
+        """Persist the user message, execute the flow, and map build events to workspace SSE envelopes."""
+        message = WorkspaceRunService._build_workspace_message(
+            current_user=current_user,
+            run=run,
+            text=payload.text,
+            files=payload.files,
+            evidence_scope_id=payload.evidence_scope_id,
+            agent_name=payload.agent_name,
+        )
+        previous_status = run.status
+        now = datetime.now(timezone.utc)
+        run.status = WorkspaceRunStatus.RUNNING
+        run.updated_at = now
+        if run.started_at is None:
+            run.started_at = now
+        session.add(message)
+        session.add(run)
+        await session.flush()
+        status_event = await WorkspaceRunService._append_run_status_event(
+            session,
+            run=run,
+            previous_status=previous_status,
+            status=WorkspaceRunStatus.RUNNING,
+        )
+        message_event = WorkspaceRunEvent(
+            run_id=run.id,
+            sequence=await WorkspaceRunService._next_event_sequence(session, run.id),
+            event_type="message.created",
+            actor="user",
+            summary=f"User message accepted ({len(payload.text)} chars, {len(payload.files)} files)",
+            payload_json=WorkspaceRunService._build_message_created_event_payload(
+                message=message,
+                run=run,
+                payload=payload,
+            ),
+        )
+        session.add(message_event)
+        await session.commit()
+        await session.refresh(run)
+        await session.refresh(message)
+        await session.refresh(status_event)
+        await session.refresh(message_event)
+
+        yield _workspace_sse_payload(WorkspaceRunService._build_run_event_stream_envelope(status_event))
+        yield _workspace_sse_payload(
+            WorkspaceRunService._build_message_stream_envelope("message.created", run, message)
+        )
+
+        queue_service = get_queue_service()
+        job_id = await _start_workspace_flow_build(
+            flow_id=run.flow_id,
+            background_tasks=BackgroundTasks(),
+            inputs=InputValueRequest(input_value=payload.text, session=run.session_id, type="chat"),
+            data=None,
+            files=payload.files or None,
+            stop_component_id=None,
+            start_component_id=None,
+            log_builds=True,
+            current_user=current_user,
+            queue_service=queue_service,
+            flow_name=None,
+            source_flow_id=WorkspaceRunService._workspace_build_source_flow_id(run),
+        )
+        _, queue_event_manager, event_task, _ = queue_service.get_queue_data(job_id)
+        completed = False
+        failed = False
+        try:
+            async for envelope in WorkspaceRunService._workspace_envelopes_from_build_queue(
+                session=session,
+                run=run,
+                queue_service=queue_service,
+                job_id=job_id,
+            ):
+                if envelope["event"] == "workspace.error":
+                    failed = True
+                if envelope["event"] == "run.status.updated":
+                    envelope_payload = envelope.get("payload", {})
+                    status_payload = envelope_payload.get("payload", envelope_payload)
+                    status_value = status_payload.get("status") if isinstance(status_payload, dict) else None
+                    completed = completed or status_value == WorkspaceRunStatus.COMPLETED.value
+                    failed = failed or status_value == WorkspaceRunStatus.FAILED.value
+                yield _workspace_sse_payload(envelope)
+        except asyncio.CancelledError:
+            if event_task is not None:
+                event_task.cancel()
+            queue_event_manager.on_end(data={})
+            await WorkspaceRunService._mark_run_failed(
+                session,
+                run,
+                summary="Workspace run message stream aborted",
+                error_payload={"error": "Stream aborted"},
+            )
+            raise
+        except Exception as exc:  # noqa: BLE001
+            failed = True
+            error_event = await WorkspaceRunService._mark_run_failed(
+                session,
+                run,
+                summary="Workspace run message stream failed",
+                error_payload={"error": str(exc)},
+            )
+            yield _workspace_sse_payload(WorkspaceRunService._build_workspace_error_envelope(run, {"error": str(exc)}))
+            yield _workspace_sse_payload(WorkspaceRunService._build_run_event_stream_envelope(error_event))
+        finally:
+            if event_task is not None and not event_task.done():
+                event_task.cancel()
+
+        if not failed and not completed:
+            completion_event = await WorkspaceRunService._mark_run_completed(session, run)
+            yield _workspace_sse_payload(WorkspaceRunService._build_run_event_stream_envelope(completion_event))
+
+    @staticmethod
+    def _workspace_build_source_flow_id(run: WorkspaceRun) -> UUID | None:
+        metadata = run.metadata_json or {}
+        source_flow_id = metadata.get("source_flow_id") or metadata.get("sourceFlowId")
+        if not source_flow_id:
+            return None
+        try:
+            parsed_source_flow_id = UUID(str(source_flow_id))
+        except ValueError:
+            return None
+        return parsed_source_flow_id if parsed_source_flow_id != run.flow_id else None
+
+    @staticmethod
+    async def _workspace_envelopes_from_build_queue(
+        *,
+        session: AsyncSession,
+        run: WorkspaceRun,
+        queue_service: Any,
+        job_id: str,
+    ) -> AsyncIterator[dict[str, Any]]:
+        """Map raw build queue events into workspace stream envelopes."""
+        main_queue, _, event_task, _ = queue_service.get_queue_data(job_id)
+        while True:
+            _event_id, value, _put_time = await main_queue.get()
+            if value is None:
+                break
+            try:
+                raw_event = json.loads(value.decode("utf-8"))
+            except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+                yield WorkspaceRunService._build_workspace_error_envelope(
+                    run, {"error": f"Invalid build event: {exc!s}"}
+                )
+                continue
+            event_type = raw_event.get("event")
+            data = raw_event.get("data") if isinstance(raw_event.get("data"), dict) else {}
+            if event_type == "token":
+                yield WorkspaceRunService._build_message_delta_envelope(run, data)
+            elif event_type == "add_message":
+                async for envelope in WorkspaceRunService._build_message_envelopes_from_add_message(session, run, data):
+                    yield envelope
+            elif event_type == "remove_message":
+                yield WorkspaceRunService._build_message_removed_envelope(run, data)
+            elif event_type == "error":
+                error_event = await WorkspaceRunService._mark_run_failed(
+                    session,
+                    run,
+                    summary="Workspace run message build failed",
+                    error_payload=data,
+                )
+                yield WorkspaceRunService._build_workspace_error_envelope(run, data)
+                yield WorkspaceRunService._build_run_event_stream_envelope(error_event)
+            elif event_type in {"end", "build_end"}:
+                completion_event = await WorkspaceRunService._mark_run_completed(session, run)
+                yield WorkspaceRunService._build_run_event_stream_envelope(completion_event)
+                break
+            if event_task is not None and event_task.done() and main_queue.empty():
+                break
+
+    @staticmethod
+    async def _build_message_envelopes_from_add_message(
+        session: AsyncSession,
+        run: WorkspaceRun,
+        data: dict[str, Any],
+    ) -> AsyncIterator[dict[str, Any]]:
+        message = await WorkspaceRunService._message_from_build_event(session, run, data)
+        if message is None:
+            yield WorkspaceRunService._build_message_created_envelope_from_build_data(run, data)
+            return
+        yield WorkspaceRunService._build_message_stream_envelope("message.created", run, message)
+        actor = WorkspaceRunService._derive_message_actor(message.sender, message.sender_name)
+        properties = data.get("properties") if isinstance(data.get("properties"), dict) else {}
+        if actor == "assistant" and properties.get("state") in {None, "complete", "completed"}:
+            yield WorkspaceRunService._build_message_stream_envelope("message.completed", run, message)
+
+    @staticmethod
+    async def _message_from_build_event(
+        session: AsyncSession,
+        run: WorkspaceRun,
+        data: dict[str, Any],
+    ) -> MessageTable | None:
+        message_id = data.get("id") or data.get("message_id") or data.get("messageId")
+        if message_id:
+            try:
+                message = await session.get(MessageTable, UUID(str(message_id)))
+            except ValueError:
+                message = None
+            if message is not None and message.flow_id == run.flow_id and message.session_id == run.session_id:
+                return message
+        text = data.get("text")
+        sender = data.get("sender")
+        sender_name = data.get("sender_name") or data.get("senderName")
+        stmt = (
+            select(MessageTable)
+            .where(MessageTable.flow_id == run.flow_id)
+            .where(MessageTable.session_id == run.session_id)
+            .order_by(col(MessageTable.timestamp).desc(), col(MessageTable.id).desc())
+            .limit(10)
+        )
+        for message in (await session.exec(stmt)).all():
+            if isinstance(text, str) and message.text != text:
+                continue
+            if isinstance(sender, str) and message.sender != sender:
+                continue
+            if isinstance(sender_name, str) and message.sender_name != sender_name:
+                continue
+            return message
+        return None
+
+    @staticmethod
+    async def _append_run_status_event(
+        session: AsyncSession,
+        *,
+        run: WorkspaceRun,
+        previous_status: WorkspaceRunStatus,
+        status: WorkspaceRunStatus,
+        summary: str | None = None,
+        payload: dict[str, Any] | None = None,
+    ) -> WorkspaceRunEvent:
+        event = WorkspaceRunEvent(
+            run_id=run.id,
+            sequence=await WorkspaceRunService._next_event_sequence(session, run.id),
+            event_type="run.status.updated",
+            actor="system",
+            summary=summary or f"Run status changed from {previous_status.value} to {status.value}",
+            payload_json=redact_workspace_event_payload(
+                {"previous_status": previous_status.value, "status": status.value, **(payload or {})}
+            ),
+        )
+        session.add(event)
+        return event
+
+    @staticmethod
+    async def _mark_run_completed(session: AsyncSession, run: WorkspaceRun) -> WorkspaceRunEvent:
+        previous_status = run.status
+        run.status = WorkspaceRunStatus.COMPLETED
+        run.updated_at = datetime.now(timezone.utc)
+        run.completed_at = run.updated_at
+        session.add(run)
+        event = await WorkspaceRunService._append_run_status_event(
+            session,
+            run=run,
+            previous_status=previous_status,
+            status=WorkspaceRunStatus.COMPLETED,
+        )
+        await session.commit()
+        await session.refresh(run)
+        await session.refresh(event)
+        return event
+
+    @staticmethod
+    async def _mark_run_failed(
+        session: AsyncSession,
+        run: WorkspaceRun,
+        *,
+        summary: str,
+        error_payload: dict[str, Any],
+    ) -> WorkspaceRunEvent:
+        previous_status = run.status
+        run.status = WorkspaceRunStatus.FAILED
+        run.updated_at = datetime.now(timezone.utc)
+        run.failed_at = run.updated_at
+        session.add(run)
+        event = await WorkspaceRunService._append_run_status_event(
+            session,
+            run=run,
+            previous_status=previous_status,
+            status=WorkspaceRunStatus.FAILED,
+            summary=summary,
+            payload={"error": error_payload},
+        )
+        await session.commit()
+        await session.refresh(run)
+        await session.refresh(event)
+        return event
+
+    @staticmethod
+    def _build_message_stream_envelope(event: str, run: WorkspaceRun, message: MessageTable) -> dict[str, Any]:
+        return {
+            "event": event,
+            "run_id": str(run.id),
+            "timestamp": _utc_isoformat(message.timestamp),
+            "payload": WorkspaceRunService._build_message_read(message).model_dump(mode="json", by_alias=True),
+        }
+
+    @staticmethod
+    def _build_message_created_envelope_from_build_data(run: WorkspaceRun, data: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "event": "message.created",
+            "run_id": str(run.id),
+            "timestamp": _utc_isoformat(),
+            "payload": WorkspaceRunService._sanitize_public_metadata(redact_workspace_event_payload(data)),
+        }
+
+    @staticmethod
+    def _build_message_delta_envelope(run: WorkspaceRun, data: dict[str, Any]) -> dict[str, Any]:
+        chunk = data.get("chunk")
+        if chunk is None:
+            chunk = data.get("token") or data.get("text") or ""
+        return {
+            "event": "message.delta",
+            "run_id": str(run.id),
+            "timestamp": _utc_isoformat(),
+            "payload": {
+                "delta": str(chunk),
+                "message_id": str(data.get("id") or data.get("message_id") or data.get("messageId") or ""),
+            },
+        }
+
+    @staticmethod
+    def _build_message_removed_envelope(run: WorkspaceRun, data: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "event": "message.removed",
+            "run_id": str(run.id),
+            "timestamp": _utc_isoformat(),
+            "payload": WorkspaceRunService._sanitize_public_metadata(redact_workspace_event_payload(data)),
+        }
+
+    @staticmethod
+    def _build_workspace_error_envelope(run: WorkspaceRun, data: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "event": "workspace.error",
+            "run_id": str(run.id),
+            "timestamp": _utc_isoformat(),
+            "payload": WorkspaceRunService._sanitize_public_metadata(redact_workspace_event_payload(data)),
+        }
 
     @staticmethod
     async def attach_run_file(
