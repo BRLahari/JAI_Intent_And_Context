@@ -1,5 +1,8 @@
 """Operation specification model for the Microsoft connector registry."""
 
+import re
+from typing import Self
+
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from lfx.components.microsoft._shared.api_family import ApiFamily, ServiceName
@@ -14,6 +17,7 @@ class OperationSpec(BaseModel):
 
     operation: str
     application: str
+    display_name: str
     service: ServiceName
     api_family: ApiFamily
     risk_level: RiskLevel
@@ -26,8 +30,11 @@ class OperationSpec(BaseModel):
     response_fields: tuple[str, ...] = Field(default_factory=tuple)
 
     @model_validator(mode="after")
-    def validate_risk_policy(self) -> "OperationSpec":
-        """Require explicit confirmation for high-risk operations."""
+    def validate_risk_policy(self) -> Self:
+        """Require explicit confirmation for high-risk operations and stable metadata."""
+        if re.fullmatch(r"[a-z][a-z0-9]*(?:_[a-z0-9]+)*", self.application) is None:
+            msg = "application must be a snake_case machine value"
+            raise ValueError(msg)
         if not self.required_scopes:
             msg = "Microsoft operations must declare at least one required scope"
             raise ValueError(msg)

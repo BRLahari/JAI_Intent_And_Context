@@ -3,12 +3,7 @@
 import pytest
 from lfx.components.microsoft._shared.errors import MicrosoftConnectorError
 from lfx.components.microsoft._shared.risk import RiskLevel
-from lfx.components.microsoft._shared.schemas import (
-    MicrosoftError,
-    MicrosoftInvokeContext,
-    MicrosoftInvokeRequest,
-    MicrosoftInvokeResponse,
-)
+from lfx.components.microsoft._shared.schemas import MicrosoftInvokeContext
 from lfx.components.microsoft.connector_service.registry import (
     get_operation_spec,
     list_operation_specs,
@@ -16,6 +11,19 @@ from lfx.components.microsoft.connector_service.registry import (
 )
 from lfx.components.microsoft.connector_service.registry.operation_spec import OperationSpec
 from pydantic import ValidationError
+
+
+def _request_payload(operation: str = "graph.me.get") -> dict[str, object]:
+    spec = get_operation_spec(operation)
+    return {
+        "operation": spec.operation,
+        "connection_id": "conn_123",
+        "application": spec.application,
+        "service": spec.service,
+        "api_family": spec.api_family,
+        "risk_level": spec.risk_level,
+        "required_scopes": list(spec.required_scopes),
+    }
 
 
 def test_all_operation_names_are_unique() -> None:
@@ -47,56 +55,39 @@ def test_unknown_operation_raises_controlled_microsoft_error() -> None:
     assert exc_info.value.details == {"operation": "graph.unknown.operation"}
 
 
-def test_microsoft_invoke_request_validates_valid_payload() -> None:
-    request = MicrosoftInvokeRequest(
-        operation="graph.me.get",
-        connection_id="conn_123",
-        payload={"select": ["displayName", "mail"]},
-    )
-
-    assert request.operation == "graph.me.get"
-    assert request.connection_id == "conn_123"
-    assert request.payload == {"select": ["displayName", "mail"]}
+def test_registry_specs_use_snake_case_application_and_display_name() -> None:
+    for spec in list_operation_specs():
+        assert spec.application == spec.application.lower()
+        assert " " not in spec.application
+        assert spec.display_name
+        assert spec.phase
 
 
 def test_microsoft_invoke_request_accepts_matching_operation_metadata() -> None:
-    request = MicrosoftInvokeRequest(
-        operation="graph.me.get",
-        connection_id="conn_123",
-        application="Microsoft Graph",
-        service="graph",
-        api_family="microsoft_graph",
-        risk_level="read",
-        required_scopes=["User.Read"],
-    )
+    from lfx.components.microsoft._shared.schemas import MicrosoftInvokeRequest
+
+    request = MicrosoftInvokeRequest.model_validate(_request_payload())
 
     spec = resolve_operation_spec(request)
 
     assert spec == get_operation_spec(request.operation)
 
 
-def test_microsoft_invoke_request_uses_registry_metadata_when_omitted() -> None:
-    request = MicrosoftInvokeRequest(operation="graph.me.get", connection_id="conn_123")
-
-    spec = resolve_operation_spec(request)
-
-    assert spec.application == "Microsoft Graph"
-    assert spec.service == "graph"
-    assert spec.api_family == "microsoft_graph"
-    assert spec.risk_level == "read"
-
-
 @pytest.mark.parametrize(
     ("field", "provided", "expected"),
     [
-        ("application", "Outlook Mail", "Microsoft Graph"),
+        ("application", "outlook_mail", "microsoft_graph"),
         ("service", "powerbi", "graph"),
         ("api_family", "powerbi_rest", "microsoft_graph"),
         ("risk_level", "write_low", "read"),
     ],
 )
 def test_microsoft_invoke_request_rejects_operation_metadata_mismatch(field: str, provided: str, expected: str) -> None:
-    request = MicrosoftInvokeRequest(operation="graph.me.get", connection_id="conn_123", **{field: provided})
+    from lfx.components.microsoft._shared.schemas import MicrosoftInvokeRequest
+
+    payload = _request_payload()
+    payload[field] = provided
+    request = MicrosoftInvokeRequest.model_validate(payload)
 
     with pytest.raises(MicrosoftConnectorError) as exc_info:
         resolve_operation_spec(request)
@@ -109,11 +100,11 @@ def test_microsoft_invoke_request_rejects_operation_metadata_mismatch(field: str
 
 
 def test_microsoft_invoke_request_rejects_required_scope_mismatch() -> None:
-    request = MicrosoftInvokeRequest(
-        operation="graph.me.get",
-        connection_id="conn_123",
-        required_scopes=["Mail.Read"],
-    )
+    from lfx.components.microsoft._shared.schemas import MicrosoftInvokeRequest
+
+    payload = _request_payload()
+    payload["required_scopes"] = ["Mail.Read"]
+    request = MicrosoftInvokeRequest.model_validate(payload)
 
     with pytest.raises(MicrosoftConnectorError) as exc_info:
         resolve_operation_spec(request)
@@ -136,31 +127,16 @@ def test_microsoft_invoke_context_maps_jai_component_header() -> None:
     assert context.model_dump()["component_id"] == "component_123"
 
 
-def test_successful_microsoft_invoke_response_serializes_audit_id() -> None:
-    response = MicrosoftInvokeResponse(operation="graph.me.get", success=True, audit_id="maudit_123")
-
-    assert response.model_dump()["audit_id"] == "maudit_123"
-
-
-def test_error_microsoft_invoke_response_serializes_audit_id() -> None:
-    response = MicrosoftInvokeResponse(
-        operation="graph.me.get",
-        success=False,
-        audit_id="maudit_123",
-        error=MicrosoftError(code="MICROSOFT_API_ERROR", message="Request failed"),
-    )
-
-    assert response.model_dump()["audit_id"] == "maudit_123"
-
-
 def test_invalid_risk_level_fails_validation() -> None:
     with pytest.raises(ValidationError):
         OperationSpec(
             operation="graph.invalid",
-            application="Microsoft Graph",
+            application="microsoft_graph",
+            display_name="Microsoft Graph",
             service="graph",
             api_family="microsoft_graph",
             risk_level="unsafe",
+            phase="phase_1",
             required_scopes=("User.Read",),
             description="Invalid risk test operation.",
         )

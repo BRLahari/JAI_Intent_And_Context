@@ -70,7 +70,7 @@ def require_confirmation_response(
     """Normalize a response or raise when the operation requires confirmation."""
     envelope = MicrosoftInvokeResponse.model_validate(response)
     error_code = str(envelope.error.code) if envelope.error is not None else None
-    if error_code == CONFIRMATION_REQUIRED or (envelope.confirmation is not None and not envelope.success):
+    if error_code == CONFIRMATION_REQUIRED or (envelope.confirmation is not None and not envelope.ok):
         error = envelope.error
         raise ConnectorConfirmationRequired(
             error.message if error is not None else "Microsoft connector operation requires confirmation.",
@@ -157,7 +157,7 @@ class MicrosoftConnectorClient:
         ).to_invoke_request()
         payload = await self._request("POST", "/invoke", json=invoke_request.model_dump(mode="json"))
         response = self._validate_response(MicrosoftInvokeResponse, payload)
-        if not response.success:
+        if not response.ok:
             self._raise_envelope_error(response)
         return response
 

@@ -9,7 +9,6 @@ from typing import TYPE_CHECKING, Any
 
 from pydantic import ValidationError
 
-from lfx.components.microsoft._shared.api_family import ServiceName
 from lfx.components.microsoft._shared.confirmation import ConfirmationStatus
 from lfx.components.microsoft._shared.errors import (
     CONFIRMATION_EXPIRED,
@@ -41,7 +40,7 @@ from lfx.components.microsoft.connector_service.adapters.mock import MockMicroso
 from lfx.components.microsoft.connector_service.registry import list_operation_specs, resolve_operation_spec
 
 if TYPE_CHECKING:
-    from lfx.components.microsoft._shared.api_family import ApiFamily
+    from lfx.components.microsoft._shared.api_family import ApiFamily, ServiceName
     from lfx.components.microsoft._shared.risk import RiskLevel
     from lfx.components.microsoft.connector_service.registry.operation_spec import OperationSpec
 
@@ -90,7 +89,6 @@ class MockMicrosoftConnectorClient:
         scopes = sorted({scope for spec in self._operation_specs.values() for scope in spec.required_scopes})
         return MicrosoftConnectionStatusResponse(
             connection_id=self.connection_id,
-            service=ServiceName.GRAPH,
             status=ConnectionStatus.ACTIVE,
             tenant_id=_MOCK_TENANT_ID,
             granted_scopes=scopes,
@@ -151,9 +149,13 @@ class MockMicrosoftConnectorClient:
             audit = self._record_audit(spec, invoke_request, request_hash, status="success", response_status=200)
             return MicrosoftInvokeResponse(
                 operation=invoke_request.operation,
-                success=True,
+                ok=True,
+                service=spec.service,
+                application=spec.application,
+                api_family=spec.api_family,
+                risk_level=spec.risk_level,
                 audit_id=audit.audit_id,
-                result=dict(result),
+                data=dict(result),
                 metadata={"mock": True},
             )
         except MicrosoftConnectorError as exc:
@@ -384,6 +386,7 @@ def _operation_metadata(spec: OperationSpec) -> MicrosoftOperationMetadata:
     return MicrosoftOperationMetadata(
         operation=spec.operation,
         application=spec.application,
+        display_name=spec.display_name,
         service=spec.service,
         api_family=spec.api_family,
         risk_level=spec.risk_level,
@@ -430,7 +433,8 @@ def _confirmation_required_response(
         )
     return MicrosoftInvokeResponse(
         operation=operation,
-        success=False,
+        ok=False,
+        requires_confirmation=True,
         error=MicrosoftError(
             code=CONFIRMATION_REQUIRED,
             message="Microsoft operation requires confirmation.",
@@ -444,7 +448,7 @@ def _confirmation_required_response(
 def _error_response(operation: str, exc: MicrosoftConnectorError) -> MicrosoftInvokeResponse:
     return MicrosoftInvokeResponse(
         operation=operation,
-        success=False,
+        ok=False,
         error=MicrosoftError(code=exc.code, message=exc.message, details=exc.details),
         metadata={"mock": True},
     )
