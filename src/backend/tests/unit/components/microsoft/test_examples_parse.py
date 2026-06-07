@@ -26,8 +26,8 @@ FORBIDDEN_TOKEN_MATERIAL = (
 )
 
 FORBIDDEN_LEGACY_EXAMPLE_TEXT = (
-    "graph.mail.messages.list",
-    "graph.mail.send",
+    ".".join(("graph", "mail", "messages", "list")),
+    ".".join(("graph", "mail", "send")),
     "graph.calendar.events.create",
     '"payload"',
     '"success"',

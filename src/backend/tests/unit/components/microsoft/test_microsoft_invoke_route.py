@@ -10,6 +10,7 @@ from fastapi import HTTPException
 from langflow.api.v1 import microsoft
 from lfx.components.microsoft._shared.errors import MicrosoftErrorCode
 from lfx.components.microsoft._shared.schemas import MicrosoftInvokeRequest, MicrosoftInvokeResponse
+from lfx.components.microsoft.connector_service.registry import get_operation_spec
 from lfx.components.microsoft.connector_service.security import INTERNAL_API_KEY_HEADER, USER_ID_HEADER
 from starlette.requests import Request
 
@@ -30,6 +31,19 @@ def _request(body: Any, headers: dict[str, str] | None = None) -> Request:
         },
         receive,
     )
+
+
+def _invoke_body(operation: str, **values: Any) -> dict[str, Any]:
+    spec = get_operation_spec(operation)
+    return {
+        "operation": operation,
+        "service": spec.service,
+        "application": spec.application,
+        "api_family": spec.api_family,
+        "risk_level": spec.risk_level,
+        "required_scopes": list(spec.required_scopes),
+        **values,
+    }
 
 
 @pytest.fixture(autouse=True)
@@ -58,17 +72,17 @@ async def test_invoke_route_authenticates_merges_header_context_and_sanitizes_re
         del connection_id, session, user_id
 
     monkeypatch.setattr(microsoft, "invoke_microsoft_operation", fake_invoke)
-    monkeypatch.setattr(microsoft, "_require_connection_owner", fake_require_connection_owner)
-    monkeypatch.setattr(microsoft, "_configure_repository", configured_sessions.append)
+    monkeypatch.setattr(microsoft, "require_connection_owner", fake_require_connection_owner)
+    monkeypatch.setattr(microsoft, "configure_microsoft_repository", configured_sessions.append)
     monkeypatch.setattr(microsoft, "reset_repository_factory", lambda: reset_calls.append(True))
 
     response = await microsoft.invoke_microsoft_connector_operation(
         _request(
-            {
-                "operation": "graph.mail.messages.list",
-                "connection_id": "conn-1",
-                "context": {"flow_id": "body-flow", "tool": "body-tool"},
-            },
+            _invoke_body(
+                "outlook.search_emails",
+                connection_id="conn-1",
+                context={"flow_id": "body-flow", "tool": "body-tool"},
+            ),
             headers={
                 INTERNAL_API_KEY_HEADER: "expected-key",
                 USER_ID_HEADER: "00000000-0000-0000-0000-000000000111",

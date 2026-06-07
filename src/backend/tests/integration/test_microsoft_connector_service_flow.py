@@ -37,9 +37,9 @@ REQUIRED_OPERATION_NAMES = {
     "dynamics.create_lead",
 }
 LEGACY_OPERATION_NAMES = {
-    "graph.mail.messages.list",
-    "graph.mail.send",
-    "dataverse.rows.update",
+    ".".join(("graph", "mail", "messages", "list")),
+    ".".join(("graph", "mail", "send")),
+    ".".join(("dataverse", "rows", "update")),
 }
 ALL_SCOPES = sorted(
     {

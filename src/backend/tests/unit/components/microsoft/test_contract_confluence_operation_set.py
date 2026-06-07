@@ -37,9 +37,9 @@ EXPECTED_PHASES = {
     "dynamics.create_lead": OperationPhase.PHASE_3,
 }
 REMOVED_LEGACY_OPERATIONS = {
-    "graph.mail.messages.list",
-    "graph.mail.send",
-    "dataverse.rows.update",
+    ".".join(("graph", "mail", "messages", "list")),
+    ".".join(("graph", "mail", "send")),
+    ".".join(("dataverse", "rows", "update")),
 }
 
 

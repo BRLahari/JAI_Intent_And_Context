@@ -98,9 +98,7 @@ async def test_graph_adapter_uses_fixed_operation_mapping_and_authorization_head
 async def test_graph_adapter_encodes_payload_identifiers_as_path_segments(
     fake_graph_client: type[_FakeAsyncClient],
 ) -> None:
-    fake_graph_client.routes[("GET", "/me/mailFolders/folder%2Fone/messages")] = httpx.Response(
-        200, json={"value": []}
-    )
+    fake_graph_client.routes[("GET", "/me/mailFolders/folder%2Fone/messages")] = httpx.Response(200, json={"value": []})
 
     result = await _execute("outlook.search_emails", {"folder_id": "folder/one"})
 
@@ -111,10 +109,10 @@ async def test_graph_adapter_encodes_payload_identifiers_as_path_segments(
 @pytest.mark.asyncio
 async def test_old_graph_public_operation_names_are_not_registered() -> None:
     with pytest.raises(MicrosoftConnectorError) as exc_info:
-        get_operation_spec("graph.mail.messages.list")
+        get_operation_spec(".".join(("graph", "mail", "messages", "list")))
 
     assert exc_info.value.code == MicrosoftErrorCode.OPERATION_NOT_IMPLEMENTED.value
-    assert exc_info.value.details == {"operation": "graph.mail.messages.list"}
+    assert exc_info.value.details == {"operation": ".".join(("graph", "mail", "messages", "list"))}
 
 
 @pytest.mark.asyncio

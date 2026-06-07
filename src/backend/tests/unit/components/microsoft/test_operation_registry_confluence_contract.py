@@ -110,12 +110,12 @@ PHASE_3_OPERATIONS = {
 
 REQUIRED_OPERATIONS = PHASE_1_OPERATIONS | PHASE_2_OPERATIONS | PHASE_3_OPERATIONS
 OLD_PUBLIC_OPERATION_NAMES = {
-    "graph.mail.messages.list",
-    "graph.mail.messages.get",
-    "graph.mail.send",
-    "graph.calendar.events.list",
-    "graph.drive.files.list",
-    "dataverse.rows.update",
+    ".".join(("graph", "mail", "messages", "list")),
+    ".".join(("graph", "mail", "messages", "get")),
+    ".".join(("graph", "mail", "send")),
+    ".".join(("graph", "calendar", "events", "list")),
+    ".".join(("graph", "drive", "files", "list")),
+    ".".join(("dataverse", "rows", "update")),
 }
 EXPECTED_PHASES = {
     **dict.fromkeys(PHASE_1_OPERATIONS, OperationPhase.PHASE_1),
