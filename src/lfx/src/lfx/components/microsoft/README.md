@@ -2,6 +2,16 @@
 
 This package contains the Microsoft connector component surface, the shared connector client, and the backend-owned connector service used by Microsoft application tools.
 
+## Frontend Microsoft Bundle
+
+- Frontend Bundles now include a Microsoft collection.
+- Microsoft is the only UI entry point for all Microsoft application components.
+- Future Outlook, Calendar, SharePoint, Teams, Excel, To Do, OneDrive, Planner, OneNote, Bookings, Power BI, Fabric, Dataverse, and Dynamics components must appear under the Microsoft bundle.
+- Do not create new top-level frontend bundles for Outlook, OneDrive, Power BI, Fabric, Dataverse, or other Microsoft apps.
+- Application component code must live under `src/lfx/src/lfx/components/microsoft/<application>/`.
+- The current `MicrosoftConnectorServiceInfo` placeholder only makes the bundle visible and exposes development rules.
+- Real application components still need to be implemented later by their owning teams inside their application folders.
+
 ## Contract facts
 
 - **Route base:** `/api/v1/microsoft`
