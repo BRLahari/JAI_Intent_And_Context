@@ -183,7 +183,7 @@ async def microsoft_connector_health() -> dict[str, str]:
 @router.get("/operations", response_model=MicrosoftOperationsResponse)
 async def list_microsoft_operations(
     request: Request,
-    application: Annotated[str | None, Query(min_length=1)] = None,
+    application: Annotated[str | None, Query(min_length=1, pattern=r"^[a-z][a-z0-9]*(?:_[a-z0-9]+)*$")] = None,
     service: ServiceName | None = None,
     api_family: ApiFamily | None = None,
     risk_level: RiskLevel | None = None,
@@ -192,7 +192,7 @@ async def list_microsoft_operations(
     """Return stable registry metadata to authenticated internal connector clients."""
     verify_internal_api_key(request)
     operations = [
-        MicrosoftOperationMetadata.model_validate(spec.model_dump())
+        spec.to_metadata()
         for spec in list_operation_specs()
         if _matches_operation_filters(
             spec,

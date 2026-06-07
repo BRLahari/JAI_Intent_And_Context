@@ -8,6 +8,14 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from lfx.components.microsoft._shared.api_family import ApiFamily, ServiceName
 from lfx.components.microsoft._shared.operation_phase import OperationPhase
 from lfx.components.microsoft._shared.risk import RiskLevel
+from lfx.components.microsoft._shared.schemas import MicrosoftOperationMetadata
+
+_SECRET_FIELD_NAMES = frozenset({"client_secret", "access_token", "refresh_token", "connector_api_key"})
+
+
+def _contains_secret_field(fields: tuple[str, ...]) -> bool:
+    """Return whether public field metadata contains secret-bearing field names."""
+    return any(field in _SECRET_FIELD_NAMES for field in fields)
 
 
 class OperationSpec(BaseModel):
@@ -41,4 +49,11 @@ class OperationSpec(BaseModel):
         if self.risk_level in {RiskLevel.WRITE_HIGH, RiskLevel.DESTRUCTIVE} and not self.requires_confirmation:
             msg = "write_high and destructive Microsoft operations must require confirmation"
             raise ValueError(msg)
+        if _contains_secret_field(self.request_fields) or _contains_secret_field(self.response_fields):
+            msg = "Microsoft operation metadata must not expose secret fields"
+            raise ValueError(msg)
         return self
+
+    def to_metadata(self) -> MicrosoftOperationMetadata:
+        """Return the public, application-level metadata contract for this operation."""
+        return MicrosoftOperationMetadata.model_validate(self.model_dump())

@@ -231,8 +231,11 @@ class MicrosoftAuditRecordRead(MicrosoftContractModel):
     metadata: dict[str, Any] = Field(default_factory=dict)
 
 
+_SECRET_OPERATION_METADATA_FIELDS = frozenset({"client_secret", "access_token", "refresh_token", "connector_api_key"})
+
+
 class MicrosoftOperationMetadata(MicrosoftContractModel):
-    """Public metadata for a registered Microsoft connector operation."""
+    """Public application-level metadata for a registered Microsoft connector operation."""
 
     operation: str
     application: str
@@ -249,9 +252,13 @@ class MicrosoftOperationMetadata(MicrosoftContractModel):
     response_fields: list[str] = Field(default_factory=list)
 
     @model_validator(mode="after")
-    def validate_application_machine_value(self) -> Self:
-        """Require the application identifier to be a snake_case machine value."""
+    def validate_application_metadata(self) -> Self:
+        """Require stable public application metadata and forbid secret field names."""
         if re.fullmatch(r"[a-z][a-z0-9]*(?:_[a-z0-9]+)*", self.application) is None:
             msg = "application must be a snake_case machine value"
+            raise ValueError(msg)
+        metadata_fields = {*self.request_fields, *self.response_fields}
+        if metadata_fields & _SECRET_OPERATION_METADATA_FIELDS:
+            msg = "Microsoft operation metadata must not expose secret fields"
             raise ValueError(msg)
         return self
