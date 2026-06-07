@@ -66,7 +66,7 @@ async def _execute(operation: str, payload: dict[str, object] | None = None) -> 
             api_family=spec.api_family,
             risk_level=spec.risk_level,
             required_scopes=list(spec.required_scopes),
-            payload=payload or {},
+            body=payload or {},
         ),
         access_token=_ACCESS_TOKEN,
     )
@@ -109,10 +109,10 @@ async def test_graph_adapter_encodes_payload_identifiers_as_path_segments(
 @pytest.mark.asyncio
 async def test_old_graph_public_operation_names_are_not_registered() -> None:
     with pytest.raises(MicrosoftConnectorError) as exc_info:
-        get_operation_spec(".".join(("graph", "mail", "messages", "list")))
+        get_operation_spec("graph.mail.messages.list")
 
     assert exc_info.value.code == MicrosoftErrorCode.OPERATION_NOT_IMPLEMENTED.value
-    assert exc_info.value.details == {"operation": ".".join(("graph", "mail", "messages", "list"))}
+    assert exc_info.value.details == {"operation": "graph.mail.messages.list"}
 
 
 @pytest.mark.asyncio

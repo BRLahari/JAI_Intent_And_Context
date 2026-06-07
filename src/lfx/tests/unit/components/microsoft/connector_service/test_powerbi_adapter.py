@@ -8,6 +8,7 @@ import httpx
 import pytest
 from lfx.components.microsoft._shared.api_family import ApiFamily, ServiceName
 from lfx.components.microsoft._shared.errors import MicrosoftErrorCode
+from lfx.components.microsoft._shared.operation_phase import OperationPhase
 from lfx.components.microsoft._shared.risk import RiskLevel
 from lfx.components.microsoft._shared.schemas import MicrosoftInvokeRequest
 from lfx.components.microsoft.connector_service.adapters.base import MicrosoftAdapterError, RateLimitError
@@ -66,9 +67,19 @@ def fake_powerbi_client(monkeypatch: pytest.MonkeyPatch) -> type[_FakeAsyncClien
 
 
 async def _execute(operation: str, payload: dict[str, object] | None = None) -> dict[str, object]:
+    spec = get_operation_spec(operation)
     return await PowerBIAdapter().execute(
-        get_operation_spec(operation),
-        MicrosoftInvokeRequest(operation=operation, connection_id="conn-1", payload=payload or {}),
+        spec,
+        MicrosoftInvokeRequest(
+            connection_id="conn-1",
+            service=spec.service,
+            application=spec.application,
+            operation=operation,
+            api_family=spec.api_family,
+            risk_level=spec.risk_level,
+            required_scopes=list(spec.required_scopes),
+            body=payload or {},
+        ),
         access_token=_ACCESS_TOKEN,
     )
 
@@ -80,7 +91,7 @@ async def test_powerbi_adapter_uses_fixed_operation_mapping_and_authorization_he
     fake_powerbi_client.routes[("GET", "/groups")] = httpx.Response(200, json={"value": [{"id": "workspace-1"}]})
 
     result = await _execute(
-        "powerbi.workspaces.list",
+        "powerbi.list_workspaces",
         {"url": "https://evil.example/groups", "path": "/reports", "endpoint": "/groups"},
     )
 
@@ -102,7 +113,7 @@ async def test_powerbi_adapter_encodes_payload_identifiers_as_path_segments(
 ) -> None:
     fake_powerbi_client.routes[("GET", "/groups/workspace%2Fone/reports")] = httpx.Response(200, json={"value": []})
 
-    result = await _execute("powerbi.reports.list", {"workspace_id": "workspace/one"})
+    result = await _execute("powerbi.list_reports", {"workspace_id": "workspace/one"})
 
     assert result == {"reports": []}
     assert fake_powerbi_client.calls[0]["url"] == "https://api.powerbi.com/v1.0/myorg/groups/workspace%2Fone/reports"
@@ -114,14 +125,24 @@ async def test_powerbi_adapter_unmapped_operation_is_not_implemented() -> None:
         await PowerBIAdapter().execute(
             OperationSpec(
                 operation="powerbi.dashboard.tiles.list",
-                application="Power BI",
+                application="power_bi",
+                display_name="Power BI",
                 service=ServiceName.POWERBI,
                 api_family=ApiFamily.POWERBI_REST,
                 risk_level=RiskLevel.READ,
+                phase=OperationPhase.PHASE_3,
                 required_scopes=("Workspace.Read.All",),
                 description="Unmapped test operation.",
             ),
-            MicrosoftInvokeRequest(operation="powerbi.dashboard.tiles.list", connection_id="conn-1", payload={}),
+            MicrosoftInvokeRequest(
+                connection_id="conn-1",
+                service=ServiceName.POWERBI,
+                application="power_bi",
+                operation="powerbi.dashboard.tiles.list",
+                api_family=ApiFamily.POWERBI_REST,
+                risk_level=RiskLevel.READ,
+                required_scopes=["Workspace.Read.All"],
+            ),
             access_token=_ACCESS_TOKEN,
         )
 
@@ -138,10 +159,10 @@ async def test_powerbi_adapter_maps_429_to_rate_limit_error_without_token_leak(
     )
 
     with pytest.raises(RateLimitError) as exc_info:
-        await _execute("powerbi.workspaces.list")
+        await _execute("powerbi.list_workspaces")
 
     assert exc_info.value.code == MicrosoftErrorCode.RATE_LIMITED.value
-    assert exc_info.value.details == {"operation": "powerbi.workspaces.list", "status_code": 429, "request_id": "req-1"}
+    assert exc_info.value.details == {"operation": "powerbi.list_workspaces", "status_code": 429, "request_id": "req-1"}
     assert _ACCESS_TOKEN not in str(exc_info.value.to_dict())
 
 
@@ -154,7 +175,7 @@ async def test_powerbi_adapter_sends_refresh_body_from_allowed_fields_only(
     )
 
     result = await _execute(
-        "powerbi.datasets.refresh",
+        "powerbi.refresh_dataset",
         {"workspace_id": "workspace-1", "dataset_id": "dataset-1", "notify_option": "MailOnFailure", "url": "x"},
     )
 

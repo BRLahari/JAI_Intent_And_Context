@@ -71,7 +71,7 @@ async def _execute(operation: str, payload: dict[str, object] | None = None) -> 
             api_family=spec.api_family,
             risk_level=spec.risk_level,
             required_scopes=list(spec.required_scopes),
-            payload=payload or {},
+            body=payload or {},
         ),
         access_token=_ACCESS_TOKEN,
     )
