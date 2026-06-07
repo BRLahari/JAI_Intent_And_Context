@@ -57,8 +57,13 @@ export const usePostWorkspaceRunCancel: useMutationFunctionType<
         | WorkspaceRunCancelRequest
         | undefined;
 
+      // The cancel hook owns invalidating all run-scoped chrome/detail caches
+      // so future callers stay consistent without page-local cache wiring.
       queryClient.invalidateQueries({
         queryKey: ["useGetWorkspaceRunDetail", cancelVariables?.runId],
+      });
+      queryClient.invalidateQueries({
+        queryKey: ["useGetWorkspaceRunTopBar", cancelVariables?.runId],
       });
       queryClient.invalidateQueries({
         queryKey: ["useGetSharedWorkspaceSessions"],

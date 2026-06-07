@@ -2551,17 +2551,6 @@ export default function AgentWorkspacePage() {
         );
 
         await refreshSelectedRunAndSharedSessions();
-        await Promise.allSettled([
-          queryClient.invalidateQueries({
-            queryKey: ["useGetWorkspaceRunDetail", selectedRunId],
-          }),
-          queryClient.invalidateQueries({
-            queryKey: ["useGetWorkspaceRunTopBar", selectedRunId],
-          }),
-          queryClient.invalidateQueries({
-            queryKey: ["useGetSharedWorkspaceSessions"],
-          }),
-        ]);
       })
       .catch((error) => {
         void refreshSelectedRunAndSharedSessions().finally(() => {
@@ -2585,7 +2574,6 @@ export default function AgentWorkspacePage() {
   }, [
     cancelWorkspaceRun,
     isCancelingWorkspaceRun,
-    queryClient,
     refreshSelectedRunAndSharedSessions,
     selectedRunId,
     selectedWorkspaceRun,
