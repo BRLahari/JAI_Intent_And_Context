@@ -1,4 +1,10 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 
@@ -14,7 +20,7 @@ import {
   reduceWorkspaceRunEvent,
 } from "../hooks/workspaceRunEventsReducer";
 import { workspaceDarkTheme } from "../theme";
-import type { AgentWorkspaceRun, WorkspaceTab } from "../types";
+import type { AgentWorkspaceRun, TraceTab, WorkspaceTab } from "../types";
 
 const mockUploadWorkspaceRunAttachment = jest.fn();
 const mockUseGetWorkspaceEvidenceScopes = jest.fn();
@@ -150,6 +156,9 @@ function StreamingRunMainPanelHarness() {
 
 function SynchronizedWorkspaceHarness() {
   const [activeTab, setActiveTab] = useState<WorkspaceTab>("overview");
+  const [traceConsoleTab, setTraceConsoleTab] = useState<TraceTab>("timeline");
+  const [traceCollapsed, setTraceCollapsed] = useState(false);
+  const [traceHeight, setTraceHeight] = useState(260);
 
   return (
     <div>
@@ -160,6 +169,12 @@ function SynchronizedWorkspaceHarness() {
           run={MOCK_AGENT_WORKSPACE_RUN}
           theme={workspaceDarkTheme}
           messages={RUN_MESSAGES}
+          traceConsoleTab={traceConsoleTab}
+          onTraceConsoleTabChange={setTraceConsoleTab}
+          traceCollapsed={traceCollapsed}
+          onTraceCollapsedChange={setTraceCollapsed}
+          traceHeight={traceHeight}
+          onTraceHeightChange={setTraceHeight}
         />
       </section>
       <section aria-label="Inspector panel">
@@ -463,6 +478,149 @@ describe("Agent workspace header and tabs", () => {
       inspector.getByText(INSPECTOR_CONTENT_BY_TAB.evidence),
     ).toBeInTheDocument();
     expect(main.queryByText(CONVERSATION_USER_PROMPT)).not.toBeInTheDocument();
+  });
+
+  it("clicking a bottom console tab only changes bottom console content", async () => {
+    const user = userEvent.setup();
+    render(<SynchronizedWorkspaceHarness />);
+
+    const mainPanel = screen.getByRole("region", { name: "Main panel" });
+    const inspectorPanel = screen.getByRole("region", {
+      name: "Inspector panel",
+    });
+    const traceConsoleBar = screen.getByTestId("trace-console-bar");
+    const main = within(mainPanel);
+    const inspector = within(inspectorPanel);
+    const consoleBar = within(traceConsoleBar);
+
+    expect(main.getByRole("tab", { name: "Overview" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    expect(inspector.getByRole("tab", { name: "Overview" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    expect(consoleBar.getByText("planner_agent")).toBeInTheDocument();
+
+    await user.click(
+      consoleBar.getByRole("button", { name: "Open Raw events tab" }),
+    );
+
+    expect(
+      consoleBar.getByText("Execution plan finalized"),
+    ).toBeInTheDocument();
+    expect(consoleBar.queryByText("planner_agent")).not.toBeInTheDocument();
+    expect(main.getByRole("tab", { name: "Overview" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    expect(main.getByText(CONVERSATION_USER_PROMPT)).toBeInTheDocument();
+    expect(inspector.getByRole("tab", { name: "Overview" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+  });
+
+  it("clicking a bottom console tab does not change the inspector active tab", async () => {
+    const user = userEvent.setup();
+    render(<SynchronizedWorkspaceHarness />);
+
+    const mainPanel = screen.getByRole("region", { name: "Main panel" });
+    const inspectorPanel = screen.getByRole("region", {
+      name: "Inspector panel",
+    });
+    const traceConsoleBar = screen.getByTestId("trace-console-bar");
+    const main = within(mainPanel);
+    const inspector = within(inspectorPanel);
+    const consoleBar = within(traceConsoleBar);
+
+    await user.click(main.getByRole("tab", { name: "Evidence" }));
+    expect(inspector.getByRole("tab", { name: "Evidence" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+
+    await user.click(
+      consoleBar.getByRole("button", { name: "Open Guardrails tab" }),
+    );
+
+    expect(consoleBar.getByText("Injection")).toBeInTheDocument();
+    expect(inspector.getByRole("tab", { name: "Evidence" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    expect(
+      inspector.getByText(INSPECTOR_CONTENT_BY_TAB.evidence),
+    ).toBeInTheDocument();
+  });
+
+  it("keeps the trace console collapsed after switching bottom console tabs", async () => {
+    const user = userEvent.setup();
+    render(<SynchronizedWorkspaceHarness />);
+
+    const traceConsoleBar = screen.getByTestId("trace-console-bar");
+    const consoleBar = within(traceConsoleBar);
+
+    await user.click(
+      consoleBar.getByRole("button", { name: "Collapse trace console" }),
+    );
+    expect(
+      consoleBar.getByRole("button", { name: "Expand trace console" }),
+    ).toBeInTheDocument();
+    expect(traceConsoleBar.parentElement).toHaveStyle({ height: "56px" });
+
+    await user.click(
+      consoleBar.getByRole("button", { name: "Open Raw events tab" }),
+    );
+
+    expect(
+      consoleBar.getByRole("button", { name: "Expand trace console" }),
+    ).toBeInTheDocument();
+    expect(traceConsoleBar.parentElement).toHaveStyle({ height: "56px" });
+    expect(
+      consoleBar.queryByText("Execution plan finalized"),
+    ).not.toBeInTheDocument();
+
+    await user.click(
+      consoleBar.getByRole("button", { name: "Expand trace console" }),
+    );
+    expect(
+      consoleBar.getByText("Execution plan finalized"),
+    ).toBeInTheDocument();
+  });
+
+  it("updates trace height while expanded and hides the resize handle when collapsed", async () => {
+    const user = userEvent.setup();
+    render(<SynchronizedWorkspaceHarness />);
+
+    const traceConsoleBar = screen.getByTestId("trace-console-bar");
+    const resizeHandle = screen.getByRole("separator", {
+      name: "Resize trace console",
+    });
+
+    fireEvent(
+      resizeHandle,
+      new MouseEvent("pointerdown", { bubbles: true, clientY: 300 }),
+    );
+    fireEvent(
+      document,
+      new MouseEvent("pointermove", { bubbles: true, clientY: 250 }),
+    );
+    fireEvent(document, new MouseEvent("pointerup", { bubbles: true }));
+
+    expect(traceConsoleBar.parentElement).toHaveStyle({ height: "310px" });
+
+    await user.click(
+      within(traceConsoleBar).getByRole("button", {
+        name: "Collapse trace console",
+      }),
+    );
+
+    expect(traceConsoleBar.parentElement).toHaveStyle({ height: "56px" });
+    expect(
+      screen.queryByRole("separator", { name: "Resize trace console" }),
+    ).not.toBeInTheDocument();
   });
 
   it("preserves trace console collapsed state and resized height across streamed run updates", async () => {
