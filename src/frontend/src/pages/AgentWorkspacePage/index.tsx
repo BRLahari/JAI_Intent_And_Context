@@ -81,7 +81,6 @@ import {
   applyWorkspaceRunEventReduction,
   reduceWorkspaceRunEvent,
 } from "./hooks/workspaceRunEventsReducer";
-import { mergeWorkspaceRunTopBarSummary } from "./workspaceRunTopBarSummary";
 import { workspaceDarkTheme, workspaceLightTheme } from "./theme";
 import type {
   AgentWorkspaceRun,
@@ -91,6 +90,7 @@ import type {
   WorkspaceSidebarSessionItem,
   WorkspaceTab,
 } from "./types";
+import { mergeWorkspaceRunTopBarSummary } from "./workspaceRunTopBarSummary";
 
 const DEFAULT_WORKSPACE_SESSION_ID = "default-session";
 const SHARED_PERSISTENCE_SIGN_IN_REQUIRED_MESSAGE =
@@ -916,8 +916,7 @@ export default function AgentWorkspacePage() {
   const isDark = useDarkStore((state) => state.dark);
   const theme = isDark ? workspaceDarkTheme : workspaceLightTheme;
   const [activeTab, setActiveTab] = useState<WorkspaceTab>("overview");
-  const [traceConsoleTab, setTraceConsoleTab] =
-    useState<TraceTab>("timeline");
+  const [traceConsoleTab, setTraceConsoleTab] = useState<TraceTab>("timeline");
   const [traceCollapsed, setTraceCollapsed] = useState(false);
   const [selectedSessionId, setSelectedSessionId] = useState<string>();
   const [selectedRunId, setSelectedRunId] = useState<string>();
