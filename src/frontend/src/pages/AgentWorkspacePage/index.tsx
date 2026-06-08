@@ -44,9 +44,11 @@ import {
   type WorkspaceRunSummary,
   type WorkspaceSessionListItem,
   type WorkspaceTraceRawEvent,
+  type WorkspaceTraceResponse,
   type WorkspaceTraceRetryGroup,
-  type WorkspaceTraceSummaryTimelineItem,
   type WorkspaceTraceSegment,
+  type WorkspaceTraceSummaryResponse,
+  type WorkspaceTraceSummaryTimelineItem,
 } from "@/controllers/API/queries/workspace";
 import { useCustomNavigate } from "@/customization/hooks/use-custom-navigate";
 import useAlertStore from "@/stores/alertStore";
@@ -94,6 +96,9 @@ import type {
   InspectorSectionMap,
   InspectorSessionState,
   KeyValueItem,
+  NormalizedTraceDetail,
+  NormalizedTraceRawEvent,
+  NormalizedTraceSummary,
   RunFilter,
   TraceRetryGroup,
   TraceTab,
@@ -580,6 +585,120 @@ const sumTraceRetryGroupDisplayCounts = (retryGroups?: TraceRetryGroup[]) => {
   }
 
   return retryGroups.reduce((sum, group) => sum + asNumber(group.count), 0);
+};
+
+const mapTraceEventToTimelineItem = (
+  event: NormalizedTraceRawEvent,
+  index: number,
+): TraceTimelineItem => ({
+  id: asString(event.id, `trace-raw-timeline-${index}`),
+  tone: event.level === "error" || event.level === "warning" ? "amber" : "blue",
+  time: asString(event.timestamp, "—"),
+  title: asString(event.laneId, "Trace event"),
+  detail: asString(event.message, "Trace event"),
+});
+
+const normalizeTraceInspector = ({
+  aggregateTraceEvents = [],
+  detail,
+  fallbackLatencySamples,
+  fallbackMetrics,
+  fallbackTrace,
+  summary,
+}: {
+  summary?: Partial<WorkspaceTraceSummaryResponse> | null;
+  detail?: Partial<WorkspaceTraceResponse> | null;
+  aggregateTraceEvents?: NormalizedTraceRawEvent[];
+  fallbackTrace: AgentWorkspaceRun["trace"];
+  fallbackLatencySamples: AgentWorkspaceRun["latencySamples"];
+  fallbackMetrics: AgentWorkspaceRun["metrics"];
+}): {
+  summary: NormalizedTraceSummary;
+  detail: NormalizedTraceDetail;
+  sectionData: {
+    summary: NormalizedTraceSummary;
+    detail: NormalizedTraceDetail;
+    trace: AgentWorkspaceRun["trace"];
+    traceEvents: NormalizedTraceRawEvent[];
+    retryGroups: TraceRetryGroup[];
+    latencySamples: AgentWorkspaceRun["latencySamples"];
+    metrics: AgentWorkspaceRun["metrics"];
+  };
+} => {
+  const summaryTimeline = (summary?.timeline ?? []).map(
+    mapWorkspaceTraceSummaryTimelineItem,
+  );
+  const detailRawEvents = (detail?.rawEvents ?? []).map(mapWorkspaceTraceEvent);
+  const aggregateRawEvents = aggregateTraceEvents.map((event, index) => ({
+    ...event,
+    id: asString(event.id, `trace-aggregate-${index}`),
+    timestamp: asString(event.timestamp, "—"),
+    laneId: asString(event.laneId, "trace"),
+    level: asTraceEventLevel(event.level),
+    message: asString(event.message, "Trace event"),
+  }));
+  const timeline = summaryTimeline.length
+    ? summaryTimeline
+    : detailRawEvents.length
+      ? detailRawEvents.map(mapTraceEventToTimelineItem)
+      : aggregateRawEvents.map(mapTraceEventToTimelineItem);
+  const retryGroups = mapWorkspaceTraceRetryGroups(detail?.retryGroups ?? []);
+  const sectionRetryGroups = detail
+    ? retryGroups
+    : (fallbackTrace.retryGroups ?? []);
+  const traceEvents = detailRawEvents.length
+    ? detailRawEvents
+    : aggregateRawEvents;
+  const normalizedSummary = {
+    timeline,
+    handoffRows: mapWorkspaceTraceHandoffRows(summary?.handoff),
+    replayAvailable: summary?.replayAvailable,
+  };
+  const normalizedDetail = {
+    rawEvents: detailRawEvents,
+    warningEvents: detailRawEvents.filter((event) =>
+      ["warning", "error"].includes(event.level),
+    ),
+    retryGroups,
+  };
+
+  return {
+    summary: normalizedSummary,
+    detail: normalizedDetail,
+    sectionData: {
+      summary: normalizedSummary,
+      detail: normalizedDetail,
+      trace: detail
+        ? {
+            ...fallbackTrace,
+            axisLabels: timeline.map((item) => item.time).filter(Boolean),
+            lanes: (detail.lanes ?? []).map((lane, index) => ({
+              id: asString(lane.id, `trace-lane-${index}`),
+              label: asString(lane.label, "Trace"),
+            })),
+            segments: (detail.segments ?? []).map(
+              (segment: WorkspaceTraceSegment, index) => ({
+                id: asString(segment.id, `trace-segment-${index}`),
+                left: asNumber(segment.left),
+                top: asNumber(segment.top),
+                width: asNumber(segment.width),
+                height: asNumber(segment.height),
+                tone: asTraceSegmentTone(segment.tone),
+              }),
+            ),
+            retryGroups: sectionRetryGroups,
+          }
+        : {
+            ...fallbackTrace,
+            axisLabels: timeline.map((item) => item.time).filter(Boolean),
+            retryGroups: sectionRetryGroups,
+          },
+      traceEvents,
+      retryGroups: sectionRetryGroups,
+      latencySamples: fallbackLatencySamples,
+      metrics: fallbackMetrics,
+    },
+  };
 };
 
 const getOpsSummaryMetricValue = (
@@ -2144,72 +2263,22 @@ export default function AgentWorkspacePage() {
         freshness: workspaceEvidenceFreshnessLabel,
       }
     : undefined;
-  const normalizedTraceSummarySectionData = workspaceRunTraceSummary
-    ? {
-        timeline: (workspaceRunTraceSummary.timeline ?? []).map(
-          mapWorkspaceTraceSummaryTimelineItem,
-        ),
-        handoffRows: mapWorkspaceTraceHandoffRows(
-          workspaceRunTraceSummary.handoff,
-        ),
-        replayAvailable: workspaceRunTraceSummary.replayAvailable,
-      }
-    : undefined;
-  const normalizedTraceDetailSectionData = workspaceRunTrace
-    ? {
-        rawEvents: workspaceRunTrace.rawEvents.map(mapWorkspaceTraceEvent),
-        retryGroups: mainTraceRetryGroups ?? [],
-      }
-    : undefined;
-  const normalizedTraceSectionData = workspaceRunTrace
-    ? {
-        trace: {
-          activeTab: selectedWorkspaceRun?.trace.activeTab ?? "timeline",
-          tabs: selectedWorkspaceRun?.trace.tabs ?? [
-            "timeline",
-            "raw",
-            "guardrails",
-            "retries",
-          ],
-          axisLabels: (workspaceRunTraceSummary?.timeline ?? [])
-            .map((item) => asString(item.time ?? item.timestamp, ""))
-            .filter(Boolean),
-          lanes: workspaceRunTrace.lanes.map((lane, index) => ({
-            id: asString(lane.id, `trace-lane-${index}`),
-            label: asString(lane.label, "Trace"),
-          })),
-          segments: workspaceRunTrace.segments.map(
-            (segment: WorkspaceTraceSegment, index) => ({
-              id: asString(segment.id, `trace-segment-${index}`),
-              left: asNumber(segment.left),
-              top: asNumber(segment.top),
-              width: asNumber(segment.width),
-              height: asNumber(segment.height),
-              tone: asTraceSegmentTone(segment.tone),
-            }),
-          ),
-          retryGroups: mainTraceRetryGroups,
-        },
-        traceEvents:
-          workspaceRunTrace.rawEvents.length > 0
-            ? workspaceRunTrace.rawEvents.map(mapWorkspaceTraceEvent)
-            : (workspaceRunTraceSummary?.timeline ?? []).map((event, index) =>
-                mapWorkspaceTraceEvent(
-                  {
-                    id: event.id,
-                    timestamp: event.timestamp ?? event.time,
-                    level: event.tone,
-                    message: event.detail,
-                    title: event.title,
-                  },
-                  index,
-                ),
-              ),
-        retryGroups: mainTraceRetryGroups,
-        latencySamples: selectedWorkspaceRun?.latencySamples ?? [],
-        metrics: selectedWorkspaceRun?.metrics ?? workspaceRunForChrome.metrics,
-      }
-    : undefined;
+  const normalizedTraceInspector = normalizeTraceInspector({
+    summary: workspaceRunTraceSummary,
+    detail: workspaceRunTrace,
+    aggregateTraceEvents: selectedWorkspaceRun?.traceEvents.length
+      ? selectedWorkspaceRun.traceEvents
+      : workspaceRunForChrome.traceEvents,
+    fallbackTrace: selectedWorkspaceRun?.trace ?? workspaceRunForChrome.trace,
+    fallbackLatencySamples:
+      selectedWorkspaceRun?.latencySamples ??
+      workspaceRunForChrome.latencySamples,
+    fallbackMetrics:
+      selectedWorkspaceRun?.metrics ?? workspaceRunForChrome.metrics,
+  });
+  const normalizedTraceSummarySectionData = normalizedTraceInspector.summary;
+  const normalizedTraceDetailSectionData = normalizedTraceInspector.detail;
+  const normalizedTraceSectionData = normalizedTraceInspector.sectionData;
   const normalizedMemorySectionData = workspaceRunMemory
     ? {
         memoryLedger: workspaceRunMemory.items.map(
@@ -3676,13 +3745,7 @@ export default function AgentWorkspacePage() {
       onRetry: () => void refetchWorkspaceRunEvidence(),
     },
     trace: {
-      data: normalizedTraceSectionData ?? {
-        trace: workspaceRunForChrome.trace,
-        traceEvents: workspaceRunForChrome.traceEvents,
-        retryGroups: workspaceRunForChrome.trace.retryGroups,
-        latencySamples: workspaceRunForChrome.latencySamples,
-        metrics: workspaceRunForChrome.metrics,
-      },
+      data: normalizedTraceSectionData,
       isLoading:
         mainTraceEnabled &&
         (isWorkspaceRunTraceLoading || isWorkspaceRunTraceSummaryLoading),
