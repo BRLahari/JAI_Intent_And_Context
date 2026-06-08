@@ -137,7 +137,11 @@ const buildSections = (
     isLoading: false,
     error: null,
   },
-  ops: { data: {}, isLoading: false, error: null },
+  ops: {
+    data: { evalMetrics: [], latencySamples: [], signals: [] },
+    isLoading: false,
+    error: null,
+  },
   ...overrides,
 });
 

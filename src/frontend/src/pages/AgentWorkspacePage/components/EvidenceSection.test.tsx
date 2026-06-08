@@ -85,11 +85,15 @@ const buildInspectorSections = (): InspectorSectionMap => ({
   },
   ops: {
     data: {
-      opsEvalMetrics: MOCK_AGENT_WORKSPACE_RUN.opsEvalMetrics,
+      evalMetrics: MOCK_AGENT_WORKSPACE_RUN.opsEvalMetrics,
       latencySamples: MOCK_AGENT_WORKSPACE_RUN.latencySamples,
       metrics: MOCK_AGENT_WORKSPACE_RUN.metrics,
-      opsSignals: [],
-      regressionWatch: { openCount: 0 },
+      signals: [],
+      regressionWatch: {
+        openCount: 0,
+        label: "open regressions",
+        trendPoints: [],
+      },
     },
     isLoading: false,
   },

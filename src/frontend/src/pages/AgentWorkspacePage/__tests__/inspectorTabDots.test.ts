@@ -110,11 +110,15 @@ const buildSections = (run: AgentWorkspaceRun): InspectorSectionMap => ({
   },
   ops: {
     data: {
-      opsEvalMetrics: run.opsEvalMetrics,
+      evalMetrics: run.opsEvalMetrics,
       latencySamples: run.latencySamples,
       metrics: run.metrics,
-      opsSignals: [],
-      regressionWatch: { openCount: 0 },
+      signals: [],
+      regressionWatch: {
+        openCount: 0,
+        label: "open regressions",
+        trendPoints: [],
+      },
     },
     isLoading: false,
   },
@@ -217,12 +221,17 @@ describe("computeInspectorTabDots", () => {
     };
     sections.ops.data = {
       ...sections.ops.data,
-      opsEvalMetrics: [{ ...run.opsEvalMetrics[0], status: "failed" }],
-      opsSignals: [
+      evalMetrics: [{ ...run.opsEvalMetrics[0], status: "failed" }],
+      signals: [
         { id: "signal-1", label: "Warning", value: "on", tone: "warning" },
       ],
+      latencySamples: run.latencySamples,
       metrics: { ...run.metrics, spikeCount: 1 },
-      regressionWatch: { openCount: 1 },
+      regressionWatch: {
+        openCount: 1,
+        label: "open regressions",
+        trendPoints: [0, 1],
+      },
     };
 
     expect(
