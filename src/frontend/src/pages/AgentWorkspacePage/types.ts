@@ -323,9 +323,40 @@ export type NormalizedGuardrails = {
   events: GuardrailEvent[];
 };
 
-export type InspectorEvidenceSectionData = {
-  evidence?: AgentWorkspaceRun["evidence"];
-  evidenceSources?: AgentWorkspaceRun["evidenceSources"];
+export type NormalizedEvidenceSummaryCard = {
+  id: string;
+  label: string;
+  value: string;
+  tone?: "default" | "success" | "warning";
+};
+
+export type NormalizedEvidenceSourceRow = {
+  id: string;
+  name: string;
+  typeLabel: string;
+  freshnessLabel: string;
+  confidenceLabel: string;
+  detail: string;
+  confidence: number;
+  freshnessScore: number;
+  metadata?: Record<string, unknown>;
+};
+
+export type NormalizedEvidenceFreshnessItem = {
+  id: string;
+  label: string;
+  valueLabel: string;
+  valueHours?: number;
+  freshnessScore: number;
+};
+
+// Normalized shape rendered by the Agent Workspace evidence inspector section.
+export type NormalizedEvidence = {
+  summaryCards: NormalizedEvidenceSummaryCard[];
+  sourceRows: NormalizedEvidenceSourceRow[];
+  confidenceLabel: string;
+  freshnessLabel: string;
+  freshnessItems: NormalizedEvidenceFreshnessItem[];
 };
 
 export type InspectorTraceSectionData = {
@@ -350,7 +381,7 @@ export type InspectorOpsSectionData = {
 
 export type InspectorSectionMap = {
   guardrails: InspectorQuerySection<NormalizedGuardrails>;
-  evidence: InspectorQuerySection<InspectorEvidenceSectionData>;
+  evidence: InspectorQuerySection<NormalizedEvidence>;
   trace: InspectorQuerySection<InspectorTraceSectionData>;
   memory: InspectorQuerySection<InspectorMemorySectionData>;
   ops: InspectorQuerySection<InspectorOpsSectionData>;

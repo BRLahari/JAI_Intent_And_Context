@@ -100,7 +100,7 @@ const buildSections = (
     isLoading: false,
     error: null,
   },
-  evidence: { data: {}, isLoading: false, error: null },
+  evidence: { data: undefined, isLoading: false, error: null },
   trace: { data: {}, isLoading: false, error: null },
   memory: { data: {}, isLoading: false, error: null },
   ops: { data: {}, isLoading: false, error: null },
@@ -133,7 +133,7 @@ describe("computeInspectorTabDots", () => {
           buildRun(),
           buildSections({
             [tab]: {
-              data: {},
+              data: undefined,
               isLoading: false,
               error: new Error(`${tab} failed`),
             },

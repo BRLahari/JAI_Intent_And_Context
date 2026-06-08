@@ -97,7 +97,7 @@ export const computeInspectorTabDots = (
   const guardrailEvents =
     sections.guardrails.data?.events ?? run.guardrailEvents;
   const evidenceSources =
-    sections.evidence.data?.evidenceSources ?? run.evidenceSources;
+    sections.evidence.data?.sourceRows ?? run.evidenceSources;
   const traceEvents = sections.trace.data?.traceEvents ?? run.traceEvents;
   const retryGroups = sections.trace.data?.retryGroups ?? run.trace.retryGroups;
   const memoryLedger = sections.memory.data?.memoryLedger ?? run.memoryLedger;

@@ -13,8 +13,32 @@ const buildSections = (run: AgentWorkspaceRun): InspectorSectionMap => ({
   },
   evidence: {
     data: {
-      evidence: run.evidence,
-      evidenceSources: run.evidenceSources,
+      summaryCards: [
+        {
+          id: "sources",
+          label: "Sources",
+          value: String(run.evidenceSources.length),
+        },
+      ],
+      sourceRows: run.evidenceSources.map((source) => ({
+        id: source.id,
+        name: source.name,
+        typeLabel: source.type,
+        freshnessLabel: source.freshness,
+        confidenceLabel: `${Math.round(source.confidence * 100)}%`,
+        detail: `${source.type} · fresh ${source.freshness} · conf ${Math.round(source.confidence * 100)}%`,
+        confidence: source.confidence,
+        freshnessScore: source.freshnessScore,
+        metadata: source.metadata,
+      })),
+      confidenceLabel: "99%",
+      freshnessLabel: run.evidence.freshness,
+      freshnessItems: run.evidenceSources.map((source) => ({
+        id: `${source.id}-freshness`,
+        label: source.name,
+        valueLabel: source.freshness,
+        freshnessScore: source.freshnessScore,
+      })),
     },
     isLoading: false,
   },
@@ -105,10 +129,15 @@ describe("computeInspectorTabDots", () => {
       checks: [{ ...run.guardrailChecks[0], status: "warn" }],
     };
     sections.evidence.data = {
-      ...sections.evidence.data,
-      evidenceSources: [
+      ...sections.evidence.data!,
+      sourceRows: [
         {
-          ...run.evidenceSources[0],
+          id: run.evidenceSources[0].id,
+          name: run.evidenceSources[0].name,
+          typeLabel: run.evidenceSources[0].type,
+          freshnessLabel: run.evidenceSources[0].freshness,
+          confidenceLabel: "40%",
+          detail: "table · fresh fresh · conf 40%",
           confidence: 0.4,
           freshnessScore: 20,
           metadata: { restricted: true },
