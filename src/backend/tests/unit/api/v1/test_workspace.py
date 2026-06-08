@@ -3830,6 +3830,10 @@ async def test_stream_workspace_run_message_updates_status_persists_messages_and
                 {"event": "token", "data": {"chunk": "Hello"}},
                 {
                     "event": "add_message",
+                    "data": {"text": "  Hello workspace  ", "sender": "human"},
+                },
+                {
+                    "event": "add_message",
                     "data": {"id": str(assistant_message.id), "properties": {"state": "complete"}},
                 },
                 {"event": "end", "data": {}},
@@ -3858,6 +3862,7 @@ async def test_stream_workspace_run_message_updates_status_persists_messages_and
         "message.completed",
         "run.status.updated",
     ]
+    assert event_names.count("message.created") == 2
     assert events[0]["payload"]["payload"]["status"] == "RUNNING"
     assert events[2]["payload"] == {"delta": "Hello", "message_id": ""}
     assert events[4]["payload"]["id"] == str(assistant_message.id)
@@ -3866,6 +3871,7 @@ async def test_stream_workspace_run_message_updates_status_persists_messages_and
     await async_session.refresh(workspace_run)
     assert workspace_run.status == WorkspaceRunStatus.COMPLETED
     messages = await WorkspaceRunService.list_run_messages(async_session, current_user, workspace_run.id)
+    assert [message.text for message in messages.items].count("Hello workspace") == 1
     assert {message.text for message in messages.items} == {"Hello workspace", "Hello from the assistant"}
     actor_by_text = {message.text: message.actor for message in messages.items}
     assert actor_by_text == {"Hello workspace": "user", "Hello from the assistant": "assistant"}

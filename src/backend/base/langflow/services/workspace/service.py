@@ -3503,6 +3503,7 @@ class WorkspaceRunService:
                 run=run,
                 queue_service=queue_service,
                 job_id=job_id,
+                prompt_text=payload.text,
             ):
                 if envelope["event"] == "workspace.error":
                     failed = True
@@ -3562,6 +3563,7 @@ class WorkspaceRunService:
         run: WorkspaceRun,
         queue_service: Any,
         job_id: str,
+        prompt_text: str | None = None,
     ) -> AsyncIterator[dict[str, Any]]:
         """Map raw build queue events into workspace stream envelopes."""
         main_queue, _, event_task, _ = queue_service.get_queue_data(job_id)
@@ -3581,6 +3583,8 @@ class WorkspaceRunService:
             if event_type == "token":
                 yield WorkspaceRunService._build_message_delta_envelope(run, data)
             elif event_type == "add_message":
+                if WorkspaceRunService._is_duplicate_prompt_build_message(data, prompt_text):
+                    continue
                 async for envelope in WorkspaceRunService._build_message_envelopes_from_add_message(session, run, data):
                     yield envelope
             elif event_type == "remove_message":
@@ -3600,6 +3604,24 @@ class WorkspaceRunService:
                 break
             if event_task is not None and event_task.done() and main_queue.empty():
                 break
+
+    @staticmethod
+    def _is_user_build_message(data: dict[str, Any]) -> bool:
+        """Return whether build event metadata identifies the message as user-authored."""
+        user_like_actors = {"user", "human", "you"}
+        for key in ("sender", "sender_name", "senderName", "actor"):
+            value = data.get(key)
+            if isinstance(value, str) and value.strip().lower() in user_like_actors:
+                return True
+        return False
+
+    @staticmethod
+    def _is_duplicate_prompt_build_message(data: dict[str, Any], prompt_text: str | None) -> bool:
+        """Return whether an add_message build event repeats the already-persisted user prompt."""
+        if prompt_text is None or not WorkspaceRunService._is_user_build_message(data):
+            return False
+        text = data.get("text")
+        return isinstance(text, str) and text.strip() == prompt_text.strip()
 
     @staticmethod
     async def _build_message_envelopes_from_add_message(
@@ -3660,9 +3682,7 @@ class WorkspaceRunService:
         return None
 
     @staticmethod
-    def _message_matches_build_event(
-        message: MessageTable, text: Any, sender: Any, sender_name: Any
-    ) -> bool:
+    def _message_matches_build_event(message: MessageTable, text: Any, sender: Any, sender_name: Any) -> bool:
         if isinstance(text, str) and message.text != text:
             return False
         if isinstance(sender, str) and message.sender != sender:
