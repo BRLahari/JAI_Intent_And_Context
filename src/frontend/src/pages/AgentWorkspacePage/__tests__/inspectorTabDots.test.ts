@@ -276,6 +276,30 @@ describe("computeInspectorTabDots", () => {
     expect(computeInspectorTabDots(run, sections).evidence).toBe(true);
   });
 
+  it("marks Evidence for stale freshness items even when source rows are otherwise healthy", () => {
+    const run = buildQuietRun();
+    const sections = buildSections(run);
+    const quietEvidenceData = sections.evidence.data!;
+    sections.evidence.data = {
+      ...quietEvidenceData,
+      sourceRows: quietEvidenceData.sourceRows.map((source) => ({
+        ...source,
+        confidence: 0.99,
+        freshnessScore: 99,
+        freshnessStatus: undefined,
+      })),
+      freshnessStatus: undefined,
+      freshnessItems: [
+        {
+          ...quietEvidenceData.freshnessItems[0],
+          freshnessScore: 79,
+        },
+      ],
+    };
+
+    expect(computeInspectorTabDots(run, sections).evidence).toBe(true);
+  });
+
   it("marks Evidence for redacted or restricted normalized sources requiring attention", () => {
     const run = buildQuietRun();
     const sections = buildSections(run);
