@@ -1,15 +1,28 @@
+import { WORKSPACE_TAB_LABELS } from "../constants";
 import type { WorkspaceTheme } from "../theme";
-import type { InspectorOpsSectionData } from "../types";
+import type {
+  InspectorQuerySection,
+  InspectorSessionState,
+  LatencySample,
+  NormalizedOps,
+  OpsEvalMetric,
+} from "../types";
+import {
+  InspectorSectionEmpty,
+  InspectorSectionError,
+  InspectorSectionSkeleton,
+} from "./InspectorSectionState";
+
+const OPS_SECTION_TITLE = WORKSPACE_TAB_LABELS.ops;
+const LATENCY_SPIKE_RATIO = 1.25;
 
 const getMetricTone = (
-  status: string | undefined,
-  score: number,
-  threshold: number,
+  status: OpsEvalMetric["status"] | undefined,
   theme: WorkspaceTheme,
 ) => {
   if (status === "failed") return theme.error;
   if (status === "warning") return theme.warning;
-  return score >= threshold ? theme.success : theme.error;
+  return theme.success;
 };
 
 const getSignalTone = (
@@ -21,20 +34,26 @@ const getSignalTone = (
   return theme.textPrimary;
 };
 
-export function OpsSection({
-  data,
-  theme,
-}: {
-  data: InspectorOpsSectionData;
-  theme: WorkspaceTheme;
-}) {
-  const opsEvalMetrics = data.opsEvalMetrics ?? [];
-  const opsSignals = data.opsSignals ?? [];
-  const regressionWatch = data.regressionWatch;
-  const trendPoints = regressionWatch?.trendPoints ?? [];
-  const hasRegressionWatch = regressionWatch !== undefined;
+const getLatencySummary = (latencySamples: LatencySample[]) => {
+  const latestSample = latencySamples.at(-1);
+  const previousSamples = latencySamples.slice(0, -1);
+  const previousAverageP95 = previousSamples.length
+    ? previousSamples.reduce((sum, sample) => sum + sample.p95Ms, 0) /
+      previousSamples.length
+    : undefined;
+  const hasSpike =
+    latestSample !== undefined &&
+    previousAverageP95 !== undefined &&
+    previousAverageP95 > 0 &&
+    latestSample.p95Ms >= previousAverageP95 * LATENCY_SPIKE_RATIO;
+
+  return { hasSpike, latestSample, previousAverageP95 };
+};
+
+const getTrendPolyline = (trendPoints: number[]) => {
   const maxTrendPoint = Math.max(...trendPoints, 1);
-  const trendPolyline = trendPoints
+
+  return trendPoints
     .map((point, index) => {
       const x =
         trendPoints.length <= 1
@@ -44,6 +63,54 @@ export function OpsSection({
       return `${x.toFixed(1)},${y.toFixed(1)}`;
     })
     .join(" ");
+};
+
+export function OpsSection({
+  section,
+  theme,
+  sessionState,
+}: {
+  section: InspectorQuerySection<NormalizedOps>;
+  theme: WorkspaceTheme;
+  sessionState?: InspectorSessionState;
+}) {
+  if (sessionState === "local-shell") {
+    return (
+      <InspectorSectionEmpty
+        title="Local shell ops"
+        message="Ops telemetry is unavailable in a local shell. Persist a run to inspect eval health, latency samples, and regression watch data."
+        theme={theme}
+      />
+    );
+  }
+
+  if (section.isLoading) {
+    return <InspectorSectionSkeleton title={OPS_SECTION_TITLE} theme={theme} />;
+  }
+
+  if (section.error) {
+    return (
+      <InspectorSectionError
+        title={OPS_SECTION_TITLE}
+        error={section.error}
+        onRetry={section.onRetry}
+        theme={theme}
+      />
+    );
+  }
+
+  if (!section.data) {
+    return <InspectorSectionEmpty title={OPS_SECTION_TITLE} theme={theme} />;
+  }
+
+  const evalMetrics = section.data.evalMetrics;
+  const signals = section.data.signals;
+  const latencySamples = section.data.latencySamples;
+  const regressionWatch = section.data.regressionWatch;
+  const trendPoints = regressionWatch?.trendPoints ?? [];
+  const trendPolyline = getTrendPolyline(trendPoints);
+  const { hasSpike, latestSample, previousAverageP95 } =
+    getLatencySummary(latencySamples);
 
   return (
     <section className="space-y-3 text-xs">
@@ -65,15 +132,10 @@ export function OpsSection({
           className="mt-2 h-px"
           style={{ backgroundColor: theme.panelBorder }}
         />
-        {opsEvalMetrics.length > 0 ? (
+        {evalMetrics.length > 0 ? (
           <div className="mt-2 space-y-2">
-            {opsEvalMetrics.map((metric) => {
-              const tone = getMetricTone(
-                metric.status,
-                metric.score,
-                metric.threshold,
-                theme,
-              );
+            {evalMetrics.map((metric) => {
+              const tone = getMetricTone(metric.status, theme);
               return (
                 <div key={metric.id}>
                   <div className="flex justify-between gap-2">
@@ -130,9 +192,9 @@ export function OpsSection({
           className="mt-2 h-px"
           style={{ backgroundColor: theme.panelBorder }}
         />
-        {opsSignals.length > 0 ? (
+        {signals.length > 0 ? (
           <div className="mt-2 space-y-1.5">
-            {opsSignals.map((item) => (
+            {signals.map((item) => (
               <div key={item.id} className="flex justify-between gap-3">
                 <span style={{ color: theme.textTertiary }}>{item.label}</span>
                 <span style={{ color: getSignalTone(item.tone, theme) }}>
@@ -159,13 +221,98 @@ export function OpsSection({
           className="text-[13px] font-semibold"
           style={{ color: theme.textPrimary }}
         >
+          Latency samples
+        </h3>
+        <div
+          className="mt-2 h-px"
+          style={{ backgroundColor: theme.panelBorder }}
+        />
+        {latencySamples.length > 0 ? (
+          <div className="mt-2 space-y-2">
+            <div className="flex items-end justify-between gap-3">
+              <div>
+                <p
+                  className="text-[11px] uppercase tracking-[0.12em]"
+                  style={{ color: theme.textTertiary }}
+                >
+                  Latest p95
+                </p>
+                <p
+                  className="text-2xl font-semibold"
+                  style={{
+                    color: hasSpike ? theme.warning : theme.textPrimary,
+                  }}
+                >
+                  {latestSample?.p95Ms ?? 0}ms
+                </p>
+              </div>
+              <div className="text-right">
+                <p
+                  className="text-[11px] font-semibold"
+                  style={{ color: hasSpike ? theme.warning : theme.success }}
+                >
+                  {hasSpike ? "Spike detected" : "No spike"}
+                </p>
+                <p
+                  className="text-[11px]"
+                  style={{ color: theme.textTertiary }}
+                >
+                  {previousAverageP95 !== undefined
+                    ? `Baseline p95 ${Math.round(previousAverageP95)}ms`
+                    : "Need more samples"}
+                </p>
+              </div>
+            </div>
+            <div className="space-y-1.5">
+              {latencySamples.map((sample) => (
+                <div
+                  key={sample.timestamp}
+                  className="grid grid-cols-[64px_1fr_70px] items-center gap-2"
+                >
+                  <span
+                    className="font-mono text-[11px]"
+                    style={{ color: theme.textTertiary }}
+                  >
+                    {sample.timestamp}
+                  </span>
+                  <span style={{ color: theme.textSecondary }}>
+                    p50 {sample.p50Ms}ms
+                  </span>
+                  <span
+                    className="text-right font-medium"
+                    style={{ color: theme.textPrimary }}
+                  >
+                    p95 {sample.p95Ms}ms
+                  </span>
+                </div>
+              ))}
+            </div>
+          </div>
+        ) : (
+          <p className="mt-2" style={{ color: theme.textTertiary }}>
+            No latency samples reported for this run.
+          </p>
+        )}
+      </article>
+      <article
+        className="rounded-lg border p-4"
+        style={{
+          borderColor: theme.panelBorder,
+          backgroundColor: theme.surface,
+          boxShadow: theme.shadowSoft,
+        }}
+      >
+        <h3
+          className="text-[13px] font-semibold"
+          style={{ color: theme.textPrimary }}
+        >
           Regression watch
         </h3>
         <div
           className="mt-2 h-px"
           style={{ backgroundColor: theme.panelBorder }}
         />
-        {hasRegressionWatch ? (
+        {regressionWatch ? (
           <div className="mt-2 flex items-end justify-between gap-4">
             <div>
               <p
@@ -180,7 +327,7 @@ export function OpsSection({
                 {regressionWatch.openCount}
               </p>
               <p className="text-[11px]" style={{ color: theme.textTertiary }}>
-                {regressionWatch.label ?? "open regressions"}
+                {regressionWatch.label}
               </p>
             </div>
             {trendPolyline ? (

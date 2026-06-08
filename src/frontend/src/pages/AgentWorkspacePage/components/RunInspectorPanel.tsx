@@ -1,6 +1,6 @@
 import { useMemo } from "react";
 
-import { DEFAULT_INSPECTOR_WIDTH, WORKSPACE_TAB_LABELS } from "../constants";
+import { DEFAULT_INSPECTOR_WIDTH } from "../constants";
 import type { WorkspaceTheme } from "../theme";
 import type {
   AgentWorkspaceRun,
@@ -16,9 +16,6 @@ import { GuardrailsSection } from "./GuardrailsSection";
 import {
   InspectorLocalShellState,
   InspectorNoSessionState,
-  InspectorSectionEmpty,
-  InspectorSectionError,
-  InspectorSectionSkeleton,
 } from "./InspectorSectionState";
 import { InspectorTabs } from "./InspectorTabs";
 import { MemorySection } from "./MemorySection";
@@ -113,6 +110,16 @@ export function RunInspectorPanel({
       );
     }
 
+    if (activeTab === "ops") {
+      return (
+        <OpsSection
+          section={sections.ops}
+          theme={theme}
+          sessionState={sessionState}
+        />
+      );
+    }
+
     if (sessionState === "local-shell") {
       return <InspectorLocalShellState theme={theme} />;
     }
@@ -151,29 +158,7 @@ export function RunInspectorPanel({
       );
     }
 
-    const section = sections[activeTab];
-    const label = WORKSPACE_TAB_LABELS[activeTab];
-
-    if (section.isLoading) {
-      return <InspectorSectionSkeleton title={label} theme={theme} />;
-    }
-
-    if (section.error) {
-      return (
-        <InspectorSectionError
-          title={label}
-          error={section.error}
-          onRetry={section.onRetry}
-          theme={theme}
-        />
-      );
-    }
-
-    if (!section.data) {
-      return <InspectorSectionEmpty title={label} theme={theme} />;
-    }
-
-    return <OpsSection data={section.data} theme={theme} />;
+    return null;
   }, [actions, actionState, activeTab, run, sections, sessionState, theme]);
 
   return (

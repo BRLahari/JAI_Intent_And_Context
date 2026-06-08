@@ -408,17 +408,19 @@ export type InspectorTraceSectionData = {
 
 export type InspectorMemorySectionData = NormalizedMemory;
 
-export type InspectorOpsSectionData = {
-  opsEvalMetrics?: AgentWorkspaceRun["opsEvalMetrics"];
-  latencySamples?: AgentWorkspaceRun["latencySamples"];
+export type NormalizedOps = {
+  evalMetrics: AgentWorkspaceRun["opsEvalMetrics"];
+  latencySamples: AgentWorkspaceRun["latencySamples"];
   metrics?: AgentWorkspaceRun["metrics"];
-  opsSignals?: OpsSignal[];
+  signals: OpsSignal[];
   regressionWatch?: {
     openCount: number;
-    label?: string;
-    trendPoints?: number[];
+    label: string;
+    trendPoints: number[];
   };
 };
+
+export type InspectorOpsSectionData = NormalizedOps;
 
 export type InspectorSectionMap = {
   guardrails: InspectorQuerySection<NormalizedGuardrails>;
@@ -427,5 +429,5 @@ export type InspectorSectionMap = {
   traceSummary?: InspectorQuerySection<NormalizedTraceSummary>;
   traceDetail?: InspectorQuerySection<NormalizedTraceDetail>;
   memory: InspectorQuerySection<NormalizedMemory>;
-  ops: InspectorQuerySection<InspectorOpsSectionData>;
+  ops: InspectorQuerySection<NormalizedOps>;
 };

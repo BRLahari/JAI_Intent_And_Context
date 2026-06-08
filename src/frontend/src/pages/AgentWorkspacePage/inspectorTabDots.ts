@@ -234,9 +234,8 @@ export const computeInspectorTabDots = (
   const retryGroups = traceDetail?.retryGroups ?? [];
   const evaluateTraceDot = shouldEvaluateTraceDot(actionState);
   const memoryLedger = sections.memory.data?.items ?? run.memoryLedger;
-  const opsEvalMetrics =
-    sections.ops.data?.opsEvalMetrics ?? run.opsEvalMetrics;
-  const opsSignals = sections.ops.data?.opsSignals ?? [];
+  const opsEvalMetrics = sections.ops.data?.evalMetrics ?? run.opsEvalMetrics;
+  const opsSignals = sections.ops.data?.signals ?? [];
 
   return {
     guardrails:

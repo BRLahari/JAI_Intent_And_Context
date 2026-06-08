@@ -2260,7 +2260,7 @@ export default function AgentWorkspacePage() {
     normalizeMemorySection(workspaceRunMemory);
   const normalizedOpsSectionData = workspaceRunOps
     ? {
-        opsEvalMetrics: workspaceRunOps.opsEvalMetrics.map(
+        evalMetrics: workspaceRunOps.opsEvalMetrics.map(
           (metric: WorkspaceOpsEvalMetric, index) => ({
             id: asString(metric.id, `ops-${index}`),
             name: asString(metric.name, "metric"),
@@ -2270,7 +2270,7 @@ export default function AgentWorkspacePage() {
           }),
         ),
         metrics: mainOpsMetrics,
-        opsSignals: workspaceRunOps.opsSignals,
+        signals: workspaceRunOps.opsSignals,
         regressionWatch: {
           openCount: asNumber(workspaceRunOps.regressionWatch.openCount),
           label: asString(
@@ -3831,9 +3831,10 @@ export default function AgentWorkspacePage() {
     },
     ops: {
       data: (normalizedOpsSectionData ?? {
-        opsEvalMetrics: workspaceRunForChrome.opsEvalMetrics,
+        evalMetrics: workspaceRunForChrome.opsEvalMetrics,
         latencySamples: workspaceRunForChrome.latencySamples,
         metrics: workspaceRunForChrome.metrics,
+        signals: [],
       }) as InspectorOpsSectionData,
       isLoading: mainOpsEnabled && isWorkspaceRunOpsLoading,
       isFetching: isWorkspaceRunOpsFetching,
