@@ -144,30 +144,21 @@ export function RunInspectorPanel({
       );
     }
 
-    const section = sections[activeTab];
+    if (sessionState === "local-shell") {
+      return <InspectorLocalShellState theme={theme} />;
+    }
 
     if (activeTab === "guardrails") {
       return (
         <GuardrailsSection
-          section={
-            sessionState === "local-shell"
-              ? {
-                  ...sections.guardrails,
-                  data: undefined,
-                  isLoading: false,
-                  error: null,
-                }
-              : sections.guardrails
-          }
+          section={sections.guardrails}
           theme={theme}
-          fallbackRun={sessionState === "local-shell" ? undefined : run}
+          fallbackRun={run}
         />
       );
     }
 
-    if (sessionState === "local-shell") {
-      return <InspectorLocalShellState theme={theme} />;
-    }
+    const section = sections[activeTab];
     const label = WORKSPACE_TAB_LABELS[activeTab];
 
     if (section.isLoading) {
