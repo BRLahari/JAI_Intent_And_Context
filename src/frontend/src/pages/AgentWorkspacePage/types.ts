@@ -171,6 +171,7 @@ export type EvidenceSource = {
   freshness: string;
   confidence: number;
   freshnessScore: number;
+  metadata?: Record<string, unknown>;
 };
 
 export type TraceEvent = {
@@ -179,6 +180,7 @@ export type TraceEvent = {
   laneId: string;
   level: "info" | "warning" | "error";
   message: string;
+  payload?: Record<string, unknown>;
 };
 
 export type MemoryLedgerItem = {
@@ -193,6 +195,7 @@ export type MemoryLedgerItem = {
   expiresAt?: string | null;
   rollbackAllowed?: boolean;
   traceEventId?: string | null;
+  metadata?: Record<string, unknown>;
 };
 
 export type OpsEvalMetric = {
@@ -346,6 +349,7 @@ export type InspectorOpsSectionData = {
   latencySamples?: AgentWorkspaceRun["latencySamples"];
   metrics?: AgentWorkspaceRun["metrics"];
   opsSignals?: OpsSignal[];
+  regressionWatch?: { openCount: number };
 };
 
 export type InspectorSectionMap = {
