@@ -87,7 +87,6 @@ import { workspaceDarkTheme, workspaceLightTheme } from "./theme";
 import type {
   AgentWorkspaceRun,
   RunFilter,
-  RunInspectorPanelData,
   TraceRetryGroup,
   TraceTab,
   WorkspaceSessionGroup,
@@ -2207,14 +2206,6 @@ export default function AgentWorkspacePage() {
     },
   };
 
-  const inspectorData: RunInspectorPanelData = {
-    guardrails: mainPanelData.guardrails,
-    evidence: mainPanelData.evidence,
-    trace: mainPanelData.trace,
-    memory: mainPanelData.memory,
-    ops: mainPanelData.ops,
-  };
-
   useEffect(
     () => () => {
       dragCleanupRef.current?.();
@@ -3785,7 +3776,7 @@ export default function AgentWorkspacePage() {
               activeTab={activeTab}
               onTabChange={setActiveTab}
               width={inspectorWidth}
-              inspectorData={inspectorData}
+              inspectorData={mainPanelData}
               hasPersistedRun={!!selectedRunId}
               runId={selectedRunId}
             />
