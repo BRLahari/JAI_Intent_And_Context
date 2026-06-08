@@ -1,8 +1,20 @@
-import { MEMORY_SAFETY_ITEMS } from "../constants";
 import type { WorkspaceTheme } from "../theme";
-import type { AgentWorkspaceRun, MemoryLedgerItem } from "../types";
+import type {
+  InspectorQuerySection,
+  InspectorSessionState,
+  NormalizedMemory,
+  NormalizedMemoryLedgerRow,
+} from "../types";
+import {
+  InspectorSectionEmpty,
+  InspectorSectionError,
+  InspectorSectionSkeleton,
+} from "./InspectorSectionState";
 
-function scopeStyle(scope: MemoryLedgerItem["scope"], theme: WorkspaceTheme) {
+function scopeStyle(
+  scope: NormalizedMemoryLedgerRow["scope"],
+  theme: WorkspaceTheme,
+) {
   if (scope === "user")
     return {
       backgroundColor: theme.surfaceGreen,
@@ -23,12 +35,60 @@ function scopeStyle(scope: MemoryLedgerItem["scope"], theme: WorkspaceTheme) {
 }
 
 export function MemorySection({
-  run,
+  section,
   theme,
+  actionState,
+  onRollbackMemoryRow,
+  onExportMemoryLedger,
+  sessionState,
 }: {
-  run: AgentWorkspaceRun;
+  section: InspectorQuerySection<NormalizedMemory>;
   theme: WorkspaceTheme;
+  actionState?: {
+    isRollingBack?: boolean;
+    isExporting?: boolean;
+    error?: Error | string | null;
+  };
+  onRollbackMemoryRow?: (rowId: string) => void;
+  onExportMemoryLedger?: () => void;
+  sessionState?: InspectorSessionState;
 }) {
+  const actionError =
+    typeof actionState?.error === "string"
+      ? actionState.error
+      : actionState?.error?.message;
+
+  if (sessionState === "local-shell" || sessionState === "none") {
+    return (
+      <InspectorSectionEmpty
+        title="Memory"
+        message="Run data will appear after first execution."
+        theme={theme}
+      />
+    );
+  }
+
+  if (section.isLoading) {
+    return <InspectorSectionSkeleton title="Memory" theme={theme} />;
+  }
+
+  if (section.error) {
+    return (
+      <InspectorSectionError
+        title="Memory"
+        error={section.error}
+        onRetry={section.onRetry}
+        theme={theme}
+      />
+    );
+  }
+
+  const memory = section.data;
+
+  if (!memory || memory.items.length === 0) {
+    return <InspectorSectionEmpty title="Memory" theme={theme} />;
+  }
+
   return (
     <section className="space-y-3 text-xs">
       <article
@@ -39,17 +99,36 @@ export function MemorySection({
           boxShadow: theme.shadowSoft,
         }}
       >
-        <h3
-          className="text-[13px] font-semibold"
-          style={{ color: theme.textPrimary }}
-        >
-          Memory ledger
-        </h3>
-        <p className="mt-1 text-[11px]" style={{ color: theme.textTertiary }}>
-          Every write is logged with reason and scope. You can rollback any row.
-        </p>
+        <div className="flex items-start justify-between gap-3">
+          <div>
+            <h3
+              className="text-[13px] font-semibold"
+              style={{ color: theme.textPrimary }}
+            >
+              Memory ledger
+            </h3>
+            <p
+              className="mt-1 text-[11px]"
+              style={{ color: theme.textTertiary }}
+            >
+              Every write is logged with reason and scope. You can rollback any
+              row.
+            </p>
+          </div>
+          {section.isFetching ? (
+            <span
+              className="rounded-full px-2 py-0.5 text-[10px] uppercase"
+              style={{
+                backgroundColor: theme.surfaceMuted,
+                color: theme.textTertiary,
+              }}
+            >
+              Refreshing
+            </span>
+          ) : null}
+        </div>
         <div className="mt-2">
-          {run.memoryLedger.map((item, idx) => (
+          {memory.items.map((item, idx) => (
             <div key={item.id}>
               {idx > 0 ? (
                 <div
@@ -63,7 +142,7 @@ export function MemorySection({
                     className="text-[12px]"
                     style={{ color: theme.textPrimary }}
                   >
-                    {item.value ? `${item.key} = ${item.value}` : item.key}
+                    {item.displayValue}
                   </p>
                   <span
                     className="rounded-full border px-2 py-0.5 text-[10px] uppercase"
@@ -72,7 +151,7 @@ export function MemorySection({
                     {item.scope}
                   </span>
                 </div>
-                <div className="mt-1 flex justify-between">
+                <div className="mt-1 flex justify-between gap-3">
                   <span
                     className="text-[11px]"
                     style={{ color: theme.textTertiary }}
@@ -80,12 +159,26 @@ export function MemorySection({
                     {item.reason}
                   </span>
                   <span
-                    className="text-[11px]"
+                    className="shrink-0 text-[11px]"
                     style={{ color: theme.textTertiary }}
                   >
                     {item.expiry}
                   </span>
                 </div>
+                {item.canRollback && onRollbackMemoryRow ? (
+                  <button
+                    type="button"
+                    className="mt-2 rounded-md border px-2 py-1 text-[11px] disabled:cursor-not-allowed disabled:opacity-60"
+                    style={{
+                      borderColor: theme.panelBorder,
+                      color: theme.textSecondary,
+                    }}
+                    disabled={actionState?.isRollingBack === true}
+                    onClick={() => onRollbackMemoryRow(item.id)}
+                  >
+                    {actionState?.isRollingBack ? "Rolling back…" : "Rollback"}
+                  </button>
+                ) : null}
               </div>
             </div>
           ))}
@@ -110,13 +203,17 @@ export function MemorySection({
           style={{ backgroundColor: theme.panelBorder }}
         />
         <div className="mt-2 space-y-1.5">
-          {MEMORY_SAFETY_ITEMS.map((item) => (
-            <div key={item.id} className="flex justify-between">
+          {memory.safetySummary.map((item) => (
+            <div key={item.id} className="flex justify-between gap-3">
               <span style={{ color: theme.textTertiary }}>{item.label}</span>
               <span
                 style={{
                   color:
-                    item.tone === "success" ? theme.success : theme.textPrimary,
+                    item.tone === "success"
+                      ? theme.success
+                      : item.tone === "warning"
+                        ? theme.warning
+                        : theme.textPrimary,
                 }}
               >
                 {item.value}
@@ -124,19 +221,12 @@ export function MemorySection({
             </div>
           ))}
         </div>
+        {actionError ? (
+          <p className="mt-3 text-[11px]" style={{ color: theme.error }}>
+            {actionError}
+          </p>
+        ) : null}
         <div className="mt-3 flex gap-2">
-          <button
-            type="button"
-            className="rounded-md px-3 py-1.5 text-[11px] disabled:cursor-not-allowed disabled:opacity-60"
-            style={{
-              backgroundColor: theme.primaryStrong,
-              color: theme.pageBg,
-            }}
-            disabled
-            title="Memory rollback actions are not available in this step."
-          >
-            Rollback last
-          </button>
           <button
             type="button"
             className="rounded-md border px-3 py-1.5 text-[11px] disabled:cursor-not-allowed disabled:opacity-60"
@@ -144,10 +234,17 @@ export function MemorySection({
               borderColor: theme.panelBorder,
               color: theme.textSecondary,
             }}
-            disabled
-            title="Memory export actions are not available in this step."
+            disabled={
+              !onExportMemoryLedger || actionState?.isExporting === true
+            }
+            onClick={onExportMemoryLedger}
+            title={
+              onExportMemoryLedger
+                ? "Export memory ledger"
+                : "Memory export actions are not available in this step."
+            }
           >
-            Export ledger
+            {actionState?.isExporting ? "Exporting…" : "Export ledger"}
           </button>
         </div>
       </article>

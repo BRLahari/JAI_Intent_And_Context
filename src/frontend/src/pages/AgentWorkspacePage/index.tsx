@@ -96,6 +96,8 @@ import type {
   InspectorSectionMap,
   InspectorSessionState,
   KeyValueItem,
+  NormalizedMemory,
+  NormalizedMemoryLedgerRow,
   NormalizedTraceDetail,
   NormalizedTraceRawEvent,
   NormalizedTraceSummary,
@@ -477,6 +479,113 @@ const asOpsStatus = (
     return value;
   }
   return "pass";
+};
+
+const formatMemoryDisplayValue = (key: string, value: string) =>
+  value ? `${key} = ${value}` : key;
+
+const normalizeMemoryLedgerRows = (
+  items: WorkspaceMemoryLedgerRow[],
+): NormalizedMemoryLedgerRow[] =>
+  items.map((item, index) => {
+    const key = asString(item.key, "—");
+    const value = asString(item.value, "");
+    const redactedValue = item.redactedValue;
+
+    return {
+      id: asString(item.id, `memory-${index}`),
+      scope: asMemoryScope(item.scope),
+      operation: asString(item.operation, "write"),
+      key,
+      value,
+      redactedValue,
+      displayValue: formatMemoryDisplayValue(
+        key,
+        redactedValue ? redactedValue : value,
+      ),
+      metadata: asRecord(item).metadata as Record<string, unknown> | undefined,
+      reason: asString(item.reason, "—"),
+      expiry: asString(item.expiry ?? item.expiresAt, "—"),
+      expiresAt: item.expiresAt,
+      rollbackAllowed: item.rollbackAllowed,
+      canRollback: item.rollbackAllowed === true,
+      traceEventId: item.traceEventId,
+      createdAt: item.createdAt,
+    };
+  });
+
+const normalizeRunMemoryLedgerRows = (
+  items: AgentWorkspaceRun["memoryLedger"],
+): NormalizedMemoryLedgerRow[] =>
+  items.map((item) => ({
+    ...item,
+    displayValue: formatMemoryDisplayValue(
+      item.key,
+      item.redactedValue ? item.redactedValue : item.value,
+    ),
+    canRollback: item.rollbackAllowed === true,
+  }));
+
+const hasSensitiveMemoryRow = (row: NormalizedMemoryLedgerRow): boolean =>
+  Boolean(row.redactedValue) ||
+  [
+    row.metadata?.redacted,
+    row.metadata?.isRedacted,
+    row.metadata?.sensitive,
+    row.metadata?.containsPii,
+  ].some((flag) => flag === true);
+
+const buildMemorySafetySummary = (
+  items: NormalizedMemoryLedgerRow[],
+): NormalizedMemory["safetySummary"] => {
+  const sensitiveCount = items.filter(hasSensitiveMemoryRow).length;
+  const rollbackExpiries = items
+    .filter((item) => item.canRollback)
+    .map((item) => item.expiry)
+    .filter(Boolean);
+
+  return [
+    {
+      id: "writes-this-run",
+      label: "Writes this run",
+      value: String(items.length),
+    },
+    {
+      id: "sensitive-pii",
+      label: "Sensitive PII",
+      value:
+        sensitiveCount === 0 ? "none stored" : `${sensitiveCount} redacted`,
+      tone: sensitiveCount === 0 ? "success" : "warning",
+    },
+    {
+      id: "rollback-window",
+      label: "Rollback window",
+      value: rollbackExpiries[0] ?? "not available",
+      tone: rollbackExpiries.length > 0 ? "default" : "warning",
+    },
+  ];
+};
+
+const normalizeMemorySection = (
+  items: WorkspaceMemoryLedgerRow[],
+): NormalizedMemory => {
+  const normalizedItems = normalizeMemoryLedgerRows(items);
+
+  return {
+    items: normalizedItems,
+    safetySummary: buildMemorySafetySummary(normalizedItems),
+  };
+};
+
+const normalizeRunMemorySection = (
+  items: AgentWorkspaceRun["memoryLedger"],
+): NormalizedMemory => {
+  const normalizedItems = normalizeRunMemoryLedgerRows(items);
+
+  return {
+    items: normalizedItems,
+    safetySummary: buildMemorySafetySummary(normalizedItems),
+  };
 };
 
 const mapWorkspaceEvidenceSourceToRunSource = (
@@ -2252,25 +2361,7 @@ export default function AgentWorkspacePage() {
   const normalizedTraceDetailSectionData = normalizedTraceInspector.detail;
   const normalizedTraceSectionData = normalizedTraceInspector.sectionData;
   const normalizedMemorySectionData = workspaceRunMemory
-    ? {
-        memoryLedger: workspaceRunMemory.items.map(
-          (item: WorkspaceMemoryLedgerRow, index) => ({
-            id: asString(item.id, `memory-${index}`),
-            scope: asMemoryScope(item.scope),
-            key: asString(item.key),
-            value: asString(item.value),
-            redactedValue: item.redactedValue,
-            metadata: asRecord(item).metadata as
-              | Record<string, unknown>
-              | undefined,
-            reason: asString(item.reason),
-            expiry: asString(item.expiry ?? item.expiresAt),
-            expiresAt: item.expiresAt,
-            rollbackAllowed: item.rollbackAllowed,
-            traceEventId: item.traceEventId,
-          }),
-        ),
-      }
+    ? normalizeMemorySection(workspaceRunMemory.items)
     : undefined;
   const normalizedOpsSectionData = workspaceRunOps
     ? {
@@ -3744,9 +3835,9 @@ export default function AgentWorkspacePage() {
       onRetry: () => void refetchWorkspaceRunTrace(),
     },
     memory: {
-      data: normalizedMemorySectionData ?? {
-        memoryLedger: workspaceRunForChrome.memoryLedger,
-      },
+      data:
+        normalizedMemorySectionData ??
+        normalizeRunMemorySection(workspaceRunForChrome.memoryLedger),
       isLoading: inspectorMemoryEnabled && isWorkspaceRunMemoryLoading,
       isFetching: isWorkspaceRunMemoryFetching,
       error: asError(workspaceRunMemoryError),

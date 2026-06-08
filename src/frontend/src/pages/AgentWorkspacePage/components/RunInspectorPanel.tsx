@@ -47,6 +47,7 @@ type RunInspectorActionState = {
   memory?: {
     isRollingBack?: boolean;
     isExporting?: boolean;
+    error?: Error | string | null;
   };
   export?: {
     isExportingJson?: boolean;
@@ -67,21 +68,10 @@ type RunInspectorPanelProps = {
   actionState?: RunInspectorActionState;
 };
 
-type RunMergeTab = Extract<WorkspaceTab, "memory" | "ops">;
-
-function mergeSectionRun(
+function mergeOpsSectionRun(
   run: AgentWorkspaceRun,
-  activeTab: RunMergeTab,
   sections: InspectorSectionMap,
 ): AgentWorkspaceRun {
-  if (activeTab === "memory") {
-    const data = sections.memory.data;
-    return {
-      ...run,
-      memoryLedger: data?.memoryLedger ?? run.memoryLedger,
-    };
-  }
-
   const data = sections.ops.data;
   return {
     ...run,
@@ -100,6 +90,8 @@ export function RunInspectorPanel({
   sessionState,
   sections,
   tabDots,
+  actions,
+  actionState,
 }: RunInspectorPanelProps) {
   const content = useMemo(() => {
     if (sessionState === "none") {
@@ -118,6 +110,19 @@ export function RunInspectorPanel({
           <UncertaintySection run={run} theme={theme} />
           <ToolChoiceCard toolChoices={run.toolChoices} theme={theme} compact />
         </>
+      );
+    }
+
+    if (activeTab === "memory") {
+      return (
+        <MemorySection
+          section={sections.memory}
+          theme={theme}
+          actionState={actionState?.memory}
+          onRollbackMemoryRow={actions?.memory?.onRollback}
+          onExportMemoryLedger={actions?.memory?.onExport}
+          sessionState={sessionState}
+        />
       );
     }
 
@@ -181,13 +186,8 @@ export function RunInspectorPanel({
       return <InspectorSectionEmpty title={label} theme={theme} />;
     }
 
-    const sectionRun = mergeSectionRun(run, activeTab, sections);
-
-    if (activeTab === "memory") {
-      return <MemorySection run={sectionRun} theme={theme} />;
-    }
-    return <OpsSection run={sectionRun} theme={theme} />;
-  }, [activeTab, run, sections, sessionState, theme]);
+    return <OpsSection run={mergeOpsSectionRun(run, sections)} theme={theme} />;
+  }, [actions, actionState, activeTab, run, sections, sessionState, theme]);
 
   return (
     <aside

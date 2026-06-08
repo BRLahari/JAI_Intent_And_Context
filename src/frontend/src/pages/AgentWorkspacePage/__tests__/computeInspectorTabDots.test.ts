@@ -132,7 +132,11 @@ const buildSections = (
     error: null,
   },
   trace: { data: {}, isLoading: false, error: null },
-  memory: { data: {}, isLoading: false, error: null },
+  memory: {
+    data: { items: [], safetySummary: [] },
+    isLoading: false,
+    error: null,
+  },
   ops: { data: {}, isLoading: false, error: null },
   ...overrides,
 });
