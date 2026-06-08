@@ -45,6 +45,7 @@ import {
   type WorkspaceSessionListItem,
   type WorkspaceTraceRawEvent,
   type WorkspaceTraceRetryGroup,
+  type WorkspaceTraceSummaryTimelineItem,
   type WorkspaceTraceSegment,
 } from "@/controllers/API/queries/workspace";
 import { useCustomNavigate } from "@/customization/hooks/use-custom-navigate";
@@ -92,9 +93,11 @@ import type {
   InspectorOpsSectionData,
   InspectorSectionMap,
   InspectorSessionState,
+  KeyValueItem,
   RunFilter,
   TraceRetryGroup,
   TraceTab,
+  TraceTimelineItem,
   WorkspaceSessionGroup,
   WorkspaceSidebarSessionItem,
   WorkspaceTab,
@@ -490,6 +493,47 @@ const mapWorkspaceEvidenceSourceToRunSource = (
     metadata: source.metadata,
   };
 };
+
+const asTraceTimelineTone = (
+  tone: WorkspaceTraceSummaryTimelineItem["tone"],
+): TraceTimelineItem["tone"] => {
+  if (tone === "green" || tone === "blue" || tone === "amber") {
+    return tone;
+  }
+  return "blue";
+};
+
+const formatTraceHandoffLabel = (key: string) =>
+  key
+    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+    .replace(/[_.-]+/g, " ")
+    .replace(/\b\w/g, (letter) => letter.toUpperCase());
+
+const mapWorkspaceTraceSummaryTimelineItem = (
+  item: WorkspaceTraceSummaryTimelineItem,
+  index: number,
+): TraceTimelineItem => ({
+  id: asString(item.id, `trace-summary-${index}`),
+  tone: asTraceTimelineTone(item.tone),
+  time: asString(item.time ?? item.timestamp, "—"),
+  title: asString(item.title, "Trace event"),
+  detail: asString(item.detail, "Trace event"),
+});
+
+const mapWorkspaceTraceHandoffRows = (
+  handoff?: Record<string, unknown> | null,
+): KeyValueItem[] =>
+  Object.entries(handoff ?? {}).map(([key, value]) => ({
+    id: `trace-handoff-${key}`,
+    label: formatTraceHandoffLabel(key),
+    value: asString(value, "—"),
+    tone:
+      value === true ||
+      String(value).toLowerCase() === "verified" ||
+      String(value).toLowerCase() === "pass"
+        ? "success"
+        : undefined,
+  }));
 
 const mapWorkspaceTraceEvent = (
   event: WorkspaceTraceRawEvent,
@@ -2100,6 +2144,23 @@ export default function AgentWorkspacePage() {
         freshness: workspaceEvidenceFreshnessLabel,
       }
     : undefined;
+  const normalizedTraceSummarySectionData = workspaceRunTraceSummary
+    ? {
+        timeline: (workspaceRunTraceSummary.timeline ?? []).map(
+          mapWorkspaceTraceSummaryTimelineItem,
+        ),
+        handoffRows: mapWorkspaceTraceHandoffRows(
+          workspaceRunTraceSummary.handoff,
+        ),
+        replayAvailable: workspaceRunTraceSummary.replayAvailable,
+      }
+    : undefined;
+  const normalizedTraceDetailSectionData = workspaceRunTrace
+    ? {
+        rawEvents: workspaceRunTrace.rawEvents.map(mapWorkspaceTraceEvent),
+        retryGroups: mainTraceRetryGroups ?? [],
+      }
+    : undefined;
   const normalizedTraceSectionData = workspaceRunTrace
     ? {
         trace: {
@@ -3632,6 +3693,20 @@ export default function AgentWorkspacePage() {
         void refetchWorkspaceRunTraceSummary();
         void refetchWorkspaceRunTrace();
       },
+    },
+    traceSummary: {
+      data: normalizedTraceSummarySectionData,
+      isLoading: mainTraceEnabled && isWorkspaceRunTraceSummaryLoading,
+      isFetching: isWorkspaceRunTraceSummaryFetching,
+      error: asError(workspaceRunTraceSummaryError),
+      onRetry: () => void refetchWorkspaceRunTraceSummary(),
+    },
+    traceDetail: {
+      data: normalizedTraceDetailSectionData,
+      isLoading: mainTraceEnabled && isWorkspaceRunTraceLoading,
+      isFetching: isWorkspaceRunTraceFetching,
+      error: asError(workspaceRunTraceError),
+      onRetry: () => void refetchWorkspaceRunTrace(),
     },
     memory: {
       data: normalizedMemorySectionData ?? {
