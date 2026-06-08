@@ -253,6 +253,30 @@ describe("computeInspectorTabDots", () => {
     expect(computeInspectorTabDots(run, sections).evidence).toBe(false);
   });
 
+  it("does not mark Evidence when null confidence normalizes to an absent numeric value", () => {
+    const run = buildQuietRun();
+    const sections = buildSections(run);
+    const quietEvidenceData = sections.evidence.data!;
+    sections.evidence.data = {
+      ...quietEvidenceData,
+      confidence: undefined,
+      sourceRows: quietEvidenceData.sourceRows.map((source) => ({
+        ...source,
+        confidence: undefined,
+        freshnessScore: 99,
+        freshnessStatus: undefined,
+      })),
+      freshnessStatus: undefined,
+      freshnessItems: quietEvidenceData.freshnessItems.map((item) => ({
+        ...item,
+        freshnessScore: 99,
+        freshnessStatus: undefined,
+      })),
+    };
+
+    expect(computeInspectorTabDots(run, sections).evidence).toBe(false);
+  });
+
   it("marks Evidence for stale normalized freshness status or numeric freshness score", () => {
     const run = buildQuietRun();
     const sections = buildSections(run);

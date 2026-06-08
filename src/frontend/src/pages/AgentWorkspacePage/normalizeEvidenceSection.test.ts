@@ -56,6 +56,7 @@ describe("normalizeEvidenceSection", () => {
           typeLabel: "unknown",
           freshnessLabel: "—",
           confidenceLabel: "—",
+          confidence: undefined,
           freshnessScore: 87,
         },
       ],

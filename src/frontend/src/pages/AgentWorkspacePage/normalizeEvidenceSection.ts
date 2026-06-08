@@ -100,11 +100,7 @@ const mapSourceToRow = (
     freshnessStatus,
     confidenceLabel,
     detail: `${sourceType} · fresh ${freshnessLabel} · conf ${confidenceLabel}`,
-    confidence:
-      typeof source.confidence === "number" &&
-      Number.isFinite(source.confidence)
-        ? source.confidence
-        : 0,
+    confidence: asNumericScore(source.confidence),
     freshnessScore: asNumericScore(metadata.freshnessScore),
     metadata,
   };
