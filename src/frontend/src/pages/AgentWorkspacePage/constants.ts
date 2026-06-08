@@ -1,9 +1,4 @@
-import type {
-  KeyValueItem,
-  OpsSignal,
-  TraceTimelineItem,
-  WorkspaceTab,
-} from "./types";
+import type { KeyValueItem, OpsSignal, WorkspaceTab } from "./types";
 
 export const DEFAULT_SIDEBAR_WIDTH = 288;
 export const MIN_SIDEBAR_WIDTH = 240;
@@ -45,65 +40,6 @@ export const WORKSPACE_TAB_LABELS: Record<WorkspaceTab, string> = {
   memory: "Memory",
   ops: "Ops",
 };
-
-export const TRACE_TIMELINE_ITEMS: TraceTimelineItem[] = [
-  {
-    id: "tt-1",
-    tone: "blue",
-    time: "14:21.420",
-    title: "respond.compose",
-    detail: "chart_agent merged",
-  },
-  {
-    id: "tt-2",
-    tone: "amber",
-    time: "14:20.912",
-    title: "validate.schema",
-    detail: "chart_spec missing unit",
-  },
-  {
-    id: "tt-3",
-    tone: "blue",
-    time: "14:20.810",
-    title: "handoff",
-    detail: "finance_sql_agent → chart_agent",
-  },
-  {
-    id: "tt-4",
-    tone: "green",
-    time: "14:20.642",
-    title: "tool.run_sql.complete",
-    detail: "1284 rows · 412ms",
-  },
-  {
-    id: "tt-5",
-    tone: "green",
-    time: "14:20.001",
-    title: "policy_check",
-    detail: "scope=finance_curated",
-  },
-  {
-    id: "tt-6",
-    tone: "green",
-    time: "14:20.320",
-    title: "plan.compile",
-    detail: "4 steps · est $0.018",
-  },
-  {
-    id: "tt-7",
-    tone: "blue",
-    time: "14:21.094",
-    title: "run.start",
-    detail: "by priya@acme",
-  },
-];
-
-export const TRACE_HANDOFF_ITEMS: KeyValueItem[] = [
-  { id: "hv-1", label: "From", value: "finance_sql_agent" },
-  { id: "hv-2", label: "To", value: "chart_agent" },
-  { id: "hv-3", label: "Contract", value: "ChartSpecV1" },
-  { id: "hv-4", label: "Verified", value: "✓ payload valid", tone: "success" },
-];
 
 export const MEMORY_SAFETY_ITEMS: KeyValueItem[] = [
   { id: "ms-1", label: "Writes this run", value: "2" },
