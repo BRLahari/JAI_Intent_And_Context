@@ -701,7 +701,12 @@ def test_shared_workspace_session_mutations_route_to_shared_service_methods(
 ) -> None:
     _patch_workspace_auto_login(monkeypatch, enabled=True)
     source_flow_id = uuid4()
+    virtual_flow_id = uuid4()
     captured: dict[str, object] = {}
+
+    async def fake_shared_workspace_flow_id_for_source(_session, _current_user, route_source_flow_id):
+        captured["virtual_source_flow_id"] = route_source_flow_id
+        return virtual_flow_id
 
     async def fake_rename_shared_session(**kwargs):
         captured.update(kwargs)
@@ -710,6 +715,9 @@ def test_shared_workspace_session_mutations_route_to_shared_service_methods(
     async def fake_delete_shared_session(**kwargs):
         captured.update(kwargs)
 
+    monkeypatch.setattr(
+        WorkspaceRunService, "shared_workspace_flow_id_for_source", fake_shared_workspace_flow_id_for_source
+    )
     monkeypatch.setattr(WorkspaceRunService, service_name, locals()[f"fake_{service_name}"])
 
     response = workspace_client.request(
@@ -720,7 +728,9 @@ def test_shared_workspace_session_mutations_route_to_shared_service_methods(
     )
 
     assert response.status_code == (200 if method == "patch" else 204)
+    assert captured["virtual_source_flow_id"] == source_flow_id
     assert captured["source_flow_id"] == source_flow_id
+    assert captured["virtual_flow_id"] == virtual_flow_id
     assert captured["session_id"] == "session-1"
 
 
@@ -757,12 +767,21 @@ def test_shared_workspace_sessions_allow_auto_login_with_explicit_identity(
     _patch_workspace_auto_login(monkeypatch, enabled=True)
     captured: dict[str, object] = {}
 
+    source_flow_id = uuid4()
+    virtual_flow_id = uuid4()
+
+    async def fake_shared_workspace_flow_id_for_source(_session, _current_user, route_source_flow_id):
+        captured["virtual_source_flow_id"] = route_source_flow_id
+        return virtual_flow_id
+
     async def fake_list_shared_sessions(**kwargs):
         captured.update(kwargs)
         return {"items": [], "nextCursor": None}
 
+    monkeypatch.setattr(
+        WorkspaceRunService, "shared_workspace_flow_id_for_source", fake_shared_workspace_flow_id_for_source
+    )
     monkeypatch.setattr(WorkspaceRunService, "list_shared_sessions", fake_list_shared_sessions)
-    source_flow_id = uuid4()
 
     response = workspace_client.get(
         f"/workspace/shared/flows/{source_flow_id}/sessions",
@@ -771,7 +790,9 @@ def test_shared_workspace_sessions_allow_auto_login_with_explicit_identity(
 
     assert response.status_code == 200
     assert response.json() == {"items": [], "nextCursor": None}
+    assert captured["virtual_source_flow_id"] == source_flow_id
     assert captured["source_flow_id"] == source_flow_id
+    assert captured["virtual_flow_id"] == virtual_flow_id
 
 
 def test_get_workspace_run_detail_returns_frontend_response_shape(
