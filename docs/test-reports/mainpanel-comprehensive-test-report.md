@@ -1,6 +1,6 @@
 # MainPanel comprehensive test report
 
-_Last updated: 2026-06-07_
+_Last updated: 2026-06-08_
 
 ## WorkspacePromptInput send disabled semantics
 
@@ -48,6 +48,24 @@ The first prompt promotion now separates run creation from prompt execution: cre
 ```bash
 npm test -- --runTestsByPath src/pages/AgentWorkspacePage/__tests__/conversation-components.test.tsx src/pages/AgentWorkspacePage/components/RunMainPanel.test.tsx src/pages/AgentWorkspacePage/__tests__/index.test.tsx --runInBand
 ```
+
+## Workspace Conversation Streaming review verification (2026-06-08)
+
+The post-implementation review re-ran the Agent Workspace conversation-streaming focused suites and the workspace backend suites. The review also updated the shared-route API tests so they explicitly mock and assert the server-side `source_flow_id -> virtual_flow_id` resolution before route handlers delegate to shared session services. That keeps route-level tests aligned with the shared/public workspace contract without bypassing the production verifier.
+
+### Commands run
+
+- `cd src/frontend && npm test -- --runTestsByPath src/pages/AgentWorkspacePage/__tests__/index.test.tsx src/pages/AgentWorkspacePage/components/RunMainPanel.test.tsx src/pages/AgentWorkspacePage/__tests__/conversation-components.test.tsx src/pages/AgentWorkspacePage/components/main-panels/MainPanels.test.tsx src/pages/AgentWorkspacePage/hooks/workspaceRunEventsReducer.test.ts src/pages/AgentWorkspacePage/hooks/workspaceConversationStreamReducer.test.ts --runInBand` — passed (6 suites, 238 tests).
+- `cd src/frontend && npm run lint -- src/pages/AgentWorkspacePage/index.tsx src/pages/AgentWorkspacePage/components/ConversationThread.tsx src/pages/AgentWorkspacePage/components/WorkspacePromptInput.tsx src/pages/AgentWorkspacePage/hooks/useWorkspacePromptComposer.ts src/pages/AgentWorkspacePage/hooks/workspaceConversationStreamReducer.ts src/controllers/API/queries/workspace/use-post-run-message-stream.ts` — passed.
+- `cd src/frontend && npm run build` — passed with existing Vite/Tailwind warnings for mixed screen units, duplicate static/dynamic imports, and large chunks.
+- `uv run pytest src/backend/base/langflow/tests/services/workspace src/backend/base/langflow/tests/api/v1/test_workspace.py src/backend/tests/unit/api/v1/test_workspace.py` — passed (334 tests, 1 existing Starlette/httpx deprecation warning).
+- `uv run ruff check src/backend/base/langflow/tests/api/v1/test_workspace.py` — passed.
+
+### Review notes
+
+- The frontend streaming path uses the new workspace stream hook for persisted-run sends and for local-shell promotion follow-up sends.
+- Local-shell promotion intentionally creates the run without `initialMessage`; the prompt is sent exactly once through `/messages/stream`, preventing duplicate user bubbles.
+- Backend shared-session route tests now verify that shared/public routes pass both the public source flow id and the server-derived virtual flow id to service methods, matching the persistence namespace used by streamed messages.
 
 ## Workspace Messages Cancellation / Duplicate Refetch Fix
 
