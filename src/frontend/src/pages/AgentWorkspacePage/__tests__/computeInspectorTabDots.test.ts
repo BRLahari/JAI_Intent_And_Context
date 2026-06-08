@@ -91,7 +91,15 @@ const buildRun = (
 const buildSections = (
   overrides: Partial<InspectorSectionMap> = {},
 ): InspectorSectionMap => ({
-  guardrails: { data: {}, isLoading: false, error: null },
+  guardrails: {
+    data: {
+      summary: buildRun().guardrails,
+      checks: buildRun().guardrailChecks,
+      events: buildRun().guardrailEvents,
+    },
+    isLoading: false,
+    error: null,
+  },
   evidence: { data: {}, isLoading: false, error: null },
   trace: { data: {}, isLoading: false, error: null },
   memory: { data: {}, isLoading: false, error: null },

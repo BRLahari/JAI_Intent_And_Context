@@ -15,9 +15,9 @@ function buildInspectorSections(): InspectorSectionMap {
   return {
     guardrails: {
       data: {
-        guardrails: MOCK_AGENT_WORKSPACE_RUN.guardrails,
-        guardrailChecks: MOCK_AGENT_WORKSPACE_RUN.guardrailChecks,
-        guardrailEvents: MOCK_AGENT_WORKSPACE_RUN.guardrailEvents,
+        summary: MOCK_AGENT_WORKSPACE_RUN.guardrails,
+        checks: MOCK_AGENT_WORKSPACE_RUN.guardrailChecks,
+        events: MOCK_AGENT_WORKSPACE_RUN.guardrailEvents,
       },
       isLoading: false,
     },
@@ -635,6 +635,121 @@ describe("trace views", () => {
 });
 
 describe("RunInspectorPanel", () => {
+  it("renders guardrails section loading, error, empty, and API data states", async () => {
+    const user = userEvent.setup();
+    const sections = buildInspectorSections();
+    const onRetry = jest.fn();
+    const { rerender } = render(
+      <RunInspectorPanel
+        run={MOCK_AGENT_WORKSPACE_RUN}
+        sessionState="persisted-run"
+        sections={{
+          ...sections,
+          guardrails: { isLoading: true },
+        }}
+        tabDots={{}}
+        theme={workspaceDarkTheme}
+        activeTab="guardrails"
+        onTabChange={jest.fn()}
+      />,
+    );
+
+    expect(
+      screen.getByTestId("guardrails-section-loading"),
+    ).toBeInTheDocument();
+
+    rerender(
+      <RunInspectorPanel
+        run={MOCK_AGENT_WORKSPACE_RUN}
+        sessionState="persisted-run"
+        sections={{
+          ...sections,
+          guardrails: {
+            isLoading: false,
+            error: new Error("Guardrails query failed"),
+            onRetry,
+          },
+        }}
+        tabDots={{}}
+        theme={workspaceDarkTheme}
+        activeTab="guardrails"
+        onTabChange={jest.fn()}
+      />,
+    );
+
+    expect(screen.getByText("Guardrails query failed")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+    expect(onRetry).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <RunInspectorPanel
+        run={MOCK_AGENT_WORKSPACE_RUN}
+        sessionState="persisted-run"
+        sections={{
+          ...sections,
+          guardrails: {
+            isLoading: false,
+            data: {
+              summary: { passed: 0, total: 0, status: "pass" },
+              checks: [],
+              events: [],
+            },
+          },
+        }}
+        tabDots={{}}
+        theme={workspaceDarkTheme}
+        activeTab="guardrails"
+        onTabChange={jest.fn()}
+      />,
+    );
+
+    expect(
+      screen.getByText("No guardrail checks or events yet"),
+    ).toBeInTheDocument();
+
+    rerender(
+      <RunInspectorPanel
+        run={MOCK_AGENT_WORKSPACE_RUN}
+        sessionState="persisted-run"
+        sections={{
+          ...sections,
+          guardrails: {
+            isLoading: false,
+            data: {
+              summary: { passed: 2, total: 3, status: "warning" },
+              checks: [
+                {
+                  id: "api-check",
+                  name: "API check",
+                  status: "warning",
+                  detail: "API detail",
+                },
+              ],
+              events: [
+                {
+                  id: "api-event",
+                  timestamp: "15:04:00",
+                  checkId: "api-check",
+                  status: "warning",
+                  message: "API event only",
+                },
+              ],
+            },
+          },
+        }}
+        tabDots={{}}
+        theme={workspaceDarkTheme}
+        activeTab="guardrails"
+        onTabChange={jest.fn()}
+      />,
+    );
+
+    expect(screen.getByText("2/3")).toBeInTheDocument();
+    expect(screen.getByText("API check")).toBeInTheDocument();
+    expect(screen.getByText("API event only")).toBeInTheDocument();
+    expect(screen.queryByText("dlp.scan output → ok")).not.toBeInTheDocument();
+  });
+
   it("renders inspector loading, error, and empty section states", () => {
     const sections = buildInspectorSections();
     const onRetry = jest.fn();

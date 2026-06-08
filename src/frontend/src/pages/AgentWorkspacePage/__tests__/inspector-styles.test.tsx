@@ -8,9 +8,9 @@ function buildInspectorSections(): InspectorSectionMap {
   return {
     guardrails: {
       data: {
-        guardrails: MOCK_AGENT_WORKSPACE_RUN.guardrails,
-        guardrailChecks: MOCK_AGENT_WORKSPACE_RUN.guardrailChecks,
-        guardrailEvents: MOCK_AGENT_WORKSPACE_RUN.guardrailEvents,
+        summary: MOCK_AGENT_WORKSPACE_RUN.guardrails,
+        checks: MOCK_AGENT_WORKSPACE_RUN.guardrailChecks,
+        events: MOCK_AGENT_WORKSPACE_RUN.guardrailEvents,
       },
       isLoading: false,
     },

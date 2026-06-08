@@ -1,7 +1,6 @@
 import type {
   EvidenceSummaryMetric,
   FreshnessMetric,
-  GuardrailFeedItem,
   KeyValueItem,
   OpsSignal,
   TraceTimelineItem,
@@ -48,22 +47,6 @@ export const WORKSPACE_TAB_LABELS: Record<WorkspaceTab, string> = {
   memory: "Memory",
   ops: "Ops",
 };
-
-export const GUARDRAIL_EVENT_FEED: GuardrailFeedItem[] = [
-  { id: "gf-1", timestamp: "14:22:09", message: "dlp.scan output → ok" },
-  {
-    id: "gf-2",
-    timestamp: "14:22:08",
-    message: "schema.chart_spec → missing `unit`",
-  },
-  {
-    id: "gf-3",
-    timestamp: "14:22:07",
-    message: "policy.warehouse_scope → finance_curated",
-  },
-  { id: "gf-4", timestamp: "14:22:05", message: "injection.scan → 0 matches" },
-  { id: "gf-5", timestamp: "14:22:03", message: "run.start by priya@acme" },
-];
 
 export const EVIDENCE_SUMMARY_METRICS: EvidenceSummaryMetric[] = [
   { id: "es-1", label: "Sources", value: "4" },

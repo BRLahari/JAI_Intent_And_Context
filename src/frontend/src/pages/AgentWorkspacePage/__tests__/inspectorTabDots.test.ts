@@ -5,9 +5,9 @@ import type { AgentWorkspaceRun, InspectorSectionMap } from "../types";
 const buildSections = (run: AgentWorkspaceRun): InspectorSectionMap => ({
   guardrails: {
     data: {
-      guardrails: run.guardrails,
-      guardrailChecks: run.guardrailChecks,
-      guardrailEvents: run.guardrailEvents,
+      summary: run.guardrails,
+      checks: run.guardrailChecks,
+      events: run.guardrailEvents,
     },
     isLoading: false,
   },
@@ -100,8 +100,9 @@ describe("computeInspectorTabDots", () => {
     const run = buildQuietRun();
     const sections = buildSections(run);
     sections.guardrails.data = {
-      ...sections.guardrails.data,
-      guardrailChecks: [{ ...run.guardrailChecks[0], status: "warn" }],
+      summary: run.guardrails,
+      events: run.guardrailEvents,
+      checks: [{ ...run.guardrailChecks[0], status: "warn" }],
     };
     sections.evidence.data = {
       ...sections.evidence.data,
