@@ -67,29 +67,13 @@ type RunInspectorPanelProps = {
   actionState?: RunInspectorActionState;
 };
 
-type RunMergeTab = Extract<WorkspaceTab, "trace" | "memory" | "ops">;
+type RunMergeTab = Extract<WorkspaceTab, "memory" | "ops">;
 
 function mergeSectionRun(
   run: AgentWorkspaceRun,
   activeTab: RunMergeTab,
   sections: InspectorSectionMap,
 ): AgentWorkspaceRun {
-  if (activeTab === "trace") {
-    const data = sections.trace.data;
-    return {
-      ...run,
-      trace: data?.trace
-        ? {
-            ...data.trace,
-            retryGroups: data.retryGroups ?? data.trace.retryGroups,
-          }
-        : run.trace,
-      traceEvents: data?.traceEvents ?? run.traceEvents,
-      latencySamples: data?.latencySamples ?? run.latencySamples,
-      metrics: data?.metrics ?? run.metrics,
-    };
-  }
-
   if (activeTab === "memory") {
     const data = sections.memory.data;
     return {
@@ -156,44 +140,20 @@ export function RunInspectorPanel({
     }
 
     if (activeTab === "trace") {
-      const hasTraceEndpointSections =
-        sections.traceSummary !== undefined ||
-        sections.traceDetail !== undefined;
-
-      if (!hasTraceEndpointSections) {
-        if (sections.trace.isLoading) {
-          return <InspectorSectionSkeleton title="Trace" theme={theme} />;
-        }
-
-        if (sections.trace.error) {
-          return (
-            <InspectorSectionError
-              title="Trace"
-              error={sections.trace.error}
-              onRetry={sections.trace.onRetry}
-              theme={theme}
-            />
-          );
-        }
-
-        if (!sections.trace.data) {
-          return <InspectorSectionEmpty title="Trace" theme={theme} />;
-        }
-      }
-
-      const summarySection = sections.traceSummary ?? {
-        data: { timeline: [], handoffRows: [] },
-        isLoading: false,
-      };
-      const detailSection = sections.traceDetail ?? {
-        data: { rawEvents: [], retryGroups: [] },
-        isLoading: false,
-      };
-
       return (
         <TraceSummarySection
-          summarySection={summarySection}
-          detailSection={detailSection}
+          summarySection={
+            sections.traceSummary ?? {
+              data: { timeline: [], handoffRows: [] },
+              isLoading: false,
+            }
+          }
+          detailSection={
+            sections.traceDetail ?? {
+              data: { rawEvents: [], retryGroups: [] },
+              isLoading: false,
+            }
+          }
           theme={theme}
         />
       );
