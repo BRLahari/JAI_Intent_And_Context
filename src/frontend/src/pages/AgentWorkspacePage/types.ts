@@ -409,18 +409,33 @@ export type InspectorTraceSectionData = {
 export type InspectorMemorySectionData = NormalizedMemory;
 
 export type NormalizedOps = {
-  evalMetrics: AgentWorkspaceRun["opsEvalMetrics"];
-  latencySamples: AgentWorkspaceRun["latencySamples"];
-  metrics?: AgentWorkspaceRun["metrics"];
-  signals: OpsSignal[];
-  regressionWatch?: {
+  evalMetrics: Array<{
+    id: string;
+    name: string;
+    score: number;
+    threshold: number;
+    status: "pass" | "warning" | "failed";
+  }>;
+  signals: Array<{
+    id: string;
+    label: string;
+    value: string;
+    tone: "default" | "success" | "warning";
+  }>;
+  latencySamples: Array<{ timestamp: string; p50Ms: number; p95Ms: number }>;
+  regressionWatch: {
     openCount: number;
     label: string;
     trendPoints: number[];
   };
+  summary: {
+    retryCount: number;
+    spikeCount: number;
+    eventCount: number;
+    budgetUsedLabel: string;
+  };
+  computedAt: string | null;
 };
-
-export type InspectorOpsSectionData = NormalizedOps;
 
 export type InspectorSectionMap = {
   guardrails: InspectorQuerySection<NormalizedGuardrails>;

@@ -202,7 +202,7 @@ const shouldEvaluateTraceDot = (actionState: InspectorActionState): boolean =>
 const hasLatencySpike = (
   run: AgentWorkspaceRun,
   sections: InspectorSectionMap,
-) => (sections.ops.data?.metrics ?? run.metrics).spikeCount > 0;
+) => (sections.ops.data?.summary.spikeCount ?? run.metrics.spikeCount) > 0;
 
 const hasAttentionWorthyMemoryRow = (row: unknown): boolean => {
   if (typeof row !== "object" || row === null) {

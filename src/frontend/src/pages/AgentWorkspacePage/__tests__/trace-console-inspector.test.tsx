@@ -80,8 +80,19 @@ function buildInspectorSections(): InspectorSectionMap {
       data: {
         evalMetrics: MOCK_AGENT_WORKSPACE_RUN.opsEvalMetrics,
         latencySamples: MOCK_AGENT_WORKSPACE_RUN.latencySamples,
-        metrics: MOCK_AGENT_WORKSPACE_RUN.metrics,
         signals: [],
+        regressionWatch: {
+          openCount: 0,
+          label: "open regressions",
+          trendPoints: [],
+        },
+        summary: {
+          retryCount: MOCK_AGENT_WORKSPACE_RUN.metrics.retryCount,
+          spikeCount: MOCK_AGENT_WORKSPACE_RUN.metrics.spikeCount,
+          eventCount: MOCK_AGENT_WORKSPACE_RUN.metrics.eventCount,
+          budgetUsedLabel: MOCK_AGENT_WORKSPACE_RUN.metrics.budgetUsedLabel,
+        },
+        computedAt: null,
       },
       isLoading: false,
     },
