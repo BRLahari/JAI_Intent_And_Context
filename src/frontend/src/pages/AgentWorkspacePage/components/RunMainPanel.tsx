@@ -18,15 +18,10 @@ import type { WorkspaceTheme } from "../theme";
 import type { AgentWorkspaceRun, TraceTab, WorkspaceTab } from "../types";
 import { ConversationThread } from "./ConversationThread";
 import {
-  MainEvidencePanel,
   type MainEvidencePanelData,
-  MainGuardrailsPanel,
   type MainGuardrailsPanelData,
-  MainMemoryPanel,
   type MainMemoryPanelData,
-  MainOpsPanel,
   type MainOpsPanelData,
-  MainTracePanel,
   type MainTracePanelData,
 } from "./main-panels";
 import { ResizeHandle } from "./ResizeHandle";
@@ -37,7 +32,6 @@ import {
   WorkspacePromptInput,
   type WorkspacePromptSubmitPayload,
 } from "./WorkspacePromptInput";
-import { WorkspaceTabs } from "./WorkspaceTabs";
 
 type RunMainPanelProps = {
   run?: AgentWorkspaceRun;
@@ -129,30 +123,8 @@ export function RunMainPanel({
   isLoadingMessages = false,
   messagesError = null,
   onRetryMessages,
-  guardrailsData,
-  isLoadingGuardrails = false,
-  guardrailsError = null,
-  onRetryGuardrails,
-  evidenceData,
-  isLoadingEvidence = false,
-  evidenceError = null,
-  onRetryEvidence,
-  traceData,
-  isLoadingTrace = false,
-  traceError = null,
-  onRetryTrace,
-  memoryData,
-  isLoadingMemory = false,
-  memoryError = null,
-  onRetryMemory,
-  opsData,
-  isLoadingOps = false,
-  opsError = null,
-  onRetryOps,
   emptySessionTitle = "Default Session",
   emptySessionAgentName = "agent",
-  activeTab = "overview",
-  onTabChange,
   onBranchRun,
   onExportRun,
   onOpenRunMenu,
@@ -308,77 +280,6 @@ export function RunMainPanel({
     );
   }
 
-  const renderActiveTab = () => {
-    switch (activeTab) {
-      case "overview":
-        return (
-          <ConversationThread
-            run={run}
-            theme={theme}
-            messages={messages ?? []}
-            isLoadingMessages={isLoadingMessages}
-            messagesError={messagesError}
-            onRetryMessages={onRetryMessages}
-          />
-        );
-      case "guardrails":
-        return (
-          <MainGuardrailsPanel
-            run={run}
-            theme={theme}
-            data={guardrailsData}
-            isLoading={isLoadingGuardrails}
-            error={guardrailsError}
-            onRetry={onRetryGuardrails}
-          />
-        );
-      case "evidence":
-        return (
-          <MainEvidencePanel
-            run={run}
-            theme={theme}
-            data={evidenceData}
-            isLoading={isLoadingEvidence}
-            error={evidenceError}
-            onRetry={onRetryEvidence}
-          />
-        );
-      case "trace":
-        return (
-          <MainTracePanel
-            run={run}
-            theme={theme}
-            data={traceData}
-            isLoading={isLoadingTrace}
-            error={traceError}
-            onRetry={onRetryTrace}
-          />
-        );
-      case "memory":
-        return (
-          <MainMemoryPanel
-            run={run}
-            theme={theme}
-            data={memoryData}
-            isLoading={isLoadingMemory}
-            error={memoryError}
-            onRetry={onRetryMemory}
-          />
-        );
-      case "ops":
-        return (
-          <MainOpsPanel
-            run={run}
-            theme={theme}
-            data={opsData}
-            isLoading={isLoadingOps}
-            error={opsError}
-            onRetry={onRetryOps}
-          />
-        );
-    }
-  };
-
   return (
     <main
       className="flex min-h-0 min-w-0 flex-1 flex-col"
@@ -396,13 +297,14 @@ export function RunMainPanel({
         isUpdatingRun={isUpdatingRun}
         actionsDisabled={actionsDisabled}
       />
-      {/* API/data orchestration stays in AgentWorkspacePage or containers so main and inspector tabs share page state. */}
-      <WorkspaceTabs
+      <ConversationThread
+        run={run}
         theme={theme}
-        activeTab={activeTab}
-        onTabChange={onTabChange}
+        messages={messages ?? []}
+        isLoadingMessages={isLoadingMessages}
+        messagesError={messagesError}
+        onRetryMessages={onRetryMessages}
       />
-      {renderActiveTab()}
       <div className="h-[128px] shrink-0">
         <WorkspacePromptInput
           agentName={agentName}
