@@ -2656,6 +2656,21 @@ describe("AgentWorkspacePage", () => {
         enabled: true,
       });
     });
+    expect(
+      within(inspectorPanel).getByText("Ops retries eval"),
+    ).toBeInTheDocument();
+    expect(
+      within(inspectorPanel).getByText("Ops retries signal"),
+    ).toBeInTheDocument();
+    expect(
+      within(inspectorPanel).getByText("Ops retries regression watch"),
+    ).toBeInTheDocument();
+    expect(
+      within(inspectorPanel).queryByText("Latency spike (5m)"),
+    ).not.toBeInTheDocument();
+    expect(
+      within(inspectorPanel).queryByText("Cost trajectory"),
+    ).not.toBeInTheDocument();
     expect(screen.queryByTestId("main-ops-panel")).not.toBeInTheDocument();
     expectMainConversationPrimary(mainPanel);
   });

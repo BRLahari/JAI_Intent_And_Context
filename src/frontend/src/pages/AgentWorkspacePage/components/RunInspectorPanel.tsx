@@ -68,19 +68,6 @@ type RunInspectorPanelProps = {
   actionState?: RunInspectorActionState;
 };
 
-function mergeOpsSectionRun(
-  run: AgentWorkspaceRun,
-  sections: InspectorSectionMap,
-): AgentWorkspaceRun {
-  const data = sections.ops.data;
-  return {
-    ...run,
-    opsEvalMetrics: data?.opsEvalMetrics ?? run.opsEvalMetrics,
-    latencySamples: data?.latencySamples ?? run.latencySamples,
-    metrics: data?.metrics ?? run.metrics,
-  };
-}
-
 export function RunInspectorPanel({
   run,
   theme,
@@ -186,7 +173,7 @@ export function RunInspectorPanel({
       return <InspectorSectionEmpty title={label} theme={theme} />;
     }
 
-    return <OpsSection run={mergeOpsSectionRun(run, sections)} theme={theme} />;
+    return <OpsSection data={section.data} theme={theme} />;
   }, [actions, actionState, activeTab, run, sections, sessionState, theme]);
 
   return (

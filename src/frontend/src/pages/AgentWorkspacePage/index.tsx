@@ -2271,7 +2271,16 @@ export default function AgentWorkspacePage() {
         ),
         metrics: mainOpsMetrics,
         opsSignals: workspaceRunOps.opsSignals,
-        regressionWatch: workspaceRunOps.regressionWatch,
+        regressionWatch: {
+          openCount: asNumber(workspaceRunOps.regressionWatch.openCount),
+          label: asString(
+            workspaceRunOps.regressionWatch.label,
+            "open regressions",
+          ),
+          trendPoints: workspaceRunOps.regressionWatch.trendPoints.map(
+            (point) => asNumber(point),
+          ),
+        },
         latencySamples: workspaceRunOps.latencySamples.map(
           (sample: WorkspaceLatencySample, index) => ({
             timestamp: asString(sample.timestamp, `sample-${index}`),

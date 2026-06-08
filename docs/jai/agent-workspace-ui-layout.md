@@ -238,6 +238,10 @@ Deleting Default Session keeps the stable Default Session row locally in both mo
 - Non-overview warning dots must come from `computeInspectorTabDots` using normalized server data and normalized action state only. Dots must not be derived from mock/demo data, component-local heuristics, unnormalized query responses, or center-conversation state.
 - Stream refetches must invalidate or refresh only the affected run-scoped query keys for the event domain, such as messages, run detail, trace, trace summary, guardrails, memory, or ops. Memory rollback and memory-entry event handling are targeted refreshes only: they must refresh the memory/run-detail/run-event data needed for the updated memory ledger and audit trail without resetting `activeTab`, inspector width, or the centered conversation layout while server data refreshes.
 
+#### Ops inspector contract
+- Ops reads eval health, anomaly/loop signals, and regression watch content from `GET /api/v1/workspace/runs/{run_id}/ops` through `AgentWorkspacePage` normalized props. Static `OPS_SIGNALS` demo data must not render in the active Ops inspector.
+- Missing ops arrays render explicit empty copy for that card instead of fallback demo metrics.
+
 #### Memory inspector contract
 - The right `RunInspectorPanel` Memory tab uses `GET /api/v1/workspace/runs/{run_id}/memory` for persisted run-scoped memory data.
 - `AgentWorkspacePage` owns Memory query enablement, retry behavior, normalization, stream invalidation, action/export/rollback state, and warning-dot computation before passing normalized Memory section props into the inspector.
@@ -887,7 +891,7 @@ type WorkspaceRunMemoryRollbackRequest = {
 };
 ```
 
-The frontend must collect and send a non-empty rollback reason from the Memory inspector. Empty, whitespace-only, omitted, or non-string reasons are invalid client states and should be rejected before calling the API.
+The frontend must send a non-empty rollback reason from the Memory inspector action. It may use the fixed accessible inspector reason until a richer prompt/modal exists. Empty, whitespace-only, omitted, or non-string reasons are invalid client states and should be rejected before calling the API.
 
 **Success behavior**
 
@@ -921,7 +925,7 @@ Exports sanitized memory ledger data for one persisted workspace run owned by th
 
 - The frontend downloads the response as `workspace-run-{runId}-memory.json`, where `{runId}` is the selected run id in frontend camel-case notation.
 - The response body is sanitized JSON. Redacted memory values remain redacted, and the frontend must not attempt to restore, infer, hydrate, or re-request redacted values from the export payload.
-- Successful downloads do not invalidate, refetch, insert, select, or mutate workspace sessions, run detail, memory query data, messages, tabs, shared-session state, inspector width, or local shell state. Failures only show the workspace error banner.
+- Successful downloads do not invalidate, refetch, insert, select, or mutate workspace sessions, run detail, memory query data, messages, tabs, shared-session state, inspector width, or local shell state. Failures render the Memory inspector section-level action error while keeping the current ledger visible.
 
 **Responses**
 

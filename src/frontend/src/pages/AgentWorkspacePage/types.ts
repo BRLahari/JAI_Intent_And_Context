@@ -413,7 +413,11 @@ export type InspectorOpsSectionData = {
   latencySamples?: AgentWorkspaceRun["latencySamples"];
   metrics?: AgentWorkspaceRun["metrics"];
   opsSignals?: OpsSignal[];
-  regressionWatch?: { openCount: number };
+  regressionWatch?: {
+    openCount: number;
+    label?: string;
+    trendPoints?: number[];
+  };
 };
 
 export type InspectorSectionMap = {

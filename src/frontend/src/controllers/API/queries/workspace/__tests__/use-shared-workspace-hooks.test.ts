@@ -480,9 +480,13 @@ describe("shared workspace hooks", () => {
       },
     );
     expect(result).toEqual({ data: blob, headers });
-    expect(result.headers["content-disposition"]).toContain(
-      "workspace-run-run-1-memory.json",
-    );
+    expect(
+      String(
+        (result as unknown as { headers: Record<string, string> }).headers[
+          "content-disposition"
+        ],
+      ),
+    ).toContain("workspace-run-run-1-memory.json");
   });
 
   it("gets workspace run TopBar summary by run id", async () => {
