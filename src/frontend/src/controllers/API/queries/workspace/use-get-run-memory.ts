@@ -1,5 +1,4 @@
 import type { UseQueryResult } from "@tanstack/react-query";
-import type { WorkspaceTab } from "@/pages/AgentWorkspacePage/types";
 import type { useQueryFunctionType } from "@/types/api";
 import { api } from "../../api";
 import { getURL } from "../../helpers/constants";
@@ -26,7 +25,6 @@ export interface WorkspaceRunMemoryResponse {
 
 interface WorkspaceRunMemoryParams {
   runId?: string;
-  activeTab?: WorkspaceTab;
 }
 
 export const useGetWorkspaceRunMemory: useQueryFunctionType<
@@ -49,10 +47,7 @@ export const useGetWorkspaceRunMemory: useQueryFunctionType<
     {
       refetchOnWindowFocus: false,
       ...options,
-      enabled:
-        !!params.runId &&
-        params.activeTab === "memory" &&
-        (options?.enabled ?? true),
+      enabled: !!params.runId && (options?.enabled ?? true),
     },
   );
 

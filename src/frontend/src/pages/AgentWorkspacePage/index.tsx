@@ -1129,6 +1129,18 @@ export default function AgentWorkspacePage() {
       : sharedSessionsError instanceof Error
         ? sharedSessionsError.message
         : null;
+  const selectedSession = workspaceSessions.find(
+    (session) => session.id === selectedSessionId,
+  );
+  const inspectorSessionState: InspectorSessionState = !selectedSession
+    ? "none"
+    : selectedSession.isLocalShell === true || !selectedRunId
+      ? "local-shell"
+      : "persisted-run";
+  const inspectorEvidenceEnabled =
+    inspectorSessionState === "persisted-run" && activeTab === "evidence";
+  const inspectorMemoryEnabled =
+    inspectorSessionState === "persisted-run" && activeTab === "memory";
   const searchInputRef = useRef<HTMLInputElement>(null);
   const dragCleanupRef = useRef<(() => void) | null>(null);
   const createRunGuardRef = useRef(false);
@@ -1194,8 +1206,8 @@ export default function AgentWorkspacePage() {
     error: workspaceRunEvidenceError,
     refetch: refetchWorkspaceRunEvidence,
   } = useGetWorkspaceRunEvidence(
-    { runId: selectedRunId, activeTab },
-    { enabled: !!selectedRunId, retry: false },
+    { runId: selectedRunId },
+    { enabled: inspectorEvidenceEnabled, retry: false },
   );
   const {
     data: workspaceRunTraceSummary,
@@ -1224,8 +1236,8 @@ export default function AgentWorkspacePage() {
     error: workspaceRunMemoryError,
     refetch: refetchWorkspaceRunMemory,
   } = useGetWorkspaceRunMemory(
-    { runId: selectedRunId, activeTab },
-    { enabled: !!selectedRunId, retry: false },
+    { runId: selectedRunId },
+    { enabled: inspectorMemoryEnabled, retry: false },
   );
   const {
     data: workspaceRunOps,
@@ -1393,9 +1405,6 @@ export default function AgentWorkspacePage() {
     [],
   );
 
-  const selectedSession = workspaceSessions.find(
-    (session) => session.id === selectedSessionId,
-  );
   const selectedSessionRef = useRef<WorkspaceSidebarSessionItem | undefined>(
     undefined,
   );
@@ -3611,12 +3620,6 @@ export default function AgentWorkspacePage() {
     selectedSession?.isLocalShell === true || !selectedRunId;
   const isTopBarNotificationsDisabled =
     selectedSession?.isLocalShell === true || !selectedRunId;
-
-  const inspectorSessionState: InspectorSessionState = !selectedSession
-    ? "none"
-    : selectedSession.isLocalShell === true || !selectedRunId
-      ? "local-shell"
-      : "persisted-run";
 
   const inspectorSections: InspectorSectionMap = {
     guardrails: {
