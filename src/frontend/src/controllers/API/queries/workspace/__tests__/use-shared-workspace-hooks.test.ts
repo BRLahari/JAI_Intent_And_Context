@@ -67,6 +67,7 @@ import { useGetWorkspaceRunEvents } from "../use-get-run-events";
 import { useGetWorkspaceRunExport } from "../use-get-run-export";
 import { useGetWorkspaceRunGuardrails } from "../use-get-run-guardrails";
 import { useGetWorkspaceRunMemory } from "../use-get-run-memory";
+import { useGetWorkspaceRunMemoryExport } from "../use-get-run-memory-export";
 import { useGetWorkspaceRunMessages } from "../use-get-run-messages";
 import { useGetWorkspaceRunOps } from "../use-get-run-ops";
 import { useGetWorkspaceRunTopBar } from "../use-get-run-topbar";
@@ -79,6 +80,7 @@ import { usePostCreateSharedWorkspaceRun } from "../use-post-create-shared-run";
 import { usePostWorkspaceRunAttachment } from "../use-post-run-attachment";
 import { usePostWorkspaceRunBranch } from "../use-post-run-branch";
 import { usePostWorkspaceRunCancel } from "../use-post-run-cancel";
+import { usePostWorkspaceRunMemoryRollback } from "../use-post-run-memory-rollback";
 import { usePostWorkspaceRunMessage } from "../use-post-run-message";
 
 describe("shared workspace hooks", () => {
@@ -415,6 +417,72 @@ describe("shared workspace hooks", () => {
       }),
     );
     expect(mockApiGet).not.toHaveBeenCalled();
+  });
+
+  it("rolls back workspace run memory with run and memory entry ids", async () => {
+    const rolledBackEntry = {
+      id: "memory-row-1",
+      scope: "session",
+      operation: "rollback",
+      key: "api_token",
+      value: null,
+      redactedValue: "[REDACTED]",
+      reason: "Remove incorrect token",
+      rollbackAllowed: false,
+      createdAt: "2026-06-08T00:10:00Z",
+      traceEventId: "trace-event-1",
+      rolledBack: true,
+    };
+    mockApiPost.mockResolvedValue({ data: rolledBackEntry });
+
+    const mutation = usePostWorkspaceRunMemoryRollback();
+    const result = await mutation.mutate({
+      runId: "run-1",
+      memoryEntryId: "memory-row-1",
+      reason: "Remove incorrect token",
+    });
+
+    expect(mockApiPost).toHaveBeenCalledWith(
+      "/api/v1/workspace/runs/run-1/memory/memory-row-1/rollback",
+      { reason: "Remove incorrect token" },
+    );
+    expect(mockApiPost.mock.calls[0][1].reason).toBeTruthy();
+    expect(mockInvalidateQueries).toHaveBeenCalledWith({
+      queryKey: ["useGetWorkspaceRunMemory", "run-1"],
+    });
+    expect(mockInvalidateQueries).toHaveBeenCalledWith({
+      queryKey: ["useGetWorkspaceRunDetail", "run-1"],
+    });
+    expect(mockInvalidateQueries).toHaveBeenCalledWith({
+      queryKey: ["useGetWorkspaceRunEvents", "run-1"],
+    });
+    expect(result).toEqual(rolledBackEntry);
+  });
+
+  it("downloads workspace run memory exports as sanitized JSON blobs with response headers", async () => {
+    const blob = new Blob([JSON.stringify({ items: [] })], {
+      type: "application/json",
+    });
+    const headers = {
+      "content-disposition":
+        "attachment; filename=workspace-run-run-1-memory.json",
+    };
+    mockApiGet.mockResolvedValue({ data: blob, headers });
+
+    const mutation = useGetWorkspaceRunMemoryExport();
+    const result = await mutation.mutate({ runId: "run-1" });
+
+    expect(mockApiGet).toHaveBeenCalledWith(
+      "/api/v1/workspace/runs/run-1/memory/export",
+      {
+        params: { format: "json" },
+        responseType: "blob",
+      },
+    );
+    expect(result).toEqual({ data: blob, headers });
+    expect(result.headers["content-disposition"]).toContain(
+      "workspace-run-run-1-memory.json",
+    );
   });
 
   it("gets workspace run TopBar summary by run id", async () => {
