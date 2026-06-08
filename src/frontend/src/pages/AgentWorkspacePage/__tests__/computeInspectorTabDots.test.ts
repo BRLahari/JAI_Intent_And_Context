@@ -100,7 +100,37 @@ const buildSections = (
     isLoading: false,
     error: null,
   },
-  evidence: { data: undefined, isLoading: false, error: null },
+  evidence: {
+    data: {
+      summaryCards: [],
+      sourceRows: [
+        {
+          id: "source-1",
+          name: "Source",
+          typeLabel: "table",
+          freshnessLabel: "fresh",
+          confidenceLabel: "95%",
+          detail: "table · fresh fresh · conf 95%",
+          confidence: 0.95,
+          freshnessScore: 95,
+          metadata: {},
+        },
+      ],
+      confidenceLabel: "95%",
+      confidence: 0.95,
+      freshnessLabel: "fresh",
+      freshnessItems: [
+        {
+          id: "source-1-freshness",
+          label: "Source",
+          valueLabel: "fresh",
+          freshnessScore: 95,
+        },
+      ],
+    },
+    isLoading: false,
+    error: null,
+  },
   trace: { data: {}, isLoading: false, error: null },
   memory: { data: {}, isLoading: false, error: null },
   ops: { data: {}, isLoading: false, error: null },

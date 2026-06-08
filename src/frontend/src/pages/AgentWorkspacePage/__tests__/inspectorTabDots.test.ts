@@ -32,6 +32,7 @@ const buildSections = (run: AgentWorkspaceRun): InspectorSectionMap => ({
         metadata: source.metadata,
       })),
       confidenceLabel: "99%",
+      confidence: 0.99,
       freshnessLabel: run.evidence.freshness,
       freshnessItems: run.evidenceSources.map((source) => ({
         id: `${source.id}-freshness`,
@@ -179,6 +180,131 @@ describe("computeInspectorTabDots", () => {
       memory: true,
       ops: true,
     });
+  });
+
+  it("marks Evidence when normalized sources are empty even if fallback run sources exist", () => {
+    const run = buildQuietRun();
+    const sections = buildSections(run);
+    sections.evidence.data = {
+      ...sections.evidence.data!,
+      sourceRows: [],
+      freshnessItems: [],
+    };
+
+    expect(computeInspectorTabDots(run, sections).evidence).toBe(true);
+  });
+
+  it("marks Evidence when the evidence endpoint returns an error", () => {
+    const run = buildQuietRun();
+    const sections = buildSections(run);
+    sections.evidence.error = new Error("Evidence failed");
+
+    expect(computeInspectorTabDots(run, sections).evidence).toBe(true);
+  });
+
+  it("marks Evidence for top-level and source-level confidence below 0.5", () => {
+    const run = buildQuietRun();
+    const sections = buildSections(run);
+    sections.evidence.data = {
+      ...sections.evidence.data!,
+      confidence: 0.49,
+      sourceRows: sections.evidence.data!.sourceRows.map((source) => ({
+        ...source,
+        confidence: 0.99,
+      })),
+    };
+
+    expect(computeInspectorTabDots(run, sections).evidence).toBe(true);
+
+    sections.evidence.data = {
+      ...sections.evidence.data!,
+      confidence: 0.99,
+      sourceRows: [
+        {
+          ...sections.evidence.data!.sourceRows[0],
+          confidence: 0.49,
+        },
+      ],
+    };
+
+    expect(computeInspectorTabDots(run, sections).evidence).toBe(true);
+  });
+
+  it("does not mark Evidence for confidence exactly at the 0.5 threshold", () => {
+    const run = buildQuietRun();
+    const sections = buildSections(run);
+    sections.evidence.data = {
+      ...sections.evidence.data!,
+      confidence: 0.5,
+      sourceRows: [
+        {
+          ...sections.evidence.data!.sourceRows[0],
+          confidence: 0.5,
+        },
+      ],
+      freshnessItems: [
+        {
+          ...sections.evidence.data!.freshnessItems[0],
+          freshnessScore: 99,
+        },
+      ],
+    };
+
+    expect(computeInspectorTabDots(run, sections).evidence).toBe(false);
+  });
+
+  it("marks Evidence for stale normalized freshness status or numeric freshness score", () => {
+    const run = buildQuietRun();
+    const sections = buildSections(run);
+    sections.evidence.data = {
+      ...sections.evidence.data!,
+      freshnessStatus: "stale",
+    };
+
+    expect(computeInspectorTabDots(run, sections).evidence).toBe(true);
+
+    sections.evidence.data = {
+      ...buildSections(run).evidence.data!,
+      sourceRows: [
+        {
+          ...buildSections(run).evidence.data!.sourceRows[0],
+          freshnessScore: 79,
+        },
+      ],
+    };
+
+    expect(computeInspectorTabDots(run, sections).evidence).toBe(true);
+  });
+
+  it("marks Evidence for redacted or restricted normalized sources requiring attention", () => {
+    const run = buildQuietRun();
+    const sections = buildSections(run);
+    const quietEvidenceData = sections.evidence.data!;
+    sections.evidence.data = {
+      ...quietEvidenceData,
+      sourceRows: [
+        {
+          ...quietEvidenceData.sourceRows[0],
+          metadata: { access: "restricted" },
+        },
+      ],
+    };
+
+    expect(computeInspectorTabDots(run, sections).evidence).toBe(true);
+
+    const redactedSections = buildSections(run);
+    const redactedEvidenceData = redactedSections.evidence.data!;
+    redactedSections.evidence.data = {
+      ...redactedEvidenceData,
+      sourceRows: [
+        {
+          ...redactedEvidenceData.sourceRows[0],
+          nameRedacted: true,
+        },
+      ],
+    };
+
+    expect(computeInspectorTabDots(run, redactedSections).evidence).toBe(true);
   });
 
   it("marks trace for unexpected unavailable data without reading UI state", () => {

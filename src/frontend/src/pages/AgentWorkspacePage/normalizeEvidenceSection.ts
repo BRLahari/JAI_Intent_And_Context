@@ -16,6 +16,9 @@ const asRecord = (value: unknown): Record<string, unknown> =>
 const asString = (value: unknown, fallback = EMPTY_LABEL) =>
   typeof value === "string" && value.trim() ? value : fallback;
 
+const asOptionalString = (value: unknown) =>
+  typeof value === "string" && value.trim() ? value : undefined;
+
 const asNumericScore = (value: unknown) =>
   typeof value === "number" && Number.isFinite(value) ? value : undefined;
 
@@ -78,6 +81,9 @@ const mapSourceToRow = (
   const metadata = asRecord(source.metadata);
   const sourceType = mapEvidenceSourceType(source.sourceType);
   const freshnessLabel = asString(source.freshness, EMPTY_LABEL);
+  const freshnessStatus = asOptionalString(
+    metadata.freshnessStatus ?? metadata.freshness_status,
+  );
   const confidenceLabel = formatEvidenceConfidence(source.confidence);
 
   return {
@@ -85,9 +91,11 @@ const mapSourceToRow = (
     name: source.nameRedacted
       ? "Redacted source" // Redacted original source names must never be rendered.
       : asString(source.name, "Evidence source"),
+    nameRedacted: source.nameRedacted,
     sourceType,
     typeLabel: sourceType,
     freshnessLabel,
+    freshnessStatus,
     confidenceLabel,
     detail: `${sourceType} · fresh ${freshnessLabel} · conf ${confidenceLabel}`,
     confidence:
@@ -114,6 +122,12 @@ export const normalizeEvidenceSection = (
   const sources = getEvidenceSources(response);
   const sourceRows = sources.map(mapSourceToRow);
   const topLevelFreshness = asString(response.freshness, EMPTY_LABEL);
+  const summary = asRecord(response.summary);
+  const topLevelFreshnessStatus = asOptionalString(
+    summary.freshnessStatus ?? summary.freshness_status,
+  );
+  const topLevelConfidence = asNumericScore(response.confidence);
+
   return {
     summaryCards: [
       {
@@ -139,12 +153,15 @@ export const normalizeEvidenceSection = (
     ],
     sourceRows,
     confidenceLabel: formatEvidenceConfidence(response.confidence),
+    confidence: topLevelConfidence,
     freshnessLabel: topLevelFreshness,
+    freshnessStatus: topLevelFreshnessStatus,
     freshnessItems: sourceRows.map((source, index) => ({
       id: `${source.id}-freshness-${index}`,
       label: source.name,
       valueLabel: source.freshnessLabel,
       freshnessScore: source.freshnessScore,
+      freshnessStatus: source.freshnessStatus,
       displayMode: typeof source.freshnessScore === "number" ? "bar" : "text",
     })),
   };

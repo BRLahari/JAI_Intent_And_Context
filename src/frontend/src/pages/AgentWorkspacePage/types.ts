@@ -333,9 +333,11 @@ export type NormalizedEvidenceSummaryCard = {
 export type NormalizedEvidenceSourceRow = {
   id: string;
   name: string;
+  nameRedacted?: boolean;
   sourceType?: "table" | "query" | "document" | "api" | "unknown";
   typeLabel: string;
   freshnessLabel: string;
+  freshnessStatus?: string;
   confidenceLabel: string;
   detail: string;
   confidence: number;
@@ -349,6 +351,7 @@ export type NormalizedEvidenceFreshnessItem = {
   valueLabel: string;
   valueHours?: number;
   freshnessScore?: number;
+  freshnessStatus?: string;
   displayMode?: "bar" | "text";
 };
 
@@ -357,7 +360,9 @@ export type NormalizedEvidence = {
   summaryCards: NormalizedEvidenceSummaryCard[];
   sourceRows: NormalizedEvidenceSourceRow[];
   confidenceLabel: string;
+  confidence?: number;
   freshnessLabel: string;
+  freshnessStatus?: string;
   freshnessItems: NormalizedEvidenceFreshnessItem[];
 };
 
