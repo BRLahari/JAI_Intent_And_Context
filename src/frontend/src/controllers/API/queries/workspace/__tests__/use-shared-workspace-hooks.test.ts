@@ -66,6 +66,7 @@ import { useGetWorkspaceEvidenceScopes } from "../use-get-evidence-scopes";
 import { useGetWorkspaceRunEvents } from "../use-get-run-events";
 import { useGetWorkspaceRunExport } from "../use-get-run-export";
 import { useGetWorkspaceRunGuardrails } from "../use-get-run-guardrails";
+import { useGetWorkspaceRunMemory } from "../use-get-run-memory";
 import { useGetWorkspaceRunMessages } from "../use-get-run-messages";
 import { useGetWorkspaceRunOps } from "../use-get-run-ops";
 import { useGetWorkspaceRunTopBar } from "../use-get-run-topbar";
@@ -345,6 +346,68 @@ describe("shared workspace hooks", () => {
 
     expect(mockQuery).toHaveBeenLastCalledWith(
       ["useGetWorkspaceRunMessages", "run-1", undefined, undefined, undefined],
+      expect.any(Function),
+      expect.objectContaining({
+        enabled: false,
+        refetchOnWindowFocus: false,
+      }),
+    );
+    expect(mockApiGet).not.toHaveBeenCalled();
+  });
+
+  it("gets workspace run memory by run id", async () => {
+    const memory = {
+      items: [
+        {
+          id: "memory-row-1",
+          scope: "session",
+          operation: "write",
+          key: "api_token",
+          value: null,
+          redactedValue: "[REDACTED]",
+          reason: "Created during run",
+          rollbackAllowed: true,
+          createdAt: "2026-06-08T00:00:00Z",
+          traceEventId: null,
+        },
+      ],
+    };
+    mockApiGet.mockResolvedValue({ data: memory });
+
+    const query = useGetWorkspaceRunMemory({ runId: "run-1" });
+    const result = await query.refetch();
+
+    expect(mockQuery).toHaveBeenLastCalledWith(
+      ["useGetWorkspaceRunMemory", "run-1"],
+      expect.any(Function),
+      expect.objectContaining({
+        enabled: true,
+        refetchOnWindowFocus: false,
+      }),
+    );
+    expect(mockApiGet).toHaveBeenCalledWith(
+      "/api/v1/workspace/runs/run-1/memory",
+    );
+    expect(result).toEqual(memory);
+  });
+
+  it("keeps workspace run memory disabled without a run id or when options disable it", () => {
+    useGetWorkspaceRunMemory({ runId: undefined });
+
+    expect(mockQuery).toHaveBeenLastCalledWith(
+      ["useGetWorkspaceRunMemory", undefined],
+      expect.any(Function),
+      expect.objectContaining({
+        enabled: false,
+        refetchOnWindowFocus: false,
+      }),
+    );
+    expect(mockApiGet).not.toHaveBeenCalled();
+
+    useGetWorkspaceRunMemory({ runId: "run-1" }, { enabled: false });
+
+    expect(mockQuery).toHaveBeenLastCalledWith(
+      ["useGetWorkspaceRunMemory", "run-1"],
       expect.any(Function),
       expect.objectContaining({
         enabled: false,
