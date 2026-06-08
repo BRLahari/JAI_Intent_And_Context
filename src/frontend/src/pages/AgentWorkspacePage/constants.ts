@@ -1,4 +1,4 @@
-import type { OpsSignal, WorkspaceTab } from "./types";
+import type { WorkspaceTab } from "./types";
 
 export const DEFAULT_SIDEBAR_WIDTH = 288;
 export const MIN_SIDEBAR_WIDTH = 240;
@@ -40,20 +40,3 @@ export const WORKSPACE_TAB_LABELS: Record<WorkspaceTab, string> = {
   memory: "Memory",
   ops: "Ops",
 };
-
-export const OPS_SIGNALS: OpsSignal[] = [
-  { id: "op-1", label: "Tool retries", value: "0" },
-  { id: "op-2", label: "Loop detector", value: "quiet", tone: "success" },
-  {
-    id: "op-3",
-    label: "Cost trajectory",
-    value: "+0.01% vs avg",
-    tone: "success",
-  },
-  {
-    id: "op-4",
-    label: "Latency spike (5m)",
-    value: "1 outlier (812ms)",
-    tone: "warning",
-  },
-];
