@@ -1866,11 +1866,18 @@ describe("AgentWorkspacePage", () => {
 
       await bindDefaultSessionToWorkspaceRun();
       const source = await getActiveMockEventSource();
-      mockQueryClient.invalidateQueries.mockClear();
-      mockQueryClient.setQueriesData.mockClear();
-      for (const refetchMock of refetchMocks) {
-        refetchMock.mockClear();
-      }
+      clearWorkspaceStreamRefetchMocks();
+      const streamRefetchMocks = [
+        mockRefetchWorkspaceRunDetail,
+        mockRefetchWorkspaceRunTopBar,
+        mockRefetchWorkspaceRunMessages,
+        mockRefetchWorkspaceRunGuardrails,
+        mockRefetchWorkspaceRunTrace,
+        mockRefetchWorkspaceRunTraceSummary,
+        mockRefetchWorkspaceRunOps,
+        mockRefetchWorkspaceRunMemory,
+        mockRefetchWorkspaceRunEvents,
+      ];
 
       await emitWorkspaceStreamEvent(source, eventType, {
         runId: "run-created-1",
@@ -1883,13 +1890,21 @@ describe("AgentWorkspacePage", () => {
         },
       });
 
+      expect(mockQueryClient.invalidateQueries).toHaveBeenCalledTimes(
+        queryKeyNames.length,
+      );
       for (const queryKeyName of queryKeyNames) {
         expect(mockQueryClient.invalidateQueries).toHaveBeenCalledWith({
           queryKey: [queryKeyName, "run-created-1"],
         });
       }
       for (const refetchMock of refetchMocks) {
-        expect(refetchMock).toHaveBeenCalled();
+        expect(refetchMock).toHaveBeenCalledTimes(1);
+      }
+      for (const refetchMock of streamRefetchMocks) {
+        if (!refetchMocks.includes(refetchMock)) {
+          expect(refetchMock).not.toHaveBeenCalled();
+        }
       }
       expect(mockQueryClient.setQueriesData).not.toHaveBeenCalled();
     },

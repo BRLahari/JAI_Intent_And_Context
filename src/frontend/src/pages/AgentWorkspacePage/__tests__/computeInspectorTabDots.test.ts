@@ -197,6 +197,85 @@ describe("computeInspectorTabDots", () => {
     },
   );
 
+  it("marks Ops for a warning eval metric", () => {
+    const sections = buildSections();
+    sections.ops.data = {
+      ...sections.ops.data!,
+      evalMetrics: [
+        {
+          id: "metric-warning",
+          name: "Warning metric",
+          score: 0.7,
+          threshold: 0.8,
+          status: "warning",
+        },
+      ],
+    };
+
+    expect(computeInspectorTabDots(buildRun(), sections).ops).toBe(true);
+  });
+
+  it("marks Ops for a failed eval metric", () => {
+    const sections = buildSections();
+    sections.ops.data = {
+      ...sections.ops.data!,
+      evalMetrics: [
+        {
+          id: "metric-failed",
+          name: "Failed metric",
+          score: 0.4,
+          threshold: 0.8,
+          status: "failed",
+        },
+      ],
+    };
+
+    expect(computeInspectorTabDots(buildRun(), sections).ops).toBe(true);
+  });
+
+  it("marks Ops for a warning signal", () => {
+    const sections = buildSections();
+    sections.ops.data = {
+      ...sections.ops.data!,
+      signals: [
+        {
+          id: "signal-warning",
+          label: "Normalized warning signal",
+          value: "watch",
+          tone: "warning",
+        },
+      ],
+    };
+
+    expect(computeInspectorTabDots(buildRun(), sections).ops).toBe(true);
+  });
+
+  it("marks Ops for regression openCount greater than zero", () => {
+    const sections = buildSections();
+    sections.ops.data = {
+      ...sections.ops.data!,
+      regressionWatch: {
+        openCount: 2,
+        label: "open regressions",
+        trendPoints: [0, 2],
+      },
+    };
+
+    expect(computeInspectorTabDots(buildRun(), sections).ops).toBe(true);
+  });
+
+  it("marks Ops for an endpoint error", () => {
+    const sections = buildSections({
+      ops: {
+        data: undefined,
+        isLoading: false,
+        error: new Error("Ops endpoint failed"),
+      },
+    });
+
+    expect(computeInspectorTabDots(buildRun(), sections).ops).toBe(true);
+  });
+
   it("sets only the Memory dot for memory action errors", () => {
     expect(
       computeInspectorTabDots(buildRun(), buildSections(), {
