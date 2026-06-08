@@ -209,6 +209,14 @@ Deleting Default Session keeps the stable Default Session row locally in both mo
 - `AgentWorkspacePage` passes controlled tab state to supporting surfaces such as `RunInspectorPanel`; `RunMainPanel` renders the conversation independent of that state.
 - Stream events must not take ownership of, reset, or infer the active workspace or trace console tab.
 
+### Step 1 inspector normalized state contract
+- `AgentWorkspacePage` owns the selected session/run state, `sessionState`, `activeTab`, inspector width, run-scoped queries, mutations, stream invalidation, and retry handlers. The page constructs the Inspector section map for Guardrails, Evidence, Trace, Memory, and Ops, using API-backed data when present and selected-run fallback data only as a compatibility bridge until every tab is fully API-backed.
+- `RunInspectorPanel` is a controlled renderer. It receives `run`, `sessionState`, `sections`, `tabDots`, `activeTab`, `onTabChange`, optional action/action-state groups, and width from the page; it must not own tab or width state and must not trigger run-scoped queries directly.
+- Inspector section components are normalized-prop renderers. They render the data provided through the section contract and shared UI state primitives rather than reading query hooks or inferring loading/error state themselves.
+- Loading uses `InspectorSectionSkeleton`; query errors use `InspectorSectionError` with the page-provided retry handler; missing API/fallback data uses `InspectorSectionEmpty`; unexecuted local shells use `InspectorLocalShellState` on non-Overview tabs; no selected session uses `InspectorNoSessionState` and no run-scoped tab body.
+- Local shells may still render the Overview fallback from the local run shell so users can see prompt-ready context. Guardrails, Evidence, Trace, Memory, and Ops for local shells render “Run data will appear after first execution.” until a persisted run exists.
+- This contract keeps center diagnostics out of `RunMainPanel`; Overview, Guardrails, Evidence, Trace, Memory, and Ops must remain supporting-surface tabs in the right inspector, not center conversation tabs.
+
 ### Step 3 normalized Raw events console data loading
 - Workspace run query hooks no longer enforce center `RunMainPanel` tabs. Callers own `options.enabled` and must pass an enabled condition that matches the supporting surface they are rendering.
 - Supporting panel data loading is keyed to the controlled workspace tab owner outside the center conversation. Evidence, trace, guardrail, memory, and ops queries should be enabled by the inspector or console surface that needs them, not by center MainPanel tab controls.

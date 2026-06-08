@@ -86,6 +86,11 @@ import {
 import { workspaceDarkTheme, workspaceLightTheme } from "./theme";
 import type {
   AgentWorkspaceRun,
+  InspectorEvidenceSectionData,
+  InspectorGuardrailsSectionData,
+  InspectorOpsSectionData,
+  InspectorSectionMap,
+  InspectorSessionState,
   RunFilter,
   TraceRetryGroup,
   TraceTab,
@@ -3600,6 +3605,76 @@ export default function AgentWorkspacePage() {
   const isTopBarNotificationsDisabled =
     selectedSession?.isLocalShell === true || !selectedRunId;
 
+  const inspectorSessionState: InspectorSessionState = !selectedSession
+    ? "none"
+    : selectedSession.isLocalShell === true || !selectedRunId
+      ? "local-shell"
+      : "persisted-run";
+
+  const inspectorSections: InspectorSectionMap = {
+    guardrails: {
+      data: (mainPanelData.guardrails.data ?? {
+        guardrails: workspaceRunForChrome.guardrails,
+        guardrailChecks: workspaceRunForChrome.guardrailChecks,
+        guardrailEvents: workspaceRunForChrome.guardrailEvents,
+      }) as InspectorGuardrailsSectionData,
+      isLoading: mainPanelData.guardrails.loading,
+      isFetching: isWorkspaceRunGuardrailsFetching,
+      error: mainPanelData.guardrails.error,
+      onRetry: mainPanelData.guardrails.retry,
+    },
+    evidence: {
+      data: (mainPanelData.evidence.data ?? {
+        evidence: workspaceRunForChrome.evidence,
+        evidenceSources: workspaceRunForChrome.evidenceSources,
+      }) as InspectorEvidenceSectionData,
+      isLoading: mainPanelData.evidence.loading,
+      isFetching: isWorkspaceRunEvidenceFetching,
+      error: mainPanelData.evidence.error,
+      onRetry: mainPanelData.evidence.retry,
+    },
+    trace: {
+      data: mainPanelData.trace.data ?? {
+        trace: workspaceRunForChrome.trace,
+        traceEvents: workspaceRunForChrome.traceEvents,
+        retryGroups: workspaceRunForChrome.trace.retryGroups,
+        latencySamples: workspaceRunForChrome.latencySamples,
+        metrics: workspaceRunForChrome.metrics,
+      },
+      isLoading: mainPanelData.trace.loading,
+      isFetching:
+        isWorkspaceRunTraceFetching || isWorkspaceRunTraceSummaryFetching,
+      error: mainPanelData.trace.error,
+      onRetry: mainPanelData.trace.retry,
+    },
+    memory: {
+      data: mainPanelData.memory.data ?? {
+        memoryLedger: workspaceRunForChrome.memoryLedger,
+      },
+      isLoading: mainPanelData.memory.loading,
+      isFetching: isWorkspaceRunMemoryFetching,
+      error: mainPanelData.memory.error,
+      onRetry: mainPanelData.memory.retry,
+    },
+    ops: {
+      data: (mainPanelData.ops.data ?? {
+        opsEvalMetrics: workspaceRunForChrome.opsEvalMetrics,
+        latencySamples: workspaceRunForChrome.latencySamples,
+        metrics: workspaceRunForChrome.metrics,
+      }) as InspectorOpsSectionData,
+      isLoading: mainPanelData.ops.loading,
+      isFetching: isWorkspaceRunOpsFetching,
+      error: mainPanelData.ops.error,
+      onRetry: mainPanelData.ops.retry,
+    },
+  };
+
+  const inspectorTabDots: Partial<Record<WorkspaceTab, boolean>> = {
+    guardrails: inspectorSections.guardrails.data?.guardrailChecks?.some(
+      (check) => check.status === "warning" || check.status === "failed",
+    ),
+  };
+
   if (isLoading) {
     return (
       <div
@@ -3772,6 +3847,9 @@ export default function AgentWorkspacePage() {
             />
             <RunInspectorPanel
               run={workspaceRunForChrome}
+              sessionState={inspectorSessionState}
+              sections={inspectorSections}
+              tabDots={inspectorTabDots}
               theme={theme}
               activeTab={activeTab}
               onTabChange={setActiveTab}

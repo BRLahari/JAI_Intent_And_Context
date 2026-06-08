@@ -19,7 +19,54 @@ import {
   reduceWorkspaceRunEvent,
 } from "../hooks/workspaceRunEventsReducer";
 import { workspaceDarkTheme } from "../theme";
-import type { AgentWorkspaceRun, TraceTab, WorkspaceTab } from "../types";
+import type {
+  AgentWorkspaceRun,
+  InspectorSectionMap,
+  TraceTab,
+  WorkspaceTab,
+} from "../types";
+
+function buildInspectorSections(): InspectorSectionMap {
+  return {
+    guardrails: {
+      data: {
+        guardrails: MOCK_AGENT_WORKSPACE_RUN.guardrails,
+        guardrailChecks: MOCK_AGENT_WORKSPACE_RUN.guardrailChecks,
+        guardrailEvents: MOCK_AGENT_WORKSPACE_RUN.guardrailEvents,
+      },
+      isLoading: false,
+    },
+    evidence: {
+      data: {
+        evidence: MOCK_AGENT_WORKSPACE_RUN.evidence,
+        evidenceSources: MOCK_AGENT_WORKSPACE_RUN.evidenceSources,
+      },
+      isLoading: false,
+    },
+    trace: {
+      data: {
+        trace: MOCK_AGENT_WORKSPACE_RUN.trace,
+        traceEvents: MOCK_AGENT_WORKSPACE_RUN.traceEvents,
+        retryGroups: MOCK_AGENT_WORKSPACE_RUN.trace.retryGroups,
+        latencySamples: MOCK_AGENT_WORKSPACE_RUN.latencySamples,
+        metrics: MOCK_AGENT_WORKSPACE_RUN.metrics,
+      },
+      isLoading: false,
+    },
+    memory: {
+      data: { memoryLedger: MOCK_AGENT_WORKSPACE_RUN.memoryLedger },
+      isLoading: false,
+    },
+    ops: {
+      data: {
+        opsEvalMetrics: MOCK_AGENT_WORKSPACE_RUN.opsEvalMetrics,
+        latencySamples: MOCK_AGENT_WORKSPACE_RUN.latencySamples,
+        metrics: MOCK_AGENT_WORKSPACE_RUN.metrics,
+      },
+      isLoading: false,
+    },
+  };
+}
 
 const mockUploadWorkspaceRunAttachment = jest.fn();
 const mockUseGetWorkspaceEvidenceScopes = jest.fn();
@@ -179,6 +226,9 @@ function SynchronizedWorkspaceHarness() {
           activeTab={activeTab}
           onTabChange={setActiveTab}
           run={MOCK_AGENT_WORKSPACE_RUN}
+          sessionState="persisted-run"
+          sections={buildInspectorSections()}
+          tabDots={{}}
           theme={workspaceDarkTheme}
         />
       </section>
@@ -399,12 +449,54 @@ describe("Agent workspace header and tabs", () => {
   it("Inspector panel tabs remain unchanged", () => {
     render(
       <RunInspectorPanel
+        activeTab="overview"
+        onTabChange={jest.fn()}
         run={MOCK_AGENT_WORKSPACE_RUN}
+        sessionState="persisted-run"
+        sections={buildInspectorSections()}
+        tabDots={{}}
         theme={workspaceDarkTheme}
       />,
     );
     expect(screen.getByRole("tab", { name: "Overview" })).toBeInTheDocument();
     expect(screen.getByRole("tab", { name: "Guardrails" })).toBeInTheDocument();
+  });
+
+  it("renders normalized inspector states for no session and local shells", () => {
+    const { rerender } = render(
+      <RunInspectorPanel
+        activeTab="guardrails"
+        onTabChange={jest.fn()}
+        sessionState="none"
+        sections={buildInspectorSections()}
+        tabDots={{}}
+        theme={workspaceDarkTheme}
+      />,
+    );
+
+    expect(screen.getByText("No session selected")).toBeInTheDocument();
+    expect(
+      screen.queryByText(INSPECTOR_CONTENT_BY_TAB.guardrails),
+    ).not.toBeInTheDocument();
+
+    rerender(
+      <RunInspectorPanel
+        activeTab="evidence"
+        onTabChange={jest.fn()}
+        run={MOCK_AGENT_WORKSPACE_RUN}
+        sessionState="local-shell"
+        sections={buildInspectorSections()}
+        tabDots={{}}
+        theme={workspaceDarkTheme}
+      />,
+    );
+
+    expect(
+      screen.getByText("Run data will appear after first execution."),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText(INSPECTOR_CONTENT_BY_TAB.evidence),
+    ).not.toBeInTheDocument();
   });
 
   it("keeps inspector tabs while MainPanel has no center tab controls", async () => {

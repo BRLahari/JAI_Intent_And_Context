@@ -306,3 +306,52 @@ export type AgentWorkspaceRun = {
   opsEvalMetrics: OpsEvalMetric[];
   latencySamples: LatencySample[];
 };
+
+// AgentWorkspacePage owns query state; inspector sections only render normalized props.
+export type InspectorQuerySection<T> = {
+  data?: T;
+  isLoading: boolean;
+  isFetching?: boolean;
+  error?: Error | string | null;
+  onRetry?: () => void;
+};
+
+export type InspectorSessionState = "none" | "local-shell" | "persisted-run";
+
+export type InspectorGuardrailsSectionData = {
+  guardrails?: AgentWorkspaceRun["guardrails"];
+  guardrailChecks?: AgentWorkspaceRun["guardrailChecks"];
+  guardrailEvents?: AgentWorkspaceRun["guardrailEvents"];
+};
+
+export type InspectorEvidenceSectionData = {
+  evidence?: AgentWorkspaceRun["evidence"];
+  evidenceSources?: AgentWorkspaceRun["evidenceSources"];
+};
+
+export type InspectorTraceSectionData = {
+  trace?: AgentWorkspaceRun["trace"];
+  traceEvents?: AgentWorkspaceRun["traceEvents"];
+  retryGroups?: TraceRetryGroup[];
+  latencySamples?: AgentWorkspaceRun["latencySamples"];
+  metrics?: AgentWorkspaceRun["metrics"];
+};
+
+export type InspectorMemorySectionData = {
+  memoryLedger?: AgentWorkspaceRun["memoryLedger"];
+};
+
+export type InspectorOpsSectionData = {
+  opsEvalMetrics?: AgentWorkspaceRun["opsEvalMetrics"];
+  latencySamples?: AgentWorkspaceRun["latencySamples"];
+  metrics?: AgentWorkspaceRun["metrics"];
+  opsSignals?: OpsSignal[];
+};
+
+export type InspectorSectionMap = {
+  guardrails: InspectorQuerySection<InspectorGuardrailsSectionData>;
+  evidence: InspectorQuerySection<InspectorEvidenceSectionData>;
+  trace: InspectorQuerySection<InspectorTraceSectionData>;
+  memory: InspectorQuerySection<InspectorMemorySectionData>;
+  ops: InspectorQuerySection<InspectorOpsSectionData>;
+};
