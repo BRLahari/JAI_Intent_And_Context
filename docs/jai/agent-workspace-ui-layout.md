@@ -236,11 +236,11 @@ Deleting Default Session keeps the stable Default Session row locally in both mo
 - A local shell or any selected item without a persisted `runId` must keep run-scoped APIs disabled. Overview may render local-shell context, but Guardrails, Evidence, Trace, Memory, Ops, and action controls that require a persisted run must remain in explicit non-run states until promotion returns a server `runId`. The page-level `sessionState === "persisted-run"` gate is part of every Inspector tab-query enabled condition.
 - Run-scoped tab queries must be page-owned and lazily enabled by `activeTab`: Guardrails only on `guardrails`; Evidence only on `evidence`; Memory only on `memory`; Ops only on `ops`; Trace enables both trace summary and trace detail together only on `trace`. Overview must not trigger non-overview tab queries. Individual workspace query hooks receive the selected `runId`; they must not inspect or derive enablement from center-panel state or component-local tab state.
 - Non-overview warning dots must come from `computeInspectorTabDots` using normalized server data and normalized action state only. Dots must not be derived from mock/demo data, component-local heuristics, unnormalized query responses, or center-conversation state.
-- Stream refetches must invalidate or refresh only the affected run-scoped query keys for the event domain, such as messages, run detail, trace, trace summary, guardrails, memory, or ops. They must not reset `activeTab`, inspector width, or the centered conversation layout while server data refreshes.
+- Stream refetches must invalidate or refresh only the affected run-scoped query keys for the event domain, such as messages, run detail, trace, trace summary, guardrails, memory, or ops. Memory rollback and memory-entry event handling are targeted refreshes only: they must refresh the memory/run-detail/run-event data needed for the updated memory ledger and audit trail without resetting `activeTab`, inspector width, or the centered conversation layout while server data refreshes.
 
 #### Memory inspector contract
 - The right `RunInspectorPanel` Memory tab uses `GET /api/v1/workspace/runs/{run_id}/memory` for persisted run-scoped memory data.
-- `AgentWorkspacePage` owns Memory query enablement, retry behavior, normalization, stream invalidation, action state, and warning-dot computation before passing normalized Memory section props into the inspector.
+- `AgentWorkspacePage` owns Memory query enablement, retry behavior, normalization, stream invalidation, action/export/rollback state, and warning-dot computation before passing normalized Memory section props into the inspector.
 - A local shell or any selected item missing a persisted `runId` disables the Memory API and shows explicit non-run copy instead of loading or fallback demo content.
 - Memory ledger rows map `scope`, `operation`, `key`, safe display value, `reason`, `expiry`/`expiresAt`, `rollbackAllowed`, `createdAt`, and `traceEventId` from the API items.
 - `redactedValue` always takes precedence over `value`; raw `value` must not display when `redactedValue` exists.
@@ -248,6 +248,8 @@ Deleting Default Session keeps the stable Default Session row locally in both mo
 - The safety summary derives writes count, redacted count, rollbackable count, and tenant/session/user scope counts from API items.
 - Static `MEMORY_SAFETY_ITEMS` demo data must not render in the active Memory inspector.
 - The Memory warning dot appears for rollbackable rows, redacted/restricted rows, endpoint error, or memory action error.
+- Memory rollback uses `POST /api/v1/workspace/runs/{run_id}/memory/{memory_entry_id}/rollback` with body `{ reason: string }`. The frontend must send a non-empty inspector rollback reason, and success refreshes memory, run detail, and run events data without changing the inspector tab, inspector width, or center conversation layout.
+- Memory export uses `GET /api/v1/workspace/runs/{run_id}/memory/export?format=json`. The browser download filename is `workspace-run-{runId}-memory.json`; the response is sanitized JSON, and the frontend must not attempt to restore or infer redacted values.
 
 #### Guardrails inspector contract
 - The right `RunInspectorPanel` Guardrails tab uses `GET /api/v1/workspace/runs/{run_id}/guardrails` for persisted run-scoped data.
@@ -866,6 +868,66 @@ Exports one persisted workspace run owned by the current active user. Export is 
 - `200 OK`: returns a `WorkspaceRunExport` JSON object for `format=json` or a Markdown `Response` for `format=markdown`.
 - `404 Not Found`: returned when the run does not exist or is not authorized for the current user.
 - `422 Unprocessable Entity`: returned by FastAPI/Pydantic validation, including unsupported formats.
+
+#### `POST /api/v1/workspace/runs/{run_id}/memory/{memory_entry_id}/rollback`
+
+Rolls back one rollbackable memory entry for a persisted workspace run owned by the current active user. This endpoint is an Inspector Memory-tab action, not a center-conversation action.
+
+**Request**
+
+- Authentication: required; caller must resolve through the current active user dependency.
+- Path parameters:
+  - `run_id: UUID` — workspace run identifier.
+  - `memory_entry_id: UUID` — memory ledger entry to roll back.
+- Body:
+
+```ts
+type WorkspaceRunMemoryRollbackRequest = {
+  reason: string; // required non-empty inspector rollback reason, 1..10,000 chars after trimming
+};
+```
+
+The frontend must collect and send a non-empty rollback reason from the Memory inspector. Empty, whitespace-only, omitted, or non-string reasons are invalid client states and should be rejected before calling the API.
+
+**Success behavior**
+
+- The backend appends a sanitized rollback memory/event record and returns the updated memory rollback result.
+- The frontend performs targeted refreshes for the selected run's memory, run detail, and run events/audit data so the Memory ledger, run aggregate, and event trail are server-authoritative.
+- Success must not change the active inspector tab, inspector width, or center conversation layout. The Memory inspector remains selected if it was selected before rollback, and the conversation column stays conversation-only while data refreshes.
+
+**Responses**
+
+- `200 OK`: returns the sanitized rollback result for the memory entry.
+- `404 Not Found`: returned when the run or memory entry does not exist or is not authorized for the current user.
+- `409 Conflict`: returned when the memory entry is not rollbackable or was already rolled back.
+- `422 Unprocessable Entity`: returned by FastAPI/Pydantic path/body validation, including blank or missing `reason`.
+
+#### `GET /api/v1/workspace/runs/{run_id}/memory/export`
+
+Exports sanitized memory ledger data for one persisted workspace run owned by the current active user. This endpoint is scoped to the Memory inspector export action and must not be confused with the full-run export route.
+
+**Request**
+
+- Authentication: required; caller must resolve through the current active user dependency.
+- Path parameters:
+  - `run_id: UUID` — workspace run identifier.
+- Query parameters:
+
+| Name | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `format` | `json` | `json` | Only sanitized JSON memory export is in contract. |
+
+**Download behavior**
+
+- The frontend downloads the response as `workspace-run-{runId}-memory.json`, where `{runId}` is the selected run id in frontend camel-case notation.
+- The response body is sanitized JSON. Redacted memory values remain redacted, and the frontend must not attempt to restore, infer, hydrate, or re-request redacted values from the export payload.
+- Successful downloads do not invalidate, refetch, insert, select, or mutate workspace sessions, run detail, memory query data, messages, tabs, shared-session state, inspector width, or local shell state. Failures only show the workspace error banner.
+
+**Responses**
+
+- `200 OK`: returns sanitized JSON memory export data.
+- `404 Not Found`: returned when the run does not exist or is not authorized for the current user.
+- `422 Unprocessable Entity`: returned by FastAPI/Pydantic path/query validation, including unsupported formats.
 
 #### `PATCH /api/v1/workspace/runs/{run_id}`
 
