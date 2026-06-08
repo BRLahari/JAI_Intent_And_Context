@@ -85,6 +85,7 @@ import {
   applyWorkspaceRunEventReduction,
   reduceWorkspaceRunEvent,
 } from "./hooks/workspaceRunEventsReducer";
+import type { InspectorActionState } from "./inspectorTabDots";
 import { computeInspectorTabDots } from "./inspectorTabDots";
 import { normalizeEvidenceSection } from "./normalizeEvidenceSection";
 import { normalizeGuardrailsSection } from "./normalizeGuardrailsSection";
@@ -3735,15 +3736,21 @@ export default function AgentWorkspacePage() {
     },
   };
 
+  const normalizedMemoryActionError: Error | string | null = null;
+  const inspectorActionState: InspectorActionState = {
+    memory: {
+      error: normalizedMemoryActionError,
+    },
+    trace: {
+      enabled: mainTraceEnabled,
+      sessionState: inspectorSessionState,
+    },
+  };
+
   const inspectorTabDots = computeInspectorTabDots(
     workspaceRunForChrome,
     inspectorSections,
-    {
-      trace: {
-        enabled: mainTraceEnabled,
-        sessionState: inspectorSessionState,
-      },
-    },
+    inspectorActionState,
   );
 
   if (isLoading) {
@@ -3903,6 +3910,7 @@ export default function AgentWorkspacePage() {
               activeTab={activeTab}
               onTabChange={setActiveTab}
               width={inspectorWidth}
+              actionState={inspectorActionState}
             />
           </div>
         </div>

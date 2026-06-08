@@ -411,6 +411,100 @@ describe("computeInspectorTabDots", () => {
     expect(computeInspectorTabDots(run, redactedSections).evidence).toBe(true);
   });
 
+  it("marks Memory for a rollbackable row", () => {
+    const run = buildQuietRun();
+    const sections = buildSections(run);
+    sections.memory.data = {
+      items: [
+        {
+          ...sections.memory.data!.items[0],
+          rollbackAllowed: true,
+          canRollback: true,
+          redactedValue: null,
+          metadata: {},
+        },
+      ],
+      safetySummary: [],
+    };
+
+    expect(computeInspectorTabDots(run, sections).memory).toBe(true);
+  });
+
+  it("marks Memory for a redactedValue row without metadata flags", () => {
+    const run = buildQuietRun();
+    const sections = buildSections(run);
+    sections.memory.data = {
+      items: [
+        {
+          ...sections.memory.data!.items[0],
+          rollbackAllowed: false,
+          canRollback: false,
+          redactedValue: "••••",
+          metadata: {},
+        },
+      ],
+      safetySummary: [],
+    };
+
+    expect(computeInspectorTabDots(run, sections).memory).toBe(true);
+  });
+
+  it("marks Memory when normalized row or metadata indicates redacted or restricted", () => {
+    const run = buildQuietRun();
+    const sections = buildSections(run);
+    const restrictedRow = Object.assign(
+      {
+        ...sections.memory.data!.items[0],
+        rollbackAllowed: false,
+        canRollback: false,
+        redactedValue: null,
+        metadata: {},
+      },
+      { restricted: true },
+    );
+    sections.memory.data = {
+      items: [restrictedRow],
+      safetySummary: [],
+    };
+
+    expect(computeInspectorTabDots(run, sections).memory).toBe(true);
+
+    const metadataSections = buildSections(run);
+    metadataSections.memory.data = {
+      items: [
+        {
+          ...metadataSections.memory.data!.items[0],
+          rollbackAllowed: false,
+          canRollback: false,
+          redactedValue: null,
+          metadata: { access: "restricted" },
+        },
+      ],
+      safetySummary: [],
+    };
+
+    expect(computeInspectorTabDots(run, metadataSections).memory).toBe(true);
+  });
+
+  it("marks Memory when the memory endpoint returns an error", () => {
+    const run = buildQuietRun();
+    const sections = buildSections(run);
+    sections.memory.error = new Error("Memory failed");
+
+    expect(computeInspectorTabDots(run, sections).memory).toBe(true);
+  });
+
+  it("marks Memory when a memory action reports an error", () => {
+    const run = buildQuietRun();
+    const sections = buildSections(run);
+
+    expect(
+      computeInspectorTabDots(run, sections, {
+        memory: { error: "Rollback failed" },
+      }).memory,
+    ).toBe(true);
+  });
+
   it("marks Trace when either trace endpoint returns an error", () => {
     const run = buildQuietRun();
     const sections = buildSections(run);
