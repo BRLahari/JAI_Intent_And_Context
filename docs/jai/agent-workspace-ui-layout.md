@@ -87,20 +87,24 @@ The shared query cache key should be keyed by `sourceFlowId`, filters, search te
 
 #### First-run creation and binding
 
-The local sidebar shell is created before a run exists. On first prompt submission in shared/public mode, send the shell's stable `sessionId` with the prompt to the shared create-run endpoint:
+The local sidebar shell is created before a run exists. On first prompt submission in shared/public mode, create the shared run with only the shell identity and title; the prompt is sent once through the run message streaming endpoint after a `runId` exists:
 
 ```ts
 const response = await createSharedWorkspaceRun({
   sourceFlowId,
   sessionId: selectedSession.id,
   title: selectedSession.title,
-  initialMessage: trimmedPrompt,
 });
 
 replaceSession(selectedSession.id, {
   runId: response.id,
   status: response.status,
   isLocalShell: false,
+});
+
+await streamWorkspaceRunMessage({
+  runId: response.id,
+  text: trimmedPrompt,
 });
 ```
 
@@ -179,54 +183,36 @@ Deleting Default Session keeps the stable Default Session row locally in both mo
 ### Tests added
 - Added `RunSidebar` unit tests for branding, controls, filter count, no-wrap class, filter behavior, search behavior, and selected-run fallback state.
 
-## Phase 3: Header Hierarchy + Tab Synchronization
+## Phase 3: Header Hierarchy + Supporting Panels
 
 ### Header hierarchy refinement
 - `WorkspaceTopBar` remains the run-context/control strip and no longer reserves logo space.
-- `RunHeader` was compacted to a tighter height (`48px`) with preserved actions (Branch, Export, menu).
-- `WorkspaceTabs` has been reconnected in `RunMainPanel` directly below `RunHeader`, and the layout no longer introduces any extra empty separator row between header/tabs/content.
+- `RunHeader` stays compact and preserves persisted-run actions (Branch, Export, menu).
+- The center panel no longer renders a workspace tab strip between `RunHeader` and the conversation.
 
 ### RunHeader action availability
 - `RunHeader` actions are limited to Branch, Export, and More-menu mutations. They are available only when the selected sidebar item is backed by a persisted workspace run (`runId` exists and the session is not a local shell). Local prompt-ready shells do not expose Branch, Export, or More-menu mutations because there is no run-scoped backend resource to mutate or export yet.
 - While the selected persisted run detail is loading, or while Branch, Export, or PATCH mutations are in flight, the header action buttons are disabled to prevent overlapping run-scoped mutations.
 - The Branch action calls `POST /api/v1/workspace/runs/{run_id}/branch`; Export calls `GET /api/v1/workspace/runs/{run_id}/export`; More-menu edits call `PATCH /api/v1/workspace/runs/{run_id}`. The stop/cancel control belongs to `WorkspaceTopBar` and the chat composer, not the header.
 
-### Unwanted bar root cause and fix
-- The visual noise came from stacked header/tabs density and spacing, not a separate functional row.
-- The fix was an incremental compaction and overflow cleanup:
-  - compact `RunHeader` height and typography,
-  - preserve single tabs row with existing nav,
-  - keep conversation content immediately following tab navigation.
+### Center content ownership
+- `RunMainPanel` no longer owns or renders center Overview, Guardrails, Evidence, Trace, Memory, or Ops tabs. Those labels must not appear as center-panel tab controls for persisted runs.
+- The conversation thread is the primary center content for persisted runs and remains rendered regardless of the active workspace tab selected elsewhere.
+- Supporting evidence, trace, guardrail, memory, and ops views belong to the right `RunInspectorPanel` and the bottom `TraceConsoleBar`. The center panel should not duplicate those supporting views.
+- `TraceConsoleBar` remains a collapsible bottom console for timeline, raw events, guardrail, retry, latency, and debug-oriented trace views. It is driven by independent `traceConsoleTab` state and must not read from or mutate the workspace active tab.
 
-### Top bar overflow strategy
-- Stage chips are no longer gated behind `2xl` visibility.
-- The stage-chip group now uses horizontal overflow behavior to preserve all critical stage states on narrower viewports.
-- Top-bar pills were increased from 10px text to 11px for readability; icon action buttons were increased from 24px to 28px hit size.
+### Timestamp display
+- Conversation message timestamps are rendered in the browser's local time as `YYYY-MM-DD HH:mm:ss`. Invalid or non-date timestamp strings remain visible as their original value rather than being reformatted.
 
-### Tab synchronization model
-- `activeTab` remains owned by `AgentWorkspacePage`.
-- `AgentWorkspacePage` passes the same controlled `activeTab` and `onTabChange` to both `RunMainPanel` and `RunInspectorPanel`.
-- `RunInspectorPanel` local fallback tab state was removed to avoid uncontrolled divergence.
-- Clicking tabs in either main or inspector updates the same state source.
-
-### Main panel tab content
-- `overview` renders the data-backed conversation panel through `ConversationThread`, populated from the run message list.
-- `guardrails` renders a data-backed RunMainPanel tab with guardrail summary, checks, and events from the run guardrails query.
-- `evidence` renders a data-backed RunMainPanel tab with evidence summary, source rows, confidence, and freshness from the run evidence query.
-- `trace` renders a data-backed RunMainPanel tab with trace summary timeline, lanes, segments, raw event count, and retry groups from the trace summary/detail queries. This main `Trace` tab is separate from the bottom `TraceConsoleBar` debug drawer: the tab is primary center-panel run content, while `TraceConsoleBar` remains the collapsible bottom console for timeline/raw/guardrail/retry debugging views. The bottom `TraceConsoleBar` tabs are driven by the independent `traceConsoleTab` state and must not read from or mutate `WorkspaceTabs.activeTab`.
-- `memory` renders a data-backed RunMainPanel tab with memory ledger rows from the run memory query.
-- `ops` renders a data-backed RunMainPanel tab with metrics, eval results, signals, latency samples, and regression-watch data from the run ops query.
-- The RunMainPanel tabs are no longer placeholders; empty states now mean the backing endpoint returned no records for that run, not that center-panel content is unimplemented.
-
-### RunMainPanel child-page equivalent: tab data contracts
-- The local RunMainPanel documentation source of truth is this `Main panel tab content` section. It supersedes earlier placeholder language and should be treated as the RunMainPanel Confluence child-page equivalent until a separate published child page exists.
-- Every non-overview tab is backed by a run-scoped hook and endpoint, enabled only for the active tab and selected `runId`: guardrails, evidence, trace summary/detail, memory, and ops.
-- The Trace main tab and `TraceConsoleBar` share trace-domain concepts but have different layout responsibilities. The main tab summarizes run trace data in the center panel; the bottom console is a collapsible debug drawer and should not be described as the primary Trace tab. `traceConsoleTab` is owned by the page and passed down separately from `activeTab`, so selecting Timeline, Raw events, Guardrails, or Retries in the bottom console never changes the main `WorkspaceTabs.activeTab` or the inspector tab.
+### Workspace tab synchronization model
+- `activeTab` remains owned by `AgentWorkspacePage` for supporting workspace surfaces.
+- `AgentWorkspacePage` passes controlled tab state to supporting surfaces such as `RunInspectorPanel`; `RunMainPanel` renders the conversation independent of that state.
+- Stream events must not take ownership of, reset, or infer the active workspace or trace console tab.
 
 ### Step 3 normalized Raw events console data loading
-- Workspace run query hooks no longer enforce the main `WorkspaceTabs.activeTab` internally. Callers own `options.enabled` and must pass an enabled condition that matches the surface they are rendering.
-- Main center-tab data loading remains keyed to the controlled main tab: trace queries are enabled only when `WorkspaceTabs.activeTab` is `trace`, guardrails queries are enabled only when it is `guardrails`, and ops queries are enabled only when it is `ops`.
-- Bottom-console data loading is driven by the page-owned `traceConsoleTab` and expanded state, not by the main center tab. While the console is expanded, Timeline, Raw events, and Retries all enable the trace query. Raw events additionally enables the normalized run-events query so the Raw tab can prefer `/events` and still fall back to `/trace.rawEvents`; Guardrails enables guardrails data; Retries also enables ops data.
+- Workspace run query hooks no longer enforce center `RunMainPanel` tabs. Callers own `options.enabled` and must pass an enabled condition that matches the supporting surface they are rendering.
+- Supporting panel data loading is keyed to the controlled workspace tab owner outside the center conversation. Evidence, trace, guardrail, memory, and ops queries should be enabled by the inspector or console surface that needs them, not by center MainPanel tab controls.
+- Bottom-console data loading is driven by the page-owned `traceConsoleTab` and expanded state. While the console is expanded, Timeline, Raw events, and Retries all enable the trace query. Raw events additionally enables the normalized run-events query so the Raw tab can prefer `/events` and still fall back to `/trace.rawEvents`; Guardrails enables guardrails data; Retries also enables ops data.
 - Raw events data uses this fallback priority for the bottom Trace Console Raw events tab: `/events -> /trace.rawEvents -> selected run detail traceEvents -> chrome run traceEvents`. Events-query errors remain local to the Raw events tab and show retry UI instead of being mixed with the main Trace tab error state.
 - The frontend workspace events hook exposes an `eventType` parameter, but the HTTP request sends that value as backend query parameter `type` rather than `eventType`.
 - Raw event response parsing is compatibility-oriented: clients must accept either `events[]` or `items[]` arrays on the events endpoint response and normalize both shapes into the same display-safe event rows.
@@ -234,8 +220,8 @@ Deleting Default Session keeps the stable Default Session row locally in both mo
 - `traceConsoleRun` is a page-layer bottom-console display model that merges selected-run chrome with the query data needed by the active console view. It is for `TraceConsoleBar` presentation only.
 - Bottom Guardrails uses `/guardrails` query data when available, then falls back to run detail `guardrails`, `guardrailChecks`, and `guardrailEvents`. It must not render hard-coded fake cards; absent data renders loading, error/retry, or explicit empty states.
 - The bottom **Retries / latency** console uses `/ops.latencySamples` as the latency source. Retry groups come from `/trace.retryGroups` and are normalized into `TraceState.retryGroups` on the display run. Retry/latency metrics merge ops summary/items, normalized events, retry groups, and run detail fallback so the tab remains data-backed across compatible response shapes.
-- `mainPanelData` remains the center-tab data model and must not be replaced by, derived from, or aliased to `traceConsoleRun`. Main center Trace and Ops panels remain backed by `mainPanelData`, even though the bottom Retries console also reads trace-domain retry groups and ops-domain latency samples.
-- Review validation on 2026-06-07 confirmed the focused Agent Workspace page and workspace query hook tests cover caller-owned query enabling for main tabs, bottom-console tabs, and collapsed-console disabled states.
+- `traceConsoleRun` is independent from inspector/query display models. The bottom Retries console may read trace-domain retry groups and ops-domain latency samples without moving those supporting views back into the center conversation panel.
+- Review validation on 2026-06-07 confirmed the focused Agent Workspace page and workspace query hook tests cover caller-owned query enabling for supporting workspace tabs, bottom-console tabs, and collapsed-console disabled states.
 
 #### TraceConsoleBar Confluence sync status
 - The final normalized frontend contract for TraceConsoleBar is maintained in this repository at `docs/jai/agent-workspace-ui-layout.md`.
@@ -244,10 +230,10 @@ Deleting Default Session keeps the stable Default Session row locally in both mo
 
 ### Agent Workspace run stream state ownership
 - `AgentWorkspacePage` is the state owner for workspace run selection and layout state. It owns the active `runId`, the selected sidebar session, `workspaceRunsById`, `activeTab`, `traceConsoleTab`, `traceCollapsed`, sidebar width, inspector width, trace console height, and the stream reducer integration that consumes run SSE events.
-- `AgentWorkspacePage` keeps `activeTab` controlled and passes the same `activeTab`/`onTabChange` pair into `RunMainPanel` and `RunInspectorPanel`. Stream events must not take ownership of, reset, or infer the active main/inspector tab.
+- `AgentWorkspacePage` keeps `activeTab` controlled for supporting surfaces such as `RunInspectorPanel`; `RunMainPanel` renders the conversation regardless of `activeTab`. Stream events must not take ownership of, reset, or infer the active workspace or trace console tab.
 - The stream hook accepts both named SSE frames (for example `event: run.status.updated`) and default `message` frames whose JSON envelope carries a canonical `type`, `event`, or `eventType`; both paths enter the same reducer so backend transport formatting does not split state ownership.
 - The stream reducer is intentionally limited to canonicalizing SSE events into display-state deltas and refetch signals. It may update run/session display state, append complete streamed messages, append deduplicated display-safe trace events, and request invalidation/refetch of run-scoped queries.
-- The stream reducer must not own `traceConsoleTab`, `traceCollapsed`, or `traceHeight`. `traceConsoleTab` and `traceCollapsed` are page-owned Trace Console UI state, while `traceHeight` remains page-owned resizable UI state persisted through the page's resizable-panel storage. Stream-fed trace changes must preserve all three values. Because `traceCollapsed` is visible at the page layer, page-owned trace-console queries can use it for console-specific query enabling without coupling that decision to the main `WorkspaceTabs.activeTab`.
+- The stream reducer must not own `traceConsoleTab`, `traceCollapsed`, or `traceHeight`. `traceConsoleTab` and `traceCollapsed` are page-owned Trace Console UI state, while `traceHeight` remains page-owned resizable UI state persisted through the page's resizable-panel storage. Stream-fed trace changes must preserve all three values. Because `traceCollapsed` is visible at the page layer, page-owned trace-console queries can use it for console-specific query enabling without coupling that decision to center MainPanel tabs.
 - Stream event reducers for `trace.event.created`, `guardrail.check.updated`, and `ops.metric.updated` refresh or append data only. They must not change layout state, including `traceConsoleTab`, `traceCollapsed`, or `traceHeight`.
 - Unknown, malformed, or stale events are ignored by the page integration. A stale event is an event with a `runId` different from the currently selected `runId`; the reducer can parse it, but the page must not let it mutate the active workspace view.
 
@@ -268,7 +254,7 @@ Deleting Default Session keeps the stable Default Session row locally in both mo
 - Added `src/frontend/src/pages/AgentWorkspacePage/__tests__/workspace-layout.test.tsx` to cover:
   - top-bar context rendering (including stage chips and approvals/notifications),
   - run-header key controls and compact structure,
-  - synchronized tab state between main tabs and inspector tabs.
+  - synchronized supporting workspace tab state without moving tabs into the center MainPanel.
 
 ### Commands run and results
 - `cd src/frontend && npm run lint` ⚠️ failed with repository-wide lint violations outside `AgentWorkspacePage`; representative current diagnostics include `NodeDescription/index.tsx:194 lint/a11y/noStaticElementInteractions`, Playwright utility `noConsole`, and GenericNode/ListSelection `noExplicitAny` findings.
@@ -390,13 +376,13 @@ The create-run request intentionally omits `initialMessage`, `files`, `evidenceS
 - The local `TraceConsoleBar` documentation source of truth is this subsection plus the `Trace Console structure and tab behavior` and `Trace Console height and overflow strategy` sections. It should be treated as the TraceConsoleBar Confluence child-page equivalent until a separate published child page exists.
 - `TraceConsoleBar` receives trace content plus its selected `traceConsoleTab` and `traceCollapsed` values from page-owned run/layout state and run-scoped trace queries. Stream events feed it indirectly through the reducer's `trace.event.created` handling and trace query invalidation/refetch; the bar does not subscribe to SSE, own stream parsing, or own the canonical page-level Trace Console tab/collapse state itself.
 - Collapse, console-tab selection, and resize are UI concerns, not stream data concerns. Stream-fed trace updates must preserve the current `traceConsoleTab`, collapsed/expanded state, and persisted trace height so new trace rows can arrive without changing the user's console layout.
-- The bottom console remains a collapsible debugging drawer for timeline/raw/guardrail/retry views. It is not the primary center-panel Trace tab; bottom console tab clicks and stream updates should not move focus, change the page's controlled main tab, or change the `RunInspectorPanel` active tab.
+- The bottom console remains a collapsible debugging drawer for timeline/raw/guardrail/retry views. There is no center-panel Trace tab; bottom console tab clicks and stream updates should not move focus or change the `RunInspectorPanel` active tab.
 - The bottom Guardrails console is data-backed. `TraceGuardrailsView` must render guardrail summary, checks, and events from run-scoped data instead of placeholder content.
 - Bottom Guardrails console source priority is:
   1. `/guardrails` query data first when available.
   2. Run detail `guardrails`, `guardrailChecks`, and `guardrailEvents` only as fallback when `/guardrails` has no summary, check, or event data.
 - `TraceGuardrailsView` must not render fake/static guardrail cards. If neither `/guardrails` nor run detail fallback fields provide displayable guardrail data, it must show `No guardrail checks or events recorded.` rather than synthetic cards.
-- Guardrails console loading, error, and retry states are local to the bottom `TraceConsoleBar` Guardrails tab and must not alter or reuse the main `MainGuardrailsPanel` loading/error state.
+- Guardrails console loading, error, and retry states are local to the bottom `TraceConsoleBar` Guardrails tab and must not alter or reuse inspector loading/error state.
 - Guardrails status badges normalize both `warn` and `warning` to warning styling, `failed` to error styling, and `pass` to success styling so checks and events remain visually consistent across backend status spellings.
 
 
@@ -482,7 +468,7 @@ Result: failed, exit status `2`. This is a repository-wide failure outside the c
   - Refined bar row spacing and timestamp/value alignment.
   - Preserved metric cards (`p50/p95/max/retries`).
   - Latency source priority is data-backed from `GET /api/v1/workspace/runs/{run_id}/ops` `latencySamples` (`/ops.latencySamples`). Retry groups come from `GET /api/v1/workspace/runs/{run_id}/trace` `retryGroups` (`/trace.retryGroups`), with selected run detail used only as a safe fallback.
-  - Retry groups live on the frontend trace domain as `TraceState.retryGroups?: TraceRetryGroup[]`; the bottom console maps backend groups into display-safe `{ id, label, reason, count, eventCount }` rows without changing the main trace panel retry-group contract.
+  - Retry groups live on the frontend trace domain as `TraceState.retryGroups?: TraceRetryGroup[]`; the bottom console maps backend groups into display-safe `{ id, label, reason, count, eventCount }` rows without moving retry-group rendering into the center conversation panel.
   - Metrics merge ops summary/items, normalized events, retry groups, and run detail fallback so `p50`, `p95`, `max`, and `retries` remain populated from the best available compatible source.
   - Latency samples and retry groups have explicit combined empty states: no latency, no retry groups, and no latency-or-retry-groups are distinct user-visible states.
 
@@ -517,7 +503,7 @@ Result: failed, exit status `2`. This is a repository-wide failure outside the c
 - `AgentWorkspacePage`
   - `RunSidebar` (left, full height)
   - right column (`WorkspaceTopBar` + content row)
-    - `RunMainPanel` (`RunHeader` + `WorkspaceTabs` + `ConversationThread` + `WorkspacePromptInput` + `TraceConsoleBar`)
+    - `RunMainPanel` (`RunHeader` + `ConversationThread` + `WorkspacePromptInput` + `TraceConsoleBar`)
     - `RunInspectorPanel` (`InspectorTabs` + synchronized tab content)
 
 ### Final layout rules
@@ -528,8 +514,8 @@ Result: failed, exit status `2`. This is a repository-wide failure outside the c
 - Conversation and composer remain centered via shared max-width wrapper.
 
 ### Header / unwanted-bar fix status
-- No extra header bar is rendered between `RunHeader` and `WorkspaceTabs`.
-- Header compactness and tab continuity remain preserved.
+- No extra header or tab bar is rendered between `RunHeader` and the conversation thread.
+- Header compactness and direct conversation continuity remain preserved.
 
 ### Trace Console and Inspector scroll strategy
 - Trace console keeps collapsed/expanded fixed heights with internal overflow.

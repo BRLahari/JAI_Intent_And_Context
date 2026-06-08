@@ -41,12 +41,29 @@ The first prompt promotion now separates run creation from prompt execution: cre
 
 - Verifies create-run pending state disables local initial prompt submission.
 - Verifies message pending state disables persisted follow-up submission.
-- Keeps existing local promotion, persisted follow-up, stream, tab, and run action coverage passing against the new composer gate.
+- Keeps existing local promotion, persisted follow-up, stream, conversation-first layout, and run action coverage passing against the new composer gate.
+
+### `workspaceConversationStreamReducer.test.ts`
+
+- Verifies duplicate user build messages are filtered.
+- Verifies non-text and JSON-looking token chunks are ignored.
+- Verifies completed assistant messages replace partial streaming bubbles.
+
+## Center conversation and streaming regression coverage
+
+The latest MainPanel regression coverage reflects the conversation-first center layout:
+
+- Persisted runs do not render center MainPanel tabs for Overview, Guardrails, Evidence, Trace, Memory, or Ops.
+- The conversation thread remains rendered even when the active workspace tab is changed for supporting surfaces.
+- Duplicate user build messages are filtered by normalized role, session, and text so one prompt does not appear twice.
+- Non-text token chunks are ignored, preventing structured token payloads from flashing as JSON in the transcript.
+- A completed persisted assistant message replaces the client-only partial streaming bubble instead of appending a duplicate reply.
+- Message timestamps render in local `YYYY-MM-DD HH:mm:ss` format, with invalid timestamp strings left unchanged.
 
 ## Verification command
 
 ```bash
-npm test -- --runTestsByPath src/pages/AgentWorkspacePage/__tests__/conversation-components.test.tsx src/pages/AgentWorkspacePage/components/RunMainPanel.test.tsx src/pages/AgentWorkspacePage/__tests__/index.test.tsx --runInBand
+npm test -- --runTestsByPath src/pages/AgentWorkspacePage/__tests__/conversation-components.test.tsx src/pages/AgentWorkspacePage/components/RunMainPanel.test.tsx src/pages/AgentWorkspacePage/__tests__/index.test.tsx src/pages/AgentWorkspacePage/hooks/workspaceConversationStreamReducer.test.ts --runInBand
 ```
 
 ## Workspace Conversation Streaming review verification (2026-06-08)
