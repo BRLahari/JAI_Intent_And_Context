@@ -6,7 +6,7 @@ import type {
   WorkspaceTab,
 } from "./types";
 
-type InspectorActionState = {
+export type InspectorActionState = {
   memory?: {
     error?: Error | string | null;
   };
@@ -32,6 +32,16 @@ const hasSectionError = (
   section: InspectorSectionMap[keyof InspectorSectionMap],
 ) => Boolean(section?.error);
 
+const hasNonEmptyString = (value: unknown): boolean =>
+  typeof value === "string" && value.trim().length > 0;
+
+const isRestrictedOrRedactedValue = (value: unknown): boolean =>
+  value === true ||
+  (typeof value === "string" &&
+    ["redacted", "restricted", "sensitive", "masked"].includes(
+      value.trim().toLowerCase(),
+    ));
+
 const isRestrictedOrRedactedRecord = (value: unknown): boolean => {
   if (typeof value !== "object" || value === null) {
     return false;
@@ -49,14 +59,24 @@ const isRestrictedOrRedactedRecord = (value: unknown): boolean => {
     record.isRedacted,
     record.restricted,
     record.isRestricted,
+    record.sensitive,
+    record.containsPii,
+    record.access,
+    record.visibility,
+    record.classification,
+    record.status,
     metadata?.redacted,
     metadata?.nameRedacted,
     metadata?.isRedacted,
     metadata?.restricted,
     metadata?.isRestricted,
-    metadata?.access === "restricted",
-    metadata?.visibility === "restricted",
-  ].some((flag) => flag === true);
+    metadata?.sensitive,
+    metadata?.containsPii,
+    metadata?.access,
+    metadata?.visibility,
+    metadata?.classification,
+    metadata?.status,
+  ].some(isRestrictedOrRedactedValue);
 };
 
 const isNumericValue = (value: unknown): value is number =>
@@ -182,6 +202,20 @@ const hasLatencySpike = (
   sections: InspectorSectionMap,
 ) => (sections.ops.data?.metrics ?? run.metrics).spikeCount > 0;
 
+const hasAttentionWorthyMemoryRow = (row: unknown): boolean => {
+  if (typeof row !== "object" || row === null) {
+    return false;
+  }
+
+  const record = row as { redactedValue?: unknown; rollbackAllowed?: unknown };
+
+  return (
+    record.rollbackAllowed === true ||
+    hasNonEmptyString(record.redactedValue) ||
+    isRestrictedOrRedactedRecord(row)
+  );
+};
+
 // This must only use normalized server data and inspector action state; do not read DOM state or center-panel state.
 export const computeInspectorTabDots = (
   run: AgentWorkspaceRun,
@@ -229,10 +263,7 @@ export const computeInspectorTabDots = (
         hasCompletedPersistedRunWithoutTraceData(run, sections)),
     memory:
       hasSectionError(sections.memory) ||
-      memoryLedger.some(
-        (row) =>
-          row.rollbackAllowed === true || isRestrictedOrRedactedRecord(row),
-      ) ||
+      memoryLedger.some(hasAttentionWorthyMemoryRow) ||
       Boolean(actionState.memory?.error),
     ops:
       hasSectionError(sections.ops) ||
