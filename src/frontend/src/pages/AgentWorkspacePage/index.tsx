@@ -643,6 +643,20 @@ const normalizeTraceInspector = ({
       ? detailRawEvents.map(mapTraceEventToTimelineItem)
       : aggregateRawEvents.map(mapTraceEventToTimelineItem);
   const retryGroups = mapWorkspaceTraceRetryGroups(detail?.retryGroups ?? []);
+  const detailLanes = (detail?.lanes ?? []).map((lane, index) => ({
+    id: asString(lane.id, `trace-lane-${index}`),
+    label: asString(lane.label, "Trace"),
+  }));
+  const detailSegments = (detail?.segments ?? []).map(
+    (segment: WorkspaceTraceSegment, index) => ({
+      id: asString(segment.id, `trace-segment-${index}`),
+      left: asNumber(segment.left),
+      top: asNumber(segment.top),
+      width: asNumber(segment.width),
+      height: asNumber(segment.height),
+      tone: asTraceSegmentTone(segment.tone),
+    }),
+  );
   const sectionRetryGroups = detail
     ? retryGroups
     : (fallbackTrace.retryGroups ?? []);
@@ -660,6 +674,8 @@ const normalizeTraceInspector = ({
       ["warning", "error"].includes(event.level),
     ),
     retryGroups,
+    lanes: detailLanes,
+    segments: detailSegments,
   };
 
   return {
@@ -672,20 +688,8 @@ const normalizeTraceInspector = ({
         ? {
             ...fallbackTrace,
             axisLabels: timeline.map((item) => item.time).filter(Boolean),
-            lanes: (detail.lanes ?? []).map((lane, index) => ({
-              id: asString(lane.id, `trace-lane-${index}`),
-              label: asString(lane.label, "Trace"),
-            })),
-            segments: (detail.segments ?? []).map(
-              (segment: WorkspaceTraceSegment, index) => ({
-                id: asString(segment.id, `trace-segment-${index}`),
-                left: asNumber(segment.left),
-                top: asNumber(segment.top),
-                width: asNumber(segment.width),
-                height: asNumber(segment.height),
-                tone: asTraceSegmentTone(segment.tone),
-              }),
-            ),
+            lanes: detailLanes,
+            segments: detailSegments,
             retryGroups: sectionRetryGroups,
           }
         : {
@@ -3796,6 +3800,12 @@ export default function AgentWorkspacePage() {
   const inspectorTabDots = computeInspectorTabDots(
     workspaceRunForChrome,
     inspectorSections,
+    {
+      trace: {
+        enabled: mainTraceEnabled,
+        sessionState: inspectorSessionState,
+      },
+    },
   );
 
   if (isLoading) {
