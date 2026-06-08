@@ -1,5 +1,5 @@
 import { MOCK_AGENT_WORKSPACE_RUN } from "../__fixtures__/agentWorkspaceRunFixtures";
-import { getInspectorTabDots } from "../inspectorTabDots";
+import { computeInspectorTabDots } from "../inspectorTabDots";
 import type { AgentWorkspaceRun, InspectorSectionMap } from "../types";
 
 const buildSections = (run: AgentWorkspaceRun): InspectorSectionMap => ({
@@ -83,11 +83,11 @@ const buildQuietRun = (): AgentWorkspaceRun => ({
   })),
 });
 
-describe("getInspectorTabDots", () => {
+describe("computeInspectorTabDots", () => {
   it("returns no attention dots for quiet normalized run data", () => {
     const run = buildQuietRun();
 
-    expect(getInspectorTabDots(run, buildSections(run))).toEqual({
+    expect(computeInspectorTabDots(run, buildSections(run))).toEqual({
       guardrails: false,
       evidence: false,
       trace: false,
@@ -139,7 +139,7 @@ describe("getInspectorTabDots", () => {
     };
 
     expect(
-      getInspectorTabDots(run, sections, {
+      computeInspectorTabDots(run, sections, {
         memory: { error: "Rollback failed" },
       }),
     ).toEqual({
@@ -156,6 +156,6 @@ describe("getInspectorTabDots", () => {
     const sections = buildSections(run);
     sections.trace.data = undefined;
 
-    expect(getInspectorTabDots(run, sections).trace).toBe(true);
+    expect(computeInspectorTabDots(run, sections).trace).toBe(true);
   });
 });

@@ -3193,9 +3193,7 @@ describe("AgentWorkspacePage", () => {
         expect(screen.queryByTestId(panelTestId)).not.toBeInTheDocument();
         expectMainConversationPrimary(mainPanel);
       });
-      const expectedParams = ["evidence", "memory"].includes(tab)
-        ? { runId: "run-created-1", activeTab: tab }
-        : { runId: "run-created-1" };
+      const expectedParams = { runId: "run-created-1" };
       expect(hook).toHaveBeenCalledWith(
         expect.objectContaining(expectedParams),
         expect.objectContaining({ enabled: true, retry: false }),
@@ -3277,7 +3275,6 @@ describe("AgentWorkspacePage", () => {
     expect(mockUseGetWorkspaceRunEvidence).toHaveBeenCalledWith(
       expect.objectContaining({
         runId: "run-created-1",
-        activeTab: "evidence",
       }),
       expect.objectContaining({ enabled: true, retry: false }),
     );
@@ -3318,7 +3315,6 @@ describe("AgentWorkspacePage", () => {
       expect(mockUseGetWorkspaceRunMemory).toHaveBeenCalledWith(
         expect.objectContaining({
           runId: "run-persisted-b",
-          activeTab: "memory",
         }),
         expect.objectContaining({ enabled: true, retry: false }),
       );

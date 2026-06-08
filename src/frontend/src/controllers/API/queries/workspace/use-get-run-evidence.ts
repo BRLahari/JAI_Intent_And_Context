@@ -26,7 +26,6 @@ export interface WorkspaceRunEvidenceResponse {
 
 interface WorkspaceRunEvidenceParams {
   runId?: string;
-  activeTab?: string;
 }
 
 export const useGetWorkspaceRunEvidence: useQueryFunctionType<
