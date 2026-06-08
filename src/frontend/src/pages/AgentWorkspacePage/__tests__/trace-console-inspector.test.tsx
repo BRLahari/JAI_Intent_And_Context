@@ -785,11 +785,11 @@ describe("RunInspectorPanel", () => {
         sessionState="persisted-run"
         sections={{
           ...sections,
-          trace: { isLoading: true },
+          ops: { isLoading: true },
         }}
         tabDots={{}}
         theme={workspaceDarkTheme}
-        activeTab="trace"
+        activeTab="ops"
         onTabChange={jest.fn()}
       />,
     );
@@ -802,10 +802,80 @@ describe("RunInspectorPanel", () => {
         sessionState="persisted-run"
         sections={{
           ...sections,
-          trace: {
+          ops: {
             isLoading: false,
-            error: new Error("Trace query failed"),
+            error: new Error("Ops query failed"),
             onRetry,
+          },
+        }}
+        tabDots={{}}
+        theme={workspaceDarkTheme}
+        activeTab="ops"
+        onTabChange={jest.fn()}
+      />,
+    );
+
+    expect(screen.getByText("Ops query failed")).toBeInTheDocument();
+
+    rerender(
+      <RunInspectorPanel
+        run={MOCK_AGENT_WORKSPACE_RUN}
+        sessionState="persisted-run"
+        sections={{
+          ...sections,
+          ops: { isLoading: false },
+        }}
+        tabDots={{}}
+        theme={workspaceDarkTheme}
+        activeTab="ops"
+        onTabChange={jest.fn()}
+      />,
+    );
+
+    expect(
+      screen.getByText("No data is available for this inspector section yet."),
+    ).toBeInTheDocument();
+  });
+
+  it("renders trace summary and detail endpoint states independently", async () => {
+    const user = userEvent.setup();
+    const retrySummary = jest.fn();
+    const retryDetail = jest.fn();
+
+    render(
+      <RunInspectorPanel
+        run={MOCK_AGENT_WORKSPACE_RUN}
+        sessionState="persisted-run"
+        sections={{
+          ...buildInspectorSections(),
+          traceSummary: {
+            data: undefined,
+            isLoading: true,
+            error: new Error("Summary query failed"),
+            onRetry: retrySummary,
+          },
+          traceDetail: {
+            data: {
+              rawEvents: [
+                {
+                  id: "detail-event",
+                  timestamp: "15:09:00",
+                  laneId: "detail-lane",
+                  level: "info",
+                  message: "Detail endpoint event",
+                },
+              ],
+              retryGroups: [
+                {
+                  id: "detail-retry",
+                  label: "Detail retry group",
+                  count: 2,
+                },
+              ],
+            },
+            isLoading: false,
+            error: new Error("Detail query failed"),
+            onRetry: retryDetail,
           },
         }}
         tabDots={{}}
@@ -815,15 +885,101 @@ describe("RunInspectorPanel", () => {
       />,
     );
 
-    expect(screen.getByText("Trace query failed")).toBeInTheDocument();
+    expect(screen.getByText("Summary query failed")).toBeInTheDocument();
+    expect(screen.getByText("Detail query failed")).toBeInTheDocument();
+    expect(screen.getByText("Detail retry group")).toBeInTheDocument();
+    expect(
+      screen.getAllByTestId("trace-summary-loading").length,
+    ).toBeGreaterThan(0);
 
-    rerender(
+    await user.click(
+      within(
+        screen.getByText("Trace summary endpoint").closest("article")!,
+      ).getByRole("button", { name: "Retry" }),
+    );
+    await user.click(
+      within(
+        screen.getByText("Trace detail endpoint").closest("article")!,
+      ).getByRole("button", { name: "Retry" }),
+    );
+
+    expect(retrySummary).toHaveBeenCalledTimes(1);
+    expect(retryDetail).toHaveBeenCalledTimes(1);
+  });
+
+  it("renders trace detail loading while summary data remains visible", () => {
+    render(
       <RunInspectorPanel
         run={MOCK_AGENT_WORKSPACE_RUN}
         sessionState="persisted-run"
         sections={{
-          ...sections,
-          trace: { isLoading: false },
+          ...buildInspectorSections(),
+          traceSummary: {
+            data: {
+              timeline: [
+                {
+                  id: "summary-timeline",
+                  tone: "green",
+                  time: "15:10:00",
+                  title: "Summary timeline item",
+                  detail: "Summary endpoint detail",
+                },
+              ],
+              handoffRows: [
+                {
+                  id: "summary-handoff",
+                  label: "Summary handoff",
+                  value: "ok",
+                },
+              ],
+            },
+            isLoading: false,
+          },
+          traceDetail: {
+            data: undefined,
+            isLoading: true,
+          },
+        }}
+        tabDots={{}}
+        theme={workspaceDarkTheme}
+        activeTab="trace"
+        onTabChange={jest.fn()}
+      />,
+    );
+
+    expect(screen.getByText("Summary timeline item")).toBeInTheDocument();
+    expect(screen.getByText("Summary handoff")).toBeInTheDocument();
+    expect(
+      screen.getAllByTestId("trace-summary-loading").length,
+    ).toBeGreaterThan(0);
+  });
+
+  it("renders local-shell state before trace endpoint content", () => {
+    render(
+      <RunInspectorPanel
+        run={MOCK_AGENT_WORKSPACE_RUN}
+        sessionState="local-shell"
+        sections={{
+          ...buildInspectorSections(),
+          traceSummary: {
+            data: {
+              timeline: [
+                {
+                  id: "local-shell-trace",
+                  tone: "green",
+                  time: "15:11:00",
+                  title: "Persisted trace item",
+                  detail: "Should not render in local shell",
+                },
+              ],
+              handoffRows: [],
+            },
+            isLoading: false,
+          },
+          traceDetail: {
+            data: { rawEvents: [], retryGroups: [] },
+            isLoading: false,
+          },
         }}
         tabDots={{}}
         theme={workspaceDarkTheme}
@@ -833,8 +989,9 @@ describe("RunInspectorPanel", () => {
     );
 
     expect(
-      screen.getByText("No data is available for this inspector section yet."),
+      screen.getByText("Run data will appear after first execution."),
     ).toBeInTheDocument();
+    expect(screen.queryByText("Persisted trace item")).not.toBeInTheDocument();
   });
 
   it("switches tabs and renders compact tool card", async () => {
