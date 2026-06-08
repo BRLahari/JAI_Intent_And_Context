@@ -329,7 +329,7 @@ export type NormalizedEvidenceSourceRow = {
   freshnessStatus?: string;
   confidenceLabel: string;
   detail: string;
-  confidence: number;
+  confidence?: number;
   freshnessScore?: number;
   metadata?: Record<string, unknown>;
 };
