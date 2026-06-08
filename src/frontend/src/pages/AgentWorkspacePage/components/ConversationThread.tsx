@@ -134,6 +134,30 @@ function compareMessagesChronologically(
   return leftTime - rightTime;
 }
 
+function formatLocalMessageTimestamp(timestamp?: string | null) {
+  if (!timestamp) {
+    return "—";
+  }
+
+  const normalized = timestamp.replace(
+    /^(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}:\d{2})$/,
+    "$1T$2",
+  );
+  const parsedTimestamp = new Date(normalized);
+
+  if (Number.isNaN(parsedTimestamp.getTime())) {
+    return timestamp;
+  }
+
+  const pad = (value: number) => String(value).padStart(2, "0");
+
+  return `${parsedTimestamp.getFullYear()}-${pad(
+    parsedTimestamp.getMonth() + 1,
+  )}-${pad(parsedTimestamp.getDate())} ${pad(parsedTimestamp.getHours())}:${pad(
+    parsedTimestamp.getMinutes(),
+  )}:${pad(parsedTimestamp.getSeconds())}`;
+}
+
 function MessageAvatar({
   role,
   theme,
@@ -232,7 +256,9 @@ function MessageArticle({
               Streaming…
             </span>
           ) : null}
-          <span style={{ color: theme.textTertiary }}>{message.timestamp}</span>
+          <span style={{ color: theme.textTertiary }}>
+            {formatLocalMessageTimestamp(message.timestamp)}
+          </span>
         </div>
         <div
           className={`mt-1 space-y-2 rounded-lg ${message.error ? "border p-3" : ""}`}

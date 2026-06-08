@@ -55,6 +55,17 @@ const createMessage = (
   ...overrides,
 });
 
+const getExpectedLocalTimestamp = (timestamp: string) => {
+  const parsedTimestamp = new Date(timestamp);
+  const pad = (value: number) => String(value).padStart(2, "0");
+
+  return `${parsedTimestamp.getFullYear()}-${pad(
+    parsedTimestamp.getMonth() + 1,
+  )}-${pad(parsedTimestamp.getDate())} ${pad(parsedTimestamp.getHours())}:${pad(
+    parsedTimestamp.getMinutes(),
+  )}:${pad(parsedTimestamp.getSeconds())}`;
+};
+
 describe("ConversationThread", () => {
   it("renders user messages from message hook data", () => {
     render(
@@ -380,6 +391,72 @@ describe("ConversationThread", () => {
     expect(
       screen.getByTestId("conversation-centered-column"),
     ).toBeInTheDocument();
+  });
+
+  it("formats ISO timestamps with fractional seconds in local time", () => {
+    const timestamp = "2026-06-08T07:39:15.954663Z";
+
+    render(
+      <ConversationThread
+        run={MOCK_AGENT_WORKSPACE_RUN}
+        theme={workspaceDarkTheme}
+        messages={[createMessage({ id: "fractional-timestamp", timestamp })]}
+      />,
+    );
+
+    expect(
+      screen.getByText(getExpectedLocalTimestamp(timestamp)),
+    ).toBeInTheDocument();
+  });
+
+  it("formats ISO timestamps without fractional seconds in local time", () => {
+    const timestamp = "2026-06-08T07:39:15Z";
+
+    render(
+      <ConversationThread
+        run={MOCK_AGENT_WORKSPACE_RUN}
+        theme={workspaceDarkTheme}
+        messages={[createMessage({ id: "whole-second-timestamp", timestamp })]}
+      />,
+    );
+
+    expect(
+      screen.getByText(getExpectedLocalTimestamp(timestamp)),
+    ).toBeInTheDocument();
+  });
+
+  it("falls back to invalid timestamp strings", () => {
+    render(
+      <ConversationThread
+        run={MOCK_AGENT_WORKSPACE_RUN}
+        theme={workspaceDarkTheme}
+        messages={[
+          createMessage({
+            id: "invalid-timestamp",
+            timestamp: "not a timestamp",
+          }),
+        ]}
+      />,
+    );
+
+    expect(screen.getByText("not a timestamp")).toBeInTheDocument();
+  });
+
+  it("does not render raw fractional ISO timestamps", () => {
+    const timestamp = "2026-06-08T07:39:15.954663";
+
+    render(
+      <ConversationThread
+        run={MOCK_AGENT_WORKSPACE_RUN}
+        theme={workspaceDarkTheme}
+        messages={[
+          createMessage({ id: "raw-fractional-timestamp", timestamp }),
+        ]}
+      />,
+    );
+
+    expect(screen.queryByText(timestamp)).not.toBeInTheDocument();
+    expect(screen.getByText("2026-06-08 07:39:15")).toBeInTheDocument();
   });
 });
 
