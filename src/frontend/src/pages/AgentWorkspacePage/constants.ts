@@ -1,6 +1,4 @@
 import type {
-  EvidenceSummaryMetric,
-  FreshnessMetric,
   KeyValueItem,
   OpsSignal,
   TraceTimelineItem,
@@ -47,19 +45,6 @@ export const WORKSPACE_TAB_LABELS: Record<WorkspaceTab, string> = {
   memory: "Memory",
   ops: "Ops",
 };
-
-export const EVIDENCE_SUMMARY_METRICS: EvidenceSummaryMetric[] = [
-  { id: "es-1", label: "Sources", value: "4" },
-  { id: "es-2", label: "Retrieved docs", value: "7" },
-  { id: "es-3", label: "Memory items", value: "2" },
-  { id: "es-4", label: "Tool outputs", value: "3" },
-];
-
-export const EVIDENCE_FRESHNESS: FreshnessMetric[] = [
-  { id: "fr-1", label: "revenue_lines", valueLabel: "0.1h", valueHours: 0.1 },
-  { id: "fr-2", label: "test_accounts", valueLabel: "1h", valueHours: 1 },
-  { id: "fr-3", label: "qoq_threshold", valueLabel: "312.0h", valueHours: 312 },
-];
 
 export const TRACE_TIMELINE_ITEMS: TraceTimelineItem[] = [
   {
