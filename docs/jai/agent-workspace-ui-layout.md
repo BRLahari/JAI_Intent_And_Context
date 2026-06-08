@@ -207,6 +207,7 @@ Deleting Default Session keeps the stable Default Session row locally in both mo
 ### Workspace tab synchronization model
 - `activeTab` remains owned by `AgentWorkspacePage` for supporting workspace surfaces.
 - `AgentWorkspacePage` passes controlled tab state to supporting surfaces such as `RunInspectorPanel`; `RunMainPanel` renders the conversation independent of that state.
+- `RunMainPanel` must not accept Guardrails, Evidence, Trace, Memory, or Ops inspector data props. Those diagnostics are routed to `RunInspectorPanel` or `TraceConsoleBar` only, keeping the center column conversation-only.
 - Stream events must not take ownership of, reset, or infer the active workspace or trace console tab.
 
 ### Step 1 inspector normalized state contract

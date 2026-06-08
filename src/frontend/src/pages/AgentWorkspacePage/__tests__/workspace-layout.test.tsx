@@ -234,8 +234,6 @@ function SynchronizedWorkspaceHarness() {
     <div>
       <section aria-label="Main panel">
         <RunMainPanel
-          activeTab={activeTab}
-          onTabChange={setActiveTab}
           run={MOCK_AGENT_WORKSPACE_RUN}
           theme={workspaceDarkTheme}
           messages={RUN_MESSAGES}
@@ -375,7 +373,6 @@ describe("Agent workspace header and tabs", () => {
   it("RunMainPanel renders persisted run conversation without center workspace tabs", () => {
     render(
       <RunMainPanel
-        activeTab="overview"
         run={MOCK_AGENT_WORKSPACE_RUN}
         theme={workspaceDarkTheme}
         messages={RUN_MESSAGES}
@@ -427,7 +424,6 @@ describe("Agent workspace header and tabs", () => {
     (activeTab) => {
       render(
         <RunMainPanel
-          activeTab={activeTab}
           run={MOCK_AGENT_WORKSPACE_RUN}
           theme={workspaceDarkTheme}
           messages={RUN_MESSAGES}
@@ -445,15 +441,9 @@ describe("Agent workspace header and tabs", () => {
   it("renders conversation thread and bottom trace console as separate UI surfaces", () => {
     render(
       <RunMainPanel
-        activeTab="trace"
         run={MOCK_AGENT_WORKSPACE_RUN}
         theme={workspaceDarkTheme}
         messages={RUN_MESSAGES}
-        traceData={{
-          summary: "Main trace panel summary",
-          lanes: [{ id: "main-trace-lane", label: "Main trace lane" }],
-          rawEventCount: 1,
-        }}
       />,
     );
 
