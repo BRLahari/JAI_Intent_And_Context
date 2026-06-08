@@ -2233,40 +2233,8 @@ export default function AgentWorkspacePage() {
     apiData: workspaceRunGuardrails,
     fallbackRun: workspaceRunForChrome,
   });
-  const mainGuardrailsPanelData = workspaceRunGuardrails
-    ? {
-        guardrails: normalizedGuardrailsSectionData.summary,
-        checks: normalizedGuardrailsSectionData.checks,
-        events: normalizedGuardrailsSectionData.events,
-      }
-    : undefined;
-  const workspaceEvidenceSummary = asRecord(workspaceRunEvidence?.summary);
-  const workspaceEvidenceSources = workspaceRunEvidence
-    ? workspaceRunEvidence.evidenceSources.length > 0
-      ? workspaceRunEvidence.evidenceSources
-      : workspaceRunEvidence.sources
-    : [];
-  const workspaceEvidenceFreshnessLabel = asString(
-    workspaceRunEvidence?.freshness ?? workspaceEvidenceSummary.freshness,
-  );
   const normalizedEvidenceSectionData =
     normalizeEvidenceSection(workspaceRunEvidence);
-  const mainEvidencePanelData = workspaceRunEvidence
-    ? {
-        evidence: {
-          warehouse: asString(workspaceEvidenceSummary.warehouse),
-          source: asString(workspaceEvidenceSummary.source),
-          freshness: workspaceEvidenceFreshnessLabel,
-          rowsScanned: asString(workspaceEvidenceSummary.rowsScanned),
-          queryHash: asString(workspaceEvidenceSummary.queryHash),
-        },
-        evidenceSources: workspaceEvidenceSources.map(
-          mapWorkspaceEvidenceSourceToRunSource,
-        ),
-        confidence: workspaceRunEvidence.confidence ?? undefined,
-        freshness: workspaceEvidenceFreshnessLabel,
-      }
-    : undefined;
   const normalizedTraceInspector = normalizeTraceInspector({
     summary: workspaceRunTraceSummary,
     detail: workspaceRunTrace,
@@ -3908,31 +3876,6 @@ export default function AgentWorkspacePage() {
               isLoadingMessages={mainPanelData.messages.loading}
               messagesError={mainPanelData.messages.error}
               onRetryMessages={mainPanelData.messages.retry}
-              guardrailsData={mainGuardrailsPanelData}
-              isLoadingGuardrails={
-                mainGuardrailsEnabled && isWorkspaceRunGuardrailsLoading
-              }
-              guardrailsError={asError(workspaceRunGuardrailsError)}
-              onRetryGuardrails={() => void refetchWorkspaceRunGuardrails()}
-              evidenceData={mainEvidencePanelData}
-              isLoadingEvidence={
-                inspectorEvidenceEnabled && isWorkspaceRunEvidenceLoading
-              }
-              evidenceError={asError(workspaceRunEvidenceError)}
-              onRetryEvidence={() => void refetchWorkspaceRunEvidence()}
-              traceData={normalizedTraceSectionData}
-              isLoadingTrace={
-                mainTraceEnabled &&
-                (isWorkspaceRunTraceLoading ||
-                  isWorkspaceRunTraceSummaryLoading)
-              }
-              traceError={asError(
-                workspaceRunTraceError ?? workspaceRunTraceSummaryError,
-              )}
-              onRetryTrace={() => {
-                void refetchWorkspaceRunTraceSummary();
-                void refetchWorkspaceRunTrace();
-              }}
               bottomRawEventsLoading={
                 isConsoleWorkspaceRunEventsLoading ||
                 isConsoleWorkspaceRunEventsFetching
@@ -3951,21 +3894,9 @@ export default function AgentWorkspacePage() {
               onRetryBottomGuardrails={() =>
                 void refetchConsoleWorkspaceRunGuardrails()
               }
-              memoryData={normalizedMemorySectionData}
-              isLoadingMemory={
-                inspectorMemoryEnabled && isWorkspaceRunMemoryLoading
-              }
-              memoryError={asError(workspaceRunMemoryError)}
-              onRetryMemory={() => void refetchWorkspaceRunMemory()}
-              opsData={normalizedOpsSectionData}
-              isLoadingOps={mainOpsEnabled && isWorkspaceRunOpsLoading}
-              opsError={asError(workspaceRunOpsError)}
-              onRetryOps={() => void refetchWorkspaceRunOps()}
               theme={theme}
               emptySessionTitle={selectedSession?.title}
               emptySessionAgentName={selectedSession?.agentName}
-              activeTab={activeTab}
-              onTabChange={setActiveTab}
               traceConsoleTab={traceConsoleTab}
               onTraceConsoleTabChange={setTraceConsoleTab}
               traceCollapsed={traceCollapsed}

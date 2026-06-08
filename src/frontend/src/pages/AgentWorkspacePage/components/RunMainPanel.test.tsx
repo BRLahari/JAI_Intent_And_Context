@@ -157,7 +157,6 @@ describe("RunMainPanel", () => {
         <RunMainPanel
           run={MOCK_AGENT_WORKSPACE_RUN}
           theme={workspaceDarkTheme}
-          activeTab={activeTab}
           messages={[createMessage()]}
         />,
       );
@@ -172,18 +171,14 @@ describe("RunMainPanel", () => {
     },
   );
 
-  it("keeps bottom raw events state independent from the main trace panel retry state", () => {
-    const onRetryTrace = jest.fn();
+  it("keeps bottom raw events state independent from removed main trace retry state", () => {
     const onRetryBottomRawEvents = jest.fn();
 
     const { rerender } = render(
       <RunMainPanel
         run={MOCK_AGENT_WORKSPACE_RUN}
         theme={workspaceDarkTheme}
-        activeTab="overview"
         traceConsoleTab="raw"
-        traceError={new Error("Main trace API failed")}
-        onRetryTrace={onRetryTrace}
       />,
     );
 
@@ -194,12 +189,9 @@ describe("RunMainPanel", () => {
       <RunMainPanel
         run={MOCK_AGENT_WORKSPACE_RUN}
         theme={workspaceDarkTheme}
-        activeTab="overview"
         traceConsoleTab="raw"
         bottomRawEventsError={new Error("Bottom raw events API failed")}
         onRetryBottomRawEvents={onRetryBottomRawEvents}
-        traceError={new Error("Main trace API failed")}
-        onRetryTrace={onRetryTrace}
       />,
     );
 
@@ -210,7 +202,6 @@ describe("RunMainPanel", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(onRetryBottomRawEvents).toHaveBeenCalledTimes(1);
-    expect(onRetryTrace).not.toHaveBeenCalled();
   });
 
   it("forwards bottom raw events loading state to the raw trace console tab", () => {
@@ -235,7 +226,6 @@ describe("RunMainPanel", () => {
         run={MOCK_AGENT_WORKSPACE_RUN}
         runId={MOCK_AGENT_WORKSPACE_RUN.id}
         theme={workspaceDarkTheme}
-        activeTab="overview"
         messages={[]}
         isLoadingRun
         onSubmitPrompt={onSubmitPrompt}
@@ -261,7 +251,6 @@ describe("RunMainPanel", () => {
         run={MOCK_AGENT_WORKSPACE_RUN}
         runId={MOCK_AGENT_WORKSPACE_RUN.id}
         theme={workspaceDarkTheme}
-        activeTab="overview"
         messages={[]}
         isSubmittingPrompt
         onSubmitPrompt={onSubmitPrompt}
@@ -287,7 +276,6 @@ describe("RunMainPanel", () => {
         run={MOCK_AGENT_WORKSPACE_RUN}
         runId="persisted-run-id"
         theme={workspaceDarkTheme}
-        activeTab="overview"
         messages={[]}
         onSubmitPrompt={onSubmitPrompt}
       />,

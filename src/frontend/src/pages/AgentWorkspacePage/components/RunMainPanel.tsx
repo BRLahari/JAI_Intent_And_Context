@@ -15,15 +15,8 @@ import {
 } from "../constants";
 import { clampResizableValue } from "../hooks/useResizablePanel";
 import type { WorkspaceTheme } from "../theme";
-import type { AgentWorkspaceRun, TraceTab, WorkspaceTab } from "../types";
+import type { AgentWorkspaceRun, TraceTab } from "../types";
 import { ConversationThread } from "./ConversationThread";
-import {
-  type MainEvidencePanelData,
-  type MainGuardrailsPanelData,
-  type MainMemoryPanelData,
-  type MainOpsPanelData,
-  type MainTracePanelData,
-} from "./main-panels";
 import { ResizeHandle } from "./ResizeHandle";
 import { RunHeader } from "./RunHeader";
 import { TraceConsoleBar } from "./TraceConsoleBar";
@@ -45,30 +38,8 @@ type RunMainPanelProps = {
   isLoadingMessages?: boolean;
   messagesError?: Error | null;
   onRetryMessages?: () => void;
-  guardrailsData?: MainGuardrailsPanelData;
-  isLoadingGuardrails?: boolean;
-  guardrailsError?: Error | null;
-  onRetryGuardrails?: () => void;
-  evidenceData?: MainEvidencePanelData;
-  isLoadingEvidence?: boolean;
-  evidenceError?: Error | null;
-  onRetryEvidence?: () => void;
-  traceData?: MainTracePanelData;
-  isLoadingTrace?: boolean;
-  traceError?: Error | null;
-  onRetryTrace?: () => void;
-  memoryData?: MainMemoryPanelData;
-  isLoadingMemory?: boolean;
-  memoryError?: Error | null;
-  onRetryMemory?: () => void;
-  opsData?: MainOpsPanelData;
-  isLoadingOps?: boolean;
-  opsError?: Error | null;
-  onRetryOps?: () => void;
   emptySessionTitle?: string;
   emptySessionAgentName?: string;
-  activeTab?: WorkspaceTab;
-  onTabChange?: (tab: WorkspaceTab) => void;
   onBranchRun?: () => void;
   onExportRun?: () => void;
   onOpenRunMenu?: () => void;
