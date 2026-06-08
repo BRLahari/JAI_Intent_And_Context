@@ -83,6 +83,7 @@ import {
   applyWorkspaceRunEventReduction,
   reduceWorkspaceRunEvent,
 } from "./hooks/workspaceRunEventsReducer";
+import { getInspectorTabDots } from "./inspectorTabDots";
 import { workspaceDarkTheme, workspaceLightTheme } from "./theme";
 import type {
   AgentWorkspaceRun,
@@ -482,6 +483,7 @@ const mapWorkspaceEvidenceSourceToRunSource = (
   freshness: asString(source.freshness, "—"),
   confidence: asNumber(source.confidence, 0),
   freshnessScore: asNumber(source.metadata?.freshnessScore, 0),
+  metadata: source.metadata,
 });
 
 const mapWorkspaceTraceEvent = (
@@ -496,6 +498,7 @@ const mapWorkspaceTraceEvent = (
     event.message ?? event.summary ?? event.title,
     "Trace event",
   ),
+  payload: event.payload,
 });
 
 // Support both events[]/items[] and type/eventType because the API docs and
@@ -928,6 +931,7 @@ const mapWorkspaceRunDetail = (
       key: asString(item.key, "—"),
       value: asString(item.value, "—"),
       redactedValue: item.redactedValue,
+      metadata: asRecord(item).metadata as Record<string, unknown> | undefined,
       reason: asString(item.reason, "—"),
       expiry: asString(item.expiry ?? item.expiresAt, "—"),
       expiresAt: item.expiresAt,
@@ -2168,6 +2172,9 @@ export default function AgentWorkspacePage() {
                 key: asString(item.key),
                 value: asString(item.value),
                 redactedValue: item.redactedValue,
+                metadata: asRecord(item).metadata as
+                  | Record<string, unknown>
+                  | undefined,
                 reason: asString(item.reason),
                 expiry: asString(item.expiry ?? item.expiresAt),
                 expiresAt: item.expiresAt,
@@ -3669,11 +3676,10 @@ export default function AgentWorkspacePage() {
     },
   };
 
-  const inspectorTabDots: Partial<Record<WorkspaceTab, boolean>> = {
-    guardrails: inspectorSections.guardrails.data?.guardrailChecks?.some(
-      (check) => check.status === "warning" || check.status === "failed",
-    ),
-  };
+  const inspectorTabDots = getInspectorTabDots(
+    workspaceRunForChrome,
+    inspectorSections,
+  );
 
   if (isLoading) {
     return (

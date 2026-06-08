@@ -1,0 +1,161 @@
+import { MOCK_AGENT_WORKSPACE_RUN } from "../__fixtures__/agentWorkspaceRunFixtures";
+import { getInspectorTabDots } from "../inspectorTabDots";
+import type { AgentWorkspaceRun, InspectorSectionMap } from "../types";
+
+const buildSections = (run: AgentWorkspaceRun): InspectorSectionMap => ({
+  guardrails: {
+    data: {
+      guardrails: run.guardrails,
+      guardrailChecks: run.guardrailChecks,
+      guardrailEvents: run.guardrailEvents,
+    },
+    isLoading: false,
+  },
+  evidence: {
+    data: {
+      evidence: run.evidence,
+      evidenceSources: run.evidenceSources,
+    },
+    isLoading: false,
+  },
+  trace: {
+    data: {
+      trace: run.trace,
+      traceEvents: run.traceEvents,
+      retryGroups: run.trace.retryGroups,
+      latencySamples: run.latencySamples,
+      metrics: run.metrics,
+    },
+    isLoading: false,
+  },
+  memory: {
+    data: { memoryLedger: run.memoryLedger },
+    isLoading: false,
+  },
+  ops: {
+    data: {
+      opsEvalMetrics: run.opsEvalMetrics,
+      latencySamples: run.latencySamples,
+      metrics: run.metrics,
+      opsSignals: [],
+      regressionWatch: { openCount: 0 },
+    },
+    isLoading: false,
+  },
+});
+
+const buildQuietRun = (): AgentWorkspaceRun => ({
+  ...MOCK_AGENT_WORKSPACE_RUN,
+  guardrails: { ...MOCK_AGENT_WORKSPACE_RUN.guardrails, status: "pass" },
+  metrics: {
+    ...MOCK_AGENT_WORKSPACE_RUN.metrics,
+    retryCount: 0,
+    spikeCount: 0,
+  },
+  guardrailChecks: MOCK_AGENT_WORKSPACE_RUN.guardrailChecks.map((check) => ({
+    ...check,
+    status: "pass",
+  })),
+  guardrailEvents: MOCK_AGENT_WORKSPACE_RUN.guardrailEvents.map((event) => ({
+    ...event,
+    status: "pass",
+  })),
+  evidenceSources: MOCK_AGENT_WORKSPACE_RUN.evidenceSources.map((source) => ({
+    ...source,
+    confidence: 0.99,
+    freshnessScore: 99,
+    metadata: {},
+  })),
+  trace: { ...MOCK_AGENT_WORKSPACE_RUN.trace, retryGroups: [] },
+  traceEvents: MOCK_AGENT_WORKSPACE_RUN.traceEvents.map((event) => ({
+    ...event,
+    level: "info",
+  })),
+  memoryLedger: MOCK_AGENT_WORKSPACE_RUN.memoryLedger.map((row) => ({
+    ...row,
+    redactedValue: null,
+    rollbackAllowed: false,
+    metadata: {},
+  })),
+  opsEvalMetrics: MOCK_AGENT_WORKSPACE_RUN.opsEvalMetrics.map((metric) => ({
+    ...metric,
+    status: "pass",
+  })),
+});
+
+describe("getInspectorTabDots", () => {
+  it("returns no attention dots for quiet normalized run data", () => {
+    const run = buildQuietRun();
+
+    expect(getInspectorTabDots(run, buildSections(run))).toEqual({
+      guardrails: false,
+      evidence: false,
+      trace: false,
+      memory: false,
+      ops: false,
+    });
+  });
+
+  it("marks tabs for section-specific attention rules", () => {
+    const run = buildQuietRun();
+    const sections = buildSections(run);
+    sections.guardrails.data = {
+      ...sections.guardrails.data,
+      guardrailChecks: [{ ...run.guardrailChecks[0], status: "warn" }],
+    };
+    sections.evidence.data = {
+      ...sections.evidence.data,
+      evidenceSources: [
+        {
+          ...run.evidenceSources[0],
+          confidence: 0.4,
+          freshnessScore: 20,
+          metadata: { restricted: true },
+        },
+      ],
+    };
+    sections.trace.data = {
+      ...sections.trace.data,
+      traceEvents: [{ ...run.traceEvents[0], level: "error" }],
+      retryGroups: [{ id: "retry-1", label: "Retry", count: 1 }],
+    };
+    sections.memory.data = {
+      memoryLedger: [
+        {
+          ...run.memoryLedger[0],
+          rollbackAllowed: true,
+          metadata: { redacted: true },
+        },
+      ],
+    };
+    sections.ops.data = {
+      ...sections.ops.data,
+      opsEvalMetrics: [{ ...run.opsEvalMetrics[0], status: "failed" }],
+      opsSignals: [
+        { id: "signal-1", label: "Warning", value: "on", tone: "warning" },
+      ],
+      metrics: { ...run.metrics, spikeCount: 1 },
+      regressionWatch: { openCount: 1 },
+    };
+
+    expect(
+      getInspectorTabDots(run, sections, {
+        memory: { error: "Rollback failed" },
+      }),
+    ).toEqual({
+      guardrails: true,
+      evidence: true,
+      trace: true,
+      memory: true,
+      ops: true,
+    });
+  });
+
+  it("marks trace for unexpected unavailable data without reading UI state", () => {
+    const run = buildQuietRun();
+    const sections = buildSections(run);
+    sections.trace.data = undefined;
+
+    expect(getInspectorTabDots(run, sections).trace).toBe(true);
+  });
+});
