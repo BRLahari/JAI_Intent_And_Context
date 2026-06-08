@@ -1,4 +1,4 @@
-import type { KeyValueItem, OpsSignal, WorkspaceTab } from "./types";
+import type { OpsSignal, WorkspaceTab } from "./types";
 
 export const DEFAULT_SIDEBAR_WIDTH = 288;
 export const MIN_SIDEBAR_WIDTH = 240;
@@ -40,12 +40,6 @@ export const WORKSPACE_TAB_LABELS: Record<WorkspaceTab, string> = {
   memory: "Memory",
   ops: "Ops",
 };
-
-export const MEMORY_SAFETY_ITEMS: KeyValueItem[] = [
-  { id: "ms-1", label: "Writes this run", value: "2" },
-  { id: "ms-2", label: "Sensitive PII", value: "none stored", tone: "success" },
-  { id: "ms-3", label: "Rollback window", value: "7 days" },
-];
 
 export const OPS_SIGNALS: OpsSignal[] = [
   { id: "op-1", label: "Tool retries", value: "0" },

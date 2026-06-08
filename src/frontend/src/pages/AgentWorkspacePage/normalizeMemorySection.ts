@@ -20,6 +20,7 @@ const getSafeMemoryDisplayValue = (item: {
   value?: string | null;
   redactedValue?: string | null;
 }) => {
+  // Security: never display value when redactedValue is provided.
   if (typeof item.redactedValue === "string") {
     return item.redactedValue.trim() ? item.redactedValue : EMPTY_LABEL;
   }
