@@ -107,6 +107,7 @@ export function OpsSection({
   const signals = section.data.signals;
   const latencySamples = section.data.latencySamples;
   const regressionWatch = section.data.regressionWatch;
+  const summary = section.data.summary;
   const trendPoints = regressionWatch?.trendPoints ?? [];
   const trendPolyline = getTrendPolyline(trendPoints);
   const { hasSpike, latestSample, previousAverageP95 } =
@@ -114,6 +115,72 @@ export function OpsSection({
 
   return (
     <section className="space-y-3 text-xs">
+      <article
+        className="rounded-lg border p-4"
+        style={{
+          borderColor: theme.panelBorder,
+          backgroundColor: theme.surface,
+          boxShadow: theme.shadowSoft,
+        }}
+      >
+        <div className="flex items-start justify-between gap-3">
+          <div>
+            <h3
+              className="text-[13px] font-semibold"
+              style={{ color: theme.textPrimary }}
+            >
+              Ops summary
+            </h3>
+            <p className="mt-1" style={{ color: theme.textTertiary }}>
+              {section.data.computedAt
+                ? `Computed ${section.data.computedAt}`
+                : "Ops freshness unavailable"}
+            </p>
+          </div>
+          <span
+            className="rounded-full px-2 py-1 text-[11px] font-semibold"
+            style={{
+              backgroundColor: theme.surfaceMuted,
+              color: summary.spikeCount > 0 ? theme.warning : theme.success,
+            }}
+          >
+            {summary.spikeCount > 0 ? "Latency watch" : "Stable"}
+          </span>
+        </div>
+        <div
+          className="mt-3 grid grid-cols-2 gap-2"
+          aria-label="Ops summary metrics"
+        >
+          {[
+            ["Retries", summary.retryCount.toString()],
+            ["Latency spikes", summary.spikeCount.toString()],
+            ["Events", summary.eventCount.toString()],
+            ["Budget used", summary.budgetUsedLabel],
+          ].map(([label, value]) => (
+            <div
+              key={label}
+              className="rounded-md border px-3 py-2"
+              style={{
+                borderColor: theme.panelBorder,
+                backgroundColor: theme.surfaceMuted,
+              }}
+            >
+              <p
+                className="text-[10px] uppercase tracking-[0.12em]"
+                style={{ color: theme.textTertiary }}
+              >
+                {label}
+              </p>
+              <p
+                className="mt-1 text-sm font-semibold"
+                style={{ color: theme.textPrimary }}
+              >
+                {value}
+              </p>
+            </div>
+          ))}
+        </div>
+      </article>
       <article
         className="rounded-lg border p-4"
         style={{

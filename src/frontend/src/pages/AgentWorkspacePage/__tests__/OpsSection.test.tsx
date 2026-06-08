@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 
 import { OpsSection } from "../components/OpsSection";
 import { workspaceLightTheme } from "../theme";
@@ -95,6 +95,25 @@ const renderOpsSection = (
   );
 
 describe("OpsSection", () => {
+  it("renders ops summary and computed freshness from normalized API data", () => {
+    renderOpsSection();
+
+    expect(screen.getByText("Ops summary")).toBeInTheDocument();
+    expect(
+      screen.getByText("Computed 2026-06-08T12:10:00Z"),
+    ).toBeInTheDocument();
+
+    const summaryMetrics = screen.getByLabelText("Ops summary metrics");
+    expect(within(summaryMetrics).getByText("Retries")).toBeInTheDocument();
+    expect(
+      within(summaryMetrics).getByText("Latency spikes"),
+    ).toBeInTheDocument();
+    expect(within(summaryMetrics).getByText("Events")).toBeInTheDocument();
+    expect(within(summaryMetrics).getByText("Budget used")).toBeInTheDocument();
+    expect(within(summaryMetrics).getByText("11")).toBeInTheDocument();
+    expect(within(summaryMetrics).getByText("42%")).toBeInTheDocument();
+    expect(screen.getByText("Latency watch")).toBeInTheDocument();
+  });
   it("renders eval metrics from normalized API data", () => {
     renderOpsSection();
 
