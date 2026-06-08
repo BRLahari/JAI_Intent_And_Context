@@ -45,11 +45,55 @@ const buildSections = (run: AgentWorkspaceRun): InspectorSectionMap => ({
   },
   trace: {
     data: {
+      summary: {
+        timeline: run.traceEvents.map((event) => ({
+          id: `${event.id}-timeline`,
+          tone: event.level === "info" ? "blue" : "amber",
+          time: event.timestamp,
+          title: event.laneId,
+          detail: event.message,
+        })),
+        handoffRows: [],
+      },
+      detail: {
+        rawEvents: run.traceEvents,
+        warningEvents: run.traceEvents.filter((event) =>
+          ["warning", "error"].includes(event.level),
+        ),
+        retryGroups: run.trace.retryGroups ?? [],
+        lanes: run.trace.lanes,
+        segments: run.trace.segments,
+      },
       trace: run.trace,
       traceEvents: run.traceEvents,
       retryGroups: run.trace.retryGroups,
       latencySamples: run.latencySamples,
       metrics: run.metrics,
+    },
+    isLoading: false,
+  },
+  traceSummary: {
+    data: {
+      timeline: run.traceEvents.map((event) => ({
+        id: `${event.id}-timeline`,
+        tone: event.level === "info" ? "blue" : "amber",
+        time: event.timestamp,
+        title: event.laneId,
+        detail: event.message,
+      })),
+      handoffRows: [],
+    },
+    isLoading: false,
+  },
+  traceDetail: {
+    data: {
+      rawEvents: run.traceEvents,
+      warningEvents: run.traceEvents.filter((event) =>
+        ["warning", "error"].includes(event.level),
+      ),
+      retryGroups: run.trace.retryGroups ?? [],
+      lanes: run.trace.lanes,
+      segments: run.trace.segments,
     },
     isLoading: false,
   },
@@ -145,9 +189,9 @@ describe("computeInspectorTabDots", () => {
         },
       ],
     };
-    sections.trace.data = {
-      ...sections.trace.data,
-      traceEvents: [{ ...run.traceEvents[0], level: "error" }],
+    sections.traceDetail!.data = {
+      ...sections.traceDetail!.data!,
+      rawEvents: [{ ...run.traceEvents[0], level: "error" }],
       retryGroups: [{ id: "retry-1", label: "Retry", count: 1 }],
     };
     sections.memory.data = {
@@ -355,11 +399,96 @@ describe("computeInspectorTabDots", () => {
     expect(computeInspectorTabDots(run, redactedSections).evidence).toBe(true);
   });
 
-  it("marks trace for unexpected unavailable data without reading UI state", () => {
+  it("marks Trace when either trace endpoint returns an error", () => {
     const run = buildQuietRun();
     const sections = buildSections(run);
-    sections.trace.data = undefined;
+
+    sections.traceSummary!.error = new Error("Trace summary failed");
+    expect(computeInspectorTabDots(run, sections).trace).toBe(true);
+
+    sections.traceSummary!.error = null;
+    sections.traceDetail!.error = new Error("Trace detail failed");
+    expect(computeInspectorTabDots(run, sections).trace).toBe(true);
+  });
+
+  it("marks Trace for normalized warning or error raw events", () => {
+    const run = buildQuietRun();
+    const sections = buildSections(run);
+    sections.traceDetail!.data = {
+      ...sections.traceDetail!.data!,
+      rawEvents: [{ ...run.traceEvents[0], level: "warning" }],
+    };
 
     expect(computeInspectorTabDots(run, sections).trace).toBe(true);
+  });
+
+  it("marks Trace when normalized retry groups are present", () => {
+    const run = buildQuietRun();
+    const sections = buildSections(run);
+    sections.traceDetail!.data = {
+      ...sections.traceDetail!.data!,
+      retryGroups: [{ id: "retry-1", label: "Retry", count: 1 }],
+    };
+
+    expect(computeInspectorTabDots(run, sections).trace).toBe(true);
+  });
+
+  it("marks Trace for a completed persisted run with no normalized or fallback trace data", () => {
+    const run: AgentWorkspaceRun = {
+      ...buildQuietRun(),
+      status: "COMPLETED",
+      traceEvents: [],
+      trace: {
+        ...buildQuietRun().trace,
+        lanes: [],
+        segments: [],
+        retryGroups: [],
+      },
+    };
+    const sections = buildSections(run);
+    sections.trace.data = {
+      ...sections.trace.data!,
+      traceEvents: [],
+      trace: {
+        ...run.trace,
+        lanes: [],
+        segments: [],
+        retryGroups: [],
+      },
+    };
+    sections.traceSummary!.data = { timeline: [], handoffRows: [] };
+    sections.traceDetail!.data = {
+      rawEvents: [],
+      retryGroups: [],
+      lanes: [],
+      segments: [],
+    };
+
+    expect(
+      computeInspectorTabDots(run, sections, {
+        trace: { enabled: true, sessionState: "persisted-run" },
+      }).trace,
+    ).toBe(true);
+  });
+
+  it("does not mark Trace for local shell or disabled Trace state", () => {
+    const run = buildQuietRun();
+    const sections = buildSections(run);
+    sections.traceDetail!.data = {
+      ...sections.traceDetail!.data!,
+      rawEvents: [{ ...run.traceEvents[0], level: "error" }],
+      retryGroups: [{ id: "retry-1", label: "Retry", count: 1 }],
+    };
+
+    expect(
+      computeInspectorTabDots(run, sections, {
+        trace: { enabled: true, sessionState: "local-shell" },
+      }).trace,
+    ).toBe(false);
+    expect(
+      computeInspectorTabDots(run, sections, {
+        trace: { enabled: false, sessionState: "persisted-run" },
+      }).trace,
+    ).toBe(false);
   });
 });

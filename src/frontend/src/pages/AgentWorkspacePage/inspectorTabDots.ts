@@ -1,6 +1,7 @@
 import type {
   AgentWorkspaceRun,
   InspectorSectionMap,
+  InspectorSessionState,
   NormalizedEvidence,
   WorkspaceTab,
 } from "./types";
@@ -8,6 +9,10 @@ import type {
 type InspectorActionState = {
   memory?: {
     error?: Error | string | null;
+  };
+  trace?: {
+    enabled?: boolean;
+    sessionState?: InspectorSessionState;
   };
 };
 
@@ -127,11 +132,50 @@ const hasUnavailableMarker = (value: unknown): boolean => {
   ].some((flag) => flag === true);
 };
 
-const hasRetryGroups = (
+const getNormalizedTraceSummary = (sections: InspectorSectionMap) =>
+  sections.traceSummary?.data ?? sections.trace.data?.summary;
+
+const getNormalizedTraceDetail = (sections: InspectorSectionMap) =>
+  sections.traceDetail?.data ?? sections.trace.data?.detail;
+
+const hasAggregateFallbackTraceEvents = (
+  sections: InspectorSectionMap,
+): boolean => (sections.trace.data?.traceEvents ?? []).length > 0;
+
+const hasDetailTraceGeometry = (sections: InspectorSectionMap): boolean => {
+  const traceDetail = getNormalizedTraceDetail(sections);
+
+  return (
+    (traceDetail?.lanes ?? sections.trace.data?.trace?.lanes ?? []).length >
+      0 ||
+    (traceDetail?.segments ?? sections.trace.data?.trace?.segments ?? [])
+      .length > 0
+  );
+};
+
+const hasCompletedPersistedRunWithoutTraceData = (
   run: AgentWorkspaceRun,
   sections: InspectorSectionMap,
-) =>
-  (sections.trace.data?.retryGroups ?? run.trace.retryGroups ?? []).length > 0;
+): boolean => {
+  if (run.status !== "COMPLETED") {
+    return false;
+  }
+
+  const traceSummary = getNormalizedTraceSummary(sections);
+  const traceDetail = getNormalizedTraceDetail(sections);
+
+  return (
+    (traceSummary?.timeline ?? []).length === 0 &&
+    (traceDetail?.rawEvents ?? []).length === 0 &&
+    !hasDetailTraceGeometry(sections) &&
+    !hasAggregateFallbackTraceEvents(sections)
+  );
+};
+
+const shouldEvaluateTraceDot = (actionState: InspectorActionState): boolean =>
+  actionState.trace?.enabled !== false &&
+  actionState.trace?.sessionState !== "local-shell" &&
+  actionState.trace?.sessionState !== "none";
 
 const hasLatencySpike = (
   run: AgentWorkspaceRun,
@@ -149,8 +193,10 @@ export const computeInspectorTabDots = (
   const guardrailEvents =
     sections.guardrails.data?.events ?? run.guardrailEvents;
   const evidenceData = sections.evidence.data;
-  const traceEvents = sections.trace.data?.traceEvents ?? run.traceEvents;
-  const retryGroups = sections.trace.data?.retryGroups ?? run.trace.retryGroups;
+  const traceDetail = getNormalizedTraceDetail(sections);
+  const traceRawEvents = traceDetail?.rawEvents ?? [];
+  const retryGroups = traceDetail?.retryGroups ?? [];
+  const evaluateTraceDot = shouldEvaluateTraceDot(actionState);
   const memoryLedger = sections.memory.data?.memoryLedger ?? run.memoryLedger;
   const opsEvalMetrics =
     sections.ops.data?.opsEvalMetrics ?? run.opsEvalMetrics;
@@ -172,14 +218,15 @@ export const computeInspectorTabDots = (
       hasStaleEvidenceFreshness(evidenceData) ||
       hasRestrictedOrRedactedEvidenceSource(evidenceData),
     trace:
-      hasSectionError(sections.trace) ||
-      hasSectionError(sections.traceSummary) ||
-      hasSectionError(sections.traceDetail) ||
-      traceEvents.some((event) => WARNING_EVENT_LEVELS.has(event.level)) ||
-      hasRetryGroups(run, sections) ||
-      retryGroups?.some(hasUnavailableMarker) === true ||
-      traceEvents.some(hasUnavailableMarker) ||
-      (!sections.trace.isLoading && !sections.trace.data),
+      evaluateTraceDot &&
+      (hasSectionError(sections.trace) ||
+        hasSectionError(sections.traceSummary) ||
+        hasSectionError(sections.traceDetail) ||
+        traceRawEvents.some((event) => WARNING_EVENT_LEVELS.has(event.level)) ||
+        retryGroups.length > 0 ||
+        retryGroups.some(hasUnavailableMarker) ||
+        traceRawEvents.some(hasUnavailableMarker) ||
+        hasCompletedPersistedRunWithoutTraceData(run, sections)),
     memory:
       hasSectionError(sections.memory) ||
       memoryLedger.some(

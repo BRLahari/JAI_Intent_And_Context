@@ -373,6 +373,8 @@ export type NormalizedTraceDetail = {
   rawEvents: NormalizedTraceRawEvent[];
   warningEvents?: NormalizedTraceRawEvent[];
   retryGroups: TraceRetryGroup[];
+  lanes?: TraceLane[];
+  segments?: TraceSegment[];
 };
 
 export type InspectorTraceSectionData = {
