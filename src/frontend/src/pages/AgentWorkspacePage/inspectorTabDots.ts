@@ -87,7 +87,7 @@ const hasLatencySpike = (
 ) => (sections.ops.data?.metrics ?? run.metrics).spikeCount > 0;
 
 // This must only use normalized server data and inspector action state; do not read DOM state or center-panel state.
-export const getInspectorTabDots = (
+export const computeInspectorTabDots = (
   run: AgentWorkspaceRun,
   sections: InspectorSectionMap,
   actionState: InspectorActionState = {},

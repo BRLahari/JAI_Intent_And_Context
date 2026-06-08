@@ -1,4 +1,4 @@
-import { getInspectorTabDots } from "../inspectorTabDots";
+import { computeInspectorTabDots } from "../inspectorTabDots";
 import type {
   AgentWorkspaceRun,
   InspectorSectionMap,
@@ -107,11 +107,13 @@ const nonOverviewTabs: WorkspaceTab[] = [
   "ops",
 ];
 
-describe("getInspectorTabDots", () => {
+describe("computeInspectorTabDots", () => {
   it.each(nonOverviewTabs)(
     "returns false for %s when normalized data has no warning signals",
     (tab) => {
-      expect(getInspectorTabDots(buildRun(), buildSections())[tab]).toBe(false);
+      expect(computeInspectorTabDots(buildRun(), buildSections())[tab]).toBe(
+        false,
+      );
     },
   );
 
@@ -119,7 +121,7 @@ describe("getInspectorTabDots", () => {
     "returns true for %s when the corresponding inspector endpoint errors",
     (tab) => {
       expect(
-        getInspectorTabDots(
+        computeInspectorTabDots(
           buildRun(),
           buildSections({
             [tab]: {
@@ -135,7 +137,7 @@ describe("getInspectorTabDots", () => {
 
   it("sets only the Memory dot for memory action errors", () => {
     expect(
-      getInspectorTabDots(buildRun(), buildSections(), {
+      computeInspectorTabDots(buildRun(), buildSections(), {
         memory: { error: "Rollback failed" },
       }),
     ).toEqual({

@@ -83,7 +83,7 @@ import {
   applyWorkspaceRunEventReduction,
   reduceWorkspaceRunEvent,
 } from "./hooks/workspaceRunEventsReducer";
-import { getInspectorTabDots } from "./inspectorTabDots";
+import { computeInspectorTabDots } from "./inspectorTabDots";
 import { workspaceDarkTheme, workspaceLightTheme } from "./theme";
 import type {
   AgentWorkspaceRun,
@@ -1176,9 +1176,12 @@ export default function AgentWorkspacePage() {
     { runId: selectedRunId, limit: 50, order_by: "timestamp" },
     { enabled: !!selectedRunId, retry: false },
   );
-  const mainTraceEnabled = !!selectedRunId && activeTab === "trace";
-  const mainGuardrailsEnabled = !!selectedRunId && activeTab === "guardrails";
-  const mainOpsEnabled = !!selectedRunId && activeTab === "ops";
+  const mainTraceEnabled =
+    inspectorSessionState === "persisted-run" && activeTab === "trace";
+  const mainGuardrailsEnabled =
+    inspectorSessionState === "persisted-run" && activeTab === "guardrails";
+  const mainOpsEnabled =
+    inspectorSessionState === "persisted-run" && activeTab === "ops";
   const consoleTraceEnabled =
     !!selectedRunId &&
     !traceCollapsed &&
@@ -1206,7 +1209,7 @@ export default function AgentWorkspacePage() {
     error: workspaceRunEvidenceError,
     refetch: refetchWorkspaceRunEvidence,
   } = useGetWorkspaceRunEvidence(
-    { runId: selectedRunId, activeTab },
+    { runId: selectedRunId },
     { enabled: inspectorEvidenceEnabled, retry: false },
   );
   const {
@@ -1236,7 +1239,7 @@ export default function AgentWorkspacePage() {
     error: workspaceRunMemoryError,
     refetch: refetchWorkspaceRunMemory,
   } = useGetWorkspaceRunMemory(
-    { runId: selectedRunId, activeTab },
+    { runId: selectedRunId },
     { enabled: inspectorMemoryEnabled, retry: false },
   );
   const {
@@ -3603,7 +3606,7 @@ export default function AgentWorkspacePage() {
         evidence: workspaceRunForChrome.evidence,
         evidenceSources: workspaceRunForChrome.evidenceSources,
       }) as InspectorEvidenceSectionData,
-      isLoading: !!selectedRunId && isWorkspaceRunEvidenceLoading,
+      isLoading: inspectorEvidenceEnabled && isWorkspaceRunEvidenceLoading,
       isFetching: isWorkspaceRunEvidenceFetching,
       error: asError(workspaceRunEvidenceError),
       onRetry: () => void refetchWorkspaceRunEvidence(),
@@ -3631,7 +3634,7 @@ export default function AgentWorkspacePage() {
       data: normalizedMemorySectionData ?? {
         memoryLedger: workspaceRunForChrome.memoryLedger,
       },
-      isLoading: !!selectedRunId && isWorkspaceRunMemoryLoading,
+      isLoading: inspectorMemoryEnabled && isWorkspaceRunMemoryLoading,
       isFetching: isWorkspaceRunMemoryFetching,
       error: asError(workspaceRunMemoryError),
       onRetry: () => void refetchWorkspaceRunMemory(),
@@ -3649,7 +3652,7 @@ export default function AgentWorkspacePage() {
     },
   };
 
-  const inspectorTabDots = getInspectorTabDots(
+  const inspectorTabDots = computeInspectorTabDots(
     workspaceRunForChrome,
     inspectorSections,
   );
@@ -3762,7 +3765,7 @@ export default function AgentWorkspacePage() {
               onRetryGuardrails={() => void refetchWorkspaceRunGuardrails()}
               evidenceData={normalizedEvidenceSectionData}
               isLoadingEvidence={
-                !!selectedRunId && isWorkspaceRunEvidenceLoading
+                inspectorEvidenceEnabled && isWorkspaceRunEvidenceLoading
               }
               evidenceError={asError(workspaceRunEvidenceError)}
               onRetryEvidence={() => void refetchWorkspaceRunEvidence()}
@@ -3798,7 +3801,9 @@ export default function AgentWorkspacePage() {
                 void refetchConsoleWorkspaceRunGuardrails()
               }
               memoryData={normalizedMemorySectionData}
-              isLoadingMemory={!!selectedRunId && isWorkspaceRunMemoryLoading}
+              isLoadingMemory={
+                inspectorMemoryEnabled && isWorkspaceRunMemoryLoading
+              }
               memoryError={asError(workspaceRunMemoryError)}
               onRetryMemory={() => void refetchWorkspaceRunMemory()}
               opsData={normalizedOpsSectionData}
