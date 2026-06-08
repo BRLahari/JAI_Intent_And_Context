@@ -233,6 +233,17 @@ Deleting Default Session keeps the stable Default Session row locally in both mo
 - Static `GUARDRAIL_EVENT_FEED` demo data must not render in the active inspector.
 - Guardrail warning dots are computed from normalized checks, events, and error state in `AgentWorkspacePage`.
 
+#### Evidence inspector contract
+- The right `RunInspectorPanel` Evidence tab uses `GET /api/v1/workspace/runs/{run_id}/evidence` for persisted run-scoped evidence data.
+- `AgentWorkspacePage` owns Evidence query enablement and normalization. The Evidence query is enabled only for persisted runs when `activeTab === "evidence"`; the inspector section receives normalized props and must not start run-scoped queries or normalize endpoint responses locally.
+- Evidence normalization prefers `evidenceSources` over legacy-compatible `sources` when both fields are present. `sources` may be used only as a fallback when `evidenceSources` is absent or empty.
+- A source with `nameRedacted === true` displays `Redacted source` and must never display, leak, or use the original source name in visible Evidence inspector UI.
+- `confidence === null` displays `—`. `freshness === null` displays `—` when no computed freshness score or textual freshness fallback is available.
+- Source type normalization maps backend/source metadata into the display buckets `table`, `query`, `document`, `api`, or `unknown`. Unrecognized, missing, or empty source types normalize to `unknown` rather than rendering raw backend strings.
+- Freshness bars use source metadata freshness scores when available. Scores may come from normalized source metadata or endpoint fields that the page can safely convert to a bounded display score.
+- When freshness scores cannot be computed, the Evidence inspector uses textual freshness fallback from source metadata or normalized endpoint text. If neither a score nor text is available, freshness displays `—`.
+- Evidence warning dots are computed in `AgentWorkspacePage` from normalized Evidence API state only. The dot is shown when the Evidence query errors, when normalized sources contain warning/error flags, or when a normalized source indicates missing/stale freshness according to the page-owned freshness normalization; it is not shown for loading state, empty-but-successful Evidence data, mock/demo data, or unnormalized endpoint responses.
+
 ### Step 3 normalized Raw events console data loading
 - Workspace run query hooks no longer enforce center `RunMainPanel` tabs. Callers own `options.enabled` and must pass an enabled condition that matches the supporting surface they are rendering.
 - Supporting panel data loading is keyed to the controlled workspace tab owner outside the center conversation. Evidence, trace, guardrail, memory, and ops queries should be enabled by the inspector or console surface that needs them, not by center MainPanel tab controls.
