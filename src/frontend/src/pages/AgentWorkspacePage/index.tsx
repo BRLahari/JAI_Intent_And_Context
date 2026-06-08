@@ -84,11 +84,11 @@ import {
   reduceWorkspaceRunEvent,
 } from "./hooks/workspaceRunEventsReducer";
 import { computeInspectorTabDots } from "./inspectorTabDots";
+import { normalizeGuardrailsSection } from "./normalizeGuardrailsSection";
 import { workspaceDarkTheme, workspaceLightTheme } from "./theme";
 import type {
   AgentWorkspaceRun,
   InspectorEvidenceSectionData,
-  NormalizedGuardrails,
   InspectorOpsSectionData,
   InspectorSectionMap,
   InspectorSessionState,
@@ -2054,27 +2054,15 @@ export default function AgentWorkspacePage() {
     retryGroups: mainTraceRetryGroups,
   });
 
-  const normalizedGuardrailsSectionData = workspaceRunGuardrails
-    ? {
-        summary: {
-          passed: asNumber(asRecord(workspaceRunGuardrails.summary).passed),
-          total: asNumber(
-            asRecord(workspaceRunGuardrails.summary).total,
-            workspaceRunGuardrails.checks.length,
-          ),
-          status: asGuardrailsStatus(
-            asRecord(workspaceRunGuardrails.summary).status,
-          ),
-        },
-        checks: workspaceRunGuardrails.checks,
-        events: workspaceRunGuardrails.events,
-      }
-    : undefined;
+  const normalizedGuardrailsSectionData = normalizeGuardrailsSection({
+    apiData: workspaceRunGuardrails,
+    fallbackRun: workspaceRunForChrome,
+  });
   const mainGuardrailsPanelData = workspaceRunGuardrails
     ? {
-        guardrails: normalizedGuardrailsSectionData?.summary,
-        checks: workspaceRunGuardrails.checks,
-        events: workspaceRunGuardrails.events,
+        guardrails: normalizedGuardrailsSectionData.summary,
+        checks: normalizedGuardrailsSectionData.checks,
+        events: normalizedGuardrailsSectionData.events,
       }
     : undefined;
   const normalizedEvidenceSectionData = workspaceRunEvidence
@@ -3598,11 +3586,7 @@ export default function AgentWorkspacePage() {
 
   const inspectorSections: InspectorSectionMap = {
     guardrails: {
-      data: (normalizedGuardrailsSectionData ?? {
-        summary: workspaceRunForChrome.guardrails,
-        checks: workspaceRunForChrome.guardrailChecks,
-        events: workspaceRunForChrome.guardrailEvents,
-      }) as NormalizedGuardrails,
+      data: normalizedGuardrailsSectionData,
       isLoading: mainGuardrailsEnabled && isWorkspaceRunGuardrailsLoading,
       isFetching: isWorkspaceRunGuardrailsFetching,
       error: asError(workspaceRunGuardrailsError),

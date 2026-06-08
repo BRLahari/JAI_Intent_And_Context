@@ -316,6 +316,7 @@ export type InspectorQuerySection<T> = {
 
 export type InspectorSessionState = "none" | "local-shell" | "persisted-run";
 
+// Normalized shape rendered by the Agent Workspace guardrails inspector section.
 export type NormalizedGuardrails = {
   summary: GuardrailsState;
   checks: GuardrailCheck[];
