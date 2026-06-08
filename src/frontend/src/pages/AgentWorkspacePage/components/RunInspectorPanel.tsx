@@ -72,15 +72,6 @@ function mergeSectionRun(
   activeTab: Exclude<WorkspaceTab, "overview">,
   sections: InspectorSectionMap,
 ): AgentWorkspaceRun {
-  if (activeTab === "evidence") {
-    const data = sections.evidence.data;
-    return {
-      ...run,
-      evidence: data?.evidence ?? run.evidence,
-      evidenceSources: data?.evidenceSources ?? run.evidenceSources,
-    };
-  }
-
   if (activeTab === "trace") {
     const data = sections.trace.data;
     return {
@@ -158,6 +149,10 @@ export function RunInspectorPanel({
       );
     }
 
+    if (activeTab === "evidence") {
+      return <EvidenceSection section={sections.evidence} theme={theme} />;
+    }
+
     const section = sections[activeTab];
     const label = WORKSPACE_TAB_LABELS[activeTab];
 
@@ -182,9 +177,6 @@ export function RunInspectorPanel({
 
     const sectionRun = mergeSectionRun(run, activeTab, sections);
 
-    if (activeTab === "evidence") {
-      return <EvidenceSection run={sectionRun} theme={theme} />;
-    }
     if (activeTab === "trace") {
       return <TraceSummarySection run={sectionRun} theme={theme} />;
     }

@@ -23,8 +23,34 @@ function buildInspectorSections(): InspectorSectionMap {
     },
     evidence: {
       data: {
-        evidence: MOCK_AGENT_WORKSPACE_RUN.evidence,
-        evidenceSources: MOCK_AGENT_WORKSPACE_RUN.evidenceSources,
+        summaryCards: [
+          {
+            id: "sources",
+            label: "Sources",
+            value: String(MOCK_AGENT_WORKSPACE_RUN.evidenceSources.length),
+          },
+        ],
+        sourceRows: MOCK_AGENT_WORKSPACE_RUN.evidenceSources.map((source) => ({
+          id: source.id,
+          name: source.name,
+          typeLabel: source.type,
+          freshnessLabel: source.freshness,
+          confidenceLabel: `${Math.round(source.confidence * 100)}%`,
+          detail: `${source.type} · fresh ${source.freshness} · conf ${Math.round(source.confidence * 100)}%`,
+          confidence: source.confidence,
+          freshnessScore: source.freshnessScore,
+          metadata: source.metadata,
+        })),
+        confidenceLabel: "95%",
+        freshnessLabel: MOCK_AGENT_WORKSPACE_RUN.evidence.freshness,
+        freshnessItems: MOCK_AGENT_WORKSPACE_RUN.evidenceSources.map(
+          (source) => ({
+            id: `${source.id}-freshness`,
+            label: source.name,
+            valueLabel: source.freshness,
+            freshnessScore: source.freshnessScore,
+          }),
+        ),
       },
       isLoading: false,
     },

@@ -88,7 +88,7 @@ import { normalizeGuardrailsSection } from "./normalizeGuardrailsSection";
 import { workspaceDarkTheme, workspaceLightTheme } from "./theme";
 import type {
   AgentWorkspaceRun,
-  InspectorEvidenceSectionData,
+  NormalizedEvidence,
   InspectorOpsSectionData,
   InspectorSectionMap,
   InspectorSessionState,
@@ -485,6 +485,60 @@ const mapWorkspaceEvidenceSourceToRunSource = (
   freshnessScore: asNumber(source.metadata?.freshnessScore, 0),
   metadata: source.metadata,
 });
+
+const formatEvidenceConfidence = (confidence?: number | null) =>
+  typeof confidence === "number" && Number.isFinite(confidence)
+    ? `${Math.round(confidence * 100)}%`
+    : "—";
+
+const mapWorkspaceEvidenceSourceToInspectorRow = (
+  source: WorkspaceEvidenceSourceItem,
+  index: number,
+): NormalizedEvidence["sourceRows"][number] => {
+  const metadata = asRecord(source.metadata);
+  const name = source.nameRedacted
+    ? "Redacted source"
+    : asString(source.name, "Evidence source");
+  const typeLabel = asString(source.sourceType, "source");
+  const freshnessLabel = asString(source.freshness, "—");
+  const confidence = asNumber(source.confidence, 0);
+  const confidenceLabel = formatEvidenceConfidence(source.confidence);
+
+  return {
+    id: asString(source.id, `evidence-source-${index}`),
+    name,
+    typeLabel,
+    freshnessLabel,
+    confidenceLabel,
+    detail: `${typeLabel} · fresh ${freshnessLabel} · conf ${confidenceLabel}`,
+    confidence,
+    freshnessScore: asNumber(metadata.freshnessScore, 0),
+    metadata,
+  };
+};
+
+const mapWorkspaceEvidenceSourceToFreshnessItem = (
+  source: WorkspaceEvidenceSourceItem,
+  row: NormalizedEvidence["sourceRows"][number],
+  index: number,
+): NormalizedEvidence["freshnessItems"][number] => {
+  const metadata = asRecord(source.metadata);
+  const valueHours = [
+    metadata.valueHours,
+    metadata.freshnessHours,
+    metadata.hoursSinceRefresh,
+  ].find((value) => typeof value === "number" && Number.isFinite(value)) as
+    | number
+    | undefined;
+
+  return {
+    id: `${row.id}-freshness-${index}`,
+    label: row.name,
+    valueLabel: row.freshnessLabel,
+    valueHours,
+    freshnessScore: row.freshnessScore,
+  };
+};
 
 const mapWorkspaceTraceEvent = (
   event: WorkspaceTraceRawEvent,
@@ -2068,24 +2122,69 @@ export default function AgentWorkspacePage() {
         events: normalizedGuardrailsSectionData.events,
       }
     : undefined;
-  const normalizedEvidenceSectionData = workspaceRunEvidence
+  const workspaceEvidenceSummary = asRecord(workspaceRunEvidence?.summary);
+  const workspaceEvidenceSources = workspaceRunEvidence
+    ? workspaceRunEvidence.evidenceSources.length > 0
+      ? workspaceRunEvidence.evidenceSources
+      : workspaceRunEvidence.sources
+    : [];
+  const workspaceEvidenceRows = workspaceEvidenceSources.map(
+    mapWorkspaceEvidenceSourceToInspectorRow,
+  );
+  const workspaceEvidenceFreshnessLabel = asString(
+    workspaceRunEvidence?.freshness ?? workspaceEvidenceSummary.freshness,
+  );
+  const normalizedEvidenceSectionData: NormalizedEvidence | undefined =
+    workspaceRunEvidence
+      ? {
+          summaryCards: [
+            {
+              id: "evidence-sources",
+              label: "Sources",
+              value: String(workspaceEvidenceSources.length),
+            },
+            {
+              id: "evidence-confidence",
+              label: "Confidence",
+              value: formatEvidenceConfidence(workspaceRunEvidence.confidence),
+            },
+            {
+              id: "evidence-freshness",
+              label: "Freshness",
+              value: workspaceEvidenceFreshnessLabel,
+            },
+            {
+              id: "evidence-rows-scanned",
+              label: "Rows scanned",
+              value: asString(workspaceEvidenceSummary.rowsScanned),
+            },
+          ],
+          sourceRows: workspaceEvidenceRows,
+          confidenceLabel: formatEvidenceConfidence(
+            workspaceRunEvidence.confidence,
+          ),
+          freshnessLabel: workspaceEvidenceFreshnessLabel,
+          freshnessItems: workspaceEvidenceSources.map((source, index) =>
+            mapWorkspaceEvidenceSourceToFreshnessItem(
+              source,
+              workspaceEvidenceRows[index],
+              index,
+            ),
+          ),
+        }
+      : undefined;
+  const mainEvidencePanelData = workspaceRunEvidence
     ? {
         evidence: {
-          warehouse: asString(asRecord(workspaceRunEvidence.summary).warehouse),
-          source: asString(asRecord(workspaceRunEvidence.summary).source),
-          freshness: asString(
-            workspaceRunEvidence.freshness ??
-              asRecord(workspaceRunEvidence.summary).freshness,
-          ),
-          rowsScanned: asString(
-            asRecord(workspaceRunEvidence.summary).rowsScanned,
-          ),
-          queryHash: asString(asRecord(workspaceRunEvidence.summary).queryHash),
+          warehouse: asString(workspaceEvidenceSummary.warehouse),
+          source: asString(workspaceEvidenceSummary.source),
+          freshness: workspaceEvidenceFreshnessLabel,
+          rowsScanned: asString(workspaceEvidenceSummary.rowsScanned),
+          queryHash: asString(workspaceEvidenceSummary.queryHash),
         },
-        evidenceSources:
-          workspaceRunEvidence.evidenceSources.length > 0
-            ? workspaceRunEvidence.evidenceSources
-            : workspaceRunEvidence.sources,
+        evidenceSources: workspaceEvidenceSources,
+        confidence: workspaceRunEvidence.confidence ?? undefined,
+        freshness: workspaceEvidenceFreshnessLabel,
       }
     : undefined;
   const normalizedTraceSectionData = workspaceRunTrace
@@ -3596,10 +3695,7 @@ export default function AgentWorkspacePage() {
       onRetry: () => void refetchWorkspaceRunGuardrails(),
     },
     evidence: {
-      data: (normalizedEvidenceSectionData ?? {
-        evidence: workspaceRunForChrome.evidence,
-        evidenceSources: workspaceRunForChrome.evidenceSources,
-      }) as InspectorEvidenceSectionData,
+      data: normalizedEvidenceSectionData,
       isLoading: inspectorEvidenceEnabled && isWorkspaceRunEvidenceLoading,
       isFetching: isWorkspaceRunEvidenceFetching,
       error: asError(workspaceRunEvidenceError),
@@ -3757,7 +3853,7 @@ export default function AgentWorkspacePage() {
               }
               guardrailsError={asError(workspaceRunGuardrailsError)}
               onRetryGuardrails={() => void refetchWorkspaceRunGuardrails()}
-              evidenceData={normalizedEvidenceSectionData}
+              evidenceData={mainEvidencePanelData}
               isLoadingEvidence={
                 inspectorEvidenceEnabled && isWorkspaceRunEvidenceLoading
               }
