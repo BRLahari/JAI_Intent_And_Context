@@ -239,7 +239,15 @@ Deleting Default Session keeps the stable Default Session row locally in both mo
 - Stream refetches must invalidate or refresh only the affected run-scoped query keys for the event domain, such as messages, run detail, trace, trace summary, guardrails, memory, or ops. Memory rollback and memory-entry event handling are targeted refreshes only: they must refresh the memory/run-detail/run-event data needed for the updated memory ledger and audit trail without resetting `activeTab`, inspector width, or the centered conversation layout while server data refreshes.
 
 #### Ops inspector contract
-- Ops reads eval health, anomaly/loop signals, and regression watch content from `GET /api/v1/workspace/runs/{run_id}/ops` through `AgentWorkspacePage` normalized props. Static `OPS_SIGNALS` demo data must not render in the active Ops inspector.
+- The right `RunInspectorPanel` Ops tab reads run-scoped operations data from `GET /api/v1/workspace/runs/{run_id}/ops` through `AgentWorkspacePage` normalized props. Static `OPS_SIGNALS` demo data must not render in the active Ops inspector.
+- `AgentWorkspacePage` owns Ops query enablement, normalization, stream invalidation, retry behavior, and warning-dot computation before passing normalized Ops section props into the inspector. Ops warning dots are computed centrally in `AgentWorkspacePage` through `computeInspectorTabDots`, never inside Ops section renderers.
+- A local shell or any selected item missing a persisted `runId` must not issue run-scoped Ops API requests. The Ops inspector must show explicit local-shell copy for unexecuted local shells and explicit empty/non-run copy for missing-run selections instead of loading, fallback demo content, or silent blanks.
+- Ops summary cards map `summary.retryCount`, `summary.spikeCount`, `summary.eventCount`, and `summary.budgetUsedLabel` from the Ops API response.
+- Evaluation metric rows map `opsEvalMetrics[].id`, `opsEvalMetrics[].name`, `opsEvalMetrics[].score`, `opsEvalMetrics[].threshold`, and `opsEvalMetrics[].status`.
+- Signal rows map `opsSignals[].id`, `opsSignals[].label`, `opsSignals[].value`, and `opsSignals[].tone`.
+- Latency chart samples map `latencySamples[].timestamp`, `latencySamples[].p50Ms`, and `latencySamples[].p95Ms`.
+- Regression watch maps `regressionWatch.openCount`, `regressionWatch.label`, and `regressionWatch.trendPoints`.
+- The inspector maps and displays `computedAt` as the Ops data freshness timestamp when present.
 - Missing ops arrays render explicit empty copy for that card instead of fallback demo metrics.
 
 #### Memory inspector contract
