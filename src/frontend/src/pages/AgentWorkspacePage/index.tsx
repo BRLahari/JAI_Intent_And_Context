@@ -22,6 +22,7 @@ import {
   useGetWorkspaceRunExport,
   useGetWorkspaceRunGuardrails,
   useGetWorkspaceRunMemory,
+  useGetWorkspaceRunMemoryExport,
   useGetWorkspaceRunMessages,
   useGetWorkspaceRunOps,
   useGetWorkspaceRunTopBar,
@@ -32,6 +33,7 @@ import {
   usePostCreateSharedWorkspaceRun,
   usePostWorkspaceRunBranch,
   usePostWorkspaceRunCancel,
+  usePostWorkspaceRunMemoryRollback,
   usePostWorkspaceRunMessageStream,
   type WorkspaceEvidenceSourceItem,
   type WorkspaceLatencySample,
@@ -1194,6 +1196,14 @@ export default function AgentWorkspacePage() {
   } = usePostWorkspaceRunCancel();
   const { mutateAsync: exportWorkspaceRun, isPending: isExportingRun } =
     useGetWorkspaceRunExport();
+  const {
+    mutateAsync: rollbackWorkspaceRunMemory,
+    isPending: isRollingBackMemory,
+  } = usePostWorkspaceRunMemoryRollback();
+  const {
+    mutateAsync: exportWorkspaceRunMemory,
+    isPending: isExportingMemory,
+  } = useGetWorkspaceRunMemoryExport();
   const { mutateAsync: patchWorkspaceRun, isPending: isUpdatingRun } =
     usePatchWorkspaceRun();
   const { mutateAsync: renameSharedWorkspaceSession } =
@@ -1264,6 +1274,9 @@ export default function AgentWorkspacePage() {
   const [workspaceRunsById, setWorkspaceRunsById] = useState<
     Record<string, AgentWorkspaceRun>
   >({});
+  const [memoryActionError, setMemoryActionError] = useState<
+    Error | string | null
+  >(null);
   const workspaceRunsByIdRef = useRef(workspaceRunsById);
   const [workspaceSessionGroups, setWorkspaceSessionGroups] = useState<
     WorkspaceSessionGroup[]
@@ -3298,6 +3311,90 @@ export default function AgentWorkspacePage() {
     [exportWorkspaceRun, selectedRunId, setErrorData],
   );
 
+  const handleRollbackMemoryRow = useCallback(
+    async (
+      rowId: string,
+      reason = "User requested rollback from inspector",
+    ) => {
+      if (selectedSession?.isLocalShell === true || !selectedRunId) {
+        return;
+      }
+
+      setMemoryActionError(null);
+
+      try {
+        await rollbackWorkspaceRunMemory({
+          runId: selectedRunId,
+          memoryEntryId: rowId,
+          reason,
+        });
+
+        await Promise.all([
+          queryClient.invalidateQueries({
+            queryKey: ["useGetWorkspaceRunMemory", selectedRunId],
+          }),
+          queryClient.invalidateQueries({
+            queryKey: ["useGetWorkspaceRunDetail", selectedRunId],
+          }),
+          queryClient.invalidateQueries({
+            queryKey: ["useGetWorkspaceRunEvents", selectedRunId],
+          }),
+          refetchWorkspaceRunMemory(),
+          refetchWorkspaceRunDetail(),
+          consoleRawEventsEnabled
+            ? refetchConsoleWorkspaceRunEvents()
+            : Promise.resolve(),
+        ]);
+      } catch (error) {
+        setMemoryActionError(
+          error instanceof Error ? error : "Unable to rollback memory row.",
+        );
+      }
+    },
+    [
+      consoleRawEventsEnabled,
+      queryClient,
+      refetchConsoleWorkspaceRunEvents,
+      refetchWorkspaceRunDetail,
+      refetchWorkspaceRunMemory,
+      rollbackWorkspaceRunMemory,
+      selectedRunId,
+      selectedSession?.isLocalShell,
+    ],
+  );
+
+  const handleExportMemoryLedger = useCallback(async () => {
+    if (selectedSession?.isLocalShell === true || !selectedRunId) {
+      return;
+    }
+
+    setMemoryActionError(null);
+
+    try {
+      const response = await exportWorkspaceRunMemory({
+        runId: selectedRunId,
+        format: "json",
+      });
+      const blob =
+        response.data instanceof Blob
+          ? response.data
+          : new Blob([response.data], { type: "application/json" });
+      const objectUrl = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = objectUrl;
+      link.download = `workspace-run-${selectedRunId}-memory.json`;
+      link.style.display = "none";
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(objectUrl);
+    } catch (error) {
+      setMemoryActionError(
+        error instanceof Error ? error : "Unable to export memory ledger.",
+      );
+    }
+  }, [exportWorkspaceRunMemory, selectedRunId, selectedSession?.isLocalShell]);
+
   const handleOpenRunMenu = useCallback(() => {
     if (!selectedRunId || !selectedWorkspaceRun) {
       return;
@@ -3736,10 +3833,11 @@ export default function AgentWorkspacePage() {
     },
   };
 
-  const normalizedMemoryActionError: Error | string | null = null;
   const inspectorActionState: InspectorActionState = {
     memory: {
-      error: normalizedMemoryActionError,
+      isRollingBack: isRollingBackMemory,
+      isExporting: isExportingMemory,
+      error: memoryActionError,
     },
     trace: {
       enabled: mainTraceEnabled,
@@ -3910,6 +4008,12 @@ export default function AgentWorkspacePage() {
               activeTab={activeTab}
               onTabChange={setActiveTab}
               width={inspectorWidth}
+              actions={{
+                memory: {
+                  onRollback: handleRollbackMemoryRow,
+                  onExport: handleExportMemoryLedger,
+                },
+              }}
               actionState={inspectorActionState}
             />
           </div>
