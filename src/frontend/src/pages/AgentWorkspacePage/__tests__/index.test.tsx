@@ -3005,6 +3005,61 @@ describe("AgentWorkspacePage", () => {
     }
   });
 
+  it("enables memory fetching only when the Memory inspector tab is active with a runId", async () => {
+    render(<AgentWorkspacePage />);
+
+    await bindDefaultSessionToWorkspaceRun();
+    fireEvent.click(
+      within(screen.getByTestId("trace-console-bar")).getByRole("button", {
+        name: "Collapse trace console",
+      }),
+    );
+
+    await waitFor(() => {
+      expectWorkspaceQueryCall(mockUseGetWorkspaceRunMemory, {
+        runId: "run-created-1",
+        enabled: false,
+      });
+    });
+    expect(
+      getWorkspaceQueryCalls(mockUseGetWorkspaceRunMemory, { enabled: true }),
+    ).toHaveLength(0);
+
+    mockUseGetWorkspaceRunMemory.mockClear();
+    const inspectorPanel = getInspectorPanel();
+    fireEvent.click(
+      within(inspectorPanel).getByRole("tab", { name: "Evidence" }),
+    );
+
+    await waitFor(() => {
+      expect(
+        within(inspectorPanel).getByRole("tab", { name: "Evidence" }),
+      ).toHaveAttribute("aria-selected", "true");
+      expectWorkspaceQueryCall(mockUseGetWorkspaceRunMemory, {
+        runId: "run-created-1",
+        enabled: false,
+      });
+    });
+    expect(
+      getWorkspaceQueryCalls(mockUseGetWorkspaceRunMemory, { enabled: true }),
+    ).toHaveLength(0);
+
+    mockUseGetWorkspaceRunMemory.mockClear();
+    fireEvent.click(
+      within(inspectorPanel).getByRole("tab", { name: "Memory" }),
+    );
+
+    await waitFor(() => {
+      expect(
+        within(inspectorPanel).getByRole("tab", { name: "Memory" }),
+      ).toHaveAttribute("aria-selected", "true");
+      expectWorkspaceQueryCall(mockUseGetWorkspaceRunMemory, {
+        runId: "run-created-1",
+        enabled: true,
+      });
+    });
+  });
+
   it("disables console-specific trace, events, guardrails, and ops queries when the console is collapsed", async () => {
     render(<AgentWorkspacePage />);
 
@@ -3225,6 +3280,33 @@ describe("AgentWorkspacePage", () => {
     ).toBe(true);
     expect(
       getWorkspaceQueryCalls(mockUseGetWorkspaceRunEvidence, { enabled: true }),
+    ).toHaveLength(0);
+  });
+
+  it("disables Memory fetching for a local shell before a run is persisted", async () => {
+    render(<AgentWorkspacePage />);
+
+    await findSessionButton("Default Session");
+    mockUseGetWorkspaceRunMemory.mockClear();
+
+    const inspectorPanel = getInspectorPanel();
+    fireEvent.click(
+      within(inspectorPanel).getByRole("tab", { name: "Memory" }),
+    );
+
+    await waitFor(() => {
+      expect(
+        within(inspectorPanel).getByRole("tab", { name: "Memory" }),
+      ).toHaveAttribute("aria-selected", "true");
+    });
+
+    expect(
+      (mockUseGetWorkspaceRunMemory.mock.calls as WorkspaceQueryCall[]).some(
+        ([params, options]) => !params.runId && options?.enabled === false,
+      ),
+    ).toBe(true);
+    expect(
+      getWorkspaceQueryCalls(mockUseGetWorkspaceRunMemory, { enabled: true }),
     ).toHaveLength(0);
   });
 

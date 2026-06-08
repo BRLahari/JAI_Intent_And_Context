@@ -430,6 +430,30 @@ describe("computeInspectorTabDots", () => {
     expect(computeInspectorTabDots(run, sections).memory).toBe(true);
   });
 
+  it("uses API-normalized memory section rows instead of fallback run ledger rows", () => {
+    const run = buildQuietRun();
+    run.memoryLedger = run.memoryLedger.map((row) => ({
+      ...row,
+      redactedValue: "••••",
+      rollbackAllowed: true,
+    }));
+    const sections = buildSections(run);
+    sections.memory.data = {
+      items: [
+        {
+          ...sections.memory.data!.items[0],
+          rollbackAllowed: false,
+          canRollback: false,
+          redactedValue: null,
+          metadata: {},
+        },
+      ],
+      safetySummary: [],
+    };
+
+    expect(computeInspectorTabDots(run, sections).memory).toBe(false);
+  });
+
   it("marks Memory for a redactedValue row without metadata flags", () => {
     const run = buildQuietRun();
     const sections = buildSections(run);
