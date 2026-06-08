@@ -2054,6 +2054,9 @@ export default function AgentWorkspacePage() {
     retryGroups: mainTraceRetryGroups,
   });
 
+  // Guardrails keeps an explicit run-detail fallback while the dedicated
+  // /guardrails response is absent so persisted legacy runs remain inspectable
+  // without letting section components own query or fallback decisions.
   const normalizedGuardrailsSectionData = normalizeGuardrailsSection({
     apiData: workspaceRunGuardrails,
     fallbackRun: workspaceRunForChrome,
