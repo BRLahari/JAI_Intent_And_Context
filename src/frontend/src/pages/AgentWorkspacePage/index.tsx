@@ -481,28 +481,34 @@ const asOpsStatus = (
   return "pass";
 };
 
-const formatMemoryDisplayValue = (key: string, value: string) =>
-  value ? `${key} = ${value}` : key;
+const getSafeMemoryDisplayValue = (item: {
+  value?: string | null;
+  redactedValue?: string | null;
+}) => {
+  if (typeof item.redactedValue === "string") {
+    return item.redactedValue.trim() ? item.redactedValue : "—";
+  }
+
+  return asString(item.value, "—");
+};
 
 const normalizeMemoryLedgerRows = (
   items: WorkspaceMemoryLedgerRow[],
 ): NormalizedMemoryLedgerRow[] =>
   items.map((item, index) => {
     const key = asString(item.key, "—");
-    const value = asString(item.value, "");
     const redactedValue = item.redactedValue;
+
+    // Security: never display value when redactedValue is provided.
+    const displayValue = getSafeMemoryDisplayValue(item);
 
     return {
       id: asString(item.id, `memory-${index}`),
       scope: asMemoryScope(item.scope),
       operation: asString(item.operation, "write"),
       key,
-      value,
       redactedValue,
-      displayValue: formatMemoryDisplayValue(
-        key,
-        redactedValue ? redactedValue : value,
-      ),
+      displayValue,
       metadata: asRecord(item).metadata as Record<string, unknown> | undefined,
       reason: asString(item.reason, "—"),
       expiry: asString(item.expiry ?? item.expiresAt, "—"),
@@ -517,14 +523,25 @@ const normalizeMemoryLedgerRows = (
 const normalizeRunMemoryLedgerRows = (
   items: AgentWorkspaceRun["memoryLedger"],
 ): NormalizedMemoryLedgerRow[] =>
-  items.map((item) => ({
-    ...item,
-    displayValue: formatMemoryDisplayValue(
-      item.key,
-      item.redactedValue ? item.redactedValue : item.value,
-    ),
-    canRollback: item.rollbackAllowed === true,
-  }));
+  items.map((item) => {
+    // Security: never display value when redactedValue is provided.
+    const displayValue = getSafeMemoryDisplayValue(item);
+
+    return {
+      id: item.id,
+      scope: item.scope,
+      key: item.key,
+      redactedValue: item.redactedValue,
+      reason: item.reason,
+      expiry: item.expiry,
+      expiresAt: item.expiresAt,
+      rollbackAllowed: item.rollbackAllowed,
+      traceEventId: item.traceEventId,
+      metadata: item.metadata,
+      displayValue,
+      canRollback: item.rollbackAllowed === true,
+    };
+  });
 
 const hasSensitiveMemoryRow = (row: NormalizedMemoryLedgerRow): boolean =>
   Boolean(row.redactedValue) ||

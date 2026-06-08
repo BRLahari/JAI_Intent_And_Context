@@ -128,60 +128,66 @@ export function MemorySection({
           ) : null}
         </div>
         <div className="mt-2">
-          {memory.items.map((item, idx) => (
-            <div key={item.id}>
-              {idx > 0 ? (
-                <div
-                  className="h-px"
-                  style={{ backgroundColor: theme.panelBorder }}
-                />
-              ) : null}
-              <div className="py-2">
-                <div className="flex items-start justify-between gap-2">
-                  <p
-                    className="text-[12px]"
-                    style={{ color: theme.textPrimary }}
-                  >
-                    {item.displayValue}
-                  </p>
-                  <span
-                    className="rounded-full border px-2 py-0.5 text-[10px] uppercase"
-                    style={scopeStyle(item.scope, theme)}
-                  >
-                    {item.scope}
-                  </span>
-                </div>
-                <div className="mt-1 flex justify-between gap-3">
-                  <span
-                    className="text-[11px]"
-                    style={{ color: theme.textTertiary }}
-                  >
-                    {item.reason}
-                  </span>
-                  <span
-                    className="shrink-0 text-[11px]"
-                    style={{ color: theme.textTertiary }}
-                  >
-                    {item.expiry}
-                  </span>
-                </div>
-                {item.canRollback && onRollbackMemoryRow ? (
-                  <button
-                    type="button"
-                    className="mt-2 rounded-md border px-2 py-1 text-[11px] disabled:cursor-not-allowed disabled:opacity-60"
-                    style={{
-                      borderColor: theme.panelBorder,
-                      color: theme.textSecondary,
-                    }}
-                    disabled={actionState?.isRollingBack === true}
-                    onClick={() => onRollbackMemoryRow(item.id)}
-                  >
-                    {actionState?.isRollingBack ? "Rolling back…" : "Rollback"}
-                  </button>
+          {memory.items.map((item, idx) => {
+            const safeDisplayValue = item.displayValue;
+
+            return (
+              <div key={item.id}>
+                {idx > 0 ? (
+                  <div
+                    className="h-px"
+                    style={{ backgroundColor: theme.panelBorder }}
+                  />
                 ) : null}
+                <div className="py-2">
+                  <div className="flex items-start justify-between gap-2">
+                    <p
+                      className="text-[12px]"
+                      style={{ color: theme.textPrimary }}
+                    >
+                      {safeDisplayValue}
+                    </p>
+                    <span
+                      className="rounded-full border px-2 py-0.5 text-[10px] uppercase"
+                      style={scopeStyle(item.scope, theme)}
+                    >
+                      {item.scope}
+                    </span>
+                  </div>
+                  <div className="mt-1 flex justify-between gap-3">
+                    <span
+                      className="text-[11px]"
+                      style={{ color: theme.textTertiary }}
+                    >
+                      {item.reason}
+                    </span>
+                    <span
+                      className="shrink-0 text-[11px]"
+                      style={{ color: theme.textTertiary }}
+                    >
+                      {item.expiry}
+                    </span>
+                  </div>
+                  {item.canRollback && onRollbackMemoryRow ? (
+                    <button
+                      type="button"
+                      className="mt-2 rounded-md border px-2 py-1 text-[11px] disabled:cursor-not-allowed disabled:opacity-60"
+                      style={{
+                        borderColor: theme.panelBorder,
+                        color: theme.textSecondary,
+                      }}
+                      disabled={actionState?.isRollingBack === true}
+                      onClick={() => onRollbackMemoryRow(item.id)}
+                    >
+                      {actionState?.isRollingBack
+                        ? "Rolling back…"
+                        : "Rollback"}
+                    </button>
+                  ) : null}
+                </div>
               </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       </article>
       <article

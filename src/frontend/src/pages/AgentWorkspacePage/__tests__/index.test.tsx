@@ -3818,7 +3818,7 @@ describe("AgentWorkspacePage", () => {
     {
       activeTab: "memory",
       label: "Memory",
-      content: "memory_api_key",
+      content: "memory api value",
       expectedRefetches: [mockRefetchWorkspaceRunMemory],
       unexpectedRefetches: [
         mockRefetchWorkspaceRunTraceSummary,
