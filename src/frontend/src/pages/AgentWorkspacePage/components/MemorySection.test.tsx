@@ -10,6 +10,8 @@ const createMemoryRow = (
   id: "memory-row-1",
   scope: "session",
   key: "api_token",
+  operation: "write",
+  createdAt: "2026-06-08T00:00:00Z",
   displayValue: "[REDACTED]",
   redactedValue: "[REDACTED]",
   reason: "Created during workspace run",

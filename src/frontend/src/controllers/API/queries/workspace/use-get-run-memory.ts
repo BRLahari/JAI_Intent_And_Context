@@ -17,6 +17,7 @@ export interface WorkspaceMemoryLedgerRow {
   rollbackAllowed: boolean;
   createdAt: string;
   traceEventId: string | null;
+  metadata?: Record<string, unknown>;
 }
 
 export interface WorkspaceRunMemoryResponse {

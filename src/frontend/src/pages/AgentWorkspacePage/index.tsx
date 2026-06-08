@@ -35,7 +35,6 @@ import {
   usePostWorkspaceRunMessageStream,
   type WorkspaceEvidenceSourceItem,
   type WorkspaceLatencySample,
-  type WorkspaceMemoryLedgerRow,
   type WorkspaceOpsEvalMetric,
   type WorkspaceRunDetail,
   type WorkspaceRunEventItem,
@@ -89,6 +88,7 @@ import {
 import { computeInspectorTabDots } from "./inspectorTabDots";
 import { normalizeEvidenceSection } from "./normalizeEvidenceSection";
 import { normalizeGuardrailsSection } from "./normalizeGuardrailsSection";
+import { normalizeMemorySection } from "./normalizeMemorySection";
 import { workspaceDarkTheme, workspaceLightTheme } from "./theme";
 import type {
   AgentWorkspaceRun,
@@ -96,8 +96,6 @@ import type {
   InspectorSectionMap,
   InspectorSessionState,
   KeyValueItem,
-  NormalizedMemory,
-  NormalizedMemoryLedgerRow,
   NormalizedTraceDetail,
   NormalizedTraceRawEvent,
   NormalizedTraceSummary,
@@ -463,15 +461,6 @@ const asTraceEventLevel = (
   return "info";
 };
 
-const asMemoryScope = (
-  value: unknown,
-): AgentWorkspaceRun["memoryLedger"][number]["scope"] => {
-  if (value === "tenant" || value === "session") {
-    return value;
-  }
-  return "user";
-};
-
 const asOpsStatus = (
   value: unknown,
 ): AgentWorkspaceRun["opsEvalMetrics"][number]["status"] => {
@@ -479,130 +468,6 @@ const asOpsStatus = (
     return value;
   }
   return "pass";
-};
-
-const getSafeMemoryDisplayValue = (item: {
-  value?: string | null;
-  redactedValue?: string | null;
-}) => {
-  if (typeof item.redactedValue === "string") {
-    return item.redactedValue.trim() ? item.redactedValue : "—";
-  }
-
-  return asString(item.value, "—");
-};
-
-const normalizeMemoryLedgerRows = (
-  items: WorkspaceMemoryLedgerRow[],
-): NormalizedMemoryLedgerRow[] =>
-  items.map((item, index) => {
-    const key = asString(item.key, "—");
-    const redactedValue = item.redactedValue;
-
-    // Security: never display value when redactedValue is provided.
-    const displayValue = getSafeMemoryDisplayValue(item);
-
-    return {
-      id: asString(item.id, `memory-${index}`),
-      scope: asMemoryScope(item.scope),
-      operation: asString(item.operation, "write"),
-      key,
-      redactedValue,
-      displayValue,
-      metadata: asRecord(item).metadata as Record<string, unknown> | undefined,
-      reason: asString(item.reason, "—"),
-      expiry: asString(item.expiry ?? item.expiresAt, "—"),
-      expiresAt: item.expiresAt,
-      rollbackAllowed: item.rollbackAllowed,
-      canRollback: item.rollbackAllowed === true,
-      traceEventId: item.traceEventId,
-      createdAt: item.createdAt,
-    };
-  });
-
-const normalizeRunMemoryLedgerRows = (
-  items: AgentWorkspaceRun["memoryLedger"],
-): NormalizedMemoryLedgerRow[] =>
-  items.map((item) => {
-    // Security: never display value when redactedValue is provided.
-    const displayValue = getSafeMemoryDisplayValue(item);
-
-    return {
-      id: item.id,
-      scope: item.scope,
-      key: item.key,
-      redactedValue: item.redactedValue,
-      reason: item.reason,
-      expiry: item.expiry,
-      expiresAt: item.expiresAt,
-      rollbackAllowed: item.rollbackAllowed,
-      traceEventId: item.traceEventId,
-      metadata: item.metadata,
-      displayValue,
-      canRollback: item.rollbackAllowed === true,
-    };
-  });
-
-const hasSensitiveMemoryRow = (row: NormalizedMemoryLedgerRow): boolean =>
-  Boolean(row.redactedValue) ||
-  [
-    row.metadata?.redacted,
-    row.metadata?.isRedacted,
-    row.metadata?.sensitive,
-    row.metadata?.containsPii,
-  ].some((flag) => flag === true);
-
-const buildMemorySafetySummary = (
-  items: NormalizedMemoryLedgerRow[],
-): NormalizedMemory["safetySummary"] => {
-  const sensitiveCount = items.filter(hasSensitiveMemoryRow).length;
-  const rollbackExpiries = items
-    .filter((item) => item.canRollback)
-    .map((item) => item.expiry)
-    .filter(Boolean);
-
-  return [
-    {
-      id: "writes-this-run",
-      label: "Writes this run",
-      value: String(items.length),
-    },
-    {
-      id: "sensitive-pii",
-      label: "Sensitive PII",
-      value:
-        sensitiveCount === 0 ? "none stored" : `${sensitiveCount} redacted`,
-      tone: sensitiveCount === 0 ? "success" : "warning",
-    },
-    {
-      id: "rollback-window",
-      label: "Rollback window",
-      value: rollbackExpiries[0] ?? "not available",
-      tone: rollbackExpiries.length > 0 ? "default" : "warning",
-    },
-  ];
-};
-
-const normalizeMemorySection = (
-  items: WorkspaceMemoryLedgerRow[],
-): NormalizedMemory => {
-  const normalizedItems = normalizeMemoryLedgerRows(items);
-
-  return {
-    items: normalizedItems,
-    safetySummary: buildMemorySafetySummary(normalizedItems),
-  };
-};
-
-const normalizeRunMemorySection = (
-  items: AgentWorkspaceRun["memoryLedger"],
-): NormalizedMemory => {
-  const normalizedItems = normalizeRunMemoryLedgerRows(items);
-
-  return {
-    items: normalizedItems,
-    safetySummary: buildMemorySafetySummary(normalizedItems),
-  };
 };
 
 const mapWorkspaceEvidenceSourceToRunSource = (
@@ -2377,9 +2242,8 @@ export default function AgentWorkspacePage() {
   const normalizedTraceSummarySectionData = normalizedTraceInspector.summary;
   const normalizedTraceDetailSectionData = normalizedTraceInspector.detail;
   const normalizedTraceSectionData = normalizedTraceInspector.sectionData;
-  const normalizedMemorySectionData = workspaceRunMemory
-    ? normalizeMemorySection(workspaceRunMemory.items)
-    : undefined;
+  const normalizedMemorySectionData =
+    normalizeMemorySection(workspaceRunMemory);
   const normalizedOpsSectionData = workspaceRunOps
     ? {
         opsEvalMetrics: workspaceRunOps.opsEvalMetrics.map(
@@ -3852,9 +3716,7 @@ export default function AgentWorkspacePage() {
       onRetry: () => void refetchWorkspaceRunTrace(),
     },
     memory: {
-      data:
-        normalizedMemorySectionData ??
-        normalizeRunMemorySection(workspaceRunForChrome.memoryLedger),
+      data: normalizedMemorySectionData,
       isLoading: inspectorMemoryEnabled && isWorkspaceRunMemoryLoading,
       isFetching: isWorkspaceRunMemoryFetching,
       error: asError(workspaceRunMemoryError),

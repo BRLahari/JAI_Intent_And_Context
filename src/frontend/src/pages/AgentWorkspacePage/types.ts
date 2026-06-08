@@ -198,7 +198,11 @@ export type MemoryLedgerItem = {
   metadata?: Record<string, unknown>;
 };
 
-export type NormalizedMemoryLedgerRow = Omit<MemoryLedgerItem, "value"> & {
+export type NormalizedMemoryLedgerRow = Omit<
+  MemoryLedgerItem,
+  "scope" | "value"
+> & {
+  scope: MemoryLedgerItem["scope"] | "unknown";
   operation?: string;
   createdAt?: string;
   displayValue: string;
