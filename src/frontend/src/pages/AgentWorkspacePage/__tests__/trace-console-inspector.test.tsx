@@ -690,7 +690,7 @@ describe("RunInspectorPanel", () => {
           guardrails: {
             isLoading: false,
             data: {
-              summary: { passed: 0, total: 0, status: "pass" },
+              summary: { passed: 4, total: 5, status: "warning" },
               checks: [],
               events: [],
             },

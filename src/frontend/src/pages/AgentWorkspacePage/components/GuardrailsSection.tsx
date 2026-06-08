@@ -144,8 +144,8 @@ function normalizeFallbackGuardrails(
   };
 }
 
-function hasGuardrailData({ summary, checks, events }: NormalizedGuardrails) {
-  return summary.total > 0 || checks.length > 0 || events.length > 0;
+function hasGuardrailData({ checks, events }: NormalizedGuardrails) {
+  return checks.length > 0 || events.length > 0;
 }
 
 function renderCheckRow({
