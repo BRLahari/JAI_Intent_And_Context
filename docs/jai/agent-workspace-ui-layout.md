@@ -225,6 +225,14 @@ Deleting Default Session keeps the stable Default Session row locally in both mo
 - Non-overview warning dots must come from `computeInspectorTabDots` using normalized server data and normalized action state only. Dots must not be derived from mock/demo data, component-local heuristics, unnormalized query responses, or center-conversation state.
 - Stream refetches must invalidate or refresh only the affected run-scoped query keys for the event domain, such as messages, run detail, trace, trace summary, guardrails, memory, or ops. They must not reset `activeTab`, inspector width, or the centered conversation layout while server data refreshes.
 
+#### Guardrails inspector contract
+- The right `RunInspectorPanel` Guardrails tab uses `GET /api/v1/workspace/runs/{run_id}/guardrails` for persisted run-scoped data.
+- `AgentWorkspacePage` normalizes Guardrails summary, checks, and events before rendering the inspector section.
+- Local shells and selected items missing a persisted `runId` must not call run-scoped APIs and must show `Run data will appear after first execution.`
+- Empty Guardrails API data renders `No guardrail checks or events yet`.
+- Static `GUARDRAIL_EVENT_FEED` demo data must not render in the active inspector.
+- Guardrail warning dots are computed from normalized checks, events, and error state in `AgentWorkspacePage`.
+
 ### Step 3 normalized Raw events console data loading
 - Workspace run query hooks no longer enforce center `RunMainPanel` tabs. Callers own `options.enabled` and must pass an enabled condition that matches the supporting surface they are rendering.
 - Supporting panel data loading is keyed to the controlled workspace tab owner outside the center conversation. Evidence, trace, guardrail, memory, and ops queries should be enabled by the inspector or console surface that needs them, not by center MainPanel tab controls.
