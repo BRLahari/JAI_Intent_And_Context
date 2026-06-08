@@ -197,7 +197,7 @@ export const computeInspectorTabDots = (
   const traceRawEvents = traceDetail?.rawEvents ?? [];
   const retryGroups = traceDetail?.retryGroups ?? [];
   const evaluateTraceDot = shouldEvaluateTraceDot(actionState);
-  const memoryLedger = sections.memory.data?.memoryLedger ?? run.memoryLedger;
+  const memoryLedger = sections.memory.data?.items ?? run.memoryLedger;
   const opsEvalMetrics =
     sections.ops.data?.opsEvalMetrics ?? run.opsEvalMetrics;
   const opsSignals = sections.ops.data?.opsSignals ?? [];

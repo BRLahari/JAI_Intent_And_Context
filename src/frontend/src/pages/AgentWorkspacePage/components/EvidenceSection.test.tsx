@@ -73,7 +73,14 @@ const buildInspectorSections = (): InspectorSectionMap => ({
     isLoading: false,
   },
   memory: {
-    data: { memoryLedger: MOCK_AGENT_WORKSPACE_RUN.memoryLedger },
+    data: {
+      items: MOCK_AGENT_WORKSPACE_RUN.memoryLedger.map((row) => ({
+        ...row,
+        displayValue: row.value ? `${row.key} = ${row.value}` : row.key,
+        canRollback: row.rollbackAllowed === true,
+      })),
+      safetySummary: [],
+    },
     isLoading: false,
   },
   ops: {

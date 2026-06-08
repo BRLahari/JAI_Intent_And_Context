@@ -98,7 +98,14 @@ const buildSections = (run: AgentWorkspaceRun): InspectorSectionMap => ({
     isLoading: false,
   },
   memory: {
-    data: { memoryLedger: run.memoryLedger },
+    data: {
+      items: run.memoryLedger.map((row) => ({
+        ...row,
+        displayValue: row.value ? `${row.key} = ${row.value}` : row.key,
+        canRollback: row.rollbackAllowed === true,
+      })),
+      safetySummary: [],
+    },
     isLoading: false,
   },
   ops: {
@@ -195,13 +202,18 @@ describe("computeInspectorTabDots", () => {
       retryGroups: [{ id: "retry-1", label: "Retry", count: 1 }],
     };
     sections.memory.data = {
-      memoryLedger: [
+      items: [
         {
           ...run.memoryLedger[0],
+          displayValue: run.memoryLedger[0].value
+            ? `${run.memoryLedger[0].key} = ${run.memoryLedger[0].value}`
+            : run.memoryLedger[0].key,
+          canRollback: true,
           rollbackAllowed: true,
           metadata: { redacted: true },
         },
       ],
+      safetySummary: [],
     };
     sections.ops.data = {
       ...sections.ops.data,

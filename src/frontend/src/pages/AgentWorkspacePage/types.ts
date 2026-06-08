@@ -198,6 +198,21 @@ export type MemoryLedgerItem = {
   metadata?: Record<string, unknown>;
 };
 
+export type NormalizedMemoryLedgerRow = MemoryLedgerItem & {
+  operation?: string;
+  createdAt?: string;
+  displayValue: string;
+  canRollback: boolean;
+};
+
+export type NormalizedMemorySafetySummaryItem = KeyValueItem;
+
+// Normalized shape rendered by the Agent Workspace memory inspector section.
+export type NormalizedMemory = {
+  items: NormalizedMemoryLedgerRow[];
+  safetySummary: NormalizedMemorySafetySummaryItem[];
+};
+
 export type OpsEvalMetric = {
   id: string;
   name: string;
@@ -387,9 +402,7 @@ export type InspectorTraceSectionData = {
   metrics?: AgentWorkspaceRun["metrics"];
 };
 
-export type InspectorMemorySectionData = {
-  memoryLedger?: AgentWorkspaceRun["memoryLedger"];
-};
+export type InspectorMemorySectionData = NormalizedMemory;
 
 export type InspectorOpsSectionData = {
   opsEvalMetrics?: AgentWorkspaceRun["opsEvalMetrics"];
@@ -405,6 +418,6 @@ export type InspectorSectionMap = {
   trace: InspectorQuerySection<InspectorTraceSectionData>;
   traceSummary?: InspectorQuerySection<NormalizedTraceSummary>;
   traceDetail?: InspectorQuerySection<NormalizedTraceDetail>;
-  memory: InspectorQuerySection<InspectorMemorySectionData>;
+  memory: InspectorQuerySection<NormalizedMemory>;
   ops: InspectorQuerySection<InspectorOpsSectionData>;
 };

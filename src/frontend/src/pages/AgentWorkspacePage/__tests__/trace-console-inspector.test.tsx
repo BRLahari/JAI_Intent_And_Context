@@ -2,12 +2,12 @@ import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MOCK_AGENT_WORKSPACE_RUN } from "../__fixtures__/agentWorkspaceRunFixtures";
 import { RunInspectorPanel } from "../components/RunInspectorPanel";
-import { TraceSummarySection } from "../components/TraceSummarySection";
 import { TraceConsoleBar } from "../components/TraceConsoleBar";
 import { TraceConsoleHeader } from "../components/TraceConsoleHeader";
 import { TraceGuardrailsView } from "../components/TraceGuardrailsView";
 import { TraceRawEvents } from "../components/TraceRawEvents";
 import { TraceRetriesView } from "../components/TraceRetriesView";
+import { TraceSummarySection } from "../components/TraceSummarySection";
 import { TraceTimeline } from "../components/TraceTimeline";
 import { workspaceDarkTheme } from "../theme";
 import type { InspectorSectionMap } from "../types";
@@ -66,7 +66,14 @@ function buildInspectorSections(): InspectorSectionMap {
       isLoading: false,
     },
     memory: {
-      data: { memoryLedger: MOCK_AGENT_WORKSPACE_RUN.memoryLedger },
+      data: {
+        items: MOCK_AGENT_WORKSPACE_RUN.memoryLedger.map((row) => ({
+          ...row,
+          displayValue: row.value ? `${row.key} = ${row.value}` : row.key,
+          canRollback: row.rollbackAllowed === true,
+        })),
+        safetySummary: [],
+      },
       isLoading: false,
     },
     ops: {
