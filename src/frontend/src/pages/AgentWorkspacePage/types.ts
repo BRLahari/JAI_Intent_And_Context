@@ -212,17 +212,6 @@ export type LatencySample = {
   p95Ms: number;
 };
 
-export type EvidenceSummaryMetric = {
-  id: string;
-  label: string;
-  value: string;
-};
-export type FreshnessMetric = {
-  id: string;
-  label: string;
-  valueLabel: string;
-  valueHours: number;
-};
 export type TraceTimelineItem = {
   id: string;
   tone: "green" | "blue" | "amber";
