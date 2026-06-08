@@ -225,6 +225,12 @@ export type KeyValueItem = {
   value: string;
   tone?: "default" | "success" | "warning";
 };
+
+export type NormalizedTraceTimelineItem = TraceTimelineItem;
+
+export type NormalizedTraceHandoffRow = KeyValueItem;
+
+export type NormalizedTraceRawEvent = TraceEvent;
 export type OpsSignal = {
   id: string;
   label: string;
@@ -357,18 +363,21 @@ export type NormalizedEvidence = {
 
 // Normalized shape rendered by the Agent Workspace trace inspector summary endpoint.
 export type NormalizedTraceSummary = {
-  timeline: TraceTimelineItem[];
-  handoffRows: KeyValueItem[];
+  timeline: NormalizedTraceTimelineItem[];
+  handoffRows: NormalizedTraceHandoffRow[];
   replayAvailable?: boolean;
 };
 
 // Normalized shape rendered by the Agent Workspace trace inspector detail endpoint.
 export type NormalizedTraceDetail = {
-  rawEvents: TraceEvent[];
+  rawEvents: NormalizedTraceRawEvent[];
+  warningEvents?: NormalizedTraceRawEvent[];
   retryGroups: TraceRetryGroup[];
 };
 
 export type InspectorTraceSectionData = {
+  summary?: NormalizedTraceSummary;
+  detail?: NormalizedTraceDetail;
   trace?: AgentWorkspaceRun["trace"];
   traceEvents?: AgentWorkspaceRun["traceEvents"];
   retryGroups?: TraceRetryGroup[];
