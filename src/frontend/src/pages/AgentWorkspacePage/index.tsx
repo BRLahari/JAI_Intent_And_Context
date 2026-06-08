@@ -2051,6 +2051,136 @@ export default function AgentWorkspacePage() {
     retryGroups: mainTraceRetryGroups,
   });
 
+  const normalizedGuardrailsSectionData = workspaceRunGuardrails
+    ? {
+        guardrails: {
+          passed: asNumber(asRecord(workspaceRunGuardrails.summary).passed),
+          total: asNumber(
+            asRecord(workspaceRunGuardrails.summary).total,
+            workspaceRunGuardrails.checks.length,
+          ),
+          status: asGuardrailsStatus(
+            asRecord(workspaceRunGuardrails.summary).status,
+          ),
+        },
+        guardrailChecks: workspaceRunGuardrails.checks,
+        guardrailEvents: workspaceRunGuardrails.events,
+      }
+    : undefined;
+  const normalizedEvidenceSectionData = workspaceRunEvidence
+    ? {
+        evidence: {
+          warehouse: asString(asRecord(workspaceRunEvidence.summary).warehouse),
+          source: asString(asRecord(workspaceRunEvidence.summary).source),
+          freshness: asString(
+            workspaceRunEvidence.freshness ??
+              asRecord(workspaceRunEvidence.summary).freshness,
+          ),
+          rowsScanned: asString(
+            asRecord(workspaceRunEvidence.summary).rowsScanned,
+          ),
+          queryHash: asString(asRecord(workspaceRunEvidence.summary).queryHash),
+        },
+        evidenceSources:
+          workspaceRunEvidence.evidenceSources.length > 0
+            ? workspaceRunEvidence.evidenceSources
+            : workspaceRunEvidence.sources,
+      }
+    : undefined;
+  const normalizedTraceSectionData = workspaceRunTrace
+    ? {
+        trace: {
+          activeTab: selectedWorkspaceRun?.trace.activeTab ?? "timeline",
+          tabs: selectedWorkspaceRun?.trace.tabs ?? [
+            "timeline",
+            "raw",
+            "guardrails",
+            "retries",
+          ],
+          axisLabels: (workspaceRunTraceSummary?.timeline ?? [])
+            .map((item) => asString(item.time ?? item.timestamp, ""))
+            .filter(Boolean),
+          lanes: workspaceRunTrace.lanes.map((lane, index) => ({
+            id: asString(lane.id, `trace-lane-${index}`),
+            label: asString(lane.label, "Trace"),
+          })),
+          segments: workspaceRunTrace.segments.map(
+            (segment: WorkspaceTraceSegment, index) => ({
+              id: asString(segment.id, `trace-segment-${index}`),
+              left: asNumber(segment.left),
+              top: asNumber(segment.top),
+              width: asNumber(segment.width),
+              height: asNumber(segment.height),
+              tone: asTraceSegmentTone(segment.tone),
+            }),
+          ),
+          retryGroups: mainTraceRetryGroups,
+        },
+        traceEvents:
+          workspaceRunTrace.rawEvents.length > 0
+            ? workspaceRunTrace.rawEvents.map(mapWorkspaceTraceEvent)
+            : (workspaceRunTraceSummary?.timeline ?? []).map((event, index) =>
+                mapWorkspaceTraceEvent(
+                  {
+                    id: event.id,
+                    timestamp: event.timestamp ?? event.time,
+                    level: event.tone,
+                    message: event.detail,
+                    title: event.title,
+                  },
+                  index,
+                ),
+              ),
+        retryGroups: mainTraceRetryGroups,
+        latencySamples: selectedWorkspaceRun?.latencySamples ?? [],
+        metrics: selectedWorkspaceRun?.metrics ?? workspaceRunForChrome.metrics,
+      }
+    : undefined;
+  const normalizedMemorySectionData = workspaceRunMemory
+    ? {
+        memoryLedger: workspaceRunMemory.items.map(
+          (item: WorkspaceMemoryLedgerRow, index) => ({
+            id: asString(item.id, `memory-${index}`),
+            scope: asMemoryScope(item.scope),
+            key: asString(item.key),
+            value: asString(item.value),
+            redactedValue: item.redactedValue,
+            metadata: asRecord(item).metadata as
+              | Record<string, unknown>
+              | undefined,
+            reason: asString(item.reason),
+            expiry: asString(item.expiry ?? item.expiresAt),
+            expiresAt: item.expiresAt,
+            rollbackAllowed: item.rollbackAllowed,
+            traceEventId: item.traceEventId,
+          }),
+        ),
+      }
+    : undefined;
+  const normalizedOpsSectionData = workspaceRunOps
+    ? {
+        opsEvalMetrics: workspaceRunOps.opsEvalMetrics.map(
+          (metric: WorkspaceOpsEvalMetric, index) => ({
+            id: asString(metric.id, `ops-${index}`),
+            name: asString(metric.name, "metric"),
+            score: asNumber(metric.score),
+            threshold: asNumber(metric.threshold),
+            status: asOpsStatus(metric.status),
+          }),
+        ),
+        metrics: mainOpsMetrics,
+        opsSignals: workspaceRunOps.opsSignals,
+        regressionWatch: workspaceRunOps.regressionWatch,
+        latencySamples: workspaceRunOps.latencySamples.map(
+          (sample: WorkspaceLatencySample, index) => ({
+            timestamp: asString(sample.timestamp, `sample-${index}`),
+            p50Ms: asNumber(sample.p50Ms),
+            p95Ms: asNumber(sample.p95Ms),
+          }),
+        ),
+      }
+    : undefined;
+
   const mainPanelData = {
     messages: {
       data: workspaceRunMessages?.items ?? [],
@@ -2059,171 +2189,6 @@ export default function AgentWorkspacePage() {
         ? null
         : asError(workspaceRunMessagesError),
       retry: () => void refetchWorkspaceRunMessages(),
-    },
-    guardrails: {
-      data: workspaceRunGuardrails
-        ? {
-            guardrails: {
-              passed: asNumber(asRecord(workspaceRunGuardrails.summary).passed),
-              total: asNumber(
-                asRecord(workspaceRunGuardrails.summary).total,
-                workspaceRunGuardrails.checks.length,
-              ),
-              status: asGuardrailsStatus(
-                asRecord(workspaceRunGuardrails.summary).status,
-              ),
-            },
-            guardrailChecks: workspaceRunGuardrails.checks,
-            guardrailEvents: workspaceRunGuardrails.events,
-          }
-        : undefined,
-      loading: mainGuardrailsEnabled && isWorkspaceRunGuardrailsLoading,
-      error: asError(workspaceRunGuardrailsError),
-      retry: () => void refetchWorkspaceRunGuardrails(),
-    },
-    evidence: {
-      data: workspaceRunEvidence
-        ? {
-            evidence: {
-              warehouse: asString(
-                asRecord(workspaceRunEvidence.summary).warehouse,
-              ),
-              source: asString(asRecord(workspaceRunEvidence.summary).source),
-              freshness: asString(
-                workspaceRunEvidence.freshness ??
-                  asRecord(workspaceRunEvidence.summary).freshness,
-              ),
-              rowsScanned: asString(
-                asRecord(workspaceRunEvidence.summary).rowsScanned,
-              ),
-              queryHash: asString(
-                asRecord(workspaceRunEvidence.summary).queryHash,
-              ),
-            },
-            evidenceSources:
-              workspaceRunEvidence.evidenceSources.length > 0
-                ? workspaceRunEvidence.evidenceSources
-                : workspaceRunEvidence.sources,
-          }
-        : undefined,
-      loading: !!selectedRunId && isWorkspaceRunEvidenceLoading,
-      error: asError(workspaceRunEvidenceError),
-      retry: () => void refetchWorkspaceRunEvidence(),
-    },
-    trace: {
-      data: workspaceRunTrace
-        ? {
-            trace: {
-              activeTab: selectedWorkspaceRun?.trace.activeTab ?? "timeline",
-              tabs: selectedWorkspaceRun?.trace.tabs ?? [
-                "timeline",
-                "raw",
-                "guardrails",
-                "retries",
-              ],
-              axisLabels: (workspaceRunTraceSummary?.timeline ?? [])
-                .map((item) => asString(item.time ?? item.timestamp, ""))
-                .filter(Boolean),
-              lanes: workspaceRunTrace.lanes.map((lane, index) => ({
-                id: asString(lane.id, `trace-lane-${index}`),
-                label: asString(lane.label, "Trace"),
-              })),
-              segments: workspaceRunTrace.segments.map(
-                (segment: WorkspaceTraceSegment, index) => ({
-                  id: asString(segment.id, `trace-segment-${index}`),
-                  left: asNumber(segment.left),
-                  top: asNumber(segment.top),
-                  width: asNumber(segment.width),
-                  height: asNumber(segment.height),
-                  tone: asTraceSegmentTone(segment.tone),
-                }),
-              ),
-              retryGroups: mainTraceRetryGroups,
-            },
-            traceEvents:
-              workspaceRunTrace.rawEvents.length > 0
-                ? workspaceRunTrace.rawEvents.map(mapWorkspaceTraceEvent)
-                : (workspaceRunTraceSummary?.timeline ?? []).map(
-                    (event, index) =>
-                      mapWorkspaceTraceEvent(
-                        {
-                          id: event.id,
-                          timestamp: event.timestamp ?? event.time,
-                          level: event.tone,
-                          message: event.detail,
-                          title: event.title,
-                        },
-                        index,
-                      ),
-                  ),
-            retryGroups: mainTraceRetryGroups,
-            latencySamples: selectedWorkspaceRun?.latencySamples ?? [],
-            metrics:
-              selectedWorkspaceRun?.metrics ?? workspaceRunForChrome.metrics,
-          }
-        : undefined,
-      loading:
-        mainTraceEnabled &&
-        (isWorkspaceRunTraceLoading || isWorkspaceRunTraceSummaryLoading),
-      error: asError(workspaceRunTraceError ?? workspaceRunTraceSummaryError),
-      retry: () => {
-        void refetchWorkspaceRunTraceSummary();
-        void refetchWorkspaceRunTrace();
-      },
-    },
-    memory: {
-      data: workspaceRunMemory
-        ? {
-            memoryLedger: workspaceRunMemory.items.map(
-              (item: WorkspaceMemoryLedgerRow, index) => ({
-                id: asString(item.id, `memory-${index}`),
-                scope: asMemoryScope(item.scope),
-                key: asString(item.key),
-                value: asString(item.value),
-                redactedValue: item.redactedValue,
-                metadata: asRecord(item).metadata as
-                  | Record<string, unknown>
-                  | undefined,
-                reason: asString(item.reason),
-                expiry: asString(item.expiry ?? item.expiresAt),
-                expiresAt: item.expiresAt,
-                rollbackAllowed: item.rollbackAllowed,
-                traceEventId: item.traceEventId,
-              }),
-            ),
-          }
-        : undefined,
-      loading: !!selectedRunId && isWorkspaceRunMemoryLoading,
-      error: asError(workspaceRunMemoryError),
-      retry: () => void refetchWorkspaceRunMemory(),
-    },
-    ops: {
-      data: workspaceRunOps
-        ? {
-            opsEvalMetrics: workspaceRunOps.opsEvalMetrics.map(
-              (metric: WorkspaceOpsEvalMetric, index) => ({
-                id: asString(metric.id, `ops-${index}`),
-                name: asString(metric.name, "metric"),
-                score: asNumber(metric.score),
-                threshold: asNumber(metric.threshold),
-                status: asOpsStatus(metric.status),
-              }),
-            ),
-            metrics: mainOpsMetrics,
-            opsSignals: workspaceRunOps.opsSignals,
-            regressionWatch: workspaceRunOps.regressionWatch,
-            latencySamples: workspaceRunOps.latencySamples.map(
-              (sample: WorkspaceLatencySample, index) => ({
-                timestamp: asString(sample.timestamp, `sample-${index}`),
-                p50Ms: asNumber(sample.p50Ms),
-                p95Ms: asNumber(sample.p95Ms),
-              }),
-            ),
-          }
-        : undefined,
-      loading: mainOpsEnabled && isWorkspaceRunOpsLoading,
-      error: asError(workspaceRunOpsError),
-      retry: () => void refetchWorkspaceRunOps(),
     },
   };
 
@@ -3623,59 +3588,64 @@ export default function AgentWorkspacePage() {
 
   const inspectorSections: InspectorSectionMap = {
     guardrails: {
-      data: (mainPanelData.guardrails.data ?? {
+      data: (normalizedGuardrailsSectionData ?? {
         guardrails: workspaceRunForChrome.guardrails,
         guardrailChecks: workspaceRunForChrome.guardrailChecks,
         guardrailEvents: workspaceRunForChrome.guardrailEvents,
       }) as InspectorGuardrailsSectionData,
-      isLoading: mainPanelData.guardrails.loading,
+      isLoading: mainGuardrailsEnabled && isWorkspaceRunGuardrailsLoading,
       isFetching: isWorkspaceRunGuardrailsFetching,
-      error: mainPanelData.guardrails.error,
-      onRetry: mainPanelData.guardrails.retry,
+      error: asError(workspaceRunGuardrailsError),
+      onRetry: () => void refetchWorkspaceRunGuardrails(),
     },
     evidence: {
-      data: (mainPanelData.evidence.data ?? {
+      data: (normalizedEvidenceSectionData ?? {
         evidence: workspaceRunForChrome.evidence,
         evidenceSources: workspaceRunForChrome.evidenceSources,
       }) as InspectorEvidenceSectionData,
-      isLoading: mainPanelData.evidence.loading,
+      isLoading: !!selectedRunId && isWorkspaceRunEvidenceLoading,
       isFetching: isWorkspaceRunEvidenceFetching,
-      error: mainPanelData.evidence.error,
-      onRetry: mainPanelData.evidence.retry,
+      error: asError(workspaceRunEvidenceError),
+      onRetry: () => void refetchWorkspaceRunEvidence(),
     },
     trace: {
-      data: mainPanelData.trace.data ?? {
+      data: normalizedTraceSectionData ?? {
         trace: workspaceRunForChrome.trace,
         traceEvents: workspaceRunForChrome.traceEvents,
         retryGroups: workspaceRunForChrome.trace.retryGroups,
         latencySamples: workspaceRunForChrome.latencySamples,
         metrics: workspaceRunForChrome.metrics,
       },
-      isLoading: mainPanelData.trace.loading,
+      isLoading:
+        mainTraceEnabled &&
+        (isWorkspaceRunTraceLoading || isWorkspaceRunTraceSummaryLoading),
       isFetching:
         isWorkspaceRunTraceFetching || isWorkspaceRunTraceSummaryFetching,
-      error: mainPanelData.trace.error,
-      onRetry: mainPanelData.trace.retry,
+      error: asError(workspaceRunTraceError ?? workspaceRunTraceSummaryError),
+      onRetry: () => {
+        void refetchWorkspaceRunTraceSummary();
+        void refetchWorkspaceRunTrace();
+      },
     },
     memory: {
-      data: mainPanelData.memory.data ?? {
+      data: normalizedMemorySectionData ?? {
         memoryLedger: workspaceRunForChrome.memoryLedger,
       },
-      isLoading: mainPanelData.memory.loading,
+      isLoading: !!selectedRunId && isWorkspaceRunMemoryLoading,
       isFetching: isWorkspaceRunMemoryFetching,
-      error: mainPanelData.memory.error,
-      onRetry: mainPanelData.memory.retry,
+      error: asError(workspaceRunMemoryError),
+      onRetry: () => void refetchWorkspaceRunMemory(),
     },
     ops: {
-      data: (mainPanelData.ops.data ?? {
+      data: (normalizedOpsSectionData ?? {
         opsEvalMetrics: workspaceRunForChrome.opsEvalMetrics,
         latencySamples: workspaceRunForChrome.latencySamples,
         metrics: workspaceRunForChrome.metrics,
       }) as InspectorOpsSectionData,
-      isLoading: mainPanelData.ops.loading,
+      isLoading: mainOpsEnabled && isWorkspaceRunOpsLoading,
       isFetching: isWorkspaceRunOpsFetching,
-      error: mainPanelData.ops.error,
-      onRetry: mainPanelData.ops.retry,
+      error: asError(workspaceRunOpsError),
+      onRetry: () => void refetchWorkspaceRunOps(),
     },
   };
 
@@ -3784,18 +3754,31 @@ export default function AgentWorkspacePage() {
               isLoadingMessages={mainPanelData.messages.loading}
               messagesError={mainPanelData.messages.error}
               onRetryMessages={mainPanelData.messages.retry}
-              guardrailsData={mainPanelData.guardrails.data}
-              isLoadingGuardrails={mainPanelData.guardrails.loading}
-              guardrailsError={mainPanelData.guardrails.error}
-              onRetryGuardrails={mainPanelData.guardrails.retry}
-              evidenceData={mainPanelData.evidence.data}
-              isLoadingEvidence={mainPanelData.evidence.loading}
-              evidenceError={mainPanelData.evidence.error}
-              onRetryEvidence={mainPanelData.evidence.retry}
-              traceData={mainPanelData.trace.data}
-              isLoadingTrace={mainPanelData.trace.loading}
-              traceError={mainPanelData.trace.error}
-              onRetryTrace={mainPanelData.trace.retry}
+              guardrailsData={normalizedGuardrailsSectionData}
+              isLoadingGuardrails={
+                mainGuardrailsEnabled && isWorkspaceRunGuardrailsLoading
+              }
+              guardrailsError={asError(workspaceRunGuardrailsError)}
+              onRetryGuardrails={() => void refetchWorkspaceRunGuardrails()}
+              evidenceData={normalizedEvidenceSectionData}
+              isLoadingEvidence={
+                !!selectedRunId && isWorkspaceRunEvidenceLoading
+              }
+              evidenceError={asError(workspaceRunEvidenceError)}
+              onRetryEvidence={() => void refetchWorkspaceRunEvidence()}
+              traceData={normalizedTraceSectionData}
+              isLoadingTrace={
+                mainTraceEnabled &&
+                (isWorkspaceRunTraceLoading ||
+                  isWorkspaceRunTraceSummaryLoading)
+              }
+              traceError={asError(
+                workspaceRunTraceError ?? workspaceRunTraceSummaryError,
+              )}
+              onRetryTrace={() => {
+                void refetchWorkspaceRunTraceSummary();
+                void refetchWorkspaceRunTrace();
+              }}
               bottomRawEventsLoading={
                 isConsoleWorkspaceRunEventsLoading ||
                 isConsoleWorkspaceRunEventsFetching
@@ -3814,14 +3797,14 @@ export default function AgentWorkspacePage() {
               onRetryBottomGuardrails={() =>
                 void refetchConsoleWorkspaceRunGuardrails()
               }
-              memoryData={mainPanelData.memory.data}
-              isLoadingMemory={mainPanelData.memory.loading}
-              memoryError={mainPanelData.memory.error}
-              onRetryMemory={mainPanelData.memory.retry}
-              opsData={mainPanelData.ops.data}
-              isLoadingOps={mainPanelData.ops.loading}
-              opsError={mainPanelData.ops.error}
-              onRetryOps={mainPanelData.ops.retry}
+              memoryData={normalizedMemorySectionData}
+              isLoadingMemory={!!selectedRunId && isWorkspaceRunMemoryLoading}
+              memoryError={asError(workspaceRunMemoryError)}
+              onRetryMemory={() => void refetchWorkspaceRunMemory()}
+              opsData={normalizedOpsSectionData}
+              isLoadingOps={mainOpsEnabled && isWorkspaceRunOpsLoading}
+              opsError={asError(workspaceRunOpsError)}
+              onRetryOps={() => void refetchWorkspaceRunOps()}
               theme={theme}
               emptySessionTitle={selectedSession?.title}
               emptySessionAgentName={selectedSession?.agentName}
