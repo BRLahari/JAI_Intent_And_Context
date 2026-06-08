@@ -238,6 +238,17 @@ Deleting Default Session keeps the stable Default Session row locally in both mo
 - Non-overview warning dots must come from `getInspectorTabDots` using normalized server data and normalized action state only. Dots must not be derived from mock/demo data, component-local heuristics, unnormalized query responses, or center-conversation state.
 - Stream refetches must invalidate or refresh only the affected run-scoped query keys for the event domain, such as messages, run detail, trace, trace summary, guardrails, memory, or ops. They must not reset `activeTab`, inspector width, or the centered conversation layout while server data refreshes.
 
+#### Memory inspector contract
+- The right `RunInspectorPanel` Memory tab uses `GET /api/v1/workspace/runs/{run_id}/memory` for persisted run-scoped memory data.
+- `AgentWorkspacePage` owns Memory query enablement, retry behavior, normalization, stream invalidation, action state, and warning-dot computation before passing normalized Memory section props into the inspector.
+- A local shell or any selected item missing a persisted `runId` disables the Memory API and shows explicit non-run copy instead of loading or fallback demo content.
+- Memory ledger rows map `scope`, `operation`, `key`, safe display value, `reason`, `expiry`/`expiresAt`, `rollbackAllowed`, `createdAt`, and `traceEventId` from the API items.
+- `redactedValue` always takes precedence over `value`; raw `value` must not display when `redactedValue` exists.
+- Invalid scopes render as an `unknown` badge rather than displaying unsupported backend strings.
+- The safety summary derives writes count, redacted count, rollbackable count, and tenant/session/user scope counts from API items.
+- Static `MEMORY_SAFETY_ITEMS` demo data must not render in the active Memory inspector.
+- The Memory warning dot appears for rollbackable rows, redacted/restricted rows, endpoint error, or memory action error.
+
 #### Guardrails inspector contract
 - The right `RunInspectorPanel` Guardrails tab uses `GET /api/v1/workspace/runs/{run_id}/guardrails` for persisted run-scoped data.
 - `AgentWorkspacePage` normalizes Guardrails summary, checks, and events before rendering the inspector section.
