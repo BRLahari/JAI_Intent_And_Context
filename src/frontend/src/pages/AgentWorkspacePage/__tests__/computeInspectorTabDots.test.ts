@@ -138,7 +138,23 @@ const buildSections = (
     error: null,
   },
   ops: {
-    data: { evalMetrics: [], latencySamples: [], signals: [] },
+    data: {
+      evalMetrics: [],
+      signals: [],
+      latencySamples: [],
+      regressionWatch: {
+        openCount: 0,
+        label: "open regressions",
+        trendPoints: [],
+      },
+      summary: {
+        retryCount: 0,
+        spikeCount: 0,
+        eventCount: 0,
+        budgetUsedLabel: "0%",
+      },
+      computedAt: null,
+    },
     isLoading: false,
     error: null,
   },

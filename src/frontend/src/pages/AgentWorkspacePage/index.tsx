@@ -95,7 +95,6 @@ import { normalizeMemorySection } from "./normalizeMemorySection";
 import { workspaceDarkTheme, workspaceLightTheme } from "./theme";
 import type {
   AgentWorkspaceRun,
-  InspectorOpsSectionData,
   InspectorSectionMap,
   InspectorSessionState,
   KeyValueItem,
@@ -2269,8 +2268,15 @@ export default function AgentWorkspacePage() {
             status: asOpsStatus(metric.status),
           }),
         ),
-        metrics: mainOpsMetrics,
-        signals: workspaceRunOps.opsSignals,
+        signals: workspaceRunOps.opsSignals.map((signal, index) => ({
+          id: asString(signal.id, `ops-signal-${index}`),
+          label: asString(signal.label, "signal"),
+          value: asString(signal.value, "—"),
+          tone:
+            signal.tone === "success" || signal.tone === "warning"
+              ? signal.tone
+              : ("default" as const),
+        })),
         regressionWatch: {
           openCount: asNumber(workspaceRunOps.regressionWatch.openCount),
           label: asString(
@@ -2288,6 +2294,13 @@ export default function AgentWorkspacePage() {
             p95Ms: asNumber(sample.p95Ms),
           }),
         ),
+        summary: {
+          retryCount: mainOpsMetrics.retryCount,
+          spikeCount: mainOpsMetrics.spikeCount,
+          eventCount: mainOpsMetrics.eventCount,
+          budgetUsedLabel: mainOpsMetrics.budgetUsedLabel,
+        },
+        computedAt: workspaceRunOps.computedAt ?? null,
       }
     : undefined;
 
@@ -3830,12 +3843,23 @@ export default function AgentWorkspacePage() {
       onRetry: () => void refetchWorkspaceRunMemory(),
     },
     ops: {
-      data: (normalizedOpsSectionData ?? {
+      data: normalizedOpsSectionData ?? {
         evalMetrics: workspaceRunForChrome.opsEvalMetrics,
-        latencySamples: workspaceRunForChrome.latencySamples,
-        metrics: workspaceRunForChrome.metrics,
         signals: [],
-      }) as InspectorOpsSectionData,
+        latencySamples: workspaceRunForChrome.latencySamples,
+        regressionWatch: {
+          openCount: 0,
+          label: "open regressions",
+          trendPoints: [],
+        },
+        summary: {
+          retryCount: workspaceRunForChrome.metrics.retryCount,
+          spikeCount: workspaceRunForChrome.metrics.spikeCount,
+          eventCount: workspaceRunForChrome.metrics.eventCount,
+          budgetUsedLabel: workspaceRunForChrome.metrics.budgetUsedLabel,
+        },
+        computedAt: null,
+      },
       isLoading: mainOpsEnabled && isWorkspaceRunOpsLoading,
       isFetching: isWorkspaceRunOpsFetching,
       error: asError(workspaceRunOpsError),
