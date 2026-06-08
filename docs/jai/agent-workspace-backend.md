@@ -71,6 +71,7 @@ Notification display counts in run detail and TopBar summaries are `notification
 | `GET` | `/api/v1/workspace/runs/{run_id}/ops` | Return persisted and frontend-mapped ops metrics for an accessible run. |
 | `GET` | `/api/v1/workspace/runs/{run_id}/messages` | List messages from an accessible run's reused `MessageTable` session. |
 | `POST` | `/api/v1/workspace/runs/{run_id}/messages` | Persist a user message in an accessible run's reused `MessageTable` session. |
+| `POST` | `/api/v1/workspace/runs/{run_id}/messages/stream` | Persist a user message, execute the workspace run through the playground pipeline, and stream conversation SSE envelopes. |
 | `GET` | `/api/v1/workspace/runs/{run_id}/approvals` | List approval requests for an accessible run. |
 | `POST` | `/api/v1/workspace/approvals/{approval_id}/resolve` | Resolve an approval request. |
 | `GET` | `/api/v1/workspace/runs/{run_id}/events` | List redacted persisted workspace events for an accessible run. |
@@ -536,6 +537,93 @@ The message list returns `items` and `nextCursor`, ordered by `MessageTable.time
 The send endpoint accepts a user message body with `text`, optional `files`, and optional `evidenceScopeId`. It persists a regular `MessageTable` row rather than creating a workspace-specific message table. If needed, it generates a `workspace-{run_id}` session id and reuses that session for later messages. Workspace-safe session metadata records `workspace_run_id`, the trusted `user_id`, and optional `evidence_scope_id`.
 
 Sending a message appends a redacted `message.created` workspace event. `PENDING` and `BLOCKED` runs transition to `RUNNING`. Completed and failed runs return `409` unless a configured continuation adapter explicitly allows a terminal continuation.
+
+
+## Workspace Conversation Streaming
+
+`POST /api/v1/workspace/runs/{run_id}/messages/stream`
+
+The conversation streaming endpoint is the execution path used by Agent Workspace prompts after a workspace run exists. It accepts the same `WorkspaceRunMessageCreate` body as the non-streaming message endpoint and returns `text/event-stream`:
+
+```ts
+type WorkspaceRunMessageCreate = {
+  text: string; // trimmed, 1-10_000 characters
+  files?: string[];
+  evidenceScopeId?: string | null;
+  agentName?: string | null;
+};
+```
+
+The endpoint first verifies generic run access, ensures the run has a stable `session_id` (creating `workspace-{run_id}` when needed), persists the user's prompt as a normal `MessageTable` row in the workspace run namespace, moves the run to `RUNNING`, writes the matching workspace events, and then starts the flow build through the playground pipeline with `InputValueRequest(input_value=text, session=run.session_id, type="chat")`. Shared/public runs execute the public source flow but persist messages back into the server-derived virtual workspace flow namespace.
+
+### Stream envelope format
+
+Each SSE frame is emitted with a canonical event name and a JSON data envelope. Clients should accept either named SSE frames (`event: message.delta`) or default `message` frames whose JSON body carries `event`, `type`, or `eventType`.
+
+```ts
+type WorkspaceConversationStreamEnvelope = {
+  event: string;
+  runId?: string; // serialized from backend run_id
+  run_id?: string;
+  timestamp: string;
+  payload: Record<string, unknown>;
+};
+```
+
+Canonical conversation stream events are:
+
+| Event | Payload shape | Effect |
+| --- | --- | --- |
+| `run.status.updated` | Redacted workspace event envelope whose payload includes `previous_status` / `previousStatus` and `status` when available. | Keeps run/sidebar status in sync while the prompt is executing. The stream sends an initial transition to `RUNNING` and later `COMPLETED` or `FAILED` events. |
+| `message.created` | A complete `WorkspaceRunMessageRead` serialized with camelCase aliases, or a redacted build-message payload when the build event cannot be matched to a persisted message row. | Appends or replaces a complete persisted user, assistant, or tool message in the conversation cache. |
+| `message.delta` | `{ delta: string, message_id: string }` with compatible aliases accepted by the frontend (`messageId`, `id`, `chunk`, `token`, or `text`). | Appends token text to a client-only partial assistant message until the complete persisted assistant message arrives. |
+| `message.completed` | A complete persisted `WorkspaceRunMessageRead` for the assistant message. | Replaces the client-only partial assistant message with the authoritative persisted message row. |
+| `message.removed` | Redacted build removal payload. | Reserved for build events that remove a transient message; clients should treat it as stream-only state unless a later message list refetch confirms persisted deletion. |
+| `workspace.error` | Redacted error payload, typically `{ error: string | object }`. | Displays a client-only assistant error message and is followed by a failed run status event when the backend marks the run failed. |
+
+`WorkspaceRunMessageRead` entries contain the persisted transcript fields the UI renders:
+
+```ts
+type WorkspaceRunMessageRead = {
+  id: string;
+  flowId: string | null;
+  sessionId: string;
+  timestamp: string;
+  actor: "user" | "assistant" | "tool" | string | null;
+  sender: string;
+  senderName: string;
+  text: string;
+  files: string[];
+  error: boolean;
+  edit: boolean;
+  category: string;
+  contentBlocks: Array<Record<string, unknown>>;
+  sessionMetadata: Record<string, unknown> | null;
+};
+```
+
+### Persistence model
+
+User messages are persisted before execution starts. The backend builds a normal `MessageTable` row with the trusted current user, the run's `flow_id`, the run's `session_id`, the submitted text/files, optional evidence scope, optional agent name, and workspace-safe session metadata containing `workspace_run_id`, `user_id`, and optional `evidence_scope_id`. It also writes a redacted `message.created` `WorkspaceRunEvent` whose payload records safe identifiers and counts instead of raw prompt text.
+
+Assistant and tool messages are persisted by the playground/build pipeline. When the stream receives an `add_message` build event, the service attempts to resolve the referenced `MessageTable` row by id or by recent message attributes. For shared/public runs, messages created against the public source flow are moved into the workspace persistence namespace by rewriting the message `flow_id` to the virtual workspace flow id, setting the run `session_id`, and stamping `workspace_run_id` in session metadata. The stream then emits `message.created`, and for completed assistant messages also emits `message.completed`.
+
+### Token deltas and partial messages
+
+Token events are not persisted as separate database rows. The backend maps build `token` events to `message.delta` frames containing the token text and the best available message id. The frontend reducer turns those deltas into a temporary `WorkspaceRunMessageRead`-compatible assistant entry with `streaming: true` and `clientOnly: true`; subsequent deltas with the same message id append to that entry's `text`. When `message.completed` arrives with the persisted assistant `WorkspaceRunMessageRead`, the reducer replaces the client-only partial entry by id. After stream success, the messages query is invalidated so `GET /api/v1/workspace/runs/{run_id}/messages` remains the authoritative transcript.
+
+### First-prompt local-shell promotion
+
+A local shell has a stable sidebar `sessionId` but no backend `run_id`, so it cannot call `/runs/{run_id}/messages/stream` directly. The page first promotes the shell with `POST /api/v1/workspace/shared/flows/{source_flow_id}/runs` using only `sourceFlowId`, `sessionId`, `title`, and an abort `signal`. It intentionally does **not** pass `initialMessage`, `files`, `evidenceScopeId`, or `agentName` to create-run. After create-run returns the real `run_id`, the original prompt is sent once through `POST /api/v1/workspace/runs/{run_id}/messages/stream`.
+
+This two-step promotion prevents duplicate prompt persistence. If `initialMessage` were also sent to create-run, the backend create-run path would persist a user message before the streaming endpoint persisted the same prompt again. Keeping prompt text out of create-run makes the streaming endpoint the single owner of first-prompt message persistence and assistant execution.
+
+### Known limitations
+
+- The stream is tied to the request/response lifecycle for the prompt execution; the separate run event streams (`/stream` and `/events/stream`) still emit existing persisted event snapshots and are not a long-lived live-tail subscription to future event inserts.
+- Terminal-run continuation is adapter-gated. The default continuation adapter refuses completed/failed-run continuation for the non-streaming send endpoint, and production continuation behavior requires a tested adapter before the UI should promise it.
+- `message.delta` frames are transient UI state. Token chunks are not independently persisted; only complete `MessageTable` messages from the build pipeline become authoritative transcript rows.
+- Build-event matching is adapter/pipeline-dependent. If an `add_message` event cannot be matched to a persisted `MessageTable` row, the stream emits a redacted payload instead of a complete `WorkspaceRunMessageRead`; the messages refetch remains the source of truth.
 
 ### Attachments and existing file storage
 

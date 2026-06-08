@@ -18,6 +18,8 @@ The send action is disabled when any of the following are true:
 
 Current Agent Workspace behavior still allows the first prompt in a local shell to create and persist the backend workspace run. `RunMainPanel` opts into that creation path explicitly for the empty local-session composer only. Standalone `WorkspacePromptInput` usage and selected-run composer usage keep the persisted-run-id gate enforced by default.
 
+The first prompt promotion now separates run creation from prompt execution: create-run receives the local `sessionId`, session `title`, and abort `signal` only, then the prompt is sent once to `POST /api/v1/workspace/runs/{run_id}/messages/stream` after the backend returns a `runId`. Tests assert the create-run payload does not include `initialMessage`, `files`, `evidenceScopeId`, or `agentName`, which avoids duplicate user-message persistence and keeps the streaming endpoint responsible for user-message persistence, token deltas, and assistant completion.
+
 ## Test coverage added or updated
 
 ### `conversation-components.test.tsx`
@@ -76,4 +78,4 @@ Manual browser validation is recommended after deployment with the same scenario
 
 ### Backend note
 
-The backend `send_run_message` path currently persists only the user message. It does not generate an assistant response or trigger agent execution yet, so the validated behavior is user-message persistence and frontend refetch stability rather than end-to-end assistant generation.
+The non-streaming backend `send_run_message` path persists the user message and does not itself generate an assistant response. End-to-end prompt execution now uses `POST /api/v1/workspace/runs/{run_id}/messages/stream`: it persists the user message, starts the playground/build pipeline, streams `message.delta` token frames into client-only partial assistant messages, emits complete `WorkspaceRunMessageRead` entries when persisted assistant/tool messages are observed, and invalidates the message query so the persisted transcript remains authoritative. Any execution behavior that depends on build-event matching or continuation remains adapter/pipeline-bound and should be validated with a real flow before claiming production assistant generation coverage.
