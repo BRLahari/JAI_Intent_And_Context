@@ -72,16 +72,6 @@ function mergeSectionRun(
   activeTab: Exclude<WorkspaceTab, "overview">,
   sections: InspectorSectionMap,
 ): AgentWorkspaceRun {
-  if (activeTab === "guardrails") {
-    const data = sections.guardrails.data;
-    return {
-      ...run,
-      guardrails: data?.guardrails ?? run.guardrails,
-      guardrailChecks: data?.guardrailChecks ?? run.guardrailChecks,
-      guardrailEvents: data?.guardrailEvents ?? run.guardrailEvents,
-    };
-  }
-
   if (activeTab === "evidence") {
     const data = sections.evidence.data;
     return {
@@ -154,11 +144,30 @@ export function RunInspectorPanel({
       );
     }
 
+    const section = sections[activeTab];
+
+    if (activeTab === "guardrails") {
+      return (
+        <GuardrailsSection
+          section={
+            sessionState === "local-shell"
+              ? {
+                  ...sections.guardrails,
+                  data: undefined,
+                  isLoading: false,
+                  error: null,
+                }
+              : sections.guardrails
+          }
+          theme={theme}
+          fallbackRun={sessionState === "local-shell" ? undefined : run}
+        />
+      );
+    }
+
     if (sessionState === "local-shell") {
       return <InspectorLocalShellState theme={theme} />;
     }
-
-    const section = sections[activeTab];
     const label = WORKSPACE_TAB_LABELS[activeTab];
 
     if (section.isLoading) {
@@ -182,9 +191,6 @@ export function RunInspectorPanel({
 
     const sectionRun = mergeSectionRun(run, activeTab, sections);
 
-    if (activeTab === "guardrails") {
-      return <GuardrailsSection run={sectionRun} theme={theme} />;
-    }
     if (activeTab === "evidence") {
       return <EvidenceSection run={sectionRun} theme={theme} />;
     }

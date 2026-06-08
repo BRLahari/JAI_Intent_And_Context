@@ -88,7 +88,7 @@ import { workspaceDarkTheme, workspaceLightTheme } from "./theme";
 import type {
   AgentWorkspaceRun,
   InspectorEvidenceSectionData,
-  InspectorGuardrailsSectionData,
+  NormalizedGuardrails,
   InspectorOpsSectionData,
   InspectorSectionMap,
   InspectorSessionState,
@@ -2056,7 +2056,7 @@ export default function AgentWorkspacePage() {
 
   const normalizedGuardrailsSectionData = workspaceRunGuardrails
     ? {
-        guardrails: {
+        summary: {
           passed: asNumber(asRecord(workspaceRunGuardrails.summary).passed),
           total: asNumber(
             asRecord(workspaceRunGuardrails.summary).total,
@@ -2066,8 +2066,15 @@ export default function AgentWorkspacePage() {
             asRecord(workspaceRunGuardrails.summary).status,
           ),
         },
-        guardrailChecks: workspaceRunGuardrails.checks,
-        guardrailEvents: workspaceRunGuardrails.events,
+        checks: workspaceRunGuardrails.checks,
+        events: workspaceRunGuardrails.events,
+      }
+    : undefined;
+  const mainGuardrailsPanelData = workspaceRunGuardrails
+    ? {
+        guardrails: normalizedGuardrailsSectionData?.summary,
+        checks: workspaceRunGuardrails.checks,
+        events: workspaceRunGuardrails.events,
       }
     : undefined;
   const normalizedEvidenceSectionData = workspaceRunEvidence
@@ -3592,10 +3599,10 @@ export default function AgentWorkspacePage() {
   const inspectorSections: InspectorSectionMap = {
     guardrails: {
       data: (normalizedGuardrailsSectionData ?? {
-        guardrails: workspaceRunForChrome.guardrails,
-        guardrailChecks: workspaceRunForChrome.guardrailChecks,
-        guardrailEvents: workspaceRunForChrome.guardrailEvents,
-      }) as InspectorGuardrailsSectionData,
+        summary: workspaceRunForChrome.guardrails,
+        checks: workspaceRunForChrome.guardrailChecks,
+        events: workspaceRunForChrome.guardrailEvents,
+      }) as NormalizedGuardrails,
       isLoading: mainGuardrailsEnabled && isWorkspaceRunGuardrailsLoading,
       isFetching: isWorkspaceRunGuardrailsFetching,
       error: asError(workspaceRunGuardrailsError),
@@ -3757,7 +3764,7 @@ export default function AgentWorkspacePage() {
               isLoadingMessages={mainPanelData.messages.loading}
               messagesError={mainPanelData.messages.error}
               onRetryMessages={mainPanelData.messages.retry}
-              guardrailsData={normalizedGuardrailsSectionData}
+              guardrailsData={mainGuardrailsPanelData}
               isLoadingGuardrails={
                 mainGuardrailsEnabled && isWorkspaceRunGuardrailsLoading
               }

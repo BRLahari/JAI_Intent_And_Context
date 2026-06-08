@@ -212,11 +212,6 @@ export type LatencySample = {
   p95Ms: number;
 };
 
-export type GuardrailFeedItem = {
-  id: string;
-  timestamp: string;
-  message: string;
-};
 export type EvidenceSummaryMetric = {
   id: string;
   label: string;
@@ -321,10 +316,10 @@ export type InspectorQuerySection<T> = {
 
 export type InspectorSessionState = "none" | "local-shell" | "persisted-run";
 
-export type InspectorGuardrailsSectionData = {
-  guardrails?: AgentWorkspaceRun["guardrails"];
-  guardrailChecks?: AgentWorkspaceRun["guardrailChecks"];
-  guardrailEvents?: AgentWorkspaceRun["guardrailEvents"];
+export type NormalizedGuardrails = {
+  summary: GuardrailsState;
+  checks: GuardrailCheck[];
+  events: GuardrailEvent[];
 };
 
 export type InspectorEvidenceSectionData = {
@@ -353,7 +348,7 @@ export type InspectorOpsSectionData = {
 };
 
 export type InspectorSectionMap = {
-  guardrails: InspectorQuerySection<InspectorGuardrailsSectionData>;
+  guardrails: InspectorQuerySection<NormalizedGuardrails>;
   evidence: InspectorQuerySection<InspectorEvidenceSectionData>;
   trace: InspectorQuerySection<InspectorTraceSectionData>;
   memory: InspectorQuerySection<InspectorMemorySectionData>;

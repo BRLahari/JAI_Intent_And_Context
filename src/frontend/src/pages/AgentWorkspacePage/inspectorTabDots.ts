@@ -93,9 +93,9 @@ export const computeInspectorTabDots = (
   actionState: InspectorActionState = {},
 ): Partial<Record<WorkspaceTab, boolean>> => {
   const guardrailChecks =
-    sections.guardrails.data?.guardrailChecks ?? run.guardrailChecks;
+    sections.guardrails.data?.checks ?? run.guardrailChecks;
   const guardrailEvents =
-    sections.guardrails.data?.guardrailEvents ?? run.guardrailEvents;
+    sections.guardrails.data?.events ?? run.guardrailEvents;
   const evidenceSources =
     sections.evidence.data?.evidenceSources ?? run.evidenceSources;
   const traceEvents = sections.trace.data?.traceEvents ?? run.traceEvents;
