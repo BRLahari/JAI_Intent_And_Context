@@ -5,7 +5,10 @@ import { INSPECTOR_VISIBLE_TABS, WORKSPACE_TAB_LABELS } from "../constants";
 import type { WorkspaceTheme } from "../theme";
 import type { WorkspaceTab } from "../types";
 
-const INSPECTOR_TAB_ICONS: Record<WorkspaceTab, ComponentType<{ className?: string }>> = {
+const INSPECTOR_TAB_ICONS: Record<
+  WorkspaceTab,
+  ComponentType<{ className?: string }>
+> = {
   overview: Info,
   guardrails: Shield,
   evidence: FileText,
@@ -79,7 +82,11 @@ export function InspectorTabs({
                   {tabDots?.[tab] ? (
                     <span
                       className="h-1.5 w-1.5 rounded-full"
-                      style={{ backgroundColor: tab === "guardrails" ? "#f97316" : theme.error }}
+                      data-testid={`inspector-tab-dot-${tab}`}
+                      style={{
+                        backgroundColor:
+                          tab === "guardrails" ? "#f97316" : theme.error,
+                      }}
                     />
                   ) : null}
                 </span>

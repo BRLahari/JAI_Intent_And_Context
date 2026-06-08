@@ -1,0 +1,149 @@
+import { getInspectorTabDots } from "../inspectorTabDots";
+import type {
+  AgentWorkspaceRun,
+  InspectorSectionMap,
+  WorkspaceTab,
+} from "../types";
+
+const buildRun = (
+  overrides: Partial<AgentWorkspaceRun> = {},
+): AgentWorkspaceRun => ({
+  id: "run-1",
+  title: "Run",
+  runDisplayId: "run · 1",
+  agentName: "agent",
+  agentPath: "agent → responder",
+  environment: "STAGING",
+  scope: "workspace",
+  tenant: "tenant",
+  startedAt: "2026-01-03T12:00:00Z",
+  initiatedBy: "user@example.com",
+  status: "RUNNING",
+  currentStep: 1,
+  totalSteps: 1,
+  stages: [],
+  plan: [],
+  toolChoices: [],
+  metrics: {
+    p95Ms: 100,
+    tokenCount: 10,
+    costUsd: 0.01,
+    eventCount: 1,
+    retryCount: 0,
+    spikeCount: 0,
+    budgetUsedLabel: "$0.01 / $1.00",
+  },
+  approval: {
+    id: "approval-1",
+    pendingCount: 0,
+    title: "No approval",
+    description: "No approval needed",
+    recommendedAction: "review",
+  },
+  uncertainty: { level: "low", confidence: 0.95, reasons: [] },
+  evidence: {
+    warehouse: "warehouse",
+    source: "source",
+    freshness: "fresh",
+    rowsScanned: "10",
+    queryHash: "hash",
+  },
+  guardrails: { passed: 1, total: 1, status: "pass" },
+  trace: {
+    activeTab: "timeline",
+    tabs: ["timeline", "raw", "guardrails", "retries"],
+    axisLabels: [],
+    lanes: [],
+    segments: [],
+    retryGroups: [],
+  },
+  events: [],
+  guardrailChecks: [
+    { id: "guardrail-1", name: "Guardrail", status: "pass", detail: "ok" },
+  ],
+  guardrailEvents: [],
+  evidenceSources: [
+    {
+      id: "source-1",
+      name: "Source",
+      type: "table",
+      freshness: "fresh",
+      confidence: 0.95,
+      freshnessScore: 95,
+      metadata: {},
+    },
+  ],
+  traceEvents: [],
+  memoryLedger: [],
+  opsEvalMetrics: [
+    {
+      id: "ops-1",
+      name: "quality",
+      score: 0.95,
+      threshold: 0.8,
+      status: "pass",
+    },
+  ],
+  latencySamples: [],
+  ...overrides,
+});
+
+const buildSections = (
+  overrides: Partial<InspectorSectionMap> = {},
+): InspectorSectionMap => ({
+  guardrails: { data: {}, isLoading: false, error: null },
+  evidence: { data: {}, isLoading: false, error: null },
+  trace: { data: {}, isLoading: false, error: null },
+  memory: { data: {}, isLoading: false, error: null },
+  ops: { data: {}, isLoading: false, error: null },
+  ...overrides,
+});
+
+const nonOverviewTabs: WorkspaceTab[] = [
+  "guardrails",
+  "evidence",
+  "trace",
+  "memory",
+  "ops",
+];
+
+describe("getInspectorTabDots", () => {
+  it.each(nonOverviewTabs)(
+    "returns false for %s when normalized data has no warning signals",
+    (tab) => {
+      expect(getInspectorTabDots(buildRun(), buildSections())[tab]).toBe(false);
+    },
+  );
+
+  it.each(nonOverviewTabs)(
+    "returns true for %s when the corresponding inspector endpoint errors",
+    (tab) => {
+      expect(
+        getInspectorTabDots(
+          buildRun(),
+          buildSections({
+            [tab]: {
+              data: {},
+              isLoading: false,
+              error: new Error(`${tab} failed`),
+            },
+          }),
+        )[tab],
+      ).toBe(true);
+    },
+  );
+
+  it("sets only the Memory dot for memory action errors", () => {
+    expect(
+      getInspectorTabDots(buildRun(), buildSections(), {
+        memory: { error: "Rollback failed" },
+      }),
+    ).toEqual({
+      guardrails: false,
+      evidence: false,
+      trace: false,
+      memory: true,
+      ops: false,
+    });
+  });
+});
