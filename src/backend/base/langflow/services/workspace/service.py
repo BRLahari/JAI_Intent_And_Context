@@ -128,6 +128,7 @@ _P95_METRIC_NAMES = {"p95", "p95_ms", "latency_p95", "latency_p95_ms"}
 _TOKEN_METRIC_NAMES = {"tokens", "token_count", "total_tokens"}
 _COST_METRIC_NAMES = {"cost", "cost_usd", "total_cost"}
 _EVENT_COUNT_METRIC_NAMES = {"events", "event_count", "total_events"}
+_TEXT_DELTA_KEYS = ("delta", "chunk", "token", "text", "content", "message")
 _TOPBAR_METRIC_NAMES = _P95_METRIC_NAMES | _TOKEN_METRIC_NAMES | _COST_METRIC_NAMES | _EVENT_COUNT_METRIC_NAMES
 _ATTENTION_EVENT_LEVELS = {"warning", "error", "attention"}
 _RESUMABLE_RUN_STATUSES = {WorkspaceRunStatus.PENDING, WorkspaceRunStatus.BLOCKED}
@@ -3579,9 +3580,12 @@ class WorkspaceRunService:
                 )
                 continue
             event_type = raw_event.get("event")
-            data = raw_event.get("data") if isinstance(raw_event.get("data"), dict) else {}
+            raw_data = raw_event.get("data")
+            data = raw_data if isinstance(raw_data, dict) else {}
             if event_type == "token":
-                yield WorkspaceRunService._build_message_delta_envelope(run, data)
+                envelope = WorkspaceRunService._build_message_delta_envelope(run, raw_data)
+                if envelope is not None:
+                    yield envelope
             elif event_type == "add_message":
                 if WorkspaceRunService._is_duplicate_prompt_build_message(data, prompt_text):
                     continue
@@ -3796,17 +3800,32 @@ class WorkspaceRunService:
         }
 
     @staticmethod
-    def _build_message_delta_envelope(run: WorkspaceRun, data: dict[str, Any]) -> dict[str, Any]:
-        chunk = data.get("chunk")
-        if chunk is None:
-            chunk = data.get("token") or data.get("text") or ""
+    def _extract_text_delta(value: Any) -> str | None:
+        if isinstance(value, str):
+            return value if value else None
+        if isinstance(value, dict):
+            for key in _TEXT_DELTA_KEYS:
+                if key in value:
+                    delta = WorkspaceRunService._extract_text_delta(value[key])
+                    if delta is not None:
+                        return delta
+        return None
+
+    @staticmethod
+    def _build_message_delta_envelope(run: WorkspaceRun, data: Any) -> dict[str, Any] | None:
+        delta = WorkspaceRunService._extract_text_delta(data)
+        if delta is None:
+            return None
+        data_dict = data if isinstance(data, dict) else {}
         return {
             "event": "message.delta",
             "run_id": str(run.id),
             "timestamp": _utc_isoformat(),
             "payload": {
-                "delta": str(chunk),
-                "message_id": str(data.get("id") or data.get("message_id") or data.get("messageId") or ""),
+                "delta": delta,
+                "message_id": str(
+                    data_dict.get("id") or data_dict.get("message_id") or data_dict.get("messageId") or ""
+                ),
             },
         }
 

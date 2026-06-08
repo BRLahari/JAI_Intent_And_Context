@@ -3798,6 +3798,96 @@ async def _collect_workspace_stream_events(stream) -> list[dict[str, object]]:
     return [json.loads(payload["data"]) async for payload in stream]
 
 
+async def _collect_build_queue_workspace_envelopes(
+    session: AsyncSession,
+    run: WorkspaceRun,
+    events: list[dict[str, object]],
+) -> list[dict[str, object]]:
+    fake_queue_service = _WorkspaceStreamFakeQueueService()
+    fake_queue_service.set_events(events)
+    try:
+        return [
+            envelope
+            async for envelope in WorkspaceRunService._workspace_envelopes_from_build_queue(
+                session=session,
+                run=run,
+                queue_service=fake_queue_service,
+                job_id="workspace-token-job",
+            )
+        ]
+    finally:
+        if fake_queue_service.event_task is not None:
+            fake_queue_service.event_task.cancel()
+
+
+async def test_workspace_build_queue_string_token_payload_emits_message_delta(
+    async_session: AsyncSession,
+    workspace_run: WorkspaceRun,
+) -> None:
+    envelopes = await _collect_build_queue_workspace_envelopes(
+        async_session,
+        workspace_run,
+        [{"event": "token", "data": "Hello"}, {"event": "end", "data": {}}],
+    )
+
+    delta_events = [envelope for envelope in envelopes if envelope["event"] == "message.delta"]
+    assert [event["payload"] for event in delta_events] == [{"delta": "Hello", "message_id": ""}]
+
+
+async def test_workspace_build_queue_dict_token_payload_with_explicit_text_field_emits_text(
+    async_session: AsyncSession,
+    workspace_run: WorkspaceRun,
+) -> None:
+    envelopes = await _collect_build_queue_workspace_envelopes(
+        async_session,
+        workspace_run,
+        [
+            {"event": "token", "data": {"content": {"text": "Nested hello"}, "ignored": "metadata"}},
+            {"event": "end", "data": {}},
+        ],
+    )
+
+    delta_events = [envelope for envelope in envelopes if envelope["event"] == "message.delta"]
+    assert [event["payload"]["delta"] for event in delta_events] == ["Nested hello"]
+
+
+async def test_workspace_build_queue_dict_and_list_token_payloads_without_explicit_text_are_skipped(
+    async_session: AsyncSession,
+    workspace_run: WorkspaceRun,
+) -> None:
+    envelopes = await _collect_build_queue_workspace_envelopes(
+        async_session,
+        workspace_run,
+        [
+            {"event": "token", "data": {"metadata": {"text": "hidden"}}},
+            {"event": "token", "data": ["hidden"]},
+            {"event": "end", "data": {}},
+        ],
+    )
+
+    assert all(envelope["event"] != "message.delta" for envelope in envelopes)
+
+
+async def test_workspace_build_queue_object_token_payload_does_not_emit_json_like_message_delta(
+    async_session: AsyncSession,
+    workspace_run: WorkspaceRun,
+) -> None:
+    envelopes = await _collect_build_queue_workspace_envelopes(
+        async_session,
+        workspace_run,
+        [
+            {"event": "token", "data": {"chunk": {"unexpected": "object"}}},
+            {"event": "token", "data": {"token": ["unexpected", "list"]}},
+            {"event": "end", "data": {}},
+        ],
+    )
+
+    deltas = [envelope["payload"]["delta"] for envelope in envelopes if envelope["event"] == "message.delta"]
+    assert deltas == []
+    assert "{'unexpected': 'object'}" not in deltas
+    assert '["unexpected", "list"]' not in deltas
+
+
 async def test_stream_workspace_run_message_updates_status_persists_messages_and_maps_events(
     async_session: AsyncSession,
     current_user: User,
