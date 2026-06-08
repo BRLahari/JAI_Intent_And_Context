@@ -9,6 +9,49 @@ import { TraceRawEvents } from "../components/TraceRawEvents";
 import { TraceRetriesView } from "../components/TraceRetriesView";
 import { TraceTimeline } from "../components/TraceTimeline";
 import { workspaceDarkTheme } from "../theme";
+import type { InspectorSectionMap } from "../types";
+
+function buildInspectorSections(): InspectorSectionMap {
+  return {
+    guardrails: {
+      data: {
+        guardrails: MOCK_AGENT_WORKSPACE_RUN.guardrails,
+        guardrailChecks: MOCK_AGENT_WORKSPACE_RUN.guardrailChecks,
+        guardrailEvents: MOCK_AGENT_WORKSPACE_RUN.guardrailEvents,
+      },
+      isLoading: false,
+    },
+    evidence: {
+      data: {
+        evidence: MOCK_AGENT_WORKSPACE_RUN.evidence,
+        evidenceSources: MOCK_AGENT_WORKSPACE_RUN.evidenceSources,
+      },
+      isLoading: false,
+    },
+    trace: {
+      data: {
+        trace: MOCK_AGENT_WORKSPACE_RUN.trace,
+        traceEvents: MOCK_AGENT_WORKSPACE_RUN.traceEvents,
+        retryGroups: MOCK_AGENT_WORKSPACE_RUN.trace.retryGroups,
+        latencySamples: MOCK_AGENT_WORKSPACE_RUN.latencySamples,
+        metrics: MOCK_AGENT_WORKSPACE_RUN.metrics,
+      },
+      isLoading: false,
+    },
+    memory: {
+      data: { memoryLedger: MOCK_AGENT_WORKSPACE_RUN.memoryLedger },
+      isLoading: false,
+    },
+    ops: {
+      data: {
+        opsEvalMetrics: MOCK_AGENT_WORKSPACE_RUN.opsEvalMetrics,
+        latencySamples: MOCK_AGENT_WORKSPACE_RUN.latencySamples,
+        metrics: MOCK_AGENT_WORKSPACE_RUN.metrics,
+      },
+      isLoading: false,
+    },
+  };
+}
 
 describe("TraceConsoleHeader", () => {
   it("renders controls, tabs, and stats", async () => {
@@ -592,12 +635,76 @@ describe("trace views", () => {
 });
 
 describe("RunInspectorPanel", () => {
+  it("renders inspector loading, error, and empty section states", () => {
+    const sections = buildInspectorSections();
+    const onRetry = jest.fn();
+    const { rerender } = render(
+      <RunInspectorPanel
+        run={MOCK_AGENT_WORKSPACE_RUN}
+        sessionState="persisted-run"
+        sections={{
+          ...sections,
+          trace: { isLoading: true },
+        }}
+        tabDots={{}}
+        theme={workspaceDarkTheme}
+        activeTab="trace"
+        onTabChange={jest.fn()}
+      />,
+    );
+
+    expect(screen.getByTestId("inspector-section-loading")).toBeInTheDocument();
+
+    rerender(
+      <RunInspectorPanel
+        run={MOCK_AGENT_WORKSPACE_RUN}
+        sessionState="persisted-run"
+        sections={{
+          ...sections,
+          trace: {
+            isLoading: false,
+            error: new Error("Trace query failed"),
+            onRetry,
+          },
+        }}
+        tabDots={{}}
+        theme={workspaceDarkTheme}
+        activeTab="trace"
+        onTabChange={jest.fn()}
+      />,
+    );
+
+    expect(screen.getByText("Trace query failed")).toBeInTheDocument();
+
+    rerender(
+      <RunInspectorPanel
+        run={MOCK_AGENT_WORKSPACE_RUN}
+        sessionState="persisted-run"
+        sections={{
+          ...sections,
+          trace: { isLoading: false },
+        }}
+        tabDots={{}}
+        theme={workspaceDarkTheme}
+        activeTab="trace"
+        onTabChange={jest.fn()}
+      />,
+    );
+
+    expect(
+      screen.getByText("No data is available for this inspector section yet."),
+    ).toBeInTheDocument();
+  });
+
   it("switches tabs and renders compact tool card", async () => {
     const user = userEvent.setup();
     const onTabChange = jest.fn();
     render(
       <RunInspectorPanel
         run={MOCK_AGENT_WORKSPACE_RUN}
+        sessionState="persisted-run"
+        sections={buildInspectorSections()}
+        tabDots={{}}
         theme={workspaceDarkTheme}
         activeTab="overview"
         onTabChange={onTabChange}
