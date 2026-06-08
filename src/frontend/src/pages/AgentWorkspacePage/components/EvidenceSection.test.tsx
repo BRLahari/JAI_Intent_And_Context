@@ -1,0 +1,256 @@
+import { fireEvent, render, screen, within } from "@testing-library/react";
+import type { WorkspaceRunEvidenceResponse } from "@/controllers/API/queries/workspace";
+import { MOCK_AGENT_WORKSPACE_RUN } from "../__fixtures__/agentWorkspaceRunFixtures";
+import { normalizeEvidenceSection } from "../normalizeEvidenceSection";
+import { workspaceDarkTheme } from "../theme";
+import type { InspectorSectionMap } from "../types";
+import { EvidenceSection } from "./EvidenceSection";
+import { RunInspectorPanel } from "./RunInspectorPanel";
+
+const buildEvidenceResponse = (
+  overrides: Partial<WorkspaceRunEvidenceResponse> = {},
+): WorkspaceRunEvidenceResponse => ({
+  summary: {},
+  sources: [],
+  evidenceSources: [],
+  confidence: null,
+  freshness: null,
+  ...overrides,
+});
+
+const renderEvidenceResponse = (response: WorkspaceRunEvidenceResponse) => {
+  const data = normalizeEvidenceSection(response);
+  if (!data) {
+    throw new Error("Evidence response did not normalize");
+  }
+
+  return render(
+    <EvidenceSection
+      section={{ data, isLoading: false }}
+      theme={workspaceDarkTheme}
+    />,
+  );
+};
+
+const buildInspectorSections = (): InspectorSectionMap => ({
+  guardrails: {
+    data: {
+      summary: MOCK_AGENT_WORKSPACE_RUN.guardrails,
+      checks: MOCK_AGENT_WORKSPACE_RUN.guardrailChecks,
+      events: MOCK_AGENT_WORKSPACE_RUN.guardrailEvents,
+    },
+    isLoading: false,
+  },
+  evidence: {
+    data: normalizeEvidenceSection(
+      buildEvidenceResponse({
+        evidenceSources: [
+          {
+            id: "local-shell-source",
+            name: "Local shell source should stay hidden",
+            nameRedacted: false,
+            sourceType: "document",
+            confidence: 0.8,
+            freshness: "5m",
+            metadata: {},
+            createdAt: "2026-06-08T12:00:00Z",
+          },
+        ],
+        confidence: 0.8,
+        freshness: "5m",
+      }),
+    ),
+    isLoading: false,
+  },
+  trace: {
+    data: {
+      trace: MOCK_AGENT_WORKSPACE_RUN.trace,
+      traceEvents: MOCK_AGENT_WORKSPACE_RUN.traceEvents,
+      retryGroups: MOCK_AGENT_WORKSPACE_RUN.trace.retryGroups,
+      latencySamples: MOCK_AGENT_WORKSPACE_RUN.latencySamples,
+      metrics: MOCK_AGENT_WORKSPACE_RUN.metrics,
+    },
+    isLoading: false,
+  },
+  memory: {
+    data: { memoryLedger: MOCK_AGENT_WORKSPACE_RUN.memoryLedger },
+    isLoading: false,
+  },
+  ops: {
+    data: {
+      opsEvalMetrics: MOCK_AGENT_WORKSPACE_RUN.opsEvalMetrics,
+      latencySamples: MOCK_AGENT_WORKSPACE_RUN.latencySamples,
+      metrics: MOCK_AGENT_WORKSPACE_RUN.metrics,
+      opsSignals: [],
+      regressionWatch: { openCount: 0 },
+    },
+    isLoading: false,
+  },
+});
+
+describe("EvidenceSection", () => {
+  it("renders summary cards and sources from normalized API data without static fallback metrics", () => {
+    renderEvidenceResponse(
+      buildEvidenceResponse({
+        evidenceSources: [
+          {
+            id: "warehouse-source",
+            name: "Revenue warehouse",
+            nameRedacted: false,
+            sourceType: "table",
+            confidence: 0.92,
+            freshness: "3m",
+            metadata: { freshnessScore: 96, warehouse: "analytics" },
+            createdAt: "2026-06-08T12:00:00Z",
+          },
+        ],
+        confidence: 0.92,
+        freshness: "3m",
+      }),
+    );
+
+    const section = screen.getByTestId("evidence-section");
+    expect(within(section).getByText("Provenance summary")).toBeInTheDocument();
+    expect(within(section).getByText("Sources")).toBeInTheDocument();
+    expect(within(section).getByText("1")).toBeInTheDocument();
+    expect(within(section).getAllByText("Confidence")).toHaveLength(1);
+    expect(within(section).getAllByText("92%")).toHaveLength(1);
+    expect(within(section).getAllByText("Freshness").length).toBeGreaterThan(0);
+    expect(within(section).getAllByText("3m")).toHaveLength(2);
+    expect(within(section).getByText("Metadata")).toBeInTheDocument();
+    expect(
+      within(section).getByText("freshnessScore: 1 · warehouse: 1"),
+    ).toBeInTheDocument();
+    expect(within(section).getAllByText("Revenue warehouse")).toHaveLength(2);
+    expect(
+      within(section).getByText("table · fresh 3m · conf 92%"),
+    ).toBeInTheDocument();
+
+    expect(screen.queryByText("Warehouse")).not.toBeInTheDocument();
+    expect(screen.queryByText("Rows scanned")).not.toBeInTheDocument();
+    expect(screen.queryByText("Query hash")).not.toBeInTheDocument();
+    expect(screen.queryByText("Policy corpus")).not.toBeInTheDocument();
+    expect(screen.queryByText("Source ledger")).not.toBeInTheDocument();
+    expect(
+      screen.queryByText("Conversation transcript"),
+    ).not.toBeInTheDocument();
+  });
+
+  it("prefers evidenceSources over sources and redacts original names", () => {
+    renderEvidenceResponse(
+      buildEvidenceResponse({
+        sources: [
+          {
+            id: "legacy-source",
+            name: "Legacy source should not render",
+            nameRedacted: false,
+            sourceType: "document",
+            confidence: 0.4,
+            freshness: "old",
+            metadata: {},
+            createdAt: "2026-06-08T12:00:00Z",
+          },
+        ],
+        evidenceSources: [
+          {
+            id: "redacted-source",
+            name: "Sensitive customer ledger",
+            nameRedacted: true,
+            sourceType: "query",
+            confidence: null,
+            freshness: null,
+            metadata: {},
+            createdAt: "2026-06-08T12:00:00Z",
+          },
+        ],
+        confidence: null,
+        freshness: null,
+      }),
+    );
+
+    expect(screen.getAllByText("Redacted source")).toHaveLength(2);
+    expect(
+      screen.queryByText("Sensitive customer ledger"),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByText("Legacy source should not render"),
+    ).not.toBeInTheDocument();
+    expect(screen.getByText("query · fresh — · conf —")).toBeInTheDocument();
+    expect(screen.getByText("Confidence —")).toBeInTheDocument();
+    expect(screen.getByText("Freshness —")).toBeInTheDocument();
+  });
+
+  it("renders loading, retryable error, and empty states", () => {
+    const onRetry = jest.fn();
+    const { rerender } = render(
+      <EvidenceSection
+        section={{ isLoading: true }}
+        theme={workspaceDarkTheme}
+      />,
+    );
+
+    expect(screen.getByTestId("evidence-section-loading")).toBeInTheDocument();
+    expect(screen.getByLabelText("Loading evidence")).toBeInTheDocument();
+
+    rerender(
+      <EvidenceSection
+        section={{
+          isLoading: false,
+          error: new Error("Evidence failed"),
+          onRetry,
+        }}
+        theme={workspaceDarkTheme}
+      />,
+    );
+
+    expect(screen.getByTestId("evidence-section-error")).toBeInTheDocument();
+    expect(screen.getByText("Evidence failed")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(onRetry).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <EvidenceSection
+        section={{
+          isLoading: false,
+          data: {
+            summaryCards: [],
+            sourceRows: [],
+            confidenceLabel: "—",
+            freshnessLabel: "—",
+            freshnessItems: [],
+          },
+        }}
+        theme={workspaceDarkTheme}
+      />,
+    );
+
+    expect(screen.getByTestId("evidence-section-empty")).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "No evidence sources, summaries, confidence, or freshness data yet",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("uses the local-shell inspector state instead of rendering evidence data", () => {
+    render(
+      <RunInspectorPanel
+        activeTab="evidence"
+        onTabChange={jest.fn()}
+        run={MOCK_AGENT_WORKSPACE_RUN}
+        sessionState="local-shell"
+        sections={buildInspectorSections()}
+        tabDots={{}}
+        theme={workspaceDarkTheme}
+      />,
+    );
+
+    expect(
+      screen.getByText("Run data will appear after first execution."),
+    ).toBeInTheDocument();
+    expect(screen.queryByTestId("evidence-section")).not.toBeInTheDocument();
+    expect(
+      screen.queryByText("Local shell source should stay hidden"),
+    ).not.toBeInTheDocument();
+  });
+});

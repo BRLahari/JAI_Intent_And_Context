@@ -3111,6 +3111,11 @@ describe("AgentWorkspacePage", () => {
       activeTab: "guardrails",
       hooks: [mockUseGetWorkspaceRunGuardrails],
     },
+    {
+      label: "Evidence",
+      activeTab: "evidence",
+      hooks: [mockUseGetWorkspaceRunEvidence],
+    },
   ] as const)(
     "enables $label fetching when the Inspector $label tab is selected while MainPanel stays conversational",
     async ({ label, hooks }) => {
@@ -3143,6 +3148,83 @@ describe("AgentWorkspacePage", () => {
       });
     },
   );
+
+  it("disables Evidence fetching for a local shell before a run is persisted", async () => {
+    render(<AgentWorkspacePage />);
+
+    await findSessionButton("Default Session");
+    mockUseGetWorkspaceRunEvidence.mockClear();
+
+    const inspectorPanel = getInspectorPanel();
+    fireEvent.click(
+      within(inspectorPanel).getByRole("tab", { name: "Evidence" }),
+    );
+
+    await waitFor(() => {
+      expect(
+        within(inspectorPanel).getByRole("tab", { name: "Evidence" }),
+      ).toHaveAttribute("aria-selected", "true");
+      expect(
+        within(inspectorPanel).getByText(
+          "Run data will appear after first execution.",
+        ),
+      ).toBeInTheDocument();
+    });
+
+    expect(
+      (mockUseGetWorkspaceRunEvidence.mock.calls as WorkspaceQueryCall[]).some(
+        ([params, options]) => !params.runId && options?.enabled === false,
+      ),
+    ).toBe(true);
+    expect(
+      getWorkspaceQueryCalls(mockUseGetWorkspaceRunEvidence, { enabled: true }),
+    ).toHaveLength(0);
+  });
+
+  it("disables Evidence fetching when a selected shared session is missing a runId", async () => {
+    mockGetSharedWorkspaceSessions.mockResolvedValue({
+      data: {
+        items: [
+          buildSharedSession("missing-run", "Missing run session", {
+            runId: undefined,
+            isLocalShell: false,
+          }),
+        ],
+        nextCursor: null,
+      },
+    });
+
+    render(<AgentWorkspacePage />);
+
+    const missingRunSession = await findSessionButton("Missing run session");
+    fireEvent.click(missingRunSession);
+    mockUseGetWorkspaceRunEvidence.mockClear();
+
+    const inspectorPanel = getInspectorPanel();
+    fireEvent.click(
+      within(inspectorPanel).getByRole("tab", { name: "Evidence" }),
+    );
+
+    await waitFor(() => {
+      expect(
+        within(inspectorPanel).getByRole("tab", { name: "Evidence" }),
+      ).toHaveAttribute("aria-selected", "true");
+      expect(
+        within(inspectorPanel).getByText(
+          "Run data will appear after first execution.",
+        ),
+      ).toBeInTheDocument();
+    });
+
+    expect(
+      (mockUseGetWorkspaceRunEvidence.mock.calls as WorkspaceQueryCall[]).some(
+        ([params, options]) => !params.runId && options?.enabled === false,
+      ),
+    ).toBe(true);
+    expect(
+      getWorkspaceQueryCalls(mockUseGetWorkspaceRunEvidence, { enabled: true }),
+    ).toHaveLength(0);
+  });
 
   it.each([
     {
