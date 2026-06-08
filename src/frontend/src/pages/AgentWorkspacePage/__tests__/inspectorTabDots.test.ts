@@ -411,12 +411,23 @@ describe("computeInspectorTabDots", () => {
     expect(computeInspectorTabDots(run, sections).trace).toBe(true);
   });
 
-  it("marks Trace for normalized warning or error raw events", () => {
+  it("marks Trace for normalized warning raw events", () => {
     const run = buildQuietRun();
     const sections = buildSections(run);
     sections.traceDetail!.data = {
       ...sections.traceDetail!.data!,
       rawEvents: [{ ...run.traceEvents[0], level: "warning" }],
+    };
+
+    expect(computeInspectorTabDots(run, sections).trace).toBe(true);
+  });
+
+  it("marks Trace for normalized error raw events", () => {
+    const run = buildQuietRun();
+    const sections = buildSections(run);
+    sections.traceDetail!.data = {
+      ...sections.traceDetail!.data!,
+      rawEvents: [{ ...run.traceEvents[0], level: "error" }],
     };
 
     expect(computeInspectorTabDots(run, sections).trace).toBe(true);
