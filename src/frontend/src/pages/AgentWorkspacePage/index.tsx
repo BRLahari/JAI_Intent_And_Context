@@ -3776,6 +3776,9 @@ export default function AgentWorkspacePage() {
               activeTab={activeTab}
               onTabChange={setActiveTab}
               width={inspectorWidth}
+              inspectorData={mainPanelData}
+              hasPersistedRun={!!selectedRunId}
+              runId={selectedRunId}
             />
           </div>
         </div>

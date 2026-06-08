@@ -1,3 +1,13 @@
+import type {
+  WorkspaceEvidenceSourceItem,
+  WorkspaceGuardrailCheckRead,
+  WorkspaceGuardrailEventRead,
+  WorkspaceMemoryLedgerRow,
+  WorkspaceOpsEvalMetric,
+  WorkspaceOpsSignal,
+  WorkspaceRegressionWatch,
+} from "@/controllers/API/queries/workspace";
+
 export type RunStatus =
   | "RUNNING"
   | "PENDING"
@@ -305,4 +315,77 @@ export type AgentWorkspaceRun = {
   memoryLedger: MemoryLedgerItem[];
   opsEvalMetrics: OpsEvalMetric[];
   latencySamples: LatencySample[];
+};
+/**
+ * Parent-owned query section consumed by RunInspectorPanel.
+ * RunInspectorPanel must not own React Query hooks for inspector data.
+ */
+export type InspectorQuerySection<T> = {
+  data?: T;
+  loading: boolean;
+  error?: Error | null;
+  retry: () => void;
+};
+
+export type QuerySection<T> = InspectorQuerySection<T>;
+
+export type GuardrailsInspectorData = Partial<
+  Pick<AgentWorkspaceRun, "guardrails">
+> & {
+  summary?: string;
+  checks?: Array<GuardrailCheck | WorkspaceGuardrailCheckRead>;
+  events?: Array<GuardrailEvent | WorkspaceGuardrailEventRead>;
+  guardrailChecks?: Array<GuardrailCheck | WorkspaceGuardrailCheckRead>;
+  guardrailEvents?: Array<GuardrailEvent | WorkspaceGuardrailEventRead>;
+};
+
+export type EvidenceInspectorData = Partial<
+  Pick<AgentWorkspaceRun, "evidence">
+> & {
+  summary?: string;
+  sources?: Array<EvidenceSource | WorkspaceEvidenceSourceItem>;
+  evidenceSources?: Array<EvidenceSource | WorkspaceEvidenceSourceItem>;
+  confidence?: number | string | null;
+  freshness?: string | null;
+};
+
+export type TraceInspectorData = Partial<
+  Pick<
+    AgentWorkspaceRun,
+    "trace" | "traceEvents" | "latencySamples" | "metrics"
+  >
+> & {
+  summary?: string;
+  summaryTimeline?: TraceTimelineItem[];
+  rawEventCount?: number;
+  retryGroups?: AgentWorkspaceRun["trace"]["retryGroups"];
+};
+
+export type MemoryInspectorData = {
+  ledgerRows?: MemoryLedgerItem[];
+  memoryLedger?: MemoryLedgerItem[];
+  items?: Array<MemoryLedgerItem | WorkspaceMemoryLedgerRow>;
+};
+
+export type OpsInspectorData = Partial<
+  Pick<AgentWorkspaceRun, "metrics" | "latencySamples">
+> & {
+  opsEvalMetrics?: Array<OpsEvalMetric | WorkspaceOpsEvalMetric>;
+  evalMetrics?: Array<OpsEvalMetric | WorkspaceOpsEvalMetric>;
+  signals?: Array<OpsSignal | WorkspaceOpsSignal>;
+  opsSignals?: Array<OpsSignal | WorkspaceOpsSignal>;
+  regressionWatch?: WorkspaceRegressionWatch;
+};
+
+/**
+ * Parent-owned inspector query sections for RunInspectorPanel.
+ * Keep these hooks in the parent and pass results down instead of creating
+ * React Query ownership inside the inspector panel.
+ */
+export type RunInspectorPanelData = {
+  guardrails: InspectorQuerySection<GuardrailsInspectorData>;
+  evidence: InspectorQuerySection<EvidenceInspectorData>;
+  trace: InspectorQuerySection<TraceInspectorData>;
+  memory: InspectorQuerySection<MemoryInspectorData>;
+  ops: InspectorQuerySection<OpsInspectorData>;
 };
