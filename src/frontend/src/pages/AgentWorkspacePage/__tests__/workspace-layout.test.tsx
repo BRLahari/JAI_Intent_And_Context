@@ -14,7 +14,6 @@ import { RunHeader } from "../components/RunHeader";
 import { RunInspectorPanel } from "../components/RunInspectorPanel";
 import { RunMainPanel } from "../components/RunMainPanel";
 import { WorkspaceTopBar } from "../components/WorkspaceTopBar";
-import { WORKSPACE_TAB_LABELS } from "../constants";
 import {
   applyWorkspaceRunEventReduction,
   reduceWorkspaceRunEvent,
@@ -42,16 +41,14 @@ jest.mock(
   }),
 );
 
-const MAIN_PANEL_CONTENT_BY_TAB: Record<
-  Exclude<WorkspaceTab, "overview">,
-  RegExp
-> = {
-  guardrails: /prompt security center/i,
-  evidence: /provenance summary/i,
-  trace: /trace · stage timeline/i,
-  memory: /memory ledger/i,
-  ops: /eval health/i,
-};
+const WORKSPACE_TAB_NAMES = [
+  "Overview",
+  "Guardrails",
+  "Evidence",
+  "Trace",
+  "Memory",
+  "Ops",
+] as const;
 
 const INSPECTOR_CONTENT_BY_TAB: Record<WorkspaceTab, RegExp> = {
   overview: /current run/i,
@@ -299,7 +296,7 @@ describe("Agent workspace header and tabs", () => {
     ).toBeDisabled();
   });
 
-  it("RunMainPanel renders workspace tabs and overview content from dedicated props", () => {
+  it("RunMainPanel renders persisted run conversation without center workspace tabs", () => {
     render(
       <RunMainPanel
         activeTab="overview"
@@ -309,8 +306,10 @@ describe("Agent workspace header and tabs", () => {
       />,
     );
 
-    for (const tabLabel of Object.values(WORKSPACE_TAB_LABELS)) {
-      expect(screen.getByRole("tab", { name: tabLabel })).toBeInTheDocument();
+    for (const tabLabel of WORKSPACE_TAB_NAMES) {
+      expect(
+        screen.queryByRole("tab", { name: tabLabel }),
+      ).not.toBeInTheDocument();
     }
 
     expect(screen.getByText(CONVERSATION_USER_PROMPT)).toBeInTheDocument();
@@ -347,15 +346,9 @@ describe("Agent workspace header and tabs", () => {
     );
   });
 
-  it.each([
-    ["guardrails", MAIN_PANEL_CONTENT_BY_TAB.guardrails],
-    ["evidence", MAIN_PANEL_CONTENT_BY_TAB.evidence],
-    ["trace", MAIN_PANEL_CONTENT_BY_TAB.trace],
-    ["memory", MAIN_PANEL_CONTENT_BY_TAB.memory],
-    ["ops", MAIN_PANEL_CONTENT_BY_TAB.ops],
-  ] satisfies [Exclude<WorkspaceTab, "overview">, RegExp][])(
-    "RunMainPanel renders %s panel content instead of the overview conversation",
-    (activeTab, panelContent) => {
+  it.each(["guardrails", "evidence", "trace", "memory", "ops"] as const)(
+    "RunMainPanel keeps conversation content rendered when activeTab is %s",
+    (activeTab) => {
       render(
         <RunMainPanel
           activeTab={activeTab}
@@ -365,17 +358,15 @@ describe("Agent workspace header and tabs", () => {
         />,
       );
 
-      expect(screen.getByText(panelContent)).toBeInTheDocument();
+      expect(screen.getByText(CONVERSATION_USER_PROMPT)).toBeInTheDocument();
+      expect(screen.getByText(CONVERSATION_RESULT_SUMMARY)).toBeInTheDocument();
       expect(
-        screen.queryByText(CONVERSATION_USER_PROMPT),
-      ).not.toBeInTheDocument();
-      expect(
-        screen.queryByText(CONVERSATION_RESULT_SUMMARY),
+        screen.queryByTestId(`main-${activeTab}-panel`),
       ).not.toBeInTheDocument();
     },
   );
 
-  it("renders main trace tab and bottom trace console as separate UI surfaces", () => {
+  it("renders conversation thread and bottom trace console as separate UI surfaces", () => {
     render(
       <RunMainPanel
         activeTab="trace"
@@ -390,16 +381,13 @@ describe("Agent workspace header and tabs", () => {
       />,
     );
 
-    const mainTracePanel = screen.getByTestId("main-trace-panel");
+    const runDetail = screen.getByTestId("workspace-run-detail");
     const traceConsoleBar = screen.getByTestId("trace-console-bar");
 
-    expect(mainTracePanel).toBeInTheDocument();
+    expect(screen.queryByTestId("main-trace-panel")).not.toBeInTheDocument();
     expect(traceConsoleBar).toBeInTheDocument();
-    expect(traceConsoleBar).not.toContainElement(mainTracePanel);
-    expect(mainTracePanel).not.toContainElement(traceConsoleBar);
-    expect(
-      within(mainTracePanel).getByText("Main trace lane"),
-    ).toBeInTheDocument();
+    expect(runDetail).toContainElement(traceConsoleBar);
+    expect(screen.getByText(CONVERSATION_USER_PROMPT)).toBeInTheDocument();
     expect(
       within(traceConsoleBar).getByText("Trace Console"),
     ).toBeInTheDocument();
@@ -419,7 +407,7 @@ describe("Agent workspace header and tabs", () => {
     expect(screen.getByRole("tab", { name: "Guardrails" })).toBeInTheDocument();
   });
 
-  it("keeps MainPanel and InspectorPanel tab state synchronized", async () => {
+  it("keeps inspector tabs while MainPanel has no center tab controls", async () => {
     const user = userEvent.setup();
     render(<SynchronizedWorkspaceHarness />);
 
@@ -430,10 +418,15 @@ describe("Agent workspace header and tabs", () => {
     const main = within(mainPanel);
     const inspector = within(inspectorPanel);
 
-    expect(main.getByRole("tab", { name: "Overview" })).toHaveAttribute(
-      "aria-selected",
-      "true",
-    );
+    for (const tabLabel of WORKSPACE_TAB_NAMES) {
+      expect(
+        main.queryByRole("tab", { name: tabLabel }),
+      ).not.toBeInTheDocument();
+      expect(
+        inspector.getByRole("tab", { name: tabLabel }),
+      ).toBeInTheDocument();
+    }
+
     expect(inspector.getByRole("tab", { name: "Overview" })).toHaveAttribute(
       "aria-selected",
       "true",
@@ -443,41 +436,17 @@ describe("Agent workspace header and tabs", () => {
       inspector.getByText(INSPECTOR_CONTENT_BY_TAB.overview),
     ).toBeInTheDocument();
 
-    await user.click(main.getByRole("tab", { name: "Guardrails" }));
-
-    expect(main.getByRole("tab", { name: "Guardrails" })).toHaveAttribute(
-      "aria-selected",
-      "true",
-    );
-    expect(inspector.getByRole("tab", { name: "Guardrails" })).toHaveAttribute(
-      "aria-selected",
-      "true",
-    );
-    expect(
-      main.getByText(MAIN_PANEL_CONTENT_BY_TAB.guardrails),
-    ).toBeInTheDocument();
-    expect(
-      inspector.getByText(INSPECTOR_CONTENT_BY_TAB.guardrails),
-    ).toBeInTheDocument();
-    expect(main.queryByText(CONVERSATION_USER_PROMPT)).not.toBeInTheDocument();
-
     await user.click(inspector.getByRole("tab", { name: "Evidence" }));
 
-    expect(main.getByRole("tab", { name: "Evidence" })).toHaveAttribute(
-      "aria-selected",
-      "true",
-    );
     expect(inspector.getByRole("tab", { name: "Evidence" })).toHaveAttribute(
       "aria-selected",
       "true",
     );
-    expect(
-      main.getByText(MAIN_PANEL_CONTENT_BY_TAB.evidence),
-    ).toBeInTheDocument();
+    expect(main.getByText(CONVERSATION_USER_PROMPT)).toBeInTheDocument();
     expect(
       inspector.getByText(INSPECTOR_CONTENT_BY_TAB.evidence),
     ).toBeInTheDocument();
-    expect(main.queryByText(CONVERSATION_USER_PROMPT)).not.toBeInTheDocument();
+    expect(main.queryByTestId("main-evidence-panel")).not.toBeInTheDocument();
   });
 
   it("clicking a bottom console tab only changes bottom console content", async () => {
@@ -493,10 +462,9 @@ describe("Agent workspace header and tabs", () => {
     const inspector = within(inspectorPanel);
     const consoleBar = within(traceConsoleBar);
 
-    expect(main.getByRole("tab", { name: "Overview" })).toHaveAttribute(
-      "aria-selected",
-      "true",
-    );
+    expect(
+      main.queryByRole("tab", { name: "Overview" }),
+    ).not.toBeInTheDocument();
     expect(inspector.getByRole("tab", { name: "Overview" })).toHaveAttribute(
       "aria-selected",
       "true",
@@ -511,10 +479,9 @@ describe("Agent workspace header and tabs", () => {
       consoleBar.getByText("Execution plan finalized"),
     ).toBeInTheDocument();
     expect(consoleBar.queryByText("planner_agent")).not.toBeInTheDocument();
-    expect(main.getByRole("tab", { name: "Overview" })).toHaveAttribute(
-      "aria-selected",
-      "true",
-    );
+    expect(
+      main.queryByRole("tab", { name: "Overview" }),
+    ).not.toBeInTheDocument();
     expect(main.getByText(CONVERSATION_USER_PROMPT)).toBeInTheDocument();
     expect(inspector.getByRole("tab", { name: "Overview" })).toHaveAttribute(
       "aria-selected",
@@ -526,16 +493,14 @@ describe("Agent workspace header and tabs", () => {
     const user = userEvent.setup();
     render(<SynchronizedWorkspaceHarness />);
 
-    const mainPanel = screen.getByRole("region", { name: "Main panel" });
     const inspectorPanel = screen.getByRole("region", {
       name: "Inspector panel",
     });
     const traceConsoleBar = screen.getByTestId("trace-console-bar");
-    const main = within(mainPanel);
     const inspector = within(inspectorPanel);
     const consoleBar = within(traceConsoleBar);
 
-    await user.click(main.getByRole("tab", { name: "Evidence" }));
+    await user.click(inspector.getByRole("tab", { name: "Evidence" }));
     expect(inspector.getByRole("tab", { name: "Evidence" })).toHaveAttribute(
       "aria-selected",
       "true",
@@ -564,10 +529,9 @@ describe("Agent workspace header and tabs", () => {
     const main = within(mainPanel);
     const consoleBar = within(traceConsoleBar);
 
-    expect(main.getByRole("tab", { name: "Overview" })).toHaveAttribute(
-      "aria-selected",
-      "true",
-    );
+    expect(
+      main.queryByRole("tab", { name: "Overview" }),
+    ).not.toBeInTheDocument();
     expect(main.getByText(CONVERSATION_USER_PROMPT)).toBeInTheDocument();
 
     await user.click(
@@ -575,15 +539,14 @@ describe("Agent workspace header and tabs", () => {
     );
 
     expect(consoleBar.getByText("Policy: warehouse_scope")).toBeInTheDocument();
-    expect(main.getByRole("tab", { name: "Overview" })).toHaveAttribute(
-      "aria-selected",
-      "true",
-    );
+    expect(
+      main.queryByRole("tab", { name: "Overview" }),
+    ).not.toBeInTheDocument();
     expect(main.getByText(CONVERSATION_USER_PROMPT)).toBeInTheDocument();
     expect(main.queryByTestId("main-guardrails-panel")).not.toBeInTheDocument();
   });
 
-  it("main Guardrails tab renders through MainGuardrailsPanel independently of TraceGuardrailsView", async () => {
+  it("bottom Guardrails console content stays separate from MainPanel conversation", async () => {
     const user = userEvent.setup();
     render(<SynchronizedWorkspaceHarness />);
 
@@ -592,16 +555,11 @@ describe("Agent workspace header and tabs", () => {
     const main = within(mainPanel);
     const consoleBar = within(traceConsoleBar);
 
-    await user.click(main.getByRole("tab", { name: "Guardrails" }));
-
-    const mainGuardrailsPanel = main.getByTestId("main-guardrails-panel");
-    expect(mainGuardrailsPanel).toBeInTheDocument();
     expect(
-      within(mainGuardrailsPanel).getByText("Prompt security center"),
-    ).toBeInTheDocument();
-    expect(
-      within(mainGuardrailsPanel).getByText("Prompt injection scan"),
-    ).toBeInTheDocument();
+      main.queryByRole("tab", { name: "Guardrails" }),
+    ).not.toBeInTheDocument();
+    expect(main.getByText(CONVERSATION_USER_PROMPT)).toBeInTheDocument();
+    expect(main.queryByTestId("main-guardrails-panel")).not.toBeInTheDocument();
     expect(
       consoleBar.queryByTestId("trace-guardrails-loading"),
     ).not.toBeInTheDocument();
@@ -613,11 +571,11 @@ describe("Agent workspace header and tabs", () => {
       consoleBar.getByRole("button", { name: "Open Guardrails tab" }),
     );
 
-    expect(main.getByRole("tab", { name: "Guardrails" })).toHaveAttribute(
-      "aria-selected",
-      "true",
-    );
-    expect(main.getByTestId("main-guardrails-panel")).toBeInTheDocument();
+    expect(
+      main.queryByRole("tab", { name: "Guardrails" }),
+    ).not.toBeInTheDocument();
+    expect(main.getByText(CONVERSATION_USER_PROMPT)).toBeInTheDocument();
+    expect(main.queryByTestId("main-guardrails-panel")).not.toBeInTheDocument();
     expect(consoleBar.getByText("Policy: warehouse_scope")).toBeInTheDocument();
   });
 
@@ -741,7 +699,7 @@ describe("Agent workspace header and tabs", () => {
     expect(
       screen.queryByRole("heading", { name: MOCK_AGENT_WORKSPACE_RUN.title }),
     ).not.toBeInTheDocument();
-    for (const tabLabel of Object.values(WORKSPACE_TAB_LABELS)) {
+    for (const tabLabel of WORKSPACE_TAB_NAMES) {
       expect(
         screen.queryByRole("tab", { name: tabLabel }),
       ).not.toBeInTheDocument();
