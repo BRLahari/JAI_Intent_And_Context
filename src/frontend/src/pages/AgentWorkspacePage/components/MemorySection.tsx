@@ -11,6 +11,8 @@ import {
   InspectorSectionSkeleton,
 } from "./InspectorSectionState";
 
+const DEFAULT_MEMORY_ROLLBACK_REASON = "User requested rollback from inspector";
+
 function scopeStyle(
   scope: NormalizedMemoryLedgerRow["scope"],
   theme: WorkspaceTheme,
@@ -49,7 +51,7 @@ export function MemorySection({
     isExporting?: boolean;
     error?: Error | string | null;
   };
-  onRollbackMemoryRow?: (rowId: string) => void;
+  onRollbackMemoryRow?: (rowId: string, reason: string) => void;
   onExportMemoryLedger?: () => void;
   sessionState?: InspectorSessionState;
 }) {
@@ -177,7 +179,12 @@ export function MemorySection({
                         color: theme.textSecondary,
                       }}
                       disabled={actionState?.isRollingBack === true}
-                      onClick={() => onRollbackMemoryRow(item.id)}
+                      onClick={() =>
+                        onRollbackMemoryRow(
+                          item.id,
+                          DEFAULT_MEMORY_ROLLBACK_REASON,
+                        )
+                      }
                     >
                       {actionState?.isRollingBack
                         ? "Rolling back…"
@@ -244,11 +251,7 @@ export function MemorySection({
               !onExportMemoryLedger || actionState?.isExporting === true
             }
             onClick={onExportMemoryLedger}
-            title={
-              onExportMemoryLedger
-                ? "Export memory ledger"
-                : "Memory export actions are not available in this step."
-            }
+            title={onExportMemoryLedger ? "Export memory ledger" : undefined}
           >
             {actionState?.isExporting ? "Exporting…" : "Export ledger"}
           </button>

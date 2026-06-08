@@ -85,15 +85,94 @@ describe("MemorySection", () => {
     expect(screen.queryByText("raw-secret-token")).not.toBeInTheDocument();
   });
 
-  it("shows a visible rollback affordance for rollbackAllowed rows", () => {
+  it("renders an enabled rollback button for rollbackAllowed rows", () => {
     const onRollbackMemoryRow = jest.fn();
     renderMemoryResponse(buildMemoryResponse(), { onRollbackMemoryRow });
 
     const rollbackButton = screen.getByRole("button", { name: "Rollback" });
-    expect(rollbackButton).toBeVisible();
 
-    fireEvent.click(rollbackButton);
-    expect(onRollbackMemoryRow).toHaveBeenCalledWith("memory-row-redacted");
+    expect(rollbackButton).toBeVisible();
+    expect(rollbackButton).toBeEnabled();
+  });
+
+  it("hides rollback buttons for rows where rollbackAllowed is false", () => {
+    const onRollbackMemoryRow = jest.fn();
+    const response = buildMemoryResponse({
+      items: buildMemoryResponse().items.map((item) => ({
+        ...item,
+        rollbackAllowed: false,
+      })),
+    });
+
+    renderMemoryResponse(response, { onRollbackMemoryRow });
+
+    expect(
+      screen.queryByRole("button", { name: "Rollback" }),
+    ).not.toBeInTheDocument();
+    expect(screen.getByText("tenant-visible-value")).toBeInTheDocument();
+  });
+
+  it("calls rollback handler with the row id and a non-empty reason", () => {
+    const onRollbackMemoryRow = jest.fn();
+    renderMemoryResponse(buildMemoryResponse(), { onRollbackMemoryRow });
+
+    fireEvent.click(screen.getByRole("button", { name: "Rollback" }));
+
+    expect(onRollbackMemoryRow).toHaveBeenCalledTimes(1);
+    expect(onRollbackMemoryRow).toHaveBeenCalledWith(
+      "memory-row-redacted",
+      expect.any(String),
+    );
+    expect(onRollbackMemoryRow.mock.calls[0][1]).toEqual(expect.any(String));
+    expect(onRollbackMemoryRow.mock.calls[0][1].trim()).not.toHaveLength(0);
+  });
+
+  it("disables rollback buttons while rollback is in-flight", () => {
+    const onRollbackMemoryRow = jest.fn();
+    renderMemoryResponse(buildMemoryResponse(), {
+      actionState: { isRollingBack: true },
+      onRollbackMemoryRow,
+    });
+
+    expect(
+      screen.getByRole("button", { name: "Rolling back…" }),
+    ).toBeDisabled();
+  });
+
+  it("calls the export handler when the export button is clicked", () => {
+    const onExportMemoryLedger = jest.fn();
+    renderMemoryResponse(buildMemoryResponse(), { onExportMemoryLedger });
+
+    const exportButton = screen.getByRole("button", {
+      name: "Export ledger",
+    });
+    expect(exportButton).toBeEnabled();
+
+    fireEvent.click(exportButton);
+
+    expect(onExportMemoryLedger).toHaveBeenCalledTimes(1);
+  });
+
+  it("disables the export button while export is in-flight", () => {
+    const onExportMemoryLedger = jest.fn();
+    renderMemoryResponse(buildMemoryResponse(), {
+      actionState: { isExporting: true },
+      onExportMemoryLedger,
+    });
+
+    expect(screen.getByRole("button", { name: "Exporting…" })).toBeDisabled();
+  });
+
+  it("renders an action error while keeping the memory ledger visible", () => {
+    renderMemoryResponse(buildMemoryResponse(), {
+      actionState: { error: new Error("Unable to rollback memory row.") },
+    });
+
+    expect(
+      screen.getByText("Unable to rollback memory row."),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Memory ledger")).toBeInTheDocument();
+    expect(screen.getByText("[REDACTED TOKEN]")).toBeInTheDocument();
   });
 
   it("derives the safety summary from writes, redaction, rollback, and scopes", () => {

@@ -34,7 +34,7 @@ type RunInspectorActions = {
     onDeny?: (approvalId: string) => void;
   };
   memory?: {
-    onRollback?: (itemId: string) => void;
+    onRollback?: (itemId: string, reason: string) => void;
     onExport?: () => void;
   };
   export?: {
