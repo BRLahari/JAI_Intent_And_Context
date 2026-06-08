@@ -520,6 +520,23 @@ describe("Agent workspace header and tabs", () => {
     expect(
       screen.queryByText(INSPECTOR_CONTENT_BY_TAB.evidence),
     ).not.toBeInTheDocument();
+
+    rerender(
+      <RunInspectorPanel
+        activeTab="memory"
+        onTabChange={jest.fn()}
+        run={MOCK_AGENT_WORKSPACE_RUN}
+        sessionState="local-shell"
+        sections={buildInspectorSections()}
+        tabDots={{}}
+        theme={workspaceDarkTheme}
+      />,
+    );
+
+    expect(
+      screen.getByText("Run data will appear after first execution."),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Memory ledger")).not.toBeInTheDocument();
   });
 
   it("keeps inspector tabs while MainPanel has no center tab controls", async () => {

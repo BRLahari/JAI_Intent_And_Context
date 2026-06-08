@@ -121,6 +121,7 @@ export function RunInspectorPanel({
           actionState={actionState?.memory}
           onRollbackMemoryRow={actions?.memory?.onRollback}
           onExportMemoryLedger={actions?.memory?.onExport}
+          sessionState={sessionState}
         />
       );
     }
