@@ -27,6 +27,8 @@ let mockIsSendingWorkspaceRunMessage = false;
 let mockIsCancelingWorkspaceRun = false;
 const mockBranchWorkspaceRun = jest.fn();
 const mockExportWorkspaceRun = jest.fn();
+const mockRollbackWorkspaceRunMemory = jest.fn();
+const mockExportWorkspaceRunMemory = jest.fn();
 const mockPatchWorkspaceRun = jest.fn();
 const mockRenameSharedWorkspaceSession = jest.fn();
 const mockDeleteSharedWorkspaceSession = jest.fn();
@@ -79,6 +81,7 @@ const mockQueryClient = {
 };
 
 const mockGetInputsAndOutputs = jest.fn();
+let capturedAnchorDownloads: string[] = [];
 
 type MockEventSourceListener = (event: MessageEvent) => void;
 
@@ -270,6 +273,14 @@ jest.mock("@/controllers/API/queries/workspace", () => ({
   }),
   useGetWorkspaceRunExport: () => ({
     mutateAsync: mockExportWorkspaceRun,
+    isPending: false,
+  }),
+  usePostWorkspaceRunMemoryRollback: () => ({
+    mutateAsync: mockRollbackWorkspaceRunMemory,
+    isPending: false,
+  }),
+  useGetWorkspaceRunMemoryExport: () => ({
+    mutateAsync: mockExportWorkspaceRunMemory,
     isPending: false,
   }),
   usePatchWorkspaceRun: () => ({
@@ -789,6 +800,8 @@ const clearWorkspaceStreamRefetchMocks = () => {
   mockRefetchWorkspaceRunTrace.mockClear();
   mockRefetchWorkspaceRunTraceSummary.mockClear();
   mockRefetchWorkspaceRunOps.mockClear();
+  mockRefetchWorkspaceRunMemory.mockClear();
+  mockRefetchWorkspaceRunEvents.mockClear();
 };
 
 describe("AgentWorkspacePage", () => {
@@ -801,6 +814,7 @@ describe("AgentWorkspacePage", () => {
     mockIsSendingWorkspaceRunMessage = false;
     mockIsCancelingWorkspaceRun = false;
     mockRouteParams = { id: "flow-1" };
+    capturedAnchorDownloads = [];
     mockGetCookie.mockReturnValue("existing-client-id");
     mockGetFlow.mockResolvedValue(publicFlow);
     mockUseGetWorkspaceEvidenceScopes.mockReturnValue({
@@ -861,6 +875,16 @@ describe("AgentWorkspacePage", () => {
     );
     mockExportWorkspaceRun.mockResolvedValue({
       data: JSON.stringify({ id: "run-created-1" }),
+      headers: {},
+    });
+    mockRollbackWorkspaceRunMemory.mockResolvedValue({
+      id: "memory-row-api",
+      rolledBack: true,
+    });
+    mockExportWorkspaceRunMemory.mockResolvedValue({
+      data: new Blob([JSON.stringify({ items: [] })], {
+        type: "application/json",
+      }),
       headers: {},
     });
     mockPatchWorkspaceRun.mockResolvedValue(buildWorkspaceRunDetail());
@@ -3060,6 +3084,152 @@ describe("AgentWorkspacePage", () => {
     });
   });
 
+  it("rolls back a memory row and refreshes memory, detail, and mounted events", async () => {
+    render(<AgentWorkspacePage />);
+
+    await bindDefaultSessionToWorkspaceRun();
+    const inspectorPanel = getInspectorPanel();
+    openRawTraceConsoleTab();
+    fireEvent.click(
+      within(inspectorPanel).getByRole("tab", { name: "Memory" }),
+    );
+
+    await screen.findByText("memory api value");
+    mockQueryClient.invalidateQueries.mockClear();
+    mockRefetchWorkspaceRunMemory.mockClear();
+    mockRefetchWorkspaceRunDetail.mockClear();
+    mockRefetchWorkspaceRunEvents.mockClear();
+
+    fireEvent.click(screen.getByRole("button", { name: "Rollback" }));
+
+    await waitFor(() => {
+      expect(mockRollbackWorkspaceRunMemory).toHaveBeenCalledWith({
+        runId: "run-created-1",
+        memoryEntryId: "memory-row-api",
+        reason: "User requested rollback from inspector",
+      });
+    });
+    expect(mockQueryClient.invalidateQueries).toHaveBeenCalledWith({
+      queryKey: ["useGetWorkspaceRunMemory", "run-created-1"],
+    });
+    expect(mockQueryClient.invalidateQueries).toHaveBeenCalledWith({
+      queryKey: ["useGetWorkspaceRunDetail", "run-created-1"],
+    });
+    expect(mockQueryClient.invalidateQueries).toHaveBeenCalledWith({
+      queryKey: ["useGetWorkspaceRunEvents", "run-created-1"],
+    });
+    expect(mockRefetchWorkspaceRunMemory).toHaveBeenCalled();
+    expect(mockRefetchWorkspaceRunDetail).toHaveBeenCalled();
+    expect(mockRefetchWorkspaceRunEvents).toHaveBeenCalled();
+  });
+
+  it("keeps the memory ledger visible and renders a section action error when rollback fails", async () => {
+    mockRollbackWorkspaceRunMemory.mockRejectedValueOnce(
+      new Error("Rollback denied by policy"),
+    );
+
+    render(<AgentWorkspacePage />);
+
+    await bindDefaultSessionToWorkspaceRun();
+    const inspectorPanel = getInspectorPanel();
+    fireEvent.click(
+      within(inspectorPanel).getByRole("tab", { name: "Memory" }),
+    );
+
+    await screen.findByText("memory api value");
+    fireEvent.click(screen.getByRole("button", { name: "Rollback" }));
+
+    expect(
+      await screen.findByText("Rollback denied by policy"),
+    ).toBeInTheDocument();
+    expect(screen.getByText("memory api value")).toBeInTheDocument();
+    expect(mockSetErrorData).not.toHaveBeenCalledWith(
+      expect.objectContaining({ title: expect.stringContaining("memory") }),
+    );
+  });
+
+  it("exports the selected memory ledger as workspace-run-{runId}-memory.json", async () => {
+    if (!("createObjectURL" in URL)) {
+      Object.defineProperty(URL, "createObjectURL", {
+        configurable: true,
+        value: jest.fn(),
+      });
+    }
+    if (!("revokeObjectURL" in URL)) {
+      Object.defineProperty(URL, "revokeObjectURL", {
+        configurable: true,
+        value: jest.fn(),
+      });
+    }
+    const createObjectURL = jest
+      .spyOn(URL, "createObjectURL")
+      .mockReturnValue("blob:workspace-run-memory-export");
+    const revokeObjectURL = jest
+      .spyOn(URL, "revokeObjectURL")
+      .mockImplementation(() => undefined);
+    const clickAnchor = jest
+      .spyOn(HTMLAnchorElement.prototype, "click")
+      .mockImplementation(function (this: HTMLAnchorElement) {
+        capturedAnchorDownloads.push(this.download);
+      });
+
+    try {
+      render(<AgentWorkspacePage />);
+
+      await bindDefaultSessionToWorkspaceRun();
+      const inspectorPanel = getInspectorPanel();
+      fireEvent.click(
+        within(inspectorPanel).getByRole("tab", { name: "Memory" }),
+      );
+
+      await screen.findByText("memory api value");
+      fireEvent.click(screen.getByRole("button", { name: "Export ledger" }));
+
+      await waitFor(() => {
+        expect(mockExportWorkspaceRunMemory).toHaveBeenCalledWith({
+          runId: "run-created-1",
+          format: "json",
+        });
+      });
+      expect(mockExportWorkspaceRun).not.toHaveBeenCalled();
+      expect(createObjectURL).toHaveBeenCalledWith(expect.any(Blob));
+      expect(clickAnchor).toHaveBeenCalled();
+      expect(revokeObjectURL).toHaveBeenCalledWith(
+        "blob:workspace-run-memory-export",
+      );
+      expect(capturedAnchorDownloads).toContain(
+        "workspace-run-run-created-1-memory.json",
+      );
+    } finally {
+      createObjectURL.mockRestore();
+      revokeObjectURL.mockRestore();
+      clickAnchor.mockRestore();
+    }
+  });
+
+  it("renders a section action error when memory export fails", async () => {
+    mockExportWorkspaceRunMemory.mockRejectedValueOnce(
+      new Error("Memory export unavailable"),
+    );
+
+    render(<AgentWorkspacePage />);
+
+    await bindDefaultSessionToWorkspaceRun();
+    const inspectorPanel = getInspectorPanel();
+    fireEvent.click(
+      within(inspectorPanel).getByRole("tab", { name: "Memory" }),
+    );
+
+    await screen.findByText("memory api value");
+    fireEvent.click(screen.getByRole("button", { name: "Export ledger" }));
+
+    expect(
+      await screen.findByText("Memory export unavailable"),
+    ).toBeInTheDocument();
+    expect(screen.getByText("memory api value")).toBeInTheDocument();
+    expect(mockExportWorkspaceRun).not.toHaveBeenCalled();
+  });
+
   it("disables console-specific trace, events, guardrails, and ops queries when the console is collapsed", async () => {
     render(<AgentWorkspacePage />);
 
@@ -4121,7 +4291,9 @@ describe("AgentWorkspacePage", () => {
       .mockImplementation(() => undefined);
     const clickAnchor = jest
       .spyOn(HTMLAnchorElement.prototype, "click")
-      .mockImplementation(() => undefined);
+      .mockImplementation(function (this: HTMLAnchorElement) {
+        capturedAnchorDownloads.push(this.download);
+      });
     mockExportWorkspaceRun.mockResolvedValueOnce({
       data: JSON.stringify({ id: "run-created-1" }),
       headers: {

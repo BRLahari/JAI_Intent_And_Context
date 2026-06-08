@@ -8,6 +8,8 @@ import type {
 
 export type InspectorActionState = {
   memory?: {
+    isRollingBack?: boolean;
+    isExporting?: boolean;
     error?: Error | string | null;
   };
   trace?: {
