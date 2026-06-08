@@ -43,7 +43,7 @@ Owner/private backend workspace routes exist and continue to use real owned flow
 - Clicking **New run** creates a local Agent Workspace session shell in the sidebar immediately.
 - The local shell is prompt-ready and intentionally has a stable `sessionId` but no `runId` while the user is composing.
 - A persisted `workspace_run` is created and bound to that local session later, on first execution or first message, only after the shared session list proves shared persistence is available for the current visitor. The `runId` is optional until that first prompt promotion succeeds.
-- First-message promotion in the current page sends the selected local `sessionId` and the initial prompt to `POST /api/v1/workspace/shared/flows/{source_flow_id}/runs`, then updates the same sidebar item with the returned `runId` and status while preserving the sidebar `sessionId`. Promotion changes `isLocalShell` from `true` to `false` and attaches `runId`/status. Owner/private flows have a backend route at `POST /api/v1/workspace/flows/{flow_id}/runs`, but that route is not used by `AgentWorkspacePage` today.
+- First-message promotion in the current page sends only the selected local `sessionId`, session `title`, and abort `signal` to `POST /api/v1/workspace/shared/flows/{source_flow_id}/runs`, then updates the same sidebar item with the returned `runId` and status while preserving the sidebar `sessionId`. Promotion changes `isLocalShell` from `true` to `false` and attaches `runId`/status. The first prompt text is then sent exactly once to `POST /api/v1/workspace/runs/{run_id}/messages/stream`; create-run intentionally does not receive `initialMessage`, `files`, `evidenceScopeId`, or `agentName` so the streaming endpoint remains the single owner of first-prompt persistence and assistant execution. Owner/private flows have a backend route at `POST /api/v1/workspace/flows/{flow_id}/runs`, but that route is not used by `AgentWorkspacePage` today.
 - If the shared session list returns the identity gate (`401`/`403` for anonymous or `AUTO_LOGIN` fallback), the page marks shared persistence unavailable. First-message submission from a local shell does not call shared create-run, shows "Sign in required to persist Agent Workspace runs.", keeps the local shell selected with no `runId`, and leaves the prompt retryable.
 - If promotion fails after shared persistence is available, the local shell stays selected with no `runId`, the prompt remains retryable, and the UI shows an error without creating a replacement session.
 - This keeps sidebar navigation responsive while preserving a stable session id once backend schema support is available.
@@ -339,9 +339,9 @@ First prompt promotion is different because no `runId` exists yet. The page prom
 
 - `sessionId`;
 - `title`;
-- `initialMessage`.
+- `signal`.
 
-`evidenceScopeId` and `agentName` are not sent with create-run until backend schema support is added. `files` are also not sent with create-run today, because attachments require an existing `runId`.
+The create-run request intentionally omits `initialMessage`, `files`, `evidenceScopeId`, and `agentName`. After create-run returns the persisted `runId`, the page sends the original prompt once through `POST /api/v1/workspace/runs/{runId}/messages/stream` with the normal structured message body. This prevents duplicate user-message persistence: create-run can bind the local shell to a backend run, while the streaming endpoint owns prompt persistence, token deltas, assistant message completion, and post-stream message-list invalidation.
 
 #### Attach behavior
 
@@ -551,8 +551,9 @@ This section reflects the final validation commands actually run on 2026-06-07 f
 - `cd src/frontend && npm run type-check` — failed, exit status `2`; representative repository-wide TypeScript diagnostics included `src/CustomNodes/GenericNode/__tests__/restore-dismissed-node.test.tsx:292:15 TS2739`, `src/CustomNodes/GenericNode/components/NodeDialogComponent/index.tsx:256:16 TS2739`, `src/CustomNodes/GenericNode/components/NodeInputField/index.tsx:190:12 TS2741`, `src/CustomNodes/GenericNode/components/outputModal/index.tsx:35:27 TS2339`, and `src/components/core/dropdownComponent/__tests__/dropdownValueReset.test.tsx:140:8 TS2739`. The changed scope's targeted tests passed.
 
 ### Known limitations
-- UI still uses `MOCK_AGENT_WORKSPACE_RUN` for workspace run payloads.
+- UI still uses `MOCK_AGENT_WORKSPACE_RUN` only as fallback/demo data in compatibility paths; selected persisted runs load messages and conversation stream state from `/api/v1/workspace/runs/{runId}/messages` and `/api/v1/workspace/runs/{runId}/messages/stream`.
 - Backend run messages, attachments, and SSE stream routes are implemented under `/api/v1/workspace`.
+- Conversation streaming executes through the existing playground/build pipeline and adapter boundary. Token deltas are transient client-only partial messages until a complete persisted assistant `WorkspaceRunMessageRead` arrives and the message list refetch confirms the transcript.
 - Result visualization card remains mock/static until backend result APIs are connected.
 - This pass validates layout behavior via unit/integration tests; viewport matrix smoke and full e2e require dedicated Playwright coverage for this page route.
 
