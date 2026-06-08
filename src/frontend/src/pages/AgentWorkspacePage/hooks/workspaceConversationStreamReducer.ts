@@ -161,9 +161,53 @@ const getCompleteMessage = (
   };
 };
 
-const getDelta = (payload: Record<string, unknown>) =>
-  asString(payload.delta ?? payload.chunk ?? payload.token ?? payload.text) ??
-  "";
+const DELTA_KEYS = ["delta", "chunk", "token", "text"] as const;
+
+const isStructuredJsonString = (value: string) => {
+  const trimmedValue = value.trim();
+
+  return (
+    trimmedValue.startsWith("{") &&
+    /"(?:event|data|payload)"\s*:/.test(trimmedValue)
+  );
+};
+
+const getDelta = (payload: Record<string, unknown>) => {
+  for (const key of DELTA_KEYS) {
+    const value = payload[key];
+
+    if (typeof value !== "string") {
+      continue;
+    }
+
+    if (!value.trim()) {
+      return "";
+    }
+
+    if (isStructuredJsonString(value)) {
+      return undefined;
+    }
+
+    return value;
+  }
+
+  return undefined;
+};
+
+const normalizeRole = (message: WorkspaceRunMessageRead) => {
+  const role = (message.actor ?? message.sender).trim().toLowerCase();
+
+  return role === "human" ? "user" : role;
+};
+
+const isSameUserPromptMessage = (
+  a: WorkspaceRunMessageRead,
+  b: WorkspaceRunMessageRead,
+) =>
+  normalizeRole(a) === "user" &&
+  normalizeRole(b) === "user" &&
+  a.sessionId === b.sessionId &&
+  a.text.trim() === b.text.trim();
 
 const getMessageId = (payload: Record<string, unknown>, runId?: string) =>
   asString(payload.messageId ?? payload.message_id ?? payload.id) ??
@@ -259,6 +303,18 @@ const applyCreatedMessage = (
     return currentMessages;
   }
 
+  const hasMessageWithSameId = currentMessages.items.some(
+    (item) => item.id === message.id,
+  );
+
+  if (
+    !hasMessageWithSameId &&
+    normalizeRole(message) === "user" &&
+    currentMessages.items.some((item) => isSameUserPromptMessage(item, message))
+  ) {
+    return currentMessages;
+  }
+
   return {
     ...currentMessages,
     items: upsertMessageById(currentMessages.items, message),
@@ -270,13 +326,18 @@ const applyDeltaMessage = (
   payload: Record<string, unknown>,
   runId?: string,
 ) => {
+  const chunk = getDelta(payload);
+
+  if (!chunk) {
+    return currentMessages;
+  }
+
   const messageId = getMessageId(payload, runId);
 
   if (!messageId) {
     return currentMessages;
   }
 
-  const chunk = getDelta(payload);
   const existingIndex = currentMessages.items.findIndex(
     (message) => message.id === messageId,
   );

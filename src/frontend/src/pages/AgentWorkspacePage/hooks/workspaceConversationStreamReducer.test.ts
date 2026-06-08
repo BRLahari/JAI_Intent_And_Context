@@ -67,13 +67,13 @@ describe("workspaceConversationStreamReducer", () => {
     ).toHaveLength(1);
   });
 
-  it("creates a client-only assistant partial from the first message.delta", () => {
+  it("appends string token chunks into one assistant partial bubble", () => {
     const reduction = reduceWorkspaceConversationStreamEvent(
       buildMessageList(),
       buildEvent("message.delta", {
         message_id: "assistant-message-1",
         session_id: "session-1",
-        delta: "Partial",
+        token: "Partial",
       }),
     );
 
@@ -105,7 +105,7 @@ describe("workspaceConversationStreamReducer", () => {
     });
   });
 
-  it("appends multiple message.delta chunks to one assistant partial message", () => {
+  it("appends multiple message.delta chunks to the same assistant partial message", () => {
     const firstReduction = reduceWorkspaceConversationStreamEvent(
       buildMessageList(),
       buildEvent("message.delta", {
@@ -131,6 +131,57 @@ describe("workspaceConversationStreamReducer", () => {
       streaming: true,
       clientOnly: true,
     });
+  });
+
+  it("does not create a partial assistant message for empty deltas", () => {
+    const currentMessages = buildMessageList();
+
+    const reduction = reduceWorkspaceConversationStreamEvent(
+      currentMessages,
+      buildEvent("message.delta", {
+        message_id: "assistant-message-1",
+        session_id: "session-1",
+        delta: "   ",
+      }),
+    );
+
+    expect(reduction.messages).toBe(currentMessages);
+    expect(reduction.messages?.items).toHaveLength(0);
+  });
+
+  it.each([{ delta: { text: "object text" } }, { delta: ["array text"] }])(
+    "does not render dict/list payloads as object text",
+    (payload) => {
+      const currentMessages = buildMessageList();
+
+      const reduction = reduceWorkspaceConversationStreamEvent(
+        currentMessages,
+        buildEvent("message.delta", {
+          message_id: "assistant-message-1",
+          session_id: "session-1",
+          ...payload,
+        }),
+      );
+
+      expect(reduction.messages).toBe(currentMessages);
+      expect(reduction.messages?.items).toHaveLength(0);
+    },
+  );
+
+  it("ignores JSON-looking structured strings in message.delta payloads", () => {
+    const currentMessages = buildMessageList();
+
+    const reduction = reduceWorkspaceConversationStreamEvent(
+      currentMessages,
+      buildEvent("message.delta", {
+        message_id: "assistant-message-1",
+        session_id: "session-1",
+        delta: '{"event":"message.delta","data":{"delta":"object text"}}',
+      }),
+    );
+
+    expect(reduction.messages).toBe(currentMessages);
+    expect(reduction.messages?.items).toHaveLength(0);
   });
 
   it("replaces a client-only partial message with the completed backend message", () => {
@@ -161,6 +212,55 @@ describe("workspaceConversationStreamReducer", () => {
     expect(completedReduction.messages?.items[0]).not.toHaveProperty(
       "clientOnly",
     );
+  });
+
+  it("does not append duplicate user prompts by same normalized role, session, and text", () => {
+    const currentMessages = buildMessageList([
+      buildMessage({
+        id: "user-message-1",
+        actor: "user",
+        sender: "User",
+        senderName: "User",
+        text: "Run the report",
+      }),
+    ]);
+    const duplicatePrompt = buildMessage({
+      id: "user-message-2",
+      actor: "human",
+      sender: "Human",
+      senderName: "Human",
+      text: "  Run the report  ",
+    });
+
+    const reduction = reduceWorkspaceConversationStreamEvent(
+      currentMessages,
+      buildEvent("message.created", { message: duplicatePrompt }),
+    );
+
+    expect(reduction.messages).toBe(currentMessages);
+    expect(reduction.messages?.items).toHaveLength(1);
+    expect(reduction.messages?.items[0]?.id).toBe("user-message-1");
+  });
+
+  it("keeps identical assistant replies when they have different message ids", () => {
+    const currentMessages = buildMessageList([
+      buildMessage({ id: "assistant-message-1", text: "Same reply" }),
+    ]);
+    const secondAssistantReply = buildMessage({
+      id: "assistant-message-2",
+      text: "Same reply",
+    });
+
+    const reduction = reduceWorkspaceConversationStreamEvent(
+      currentMessages,
+      buildEvent("message.created", { message: secondAssistantReply }),
+    );
+
+    expect(reduction.messages?.items).toHaveLength(2);
+    expect(reduction.messages?.items.map((message) => message.id)).toEqual([
+      "assistant-message-1",
+      "assistant-message-2",
+    ]);
   });
 
   it("creates one deduplicated error message for workspace.error events", () => {
