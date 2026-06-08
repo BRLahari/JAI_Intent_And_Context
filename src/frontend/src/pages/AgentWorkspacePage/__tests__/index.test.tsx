@@ -18,6 +18,9 @@ const mockGetFlow = jest.fn();
 const mockCreateOwnerPrivateWorkspaceRun = jest.fn();
 const mockCreateSharedWorkspaceRun = jest.fn();
 const mockSendWorkspaceRunMessage = jest.fn();
+const mockStreamWorkspaceRunMessage = jest.fn((payload) =>
+  mockSendWorkspaceRunMessage(payload),
+);
 const mockCancelWorkspaceRun = jest.fn();
 let mockIsCreatingSharedWorkspaceRun = false;
 let mockIsSendingWorkspaceRunMessage = false;
@@ -254,7 +257,7 @@ jest.mock("@/controllers/API/queries/workspace", () => ({
     isPending: false,
   }),
   usePostWorkspaceRunMessageStream: () => ({
-    mutateAsync: mockSendWorkspaceRunMessage,
+    mutateAsync: mockStreamWorkspaceRunMessage,
     isPending: mockIsSendingWorkspaceRunMessage,
   }),
   usePostWorkspaceRunCancel: () => ({
@@ -1477,6 +1480,224 @@ describe("AgentWorkspacePage", () => {
     expect(
       await screen.findByText("Streamed assistant answer"),
     ).toBeInTheDocument();
+  });
+
+  it("streams persisted-run submits through the streaming endpoint and completes without duplicate user messages", async () => {
+    mockUseGetWorkspaceEvidenceScopes.mockReturnValue({
+      data: { items: [] },
+      isLoading: false,
+    });
+    mockUseGetWorkspaceRunDetail.mockImplementation(
+      (params: { runId?: string }, options?: { enabled?: boolean }) => ({
+        data:
+          params.runId === "run-persisted-1" && options?.enabled !== false
+            ? buildWorkspaceRunDetail({
+                id: "run-persisted-1",
+                agentName: "Revenue agent",
+                status: "RUNNING",
+                display: { statusText: "RUNNING" },
+              })
+            : undefined,
+        isLoading: false,
+        refetch: mockRefetchWorkspaceRunDetail,
+      }),
+    );
+    mockGetSharedWorkspaceSessions.mockResolvedValue({
+      data: {
+        items: [
+          buildSharedSession("persisted-1", "Persisted shared session", {
+            runId: "run-persisted-1",
+            isLocalShell: false,
+            agentName: "Revenue agent",
+            status: "RUNNING",
+          }),
+        ],
+        nextCursor: null,
+      },
+    });
+    let messageQueryData = {
+      items: [] as WorkspaceRunMessageRead[],
+      nextCursor: null,
+    };
+    const finishStream = createDeferred<void>();
+
+    mockUseGetWorkspaceRunMessages.mockImplementation(
+      (params: { runId?: string }, options?: { enabled?: boolean }) => ({
+        data:
+          params.runId === "run-persisted-1" && options?.enabled !== false
+            ? messageQueryData
+            : undefined,
+        isLoading: false,
+        error: null,
+        refetch: mockRefetchWorkspaceRunMessages,
+      }),
+    );
+    mockQueryClient.setQueriesData.mockImplementation((_filters, updater) => {
+      messageQueryData = updater(messageQueryData) ?? messageQueryData;
+    });
+    mockSendWorkspaceRunMessage.mockImplementationOnce(async (payload) => {
+      payload.onEvent?.({
+        type: "message.created",
+        data: JSON.stringify({
+          type: "message.created",
+          runId: "run-persisted-1",
+          payload: {
+            message: buildWorkspaceRunMessage({
+              id: "persisted-user-message-1",
+              sessionId: "run-persisted-1",
+              text: "Stream persisted prompt",
+              actor: "user",
+              sender: "User",
+              senderName: "User",
+            }),
+          },
+        }),
+      });
+      payload.onEvent?.({
+        type: "message.created",
+        data: JSON.stringify({
+          type: "message.created",
+          runId: "run-persisted-1",
+          payload: {
+            message: buildWorkspaceRunMessage({
+              id: "persisted-user-message-1",
+              sessionId: "run-persisted-1",
+              text: "Stream persisted prompt",
+              actor: "user",
+              sender: "User",
+              senderName: "User",
+            }),
+          },
+        }),
+      });
+      payload.onEvent?.({
+        type: "message.delta",
+        data: JSON.stringify({
+          type: "message.delta",
+          runId: "run-persisted-1",
+          payload: {
+            messageId: "persisted-assistant-message-1",
+            sessionId: "run-persisted-1",
+            delta: "First",
+          },
+        }),
+      });
+      await finishStream.promise;
+      payload.onEvent?.({
+        type: "message.delta",
+        data: JSON.stringify({
+          type: "message.delta",
+          runId: "run-persisted-1",
+          payload: {
+            messageId: "persisted-assistant-message-1",
+            sessionId: "run-persisted-1",
+            delta: " second",
+          },
+        }),
+      });
+      payload.onEvent?.({
+        type: "message.completed",
+        data: JSON.stringify({
+          type: "message.completed",
+          runId: "run-persisted-1",
+          payload: {
+            message: buildWorkspaceRunMessage({
+              id: "persisted-assistant-message-1",
+              sessionId: "run-persisted-1",
+              text: "Completed assistant response",
+              actor: "assistant",
+              sender: "assistant",
+              senderName: "api_detail_agent",
+            }),
+          },
+        }),
+      });
+      return { runId: payload.runId };
+    });
+    mockStreamWorkspaceRunMessage.mockImplementationOnce(async (payload) => {
+      const response = await mockSendWorkspaceRunMessage(payload);
+      mockQueryClient.invalidateQueries({
+        queryKey: ["useGetWorkspaceRunMessages", payload.runId],
+      });
+      mockQueryClient.invalidateQueries({
+        queryKey: ["useGetWorkspaceRunDetail", payload.runId],
+      });
+      mockQueryClient.invalidateQueries({
+        queryKey: ["useGetWorkspaceRunTopBar", payload.runId],
+      });
+      mockQueryClient.invalidateQueries({
+        queryKey: ["useGetWorkspaceRunEvents", payload.runId],
+      });
+      await mockRefetchWorkspaceRunMessages();
+      await mockRefetchWorkspaceRunDetail();
+      await mockRefetchWorkspaceRunTopBar();
+      await mockRefetchWorkspaceRunEvents();
+      return response;
+    });
+
+    const view = render(<AgentWorkspacePage />);
+    fireEvent.click(await findSessionButton("Persisted shared session"));
+    await screen.findByTestId("workspace-run-detail");
+    const textarea = screen.getByRole("textbox", {
+      name: "Continue run prompt",
+    });
+    fireEvent.change(textarea, {
+      target: { value: "Stream persisted prompt" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /send/i }));
+
+    await waitFor(() => {
+      expect(mockStreamWorkspaceRunMessage).toHaveBeenCalledWith(
+        expect.objectContaining({
+          runId: "run-persisted-1",
+          text: "Stream persisted prompt",
+          onEvent: expect.any(Function),
+          signal: expect.any(AbortSignal),
+        }),
+      );
+    });
+    view.rerender(<AgentWorkspacePage />);
+
+    expect(
+      screen.getAllByText("Stream persisted prompt").length,
+    ).toBeGreaterThan(0);
+    expect(await screen.findByText("First")).toBeInTheDocument();
+    expect(
+      messageQueryData.items.filter(
+        (message) => message.id === "persisted-user-message-1",
+      ),
+    ).toHaveLength(1);
+
+    await act(async () => {
+      finishStream.resolve();
+    });
+    await waitFor(() => {
+      expect(mockRefetchWorkspaceRunMessages).toHaveBeenCalled();
+      expect(mockRefetchWorkspaceRunDetail).toHaveBeenCalled();
+      expect(mockRefetchWorkspaceRunTopBar).toHaveBeenCalled();
+      expect(mockRefetchWorkspaceRunEvents).toHaveBeenCalled();
+    });
+    view.rerender(<AgentWorkspacePage />);
+
+    expect(
+      await screen.findByText("Completed assistant response"),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("First second")).not.toBeInTheDocument();
+    expect(
+      messageQueryData.items.filter((message) => message.actor === "user"),
+    ).toHaveLength(1);
+    expect(mockQueryClient.invalidateQueries).toHaveBeenCalledWith({
+      queryKey: ["useGetWorkspaceRunMessages", "run-persisted-1"],
+    });
+    expect(mockQueryClient.invalidateQueries).toHaveBeenCalledWith({
+      queryKey: ["useGetWorkspaceRunDetail", "run-persisted-1"],
+    });
+    expect(mockQueryClient.invalidateQueries).toHaveBeenCalledWith({
+      queryKey: ["useGetWorkspaceRunTopBar", "run-persisted-1"],
+    });
+    expect(mockQueryClient.invalidateQueries).toHaveBeenCalledWith({
+      queryKey: ["useGetWorkspaceRunEvents", "run-persisted-1"],
+    });
   });
 
   it("keeps cached conversation messages visible when the messages request is canceled", async () => {

@@ -1,10 +1,13 @@
 from __future__ import annotations
 
+import asyncio
+import json
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from urllib.parse import urlencode
 from uuid import uuid4
 
+import langflow.services.workspace.service as workspace_service_module
 import pytest
 from fastapi import FastAPI, HTTPException, status
 from fastapi.responses import Response
@@ -27,6 +30,7 @@ from langflow.services.workspace.schemas import (
     WorkspaceApprovalRequestRead,
     WorkspaceRunDetail,
     WorkspaceRunListResponse,
+    WorkspaceRunMessageCreate,
     WorkspaceRunStatus,
     WorkspaceSessionListItem,
     WorkspaceStageStatus,
@@ -36,7 +40,7 @@ from lfx.services.deps import injectable_session_scope
 from sqlalchemy import event
 from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.pool import StaticPool
-from sqlmodel import SQLModel, select
+from sqlmodel import SQLModel, col, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 
@@ -1160,3 +1164,270 @@ def test_branch_workspace_run_rejects_unknown_client_context_fields(workspace_cl
     )
 
     assert response.status_code == 422
+
+
+def _parse_sse_envelope(chunk: dict[str, str]) -> dict:
+    data = chunk["data"]
+    return json.loads(data)
+
+
+async def _collect_stream_envelopes(stream) -> list[dict]:
+    return [_parse_sse_envelope(chunk) async for chunk in stream]
+
+
+def _patch_workspace_stream_queue_service(monkeypatch: pytest.MonkeyPatch) -> None:
+    class FakeQueueEventManager:
+        def on_end(self, data):
+            self.ended_with = data
+
+    class FakeQueueService:
+        def get_queue_data(self, _job_id):
+            return asyncio.Queue(), FakeQueueEventManager(), None, None
+
+    monkeypatch.setattr(workspace_service_module, "get_queue_service", lambda: FakeQueueService())
+
+
+async def test_stream_workspace_run_message_api_rejects_foreign_run(workspace_db: AsyncSession) -> None:
+    current_user = _workspace_user()
+    foreign_user = _workspace_user("foreign-stream-user")
+    foreign_flow = _workspace_flow(foreign_user)
+    await _persist_workspace_records(workspace_db, current_user, foreign_user, foreign_flow)
+    run = _workspace_run(
+        flow_id=foreign_flow.id,
+        created_by=foreign_user.id,
+        title="Foreign stream run",
+        status=WorkspaceRunStatus.RUNNING,
+        session_id="foreign-stream-session",
+        updated_at=datetime(2026, 1, 3, tzinfo=timezone.utc),
+    )
+    await _persist_workspace_records(workspace_db, run)
+
+    response = TestClient(_workspace_api_test_app(current_user=current_user, session=workspace_db)).post(
+        f"/api/v1/workspace/runs/{run.id}/messages/stream", json={"text": "hello"}
+    )
+
+    assert response.status_code == 404
+
+
+async def test_stream_workspace_run_message_persists_message_updates_status_and_completes(
+    workspace_db: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    current_user = _workspace_user()
+    flow = _workspace_flow(current_user)
+    await _persist_workspace_records(workspace_db, current_user, flow)
+    run = _workspace_run(
+        flow_id=flow.id,
+        created_by=current_user.id,
+        title="Streamed run",
+        status=WorkspaceRunStatus.PENDING,
+        session_id="stream-session",
+        updated_at=datetime(2026, 1, 3, tzinfo=timezone.utc),
+    )
+    await _persist_workspace_records(workspace_db, run)
+    started_builds: list[dict] = []
+    _patch_workspace_stream_queue_service(monkeypatch)
+
+    async def fake_start_workspace_flow_build(**kwargs):
+        started_builds.append(kwargs)
+        return "workspace-job-1"
+
+    async def fake_workspace_envelopes_from_build_queue(**_kwargs):
+        yield {
+            "event": "message.delta",
+            "run_id": str(run.id),
+            "timestamp": "2026-01-03T12:04:00Z",
+            "payload": {"delta": "ok"},
+        }
+
+    monkeypatch.setattr(workspace_service_module, "_start_workspace_flow_build", fake_start_workspace_flow_build)
+    monkeypatch.setattr(
+        WorkspaceRunService, "_workspace_envelopes_from_build_queue", fake_workspace_envelopes_from_build_queue
+    )
+
+    envelopes = await _collect_stream_envelopes(
+        WorkspaceRunService.stream_run_message(
+            session=workspace_db,
+            current_user=current_user,
+            run=run,
+            payload=WorkspaceRunMessageCreate(text="Persist me"),
+        )
+    )
+
+    persisted_messages = (
+        await workspace_db.exec(select(MessageTable).where(MessageTable.session_id == "stream-session"))
+    ).all()
+    persisted_events = (
+        await workspace_db.exec(
+            select(WorkspaceRunEvent).where(WorkspaceRunEvent.run_id == run.id).order_by(WorkspaceRunEvent.sequence)
+        )
+    ).all()
+    await workspace_db.refresh(run)
+
+    assert [envelope["event"] for envelope in envelopes] == [
+        "run.status.updated",
+        "message.created",
+        "message.delta",
+        "run.status.updated",
+    ]
+    assert run.status == WorkspaceRunStatus.COMPLETED
+    assert run.started_at is not None
+    assert run.completed_at is not None
+    assert len(persisted_messages) == 1
+    assert persisted_messages[0].text == "Persist me"
+    assert persisted_messages[0].flow_id == flow.id
+    assert persisted_events[0].event_type == "run.status.updated"
+    assert persisted_events[1].event_type == "message.created"
+    assert persisted_events[2].event_type == "run.status.updated"
+    assert started_builds[0]["flow_id"] == flow.id
+    assert started_builds[0]["source_flow_id"] is None
+
+
+async def test_stream_workspace_run_message_uses_public_virtual_flow_identity(
+    workspace_db: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    current_user = _workspace_user()
+    source_owner = _workspace_user("public-source-owner")
+    public_flow = _workspace_flow(source_owner, access_type=AccessTypeEnum.PUBLIC)
+    await _persist_workspace_records(workspace_db, current_user, source_owner, public_flow)
+    virtual_flow_id = compute_virtual_flow_id(current_user.id, public_flow.id)
+    run = _workspace_run(
+        flow_id=virtual_flow_id,
+        created_by=current_user.id,
+        title="Virtual shared run",
+        status=WorkspaceRunStatus.PENDING,
+        session_id="virtual-stream-session",
+        updated_at=datetime(2026, 1, 3, tzinfo=timezone.utc),
+        metadata_json={"source_flow_id": str(public_flow.id)},
+    )
+    await _persist_workspace_records(workspace_db, run)
+    started_builds: list[dict] = []
+    _patch_workspace_stream_queue_service(monkeypatch)
+
+    async def fake_start_workspace_flow_build(**kwargs):
+        started_builds.append(kwargs)
+        return "workspace-job-virtual"
+
+    async def fake_workspace_envelopes_from_build_queue(**_kwargs):
+        return
+        yield
+
+    monkeypatch.setattr(workspace_service_module, "_start_workspace_flow_build", fake_start_workspace_flow_build)
+    monkeypatch.setattr(
+        WorkspaceRunService, "_workspace_envelopes_from_build_queue", fake_workspace_envelopes_from_build_queue
+    )
+
+    await _collect_stream_envelopes(
+        WorkspaceRunService.stream_run_message(
+            session=workspace_db,
+            current_user=current_user,
+            run=run,
+            payload=WorkspaceRunMessageCreate(text="Shared prompt"),
+        )
+    )
+
+    persisted_message = (
+        await workspace_db.exec(select(MessageTable).where(MessageTable.session_id == "virtual-stream-session"))
+    ).one()
+    assert persisted_message.flow_id == virtual_flow_id
+    assert started_builds[0]["flow_id"] == virtual_flow_id
+    assert started_builds[0]["source_flow_id"] == public_flow.id
+
+
+async def test_stream_workspace_run_message_error_marks_run_failed(
+    workspace_db: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    current_user = _workspace_user()
+    flow = _workspace_flow(current_user)
+    await _persist_workspace_records(workspace_db, current_user, flow)
+    run = _workspace_run(
+        flow_id=flow.id,
+        created_by=current_user.id,
+        title="Error stream run",
+        status=WorkspaceRunStatus.PENDING,
+        session_id="error-stream-session",
+        updated_at=datetime(2026, 1, 3, tzinfo=timezone.utc),
+    )
+    await _persist_workspace_records(workspace_db, run)
+    _patch_workspace_stream_queue_service(monkeypatch)
+
+    async def fake_start_workspace_flow_build(**_kwargs):
+        return "workspace-job-error"
+
+    async def fake_workspace_envelopes_from_build_queue(**_kwargs):
+        message = "build exploded"
+        raise RuntimeError(message)
+        yield
+
+    monkeypatch.setattr(workspace_service_module, "_start_workspace_flow_build", fake_start_workspace_flow_build)
+    monkeypatch.setattr(
+        WorkspaceRunService, "_workspace_envelopes_from_build_queue", fake_workspace_envelopes_from_build_queue
+    )
+
+    envelopes = await _collect_stream_envelopes(
+        WorkspaceRunService.stream_run_message(
+            session=workspace_db,
+            current_user=current_user,
+            run=run,
+            payload=WorkspaceRunMessageCreate(text="Trigger error"),
+        )
+    )
+    await workspace_db.refresh(run)
+
+    assert run.status == WorkspaceRunStatus.FAILED
+    assert envelopes[-2]["event"] == "workspace.error"
+    assert envelopes[-2]["payload"]["error"] == "build exploded"
+    assert envelopes[-1]["event"] == "run.status.updated"
+    assert envelopes[-1]["payload"]["payload"]["status"] == "FAILED"
+
+
+async def test_stream_workspace_run_message_abort_marks_run_failed_and_reraises_cancelled(
+    workspace_db: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    current_user = _workspace_user()
+    flow = _workspace_flow(current_user)
+    await _persist_workspace_records(workspace_db, current_user, flow)
+    run = _workspace_run(
+        flow_id=flow.id,
+        created_by=current_user.id,
+        title="Abort stream run",
+        status=WorkspaceRunStatus.RUNNING,
+        session_id="abort-stream-session",
+        updated_at=datetime(2026, 1, 3, tzinfo=timezone.utc),
+    )
+    await _persist_workspace_records(workspace_db, run)
+    _patch_workspace_stream_queue_service(monkeypatch)
+
+    async def fake_start_workspace_flow_build(**_kwargs):
+        return "workspace-job-abort"
+
+    async def fake_workspace_envelopes_from_build_queue(**_kwargs):
+        raise asyncio.CancelledError
+        yield
+
+    monkeypatch.setattr(workspace_service_module, "_start_workspace_flow_build", fake_start_workspace_flow_build)
+    monkeypatch.setattr(
+        WorkspaceRunService, "_workspace_envelopes_from_build_queue", fake_workspace_envelopes_from_build_queue
+    )
+
+    with pytest.raises(asyncio.CancelledError):
+        await _collect_stream_envelopes(
+            WorkspaceRunService.stream_run_message(
+                session=workspace_db,
+                current_user=current_user,
+                run=run,
+                payload=WorkspaceRunMessageCreate(text="Abort me"),
+            )
+        )
+    await workspace_db.refresh(run)
+    failed_event = (
+        await workspace_db.exec(
+            select(WorkspaceRunEvent)
+            .where(WorkspaceRunEvent.run_id == run.id)
+            .where(WorkspaceRunEvent.event_type == "run.status.updated")
+            .order_by(col(WorkspaceRunEvent.sequence).desc())
+        )
+    ).first()
+
+    assert run.status == WorkspaceRunStatus.FAILED
+    assert failed_event is not None
+    assert failed_event.summary == "Workspace run message stream aborted"
