@@ -42,6 +42,51 @@ const buildEvent = (type: string, payload: Record<string, unknown>) => ({
 });
 
 describe("workspaceConversationStreamReducer", () => {
+  it("appends new message.created entries and deduplicates repeats by message id", () => {
+    const currentMessages = buildMessageList([
+      buildMessage({ id: "message-1", text: "Existing" }),
+    ]);
+    const created = buildMessage({ id: "message-2", text: "Created" });
+
+    const appendReduction = reduceWorkspaceConversationStreamEvent(
+      currentMessages,
+      buildEvent("message.created", { message: created }),
+    );
+    const dedupeReduction = reduceWorkspaceConversationStreamEvent(
+      appendReduction.messages,
+      buildEvent("message.created", { message: created }),
+    );
+
+    expect(appendReduction.messages?.items).toHaveLength(2);
+    expect(appendReduction.messages?.items[1]).toEqual(created);
+    expect(dedupeReduction.messages?.items).toHaveLength(2);
+    expect(
+      dedupeReduction.messages?.items.filter(
+        (message) => message.id === "message-2",
+      ),
+    ).toHaveLength(1);
+  });
+
+  it("creates a client-only assistant partial from the first message.delta", () => {
+    const reduction = reduceWorkspaceConversationStreamEvent(
+      buildMessageList(),
+      buildEvent("message.delta", {
+        message_id: "assistant-message-1",
+        session_id: "session-1",
+        delta: "Partial",
+      }),
+    );
+
+    expect(reduction.messages?.items).toHaveLength(1);
+    expect(reduction.messages?.items[0]).toMatchObject({
+      id: "assistant-message-1",
+      sessionId: "session-1",
+      actor: "assistant",
+      text: "Partial",
+      streaming: true,
+      clientOnly: true,
+    });
+  });
   it("replaces duplicate message.created entries by message id", () => {
     const currentMessages = buildMessageList([
       buildMessage({ id: "message-1", text: "Original" }),
