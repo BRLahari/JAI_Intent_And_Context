@@ -474,17 +474,22 @@ const asOpsStatus = (
 const mapWorkspaceEvidenceSourceToRunSource = (
   source: WorkspaceEvidenceSourceItem,
   index: number,
-): AgentWorkspaceRun["evidenceSources"][number] => ({
-  id: asString(source.id, `evidence-source-${index}`),
-  name: source.nameRedacted
-    ? "Redacted source" // Redacted original source names must never be rendered.
-    : asString(source.name, "Evidence source"),
-  type: asEvidenceSourceType(source.sourceType),
-  freshness: asString(source.freshness, "—"),
-  confidence: asNumber(source.confidence, 0),
-  freshnessScore: asNumber(source.metadata?.freshnessScore, 0),
-  metadata: source.metadata,
-});
+): AgentWorkspaceRun["evidenceSources"][number] => {
+  // Original names for redacted sources must not be surfaced in UI strings.
+  const displayName = source.nameRedacted
+    ? "Redacted source"
+    : asString(source.name, "Evidence source");
+
+  return {
+    id: asString(source.id, `evidence-source-${index}`),
+    name: displayName,
+    type: asEvidenceSourceType(source.sourceType),
+    freshness: asString(source.freshness, "—"),
+    confidence: asNumber(source.confidence, 0),
+    freshnessScore: asNumber(source.metadata?.freshnessScore, 0),
+    metadata: source.metadata,
+  };
+};
 
 const mapWorkspaceTraceEvent = (
   event: WorkspaceTraceRawEvent,

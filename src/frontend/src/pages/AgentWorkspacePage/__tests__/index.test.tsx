@@ -3280,6 +3280,65 @@ describe("AgentWorkspacePage", () => {
     );
   });
 
+  it("redacts API evidence source names in the rendered Evidence tab", async () => {
+    mockUseGetWorkspaceRunEvidence.mockImplementation(
+      (
+        params: { runId?: string; activeTab?: string },
+        options?: { enabled?: boolean },
+      ) =>
+        buildPanelQueryResult(
+          params,
+          options,
+          {
+            summary: {
+              warehouse: "inspector warehouse",
+              source: "inspector source",
+              freshness: "fresh",
+              rowsScanned: "9",
+              queryHash: "inspector-hash",
+            },
+            sources: [],
+            evidenceSources: [
+              {
+                id: "evidence-inspector-source",
+                name: "Sensitive Original Name",
+                nameRedacted: true,
+                sourceType: "warehouse",
+                confidence: 0.92,
+                freshness: "1m",
+                metadata: {},
+                createdAt: "2026-01-03T12:04:00Z",
+              },
+            ],
+            confidence: 0.92,
+            freshness: "1m",
+          },
+          mockRefetchWorkspaceRunEvidence,
+        ),
+    );
+
+    render(<AgentWorkspacePage />);
+
+    await bindDefaultSessionToWorkspaceRun();
+    const inspectorPanel = getInspectorPanel();
+    fireEvent.click(
+      within(inspectorPanel).getByRole("tab", { name: "Evidence" }),
+    );
+
+    await waitFor(() => {
+      expect(
+        within(inspectorPanel).getByRole("tab", { name: "Evidence" }),
+      ).toHaveAttribute("aria-selected", "true");
+    });
+
+    expect(
+      within(inspectorPanel).getAllByText("Redacted source").length,
+    ).toBeGreaterThan(0);
+    expect(
+      within(inspectorPanel).queryByText("Sensitive Original Name"),
+    ).not.toBeInTheDocument();
+  });
+
   it("sends the newly selected run ID to workspace queries from Inspector tabs", async () => {
     mockGetSharedWorkspaceSessions.mockResolvedValue(
       buildSharedSessionsResponse([
