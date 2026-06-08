@@ -167,7 +167,7 @@ export type GuardrailEvent = {
 export type EvidenceSource = {
   id: string;
   name: string;
-  type: "table" | "query" | "document" | "api";
+  type: "table" | "query" | "document" | "api" | "unknown";
   freshness: string;
   confidence: number;
   freshnessScore: number;
@@ -333,12 +333,13 @@ export type NormalizedEvidenceSummaryCard = {
 export type NormalizedEvidenceSourceRow = {
   id: string;
   name: string;
+  sourceType?: "table" | "query" | "document" | "api" | "unknown";
   typeLabel: string;
   freshnessLabel: string;
   confidenceLabel: string;
   detail: string;
   confidence: number;
-  freshnessScore: number;
+  freshnessScore?: number;
   metadata?: Record<string, unknown>;
 };
 
@@ -347,7 +348,8 @@ export type NormalizedEvidenceFreshnessItem = {
   label: string;
   valueLabel: string;
   valueHours?: number;
-  freshnessScore: number;
+  freshnessScore?: number;
+  displayMode?: "bar" | "text";
 };
 
 // Normalized shape rendered by the Agent Workspace evidence inspector section.

@@ -117,19 +117,7 @@ function hasEvidenceData(evidence: NormalizedEvidence) {
   );
 }
 
-function getFreshnessWidth({
-  valueHours,
-  freshnessScore,
-  maxHours,
-}: {
-  valueHours?: number;
-  freshnessScore: number;
-  maxHours: number;
-}) {
-  if (typeof valueHours === "number" && Number.isFinite(valueHours)) {
-    return `${100 - (valueHours / maxHours) * 100}%`;
-  }
-
+function getFreshnessWidth(freshnessScore: number) {
   return `${Math.max(0, Math.min(100, freshnessScore))}%`;
 }
 
@@ -202,13 +190,6 @@ export function EvidenceSection({
   const { summaryCards, sourceRows, confidenceLabel, freshnessLabel } =
     section.data;
   const freshnessItems = section.data.freshnessItems;
-  const freshnessHours = freshnessItems
-    .map((item) => item.valueHours)
-    .filter(
-      (value): value is number =>
-        typeof value === "number" && Number.isFinite(value),
-    );
-  const maxHours = Math.max(...freshnessHours, 1);
 
   return (
     <section className="space-y-3 text-xs" data-testid="evidence-section">
@@ -322,22 +303,28 @@ export function EvidenceSection({
                   >
                     {item.label}
                   </p>
-                  <div
-                    className="mt-1 h-1 overflow-hidden rounded-full"
-                    style={{ backgroundColor: theme.surfaceMuted }}
-                  >
+                  {item.displayMode === "bar" &&
+                  typeof item.freshnessScore === "number" ? (
                     <div
-                      className="h-full"
-                      style={{
-                        width: getFreshnessWidth({
-                          valueHours: item.valueHours,
-                          freshnessScore: item.freshnessScore,
-                          maxHours,
-                        }),
-                        backgroundColor: theme.success,
-                      }}
-                    />
-                  </div>
+                      className="mt-1 h-1 overflow-hidden rounded-full"
+                      style={{ backgroundColor: theme.surfaceMuted }}
+                    >
+                      <div
+                        className="h-full"
+                        style={{
+                          width: getFreshnessWidth(item.freshnessScore),
+                          backgroundColor: theme.success,
+                        }}
+                      />
+                    </div>
+                  ) : (
+                    <p
+                      className="mt-1 truncate text-[11px]"
+                      style={{ color: theme.textTertiary }}
+                    >
+                      {item.valueLabel}
+                    </p>
+                  )}
                 </div>
                 <span
                   className="text-right text-[11px]"

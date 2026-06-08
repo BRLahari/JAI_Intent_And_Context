@@ -84,11 +84,11 @@ import {
   reduceWorkspaceRunEvent,
 } from "./hooks/workspaceRunEventsReducer";
 import { computeInspectorTabDots } from "./inspectorTabDots";
+import { normalizeEvidenceSection } from "./normalizeEvidenceSection";
 import { normalizeGuardrailsSection } from "./normalizeGuardrailsSection";
 import { workspaceDarkTheme, workspaceLightTheme } from "./theme";
 import type {
   AgentWorkspaceRun,
-  NormalizedEvidence,
   InspectorOpsSectionData,
   InspectorSectionMap,
   InspectorSessionState,
@@ -427,7 +427,7 @@ const asEvidenceSourceType = (
   ) {
     return value;
   }
-  return "table";
+  return "unknown";
 };
 
 const asTraceSegmentTone = (
@@ -477,7 +477,7 @@ const mapWorkspaceEvidenceSourceToRunSource = (
 ): AgentWorkspaceRun["evidenceSources"][number] => ({
   id: asString(source.id, `evidence-source-${index}`),
   name: source.nameRedacted
-    ? "Redacted source"
+    ? "Redacted source" // Redacted original source names must never be rendered.
     : asString(source.name, "Evidence source"),
   type: asEvidenceSourceType(source.sourceType),
   freshness: asString(source.freshness, "—"),
@@ -485,60 +485,6 @@ const mapWorkspaceEvidenceSourceToRunSource = (
   freshnessScore: asNumber(source.metadata?.freshnessScore, 0),
   metadata: source.metadata,
 });
-
-const formatEvidenceConfidence = (confidence?: number | null) =>
-  typeof confidence === "number" && Number.isFinite(confidence)
-    ? `${Math.round(confidence * 100)}%`
-    : "—";
-
-const mapWorkspaceEvidenceSourceToInspectorRow = (
-  source: WorkspaceEvidenceSourceItem,
-  index: number,
-): NormalizedEvidence["sourceRows"][number] => {
-  const metadata = asRecord(source.metadata);
-  const name = source.nameRedacted
-    ? "Redacted source"
-    : asString(source.name, "Evidence source");
-  const typeLabel = asString(source.sourceType, "source");
-  const freshnessLabel = asString(source.freshness, "—");
-  const confidence = asNumber(source.confidence, 0);
-  const confidenceLabel = formatEvidenceConfidence(source.confidence);
-
-  return {
-    id: asString(source.id, `evidence-source-${index}`),
-    name,
-    typeLabel,
-    freshnessLabel,
-    confidenceLabel,
-    detail: `${typeLabel} · fresh ${freshnessLabel} · conf ${confidenceLabel}`,
-    confidence,
-    freshnessScore: asNumber(metadata.freshnessScore, 0),
-    metadata,
-  };
-};
-
-const mapWorkspaceEvidenceSourceToFreshnessItem = (
-  source: WorkspaceEvidenceSourceItem,
-  row: NormalizedEvidence["sourceRows"][number],
-  index: number,
-): NormalizedEvidence["freshnessItems"][number] => {
-  const metadata = asRecord(source.metadata);
-  const valueHours = [
-    metadata.valueHours,
-    metadata.freshnessHours,
-    metadata.hoursSinceRefresh,
-  ].find((value) => typeof value === "number" && Number.isFinite(value)) as
-    | number
-    | undefined;
-
-  return {
-    id: `${row.id}-freshness-${index}`,
-    label: row.name,
-    valueLabel: row.freshnessLabel,
-    valueHours,
-    freshnessScore: row.freshnessScore,
-  };
-};
 
 const mapWorkspaceTraceEvent = (
   event: WorkspaceTraceRawEvent,
@@ -2128,51 +2074,11 @@ export default function AgentWorkspacePage() {
       ? workspaceRunEvidence.evidenceSources
       : workspaceRunEvidence.sources
     : [];
-  const workspaceEvidenceRows = workspaceEvidenceSources.map(
-    mapWorkspaceEvidenceSourceToInspectorRow,
-  );
   const workspaceEvidenceFreshnessLabel = asString(
     workspaceRunEvidence?.freshness ?? workspaceEvidenceSummary.freshness,
   );
-  const normalizedEvidenceSectionData: NormalizedEvidence | undefined =
-    workspaceRunEvidence
-      ? {
-          summaryCards: [
-            {
-              id: "evidence-sources",
-              label: "Sources",
-              value: String(workspaceEvidenceSources.length),
-            },
-            {
-              id: "evidence-confidence",
-              label: "Confidence",
-              value: formatEvidenceConfidence(workspaceRunEvidence.confidence),
-            },
-            {
-              id: "evidence-freshness",
-              label: "Freshness",
-              value: workspaceEvidenceFreshnessLabel,
-            },
-            {
-              id: "evidence-rows-scanned",
-              label: "Rows scanned",
-              value: asString(workspaceEvidenceSummary.rowsScanned),
-            },
-          ],
-          sourceRows: workspaceEvidenceRows,
-          confidenceLabel: formatEvidenceConfidence(
-            workspaceRunEvidence.confidence,
-          ),
-          freshnessLabel: workspaceEvidenceFreshnessLabel,
-          freshnessItems: workspaceEvidenceSources.map((source, index) =>
-            mapWorkspaceEvidenceSourceToFreshnessItem(
-              source,
-              workspaceEvidenceRows[index],
-              index,
-            ),
-          ),
-        }
-      : undefined;
+  const normalizedEvidenceSectionData =
+    normalizeEvidenceSection(workspaceRunEvidence);
   const mainEvidencePanelData = workspaceRunEvidence
     ? {
         evidence: {
@@ -2182,7 +2088,9 @@ export default function AgentWorkspacePage() {
           rowsScanned: asString(workspaceEvidenceSummary.rowsScanned),
           queryHash: asString(workspaceEvidenceSummary.queryHash),
         },
-        evidenceSources: workspaceEvidenceSources,
+        evidenceSources: workspaceEvidenceSources.map(
+          mapWorkspaceEvidenceSourceToRunSource,
+        ),
         confidence: workspaceRunEvidence.confidence ?? undefined,
         freshness: workspaceEvidenceFreshnessLabel,
       }
