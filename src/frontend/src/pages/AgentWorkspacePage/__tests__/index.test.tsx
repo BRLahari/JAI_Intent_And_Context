@@ -1871,6 +1871,53 @@ describe("AgentWorkspacePage", () => {
     },
   );
 
+  it("refetches trace detail, trace summary, and topbar for trace stream events without resetting activeTab", async () => {
+    render(<AgentWorkspacePage />);
+
+    await bindDefaultSessionToWorkspaceRun();
+    const source = await getActiveMockEventSource();
+    const inspectorPanel = getInspectorPanel();
+    fireEvent.click(within(inspectorPanel).getByRole("tab", { name: "Trace" }));
+    expect(
+      within(inspectorPanel).getByRole("tab", { name: "Trace" }),
+    ).toHaveAttribute("aria-selected", "true");
+    expect(
+      within(inspectorPanel).getByText("Trace API summary"),
+    ).toBeInTheDocument();
+
+    clearWorkspaceStreamRefetchMocks();
+    await emitWorkspaceStreamEvent(source, "trace.event.created", {
+      runId: "run-created-1",
+      traceEvent: {
+        id: "trace-stream-active-tab-1",
+        timestamp: "2026-01-03T12:05:00Z",
+        laneId: "trace",
+        level: "info",
+        title: "Streamed trace event",
+        message: "Trace event should refetch data only",
+      },
+    });
+
+    expect(mockQueryClient.invalidateQueries).toHaveBeenCalledWith({
+      queryKey: ["useGetWorkspaceRunTrace", "run-created-1"],
+    });
+    expect(mockQueryClient.invalidateQueries).toHaveBeenCalledWith({
+      queryKey: ["useGetWorkspaceRunTraceSummary", "run-created-1"],
+    });
+    expect(mockQueryClient.invalidateQueries).toHaveBeenCalledWith({
+      queryKey: ["useGetWorkspaceRunTopBar", "run-created-1"],
+    });
+    expect(mockRefetchWorkspaceRunTrace).toHaveBeenCalled();
+    expect(mockRefetchWorkspaceRunTraceSummary).toHaveBeenCalled();
+    expect(mockRefetchWorkspaceRunTopBar).toHaveBeenCalled();
+    expect(
+      within(inspectorPanel).getByRole("tab", { name: "Trace" }),
+    ).toHaveAttribute("aria-selected", "true");
+    expect(
+      within(inspectorPanel).getByText("Trace API summary"),
+    ).toBeInTheDocument();
+  });
+
   it("keeps page-level trace console UI state stable while data-only stream events refetch", async () => {
     render(<AgentWorkspacePage />);
 

@@ -337,6 +337,7 @@ export function TraceSummarySection({
           >
             Audit replay
           </h3>
+          {/* backend replay mutation contract not finalized */}
           <button
             type="button"
             aria-disabled="true"

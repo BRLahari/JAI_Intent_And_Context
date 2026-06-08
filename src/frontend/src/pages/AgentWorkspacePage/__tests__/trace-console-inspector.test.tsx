@@ -2,6 +2,7 @@ import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MOCK_AGENT_WORKSPACE_RUN } from "../__fixtures__/agentWorkspaceRunFixtures";
 import { RunInspectorPanel } from "../components/RunInspectorPanel";
+import { TraceSummarySection } from "../components/TraceSummarySection";
 import { TraceConsoleBar } from "../components/TraceConsoleBar";
 import { TraceConsoleHeader } from "../components/TraceConsoleHeader";
 import { TraceGuardrailsView } from "../components/TraceGuardrailsView";
@@ -657,6 +658,307 @@ describe("trace views", () => {
     expect(
       screen.queryByText("No latency samples or retry groups available."),
     ).not.toBeInTheDocument();
+  });
+});
+
+describe("TraceSummarySection", () => {
+  const renderTraceSummarySection = (
+    overrides: {
+      summary?: Parameters<typeof TraceSummarySection>[0]["summarySection"];
+      detail?: Parameters<typeof TraceSummarySection>[0]["detailSection"];
+    } = {},
+  ) =>
+    render(
+      <TraceSummarySection
+        summarySection={
+          overrides.summary ?? {
+            data: { timeline: [], handoffRows: [] },
+            isLoading: false,
+          }
+        }
+        detailSection={
+          overrides.detail ?? {
+            data: { rawEvents: [], retryGroups: [] },
+            isLoading: false,
+          }
+        }
+        theme={workspaceDarkTheme}
+      />,
+    );
+
+  it("renders summary API timeline rows instead of fallback detail raw events", () => {
+    renderTraceSummarySection({
+      summary: {
+        data: {
+          timeline: [
+            {
+              id: "summary-api-timeline-1",
+              tone: "green",
+              time: "15:10:01",
+              title: "Summary API timeline row",
+              detail: "Summary API timeline detail",
+            },
+          ],
+          handoffRows: [],
+        },
+        isLoading: false,
+      },
+      detail: {
+        data: {
+          rawEvents: [
+            {
+              id: "raw-fallback-event-1",
+              timestamp: "15:09:59",
+              laneId: "detail.raw",
+              level: "info",
+              message: "Detail raw fallback should be hidden",
+            },
+          ],
+          retryGroups: [],
+        },
+        isLoading: false,
+      },
+    });
+
+    expect(screen.getByText("Summary API timeline row")).toBeInTheDocument();
+    expect(screen.getByText("Summary API timeline detail")).toBeInTheDocument();
+    expect(
+      screen.queryByText("Detail raw fallback should be hidden"),
+    ).not.toBeInTheDocument();
+  });
+
+  it("falls back from an empty summary timeline to detail raw events", () => {
+    renderTraceSummarySection({
+      summary: { data: { timeline: [], handoffRows: [] }, isLoading: false },
+      detail: {
+        data: {
+          rawEvents: [
+            {
+              id: "raw-fallback-warning",
+              timestamp: "15:12:00",
+              laneId: "guardrail.warning",
+              level: "warning",
+              message: "Warning raw event fallback detail",
+            },
+          ],
+          retryGroups: [],
+        },
+        isLoading: false,
+      },
+    });
+
+    expect(screen.getByText("15:12:00")).toBeInTheDocument();
+    expect(screen.getByText("guardrail.warning")).toBeInTheDocument();
+    expect(
+      screen.getByText("Warning raw event fallback detail"),
+    ).toBeInTheDocument();
+  });
+
+  it("renders handoff rows from summary.handoff normalization", () => {
+    renderTraceSummarySection({
+      summary: {
+        data: {
+          timeline: [],
+          handoffRows: [
+            {
+              id: "handoff-from-agent",
+              label: "From agent",
+              value: "planner",
+            },
+            {
+              id: "handoff-to-agent",
+              label: "To agent",
+              value: "reviewer",
+              tone: "success",
+            },
+          ],
+        },
+        isLoading: false,
+      },
+    });
+
+    expect(screen.getByText("From agent")).toBeInTheDocument();
+    expect(screen.getByText("planner")).toBeInTheDocument();
+    expect(screen.getByText("To agent")).toBeInTheDocument();
+    expect(screen.getByText("reviewer")).toBeInTheDocument();
+  });
+
+  it("renders retry groups and the empty retry state", () => {
+    const { rerender } = renderTraceSummarySection({
+      detail: {
+        data: {
+          rawEvents: [],
+          retryGroups: [
+            {
+              id: "retry-group-api",
+              label: "Tool call retry group",
+              count: 3,
+              reason: "HTTP 429 backoff",
+            },
+          ],
+        },
+        isLoading: false,
+      },
+    });
+
+    expect(screen.getByText("Tool call retry group")).toBeInTheDocument();
+    expect(screen.getByText("3")).toBeInTheDocument();
+    expect(screen.getByText("HTTP 429 backoff")).toBeInTheDocument();
+
+    rerender(
+      <TraceSummarySection
+        summarySection={{
+          data: { timeline: [], handoffRows: [] },
+          isLoading: false,
+        }}
+        detailSection={{
+          data: { rawEvents: [], retryGroups: [] },
+          isLoading: false,
+        }}
+        theme={workspaceDarkTheme}
+      />,
+    );
+
+    expect(screen.getByText("No retry groups recorded.")).toBeInTheDocument();
+  });
+
+  it("renders loading, error/retry, empty, and local-shell states", async () => {
+    const user = userEvent.setup();
+    const retrySummary = jest.fn();
+    const retryDetail = jest.fn();
+    const { rerender } = renderTraceSummarySection({
+      summary: { data: undefined, isLoading: true },
+      detail: { data: undefined, isLoading: true },
+    });
+
+    expect(
+      screen.getAllByTestId("trace-summary-loading").length,
+    ).toBeGreaterThan(0);
+
+    rerender(
+      <TraceSummarySection
+        summarySection={{
+          data: { timeline: [], handoffRows: [] },
+          isLoading: false,
+          error: new Error("Summary endpoint failed"),
+          onRetry: retrySummary,
+        }}
+        detailSection={{
+          data: { rawEvents: [], retryGroups: [] },
+          isLoading: false,
+          error: new Error("Detail endpoint failed"),
+          onRetry: retryDetail,
+        }}
+        theme={workspaceDarkTheme}
+      />,
+    );
+
+    expect(screen.getByText("Summary endpoint failed")).toBeInTheDocument();
+    expect(screen.getByText("Detail endpoint failed")).toBeInTheDocument();
+    await user.click(
+      within(
+        screen.getByText("Trace summary endpoint").closest("article")!,
+      ).getByRole("button", { name: "Retry" }),
+    );
+    await user.click(
+      within(
+        screen.getByText("Trace detail endpoint").closest("article")!,
+      ).getByRole("button", { name: "Retry" }),
+    );
+    expect(retrySummary).toHaveBeenCalledTimes(1);
+    expect(retryDetail).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <TraceSummarySection
+        summarySection={{
+          data: { timeline: [], handoffRows: [] },
+          isLoading: false,
+        }}
+        detailSection={{
+          data: { rawEvents: [], retryGroups: [] },
+          isLoading: false,
+        }}
+        theme={workspaceDarkTheme}
+      />,
+    );
+    expect(
+      screen.getByText("No trace events are available for this run yet."),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("No handoff verification rows recorded."),
+    ).toBeInTheDocument();
+
+    rerender(
+      <RunInspectorPanel
+        run={MOCK_AGENT_WORKSPACE_RUN}
+        sessionState="local-shell"
+        sections={buildInspectorSections()}
+        tabDots={{}}
+        theme={workspaceDarkTheme}
+        activeTab="trace"
+        onTabChange={jest.fn()}
+      />,
+    );
+    expect(
+      screen.getByText("Run data will appear after first execution."),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText("Trace · stage timeline"),
+    ).not.toBeInTheDocument();
+  });
+
+  it("keeps Replay disabled with no mutation/no-op invocation", async () => {
+    const user = userEvent.setup();
+    const replayMutation = jest.fn();
+    renderTraceSummarySection({
+      summary: {
+        data: { timeline: [], handoffRows: [], replayAvailable: false },
+        isLoading: false,
+      },
+    });
+
+    const replayButton = screen.getByRole("button", { name: /replay/i });
+    expect(replayButton).toBeDisabled();
+    expect(replayButton).toHaveAttribute("aria-disabled", "true");
+    expect(replayButton).toHaveAttribute(
+      "title",
+      "The backend replay mutation contract is not finalized.",
+    );
+    await user.click(replayButton);
+    expect(replayMutation).not.toHaveBeenCalled();
+  });
+
+  it("does not render old static TRACE_TIMELINE_ITEMS or TRACE_HANDOFF_ITEMS text", () => {
+    renderTraceSummarySection({
+      summary: {
+        data: {
+          timeline: [
+            {
+              id: "api-only-timeline",
+              tone: "blue",
+              time: "15:14:00",
+              title: "API-only trace timeline",
+              detail: "Rendered from summary endpoint data",
+            },
+          ],
+          handoffRows: [
+            {
+              id: "api-only-handoff",
+              label: "API-only handoff",
+              value: "complete",
+            },
+          ],
+        },
+        isLoading: false,
+      },
+    });
+
+    expect(screen.getByText("API-only trace timeline")).toBeInTheDocument();
+    expect(screen.getByText("API-only handoff")).toBeInTheDocument();
+    expect(screen.queryByText("TRACE_TIMELINE_ITEMS")).not.toBeInTheDocument();
+    expect(screen.queryByText("TRACE_HANDOFF_ITEMS")).not.toBeInTheDocument();
+    expect(screen.queryByText("Planner → retrieval")).not.toBeInTheDocument();
+    expect(screen.queryByText("Handoff complete")).not.toBeInTheDocument();
   });
 });
 

@@ -217,6 +217,18 @@ Deleting Default Session keeps the stable Default Session row locally in both mo
 - Local shells may still render the Overview fallback from the local run shell so users can see prompt-ready context. Guardrails, Evidence, Trace, Memory, and Ops for local shells render “Run data will appear after first execution.” until a persisted run exists.
 - This contract keeps center diagnostics out of `RunMainPanel`; Overview, Guardrails, Evidence, Trace, Memory, and Ops must remain supporting-surface tabs in the right inspector, not center conversation tabs.
 
+### Trace Inspector API contract and warning states
+
+- The right-side Trace Inspector uses two run-scoped endpoints owned by `AgentWorkspacePage`:
+  - Trace summary: `GET /api/v1/workspace/runs/{run_id}/trace/summary`, queried with `useGetWorkspaceRunTraceSummary` and cached under `["useGetWorkspaceRunTraceSummary", runId]`.
+  - Trace detail: `GET /api/v1/workspace/runs/{run_id}/trace`, queried with `useGetWorkspaceRunTrace` and cached under `["useGetWorkspaceRunTrace", runId]`.
+- The summary endpoint is the source of truth for the Trace Inspector stage timeline and handoff verification rows. `summary.timeline` renders first; when it is empty, the inspector falls back to detail `rawEvents`; only when neither source has displayable rows should it show `No trace events are available for this run yet.`
+- `summary.handoff` normalizes into handoff rows. No static `TRACE_TIMELINE_ITEMS` or `TRACE_HANDOFF_ITEMS` placeholders are allowed in the inspector; absent summary handoff data renders `No handoff verification rows recorded.`
+- Retry groups are detail data. `detail.retryGroups` renders the Retry groups card, and an empty array renders `No retry groups recorded.`
+- A `trace.event.created` SSE event must invalidate and, for the selected run, refetch trace detail (`useGetWorkspaceRunTrace`), trace summary (`useGetWorkspaceRunTraceSummary`), and topbar summary (`useGetWorkspaceRunTopBar`) without resetting page-owned `activeTab`, bottom-console tab state, collapse state, or resized trace-console height.
+- Trace warning-dot rules are normalized-data-only. Mark the Trace inspector tab when either trace endpoint errors, any detail raw event has `level: "warning"` or `level: "error"`, any retry group exists, unavailable markers appear on raw events/retry groups, or a completed persisted run has unexpectedly unavailable trace data (no summary timeline, no detail raw events, no trace lanes/segments, and no aggregate fallback trace events). Do not show the Trace dot for local shells, unselected/no-run states, or explicitly disabled Trace evaluation.
+- Audit Replay remains visible but disabled because the backend replay mutation contract is not finalized. The disabled button must expose the reason (`The backend replay mutation contract is not finalized.`), must not call a mutation, and must remain disabled even if summary data includes replay-related availability flags until the backend contract is finalized.
+
 ### Server-backed inspector behavior
 - `AgentWorkspacePage` is the only owner of server-backed inspector orchestration. It owns selected session/run state, `activeTab`, run-detail/tab queries, inspector action mutations, stream-driven invalidation, page-level retry handlers, and tab warning-dot computation before passing data into the inspector tree.
 - `RunInspectorPanel` and its child sections receive normalized props only. They render loading, error, empty, local-shell, and action states from the page-provided section contract and must not start run-scoped queries, invoke run-scoped mutations, compute server fallback data, or infer retry behavior locally.
