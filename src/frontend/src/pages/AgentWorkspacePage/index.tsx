@@ -36,11 +36,10 @@ import {
   usePostWorkspaceRunMemoryRollback,
   usePostWorkspaceRunMessageStream,
   type WorkspaceEvidenceSourceItem,
-  type WorkspaceLatencySample,
-  type WorkspaceOpsEvalMetric,
   type WorkspaceRunDetail,
   type WorkspaceRunEventItem,
   type WorkspaceRunMessageListResponse,
+  type WorkspaceRunOpsResponse,
   type WorkspaceRunStatus,
   type WorkspaceRunSummary,
   type WorkspaceSessionListItem,
@@ -98,6 +97,7 @@ import type {
   InspectorSectionMap,
   InspectorSessionState,
   KeyValueItem,
+  NormalizedOps,
   NormalizedTraceDetail,
   NormalizedTraceRawEvent,
   NormalizedTraceSummary,
@@ -789,6 +789,61 @@ const mergeWorkspaceRunMetrics = ({
   };
 };
 
+const asOpsSignalTone = (
+  value: unknown,
+): NormalizedOps["signals"][number]["tone"] => {
+  if (value === "success" || value === "warning") {
+    return value;
+  }
+  return "default";
+};
+
+const normalizeOpsSection = (
+  response: WorkspaceRunOpsResponse,
+): NormalizedOps => ({
+  evalMetrics: response.opsEvalMetrics.map((metric, index) => ({
+    id: asString(metric.id, `ops-${index}`),
+    name: asString(metric.name, "metric"),
+    score: asNumber(metric.score),
+    threshold: asNumber(metric.threshold),
+    status: asOpsStatus(metric.status),
+  })),
+  signals: response.opsSignals.map((signal, index) => ({
+    id: asString(signal.id, `ops-signal-${index}`),
+    label: asString(signal.label, "signal"),
+    value: asString(signal.value, "—"),
+    tone: asOpsSignalTone(signal.tone),
+  })),
+  latencySamples: response.latencySamples.map((sample, index) => ({
+    timestamp: asString(sample.timestamp, `sample-${index}`),
+    p50Ms: asNumber(sample.p50Ms),
+    p95Ms: asNumber(sample.p95Ms),
+  })),
+  regressionWatch: {
+    openCount: asNumber(response.regressionWatch.openCount),
+    label: asString(response.regressionWatch.label, "open regressions"),
+    trendPoints: response.regressionWatch.trendPoints.map((point) =>
+      asNumber(point),
+    ),
+  },
+  summary: {
+    retryCount: asNumber(
+      getOpsMetricValue(response, "retry_count", "retryCount"),
+    ),
+    spikeCount: asNumber(
+      getOpsMetricValue(response, "spike_count", "spikeCount"),
+    ),
+    eventCount: asNumber(
+      getOpsMetricValue(response, "event_count", "eventCount"),
+    ),
+    budgetUsedLabel: asString(
+      getOpsMetricValue(response, "budget_used_label", "budgetUsedLabel"),
+      "—",
+    ),
+  },
+  computedAt: response.computedAt ?? null,
+});
+
 const buildWorkspaceRunShell = (
   runId: string,
   selectedSession?: WorkspaceSidebarSessionItem,
@@ -1356,8 +1411,8 @@ export default function AgentWorkspacePage() {
     inspectorSessionState === "persisted-run" && activeTab === "trace";
   const mainGuardrailsEnabled =
     inspectorSessionState === "persisted-run" && activeTab === "guardrails";
-  const mainOpsEnabled =
-    inspectorSessionState === "persisted-run" && activeTab === "ops";
+  const runScopedOpsAvailable = inspectorSessionState === "persisted-run";
+  const mainOpsEnabled = runScopedOpsAvailable && activeTab === "ops";
   const consoleTraceEnabled =
     !!selectedRunId &&
     !traceCollapsed &&
@@ -2200,13 +2255,11 @@ export default function AgentWorkspacePage() {
           }))
         : baseTraceConsoleRun.guardrailEvents,
       latencySamples: consoleWorkspaceRunOps
-        ? consoleWorkspaceRunOps.latencySamples.map(
-            (sample: WorkspaceLatencySample, index) => ({
-              timestamp: asString(sample.timestamp, `sample-${index}`),
-              p50Ms: asNumber(sample.p50Ms),
-              p95Ms: asNumber(sample.p95Ms),
-            }),
-          )
+        ? consoleWorkspaceRunOps.latencySamples.map((sample, index) => ({
+            timestamp: asString(sample.timestamp, `sample-${index}`),
+            p50Ms: asNumber(sample.p50Ms),
+            p95Ms: asNumber(sample.p95Ms),
+          }))
         : baseTraceConsoleRun.latencySamples,
     };
   }, [
@@ -2219,16 +2272,6 @@ export default function AgentWorkspacePage() {
     selectedWorkspaceRun,
     workspaceRunForChrome,
   ]);
-
-  const mainTraceRetryGroups = workspaceRunTrace
-    ? mapWorkspaceTraceRetryGroups(workspaceRunTrace.retryGroups)
-    : selectedWorkspaceRun?.trace.retryGroups;
-  const mainOpsMetrics = mergeWorkspaceRunMetrics({
-    fallbackMetrics:
-      selectedWorkspaceRun?.metrics ?? workspaceRunForChrome.metrics,
-    opsResponse: workspaceRunOps,
-    retryGroups: mainTraceRetryGroups,
-  });
 
   // Guardrails keeps an explicit run-detail fallback while the dedicated
   // /guardrails response is absent so persisted legacy runs remain inspectable
@@ -2258,50 +2301,7 @@ export default function AgentWorkspacePage() {
   const normalizedMemorySectionData =
     normalizeMemorySection(workspaceRunMemory);
   const normalizedOpsSectionData = workspaceRunOps
-    ? {
-        evalMetrics: workspaceRunOps.opsEvalMetrics.map(
-          (metric: WorkspaceOpsEvalMetric, index) => ({
-            id: asString(metric.id, `ops-${index}`),
-            name: asString(metric.name, "metric"),
-            score: asNumber(metric.score),
-            threshold: asNumber(metric.threshold),
-            status: asOpsStatus(metric.status),
-          }),
-        ),
-        signals: workspaceRunOps.opsSignals.map((signal, index) => ({
-          id: asString(signal.id, `ops-signal-${index}`),
-          label: asString(signal.label, "signal"),
-          value: asString(signal.value, "—"),
-          tone:
-            signal.tone === "success" || signal.tone === "warning"
-              ? signal.tone
-              : ("default" as const),
-        })),
-        regressionWatch: {
-          openCount: asNumber(workspaceRunOps.regressionWatch.openCount),
-          label: asString(
-            workspaceRunOps.regressionWatch.label,
-            "open regressions",
-          ),
-          trendPoints: workspaceRunOps.regressionWatch.trendPoints.map(
-            (point) => asNumber(point),
-          ),
-        },
-        latencySamples: workspaceRunOps.latencySamples.map(
-          (sample: WorkspaceLatencySample, index) => ({
-            timestamp: asString(sample.timestamp, `sample-${index}`),
-            p50Ms: asNumber(sample.p50Ms),
-            p95Ms: asNumber(sample.p95Ms),
-          }),
-        ),
-        summary: {
-          retryCount: mainOpsMetrics.retryCount,
-          spikeCount: mainOpsMetrics.spikeCount,
-          eventCount: mainOpsMetrics.eventCount,
-          budgetUsedLabel: mainOpsMetrics.budgetUsedLabel,
-        },
-        computedAt: workspaceRunOps.computedAt ?? null,
-      }
+    ? normalizeOpsSection(workspaceRunOps)
     : undefined;
 
   const mainPanelData = {
@@ -3843,27 +3843,13 @@ export default function AgentWorkspacePage() {
       onRetry: () => void refetchWorkspaceRunMemory(),
     },
     ops: {
-      data: normalizedOpsSectionData ?? {
-        evalMetrics: workspaceRunForChrome.opsEvalMetrics,
-        signals: [],
-        latencySamples: workspaceRunForChrome.latencySamples,
-        regressionWatch: {
-          openCount: 0,
-          label: "open regressions",
-          trendPoints: [],
-        },
-        summary: {
-          retryCount: workspaceRunForChrome.metrics.retryCount,
-          spikeCount: workspaceRunForChrome.metrics.spikeCount,
-          eventCount: workspaceRunForChrome.metrics.eventCount,
-          budgetUsedLabel: workspaceRunForChrome.metrics.budgetUsedLabel,
-        },
-        computedAt: null,
-      },
-      isLoading: mainOpsEnabled && isWorkspaceRunOpsLoading,
-      isFetching: isWorkspaceRunOpsFetching,
-      error: asError(workspaceRunOpsError),
-      onRetry: () => void refetchWorkspaceRunOps(),
+      data: runScopedOpsAvailable ? normalizedOpsSectionData : undefined,
+      isLoading: mainOpsEnabled ? isWorkspaceRunOpsLoading : false,
+      isFetching: mainOpsEnabled && isWorkspaceRunOpsFetching,
+      error: runScopedOpsAvailable ? asError(workspaceRunOpsError) : null,
+      onRetry: runScopedOpsAvailable
+        ? () => void refetchWorkspaceRunOps()
+        : undefined,
     },
   };
 
