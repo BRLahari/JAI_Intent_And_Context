@@ -155,6 +155,50 @@ export function RunInspectorPanel({
       return <EvidenceSection section={sections.evidence} theme={theme} />;
     }
 
+    if (activeTab === "trace") {
+      const hasTraceEndpointSections =
+        sections.traceSummary !== undefined ||
+        sections.traceDetail !== undefined;
+
+      if (!hasTraceEndpointSections) {
+        if (sections.trace.isLoading) {
+          return <InspectorSectionSkeleton title="Trace" theme={theme} />;
+        }
+
+        if (sections.trace.error) {
+          return (
+            <InspectorSectionError
+              title="Trace"
+              error={sections.trace.error}
+              onRetry={sections.trace.onRetry}
+              theme={theme}
+            />
+          );
+        }
+
+        if (!sections.trace.data) {
+          return <InspectorSectionEmpty title="Trace" theme={theme} />;
+        }
+      }
+
+      const summarySection = sections.traceSummary ?? {
+        data: { timeline: [], handoffRows: [] },
+        isLoading: false,
+      };
+      const detailSection = sections.traceDetail ?? {
+        data: { rawEvents: [], retryGroups: [] },
+        isLoading: false,
+      };
+
+      return (
+        <TraceSummarySection
+          summarySection={summarySection}
+          detailSection={detailSection}
+          theme={theme}
+        />
+      );
+    }
+
     const section = sections[activeTab];
     const label = WORKSPACE_TAB_LABELS[activeTab];
 
@@ -179,9 +223,6 @@ export function RunInspectorPanel({
 
     const sectionRun = mergeSectionRun(run, activeTab, sections);
 
-    if (activeTab === "trace") {
-      return <TraceSummarySection run={sectionRun} theme={theme} />;
-    }
     if (activeTab === "memory") {
       return <MemorySection run={sectionRun} theme={theme} />;
     }

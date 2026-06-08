@@ -355,6 +355,19 @@ export type NormalizedEvidence = {
   freshnessItems: NormalizedEvidenceFreshnessItem[];
 };
 
+// Normalized shape rendered by the Agent Workspace trace inspector summary endpoint.
+export type NormalizedTraceSummary = {
+  timeline: TraceTimelineItem[];
+  handoffRows: KeyValueItem[];
+  replayAvailable?: boolean;
+};
+
+// Normalized shape rendered by the Agent Workspace trace inspector detail endpoint.
+export type NormalizedTraceDetail = {
+  rawEvents: TraceEvent[];
+  retryGroups: TraceRetryGroup[];
+};
+
 export type InspectorTraceSectionData = {
   trace?: AgentWorkspaceRun["trace"];
   traceEvents?: AgentWorkspaceRun["traceEvents"];
@@ -379,6 +392,8 @@ export type InspectorSectionMap = {
   guardrails: InspectorQuerySection<NormalizedGuardrails>;
   evidence: InspectorQuerySection<NormalizedEvidence>;
   trace: InspectorQuerySection<InspectorTraceSectionData>;
+  traceSummary?: InspectorQuerySection<NormalizedTraceSummary>;
+  traceDetail?: InspectorQuerySection<NormalizedTraceDetail>;
   memory: InspectorQuerySection<InspectorMemorySectionData>;
   ops: InspectorQuerySection<InspectorOpsSectionData>;
 };

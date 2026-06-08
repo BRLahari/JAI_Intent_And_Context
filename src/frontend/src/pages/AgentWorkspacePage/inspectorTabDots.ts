@@ -25,7 +25,7 @@ const STALE_FRESHNESS_STATUSES = new Set([
 
 const hasSectionError = (
   section: InspectorSectionMap[keyof InspectorSectionMap],
-) => Boolean(section.error);
+) => Boolean(section?.error);
 
 const isRestrictedOrRedactedRecord = (value: unknown): boolean => {
   if (typeof value !== "object" || value === null) {
@@ -173,6 +173,8 @@ export const computeInspectorTabDots = (
       hasRestrictedOrRedactedEvidenceSource(evidenceData),
     trace:
       hasSectionError(sections.trace) ||
+      hasSectionError(sections.traceSummary) ||
+      hasSectionError(sections.traceDetail) ||
       traceEvents.some((event) => WARNING_EVENT_LEVELS.has(event.level)) ||
       hasRetryGroups(run, sections) ||
       retryGroups?.some(hasUnavailableMarker) === true ||
