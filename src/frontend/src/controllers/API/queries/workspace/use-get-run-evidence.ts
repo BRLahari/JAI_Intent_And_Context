@@ -1,5 +1,4 @@
 import type { UseQueryResult } from "@tanstack/react-query";
-import type { WorkspaceTab } from "@/pages/AgentWorkspacePage/types";
 import type { useQueryFunctionType } from "@/types/api";
 import { api } from "../../api";
 import { getURL } from "../../helpers/constants";
@@ -27,7 +26,6 @@ export interface WorkspaceRunEvidenceResponse {
 
 interface WorkspaceRunEvidenceParams {
   runId?: string;
-  activeTab?: WorkspaceTab;
 }
 
 export const useGetWorkspaceRunEvidence: useQueryFunctionType<
@@ -51,10 +49,7 @@ export const useGetWorkspaceRunEvidence: useQueryFunctionType<
       {
         refetchOnWindowFocus: false,
         ...options,
-        enabled:
-          !!params.runId &&
-          params.activeTab === "evidence" &&
-          (options?.enabled ?? true),
+        enabled: !!params.runId && (options?.enabled ?? true),
       },
     );
 
