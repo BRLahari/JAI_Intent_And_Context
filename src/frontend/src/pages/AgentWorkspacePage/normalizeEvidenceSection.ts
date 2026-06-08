@@ -85,12 +85,14 @@ const mapSourceToRow = (
     metadata.freshnessStatus ?? metadata.freshness_status,
   );
   const confidenceLabel = formatEvidenceConfidence(source.confidence);
+  // Original names for redacted sources must not be surfaced in UI strings.
+  const displayName = source.nameRedacted
+    ? "Redacted source"
+    : asString(source.name, "Evidence source");
 
   return {
     id: asString(source.id, `evidence-source-${index}`),
-    name: source.nameRedacted
-      ? "Redacted source" // Redacted original source names must never be rendered.
-      : asString(source.name, "Evidence source"),
+    name: displayName,
     nameRedacted: source.nameRedacted,
     sourceType,
     typeLabel: sourceType,
