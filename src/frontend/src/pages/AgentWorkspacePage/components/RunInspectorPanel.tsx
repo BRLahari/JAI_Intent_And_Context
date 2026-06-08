@@ -67,9 +67,11 @@ type RunInspectorPanelProps = {
   actionState?: RunInspectorActionState;
 };
 
+type RunMergeTab = Extract<WorkspaceTab, "trace" | "memory" | "ops">;
+
 function mergeSectionRun(
   run: AgentWorkspaceRun,
-  activeTab: Exclude<WorkspaceTab, "overview">,
+  activeTab: RunMergeTab,
   sections: InspectorSectionMap,
 ): AgentWorkspaceRun {
   if (activeTab === "trace") {
