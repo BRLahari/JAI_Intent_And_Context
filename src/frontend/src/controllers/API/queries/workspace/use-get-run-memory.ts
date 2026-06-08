@@ -25,6 +25,7 @@ export interface WorkspaceRunMemoryResponse {
 
 interface WorkspaceRunMemoryParams {
   runId?: string;
+  activeTab?: string;
 }
 
 export const useGetWorkspaceRunMemory: useQueryFunctionType<

@@ -1206,7 +1206,7 @@ export default function AgentWorkspacePage() {
     error: workspaceRunEvidenceError,
     refetch: refetchWorkspaceRunEvidence,
   } = useGetWorkspaceRunEvidence(
-    { runId: selectedRunId },
+    { runId: selectedRunId, activeTab },
     { enabled: inspectorEvidenceEnabled, retry: false },
   );
   const {
@@ -1236,7 +1236,7 @@ export default function AgentWorkspacePage() {
     error: workspaceRunMemoryError,
     refetch: refetchWorkspaceRunMemory,
   } = useGetWorkspaceRunMemory(
-    { runId: selectedRunId },
+    { runId: selectedRunId, activeTab },
     { enabled: inspectorMemoryEnabled, retry: false },
   );
   const {

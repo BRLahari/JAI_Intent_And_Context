@@ -2364,7 +2364,9 @@ describe("AgentWorkspacePage", () => {
 
     const mainPanel = await bindDefaultSessionToWorkspaceRun();
     const inspectorPanel = getInspectorPanel();
-    fireEvent.click(within(inspectorPanel).getByRole("tab", { name: "Guardrails" }));
+    fireEvent.click(
+      within(inspectorPanel).getByRole("tab", { name: "Guardrails" }),
+    );
 
     await waitFor(() => {
       expect(
@@ -2388,7 +2390,9 @@ describe("AgentWorkspacePage", () => {
       expect(
         within(inspectorPanel).getByRole("tab", { name: "Guardrails" }),
       ).toHaveAttribute("aria-selected", "true");
-      expect(screen.queryByTestId("main-guardrails-panel")).not.toBeInTheDocument();
+      expect(
+        screen.queryByTestId("main-guardrails-panel"),
+      ).not.toBeInTheDocument();
       expect(
         within(traceConsole).getByText("Guardrails API event"),
       ).toBeInTheDocument();
@@ -2937,6 +2941,23 @@ describe("AgentWorkspacePage", () => {
     ).not.toBeInTheDocument();
   });
 
+  it("does not enable run-scoped inspector tab queries without a runId", async () => {
+    render(<AgentWorkspacePage />);
+
+    await findSessionButton("Default Session");
+
+    for (const hook of [
+      mockUseGetWorkspaceRunGuardrails,
+      mockUseGetWorkspaceRunEvidence,
+      mockUseGetWorkspaceRunTraceSummary,
+      mockUseGetWorkspaceRunTrace,
+      mockUseGetWorkspaceRunMemory,
+      mockUseGetWorkspaceRunOps,
+    ]) {
+      expect(getWorkspaceQueryCalls(hook, { enabled: true })).toHaveLength(0);
+    }
+  });
+
   it("disables console-specific trace, events, guardrails, and ops queries when the console is collapsed", async () => {
     render(<AgentWorkspacePage />);
 
@@ -2978,6 +2999,100 @@ describe("AgentWorkspacePage", () => {
       { runId: "run-created-1", limit: 100 },
       { enabled: false, retry: false },
     );
+  });
+
+  it("switching active inspector tabs only enables the corresponding lazy query", async () => {
+    render(<AgentWorkspacePage />);
+
+    await bindDefaultSessionToWorkspaceRun();
+    fireEvent.click(
+      within(screen.getByTestId("trace-console-bar")).getByRole("button", {
+        name: "Collapse trace console",
+      }),
+    );
+
+    const lazyHooks = [
+      mockUseGetWorkspaceRunGuardrails,
+      mockUseGetWorkspaceRunEvidence,
+      mockUseGetWorkspaceRunTraceSummary,
+      mockUseGetWorkspaceRunTrace,
+      mockUseGetWorkspaceRunMemory,
+      mockUseGetWorkspaceRunOps,
+    ];
+    const inspectorPanel = getInspectorPanel();
+    const cases = [
+      {
+        label: "Guardrails",
+        enabledHooks: [mockUseGetWorkspaceRunGuardrails],
+      },
+      { label: "Evidence", enabledHooks: [mockUseGetWorkspaceRunEvidence] },
+      {
+        label: "Trace",
+        enabledHooks: [
+          mockUseGetWorkspaceRunTraceSummary,
+          mockUseGetWorkspaceRunTrace,
+        ],
+      },
+      { label: "Memory", enabledHooks: [mockUseGetWorkspaceRunMemory] },
+      { label: "Ops", enabledHooks: [mockUseGetWorkspaceRunOps] },
+    ];
+
+    for (const { label, enabledHooks } of cases) {
+      for (const hook of lazyHooks) {
+        hook.mockClear();
+      }
+
+      fireEvent.click(within(inspectorPanel).getByRole("tab", { name: label }));
+
+      await waitFor(() => {
+        expect(
+          within(inspectorPanel).getByRole("tab", { name: label }),
+        ).toHaveAttribute("aria-selected", "true");
+        for (const hook of enabledHooks) {
+          expectWorkspaceQueryCall(hook, {
+            runId: "run-created-1",
+            enabled: true,
+          });
+        }
+      });
+
+      for (const hook of lazyHooks) {
+        if (enabledHooks.includes(hook)) {
+          continue;
+        }
+        expect(getWorkspaceQueryCalls(hook, { enabled: true })).toHaveLength(0);
+      }
+    }
+  });
+
+  it("passes computed tabDots to InspectorTabs", async () => {
+    mockUseGetWorkspaceRunDetail.mockImplementation(
+      (params: { runId?: string }, options?: { enabled?: boolean }) => ({
+        data:
+          params.runId === "run-created-1" && options?.enabled !== false
+            ? buildWorkspaceRunDetail({
+                guardrailChecks: [
+                  {
+                    id: "guardrail-failed",
+                    name: "PII policy",
+                    status: "failed",
+                    detail: "PII policy failed",
+                  },
+                ],
+              })
+            : undefined,
+        isLoading: false,
+        refetch: mockRefetchWorkspaceRunDetail,
+      }),
+    );
+
+    render(<AgentWorkspacePage />);
+
+    await bindDefaultSessionToWorkspaceRun();
+
+    expect(
+      within(getInspectorPanel()).getByTestId("inspector-tab-dot-guardrails"),
+    ).toBeInTheDocument();
   });
 
   it.each([
@@ -3169,7 +3284,7 @@ describe("AgentWorkspacePage", () => {
   });
 
   it("sends the newly selected run ID to workspace queries from Inspector tabs", async () => {
-    mockGetSharedWorkspaceSessions.mockResolvedValueOnce(
+    mockGetSharedWorkspaceSessions.mockResolvedValue(
       buildSharedSessionsResponse([
         buildSharedSession("persisted-a", "Persisted run A", {
           runId: "run-persisted-a",
@@ -3185,11 +3300,19 @@ describe("AgentWorkspacePage", () => {
     render(<AgentWorkspacePage />);
 
     await findSessionButton("Persisted run A");
-    fireEvent.click(getSessionButton("Persisted run B"));
+    fireEvent.click(await findSessionButton("Persisted run B"));
+    await waitFor(() => {
+      expect(getSessionButton("Persisted run B")).toHaveAttribute(
+        "aria-current",
+        "true",
+      );
+    });
 
     const mainPanel = screen.getByTestId("workspace-run-detail");
     const inspectorPanel = getInspectorPanel();
-    fireEvent.click(within(inspectorPanel).getByRole("tab", { name: "Memory" }));
+    fireEvent.click(
+      within(inspectorPanel).getByRole("tab", { name: "Memory" }),
+    );
 
     await waitFor(() => {
       expect(mockUseGetWorkspaceRunMemory).toHaveBeenCalledWith(
@@ -3204,7 +3327,9 @@ describe("AgentWorkspacePage", () => {
       ).toHaveAttribute("aria-selected", "true");
     });
     expectMainConversationPrimary(mainPanel);
-    expect(within(mainPanel).queryByText("memory_api_key")).not.toBeInTheDocument();
+    expect(
+      within(mainPanel).queryByText("memory_api_key"),
+    ).not.toBeInTheDocument();
   });
 
   const expectPayloadToExcludeUnsupportedSchemaFields = (
@@ -3432,7 +3557,9 @@ describe("AgentWorkspacePage", () => {
       );
     });
     expectMainConversationPrimary(mainPanel);
-    expect(within(mainPanel).queryByText("Guardrails API check")).not.toBeInTheDocument();
+    expect(
+      within(mainPanel).queryByText("Guardrails API check"),
+    ).not.toBeInTheDocument();
   });
 
   it("clicking Refresh refetches TopBar summary and selected run messages", async () => {
