@@ -84,6 +84,26 @@ The post-implementation review re-ran the Agent Workspace conversation-streaming
 - Local-shell promotion intentionally creates the run without `initialMessage`; the prompt is sent exactly once through `/messages/stream`, preventing duplicate user bubbles.
 - Backend shared-session route tests now verify that shared/public routes pass both the public source flow id and the server-derived virtual flow id to service methods, matching the persistence namespace used by streamed messages.
 
+## MainPanel conversation-first follow-up verification (2026-06-08)
+
+This follow-up review updated the Agent Workspace page integration tests after center MainPanel tabs were removed. The tests now assert that the MainPanel center remains the conversation thread, while workspace tab state and supporting data queries are owned by the right Inspector and bottom TraceConsole surfaces.
+
+### Commands run
+
+- `cd src/frontend && npm test -- --runTestsByPath src/pages/AgentWorkspacePage/__tests__/index.test.tsx --runInBand` — passed (153 tests).
+- `cd src/frontend && npm test -- --runTestsByPath src/pages/AgentWorkspacePage/__tests__/index.test.tsx src/pages/AgentWorkspacePage/components/RunMainPanel.test.tsx src/pages/AgentWorkspacePage/__tests__/conversation-components.test.tsx src/pages/AgentWorkspacePage/hooks/workspaceConversationStreamReducer.test.ts src/pages/AgentWorkspacePage/hooks/workspaceRunEventsReducer.test.ts --runInBand` — passed (5 suites, 239 tests).
+- `cd src/frontend && npm run lint -- src/pages/AgentWorkspacePage/components/RunMainPanel.tsx src/pages/AgentWorkspacePage/components/ConversationThread.tsx src/pages/AgentWorkspacePage/hooks/workspaceConversationStreamReducer.ts src/pages/AgentWorkspacePage/components/RunMainPanel.test.tsx src/pages/AgentWorkspacePage/__tests__/conversation-components.test.tsx src/pages/AgentWorkspacePage/hooks/workspaceConversationStreamReducer.test.ts src/pages/AgentWorkspacePage/__tests__/index.test.tsx` — passed.
+- `cd src/backend && uv run pytest tests/unit/services/workspace tests/unit/api/v1/test_workspace*.py` — failed because `tests/unit/services/workspace` does not exist in this checkout; rerun used the existing workspace API test file.
+- `cd src/backend && uv run pytest tests/unit/api/v1/test_workspace.py` — passed (133 tests, 1 existing Starlette/httpx deprecation warning).
+- `cd src/frontend && npm run build` — passed with existing Vite/Tailwind warnings for mixed screen units, duplicate static/dynamic imports, and large chunks.
+
+### Review notes
+
+- `index.test.tsx` no longer clicks or expects center MainPanel workspace tabs.
+- Inspector tab clicks continue to drive `activeTab` and the supporting workspace query hooks.
+- TopBar approval and notification shortcuts now assert Inspector tab routing while the MainPanel conversation remains rendered.
+- Bottom TraceConsole tab changes remain independent from workspace `activeTab` and do not replace the center conversation.
+
 ## Workspace Messages Cancellation / Duplicate Refetch Fix
 
 ### Root cause
