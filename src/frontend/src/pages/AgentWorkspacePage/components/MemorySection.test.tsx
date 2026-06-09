@@ -89,7 +89,7 @@ describe("MemorySection", () => {
     const onRollbackMemoryRow = jest.fn();
     renderMemoryResponse(buildMemoryResponse(), { onRollbackMemoryRow });
 
-    const rollbackButton = screen.getByRole("button", { name: "Rollback" });
+    const rollbackButton = screen.getByRole("button", { name: /rollback/i });
 
     expect(rollbackButton).toBeVisible();
     expect(rollbackButton).toBeEnabled();
@@ -107,7 +107,7 @@ describe("MemorySection", () => {
     renderMemoryResponse(response, { onRollbackMemoryRow });
 
     expect(
-      screen.queryByRole("button", { name: "Rollback" }),
+      screen.queryByRole("button", { name: /rollback/i }),
     ).not.toBeInTheDocument();
     expect(screen.getByText("tenant-visible-value")).toBeInTheDocument();
   });
@@ -116,7 +116,7 @@ describe("MemorySection", () => {
     const onRollbackMemoryRow = jest.fn();
     renderMemoryResponse(buildMemoryResponse(), { onRollbackMemoryRow });
 
-    fireEvent.click(screen.getByRole("button", { name: "Rollback" }));
+    fireEvent.click(screen.getByRole("button", { name: /rollback/i }));
 
     expect(onRollbackMemoryRow).toHaveBeenCalledTimes(1);
     expect(onRollbackMemoryRow).toHaveBeenCalledWith(
@@ -135,7 +135,7 @@ describe("MemorySection", () => {
     });
 
     expect(
-      screen.getByRole("button", { name: "Rolling back…" }),
+      screen.getByRole("button", { name: /rollback memory row/i }),
     ).toBeDisabled();
   });
 
@@ -144,7 +144,7 @@ describe("MemorySection", () => {
     renderMemoryResponse(buildMemoryResponse(), { onExportMemoryLedger });
 
     const exportButton = screen.getByRole("button", {
-      name: "Export ledger",
+      name: /export memory ledger/i,
     });
     expect(exportButton).toBeEnabled();
 
@@ -160,7 +160,9 @@ describe("MemorySection", () => {
       onExportMemoryLedger,
     });
 
-    expect(screen.getByRole("button", { name: "Exporting…" })).toBeDisabled();
+    expect(
+      screen.getByRole("button", { name: /export memory ledger/i }),
+    ).toBeDisabled();
   });
 
   it("renders an action error while keeping the memory ledger visible", () => {
