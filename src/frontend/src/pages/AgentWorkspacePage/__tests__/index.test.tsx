@@ -4691,12 +4691,25 @@ describe("AgentWorkspacePage", () => {
     },
   );
 
-  it("routes top bar approvals to the Inspector guardrails tab for the selected run", async () => {
+  it("routes top bar approvals to the Inspector Overview tab where approval actions are visible", async () => {
     mockUseGetWorkspaceRunDetail.mockImplementation(
       (params: { runId?: string }, options?: { enabled?: boolean }) => ({
         data:
           params.runId === "run-created-1" && options?.enabled !== false
-            ? buildWorkspaceRunDetail({ approval: { pendingCount: 1 } })
+            ? buildWorkspaceRunDetail({
+                status: "BLOCKED",
+                display: { statusText: "BLOCKED" },
+                approval: {
+                  id: "approval-pending-1",
+                  pendingCount: 1,
+                  title: "Review blocked action",
+                  description: "Confirm before the agent continues",
+                  recommendedAction: "approve",
+                },
+                uncertainty: {
+                  reasons: ["Approval required before continuation"],
+                },
+              })
             : undefined,
         isLoading: false,
         refetch: mockRefetchWorkspaceRunDetail,
@@ -4707,7 +4720,7 @@ describe("AgentWorkspacePage", () => {
 
     const mainPanel = await bindDefaultSessionToWorkspaceRun();
     const inspectorPanel = getInspectorPanel();
-    expect(screen.queryByText("Guardrails API check")).not.toBeInTheDocument();
+    selectInspectorTab("Guardrails");
 
     fireEvent.click(
       screen.getByRole("button", {
@@ -4716,17 +4729,23 @@ describe("AgentWorkspacePage", () => {
     );
 
     await waitFor(() => {
-      expect(
-        within(inspectorPanel).getByRole("tab", { name: "Guardrails" }),
-      ).toHaveAttribute("aria-selected", "true");
-      expect(mockUseGetWorkspaceRunGuardrails).toHaveBeenCalledWith(
-        expect.objectContaining({ runId: "run-created-1" }),
-        expect.objectContaining({ enabled: true, retry: false }),
-      );
+      expectInspectorTabSelected(inspectorPanel, "Overview");
     });
+    expect(
+      within(inspectorPanel).getByText("Review blocked action"),
+    ).toBeVisible();
+    expect(
+      within(inspectorPanel).getByRole("button", { name: "Approve" }),
+    ).toBeVisible();
+    expect(
+      within(inspectorPanel).getByRole("button", { name: "Deny" }),
+    ).toBeVisible();
+    expect(
+      within(inspectorPanel).getByRole("button", { name: "Review" }),
+    ).toBeVisible();
     expectMainConversationPrimary(mainPanel);
     expect(
-      within(mainPanel).queryByText("Guardrails API check"),
+      within(mainPanel).queryByText("Review blocked action"),
     ).not.toBeInTheDocument();
   });
 

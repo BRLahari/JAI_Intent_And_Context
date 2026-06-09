@@ -3881,9 +3881,9 @@ export default function AgentWorkspacePage() {
       return;
     }
 
-    // TODO(workspace-approvals): replace the guardrails fallback with a
-    // dedicated approvals tab/drawer once that UI contract exists.
-    setActiveTab("guardrails");
+    // Approval actions are owned by BlockedSection in Overview; route users
+    // there until a dedicated approvals UI contract exists.
+    setActiveTab("overview");
   }, [selectedRunId]);
 
   const handleTopBarOpenNotifications = useCallback(() => {
