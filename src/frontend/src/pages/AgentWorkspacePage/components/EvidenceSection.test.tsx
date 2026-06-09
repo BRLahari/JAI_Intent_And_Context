@@ -33,6 +33,10 @@ const renderEvidenceResponse = (response: WorkspaceRunEvidenceResponse) => {
 };
 
 const buildInspectorSections = (): InspectorSectionMap => ({
+  overview: {
+    data: MOCK_AGENT_WORKSPACE_RUN,
+    isLoading: false,
+  },
   guardrails: {
     data: {
       summary: MOCK_AGENT_WORKSPACE_RUN.guardrails,

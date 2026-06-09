@@ -1394,6 +1394,7 @@ export default function AgentWorkspacePage() {
   const {
     data: workspaceRunDetail,
     isLoading: isWorkspaceRunDetailLoading,
+    error: workspaceRunDetailError,
     refetch: refetchWorkspaceRunDetail,
   } = useGetWorkspaceRunDetail(
     { runId: selectedRunId },
@@ -3845,6 +3846,14 @@ export default function AgentWorkspacePage() {
     selectedSession?.isLocalShell === true || !selectedRunId;
 
   const inspectorSections: InspectorSectionMap = {
+    overview: {
+      data: workspaceRunForChrome,
+      isLoading:
+        inspectorSessionState === "persisted-run" &&
+        isWorkspaceRunDetailLoading,
+      error: workspaceRunDetailError,
+      onRetry: () => void refetchWorkspaceRunDetail(),
+    },
     guardrails: {
       data: normalizedGuardrailsSectionData,
       isLoading: mainGuardrailsEnabled && isWorkspaceRunGuardrailsLoading,
