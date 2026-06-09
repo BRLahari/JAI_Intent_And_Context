@@ -1,7 +1,9 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 
-import type { NormalizedGuardrails } from "../types";
+import type { WorkspaceRunGuardrailsResponse } from "@/controllers/API/queries/workspace";
+import { normalizeGuardrailsSection } from "../normalizeGuardrailsSection";
 import { workspaceLightTheme } from "../theme";
+import type { NormalizedGuardrails } from "../types";
 import { GuardrailsSection } from "./GuardrailsSection";
 
 const buildGuardrails = (
@@ -63,6 +65,46 @@ describe("GuardrailsSection", () => {
     expect(screen.getByText("Failed policy")).toBeInTheDocument();
     expect(screen.getByText("API guardrail feed item")).toBeInTheDocument();
     expect(screen.getByText("check-warning")).toBeInTheDocument();
+  });
+
+  it("renders derived 3/3 summary when the API summary is absent", () => {
+    const apiData: WorkspaceRunGuardrailsResponse = {
+      summary: {},
+      checks: [
+        {
+          id: "check-1",
+          name: "Prompt injection",
+          status: "pass",
+          detail: "Safe prompt",
+        },
+        {
+          id: "check-2",
+          name: "Grounding",
+          status: "pass",
+          detail: "Grounded response",
+        },
+        {
+          id: "check-3",
+          name: "Data policy",
+          status: "pass",
+          detail: "No sensitive data exposed",
+        },
+      ],
+      events: [],
+    };
+
+    render(
+      <GuardrailsSection
+        section={{
+          data: normalizeGuardrailsSection({ apiData }),
+          isLoading: false,
+        }}
+        theme={workspaceLightTheme}
+      />,
+    );
+
+    expect(screen.getByText("3/3")).toBeInTheDocument();
+    expect(screen.queryByText("0/3")).not.toBeInTheDocument();
   });
 
   it("renders pass, warn, warning, and failed status pills", () => {

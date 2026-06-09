@@ -23,7 +23,7 @@
 
 - `src/frontend/src/pages/AgentWorkspacePage/normalizeGuardrailsSection.ts`
   - Normalizes dedicated `/guardrails` response data plus the run-detail fallback into the guardrails inspector display model.
-  - Preserves backend-compatible status values, check/event rows, and summary counts so legacy persisted runs remain inspectable when the dedicated response is absent.
+  - Preserves backend-compatible status values and check/event rows. Summary fields use valid API values when present; missing or invalid fields derive passed/total/status from normalized checks and events so partial or empty summaries remain accurate. Legacy persisted runs remain inspectable when the dedicated response is absent.
 - `src/frontend/src/pages/AgentWorkspacePage/normalizeEvidenceSection.ts`
   - Normalizes `/evidence` response data into summary cards, source rows, confidence labels, freshness labels, and freshness items.
   - Ensures redacted evidence source names stay redacted in display strings.
