@@ -121,6 +121,20 @@ describe("workspaceRunEventsReducer", () => {
     expect(reduction.shouldRefetchTopBar).toBe(true);
   });
 
+  it.each(["approval.created", "approval.resolved"])(
+    "marks %s for approval-related query refetches",
+    (eventType) => {
+      const reduction = reduceWorkspaceRunEvent(
+        { type: eventType, data: JSON.stringify({ runId: "run-1" }) },
+        "run-1",
+      );
+
+      expect(reduction.shouldRefetchRunDetail).toBe(true);
+      expect(reduction.shouldRefetchTopBar).toBe(true);
+      expect(reduction.shouldRefetchEvents).toBe(true);
+    },
+  );
+
   it("marks error messages for TopBar summary refetch because they affect attention counts", () => {
     const reduction = reduceWorkspaceRunEvent(
       {
