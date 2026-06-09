@@ -29,7 +29,7 @@
   - Ensures redacted evidence source names stay redacted in display strings.
 - `src/frontend/src/pages/AgentWorkspacePage/normalizeMemorySection.ts`
   - Normalizes `/memory` response data into ledger rows and safety-summary cards.
-  - Protects redacted memory values by preferring `redactedValue` over raw `value`, computes rollback eligibility, and summarizes write/redaction/scope counts.
+  - Protects redacted memory values by preferring `redactedValue` over raw `value`, renders rows as sanitized `key = safeValue` text (or key-only when no safe value exists), computes rollback eligibility, and summarizes write/redaction/scope counts.
 - Trace normalization currently lives in `src/frontend/src/pages/AgentWorkspacePage/index.tsx`.
   - `normalizeTraceInspector` maps trace summary and trace detail responses into inspector summary/detail data, raw/warning events, retry groups, lanes, segments, timeline fallback data, and section-level trace payloads.
   - Adjacent trace helpers in the same file normalize timeline items, handoff rows, raw events, run events, retry groups, and aggregate event fallback data.
@@ -39,7 +39,7 @@
 
 ## Action and refetch behavior
 
-- Memory rollback is available only for persisted runs. When a rollback succeeds, invalidate/refetch the memory ledger, run detail, and run events; also refetch trace-console raw events when the raw-events console is enabled. Preserve the selected inspector tab, inspector width, and centered conversation layout during this refresh.
+- Memory rollback is available only for persisted runs. When a rollback succeeds, invalidate/refetch the memory ledger, run detail, and run events; also refetch trace-console raw events when the raw-events console is enabled. Rollback pending state tracks the clicked memory entry id, disables all rollback buttons while one rollback mutation is in flight, and shows `Rolling back…` only on the target row. Preserve the selected inspector tab, inspector width, and centered conversation layout during this refresh.
 - Memory export is available only for persisted runs. It requests the memory ledger export in JSON format, creates a browser download named `workspace-run-<runId>-memory.json`, and reports export errors through memory action state without changing the selected inspector tab.
 - Trace Replay remains hidden from real execution and disabled in the Trace summary UI until a real backend replay mutation contract exists. The current visible button is intentionally disabled and documents that the replay mutation contract is not finalized.
 - Stream invalidation must follow the reducer flags emitted for each canonical event. Invalidate/refetch only the affected query families: run detail, top bar, messages, events, trace, trace summary, guardrails, memory, or ops.

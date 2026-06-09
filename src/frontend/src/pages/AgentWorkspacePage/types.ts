@@ -205,7 +205,9 @@ export type NormalizedMemoryLedgerRow = Omit<
   scope: MemoryLedgerItem["scope"] | "unknown";
   operation?: string;
   createdAt?: string;
+  displayKey: string;
   displayValue: string;
+  displayText: string;
   canRollback: boolean;
 };
 

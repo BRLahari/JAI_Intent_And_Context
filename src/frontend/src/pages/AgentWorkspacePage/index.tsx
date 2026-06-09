@@ -1337,6 +1337,9 @@ export default function AgentWorkspacePage() {
   const [memoryActionError, setMemoryActionError] = useState<
     Error | string | null
   >(null);
+  const [rollingBackMemoryEntryId, setRollingBackMemoryEntryId] = useState<
+    string | null
+  >(null);
   const [approvalActionError, setApprovalActionError] = useState<
     Error | string | null
   >(null);
@@ -3479,6 +3482,7 @@ export default function AgentWorkspacePage() {
       }
 
       setMemoryActionError(null);
+      setRollingBackMemoryEntryId(rowId);
 
       try {
         await rollbackWorkspaceRunMemory({
@@ -3507,6 +3511,8 @@ export default function AgentWorkspacePage() {
         setMemoryActionError(
           error instanceof Error ? error : "Unable to rollback memory row.",
         );
+      } finally {
+        setRollingBackMemoryEntryId(null);
       }
     },
     [
@@ -4007,6 +4013,7 @@ export default function AgentWorkspacePage() {
     },
     memory: {
       isRollingBack: isRollingBackMemory,
+      rollingBackMemoryEntryId,
       isExporting: isExportingMemory,
       error: memoryActionError,
     },

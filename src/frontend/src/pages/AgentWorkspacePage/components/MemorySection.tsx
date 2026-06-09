@@ -48,6 +48,7 @@ export function MemorySection({
   theme: WorkspaceTheme;
   actionState?: {
     isRollingBack?: boolean;
+    rollingBackMemoryEntryId?: string | null;
     isExporting?: boolean;
     error?: Error | string | null;
   };
@@ -131,7 +132,9 @@ export function MemorySection({
         </div>
         <div className="mt-2">
           {memory.items.map((item, idx) => {
-            const safeDisplayValue = item.displayValue;
+            const safeDisplayText = item.displayText;
+            const isTargetRowRollingBack =
+              actionState?.rollingBackMemoryEntryId === item.id;
 
             return (
               <div key={item.id}>
@@ -147,7 +150,7 @@ export function MemorySection({
                       className="text-[12px]"
                       style={{ color: theme.textPrimary }}
                     >
-                      {safeDisplayValue}
+                      {safeDisplayText}
                     </p>
                     <span
                       className="rounded-full border px-2 py-0.5 text-[10px] uppercase"
@@ -187,9 +190,7 @@ export function MemorySection({
                         )
                       }
                     >
-                      {actionState?.isRollingBack
-                        ? "Rolling back…"
-                        : "Rollback"}
+                      {isTargetRowRollingBack ? "Rolling back…" : "Rollback"}
                     </button>
                   ) : null}
                 </div>

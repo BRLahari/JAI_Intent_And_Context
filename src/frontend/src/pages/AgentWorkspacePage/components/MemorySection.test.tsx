@@ -79,9 +79,13 @@ describe("MemorySection", () => {
     renderMemoryResponse(buildMemoryResponse());
 
     expect(screen.getByText("Memory ledger")).toBeInTheDocument();
-    expect(screen.getByText("[REDACTED TOKEN]")).toBeInTheDocument();
-    expect(screen.getByText("tenant-visible-value")).toBeInTheDocument();
-    expect(screen.getByText("UTC")).toBeInTheDocument();
+    expect(
+      screen.getByText("api_token = [REDACTED TOKEN]"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("tenant_preference = tenant-visible-value"),
+    ).toBeInTheDocument();
+    expect(screen.getByText("timezone = UTC")).toBeInTheDocument();
     expect(screen.queryByText("raw-secret-token")).not.toBeInTheDocument();
   });
 
@@ -109,7 +113,9 @@ describe("MemorySection", () => {
     expect(
       screen.queryByRole("button", { name: /rollback/i }),
     ).not.toBeInTheDocument();
-    expect(screen.getByText("tenant-visible-value")).toBeInTheDocument();
+    expect(
+      screen.getByText("tenant_preference = tenant-visible-value"),
+    ).toBeInTheDocument();
   });
 
   it("calls rollback handler with the row id and a non-empty reason", () => {
@@ -127,16 +133,33 @@ describe("MemorySection", () => {
     expect(onRollbackMemoryRow.mock.calls[0][1].trim()).not.toHaveLength(0);
   });
 
-  it("disables rollback buttons while rollback is in-flight", () => {
+  it("disables all rollback buttons while only the target row shows rollback progress", () => {
     const onRollbackMemoryRow = jest.fn();
-    renderMemoryResponse(buildMemoryResponse(), {
-      actionState: { isRollingBack: true },
+    const response = buildMemoryResponse({
+      items: buildMemoryResponse().items.map((item) => ({
+        ...item,
+        rollbackAllowed: true,
+      })),
+    });
+
+    renderMemoryResponse(response, {
+      actionState: {
+        isRollingBack: true,
+        rollingBackMemoryEntryId: "memory-row-redacted",
+      },
       onRollbackMemoryRow,
     });
 
-    expect(
-      screen.getByRole("button", { name: /rollback memory row/i }),
-    ).toBeDisabled();
+    const rollbackButtons = screen.getAllByRole("button", {
+      name: /rollback memory row/i,
+    });
+
+    expect(rollbackButtons).toHaveLength(3);
+    for (const button of rollbackButtons) {
+      expect(button).toBeDisabled();
+    }
+    expect(screen.getByText("Rolling back…")).toBeInTheDocument();
+    expect(screen.getAllByText("Rollback")).toHaveLength(2);
   });
 
   it("calls the export handler when the export button is clicked", () => {
@@ -174,7 +197,9 @@ describe("MemorySection", () => {
       screen.getByText("Unable to rollback memory row."),
     ).toBeInTheDocument();
     expect(screen.getByText("Memory ledger")).toBeInTheDocument();
-    expect(screen.getByText("[REDACTED TOKEN]")).toBeInTheDocument();
+    expect(
+      screen.getByText("api_token = [REDACTED TOKEN]"),
+    ).toBeInTheDocument();
   });
 
   it("derives the safety summary from writes, redaction, rollback, and scopes", () => {

@@ -97,13 +97,21 @@ export const normalizeMemorySection = (
   const items = response.items.map((item, index): NormalizedMemoryLedgerRow => {
     const record = asRecord(item);
     const rollbackAllowed = item.rollbackAllowed === true;
+    const displayKey = asString(item.key);
+    const displayValue = getSafeMemoryDisplayValue(item);
+    const displayText =
+      displayValue === EMPTY_LABEL
+        ? displayKey
+        : `${displayKey} = ${displayValue}`;
 
     return {
       id: asString(item.id, `memory-${index}`),
       scope: asMemoryScope(item.scope),
       operation: asString(item.operation, "write").toLowerCase(),
-      key: asString(item.key),
-      displayValue: getSafeMemoryDisplayValue(item),
+      key: displayKey,
+      displayKey,
+      displayValue,
+      displayText,
       redactedValue: item.redactedValue,
       reason: asString(item.reason),
       expiry: asString(item.expiry ?? item.expiresAt),
