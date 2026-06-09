@@ -122,4 +122,40 @@ describe("normalizeEvidenceSection", () => {
       },
     ]);
   });
+
+  it.each([
+    { freshnessScore: 0.95, expected: 95 },
+    { freshnessScore: 95, expected: 95 },
+    { freshnessScore: 0.2, expected: 20 },
+    { freshnessScore: "fresh", expected: undefined },
+    { freshnessScore: Number.NaN, expected: undefined },
+  ])(
+    "normalizes freshness score $freshnessScore to $expected before rendering and warning checks",
+    ({ freshnessScore, expected }) => {
+      const normalized = normalizeEvidenceSection(
+        buildEvidenceResponse({
+          evidenceSources: [
+            {
+              id: "source-1",
+              name: "Fresh source",
+              nameRedacted: false,
+              sourceType: "document",
+              confidence: 0.9,
+              freshness: "fresh",
+              metadata: { freshnessScore },
+              createdAt: "2026-06-08T12:00:00Z",
+            },
+          ],
+          confidence: 0.9,
+          freshness: "fresh",
+        }),
+      );
+
+      expect(normalized?.sourceRows[0].freshnessScore).toBe(expected);
+      expect(normalized?.freshnessItems[0].freshnessScore).toBe(expected);
+      expect(normalized?.freshnessItems[0].displayMode).toBe(
+        typeof expected === "number" ? "bar" : "text",
+      );
+    },
+  );
 });

@@ -6,6 +6,7 @@ import type {
   NormalizedEvidence,
   WorkspaceTab,
 } from "./types";
+import { normalizeFreshnessScore } from "./normalizeEvidenceSection";
 
 export type InspectorActionState = {
   sessionState?: InspectorSessionState;
@@ -93,8 +94,14 @@ const isNumericValue = (value: unknown): value is number =>
 const isLowConfidenceValue = (value: unknown): boolean =>
   isNumericValue(value) && value < LOW_CONFIDENCE_THRESHOLD;
 
-const isStaleFreshnessScore = (value: unknown): boolean =>
-  isNumericValue(value) && value < STALE_FRESHNESS_SCORE_THRESHOLD;
+const isStaleFreshnessScore = (value: unknown): boolean => {
+  const freshnessScore = normalizeFreshnessScore(value);
+
+  return (
+    isNumericValue(freshnessScore) &&
+    freshnessScore < STALE_FRESHNESS_SCORE_THRESHOLD
+  );
+};
 
 const isStaleFreshnessStatus = (value: unknown): boolean =>
   typeof value === "string" &&

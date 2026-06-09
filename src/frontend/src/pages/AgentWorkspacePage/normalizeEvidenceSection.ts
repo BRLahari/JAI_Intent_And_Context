@@ -22,6 +22,14 @@ const asOptionalString = (value: unknown) =>
 const asNumericScore = (value: unknown) =>
   typeof value === "number" && Number.isFinite(value) ? value : undefined;
 
+export const normalizeFreshnessScore = (value: unknown): number | undefined => {
+  if (typeof value !== "number" || !Number.isFinite(value)) {
+    return undefined;
+  }
+
+  return value <= 1 ? value * 100 : value;
+};
+
 const formatEvidenceConfidence = (confidence?: number | null) =>
   typeof confidence === "number" && Number.isFinite(confidence)
     ? `${Math.round(confidence * 100)}%`
@@ -101,7 +109,7 @@ const mapSourceToRow = (
     confidenceLabel,
     detail: `${sourceType} · fresh ${freshnessLabel} · conf ${confidenceLabel}`,
     confidence: asNumericScore(source.confidence),
-    freshnessScore: asNumericScore(metadata.freshnessScore),
+    freshnessScore: normalizeFreshnessScore(metadata.freshnessScore),
     metadata,
   };
 };

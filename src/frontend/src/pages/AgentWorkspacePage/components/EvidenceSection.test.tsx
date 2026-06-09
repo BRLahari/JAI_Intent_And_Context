@@ -203,6 +203,30 @@ describe("EvidenceSection", () => {
     expect(screen.getByText("Freshness —")).toBeInTheDocument();
   });
 
+  it("renders normalized fractional freshness scores as 0-100 bar widths", () => {
+    renderEvidenceResponse(
+      buildEvidenceResponse({
+        evidenceSources: [
+          {
+            id: "fresh-source",
+            name: "Fresh source",
+            nameRedacted: false,
+            sourceType: "document",
+            confidence: 0.92,
+            freshness: "3m",
+            metadata: { freshnessScore: 0.95 },
+            createdAt: "2026-06-08T12:00:00Z",
+          },
+        ],
+        confidence: 0.92,
+        freshness: "3m",
+      }),
+    );
+
+    const section = screen.getByTestId("evidence-section");
+    expect(section.querySelector('div[style*="width: 95%"]')).toBeTruthy();
+  });
+
   it("renders loading, retryable error, and empty states", () => {
     const onRetry = jest.fn();
     const { rerender } = render(
