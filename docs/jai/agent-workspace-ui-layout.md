@@ -288,7 +288,7 @@ Active `RunInspectorPanel` rendering must use only normalized API-backed props a
 
 #### Guardrails inspector contract
 - The right `RunInspectorPanel` Guardrails tab uses `GET /api/v1/workspace/runs/{run_id}/guardrails` for persisted run-scoped data.
-- `AgentWorkspacePage` normalizes Guardrails summary, checks, and events before rendering the inspector section.
+- `AgentWorkspacePage` normalizes Guardrails summary, checks, and events before rendering the inspector section. Guardrails summary fields use valid API `summary.passed`, `summary.total`, and `summary.status` values when present; missing or invalid fields are derived from normalized checks/events so partial or empty API summaries do not display misleading `0/N` counts.
 - Local shells and selected items missing a persisted `runId` must not call run-scoped APIs and must show `Run data will appear after first execution.`
 - Empty Guardrails API data renders `No guardrail checks or events yet`.
 - Static `GUARDRAIL_EVENT_FEED` demo data must not render in the active inspector.

@@ -19,17 +19,13 @@ const asRecord = (value: unknown): Record<string, unknown> =>
 const asString = (value: unknown, fallback = "—") =>
   typeof value === "string" && value.trim() ? value : fallback;
 
-const asNumber = (value: unknown, fallback = 0) =>
-  typeof value === "number" && Number.isFinite(value) ? value : fallback;
+const isValidSummaryNumber = (value: unknown): value is number =>
+  typeof value === "number" && Number.isFinite(value) && value >= 0;
 
-const asSummaryStatus = (
+const isValidSummaryStatus = (
   value: unknown,
-): NormalizedGuardrails["summary"]["status"] => {
-  if (value === "warning" || value === "failed") {
-    return value;
-  }
-  return "pass";
-};
+): value is NormalizedGuardrails["summary"]["status"] =>
+  value === "pass" || value === "warning" || value === "failed";
 
 const asCheckStatus = (
   value: unknown,
@@ -38,6 +34,39 @@ const asCheckStatus = (
     return value;
   }
   return "pass";
+};
+
+const asEventStatus = (
+  value: unknown,
+): NormalizedGuardrails["events"][number]["status"] => {
+  if (value === "failed") {
+    return "failed";
+  }
+
+  if (value === "warn" || value === "warning") {
+    return "warning";
+  }
+
+  return "pass";
+};
+
+const deriveGuardrailsSummary = (
+  checks: NormalizedGuardrails["checks"],
+  events: NormalizedGuardrails["events"],
+): NormalizedGuardrails["summary"] => {
+  const hasFailure =
+    events.some((event) => event.status === "failed") ||
+    checks.some((check) => check.status === "failed");
+  const hasWarning =
+    checks.some(
+      (check) => check.status === "warn" || check.status === "warning",
+    ) || events.some((event) => event.status === "warning");
+
+  return {
+    passed: checks.filter((check) => check.status === "pass").length,
+    total: checks.length,
+    status: hasFailure ? "failed" : hasWarning ? "warning" : "pass",
+  };
 };
 
 /**
@@ -71,16 +100,24 @@ export const normalizeGuardrailsSection = ({
   const events = apiData.events.map((event, index) => ({
     id: asString(event.id, `guardrail-event-${index}`),
     timestamp: asString(event.createdAt ?? event.timestamp, "—"),
-    status: asSummaryStatus(event.status),
+    status: asEventStatus(event.status),
     message: asString(event.message, "Guardrail event"),
     checkId: asString(event.checkId, "—"),
   }));
 
+  const derivedSummary = deriveGuardrailsSummary(checks, events);
+
   return {
     summary: {
-      passed: asNumber(summary.passed),
-      total: asNumber(summary.total, checks.length),
-      status: asSummaryStatus(summary.status),
+      passed: isValidSummaryNumber(summary.passed)
+        ? summary.passed
+        : derivedSummary.passed,
+      total: isValidSummaryNumber(summary.total)
+        ? summary.total
+        : derivedSummary.total,
+      status: isValidSummaryStatus(summary.status)
+        ? summary.status
+        : derivedSummary.status,
     },
     checks,
     events,
