@@ -210,6 +210,20 @@ Deleting Default Session keeps the stable Default Session row locally in both mo
 - `RunMainPanel` must not accept Guardrails, Evidence, Trace, Memory, or Ops inspector data props. Those diagnostics are routed to `RunInspectorPanel` or `TraceConsoleBar` only, keeping the center column conversation-only.
 - Stream events must not take ownership of, reset, or infer the active workspace or trace console tab.
 
+### Stream-driven invalidation
+
+Stream events are data-refetch signals only. Handling these flags must not reset inspector active tab, inspector/sidebar widths, trace console height/collapse state, or the center conversation layout.
+
+| Stream event | Invalidate/refetch surfaces |
+|---|---|
+| `trace.event.created` | Trace detail, trace summary, topbar |
+| `guardrail.check.updated` | Guardrails, run detail, topbar |
+| `approval.created` / `approval.resolved` | Run detail, topbar, events |
+| `memory.entry.created` | Memory, events, and run detail if implemented |
+| `ops.metric.updated` | Ops, topbar |
+| `run.status.updated` / `run.stage.updated` / `run.completed` / `run.failed` | Run detail, topbar |
+| `message.created` / `message.completed` / `message.delta` | Messages/conversation only |
+
 ### Step 1 inspector normalized state contract
 - `AgentWorkspacePage` owns the selected session/run state, `sessionState`, `activeTab`, inspector width, run-scoped queries, mutations, stream invalidation, and retry handlers. The page constructs the Inspector section map for Guardrails, Evidence, Trace, Memory, and Ops, using API-backed data when present and selected-run fallback data only as a compatibility bridge until every tab is fully API-backed.
 - `RunInspectorPanel` is a controlled renderer. It receives `run`, `sessionState`, `sections`, `tabDots`, `activeTab`, `onTabChange`, optional action/action-state groups, and width from the page; it must not own tab or width state and must not trigger run-scoped queries directly.
