@@ -1,0 +1,55 @@
+# Agent Workspace Inspector Panel Implementation Notes
+
+## Implementation summary
+
+`RunInspectorPanel` is the only visible diagnostic tab strip for Agent Workspace run diagnostics. The inspector owns the user-facing `Overview`, `Trace`, `Guardrails`, `Evidence`, `Memory`, and `Ops` tab surface, including tab selection, warning dots, loading/error states, and action affordances for the sections it renders.
+
+`RunMainPanel` is conversation-only. Keep the main workspace area focused on the selected run header, conversation thread, prompt composer, and the centered conversation layout. Do not reintroduce duplicate Trace/Guardrails/Evidence/Memory/Ops diagnostic tabs in the main panel; diagnostic navigation belongs in `RunInspectorPanel`.
+
+## Data ownership
+
+`AgentWorkspacePage` owns the state and orchestration for the Agent Workspace page. Keep these responsibilities in the page-level owner instead of moving them into section components:
+
+- Selected workspace session and selected workspace run state, including reconciliation with shared-session data and stream updates.
+- Inspector `activeTab` state and the `setActiveTab` handler passed to `RunInspectorPanel`.
+- Query enablement for run-scoped and tab-scoped data. Diagnostic queries should only enable for persisted runs and the relevant active inspector tab or visible trace-console mode.
+- Run, tab, and console queries, including run detail, top bar summary, messages, guardrails, evidence, trace summary, trace detail, memory, ops, and run events.
+- Mutations and action state for creating, streaming, canceling, branching, exporting, patching, approval resolution, memory rollback, and memory export.
+- Stream-event invalidation and refetch routing, including preserving the inspector tab and panel width while refreshing only the caches implied by the stream reducer.
+- Retry handlers for messages, inspector sections, trace-console data, and top-bar refresh behavior.
+- Warning-dot computation for inspector tabs, based on normalized guardrail, trace, evidence, memory, ops, and action-state signals.
+
+## Normalizers
+
+- `src/frontend/src/pages/AgentWorkspacePage/normalizeGuardrailsSection.ts`
+  - Normalizes dedicated `/guardrails` response data plus the run-detail fallback into the guardrails inspector display model.
+  - Preserves backend-compatible status values, check/event rows, and summary counts so legacy persisted runs remain inspectable when the dedicated response is absent.
+- `src/frontend/src/pages/AgentWorkspacePage/normalizeEvidenceSection.ts`
+  - Normalizes `/evidence` response data into summary cards, source rows, confidence labels, freshness labels, and freshness items.
+  - Ensures redacted evidence source names stay redacted in display strings.
+- `src/frontend/src/pages/AgentWorkspacePage/normalizeMemorySection.ts`
+  - Normalizes `/memory` response data into ledger rows and safety-summary cards.
+  - Protects redacted memory values by preferring `redactedValue` over raw `value`, computes rollback eligibility, and summarizes write/redaction/scope counts.
+- Trace normalization currently lives in `src/frontend/src/pages/AgentWorkspacePage/index.tsx`.
+  - `normalizeTraceInspector` maps trace summary and trace detail responses into inspector summary/detail data, raw/warning events, retry groups, lanes, segments, timeline fallback data, and section-level trace payloads.
+  - Adjacent trace helpers in the same file normalize timeline items, handoff rows, raw events, run events, retry groups, and aggregate event fallback data.
+- Ops normalization currently lives in `src/frontend/src/pages/AgentWorkspacePage/index.tsx`.
+  - `normalizeOpsSection` maps ops metrics, signals, latency samples, regression-watch data, computed timestamps, and summary metrics into the Ops inspector display model.
+  - Adjacent ops helpers in the same file resolve snake_case/camelCase metric names and merge ops metrics back into run chrome where needed.
+
+## Action and refetch behavior
+
+- Memory rollback is available only for persisted runs. When a rollback succeeds, invalidate/refetch the memory ledger, run detail, and run events; also refetch trace-console raw events when the raw-events console is enabled. Preserve the selected inspector tab, inspector width, and centered conversation layout during this refresh.
+- Memory export is available only for persisted runs. It requests the memory ledger export in JSON format, creates a browser download named `workspace-run-<runId>-memory.json`, and reports export errors through memory action state without changing the selected inspector tab.
+- Trace Replay remains hidden from real execution and disabled in the Trace summary UI until a real backend replay mutation contract exists. The current visible button is intentionally disabled and documents that the replay mutation contract is not finalized.
+- Stream invalidation must follow the reducer flags emitted for each canonical event. Invalidate/refetch only the affected query families: run detail, top bar, messages, events, trace, trace summary, guardrails, memory, or ops.
+- Stream refreshes must not reset `activeTab`, inspector width, trace-console collapse/height, or the main conversation layout. Stream events may update cached run/message data and trigger targeted refetches, but diagnostic navigation remains parent-owned UI state.
+- Top-bar refresh always refetches top-bar summary and messages, then refetches only the active diagnostic section: Trace summary/detail for `trace`, Guardrails for `guardrails`, Evidence for `evidence`, Memory for `memory`, Ops for `ops`, and no extra section for `overview`.
+- Retry handlers should call the exact query refetch for the failed surface and should not broaden into unrelated run-wide refreshes unless the action contract requires it.
+
+## Testing checklist
+
+- `cd src/frontend && npm run test -- src/pages/AgentWorkspacePage`
+- `cd src/frontend && npm run type-check`
+- docs/manual markdown path check: verify `docs/jai/agent-workspace-inspector-panel-implementation-notes.md` exists, is committed, and contains the required headings in order.
+- When repo-wide lint/type/test commands fail for reasons unrelated to this inspector-panel work, record the exact command, the fact that it is unrelated, and representative failures with file paths, line numbers, and error messages. Do not summarize unrelated failures generically; include enough detail for the next maintainer to reproduce and triage them.
