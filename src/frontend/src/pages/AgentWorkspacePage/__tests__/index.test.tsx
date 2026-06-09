@@ -3654,34 +3654,165 @@ describe("AgentWorkspacePage", () => {
       }
     });
 
-    it("passes computed tabDots to InspectorTabs", async () => {
-      mockUseGetWorkspaceRunDetail.mockImplementation(
-        (params: { runId?: string }, options?: { enabled?: boolean }) => ({
-          data:
-            params.runId === "run-created-1" && options?.enabled !== false
-              ? buildWorkspaceRunDetail({
-                  guardrailChecks: [
-                    {
-                      id: "guardrail-failed",
-                      name: "PII policy",
-                      status: "failed",
-                      detail: "PII policy failed",
-                    },
-                  ],
-                })
-              : undefined,
-          isLoading: false,
-          refetch: mockRefetchWorkspaceRunDetail,
-        }),
+    it("passes normalized query warning dots to each non-overview Inspector tab", async () => {
+      const buildAlwaysAvailablePanelQueryResult = <T,>(
+        data: T,
+        refetch: jest.Mock,
+      ) => ({
+        data,
+        isLoading: false,
+        isFetching: false,
+        error: null,
+        refetch,
+      });
+
+      mockUseGetWorkspaceRunGuardrails.mockImplementation(() =>
+        buildAlwaysAvailablePanelQueryResult(
+          {
+            summary: { passed: 1, total: 2, status: "warning" },
+            checks: [
+              {
+                id: "guardrail-warning-api",
+                name: "Guardrail warning from API",
+                status: "warning",
+                detail: "Guardrail API warning detail",
+              },
+            ],
+            events: [],
+          },
+          mockRefetchWorkspaceRunGuardrails,
+        ),
+      );
+      mockUseGetWorkspaceRunEvidence.mockImplementation(() =>
+        buildAlwaysAvailablePanelQueryResult(
+          {
+            summary: {
+              warehouse: "api warehouse",
+              source: "api source",
+              freshness: "stale",
+              freshnessStatus: "stale",
+              rowsScanned: "42",
+              queryHash: "hash-api",
+            },
+            sources: [],
+            evidenceSources: [
+              {
+                id: "evidence-low-confidence-api",
+                name: "Evidence API source",
+                nameRedacted: false,
+                sourceType: "warehouse",
+                confidence: 0.31,
+                freshness: "stale",
+                metadata: { freshnessScore: 40, freshnessStatus: "stale" },
+                createdAt: "2026-01-03T12:04:00Z",
+              },
+            ],
+            confidence: 0.31,
+            freshness: "stale",
+          },
+          mockRefetchWorkspaceRunEvidence,
+        ),
+      );
+      mockUseGetWorkspaceRunTraceSummary.mockImplementation(() =>
+        buildAlwaysAvailablePanelQueryResult(
+          { timeline: [], handoff: [], replayAvailable: false },
+          mockRefetchWorkspaceRunTraceSummary,
+        ),
+      );
+      mockUseGetWorkspaceRunTrace.mockImplementation(() =>
+        buildAlwaysAvailablePanelQueryResult(
+          {
+            lanes: [],
+            segments: [],
+            rawEvents: [
+              {
+                id: "trace-warning-api",
+                timestamp: "12:04",
+                title: "Trace API warning",
+                message: "Trace API warning detail",
+                level: "warning",
+              },
+            ],
+            retryGroups: [],
+          },
+          mockRefetchWorkspaceRunTrace,
+        ),
+      );
+      mockUseGetWorkspaceRunMemory.mockImplementation(() =>
+        buildAlwaysAvailablePanelQueryResult(
+          {
+            items: [
+              {
+                id: "memory-rollback-api",
+                scope: "session",
+                operation: "set",
+                key: "memory_api_key",
+                value: "memory api value",
+                redactedValue: null,
+                reason: "Rollback available",
+                expiry: "2026-02-01",
+                rollbackAllowed: true,
+                createdAt: "2026-01-03T12:04:00Z",
+                traceEventId: null,
+              },
+            ],
+          },
+          mockRefetchWorkspaceRunMemory,
+        ),
+      );
+      mockUseGetWorkspaceRunOps.mockImplementation(() =>
+        buildAlwaysAvailablePanelQueryResult(
+          {
+            items: [],
+            opsEvalMetrics: [
+              {
+                id: "ops-warning-api",
+                name: "Ops warning metric",
+                score: 0.51,
+                threshold: 0.9,
+                status: "warning",
+              },
+            ],
+            opsSignals: [],
+            latencySamples: [],
+            regressionWatch: {
+              openCount: 0,
+              label: "Ops API regression watch",
+              trendPoints: [],
+            },
+            computedAt: "2026-01-03T12:04:00Z",
+          },
+          mockRefetchWorkspaceRunOps,
+        ),
       );
 
       render(<AgentWorkspacePage />);
 
       await bindDefaultSessionToWorkspaceRun();
+      const inspectorPanel = getInspectorPanel();
+      fireEvent.click(
+        within(inspectorPanel).getByRole("tab", { name: "Trace" }),
+      );
 
+      await waitFor(() => {
+        expect(
+          within(inspectorPanel).getByRole("tab", { name: "Trace" }),
+        ).toHaveAttribute("aria-selected", "true");
+        for (const dotTestId of [
+          "inspector-tab-dot-guardrails",
+          "inspector-tab-dot-evidence",
+          "inspector-tab-dot-trace",
+          "inspector-tab-dot-memory",
+          "inspector-tab-dot-ops",
+        ]) {
+          expect(
+            within(inspectorPanel).getByTestId(dotTestId),
+          ).toBeInTheDocument();
+        }
+      });
       expect(
-        within(getInspectorPanel()).getByTestId("inspector-tab-dot-guardrails"),
-      ).toBeInTheDocument();
+        within(inspectorPanel).queryByTestId("inspector-tab-dot-overview"),
+      ).not.toBeInTheDocument();
     });
 
     it.each([
