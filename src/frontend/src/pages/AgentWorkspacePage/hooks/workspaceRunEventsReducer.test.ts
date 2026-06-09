@@ -298,11 +298,12 @@ describe("workspaceRunEventsReducer", () => {
       expect(reduction.known).toBe(true);
       expect(reduction.session?.id).toBe("session-1");
       expectRefetchFlags(reduction, ["shouldRefetchSharedSessions"]);
+      const lifecycleFlags = expectedLifecycleFlags as readonly string[];
       expect(reduction.shouldRemoveSession).toBe(
-        expectedLifecycleFlags.includes("shouldRemoveSession") || undefined,
+        lifecycleFlags.includes("shouldRemoveSession") ? true : undefined,
       );
       expect(reduction.shouldArchiveSession).toBe(
-        expectedLifecycleFlags.includes("shouldArchiveSession") || undefined,
+        lifecycleFlags.includes("shouldArchiveSession") ? true : undefined,
       );
     },
   );
