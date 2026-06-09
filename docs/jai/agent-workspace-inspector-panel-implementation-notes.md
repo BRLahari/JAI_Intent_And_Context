@@ -17,7 +17,7 @@
 - Mutations and action state for creating, streaming, canceling, branching, exporting, patching, approval resolution, memory rollback, and memory export.
 - Stream-event invalidation and refetch routing, including preserving the inspector tab and panel width while refreshing only the caches implied by the stream reducer.
 - Retry handlers for messages, inspector sections, trace-console data, and top-bar refresh behavior.
-- Warning-dot computation for inspector tabs, based on normalized guardrail, trace, evidence, memory, ops, and action-state signals.
+- Warning-dot computation for inspector tabs, based on persisted-run session state, normalized guardrail, trace, evidence, memory, ops, query-error, and action-error signals. No-session/local-shell states suppress all dots; lazy `undefined` section data is not treated as empty endpoint data; Trace dots do not depend on the active Trace tab.
 
 ## Normalizers
 

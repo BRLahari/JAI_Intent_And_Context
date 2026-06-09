@@ -1,5 +1,8 @@
 import { MOCK_AGENT_WORKSPACE_RUN } from "../__fixtures__/agentWorkspaceRunFixtures";
-import { computeInspectorTabDots } from "../inspectorTabDots";
+import {
+  computeInspectorTabDots,
+  type InspectorActionState,
+} from "../inspectorTabDots";
 import type { AgentWorkspaceRun, InspectorSectionMap } from "../types";
 
 const buildSections = (run: AgentWorkspaceRun): InspectorSectionMap => ({
@@ -173,11 +176,21 @@ const buildQuietRun = (): AgentWorkspaceRun => ({
   })),
 });
 
+const computePersistedInspectorTabDots = (
+  run: AgentWorkspaceRun,
+  sections: InspectorSectionMap,
+  actionState: InspectorActionState = {},
+) =>
+  computeInspectorTabDots(run, sections, {
+    sessionState: "persisted-run",
+    ...actionState,
+  });
+
 describe("computeInspectorTabDots", () => {
   it("returns no attention dots for quiet normalized run data", () => {
     const run = buildQuietRun();
 
-    expect(computeInspectorTabDots(run, buildSections(run))).toEqual({
+    expect(computePersistedInspectorTabDots(run, buildSections(run))).toEqual({
       guardrails: false,
       evidence: false,
       trace: false,
@@ -251,7 +264,7 @@ describe("computeInspectorTabDots", () => {
     };
 
     expect(
-      computeInspectorTabDots(run, sections, {
+      computePersistedInspectorTabDots(run, sections, {
         memory: { error: "Rollback failed" },
       }),
     ).toEqual({
@@ -263,6 +276,41 @@ describe("computeInspectorTabDots", () => {
     });
   });
 
+  it.each(["none", "local-shell"] as const)(
+    "returns all false for %s session state",
+    (sessionState) => {
+      const run = buildQuietRun();
+      const sections = buildSections(run);
+      sections.guardrails.error = new Error("Guardrails failed");
+      sections.evidence.error = new Error("Evidence failed");
+      sections.traceDetail!.data = {
+        ...sections.traceDetail!.data!,
+        rawEvents: [{ ...run.traceEvents[0], level: "error" }],
+      };
+      sections.memory.error = new Error("Memory failed");
+      sections.ops.error = new Error("Ops failed");
+
+      expect(computeInspectorTabDots(run, sections, { sessionState })).toEqual({
+        guardrails: false,
+        evidence: false,
+        trace: false,
+        memory: false,
+        ops: false,
+      });
+    },
+  );
+
+  it("does not mark Evidence before lazy evidence data or errors exist", () => {
+    const run = buildQuietRun();
+    const sections = buildSections(run);
+    sections.evidence.data = undefined;
+    sections.evidence.error = null;
+
+    expect(computePersistedInspectorTabDots(run, sections).evidence).toBe(
+      false,
+    );
+  });
+
   it("marks Evidence when normalized sources are empty even if fallback run sources exist", () => {
     const run = buildQuietRun();
     const sections = buildSections(run);
@@ -272,7 +320,7 @@ describe("computeInspectorTabDots", () => {
       freshnessItems: [],
     };
 
-    expect(computeInspectorTabDots(run, sections).evidence).toBe(true);
+    expect(computePersistedInspectorTabDots(run, sections).evidence).toBe(true);
   });
 
   it("marks Evidence when the evidence endpoint returns an error", () => {
@@ -280,7 +328,7 @@ describe("computeInspectorTabDots", () => {
     const sections = buildSections(run);
     sections.evidence.error = new Error("Evidence failed");
 
-    expect(computeInspectorTabDots(run, sections).evidence).toBe(true);
+    expect(computePersistedInspectorTabDots(run, sections).evidence).toBe(true);
   });
 
   it("marks Evidence for top-level and source-level confidence below 0.5", () => {
@@ -295,7 +343,7 @@ describe("computeInspectorTabDots", () => {
       })),
     };
 
-    expect(computeInspectorTabDots(run, sections).evidence).toBe(true);
+    expect(computePersistedInspectorTabDots(run, sections).evidence).toBe(true);
 
     sections.evidence.data = {
       ...sections.evidence.data!,
@@ -308,7 +356,7 @@ describe("computeInspectorTabDots", () => {
       ],
     };
 
-    expect(computeInspectorTabDots(run, sections).evidence).toBe(true);
+    expect(computePersistedInspectorTabDots(run, sections).evidence).toBe(true);
   });
 
   it("does not mark Evidence for confidence exactly at the 0.5 threshold", () => {
@@ -331,7 +379,9 @@ describe("computeInspectorTabDots", () => {
       ],
     };
 
-    expect(computeInspectorTabDots(run, sections).evidence).toBe(false);
+    expect(computePersistedInspectorTabDots(run, sections).evidence).toBe(
+      false,
+    );
   });
 
   it("does not mark Evidence when null confidence normalizes to an absent numeric value", () => {
@@ -355,7 +405,9 @@ describe("computeInspectorTabDots", () => {
       })),
     };
 
-    expect(computeInspectorTabDots(run, sections).evidence).toBe(false);
+    expect(computePersistedInspectorTabDots(run, sections).evidence).toBe(
+      false,
+    );
   });
 
   it("marks Evidence for stale normalized freshness status or numeric freshness score", () => {
@@ -366,7 +418,7 @@ describe("computeInspectorTabDots", () => {
       freshnessStatus: "stale",
     };
 
-    expect(computeInspectorTabDots(run, sections).evidence).toBe(true);
+    expect(computePersistedInspectorTabDots(run, sections).evidence).toBe(true);
 
     sections.evidence.data = {
       ...buildSections(run).evidence.data!,
@@ -378,7 +430,7 @@ describe("computeInspectorTabDots", () => {
       ],
     };
 
-    expect(computeInspectorTabDots(run, sections).evidence).toBe(true);
+    expect(computePersistedInspectorTabDots(run, sections).evidence).toBe(true);
   });
 
   it("marks Evidence for stale freshness items even when source rows are otherwise healthy", () => {
@@ -402,7 +454,7 @@ describe("computeInspectorTabDots", () => {
       ],
     };
 
-    expect(computeInspectorTabDots(run, sections).evidence).toBe(true);
+    expect(computePersistedInspectorTabDots(run, sections).evidence).toBe(true);
   });
 
   it("marks Evidence for redacted or restricted normalized sources requiring attention", () => {
@@ -419,7 +471,7 @@ describe("computeInspectorTabDots", () => {
       ],
     };
 
-    expect(computeInspectorTabDots(run, sections).evidence).toBe(true);
+    expect(computePersistedInspectorTabDots(run, sections).evidence).toBe(true);
 
     const redactedSections = buildSections(run);
     const redactedEvidenceData = redactedSections.evidence.data!;
@@ -433,7 +485,9 @@ describe("computeInspectorTabDots", () => {
       ],
     };
 
-    expect(computeInspectorTabDots(run, redactedSections).evidence).toBe(true);
+    expect(
+      computePersistedInspectorTabDots(run, redactedSections).evidence,
+    ).toBe(true);
   });
 
   it("marks Memory for a rollbackable row", () => {
@@ -452,7 +506,7 @@ describe("computeInspectorTabDots", () => {
       safetySummary: [],
     };
 
-    expect(computeInspectorTabDots(run, sections).memory).toBe(true);
+    expect(computePersistedInspectorTabDots(run, sections).memory).toBe(true);
   });
 
   it("uses API-normalized memory section rows instead of fallback run ledger rows", () => {
@@ -476,7 +530,7 @@ describe("computeInspectorTabDots", () => {
       safetySummary: [],
     };
 
-    expect(computeInspectorTabDots(run, sections).memory).toBe(false);
+    expect(computePersistedInspectorTabDots(run, sections).memory).toBe(false);
   });
 
   it("marks Memory for a redactedValue row without metadata flags", () => {
@@ -495,7 +549,7 @@ describe("computeInspectorTabDots", () => {
       safetySummary: [],
     };
 
-    expect(computeInspectorTabDots(run, sections).memory).toBe(true);
+    expect(computePersistedInspectorTabDots(run, sections).memory).toBe(true);
   });
 
   it("marks Memory when normalized row or metadata indicates redacted or restricted", () => {
@@ -516,7 +570,7 @@ describe("computeInspectorTabDots", () => {
       safetySummary: [],
     };
 
-    expect(computeInspectorTabDots(run, sections).memory).toBe(true);
+    expect(computePersistedInspectorTabDots(run, sections).memory).toBe(true);
 
     const metadataSections = buildSections(run);
     metadataSections.memory.data = {
@@ -532,7 +586,9 @@ describe("computeInspectorTabDots", () => {
       safetySummary: [],
     };
 
-    expect(computeInspectorTabDots(run, metadataSections).memory).toBe(true);
+    expect(computePersistedInspectorTabDots(run, metadataSections).memory).toBe(
+      true,
+    );
   });
 
   it("marks Memory when the memory endpoint returns an error", () => {
@@ -540,7 +596,7 @@ describe("computeInspectorTabDots", () => {
     const sections = buildSections(run);
     sections.memory.error = new Error("Memory failed");
 
-    expect(computeInspectorTabDots(run, sections).memory).toBe(true);
+    expect(computePersistedInspectorTabDots(run, sections).memory).toBe(true);
   });
 
   it("marks Memory when a memory action reports an error", () => {
@@ -548,7 +604,7 @@ describe("computeInspectorTabDots", () => {
     const sections = buildSections(run);
 
     expect(
-      computeInspectorTabDots(run, sections, {
+      computePersistedInspectorTabDots(run, sections, {
         memory: { error: "Rollback failed" },
       }).memory,
     ).toBe(true);
@@ -559,11 +615,11 @@ describe("computeInspectorTabDots", () => {
     const sections = buildSections(run);
 
     sections.traceSummary!.error = new Error("Trace summary failed");
-    expect(computeInspectorTabDots(run, sections).trace).toBe(true);
+    expect(computePersistedInspectorTabDots(run, sections).trace).toBe(true);
 
     sections.traceSummary!.error = null;
     sections.traceDetail!.error = new Error("Trace detail failed");
-    expect(computeInspectorTabDots(run, sections).trace).toBe(true);
+    expect(computePersistedInspectorTabDots(run, sections).trace).toBe(true);
   });
 
   it("marks Trace for normalized warning raw events", () => {
@@ -574,7 +630,7 @@ describe("computeInspectorTabDots", () => {
       rawEvents: [{ ...run.traceEvents[0], level: "warning" }],
     };
 
-    expect(computeInspectorTabDots(run, sections).trace).toBe(true);
+    expect(computePersistedInspectorTabDots(run, sections).trace).toBe(true);
   });
 
   it("marks Trace for normalized error raw events", () => {
@@ -585,7 +641,7 @@ describe("computeInspectorTabDots", () => {
       rawEvents: [{ ...run.traceEvents[0], level: "error" }],
     };
 
-    expect(computeInspectorTabDots(run, sections).trace).toBe(true);
+    expect(computePersistedInspectorTabDots(run, sections).trace).toBe(true);
   });
 
   it("marks Trace when normalized retry groups are present", () => {
@@ -596,7 +652,30 @@ describe("computeInspectorTabDots", () => {
       retryGroups: [{ id: "retry-1", label: "Retry", count: 1 }],
     };
 
-    expect(computeInspectorTabDots(run, sections).trace).toBe(true);
+    expect(computePersistedInspectorTabDots(run, sections).trace).toBe(true);
+  });
+
+  it("does not mark a completed run for absent trace data before trace is attempted", () => {
+    const run: AgentWorkspaceRun = {
+      ...buildQuietRun(),
+      status: "COMPLETED",
+      traceEvents: [],
+      trace: {
+        ...buildQuietRun().trace,
+        lanes: [],
+        segments: [],
+        retryGroups: [],
+      },
+    };
+    const sections = buildSections(run);
+    sections.trace.data = undefined;
+    sections.traceSummary!.data = undefined;
+    sections.traceDetail!.data = undefined;
+    sections.trace.error = null;
+    sections.traceSummary!.error = null;
+    sections.traceDetail!.error = null;
+
+    expect(computePersistedInspectorTabDots(run, sections).trace).toBe(false);
   });
 
   it("marks Trace for a completed persisted run with no normalized or fallback trace data", () => {
@@ -631,13 +710,13 @@ describe("computeInspectorTabDots", () => {
     };
 
     expect(
-      computeInspectorTabDots(run, sections, {
+      computePersistedInspectorTabDots(run, sections, {
         trace: { enabled: true, sessionState: "persisted-run" },
       }).trace,
     ).toBe(true);
   });
 
-  it("does not mark Trace for local shell or disabled Trace state", () => {
+  it("does not mark Trace for local shell but keeps inactive Trace warnings visible", () => {
     const run = buildQuietRun();
     const sections = buildSections(run);
     sections.traceDetail!.data = {
@@ -648,13 +727,15 @@ describe("computeInspectorTabDots", () => {
 
     expect(
       computeInspectorTabDots(run, sections, {
-        trace: { enabled: true, sessionState: "local-shell" },
+        sessionState: "local-shell",
+        trace: { sessionState: "local-shell" },
       }).trace,
     ).toBe(false);
     expect(
       computeInspectorTabDots(run, sections, {
+        sessionState: "persisted-run",
         trace: { enabled: false, sessionState: "persisted-run" },
       }).trace,
-    ).toBe(false);
+    ).toBe(true);
   });
 });

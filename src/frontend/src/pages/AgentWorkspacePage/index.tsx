@@ -1392,6 +1392,11 @@ export default function AgentWorkspacePage() {
   const pendingPromotionSessionIdsRef = useRef(new Set<string>());
   const selectedSessionIdRef = useRef<string | undefined>(undefined);
   const selectedRunIdRef = useRef<string | undefined>(undefined);
+  const lastInspectorTraceDataRef = useRef<{
+    runId?: string;
+    summary?: Partial<WorkspaceTraceSummaryResponse> | null;
+    detail?: Partial<WorkspaceTraceResponse> | null;
+  }>({});
   const workspaceAgentNameRef = useRef("agent");
   const {
     data: workspaceRunDetail,
@@ -1507,6 +1512,28 @@ export default function AgentWorkspacePage() {
     { runId: selectedRunId },
     { enabled: consoleTraceEnabled, retry: false },
   );
+  useEffect(() => {
+    if (!selectedRunId) {
+      lastInspectorTraceDataRef.current = {};
+      return;
+    }
+
+    if (workspaceRunTraceSummary || workspaceRunTrace) {
+      lastInspectorTraceDataRef.current = {
+        runId: selectedRunId,
+        summary:
+          workspaceRunTraceSummary ??
+          (lastInspectorTraceDataRef.current.runId === selectedRunId
+            ? lastInspectorTraceDataRef.current.summary
+            : undefined),
+        detail:
+          workspaceRunTrace ??
+          (lastInspectorTraceDataRef.current.runId === selectedRunId
+            ? lastInspectorTraceDataRef.current.detail
+            : undefined),
+      };
+    }
+  }, [selectedRunId, workspaceRunTrace, workspaceRunTraceSummary]);
   const {
     data: consoleWorkspaceRunEvents,
     isLoading: isConsoleWorkspaceRunEventsLoading,
@@ -2307,9 +2334,22 @@ export default function AgentWorkspacePage() {
   });
   const normalizedEvidenceSectionData =
     normalizeEvidenceSection(workspaceRunEvidence);
+  const cachedInspectorTraceData =
+    lastInspectorTraceDataRef.current.runId === selectedRunId
+      ? lastInspectorTraceDataRef.current
+      : {};
+  const inspectorTraceSummaryData =
+    workspaceRunTraceSummary ?? cachedInspectorTraceData.summary;
+  const inspectorTraceDetailData =
+    workspaceRunTrace ?? cachedInspectorTraceData.detail;
+  const hasInspectorTraceSummaryData =
+    inspectorTraceSummaryData !== undefined &&
+    inspectorTraceSummaryData !== null;
+  const hasInspectorTraceDetailData =
+    inspectorTraceDetailData !== undefined && inspectorTraceDetailData !== null;
   const normalizedTraceInspector = normalizeTraceInspector({
-    summary: workspaceRunTraceSummary,
-    detail: workspaceRunTrace,
+    summary: inspectorTraceSummaryData,
+    detail: inspectorTraceDetailData,
     aggregateTraceEvents: selectedWorkspaceRun?.traceEvents.length
       ? selectedWorkspaceRun.traceEvents
       : workspaceRunForChrome.traceEvents,
@@ -2320,9 +2360,16 @@ export default function AgentWorkspacePage() {
     fallbackMetrics:
       selectedWorkspaceRun?.metrics ?? workspaceRunForChrome.metrics,
   });
-  const normalizedTraceSummarySectionData = normalizedTraceInspector.summary;
-  const normalizedTraceDetailSectionData = normalizedTraceInspector.detail;
-  const normalizedTraceSectionData = normalizedTraceInspector.sectionData;
+  const normalizedTraceSummarySectionData = hasInspectorTraceSummaryData
+    ? normalizedTraceInspector.summary
+    : undefined;
+  const normalizedTraceDetailSectionData = hasInspectorTraceDetailData
+    ? normalizedTraceInspector.detail
+    : undefined;
+  const normalizedTraceSectionData =
+    hasInspectorTraceSummaryData || hasInspectorTraceDetailData
+      ? normalizedTraceInspector.sectionData
+      : undefined;
   const normalizedMemorySectionData =
     normalizeMemorySection(workspaceRunMemory);
   const normalizedOpsSectionData = workspaceRunOps
@@ -3951,6 +3998,7 @@ export default function AgentWorkspacePage() {
   };
 
   const inspectorActionState: InspectorActionState = {
+    sessionState: inspectorSessionState,
     approval: {
       ...(isResolvingApproval && resolvingApprovalAction
         ? { [resolvingApprovalAction]: true }
@@ -3963,7 +4011,6 @@ export default function AgentWorkspacePage() {
       error: memoryActionError,
     },
     trace: {
-      enabled: mainTraceEnabled,
       sessionState: inspectorSessionState,
     },
   };

@@ -1,4 +1,7 @@
-import { computeInspectorTabDots } from "../inspectorTabDots";
+import {
+  computeInspectorTabDots,
+  type InspectorActionState,
+} from "../inspectorTabDots";
 import type {
   AgentWorkspaceRun,
   InspectorSectionMap,
@@ -173,13 +176,64 @@ const nonOverviewTabs: WorkspaceTab[] = [
   "ops",
 ];
 
+const computePersistedInspectorTabDots = (
+  run: AgentWorkspaceRun,
+  sections: InspectorSectionMap,
+  actionState: InspectorActionState = {},
+) =>
+  computeInspectorTabDots(run, sections, {
+    sessionState: "persisted-run",
+    ...actionState,
+  });
+
 describe("computeInspectorTabDots", () => {
+  it.each(["none", "local-shell"] as const)(
+    "returns false for every tab when session state is %s",
+    (sessionState) => {
+      const sections = buildSections({
+        evidence: {
+          data: undefined,
+          isLoading: false,
+          error: new Error("Evidence failed"),
+        },
+      });
+
+      expect(
+        computeInspectorTabDots(buildRun(), sections, { sessionState }),
+      ).toEqual({
+        guardrails: false,
+        evidence: false,
+        trace: false,
+        memory: false,
+        ops: false,
+      });
+    },
+  );
+
+  it("does not mark Evidence when lazy data has not been attempted", () => {
+    const sections = buildSections({
+      evidence: { data: undefined, isLoading: false, error: null },
+    });
+
+    expect(
+      computePersistedInspectorTabDots(buildRun(), sections).evidence,
+    ).toBe(false);
+  });
+
+  it("marks Evidence when attempted normalized data has no source rows", () => {
+    const sections = buildSections();
+    sections.evidence.data = { ...sections.evidence.data!, sourceRows: [] };
+
+    expect(
+      computePersistedInspectorTabDots(buildRun(), sections).evidence,
+    ).toBe(true);
+  });
   it.each(nonOverviewTabs)(
     "returns false for %s when normalized data has no warning signals",
     (tab) => {
-      expect(computeInspectorTabDots(buildRun(), buildSections())[tab]).toBe(
-        false,
-      );
+      expect(
+        computePersistedInspectorTabDots(buildRun(), buildSections())[tab],
+      ).toBe(false);
     },
   );
 
@@ -187,7 +241,7 @@ describe("computeInspectorTabDots", () => {
     "returns true for %s when the corresponding inspector endpoint errors",
     (tab) => {
       expect(
-        computeInspectorTabDots(
+        computePersistedInspectorTabDots(
           buildRun(),
           buildSections({
             [tab]: {
@@ -216,7 +270,9 @@ describe("computeInspectorTabDots", () => {
       ],
     };
 
-    expect(computeInspectorTabDots(buildRun(), sections).ops).toBe(true);
+    expect(computePersistedInspectorTabDots(buildRun(), sections).ops).toBe(
+      true,
+    );
   });
 
   it("marks Ops for a failed eval metric", () => {
@@ -234,7 +290,9 @@ describe("computeInspectorTabDots", () => {
       ],
     };
 
-    expect(computeInspectorTabDots(buildRun(), sections).ops).toBe(true);
+    expect(computePersistedInspectorTabDots(buildRun(), sections).ops).toBe(
+      true,
+    );
   });
 
   it("marks Ops for a warning signal", () => {
@@ -251,7 +309,9 @@ describe("computeInspectorTabDots", () => {
       ],
     };
 
-    expect(computeInspectorTabDots(buildRun(), sections).ops).toBe(true);
+    expect(computePersistedInspectorTabDots(buildRun(), sections).ops).toBe(
+      true,
+    );
   });
 
   it("marks Ops for regression openCount greater than zero", () => {
@@ -265,7 +325,9 @@ describe("computeInspectorTabDots", () => {
       },
     };
 
-    expect(computeInspectorTabDots(buildRun(), sections).ops).toBe(true);
+    expect(computePersistedInspectorTabDots(buildRun(), sections).ops).toBe(
+      true,
+    );
   });
 
   it("marks Ops for an endpoint error", () => {
@@ -277,12 +339,14 @@ describe("computeInspectorTabDots", () => {
       },
     });
 
-    expect(computeInspectorTabDots(buildRun(), sections).ops).toBe(true);
+    expect(computePersistedInspectorTabDots(buildRun(), sections).ops).toBe(
+      true,
+    );
   });
 
   it("sets only the Memory dot for memory action errors", () => {
     expect(
-      computeInspectorTabDots(buildRun(), buildSections(), {
+      computePersistedInspectorTabDots(buildRun(), buildSections(), {
         memory: { error: "Rollback failed" },
       }),
     ).toEqual({
