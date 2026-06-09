@@ -374,6 +374,16 @@ export const reduceWorkspaceRunEvent = (
   currentRunId?: string,
 ): WorkspaceRunEventsReduction => {
   const parsed = parseJsonObject(rawEvent.data);
+
+  if (parsed.malformed) {
+    return {
+      known: false,
+      malformed: true,
+      isCurrentRun: false,
+      payload: {},
+    };
+  }
+
   const envelope = parsed.value;
   const type =
     getCanonicalEventType(
