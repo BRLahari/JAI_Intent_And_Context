@@ -104,13 +104,13 @@ Use the embedded fields as follows:
 
 These values represent notifications that need attention, not notifications that are unread. Clients must not implement read/unread UI semantics from this contract. The current TopBar bell must not call or expect a separate notifications-summary endpoint; a future standalone endpoint should be reserved for a dedicated bell list or drawer with its own contract.
 
-## RunMainPanel data endpoints
+## Server-backed RunInspectorPanel diagnostic endpoints
 
-The frontend RunMainPanel data hooks consume the following run-scoped endpoints under the versioned `/api/v1/workspace` mount. The endpoint paths below use `{runId}` to match frontend hook parameters; the FastAPI implementation still names the path parameter `run_id` internally. Responses serialize with frontend camelCase aliases. Each endpoint requires authentication, verifies that the run is accessible to the current active user, and uses the same non-disclosing not-found behavior for missing or unauthorized runs.
+The frontend diagnostic data hooks consume the following run-scoped endpoints under the versioned `/api/v1/workspace` mount. `RunMainPanel` remains conversation-only; these endpoints are consumed by `AgentWorkspacePage` and rendered through `RunInspectorPanel`. The endpoint paths below use `{runId}` to match frontend hook parameters; the FastAPI implementation still names the path parameter `run_id` internally. Responses serialize with frontend camelCase aliases. Each endpoint requires authentication, verifies that the run is accessible to the current active user, and uses the same non-disclosing not-found behavior for missing or unauthorized runs.
 
 ### `GET /api/v1/workspace/runs/{runId}/guardrails`
 
-Returns guardrail content for the Guardrails main tab.
+Returns guardrail content for the Guardrails inspector tab.
 
 ```ts
 type WorkspaceRunGuardrailsResponse = {
@@ -137,7 +137,7 @@ type WorkspaceRunGuardrailsResponse = {
 
 ### `GET /api/v1/workspace/runs/{runId}/evidence`
 
-Returns evidence content for the Evidence main tab. `sources` and `evidenceSources` carry the same frontend-ready source row shape so existing and newer panel code can consume either field.
+Returns evidence content for the Evidence inspector tab. `sources` and `evidenceSources` carry the same frontend-ready source row shape so existing and newer panel code can consume either field.
 
 ```ts
 type WorkspaceRunEvidenceResponse = {
@@ -163,7 +163,7 @@ type WorkspaceEvidenceSourceItem = {
 
 ### `GET /api/v1/workspace/runs/{runId}/trace/summary`
 
-Returns compact summary content for the Trace main tab.
+Returns compact summary content for the Trace inspector tab.
 
 ```ts
 type WorkspaceTraceSummaryResponse = {
@@ -183,7 +183,7 @@ type WorkspaceTraceSummaryResponse = {
 
 ### `GET /api/v1/workspace/runs/{runId}/trace`
 
-Returns sanitized trace detail for the Trace main tab, including enough structure for lanes, segments, raw event count, and retry groups. Raw event objects are sanitized display envelopes; they are not raw tool payloads or hidden reasoning.
+Returns sanitized trace detail for the Trace inspector tab, including enough structure for lanes, segments, raw event count, and retry groups. Raw event objects are sanitized display envelopes; they are not raw tool payloads or hidden reasoning.
 
 ```ts
 type WorkspaceTraceResponse = {
@@ -229,7 +229,7 @@ type WorkspaceTraceResponse = {
 
 ### `GET /api/v1/workspace/runs/{runId}/memory`
 
-Returns sanitized memory ledger rows for the Memory main tab. Restricted memory values use `value: null` with `redactedValue` populated instead of exposing the stored value.
+Returns sanitized memory ledger rows for the Memory inspector tab. Restricted memory values use `value: null` with `redactedValue` populated instead of exposing the stored value.
 
 ```ts
 type WorkspaceRunMemoryResponse = {
@@ -252,7 +252,7 @@ type WorkspaceRunMemoryResponse = {
 
 ### `GET /api/v1/workspace/runs/{runId}/ops`
 
-Returns persisted and frontend-mapped operational data for the Ops main tab.
+Returns persisted and frontend-mapped operational data for the Ops inspector tab.
 
 ```ts
 type WorkspaceRunOpsResponse = {
