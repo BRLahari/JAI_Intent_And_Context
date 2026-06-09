@@ -678,8 +678,7 @@ describe("shared workspace hooks", () => {
       { action: "approve", comment: "Looks good" },
     );
     expect(mockApiPost.mock.calls[0][1]).not.toHaveProperty("payload");
-    const mappedApproval: WorkspaceApprovalRequestRead =
-      result as WorkspaceApprovalRequestRead;
+    const mappedApproval = result as unknown as WorkspaceApprovalRequestRead;
 
     expect(mappedApproval).toEqual(resolvedApproval);
     expect(mappedApproval.runId).toBe("run-approval-1");
