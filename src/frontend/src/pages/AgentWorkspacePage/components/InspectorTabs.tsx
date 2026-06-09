@@ -17,6 +17,12 @@ const INSPECTOR_TAB_ICONS: Record<
   ops: Activity,
 };
 
+export const getInspectorTabId = (tab: WorkspaceTab) =>
+  `run-inspector-tab-${tab}`;
+
+export const getInspectorPanelId = (tab: WorkspaceTab) =>
+  `run-inspector-panel-${tab}`;
+
 export function InspectorTabs({
   activeTab,
   onTabChange,
@@ -53,7 +59,11 @@ export function InspectorTabs({
         onWheel={onWheel}
         className="agent-workspace-hide-scrollbar h-full min-w-0 overflow-x-auto overflow-y-hidden"
       >
-        <div className="flex h-full min-w-max items-end gap-1">
+        <div
+          aria-label="Run inspector tabs"
+          className="flex h-full min-w-max items-end gap-1"
+          role="tablist"
+        >
           {INSPECTOR_VISIBLE_TABS.map((tab) => {
             const isActive = tab === activeTab;
             const Icon = INSPECTOR_TAB_ICONS[tab];
@@ -61,7 +71,9 @@ export function InspectorTabs({
             return (
               <button
                 key={tab}
+                aria-controls={getInspectorPanelId(tab)}
                 aria-selected={isActive}
+                id={getInspectorTabId(tab)}
                 role="tab"
                 type="button"
                 className="h-full shrink-0 rounded-t-md px-3 text-sm font-medium"

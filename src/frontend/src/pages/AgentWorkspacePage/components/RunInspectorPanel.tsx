@@ -19,7 +19,11 @@ import {
   InspectorSectionError,
   InspectorSectionSkeleton,
 } from "./InspectorSectionState";
-import { InspectorTabs } from "./InspectorTabs";
+import {
+  getInspectorPanelId,
+  getInspectorTabId,
+  InspectorTabs,
+} from "./InspectorTabs";
 import { MemorySection } from "./MemorySection";
 import { OpsSection } from "./OpsSection";
 import { ToolChoiceCard } from "./ToolChoiceCard";
@@ -207,7 +211,12 @@ export function RunInspectorPanel({
         theme={theme}
         tabDots={tabDots}
       />
-      <div className="h-[calc(100%-39px)] min-h-0 space-y-3 overflow-y-auto p-4 text-sm">
+      <div
+        aria-labelledby={getInspectorTabId(activeTab)}
+        className="h-[calc(100%-39px)] min-h-0 space-y-3 overflow-y-auto p-4 text-sm"
+        id={getInspectorPanelId(activeTab)}
+        role="tabpanel"
+      >
         {content}
       </div>
     </aside>

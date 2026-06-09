@@ -1387,6 +1387,14 @@ describe("Inspector accessibility", () => {
     );
     expect(screen.getByRole("complementary")).toBeInTheDocument();
     expect(
+      screen.getByRole("tablist", { name: "Run inspector tabs" }),
+    ).toBeInTheDocument();
+    const overviewPanel = screen.getByRole("tabpanel");
+    expect(overviewPanel).toHaveAttribute(
+      "aria-labelledby",
+      "run-inspector-tab-overview",
+    );
+    expect(
       screen.getByTestId("inspector-tab-dot-guardrails"),
     ).toBeInTheDocument();
 
@@ -1492,11 +1500,17 @@ describe("Inspector accessibility", () => {
 
   it("keeps Memory rollback and export actions reachable by accessible name while disabling in-flight actions", () => {
     const sections = buildInspectorSections();
+    // Keep the fixture contract explicit so this accessibility test fails clearly
+    // if the normalized Memory section stops providing rollback rows.
+    const memoryData = sections.memory.data;
+    if (!memoryData) {
+      throw new Error("Expected memory fixture data for accessibility test");
+    }
     sections.memory = {
       ...sections.memory,
       data: {
-        ...sections.memory.data,
-        items: sections.memory.data.items.map((item, index) => ({
+        ...memoryData,
+        items: memoryData.items.map((item, index) => ({
           ...item,
           canRollback: index === 0,
         })),
@@ -1534,29 +1548,28 @@ describe("Inspector accessibility", () => {
 
   it("keeps Trace Replay disabled with aria-disabled and prevents click handlers", async () => {
     const user = userEvent.setup();
-    const onReplayContainerClick = jest.fn();
+    const onReplayButtonClick = jest.fn();
 
     render(
-      <div onClick={onReplayContainerClick}>
-        <RunInspectorPanel
-          run={MOCK_AGENT_WORKSPACE_RUN}
-          sessionState="persisted-run"
-          sections={buildInspectorSections()}
-          tabDots={{}}
-          theme={workspaceDarkTheme}
-          activeTab="trace"
-          onTabChange={jest.fn()}
-        />
-      </div>,
+      <RunInspectorPanel
+        run={MOCK_AGENT_WORKSPACE_RUN}
+        sessionState="persisted-run"
+        sections={buildInspectorSections()}
+        tabDots={{}}
+        theme={workspaceDarkTheme}
+        activeTab="trace"
+        onTabChange={jest.fn()}
+      />,
     );
 
     const replayButton = screen.getByRole("button", { name: /replay/i });
+    replayButton.addEventListener("click", onReplayButtonClick);
     expect(replayButton).toBeDisabled();
     expect(replayButton).toHaveAttribute("aria-disabled", "true");
 
     await user.click(replayButton);
 
-    expect(onReplayContainerClick).not.toHaveBeenCalled();
+    expect(onReplayButtonClick).not.toHaveBeenCalled();
   });
 
   it("preserves focus on a stable tab when rerendering into a loading state", () => {
