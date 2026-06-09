@@ -219,7 +219,7 @@ Stream events are data-refetch signals only. Handling these flags must not reset
 | `trace.event.created` | Trace detail, trace summary, topbar |
 | `guardrail.check.updated` | Guardrails, run detail, topbar |
 | `approval.created` / `approval.resolved` | Run detail, topbar, events |
-| `memory.entry.created` | Memory, events, and run detail if implemented |
+| `memory.entry.created` | Memory and events |
 | `ops.metric.updated` | Ops, topbar |
 | `run.status.updated` / `run.stage.updated` / `run.completed` / `run.failed` | Run detail, topbar |
 | `message.created` / `message.completed` / `message.delta` | Messages/conversation only |
@@ -328,13 +328,13 @@ Stream events are data-refetch signals only. Handling these flags must not reset
 
 | Group | Canonical event names | High-level effect |
 | --- | --- | --- |
-| Run status/stage | `run.created`, `run.status.updated`, `run.stage.updated`, `run.completed`, `run.failed` | Refetch run detail. Status-bearing events also update `workspaceRunsById[runId].status` and the matching sidebar session status; terminal shorthand events map to `COMPLETED` or `FAILED` when no explicit status is present. Soft-cancel uses `run.failed` with `payload.cancelled === true`, so reducers do not need a separate `run.cancelled` event; the direct cancel mutation also invalidates messages, trace, trace summary, guardrails, and ops so the UI remains fresh if SSE delivery lags. |
-| Messages | `message.created` | Append a complete streamed message to the run message query cache when the payload includes the full display message shape, then invalidate/refetch the run message list so the persisted transcript remains authoritative. |
-| Trace | `trace.event.created` | Append a deduplicated display-safe trace event to `workspaceRunsById[runId].traceEvents`, then invalidate/refetch trace detail and trace summary queries. This updates trace content only; it does not collapse, expand, or resize the trace console. |
-| Guardrails | `guardrail.check.updated` | Invalidate/refetch guardrail query data and run detail so guardrail summaries, checks, and any top-bar/header display derived from run detail stay current. |
-| Approvals | `approval.created`, `approval.resolved` | Invalidate/refetch run detail so approval cards, blocked-state display, and derived status/stage fields refresh from the server-authoritative aggregate. |
-| Memory | `memory.entry.created` | Invalidate/refetch the run memory query so the memory ledger reflects newly written or rollback entries. |
-| Ops | `ops.metric.updated` | Invalidate/refetch the run ops query so metrics, eval results, signals, latency samples, and regression-watch display refresh together. |
+| Run status/stage | `run.created`, `run.status.updated`, `run.stage.updated`, `run.completed`, `run.failed` | Refetch run detail and topbar. Status-bearing events also update `workspaceRunsById[runId].status` and the matching sidebar session status; terminal shorthand events map to `COMPLETED` or `FAILED` when no explicit status is present. Soft-cancel uses `run.failed` with `payload.cancelled === true`, so reducers do not need a separate `run.cancelled` event; the direct cancel mutation also invalidates messages, trace, trace summary, guardrails, and ops so the UI remains fresh if SSE delivery lags. |
+| Messages | `message.created`, `message.completed`, `message.delta` | Message created/completed events append complete streamed messages to the run message query cache when the payload includes the full display message shape, then invalidate/refetch the run message list so the persisted transcript remains authoritative; delta events update conversation stream cache only. |
+| Trace | `trace.event.created` | Append a deduplicated display-safe trace event to `workspaceRunsById[runId].traceEvents`, then invalidate/refetch trace detail, trace summary, and topbar queries. This updates trace content only; it does not collapse, expand, resize the trace console, or change the active inspector tab. |
+| Guardrails | `guardrail.check.updated` | Invalidate/refetch guardrail query data, run detail, and topbar so guardrail summaries, checks, and header display derived from server aggregates stay current. |
+| Approvals | `approval.created`, `approval.resolved` | Invalidate/refetch run detail, topbar, and the raw events timeline so approval cards, blocked-state display, derived status/stage fields, and event feed refresh from the server-authoritative aggregate. |
+| Memory | `memory.entry.created` | Invalidate/refetch memory and raw events timeline queries so the memory ledger and event feed reflect newly written or rollback entries. Run detail is intentionally not refetched because memory entries do not update summary/attention state in the current contract. |
+| Ops | `ops.metric.updated` | Invalidate/refetch the run ops and topbar queries so metrics, eval results, signals, latency samples, regression-watch display, and header aggregates refresh together. |
 | Session lifecycle | `session.promoted`, `session.renamed`, `session.deleted`, `session.archived` | Reconcile a complete streamed session into the sidebar when present, remove deleted/archived sessions from display, and refetch the shared session list as the server-authoritative sidebar source. |
 
 ### Tests added
