@@ -811,6 +811,27 @@ const getInspectorPanel = () => {
   return inspectorPanel as HTMLElement;
 };
 
+const resizeInspectorPanelTo = (width: number) => {
+  const inspectorPanel = getInspectorPanel();
+  const currentWidth = Number.parseFloat(inspectorPanel.style.width);
+  const startX = 900;
+  const targetStartWidth = Number.isFinite(currentWidth) ? currentWidth : 380;
+  const clientX = startX - (width - targetStartWidth);
+  const resizeHandle = screen.getByRole("separator", {
+    name: "Resize inspector panel",
+  });
+
+  fireEvent(
+    resizeHandle,
+    new MouseEvent("pointerdown", { bubbles: true, clientX: startX }),
+  );
+  fireEvent(
+    document,
+    new MouseEvent("pointermove", { bubbles: true, clientX }),
+  );
+  fireEvent(document, new MouseEvent("pointerup", { bubbles: true }));
+};
+
 const expectRawTraceConsoleTabSelected = () => {
   const traceConsole = getTraceConsoleBar();
 
@@ -868,13 +889,16 @@ const expectInspectorTabSelected = (
   ).toHaveAttribute("aria-selected", "true");
 };
 
-const expectWorkspaceStreamInvalidations = (queryKeyNames: string[]) => {
+const expectWorkspaceStreamInvalidations = (
+  queryKeyNames: string[],
+  runId = "run-created-1",
+) => {
   expect(mockQueryClient.invalidateQueries).toHaveBeenCalledTimes(
     queryKeyNames.length,
   );
   for (const queryKeyName of queryKeyNames) {
     expect(mockQueryClient.invalidateQueries).toHaveBeenCalledWith({
-      queryKey: [queryKeyName, "run-created-1"],
+      queryKey: [queryKeyName, runId],
     });
   }
 };
@@ -2155,6 +2179,86 @@ describe("AgentWorkspacePage", () => {
       expectInspectorTabSelected(inspectorPanel, "Trace");
       expect(
         within(inspectorPanel).getByText("Trace API summary"),
+      ).toBeInTheDocument();
+    });
+
+    it("keeps a resized non-overview inspector stable while persisted-run trace stream events refetch only affected data", async () => {
+      mockUseGetWorkspaceRunMessages.mockImplementation(
+        (params: { runId?: string }, options?: { enabled?: boolean }) => ({
+          data:
+            params.runId === "run-persisted-1" && options?.enabled !== false
+              ? {
+                  items: [
+                    buildWorkspaceRunMessage({
+                      id: "message-persisted-conversation",
+                      text: "Persisted conversation content",
+                    }),
+                  ],
+                  nextCursor: null,
+                }
+              : undefined,
+          isLoading: false,
+          error: null,
+          refetch: mockRefetchWorkspaceRunMessages,
+        }),
+      );
+
+      await setupPersistedWorkspaceSession();
+
+      const mainPanel = screen.getByTestId("workspace-run-detail");
+      const source = await getActiveMockEventSource();
+      const { inspectorPanel } = selectInspectorTab("Trace");
+      expectMainConversationPrimary(mainPanel);
+      expect(
+        within(mainPanel).getByText("Persisted conversation content"),
+      ).toBeInTheDocument();
+      expect(
+        within(inspectorPanel).getByText("Trace API summary"),
+      ).toBeInTheDocument();
+
+      resizeInspectorPanelTo(460);
+      await waitFor(() =>
+        expect(getInspectorPanel()).toHaveStyle("width: 460px"),
+      );
+      const preservedInspectorWidth = getInspectorPanel().style.width;
+      expect(preservedInspectorWidth).toBe("460px");
+      expectMainConversationPrimary(mainPanel);
+      expect(
+        within(mainPanel).getByText("Persisted conversation content"),
+      ).toBeInTheDocument();
+
+      clearWorkspaceStreamRefetchMocks();
+      await emitWorkspaceStreamEvent(source, "trace.event.created", {
+        runId: "run-persisted-1",
+        traceEvent: {
+          id: "trace-stream-resized-inspector-1",
+          timestamp: "2026-01-03T12:05:00Z",
+          laneId: "trace",
+          level: "info",
+          title: "Streamed trace event",
+          message: "Trace event should refetch persisted trace data only",
+        },
+      });
+
+      expectWorkspaceStreamInvalidations(
+        [
+          "useGetWorkspaceRunTrace",
+          "useGetWorkspaceRunTraceSummary",
+          "useGetWorkspaceRunTopBar",
+        ],
+        "run-persisted-1",
+      );
+      expectOnlyWorkspaceStreamRefetches([
+        mockRefetchWorkspaceRunTrace,
+        mockRefetchWorkspaceRunTraceSummary,
+        mockRefetchWorkspaceRunTopBar,
+      ]);
+      expect(mockQueryClient.setQueriesData).not.toHaveBeenCalled();
+      expectInspectorTabSelected(getInspectorPanel(), "Trace");
+      expect(getInspectorPanel().style.width).toBe(preservedInspectorWidth);
+      expectMainConversationPrimary(mainPanel);
+      expect(
+        within(mainPanel).getByText("Persisted conversation content"),
       ).toBeInTheDocument();
     });
 
