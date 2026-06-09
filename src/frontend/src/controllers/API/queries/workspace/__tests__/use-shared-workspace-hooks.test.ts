@@ -77,6 +77,7 @@ import { useGetSharedWorkspaceSessions } from "../use-get-shared-sessions";
 import { usePatchRenameSharedWorkspaceSession } from "../use-patch-rename-shared-session";
 import { usePatchWorkspaceRun } from "../use-patch-run";
 import { usePostWorkspaceApprovalResolve } from "../use-post-approval-resolve";
+import type { WorkspaceApprovalRequestRead } from "../use-post-approval-resolve";
 import { usePostCreateSharedWorkspaceRun } from "../use-post-create-shared-run";
 import { usePostWorkspaceRunAttachment } from "../use-post-run-attachment";
 import { usePostWorkspaceRunBranch } from "../use-post-run-branch";
@@ -677,7 +678,12 @@ describe("shared workspace hooks", () => {
       { action: "approve", comment: "Looks good" },
     );
     expect(mockApiPost.mock.calls[0][1]).not.toHaveProperty("payload");
-    expect(result).toEqual(resolvedApproval);
+    const mappedApproval: WorkspaceApprovalRequestRead =
+      result as WorkspaceApprovalRequestRead;
+
+    expect(mappedApproval).toEqual(resolvedApproval);
+    expect(mappedApproval.runId).toBe("run-approval-1");
+    expect(mappedApproval.status).toBe("APPROVED");
     expect(mockInvalidateQueries).toHaveBeenCalledWith({
       queryKey: ["useGetWorkspaceRunDetail", "run-approval-1"],
     });
