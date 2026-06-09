@@ -796,18 +796,63 @@ const expectTraceConsoleExpandedAtHeight = (height: string) => {
   expect(getTraceConsoleHeightElement()).toHaveStyle({ height });
 };
 
+const getWorkspaceStreamRefetchMocks = () => [
+  mockRefetchWorkspaceRunDetail,
+  mockRefetchWorkspaceRunTopBar,
+  mockRefetchWorkspaceRunMessages,
+  mockRefetchWorkspaceRunGuardrails,
+  mockRefetchWorkspaceRunTrace,
+  mockRefetchWorkspaceRunTraceSummary,
+  mockRefetchWorkspaceRunOps,
+  mockRefetchWorkspaceRunMemory,
+  mockRefetchWorkspaceRunEvents,
+];
+
 const clearWorkspaceStreamRefetchMocks = () => {
   mockQueryClient.invalidateQueries.mockClear();
   mockQueryClient.setQueriesData.mockClear();
-  mockRefetchWorkspaceRunDetail.mockClear();
-  mockRefetchWorkspaceRunTopBar.mockClear();
-  mockRefetchWorkspaceRunMessages.mockClear();
-  mockRefetchWorkspaceRunGuardrails.mockClear();
-  mockRefetchWorkspaceRunTrace.mockClear();
-  mockRefetchWorkspaceRunTraceSummary.mockClear();
-  mockRefetchWorkspaceRunOps.mockClear();
-  mockRefetchWorkspaceRunMemory.mockClear();
-  mockRefetchWorkspaceRunEvents.mockClear();
+  for (const refetchMock of getWorkspaceStreamRefetchMocks()) {
+    refetchMock.mockClear();
+  }
+};
+
+const selectInspectorTab = (tabName: string) => {
+  const inspectorPanel = getInspectorPanel();
+  const tab = within(inspectorPanel).getByRole("tab", { name: tabName });
+  fireEvent.click(tab);
+  expect(tab).toHaveAttribute("aria-selected", "true");
+  return { inspectorPanel, tab };
+};
+
+const expectInspectorTabSelected = (
+  inspectorPanel: HTMLElement,
+  tabName: string,
+) => {
+  expect(
+    within(inspectorPanel).getByRole("tab", { name: tabName }),
+  ).toHaveAttribute("aria-selected", "true");
+};
+
+const expectWorkspaceStreamInvalidations = (queryKeyNames: string[]) => {
+  expect(mockQueryClient.invalidateQueries).toHaveBeenCalledTimes(
+    queryKeyNames.length,
+  );
+  for (const queryKeyName of queryKeyNames) {
+    expect(mockQueryClient.invalidateQueries).toHaveBeenCalledWith({
+      queryKey: [queryKeyName, "run-created-1"],
+    });
+  }
+};
+
+const expectOnlyWorkspaceStreamRefetches = (refetchMocks: jest.Mock[]) => {
+  for (const refetchMock of refetchMocks) {
+    expect(refetchMock).toHaveBeenCalledTimes(1);
+  }
+  for (const refetchMock of getWorkspaceStreamRefetchMocks()) {
+    if (!refetchMocks.includes(refetchMock)) {
+      expect(refetchMock).not.toHaveBeenCalled();
+    }
+  }
 };
 
 describe("AgentWorkspacePage", () => {
@@ -1518,10 +1563,11 @@ describe("AgentWorkspacePage", () => {
     });
     const view = render(<AgentWorkspacePage />);
 
-    await bindDefaultSessionToWorkspaceRun();
+    const mainPanel = await bindDefaultSessionToWorkspaceRun();
     const source = await getActiveMockEventSource();
-    mockQueryClient.invalidateQueries.mockClear();
-    mockRefetchWorkspaceRunMessages.mockClear();
+    const { inspectorPanel } = selectInspectorTab("Trace");
+    expectMainConversationPrimary(mainPanel);
+    clearWorkspaceStreamRefetchMocks();
 
     await emitWorkspaceStreamEvent(source, "message.created", {
       runId: "run-created-1",
@@ -1533,10 +1579,10 @@ describe("AgentWorkspacePage", () => {
       { queryKey: ["useGetWorkspaceRunMessages", "run-created-1"] },
       expect.any(Function),
     );
-    expect(mockQueryClient.invalidateQueries).toHaveBeenCalledWith({
-      queryKey: ["useGetWorkspaceRunMessages", "run-created-1"],
-    });
-    expect(mockRefetchWorkspaceRunMessages).toHaveBeenCalled();
+    expectWorkspaceStreamInvalidations(["useGetWorkspaceRunMessages"]);
+    expectOnlyWorkspaceStreamRefetches([mockRefetchWorkspaceRunMessages]);
+    expectMainConversationPrimary(mainPanel);
+    expectInspectorTabSelected(inspectorPanel, "Trace");
     expect(
       await screen.findByText("Streamed assistant answer"),
     ).toBeInTheDocument();
@@ -1900,18 +1946,6 @@ describe("AgentWorkspacePage", () => {
       await bindDefaultSessionToWorkspaceRun();
       const source = await getActiveMockEventSource();
       clearWorkspaceStreamRefetchMocks();
-      const streamRefetchMocks = [
-        mockRefetchWorkspaceRunDetail,
-        mockRefetchWorkspaceRunTopBar,
-        mockRefetchWorkspaceRunMessages,
-        mockRefetchWorkspaceRunGuardrails,
-        mockRefetchWorkspaceRunTrace,
-        mockRefetchWorkspaceRunTraceSummary,
-        mockRefetchWorkspaceRunOps,
-        mockRefetchWorkspaceRunMemory,
-        mockRefetchWorkspaceRunEvents,
-      ];
-
       await emitWorkspaceStreamEvent(source, eventType, {
         runId: "run-created-1",
         traceEvent: {
@@ -1923,22 +1957,8 @@ describe("AgentWorkspacePage", () => {
         },
       });
 
-      expect(mockQueryClient.invalidateQueries).toHaveBeenCalledTimes(
-        queryKeyNames.length,
-      );
-      for (const queryKeyName of queryKeyNames) {
-        expect(mockQueryClient.invalidateQueries).toHaveBeenCalledWith({
-          queryKey: [queryKeyName, "run-created-1"],
-        });
-      }
-      for (const refetchMock of refetchMocks) {
-        expect(refetchMock).toHaveBeenCalledTimes(1);
-      }
-      for (const refetchMock of streamRefetchMocks) {
-        if (!refetchMocks.includes(refetchMock)) {
-          expect(refetchMock).not.toHaveBeenCalled();
-        }
-      }
+      expectWorkspaceStreamInvalidations(queryKeyNames);
+      expectOnlyWorkspaceStreamRefetches(refetchMocks);
       expect(mockQueryClient.setQueriesData).not.toHaveBeenCalled();
     },
   );
@@ -1948,15 +1968,9 @@ describe("AgentWorkspacePage", () => {
 
     const mainPanel = await bindDefaultSessionToWorkspaceRun();
     const source = await getActiveMockEventSource();
-    const inspectorPanel = getInspectorPanel();
-    fireEvent.click(
-      within(inspectorPanel).getByRole("tab", { name: "Memory" }),
-    );
+    const { inspectorPanel } = selectInspectorTab("Memory");
 
     expectMainConversationPrimary(mainPanel);
-    expect(
-      within(inspectorPanel).getByRole("tab", { name: "Memory" }),
-    ).toHaveAttribute("aria-selected", "true");
     await screen.findByText("memory api value");
 
     clearWorkspaceStreamRefetchMocks();
@@ -1971,38 +1985,26 @@ describe("AgentWorkspacePage", () => {
       },
     });
 
-    expect(mockQueryClient.invalidateQueries).toHaveBeenCalledTimes(2);
-    expect(mockQueryClient.invalidateQueries).toHaveBeenCalledWith({
-      queryKey: ["useGetWorkspaceRunMemory", "run-created-1"],
-    });
-    expect(mockQueryClient.invalidateQueries).toHaveBeenCalledWith({
-      queryKey: ["useGetWorkspaceRunEvents", "run-created-1"],
-    });
-    expect(mockRefetchWorkspaceRunMemory).toHaveBeenCalledTimes(1);
-    expect(mockRefetchWorkspaceRunEvents).toHaveBeenCalledTimes(1);
-    expect(mockRefetchWorkspaceRunDetail).not.toHaveBeenCalled();
-    expect(mockRefetchWorkspaceRunTopBar).not.toHaveBeenCalled();
-    expect(mockRefetchWorkspaceRunTrace).not.toHaveBeenCalled();
-    expect(mockRefetchWorkspaceRunTraceSummary).not.toHaveBeenCalled();
-    expect(mockRefetchWorkspaceRunGuardrails).not.toHaveBeenCalled();
-    expect(mockRefetchWorkspaceRunOps).not.toHaveBeenCalled();
+    expectWorkspaceStreamInvalidations([
+      "useGetWorkspaceRunMemory",
+      "useGetWorkspaceRunEvents",
+    ]);
+    expectOnlyWorkspaceStreamRefetches([
+      mockRefetchWorkspaceRunMemory,
+      mockRefetchWorkspaceRunEvents,
+    ]);
     expectMainConversationPrimary(mainPanel);
-    expect(
-      within(inspectorPanel).getByRole("tab", { name: "Memory" }),
-    ).toHaveAttribute("aria-selected", "true");
+    expectInspectorTabSelected(inspectorPanel, "Memory");
     expect(screen.getByText("memory api value")).toBeVisible();
   });
 
   it("refetches trace detail, trace summary, and topbar for trace stream events without resetting activeTab", async () => {
     render(<AgentWorkspacePage />);
 
-    await bindDefaultSessionToWorkspaceRun();
+    const mainPanel = await bindDefaultSessionToWorkspaceRun();
     const source = await getActiveMockEventSource();
-    const inspectorPanel = getInspectorPanel();
-    fireEvent.click(within(inspectorPanel).getByRole("tab", { name: "Trace" }));
-    expect(
-      within(inspectorPanel).getByRole("tab", { name: "Trace" }),
-    ).toHaveAttribute("aria-selected", "true");
+    const { inspectorPanel } = selectInspectorTab("Trace");
+    expectMainConversationPrimary(mainPanel);
     expect(
       within(inspectorPanel).getByText("Trace API summary"),
     ).toBeInTheDocument();
@@ -2020,23 +2022,98 @@ describe("AgentWorkspacePage", () => {
       },
     });
 
-    expect(mockQueryClient.invalidateQueries).toHaveBeenCalledWith({
-      queryKey: ["useGetWorkspaceRunTrace", "run-created-1"],
-    });
-    expect(mockQueryClient.invalidateQueries).toHaveBeenCalledWith({
-      queryKey: ["useGetWorkspaceRunTraceSummary", "run-created-1"],
-    });
-    expect(mockQueryClient.invalidateQueries).toHaveBeenCalledWith({
-      queryKey: ["useGetWorkspaceRunTopBar", "run-created-1"],
-    });
-    expect(mockRefetchWorkspaceRunTrace).toHaveBeenCalled();
-    expect(mockRefetchWorkspaceRunTraceSummary).toHaveBeenCalled();
-    expect(mockRefetchWorkspaceRunTopBar).toHaveBeenCalled();
-    expect(
-      within(inspectorPanel).getByRole("tab", { name: "Trace" }),
-    ).toHaveAttribute("aria-selected", "true");
+    expectWorkspaceStreamInvalidations([
+      "useGetWorkspaceRunTrace",
+      "useGetWorkspaceRunTraceSummary",
+      "useGetWorkspaceRunTopBar",
+    ]);
+    expectOnlyWorkspaceStreamRefetches([
+      mockRefetchWorkspaceRunTrace,
+      mockRefetchWorkspaceRunTraceSummary,
+      mockRefetchWorkspaceRunTopBar,
+    ]);
+    expectMainConversationPrimary(mainPanel);
+    expectInspectorTabSelected(inspectorPanel, "Trace");
     expect(
       within(inspectorPanel).getByText("Trace API summary"),
+    ).toBeInTheDocument();
+  });
+
+  it("refetches guardrails, run detail, and topbar only for guardrail stream events without resetting activeTab", async () => {
+    render(<AgentWorkspacePage />);
+
+    const mainPanel = await bindDefaultSessionToWorkspaceRun();
+    const source = await getActiveMockEventSource();
+    const { inspectorPanel } = selectInspectorTab("Guardrails");
+    expectMainConversationPrimary(mainPanel);
+    expect(
+      within(inspectorPanel).getByText("Guardrails API check"),
+    ).toBeInTheDocument();
+
+    clearWorkspaceStreamRefetchMocks();
+    await emitWorkspaceStreamEvent(source, "guardrail.check.updated", {
+      runId: "run-created-1",
+      guardrailCheck: {
+        id: "guardrail-stream-active-tab-1",
+        name: "Streamed guardrail check",
+        status: "pass",
+        detail: "Guardrail event should refetch data only",
+      },
+    });
+
+    expectWorkspaceStreamInvalidations([
+      "useGetWorkspaceRunGuardrails",
+      "useGetWorkspaceRunDetail",
+      "useGetWorkspaceRunTopBar",
+    ]);
+    expectOnlyWorkspaceStreamRefetches([
+      mockRefetchWorkspaceRunGuardrails,
+      mockRefetchWorkspaceRunDetail,
+      mockRefetchWorkspaceRunTopBar,
+    ]);
+    expectMainConversationPrimary(mainPanel);
+    expectInspectorTabSelected(inspectorPanel, "Guardrails");
+    expect(
+      within(inspectorPanel).getByText("Guardrails API check"),
+    ).toBeInTheDocument();
+  });
+
+  it("refetches ops and topbar only for ops stream events without resetting activeTab", async () => {
+    render(<AgentWorkspacePage />);
+
+    const mainPanel = await bindDefaultSessionToWorkspaceRun();
+    const source = await getActiveMockEventSource();
+    const { inspectorPanel } = selectInspectorTab("Ops");
+    expectMainConversationPrimary(mainPanel);
+    expect(
+      within(inspectorPanel).getByText("Ops API eval"),
+    ).toBeInTheDocument();
+
+    clearWorkspaceStreamRefetchMocks();
+    await emitWorkspaceStreamEvent(source, "ops.metric.updated", {
+      runId: "run-created-1",
+      metric: {
+        id: "ops-stream-active-tab-1",
+        name: "latency",
+        value: 312,
+        unit: "ms",
+        status: "pass",
+        recordedAt: "12:05",
+      },
+    });
+
+    expectWorkspaceStreamInvalidations([
+      "useGetWorkspaceRunOps",
+      "useGetWorkspaceRunTopBar",
+    ]);
+    expectOnlyWorkspaceStreamRefetches([
+      mockRefetchWorkspaceRunOps,
+      mockRefetchWorkspaceRunTopBar,
+    ]);
+    expectMainConversationPrimary(mainPanel);
+    expectInspectorTabSelected(inspectorPanel, "Ops");
+    expect(
+      within(inspectorPanel).getByText("Ops API eval"),
     ).toBeInTheDocument();
   });
 
