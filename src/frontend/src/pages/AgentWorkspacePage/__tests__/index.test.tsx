@@ -30,6 +30,7 @@ const mockExportWorkspaceRun = jest.fn();
 const mockRollbackWorkspaceRunMemory = jest.fn();
 const mockExportWorkspaceRunMemory = jest.fn();
 const mockPatchWorkspaceRun = jest.fn();
+const mockResolveWorkspaceApproval = jest.fn();
 const mockRenameSharedWorkspaceSession = jest.fn();
 const mockDeleteSharedWorkspaceSession = jest.fn();
 const mockGetSharedWorkspaceSessions = jest.fn();
@@ -77,6 +78,7 @@ const mockGetCookie = jest.fn();
 const mockSetCookie = jest.fn();
 const mockQueryClient = {
   invalidateQueries: jest.fn(),
+  refetchQueries: jest.fn(),
   setQueriesData: jest.fn(),
 };
 
@@ -285,6 +287,10 @@ jest.mock("@/controllers/API/queries/workspace", () => ({
   }),
   usePatchWorkspaceRun: () => ({
     mutateAsync: mockPatchWorkspaceRun,
+    isPending: false,
+  }),
+  usePostWorkspaceApprovalResolve: () => ({
+    mutateAsync: mockResolveWorkspaceApproval,
     isPending: false,
   }),
   usePostCreateWorkspaceRun: (options?: unknown) =>
@@ -808,6 +814,8 @@ describe("AgentWorkspacePage", () => {
   beforeEach(() => {
     jest.clearAllMocks();
     mockQueryClient.setQueriesData.mockImplementation(() => undefined);
+    mockQueryClient.invalidateQueries.mockResolvedValue(undefined);
+    mockQueryClient.refetchQueries.mockResolvedValue(undefined);
     installMockEventSource();
     mockSharedWorkspaceSessionsQueryState = {};
     mockIsCreatingSharedWorkspaceRun = false;
@@ -888,6 +896,15 @@ describe("AgentWorkspacePage", () => {
       headers: {},
     });
     mockPatchWorkspaceRun.mockResolvedValue(buildWorkspaceRunDetail());
+    mockResolveWorkspaceApproval.mockResolvedValue({
+      id: "approval-pending-1",
+      runId: "run-persisted-1",
+      title: "Approval resolved",
+      status: "APPROVED",
+      recommendedAction: "approve",
+      createdAt: "2026-01-03T12:00:00Z",
+      resolvedAt: "2026-01-03T12:05:00Z",
+    });
     mockGetSharedWorkspaceSessions.mockResolvedValue({
       data: { items: [], nextCursor: null },
     });
@@ -7022,6 +7039,82 @@ describe("AgentWorkspacePage", () => {
         "run-local-duplicate-guard",
       );
     });
+  });
+
+  it("refetches run detail, topbar, and events after resolving an approval", async () => {
+    mockGetSharedWorkspaceSessions.mockResolvedValue({
+      data: {
+        items: [
+          buildSharedSession("persisted-1", "Persisted shared session", {
+            runId: "run-persisted-1",
+            isLocalShell: false,
+            status: "BLOCKED",
+          }),
+        ],
+        nextCursor: null,
+      },
+    });
+    mockUseGetWorkspaceRunDetail.mockImplementation(
+      (params: { runId?: string }, options?: { enabled?: boolean }) => ({
+        data:
+          params.runId === "run-persisted-1" && options?.enabled !== false
+            ? buildWorkspaceRunDetail({
+                id: "run-persisted-1",
+                status: "BLOCKED",
+                display: { statusText: "BLOCKED" },
+                approval: {
+                  id: "approval-pending-1",
+                  pendingCount: 1,
+                  title: "Review blocked action",
+                  description: "Confirm before the agent continues",
+                  recommendedAction: "approve",
+                },
+                uncertainty: {
+                  reasons: ["Approval required before continuation"],
+                },
+              })
+            : undefined,
+        isLoading: false,
+        refetch: mockRefetchWorkspaceRunDetail,
+      }),
+    );
+
+    render(<AgentWorkspacePage />);
+
+    const persistedSession = await findSessionButton(
+      "Persisted shared session",
+    );
+    fireEvent.click(persistedSession);
+    await screen.findByTestId("workspace-run-detail");
+
+    const inspectorPanel = getInspectorPanel();
+    fireEvent.click(
+      within(inspectorPanel).getByRole("button", { name: "Approve" }),
+    );
+
+    await waitFor(() => {
+      expect(mockResolveWorkspaceApproval).toHaveBeenCalledWith({
+        approvalId: "approval-pending-1",
+        action: "approve",
+      });
+    });
+    await waitFor(() => {
+      expect(mockRefetchWorkspaceRunDetail).toHaveBeenCalled();
+      expect(mockRefetchWorkspaceRunTopBar).toHaveBeenCalled();
+      expect(mockQueryClient.refetchQueries).toHaveBeenCalledWith({
+        queryKey: ["useGetWorkspaceRunEvents", "run-persisted-1"],
+      });
+    });
+    expect(mockQueryClient.invalidateQueries).toHaveBeenCalledWith({
+      queryKey: ["useGetWorkspaceRunDetail", "run-persisted-1"],
+    });
+    expect(mockQueryClient.invalidateQueries).toHaveBeenCalledWith({
+      queryKey: ["useGetWorkspaceRunTopBar", "run-persisted-1"],
+    });
+    expect(mockQueryClient.invalidateQueries).toHaveBeenCalledWith({
+      queryKey: ["useGetWorkspaceRunEvents", "run-persisted-1"],
+    });
+    expect(mockRefetchWorkspaceRunEvents).not.toHaveBeenCalled();
   });
 
   it("guards rapid composer send and topbar run clicks for a persisted shared session", async () => {

@@ -3370,6 +3370,9 @@ export default function AgentWorkspacePage() {
           queryClient.invalidateQueries({
             queryKey: ["useGetWorkspaceRunEvents", selectedRunId],
           }),
+          queryClient.refetchQueries({
+            queryKey: ["useGetWorkspaceRunEvents", selectedRunId],
+          }),
           queryClient.invalidateQueries({
             queryKey: ["useGetSharedWorkspaceSessions"],
           }),
