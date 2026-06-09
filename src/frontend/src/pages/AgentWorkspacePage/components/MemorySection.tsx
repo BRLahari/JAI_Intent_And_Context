@@ -173,6 +173,7 @@ export function MemorySection({
                   {item.canRollback && onRollbackMemoryRow ? (
                     <button
                       type="button"
+                      aria-label="Rollback memory row"
                       className="mt-2 rounded-md border px-2 py-1 text-[11px] disabled:cursor-not-allowed disabled:opacity-60"
                       style={{
                         borderColor: theme.panelBorder,
@@ -242,6 +243,7 @@ export function MemorySection({
         <div className="mt-3 flex gap-2">
           <button
             type="button"
+            aria-label="Export memory ledger"
             className="rounded-md border px-3 py-1.5 text-[11px] disabled:cursor-not-allowed disabled:opacity-60"
             style={{
               borderColor: theme.panelBorder,

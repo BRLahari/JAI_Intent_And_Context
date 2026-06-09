@@ -1,6 +1,8 @@
+import { useState } from "react";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MOCK_AGENT_WORKSPACE_RUN } from "../__fixtures__/agentWorkspaceRunFixtures";
+import { InspectorTabs } from "../components/InspectorTabs";
 import { RunInspectorPanel } from "../components/RunInspectorPanel";
 import { TraceConsoleBar } from "../components/TraceConsoleBar";
 import { TraceConsoleHeader } from "../components/TraceConsoleHeader";
@@ -10,7 +12,7 @@ import { TraceRetriesView } from "../components/TraceRetriesView";
 import { TraceSummarySection } from "../components/TraceSummarySection";
 import { TraceTimeline } from "../components/TraceTimeline";
 import { workspaceDarkTheme } from "../theme";
-import type { InspectorSectionMap } from "../types";
+import type { InspectorSectionMap, WorkspaceTab } from "../types";
 
 function buildInspectorSections(): InspectorSectionMap {
   return {
@@ -1344,6 +1346,25 @@ describe("RunInspectorPanel states", () => {
 });
 
 describe("Inspector accessibility", () => {
+  const visibleTabs: WorkspaceTab[] = [
+    "overview",
+    "guardrails",
+    "evidence",
+    "trace",
+    "memory",
+    "ops",
+  ];
+
+  function expectExactlyOneSelectedTab(label: string) {
+    const tabs = screen.getAllByRole("tab");
+    const selectedTabs = tabs.filter(
+      (tab) => tab.getAttribute("aria-selected") === "true",
+    );
+
+    expect(selectedTabs).toHaveLength(1);
+    expect(selectedTabs[0]).toHaveAccessibleName(label);
+  }
+
   it("exposes inspector tabs with selected state and an accessible landmark", async () => {
     const user = userEvent.setup();
     const onTabChange = jest.fn();
@@ -1372,5 +1393,206 @@ describe("Inspector accessibility", () => {
     await user.click(screen.getByRole("tab", { name: "Trace" }));
 
     expect(onTabChange).toHaveBeenCalledWith("trace");
+  });
+
+  it("keeps exactly one InspectorTabs tab selected while clicking through every tab", async () => {
+    const user = userEvent.setup();
+
+    function InspectorTabsHarness() {
+      const [activeTab, setActiveTab] = useState<WorkspaceTab>("overview");
+
+      return (
+        <InspectorTabs
+          activeTab={activeTab}
+          onTabChange={setActiveTab}
+          theme={workspaceDarkTheme}
+          tabDots={{}}
+        />
+      );
+    }
+
+    render(<InspectorTabsHarness />);
+
+    for (const tab of visibleTabs) {
+      const label = tab === "ops" ? "Ops" : tab[0].toUpperCase() + tab.slice(1);
+      await user.click(screen.getByRole("tab", { name: label }));
+      expectExactlyOneSelectedTab(label);
+    }
+  });
+
+  it.each([
+    ["overview", "Overview"],
+    ["guardrails", "Guardrails"],
+    ["evidence", "Evidence"],
+    ["memory", "Memory"],
+    ["ops", "Ops"],
+  ] as const)(
+    "makes %s section error retry actions reachable by role and name",
+    (activeTab, title) => {
+      const onRetry = jest.fn();
+      const sections = buildInspectorSections();
+      sections[activeTab] = {
+        isLoading: false,
+        error: new Error(`${title} failed`),
+        onRetry,
+      };
+
+      render(
+        <RunInspectorPanel
+          run={MOCK_AGENT_WORKSPACE_RUN}
+          sessionState="persisted-run"
+          sections={sections}
+          tabDots={{}}
+          theme={workspaceDarkTheme}
+          activeTab={activeTab}
+          onTabChange={jest.fn()}
+        />,
+      );
+
+      const retryButton = screen.getByRole("button", { name: /retry/i });
+      expect(retryButton).toBeEnabled();
+
+      retryButton.click();
+      expect(onRetry).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it("makes trace endpoint error retry actions reachable by role and name", () => {
+    const onRetrySummary = jest.fn();
+    const onRetryDetail = jest.fn();
+    const sections = buildInspectorSections();
+    sections.traceSummary = {
+      isLoading: false,
+      error: new Error("Trace summary failed"),
+      onRetry: onRetrySummary,
+    };
+    sections.traceDetail = {
+      isLoading: false,
+      error: new Error("Trace detail failed"),
+      onRetry: onRetryDetail,
+    };
+
+    render(
+      <RunInspectorPanel
+        run={MOCK_AGENT_WORKSPACE_RUN}
+        sessionState="persisted-run"
+        sections={sections}
+        tabDots={{}}
+        theme={workspaceDarkTheme}
+        activeTab="trace"
+        onTabChange={jest.fn()}
+      />,
+    );
+
+    const retryButtons = screen.getAllByRole("button", { name: /retry/i });
+    expect(retryButtons).toHaveLength(2);
+    expect(retryButtons[0]).toBeEnabled();
+    expect(retryButtons[1]).toBeEnabled();
+  });
+
+  it("keeps Memory rollback and export actions reachable by accessible name while disabling in-flight actions", () => {
+    const sections = buildInspectorSections();
+    sections.memory = {
+      ...sections.memory,
+      data: {
+        ...sections.memory.data,
+        items: sections.memory.data.items.map((item, index) => ({
+          ...item,
+          canRollback: index === 0,
+        })),
+      },
+    };
+
+    render(
+      <RunInspectorPanel
+        run={MOCK_AGENT_WORKSPACE_RUN}
+        sessionState="persisted-run"
+        sections={sections}
+        tabDots={{}}
+        theme={workspaceDarkTheme}
+        activeTab="memory"
+        onTabChange={jest.fn()}
+        actions={{
+          memory: {
+            onRollback: jest.fn(),
+            onExport: jest.fn(),
+          },
+        }}
+        actionState={{
+          memory: { isRollingBack: true, isExporting: true },
+        }}
+      />,
+    );
+
+    expect(
+      screen.getByRole("button", { name: /rollback memory row/i }),
+    ).toBeDisabled();
+    expect(
+      screen.getByRole("button", { name: /export memory ledger/i }),
+    ).toBeDisabled();
+  });
+
+  it("keeps Trace Replay disabled with aria-disabled and prevents click handlers", async () => {
+    const user = userEvent.setup();
+    const onReplayContainerClick = jest.fn();
+
+    render(
+      <div onClick={onReplayContainerClick}>
+        <RunInspectorPanel
+          run={MOCK_AGENT_WORKSPACE_RUN}
+          sessionState="persisted-run"
+          sections={buildInspectorSections()}
+          tabDots={{}}
+          theme={workspaceDarkTheme}
+          activeTab="trace"
+          onTabChange={jest.fn()}
+        />
+      </div>,
+    );
+
+    const replayButton = screen.getByRole("button", { name: /replay/i });
+    expect(replayButton).toBeDisabled();
+    expect(replayButton).toHaveAttribute("aria-disabled", "true");
+
+    await user.click(replayButton);
+
+    expect(onReplayContainerClick).not.toHaveBeenCalled();
+  });
+
+  it("preserves focus on a stable tab when rerendering into a loading state", () => {
+    const sections = buildInspectorSections();
+    const { rerender } = render(
+      <RunInspectorPanel
+        run={MOCK_AGENT_WORKSPACE_RUN}
+        sessionState="persisted-run"
+        sections={sections}
+        tabDots={{}}
+        theme={workspaceDarkTheme}
+        activeTab="overview"
+        onTabChange={jest.fn()}
+      />,
+    );
+
+    const overviewTab = screen.getByRole("tab", { name: "Overview" });
+    overviewTab.focus();
+    expect(overviewTab).toHaveFocus();
+
+    rerender(
+      <RunInspectorPanel
+        run={MOCK_AGENT_WORKSPACE_RUN}
+        sessionState="persisted-run"
+        sections={{
+          ...sections,
+          overview: { isLoading: true },
+        }}
+        tabDots={{}}
+        theme={workspaceDarkTheme}
+        activeTab="overview"
+        onTabChange={jest.fn()}
+      />,
+    );
+
+    expect(screen.getByTestId("inspector-section-loading")).toBeInTheDocument();
+    expect(overviewTab).toHaveFocus();
   });
 });
