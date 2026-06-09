@@ -300,6 +300,50 @@ Active `RunInspectorPanel` rendering must use only normalized API-backed props a
 - When freshness scores cannot be computed, the Evidence inspector uses textual freshness fallback from source metadata or normalized endpoint text. If neither a score nor text is available, freshness displays `—`.
 - Evidence warning dots are computed in `AgentWorkspacePage` from normalized Evidence API state only. The dot is shown when the Evidence query errors, when the endpoint returns no normalized sources, when numeric top-level or source confidence is below the page-owned threshold, when normalized freshness is stale, or when a redacted/restricted source requires attention; it is not shown for loading state, mock/demo data, unnormalized endpoint responses, or null confidence values rendered as `—`.
 
+### Step 12 RunInspectorPanel integration and accessibility validation
+
+This Step 12 checklist is the acceptance contract for wiring the server-backed `RunInspectorPanel` into `AgentWorkspacePage` and validating that the inspector remains accessible while preserving the conversation-first workspace layout.
+
+#### Selection and persisted-run loading
+
+- [ ] **No selected session:** When no sidebar session is selected, the inspector renders `InspectorNoSessionState`; Guardrails, Evidence, Trace, Memory, Ops, and run-scoped action controls do not mount query-driven tab bodies or issue run-scoped API requests.
+- [ ] **Local shell without `runId`:** A prompt-ready local shell can render Overview context, but Guardrails, Evidence, Trace, Memory, and Ops render the explicit non-run/local-shell state (`Run data will appear after first execution.`) and keep retry, rollback, export, replay, and other run-scoped controls disabled or hidden according to their contracts.
+- [ ] **Persisted run detail loading:** Selecting a persisted run with a `runId` starts the run-detail load through page-owned query state. While the detail is loading, the inspector preserves the currently selected inspector tab and width, renders loading state only for the affected server-backed content, and leaves the center conversation column mounted.
+
+#### Inspector tab states by domain
+
+Validate the full loading/error/retry/empty/success matrix for each server-backed inspector domain. Each state must come from the normalized section contract assembled by `AgentWorkspacePage`, not from child-section query hooks or static diagnostic fixtures.
+
+- [ ] **Guardrails:** loading skeleton, endpoint error, Retry button invoking the page-provided guardrails retry handler, explicit empty copy (`No guardrail checks or events yet`), and successful rendering of normalized summary/check/event data.
+- [ ] **Evidence:** loading skeleton, endpoint error, Retry button invoking the page-provided evidence retry handler, explicit empty/no-source copy, and successful rendering of normalized sources, confidence, freshness, redaction, and source-type display data.
+- [ ] **Trace:** loading skeleton covering both summary and detail, endpoint error for either trace endpoint, Retry button invoking the page-provided trace retry handler, explicit empty timeline/handoff/retry copy, and successful rendering of normalized timeline, handoff, raw-event fallback, and retry-group data.
+- [ ] **Memory:** loading skeleton, endpoint error, Retry button invoking the page-provided memory retry handler, explicit empty ledger/safety copy, and successful rendering of normalized ledger, safety summary, redaction, rollback eligibility, and trace-event references.
+- [ ] **Ops:** loading skeleton, endpoint error, Retry button invoking the page-provided ops retry handler, explicit empty metrics/signals/latency/regression-watch copy, and successful rendering of normalized summary cards, eval metrics, signals, latency samples, regression watch, and freshness timestamp.
+
+#### Layout preservation and tab synchronization
+
+- [ ] **Inspector tab switching preserves center conversation:** Switching among Guardrails, Evidence, Trace, Memory, and Ops changes only the controlled inspector tab body; it must not replace, remount unnecessarily, scroll-reset, or retab the center `RunMainPanel` conversation.
+- [ ] **Warning dots across all server-backed tabs:** `computeInspectorTabDots` supplies warning dots for Guardrails, Evidence, Trace, Memory, and Ops from normalized query/action state only. Dots must not appear for local shells, no selected session, static mock data, loading-only state, or child-section-local heuristics.
+- [ ] **Stream invalidation preserves workspace layout:** `trace.event.created`, `guardrail.check.updated`, `memory.entry.created`, `ops.metric.updated`, approval, message, and run status/stage stream events invalidate or refetch only their target query domains. They must preserve the inspector active tab, inspector width, and center conversation layout, including the centered conversation column and current conversation scroll contract.
+
+#### Memory actions and disabled Trace Replay
+
+- [ ] **Memory rollback success:** A successful rollback refreshes memory, run detail, and run events/audit data; it keeps the Memory tab selected when it was active and preserves inspector width plus center conversation layout.
+- [ ] **Memory rollback error:** Rollback failures render a Memory section-level action error without clearing the current ledger, switching tabs, changing width, or moving the center conversation.
+- [ ] **Memory rollback in-flight disabled state:** While rollback is in flight, rollback buttons for affected rows expose disabled/busy state and prevent duplicate submissions; other run-scoped Memory actions must follow the page-owned action-state contract.
+- [ ] **Memory export success:** A successful export downloads sanitized JSON as `workspace-run-{runId}-memory.json` without invalidating, selecting, refetching, or mutating sessions, run detail, memory rows, messages, tabs, inspector width, or local shell state.
+- [ ] **Memory export error:** Export failures render a Memory section-level action error while keeping the current ledger visible and preserving active tab, width, and center conversation layout.
+- [ ] **Memory export in-flight disabled state:** While export is in flight, the export action exposes disabled/busy state and prevents overlapping downloads.
+- [ ] **Disabled Trace Replay contract:** Trace Replay remains visible but disabled until the backend replay mutation contract is finalized; it exposes the reason (`The backend replay mutation contract is not finalized.`), does not call a mutation, and remains disabled regardless of trace-summary replay availability hints.
+
+#### Accessibility validation
+
+- [ ] **Inspector tabs:** Inspector tabs use an accessible tablist/tab/panel relationship with stable ids, `role="tablist"`, `role="tab"`, `role="tabpanel"`, accurate `aria-selected`, `aria-controls`, and `aria-labelledby`; keyboard navigation supports the implemented tab pattern without moving focus into the center conversation.
+- [ ] **Retry buttons:** Every Retry button has an accessible name that includes the affected domain, remains keyboard reachable in error state, invokes only the page-owned retry handler for that domain, and does not steal focus from the active tab after successful refetch.
+- [ ] **Memory action buttons:** Rollback and export controls expose descriptive accessible names, disabled/busy state during in-flight mutations, action errors through an announced section-level status/error region, and do not rely on color alone to communicate availability or failure.
+- [ ] **Disabled replay:** The disabled Trace Replay control exposes its disabled state and reason to assistive technology through visible helper text and/or `aria-describedby`, remains non-invokable by keyboard and pointer activation, and does not masquerade as an enabled replay action.
+- [ ] **Loading focus behavior:** Loading and refetch states must not automatically move focus, close the inspector, change the active tab, or jump focus to skeletons/spinners. Existing focus remains stable unless the user explicitly tabs into newly loaded controls; error/status updates that need announcement use polite live-region semantics rather than forced focus.
+
 ### Step 3 normalized Raw events console data loading
 - Workspace run query hooks no longer enforce center `RunMainPanel` tabs. Callers own `options.enabled` and must pass an enabled condition that matches the supporting surface they are rendering.
 - Supporting panel data loading is keyed to the controlled workspace tab owner outside the center conversation. Evidence, trace, guardrail, memory, and ops queries should be enabled by the inspector or console surface that needs them, not by center MainPanel tab controls.
