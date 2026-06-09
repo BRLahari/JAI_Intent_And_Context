@@ -1379,10 +1379,12 @@ export default function AgentWorkspacePage() {
     : selectedSession.isLocalShell === true || !selectedRunId
       ? "local-shell"
       : "persisted-run";
+  const isPersistedRunSelected =
+    inspectorSessionState === "persisted-run" && !!selectedRunId;
   const inspectorEvidenceEnabled =
-    inspectorSessionState === "persisted-run" && activeTab === "evidence";
+    isPersistedRunSelected && activeTab === "evidence";
   const inspectorMemoryEnabled =
-    inspectorSessionState === "persisted-run" && activeTab === "memory";
+    isPersistedRunSelected && activeTab === "memory";
   const searchInputRef = useRef<HTMLInputElement>(null);
   const dragCleanupRef = useRef<(() => void) | null>(null);
   const createRunGuardRef = useRef(false);
@@ -1398,7 +1400,7 @@ export default function AgentWorkspacePage() {
     refetch: refetchWorkspaceRunDetail,
   } = useGetWorkspaceRunDetail(
     { runId: selectedRunId },
-    { enabled: !!selectedRunId, retry: false },
+    { enabled: isPersistedRunSelected, retry: false },
   );
   const {
     data: workspaceRunTopBarSummary,
@@ -1407,7 +1409,7 @@ export default function AgentWorkspacePage() {
     refetch: refetchWorkspaceRunTopBar,
   } = useGetWorkspaceRunTopBar(
     { runId: selectedRunId },
-    { enabled: !!selectedRunId, retry: false },
+    { enabled: isPersistedRunSelected, retry: false },
   );
   const {
     data: workspaceRunMessages,
@@ -1417,24 +1419,25 @@ export default function AgentWorkspacePage() {
     refetch: refetchWorkspaceRunMessages,
   } = useGetWorkspaceRunMessages(
     { runId: selectedRunId, limit: 50, order_by: "timestamp" },
-    { enabled: !!selectedRunId, retry: false },
+    { enabled: isPersistedRunSelected, retry: false },
   );
-  const mainTraceEnabled =
-    inspectorSessionState === "persisted-run" && activeTab === "trace";
+  const mainTraceEnabled = isPersistedRunSelected && activeTab === "trace";
   const mainGuardrailsEnabled =
-    inspectorSessionState === "persisted-run" && activeTab === "guardrails";
-  const runScopedOpsAvailable = inspectorSessionState === "persisted-run";
+    isPersistedRunSelected && activeTab === "guardrails";
+  const runScopedOpsAvailable = isPersistedRunSelected;
   const mainOpsEnabled = runScopedOpsAvailable && activeTab === "ops";
   const consoleTraceEnabled =
-    !!selectedRunId &&
+    isPersistedRunSelected &&
     !traceCollapsed &&
     ["timeline", "raw", "retries"].includes(traceConsoleTab);
   const consoleRawEventsEnabled =
-    !!selectedRunId && !traceCollapsed && traceConsoleTab === "raw";
+    isPersistedRunSelected && !traceCollapsed && traceConsoleTab === "raw";
   const consoleGuardrailsEnabled =
-    !!selectedRunId && !traceCollapsed && traceConsoleTab === "guardrails";
+    isPersistedRunSelected &&
+    !traceCollapsed &&
+    traceConsoleTab === "guardrails";
   const consoleOpsEnabled =
-    !!selectedRunId && !traceCollapsed && traceConsoleTab === "retries";
+    isPersistedRunSelected && !traceCollapsed && traceConsoleTab === "retries";
   const {
     data: workspaceRunGuardrails,
     isLoading: isWorkspaceRunGuardrailsLoading,
@@ -3347,7 +3350,7 @@ export default function AgentWorkspacePage() {
 
   const handleResolveApproval = useCallback(
     async (approvalId: string, action: ApprovalAction) => {
-      if (selectedSession?.isLocalShell === true || !selectedRunId) {
+      if (inspectorSessionState !== "persisted-run" || !selectedRunId) {
         return;
       }
 
@@ -3357,13 +3360,32 @@ export default function AgentWorkspacePage() {
       try {
         await resolveWorkspaceApproval({ approvalId, action });
 
-        await Promise.all([
+        await Promise.allSettled([
+          queryClient.invalidateQueries({
+            queryKey: ["useGetWorkspaceRunDetail", selectedRunId],
+          }),
+          queryClient.invalidateQueries({
+            queryKey: ["useGetWorkspaceRunTopBar", selectedRunId],
+          }),
+          queryClient.invalidateQueries({
+            queryKey: ["useGetWorkspaceRunEvents", selectedRunId],
+          }),
+          queryClient.invalidateQueries({
+            queryKey: ["useGetSharedWorkspaceSessions"],
+          }),
           refetchWorkspaceRunDetail(),
           refetchWorkspaceRunTopBar(),
-          refetchWorkspaceRunEvents(),
           consoleRawEventsEnabled
             ? refetchConsoleWorkspaceRunEvents()
             : Promise.resolve(),
+          getSharedWorkspaceSessions().then((sharedSessionsResult) => {
+            const refreshedSessions =
+              sharedSessionsResult.data?.items.map(mapSharedWorkspaceSession) ??
+              [];
+            setPersistedWorkspaceSessions(refreshedSessions);
+            setNextCursor(sharedSessionsResult.data?.nextCursor ?? null);
+            reconcilePersistedSharedSessions(refreshedSessions);
+          }),
         ]);
       } catch (error) {
         setApprovalActionError(
@@ -3375,13 +3397,15 @@ export default function AgentWorkspacePage() {
     },
     [
       consoleRawEventsEnabled,
+      getSharedWorkspaceSessions,
+      inspectorSessionState,
+      queryClient,
+      reconcilePersistedSharedSessions,
       refetchConsoleWorkspaceRunEvents,
       refetchWorkspaceRunDetail,
-      refetchWorkspaceRunEvents,
       refetchWorkspaceRunTopBar,
       resolveWorkspaceApproval,
       selectedRunId,
-      selectedSession?.isLocalShell,
     ],
   );
 
