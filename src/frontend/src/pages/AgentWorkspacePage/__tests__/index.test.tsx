@@ -1858,18 +1858,34 @@ describe("AgentWorkspacePage", () => {
     ],
     [
       "approval.created",
-      ["useGetWorkspaceRunDetail", "useGetWorkspaceRunTopBar"],
-      [mockRefetchWorkspaceRunDetail, mockRefetchWorkspaceRunTopBar],
+      [
+        "useGetWorkspaceRunDetail",
+        "useGetWorkspaceRunTopBar",
+        "useGetWorkspaceRunEvents",
+      ],
+      [
+        mockRefetchWorkspaceRunDetail,
+        mockRefetchWorkspaceRunTopBar,
+        mockRefetchWorkspaceRunEvents,
+      ],
     ],
     [
       "approval.resolved",
-      ["useGetWorkspaceRunDetail", "useGetWorkspaceRunTopBar"],
-      [mockRefetchWorkspaceRunDetail, mockRefetchWorkspaceRunTopBar],
+      [
+        "useGetWorkspaceRunDetail",
+        "useGetWorkspaceRunTopBar",
+        "useGetWorkspaceRunEvents",
+      ],
+      [
+        mockRefetchWorkspaceRunDetail,
+        mockRefetchWorkspaceRunTopBar,
+        mockRefetchWorkspaceRunEvents,
+      ],
     ],
     [
       "memory.entry.created",
-      ["useGetWorkspaceRunMemory"],
-      [mockRefetchWorkspaceRunMemory],
+      ["useGetWorkspaceRunMemory", "useGetWorkspaceRunEvents"],
+      [mockRefetchWorkspaceRunMemory, mockRefetchWorkspaceRunEvents],
     ],
     [
       "ops.metric.updated",
@@ -1926,6 +1942,56 @@ describe("AgentWorkspacePage", () => {
       expect(mockQueryClient.setQueriesData).not.toHaveBeenCalled();
     },
   );
+
+  it("refetches memory and events for memory stream events without resetting inspector or conversation state", async () => {
+    render(<AgentWorkspacePage />);
+
+    const mainPanel = await bindDefaultSessionToWorkspaceRun();
+    const source = await getActiveMockEventSource();
+    const inspectorPanel = getInspectorPanel();
+    fireEvent.click(
+      within(inspectorPanel).getByRole("tab", { name: "Memory" }),
+    );
+
+    expectMainConversationPrimary(mainPanel);
+    expect(
+      within(inspectorPanel).getByRole("tab", { name: "Memory" }),
+    ).toHaveAttribute("aria-selected", "true");
+    await screen.findByText("memory api value");
+
+    clearWorkspaceStreamRefetchMocks();
+    await emitWorkspaceStreamEvent(source, "memory.entry.created", {
+      runId: "run-created-1",
+      memoryEntry: {
+        id: "memory-stream-created-1",
+        scope: "session",
+        operation: "set",
+        key: "memory_stream_key",
+        value: "memory stream value",
+      },
+    });
+
+    expect(mockQueryClient.invalidateQueries).toHaveBeenCalledTimes(2);
+    expect(mockQueryClient.invalidateQueries).toHaveBeenCalledWith({
+      queryKey: ["useGetWorkspaceRunMemory", "run-created-1"],
+    });
+    expect(mockQueryClient.invalidateQueries).toHaveBeenCalledWith({
+      queryKey: ["useGetWorkspaceRunEvents", "run-created-1"],
+    });
+    expect(mockRefetchWorkspaceRunMemory).toHaveBeenCalledTimes(1);
+    expect(mockRefetchWorkspaceRunEvents).toHaveBeenCalledTimes(1);
+    expect(mockRefetchWorkspaceRunDetail).not.toHaveBeenCalled();
+    expect(mockRefetchWorkspaceRunTopBar).not.toHaveBeenCalled();
+    expect(mockRefetchWorkspaceRunTrace).not.toHaveBeenCalled();
+    expect(mockRefetchWorkspaceRunTraceSummary).not.toHaveBeenCalled();
+    expect(mockRefetchWorkspaceRunGuardrails).not.toHaveBeenCalled();
+    expect(mockRefetchWorkspaceRunOps).not.toHaveBeenCalled();
+    expectMainConversationPrimary(mainPanel);
+    expect(
+      within(inspectorPanel).getByRole("tab", { name: "Memory" }),
+    ).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByText("memory api value")).toBeVisible();
+  });
 
   it("refetches trace detail, trace summary, and topbar for trace stream events without resetting activeTab", async () => {
     render(<AgentWorkspacePage />);

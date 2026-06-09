@@ -147,6 +147,28 @@ describe("workspaceRunEventsReducer", () => {
     expect(reduction.shouldRefetchTopBar).toBe(true);
   });
 
+  it("marks memory.entry.created for memory and event refetches only", () => {
+    const reduction = reduceWorkspaceRunEvent(
+      {
+        type: "memory.entry.created",
+        data: JSON.stringify({ runId: "run-1" }),
+      },
+      "run-1",
+    );
+
+    expect(reduction.known).toBe(true);
+    expect(reduction.shouldRefetchMemory).toBe(true);
+    expect(reduction.shouldRefetchEvents).toBe(true);
+    expect(reduction.shouldRefetchRunDetail).toBeUndefined();
+    expect(reduction.shouldRefetchTopBar).toBeUndefined();
+    expect(reduction.shouldRefetchMessages).toBeUndefined();
+    expect(reduction.shouldRefetchTrace).toBeUndefined();
+    expect(reduction.shouldRefetchTraceSummary).toBeUndefined();
+    expect(reduction.shouldRefetchGuardrails).toBeUndefined();
+    expect(reduction.shouldRefetchOps).toBeUndefined();
+    expect(reduction.shouldRefetchSharedSessions).toBeUndefined();
+  });
+
   it.each(["approval.created", "approval.resolved"])(
     "marks %s for approval-related query refetches",
     (eventType) => {
