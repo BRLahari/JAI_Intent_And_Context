@@ -7117,6 +7117,83 @@ describe("AgentWorkspacePage", () => {
     expect(mockRefetchWorkspaceRunEvents).not.toHaveBeenCalled();
   });
 
+  it("keeps the run UI stable and shows an approval resolve error when resolving fails", async () => {
+    mockGetSharedWorkspaceSessions.mockResolvedValue({
+      data: {
+        items: [
+          buildSharedSession("persisted-1", "Persisted shared session", {
+            runId: "run-persisted-1",
+            isLocalShell: false,
+            status: "BLOCKED",
+          }),
+        ],
+        nextCursor: null,
+      },
+    });
+    mockUseGetWorkspaceRunDetail.mockImplementation(
+      (params: { runId?: string }, options?: { enabled?: boolean }) => ({
+        data:
+          params.runId === "run-persisted-1" && options?.enabled !== false
+            ? buildWorkspaceRunDetail({
+                id: "run-persisted-1",
+                status: "BLOCKED",
+                display: { statusText: "BLOCKED" },
+                approval: {
+                  id: "approval-pending-1",
+                  pendingCount: 1,
+                  title: "Review blocked action",
+                  description: "Confirm before the agent continues",
+                  recommendedAction: "approve",
+                },
+                uncertainty: {
+                  reasons: ["Approval required before continuation"],
+                },
+              })
+            : undefined,
+        isLoading: false,
+        refetch: mockRefetchWorkspaceRunDetail,
+      }),
+    );
+    mockResolveWorkspaceApproval.mockRejectedValueOnce(
+      new Error("Approval resolve failed."),
+    );
+
+    render(<AgentWorkspacePage />);
+
+    const persistedSession = await findSessionButton(
+      "Persisted shared session",
+    );
+    fireEvent.click(persistedSession);
+    const mainPanel = await screen.findByTestId("workspace-run-detail");
+    const inspectorPanel = getInspectorPanel();
+
+    fireEvent.click(
+      within(inspectorPanel).getByRole("button", { name: "Deny" }),
+    );
+
+    await waitFor(() => {
+      expect(mockResolveWorkspaceApproval).toHaveBeenCalledWith({
+        approvalId: "approval-pending-1",
+        action: "deny",
+      });
+    });
+    expect(
+      await within(inspectorPanel).findByText("Approval resolve failed."),
+    ).toBeVisible();
+    expect(
+      within(inspectorPanel).getByText("Blocked / unresolved"),
+    ).toBeVisible();
+    expect(
+      within(inspectorPanel).getByText("Review blocked action"),
+    ).toBeVisible();
+    expectMainConversationPrimary(mainPanel);
+    expect(mockRefetchWorkspaceRunDetail).not.toHaveBeenCalled();
+    expect(mockRefetchWorkspaceRunTopBar).not.toHaveBeenCalled();
+    expect(mockQueryClient.refetchQueries).not.toHaveBeenCalledWith({
+      queryKey: ["useGetWorkspaceRunEvents", "run-persisted-1"],
+    });
+  });
+
   it("guards rapid composer send and topbar run clicks for a persisted shared session", async () => {
     let resolveSendMessage: (value: WorkspaceRunMessageResponse) => void;
     mockSendWorkspaceRunMessage.mockImplementationOnce(
