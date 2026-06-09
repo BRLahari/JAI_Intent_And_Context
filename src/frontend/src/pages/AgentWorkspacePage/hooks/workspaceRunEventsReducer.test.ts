@@ -5,14 +5,40 @@ import {
 } from "./workspaceRunEventsReducer";
 
 describe("workspaceRunEventsReducer", () => {
+  const expectNoRefetchFlags = (reduction: { [key: string]: unknown }) => {
+    expect(reduction.shouldRefetchRunDetail).toBeUndefined();
+    expect(reduction.shouldRefetchTopBar).toBeUndefined();
+    expect(reduction.shouldRefetchMessages).toBeUndefined();
+    expect(reduction.shouldRefetchTrace).toBeUndefined();
+    expect(reduction.shouldRefetchTraceSummary).toBeUndefined();
+    expect(reduction.shouldRefetchGuardrails).toBeUndefined();
+    expect(reduction.shouldRefetchMemory).toBeUndefined();
+    expect(reduction.shouldRefetchOps).toBeUndefined();
+    expect(reduction.shouldRefetchEvents).toBeUndefined();
+    expect(reduction.shouldRefetchSharedSessions).toBeUndefined();
+  };
+
   it("ignores malformed event JSON without throwing", () => {
     const reduction = reduceWorkspaceRunEvent(
       { type: "run.status.updated", data: "{" },
       "run-1",
     );
 
+    expect(reduction.known).toBe(false);
     expect(reduction.malformed).toBe(true);
+    expect(reduction.runId).toBeUndefined();
+    expect(reduction.payload).toEqual({});
+    expectNoRefetchFlags(reduction);
+  });
+
+  it("tolerates non-object event JSON without throwing", () => {
+    const reduction = reduceWorkspaceRunEvent(
+      { type: "run.status.updated", data: JSON.stringify(["run-1"]) },
+      "run-1",
+    );
+
     expect(reduction.known).toBe(true);
+    expect(reduction.malformed).toBe(false);
     expect(reduction.runId).toBeUndefined();
   });
 
