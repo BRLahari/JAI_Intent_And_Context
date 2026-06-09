@@ -76,6 +76,7 @@ import { useGetWorkspaceRunTraceSummary } from "../use-get-run-trace-summary";
 import { useGetSharedWorkspaceSessions } from "../use-get-shared-sessions";
 import { usePatchRenameSharedWorkspaceSession } from "../use-patch-rename-shared-session";
 import { usePatchWorkspaceRun } from "../use-patch-run";
+import { usePostWorkspaceApprovalResolve } from "../use-post-approval-resolve";
 import { usePostCreateSharedWorkspaceRun } from "../use-post-create-shared-run";
 import { usePostWorkspaceRunAttachment } from "../use-post-run-attachment";
 import { usePostWorkspaceRunBranch } from "../use-post-run-branch";
@@ -647,6 +648,48 @@ describe("shared workspace hooks", () => {
       expect.any(Function),
       expect.objectContaining({ enabled: false }),
     );
+  });
+
+  it("resolves workspace approvals with the schema-supported body and invalidates run caches", async () => {
+    const resolvedApproval = {
+      id: "approval-1",
+      runId: "run-approval-1",
+      title: "Review exception",
+      description: "Confirm the exception before continuing",
+      status: "APPROVED",
+      recommendedAction: "approve",
+      createdAt: "2026-06-08T00:00:00Z",
+      resolvedAt: "2026-06-08T00:05:00Z",
+      resolvedBy: "user-1",
+      resolutionComment: "Looks good",
+    };
+    mockApiPost.mockResolvedValue({ data: resolvedApproval });
+
+    const mutation = usePostWorkspaceApprovalResolve();
+    const result = await mutation.mutate({
+      approvalId: "approval-1",
+      action: "approve",
+      comment: "Looks good",
+    });
+
+    expect(mockApiPost).toHaveBeenCalledWith(
+      "/api/v1/workspace/approvals/approval-1/resolve",
+      { action: "approve", comment: "Looks good" },
+    );
+    expect(mockApiPost.mock.calls[0][1]).not.toHaveProperty("payload");
+    expect(result).toEqual(resolvedApproval);
+    expect(mockInvalidateQueries).toHaveBeenCalledWith({
+      queryKey: ["useGetWorkspaceRunDetail", "run-approval-1"],
+    });
+    expect(mockInvalidateQueries).toHaveBeenCalledWith({
+      queryKey: ["useGetWorkspaceRunTopBar", "run-approval-1"],
+    });
+    expect(mockInvalidateQueries).toHaveBeenCalledWith({
+      queryKey: ["useGetWorkspaceRunEvents", "run-approval-1"],
+    });
+    expect(mockInvalidateQueries).toHaveBeenCalledWith({
+      queryKey: ["useGetSharedWorkspaceSessions"],
+    });
   });
 
   it("posts shared workspace run creation to the source flow", async () => {
