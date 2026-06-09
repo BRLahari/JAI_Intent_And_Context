@@ -914,6 +914,39 @@ The frontend must send a non-empty rollback reason from the Memory inspector act
 - `409 Conflict`: returned when the memory entry is not rollbackable or was already rolled back.
 - `422 Unprocessable Entity`: returned by FastAPI/Pydantic path/body validation, including blank or missing `reason`.
 
+#### `POST /api/v1/workspace/approvals/{approval_id}/resolve`
+
+Resolves one Agent Workspace approval request through the active unified approval action endpoint. Older endpoint-family references such as `/approve`, `/deny`, or `/review` for Agent Workspace approvals are stale documentation and must be treated as obsolete; clients should call the unified `/resolve` route instead.
+
+**Request**
+
+- Authentication: required; caller must resolve through the current active user dependency.
+- Path parameters:
+  - `approval_id: UUID` — approval request identifier.
+- Body:
+
+```ts
+type WorkspaceApprovalRequestResolve = {
+  action: "review" | "approve" | "deny";
+  comment?: string | null; // max 10,000 chars
+};
+```
+
+The current backend write schema accepts only `action` and optional `comment`. It does not accept a generic `payload` field unless the backend schema is expanded. Frontend callers must not forward arbitrary action payload data to this endpoint under the current contract.
+
+**Success behavior and required refreshes**
+
+- The backend returns the updated approval request and may update the owning run status, including unblocking or terminal status changes depending on the action.
+- After an approval resolve action settles with a returned `runId`, the frontend must refresh the selected run detail, TopBar summary, and run events so approval cards, chrome status/attention counts, and the audit/event trail reflect the server-authoritative resolution.
+- The frontend must also refresh sidebar/shared sessions when the resolution changes run status so the run list reflects unblocked, approved, denied, completed, or failed state without waiting for a later poll.
+- If a new frontend hook or handler is added for this endpoint, include an inline comment near the mutation or success/settled handler explaining that these refreshes are required because approval resolution can change run detail, TopBar attention/status, run events, and sidebar/shared-session status.
+
+**Responses**
+
+- `200 OK`: returns the updated `WorkspaceApprovalRequestRead`.
+- `404 Not Found`: returned when the approval or owning run does not exist or is not authorized for the current user. Foreign-resource cases intentionally use the same missing-resource response.
+- `422 Unprocessable Entity`: returned by FastAPI/Pydantic path/body validation, including invalid UUID path values, invalid `action` values, overlong `comment`, or unknown body fields such as a generic `payload`.
+
 #### `GET /api/v1/workspace/runs/{run_id}/memory/export`
 
 Exports sanitized memory ledger data for one persisted workspace run owned by the current active user. This endpoint is scoped to the Memory inspector export action and must not be confused with the full-run export route.
