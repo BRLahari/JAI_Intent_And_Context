@@ -25,6 +25,7 @@ const mockCancelWorkspaceRun = jest.fn();
 let mockIsCreatingSharedWorkspaceRun = false;
 let mockIsSendingWorkspaceRunMessage = false;
 let mockIsCancelingWorkspaceRun = false;
+let mockDeselectSessionOnSidebarRender = false;
 const mockBranchWorkspaceRun = jest.fn();
 const mockExportWorkspaceRun = jest.fn();
 const mockRollbackWorkspaceRunMemory = jest.fn();
@@ -198,6 +199,24 @@ jest.mock("react-router-dom", () => ({
 jest.mock("uuid", () => ({
   v4: () => "generated-client-id",
 }));
+
+jest.mock("../components/RunSidebar", () => {
+  const React = jest.requireActual("react");
+  const actual = jest.requireActual("../components/RunSidebar");
+
+  return {
+    ...actual,
+    RunSidebar: (props: { onSelectSession?: (sessionId: string) => void }) => {
+      React.useEffect(() => {
+        if (mockDeselectSessionOnSidebarRender) {
+          props.onSelectSession?.("missing-session");
+        }
+      }, [props.onSelectSession]);
+
+      return <actual.RunSidebar {...props} />;
+    },
+  };
+});
 
 jest.mock("@/alerts/displayArea", () => () => <div>Alerts</div>);
 
@@ -709,6 +728,22 @@ const expectWorkspaceQueryCall = (
   expect(getWorkspaceQueryCalls(hook, expected).length).toBeGreaterThan(0);
 };
 
+const expectNoEnabledRunScopedInspectorTabQueries = () => {
+  for (const hook of [
+    mockUseGetWorkspaceRunGuardrails,
+    mockUseGetWorkspaceRunEvidence,
+    mockUseGetWorkspaceRunTraceSummary,
+    mockUseGetWorkspaceRunTrace,
+    mockUseGetWorkspaceRunMemory,
+    mockUseGetWorkspaceRunOps,
+  ]) {
+    const enabledCalls = (hook.mock.calls as WorkspaceQueryCall[]).filter(
+      ([, options]) => options?.enabled === true,
+    );
+    expect(enabledCalls).toHaveLength(0);
+  }
+};
+
 const getTraceConsoleBar = () => screen.getByTestId("trace-console-bar");
 
 const getTraceConsoleHeightElement = () => {
@@ -866,6 +901,7 @@ describe("AgentWorkspacePage", () => {
     mockIsCreatingSharedWorkspaceRun = false;
     mockIsSendingWorkspaceRunMessage = false;
     mockIsCancelingWorkspaceRun = false;
+    mockDeselectSessionOnSidebarRender = false;
     mockRouteParams = { id: "flow-1" };
     capturedAnchorDownloads = [];
     mockGetCookie.mockReturnValue("existing-client-id");
@@ -1252,6 +1288,88 @@ describe("AgentWorkspacePage", () => {
     mockGetInputsAndOutputs.mockReturnValue({
       inputs: [{ id: "in-1" }],
       outputs: [{ id: "out-1" }],
+    });
+  });
+
+  describe("RunInspectorPanel states", () => {
+    it("renders the no-session inspector copy and keeps run-scoped inspector tab queries disabled", async () => {
+      mockGetSharedWorkspaceSessions.mockResolvedValue(
+        buildSharedSessionsResponse([
+          buildSharedSession("backend-default", "Backend default session", {
+            isDefault: true,
+            runId: undefined,
+          }),
+        ]),
+      );
+      mockDeselectSessionOnSidebarRender = true;
+
+      render(<AgentWorkspacePage />);
+
+      await screen.findAllByText("Backend default session");
+
+      const inspectorPanel = getInspectorPanel();
+      await waitFor(() => {
+        expect(
+          within(inspectorPanel).getByText("No session selected"),
+        ).toBeInTheDocument();
+      });
+      expect(
+        within(inspectorPanel).getByText(
+          "Select a run or create a local workspace shell to inspect run details.",
+        ),
+      ).toBeInTheDocument();
+      expectNoEnabledRunScopedInspectorTabQueries();
+    });
+
+    it("shows the Inspector Overview skeleton while persisted run detail loads without center diagnostic tabs", async () => {
+      mockGetSharedWorkspaceSessions.mockResolvedValue(
+        buildSharedSessionsResponse([
+          buildSharedSession("persisted-loading", "Persisted loading session", {
+            runId: "run-loading-1",
+            isLocalShell: false,
+          }),
+        ]),
+      );
+      mockUseGetWorkspaceRunDetail.mockImplementation(
+        (params: { runId?: string }, options?: { enabled?: boolean }) => ({
+          data: undefined,
+          isLoading:
+            params.runId === "run-loading-1" && options?.enabled !== false,
+          refetch: mockRefetchWorkspaceRunDetail,
+        }),
+      );
+
+      render(<AgentWorkspacePage />);
+
+      const persistedSession = await findSessionButton(
+        "Persisted loading session",
+      );
+      fireEvent.click(persistedSession);
+
+      const inspectorPanel = getInspectorPanel();
+      await waitFor(() => {
+        const loadingSection = within(inspectorPanel).getByTestId(
+          "inspector-section-loading",
+        );
+        expect(
+          within(loadingSection).getByText("Overview"),
+        ).toBeInTheDocument();
+      });
+
+      const mainPanel = screen.getByTestId("workspace-run-loading");
+      expect(mainPanel).toHaveTextContent("Loading run...");
+      for (const tabName of [
+        "Overview",
+        "Guardrails",
+        "Evidence",
+        "Trace",
+        "Memory",
+        "Ops",
+      ]) {
+        expect(
+          within(mainPanel).queryByRole("tab", { name: tabName }),
+        ).not.toBeInTheDocument();
+      }
     });
   });
 
