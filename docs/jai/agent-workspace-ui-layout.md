@@ -225,7 +225,10 @@ Stream events are data-refetch signals only. Handling these flags must not reset
 | `message.created` / `message.completed` / `message.delta` | Messages/conversation only |
 
 ### Step 1 inspector normalized state contract
-- `AgentWorkspacePage` owns the selected session/run state, `sessionState`, `activeTab`, inspector width, run-scoped queries, mutations, stream invalidation, and retry handlers. The page constructs the Inspector section map for Guardrails, Evidence, Trace, Memory, and Ops, using API-backed data when present and selected-run fallback data only as a compatibility bridge until every tab is fully API-backed.
+- `AgentWorkspacePage` owns all run-scoped inspector queries and normalizers.
+- Active Guardrails, Evidence, Trace, Memory, and Ops sections must render only normalized server data, loading/error/empty states, or local-shell/no-run copy.
+- Do not render static/local diagnostic mock constants in active inspector sections.
+- If a fallback is still intentionally supported, limit it to sanitized server-derived run-detail fields and explicitly exclude `GUARDRAIL_EVENT_FEED`, `EVIDENCE_SUMMARY_METRICS`, `EVIDENCE_FRESHNESS`, `TRACE_TIMELINE_ITEMS`, `TRACE_HANDOFF_ITEMS`, `MEMORY_SAFETY_ITEMS`, and `OPS_SIGNALS`.
 - `RunInspectorPanel` is a controlled renderer. It receives `run`, `sessionState`, `sections`, `tabDots`, `activeTab`, `onTabChange`, optional action/action-state groups, and width from the page; it must not own tab or width state and must not trigger run-scoped queries directly.
 - Inspector section components are normalized-prop renderers. They render the data provided through the section contract and shared UI state primitives rather than reading query hooks or inferring loading/error state themselves.
 - Loading uses `InspectorSectionSkeleton`; query errors use `InspectorSectionError` with the page-provided retry handler; missing API/fallback data uses `InspectorSectionEmpty`; unexecuted local shells use `InspectorLocalShellState` on non-Overview tabs; no selected session uses `InspectorNoSessionState` and no run-scoped tab body.
