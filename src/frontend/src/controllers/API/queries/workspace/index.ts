@@ -15,6 +15,7 @@ export * from "./use-get-run-trace-summary";
 export * from "./use-get-shared-sessions";
 export * from "./use-patch-rename-shared-session";
 export * from "./use-patch-run";
+export * from "./use-post-approval-resolve";
 export * from "./use-post-create-run";
 export * from "./use-post-create-shared-run";
 export * from "./use-post-run-attachment";
