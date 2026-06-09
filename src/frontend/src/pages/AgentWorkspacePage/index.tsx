@@ -40,7 +40,6 @@ import {
   type WorkspaceRunDetail,
   type WorkspaceRunEventItem,
   type WorkspaceRunMessageListResponse,
-  type WorkspaceRunOpsResponse,
   type WorkspaceRunStatus,
   type WorkspaceRunSummary,
   type WorkspaceSessionListItem,
@@ -92,6 +91,7 @@ import { computeInspectorTabDots } from "./inspectorTabDots";
 import { normalizeEvidenceSection } from "./normalizeEvidenceSection";
 import { normalizeGuardrailsSection } from "./normalizeGuardrailsSection";
 import { normalizeMemorySection } from "./normalizeMemorySection";
+import { normalizeOpsSection } from "./normalizeOpsSection";
 import { workspaceDarkTheme, workspaceLightTheme } from "./theme";
 import type {
   AgentWorkspaceRun,
@@ -465,15 +465,6 @@ const asTraceEventLevel = (
   return "info";
 };
 
-const asOpsStatus = (
-  value: unknown,
-): AgentWorkspaceRun["opsEvalMetrics"][number]["status"] => {
-  if (value === "warning" || value === "failed") {
-    return value;
-  }
-  return "pass";
-};
-
 const mapWorkspaceEvidenceSourceToRunSource = (
   source: WorkspaceEvidenceSourceItem,
   index: number,
@@ -790,61 +781,6 @@ const mergeWorkspaceRunMetrics = ({
     ),
   };
 };
-
-const asOpsSignalTone = (
-  value: unknown,
-): NormalizedOps["signals"][number]["tone"] => {
-  if (value === "success" || value === "warning") {
-    return value;
-  }
-  return "default";
-};
-
-const normalizeOpsSection = (
-  response: WorkspaceRunOpsResponse,
-): NormalizedOps => ({
-  evalMetrics: response.opsEvalMetrics.map((metric, index) => ({
-    id: asString(metric.id, `ops-${index}`),
-    name: asString(metric.name, "metric"),
-    score: asNumber(metric.score),
-    threshold: asNumber(metric.threshold),
-    status: asOpsStatus(metric.status),
-  })),
-  signals: response.opsSignals.map((signal, index) => ({
-    id: asString(signal.id, `ops-signal-${index}`),
-    label: asString(signal.label, "signal"),
-    value: asString(signal.value, "—"),
-    tone: asOpsSignalTone(signal.tone),
-  })),
-  latencySamples: response.latencySamples.map((sample, index) => ({
-    timestamp: asString(sample.timestamp, `sample-${index}`),
-    p50Ms: asNumber(sample.p50Ms),
-    p95Ms: asNumber(sample.p95Ms),
-  })),
-  regressionWatch: {
-    openCount: asNumber(response.regressionWatch.openCount),
-    label: asString(response.regressionWatch.label, "open regressions"),
-    trendPoints: response.regressionWatch.trendPoints.map((point) =>
-      asNumber(point),
-    ),
-  },
-  summary: {
-    retryCount: asNumber(
-      getOpsMetricValue(response, "retry_count", "retryCount"),
-    ),
-    spikeCount: asNumber(
-      getOpsMetricValue(response, "spike_count", "spikeCount"),
-    ),
-    eventCount: asNumber(
-      getOpsMetricValue(response, "event_count", "eventCount"),
-    ),
-    budgetUsedLabel: asString(
-      getOpsMetricValue(response, "budget_used_label", "budgetUsedLabel"),
-      "—",
-    ),
-  },
-  computedAt: response.computedAt ?? null,
-});
 
 const buildWorkspaceRunShell = (
   runId: string,

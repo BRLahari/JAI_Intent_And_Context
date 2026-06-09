@@ -271,7 +271,7 @@ Active `RunInspectorPanel` rendering must use only normalized API-backed props a
 - Latency chart samples map `latencySamples[].timestamp`, `latencySamples[].p50Ms`, and `latencySamples[].p95Ms`.
 - Regression watch maps `regressionWatch.openCount`, `regressionWatch.label`, and `regressionWatch.trendPoints`.
 - The inspector maps and displays `computedAt` as the Ops data freshness timestamp when present.
-- Missing ops arrays render explicit empty copy for that card instead of fallback demo metrics.
+- Missing ops arrays render explicit empty copy for that card instead of fallback demo metrics. Partial `/ops` payloads from older mocks or compatible server responses are tolerated by normalizing absent `summary`, `items`, `opsEvalMetrics`, `opsSignals`, `latencySamples`, and `regressionWatch` fields to safe empty/default states rather than crashing the workspace render.
 
 #### Memory inspector contract
 - The right `RunInspectorPanel` Memory tab uses `GET /api/v1/workspace/runs/{run_id}/memory` for persisted run-scoped memory data.
