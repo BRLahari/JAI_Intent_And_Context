@@ -414,6 +414,40 @@ describe("computeInspectorTabDots", () => {
     );
   });
 
+  it.each([
+    { freshnessScore: 95, expected: false },
+    { freshnessScore: 0.95, expected: false },
+    { freshnessScore: 20, expected: true },
+    { freshnessScore: 0.2, expected: true },
+  ])(
+    "uses normalized freshness score $freshnessScore for Evidence warning dots",
+    ({ freshnessScore, expected }) => {
+      const run = buildQuietRun();
+      const sections = buildSections(run);
+      const quietEvidenceData = sections.evidence.data!;
+      sections.evidence.data = {
+        ...quietEvidenceData,
+        confidence: 0.99,
+        sourceRows: quietEvidenceData.sourceRows.map((source) => ({
+          ...source,
+          confidence: 0.99,
+          freshnessScore,
+          freshnessStatus: undefined,
+        })),
+        freshnessStatus: undefined,
+        freshnessItems: quietEvidenceData.freshnessItems.map((item) => ({
+          ...item,
+          freshnessScore,
+          freshnessStatus: undefined,
+        })),
+      };
+
+      expect(computePersistedInspectorTabDots(run, sections).evidence).toBe(
+        expected,
+      );
+    },
+  );
+
   it("marks Evidence for stale normalized freshness status or numeric freshness score", () => {
     const run = buildQuietRun();
     const sections = buildSections(run);
