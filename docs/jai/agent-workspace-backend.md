@@ -106,9 +106,11 @@ These values represent notifications that need attention, not notifications that
 
 ## Server-backed RunInspectorPanel diagnostic endpoints
 
-The frontend diagnostic data hooks consume the following run-scoped endpoints under the versioned `/api/v1/workspace` mount. `RunMainPanel` remains conversation-only; these endpoints are consumed by `AgentWorkspacePage` and rendered through `RunInspectorPanel`. The endpoint paths below use `{runId}` to match frontend hook parameters; the FastAPI implementation still names the path parameter `run_id` internally. Responses serialize with frontend camelCase aliases. Each endpoint requires authentication, verifies that the run is accessible to the current active user, and uses the same non-disclosing not-found behavior for missing or unauthorized runs.
+The frontend diagnostic data hooks consume the following run-scoped endpoints under the versioned `/api/v1/workspace` mount. These endpoints are consumed by `AgentWorkspacePage` and rendered through `RunInspectorPanel`; `RunMainPanel` remains conversation-only. Responses serialize with frontend camelCase aliases. Each endpoint requires authentication, verifies that the run is accessible to the current active user, and uses the same non-disclosing not-found behavior for missing or unauthorized runs.
 
-### `GET /api/v1/workspace/runs/{runId}/guardrails`
+These endpoints back the right-side RunInspectorPanel and related supporting surfaces. They must not be documented or consumed as center RunMainPanel diagnostic tabs; RunMainPanel remains conversation-only.
+
+### `GET /api/v1/workspace/runs/{run_id}/guardrails`
 
 Returns guardrail content for the Guardrails inspector tab.
 
@@ -135,7 +137,7 @@ type WorkspaceRunGuardrailsResponse = {
 };
 ```
 
-### `GET /api/v1/workspace/runs/{runId}/evidence`
+### `GET /api/v1/workspace/runs/{run_id}/evidence`
 
 Returns evidence content for the Evidence inspector tab. `sources` and `evidenceSources` carry the same frontend-ready source row shape so existing and newer panel code can consume either field.
 
@@ -161,7 +163,7 @@ type WorkspaceEvidenceSourceItem = {
 };
 ```
 
-### `GET /api/v1/workspace/runs/{runId}/trace/summary`
+### `GET /api/v1/workspace/runs/{run_id}/trace/summary`
 
 Returns compact summary content for the Trace inspector tab.
 
@@ -181,7 +183,7 @@ type WorkspaceTraceSummaryResponse = {
 };
 ```
 
-### `GET /api/v1/workspace/runs/{runId}/trace`
+### `GET /api/v1/workspace/runs/{run_id}/trace`
 
 Returns sanitized trace detail for the Trace inspector tab, including enough structure for lanes, segments, raw event count, and retry groups. Raw event objects are sanitized display envelopes; they are not raw tool payloads or hidden reasoning.
 
@@ -227,7 +229,7 @@ type WorkspaceTraceResponse = {
 };
 ```
 
-### `GET /api/v1/workspace/runs/{runId}/memory`
+### `GET /api/v1/workspace/runs/{run_id}/memory`
 
 Returns sanitized memory ledger rows for the Memory inspector tab. Restricted memory values use `value: null` with `redactedValue` populated instead of exposing the stored value.
 
@@ -250,7 +252,7 @@ type WorkspaceRunMemoryResponse = {
 };
 ```
 
-### `GET /api/v1/workspace/runs/{runId}/ops`
+### `GET /api/v1/workspace/runs/{run_id}/ops`
 
 Returns persisted and frontend-mapped operational data for the Ops inspector tab.
 
@@ -614,7 +616,7 @@ Token events are not persisted as separate database rows. The backend maps build
 
 ### First-prompt local-shell promotion
 
-A local shell has a stable sidebar `sessionId` but no backend `run_id`, so it cannot call `/runs/{run_id}/messages/stream` directly. The page first promotes the shell with `POST /api/v1/workspace/shared/flows/{source_flow_id}/runs` using only `sourceFlowId`, `sessionId`, `title`, and an abort `signal`. It intentionally does **not** pass `initialMessage`, `files`, `evidenceScopeId`, or `agentName` to create-run. After create-run returns the real `run_id`, the original prompt is sent once through `POST /api/v1/workspace/runs/{run_id}/messages/stream`.
+A local shell has a stable sidebar `sessionId` but no backend `run_id`, so it cannot call `POST /api/v1/workspace/runs/{run_id}/messages/stream` directly. The page first promotes the shell with `POST /api/v1/workspace/shared/flows/{source_flow_id}/runs` using only `sourceFlowId`, `sessionId`, `title`, and an abort `signal`. It intentionally does **not** pass `initialMessage`, `files`, `evidenceScopeId`, or `agentName` to create-run. After create-run returns the real `run_id`, the original prompt is sent once through `POST /api/v1/workspace/runs/{run_id}/messages/stream`.
 
 This two-step promotion prevents duplicate prompt persistence. If `initialMessage` were also sent to create-run, the backend create-run path would persist a user message before the streaming endpoint persisted the same prompt again. Keeping prompt text out of create-run makes the streaming endpoint the single owner of first-prompt message persistence and assistant execution.
 
@@ -714,6 +716,8 @@ The guardrails endpoint returns:
 - `summary`: `{ passed, total, status }` where `status` is `passed`, `warning`, or `failed`.
 
 Guardrail reads use the same run ownership verification as the rest of the run-scoped workspace APIs.
+
+These endpoints back the right-side RunInspectorPanel and related supporting surfaces. They must not be documented or consumed as center RunMainPanel diagnostic tabs; RunMainPanel remains conversation-only.
 
 ### Evidence
 
@@ -825,7 +829,7 @@ Schema fields are `title` (default `"Untitled run"`, 1–255 characters), `from_
 - `status` initialized to `PENDING`;
 - shared/public child metadata preserving the server-owned `source_flow_id` provenance from the source run, plus only safe display flags such as `scope_locked` / `scopeLocked` and `pinned`.
 
-Branching does not mutate the source run. Evidence sources, memory entries, and tool choices are copied only when the matching request flag is enabled and the server-side copy policy allows it. Branch creation writes `run.branched` on the source run and `run.branch.created` on the child run. Shared/public child runs must remain accessible through generic `/api/v1/workspace/runs/{child_run_id}` detail and TopBar endpoints because verification can re-derive the same virtual namespace from `current_user.id + source_flow_id`. Foreign source runs, cross-user shared runs, malformed shared provenance, and source flows that are no longer public return non-leaking `404 Run not found` responses and do not create a child run. If product policy disables shared/public branching in the future, the frontend must hide or disable Branch instead of calling this endpoint.
+Branching does not mutate the source run. Evidence sources, memory entries, and tool choices are copied only when the matching request flag is enabled and the server-side copy policy allows it. Branch creation writes `run.branched` on the source run and `run.branch.created` on the child run. Shared/public child runs must remain accessible through generic `/api/v1/workspace/runs/{run_id}` detail and TopBar endpoints using the returned child run id because verification can re-derive the same virtual namespace from `current_user.id + source_flow_id`. Foreign source runs, cross-user shared runs, malformed shared provenance, and source flows that are no longer public return non-leaking `404 Run not found` responses and do not create a child run. If product policy disables shared/public branching in the future, the frontend must hide or disable Branch instead of calling this endpoint.
 
 ### Update workspace run display metadata
 
@@ -878,6 +882,8 @@ Phase 6 keeps the Agent Workspace API under `/api/v1/workspace`. Run-scoped memo
 `POST /api/v1/workspace/runs/{run_id}/cancel` provides the backend entry point for the Agent Workspace Stop control on persisted active runs. The operation is intentionally a soft cancel: it persists the run as `FAILED`, sets `failed_at`, stores only safe cancellation metadata (`cancelled`, `cancelled_at`, optional `cancel_reason`, and `cancelled_by`), and appends a `run.failed` event with `payload.cancelled === true` for existing stream compatibility. The endpoint does not claim to terminate an execution worker or background job unless a future implementation wires in a tested task/job cancellation handle.
 
 The cancel route uses the same generic run access verification as other run mutations: owner/private real-flow ownership first, then current-user shared/public virtual namespace verification when run metadata carries `source_flow_id` / `sourceFlowId`. Missing runs, foreign-flow runs, cross-user shared runs, shared runs whose source flow is no longer public, and malformed shared metadata return `404 Run not found`; terminal `COMPLETED` or `FAILED` runs return `409 Conflict`. The response metadata is narrower than raw run metadata and must not expose unrelated metadata, secrets, credentials, prompts, hidden reasoning, or raw tool payloads.
+
+These endpoints back the right-side RunInspectorPanel and related supporting surfaces. They must not be documented or consumed as center RunMainPanel diagnostic tabs; RunMainPanel remains conversation-only.
 
 ### Memory ledger
 
