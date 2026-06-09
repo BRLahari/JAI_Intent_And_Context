@@ -429,7 +429,7 @@ export type NormalizedOps = {
     openCount: number;
     label: string;
     trendPoints: number[];
-  };
+  } | null;
   summary: {
     retryCount: number;
     spikeCount: number;
