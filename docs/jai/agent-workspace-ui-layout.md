@@ -277,7 +277,7 @@ Active `RunInspectorPanel` rendering must use only normalized API-backed props a
 - The right `RunInspectorPanel` Memory tab uses `GET /api/v1/workspace/runs/{run_id}/memory` for persisted run-scoped memory data.
 - `AgentWorkspacePage` owns Memory query enablement, retry behavior, normalization, stream invalidation, action/export/rollback state, and warning-dot computation before passing normalized Memory section props into the inspector.
 - A local shell or any selected item missing a persisted `runId` disables the Memory API and shows explicit non-run copy instead of loading or fallback demo content.
-- Memory ledger rows map `scope`, `operation`, `key`, safe display value, `reason`, `expiry`/`expiresAt`, `rollbackAllowed`, `createdAt`, and `traceEventId` from the API items.
+- Memory ledger rows map `scope`, `operation`, `key`, safe display value, `reason`, `expiry`/`expiresAt`, `rollbackAllowed`, `createdAt`, and `traceEventId` from the API items. The visible row label includes the sanitized key plus safe value (`key = value`); if the safe value is absent, the row displays the key by itself. When `redactedValue` is present, it suppresses raw `value` everywhere in the display and becomes the only value text rendered.
 - `redactedValue` always takes precedence over `value`; raw `value` must not display when `redactedValue` exists.
 - Invalid scopes render as an `unknown` badge rather than displaying unsupported backend strings.
 - The safety summary derives writes count, redacted count, rollbackable count, and tenant/session/user scope counts from API items.
@@ -1050,6 +1050,7 @@ The frontend must send a non-empty rollback reason from the Memory inspector act
 
 - The backend appends a sanitized rollback memory/event record and returns the updated memory rollback result.
 - The frontend performs targeted refreshes for the selected run's memory, run detail, and run events/audit data so the Memory ledger, run aggregate, and event trail are server-authoritative.
+- Rollback pending state is row-aware: the clicked memory entry is tracked while the mutation is in flight, all rollback buttons are disabled to prevent duplicate/concurrent rollback submissions, and only the targeted row shows `Rolling back…`.
 - Success must not change the active inspector tab, inspector width, or center conversation layout. The Memory inspector remains selected if it was selected before rollback, and the conversation column stays conversation-only while data refreshes.
 
 **Responses**

@@ -108,7 +108,9 @@ const buildSections = (run: AgentWorkspaceRun): InspectorSectionMap => ({
     data: {
       items: run.memoryLedger.map((row) => ({
         ...row,
-        displayValue: row.value ? `${row.key} = ${row.value}` : row.key,
+        displayKey: row.key,
+        displayValue: row.value || "—",
+        displayText: row.value ? `${row.key} = ${row.value}` : row.key,
         canRollback: row.rollbackAllowed === true,
       })),
       safetySummary: [],
@@ -232,7 +234,9 @@ describe("computeInspectorTabDots", () => {
       items: [
         {
           ...run.memoryLedger[0],
-          displayValue: run.memoryLedger[0].value
+          displayKey: run.memoryLedger[0].key,
+          displayValue: run.memoryLedger[0].value || "—",
+          displayText: run.memoryLedger[0].value
             ? `${run.memoryLedger[0].key} = ${run.memoryLedger[0].value}`
             : run.memoryLedger[0].key,
           canRollback: true,

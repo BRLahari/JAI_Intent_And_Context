@@ -2140,7 +2140,7 @@ describe("AgentWorkspacePage", () => {
       const { inspectorPanel } = selectInspectorTab("Memory");
 
       expectMainConversationPrimary(mainPanel);
-      await screen.findByText("memory api value");
+      await screen.findByText("memory_api_key = memory api value");
 
       clearWorkspaceStreamRefetchMocks();
       await emitWorkspaceStreamEvent(source, "memory.entry.created", {
@@ -2164,7 +2164,9 @@ describe("AgentWorkspacePage", () => {
       ]);
       expectMainConversationPrimary(mainPanel);
       expectInspectorTabSelected(inspectorPanel, "Memory");
-      expect(screen.getByText("memory api value")).toBeVisible();
+      expect(
+        screen.getByText("memory_api_key = memory api value"),
+      ).toBeVisible();
     });
 
     it("refetches trace detail, trace summary, and topbar for trace stream events without resetting activeTab", async () => {
@@ -3541,7 +3543,7 @@ describe("AgentWorkspacePage", () => {
         within(inspectorPanel).getByRole("tab", { name: "Memory" }),
       );
 
-      await screen.findByText("memory api value");
+      await screen.findByText("memory_api_key = memory api value");
       mockQueryClient.invalidateQueries.mockClear();
       mockRefetchWorkspaceRunMemory.mockClear();
       mockRefetchWorkspaceRunDetail.mockClear();
@@ -3576,6 +3578,11 @@ describe("AgentWorkspacePage", () => {
       });
 
       await waitFor(() => {
+        expect(rollbackButton).toBeEnabled();
+        expect(rollbackButton).toHaveTextContent("Rollback");
+      });
+
+      await waitFor(() => {
         expect(mockQueryClient.invalidateQueries).toHaveBeenCalledWith({
           queryKey: ["useGetWorkspaceRunMemory", "run-persisted-1"],
         });
@@ -3604,7 +3611,7 @@ describe("AgentWorkspacePage", () => {
         within(inspectorPanel).getByRole("tab", { name: "Memory" }),
       );
 
-      await screen.findByText("memory api value");
+      await screen.findByText("memory_api_key = memory api value");
       fireEvent.click(
         screen.getByRole("button", { name: "Rollback memory row" }),
       );
@@ -3612,7 +3619,9 @@ describe("AgentWorkspacePage", () => {
       expect(
         await screen.findByText("Rollback denied by policy"),
       ).toBeInTheDocument();
-      expect(screen.getByText("memory api value")).toBeInTheDocument();
+      expect(
+        screen.getByText("memory_api_key = memory api value"),
+      ).toBeInTheDocument();
       expect(mockSetErrorData).not.toHaveBeenCalledWith(
         expect.objectContaining({ title: expect.stringContaining("memory") }),
       );
@@ -3657,7 +3666,7 @@ describe("AgentWorkspacePage", () => {
           within(inspectorPanel).getByRole("tab", { name: "Memory" }),
         );
 
-        await screen.findByText("memory api value");
+        await screen.findByText("memory_api_key = memory api value");
         const exportButton = screen.getByRole("button", {
           name: "Export memory ledger",
         });
@@ -3722,7 +3731,7 @@ describe("AgentWorkspacePage", () => {
         within(inspectorPanel).getByRole("tab", { name: "Memory" }),
       );
 
-      await screen.findByText("memory api value");
+      await screen.findByText("memory_api_key = memory api value");
       const exportButton = screen.getByRole("button", {
         name: "Export memory ledger",
       });
@@ -3752,7 +3761,9 @@ describe("AgentWorkspacePage", () => {
       expect(
         await screen.findByText("Memory export unavailable"),
       ).toBeInTheDocument();
-      expect(screen.getByText("memory api value")).toBeInTheDocument();
+      expect(
+        screen.getByText("memory_api_key = memory api value"),
+      ).toBeInTheDocument();
       expect(mockExportWorkspaceRun).not.toHaveBeenCalled();
     });
   });

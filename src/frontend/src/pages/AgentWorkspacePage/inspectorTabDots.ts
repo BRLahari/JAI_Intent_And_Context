@@ -14,6 +14,7 @@ export type InspectorActionState = {
   };
   memory?: {
     isRollingBack?: boolean;
+    rollingBackMemoryEntryId?: string | null;
     isExporting?: boolean;
     error?: Error | string | null;
   };
@@ -228,9 +229,14 @@ const hasAttentionWorthyMemoryRow = (row: unknown): boolean => {
     return false;
   }
 
-  const record = row as { redactedValue?: unknown; rollbackAllowed?: unknown };
+  const record = row as {
+    redactedValue?: unknown;
+    rollbackAllowed?: unknown;
+    canRollback?: unknown;
+  };
 
   return (
+    record.canRollback === true ||
     record.rollbackAllowed === true ||
     hasNonEmptyString(record.redactedValue) ||
     isRestrictedOrRedactedRecord(row)

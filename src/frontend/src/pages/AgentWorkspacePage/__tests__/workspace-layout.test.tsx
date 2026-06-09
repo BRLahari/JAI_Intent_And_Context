@@ -87,7 +87,9 @@ function buildInspectorSections(): InspectorSectionMap {
       data: {
         items: MOCK_AGENT_WORKSPACE_RUN.memoryLedger.map((row) => ({
           ...row,
-          displayValue: row.value ? `${row.key} = ${row.value}` : row.key,
+          displayKey: row.key,
+          displayValue: row.value || "—",
+          displayText: row.value ? `${row.key} = ${row.value}` : row.key,
           canRollback: row.rollbackAllowed === true,
         })),
         safetySummary: [],

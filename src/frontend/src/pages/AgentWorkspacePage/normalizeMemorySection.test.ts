@@ -55,7 +55,9 @@ describe("normalizeMemorySection", () => {
         scope: "tenant",
         operation: "write",
         key: "api_token",
+        displayKey: "api_token",
         displayValue: "[REDACTED]",
+        displayText: "api_token = [REDACTED]",
         rollbackAllowed: true,
         canRollback: true,
         metadata: { redacted: true },
@@ -64,18 +66,21 @@ describe("normalizeMemorySection", () => {
         id: "session-read",
         scope: "session",
         operation: "read",
+        displayKey: "topic",
         displayValue: "quarterly planning",
+        displayText: "topic = quarterly planning",
       },
       {
         id: "bad-scope",
         scope: "unknown",
         operation: "read",
+        displayKey: "legacy_key",
         displayValue: "legacy value",
+        displayText: "legacy_key = legacy value",
       },
     ]);
-    expect(normalized?.items[0]).not.toMatchObject({
-      displayValue: "raw-secret-token",
-    });
+    expect(normalized?.items[0].displayValue).not.toContain("raw-secret-token");
+    expect(normalized?.items[0].displayText).not.toContain("raw-secret-token");
     expect(normalized?.safetySummary).toEqual([
       { id: "writes-this-run", label: "Writes this run", value: "1" },
       {
@@ -94,6 +99,32 @@ describe("normalizeMemorySection", () => {
       { id: "session-scope-count", label: "Session scope", value: "1" },
       { id: "user-scope-count", label: "User scope", value: "0" },
     ]);
+  });
+
+  it("displays only the key when a memory value is absent", () => {
+    const normalized = normalizeMemorySection({
+      items: [
+        {
+          id: "null-value",
+          scope: "session",
+          operation: "write",
+          key: "empty_preference",
+          value: null,
+          redactedValue: null,
+          reason: "No value recorded",
+          expiry: null,
+          rollbackAllowed: false,
+          createdAt: "2026-06-08T00:00:00Z",
+          traceEventId: null,
+        },
+      ],
+    });
+
+    expect(normalized?.items[0]).toMatchObject({
+      displayKey: "empty_preference",
+      displayValue: "—",
+      displayText: "empty_preference",
+    });
   });
 
   it("returns undefined without response and falls back to item count when there are no writes", () => {
