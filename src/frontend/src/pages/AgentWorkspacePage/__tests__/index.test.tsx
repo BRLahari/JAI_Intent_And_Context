@@ -1963,256 +1963,258 @@ describe("AgentWorkspacePage", () => {
     },
   );
 
-  it("refetches memory and events for memory stream events without resetting inspector or conversation state", async () => {
-    render(<AgentWorkspacePage />);
+  describe("Inspector stream invalidation", () => {
+    it("refetches memory and events for memory stream events without resetting inspector or conversation state", async () => {
+      render(<AgentWorkspacePage />);
 
-    const mainPanel = await bindDefaultSessionToWorkspaceRun();
-    const source = await getActiveMockEventSource();
-    const { inspectorPanel } = selectInspectorTab("Memory");
+      const mainPanel = await bindDefaultSessionToWorkspaceRun();
+      const source = await getActiveMockEventSource();
+      const { inspectorPanel } = selectInspectorTab("Memory");
 
-    expectMainConversationPrimary(mainPanel);
-    await screen.findByText("memory api value");
+      expectMainConversationPrimary(mainPanel);
+      await screen.findByText("memory api value");
 
-    clearWorkspaceStreamRefetchMocks();
-    await emitWorkspaceStreamEvent(source, "memory.entry.created", {
-      runId: "run-created-1",
-      memoryEntry: {
-        id: "memory-stream-created-1",
-        scope: "session",
-        operation: "set",
-        key: "memory_stream_key",
-        value: "memory stream value",
-      },
+      clearWorkspaceStreamRefetchMocks();
+      await emitWorkspaceStreamEvent(source, "memory.entry.created", {
+        runId: "run-created-1",
+        memoryEntry: {
+          id: "memory-stream-created-1",
+          scope: "session",
+          operation: "set",
+          key: "memory_stream_key",
+          value: "memory stream value",
+        },
+      });
+
+      expectWorkspaceStreamInvalidations([
+        "useGetWorkspaceRunMemory",
+        "useGetWorkspaceRunEvents",
+      ]);
+      expectOnlyWorkspaceStreamRefetches([
+        mockRefetchWorkspaceRunMemory,
+        mockRefetchWorkspaceRunEvents,
+      ]);
+      expectMainConversationPrimary(mainPanel);
+      expectInspectorTabSelected(inspectorPanel, "Memory");
+      expect(screen.getByText("memory api value")).toBeVisible();
     });
 
-    expectWorkspaceStreamInvalidations([
-      "useGetWorkspaceRunMemory",
-      "useGetWorkspaceRunEvents",
-    ]);
-    expectOnlyWorkspaceStreamRefetches([
-      mockRefetchWorkspaceRunMemory,
-      mockRefetchWorkspaceRunEvents,
-    ]);
-    expectMainConversationPrimary(mainPanel);
-    expectInspectorTabSelected(inspectorPanel, "Memory");
-    expect(screen.getByText("memory api value")).toBeVisible();
-  });
+    it("refetches trace detail, trace summary, and topbar for trace stream events without resetting activeTab", async () => {
+      render(<AgentWorkspacePage />);
 
-  it("refetches trace detail, trace summary, and topbar for trace stream events without resetting activeTab", async () => {
-    render(<AgentWorkspacePage />);
+      const mainPanel = await bindDefaultSessionToWorkspaceRun();
+      const source = await getActiveMockEventSource();
+      const { inspectorPanel } = selectInspectorTab("Trace");
+      expectMainConversationPrimary(mainPanel);
+      expect(
+        within(inspectorPanel).getByText("Trace API summary"),
+      ).toBeInTheDocument();
 
-    const mainPanel = await bindDefaultSessionToWorkspaceRun();
-    const source = await getActiveMockEventSource();
-    const { inspectorPanel } = selectInspectorTab("Trace");
-    expectMainConversationPrimary(mainPanel);
-    expect(
-      within(inspectorPanel).getByText("Trace API summary"),
-    ).toBeInTheDocument();
+      clearWorkspaceStreamRefetchMocks();
+      await emitWorkspaceStreamEvent(source, "trace.event.created", {
+        runId: "run-created-1",
+        traceEvent: {
+          id: "trace-stream-active-tab-1",
+          timestamp: "2026-01-03T12:05:00Z",
+          laneId: "trace",
+          level: "info",
+          title: "Streamed trace event",
+          message: "Trace event should refetch data only",
+        },
+      });
 
-    clearWorkspaceStreamRefetchMocks();
-    await emitWorkspaceStreamEvent(source, "trace.event.created", {
-      runId: "run-created-1",
-      traceEvent: {
-        id: "trace-stream-active-tab-1",
-        timestamp: "2026-01-03T12:05:00Z",
-        laneId: "trace",
-        level: "info",
-        title: "Streamed trace event",
-        message: "Trace event should refetch data only",
-      },
+      expectWorkspaceStreamInvalidations([
+        "useGetWorkspaceRunTrace",
+        "useGetWorkspaceRunTraceSummary",
+        "useGetWorkspaceRunTopBar",
+      ]);
+      expectOnlyWorkspaceStreamRefetches([
+        mockRefetchWorkspaceRunTrace,
+        mockRefetchWorkspaceRunTraceSummary,
+        mockRefetchWorkspaceRunTopBar,
+      ]);
+      expectMainConversationPrimary(mainPanel);
+      expectInspectorTabSelected(inspectorPanel, "Trace");
+      expect(
+        within(inspectorPanel).getByText("Trace API summary"),
+      ).toBeInTheDocument();
     });
 
-    expectWorkspaceStreamInvalidations([
-      "useGetWorkspaceRunTrace",
-      "useGetWorkspaceRunTraceSummary",
-      "useGetWorkspaceRunTopBar",
-    ]);
-    expectOnlyWorkspaceStreamRefetches([
-      mockRefetchWorkspaceRunTrace,
-      mockRefetchWorkspaceRunTraceSummary,
-      mockRefetchWorkspaceRunTopBar,
-    ]);
-    expectMainConversationPrimary(mainPanel);
-    expectInspectorTabSelected(inspectorPanel, "Trace");
-    expect(
-      within(inspectorPanel).getByText("Trace API summary"),
-    ).toBeInTheDocument();
-  });
+    it("refetches guardrails, run detail, and topbar only for guardrail stream events without resetting activeTab", async () => {
+      render(<AgentWorkspacePage />);
 
-  it("refetches guardrails, run detail, and topbar only for guardrail stream events without resetting activeTab", async () => {
-    render(<AgentWorkspacePage />);
+      const mainPanel = await bindDefaultSessionToWorkspaceRun();
+      const source = await getActiveMockEventSource();
+      const { inspectorPanel } = selectInspectorTab("Guardrails");
+      expectMainConversationPrimary(mainPanel);
+      expect(
+        within(inspectorPanel).getByText("Guardrails API check"),
+      ).toBeInTheDocument();
 
-    const mainPanel = await bindDefaultSessionToWorkspaceRun();
-    const source = await getActiveMockEventSource();
-    const { inspectorPanel } = selectInspectorTab("Guardrails");
-    expectMainConversationPrimary(mainPanel);
-    expect(
-      within(inspectorPanel).getByText("Guardrails API check"),
-    ).toBeInTheDocument();
+      clearWorkspaceStreamRefetchMocks();
+      await emitWorkspaceStreamEvent(source, "guardrail.check.updated", {
+        runId: "run-created-1",
+        guardrailCheck: {
+          id: "guardrail-stream-active-tab-1",
+          name: "Streamed guardrail check",
+          status: "pass",
+          detail: "Guardrail event should refetch data only",
+        },
+      });
 
-    clearWorkspaceStreamRefetchMocks();
-    await emitWorkspaceStreamEvent(source, "guardrail.check.updated", {
-      runId: "run-created-1",
-      guardrailCheck: {
-        id: "guardrail-stream-active-tab-1",
-        name: "Streamed guardrail check",
-        status: "pass",
-        detail: "Guardrail event should refetch data only",
-      },
+      expectWorkspaceStreamInvalidations([
+        "useGetWorkspaceRunGuardrails",
+        "useGetWorkspaceRunDetail",
+        "useGetWorkspaceRunTopBar",
+      ]);
+      expectOnlyWorkspaceStreamRefetches([
+        mockRefetchWorkspaceRunGuardrails,
+        mockRefetchWorkspaceRunDetail,
+        mockRefetchWorkspaceRunTopBar,
+      ]);
+      expectMainConversationPrimary(mainPanel);
+      expectInspectorTabSelected(inspectorPanel, "Guardrails");
+      expect(
+        within(inspectorPanel).getByText("Guardrails API check"),
+      ).toBeInTheDocument();
     });
 
-    expectWorkspaceStreamInvalidations([
-      "useGetWorkspaceRunGuardrails",
-      "useGetWorkspaceRunDetail",
-      "useGetWorkspaceRunTopBar",
-    ]);
-    expectOnlyWorkspaceStreamRefetches([
-      mockRefetchWorkspaceRunGuardrails,
-      mockRefetchWorkspaceRunDetail,
-      mockRefetchWorkspaceRunTopBar,
-    ]);
-    expectMainConversationPrimary(mainPanel);
-    expectInspectorTabSelected(inspectorPanel, "Guardrails");
-    expect(
-      within(inspectorPanel).getByText("Guardrails API check"),
-    ).toBeInTheDocument();
-  });
+    it("refetches ops and topbar only for ops stream events without resetting activeTab", async () => {
+      render(<AgentWorkspacePage />);
 
-  it("refetches ops and topbar only for ops stream events without resetting activeTab", async () => {
-    render(<AgentWorkspacePage />);
+      const mainPanel = await bindDefaultSessionToWorkspaceRun();
+      const source = await getActiveMockEventSource();
+      const { inspectorPanel } = selectInspectorTab("Ops");
+      expectMainConversationPrimary(mainPanel);
+      expect(
+        within(inspectorPanel).getByText("Ops API eval"),
+      ).toBeInTheDocument();
 
-    const mainPanel = await bindDefaultSessionToWorkspaceRun();
-    const source = await getActiveMockEventSource();
-    const { inspectorPanel } = selectInspectorTab("Ops");
-    expectMainConversationPrimary(mainPanel);
-    expect(
-      within(inspectorPanel).getByText("Ops API eval"),
-    ).toBeInTheDocument();
+      clearWorkspaceStreamRefetchMocks();
+      await emitWorkspaceStreamEvent(source, "ops.metric.updated", {
+        runId: "run-created-1",
+        metric: {
+          id: "ops-stream-active-tab-1",
+          name: "latency",
+          value: 312,
+          unit: "ms",
+          status: "pass",
+          recordedAt: "12:05",
+        },
+      });
 
-    clearWorkspaceStreamRefetchMocks();
-    await emitWorkspaceStreamEvent(source, "ops.metric.updated", {
-      runId: "run-created-1",
-      metric: {
-        id: "ops-stream-active-tab-1",
-        name: "latency",
-        value: 312,
-        unit: "ms",
-        status: "pass",
-        recordedAt: "12:05",
-      },
+      expectWorkspaceStreamInvalidations([
+        "useGetWorkspaceRunOps",
+        "useGetWorkspaceRunTopBar",
+      ]);
+      expectOnlyWorkspaceStreamRefetches([
+        mockRefetchWorkspaceRunOps,
+        mockRefetchWorkspaceRunTopBar,
+      ]);
+      expectMainConversationPrimary(mainPanel);
+      expectInspectorTabSelected(inspectorPanel, "Ops");
+      expect(
+        within(inspectorPanel).getByText("Ops API eval"),
+      ).toBeInTheDocument();
     });
 
-    expectWorkspaceStreamInvalidations([
-      "useGetWorkspaceRunOps",
-      "useGetWorkspaceRunTopBar",
-    ]);
-    expectOnlyWorkspaceStreamRefetches([
-      mockRefetchWorkspaceRunOps,
-      mockRefetchWorkspaceRunTopBar,
-    ]);
-    expectMainConversationPrimary(mainPanel);
-    expectInspectorTabSelected(inspectorPanel, "Ops");
-    expect(
-      within(inspectorPanel).getByText("Ops API eval"),
-    ).toBeInTheDocument();
-  });
+    it("keeps page-level trace console UI state stable while data-only stream events refetch", async () => {
+      render(<AgentWorkspacePage />);
 
-  it("keeps page-level trace console UI state stable while data-only stream events refetch", async () => {
-    render(<AgentWorkspacePage />);
+      const mainPanel = await bindDefaultSessionToWorkspaceRun();
+      const source = await getActiveMockEventSource();
 
-    const mainPanel = await bindDefaultSessionToWorkspaceRun();
-    const source = await getActiveMockEventSource();
+      expectMainConversationPrimary(mainPanel);
+      openRawTraceConsoleTab();
+      await waitFor(expectRawTraceConsoleTabSelected);
 
-    expectMainConversationPrimary(mainPanel);
-    openRawTraceConsoleTab();
-    await waitFor(expectRawTraceConsoleTabSelected);
+      resizeTraceConsoleTo(312);
+      expectTraceConsoleExpandedAtHeight("312px");
+      const traceConsoleHeightElement = getTraceConsoleHeightElement();
+      const preservedHeight = traceConsoleHeightElement.style.height;
 
-    resizeTraceConsoleTo(312);
-    expectTraceConsoleExpandedAtHeight("312px");
-    const traceConsoleHeightElement = getTraceConsoleHeightElement();
-    const preservedHeight = traceConsoleHeightElement.style.height;
+      clearWorkspaceStreamRefetchMocks();
+      await emitWorkspaceStreamEvent(source, "trace.event.created", {
+        runId: "run-created-1",
+        traceEvent: {
+          id: "trace-stream-created-1",
+          timestamp: "2026-01-03T12:05:00Z",
+          laneId: "trace",
+          level: "info",
+          title: "Streamed trace event",
+          message: "Streamed trace event only refreshes trace data",
+        },
+      });
 
-    clearWorkspaceStreamRefetchMocks();
-    await emitWorkspaceStreamEvent(source, "trace.event.created", {
-      runId: "run-created-1",
-      traceEvent: {
-        id: "trace-stream-created-1",
-        timestamp: "2026-01-03T12:05:00Z",
-        laneId: "trace",
-        level: "info",
-        title: "Streamed trace event",
-        message: "Streamed trace event only refreshes trace data",
-      },
-    });
+      expectMainConversationPrimary(mainPanel);
+      expectRawTraceConsoleTabSelected();
+      expectTraceConsoleExpandedAtHeight(preservedHeight);
+      expect(mockQueryClient.invalidateQueries).toHaveBeenCalledWith({
+        queryKey: ["useGetWorkspaceRunTrace", "run-created-1"],
+      });
+      expect(mockQueryClient.invalidateQueries).toHaveBeenCalledWith({
+        queryKey: ["useGetWorkspaceRunTraceSummary", "run-created-1"],
+      });
+      expect(mockQueryClient.invalidateQueries).toHaveBeenCalledWith({
+        queryKey: ["useGetWorkspaceRunTopBar", "run-created-1"],
+      });
+      expect(mockRefetchWorkspaceRunTrace).toHaveBeenCalled();
+      expect(mockRefetchWorkspaceRunTraceSummary).toHaveBeenCalled();
+      expect(mockRefetchWorkspaceRunTopBar).toHaveBeenCalled();
 
-    expectMainConversationPrimary(mainPanel);
-    expectRawTraceConsoleTabSelected();
-    expectTraceConsoleExpandedAtHeight(preservedHeight);
-    expect(mockQueryClient.invalidateQueries).toHaveBeenCalledWith({
-      queryKey: ["useGetWorkspaceRunTrace", "run-created-1"],
-    });
-    expect(mockQueryClient.invalidateQueries).toHaveBeenCalledWith({
-      queryKey: ["useGetWorkspaceRunTraceSummary", "run-created-1"],
-    });
-    expect(mockQueryClient.invalidateQueries).toHaveBeenCalledWith({
-      queryKey: ["useGetWorkspaceRunTopBar", "run-created-1"],
-    });
-    expect(mockRefetchWorkspaceRunTrace).toHaveBeenCalled();
-    expect(mockRefetchWorkspaceRunTraceSummary).toHaveBeenCalled();
-    expect(mockRefetchWorkspaceRunTopBar).toHaveBeenCalled();
+      clearWorkspaceStreamRefetchMocks();
+      await emitWorkspaceStreamEvent(source, "guardrail.check.updated", {
+        runId: "run-created-1",
+        guardrailCheck: {
+          id: "guardrail-stream-updated-1",
+          name: "Streamed guardrail update",
+          status: "pass",
+          detail: "Guardrail stream event only refreshes guardrail data",
+        },
+      });
 
-    clearWorkspaceStreamRefetchMocks();
-    await emitWorkspaceStreamEvent(source, "guardrail.check.updated", {
-      runId: "run-created-1",
-      guardrailCheck: {
-        id: "guardrail-stream-updated-1",
-        name: "Streamed guardrail update",
-        status: "pass",
-        detail: "Guardrail stream event only refreshes guardrail data",
-      },
-    });
+      expectMainConversationPrimary(mainPanel);
+      expectRawTraceConsoleTabSelected();
+      expectTraceConsoleExpandedAtHeight(preservedHeight);
+      expect(mockQueryClient.invalidateQueries).toHaveBeenCalledWith({
+        queryKey: ["useGetWorkspaceRunGuardrails", "run-created-1"],
+      });
+      expect(mockQueryClient.invalidateQueries).toHaveBeenCalledWith({
+        queryKey: ["useGetWorkspaceRunDetail", "run-created-1"],
+      });
+      expect(mockQueryClient.invalidateQueries).toHaveBeenCalledWith({
+        queryKey: ["useGetWorkspaceRunTopBar", "run-created-1"],
+      });
+      expect(mockRefetchWorkspaceRunGuardrails).toHaveBeenCalled();
+      expect(mockRefetchWorkspaceRunDetail).toHaveBeenCalled();
+      expect(mockRefetchWorkspaceRunTopBar).toHaveBeenCalled();
 
-    expectMainConversationPrimary(mainPanel);
-    expectRawTraceConsoleTabSelected();
-    expectTraceConsoleExpandedAtHeight(preservedHeight);
-    expect(mockQueryClient.invalidateQueries).toHaveBeenCalledWith({
-      queryKey: ["useGetWorkspaceRunGuardrails", "run-created-1"],
-    });
-    expect(mockQueryClient.invalidateQueries).toHaveBeenCalledWith({
-      queryKey: ["useGetWorkspaceRunDetail", "run-created-1"],
-    });
-    expect(mockQueryClient.invalidateQueries).toHaveBeenCalledWith({
-      queryKey: ["useGetWorkspaceRunTopBar", "run-created-1"],
-    });
-    expect(mockRefetchWorkspaceRunGuardrails).toHaveBeenCalled();
-    expect(mockRefetchWorkspaceRunDetail).toHaveBeenCalled();
-    expect(mockRefetchWorkspaceRunTopBar).toHaveBeenCalled();
+      clearWorkspaceStreamRefetchMocks();
+      await emitWorkspaceStreamEvent(source, "ops.metric.updated", {
+        runId: "run-created-1",
+        metric: {
+          id: "ops-stream-updated-1",
+          name: "latency",
+          value: 312,
+          unit: "ms",
+          status: "pass",
+          recordedAt: "12:05",
+        },
+      });
 
-    clearWorkspaceStreamRefetchMocks();
-    await emitWorkspaceStreamEvent(source, "ops.metric.updated", {
-      runId: "run-created-1",
-      metric: {
-        id: "ops-stream-updated-1",
-        name: "latency",
-        value: 312,
-        unit: "ms",
-        status: "pass",
-        recordedAt: "12:05",
-      },
+      expectMainConversationPrimary(mainPanel);
+      expectRawTraceConsoleTabSelected();
+      expectTraceConsoleExpandedAtHeight(preservedHeight);
+      expect(mockQueryClient.invalidateQueries).toHaveBeenCalledWith({
+        queryKey: ["useGetWorkspaceRunOps", "run-created-1"],
+      });
+      expect(mockQueryClient.invalidateQueries).toHaveBeenCalledWith({
+        queryKey: ["useGetWorkspaceRunTopBar", "run-created-1"],
+      });
+      expect(mockRefetchWorkspaceRunOps).toHaveBeenCalled();
+      expect(mockRefetchWorkspaceRunTopBar).toHaveBeenCalled();
+      expect(mockQueryClient.setQueriesData).not.toHaveBeenCalled();
     });
-
-    expectMainConversationPrimary(mainPanel);
-    expectRawTraceConsoleTabSelected();
-    expectTraceConsoleExpandedAtHeight(preservedHeight);
-    expect(mockQueryClient.invalidateQueries).toHaveBeenCalledWith({
-      queryKey: ["useGetWorkspaceRunOps", "run-created-1"],
-    });
-    expect(mockQueryClient.invalidateQueries).toHaveBeenCalledWith({
-      queryKey: ["useGetWorkspaceRunTopBar", "run-created-1"],
-    });
-    expect(mockRefetchWorkspaceRunOps).toHaveBeenCalled();
-    expect(mockRefetchWorkspaceRunTopBar).toHaveBeenCalled();
-    expect(mockQueryClient.setQueriesData).not.toHaveBeenCalled();
   });
 
   it("keeps a collapsed page-level trace console collapsed across trace stream refreshes", async () => {
@@ -3274,96 +3276,135 @@ describe("AgentWorkspacePage", () => {
     });
   });
 
-  it("rolls back a memory row and refreshes memory, detail, and mounted events", async () => {
-    render(<AgentWorkspacePage />);
+  describe("Inspector actions", () => {
+    it("rolls back a memory row and refreshes memory, detail, and mounted events", async () => {
+      render(<AgentWorkspacePage />);
 
-    await bindDefaultSessionToWorkspaceRun();
-    const inspectorPanel = getInspectorPanel();
-    openRawTraceConsoleTab();
-    fireEvent.click(
-      within(inspectorPanel).getByRole("tab", { name: "Memory" }),
-    );
+      await bindDefaultSessionToWorkspaceRun();
+      const inspectorPanel = getInspectorPanel();
+      openRawTraceConsoleTab();
+      fireEvent.click(
+        within(inspectorPanel).getByRole("tab", { name: "Memory" }),
+      );
 
-    await screen.findByText("memory api value");
-    mockQueryClient.invalidateQueries.mockClear();
-    mockRefetchWorkspaceRunMemory.mockClear();
-    mockRefetchWorkspaceRunDetail.mockClear();
-    mockRefetchWorkspaceRunEvents.mockClear();
+      await screen.findByText("memory api value");
+      mockQueryClient.invalidateQueries.mockClear();
+      mockRefetchWorkspaceRunMemory.mockClear();
+      mockRefetchWorkspaceRunDetail.mockClear();
+      mockRefetchWorkspaceRunEvents.mockClear();
 
-    fireEvent.click(screen.getByRole("button", { name: "Rollback" }));
+      fireEvent.click(screen.getByRole("button", { name: "Rollback" }));
 
-    await waitFor(() => {
-      expect(mockRollbackWorkspaceRunMemory).toHaveBeenCalledWith({
-        runId: "run-created-1",
-        memoryEntryId: "memory-row-api",
-        reason: "User requested rollback from inspector",
+      await waitFor(() => {
+        expect(mockRollbackWorkspaceRunMemory).toHaveBeenCalledWith({
+          runId: "run-created-1",
+          memoryEntryId: "memory-row-api",
+          reason: "User requested rollback from inspector",
+        });
       });
-    });
-    expect(mockQueryClient.invalidateQueries).toHaveBeenCalledWith({
-      queryKey: ["useGetWorkspaceRunMemory", "run-created-1"],
-    });
-    expect(mockQueryClient.invalidateQueries).toHaveBeenCalledWith({
-      queryKey: ["useGetWorkspaceRunDetail", "run-created-1"],
-    });
-    expect(mockQueryClient.invalidateQueries).toHaveBeenCalledWith({
-      queryKey: ["useGetWorkspaceRunEvents", "run-created-1"],
-    });
-    expect(mockRefetchWorkspaceRunMemory).toHaveBeenCalled();
-    expect(mockRefetchWorkspaceRunDetail).toHaveBeenCalled();
-    expect(mockRefetchWorkspaceRunEvents).toHaveBeenCalled();
-  });
-
-  it("keeps the memory ledger visible and renders a section action error when rollback fails", async () => {
-    mockRollbackWorkspaceRunMemory.mockRejectedValueOnce(
-      new Error("Rollback denied by policy"),
-    );
-
-    render(<AgentWorkspacePage />);
-
-    await bindDefaultSessionToWorkspaceRun();
-    const inspectorPanel = getInspectorPanel();
-    fireEvent.click(
-      within(inspectorPanel).getByRole("tab", { name: "Memory" }),
-    );
-
-    await screen.findByText("memory api value");
-    fireEvent.click(screen.getByRole("button", { name: "Rollback" }));
-
-    expect(
-      await screen.findByText("Rollback denied by policy"),
-    ).toBeInTheDocument();
-    expect(screen.getByText("memory api value")).toBeInTheDocument();
-    expect(mockSetErrorData).not.toHaveBeenCalledWith(
-      expect.objectContaining({ title: expect.stringContaining("memory") }),
-    );
-  });
-
-  it("exports the selected memory ledger as workspace-run-{runId}-memory.json", async () => {
-    if (!("createObjectURL" in URL)) {
-      Object.defineProperty(URL, "createObjectURL", {
-        configurable: true,
-        value: jest.fn(),
+      expect(mockQueryClient.invalidateQueries).toHaveBeenCalledWith({
+        queryKey: ["useGetWorkspaceRunMemory", "run-created-1"],
       });
-    }
-    if (!("revokeObjectURL" in URL)) {
-      Object.defineProperty(URL, "revokeObjectURL", {
-        configurable: true,
-        value: jest.fn(),
+      expect(mockQueryClient.invalidateQueries).toHaveBeenCalledWith({
+        queryKey: ["useGetWorkspaceRunDetail", "run-created-1"],
       });
-    }
-    const createObjectURL = jest
-      .spyOn(URL, "createObjectURL")
-      .mockReturnValue("blob:workspace-run-memory-export");
-    const revokeObjectURL = jest
-      .spyOn(URL, "revokeObjectURL")
-      .mockImplementation(() => undefined);
-    const clickAnchor = jest
-      .spyOn(HTMLAnchorElement.prototype, "click")
-      .mockImplementation(function (this: HTMLAnchorElement) {
-        capturedAnchorDownloads.push(this.download);
+      expect(mockQueryClient.invalidateQueries).toHaveBeenCalledWith({
+        queryKey: ["useGetWorkspaceRunEvents", "run-created-1"],
       });
+      expect(mockRefetchWorkspaceRunMemory).toHaveBeenCalled();
+      expect(mockRefetchWorkspaceRunDetail).toHaveBeenCalled();
+      expect(mockRefetchWorkspaceRunEvents).toHaveBeenCalled();
+    });
 
-    try {
+    it("keeps the memory ledger visible and renders a section action error when rollback fails", async () => {
+      mockRollbackWorkspaceRunMemory.mockRejectedValueOnce(
+        new Error("Rollback denied by policy"),
+      );
+
+      render(<AgentWorkspacePage />);
+
+      await bindDefaultSessionToWorkspaceRun();
+      const inspectorPanel = getInspectorPanel();
+      fireEvent.click(
+        within(inspectorPanel).getByRole("tab", { name: "Memory" }),
+      );
+
+      await screen.findByText("memory api value");
+      fireEvent.click(screen.getByRole("button", { name: "Rollback" }));
+
+      expect(
+        await screen.findByText("Rollback denied by policy"),
+      ).toBeInTheDocument();
+      expect(screen.getByText("memory api value")).toBeInTheDocument();
+      expect(mockSetErrorData).not.toHaveBeenCalledWith(
+        expect.objectContaining({ title: expect.stringContaining("memory") }),
+      );
+    });
+
+    it("exports the selected memory ledger as workspace-run-{runId}-memory.json", async () => {
+      if (!("createObjectURL" in URL)) {
+        Object.defineProperty(URL, "createObjectURL", {
+          configurable: true,
+          value: jest.fn(),
+        });
+      }
+      if (!("revokeObjectURL" in URL)) {
+        Object.defineProperty(URL, "revokeObjectURL", {
+          configurable: true,
+          value: jest.fn(),
+        });
+      }
+      const createObjectURL = jest
+        .spyOn(URL, "createObjectURL")
+        .mockReturnValue("blob:workspace-run-memory-export");
+      const revokeObjectURL = jest
+        .spyOn(URL, "revokeObjectURL")
+        .mockImplementation(() => undefined);
+      const clickAnchor = jest
+        .spyOn(HTMLAnchorElement.prototype, "click")
+        .mockImplementation(function (this: HTMLAnchorElement) {
+          capturedAnchorDownloads.push(this.download);
+        });
+
+      try {
+        render(<AgentWorkspacePage />);
+
+        await bindDefaultSessionToWorkspaceRun();
+        const inspectorPanel = getInspectorPanel();
+        fireEvent.click(
+          within(inspectorPanel).getByRole("tab", { name: "Memory" }),
+        );
+
+        await screen.findByText("memory api value");
+        fireEvent.click(screen.getByRole("button", { name: "Export ledger" }));
+
+        await waitFor(() => {
+          expect(mockExportWorkspaceRunMemory).toHaveBeenCalledWith({
+            runId: "run-created-1",
+            format: "json",
+          });
+        });
+        expect(mockExportWorkspaceRun).not.toHaveBeenCalled();
+        expect(createObjectURL).toHaveBeenCalledWith(expect.any(Blob));
+        expect(clickAnchor).toHaveBeenCalled();
+        expect(revokeObjectURL).toHaveBeenCalledWith(
+          "blob:workspace-run-memory-export",
+        );
+        expect(capturedAnchorDownloads).toContain(
+          "workspace-run-run-created-1-memory.json",
+        );
+      } finally {
+        createObjectURL.mockRestore();
+        revokeObjectURL.mockRestore();
+        clickAnchor.mockRestore();
+      }
+    });
+
+    it("renders a section action error when memory export fails", async () => {
+      mockExportWorkspaceRunMemory.mockRejectedValueOnce(
+        new Error("Memory export unavailable"),
+      );
+
       render(<AgentWorkspacePage />);
 
       await bindDefaultSessionToWorkspaceRun();
@@ -3375,587 +3416,571 @@ describe("AgentWorkspacePage", () => {
       await screen.findByText("memory api value");
       fireEvent.click(screen.getByRole("button", { name: "Export ledger" }));
 
-      await waitFor(() => {
-        expect(mockExportWorkspaceRunMemory).toHaveBeenCalledWith({
-          runId: "run-created-1",
-          format: "json",
-        });
-      });
+      expect(
+        await screen.findByText("Memory export unavailable"),
+      ).toBeInTheDocument();
+      expect(screen.getByText("memory api value")).toBeInTheDocument();
       expect(mockExportWorkspaceRun).not.toHaveBeenCalled();
-      expect(createObjectURL).toHaveBeenCalledWith(expect.any(Blob));
-      expect(clickAnchor).toHaveBeenCalled();
-      expect(revokeObjectURL).toHaveBeenCalledWith(
-        "blob:workspace-run-memory-export",
-      );
-      expect(capturedAnchorDownloads).toContain(
-        "workspace-run-run-created-1-memory.json",
-      );
-    } finally {
-      createObjectURL.mockRestore();
-      revokeObjectURL.mockRestore();
-      clickAnchor.mockRestore();
-    }
-  });
-
-  it("renders a section action error when memory export fails", async () => {
-    mockExportWorkspaceRunMemory.mockRejectedValueOnce(
-      new Error("Memory export unavailable"),
-    );
-
-    render(<AgentWorkspacePage />);
-
-    await bindDefaultSessionToWorkspaceRun();
-    const inspectorPanel = getInspectorPanel();
-    fireEvent.click(
-      within(inspectorPanel).getByRole("tab", { name: "Memory" }),
-    );
-
-    await screen.findByText("memory api value");
-    fireEvent.click(screen.getByRole("button", { name: "Export ledger" }));
-
-    expect(
-      await screen.findByText("Memory export unavailable"),
-    ).toBeInTheDocument();
-    expect(screen.getByText("memory api value")).toBeInTheDocument();
-    expect(mockExportWorkspaceRun).not.toHaveBeenCalled();
-  });
-
-  it("disables console-specific trace, events, guardrails, and ops queries when the console is collapsed", async () => {
-    render(<AgentWorkspacePage />);
-
-    await bindDefaultSessionToWorkspaceRun();
-    fireEvent.click(
-      within(screen.getByTestId("trace-console-bar")).getByRole("button", {
-        name: "Open Raw events tab",
-      }),
-    );
-    mockUseGetWorkspaceRunTraceSummary.mockClear();
-    mockUseGetWorkspaceRunTrace.mockClear();
-    mockUseGetWorkspaceRunEvents.mockClear();
-    mockUseGetWorkspaceRunGuardrails.mockClear();
-    mockUseGetWorkspaceRunOps.mockClear();
-
-    fireEvent.click(
-      within(screen.getByTestId("trace-console-bar")).getByRole("button", {
-        name: "Collapse trace console",
-      }),
-    );
-
-    await waitFor(() => {
-      expect(mockUseGetWorkspaceRunTrace).toHaveBeenCalled();
-      expect(mockUseGetWorkspaceRunEvents).toHaveBeenCalled();
-      expect(mockUseGetWorkspaceRunGuardrails).toHaveBeenCalled();
-      expect(mockUseGetWorkspaceRunOps).toHaveBeenCalled();
     });
-
-    for (const hook of [
-      mockUseGetWorkspaceRunTraceSummary,
-      mockUseGetWorkspaceRunTrace,
-      mockUseGetWorkspaceRunEvents,
-      mockUseGetWorkspaceRunGuardrails,
-      mockUseGetWorkspaceRunOps,
-    ]) {
-      expect(getWorkspaceQueryCalls(hook, { enabled: true })).toHaveLength(0);
-    }
-    expect(mockUseGetWorkspaceRunEvents).toHaveBeenCalledWith(
-      { runId: "run-created-1", limit: 100 },
-      { enabled: false, retry: false },
-    );
   });
 
-  it("switching active inspector tabs only enables the corresponding lazy query", async () => {
-    render(<AgentWorkspacePage />);
-
-    await bindDefaultSessionToWorkspaceRun();
-    fireEvent.click(
-      within(screen.getByTestId("trace-console-bar")).getByRole("button", {
-        name: "Collapse trace console",
-      }),
-    );
-
-    const lazyHooks = [
-      mockUseGetWorkspaceRunGuardrails,
-      mockUseGetWorkspaceRunEvidence,
-      mockUseGetWorkspaceRunTraceSummary,
-      mockUseGetWorkspaceRunTrace,
-      mockUseGetWorkspaceRunMemory,
-      mockUseGetWorkspaceRunOps,
-    ];
-    const inspectorPanel = getInspectorPanel();
-    const cases = [
-      {
-        label: "Guardrails",
-        enabledHooks: [mockUseGetWorkspaceRunGuardrails],
-      },
-      { label: "Evidence", enabledHooks: [mockUseGetWorkspaceRunEvidence] },
-      {
-        label: "Trace",
-        enabledHooks: [
-          mockUseGetWorkspaceRunTraceSummary,
-          mockUseGetWorkspaceRunTrace,
-        ],
-      },
-      { label: "Memory", enabledHooks: [mockUseGetWorkspaceRunMemory] },
-      { label: "Ops", enabledHooks: [mockUseGetWorkspaceRunOps] },
-    ];
-
-    for (const { label, enabledHooks } of cases) {
-      for (const hook of lazyHooks) {
-        hook.mockClear();
-      }
-
-      fireEvent.click(within(inspectorPanel).getByRole("tab", { name: label }));
-
-      await waitFor(() => {
-        expect(
-          within(inspectorPanel).getByRole("tab", { name: label }),
-        ).toHaveAttribute("aria-selected", "true");
-        for (const hook of enabledHooks) {
-          expectWorkspaceQueryCall(hook, {
-            runId: "run-created-1",
-            enabled: true,
-          });
-        }
-      });
-
-      for (const hook of lazyHooks) {
-        if (enabledHooks.includes(hook)) {
-          continue;
-        }
-        expect(getWorkspaceQueryCalls(hook, { enabled: true })).toHaveLength(0);
-      }
-    }
-  });
-
-  it("passes computed tabDots to InspectorTabs", async () => {
-    mockUseGetWorkspaceRunDetail.mockImplementation(
-      (params: { runId?: string }, options?: { enabled?: boolean }) => ({
-        data:
-          params.runId === "run-created-1" && options?.enabled !== false
-            ? buildWorkspaceRunDetail({
-                guardrailChecks: [
-                  {
-                    id: "guardrail-failed",
-                    name: "PII policy",
-                    status: "failed",
-                    detail: "PII policy failed",
-                  },
-                ],
-              })
-            : undefined,
-        isLoading: false,
-        refetch: mockRefetchWorkspaceRunDetail,
-      }),
-    );
-
-    render(<AgentWorkspacePage />);
-
-    await bindDefaultSessionToWorkspaceRun();
-
-    expect(
-      within(getInspectorPanel()).getByTestId("inspector-tab-dot-guardrails"),
-    ).toBeInTheDocument();
-  });
-
-  it.each([
-    {
-      label: "Trace",
-      activeTab: "trace",
-      hooks: [mockUseGetWorkspaceRunTraceSummary, mockUseGetWorkspaceRunTrace],
-    },
-    {
-      label: "Ops",
-      activeTab: "ops",
-      hooks: [mockUseGetWorkspaceRunOps],
-    },
-    {
-      label: "Guardrails",
-      activeTab: "guardrails",
-      hooks: [mockUseGetWorkspaceRunGuardrails],
-    },
-    {
-      label: "Evidence",
-      activeTab: "evidence",
-      hooks: [mockUseGetWorkspaceRunEvidence],
-    },
-  ] as const)(
-    "enables $label fetching when the Inspector $label tab is selected while MainPanel stays conversational",
-    async ({ label, hooks }) => {
+  describe("Inspector API-backed tabs", () => {
+    it("disables console-specific trace, events, guardrails, and ops queries when the console is collapsed", async () => {
       render(<AgentWorkspacePage />);
 
-      const mainPanel = await bindDefaultSessionToWorkspaceRun();
+      await bindDefaultSessionToWorkspaceRun();
+      fireEvent.click(
+        within(screen.getByTestId("trace-console-bar")).getByRole("button", {
+          name: "Open Raw events tab",
+        }),
+      );
+      mockUseGetWorkspaceRunTraceSummary.mockClear();
+      mockUseGetWorkspaceRunTrace.mockClear();
+      mockUseGetWorkspaceRunEvents.mockClear();
+      mockUseGetWorkspaceRunGuardrails.mockClear();
+      mockUseGetWorkspaceRunOps.mockClear();
+
       fireEvent.click(
         within(screen.getByTestId("trace-console-bar")).getByRole("button", {
           name: "Collapse trace console",
         }),
       );
-      for (const hook of hooks) {
-        hook.mockClear();
-      }
-
-      const inspectorPanel = getInspectorPanel();
-      fireEvent.click(within(inspectorPanel).getByRole("tab", { name: label }));
 
       await waitFor(() => {
-        expect(
-          within(inspectorPanel).getByRole("tab", { name: label }),
-        ).toHaveAttribute("aria-selected", "true");
-        expectMainConversationPrimary(mainPanel);
-        for (const hook of hooks) {
-          expectWorkspaceQueryCall(hook, {
-            runId: "run-created-1",
-            enabled: true,
-          });
-        }
+        expect(mockUseGetWorkspaceRunTrace).toHaveBeenCalled();
+        expect(mockUseGetWorkspaceRunEvents).toHaveBeenCalled();
+        expect(mockUseGetWorkspaceRunGuardrails).toHaveBeenCalled();
+        expect(mockUseGetWorkspaceRunOps).toHaveBeenCalled();
       });
-    },
-  );
 
-  it("disables Evidence fetching for a local shell before a run is persisted", async () => {
-    render(<AgentWorkspacePage />);
-
-    await findSessionButton("Default Session");
-    mockUseGetWorkspaceRunEvidence.mockClear();
-
-    const inspectorPanel = getInspectorPanel();
-    fireEvent.click(
-      within(inspectorPanel).getByRole("tab", { name: "Evidence" }),
-    );
-
-    await waitFor(() => {
-      expect(
-        within(inspectorPanel).getByRole("tab", { name: "Evidence" }),
-      ).toHaveAttribute("aria-selected", "true");
-      expect(
-        within(inspectorPanel).getByText(
-          "Run data will appear after first execution.",
-        ),
-      ).toBeInTheDocument();
+      for (const hook of [
+        mockUseGetWorkspaceRunTraceSummary,
+        mockUseGetWorkspaceRunTrace,
+        mockUseGetWorkspaceRunEvents,
+        mockUseGetWorkspaceRunGuardrails,
+        mockUseGetWorkspaceRunOps,
+      ]) {
+        expect(getWorkspaceQueryCalls(hook, { enabled: true })).toHaveLength(0);
+      }
+      expect(mockUseGetWorkspaceRunEvents).toHaveBeenCalledWith(
+        { runId: "run-created-1", limit: 100 },
+        { enabled: false, retry: false },
+      );
     });
 
-    expect(
-      (mockUseGetWorkspaceRunEvidence.mock.calls as WorkspaceQueryCall[]).some(
-        ([params, options]) => !params.runId && options?.enabled === false,
-      ),
-    ).toBe(true);
-    expect(
-      getWorkspaceQueryCalls(mockUseGetWorkspaceRunEvidence, { enabled: true }),
-    ).toHaveLength(0);
-  });
-
-  it("disables Memory fetching for a local shell before a run is persisted", async () => {
-    render(<AgentWorkspacePage />);
-
-    await findSessionButton("Default Session");
-    mockUseGetWorkspaceRunMemory.mockClear();
-
-    const inspectorPanel = getInspectorPanel();
-    fireEvent.click(
-      within(inspectorPanel).getByRole("tab", { name: "Memory" }),
-    );
-
-    await waitFor(() => {
-      expect(
-        within(inspectorPanel).getByRole("tab", { name: "Memory" }),
-      ).toHaveAttribute("aria-selected", "true");
-    });
-
-    expect(
-      (mockUseGetWorkspaceRunMemory.mock.calls as WorkspaceQueryCall[]).some(
-        ([params, options]) => !params.runId && options?.enabled === false,
-      ),
-    ).toBe(true);
-    expect(
-      getWorkspaceQueryCalls(mockUseGetWorkspaceRunMemory, { enabled: true }),
-    ).toHaveLength(0);
-  });
-
-  it("disables Evidence fetching when a selected shared session is missing a runId", async () => {
-    mockGetSharedWorkspaceSessions.mockResolvedValue({
-      data: {
-        items: [
-          buildSharedSession("missing-run", "Missing run session", {
-            runId: undefined,
-            isLocalShell: false,
-          }),
-        ],
-        nextCursor: null,
-      },
-    });
-
-    render(<AgentWorkspacePage />);
-
-    const missingRunSession = await findSessionButton("Missing run session");
-    fireEvent.click(missingRunSession);
-    mockUseGetWorkspaceRunEvidence.mockClear();
-
-    const inspectorPanel = getInspectorPanel();
-    fireEvent.click(
-      within(inspectorPanel).getByRole("tab", { name: "Evidence" }),
-    );
-
-    await waitFor(() => {
-      expect(
-        within(inspectorPanel).getByRole("tab", { name: "Evidence" }),
-      ).toHaveAttribute("aria-selected", "true");
-      expect(
-        within(inspectorPanel).getByText(
-          "Run data will appear after first execution.",
-        ),
-      ).toBeInTheDocument();
-    });
-
-    expect(
-      (mockUseGetWorkspaceRunEvidence.mock.calls as WorkspaceQueryCall[]).some(
-        ([params, options]) => !params.runId && options?.enabled === false,
-      ),
-    ).toBe(true);
-    expect(
-      getWorkspaceQueryCalls(mockUseGetWorkspaceRunEvidence, { enabled: true }),
-    ).toHaveLength(0);
-  });
-
-  it.each([
-    {
-      tab: "guardrails",
-      panelTestId: "main-guardrails-panel",
-      label: "Guardrails",
-      hook: mockUseGetWorkspaceRunGuardrails,
-    },
-    {
-      tab: "evidence",
-      panelTestId: "main-evidence-panel",
-      label: "Evidence",
-      hook: mockUseGetWorkspaceRunEvidence,
-    },
-    {
-      tab: "trace",
-      panelTestId: "main-trace-panel",
-      label: "Trace",
-      hook: mockUseGetWorkspaceRunTrace,
-    },
-    {
-      tab: "memory",
-      panelTestId: "main-memory-panel",
-      label: "Memory",
-      hook: mockUseGetWorkspaceRunMemory,
-    },
-    {
-      tab: "ops",
-      panelTestId: "main-ops-panel",
-      label: "Ops",
-      hook: mockUseGetWorkspaceRunOps,
-    },
-  ])(
-    "keeps the $label workspace tab in Inspector and out of MainPanel",
-    async ({ tab, panelTestId, label, hook }) => {
+    it("switching active inspector tabs only enables the corresponding lazy query", async () => {
       render(<AgentWorkspacePage />);
 
-      const mainPanel = await bindDefaultSessionToWorkspaceRun();
-      const inspectorPanel = getInspectorPanel();
-      expect(screen.queryByTestId(panelTestId)).not.toBeInTheDocument();
+      await bindDefaultSessionToWorkspaceRun();
+      fireEvent.click(
+        within(screen.getByTestId("trace-console-bar")).getByRole("button", {
+          name: "Collapse trace console",
+        }),
+      );
 
-      fireEvent.click(within(inspectorPanel).getByRole("tab", { name: label }));
+      const lazyHooks = [
+        mockUseGetWorkspaceRunGuardrails,
+        mockUseGetWorkspaceRunEvidence,
+        mockUseGetWorkspaceRunTraceSummary,
+        mockUseGetWorkspaceRunTrace,
+        mockUseGetWorkspaceRunMemory,
+        mockUseGetWorkspaceRunOps,
+      ];
+      const inspectorPanel = getInspectorPanel();
+      const cases = [
+        {
+          label: "Guardrails",
+          enabledHooks: [mockUseGetWorkspaceRunGuardrails],
+        },
+        { label: "Evidence", enabledHooks: [mockUseGetWorkspaceRunEvidence] },
+        {
+          label: "Trace",
+          enabledHooks: [
+            mockUseGetWorkspaceRunTraceSummary,
+            mockUseGetWorkspaceRunTrace,
+          ],
+        },
+        { label: "Memory", enabledHooks: [mockUseGetWorkspaceRunMemory] },
+        { label: "Ops", enabledHooks: [mockUseGetWorkspaceRunOps] },
+      ];
+
+      for (const { label, enabledHooks } of cases) {
+        for (const hook of lazyHooks) {
+          hook.mockClear();
+        }
+
+        fireEvent.click(
+          within(inspectorPanel).getByRole("tab", { name: label }),
+        );
+
+        await waitFor(() => {
+          expect(
+            within(inspectorPanel).getByRole("tab", { name: label }),
+          ).toHaveAttribute("aria-selected", "true");
+          for (const hook of enabledHooks) {
+            expectWorkspaceQueryCall(hook, {
+              runId: "run-created-1",
+              enabled: true,
+            });
+          }
+        });
+
+        for (const hook of lazyHooks) {
+          if (enabledHooks.includes(hook)) {
+            continue;
+          }
+          expect(getWorkspaceQueryCalls(hook, { enabled: true })).toHaveLength(
+            0,
+          );
+        }
+      }
+    });
+
+    it("passes computed tabDots to InspectorTabs", async () => {
+      mockUseGetWorkspaceRunDetail.mockImplementation(
+        (params: { runId?: string }, options?: { enabled?: boolean }) => ({
+          data:
+            params.runId === "run-created-1" && options?.enabled !== false
+              ? buildWorkspaceRunDetail({
+                  guardrailChecks: [
+                    {
+                      id: "guardrail-failed",
+                      name: "PII policy",
+                      status: "failed",
+                      detail: "PII policy failed",
+                    },
+                  ],
+                })
+              : undefined,
+          isLoading: false,
+          refetch: mockRefetchWorkspaceRunDetail,
+        }),
+      );
+
+      render(<AgentWorkspacePage />);
+
+      await bindDefaultSessionToWorkspaceRun();
+
+      expect(
+        within(getInspectorPanel()).getByTestId("inspector-tab-dot-guardrails"),
+      ).toBeInTheDocument();
+    });
+
+    it.each([
+      {
+        label: "Trace",
+        activeTab: "trace",
+        hooks: [
+          mockUseGetWorkspaceRunTraceSummary,
+          mockUseGetWorkspaceRunTrace,
+        ],
+      },
+      {
+        label: "Ops",
+        activeTab: "ops",
+        hooks: [mockUseGetWorkspaceRunOps],
+      },
+      {
+        label: "Guardrails",
+        activeTab: "guardrails",
+        hooks: [mockUseGetWorkspaceRunGuardrails],
+      },
+      {
+        label: "Evidence",
+        activeTab: "evidence",
+        hooks: [mockUseGetWorkspaceRunEvidence],
+      },
+    ] as const)(
+      "enables $label fetching when the Inspector $label tab is selected while MainPanel stays conversational",
+      async ({ label, hooks }) => {
+        render(<AgentWorkspacePage />);
+
+        const mainPanel = await bindDefaultSessionToWorkspaceRun();
+        fireEvent.click(
+          within(screen.getByTestId("trace-console-bar")).getByRole("button", {
+            name: "Collapse trace console",
+          }),
+        );
+        for (const hook of hooks) {
+          hook.mockClear();
+        }
+
+        const inspectorPanel = getInspectorPanel();
+        fireEvent.click(
+          within(inspectorPanel).getByRole("tab", { name: label }),
+        );
+
+        await waitFor(() => {
+          expect(
+            within(inspectorPanel).getByRole("tab", { name: label }),
+          ).toHaveAttribute("aria-selected", "true");
+          expectMainConversationPrimary(mainPanel);
+          for (const hook of hooks) {
+            expectWorkspaceQueryCall(hook, {
+              runId: "run-created-1",
+              enabled: true,
+            });
+          }
+        });
+      },
+    );
+
+    it("disables Evidence fetching for a local shell before a run is persisted", async () => {
+      render(<AgentWorkspacePage />);
+
+      await findSessionButton("Default Session");
+      mockUseGetWorkspaceRunEvidence.mockClear();
+
+      const inspectorPanel = getInspectorPanel();
+      fireEvent.click(
+        within(inspectorPanel).getByRole("tab", { name: "Evidence" }),
+      );
 
       await waitFor(() => {
         expect(
-          within(inspectorPanel).getByRole("tab", { name: label }),
+          within(inspectorPanel).getByRole("tab", { name: "Evidence" }),
         ).toHaveAttribute("aria-selected", "true");
-        expect(screen.queryByTestId(panelTestId)).not.toBeInTheDocument();
-        expectMainConversationPrimary(mainPanel);
+        expect(
+          within(inspectorPanel).getByText(
+            "Run data will appear after first execution.",
+          ),
+        ).toBeInTheDocument();
       });
-      const expectedParams = { runId: "run-created-1" };
-      expect(hook).toHaveBeenCalledWith(
-        expect.objectContaining(expectedParams),
-        expect.objectContaining({ enabled: true, retry: false }),
-      );
-    },
-  );
 
-  it("uses the same activeTab when the Inspector tab changes without replacing the MainPanel conversation", async () => {
-    mockUseGetWorkspaceRunEvidence.mockImplementation(
-      (
-        params: { runId?: string; activeTab?: string },
-        options?: { enabled?: boolean },
-      ) =>
-        buildPanelQueryResult(
-          params,
-          options,
-          {
-            summary: {
-              warehouse: "inspector warehouse",
-              source: "inspector source",
-              freshness: "fresh",
-              rowsScanned: "9",
-              queryHash: "inspector-hash",
-            },
-            sources: [],
-            evidenceSources: [
-              {
-                id: "evidence-inspector-source",
-                name: "Inspector Evidence API source",
-                nameRedacted: false,
-                sourceType: "warehouse",
-                confidence: 0.92,
-                freshness: "1m",
-                metadata: {},
-                createdAt: "2026-01-03T12:04:00Z",
-              },
-            ],
-            confidence: 0.92,
-            freshness: "1m",
-          },
-          mockRefetchWorkspaceRunEvidence,
+      expect(
+        (
+          mockUseGetWorkspaceRunEvidence.mock.calls as WorkspaceQueryCall[]
+        ).some(
+          ([params, options]) => !params.runId && options?.enabled === false,
         ),
-    );
-    mockUseGetWorkspaceRunGuardrails.mockImplementation(
-      (params: { runId?: string }, options?: { enabled?: boolean }) => ({
-        data: undefined,
-        isLoading: false,
-        error: isWorkspaceQueryEnabled(params, options)
-          ? new Error("Inactive guardrails error must not render on evidence")
-          : null,
-        refetch: mockRefetchWorkspaceRunGuardrails,
-      }),
-    );
-
-    render(<AgentWorkspacePage />);
-
-    await bindDefaultSessionToWorkspaceRun();
-    const mainPanel = await screen.findByTestId("workspace-run-detail");
-    const inspectorPanel = getInspectorPanel();
-
-    fireEvent.click(
-      within(inspectorPanel).getByRole("tab", { name: "Evidence" }),
-    );
-
-    await waitFor(() => {
+      ).toBe(true);
       expect(
-        within(inspectorPanel).getByRole("tab", { name: "Evidence" }),
-      ).toHaveAttribute("aria-selected", "true");
-    });
-    expectMainConversationPrimary(mainPanel);
-    expect(
-      within(mainPanel).queryByText("Inspector Evidence API source"),
-    ).not.toBeInTheDocument();
-    expect(
-      within(mainPanel).queryByText(
-        "Inactive guardrails error must not render on evidence",
-      ),
-    ).not.toBeInTheDocument();
-    expect(mockUseGetWorkspaceRunEvidence).toHaveBeenCalledWith(
-      expect.objectContaining({
-        runId: "run-created-1",
-      }),
-      expect.objectContaining({ enabled: true, retry: false }),
-    );
-  });
-
-  it("redacts API evidence source names in the rendered Evidence tab", async () => {
-    mockUseGetWorkspaceRunEvidence.mockImplementation(
-      (
-        params: { runId?: string; activeTab?: string },
-        options?: { enabled?: boolean },
-      ) =>
-        buildPanelQueryResult(
-          params,
-          options,
-          {
-            summary: {
-              warehouse: "inspector warehouse",
-              source: "inspector source",
-              freshness: "fresh",
-              rowsScanned: "9",
-              queryHash: "inspector-hash",
-            },
-            sources: [],
-            evidenceSources: [
-              {
-                id: "evidence-inspector-source",
-                name: "Sensitive Original Name",
-                nameRedacted: true,
-                sourceType: "warehouse",
-                confidence: 0.92,
-                freshness: "1m",
-                metadata: {},
-                createdAt: "2026-01-03T12:04:00Z",
-              },
-            ],
-            confidence: 0.92,
-            freshness: "1m",
-          },
-          mockRefetchWorkspaceRunEvidence,
-        ),
-    );
-
-    render(<AgentWorkspacePage />);
-
-    await bindDefaultSessionToWorkspaceRun();
-    const inspectorPanel = getInspectorPanel();
-    fireEvent.click(
-      within(inspectorPanel).getByRole("tab", { name: "Evidence" }),
-    );
-
-    await waitFor(() => {
-      expect(
-        within(inspectorPanel).getByRole("tab", { name: "Evidence" }),
-      ).toHaveAttribute("aria-selected", "true");
+        getWorkspaceQueryCalls(mockUseGetWorkspaceRunEvidence, {
+          enabled: true,
+        }),
+      ).toHaveLength(0);
     });
 
-    expect(
-      within(inspectorPanel).getAllByText("Redacted source").length,
-    ).toBeGreaterThan(0);
-    expect(
-      within(inspectorPanel).queryByText("Sensitive Original Name"),
-    ).not.toBeInTheDocument();
-  });
+    it("disables Memory fetching for a local shell before a run is persisted", async () => {
+      render(<AgentWorkspacePage />);
 
-  it("sends the newly selected run ID to workspace queries from Inspector tabs", async () => {
-    mockGetSharedWorkspaceSessions.mockResolvedValue(
-      buildSharedSessionsResponse([
-        buildSharedSession("persisted-a", "Persisted run A", {
-          runId: "run-persisted-a",
-          isDefault: true,
-        }),
-        buildSharedSession("persisted-b", "Persisted run B", {
-          runId: "run-persisted-b",
-          isDefault: false,
-        }),
-      ]),
-    );
+      await findSessionButton("Default Session");
+      mockUseGetWorkspaceRunMemory.mockClear();
 
-    render(<AgentWorkspacePage />);
-
-    await findSessionButton("Persisted run A");
-    fireEvent.click(await findSessionButton("Persisted run B"));
-    await waitFor(() => {
-      expect(getSessionButton("Persisted run B")).toHaveAttribute(
-        "aria-current",
-        "true",
-      );
-    });
-
-    const mainPanel = screen.getByTestId("workspace-run-detail");
-    const inspectorPanel = getInspectorPanel();
-    fireEvent.click(
-      within(inspectorPanel).getByRole("tab", { name: "Memory" }),
-    );
-
-    await waitFor(() => {
-      expect(mockUseGetWorkspaceRunMemory).toHaveBeenCalledWith(
-        expect.objectContaining({
-          runId: "run-persisted-b",
-        }),
-        expect.objectContaining({ enabled: true, retry: false }),
-      );
-      expect(
+      const inspectorPanel = getInspectorPanel();
+      fireEvent.click(
         within(inspectorPanel).getByRole("tab", { name: "Memory" }),
-      ).toHaveAttribute("aria-selected", "true");
+      );
+
+      await waitFor(() => {
+        expect(
+          within(inspectorPanel).getByRole("tab", { name: "Memory" }),
+        ).toHaveAttribute("aria-selected", "true");
+      });
+
+      expect(
+        (mockUseGetWorkspaceRunMemory.mock.calls as WorkspaceQueryCall[]).some(
+          ([params, options]) => !params.runId && options?.enabled === false,
+        ),
+      ).toBe(true);
+      expect(
+        getWorkspaceQueryCalls(mockUseGetWorkspaceRunMemory, { enabled: true }),
+      ).toHaveLength(0);
     });
-    expectMainConversationPrimary(mainPanel);
-    expect(
-      within(mainPanel).queryByText("memory_api_key"),
-    ).not.toBeInTheDocument();
+
+    it("disables Evidence fetching when a selected shared session is missing a runId", async () => {
+      mockGetSharedWorkspaceSessions.mockResolvedValue({
+        data: {
+          items: [
+            buildSharedSession("missing-run", "Missing run session", {
+              runId: undefined,
+              isLocalShell: false,
+            }),
+          ],
+          nextCursor: null,
+        },
+      });
+
+      render(<AgentWorkspacePage />);
+
+      const missingRunSession = await findSessionButton("Missing run session");
+      fireEvent.click(missingRunSession);
+      mockUseGetWorkspaceRunEvidence.mockClear();
+
+      const inspectorPanel = getInspectorPanel();
+      fireEvent.click(
+        within(inspectorPanel).getByRole("tab", { name: "Evidence" }),
+      );
+
+      await waitFor(() => {
+        expect(
+          within(inspectorPanel).getByRole("tab", { name: "Evidence" }),
+        ).toHaveAttribute("aria-selected", "true");
+        expect(
+          within(inspectorPanel).getByText(
+            "Run data will appear after first execution.",
+          ),
+        ).toBeInTheDocument();
+      });
+
+      expect(
+        (
+          mockUseGetWorkspaceRunEvidence.mock.calls as WorkspaceQueryCall[]
+        ).some(
+          ([params, options]) => !params.runId && options?.enabled === false,
+        ),
+      ).toBe(true);
+      expect(
+        getWorkspaceQueryCalls(mockUseGetWorkspaceRunEvidence, {
+          enabled: true,
+        }),
+      ).toHaveLength(0);
+    });
+
+    it.each([
+      {
+        tab: "guardrails",
+        panelTestId: "main-guardrails-panel",
+        label: "Guardrails",
+        hook: mockUseGetWorkspaceRunGuardrails,
+      },
+      {
+        tab: "evidence",
+        panelTestId: "main-evidence-panel",
+        label: "Evidence",
+        hook: mockUseGetWorkspaceRunEvidence,
+      },
+      {
+        tab: "trace",
+        panelTestId: "main-trace-panel",
+        label: "Trace",
+        hook: mockUseGetWorkspaceRunTrace,
+      },
+      {
+        tab: "memory",
+        panelTestId: "main-memory-panel",
+        label: "Memory",
+        hook: mockUseGetWorkspaceRunMemory,
+      },
+      {
+        tab: "ops",
+        panelTestId: "main-ops-panel",
+        label: "Ops",
+        hook: mockUseGetWorkspaceRunOps,
+      },
+    ])(
+      "keeps the $label workspace tab in Inspector and out of MainPanel",
+      async ({ tab, panelTestId, label, hook }) => {
+        render(<AgentWorkspacePage />);
+
+        const mainPanel = await bindDefaultSessionToWorkspaceRun();
+        const inspectorPanel = getInspectorPanel();
+        expect(screen.queryByTestId(panelTestId)).not.toBeInTheDocument();
+
+        fireEvent.click(
+          within(inspectorPanel).getByRole("tab", { name: label }),
+        );
+
+        await waitFor(() => {
+          expect(
+            within(inspectorPanel).getByRole("tab", { name: label }),
+          ).toHaveAttribute("aria-selected", "true");
+          expect(screen.queryByTestId(panelTestId)).not.toBeInTheDocument();
+          expectMainConversationPrimary(mainPanel);
+        });
+        const expectedParams = { runId: "run-created-1" };
+        expect(hook).toHaveBeenCalledWith(
+          expect.objectContaining(expectedParams),
+          expect.objectContaining({ enabled: true, retry: false }),
+        );
+      },
+    );
+
+    it("uses the same activeTab when the Inspector tab changes without replacing the MainPanel conversation", async () => {
+      mockUseGetWorkspaceRunEvidence.mockImplementation(
+        (
+          params: { runId?: string; activeTab?: string },
+          options?: { enabled?: boolean },
+        ) =>
+          buildPanelQueryResult(
+            params,
+            options,
+            {
+              summary: {
+                warehouse: "inspector warehouse",
+                source: "inspector source",
+                freshness: "fresh",
+                rowsScanned: "9",
+                queryHash: "inspector-hash",
+              },
+              sources: [],
+              evidenceSources: [
+                {
+                  id: "evidence-inspector-source",
+                  name: "Inspector Evidence API source",
+                  nameRedacted: false,
+                  sourceType: "warehouse",
+                  confidence: 0.92,
+                  freshness: "1m",
+                  metadata: {},
+                  createdAt: "2026-01-03T12:04:00Z",
+                },
+              ],
+              confidence: 0.92,
+              freshness: "1m",
+            },
+            mockRefetchWorkspaceRunEvidence,
+          ),
+      );
+      mockUseGetWorkspaceRunGuardrails.mockImplementation(
+        (params: { runId?: string }, options?: { enabled?: boolean }) => ({
+          data: undefined,
+          isLoading: false,
+          error: isWorkspaceQueryEnabled(params, options)
+            ? new Error("Inactive guardrails error must not render on evidence")
+            : null,
+          refetch: mockRefetchWorkspaceRunGuardrails,
+        }),
+      );
+
+      render(<AgentWorkspacePage />);
+
+      await bindDefaultSessionToWorkspaceRun();
+      const mainPanel = await screen.findByTestId("workspace-run-detail");
+      const inspectorPanel = getInspectorPanel();
+
+      fireEvent.click(
+        within(inspectorPanel).getByRole("tab", { name: "Evidence" }),
+      );
+
+      await waitFor(() => {
+        expect(
+          within(inspectorPanel).getByRole("tab", { name: "Evidence" }),
+        ).toHaveAttribute("aria-selected", "true");
+      });
+      expectMainConversationPrimary(mainPanel);
+      expect(
+        within(mainPanel).queryByText("Inspector Evidence API source"),
+      ).not.toBeInTheDocument();
+      expect(
+        within(mainPanel).queryByText(
+          "Inactive guardrails error must not render on evidence",
+        ),
+      ).not.toBeInTheDocument();
+      expect(mockUseGetWorkspaceRunEvidence).toHaveBeenCalledWith(
+        expect.objectContaining({
+          runId: "run-created-1",
+        }),
+        expect.objectContaining({ enabled: true, retry: false }),
+      );
+    });
+
+    it("redacts API evidence source names in the rendered Evidence tab", async () => {
+      mockUseGetWorkspaceRunEvidence.mockImplementation(
+        (
+          params: { runId?: string; activeTab?: string },
+          options?: { enabled?: boolean },
+        ) =>
+          buildPanelQueryResult(
+            params,
+            options,
+            {
+              summary: {
+                warehouse: "inspector warehouse",
+                source: "inspector source",
+                freshness: "fresh",
+                rowsScanned: "9",
+                queryHash: "inspector-hash",
+              },
+              sources: [],
+              evidenceSources: [
+                {
+                  id: "evidence-inspector-source",
+                  name: "Sensitive Original Name",
+                  nameRedacted: true,
+                  sourceType: "warehouse",
+                  confidence: 0.92,
+                  freshness: "1m",
+                  metadata: {},
+                  createdAt: "2026-01-03T12:04:00Z",
+                },
+              ],
+              confidence: 0.92,
+              freshness: "1m",
+            },
+            mockRefetchWorkspaceRunEvidence,
+          ),
+      );
+
+      render(<AgentWorkspacePage />);
+
+      await bindDefaultSessionToWorkspaceRun();
+      const inspectorPanel = getInspectorPanel();
+      fireEvent.click(
+        within(inspectorPanel).getByRole("tab", { name: "Evidence" }),
+      );
+
+      await waitFor(() => {
+        expect(
+          within(inspectorPanel).getByRole("tab", { name: "Evidence" }),
+        ).toHaveAttribute("aria-selected", "true");
+      });
+
+      expect(
+        within(inspectorPanel).getAllByText("Redacted source").length,
+      ).toBeGreaterThan(0);
+      expect(
+        within(inspectorPanel).queryByText("Sensitive Original Name"),
+      ).not.toBeInTheDocument();
+    });
+
+    it("sends the newly selected run ID to workspace queries from Inspector tabs", async () => {
+      mockGetSharedWorkspaceSessions.mockResolvedValue(
+        buildSharedSessionsResponse([
+          buildSharedSession("persisted-a", "Persisted run A", {
+            runId: "run-persisted-a",
+            isDefault: true,
+          }),
+          buildSharedSession("persisted-b", "Persisted run B", {
+            runId: "run-persisted-b",
+            isDefault: false,
+          }),
+        ]),
+      );
+
+      render(<AgentWorkspacePage />);
+
+      await findSessionButton("Persisted run A");
+      fireEvent.click(await findSessionButton("Persisted run B"));
+      await waitFor(() => {
+        expect(getSessionButton("Persisted run B")).toHaveAttribute(
+          "aria-current",
+          "true",
+        );
+      });
+
+      const mainPanel = screen.getByTestId("workspace-run-detail");
+      const inspectorPanel = getInspectorPanel();
+      fireEvent.click(
+        within(inspectorPanel).getByRole("tab", { name: "Memory" }),
+      );
+
+      await waitFor(() => {
+        expect(mockUseGetWorkspaceRunMemory).toHaveBeenCalledWith(
+          expect.objectContaining({
+            runId: "run-persisted-b",
+          }),
+          expect.objectContaining({ enabled: true, retry: false }),
+        );
+        expect(
+          within(inspectorPanel).getByRole("tab", { name: "Memory" }),
+        ).toHaveAttribute("aria-selected", "true");
+      });
+      expectMainConversationPrimary(mainPanel);
+      expect(
+        within(mainPanel).queryByText("memory_api_key"),
+      ).not.toBeInTheDocument();
+    });
   });
 
   const expectPayloadToExcludeUnsupportedSchemaFields = (

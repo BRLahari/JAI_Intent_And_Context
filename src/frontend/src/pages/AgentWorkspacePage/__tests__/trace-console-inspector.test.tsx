@@ -985,7 +985,7 @@ describe("TraceSummarySection", () => {
   });
 });
 
-describe("RunInspectorPanel", () => {
+describe("RunInspectorPanel states", () => {
   it("renders guardrails section loading, error, empty, and API data states", async () => {
     const user = userEvent.setup();
     const sections = buildInspectorSections();
@@ -1340,5 +1340,37 @@ describe("RunInspectorPanel", () => {
     ).toBeInTheDocument();
     await user.click(screen.getByRole("tab", { name: "Guardrails" }));
     expect(onTabChange).toHaveBeenCalledWith("guardrails");
+  });
+});
+
+describe("Inspector accessibility", () => {
+  it("exposes inspector tabs with selected state and an accessible landmark", async () => {
+    const user = userEvent.setup();
+    const onTabChange = jest.fn();
+
+    render(
+      <RunInspectorPanel
+        run={MOCK_AGENT_WORKSPACE_RUN}
+        sessionState="persisted-run"
+        sections={buildInspectorSections()}
+        tabDots={{ guardrails: true }}
+        theme={workspaceDarkTheme}
+        activeTab="overview"
+        onTabChange={onTabChange}
+      />,
+    );
+
+    expect(screen.getByRole("tab", { name: "Overview" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    expect(screen.getByRole("complementary")).toBeInTheDocument();
+    expect(
+      screen.getByTestId("inspector-tab-dot-guardrails"),
+    ).toBeInTheDocument();
+
+    await user.click(screen.getByRole("tab", { name: "Trace" }));
+
+    expect(onTabChange).toHaveBeenCalledWith("trace");
   });
 });
