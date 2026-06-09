@@ -1,22 +1,62 @@
 import { MOCK_AGENT_WORKSPACE_RUN } from "../__fixtures__/agentWorkspaceRunFixtures";
+import type { WorkspaceRunEventsReduction } from "./workspaceRunEventsReducer";
 import {
   applyWorkspaceRunEventReduction,
   reduceWorkspaceRunEvent,
 } from "./workspaceRunEventsReducer";
 
 describe("workspaceRunEventsReducer", () => {
-  const expectNoRefetchFlags = (reduction: { [key: string]: unknown }) => {
-    expect(reduction.shouldRefetchRunDetail).toBeUndefined();
-    expect(reduction.shouldRefetchTopBar).toBeUndefined();
-    expect(reduction.shouldRefetchMessages).toBeUndefined();
-    expect(reduction.shouldRefetchTrace).toBeUndefined();
-    expect(reduction.shouldRefetchTraceSummary).toBeUndefined();
-    expect(reduction.shouldRefetchGuardrails).toBeUndefined();
-    expect(reduction.shouldRefetchMemory).toBeUndefined();
-    expect(reduction.shouldRefetchOps).toBeUndefined();
-    expect(reduction.shouldRefetchEvents).toBeUndefined();
-    expect(reduction.shouldRefetchSharedSessions).toBeUndefined();
+  const refetchFlags = [
+    "shouldRefetchRunDetail",
+    "shouldRefetchTopBar",
+    "shouldRefetchMessages",
+    "shouldRefetchTrace",
+    "shouldRefetchTraceSummary",
+    "shouldRefetchGuardrails",
+    "shouldRefetchMemory",
+    "shouldRefetchOps",
+    "shouldRefetchEvents",
+    "shouldRefetchSharedSessions",
+  ] as const satisfies ReadonlyArray<keyof WorkspaceRunEventsReduction>;
+
+  const expectRefetchFlags = (
+    reduction: WorkspaceRunEventsReduction,
+    expectedTruthyFlags: ReadonlyArray<(typeof refetchFlags)[number]> = [],
+  ) => {
+    for (const flag of refetchFlags) {
+      if (expectedTruthyFlags.includes(flag)) {
+        expect(reduction[flag]).toBe(true);
+      } else {
+        expect(reduction[flag]).toBeFalsy();
+      }
+    }
   };
+
+  const expectNoRefetchFlags = (reduction: WorkspaceRunEventsReduction) => {
+    expectRefetchFlags(reduction);
+  };
+
+  const messagePayload = (eventType: string) => ({
+    type: eventType,
+    data: JSON.stringify({
+      runId: "run-1",
+      payload: {
+        message: {
+          id: `${eventType}-message-1`,
+          sessionId: "session-1",
+          timestamp: "2026-01-03T12:03:00Z",
+          sender: "Assistant",
+          senderName: "Assistant",
+          text: "Tool completed",
+          files: [],
+          error: false,
+          edit: false,
+          category: "message",
+          contentBlocks: [],
+        },
+      },
+    }),
+  });
 
   it("ignores malformed event JSON without throwing", () => {
     const reduction = reduceWorkspaceRunEvent(
@@ -128,58 +168,142 @@ describe("workspaceRunEventsReducer", () => {
   });
 
   it.each([
-    "run.created",
-    "run.stage.updated",
-    "run.status.updated",
-    "run.completed",
-    "run.failed",
-    "approval.created",
-    "approval.resolved",
-    "ops.metric.updated",
-    "trace.event.created",
-    "guardrail.check.updated",
-  ])("marks %s for TopBar summary refetch", (eventType) => {
-    const reduction = reduceWorkspaceRunEvent(
-      { type: eventType, data: JSON.stringify({ runId: "run-1" }) },
-      "run-1",
-    );
-
-    expect(reduction.shouldRefetchTopBar).toBe(true);
-  });
-
-  it("marks memory.entry.created for memory and event refetches only", () => {
-    const reduction = reduceWorkspaceRunEvent(
-      {
-        type: "memory.entry.created",
-        data: JSON.stringify({ runId: "run-1" }),
+    {
+      eventType: "trace.event.created",
+      expectedTruthyFlags: [
+        "shouldRefetchTrace",
+        "shouldRefetchTraceSummary",
+        "shouldRefetchTopBar",
+      ],
+    },
+    {
+      eventType: "guardrail.check.updated",
+      expectedTruthyFlags: [
+        "shouldRefetchGuardrails",
+        "shouldRefetchRunDetail",
+        "shouldRefetchTopBar",
+      ],
+    },
+    {
+      eventType: "approval.created",
+      expectedTruthyFlags: [
+        "shouldRefetchRunDetail",
+        "shouldRefetchTopBar",
+        "shouldRefetchEvents",
+      ],
+    },
+    {
+      eventType: "approval.resolved",
+      expectedTruthyFlags: [
+        "shouldRefetchRunDetail",
+        "shouldRefetchTopBar",
+        "shouldRefetchEvents",
+      ],
+    },
+    {
+      eventType: "memory.entry.created",
+      expectedTruthyFlags: ["shouldRefetchMemory", "shouldRefetchEvents"],
+    },
+    {
+      eventType: "ops.metric.updated",
+      expectedTruthyFlags: ["shouldRefetchOps", "shouldRefetchTopBar"],
+    },
+    {
+      eventType: "run.status.updated",
+      expectedTruthyFlags: ["shouldRefetchRunDetail", "shouldRefetchTopBar"],
+    },
+    {
+      eventType: "run.stage.updated",
+      expectedTruthyFlags: ["shouldRefetchRunDetail", "shouldRefetchTopBar"],
+    },
+    {
+      eventType: "run.completed",
+      expectedTruthyFlags: ["shouldRefetchRunDetail", "shouldRefetchTopBar"],
+    },
+    {
+      eventType: "run.failed",
+      expectedTruthyFlags: ["shouldRefetchRunDetail", "shouldRefetchTopBar"],
+    },
+    {
+      eventType: "message.created",
+      event: messagePayload("message.created"),
+      expectedTruthyFlags: ["shouldRefetchMessages"],
+      expectedMessageId: "message.created-message-1",
+    },
+    {
+      eventType: "message.completed",
+      event: messagePayload("message.completed"),
+      expectedTruthyFlags: ["shouldRefetchMessages"],
+      expectedMessageId: "message.completed-message-1",
+    },
+    {
+      eventType: "message.delta",
+      event: {
+        type: "message.delta",
+        data: JSON.stringify({ runId: "run-1", delta: "partial response" }),
       },
-      "run-1",
-    );
-
-    expect(reduction.known).toBe(true);
-    expect(reduction.shouldRefetchMemory).toBe(true);
-    expect(reduction.shouldRefetchEvents).toBe(true);
-    expect(reduction.shouldRefetchRunDetail).toBeUndefined();
-    expect(reduction.shouldRefetchTopBar).toBeUndefined();
-    expect(reduction.shouldRefetchMessages).toBeUndefined();
-    expect(reduction.shouldRefetchTrace).toBeUndefined();
-    expect(reduction.shouldRefetchTraceSummary).toBeUndefined();
-    expect(reduction.shouldRefetchGuardrails).toBeUndefined();
-    expect(reduction.shouldRefetchOps).toBeUndefined();
-    expect(reduction.shouldRefetchSharedSessions).toBeUndefined();
-  });
-
-  it.each(["approval.created", "approval.resolved"])(
-    "marks %s for approval-related query refetches",
-    (eventType) => {
+      expectedTruthyFlags: [],
+      expectedMessageId: "streaming-assistant-run-1",
+    },
+  ] satisfies Array<{
+    eventType: string;
+    event?: Parameters<typeof reduceWorkspaceRunEvent>[0];
+    expectedTruthyFlags: ReadonlyArray<(typeof refetchFlags)[number]>;
+    expectedMessageId?: string;
+  }>)(
+    "maps $eventType to the narrow reducer refetch contract",
+    ({ eventType, event, expectedTruthyFlags, expectedMessageId }) => {
       const reduction = reduceWorkspaceRunEvent(
-        { type: eventType, data: JSON.stringify({ runId: "run-1" }) },
+        event ?? { type: eventType, data: JSON.stringify({ runId: "run-1" }) },
         "run-1",
       );
 
-      expect(reduction.shouldRefetchRunDetail).toBe(true);
-      expect(reduction.shouldRefetchTopBar).toBe(true);
-      expect(reduction.shouldRefetchEvents).toBe(true);
+      expect(reduction.known).toBe(true);
+      expect(reduction.isCurrentRun).toBe(true);
+      expectRefetchFlags(reduction, expectedTruthyFlags);
+
+      if (expectedMessageId) {
+        expect(reduction.message?.id).toBe(expectedMessageId);
+      }
+    },
+  );
+
+  it.each([
+    ["session.promoted", []],
+    ["session.renamed", []],
+    ["session.deleted", ["shouldRemoveSession"]],
+    ["session.archived", ["shouldArchiveSession"]],
+  ] as const)(
+    "keeps %s lifecycle changes from invalidating inspector/data tabs",
+    (eventType, expectedLifecycleFlags) => {
+      const reduction = reduceWorkspaceRunEvent(
+        {
+          type: eventType,
+          data: JSON.stringify({
+            runId: "run-1",
+            payload: {
+              session: {
+                id: "session-1",
+                title: "Session 1",
+                agentName: "Agent",
+                timeLabel: "Now",
+                runId: "run-1",
+              },
+            },
+          }),
+        },
+        "run-1",
+      );
+
+      expect(reduction.known).toBe(true);
+      expect(reduction.session?.id).toBe("session-1");
+      expectRefetchFlags(reduction, ["shouldRefetchSharedSessions"]);
+      expect(reduction.shouldRemoveSession).toBe(
+        expectedLifecycleFlags.includes("shouldRemoveSession") || undefined,
+      );
+      expect(reduction.shouldArchiveSession).toBe(
+        expectedLifecycleFlags.includes("shouldArchiveSession") || undefined,
+      );
     },
   );
 
