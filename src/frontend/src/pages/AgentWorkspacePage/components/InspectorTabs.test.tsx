@@ -14,12 +14,18 @@ describe("InspectorTabs", () => {
       />,
     );
 
+    expect(
+      screen.getByRole("tablist", { name: "Run inspector tabs" }),
+    ).toBeInTheDocument();
+
     const tabs = screen.getAllByRole("tab");
     expect(tabs).toHaveLength(6);
 
-    expect(screen.getByRole("tab", { name: "Overview" })).toHaveAttribute(
-      "aria-selected",
-      "true",
+    const overviewTab = screen.getByRole("tab", { name: "Overview" });
+    expect(overviewTab).toHaveAttribute("aria-selected", "true");
+    expect(overviewTab).toHaveAttribute(
+      "aria-controls",
+      "run-inspector-panel-overview",
     );
     expect(screen.getByRole("tab", { name: "Guardrails" })).toBeInTheDocument();
     expect(screen.getByRole("tab", { name: "Evidence" })).toBeInTheDocument();
