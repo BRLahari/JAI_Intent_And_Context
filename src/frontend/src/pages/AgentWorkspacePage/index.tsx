@@ -1888,6 +1888,15 @@ export default function AgentWorkspacePage() {
           }
         }
 
+        if (reduction.shouldRefetchEvents) {
+          queryClient.invalidateQueries({
+            queryKey: ["useGetWorkspaceRunEvents", eventRunId],
+          });
+          if (eventRunId === currentSelectedRunId) {
+            void refetchConsoleWorkspaceRunEvents();
+          }
+        }
+
         if (reduction.shouldRefetchTrace) {
           queryClient.invalidateQueries({
             queryKey: ["useGetWorkspaceRunTrace", eventRunId],
@@ -1938,6 +1947,7 @@ export default function AgentWorkspacePage() {
       applyWorkspaceConversationStreamEventToCache,
       queryClient,
       reconcileWorkspaceSessionFromStream,
+      refetchConsoleWorkspaceRunEvents,
       refetchWorkspaceRunDetail,
       refetchWorkspaceRunTopBar,
       refetchWorkspaceRunGuardrails,
