@@ -31,6 +31,7 @@ import {
   usePatchRenameSharedWorkspaceSession,
   usePatchWorkspaceRun,
   usePostCreateSharedWorkspaceRun,
+  usePostWorkspaceApprovalResolve,
   usePostWorkspaceRunBranch,
   usePostWorkspaceRunCancel,
   usePostWorkspaceRunMemoryRollback,
@@ -94,6 +95,7 @@ import { normalizeMemorySection } from "./normalizeMemorySection";
 import { workspaceDarkTheme, workspaceLightTheme } from "./theme";
 import type {
   AgentWorkspaceRun,
+  ApprovalAction,
   InspectorSectionMap,
   InspectorSessionState,
   KeyValueItem,
@@ -1255,6 +1257,10 @@ export default function AgentWorkspacePage() {
     isPending: isRollingBackMemory,
   } = usePostWorkspaceRunMemoryRollback();
   const {
+    mutateAsync: resolveWorkspaceApproval,
+    isPending: isResolvingApproval,
+  } = usePostWorkspaceApprovalResolve();
+  const {
     mutateAsync: exportWorkspaceRunMemory,
     isPending: isExportingMemory,
   } = useGetWorkspaceRunMemoryExport();
@@ -1331,6 +1337,11 @@ export default function AgentWorkspacePage() {
   const [memoryActionError, setMemoryActionError] = useState<
     Error | string | null
   >(null);
+  const [approvalActionError, setApprovalActionError] = useState<
+    Error | string | null
+  >(null);
+  const [resolvingApprovalAction, setResolvingApprovalAction] =
+    useState<ApprovalAction | null>(null);
   const workspaceRunsByIdRef = useRef(workspaceRunsById);
   const [workspaceSessionGroups, setWorkspaceSessionGroups] = useState<
     WorkspaceSessionGroup[]
@@ -3333,6 +3344,46 @@ export default function AgentWorkspacePage() {
     [exportWorkspaceRun, selectedRunId, setErrorData],
   );
 
+  const handleResolveApproval = useCallback(
+    async (approvalId: string, action: ApprovalAction) => {
+      if (selectedSession?.isLocalShell === true || !selectedRunId) {
+        return;
+      }
+
+      setApprovalActionError(null);
+      setResolvingApprovalAction(action);
+
+      try {
+        await resolveWorkspaceApproval({ approvalId, action });
+
+        await Promise.all([
+          refetchWorkspaceRunDetail(),
+          refetchWorkspaceRunTopBar(),
+          refetchWorkspaceRunEvents(),
+          consoleRawEventsEnabled
+            ? refetchConsoleWorkspaceRunEvents()
+            : Promise.resolve(),
+        ]);
+      } catch (error) {
+        setApprovalActionError(
+          error instanceof Error ? error : "Unable to resolve approval.",
+        );
+      } finally {
+        setResolvingApprovalAction(null);
+      }
+    },
+    [
+      consoleRawEventsEnabled,
+      refetchConsoleWorkspaceRunEvents,
+      refetchWorkspaceRunDetail,
+      refetchWorkspaceRunEvents,
+      refetchWorkspaceRunTopBar,
+      resolveWorkspaceApproval,
+      selectedRunId,
+      selectedSession?.isLocalShell,
+    ],
+  );
+
   const handleRollbackMemoryRow = useCallback(
     async (
       rowId: string,
@@ -3854,6 +3905,12 @@ export default function AgentWorkspacePage() {
   };
 
   const inspectorActionState: InspectorActionState = {
+    approval: {
+      ...(isResolvingApproval && resolvingApprovalAction
+        ? { [resolvingApprovalAction]: true }
+        : {}),
+      error: approvalActionError,
+    },
     memory: {
       isRollingBack: isRollingBackMemory,
       isExporting: isExportingMemory,
@@ -4029,6 +4086,9 @@ export default function AgentWorkspacePage() {
               onTabChange={setActiveTab}
               width={inspectorWidth}
               actions={{
+                approval: {
+                  onResolve: handleResolveApproval,
+                },
                 memory: {
                   onRollback: handleRollbackMemoryRow,
                   onExport: handleExportMemoryLedger,

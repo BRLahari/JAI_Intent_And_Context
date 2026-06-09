@@ -1,5 +1,6 @@
 import type {
   AgentWorkspaceRun,
+  ApprovalAction,
   InspectorSectionMap,
   InspectorSessionState,
   NormalizedEvidence,
@@ -7,6 +8,9 @@ import type {
 } from "./types";
 
 export type InspectorActionState = {
+  approval?: Partial<Record<ApprovalAction, boolean>> & {
+    error?: Error | string | null;
+  };
   memory?: {
     isRollingBack?: boolean;
     isExporting?: boolean;

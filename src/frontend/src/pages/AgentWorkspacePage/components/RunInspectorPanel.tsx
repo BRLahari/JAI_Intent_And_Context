@@ -26,9 +26,7 @@ import { UncertaintySection } from "./UncertaintySection";
 
 type RunInspectorActions = {
   approval?: {
-    onReview?: (approvalId: string) => void;
-    onApprove?: (approvalId: string) => void;
-    onDeny?: (approvalId: string) => void;
+    onResolve?: (approvalId: string, action: ApprovalAction) => void;
   };
   memory?: {
     onRollback?: (itemId: string, reason: string) => void;
@@ -40,7 +38,9 @@ type RunInspectorActions = {
 };
 
 type RunInspectorActionState = {
-  approval?: Partial<Record<ApprovalAction, boolean>>;
+  approval?: Partial<Record<ApprovalAction, boolean>> & {
+    error?: Error | string | null;
+  };
   memory?: {
     isRollingBack?: boolean;
     isExporting?: boolean;
@@ -90,7 +90,13 @@ export function RunInspectorPanel({
       return (
         <>
           <CurrentRunSection run={run} theme={theme} />
-          <BlockedSection run={run} theme={theme} />
+          <BlockedSection
+            run={run}
+            theme={theme}
+            onResolveApproval={actions?.approval?.onResolve}
+            actionState={actionState?.approval}
+            actionError={actionState?.approval?.error}
+          />
           <UncertaintySection run={run} theme={theme} />
           <ToolChoiceCard toolChoices={run.toolChoices} theme={theme} compact />
         </>
