@@ -300,6 +300,76 @@ Active `RunInspectorPanel` rendering must use only normalized API-backed props a
 - When freshness scores cannot be computed, the Evidence inspector uses textual freshness fallback from source metadata or normalized endpoint text. If neither a score nor text is available, freshness displays `—`.
 - Evidence warning dots are computed in `AgentWorkspacePage` from normalized Evidence API state only. The dot is shown when the Evidence query errors, when the endpoint returns no normalized sources, when numeric top-level or source confidence is below the page-owned threshold, when normalized freshness is stale, or when a redacted/restricted source requires attention; it is not shown for loading state, mock/demo data, unnormalized endpoint responses, or null confidence values rendered as `—`.
 
+
+## Server-backed RunInspectorPanel maintenance guide
+
+This guide is the maintainer-facing quick reference for the server-backed `RunInspectorPanel` contract. Keep `AgentWorkspacePage` as the orchestration owner and keep `RunInspectorPanel` plus its tab bodies as controlled renderers that consume normalized props only.
+
+### API mapping
+
+| Inspector tab | Server API contract |
+|---|---|
+| Overview | `GET /api/v1/workspace/runs/{run_id}` |
+| Guardrails | `GET /api/v1/workspace/runs/{run_id}/guardrails` |
+| Evidence | `GET /api/v1/workspace/runs/{run_id}/evidence` |
+| Trace | `GET /api/v1/workspace/runs/{run_id}/trace/summary` and `GET /api/v1/workspace/runs/{run_id}/trace` |
+| Memory | `GET /api/v1/workspace/runs/{run_id}/memory`, `GET /api/v1/workspace/runs/{run_id}/memory/export`, `POST /api/v1/workspace/runs/{run_id}/memory/{memory_entry_id}/rollback` |
+| Ops | `GET /api/v1/workspace/runs/{run_id}/ops` |
+
+### State behavior
+
+| State | Required behavior |
+|---|---|
+| No selected session | Render the no-session inspector state. Do not mount run-scoped tab bodies, issue run-scoped API requests, or expose run-scoped action controls. |
+| Local shell with no `runId` | Overview may show prompt-ready local context. Guardrails, Evidence, Trace, Memory, and Ops show explicit local-shell/non-run copy, and run-scoped retry, rollback, export, replay, or mutation controls stay hidden or disabled. |
+| Persisted run loading | Page-owned run detail and active-tab queries may load for the selected `runId`; preserve the selected inspector tab, inspector width, center conversation layout, and any trace-console layout state while showing loading only in affected server-backed content. |
+| Persisted run error | Render page-provided section error UI and retry handlers for the affected server-backed content. Errors must not remount the center conversation, reset the selected inspector tab, or replace normalized error state with local component heuristics. |
+| Persisted run empty data | Render explicit empty copy for the affected tab, such as no guardrails, no evidence sources, no trace rows, no memory ledger rows, or no ops metrics. Empty API data must not fall back to static diagnostic demo data. |
+| Persisted run populated data | Render normalized API-backed data from `AgentWorkspacePage`; child sections do not query, mutate, derive enablement, compute warning dots, or normalize raw endpoint responses locally. |
+| Action in-flight / action error | Keep the current tab body mounted and visible while showing page-owned pending/error state for the action. Action errors remain section/action-scoped and must not clear existing data, reset layout, or retab the inspector. |
+
+### Action side effects
+
+| Action | Required side effects |
+|---|---|
+| Retry tab query | Invoke the page-provided retry/refetch handler for the active tab domain only. Retrying one tab must not reset `activeTab`, inspector width, center conversation layout, `traceConsoleTab`, or trace console layout state. |
+| Memory rollback | Call `POST /api/v1/workspace/runs/{run_id}/memory/{memory_entry_id}/rollback` with a non-empty `{ reason: string }` body, then refresh memory, run detail, and run event/audit data needed to show the updated ledger. Do not select another tab or alter inspector/center layout. |
+| Memory export | Call `GET /api/v1/workspace/runs/{run_id}/memory/export?format=json` and download the sanitized JSON payload as `workspace-run-{runId}-memory.json`. Export success must not invalidate, mutate, select, or reset session, run, inspector, memory, or conversation state; export errors remain Memory action errors. |
+| Trace replay hidden/disabled until real mutation contract exists | Keep Audit Replay hidden or disabled until the backend replay mutation contract exists. A disabled replay affordance must explain that the backend replay mutation contract is not finalized and must not call any mutation. |
+| Stream refetch behavior | Stream events only invalidate/refetch their target query domains. Refetching must preserve `activeTab`, inspector width, `traceConsoleTab`, trace console collapse/height/layout state, and center conversation layout. |
+
+### Warning dot rules
+
+| Tab | Dot rule |
+|---|---|
+| Overview | Overview never gets non-overview warning dot logic. It must not show dots derived from Guardrails, Evidence, Trace, Memory, Ops, action errors, or stream-derived diagnostics. |
+| Guardrails | Source is normalized Guardrails API/error state, including failed or attention-requiring checks/events. No static demo data or child-section-local heuristic may create the dot. |
+| Evidence | Source is normalized Evidence API/error state, including absent normalized sources, low numeric confidence, stale freshness, and redacted/restricted sources. Null confidence rendered as `—` does not count as low confidence. |
+| Trace | Source is normalized Trace summary/detail API state, including trace endpoint errors, warning/error raw events, retry groups, unavailable markers, or unexpectedly unavailable trace data for completed persisted runs. |
+| Memory | Source is normalized Memory API/action state, including rollbackable entries, redacted/restricted rows, endpoint errors, and memory action errors. |
+| Ops | Source is normalized Ops API/error state, including attention-tone signals, threshold misses, regression/spike indicators, stale/missing expected metrics, or endpoint errors. |
+| All non-overview tabs | All non-overview dots are computed by `AgentWorkspacePage` / `computeInspectorTabDots`; tab bodies and `RunInspectorPanel` must only render the computed result. |
+
+### Stream invalidation
+
+| Stream event | Invalidation/refetch target |
+|---|---|
+| `trace.event.created` | Trace detail, trace summary, run detail/topbar, and run events when they are relevant to the selected run. |
+| `guardrail.check.updated` | Guardrails, run detail/topbar, and run events when they are relevant to the selected run. |
+| `memory.entry.created` | Memory, run detail, and run events/audit data when they are relevant to the selected run. |
+| `ops.metric.updated` | Ops and run detail/topbar when they are relevant to the selected run. |
+| Approval/run/message events where relevant | Approval events refresh approval/run-detail/topbar/event data; run status or stage events refresh run detail/topbar/session chrome; message created/completed/delta events refresh or append conversation/message data only for the relevant run/session. |
+
+Stream invalidation must not reset `activeTab`, inspector width, `traceConsoleTab`, trace console collapse state, trace console height/layout, or center conversation layout.
+
+### Testing policy
+
+| Check | Command / policy |
+|---|---|
+| Targeted inspector/page tests | `cd src/frontend && npm run test -- src/pages/AgentWorkspacePage` |
+| Frontend type check | `cd src/frontend && npm run type-check` |
+| Known unrelated repo-wide failures | Known unrelated repo-wide failures must be recorded with exact representative files/messages and must not replace targeted test execution. Run and report the targeted command even when broader suites or repo-wide type checks have existing unrelated failures. |
+
 ### Step 12 RunInspectorPanel integration and accessibility validation
 
 This Step 12 checklist is the acceptance contract for wiring the server-backed `RunInspectorPanel` into `AgentWorkspacePage` and validating that the inspector remains accessible while preserving the conversation-first workspace layout.
