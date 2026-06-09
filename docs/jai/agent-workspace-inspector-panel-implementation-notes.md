@@ -47,6 +47,15 @@
 - Top-bar refresh always refetches top-bar summary and messages, then refetches only the active diagnostic section: Trace summary/detail for `trace`, Guardrails for `guardrails`, Evidence for `evidence`, Memory for `memory`, Ops for `ops`, and no extra section for `overview`.
 - Retry handlers should call the exact query refetch for the failed surface and should not broaden into unrelated run-wide refreshes unless the action contract requires it.
 
+## Review fixes (June 2026)
+
+- Warning dots remain gated by persisted-run session state: no selected session and local-shell sessions show no dots, lazy Evidence data stays quiet until the `/evidence` query returns data or an error, and Trace warnings/errors/retries persist even when the Trace tab is inactive.
+- Memory ledger rendering displays sanitized `key = safeValue` text and treats `redactedValue` as authoritative. Raw memory values must never appear when a redacted value is present.
+- Guardrails summary normalization derives passed/total/status from checks and events when `summary` is absent or invalid, preserving useful partial-payload behavior.
+- Top-bar Approvals opens Inspector Overview so `BlockedSection` exposes Approve, Deny, and Review actions without moving those actions into Guardrails.
+- Evidence `freshnessScore` accepts percentage and fractional `0–1` values; fractional values normalize to percentage scale before display and stale-dot evaluation.
+- Ops partial payloads normalize missing arrays/metrics to empty-state-friendly defaults instead of crashing, and Trace Replay remains disabled/hidden from execution until a real replay mutation contract exists.
+
 ## Testing checklist
 
 - `cd src/frontend && npm run test -- src/pages/AgentWorkspacePage`
