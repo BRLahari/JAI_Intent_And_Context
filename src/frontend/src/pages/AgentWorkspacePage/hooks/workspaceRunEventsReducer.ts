@@ -63,6 +63,7 @@ export type WorkspaceRunEventsReduction = {
   traceEvent?: TraceEvent;
   shouldRemoveSession?: boolean;
   shouldArchiveSession?: boolean;
+  // Refetch flags only drive query refetch/invalidation and must not own layout state.
   shouldRefetchRunDetail?: boolean;
   shouldRefetchTopBar?: boolean;
   shouldRefetchMessages?: boolean;
@@ -71,6 +72,7 @@ export type WorkspaceRunEventsReduction = {
   shouldRefetchGuardrails?: boolean;
   shouldRefetchMemory?: boolean;
   shouldRefetchOps?: boolean;
+  shouldRefetchEvents?: boolean;
   shouldRefetchSharedSessions?: boolean;
 };
 
@@ -459,6 +461,7 @@ export const reduceWorkspaceRunEvent = (
         ...base,
         shouldRefetchRunDetail: !!runId,
         shouldRefetchTopBar: !!runId,
+        shouldRefetchEvents: !!runId,
       };
     case "memory.entry.created":
       return { ...base, shouldRefetchMemory: !!runId };
