@@ -4089,6 +4089,48 @@ describe("AgentWorkspacePage", () => {
       },
     );
 
+    it("renders no inspector tab dots for a local shell", async () => {
+      render(<AgentWorkspacePage />);
+
+      await findSessionButton("Default Session");
+
+      expect(
+        getInspectorPanel().querySelector(
+          '[data-testid^="inspector-tab-dot-"]',
+        ),
+      ).toBeNull();
+      expectNoEnabledRunScopedInspectorTabQueries();
+    });
+
+    it("keeps the Trace dot visible after switching away from Trace", async () => {
+      render(<AgentWorkspacePage />);
+
+      await bindDefaultSessionToWorkspaceRun();
+      const inspectorPanel = getInspectorPanel();
+      fireEvent.click(
+        within(inspectorPanel).getByRole("tab", { name: "Trace" }),
+      );
+
+      await waitFor(() => {
+        expect(
+          within(inspectorPanel).getByTestId("inspector-tab-dot-trace"),
+        ).toBeInTheDocument();
+      });
+
+      fireEvent.click(
+        within(inspectorPanel).getByRole("tab", { name: "Evidence" }),
+      );
+
+      await waitFor(() => {
+        expect(
+          within(inspectorPanel).getByRole("tab", { name: "Evidence" }),
+        ).toHaveAttribute("aria-selected", "true");
+        expect(
+          within(inspectorPanel).getByTestId("inspector-tab-dot-trace"),
+        ).toBeInTheDocument();
+      });
+    });
+
     it("disables Evidence fetching for a local shell before a run is persisted", async () => {
       render(<AgentWorkspacePage />);
 

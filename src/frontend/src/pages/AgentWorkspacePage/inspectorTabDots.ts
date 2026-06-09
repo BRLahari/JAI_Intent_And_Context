@@ -8,6 +8,7 @@ import type {
 } from "./types";
 
 export type InspectorActionState = {
+  sessionState?: InspectorSessionState;
   approval?: Partial<Record<ApprovalAction, boolean>> & {
     error?: Error | string | null;
   };
@@ -100,7 +101,8 @@ const isStaleFreshnessStatus = (value: unknown): boolean =>
 
 const hasNoNormalizedEvidenceSources = (
   evidenceData: NormalizedEvidence | undefined,
-): boolean => (evidenceData?.sourceRows ?? []).length === 0;
+): boolean =>
+  evidenceData !== undefined && evidenceData.sourceRows.length === 0;
 
 const hasLowEvidenceConfidence = (
   evidenceData: NormalizedEvidence | undefined,
@@ -198,10 +200,23 @@ const hasCompletedPersistedRunWithoutTraceData = (
   );
 };
 
-const shouldEvaluateTraceDot = (actionState: InspectorActionState): boolean =>
-  actionState.trace?.enabled !== false &&
-  actionState.trace?.sessionState !== "local-shell" &&
-  actionState.trace?.sessionState !== "none";
+const isPersistedInspectorSession = (state?: InspectorSessionState): boolean =>
+  state === "persisted-run";
+
+const getInspectorSessionState = (
+  actionState: InspectorActionState,
+): InspectorSessionState | undefined =>
+  actionState.sessionState ?? actionState.trace?.sessionState;
+
+const hasTraceAttempted = (sections: InspectorSectionMap): boolean =>
+  sections.trace.data !== undefined ||
+  sections.traceSummary?.data !== undefined ||
+  sections.traceDetail?.data !== undefined ||
+  Boolean(
+    sections.trace.error ||
+      sections.traceSummary?.error ||
+      sections.traceDetail?.error,
+  );
 
 const hasLatencySpike = (
   run: AgentWorkspaceRun,
@@ -236,10 +251,21 @@ export const computeInspectorTabDots = (
   const traceDetail = getNormalizedTraceDetail(sections);
   const traceRawEvents = traceDetail?.rawEvents ?? [];
   const retryGroups = traceDetail?.retryGroups ?? [];
-  const evaluateTraceDot = shouldEvaluateTraceDot(actionState);
   const memoryLedger = sections.memory.data?.items ?? run.memoryLedger;
   const opsEvalMetrics = sections.ops.data?.evalMetrics ?? run.opsEvalMetrics;
   const opsSignals = sections.ops.data?.signals ?? [];
+
+  if (!isPersistedInspectorSession(getInspectorSessionState(actionState))) {
+    return {
+      guardrails: false,
+      evidence: false,
+      trace: false,
+      memory: false,
+      ops: false,
+    };
+  }
+
+  const traceAttempted = hasTraceAttempted(sections);
 
   return {
     guardrails:
@@ -257,14 +283,14 @@ export const computeInspectorTabDots = (
       hasStaleEvidenceFreshness(evidenceData) ||
       hasRestrictedOrRedactedEvidenceSource(evidenceData),
     trace:
-      evaluateTraceDot &&
-      (hasSectionError(sections.trace) ||
-        hasSectionError(sections.traceSummary) ||
-        hasSectionError(sections.traceDetail) ||
-        traceRawEvents.some((event) => WARNING_EVENT_LEVELS.has(event.level)) ||
-        retryGroups.length > 0 ||
-        retryGroups.some(hasUnavailableMarker) ||
-        traceRawEvents.some(hasUnavailableMarker) ||
+      hasSectionError(sections.trace) ||
+      hasSectionError(sections.traceSummary) ||
+      hasSectionError(sections.traceDetail) ||
+      traceRawEvents.some((event) => WARNING_EVENT_LEVELS.has(event.level)) ||
+      retryGroups.length > 0 ||
+      retryGroups.some(hasUnavailableMarker) ||
+      traceRawEvents.some(hasUnavailableMarker) ||
+      (traceAttempted &&
         hasCompletedPersistedRunWithoutTraceData(run, sections)),
     memory:
       hasSectionError(sections.memory) ||
