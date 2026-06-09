@@ -14,6 +14,10 @@ import type { InspectorSectionMap } from "../types";
 
 function buildInspectorSections(): InspectorSectionMap {
   return {
+    overview: {
+      data: MOCK_AGENT_WORKSPACE_RUN,
+      isLoading: false,
+    },
     guardrails: {
       data: {
         summary: MOCK_AGENT_WORKSPACE_RUN.guardrails,

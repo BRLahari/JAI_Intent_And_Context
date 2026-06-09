@@ -438,6 +438,7 @@ export type NormalizedOps = {
 };
 
 export type InspectorSectionMap = {
+  overview: InspectorQuerySection<AgentWorkspaceRun>;
   guardrails: InspectorQuerySection<NormalizedGuardrails>;
   evidence: InspectorQuerySection<NormalizedEvidence>;
   trace: InspectorQuerySection<InspectorTraceSectionData>;

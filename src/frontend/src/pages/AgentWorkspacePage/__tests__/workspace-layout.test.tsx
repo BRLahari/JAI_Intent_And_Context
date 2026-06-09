@@ -28,6 +28,10 @@ import type {
 
 function buildInspectorSections(): InspectorSectionMap {
   return {
+    overview: {
+      data: MOCK_AGENT_WORKSPACE_RUN,
+      isLoading: false,
+    },
     guardrails: {
       data: {
         summary: MOCK_AGENT_WORKSPACE_RUN.guardrails,
@@ -479,6 +483,103 @@ describe("Agent workspace header and tabs", () => {
     expect(
       within(traceConsoleBar).queryByText("Main trace lane"),
     ).not.toBeInTheDocument();
+  });
+
+  it("renders overview loading and error states from parent-owned section state", () => {
+    const onRetry = jest.fn();
+    const { rerender } = render(
+      <RunInspectorPanel
+        activeTab="overview"
+        onTabChange={jest.fn()}
+        run={MOCK_AGENT_WORKSPACE_RUN}
+        sessionState="persisted-run"
+        sections={{
+          ...buildInspectorSections(),
+          overview: {
+            isLoading: true,
+          },
+        }}
+        tabDots={{}}
+        theme={workspaceDarkTheme}
+      />,
+    );
+
+    const loadingSection = screen.getByTestId("inspector-section-loading");
+    expect(loadingSection).toBeInTheDocument();
+    expect(within(loadingSection).getByText("Overview")).toBeInTheDocument();
+    expect(screen.queryByText(/current run/i)).not.toBeInTheDocument();
+
+    rerender(
+      <RunInspectorPanel
+        activeTab="overview"
+        onTabChange={jest.fn()}
+        run={MOCK_AGENT_WORKSPACE_RUN}
+        sessionState="persisted-run"
+        sections={{
+          ...buildInspectorSections(),
+          overview: {
+            isLoading: false,
+            error: new Error("Run detail failed"),
+            onRetry,
+          },
+        }}
+        tabDots={{}}
+        theme={workspaceDarkTheme}
+      />,
+    );
+
+    expect(screen.getByTestId("inspector-section-error")).toBeInTheDocument();
+    expect(screen.getByText("Run detail failed")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(onRetry).toHaveBeenCalledTimes(1);
+  });
+
+  it("renders the local-shell overview copy without run-scoped overview actions", () => {
+    const onResolveApproval = jest.fn();
+    const runWithApproval: AgentWorkspaceRun = {
+      ...MOCK_AGENT_WORKSPACE_RUN,
+      approval: {
+        ...MOCK_AGENT_WORKSPACE_RUN.approval,
+        id: "approval-local-shell",
+        pendingCount: 1,
+        title: "Approval required before execution",
+      },
+    };
+
+    render(
+      <RunInspectorPanel
+        activeTab="overview"
+        onTabChange={jest.fn()}
+        run={runWithApproval}
+        sessionState="local-shell"
+        sections={{
+          ...buildInspectorSections(),
+          overview: {
+            data: runWithApproval,
+            isLoading: false,
+          },
+        }}
+        tabDots={{}}
+        theme={workspaceDarkTheme}
+        actions={{
+          approval: {
+            onResolve: onResolveApproval,
+          },
+        }}
+      />,
+    );
+
+    expect(screen.getByText("Local shell")).toBeInTheDocument();
+    expect(
+      screen.getByText("Run data will appear after first execution."),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/current run/i)).not.toBeInTheDocument();
+    expect(screen.queryByText("Blocked / unresolved")).not.toBeInTheDocument();
+    expect(screen.queryByText(/Tool choice/i)).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Approve" }),
+    ).not.toBeInTheDocument();
+    expect(onResolveApproval).not.toHaveBeenCalled();
   });
 
   it("Inspector panel tabs remain unchanged", () => {

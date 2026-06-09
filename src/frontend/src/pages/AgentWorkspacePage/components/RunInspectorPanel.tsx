@@ -16,6 +16,8 @@ import { GuardrailsSection } from "./GuardrailsSection";
 import {
   InspectorLocalShellState,
   InspectorNoSessionState,
+  InspectorSectionError,
+  InspectorSectionSkeleton,
 } from "./InspectorSectionState";
 import { InspectorTabs } from "./InspectorTabs";
 import { MemorySection } from "./MemorySection";
@@ -82,11 +84,30 @@ export function RunInspectorPanel({
       return <InspectorNoSessionState theme={theme} />;
     }
 
-    if (!run) {
-      return <InspectorNoSessionState theme={theme} />;
-    }
-
     if (activeTab === "overview") {
+      if (sessionState === "local-shell") {
+        return <InspectorLocalShellState theme={theme} />;
+      }
+
+      if (sections.overview.isLoading) {
+        return <InspectorSectionSkeleton title="Overview" theme={theme} />;
+      }
+
+      if (sections.overview.error) {
+        return (
+          <InspectorSectionError
+            title="Overview"
+            error={sections.overview.error}
+            onRetry={sections.overview.onRetry}
+            theme={theme}
+          />
+        );
+      }
+
+      if (!run) {
+        return <InspectorNoSessionState theme={theme} />;
+      }
+
       return (
         <>
           <CurrentRunSection run={run} theme={theme} />
@@ -101,6 +122,10 @@ export function RunInspectorPanel({
           <ToolChoiceCard toolChoices={run.toolChoices} theme={theme} compact />
         </>
       );
+    }
+
+    if (!run) {
+      return <InspectorNoSessionState theme={theme} />;
     }
 
     if (activeTab === "memory") {

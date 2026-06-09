@@ -19,6 +19,10 @@ const buildRun = (
 });
 
 const inspectorSections: InspectorSectionMap = {
+  overview: {
+    data: MOCK_AGENT_WORKSPACE_RUN,
+    isLoading: false,
+  },
   guardrails: { isLoading: false },
   evidence: { isLoading: false },
   trace: { isLoading: false },

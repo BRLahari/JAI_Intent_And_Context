@@ -3,6 +3,10 @@ import { computeInspectorTabDots } from "../inspectorTabDots";
 import type { AgentWorkspaceRun, InspectorSectionMap } from "../types";
 
 const buildSections = (run: AgentWorkspaceRun): InspectorSectionMap => ({
+  overview: {
+    data: run,
+    isLoading: false,
+  },
   guardrails: {
     data: {
       summary: run.guardrails,
