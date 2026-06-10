@@ -100,6 +100,15 @@ associate the visitor with a real authenticated identity.
   text) so refreshes or message refetches must not render both the optimistic
   prompt and the persisted server copy. Successful submissions clear prompt text plus pending file chips
   while failed submissions preserve them for retry.
+- **Attachments are run-scoped after persistence.** The Attach control is enabled
+  only when the selected session has a persisted `runId`. Its visible label is
+  wired to the file input with `htmlFor`/`id`, and the file input uses
+  `data-testid="workspace-attachment-input"` for browser tests. Local shells keep
+  Attach disabled and never call `POST /api/v1/workspace/runs/{run_id}/attachments`.
+  Persisted uploads send multipart `file`, optional `purpose`, and optional
+  `evidence_scope_id`, render only safe metadata (`id`, safe filename, MIME type,
+  byte size, created time), sanitize path-like filenames before displaying chips,
+  and keep failed uploads as one retryable chip instead of duplicating entries.
 - **Center conversation renders only user-safe transcript text.** `RunMainPanel`
   renders user-authored text, assistant natural-language text, and safe error
   text that is already suitable for user display. Agent Steps JSON, tool/status

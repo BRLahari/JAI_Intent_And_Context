@@ -3812,3 +3812,19 @@ async def test_resolve_approval_hides_foreign_approval(
     await _assert_not_found(
         WorkspaceRunService.resolve_approval(db, user, approval.id, WorkspaceApprovalRequestResolve(action="approve"))
     )
+
+
+def test_workspace_attachment_filename_sanitization_removes_path_segments() -> None:
+    from langflow.services.workspace.attachments import sanitize_workspace_attachment_filename
+
+    assert sanitize_workspace_attachment_filename("../evil.txt", b"payload") == "evil.txt"
+    assert sanitize_workspace_attachment_filename(r"C:\\temp\\safe.txt", b"payload") == "safe.txt"
+
+
+def test_workspace_attachment_filename_sanitization_uses_hash_fallback() -> None:
+    from hashlib import sha256
+
+    from langflow.services.workspace.attachments import sanitize_workspace_attachment_filename
+
+    content = b"payload"
+    assert sanitize_workspace_attachment_filename("..", content) == sha256(content).hexdigest()

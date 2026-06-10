@@ -523,7 +523,7 @@ describe("ConversationThread", () => {
     ).toBeInTheDocument();
     expect(screen.getByText("Network unavailable")).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: /retry/i }));
+    fireEvent.click(screen.getByRole("button", { name: /^retry$/i }));
 
     expect(retry).toHaveBeenCalledTimes(1);
   });
@@ -878,7 +878,7 @@ describe("WorkspacePromptInput", () => {
       "Continue run prompt",
     ) as HTMLTextAreaElement;
     const fileInput = screen.getByTestId(
-      "workspace-prompt-file-input",
+      "workspace-attachment-input",
     ) as HTMLInputElement;
     const attachedFile = new File(["q3"], "stop-preserved.csv", {
       type: "text/csv",
@@ -926,7 +926,7 @@ describe("WorkspacePromptInput", () => {
     fireEvent.change(textarea, { target: { value: "Send with upload" } });
     expect(sendButton).not.toBeDisabled();
 
-    fireEvent.change(screen.getByTestId("workspace-prompt-file-input"), {
+    fireEvent.change(screen.getByTestId("workspace-attachment-input"), {
       target: { files: [attachedFile] },
     });
 
@@ -999,7 +999,7 @@ describe("WorkspacePromptInput", () => {
     );
 
     const fileInput = screen.getByTestId(
-      "workspace-prompt-file-input",
+      "workspace-attachment-input",
     ) as HTMLInputElement;
     const fileInputClick = jest.spyOn(fileInput, "click");
     const attachedFile = new File(["q3"], "q3.csv", { type: "text/csv" });
@@ -1009,6 +1009,11 @@ describe("WorkspacePromptInput", () => {
 
     expect(onAttach).toHaveBeenCalledTimes(1);
     expect(fileInputClick).toHaveBeenCalledTimes(1);
+    expect(fileInput).toHaveAttribute("type", "file");
+    expect(screen.getByTestId("workspace-attachment-label")).toHaveAttribute(
+      "for",
+      fileInput.id,
+    );
     expect(mockUploadWorkspaceRunAttachment).toHaveBeenCalledWith(
       {
         runId: TEST_AGENT_WORKSPACE_RUN.id,
@@ -1139,7 +1144,7 @@ describe("WorkspacePromptInput", () => {
     const attachedFile = new File(["uuid"], "uuid-scope.csv", {
       type: "text/csv",
     });
-    fireEvent.change(screen.getByTestId("workspace-prompt-file-input"), {
+    fireEvent.change(screen.getByTestId("workspace-attachment-input"), {
       target: { files: [attachedFile] },
     });
 
@@ -1248,7 +1253,7 @@ describe("WorkspacePromptInput", () => {
       "Continue run prompt",
     ) as HTMLTextAreaElement;
     const fileInput = screen.getByTestId(
-      "workspace-prompt-file-input",
+      "workspace-attachment-input",
     ) as HTMLInputElement;
     const attachedFile = new File(["q3"], "q3.csv", { type: "text/csv" });
 
@@ -1287,7 +1292,7 @@ describe("WorkspacePromptInput", () => {
       "Continue run prompt",
     ) as HTMLTextAreaElement;
     const fileInput = screen.getByTestId(
-      "workspace-prompt-file-input",
+      "workspace-attachment-input",
     ) as HTMLInputElement;
     const attachedFile = new File(["q3"], "q3.csv", { type: "text/csv" });
 
@@ -1322,7 +1327,7 @@ describe("WorkspacePromptInput", () => {
     );
 
     const fileInput = screen.getByTestId(
-      "workspace-prompt-file-input",
+      "workspace-attachment-input",
     ) as HTMLInputElement;
     const attachedFile = new File(["pdf"], "receipt.pdf", {
       type: "application/pdf",
@@ -1366,13 +1371,14 @@ describe("WorkspacePromptInput", () => {
 
     const attachButton = screen.getByRole("button", { name: /attach/i });
     const fileInput = screen.getByTestId(
-      "workspace-prompt-file-input",
+      "workspace-attachment-input",
     ) as HTMLInputElement;
     const attachedFile = new File(["q3"], "missing-run.csv", {
       type: "text/csv",
     });
 
-    expect(attachButton).toBeDisabled();
+    expect(attachButton).toHaveAttribute("aria-disabled", "true");
+    expect(fileInput).toBeDisabled();
     expect(attachButton).toHaveAttribute(
       "title",
       "Attachments are enabled after this session has a persisted workspace run.",
@@ -1401,13 +1407,14 @@ describe("WorkspacePromptInput", () => {
 
     const attachButton = screen.getByRole("button", { name: /attach/i });
     const fileInput = screen.getByTestId(
-      "workspace-prompt-file-input",
+      "workspace-attachment-input",
     ) as HTMLInputElement;
     const attachedFile = new File(["q3"], "explicit-run.csv", {
       type: "text/csv",
     });
 
-    expect(attachButton).not.toBeDisabled();
+    expect(attachButton).toHaveAttribute("aria-disabled", "false");
+    expect(fileInput).not.toBeDisabled();
 
     fireEvent.change(fileInput, { target: { files: [attachedFile] } });
 
@@ -1419,6 +1426,82 @@ describe("WorkspacePromptInput", () => {
       expect.objectContaining({ onSuccess: expect.any(Function) }),
     );
     expect(screen.getByText(/explicit-run.csv/)).toBeInTheDocument();
+  });
+
+  it("renders safe attachment filenames and never renders absolute server paths", () => {
+    mockUploadWorkspaceRunAttachment.mockImplementation((_payload, options) => {
+      options?.onSuccess?.({
+        id: "attachment-safe",
+        filename: "/var/langflow/uploads/../safe-report.txt",
+        mimeType: "text/plain",
+        sizeBytes: 4,
+        createdAt: "2026-01-03T12:00:00Z",
+        uri: "/var/langflow/uploads/safe-report.txt",
+      });
+      options?.onSettled?.();
+    });
+
+    render(
+      <WorkspacePromptInput
+        run={TEST_AGENT_WORKSPACE_RUN}
+        theme={workspaceDarkTheme}
+      />,
+    );
+
+    fireEvent.change(screen.getByTestId("workspace-attachment-input"), {
+      target: {
+        files: [
+          new File(["safe"], "../safe-report.txt", { type: "text/plain" }),
+        ],
+      },
+    });
+
+    expect(screen.getByText(/safe-report.txt/)).toBeInTheDocument();
+    expect(screen.queryByText(/var\/langflow/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/\.\./)).not.toBeInTheDocument();
+  });
+
+  it("shows a retryable upload error without duplicating the chip", () => {
+    mockUploadWorkspaceRunAttachment.mockImplementationOnce(
+      (_payload, options) => {
+        options?.onError?.(new Error("Upload failed on backend /tmp/private"));
+        options?.onSettled?.();
+      },
+    );
+
+    render(
+      <WorkspacePromptInput
+        run={TEST_AGENT_WORKSPACE_RUN}
+        theme={workspaceDarkTheme}
+      />,
+    );
+
+    const failedFile = new File(["retry"], "retry.txt", { type: "text/plain" });
+    fireEvent.change(screen.getByTestId("workspace-attachment-input"), {
+      target: { files: [failedFile] },
+    });
+
+    expect(screen.getByRole("alert")).toHaveTextContent("Upload failed");
+    expect(screen.getAllByTestId("workspace-attachment-chip")).toHaveLength(1);
+
+    mockUploadWorkspaceRunAttachment.mockImplementationOnce(
+      (_payload, options) => {
+        options?.onSuccess?.({
+          id: "attachment-retry",
+          filename: "retry.txt",
+          mimeType: "text/plain",
+          sizeBytes: 5,
+          createdAt: "2026-01-03T12:00:00Z",
+        });
+        options?.onSettled?.();
+      },
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /^retry$/i }));
+
+    expect(mockUploadWorkspaceRunAttachment).toHaveBeenCalledTimes(2);
+    expect(screen.getAllByTestId("workspace-attachment-chip")).toHaveLength(1);
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
   it("preserves prompt and pending files when submit returns false or throws", async () => {
@@ -1439,7 +1522,7 @@ describe("WorkspacePromptInput", () => {
       "Continue run prompt",
     ) as HTMLTextAreaElement;
     const fileInput = screen.getByTestId(
-      "workspace-prompt-file-input",
+      "workspace-attachment-input",
     ) as HTMLInputElement;
     const attachedFile = new File(["q3"], "retry.csv", {
       type: "text/csv",

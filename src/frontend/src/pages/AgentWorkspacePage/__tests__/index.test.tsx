@@ -626,7 +626,7 @@ const bindDefaultSessionToWorkspaceRun = async () => {
 
 const uploadComposerFile = async (fileName = "workspace-evidence.csv") => {
   const file = new File(["evidence"], fileName, { type: "text/csv" });
-  fireEvent.change(screen.getByTestId("workspace-prompt-file-input"), {
+  fireEvent.change(screen.getByTestId("workspace-attachment-input"), {
     target: { files: [file] },
   });
   await screen.findByText(new RegExp(fileName));
@@ -8090,7 +8090,7 @@ describe("AgentWorkspacePage", () => {
     const followUpFile = new File(["evidence"], "follow-up.csv", {
       type: "text/csv",
     });
-    fireEvent.change(screen.getByTestId("workspace-prompt-file-input"), {
+    fireEvent.change(screen.getByTestId("workspace-attachment-input"), {
       target: { files: [followUpFile] },
     });
     await screen.findByText(/follow-up.csv/);

@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 import hashlib
+import re
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
 
 if TYPE_CHECKING:
@@ -28,6 +28,17 @@ class WorkspaceAttachmentStorageResult:
     metadata: dict[str, str] = field(default_factory=dict)
 
 
+_UNSAFE_FILENAME_CHARS = re.compile(r"[\x00-\x1f\x7f]")
+
+
+def sanitize_workspace_attachment_filename(filename: str | None, content: bytes) -> str:
+    """Return a display/storage-safe basename for workspace attachment uploads."""
+    fallback = hashlib.sha256(content).hexdigest()
+    candidate = (filename or fallback).replace("\\", "/").split("/")[-1]
+    safe_filename = _UNSAFE_FILENAME_CHARS.sub("", candidate).strip().strip(".")
+    return safe_filename or fallback
+
+
 class WorkspaceAttachmentStorageAdapter:
     """Minimal adapter around Langflow storage for workspace run attachments."""
 
@@ -43,7 +54,7 @@ class WorkspaceAttachmentStorageAdapter:
         content: bytes,
     ) -> WorkspaceAttachmentStorageResult:
         """Store attachment bytes and return a stable storage URI plus metadata."""
-        safe_filename = Path(filename or hashlib.sha256(content).hexdigest()).name
+        safe_filename = sanitize_workspace_attachment_filename(filename, content)
         timestamp = datetime.now(tz=timezone.utc).astimezone().strftime("%Y-%m-%d_%H-%M-%S")
         stored_name = f"workspace-run-{run_id}-{timestamp}_{safe_filename}"
         flow_id_str = str(flow_id)

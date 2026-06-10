@@ -5,6 +5,7 @@ import {
   type KeyboardEvent,
   type SetStateAction,
   useEffect,
+  useId,
   useMemo,
   useRef,
   useState,
@@ -20,8 +21,9 @@ export type WorkspacePromptFileChip = {
   name: string;
   size?: number;
   type?: string;
-  status: "pending" | "uploaded";
+  status: "pending" | "uploading" | "uploaded" | "failed";
   file?: File;
+  error?: string;
 };
 
 export type WorkspacePromptSubmitPayload = {
@@ -117,6 +119,7 @@ export function WorkspacePromptInput({
   setSelectedAgentName: setControlledSelectedAgentName,
 }: WorkspacePromptInputProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const generatedFileInputId = useId();
   const {
     mutate: uploadWorkspaceRunAttachment,
     isPending: isAttachmentMutationPending = false,
@@ -176,6 +179,7 @@ export function WorkspacePromptInput({
   const { data: evidenceScopesData, isLoading: isLoadingEvidenceScopes } =
     useGetWorkspaceEvidenceScopes({ flowId, tenantId });
   const resolvedRunId = runIdProp ?? run?.id;
+  const fileInputId = `workspace-attachment-input-${generatedFileInputId.replace(/:/g, "")}`;
   const trimmedPrompt = prompt.trim();
   const isPromptEmpty = trimmedPrompt.length === 0;
   const hasPersistedRunId = Boolean(run?.id);
@@ -270,7 +274,11 @@ export function WorkspacePromptInput({
       : undefined;
     const payload: WorkspacePromptSubmitPayload = {
       text: prompt,
-      files: pendingFiles.map((file) => file.id),
+      files: pendingFiles
+        .filter(
+          (file) => file.status === "uploaded" || file.status === "pending",
+        )
+        .map((file) => file.id),
       // Follow-up workspace messages preserve the selected composer context in
       // the backend message payload.
       ...(evidenceScopeId ? { evidenceScopeId } : {}),
@@ -308,16 +316,116 @@ export function WorkspacePromptInput({
     handleSubmit();
   };
 
+  const sanitizeAttachmentFilename = (filename: string | undefined) => {
+    const safeFilename = (filename ?? "")
+      .split(/[\\/]/)
+      .pop()
+      ?.replace(/[\u0000-\u001f\u007f]/g, "")
+      .trim();
+
+    return safeFilename || "attachment";
+  };
+
+  const getSafeUploadError = (error: unknown) => {
+    if (error instanceof Error && error.message.trim()) {
+      return error.message
+        .replace(/[\r\n]+/g, " ")
+        .replace(/(?:[A-Za-z]:)?[\\/][^\s]+/g, "[path]")
+        .slice(0, 180);
+    }
+
+    return "Upload failed. Please try again.";
+  };
+
+  const uploadAttachmentFile = (
+    file: File,
+    chipId: string,
+    currentRunId: string,
+  ) => {
+    const evidenceScopeId = isUuidEvidenceScopeId(selectedEvidenceScopeId)
+      ? selectedEvidenceScopeId
+      : undefined;
+
+    setUploadInFlightCount((currentCount) => currentCount + 1);
+    setPendingFiles((currentFiles) => {
+      const pendingChip = {
+        id: chipId,
+        name: sanitizeAttachmentFilename(file.name),
+        size: file.size,
+        type: file.type,
+        status: "uploading" as const,
+        file,
+      };
+      const existingChipIndex = currentFiles.findIndex(
+        (currentFile) => currentFile.id === chipId,
+      );
+
+      if (existingChipIndex === -1) {
+        return [...currentFiles, pendingChip];
+      }
+
+      return currentFiles.map((currentFile) =>
+        currentFile.id === chipId ? pendingChip : currentFile,
+      );
+    });
+
+    uploadWorkspaceRunAttachment(
+      {
+        runId: currentRunId,
+        file,
+        purpose,
+        ...(evidenceScopeId ? { evidenceScopeId } : {}),
+      },
+      {
+        onSuccess: (attachment) => {
+          setPendingFiles((currentFiles) =>
+            currentFiles.map((currentFile) =>
+              currentFile.id === chipId
+                ? {
+                    id: attachment.id,
+                    name: sanitizeAttachmentFilename(
+                      attachment.filename || file.name || attachment.id,
+                    ),
+                    size: attachment.sizeBytes,
+                    type: attachment.mimeType ?? file.type,
+                    status: "uploaded" as const,
+                  }
+                : currentFile,
+            ),
+          );
+        },
+        onError: (error) => {
+          setPendingFiles((currentFiles) =>
+            currentFiles.map((currentFile) =>
+              currentFile.id === chipId
+                ? {
+                    ...currentFile,
+                    name: sanitizeAttachmentFilename(file.name),
+                    size: file.size,
+                    type: file.type,
+                    status: "failed" as const,
+                    file,
+                    error: getSafeUploadError(error),
+                  }
+                : currentFile,
+            ),
+          );
+        },
+        onSettled: () => {
+          setUploadInFlightCount((currentCount) =>
+            Math.max(0, currentCount - 1),
+          );
+        },
+      },
+    );
+  };
+
   const handleAttachClick = () => {
     if (!resolvedRunId) {
       return;
     }
 
-    if (onAttach) {
-      onAttach();
-    }
-
-    fileInputRef.current?.click();
+    onAttach?.();
   };
 
   const handleFileInputChange = (event: ChangeEvent<HTMLInputElement>) => {
@@ -329,41 +437,11 @@ export function WorkspacePromptInput({
       return;
     }
 
-    setUploadInFlightCount(
-      (currentCount) => currentCount + selectedFiles.length,
-    );
-
     for (const file of selectedFiles) {
-      const evidenceScopeId = isUuidEvidenceScopeId(selectedEvidenceScopeId)
-        ? selectedEvidenceScopeId
-        : undefined;
-
-      uploadWorkspaceRunAttachment(
-        {
-          runId: currentRunId,
-          file,
-          purpose,
-          ...(evidenceScopeId ? { evidenceScopeId } : {}),
-        },
-        {
-          onSuccess: (attachment) => {
-            setPendingFiles((currentFiles) => [
-              ...currentFiles,
-              {
-                id: attachment.id,
-                name: attachment.filename || file.name || attachment.id,
-                size: attachment.sizeBytes,
-                type: attachment.mimeType ?? file.type,
-                status: "uploaded" as const,
-              },
-            ]);
-          },
-          onSettled: () => {
-            setUploadInFlightCount((currentCount) =>
-              Math.max(0, currentCount - 1),
-            );
-          },
-        },
+      uploadAttachmentFile(
+        file,
+        `pending-${globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${file.name}`}`,
+        currentRunId,
       );
     }
 
@@ -374,6 +452,14 @@ export function WorkspacePromptInput({
     setPendingFiles((currentFiles) =>
       currentFiles.filter((file) => file.id !== fileId),
     );
+  };
+
+  const handleRetryPendingFile = (fileChip: WorkspacePromptFileChip) => {
+    if (!resolvedRunId || !fileChip.file) {
+      return;
+    }
+
+    uploadAttachmentFile(fileChip.file, fileChip.id, resolvedRunId);
   };
 
   const handleSelectEvidenceScopeClick = () => {
@@ -445,29 +531,57 @@ export function WorkspacePromptInput({
             <div className="flex min-w-0 flex-1 gap-2 overflow-x-auto pb-1">
               <input
                 ref={fileInputRef}
-                className="hidden"
-                data-testid="workspace-prompt-file-input"
+                aria-describedby={
+                  !resolvedRunId ? "workspace-attach-help" : undefined
+                }
+                className="sr-only"
+                data-testid="workspace-attachment-input"
+                disabled={isAttachDisabled}
+                id={fileInputId}
                 multiple
                 type="file"
                 onChange={handleFileInputChange}
               />
-              <button
+              <label
+                aria-disabled={isAttachDisabled}
                 className="rounded-[8px] border px-3 py-1.5 text-[12px] disabled:cursor-not-allowed disabled:opacity-60"
+                data-testid="workspace-attachment-label"
+                htmlFor={fileInputId}
+                role="button"
                 style={{
                   borderColor: theme.panelBorder,
                   backgroundColor: theme.surfaceMuted,
                   color: theme.textSecondary,
+                  cursor: isAttachDisabled ? "not-allowed" : "pointer",
+                  opacity: isAttachDisabled ? 0.6 : 1,
                 }}
-                aria-describedby={
-                  !resolvedRunId ? "workspace-attach-help" : undefined
-                }
-                disabled={isAttachDisabled}
+                tabIndex={isAttachDisabled ? -1 : 0}
                 title={attachButtonTitle}
-                type="button"
-                onClick={handleAttachClick}
+                onClick={(event) => {
+                  event.preventDefault();
+                  if (isAttachDisabled) {
+                    return;
+                  }
+
+                  handleAttachClick();
+                  fileInputRef.current?.click();
+                }}
+                onKeyDown={(event) => {
+                  if (event.key !== "Enter" && event.key !== " ") {
+                    return;
+                  }
+
+                  event.preventDefault();
+                  if (isAttachDisabled) {
+                    return;
+                  }
+
+                  handleAttachClick();
+                  fileInputRef.current?.click();
+                }}
               >
                 📎 Attach
-              </button>
+              </label>
               {!resolvedRunId ? (
                 <span id="workspace-attach-help" className="sr-only">
                   {attachUnavailableTitle}
@@ -582,20 +696,39 @@ export function WorkspacePromptInput({
                 ) : null}
               </div>
               {pendingFiles.map((file) => (
-                <button
+                <span
                   key={file.id}
-                  aria-label={`Remove ${file.name}`}
-                  className="rounded-[8px] border px-2 py-1 text-[12px]"
+                  className="inline-flex items-center gap-1 rounded-[8px] border px-2 py-1 text-[12px]"
+                  data-testid="workspace-attachment-chip"
                   style={{
                     borderColor: theme.panelBorder,
                     backgroundColor: theme.surfaceMuted,
                     color: theme.textSecondary,
                   }}
-                  type="button"
-                  onClick={() => handleRemovePendingFile(file.id)}
                 >
-                  📄 {file.name} ×
-                </button>
+                  <button
+                    aria-label={`Remove ${file.name}`}
+                    className="text-left"
+                    type="button"
+                    onClick={() => handleRemovePendingFile(file.id)}
+                  >
+                    📄 {file.name} {file.status === "uploading" ? "…" : "×"}
+                  </button>
+                  {file.status === "failed" ? (
+                    <>
+                      <span role="alert" style={{ color: theme.error }}>
+                        {file.error ?? "Upload failed. Please try again."}
+                      </span>
+                      <button
+                        className="underline"
+                        type="button"
+                        onClick={() => handleRetryPendingFile(file)}
+                      >
+                        Retry
+                      </button>
+                    </>
+                  ) : null}
+                </span>
               ))}
             </div>
             <div className="flex shrink-0 items-center gap-3">
