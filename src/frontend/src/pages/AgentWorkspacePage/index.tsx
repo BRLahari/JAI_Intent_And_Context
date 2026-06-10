@@ -81,7 +81,10 @@ import {
 } from "./hooks/useResizablePanel";
 import { useWorkspacePromptComposer } from "./hooks/useWorkspacePromptComposer";
 import { useWorkspaceRunEventsStream } from "./hooks/useWorkspaceRunEventsStream";
-import { reduceWorkspaceConversationStreamEvent } from "./hooks/workspaceConversationStreamReducer";
+import {
+  reconcileClientOnlyUserPromptMessages,
+  reduceWorkspaceConversationStreamEvent,
+} from "./hooks/workspaceConversationStreamReducer";
 import {
   applyWorkspaceRunEventReduction,
   reduceWorkspaceRunEvent,
@@ -99,7 +102,6 @@ import type {
   InspectorSectionMap,
   InspectorSessionState,
   KeyValueItem,
-  NormalizedOps,
   NormalizedTraceDetail,
   NormalizedTraceRawEvent,
   NormalizedTraceSummary,
@@ -2314,10 +2316,44 @@ export default function AgentWorkspacePage() {
   const normalizedOpsSectionData = workspaceRunOps
     ? normalizeOpsSection(workspaceRunOps)
     : undefined;
+  const reconciledWorkspaceRunMessages = useMemo(
+    () =>
+      workspaceRunMessages
+        ? reconcileClientOnlyUserPromptMessages(workspaceRunMessages, {
+            runId: selectedRunId,
+          })
+        : workspaceRunMessages,
+    [selectedRunId, workspaceRunMessages],
+  );
+
+  useEffect(() => {
+    if (
+      !selectedRunId ||
+      !workspaceRunMessages ||
+      reconciledWorkspaceRunMessages === workspaceRunMessages
+    ) {
+      return;
+    }
+
+    queryClient.setQueriesData<WorkspaceRunMessageListResponse>(
+      { queryKey: ["useGetWorkspaceRunMessages", selectedRunId] },
+      (currentMessages) =>
+        currentMessages
+          ? reconcileClientOnlyUserPromptMessages(currentMessages, {
+              runId: selectedRunId,
+            })
+          : currentMessages,
+    );
+  }, [
+    queryClient,
+    reconciledWorkspaceRunMessages,
+    selectedRunId,
+    workspaceRunMessages,
+  ]);
 
   const mainPanelData = {
     messages: {
-      data: workspaceRunMessages?.items ?? [],
+      data: reconciledWorkspaceRunMessages?.items ?? [],
       loading: !!selectedRunId && isWorkspaceRunMessagesLoading,
       error: isRequestCancellationError(workspaceRunMessagesError)
         ? null

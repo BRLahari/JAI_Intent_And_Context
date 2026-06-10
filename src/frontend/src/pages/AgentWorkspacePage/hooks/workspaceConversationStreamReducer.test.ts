@@ -4,6 +4,7 @@ import type {
 } from "@/controllers/API/queries/workspace";
 import {
   isSameUserPromptIdentity,
+  reconcileClientOnlyUserPromptMessages,
   reduceWorkspaceConversationStreamEvent,
 } from "./workspaceConversationStreamReducer";
 
@@ -277,6 +278,64 @@ describe("workspaceConversationStreamReducer", () => {
     expect(reduction.messages?.items).toHaveLength(1);
     expect(reduction.messages?.items[0]).toEqual(serverPrompt);
     expect(reduction.messages?.items[0]).not.toHaveProperty("clientOnly");
+  });
+
+  it("replaces fetched client-only optimistic prompts with matching persisted server prompts", () => {
+    const optimisticPrompt = buildMessage({
+      id: "client-user-message-1",
+      actor: "user",
+      sender: "You",
+      senderName: "You",
+      text: "Run   the\nreport",
+      timestamp: "2026-01-03T12:03:59Z",
+      clientOnly: true,
+      files: ["optimistic-file"],
+      contentBlocks: [{ type: "optimistic" }],
+      sessionMetadata: {
+        runId: "run-1",
+        clientCorrelationId: "client-prompt-1",
+      },
+    });
+    const serverPrompt = buildMessage({
+      id: "server-user-message-1",
+      actor: "human",
+      sender: "Human",
+      senderName: "Human",
+      text: "  Run the report  ",
+      timestamp: "2026-01-03T12:04:01Z",
+      files: ["server-file"],
+      contentBlocks: [{ type: "server" }],
+      sessionMetadata: {
+        runId: "run-1",
+        clientCorrelationId: "client-prompt-1",
+        persisted: true,
+      },
+    });
+    const assistantMessage = buildMessage({
+      id: "assistant-message-1",
+      text: "Done",
+    });
+
+    const reconciledMessages = reconcileClientOnlyUserPromptMessages(
+      buildMessageList([optimisticPrompt, serverPrompt, assistantMessage]),
+      { runId: "run-1" },
+    );
+
+    expect(reconciledMessages.items).toEqual([serverPrompt, assistantMessage]);
+    expect(reconciledMessages.items[0]).toMatchObject({
+      id: "server-user-message-1",
+      timestamp: "2026-01-03T12:04:01Z",
+      sender: "Human",
+      senderName: "Human",
+      files: ["server-file"],
+      contentBlocks: [{ type: "server" }],
+      sessionMetadata: {
+        runId: "run-1",
+        clientCorrelationId: "client-prompt-1",
+        persisted: true,
+      },
+    });
+    expect(reconciledMessages.items[0]).not.toHaveProperty("clientOnly");
   });
 
   it("keeps client-only optimistic prompts when prompt identity metadata conflicts", () => {
