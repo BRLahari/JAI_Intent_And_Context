@@ -84,6 +84,8 @@ Notification display counts in run detail and TopBar summaries are `notification
 | `GET` | `/api/v1/workspace/runs/{run_id}/stream` | Stream sanitized SSE envelopes for an accessible run. |
 | `GET` | `/api/v1/workspace/runs/{run_id}/events/stream` | Alias for the sanitized SSE stream for an accessible run. |
 
+`GET /api/v1/workspace/evidence-scopes` returns `items[]` with `id`, `scope`, `tenantId`, `runCount`, `disabled`, and `disabledReason`. The authoritative field for selecting an evidence scope is the persisted `WorkspaceEvidenceScope.id` UUID. Run-derived scopes that do not have a persisted UUID remain visible for context but are returned with `id: null`, `disabled: true`, and a `disabledReason`; clients must not send the textual `scope` value as `evidenceScopeId`. Shared run creation must still omit `evidenceScopeId`; only run message endpoints such as `/runs/{run_id}/messages/stream` may receive a validated UUID evidence scope id.
+
 ## Run TopBar summary
 
 `GET /api/v1/workspace/runs/{run_id}/topbar` is the current backend contract for the Agent Workspace bell count. There is intentionally no separate `notifications-summary`, `notification-summary`, or unread-notifications endpoint for the always-visible TopBar. Clients that need notification counts for that TopBar bell must read the embedded `notificationSummary.warningCount`, `notificationSummary.errorCount`, and `notificationSummary.attentionCount` fields from the TopBar response. A standalone notifications summary API is optional and should be added only if a dedicated bell list or drawer needs its own data contract.

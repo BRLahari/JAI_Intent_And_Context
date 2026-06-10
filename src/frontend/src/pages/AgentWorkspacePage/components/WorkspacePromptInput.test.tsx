@@ -137,6 +137,92 @@ describe("WorkspacePromptInput", () => {
     ).not.toBeInTheDocument();
   });
 
+  it("disables evidence scope options that do not have a backend UUID id", async () => {
+    const onSubmitPrompt = jest.fn().mockResolvedValue(true);
+    mockUseGetWorkspaceEvidenceScopes.mockReturnValue({
+      data: {
+        items: [
+          {
+            scope: "run-only",
+            label: "run-only",
+            tenantId: "tenant-1",
+            runCount: 2,
+          },
+        ],
+      },
+      error: null,
+      isError: false,
+      isLoading: false,
+      refetch: jest.fn(),
+    });
+
+    renderPromptInput({ onSubmitPrompt });
+    fireEvent.click(screen.getByRole("button", { name: /⊞/ }));
+    const option = await screen.findByRole("option", {
+      name: /run-only This evidence scope cannot be selected because the server did not return a UUID id\. 2 runs/,
+    });
+
+    expect(option).toBeDisabled();
+    expect(option).toHaveAttribute("aria-disabled", "true");
+    fireEvent.click(option);
+    expect(
+      screen.getByRole("button", { name: "⊞ Select scope" }),
+    ).toBeInTheDocument();
+
+    fireEvent.change(
+      screen.getByRole("textbox", { name: "Continue run prompt" }),
+      { target: { value: "Do not send run-only scope" } },
+    );
+    fireEvent.click(screen.getByTestId("workspace-prompt-send"));
+
+    await waitFor(() => {
+      expect(onSubmitPrompt).toHaveBeenCalledWith({
+        text: "Do not send run-only scope",
+        files: [],
+        agentName: "api_detail_agent",
+      });
+    });
+  });
+
+  it("clicking a selectable evidence scope updates the controlled selected id", async () => {
+    const setSelectedEvidenceScopeId = jest.fn();
+    const setSelectedEvidenceScopeLabel = jest.fn();
+    mockUseGetWorkspaceEvidenceScopes.mockReturnValue({
+      data: {
+        items: [
+          {
+            id: USER_SCOPE_ID,
+            scope: "user",
+            label: "User scope",
+            runCount: 1,
+          },
+        ],
+      },
+      error: null,
+      isError: false,
+      isLoading: false,
+      refetch: jest.fn(),
+    });
+
+    renderPromptInput({
+      selectedEvidenceScopeId: "",
+      setSelectedEvidenceScopeId: setSelectedEvidenceScopeId as Dispatch<
+        SetStateAction<string>
+      >,
+      selectedEvidenceScopeLabel: "Select scope",
+      setSelectedEvidenceScopeLabel: setSelectedEvidenceScopeLabel as Dispatch<
+        SetStateAction<string>
+      >,
+    });
+    fireEvent.click(screen.getByRole("button", { name: /⊞/ }));
+    fireEvent.click(
+      await screen.findByRole("option", { name: "User scope 1 runs" }),
+    );
+
+    expect(setSelectedEvidenceScopeId).toHaveBeenCalledWith(USER_SCOPE_ID);
+    expect(setSelectedEvidenceScopeLabel).toHaveBeenCalledWith("User scope");
+  });
+
   it("does not select disabled evidence scope options and shows the disabled reason", async () => {
     mockUseGetWorkspaceEvidenceScopes.mockReturnValue({
       data: {

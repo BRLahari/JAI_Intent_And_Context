@@ -28,6 +28,8 @@ from langflow.services.database.models.workspace import (
 from langflow.services.workspace.schemas import (
     WorkspaceApprovalRequestListResponse,
     WorkspaceApprovalRequestRead,
+    WorkspaceEvidenceScopeListResponse,
+    WorkspaceEvidenceScopeRead,
     WorkspaceRunDetail,
     WorkspaceRunListResponse,
     WorkspaceRunMessageCreate,
@@ -1234,6 +1236,57 @@ def test_workspace_run_read_handlers_route_to_service(
     assert events_kwargs["cursor"] == "abc"
     assert called[-1][1][2] == flow_id
     assert called[-1][1][3] == "tenant-1"
+
+
+def test_list_workspace_evidence_scopes_response_includes_persisted_uuid_id(
+    workspace_client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    persisted_scope_id = uuid4()
+
+    async def fake_list_evidence_scopes(*args):
+        return WorkspaceEvidenceScopeListResponse(
+            items=[
+                WorkspaceEvidenceScopeRead(
+                    id=persisted_scope_id,
+                    scope="finance_curated",
+                    tenant_id="tenant-1",
+                    run_count=2,
+                ),
+                WorkspaceEvidenceScopeRead(
+                    scope="run-only-scope",
+                    tenant_id="tenant-1",
+                    run_count=1,
+                    disabled=True,
+                    disabled_reason="This evidence scope cannot be selected because it has no persisted UUID id.",
+                ),
+            ]
+        )
+
+    monkeypatch.setattr(WorkspaceRunService, "list_evidence_scopes", fake_list_evidence_scopes)
+
+    response = workspace_client.get(f"/workspace/evidence-scopes?flow_id={uuid4()}&tenant_id=tenant-1")
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "items": [
+            {
+                "id": str(persisted_scope_id),
+                "scope": "finance_curated",
+                "tenantId": "tenant-1",
+                "runCount": 2,
+                "disabled": False,
+                "disabledReason": None,
+            },
+            {
+                "id": None,
+                "scope": "run-only-scope",
+                "tenantId": "tenant-1",
+                "runCount": 1,
+                "disabled": True,
+                "disabledReason": "This evidence scope cannot be selected because it has no persisted UUID id.",
+            },
+        ]
+    }
 
 
 def test_list_workspace_run_events_rejects_invalid_limit(workspace_client: TestClient) -> None:

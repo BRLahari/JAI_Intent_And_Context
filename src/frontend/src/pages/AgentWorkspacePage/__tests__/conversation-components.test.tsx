@@ -1059,7 +1059,12 @@ describe("WorkspacePromptInput", () => {
       data: {
         items: [
           { scope: "finance_curated", tenantId: "tenant-1", runCount: 2 },
-          { scope: "legal_review", tenantId: "tenant-1", runCount: 1 },
+          {
+            id: WORKSPACE_UUID_SCOPE_ID,
+            scope: "legal_review",
+            tenantId: "tenant-1",
+            runCount: 1,
+          },
         ],
       },
       isLoading: false,
@@ -1099,10 +1104,8 @@ describe("WorkspacePromptInput", () => {
     expect(onSubmitPrompt).toHaveBeenCalledWith(
       expect.objectContaining({
         text: "Use legal docs",
+        evidenceScopeId: WORKSPACE_UUID_SCOPE_ID,
       }),
-    );
-    expect(onSubmitPrompt.mock.calls[0][0]).not.toHaveProperty(
-      "evidenceScopeId",
     );
   });
 
@@ -1112,7 +1115,12 @@ describe("WorkspacePromptInput", () => {
       data: {
         items: [
           { scope: "finance_curated", tenantId: "tenant-1", runCount: 2 },
-          { scope: WORKSPACE_UUID_SCOPE_ID, tenantId: "tenant-1", runCount: 1 },
+          {
+            id: WORKSPACE_UUID_SCOPE_ID,
+            scope: WORKSPACE_UUID_SCOPE_ID,
+            tenantId: "tenant-1",
+            runCount: 1,
+          },
         ],
       },
       isLoading: false,
@@ -1151,7 +1159,12 @@ describe("WorkspacePromptInput", () => {
       data: {
         items: [
           { scope: "finance_curated", tenantId: "tenant-1", runCount: 2 },
-          { scope: WORKSPACE_UUID_SCOPE_ID, tenantId: "tenant-1", runCount: 1 },
+          {
+            id: WORKSPACE_UUID_SCOPE_ID,
+            scope: WORKSPACE_UUID_SCOPE_ID,
+            tenantId: "tenant-1",
+            runCount: 1,
+          },
         ],
       },
       isLoading: false,
@@ -1263,7 +1276,12 @@ describe("WorkspacePromptInput", () => {
       data: {
         items: [
           { scope: "finance_curated", tenantId: "tenant-1", runCount: 2 },
-          { scope: "legal_review", tenantId: "tenant-1", runCount: 1 },
+          {
+            id: WORKSPACE_UUID_SCOPE_ID,
+            scope: "legal_review",
+            tenantId: "tenant-1",
+            runCount: 1,
+          },
         ],
       },
       isLoading: false,
@@ -1301,6 +1319,7 @@ describe("WorkspacePromptInput", () => {
       expect(onSubmitPrompt).toHaveBeenCalledWith({
         text: "Check Q3 deltas",
         files: ["uploaded-q3.csv"],
+        evidenceScopeId: WORKSPACE_UUID_SCOPE_ID,
         agentName: "ops_agent",
       });
     });

@@ -2424,6 +2424,7 @@ class WorkspaceRunService:
         effective_tenant_id = tenant_id if tenant_id is not None else server_tenant_id
 
         scope_counts: dict[tuple[str, str | None], int] = {}
+        persisted_scope_ids: dict[tuple[str, str | None], UUID] = {}
         persisted_stmt = select(WorkspaceEvidenceScope).join(Flow, WorkspaceEvidenceScope.flow_id == Flow.id)
         if flow_id is not None:
             persisted_stmt = persisted_stmt.where(WorkspaceEvidenceScope.flow_id == flow_id)
@@ -2437,7 +2438,9 @@ class WorkspaceRunService:
         persisted_scopes = (await session.exec(persisted_stmt.order_by(WorkspaceEvidenceScope.scope))).all()
         for scope in persisted_scopes:
             if scope.scope:
-                scope_counts.setdefault((scope.scope, scope.tenant_id), 0)
+                key = (scope.scope, scope.tenant_id)
+                scope_counts.setdefault(key, 0)
+                persisted_scope_ids.setdefault(key, scope.id)
 
         run_stmt = select(WorkspaceRun.scope, WorkspaceRun.tenant_id, func.count(WorkspaceRun.id)).join(
             Flow, WorkspaceRun.flow_id == Flow.id
@@ -2457,7 +2460,18 @@ class WorkspaceRunService:
 
         return WorkspaceEvidenceScopeListResponse(
             items=[
-                WorkspaceEvidenceScopeRead(scope=scope, tenant_id=row_tenant_id, run_count=count)
+                WorkspaceEvidenceScopeRead(
+                    scope=scope,
+                    id=persisted_scope_ids.get((scope, row_tenant_id)),
+                    tenant_id=row_tenant_id,
+                    run_count=count,
+                    disabled=(scope, row_tenant_id) not in persisted_scope_ids,
+                    disabled_reason=(
+                        None
+                        if (scope, row_tenant_id) in persisted_scope_ids
+                        else "This evidence scope cannot be selected because it has no persisted UUID id."
+                    ),
+                )
                 for (scope, row_tenant_id), count in sorted(scope_counts.items())
             ]
         )

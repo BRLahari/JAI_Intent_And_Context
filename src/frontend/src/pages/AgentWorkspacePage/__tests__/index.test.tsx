@@ -658,6 +658,7 @@ const setupPersistedWorkspaceSession = async (
       items: [
         { scope: "finance_curated", tenantId: null, runCount: 2 },
         {
+          id: "123e4567-e89b-12d3-a456-426614174000",
           scope: "123e4567-e89b-12d3-a456-426614174000",
           tenantId: null,
           runCount: 1,
@@ -8135,8 +8136,18 @@ describe("AgentWorkspacePage", () => {
     mockUseGetWorkspaceEvidenceScopes.mockReturnValue({
       data: {
         items: [
-          { scope: "finance_curated", tenantId: null, runCount: 2 },
-          { scope: "legal_review", tenantId: null, runCount: 1 },
+          {
+            id: "123e4567-e89b-12d3-a456-426614174000",
+            scope: "finance_curated",
+            tenantId: null,
+            runCount: 2,
+          },
+          {
+            id: "223e4567-e89b-12d3-a456-426614174000",
+            scope: "legal_review",
+            tenantId: null,
+            runCount: 1,
+          },
         ],
       },
       isLoading: false,
@@ -8196,8 +8207,7 @@ describe("AgentWorkspacePage", () => {
     });
     await screen.findByText(/follow-up.csv/);
 
-    fireEvent.click(screen.getByRole("button", { name: /finance_curated/i }));
-    fireEvent.click(screen.getByRole("option", { name: /legal_review/i }));
+    await selectEvidenceScope("legal_review");
 
     fireEvent.change(
       screen.getByRole("textbox", { name: "Continue run prompt" }),

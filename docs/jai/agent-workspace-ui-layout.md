@@ -1905,6 +1905,7 @@ This pass did not add UI features. It revalidated the existing Agent Workspace f
 - TraceConsole tab, collapsed state, and height remain independent page state and are not coupled to Inspector tab/width state.
 - Export actions use the run export endpoint for JSON/Markdown; memory export uses a separate sanitized JSON endpoint and must not infer redacted values.
 - Attachment display uses sanitized basenames and safe metadata only; upload payloads include the selected valid evidence scope id when available.
+- Evidence Scope selection treats the backend `id` UUID from `GET /api/v1/workspace/evidence-scopes` as the only sendable authority. Options without a UUID `id` remain visible but disabled with a reason, and prompt payloads omit `evidenceScopeId` unless the selected option came from the endpoint and passed UUID validation. First-prompt shared run creation still omits `evidenceScopeId`; the selected UUID is sent only in the subsequent `/messages/stream` request.
 - Scope Lock remains a persisted-run-only patch action and local shells keep the action disabled to avoid unhandled 403s.
 - Sidebar search and status filter are server-backed for shared sessions and reset pagination; local fallback filtering applies the same predicates.
 - Narrow 1024×768 layouts rely on flex `min-h-0`/`min-w-0`, capped inspector/sidebar widths, and resizable TraceConsole bounds rather than viewport-height calc hacks.
