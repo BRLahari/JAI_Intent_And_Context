@@ -1206,6 +1206,50 @@ describe("shared workspace hooks", () => {
     }
   });
 
+  it("omits evidenceScopeId from workspace run message stream payloads when the scope is not UUID-backed", async () => {
+    const originalFetch = globalThis.fetch;
+    const originalTextDecoder = globalThis.TextDecoder;
+    globalThis.TextDecoder = TextDecoder as typeof globalThis.TextDecoder;
+    const fetchMock = jest.fn().mockResolvedValue({
+      ok: true,
+      body: {
+        getReader: () => ({
+          read: jest.fn().mockResolvedValue({ done: true }),
+          releaseLock: jest.fn(),
+        }),
+      },
+    } as unknown as Response);
+    globalThis.fetch = fetchMock;
+
+    try {
+      await postWorkspaceRunMessageStream({
+        runId: "run-1",
+        text: "Stream follow up",
+        files: ["attachment-1"],
+        evidenceScopeId: "finance_curated",
+        agentName: "legal_agent",
+      });
+
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/v1/workspace/runs/run-1/messages/stream",
+        expect.objectContaining({
+          method: "POST",
+          body: JSON.stringify({
+            text: "Stream follow up",
+            files: ["attachment-1"],
+            agentName: "legal_agent",
+          }),
+        }),
+      );
+      expect(JSON.parse(fetchMock.mock.calls[0][1].body)).not.toHaveProperty(
+        "evidenceScopeId",
+      );
+    } finally {
+      globalThis.fetch = originalFetch;
+      globalThis.TextDecoder = originalTextDecoder;
+    }
+  });
+
   it("omits agent name from workspace run messages when no agent is selected", async () => {
     mockApiPost.mockResolvedValue({
       data: {

@@ -56,6 +56,7 @@ import useAlertStore from "@/stores/alertStore";
 import { useDarkStore } from "@/stores/darkStore";
 import useFlowsManagerStore from "@/stores/flowsManagerStore";
 import { useUtilityStore } from "@/stores/utilityStore";
+import { isUuidEvidenceScopeId } from "@/utils/evidenceScope";
 import { getInputsAndOutputs } from "@/utils/storeUtils";
 import { type CookieOptions, getCookie, setCookie } from "@/utils/utils";
 import { ResizeHandle } from "./components/ResizeHandle";
@@ -3014,9 +3015,7 @@ export default function AgentWorkspacePage() {
     selectedWorkspaceRun?.agentName ?? selectedSession?.agentName;
   const selectedEvidenceScopeIdForPrompt = useMemo(() => {
     const runEvidenceScope = selectedWorkspaceRun?.evidence.warehouse;
-    return runEvidenceScope && runEvidenceScope !== "—"
-      ? runEvidenceScope
-      : "finance_curated";
+    return isUuidEvidenceScopeId(runEvidenceScope) ? runEvidenceScope : "";
   }, [selectedWorkspaceRun?.evidence.warehouse]);
   const selectedEvidenceScopeLabelForPrompt = selectedEvidenceScopeIdForPrompt;
   const isSubmittingWorkspacePrompt =

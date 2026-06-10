@@ -140,10 +140,7 @@ export function WorkspacePromptInput({
     const runEvidenceScope = run?.evidence?.warehouse;
     return (
       evidenceScopeLabelProp ??
-      (runEvidenceScope && runEvidenceScope !== "—"
-        ? runEvidenceScope
-        : null) ??
-      "finance_curated"
+      (isUuidEvidenceScopeId(runEvidenceScope) ? runEvidenceScope : "")
     );
   }, [evidenceScopeLabelProp, run?.evidence?.warehouse]);
   const defaultAgentName = useMemo(
@@ -746,6 +743,15 @@ export function WorkspacePromptInput({
                     evidenceScopeOptions.length === 0 ? (
                       <div className="px-3 py-2 text-[12px]">
                         No evidence scopes available.
+                      </div>
+                    ) : null}
+                    {!isLoadingEvidenceScopes &&
+                    !isEvidenceScopesError &&
+                    evidenceScopeOptions.length > 0 &&
+                    selectableEvidenceScopeOptions.length === 0 ? (
+                      <div className="px-3 py-2 text-[12px]">
+                        No selectable evidence scopes available. Persisted
+                        UUID-backed scopes are required.
                       </div>
                     ) : null}
                     {evidenceScopeOptions.map((scope) => {
