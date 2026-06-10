@@ -943,6 +943,169 @@ def test_update_workspace_run_rejects_client_supplied_virtual_flow_id_in_metadat
     assert response.status_code == 422
 
 
+async def test_update_shared_workspace_run_allows_current_user_virtual_namespace(
+    workspace_db: AsyncSession,
+) -> None:
+    current_user = _workspace_user()
+    source_owner = _workspace_user("shared-source-owner")
+    public_flow = _workspace_flow(source_owner, access_type=AccessTypeEnum.PUBLIC)
+    await _persist_workspace_records(workspace_db, current_user, source_owner, public_flow)
+    virtual_flow_id = compute_virtual_flow_id(current_user.id, public_flow.id)
+    run = _workspace_run(
+        flow_id=virtual_flow_id,
+        created_by=current_user.id,
+        title="Shared title before patch",
+        status=WorkspaceRunStatus.RUNNING,
+        session_id="shared-patch-session",
+        updated_at=datetime(2026, 1, 6, tzinfo=timezone.utc),
+        metadata_json={"source_flow_id": str(public_flow.id), "scope_locked": False, "pinned": False},
+    )
+    await _persist_workspace_records(workspace_db, run)
+
+    response = TestClient(_workspace_test_app(current_user=current_user, session=workspace_db)).patch(
+        f"/workspace/runs/{run.id}",
+        json={"title": "Shared title after patch", "scopeLocked": True, "pinned": True},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["title"] == "Shared title after patch"
+    await workspace_db.refresh(run)
+    assert run.title == "Shared title after patch"
+    assert run.flow_id == virtual_flow_id
+    assert run.created_by == current_user.id
+    assert run.metadata_json == {"source_flow_id": str(public_flow.id), "scope_locked": True, "pinned": True}
+
+
+async def test_update_shared_workspace_run_by_another_user_returns_non_leaking_404(
+    workspace_db: AsyncSession,
+) -> None:
+    current_user = _workspace_user()
+    other_user = _workspace_user("other-shared-user")
+    source_owner = _workspace_user("shared-source-owner")
+    public_flow = _workspace_flow(source_owner, access_type=AccessTypeEnum.PUBLIC)
+    await _persist_workspace_records(workspace_db, current_user, other_user, source_owner, public_flow)
+    run = _workspace_run(
+        flow_id=compute_virtual_flow_id(current_user.id, public_flow.id),
+        created_by=current_user.id,
+        title="Private shared title",
+        status=WorkspaceRunStatus.RUNNING,
+        session_id="other-user-shared-patch-session",
+        updated_at=datetime(2026, 1, 6, tzinfo=timezone.utc),
+        metadata_json={"source_flow_id": str(public_flow.id), "scope_locked": False, "pinned": False},
+    )
+    await _persist_workspace_records(workspace_db, run)
+
+    response = TestClient(_workspace_test_app(current_user=other_user, session=workspace_db)).patch(
+        f"/workspace/runs/{run.id}",
+        json={"title": "Leaked shared title", "scopeLocked": True, "pinned": True},
+    )
+
+    assert response.status_code == 404
+    assert response.json()["detail"] == "Run not found"
+    await workspace_db.refresh(run)
+    assert run.title == "Private shared title"
+    assert run.metadata_json == {"source_flow_id": str(public_flow.id), "scope_locked": False, "pinned": False}
+
+
+@pytest.mark.parametrize("metadata_json", [{}, {"source_flow_id": "not-a-uuid"}, {"sourceFlowId": ""}])
+async def test_update_shared_workspace_run_with_malformed_or_missing_source_flow_returns_non_leaking_404(
+    workspace_db: AsyncSession, metadata_json: dict[str, str]
+) -> None:
+    current_user = _workspace_user()
+    source_owner = _workspace_user("shared-source-owner")
+    public_flow = _workspace_flow(source_owner, access_type=AccessTypeEnum.PUBLIC)
+    await _persist_workspace_records(workspace_db, current_user, source_owner, public_flow)
+    run = _workspace_run(
+        flow_id=compute_virtual_flow_id(current_user.id, public_flow.id),
+        created_by=current_user.id,
+        title="Malformed shared metadata title",
+        status=WorkspaceRunStatus.RUNNING,
+        session_id=f"malformed-shared-patch-session-{len(metadata_json)}",
+        updated_at=datetime(2026, 1, 6, tzinfo=timezone.utc),
+        metadata_json=metadata_json,
+    )
+    await _persist_workspace_records(workspace_db, run)
+
+    response = TestClient(_workspace_test_app(current_user=current_user, session=workspace_db)).patch(
+        f"/workspace/runs/{run.id}",
+        json={"title": "Should not persist"},
+    )
+
+    assert response.status_code == 404
+    assert response.json()["detail"] == "Run not found"
+    await workspace_db.refresh(run)
+    assert run.title == "Malformed shared metadata title"
+    assert run.metadata_json == metadata_json
+
+
+async def test_update_shared_workspace_run_returns_non_leaking_404_when_source_flow_is_no_longer_public(
+    workspace_db: AsyncSession,
+) -> None:
+    current_user = _workspace_user()
+    source_owner = _workspace_user("shared-source-owner")
+    source_flow = _workspace_flow(source_owner, access_type=AccessTypeEnum.PUBLIC)
+    await _persist_workspace_records(workspace_db, current_user, source_owner, source_flow)
+    source_flow.access_type = AccessTypeEnum.PRIVATE
+    await _persist_workspace_records(workspace_db, source_flow)
+    run = _workspace_run(
+        flow_id=compute_virtual_flow_id(current_user.id, source_flow.id),
+        created_by=current_user.id,
+        title="No longer public shared title",
+        status=WorkspaceRunStatus.RUNNING,
+        session_id="private-source-shared-patch-session",
+        updated_at=datetime(2026, 1, 6, tzinfo=timezone.utc),
+        metadata_json={"source_flow_id": str(source_flow.id), "scope_locked": False, "pinned": False},
+    )
+    await _persist_workspace_records(workspace_db, run)
+
+    response = TestClient(_workspace_test_app(current_user=current_user, session=workspace_db)).patch(
+        f"/workspace/runs/{run.id}",
+        json={"title": "Should not persist"},
+    )
+
+    assert response.status_code == 404
+    assert response.json()["detail"] == "Run not found"
+    await workspace_db.refresh(run)
+    assert run.title == "No longer public shared title"
+    assert run.metadata_json == {"source_flow_id": str(source_flow.id), "scope_locked": False, "pinned": False}
+
+
+@pytest.mark.parametrize(
+    "protected_field", ["virtual_flow_id", "virtualFlowId", "flow_id", "flowId", "created_by", "createdBy"]
+)
+async def test_update_workspace_run_rejects_protected_fields_and_leaves_persisted_run_unchanged(
+    workspace_db: AsyncSession, protected_field: str
+) -> None:
+    current_user = _workspace_user()
+    owned_flow = _workspace_flow(current_user)
+    await _persist_workspace_records(workspace_db, current_user, owned_flow)
+    run = _workspace_run(
+        flow_id=owned_flow.id,
+        created_by=current_user.id,
+        title="Protected fields title",
+        status=WorkspaceRunStatus.RUNNING,
+        session_id=f"protected-field-{protected_field}",
+        updated_at=datetime(2026, 1, 6, tzinfo=timezone.utc),
+        metadata_json={"scope_locked": False, "pinned": False},
+    )
+    await _persist_workspace_records(workspace_db, run)
+    original_flow_id = run.flow_id
+    original_created_by = run.created_by
+    original_metadata = dict(run.metadata_json or {})
+
+    response = TestClient(_workspace_test_app(current_user=current_user, session=workspace_db)).patch(
+        f"/workspace/runs/{run.id}",
+        json={"title": "Should not persist", protected_field: str(uuid4())},
+    )
+
+    assert response.status_code == 422
+    await workspace_db.refresh(run)
+    assert run.title == "Protected fields title"
+    assert run.flow_id == original_flow_id
+    assert run.created_by == original_created_by
+    assert run.metadata_json == original_metadata
+
+
 def test_rename_workspace_session_routes_to_service(
     workspace_client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
