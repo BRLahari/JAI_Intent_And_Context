@@ -119,6 +119,14 @@ associate the visitor with a real authenticated identity.
   invalidates run-scoped message, trace, guardrail, and ops caches so persisted
   state remains authoritative even if the SSE event arrives late.
 
+## Inspector contract
+
+- Active Inspector tabs, including Overview, render only API-backed normalized data, loading, error, explicit empty state, or local-shell/no-run copy. They must not render fixed demo data or local diagnostic constants as active tab content.
+- Trace data comes from `/workspace/runs/{run_id}/trace/summary` and `/workspace/runs/{run_id}/trace`. Trace rendering priority is `summary.timeline` first, then `detail.rawEvents` as fallback, then the empty state.
+- Missing Trace handoff data and missing or empty `retryGroups` render their empty states.
+- Overview must not render fixed demo cards such as Snowflake unless those cards are returned by the API and present in normalized Overview data.
+- Local-shell non-Overview tabs do not issue run-scoped API calls; they render local-shell/no-run copy until a persisted `runId` exists.
+
 ## TopBar action contract
 
 The TopBar owns the always-visible Run, Stop, Refresh, Scope Lock, Approvals,
