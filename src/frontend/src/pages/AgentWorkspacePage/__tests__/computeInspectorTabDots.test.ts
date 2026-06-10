@@ -220,14 +220,124 @@ describe("computeInspectorTabDots", () => {
     ).toBe(false);
   });
 
-  it("marks Evidence when attempted normalized data has no source rows", () => {
+  it("does not mark Evidence when attempted normalized data has no source rows", () => {
     const sections = buildSections();
     sections.evidence.data = { ...sections.evidence.data!, sourceRows: [] };
 
     expect(
       computePersistedInspectorTabDots(buildRun(), sections).evidence,
-    ).toBe(true);
+    ).toBe(false);
   });
+
+  it("returns no dots for empty normalized trace, evidence, guardrails, memory, and ops data", () => {
+    const sections = buildSections({
+      guardrails: {
+        data: {
+          summary: { passed: 0, total: 0, status: "pass" },
+          checks: [],
+          events: [],
+        },
+        isLoading: false,
+        error: null,
+      },
+      evidence: {
+        data: {
+          summaryCards: [],
+          sourceRows: [],
+          confidenceLabel: "—",
+          freshnessLabel: "—",
+          freshnessItems: [],
+        },
+        isLoading: false,
+        error: null,
+      },
+      trace: {
+        data: {
+          summary: { timeline: [], handoffRows: [] },
+          detail: { rawEvents: [], retryGroups: [], lanes: [], segments: [] },
+        },
+        isLoading: false,
+        isFetching: false,
+        error: null,
+      },
+      traceSummary: {
+        data: { timeline: [], handoffRows: [] },
+        isLoading: false,
+        isFetching: false,
+        error: null,
+      },
+      traceDetail: {
+        data: { rawEvents: [], retryGroups: [], lanes: [], segments: [] },
+        isLoading: false,
+        isFetching: false,
+        error: null,
+      },
+      memory: {
+        data: { items: [], safetySummary: [] },
+        isLoading: false,
+        error: null,
+      },
+      ops: {
+        data: {
+          evalMetrics: [],
+          signals: [],
+          latencySamples: [],
+          regressionWatch: {
+            openCount: 0,
+            label: "open regressions",
+            trendPoints: [],
+          },
+          summary: {
+            retryCount: 0,
+            spikeCount: 0,
+            eventCount: 0,
+            budgetUsedLabel: "0%",
+          },
+          computedAt: null,
+        },
+        isLoading: false,
+        error: null,
+      },
+    });
+
+    expect(computePersistedInspectorTabDots(buildRun(), sections)).toEqual({
+      guardrails: false,
+      evidence: false,
+      trace: false,
+      memory: false,
+      ops: false,
+    });
+  });
+
+  it.each(["warning", "error"] as const)(
+    "marks Trace for API-backed %s raw events",
+    (level) => {
+      const sections = buildSections({
+        traceDetail: {
+          data: {
+            rawEvents: [
+              {
+                id: `raw-${level}`,
+                timestamp: "2026-01-03T12:00:00Z",
+                laneId: "agent",
+                level,
+                message: `${level} event`,
+              },
+            ],
+            retryGroups: [],
+            lanes: [],
+            segments: [],
+          },
+          isLoading: false,
+          error: null,
+        },
+      });
+
+      expect(computePersistedInspectorTabDots(buildRun(), sections).trace).toBe(
+        true,
+      );
+    },
+  );
   it.each(nonOverviewTabs)(
     "returns false for %s when normalized data has no warning signals",
     (tab) => {
@@ -356,5 +466,21 @@ describe("computeInspectorTabDots", () => {
       memory: true,
       ops: false,
     });
+  });
+
+  it("sets the Trace dot for trace action errors", () => {
+    expect(
+      computePersistedInspectorTabDots(buildRun(), buildSections(), {
+        trace: { error: "Trace export failed" },
+      }).trace,
+    ).toBe(true);
+  });
+
+  it("sets the Overview dot for approval action errors", () => {
+    expect(
+      computePersistedInspectorTabDots(buildRun(), buildSections(), {
+        approval: { error: "Approval failed" },
+      }).overview,
+    ).toBe(true);
   });
 });

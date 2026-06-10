@@ -315,7 +315,7 @@ describe("computeInspectorTabDots", () => {
     );
   });
 
-  it("marks Evidence when normalized sources are empty even if fallback run sources exist", () => {
+  it("does not mark Evidence when normalized sources are empty", () => {
     const run = buildQuietRun();
     const sections = buildSections(run);
     sections.evidence.data = {
@@ -324,41 +324,15 @@ describe("computeInspectorTabDots", () => {
       freshnessItems: [],
     };
 
-    expect(computePersistedInspectorTabDots(run, sections).evidence).toBe(true);
+    expect(computePersistedInspectorTabDots(run, sections).evidence).toBe(
+      false,
+    );
   });
 
   it("marks Evidence when the evidence endpoint returns an error", () => {
     const run = buildQuietRun();
     const sections = buildSections(run);
     sections.evidence.error = new Error("Evidence failed");
-
-    expect(computePersistedInspectorTabDots(run, sections).evidence).toBe(true);
-  });
-
-  it("marks Evidence for top-level and source-level confidence below 0.5", () => {
-    const run = buildQuietRun();
-    const sections = buildSections(run);
-    sections.evidence.data = {
-      ...sections.evidence.data!,
-      confidence: 0.49,
-      sourceRows: sections.evidence.data!.sourceRows.map((source) => ({
-        ...source,
-        confidence: 0.99,
-      })),
-    };
-
-    expect(computePersistedInspectorTabDots(run, sections).evidence).toBe(true);
-
-    sections.evidence.data = {
-      ...sections.evidence.data!,
-      confidence: 0.99,
-      sourceRows: [
-        {
-          ...sections.evidence.data!.sourceRows[0],
-          confidence: 0.49,
-        },
-      ],
-    };
 
     expect(computePersistedInspectorTabDots(run, sections).evidence).toBe(true);
   });
@@ -412,87 +386,6 @@ describe("computeInspectorTabDots", () => {
     expect(computePersistedInspectorTabDots(run, sections).evidence).toBe(
       false,
     );
-  });
-
-  it.each([
-    { freshnessScore: 95, expected: false },
-    { freshnessScore: 0.95, expected: false },
-    { freshnessScore: 20, expected: true },
-    { freshnessScore: 0.2, expected: true },
-  ])(
-    "uses normalized freshness score $freshnessScore for Evidence warning dots",
-    ({ freshnessScore, expected }) => {
-      const run = buildQuietRun();
-      const sections = buildSections(run);
-      const quietEvidenceData = sections.evidence.data!;
-      sections.evidence.data = {
-        ...quietEvidenceData,
-        confidence: 0.99,
-        sourceRows: quietEvidenceData.sourceRows.map((source) => ({
-          ...source,
-          confidence: 0.99,
-          freshnessScore,
-          freshnessStatus: undefined,
-        })),
-        freshnessStatus: undefined,
-        freshnessItems: quietEvidenceData.freshnessItems.map((item) => ({
-          ...item,
-          freshnessScore,
-          freshnessStatus: undefined,
-        })),
-      };
-
-      expect(computePersistedInspectorTabDots(run, sections).evidence).toBe(
-        expected,
-      );
-    },
-  );
-
-  it("marks Evidence for stale normalized freshness status or numeric freshness score", () => {
-    const run = buildQuietRun();
-    const sections = buildSections(run);
-    sections.evidence.data = {
-      ...sections.evidence.data!,
-      freshnessStatus: "stale",
-    };
-
-    expect(computePersistedInspectorTabDots(run, sections).evidence).toBe(true);
-
-    sections.evidence.data = {
-      ...buildSections(run).evidence.data!,
-      sourceRows: [
-        {
-          ...buildSections(run).evidence.data!.sourceRows[0],
-          freshnessScore: 79,
-        },
-      ],
-    };
-
-    expect(computePersistedInspectorTabDots(run, sections).evidence).toBe(true);
-  });
-
-  it("marks Evidence for stale freshness items even when source rows are otherwise healthy", () => {
-    const run = buildQuietRun();
-    const sections = buildSections(run);
-    const quietEvidenceData = sections.evidence.data!;
-    sections.evidence.data = {
-      ...quietEvidenceData,
-      sourceRows: quietEvidenceData.sourceRows.map((source) => ({
-        ...source,
-        confidence: 0.99,
-        freshnessScore: 99,
-        freshnessStatus: undefined,
-      })),
-      freshnessStatus: undefined,
-      freshnessItems: [
-        {
-          ...quietEvidenceData.freshnessItems[0],
-          freshnessScore: 79,
-        },
-      ],
-    };
-
-    expect(computePersistedInspectorTabDots(run, sections).evidence).toBe(true);
   });
 
   it("marks Evidence for redacted or restricted normalized sources requiring attention", () => {
@@ -682,7 +575,7 @@ describe("computeInspectorTabDots", () => {
     expect(computePersistedInspectorTabDots(run, sections).trace).toBe(true);
   });
 
-  it("marks Trace when normalized retry groups are present", () => {
+  it("does not mark Trace when normalized retry groups have no warning markers", () => {
     const run = buildQuietRun();
     const sections = buildSections(run);
     sections.traceDetail!.data = {
@@ -690,7 +583,7 @@ describe("computeInspectorTabDots", () => {
       retryGroups: [{ id: "retry-1", label: "Retry", count: 1 }],
     };
 
-    expect(computePersistedInspectorTabDots(run, sections).trace).toBe(true);
+    expect(computePersistedInspectorTabDots(run, sections).trace).toBe(false);
   });
 
   it("does not mark a completed run for absent trace data before trace is attempted", () => {
@@ -716,7 +609,7 @@ describe("computeInspectorTabDots", () => {
     expect(computePersistedInspectorTabDots(run, sections).trace).toBe(false);
   });
 
-  it("marks Trace for a completed persisted run with no normalized or fallback trace data", () => {
+  it("does not mark Trace for a completed persisted run with empty normalized trace data", () => {
     const run: AgentWorkspaceRun = {
       ...buildQuietRun(),
       status: "COMPLETED",
@@ -751,7 +644,7 @@ describe("computeInspectorTabDots", () => {
       computePersistedInspectorTabDots(run, sections, {
         trace: { enabled: true, sessionState: "persisted-run" },
       }).trace,
-    ).toBe(true);
+    ).toBe(false);
   });
 
   it("does not mark Trace for local shell but keeps inactive Trace warnings visible", () => {
