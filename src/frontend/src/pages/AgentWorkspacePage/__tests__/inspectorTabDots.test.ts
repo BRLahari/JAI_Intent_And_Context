@@ -1,4 +1,4 @@
-import { MOCK_AGENT_WORKSPACE_RUN } from "../__fixtures__/agentWorkspaceRunFixtures";
+import { TEST_AGENT_WORKSPACE_RUN } from "../__fixtures__/agentWorkspaceRunFixtures";
 import {
   computeInspectorTabDots,
   type InspectorActionState,
@@ -140,39 +140,39 @@ const buildSections = (run: AgentWorkspaceRun): InspectorSectionMap => ({
 });
 
 const buildQuietRun = (): AgentWorkspaceRun => ({
-  ...MOCK_AGENT_WORKSPACE_RUN,
-  guardrails: { ...MOCK_AGENT_WORKSPACE_RUN.guardrails, status: "pass" },
+  ...TEST_AGENT_WORKSPACE_RUN,
+  guardrails: { ...TEST_AGENT_WORKSPACE_RUN.guardrails, status: "pass" },
   metrics: {
-    ...MOCK_AGENT_WORKSPACE_RUN.metrics,
+    ...TEST_AGENT_WORKSPACE_RUN.metrics,
     retryCount: 0,
     spikeCount: 0,
   },
-  guardrailChecks: MOCK_AGENT_WORKSPACE_RUN.guardrailChecks.map((check) => ({
+  guardrailChecks: TEST_AGENT_WORKSPACE_RUN.guardrailChecks.map((check) => ({
     ...check,
     status: "pass",
   })),
-  guardrailEvents: MOCK_AGENT_WORKSPACE_RUN.guardrailEvents.map((event) => ({
+  guardrailEvents: TEST_AGENT_WORKSPACE_RUN.guardrailEvents.map((event) => ({
     ...event,
     status: "pass",
   })),
-  evidenceSources: MOCK_AGENT_WORKSPACE_RUN.evidenceSources.map((source) => ({
+  evidenceSources: TEST_AGENT_WORKSPACE_RUN.evidenceSources.map((source) => ({
     ...source,
     confidence: 0.99,
     freshnessScore: 99,
     metadata: {},
   })),
-  trace: { ...MOCK_AGENT_WORKSPACE_RUN.trace, retryGroups: [] },
-  traceEvents: MOCK_AGENT_WORKSPACE_RUN.traceEvents.map((event) => ({
+  trace: { ...TEST_AGENT_WORKSPACE_RUN.trace, retryGroups: [] },
+  traceEvents: TEST_AGENT_WORKSPACE_RUN.traceEvents.map((event) => ({
     ...event,
     level: "info",
   })),
-  memoryLedger: MOCK_AGENT_WORKSPACE_RUN.memoryLedger.map((row) => ({
+  memoryLedger: TEST_AGENT_WORKSPACE_RUN.memoryLedger.map((row) => ({
     ...row,
     redactedValue: null,
     rollbackAllowed: false,
     metadata: {},
   })),
-  opsEvalMetrics: MOCK_AGENT_WORKSPACE_RUN.opsEvalMetrics.map((metric) => ({
+  opsEvalMetrics: TEST_AGENT_WORKSPACE_RUN.opsEvalMetrics.map((metric) => ({
     ...metric,
     status: "pass",
   })),

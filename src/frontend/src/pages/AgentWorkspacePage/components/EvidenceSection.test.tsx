@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import type { WorkspaceRunEvidenceResponse } from "@/controllers/API/queries/workspace";
-import { MOCK_AGENT_WORKSPACE_RUN } from "../__fixtures__/agentWorkspaceRunFixtures";
+import { TEST_AGENT_WORKSPACE_RUN } from "../__fixtures__/agentWorkspaceRunFixtures";
 import { normalizeEvidenceSection } from "../normalizeEvidenceSection";
 import { workspaceDarkTheme } from "../theme";
 import type { InspectorSectionMap } from "../types";
@@ -34,14 +34,14 @@ const renderEvidenceResponse = (response: WorkspaceRunEvidenceResponse) => {
 
 const buildInspectorSections = (): InspectorSectionMap => ({
   overview: {
-    data: MOCK_AGENT_WORKSPACE_RUN,
+    data: TEST_AGENT_WORKSPACE_RUN,
     isLoading: false,
   },
   guardrails: {
     data: {
-      summary: MOCK_AGENT_WORKSPACE_RUN.guardrails,
-      checks: MOCK_AGENT_WORKSPACE_RUN.guardrailChecks,
-      events: MOCK_AGENT_WORKSPACE_RUN.guardrailEvents,
+      summary: TEST_AGENT_WORKSPACE_RUN.guardrails,
+      checks: TEST_AGENT_WORKSPACE_RUN.guardrailChecks,
+      events: TEST_AGENT_WORKSPACE_RUN.guardrailEvents,
     },
     isLoading: false,
   },
@@ -68,17 +68,17 @@ const buildInspectorSections = (): InspectorSectionMap => ({
   },
   trace: {
     data: {
-      trace: MOCK_AGENT_WORKSPACE_RUN.trace,
-      traceEvents: MOCK_AGENT_WORKSPACE_RUN.traceEvents,
-      retryGroups: MOCK_AGENT_WORKSPACE_RUN.trace.retryGroups,
-      latencySamples: MOCK_AGENT_WORKSPACE_RUN.latencySamples,
-      metrics: MOCK_AGENT_WORKSPACE_RUN.metrics,
+      trace: TEST_AGENT_WORKSPACE_RUN.trace,
+      traceEvents: TEST_AGENT_WORKSPACE_RUN.traceEvents,
+      retryGroups: TEST_AGENT_WORKSPACE_RUN.trace.retryGroups,
+      latencySamples: TEST_AGENT_WORKSPACE_RUN.latencySamples,
+      metrics: TEST_AGENT_WORKSPACE_RUN.metrics,
     },
     isLoading: false,
   },
   memory: {
     data: {
-      items: MOCK_AGENT_WORKSPACE_RUN.memoryLedger.map((row) => ({
+      items: TEST_AGENT_WORKSPACE_RUN.memoryLedger.map((row) => ({
         ...row,
         displayKey: row.key,
         displayValue: row.value || "—",
@@ -91,8 +91,8 @@ const buildInspectorSections = (): InspectorSectionMap => ({
   },
   ops: {
     data: {
-      evalMetrics: MOCK_AGENT_WORKSPACE_RUN.opsEvalMetrics,
-      latencySamples: MOCK_AGENT_WORKSPACE_RUN.latencySamples,
+      evalMetrics: TEST_AGENT_WORKSPACE_RUN.opsEvalMetrics,
+      latencySamples: TEST_AGENT_WORKSPACE_RUN.latencySamples,
       signals: [],
       regressionWatch: {
         openCount: 0,
@@ -100,10 +100,10 @@ const buildInspectorSections = (): InspectorSectionMap => ({
         trendPoints: [],
       },
       summary: {
-        retryCount: MOCK_AGENT_WORKSPACE_RUN.metrics.retryCount,
-        spikeCount: MOCK_AGENT_WORKSPACE_RUN.metrics.spikeCount,
-        eventCount: MOCK_AGENT_WORKSPACE_RUN.metrics.eventCount,
-        budgetUsedLabel: MOCK_AGENT_WORKSPACE_RUN.metrics.budgetUsedLabel,
+        retryCount: TEST_AGENT_WORKSPACE_RUN.metrics.retryCount,
+        spikeCount: TEST_AGENT_WORKSPACE_RUN.metrics.spikeCount,
+        eventCount: TEST_AGENT_WORKSPACE_RUN.metrics.eventCount,
+        budgetUsedLabel: TEST_AGENT_WORKSPACE_RUN.metrics.budgetUsedLabel,
       },
       computedAt: null,
     },
@@ -284,7 +284,7 @@ describe("EvidenceSection", () => {
       <RunInspectorPanel
         activeTab="evidence"
         onTabChange={jest.fn()}
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         sessionState="local-shell"
         sections={buildInspectorSections()}
         tabDots={{}}

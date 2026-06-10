@@ -521,8 +521,8 @@ const mapWorkspaceTraceSummaryTimelineItem = (
   id: asString(item.id, `trace-summary-${index}`),
   tone: asTraceTimelineTone(item.tone),
   time: asString(item.time ?? item.timestamp, "—"),
-  title: asString(item.title, "Trace event"),
-  detail: asString(item.detail, "Trace event"),
+  title: asString(item.title, "Untitled trace item"),
+  detail: asString(item.detail, "Untitled trace item"),
 });
 
 const mapWorkspaceTraceHandoffRows = (
@@ -550,7 +550,7 @@ const mapWorkspaceTraceEvent = (
   level: asTraceEventLevel(event.level ?? event.severity),
   message: asString(
     event.message ?? event.summary ?? event.title,
-    "Trace event",
+    "Untitled trace item",
   ),
   payload: event.payload,
 });
@@ -594,8 +594,8 @@ const mapTraceEventToTimelineItem = (
   id: asString(event.id, `trace-raw-timeline-${index}`),
   tone: event.level === "error" || event.level === "warning" ? "amber" : "blue",
   time: asString(event.timestamp, "—"),
-  title: asString(event.laneId, "Trace event"),
-  detail: asString(event.message, "Trace event"),
+  title: asString(event.laneId, "Untitled trace item"),
+  detail: asString(event.message, "Untitled trace item"),
 });
 
 const normalizeTraceInspector = ({
@@ -635,7 +635,7 @@ const normalizeTraceInspector = ({
     timestamp: asString(event.timestamp, "—"),
     laneId: asString(event.laneId, "trace"),
     level: asTraceEventLevel(event.level),
-    message: asString(event.message, "Trace event"),
+    message: asString(event.message, "Untitled trace item"),
   }));
   const timeline = summaryTimeline.length
     ? summaryTimeline

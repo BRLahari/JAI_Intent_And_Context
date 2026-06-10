@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { MOCK_AGENT_WORKSPACE_RUN } from "../__fixtures__/agentWorkspaceRunFixtures";
+import { TEST_AGENT_WORKSPACE_RUN } from "../__fixtures__/agentWorkspaceRunFixtures";
 import { InspectorTabs } from "../components/InspectorTabs";
 import { RunInspectorPanel } from "../components/RunInspectorPanel";
 import { TraceConsoleBar } from "../components/TraceConsoleBar";
@@ -17,14 +17,14 @@ import type { InspectorSectionMap, WorkspaceTab } from "../types";
 function buildInspectorSections(): InspectorSectionMap {
   return {
     overview: {
-      data: MOCK_AGENT_WORKSPACE_RUN,
+      data: TEST_AGENT_WORKSPACE_RUN,
       isLoading: false,
     },
     guardrails: {
       data: {
-        summary: MOCK_AGENT_WORKSPACE_RUN.guardrails,
-        checks: MOCK_AGENT_WORKSPACE_RUN.guardrailChecks,
-        events: MOCK_AGENT_WORKSPACE_RUN.guardrailEvents,
+        summary: TEST_AGENT_WORKSPACE_RUN.guardrails,
+        checks: TEST_AGENT_WORKSPACE_RUN.guardrailChecks,
+        events: TEST_AGENT_WORKSPACE_RUN.guardrailEvents,
       },
       isLoading: false,
     },
@@ -34,10 +34,10 @@ function buildInspectorSections(): InspectorSectionMap {
           {
             id: "sources",
             label: "Sources",
-            value: String(MOCK_AGENT_WORKSPACE_RUN.evidenceSources.length),
+            value: String(TEST_AGENT_WORKSPACE_RUN.evidenceSources.length),
           },
         ],
-        sourceRows: MOCK_AGENT_WORKSPACE_RUN.evidenceSources.map((source) => ({
+        sourceRows: TEST_AGENT_WORKSPACE_RUN.evidenceSources.map((source) => ({
           id: source.id,
           name: source.name,
           typeLabel: source.type,
@@ -49,8 +49,8 @@ function buildInspectorSections(): InspectorSectionMap {
           metadata: source.metadata,
         })),
         confidenceLabel: "95%",
-        freshnessLabel: MOCK_AGENT_WORKSPACE_RUN.evidence.freshness,
-        freshnessItems: MOCK_AGENT_WORKSPACE_RUN.evidenceSources.map(
+        freshnessLabel: TEST_AGENT_WORKSPACE_RUN.evidence.freshness,
+        freshnessItems: TEST_AGENT_WORKSPACE_RUN.evidenceSources.map(
           (source) => ({
             id: `${source.id}-freshness`,
             label: source.name,
@@ -63,17 +63,17 @@ function buildInspectorSections(): InspectorSectionMap {
     },
     trace: {
       data: {
-        trace: MOCK_AGENT_WORKSPACE_RUN.trace,
-        traceEvents: MOCK_AGENT_WORKSPACE_RUN.traceEvents,
-        retryGroups: MOCK_AGENT_WORKSPACE_RUN.trace.retryGroups,
-        latencySamples: MOCK_AGENT_WORKSPACE_RUN.latencySamples,
-        metrics: MOCK_AGENT_WORKSPACE_RUN.metrics,
+        trace: TEST_AGENT_WORKSPACE_RUN.trace,
+        traceEvents: TEST_AGENT_WORKSPACE_RUN.traceEvents,
+        retryGroups: TEST_AGENT_WORKSPACE_RUN.trace.retryGroups,
+        latencySamples: TEST_AGENT_WORKSPACE_RUN.latencySamples,
+        metrics: TEST_AGENT_WORKSPACE_RUN.metrics,
       },
       isLoading: false,
     },
     memory: {
       data: {
-        items: MOCK_AGENT_WORKSPACE_RUN.memoryLedger.map((row) => ({
+        items: TEST_AGENT_WORKSPACE_RUN.memoryLedger.map((row) => ({
           ...row,
           displayKey: row.key,
           displayValue: row.value || "—",
@@ -86,8 +86,8 @@ function buildInspectorSections(): InspectorSectionMap {
     },
     ops: {
       data: {
-        evalMetrics: MOCK_AGENT_WORKSPACE_RUN.opsEvalMetrics,
-        latencySamples: MOCK_AGENT_WORKSPACE_RUN.latencySamples,
+        evalMetrics: TEST_AGENT_WORKSPACE_RUN.opsEvalMetrics,
+        latencySamples: TEST_AGENT_WORKSPACE_RUN.latencySamples,
         signals: [],
         regressionWatch: {
           openCount: 0,
@@ -95,10 +95,10 @@ function buildInspectorSections(): InspectorSectionMap {
           trendPoints: [],
         },
         summary: {
-          retryCount: MOCK_AGENT_WORKSPACE_RUN.metrics.retryCount,
-          spikeCount: MOCK_AGENT_WORKSPACE_RUN.metrics.spikeCount,
-          eventCount: MOCK_AGENT_WORKSPACE_RUN.metrics.eventCount,
-          budgetUsedLabel: MOCK_AGENT_WORKSPACE_RUN.metrics.budgetUsedLabel,
+          retryCount: TEST_AGENT_WORKSPACE_RUN.metrics.retryCount,
+          spikeCount: TEST_AGENT_WORKSPACE_RUN.metrics.spikeCount,
+          eventCount: TEST_AGENT_WORKSPACE_RUN.metrics.eventCount,
+          budgetUsedLabel: TEST_AGENT_WORKSPACE_RUN.metrics.budgetUsedLabel,
         },
         computedAt: null,
       },
@@ -114,7 +114,7 @@ describe("TraceConsoleHeader", () => {
 
     render(
       <TraceConsoleHeader
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         theme={workspaceDarkTheme}
         activeTab="timeline"
         collapsed={false}
@@ -156,7 +156,7 @@ describe("TraceConsoleBar", () => {
     const user = userEvent.setup();
     render(
       <TraceConsoleBar
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         theme={workspaceDarkTheme}
         defaultTab="timeline"
       />,
@@ -172,7 +172,7 @@ describe("TraceConsoleBar", () => {
   it("uses the controlled active tab from the parent", () => {
     const { rerender } = render(
       <TraceConsoleBar
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         theme={workspaceDarkTheme}
         activeTab="raw"
         onTraceTabChange={jest.fn()}
@@ -186,7 +186,7 @@ describe("TraceConsoleBar", () => {
 
     rerender(
       <TraceConsoleBar
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         theme={workspaceDarkTheme}
         activeTab="guardrails"
         onTraceTabChange={jest.fn()}
@@ -204,7 +204,7 @@ describe("TraceConsoleBar", () => {
     const onRetryRawEvents = jest.fn();
     const { rerender } = render(
       <TraceConsoleBar
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         theme={workspaceDarkTheme}
         activeTab="timeline"
         rawEventsLoading
@@ -223,7 +223,7 @@ describe("TraceConsoleBar", () => {
 
     rerender(
       <TraceConsoleBar
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         theme={workspaceDarkTheme}
         activeTab="raw"
         rawEventsLoading
@@ -235,7 +235,7 @@ describe("TraceConsoleBar", () => {
 
     rerender(
       <TraceConsoleBar
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         theme={workspaceDarkTheme}
         activeTab="raw"
         rawEventsError={new Error("Raw events query failed")}
@@ -252,8 +252,8 @@ describe("TraceConsoleBar", () => {
     render(
       <TraceConsoleBar
         run={{
-          ...MOCK_AGENT_WORKSPACE_RUN,
-          trace: { ...MOCK_AGENT_WORKSPACE_RUN.trace, tabs: [] },
+          ...TEST_AGENT_WORKSPACE_RUN,
+          trace: { ...TEST_AGENT_WORKSPACE_RUN.trace, tabs: [] },
         }}
         theme={workspaceDarkTheme}
       />,
@@ -278,7 +278,7 @@ describe("trace views", () => {
   it("renders timeline lanes, axis labels, and segments", () => {
     render(
       <TraceTimeline
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         theme={workspaceDarkTheme}
       />,
     );
@@ -290,7 +290,7 @@ describe("trace views", () => {
   it("raw events renders timestamp, type, message, and status rows", () => {
     render(
       <TraceRawEvents
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         theme={workspaceDarkTheme}
       />,
     );
@@ -312,7 +312,7 @@ describe("trace views", () => {
   it("raw events maps warning and error levels to matching badges", () => {
     render(
       <TraceRawEvents
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         theme={workspaceDarkTheme}
       />,
     );
@@ -337,7 +337,7 @@ describe("trace views", () => {
   it("raw events renders empty state when no events are available", () => {
     render(
       <TraceRawEvents
-        run={{ ...MOCK_AGENT_WORKSPACE_RUN, traceEvents: [] }}
+        run={{ ...TEST_AGENT_WORKSPACE_RUN, traceEvents: [] }}
         theme={workspaceDarkTheme}
       />,
     );
@@ -349,7 +349,7 @@ describe("trace views", () => {
   it("raw events renders loading state", () => {
     render(
       <TraceRawEvents
-        run={{ ...MOCK_AGENT_WORKSPACE_RUN, traceEvents: [] }}
+        run={{ ...TEST_AGENT_WORKSPACE_RUN, traceEvents: [] }}
         theme={workspaceDarkTheme}
         isLoading
       />,
@@ -365,7 +365,7 @@ describe("trace views", () => {
 
     render(
       <TraceRawEvents
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         theme={workspaceDarkTheme}
         error={new Error("Raw event API failed")}
         onRetry={retry}
@@ -382,7 +382,7 @@ describe("trace views", () => {
   it("guardrails summary cards display passed, total, and status", () => {
     render(
       <TraceGuardrailsView
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         theme={workspaceDarkTheme}
       />,
     );
@@ -401,7 +401,7 @@ describe("trace views", () => {
   it("guardrails check rows display name, status, and detail", () => {
     render(
       <TraceGuardrailsView
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         theme={workspaceDarkTheme}
       />,
     );
@@ -420,7 +420,7 @@ describe("trace views", () => {
   it("guardrails event rows display timestamp, checkId, status, and message", () => {
     render(
       <TraceGuardrailsView
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         theme={workspaceDarkTheme}
       />,
     );
@@ -440,7 +440,7 @@ describe("trace views", () => {
     render(
       <TraceGuardrailsView
         run={{
-          ...MOCK_AGENT_WORKSPACE_RUN,
+          ...TEST_AGENT_WORKSPACE_RUN,
           guardrails: { passed: 1, total: 3, status: "failed" },
           guardrailChecks: [
             {
@@ -486,7 +486,7 @@ describe("trace views", () => {
     render(
       <TraceGuardrailsView
         run={{
-          ...MOCK_AGENT_WORKSPACE_RUN,
+          ...TEST_AGENT_WORKSPACE_RUN,
           guardrails: {
             passed: Number.NaN,
             total: Number.NaN,
@@ -507,7 +507,7 @@ describe("trace views", () => {
   it("guardrails renders loading state", () => {
     render(
       <TraceGuardrailsView
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         theme={workspaceDarkTheme}
         isLoading
       />,
@@ -523,7 +523,7 @@ describe("trace views", () => {
 
     render(
       <TraceGuardrailsView
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         theme={workspaceDarkTheme}
         error={new Error("Guardrail API failed")}
         onRetry={retry}
@@ -541,12 +541,12 @@ describe("trace views", () => {
     render(
       <TraceRetriesView
         run={{
-          ...MOCK_AGENT_WORKSPACE_RUN,
+          ...TEST_AGENT_WORKSPACE_RUN,
           latencySamples: [
             { timestamp: "15:01:00", p50Ms: 120, p95Ms: 240 },
             { timestamp: "15:01:10", p50Ms: 140, p95Ms: 320 },
           ],
-          trace: { ...MOCK_AGENT_WORKSPACE_RUN.trace, retryGroups: [] },
+          trace: { ...TEST_AGENT_WORKSPACE_RUN.trace, retryGroups: [] },
         }}
         theme={workspaceDarkTheme}
       />,
@@ -562,13 +562,13 @@ describe("trace views", () => {
     render(
       <TraceRetriesView
         run={{
-          ...MOCK_AGENT_WORKSPACE_RUN,
+          ...TEST_AGENT_WORKSPACE_RUN,
           latencySamples: [
             { timestamp: "15:02:00", p50Ms: 100, p95Ms: 300 },
             { timestamp: "15:02:10", p50Ms: 200, p95Ms: 500 },
             { timestamp: "15:02:20", p50Ms: 150, p95Ms: 900 },
           ],
-          trace: { ...MOCK_AGENT_WORKSPACE_RUN.trace, retryGroups: [] },
+          trace: { ...TEST_AGENT_WORKSPACE_RUN.trace, retryGroups: [] },
         }}
         theme={workspaceDarkTheme}
       />,
@@ -583,10 +583,10 @@ describe("trace views", () => {
     render(
       <TraceRetriesView
         run={{
-          ...MOCK_AGENT_WORKSPACE_RUN,
-          metrics: { ...MOCK_AGENT_WORKSPACE_RUN.metrics, retryCount: 9 },
+          ...TEST_AGENT_WORKSPACE_RUN,
+          metrics: { ...TEST_AGENT_WORKSPACE_RUN.metrics, retryCount: 9 },
           latencySamples: [],
-          trace: { ...MOCK_AGENT_WORKSPACE_RUN.trace, retryGroups: [] },
+          trace: { ...TEST_AGENT_WORKSPACE_RUN.trace, retryGroups: [] },
         }}
         theme={workspaceDarkTheme}
       />,
@@ -620,12 +620,12 @@ describe("trace views", () => {
     render(
       <TraceRetriesView
         run={{
-          ...MOCK_AGENT_WORKSPACE_RUN,
+          ...TEST_AGENT_WORKSPACE_RUN,
           latencySamples: [
             { timestamp: "15:03:00", p50Ms: 110, p95Ms: 220 },
             { timestamp: "15:03:10", p50Ms: 130, p95Ms: 260 },
           ],
-          trace: { ...MOCK_AGENT_WORKSPACE_RUN.trace, retryGroups: [] },
+          trace: { ...TEST_AGENT_WORKSPACE_RUN.trace, retryGroups: [] },
         }}
         theme={workspaceDarkTheme}
       />,
@@ -651,10 +651,10 @@ describe("trace views", () => {
     render(
       <TraceRetriesView
         run={{
-          ...MOCK_AGENT_WORKSPACE_RUN,
+          ...TEST_AGENT_WORKSPACE_RUN,
           latencySamples: [],
           trace: {
-            ...MOCK_AGENT_WORKSPACE_RUN.trace,
+            ...TEST_AGENT_WORKSPACE_RUN.trace,
             retryGroups: [
               {
                 id: "retry-group-only",
@@ -917,7 +917,7 @@ describe("TraceSummarySection", () => {
 
     rerender(
       <RunInspectorPanel
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         sessionState="local-shell"
         sections={buildInspectorSections()}
         tabDots={{}}
@@ -996,7 +996,7 @@ describe("RunInspectorPanel states", () => {
     const onRetry = jest.fn();
     const { rerender } = render(
       <RunInspectorPanel
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         sessionState="persisted-run"
         sections={{
           ...sections,
@@ -1015,7 +1015,7 @@ describe("RunInspectorPanel states", () => {
 
     rerender(
       <RunInspectorPanel
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         sessionState="persisted-run"
         sections={{
           ...sections,
@@ -1038,7 +1038,7 @@ describe("RunInspectorPanel states", () => {
 
     rerender(
       <RunInspectorPanel
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         sessionState="persisted-run"
         sections={{
           ...sections,
@@ -1064,7 +1064,7 @@ describe("RunInspectorPanel states", () => {
 
     rerender(
       <RunInspectorPanel
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         sessionState="persisted-run"
         sections={{
           ...sections,
@@ -1110,7 +1110,7 @@ describe("RunInspectorPanel states", () => {
     const onRetry = jest.fn();
     const { rerender } = render(
       <RunInspectorPanel
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         sessionState="persisted-run"
         sections={{
           ...sections,
@@ -1127,7 +1127,7 @@ describe("RunInspectorPanel states", () => {
 
     rerender(
       <RunInspectorPanel
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         sessionState="persisted-run"
         sections={{
           ...sections,
@@ -1148,7 +1148,7 @@ describe("RunInspectorPanel states", () => {
 
     rerender(
       <RunInspectorPanel
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         sessionState="persisted-run"
         sections={{
           ...sections,
@@ -1173,7 +1173,7 @@ describe("RunInspectorPanel states", () => {
 
     render(
       <RunInspectorPanel
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         sessionState="persisted-run"
         sections={{
           ...buildInspectorSections(),
@@ -1239,7 +1239,7 @@ describe("RunInspectorPanel states", () => {
   it("renders trace detail loading while summary data remains visible", () => {
     render(
       <RunInspectorPanel
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         sessionState="persisted-run"
         sections={{
           ...buildInspectorSections(),
@@ -1286,7 +1286,7 @@ describe("RunInspectorPanel states", () => {
   it("renders local-shell state before trace endpoint content", () => {
     render(
       <RunInspectorPanel
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         sessionState="local-shell"
         sections={{
           ...buildInspectorSections(),
@@ -1328,7 +1328,7 @@ describe("RunInspectorPanel states", () => {
     const onTabChange = jest.fn();
     render(
       <RunInspectorPanel
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         sessionState="persisted-run"
         sections={buildInspectorSections()}
         tabDots={{}}
@@ -1373,7 +1373,7 @@ describe("Inspector accessibility", () => {
 
     render(
       <RunInspectorPanel
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         sessionState="persisted-run"
         sections={buildInspectorSections()}
         tabDots={{ guardrails: true }}
@@ -1449,7 +1449,7 @@ describe("Inspector accessibility", () => {
 
       render(
         <RunInspectorPanel
-          run={MOCK_AGENT_WORKSPACE_RUN}
+          run={TEST_AGENT_WORKSPACE_RUN}
           sessionState="persisted-run"
           sections={sections}
           tabDots={{}}
@@ -1484,7 +1484,7 @@ describe("Inspector accessibility", () => {
 
     render(
       <RunInspectorPanel
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         sessionState="persisted-run"
         sections={sections}
         tabDots={{}}
@@ -1521,7 +1521,7 @@ describe("Inspector accessibility", () => {
 
     render(
       <RunInspectorPanel
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         sessionState="persisted-run"
         sections={sections}
         tabDots={{}}
@@ -1554,7 +1554,7 @@ describe("Inspector accessibility", () => {
 
     render(
       <RunInspectorPanel
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         sessionState="persisted-run"
         sections={buildInspectorSections()}
         tabDots={{}}
@@ -1578,7 +1578,7 @@ describe("Inspector accessibility", () => {
     const sections = buildInspectorSections();
     const { rerender } = render(
       <RunInspectorPanel
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         sessionState="persisted-run"
         sections={sections}
         tabDots={{}}
@@ -1594,7 +1594,7 @@ describe("Inspector accessibility", () => {
 
     rerender(
       <RunInspectorPanel
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         sessionState="persisted-run"
         sections={{
           ...sections,

@@ -1,3 +1,4 @@
+import type { WorkspaceTheme } from "../theme";
 import type {
   InspectorQuerySection,
   NormalizedTraceDetail,
@@ -6,7 +7,6 @@ import type {
   TraceRetryGroup,
   TraceTimelineItem,
 } from "../types";
-import type { WorkspaceTheme } from "../theme";
 
 function getErrorMessage(error?: Error | string | null) {
   if (!error) {
@@ -91,8 +91,8 @@ function timelineItemFromRawEvent(
     id: event.id || `trace-raw-fallback-${index}`,
     tone,
     time: event.timestamp || "—",
-    title: event.laneId || "Trace event",
-    detail: event.message || "Trace event",
+    title: event.laneId || "Untitled trace item",
+    detail: event.message || "Untitled trace item",
   };
 }
 

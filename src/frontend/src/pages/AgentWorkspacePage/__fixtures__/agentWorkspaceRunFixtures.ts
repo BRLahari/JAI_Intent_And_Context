@@ -1,6 +1,6 @@
 import type { AgentWorkspaceRun, RunGroup } from "../types";
 
-export const MOCK_RUN_GROUPS: RunGroup[] = [
+export const TEST_RUN_GROUPS: RunGroup[] = [
   {
     label: "PINNED",
     runs: [
@@ -74,7 +74,7 @@ export const MOCK_RUN_GROUPS: RunGroup[] = [
   },
 ];
 
-export const MOCK_AGENT_WORKSPACE_RUN: AgentWorkspaceRun = {
+export const TEST_AGENT_WORKSPACE_RUN: AgentWorkspaceRun = {
   id: "A-2026-0526",
   title: "Q3 revenue analysis",
   runDisplayId: "run · _8f2c14a",

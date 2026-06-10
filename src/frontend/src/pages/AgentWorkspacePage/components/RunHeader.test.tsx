@@ -1,12 +1,12 @@
 import { fireEvent, render, screen } from "@testing-library/react";
-import { MOCK_AGENT_WORKSPACE_RUN } from "../__fixtures__/agentWorkspaceRunFixtures";
+import { TEST_AGENT_WORKSPACE_RUN } from "../__fixtures__/agentWorkspaceRunFixtures";
 import { workspaceLightTheme } from "../theme";
 import { RunHeader } from "./RunHeader";
 
 describe("RunHeader", () => {
   it("renders new title/chips/path and branch/export/menu actions", () => {
     render(
-      <RunHeader run={MOCK_AGENT_WORKSPACE_RUN} theme={workspaceLightTheme} />,
+      <RunHeader run={TEST_AGENT_WORKSPACE_RUN} theme={workspaceLightTheme} />,
     );
 
     expect(
@@ -54,7 +54,7 @@ describe("RunHeader", () => {
 
     render(
       <RunHeader
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         theme={workspaceLightTheme}
         onBranchRun={onBranchRun}
         onExportRun={onExportRun}
@@ -89,7 +89,7 @@ describe("RunHeader", () => {
 
       render(
         <RunHeader
-          run={MOCK_AGENT_WORKSPACE_RUN}
+          run={TEST_AGENT_WORKSPACE_RUN}
           theme={workspaceLightTheme}
           onBranchRun={onBranchRun}
           onExportRun={onExportRun}

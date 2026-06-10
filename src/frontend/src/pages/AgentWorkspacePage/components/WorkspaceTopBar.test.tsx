@@ -3,16 +3,16 @@ import { join } from "node:path";
 
 import { fireEvent, render, screen, within } from "@testing-library/react";
 
-import { MOCK_AGENT_WORKSPACE_RUN } from "../__fixtures__/agentWorkspaceRunFixtures";
+import { TEST_AGENT_WORKSPACE_RUN } from "../__fixtures__/agentWorkspaceRunFixtures";
 import { workspaceDarkTheme, workspaceLightTheme } from "../theme";
 import { WorkspaceTopBar } from "./WorkspaceTopBar";
 
 describe("WorkspaceTopBar", () => {
   it("renders summary-derived approvals, notifications, ordered stages, and formatted metrics", () => {
     const summaryMergedRun = {
-      ...MOCK_AGENT_WORKSPACE_RUN,
+      ...TEST_AGENT_WORKSPACE_RUN,
       display: {
-        ...MOCK_AGENT_WORKSPACE_RUN.display,
+        ...TEST_AGENT_WORKSPACE_RUN.display,
         topBarTitle: "Summary TopBar title",
         statusText: "BLOCKED" as const,
         metricsText: {
@@ -86,7 +86,7 @@ describe("WorkspaceTopBar", () => {
   it("uses one front scroll container and preserves icons/dividers", () => {
     render(
       <WorkspaceTopBar
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         theme={workspaceLightTheme}
         approvalPendingCount={1}
       />,
@@ -186,7 +186,7 @@ describe("WorkspaceTopBar", () => {
   it("gives icon-only actions stable accessible names", () => {
     render(
       <WorkspaceTopBar
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         theme={workspaceLightTheme}
         approvalPendingCount={2}
         notificationAttentionCount={4}
@@ -225,7 +225,7 @@ describe("WorkspaceTopBar", () => {
 
     render(
       <WorkspaceTopBar
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         theme={workspaceLightTheme}
         onRefresh={onRefresh}
         isRefreshDisabled
@@ -272,7 +272,7 @@ describe("WorkspaceTopBar", () => {
 
     render(
       <WorkspaceTopBar
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         theme={workspaceLightTheme}
         onRun={onRun}
       />,
@@ -288,7 +288,7 @@ describe("WorkspaceTopBar", () => {
 
     render(
       <WorkspaceTopBar
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         theme={workspaceLightTheme}
         onStop={onStop}
       />,
@@ -304,7 +304,7 @@ describe("WorkspaceTopBar", () => {
 
     render(
       <WorkspaceTopBar
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         theme={workspaceLightTheme}
         onRun={onRun}
         isRunDisabled
@@ -323,7 +323,7 @@ describe("WorkspaceTopBar", () => {
 
     render(
       <WorkspaceTopBar
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         theme={workspaceLightTheme}
         onRun={onRun}
         isRunningPrompt
@@ -341,7 +341,7 @@ describe("WorkspaceTopBar", () => {
     const onRun = jest.fn();
     const { rerender } = render(
       <WorkspaceTopBar
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         theme={workspaceLightTheme}
         onRun={onRun}
         isRunDisabled
@@ -357,7 +357,7 @@ describe("WorkspaceTopBar", () => {
 
     rerender(
       <WorkspaceTopBar
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         theme={workspaceLightTheme}
         onRun={onRun}
       />,
@@ -376,7 +376,7 @@ describe("WorkspaceTopBar", () => {
 
     render(
       <WorkspaceTopBar
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         theme={workspaceLightTheme}
         onStop={onStop}
         isStopDisabled
@@ -395,7 +395,7 @@ describe("WorkspaceTopBar", () => {
 
     render(
       <WorkspaceTopBar
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         theme={workspaceLightTheme}
         onStop={onStop}
         isStopDisabled
@@ -414,13 +414,13 @@ describe("WorkspaceTopBar", () => {
   it("keeps Stop disabled for a terminal run when no request is in flight", () => {
     const onStop = jest.fn();
     const terminalRun = {
-      ...MOCK_AGENT_WORKSPACE_RUN,
+      ...TEST_AGENT_WORKSPACE_RUN,
       status: "COMPLETED" as const,
       display: {
-        ...MOCK_AGENT_WORKSPACE_RUN.display,
+        ...TEST_AGENT_WORKSPACE_RUN.display,
         statusText: "COMPLETED" as const,
       },
-      stages: MOCK_AGENT_WORKSPACE_RUN.stages.map((stage) => ({
+      stages: TEST_AGENT_WORKSPACE_RUN.stages.map((stage) => ({
         ...stage,
         status: "DONE" as const,
       })),
@@ -447,7 +447,7 @@ describe("WorkspaceTopBar", () => {
 
     render(
       <WorkspaceTopBar
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         theme={workspaceLightTheme}
         onRefresh={onRefresh}
         isRefreshing
@@ -469,7 +469,7 @@ describe("WorkspaceTopBar", () => {
 
     render(
       <WorkspaceTopBar
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         theme={workspaceLightTheme}
         onToggleLock={onToggleLock}
         isScopeLockUpdating
@@ -492,7 +492,7 @@ describe("WorkspaceTopBar", () => {
 
     render(
       <WorkspaceTopBar
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         theme={workspaceLightTheme}
         onRefresh={onRefresh}
         isRefreshDisabled
@@ -520,7 +520,7 @@ describe("WorkspaceTopBar", () => {
 
     render(
       <WorkspaceTopBar
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         theme={workspaceLightTheme}
         approvalPendingCount={1}
         onOpenApprovals={onOpenApprovals}
@@ -541,7 +541,7 @@ describe("WorkspaceTopBar", () => {
 
     render(
       <WorkspaceTopBar
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         theme={workspaceLightTheme}
         approvalPendingCount={1}
         onOpenApprovals={onOpenApprovals}
@@ -572,7 +572,7 @@ describe("WorkspaceTopBar", () => {
     ) => {
       render(
         <WorkspaceTopBar
-          run={MOCK_AGENT_WORKSPACE_RUN}
+          run={TEST_AGENT_WORKSPACE_RUN}
           theme={workspaceLightTheme}
           approvalPendingCount={approvalPendingCount}
         />,
@@ -606,7 +606,7 @@ describe("WorkspaceTopBar", () => {
 
     render(
       <WorkspaceTopBar
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         theme={workspaceLightTheme}
         notificationAttentionCount={2}
         onOpenNotifications={onOpenNotifications}
@@ -632,7 +632,7 @@ describe("WorkspaceTopBar", () => {
     (notificationAttentionCount, accessibleName) => {
       render(
         <WorkspaceTopBar
-          run={MOCK_AGENT_WORKSPACE_RUN}
+          run={TEST_AGENT_WORKSPACE_RUN}
           theme={workspaceLightTheme}
           notificationAttentionCount={notificationAttentionCount}
         />,
@@ -656,9 +656,9 @@ describe("WorkspaceTopBar", () => {
     render(
       <WorkspaceTopBar
         run={{
-          ...MOCK_AGENT_WORKSPACE_RUN,
+          ...TEST_AGENT_WORKSPACE_RUN,
           display: {
-            ...MOCK_AGENT_WORKSPACE_RUN.display,
+            ...TEST_AGENT_WORKSPACE_RUN.display,
             notificationAttentionCount: undefined,
             unreadNotificationsCount: 5,
           },
@@ -680,7 +680,7 @@ describe("WorkspaceTopBar", () => {
   ])(
     "uses adaptive theme colors for trailing action buttons in %s mode",
     (_mode, theme) => {
-      render(<WorkspaceTopBar run={MOCK_AGENT_WORKSPACE_RUN} theme={theme} />);
+      render(<WorkspaceTopBar run={TEST_AGENT_WORKSPACE_RUN} theme={theme} />);
 
       const stopButton = screen.getByRole("button", { name: "Stop run" });
       expect(stopButton).toHaveStyle({

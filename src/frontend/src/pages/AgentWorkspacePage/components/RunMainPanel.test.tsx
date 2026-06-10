@@ -1,7 +1,7 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 
 import type { WorkspaceRunMessageRead } from "@/controllers/API/queries/workspace";
-import { MOCK_AGENT_WORKSPACE_RUN } from "../__fixtures__/agentWorkspaceRunFixtures";
+import { TEST_AGENT_WORKSPACE_RUN } from "../__fixtures__/agentWorkspaceRunFixtures";
 import { workspaceDarkTheme } from "../theme";
 import { RunMainPanel } from "./RunMainPanel";
 
@@ -96,7 +96,7 @@ describe("RunMainPanel", () => {
 
     render(
       <RunMainPanel
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         theme={workspaceDarkTheme}
         messages={[createMessage()]}
         onBranchRun={onBranchRun}
@@ -130,7 +130,7 @@ describe("RunMainPanel", () => {
   it("does not render center workspace tab controls for persisted runs", () => {
     render(
       <RunMainPanel
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         theme={workspaceDarkTheme}
         messages={[createMessage()]}
       />,
@@ -155,7 +155,7 @@ describe("RunMainPanel", () => {
     (activeTab) => {
       render(
         <RunMainPanel
-          run={MOCK_AGENT_WORKSPACE_RUN}
+          run={TEST_AGENT_WORKSPACE_RUN}
           theme={workspaceDarkTheme}
           messages={[createMessage()]}
         />,
@@ -176,7 +176,7 @@ describe("RunMainPanel", () => {
 
     const { rerender } = render(
       <RunMainPanel
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         theme={workspaceDarkTheme}
         traceConsoleTab="raw"
       />,
@@ -187,7 +187,7 @@ describe("RunMainPanel", () => {
 
     rerender(
       <RunMainPanel
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         theme={workspaceDarkTheme}
         traceConsoleTab="raw"
         bottomRawEventsError={new Error("Bottom raw events API failed")}
@@ -207,7 +207,7 @@ describe("RunMainPanel", () => {
   it("forwards bottom raw events loading state to the raw trace console tab", () => {
     render(
       <RunMainPanel
-        run={{ ...MOCK_AGENT_WORKSPACE_RUN, traceEvents: [] }}
+        run={{ ...TEST_AGENT_WORKSPACE_RUN, traceEvents: [] }}
         theme={workspaceDarkTheme}
         traceConsoleTab="raw"
         bottomRawEventsLoading
@@ -223,8 +223,8 @@ describe("RunMainPanel", () => {
 
     render(
       <RunMainPanel
-        run={MOCK_AGENT_WORKSPACE_RUN}
-        runId={MOCK_AGENT_WORKSPACE_RUN.id}
+        run={TEST_AGENT_WORKSPACE_RUN}
+        runId={TEST_AGENT_WORKSPACE_RUN.id}
         theme={workspaceDarkTheme}
         messages={[]}
         isLoadingRun
@@ -248,8 +248,8 @@ describe("RunMainPanel", () => {
 
     render(
       <RunMainPanel
-        run={MOCK_AGENT_WORKSPACE_RUN}
-        runId={MOCK_AGENT_WORKSPACE_RUN.id}
+        run={TEST_AGENT_WORKSPACE_RUN}
+        runId={TEST_AGENT_WORKSPACE_RUN.id}
         theme={workspaceDarkTheme}
         messages={[]}
         isSubmittingPrompt
@@ -273,7 +273,7 @@ describe("RunMainPanel", () => {
 
     render(
       <RunMainPanel
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         runId="persisted-run-id"
         theme={workspaceDarkTheme}
         messages={[]}
@@ -289,7 +289,7 @@ describe("RunMainPanel", () => {
     expect(onSubmitPrompt).toHaveBeenCalledWith({
       text: "Follow up on the selected run",
       files: [],
-      agentName: MOCK_AGENT_WORKSPACE_RUN.agentName,
+      agentName: TEST_AGENT_WORKSPACE_RUN.agentName,
     });
   });
 });

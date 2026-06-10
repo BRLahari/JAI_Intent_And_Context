@@ -1,4 +1,4 @@
-import { MOCK_AGENT_WORKSPACE_RUN } from "../__fixtures__/agentWorkspaceRunFixtures";
+import { TEST_AGENT_WORKSPACE_RUN } from "../__fixtures__/agentWorkspaceRunFixtures";
 import type { WorkspaceRunEventsReduction } from "./workspaceRunEventsReducer";
 import {
   applyWorkspaceRunEventReduction,
@@ -368,12 +368,12 @@ describe("workspaceRunEventsReducer", () => {
 
   it("applies stream reductions by replacing only the affected run data fields", () => {
     const unaffectedRun = {
-      ...MOCK_AGENT_WORKSPACE_RUN,
+      ...TEST_AGENT_WORKSPACE_RUN,
       id: "run-unaffected",
       title: "Unchanged run",
     };
     const currentRun = {
-      ...MOCK_AGENT_WORKSPACE_RUN,
+      ...TEST_AGENT_WORKSPACE_RUN,
       id: "run-1",
       status: "RUNNING" as const,
       traceEvents: [],
@@ -431,7 +431,7 @@ describe("workspaceRunEventsReducer", () => {
       message: "Streamed trace event",
     };
     const currentRun = {
-      ...MOCK_AGENT_WORKSPACE_RUN,
+      ...TEST_AGENT_WORKSPACE_RUN,
       id: "run-1",
       traceEvents: [existingTraceEvent],
     };
