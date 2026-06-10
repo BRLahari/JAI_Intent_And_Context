@@ -55,6 +55,18 @@ const createMessage = (
   ...overrides,
 });
 
+const getEvidenceScopeTrigger = () => {
+  const trigger = screen
+    .getAllByRole("button")
+    .find((button) => button.textContent?.includes("⊞"));
+
+  if (!trigger) {
+    throw new Error("Evidence scope trigger not found");
+  }
+
+  return trigger;
+};
+
 const getExpectedLocalTimestamp = (timestamp: string) => {
   const parsedTimestamp = new Date(timestamp);
   const pad = (value: number) => String(value).padStart(2, "0");
@@ -974,7 +986,7 @@ describe("WorkspacePromptInput", () => {
     expect(onSubmitPrompt).toHaveBeenCalledTimes(2);
 
     fireEvent.click(screen.getByRole("button", { name: /attach/i }));
-    fireEvent.click(screen.getByRole("button", { name: /finance_curated/i }));
+    fireEvent.click(getEvidenceScopeTrigger());
     fireEvent.click(screen.getByRole("button", { name: /finance_sql_agent/i }));
     fireEvent.click(screen.getByRole("button", { name: /send/i }));
 
@@ -1051,7 +1063,7 @@ describe("WorkspacePromptInput", () => {
       tenantId: "tenant-1",
     });
 
-    fireEvent.click(screen.getByRole("button", { name: /finance_curated/i }));
+    fireEvent.click(getEvidenceScopeTrigger());
     expect(
       screen.getByTestId("workspace-evidence-scope-popover"),
     ).toBeInTheDocument();
@@ -1099,7 +1111,7 @@ describe("WorkspacePromptInput", () => {
       />,
     );
 
-    fireEvent.click(screen.getByRole("button", { name: /finance_curated/i }));
+    fireEvent.click(getEvidenceScopeTrigger());
     fireEvent.click(
       screen.getByRole("option", { name: new RegExp(WORKSPACE_UUID_SCOPE_ID) }),
     );
@@ -1136,7 +1148,7 @@ describe("WorkspacePromptInput", () => {
       />,
     );
 
-    fireEvent.click(screen.getByRole("button", { name: /finance_curated/i }));
+    fireEvent.click(getEvidenceScopeTrigger());
     fireEvent.click(
       screen.getByRole("option", { name: new RegExp(WORKSPACE_UUID_SCOPE_ID) }),
     );
@@ -1261,7 +1273,7 @@ describe("WorkspacePromptInput", () => {
     fireEvent.change(fileInput, { target: { files: [attachedFile] } });
     expect(await screen.findByText(/q3.csv/)).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: /finance_curated/i }));
+    fireEvent.click(getEvidenceScopeTrigger());
     fireEvent.click(screen.getByRole("option", { name: /legal_review/i }));
     fireEvent.click(screen.getByRole("button", { name: /finance_sql_agent/i }));
     fireEvent.click(screen.getByRole("option", { name: "ops_agent" }));

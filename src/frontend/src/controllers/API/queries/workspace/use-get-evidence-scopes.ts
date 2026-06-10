@@ -6,8 +6,13 @@ import { UseRequestProcessor } from "../../services/request-processor";
 
 export interface WorkspaceEvidenceScopeItem {
   scope: string;
+  id?: string;
+  label?: string;
   tenantId?: string | null;
   runCount: number;
+  disabled?: boolean;
+  disabledReason?: string;
+  reason?: string;
 }
 
 export interface WorkspaceEvidenceScopesResponse {

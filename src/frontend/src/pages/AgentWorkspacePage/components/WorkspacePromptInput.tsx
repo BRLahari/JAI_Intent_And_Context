@@ -37,6 +37,7 @@ export type WorkspacePromptComposerState = {
   prompt: string;
   pendingFiles: WorkspacePromptFileChip[];
   selectedEvidenceScopeId: string;
+  selectedEvidenceScopeLabel: string;
   selectedAgentName: string;
 };
 
@@ -44,6 +45,7 @@ export type WorkspacePromptComposerActions = {
   setPrompt: Dispatch<SetStateAction<string>>;
   setPendingFiles: Dispatch<SetStateAction<WorkspacePromptFileChip[]>>;
   setSelectedEvidenceScopeId: Dispatch<SetStateAction<string>>;
+  setSelectedEvidenceScopeLabel: Dispatch<SetStateAction<string>>;
   setSelectedAgentName: Dispatch<SetStateAction<string>>;
 };
 
@@ -83,6 +85,8 @@ export type WorkspacePromptInputProps = {
   setPendingFiles?: Dispatch<SetStateAction<WorkspacePromptFileChip[]>>;
   selectedEvidenceScopeId?: string;
   setSelectedEvidenceScopeId?: Dispatch<SetStateAction<string>>;
+  selectedEvidenceScopeLabel?: string;
+  setSelectedEvidenceScopeLabel?: Dispatch<SetStateAction<string>>;
   selectedAgentName?: string;
   setSelectedAgentName?: Dispatch<SetStateAction<string>>;
 };
@@ -115,6 +119,8 @@ export function WorkspacePromptInput({
   setPendingFiles: setControlledPendingFiles,
   selectedEvidenceScopeId: controlledSelectedEvidenceScopeId,
   setSelectedEvidenceScopeId: setControlledSelectedEvidenceScopeId,
+  selectedEvidenceScopeLabel: controlledSelectedEvidenceScopeLabel,
+  setSelectedEvidenceScopeLabel: setControlledSelectedEvidenceScopeLabel,
   selectedAgentName: controlledSelectedAgentName,
   setSelectedAgentName: setControlledSelectedAgentName,
 }: WorkspacePromptInputProps) {
@@ -146,6 +152,8 @@ export function WorkspacePromptInput({
   );
   const [localSelectedEvidenceScopeId, setLocalSelectedEvidenceScopeId] =
     useState(defaultEvidenceScopeId);
+  const [localSelectedEvidenceScopeLabel, setLocalSelectedEvidenceScopeLabel] =
+    useState(defaultEvidenceScopeId);
   const [localSelectedAgentName, setLocalSelectedAgentName] =
     useState(defaultAgentName);
   const prompt = controlledPrompt ?? composer?.prompt ?? localPrompt;
@@ -165,6 +173,14 @@ export function WorkspacePromptInput({
     setControlledSelectedEvidenceScopeId ??
     composer?.setSelectedEvidenceScopeId ??
     setLocalSelectedEvidenceScopeId;
+  const selectedEvidenceScopeLabel =
+    controlledSelectedEvidenceScopeLabel ??
+    composer?.selectedEvidenceScopeLabel ??
+    localSelectedEvidenceScopeLabel;
+  const setSelectedEvidenceScopeLabel =
+    setControlledSelectedEvidenceScopeLabel ??
+    composer?.setSelectedEvidenceScopeLabel ??
+    setLocalSelectedEvidenceScopeLabel;
   const selectedAgentName =
     controlledSelectedAgentName ??
     composer?.selectedAgentName ??
@@ -176,8 +192,13 @@ export function WorkspacePromptInput({
   const [isEvidenceScopePopoverOpen, setIsEvidenceScopePopoverOpen] =
     useState(false);
   const [isAgentPopoverOpen, setIsAgentPopoverOpen] = useState(false);
-  const { data: evidenceScopesData, isLoading: isLoadingEvidenceScopes } =
-    useGetWorkspaceEvidenceScopes({ flowId, tenantId });
+  const {
+    data: evidenceScopesData,
+    error: evidenceScopesError,
+    isError: isEvidenceScopesError,
+    isLoading: isLoadingEvidenceScopes,
+    refetch: refetchEvidenceScopes,
+  } = useGetWorkspaceEvidenceScopes({ flowId, tenantId });
   const resolvedRunId = runIdProp ?? run?.id;
   const fileInputId = `workspace-attachment-input-${generatedFileInputId.replace(/:/g, "")}`;
   const trimmedPrompt = prompt.trim();
@@ -215,21 +236,38 @@ export function WorkspacePromptInput({
     [onAttachmentUploadInFlightChange],
   );
 
-  const evidenceScopes = useMemo(() => {
-    const scopes = evidenceScopesData?.items ?? [];
-    if (scopes.some((item) => item.scope === selectedEvidenceScopeId)) {
-      return scopes;
-    }
-
-    return [
-      {
-        scope: selectedEvidenceScopeId,
-        tenantId: tenantId ?? null,
-        runCount: 0,
-      },
-      ...scopes,
-    ];
-  }, [evidenceScopesData?.items, selectedEvidenceScopeId, tenantId]);
+  const evidenceScopeOptions = useMemo(
+    () =>
+      (evidenceScopesData?.items ?? []).map((scope) => {
+        const id = scope.id ?? scope.scope;
+        const label = scope.label ?? scope.scope;
+        const disabledReason = scope.disabledReason ?? scope.reason;
+        return {
+          ...scope,
+          id,
+          label,
+          disabled: scope.disabled ?? false,
+          disabledReason,
+        };
+      }),
+    [evidenceScopesData?.items],
+  );
+  const selectableEvidenceScopeOptions = useMemo(
+    () => evidenceScopeOptions.filter((scope) => !scope.disabled),
+    [evidenceScopeOptions],
+  );
+  const selectedEvidenceScopeOption = useMemo(
+    () =>
+      selectableEvidenceScopeOptions.find(
+        (scope) => scope.id === selectedEvidenceScopeId,
+      ),
+    [selectableEvidenceScopeOptions, selectedEvidenceScopeId],
+  );
+  const isSelectedEvidenceScopeSendable =
+    Boolean(selectedEvidenceScopeOption) &&
+    isUuidEvidenceScopeId(selectedEvidenceScopeId);
+  const visibleEvidenceScopeLabel =
+    selectedEvidenceScopeLabel || selectedEvidenceScopeId || "Select scope";
 
   const availableAgentOptions = useMemo(
     () =>
@@ -254,8 +292,41 @@ export function WorkspacePromptInput({
   const hasSelectableAgentOptions = availableAgentOptions.length > 0;
 
   useEffect(() => {
-    setSelectedEvidenceScopeId(defaultEvidenceScopeId);
-  }, [defaultEvidenceScopeId, setSelectedEvidenceScopeId]);
+    if (isLoadingEvidenceScopes) {
+      return;
+    }
+
+    if (isEvidenceScopesError) {
+      setSelectedEvidenceScopeId("");
+      setSelectedEvidenceScopeLabel("Select scope");
+      return;
+    }
+
+    if (!evidenceScopesData) {
+      return;
+    }
+
+    if (selectedEvidenceScopeOption) {
+      const nextLabel = selectedEvidenceScopeOption.label;
+      setSelectedEvidenceScopeLabel((currentLabel) =>
+        currentLabel === nextLabel ? currentLabel : nextLabel,
+      );
+      return;
+    }
+
+    if (selectedEvidenceScopeId) {
+      setSelectedEvidenceScopeId("");
+      setSelectedEvidenceScopeLabel("Select scope");
+    }
+  }, [
+    evidenceScopesData,
+    isEvidenceScopesError,
+    isLoadingEvidenceScopes,
+    selectedEvidenceScopeId,
+    selectedEvidenceScopeOption,
+    setSelectedEvidenceScopeId,
+    setSelectedEvidenceScopeLabel,
+  ]);
 
   useEffect(() => {
     setSelectedAgentName(defaultAgentName);
@@ -269,7 +340,7 @@ export function WorkspacePromptInput({
       return;
     }
 
-    const evidenceScopeId = isUuidEvidenceScopeId(selectedEvidenceScopeId)
+    const evidenceScopeId = isSelectedEvidenceScopeSendable
       ? selectedEvidenceScopeId
       : undefined;
     const payload: WorkspacePromptSubmitPayload = {
@@ -342,7 +413,7 @@ export function WorkspacePromptInput({
     chipId: string,
     currentRunId: string,
   ) => {
-    const evidenceScopeId = isUuidEvidenceScopeId(selectedEvidenceScopeId)
+    const evidenceScopeId = isSelectedEvidenceScopeSendable
       ? selectedEvidenceScopeId
       : undefined;
 
@@ -470,9 +541,30 @@ export function WorkspacePromptInput({
     }
   };
 
-  const handleSelectEvidenceScope = (scope: string) => {
-    setSelectedEvidenceScopeId(scope);
+  const handleSelectEvidenceScope = (scopeId: string) => {
+    const selectedScope = selectableEvidenceScopeOptions.find(
+      (scope) => scope.id === scopeId,
+    );
+
+    if (!selectedScope) {
+      return;
+    }
+
+    setSelectedEvidenceScopeId(selectedScope.id);
+    setSelectedEvidenceScopeLabel(selectedScope.label);
     setIsEvidenceScopePopoverOpen(false);
+  };
+
+  const handleEvidenceScopeOptionKeyDown = (
+    event: KeyboardEvent<HTMLButtonElement>,
+    scopeId: string,
+  ) => {
+    if (event.key !== "Enter" && event.key !== " ") {
+      return;
+    }
+
+    event.preventDefault();
+    handleSelectEvidenceScope(scopeId);
   };
 
   const handleSelectAgentClick = () => {
@@ -600,7 +692,7 @@ export function WorkspacePromptInput({
                   type="button"
                   onClick={handleSelectEvidenceScopeClick}
                 >
-                  ⊞ {selectedEvidenceScopeId}
+                  ⊞ {visibleEvidenceScopeLabel}
                 </button>
                 {isEvidenceScopePopoverOpen ? (
                   <div
@@ -618,28 +710,90 @@ export function WorkspacePromptInput({
                         Loading scopes…
                       </div>
                     ) : null}
-                    {evidenceScopes.map((scope) => (
-                      <button
-                        key={`${scope.scope}-${scope.tenantId ?? "global"}`}
-                        aria-selected={scope.scope === selectedEvidenceScopeId}
-                        className="flex w-full items-center justify-between gap-3 rounded-[8px] px-3 py-2 text-left text-[12px]"
-                        role="option"
-                        style={{
-                          backgroundColor:
-                            scope.scope === selectedEvidenceScopeId
-                              ? theme.surfaceMuted
-                              : "transparent",
-                          color: theme.textSecondary,
-                        }}
-                        type="button"
-                        onClick={() => handleSelectEvidenceScope(scope.scope)}
+                    {isEvidenceScopesError ? (
+                      <div
+                        className="space-y-2 px-3 py-2 text-[12px]"
+                        role="alert"
                       >
-                        <span className="font-medium">{scope.scope}</span>
-                        <span style={{ color: theme.textTertiary }}>
-                          {scope.runCount} runs
-                        </span>
-                      </button>
-                    ))}
+                        <div style={{ color: theme.error }}>
+                          {evidenceScopesError?.message ||
+                            "Unable to load evidence scopes."}
+                        </div>
+                        <button
+                          className="rounded-[6px] border px-2 py-1 text-[12px]"
+                          style={{
+                            borderColor: theme.panelBorder,
+                            color: theme.textSecondary,
+                          }}
+                          type="button"
+                          onClick={() => void refetchEvidenceScopes()}
+                        >
+                          Retry
+                        </button>
+                      </div>
+                    ) : null}
+                    {!isLoadingEvidenceScopes &&
+                    !isEvidenceScopesError &&
+                    evidenceScopeOptions.length === 0 ? (
+                      <div className="px-3 py-2 text-[12px]">
+                        No evidence scopes available.
+                      </div>
+                    ) : null}
+                    {evidenceScopeOptions.map((scope) => {
+                      const isDisabled = scope.disabled;
+                      const optionDescriptionId = scope.disabledReason
+                        ? `workspace-evidence-scope-${scope.id}-reason`
+                        : undefined;
+
+                      return (
+                        <button
+                          key={`${scope.id}-${scope.tenantId ?? "global"}`}
+                          aria-describedby={optionDescriptionId}
+                          aria-disabled={isDisabled}
+                          aria-selected={scope.id === selectedEvidenceScopeId}
+                          className="flex w-full items-start justify-between gap-3 rounded-[8px] px-3 py-2 text-left text-[12px]"
+                          role="option"
+                          style={{
+                            backgroundColor:
+                              scope.id === selectedEvidenceScopeId
+                                ? theme.surfaceMuted
+                                : "transparent",
+                            color: isDisabled
+                              ? theme.textTertiary
+                              : theme.textSecondary,
+                            cursor: isDisabled ? "not-allowed" : "pointer",
+                            opacity: isDisabled ? 0.6 : 1,
+                          }}
+                          title={scope.disabledReason}
+                          type="button"
+                          onClick={() => handleSelectEvidenceScope(scope.id)}
+                          onKeyDown={(event) =>
+                            handleEvidenceScopeOptionKeyDown(event, scope.id)
+                          }
+                        >
+                          <span className="min-w-0">
+                            <span className="block truncate font-medium">
+                              {scope.label}
+                            </span>
+                            {scope.disabledReason ? (
+                              <span
+                                id={optionDescriptionId}
+                                className="block text-[11px]"
+                                style={{ color: theme.textTertiary }}
+                              >
+                                {scope.disabledReason}
+                              </span>
+                            ) : null}
+                          </span>
+                          <span
+                            className="shrink-0"
+                            style={{ color: theme.textTertiary }}
+                          >
+                            {scope.runCount} runs
+                          </span>
+                        </button>
+                      );
+                    })}
                   </div>
                 ) : null}
               </div>
