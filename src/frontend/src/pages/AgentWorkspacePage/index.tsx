@@ -652,9 +652,7 @@ const normalizeTraceInspector = ({
       tone: asTraceSegmentTone(segment.tone),
     }),
   );
-  const sectionRetryGroups = detail
-    ? retryGroups
-    : (fallbackTrace.retryGroups ?? []);
+  const sectionRetryGroups = detail ? retryGroups : [];
   const traceEvents = detailRawEvents;
   const normalizedSummary = {
     timeline,
@@ -2215,9 +2213,13 @@ export default function AgentWorkspacePage() {
       selectedTraceEvents.length > 0
         ? traceEvents.length
         : undefined;
-    const traceRetryGroups = consoleWorkspaceRunTrace
-      ? mapWorkspaceTraceRetryGroups(consoleWorkspaceRunTrace.retryGroups)
-      : baseTraceConsoleRun.trace.retryGroups;
+    const consoleTraceForRetryGroups =
+      consoleWorkspaceRunTrace ?? fallbackConsoleWorkspaceRunTrace;
+    const traceRetryGroups = consoleTraceForRetryGroups
+      ? mapWorkspaceTraceRetryGroups(
+          consoleTraceForRetryGroups.retryGroups ?? [],
+        )
+      : [];
     const metrics = mergeWorkspaceRunMetrics({
       fallbackMetrics: baseTraceConsoleRun.metrics,
       normalizedEventCount: normalizedTraceEventCount,
@@ -2244,17 +2246,19 @@ export default function AgentWorkspacePage() {
     // Keep center main-tab data separate from the bottom debug drawer display model.
     return {
       ...baseTraceConsoleRun,
-      trace: consoleWorkspaceRunTrace
+      trace: consoleTraceForRetryGroups
         ? {
             ...baseTraceConsoleRun.trace,
             axisLabels: (consoleWorkspaceRunTraceSummary?.timeline ?? [])
               .map((item) => asString(item.time ?? item.timestamp, ""))
               .filter(Boolean),
-            lanes: consoleWorkspaceRunTrace.lanes.map((lane, index) => ({
-              id: asString(lane.id, `trace-lane-${index}`),
-              label: asString(lane.label, "Trace"),
-            })),
-            segments: consoleWorkspaceRunTrace.segments.map(
+            lanes: (consoleTraceForRetryGroups.lanes ?? []).map(
+              (lane, index) => ({
+                id: asString(lane.id, `trace-lane-${index}`),
+                label: asString(lane.label, "Trace"),
+              }),
+            ),
+            segments: (consoleTraceForRetryGroups.segments ?? []).map(
               (segment: WorkspaceTraceSegment, index) => ({
                 id: asString(segment.id, `trace-segment-${index}`),
                 left: asNumber(segment.left),
@@ -2266,7 +2270,7 @@ export default function AgentWorkspacePage() {
             ),
             retryGroups: traceRetryGroups,
           }
-        : baseTraceConsoleRun.trace,
+        : { ...baseTraceConsoleRun.trace, retryGroups: [] },
       traceEvents,
       metrics,
       guardrails: hasConsoleGuardrailsData

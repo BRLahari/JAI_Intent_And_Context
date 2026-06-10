@@ -234,9 +234,7 @@ export function TraceRetriesView({
                 color: theme.textTertiary,
               }}
             >
-              {hasLatencySamples
-                ? "No retry groups recorded."
-                : "No latency samples or retry groups available."}
+              No retry groups returned by trace endpoint.
             </div>
           )}
         </section>

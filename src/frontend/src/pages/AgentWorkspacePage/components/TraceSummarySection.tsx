@@ -106,7 +106,7 @@ function RetryGroups({
   if (retryGroups.length === 0) {
     return (
       <p className="text-[11px]" style={{ color: theme.textTertiary }}>
-        No retry groups recorded.
+        No retry groups returned by trace endpoint.
       </p>
     );
   }
@@ -270,7 +270,7 @@ export function TraceSummarySection({
           {summarySection.isLoading ? <LoadingRows theme={theme} /> : null}
           {!summarySection.isLoading && handoffRows.length === 0 ? (
             <p className="text-[11px]" style={{ color: theme.textTertiary }}>
-              No handoff verification rows recorded.
+              No handoff data returned by trace summary endpoint.
             </p>
           ) : null}
           {!summarySection.isLoading

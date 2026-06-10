@@ -385,7 +385,7 @@ export type NormalizedEvidence = {
 // Normalized shape rendered by the Agent Workspace trace inspector summary endpoint.
 export type NormalizedTraceSummary = {
   timeline: NormalizedTraceTimelineItem[];
-  handoffRows: NormalizedTraceHandoffRow[];
+  handoffRows?: NormalizedTraceHandoffRow[];
   replayAvailable?: boolean;
 };
 
@@ -393,7 +393,7 @@ export type NormalizedTraceSummary = {
 export type NormalizedTraceDetail = {
   rawEvents: NormalizedTraceRawEvent[];
   warningEvents?: NormalizedTraceRawEvent[];
-  retryGroups: TraceRetryGroup[];
+  retryGroups?: TraceRetryGroup[];
   lanes?: TraceLane[];
   segments?: TraceSegment[];
 };

@@ -593,11 +593,8 @@ describe("trace views", () => {
     );
 
     expect(
-      screen.getByText("No latency samples or retry groups available."),
+      screen.getByText("No retry groups returned by trace endpoint."),
     ).toBeInTheDocument();
-    expect(
-      screen.queryByText("No retry groups recorded."),
-    ).not.toBeInTheDocument();
     expect(
       screen.queryByText("No latency samples available."),
     ).not.toBeInTheDocument();
@@ -638,12 +635,11 @@ describe("trace views", () => {
     expect(screen.getByText("120 ms")).toBeInTheDocument();
     expect(screen.getByText("240 ms")).toBeInTheDocument();
     expect(screen.getByText("260 ms")).toBeInTheDocument();
-    expect(screen.getByText("No retry groups recorded.")).toBeInTheDocument();
+    expect(
+      screen.getByText("No retry groups returned by trace endpoint."),
+    ).toBeInTheDocument();
     expect(
       screen.queryByText("No latency samples available."),
-    ).not.toBeInTheDocument();
-    expect(
-      screen.queryByText("No latency samples or retry groups available."),
     ).not.toBeInTheDocument();
   });
 
@@ -680,10 +676,7 @@ describe("trace views", () => {
     expect(screen.getByText("events")).toBeInTheDocument();
     expect(screen.getByText("5")).toBeInTheDocument();
     expect(
-      screen.queryByText("No retry groups recorded."),
-    ).not.toBeInTheDocument();
-    expect(
-      screen.queryByText("No latency samples or retry groups available."),
+      screen.queryByText("No retry groups returned by trace endpoint."),
     ).not.toBeInTheDocument();
   });
 });
@@ -862,6 +855,23 @@ describe("TraceSummarySection", () => {
     expect(screen.getByText("reviewer")).toBeInTheDocument();
   });
 
+  it("renders an empty handoff state when summary.handoff is missing instead of sample handoff rows", () => {
+    renderTraceSummarySection({
+      summary: {
+        data: {
+          timeline: [],
+        },
+        isLoading: false,
+      },
+    });
+
+    expect(
+      screen.getByText("No handoff data returned by trace summary endpoint."),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Planner → retrieval")).not.toBeInTheDocument();
+    expect(screen.queryByText("Handoff complete")).not.toBeInTheDocument();
+  });
+
   it("renders retry groups and the empty retry state", () => {
     const { rerender } = renderTraceSummarySection({
       detail: {
@@ -898,7 +908,26 @@ describe("TraceSummarySection", () => {
       />,
     );
 
-    expect(screen.getByText("No retry groups recorded.")).toBeInTheDocument();
+    expect(
+      screen.getByText("No retry groups returned by trace endpoint."),
+    ).toBeInTheDocument();
+  });
+
+  it("renders an empty retry state when retryGroups is missing instead of sample retry rows", () => {
+    renderTraceSummarySection({
+      detail: {
+        data: {
+          rawEvents: [],
+        },
+        isLoading: false,
+      },
+    });
+
+    expect(
+      screen.getByText("No retry groups returned by trace endpoint."),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Tool call retry group")).not.toBeInTheDocument();
+    expect(screen.queryByText("HTTP 429 backoff")).not.toBeInTheDocument();
   });
 
   it("renders loading, error/retry, empty, and local-shell states", async () => {
@@ -962,7 +991,7 @@ describe("TraceSummarySection", () => {
     );
     expect(screen.getByText("No trace events recorded.")).toBeInTheDocument();
     expect(
-      screen.getByText("No handoff verification rows recorded."),
+      screen.getByText("No handoff data returned by trace summary endpoint."),
     ).toBeInTheDocument();
 
     rerender(
