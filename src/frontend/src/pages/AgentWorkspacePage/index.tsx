@@ -4212,7 +4212,7 @@ export default function AgentWorkspacePage() {
             isRefreshing={isTopBarRefreshLoading}
             onToggleLock={handleTopBarToggleScopeLock}
             isScopeLockDisabled={isTopBarScopeLockDisabled}
-            isScopeLockLoading={isUpdatingRun}
+            isScopeLockUpdating={isUpdatingRun}
             onOpenApprovals={handleTopBarOpenApprovals}
             isApprovalsDisabled={isTopBarApprovalsDisabled}
             onOpenNotifications={handleTopBarOpenNotifications}
