@@ -464,6 +464,28 @@ describe("WorkspaceTopBar", () => {
     expect(onRefresh).not.toHaveBeenCalled();
   });
 
+  it("marks scope lock busy and disabled while updating", () => {
+    const onToggleLock = jest.fn();
+
+    render(
+      <WorkspaceTopBar
+        run={MOCK_AGENT_WORKSPACE_RUN}
+        theme={workspaceLightTheme}
+        onToggleLock={onToggleLock}
+        isScopeLockUpdating
+      />,
+    );
+
+    const scopeLockButton = screen.getByRole("button", {
+      name: "Updating scope lock…",
+    });
+
+    expect(scopeLockButton).toBeDisabled();
+    expect(scopeLockButton).toHaveAttribute("aria-busy", "true");
+    fireEvent.click(scopeLockButton);
+    expect(onToggleLock).not.toHaveBeenCalled();
+  });
+
   it("keeps refresh and scope lock disabled when parent marks actions inapplicable", () => {
     const onRefresh = jest.fn();
     const onToggleLock = jest.fn();

@@ -29,6 +29,7 @@ type WorkspaceTopBarProps = {
   isRefreshing?: boolean;
   onToggleLock?: () => void;
   isScopeLockDisabled?: boolean;
+  isScopeLockUpdating?: boolean;
   isScopeLockLoading?: boolean;
   onOpenApprovals?: () => void;
   isApprovalsDisabled?: boolean;
@@ -103,6 +104,7 @@ export function WorkspaceTopBar({
   isRefreshing = false,
   onToggleLock,
   isScopeLockDisabled = false,
+  isScopeLockUpdating = false,
   isScopeLockLoading = false,
   onOpenApprovals,
   isApprovalsDisabled = false,
@@ -129,6 +131,7 @@ export function WorkspaceTopBar({
     label: stageLabel,
     status: getStageStatus(run.stages, TOP_BAR_STAGE_TO_INTERNAL[stageLabel]),
   }));
+  const isScopeLockBusy = isScopeLockUpdating || isScopeLockLoading;
 
   return (
     <header
@@ -268,13 +271,11 @@ export function WorkspaceTopBar({
           ↻
         </IconButton>
         <IconButton
-          label={
-            isScopeLockLoading ? "Updating scope lock…" : "Toggle scope lock"
-          }
+          label={isScopeLockBusy ? "Updating scope lock…" : "Toggle scope lock"}
           onClick={onToggleLock ?? NOOP}
-          disabled={isScopeLockDisabled || isScopeLockLoading}
+          disabled={isScopeLockDisabled || isScopeLockBusy}
           theme={theme}
-          ariaBusy={isScopeLockLoading || undefined}
+          ariaBusy={isScopeLockBusy || undefined}
         >
           <IconLock theme={theme} />
         </IconButton>
