@@ -265,6 +265,7 @@ Stream events are data-refetch signals only. Handling these flags must not reset
 - Missing Trace handoff data and missing or empty `retryGroups` render their explicit empty states instead of static placeholders.
 - Overview must not render fixed demo cards such as Snowflake or any other canned integration card unless that card is returned by the API and included in the page-owned normalized Overview data.
 - Local-shell non-Overview tabs must not issue run-scoped API calls; they render local-shell/no-run copy until the shell is promoted to a persisted run with a `runId`.
+- Composer attachments are also run-scoped. A persisted run with a `runId` enables the Attach label/input pair, where the label `htmlFor` matches the file input `id` and the input is `type="file"` with `data-testid="workspace-attachment-input"`. File selection posts multipart data to `POST /api/v1/workspace/runs/{run_id}/attachments` using fields `file`, optional `purpose`, and optional `evidence_scope_id`. A local shell without `runId` keeps Attach disabled with explanatory copy and must not call the run-scoped attachment endpoint. Attachment chips display sanitized basenames and safe response metadata only; absolute storage paths/URIs are never rendered, and failed uploads remain as a single retryable chip.
 
 ### Step 1 inspector normalized state contract
 - `AgentWorkspacePage` owns all run-scoped inspector queries and normalizers.

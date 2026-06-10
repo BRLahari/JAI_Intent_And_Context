@@ -210,7 +210,10 @@ describe("WorkspacePromptInput", () => {
     });
     const attachButton = screen.getByRole("button", { name: /attach/i });
 
-    expect(attachButton).toBeDisabled();
+    const fileInput = screen.getByTestId("workspace-attachment-input");
+
+    expect(attachButton).toHaveAttribute("aria-disabled", "true");
+    expect(fileInput).toBeDisabled();
     expect(attachButton).toHaveAttribute(
       "title",
       "Attachments are enabled after this session has a persisted workspace run.",
@@ -224,8 +227,12 @@ describe("WorkspacePromptInput", () => {
       />,
     );
 
-    expect(attachButton).not.toBeDisabled();
-    expect(attachButton).toHaveAttribute(
+    const enabledAttachButton = screen.getByRole("button", { name: /attach/i });
+    const enabledFileInput = screen.getByTestId("workspace-attachment-input");
+
+    expect(enabledAttachButton).toHaveAttribute("aria-disabled", "false");
+    expect(enabledFileInput).not.toBeDisabled();
+    expect(enabledAttachButton).toHaveAttribute(
       "title",
       "Attach files to this workspace run",
     );

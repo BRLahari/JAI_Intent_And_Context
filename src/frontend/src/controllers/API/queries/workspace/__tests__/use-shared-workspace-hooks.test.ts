@@ -1261,6 +1261,33 @@ describe("shared workspace hooks", () => {
     expect(result).toEqual(createdAttachment);
   });
 
+  it("returns only safe workspace attachment metadata", async () => {
+    const createdAttachment = {
+      id: "attachment-safe",
+      filename: "notes.txt",
+      mimeType: "text/plain",
+      sizeBytes: 5,
+      createdAt: "2026-01-03T12:00:00Z",
+      uri: "/srv/langflow/private/notes.txt",
+      serverPath: "/srv/langflow/private/notes.txt",
+    };
+    const file = new File(["notes"], "notes.txt", { type: "text/plain" });
+    mockApiPost.mockResolvedValue({ data: createdAttachment });
+
+    const mutation = usePostWorkspaceRunAttachment();
+    const result = await mutation.mutate({ runId: "run-1", file });
+
+    expect(result).toEqual({
+      id: "attachment-safe",
+      filename: "notes.txt",
+      mimeType: "text/plain",
+      sizeBytes: 5,
+      createdAt: "2026-01-03T12:00:00Z",
+    });
+    expect(result).not.toHaveProperty("uri");
+    expect(result).not.toHaveProperty("serverPath");
+  });
+
   it("does not append evidence_scope_id for non-UUID attachment scope values", async () => {
     const createdAttachment = {
       id: "attachment-2",

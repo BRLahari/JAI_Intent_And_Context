@@ -58,7 +58,11 @@ describe("RunMainPanel", () => {
     expect(
       screen.getByRole("heading", { name: "Default Session" }),
     ).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /attach/i })).toBeDisabled();
+    expect(screen.getByRole("button", { name: /attach/i })).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
+    expect(screen.getByTestId("workspace-attachment-input")).toBeDisabled();
 
     fireEvent.change(screen.getByLabelText("Continue run prompt"), {
       target: { value: "Create the first workspace run" },
