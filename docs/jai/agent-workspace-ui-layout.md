@@ -98,7 +98,7 @@ await api.get(`/api/v1/workspace/shared/flows/${sourceFlowId}/sessions`, {
 GET /api/v1/workspace/shared/flows/{source_flow_id}/sessions?q=...
 ```
 
-Status filters are sent on the same endpoint with `status` query params, for example `GET /api/v1/workspace/shared/flows/{source_flow_id}/sessions?q=agent&status=RUNNING&status=BLOCKED`. Local filtering remains only as a fallback for local-only or ephemeral sessions when shared persistence is unavailable or not being used.
+Status filters are sent on the same endpoint with `status` query params, for example `GET /api/v1/workspace/shared/flows/{source_flow_id}/sessions?q=agent&status=RUNNING&status=BLOCKED`. Shared persistence mode sends the complete sidebar list contract to `/api/v1/workspace/shared/flows/{source_flow_id}/sessions`: search text as `q`, selected statuses as `status`, page size as `limit`, and the next-page token as `cursor`. Query or status changes, and source flow changes, reset the cursor and discard persisted pages before refetching so stale unfiltered sessions cannot remain visible under a filtered request. Default Session remains the first sidebar item, and local New run shells are preserved while refreshes and additional cursor pages reconcile server sessions. A no-match search shows the explicit empty-search state and must not render stale unfiltered sessions. Local filtering remains only as a fallback for local-only or ephemeral sessions when shared persistence is unavailable or not being used, and that local-only fallback must apply the same frontend search/status predicates.
 
 The shared query cache key should be keyed by `sourceFlowId`, filters, search text, and authenticated-user context when available; it must not be keyed by a virtual flow id from a previous response.
 
@@ -170,7 +170,8 @@ Deleting Default Session keeps the stable Default Session row locally in both mo
 - Full-height sidebar remains the first column in the workspace row.
 - Top branding block now lives in the sidebar and includes JAI logo + "Agentic Workspace" product label.
 - "New run" action sits directly below branding.
-- Search uses parent-wired server-side search/filter through the shared workspace session API for shared/public persisted sessions; local-only or ephemeral sessions keep local filtering as the fallback.
+- Search uses parent-wired server-side search/filter through the shared workspace session API for shared/public persisted sessions. Shared persistence sends `q`, `status`, `limit`, and `cursor` to `/api/v1/workspace/shared/flows/{source_flow_id}/sessions`; `q`/`status` changes reset the cursor and persisted pages. Local-only or ephemeral sessions keep local filtering as the fallback, and the fallback applies the same frontend search/status predicates.
+- Search no-match renders the explicit empty-search state and must not show stale unfiltered shared-session results.
 - Filter row is single-line, with overflow fallback.
 - Run list remains scrollable (`min-h-0 flex-1 overflow-y-auto`).
 - Bottom profile remains pinned at the bottom with a top border and renders the existing `CustomAccountMenu`. It shows only the account/profile icon menu trigger, must not hard-code user name, tenant, or role text, requires no workspace-specific API, and receives menu contents from the existing auth/account menu behavior.

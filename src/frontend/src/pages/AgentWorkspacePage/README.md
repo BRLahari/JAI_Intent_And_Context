@@ -39,16 +39,29 @@ associate the visitor with a real authenticated identity.
   operations.
 - **Authenticated sessions persist through shared workspace APIs.** Persisted
   session lists and session details come from the shared workspace session APIs
-  when the backend can resolve a real authenticated user identity. Sidebar
-  search and status filters are sent to the shared session list as `q` and
-  `status` query params in this mode, so the server-returned sessions are the
-  source of truth. The sidebar only falls back to local filtering when shared
-  persistence is unavailable and the workspace remains ephemeral.
+  when the backend can resolve a real authenticated user identity. In shared
+  persistence mode, the sidebar list request goes to
+  `/api/v1/workspace/shared/flows/{source_flow_id}/sessions` and sends the
+  current search text, status filter, page size, and page cursor as `q`,
+  `status`, `limit`, and `cursor` query params. The server-returned sessions
+  are the source of truth; the sidebar only falls back to local filtering when
+  shared persistence is unavailable and the workspace remains ephemeral. That
+  local-only fallback must still apply the same frontend search and status
+  predicates instead of showing every local shell unfiltered.
+- **Sidebar search and status filter reset pagination.** Any `q` or `status`
+  change, or a source flow change, clears the current cursor and drops cached
+  persisted pages before the next shared list request. This prevents stale
+  unfiltered persisted sessions from surviving under a more specific search or
+  status filter.
 - **Shared sessions page explicitly.** The shared session list stores the latest
   server `nextCursor` and shows a compact Load more action instead of infinite
-  scroll. Cursor pages append only new persisted session ids, reset when
-  `q`/`status`/source flow changes, keep Default Session first, and preserve any
-  local New run shells while additional persisted sessions load.
+  scroll. Cursor pages append only new persisted session ids, keep Default
+  Session first, and preserve any local New run shells during refreshes and
+  while additional persisted sessions load.
+- **Empty search is explicit.** When a non-empty search has no matching local or
+  server-returned sessions, the list shows the empty-search state. It must not
+  fall back to stale unfiltered shared-session pages or otherwise render
+  sessions that do not match the active `q`/`status` predicates.
 - **Sidebar session states are additive to the local shell.** The sidebar shows
   compact loading, retry, empty-search, and local-only notes inside the list
   region, but it does not use those notices as a replacement for a provided
