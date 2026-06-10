@@ -5813,6 +5813,126 @@ describe("AgentWorkspacePage", () => {
     }
   });
 
+  it("opening run menu focuses title input", async () => {
+    render(<AgentWorkspacePage />);
+
+    await bindDefaultSessionToWorkspaceRun();
+    fireEvent.click(screen.getByRole("button", { name: "Open run menu" }));
+
+    const titleInput = screen.getByTestId("workspace-run-menu-title-input");
+    expect(titleInput).toHaveAttribute("id", "workspace-run-menu-title-input");
+    await waitFor(() => {
+      expect(titleInput).toHaveFocus();
+    });
+  });
+
+  it("typing title and pressing Enter saves", async () => {
+    mockPatchWorkspaceRun.mockReset();
+    mockPatchWorkspaceRun.mockResolvedValue(
+      buildWorkspaceRunDetail({
+        id: "run-created-1",
+        title: "Keyboard saved run",
+      }),
+    );
+
+    render(<AgentWorkspacePage />);
+
+    await bindDefaultSessionToWorkspaceRun();
+    fireEvent.click(screen.getByRole("button", { name: "Open run menu" }));
+    const titleInput = screen.getByTestId("workspace-run-menu-title-input");
+
+    fireEvent.change(titleInput, {
+      target: { value: "Keyboard saved run" },
+    });
+    fireEvent.keyDown(titleInput, { key: "Enter", code: "Enter" });
+
+    await waitFor(() => {
+      expect(mockPatchWorkspaceRun).toHaveBeenCalledWith({
+        runId: "run-created-1",
+        title: "Keyboard saved run",
+        pinned: false,
+        scopeLocked: false,
+      });
+    });
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("pressing Escape closes without saving", async () => {
+    mockPatchWorkspaceRun.mockReset();
+
+    render(<AgentWorkspacePage />);
+
+    await bindDefaultSessionToWorkspaceRun();
+    fireEvent.click(screen.getByRole("button", { name: "Open run menu" }));
+    const titleInput = screen.getByTestId("workspace-run-menu-title-input");
+
+    fireEvent.change(titleInput, {
+      target: { value: "Discarded title" },
+    });
+    fireEvent.keyDown(titleInput, { key: "Escape", code: "Escape" });
+
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(mockPatchWorkspaceRun).not.toHaveBeenCalled();
+    expect(
+      screen.getByRole("heading", { name: "API workspace run detail" }),
+    ).toBeInTheDocument();
+  });
+
+  it("Save button disabled when title blank", async () => {
+    mockPatchWorkspaceRun.mockReset();
+
+    render(<AgentWorkspacePage />);
+
+    await bindDefaultSessionToWorkspaceRun();
+    fireEvent.click(screen.getByRole("button", { name: "Open run menu" }));
+    const titleInput = screen.getByTestId("workspace-run-menu-title-input");
+    const saveButton = screen.getByTestId("workspace-run-menu-save");
+
+    fireEvent.change(titleInput, { target: { value: "   " } });
+
+    expect(saveButton).toBeDisabled();
+    fireEvent.click(saveButton);
+    expect(mockPatchWorkspaceRun).not.toHaveBeenCalled();
+  });
+
+  it("PATCH payload still only contains title/pinned/scopeLocked from run menu saves", async () => {
+    mockPatchWorkspaceRun.mockReset();
+    mockPatchWorkspaceRun.mockResolvedValue(
+      buildWorkspaceRunDetail({
+        id: "run-created-1",
+        title: "Allowlisted title",
+      }),
+    );
+
+    render(<AgentWorkspacePage />);
+
+    await bindDefaultSessionToWorkspaceRun();
+    fireEvent.click(screen.getByRole("button", { name: "Open run menu" }));
+    fireEvent.change(screen.getByTestId("workspace-run-menu-title-input"), {
+      target: { value: "Allowlisted title" },
+    });
+    fireEvent.click(screen.getByTestId("workspace-run-menu-save"));
+
+    await waitFor(() => {
+      expect(mockPatchWorkspaceRun).toHaveBeenCalledTimes(1);
+    });
+    expect(mockPatchWorkspaceRun.mock.calls[0][0]).toEqual({
+      runId: "run-created-1",
+      title: "Allowlisted title",
+      pinned: false,
+      scopeLocked: false,
+    });
+    expect(Object.keys(mockPatchWorkspaceRun.mock.calls[0][0]).sort()).toEqual([
+      "pinned",
+      "runId",
+      "scopeLocked",
+      "title",
+    ]);
+    expectPayloadToExcludeUnsupportedSchemaFields(
+      mockPatchWorkspaceRun.mock.calls[0][0],
+    );
+  });
+
   it("updates title from the run menu and refreshes detail/sidebar/topbar UI", async () => {
     mockPatchWorkspaceRun.mockReset();
     mockPatchWorkspaceRun.mockResolvedValueOnce({

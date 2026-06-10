@@ -4630,6 +4630,8 @@ export default function AgentWorkspacePage() {
             <div className="mt-2 flex gap-2">
               <input
                 id="workspace-run-menu-title-input"
+                data-testid="workspace-run-menu-title-input"
+                autoFocus
                 className="min-w-0 flex-1 rounded-md border px-3 py-2 text-sm outline-none"
                 style={{
                   backgroundColor: theme.pageBg,
@@ -4638,8 +4640,21 @@ export default function AgentWorkspacePage() {
                 }}
                 value={draftTitle}
                 onChange={(event) => setDraftTitle(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") {
+                    event.preventDefault();
+                    void handleSaveRunMenu();
+                    return;
+                  }
+
+                  if (event.key === "Escape") {
+                    event.preventDefault();
+                    setIsRunMenuOpen(false);
+                  }
+                }}
               />
               <button
+                data-testid="workspace-run-menu-save"
                 className="rounded-md border px-3 py-2 text-xs font-medium"
                 style={{
                   borderColor: theme.panelBorder,
