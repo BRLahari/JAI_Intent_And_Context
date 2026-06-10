@@ -399,6 +399,51 @@ describe("workspaceConversationStreamReducer", () => {
     ).toBe(true);
   });
 
+  it("treats authenticated display names and user aliases as the same prompt author", () => {
+    expect(
+      isSameUserPromptIdentity(
+        buildMessage({
+          actor: null,
+          sender: "Ava Workspace",
+          senderName: "Ava Workspace",
+          text: "Summarize this thread",
+          sessionMetadata: { run_id: "run-1" },
+        }),
+        buildMessage({
+          id: "server-user-message-1",
+          actor: "human",
+          sender: "Human",
+          senderName: "Human",
+          text: "Summarize this thread",
+          timestamp: "2026-01-03T12:03:30Z",
+        }),
+        { runId: "run-1" },
+      ),
+    ).toBe(true);
+  });
+
+  it("matches authenticated display-name prompts when role aliases are missing", () => {
+    expect(
+      isSameUserPromptIdentity(
+        buildMessage({
+          actor: null,
+          sender: "Ava Workspace",
+          senderName: "Ava Workspace",
+          text: "Run the report",
+          timestamp: "2026-01-03T12:03:00Z",
+        }),
+        buildMessage({
+          id: "server-user-message-1",
+          actor: null,
+          sender: "Ava Workspace",
+          senderName: "Ava Workspace",
+          text: "Run the report",
+          timestamp: "2026-01-03T12:03:30Z",
+        }),
+      ),
+    ).toBe(true);
+  });
+
   it("does not match user prompt identities outside the timestamp tolerance", () => {
     expect(
       isSameUserPromptIdentity(

@@ -195,6 +195,14 @@ const getDelta = (payload: Record<string, unknown>) => {
 };
 
 const USER_PROMPT_ROLE_ALIASES = new Set(["user", "human", "you"]);
+const NON_USER_PROMPT_ROLE_ALIASES = new Set([
+  "assistant",
+  "agent",
+  "ai",
+  "bot",
+  "machine",
+  "tool",
+]);
 const DEFAULT_USER_PROMPT_TIMESTAMP_TOLERANCE_MS = 5 * 60 * 1000;
 const RUN_ID_KEYS = [
   "runId",
@@ -233,10 +241,70 @@ const normalizeRoleValue = (value?: string | null) => {
     : normalizedValue;
 };
 
+const getPromptAuthorValues = (message: WorkspaceRunMessageRead) => [
+  message.actor,
+  message.sender,
+  message.senderName,
+];
+
+const hasNonUserPromptRole = (message: WorkspaceRunMessageRead) =>
+  getPromptAuthorValues(message).some((value) => {
+    const normalizedValue = normalizeRoleValue(value);
+
+    return NON_USER_PROMPT_ROLE_ALIASES.has(normalizedValue);
+  });
+
 const isUserPromptMessage = (message: WorkspaceRunMessageRead) =>
-  [message.actor, message.sender, message.senderName].some(
+  getPromptAuthorValues(message).some(
     (value) => normalizeRoleValue(value) === "user",
   );
+
+const isUserPromptCandidate = (message: WorkspaceRunMessageRead) =>
+  isUserPromptMessage(message) || !hasNonUserPromptRole(message);
+
+const getPromptAuthorDisplayValues = (message: WorkspaceRunMessageRead) =>
+  [message.sender, message.senderName]
+    .map(normalizeComparableString)
+    .filter(Boolean);
+
+const haveMatchingPromptAuthorDisplayName = (
+  existingMessage: WorkspaceRunMessageRead,
+  serverMessage: WorkspaceRunMessageRead,
+) => {
+  const serverAuthorDisplayValues = new Set(
+    getPromptAuthorDisplayValues(serverMessage),
+  );
+
+  return getPromptAuthorDisplayValues(existingMessage).some((value) =>
+    serverAuthorDisplayValues.has(value),
+  );
+};
+
+const haveUserPromptEquivalentAuthors = (
+  existingMessage: WorkspaceRunMessageRead,
+  serverMessage: WorkspaceRunMessageRead,
+) => {
+  const existingIsUserPrompt = isUserPromptMessage(existingMessage);
+  const serverIsUserPrompt = isUserPromptMessage(serverMessage);
+
+  if (existingIsUserPrompt && serverIsUserPrompt) {
+    return true;
+  }
+
+  if (existingIsUserPrompt) {
+    return isUserPromptCandidate(serverMessage);
+  }
+
+  if (serverIsUserPrompt) {
+    return isUserPromptCandidate(existingMessage);
+  }
+
+  return (
+    isUserPromptCandidate(existingMessage) &&
+    isUserPromptCandidate(serverMessage) &&
+    haveMatchingPromptAuthorDisplayName(existingMessage, serverMessage)
+  );
+};
 
 const getNestedString = (
   record: Record<string, unknown>,
@@ -301,10 +369,7 @@ export const isSameUserPromptIdentity = (
   serverMessage: WorkspaceRunMessageRead,
   context: UserPromptIdentityContext = {},
 ) => {
-  if (
-    !isUserPromptMessage(existingMessage) ||
-    !isUserPromptMessage(serverMessage)
-  ) {
+  if (!haveUserPromptEquivalentAuthors(existingMessage, serverMessage)) {
     return false;
   }
 
@@ -355,7 +420,7 @@ export const reconcileClientOnlyUserPromptMessages = (
   context: UserPromptIdentityContext = {},
 ): WorkspaceRunMessageListResponse => {
   const persistedUserMessages = currentMessages.items.filter(
-    (message) => !message.clientOnly && isUserPromptMessage(message),
+    (message) => !message.clientOnly && isUserPromptCandidate(message),
   );
 
   if (persistedUserMessages.length === 0) {

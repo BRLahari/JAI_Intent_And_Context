@@ -27,14 +27,14 @@ const TEXT_LIKE_BLOCK_FIELDS = [
 ] as const;
 
 const roleLabels: Record<MessageRole, string> = {
-  user: "You",
+  user: "User",
   assistant: "Assistant",
   tool: "Tool",
   unknown: "Message",
 };
 
 function normalizeRole(message: WorkspaceRunMessageRead): MessageRole {
-  const roleCandidates = [message.actor, message.sender]
+  const roleCandidates = [message.actor, message.sender, message.senderName]
     .filter(Boolean)
     .map((role) => role?.toLowerCase() ?? "");
 
@@ -85,6 +85,10 @@ function getMessageDisplayName(
   role: MessageRole,
   run: AgentWorkspaceRun,
 ) {
+  if (role === "user") {
+    return roleLabels.user;
+  }
+
   if (message.senderName) {
     return message.senderName;
   }
