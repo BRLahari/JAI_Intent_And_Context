@@ -1,5 +1,5 @@
 import type { WorkspaceRunGuardrailsResponse } from "@/controllers/API/queries/workspace";
-import { MOCK_AGENT_WORKSPACE_RUN } from "./__fixtures__/agentWorkspaceRunFixtures";
+import { TEST_AGENT_WORKSPACE_RUN } from "./__fixtures__/agentWorkspaceRunFixtures";
 import { normalizeGuardrailsSection } from "./normalizeGuardrailsSection";
 
 describe("normalizeGuardrailsSection", () => {
@@ -228,11 +228,11 @@ describe("normalizeGuardrailsSection", () => {
 
   it("falls back to explicit run guardrails when API data is absent", () => {
     expect(
-      normalizeGuardrailsSection({ fallbackRun: MOCK_AGENT_WORKSPACE_RUN }),
+      normalizeGuardrailsSection({ fallbackRun: TEST_AGENT_WORKSPACE_RUN }),
     ).toEqual({
-      summary: MOCK_AGENT_WORKSPACE_RUN.guardrails,
-      checks: MOCK_AGENT_WORKSPACE_RUN.guardrailChecks,
-      events: MOCK_AGENT_WORKSPACE_RUN.guardrailEvents,
+      summary: TEST_AGENT_WORKSPACE_RUN.guardrails,
+      checks: TEST_AGENT_WORKSPACE_RUN.guardrailChecks,
+      events: TEST_AGENT_WORKSPACE_RUN.guardrailEvents,
     });
   });
 });

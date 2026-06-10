@@ -9,7 +9,7 @@ import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 
 import type { WorkspaceRunMessageRead } from "@/controllers/API/queries/workspace/use-get-run-messages";
-import { MOCK_AGENT_WORKSPACE_RUN } from "../__fixtures__/agentWorkspaceRunFixtures";
+import { TEST_AGENT_WORKSPACE_RUN } from "../__fixtures__/agentWorkspaceRunFixtures";
 import { RunHeader } from "../components/RunHeader";
 import { RunInspectorPanel } from "../components/RunInspectorPanel";
 import { RunMainPanel } from "../components/RunMainPanel";
@@ -29,14 +29,14 @@ import type {
 function buildInspectorSections(): InspectorSectionMap {
   return {
     overview: {
-      data: MOCK_AGENT_WORKSPACE_RUN,
+      data: TEST_AGENT_WORKSPACE_RUN,
       isLoading: false,
     },
     guardrails: {
       data: {
-        summary: MOCK_AGENT_WORKSPACE_RUN.guardrails,
-        checks: MOCK_AGENT_WORKSPACE_RUN.guardrailChecks,
-        events: MOCK_AGENT_WORKSPACE_RUN.guardrailEvents,
+        summary: TEST_AGENT_WORKSPACE_RUN.guardrails,
+        checks: TEST_AGENT_WORKSPACE_RUN.guardrailChecks,
+        events: TEST_AGENT_WORKSPACE_RUN.guardrailEvents,
       },
       isLoading: false,
     },
@@ -46,10 +46,10 @@ function buildInspectorSections(): InspectorSectionMap {
           {
             id: "sources",
             label: "Sources",
-            value: String(MOCK_AGENT_WORKSPACE_RUN.evidenceSources.length),
+            value: String(TEST_AGENT_WORKSPACE_RUN.evidenceSources.length),
           },
         ],
-        sourceRows: MOCK_AGENT_WORKSPACE_RUN.evidenceSources.map((source) => ({
+        sourceRows: TEST_AGENT_WORKSPACE_RUN.evidenceSources.map((source) => ({
           id: source.id,
           name: source.name,
           typeLabel: source.type,
@@ -61,8 +61,8 @@ function buildInspectorSections(): InspectorSectionMap {
           metadata: source.metadata,
         })),
         confidenceLabel: "95%",
-        freshnessLabel: MOCK_AGENT_WORKSPACE_RUN.evidence.freshness,
-        freshnessItems: MOCK_AGENT_WORKSPACE_RUN.evidenceSources.map(
+        freshnessLabel: TEST_AGENT_WORKSPACE_RUN.evidence.freshness,
+        freshnessItems: TEST_AGENT_WORKSPACE_RUN.evidenceSources.map(
           (source) => ({
             id: `${source.id}-freshness`,
             label: source.name,
@@ -75,17 +75,17 @@ function buildInspectorSections(): InspectorSectionMap {
     },
     trace: {
       data: {
-        trace: MOCK_AGENT_WORKSPACE_RUN.trace,
-        traceEvents: MOCK_AGENT_WORKSPACE_RUN.traceEvents,
-        retryGroups: MOCK_AGENT_WORKSPACE_RUN.trace.retryGroups,
-        latencySamples: MOCK_AGENT_WORKSPACE_RUN.latencySamples,
-        metrics: MOCK_AGENT_WORKSPACE_RUN.metrics,
+        trace: TEST_AGENT_WORKSPACE_RUN.trace,
+        traceEvents: TEST_AGENT_WORKSPACE_RUN.traceEvents,
+        retryGroups: TEST_AGENT_WORKSPACE_RUN.trace.retryGroups,
+        latencySamples: TEST_AGENT_WORKSPACE_RUN.latencySamples,
+        metrics: TEST_AGENT_WORKSPACE_RUN.metrics,
       },
       isLoading: false,
     },
     memory: {
       data: {
-        items: MOCK_AGENT_WORKSPACE_RUN.memoryLedger.map((row) => ({
+        items: TEST_AGENT_WORKSPACE_RUN.memoryLedger.map((row) => ({
           ...row,
           displayKey: row.key,
           displayValue: row.value || "—",
@@ -98,8 +98,8 @@ function buildInspectorSections(): InspectorSectionMap {
     },
     ops: {
       data: {
-        evalMetrics: MOCK_AGENT_WORKSPACE_RUN.opsEvalMetrics,
-        latencySamples: MOCK_AGENT_WORKSPACE_RUN.latencySamples,
+        evalMetrics: TEST_AGENT_WORKSPACE_RUN.opsEvalMetrics,
+        latencySamples: TEST_AGENT_WORKSPACE_RUN.latencySamples,
         signals: [],
         regressionWatch: {
           openCount: 0,
@@ -107,10 +107,10 @@ function buildInspectorSections(): InspectorSectionMap {
           trendPoints: [],
         },
         summary: {
-          retryCount: MOCK_AGENT_WORKSPACE_RUN.metrics.retryCount,
-          spikeCount: MOCK_AGENT_WORKSPACE_RUN.metrics.spikeCount,
-          eventCount: MOCK_AGENT_WORKSPACE_RUN.metrics.eventCount,
-          budgetUsedLabel: MOCK_AGENT_WORKSPACE_RUN.metrics.budgetUsedLabel,
+          retryCount: TEST_AGENT_WORKSPACE_RUN.metrics.retryCount,
+          spikeCount: TEST_AGENT_WORKSPACE_RUN.metrics.spikeCount,
+          eventCount: TEST_AGENT_WORKSPACE_RUN.metrics.eventCount,
+          budgetUsedLabel: TEST_AGENT_WORKSPACE_RUN.metrics.budgetUsedLabel,
         },
         computedAt: null,
       },
@@ -183,7 +183,7 @@ const RUN_MESSAGES: WorkspaceRunMessageRead[] = [
     timestamp: "2026-01-03T12:04:00Z",
     actor: "assistant",
     sender: "assistant",
-    senderName: MOCK_AGENT_WORKSPACE_RUN.agentName,
+    senderName: TEST_AGENT_WORKSPACE_RUN.agentName,
     text: "Q3 revenue increased 8.4% overall versus Q2, led by Enterprise and Mid-Market growth.",
     files: [],
     error: false,
@@ -200,7 +200,7 @@ function StreamingRunMainPanelHarness() {
     Record<string, AgentWorkspaceRun>
   >({
     [runId]: {
-      ...MOCK_AGENT_WORKSPACE_RUN,
+      ...TEST_AGENT_WORKSPACE_RUN,
       id: runId,
       traceEvents: [],
     },
@@ -259,7 +259,7 @@ function SynchronizedWorkspaceHarness() {
     <div>
       <section aria-label="Main panel">
         <RunMainPanel
-          run={MOCK_AGENT_WORKSPACE_RUN}
+          run={TEST_AGENT_WORKSPACE_RUN}
           theme={workspaceDarkTheme}
           messages={RUN_MESSAGES}
           traceConsoleTab={traceConsoleTab}
@@ -274,7 +274,7 @@ function SynchronizedWorkspaceHarness() {
         <RunInspectorPanel
           activeTab={activeTab}
           onTabChange={setActiveTab}
-          run={MOCK_AGENT_WORKSPACE_RUN}
+          run={TEST_AGENT_WORKSPACE_RUN}
           sessionState="persisted-run"
           sections={buildInspectorSections()}
           tabDots={{}}
@@ -298,7 +298,7 @@ describe("Agent workspace header and tabs", () => {
   it("WorkspaceTopBar renders run context, stage chips, and new action labels without legacy props", () => {
     render(
       <WorkspaceTopBar
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         theme={workspaceDarkTheme}
         onRun={jest.fn()}
         onStop={jest.fn()}
@@ -338,10 +338,10 @@ describe("Agent workspace header and tabs", () => {
 
   it("RunHeader is compact and keeps key controls", () => {
     render(
-      <RunHeader run={MOCK_AGENT_WORKSPACE_RUN} theme={workspaceDarkTheme} />,
+      <RunHeader run={TEST_AGENT_WORKSPACE_RUN} theme={workspaceDarkTheme} />,
     );
     expect(
-      screen.getByRole("heading", { name: MOCK_AGENT_WORKSPACE_RUN.title }),
+      screen.getByRole("heading", { name: TEST_AGENT_WORKSPACE_RUN.title }),
     ).toBeInTheDocument();
     expect(
       screen.getByRole("button", { name: "Branch workspace run" }),
@@ -357,7 +357,7 @@ describe("Agent workspace header and tabs", () => {
   it("RunHeader disables all run actions while another action is pending", () => {
     render(
       <RunHeader
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         theme={workspaceDarkTheme}
         isExportingRun
       />,
@@ -378,7 +378,7 @@ describe("Agent workspace header and tabs", () => {
     render(
       <RunMainPanel
         actionsDisabled
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         theme={workspaceDarkTheme}
         messages={RUN_MESSAGES}
       />,
@@ -398,7 +398,7 @@ describe("Agent workspace header and tabs", () => {
   it("RunMainPanel renders persisted run conversation without center workspace tabs", () => {
     render(
       <RunMainPanel
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         theme={workspaceDarkTheme}
         messages={RUN_MESSAGES}
       />,
@@ -423,7 +423,7 @@ describe("Agent workspace header and tabs", () => {
       <RunMainPanel
         agentName="Revenue agent"
         onSubmitPrompt={onSubmitPrompt}
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         theme={workspaceDarkTheme}
         messages={RUN_MESSAGES}
       />,
@@ -449,7 +449,7 @@ describe("Agent workspace header and tabs", () => {
     (activeTab) => {
       render(
         <RunMainPanel
-          run={MOCK_AGENT_WORKSPACE_RUN}
+          run={TEST_AGENT_WORKSPACE_RUN}
           theme={workspaceDarkTheme}
           messages={RUN_MESSAGES}
         />,
@@ -466,7 +466,7 @@ describe("Agent workspace header and tabs", () => {
   it("renders conversation thread and bottom trace console as separate UI surfaces", () => {
     render(
       <RunMainPanel
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         theme={workspaceDarkTheme}
         messages={RUN_MESSAGES}
       />,
@@ -493,7 +493,7 @@ describe("Agent workspace header and tabs", () => {
       <RunInspectorPanel
         activeTab="overview"
         onTabChange={jest.fn()}
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         sessionState="persisted-run"
         sections={{
           ...buildInspectorSections(),
@@ -515,7 +515,7 @@ describe("Agent workspace header and tabs", () => {
       <RunInspectorPanel
         activeTab="overview"
         onTabChange={jest.fn()}
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         sessionState="persisted-run"
         sections={{
           ...buildInspectorSections(),
@@ -539,9 +539,9 @@ describe("Agent workspace header and tabs", () => {
   it("renders the local-shell overview copy without run-scoped overview actions", () => {
     const onResolveApproval = jest.fn();
     const runWithApproval: AgentWorkspaceRun = {
-      ...MOCK_AGENT_WORKSPACE_RUN,
+      ...TEST_AGENT_WORKSPACE_RUN,
       approval: {
-        ...MOCK_AGENT_WORKSPACE_RUN.approval,
+        ...TEST_AGENT_WORKSPACE_RUN.approval,
         id: "approval-local-shell",
         pendingCount: 1,
         title: "Approval required before execution",
@@ -589,7 +589,7 @@ describe("Agent workspace header and tabs", () => {
       <RunInspectorPanel
         activeTab="overview"
         onTabChange={jest.fn()}
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         sessionState="persisted-run"
         sections={buildInspectorSections()}
         tabDots={{}}
@@ -621,7 +621,7 @@ describe("Agent workspace header and tabs", () => {
       <RunInspectorPanel
         activeTab="evidence"
         onTabChange={jest.fn()}
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         sessionState="local-shell"
         sections={buildInspectorSections()}
         tabDots={{}}
@@ -640,7 +640,7 @@ describe("Agent workspace header and tabs", () => {
       <RunInspectorPanel
         activeTab="memory"
         onTabChange={jest.fn()}
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         sessionState="local-shell"
         sections={buildInspectorSections()}
         tabDots={{}}
@@ -944,7 +944,7 @@ describe("Agent workspace header and tabs", () => {
     render(<RunMainPanel theme={workspaceDarkTheme} />);
 
     expect(
-      screen.queryByRole("heading", { name: MOCK_AGENT_WORKSPACE_RUN.title }),
+      screen.queryByRole("heading", { name: TEST_AGENT_WORKSPACE_RUN.title }),
     ).not.toBeInTheDocument();
     for (const tabLabel of WORKSPACE_TAB_NAMES) {
       expect(

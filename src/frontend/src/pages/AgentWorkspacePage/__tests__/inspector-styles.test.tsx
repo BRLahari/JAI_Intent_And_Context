@@ -1,5 +1,5 @@
 import { render, screen } from "@testing-library/react";
-import { MOCK_AGENT_WORKSPACE_RUN } from "../__fixtures__/agentWorkspaceRunFixtures";
+import { TEST_AGENT_WORKSPACE_RUN } from "../__fixtures__/agentWorkspaceRunFixtures";
 import { RunInspectorPanel } from "../components/RunInspectorPanel";
 import { workspaceLightTheme } from "../theme";
 import type { InspectorSectionMap } from "../types";
@@ -7,14 +7,14 @@ import type { InspectorSectionMap } from "../types";
 function buildInspectorSections(): InspectorSectionMap {
   return {
     overview: {
-      data: MOCK_AGENT_WORKSPACE_RUN,
+      data: TEST_AGENT_WORKSPACE_RUN,
       isLoading: false,
     },
     guardrails: {
       data: {
-        summary: MOCK_AGENT_WORKSPACE_RUN.guardrails,
-        checks: MOCK_AGENT_WORKSPACE_RUN.guardrailChecks,
-        events: MOCK_AGENT_WORKSPACE_RUN.guardrailEvents,
+        summary: TEST_AGENT_WORKSPACE_RUN.guardrails,
+        checks: TEST_AGENT_WORKSPACE_RUN.guardrailChecks,
+        events: TEST_AGENT_WORKSPACE_RUN.guardrailEvents,
       },
       isLoading: false,
     },
@@ -24,10 +24,10 @@ function buildInspectorSections(): InspectorSectionMap {
           {
             id: "sources",
             label: "Sources",
-            value: String(MOCK_AGENT_WORKSPACE_RUN.evidenceSources.length),
+            value: String(TEST_AGENT_WORKSPACE_RUN.evidenceSources.length),
           },
         ],
-        sourceRows: MOCK_AGENT_WORKSPACE_RUN.evidenceSources.map((source) => ({
+        sourceRows: TEST_AGENT_WORKSPACE_RUN.evidenceSources.map((source) => ({
           id: source.id,
           name: source.name,
           typeLabel: source.type,
@@ -39,8 +39,8 @@ function buildInspectorSections(): InspectorSectionMap {
           metadata: source.metadata,
         })),
         confidenceLabel: "95%",
-        freshnessLabel: MOCK_AGENT_WORKSPACE_RUN.evidence.freshness,
-        freshnessItems: MOCK_AGENT_WORKSPACE_RUN.evidenceSources.map(
+        freshnessLabel: TEST_AGENT_WORKSPACE_RUN.evidence.freshness,
+        freshnessItems: TEST_AGENT_WORKSPACE_RUN.evidenceSources.map(
           (source) => ({
             id: `${source.id}-freshness`,
             label: source.name,
@@ -53,17 +53,17 @@ function buildInspectorSections(): InspectorSectionMap {
     },
     trace: {
       data: {
-        trace: MOCK_AGENT_WORKSPACE_RUN.trace,
-        traceEvents: MOCK_AGENT_WORKSPACE_RUN.traceEvents,
-        retryGroups: MOCK_AGENT_WORKSPACE_RUN.trace.retryGroups,
-        latencySamples: MOCK_AGENT_WORKSPACE_RUN.latencySamples,
-        metrics: MOCK_AGENT_WORKSPACE_RUN.metrics,
+        trace: TEST_AGENT_WORKSPACE_RUN.trace,
+        traceEvents: TEST_AGENT_WORKSPACE_RUN.traceEvents,
+        retryGroups: TEST_AGENT_WORKSPACE_RUN.trace.retryGroups,
+        latencySamples: TEST_AGENT_WORKSPACE_RUN.latencySamples,
+        metrics: TEST_AGENT_WORKSPACE_RUN.metrics,
       },
       isLoading: false,
     },
     memory: {
       data: {
-        items: MOCK_AGENT_WORKSPACE_RUN.memoryLedger.map((row) => ({
+        items: TEST_AGENT_WORKSPACE_RUN.memoryLedger.map((row) => ({
           ...row,
           displayKey: row.key,
           displayValue: row.value || "—",
@@ -76,8 +76,8 @@ function buildInspectorSections(): InspectorSectionMap {
     },
     ops: {
       data: {
-        evalMetrics: MOCK_AGENT_WORKSPACE_RUN.opsEvalMetrics,
-        latencySamples: MOCK_AGENT_WORKSPACE_RUN.latencySamples,
+        evalMetrics: TEST_AGENT_WORKSPACE_RUN.opsEvalMetrics,
+        latencySamples: TEST_AGENT_WORKSPACE_RUN.latencySamples,
         signals: [],
         regressionWatch: {
           openCount: 0,
@@ -85,10 +85,10 @@ function buildInspectorSections(): InspectorSectionMap {
           trendPoints: [],
         },
         summary: {
-          retryCount: MOCK_AGENT_WORKSPACE_RUN.metrics.retryCount,
-          spikeCount: MOCK_AGENT_WORKSPACE_RUN.metrics.spikeCount,
-          eventCount: MOCK_AGENT_WORKSPACE_RUN.metrics.eventCount,
-          budgetUsedLabel: MOCK_AGENT_WORKSPACE_RUN.metrics.budgetUsedLabel,
+          retryCount: TEST_AGENT_WORKSPACE_RUN.metrics.retryCount,
+          spikeCount: TEST_AGENT_WORKSPACE_RUN.metrics.spikeCount,
+          eventCount: TEST_AGENT_WORKSPACE_RUN.metrics.eventCount,
+          budgetUsedLabel: TEST_AGENT_WORKSPACE_RUN.metrics.budgetUsedLabel,
         },
         computedAt: null,
       },
@@ -101,7 +101,7 @@ describe("Inspector card elevation", () => {
   it("applies shadowSoft to overview cards", () => {
     render(
       <RunInspectorPanel
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         sessionState="persisted-run"
         sections={buildInspectorSections()}
         tabDots={{}}
@@ -120,7 +120,7 @@ describe("Inspector card elevation", () => {
       boxShadow: workspaceLightTheme.shadowSoft,
     });
     expect(
-      screen.getByText("Tool choice — why Snowflake SQL").closest("section"),
+      screen.getByText("Tool choice — snowflake.run_sql").closest("section"),
     ).toHaveStyle({ boxShadow: workspaceLightTheme.shadowSoft });
   });
 });

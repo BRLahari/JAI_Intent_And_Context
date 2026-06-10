@@ -1,8 +1,8 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import React from "react";
 import {
-  MOCK_AGENT_WORKSPACE_RUN,
-  MOCK_RUN_GROUPS,
+  TEST_AGENT_WORKSPACE_RUN,
+  TEST_RUN_GROUPS,
 } from "../__fixtures__/agentWorkspaceRunFixtures";
 import { RunSidebar } from "../components/RunSidebar";
 import { workspaceLightTheme } from "../theme";
@@ -70,7 +70,7 @@ jest.mock("@/customization/components/custom-AccountMenu", () => {
 describe("RunSidebar", () => {
   it("renders full-row logo size and full-width new run button", () => {
     render(
-      <RunSidebar run={MOCK_AGENT_WORKSPACE_RUN} theme={workspaceLightTheme} />,
+      <RunSidebar run={TEST_AGENT_WORKSPACE_RUN} theme={workspaceLightTheme} />,
     );
     expect(screen.getByTestId("sidebar-logo")).toHaveClass("h-11", "w-full");
     expect(screen.getByRole("button", { name: "Create new run" })).toHaveClass(
@@ -82,7 +82,7 @@ describe("RunSidebar", () => {
 
   it("renders no production fallback mock rows when groups are omitted", () => {
     render(
-      <RunSidebar run={MOCK_AGENT_WORKSPACE_RUN} theme={workspaceLightTheme} />,
+      <RunSidebar run={TEST_AGENT_WORKSPACE_RUN} theme={workspaceLightTheme} />,
     );
 
     expect(screen.getByText("No runs yet")).toBeInTheDocument();
@@ -94,7 +94,7 @@ describe("RunSidebar", () => {
 
   it("uses the shared account menu instead of hard-coded identity text", () => {
     render(
-      <RunSidebar run={MOCK_AGENT_WORKSPACE_RUN} theme={workspaceLightTheme} />,
+      <RunSidebar run={TEST_AGENT_WORKSPACE_RUN} theme={workspaceLightTheme} />,
     );
 
     expect(screen.queryByText("Priya Menon")).not.toBeInTheDocument();
@@ -113,7 +113,7 @@ describe("RunSidebar", () => {
     try {
       render(
         <RunSidebar
-          run={MOCK_AGENT_WORKSPACE_RUN}
+          run={TEST_AGENT_WORKSPACE_RUN}
           theme={workspaceLightTheme}
         />,
       );
@@ -131,7 +131,7 @@ describe("RunSidebar", () => {
     try {
       render(
         <RunSidebar
-          run={MOCK_AGENT_WORKSPACE_RUN}
+          run={TEST_AGENT_WORKSPACE_RUN}
           theme={workspaceLightTheme}
         />,
       );
@@ -148,7 +148,7 @@ describe("RunSidebar", () => {
 
     render(
       <RunSidebar
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         theme={workspaceLightTheme}
         searchInputRef={searchInputRef}
       />,
@@ -165,7 +165,7 @@ describe("RunSidebar", () => {
     try {
       render(
         <RunSidebar
-          run={MOCK_AGENT_WORKSPACE_RUN}
+          run={TEST_AGENT_WORKSPACE_RUN}
           theme={workspaceLightTheme}
         />,
       );
@@ -183,9 +183,9 @@ describe("RunSidebar", () => {
   it("search input and filter behavior remain functional", () => {
     render(
       <RunSidebar
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         theme={workspaceLightTheme}
-        runGroups={MOCK_RUN_GROUPS}
+        runGroups={TEST_RUN_GROUPS}
       />,
     );
     fireEvent.click(screen.getByRole("tab", { name: "Failed" }));
@@ -200,7 +200,7 @@ describe("RunSidebar", () => {
   it("filters local-only session groups by search and status without parent handlers", () => {
     render(
       <RunSidebar
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         theme={workspaceLightTheme}
         sessionGroups={[
           {
@@ -277,7 +277,7 @@ describe("RunSidebar", () => {
   it("shows a clear empty filter state without falling back to unfiltered sessions", () => {
     render(
       <RunSidebar
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         theme={workspaceLightTheme}
         sessionGroups={[
           {
@@ -310,9 +310,9 @@ describe("RunSidebar", () => {
   it("shows a clear empty filter state without falling back to unfiltered runs", () => {
     render(
       <RunSidebar
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         theme={workspaceLightTheme}
-        runGroups={MOCK_RUN_GROUPS}
+        runGroups={TEST_RUN_GROUPS}
       />,
     );
 
@@ -335,7 +335,7 @@ describe("RunSidebar", () => {
 
     render(
       <RunSidebar
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         theme={workspaceLightTheme}
         sessionGroups={[
           {
@@ -367,7 +367,7 @@ describe("RunSidebar", () => {
   it("disables Load more while additional sessions are loading", () => {
     render(
       <RunSidebar
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         theme={workspaceLightTheme}
         sessionGroups={[
           {
@@ -401,7 +401,7 @@ describe("RunSidebar", () => {
 
     render(
       <RunSidebar
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         theme={workspaceLightTheme}
         sessionGroups={[
           {
@@ -440,7 +440,7 @@ describe("RunSidebar", () => {
 
     render(
       <RunSidebar
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         theme={workspaceLightTheme}
         sessionGroups={[
           {
@@ -475,7 +475,7 @@ describe("RunSidebar", () => {
 
       return (
         <RunSidebar
-          run={MOCK_AGENT_WORKSPACE_RUN}
+          run={TEST_AGENT_WORKSPACE_RUN}
           theme={workspaceLightTheme}
           sessionGroups={[
             {
@@ -516,7 +516,7 @@ describe("RunSidebar", () => {
   it("does not expose rename for the default session", () => {
     render(
       <RunSidebar
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         theme={workspaceLightTheme}
         sessionGroups={[
           {
@@ -553,7 +553,7 @@ describe("RunSidebar", () => {
 
     render(
       <RunSidebar
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         theme={workspaceLightTheme}
         sessionGroups={[
           {
@@ -598,7 +598,7 @@ describe("RunSidebar", () => {
 
     render(
       <RunSidebar
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         theme={workspaceLightTheme}
         sessionGroups={[
           {
@@ -632,7 +632,7 @@ describe("RunSidebar", () => {
 
     render(
       <RunSidebar
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         theme={workspaceLightTheme}
         sessionGroups={[
           {
@@ -672,7 +672,7 @@ describe("RunSidebar", () => {
 
     render(
       <RunSidebar
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         theme={workspaceLightTheme}
         sessionGroups={[
           {
@@ -710,7 +710,7 @@ describe("RunSidebar", () => {
   it("does not render load more when there are no additional sessions", () => {
     render(
       <RunSidebar
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         theme={workspaceLightTheme}
         sessionGroups={[
           {
@@ -738,7 +738,7 @@ describe("RunSidebar", () => {
   it("shows compact loading state for workspace sessions", () => {
     render(
       <RunSidebar
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         theme={workspaceLightTheme}
         sessionGroups={[]}
         isLoadingSessions
@@ -753,7 +753,7 @@ describe("RunSidebar", () => {
 
     render(
       <RunSidebar
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         theme={workspaceLightTheme}
         sessionGroups={[]}
         sessionsError="Request failed"
@@ -771,7 +771,7 @@ describe("RunSidebar", () => {
   it("suppresses session error copy and prompts sign-in in local-only mode", () => {
     render(
       <RunSidebar
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         theme={workspaceLightTheme}
         sessionGroups={[]}
         sessionsError="Unable to load"
@@ -790,7 +790,7 @@ describe("RunSidebar", () => {
   it("shows no matching sessions when search filters out all session rows", () => {
     render(
       <RunSidebar
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         theme={workspaceLightTheme}
         sessionGroups={[
           {
@@ -825,7 +825,7 @@ describe("RunSidebar", () => {
   it("hides Default Session when local failed filter excludes its pending status", () => {
     render(
       <RunSidebar
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         theme={workspaceLightTheme}
         sessionGroups={[
           {
@@ -868,7 +868,7 @@ describe("RunSidebar", () => {
   it("shows no matching sessions when search does not match the Default Session", () => {
     render(
       <RunSidebar
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         theme={workspaceLightTheme}
         sessionGroups={[
           {
@@ -907,7 +907,7 @@ describe("RunSidebar", () => {
   it("keeps Default Session visible and adds an empty note when it is the only session", () => {
     render(
       <RunSidebar
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         theme={workspaceLightTheme}
         sessionGroups={[
           {
@@ -937,7 +937,7 @@ describe("RunSidebar", () => {
   it("keeps the default session visible while loading shared sessions", () => {
     render(
       <RunSidebar
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         theme={workspaceLightTheme}
         sessionGroups={[
           {
@@ -969,7 +969,7 @@ describe("RunSidebar", () => {
   it("keeps the default session visible when shared session loading fails", () => {
     render(
       <RunSidebar
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         theme={workspaceLightTheme}
         sessionGroups={[
           {

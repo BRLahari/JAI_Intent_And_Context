@@ -1,5 +1,5 @@
 import { fireEvent, render, screen } from "@testing-library/react";
-import { MOCK_AGENT_WORKSPACE_RUN } from "../__fixtures__/agentWorkspaceRunFixtures";
+import { TEST_AGENT_WORKSPACE_RUN } from "../__fixtures__/agentWorkspaceRunFixtures";
 import { workspaceDarkTheme } from "../theme";
 import type { AgentWorkspaceRun, InspectorSectionMap } from "../types";
 import { BlockedSection } from "./BlockedSection";
@@ -8,9 +8,9 @@ import { RunInspectorPanel } from "./RunInspectorPanel";
 const buildRun = (
   overrides: Partial<AgentWorkspaceRun> = {},
 ): AgentWorkspaceRun => ({
-  ...MOCK_AGENT_WORKSPACE_RUN,
+  ...TEST_AGENT_WORKSPACE_RUN,
   approval: {
-    ...MOCK_AGENT_WORKSPACE_RUN.approval,
+    ...TEST_AGENT_WORKSPACE_RUN.approval,
     id: "approval-pending-1",
     pendingCount: 1,
     title: "Approval — post exec brief",
@@ -20,7 +20,7 @@ const buildRun = (
 
 const inspectorSections: InspectorSectionMap = {
   overview: {
-    data: MOCK_AGENT_WORKSPACE_RUN,
+    data: TEST_AGENT_WORKSPACE_RUN,
     isLoading: false,
   },
   guardrails: { isLoading: false },
@@ -44,7 +44,7 @@ describe("BlockedSection approval actions", () => {
       <BlockedSection
         run={buildRun({
           approval: {
-            ...MOCK_AGENT_WORKSPACE_RUN.approval,
+            ...TEST_AGENT_WORKSPACE_RUN.approval,
             id: "approval-pending-1",
             pendingCount: 0,
           },
@@ -61,7 +61,7 @@ describe("BlockedSection approval actions", () => {
       <BlockedSection
         run={buildRun({
           approval: {
-            ...MOCK_AGENT_WORKSPACE_RUN.approval,
+            ...TEST_AGENT_WORKSPACE_RUN.approval,
             id: "approval-none",
             pendingCount: 1,
           },

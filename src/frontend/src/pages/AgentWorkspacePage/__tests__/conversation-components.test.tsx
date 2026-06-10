@@ -7,7 +7,7 @@ import {
 } from "@testing-library/react";
 
 import type { WorkspaceRunMessageRead } from "@/controllers/API/queries/workspace/use-get-run-messages";
-import { MOCK_AGENT_WORKSPACE_RUN } from "../__fixtures__/agentWorkspaceRunFixtures";
+import { TEST_AGENT_WORKSPACE_RUN } from "../__fixtures__/agentWorkspaceRunFixtures";
 import { ConversationThread } from "../components/ConversationThread";
 import { StepListCard } from "../components/StepListCard";
 import { ToolChoiceCard } from "../components/ToolChoiceCard";
@@ -70,7 +70,7 @@ describe("ConversationThread", () => {
   it("renders user messages from message hook data", () => {
     render(
       <ConversationThread
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         theme={workspaceDarkTheme}
         messages={[
           createMessage({
@@ -94,7 +94,7 @@ describe("ConversationThread", () => {
   it("renders assistant messages from message hook data", () => {
     render(
       <ConversationThread
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         theme={workspaceDarkTheme}
         messages={[
           createMessage({
@@ -119,7 +119,7 @@ describe("ConversationThread", () => {
   it("renders a streaming assistant badge and waiting state before the first token", () => {
     render(
       <ConversationThread
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         theme={workspaceDarkTheme}
         messages={[
           createMessage({
@@ -160,7 +160,7 @@ describe("ConversationThread", () => {
 
     const { rerender } = render(
       <ConversationThread
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         theme={workspaceDarkTheme}
         messages={[baseStreamingMessage]}
       />,
@@ -168,7 +168,7 @@ describe("ConversationThread", () => {
 
     rerender(
       <ConversationThread
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         theme={workspaceDarkTheme}
         messages={[{ ...baseStreamingMessage, text: "Hello" }]}
       />,
@@ -179,7 +179,7 @@ describe("ConversationThread", () => {
 
     rerender(
       <ConversationThread
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         theme={workspaceDarkTheme}
         messages={[{ ...baseStreamingMessage, text: "Hello world" }]}
       />,
@@ -194,7 +194,7 @@ describe("ConversationThread", () => {
   it("omits tool messages from the central conversation", () => {
     render(
       <ConversationThread
-        run={{ ...MOCK_AGENT_WORKSPACE_RUN, plan: [], toolChoices: [] }}
+        run={{ ...TEST_AGENT_WORKSPACE_RUN, plan: [], toolChoices: [] }}
         theme={workspaceDarkTheme}
         messages={[
           createMessage({
@@ -220,7 +220,7 @@ describe("ConversationThread", () => {
   it("filters Agent Steps JSON and tool/debug payloads from central conversation text", () => {
     render(
       <ConversationThread
-        run={{ ...MOCK_AGENT_WORKSPACE_RUN, plan: [], toolChoices: [] }}
+        run={{ ...TEST_AGENT_WORKSPACE_RUN, plan: [], toolChoices: [] }}
         theme={workspaceDarkTheme}
         messages={[
           createMessage({
@@ -298,7 +298,7 @@ describe("ConversationThread", () => {
   it("renders error messages with error styling labels", () => {
     render(
       <ConversationThread
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         theme={workspaceDarkTheme}
         messages={[
           createMessage({
@@ -325,7 +325,7 @@ describe("ConversationThread", () => {
   it("renders attached file chips for messages", () => {
     render(
       <ConversationThread
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         theme={workspaceDarkTheme}
         messages={[
           createMessage({
@@ -345,7 +345,7 @@ describe("ConversationThread", () => {
   it("renders contentBlocks fallback text when message text is empty", () => {
     render(
       <ConversationThread
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         theme={workspaceDarkTheme}
         messages={[
           createMessage({
@@ -372,7 +372,7 @@ describe("ConversationThread", () => {
   it("omits messages that only contain non-text content blocks", () => {
     render(
       <ConversationThread
-        run={{ ...MOCK_AGENT_WORKSPACE_RUN, plan: [], toolChoices: [] }}
+        run={{ ...TEST_AGENT_WORKSPACE_RUN, plan: [], toolChoices: [] }}
         theme={workspaceDarkTheme}
         messages={[
           createMessage({
@@ -408,7 +408,7 @@ describe("ConversationThread", () => {
   it("does not stringify text-like blocks without an explicit text block type", () => {
     render(
       <ConversationThread
-        run={{ ...MOCK_AGENT_WORKSPACE_RUN, plan: [], toolChoices: [] }}
+        run={{ ...TEST_AGENT_WORKSPACE_RUN, plan: [], toolChoices: [] }}
         theme={workspaceDarkTheme}
         messages={[
           createMessage({
@@ -440,7 +440,7 @@ describe("ConversationThread", () => {
   it("ignores non-string fields in explicit text content blocks", () => {
     render(
       <ConversationThread
-        run={{ ...MOCK_AGENT_WORKSPACE_RUN, plan: [], toolChoices: [] }}
+        run={{ ...TEST_AGENT_WORKSPACE_RUN, plan: [], toolChoices: [] }}
         theme={workspaceDarkTheme}
         messages={[
           createMessage({
@@ -461,14 +461,14 @@ describe("ConversationThread", () => {
   it("uses run.plan and run.toolChoices as the empty-message fallback", () => {
     render(
       <ConversationThread
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         theme={workspaceDarkTheme}
         messages={[]}
       />,
     );
 
     expect(
-      screen.getByText("Tool choice — why Snowflake SQL"),
+      screen.getByText("Tool choice — snowflake.run_sql"),
     ).toBeInTheDocument();
     expect(screen.getByText("Selected: snowflake.run_sql")).toBeInTheDocument();
     expect(screen.queryByText("No messages yet")).not.toBeInTheDocument();
@@ -477,7 +477,7 @@ describe("ConversationThread", () => {
   it("renders the empty state when there are no messages and no planning fallback", () => {
     render(
       <ConversationThread
-        run={{ ...MOCK_AGENT_WORKSPACE_RUN, plan: [], toolChoices: [] }}
+        run={{ ...TEST_AGENT_WORKSPACE_RUN, plan: [], toolChoices: [] }}
         theme={workspaceDarkTheme}
         messages={[]}
       />,
@@ -489,7 +489,7 @@ describe("ConversationThread", () => {
   it("renders the loading state while messages are loading", () => {
     render(
       <ConversationThread
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         theme={workspaceDarkTheme}
         messages={[]}
         isLoadingMessages
@@ -509,7 +509,7 @@ describe("ConversationThread", () => {
 
     render(
       <ConversationThread
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         theme={workspaceDarkTheme}
         messages={[]}
         messagesError={new Error("Network unavailable")}
@@ -531,14 +531,14 @@ describe("ConversationThread", () => {
   it("orders message hook data chronologically before rendering", () => {
     render(
       <ConversationThread
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         theme={workspaceDarkTheme}
         messages={[
           createMessage({
             id: "assistant-message",
             actor: "assistant",
             sender: "assistant",
-            senderName: MOCK_AGENT_WORKSPACE_RUN.agentName,
+            senderName: TEST_AGENT_WORKSPACE_RUN.agentName,
             timestamp: "2026-01-03T12:04:00Z",
             text: "Here is the answer.",
             category: "answer",
@@ -565,7 +565,7 @@ describe("ConversationThread", () => {
 
     render(
       <ConversationThread
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         theme={workspaceDarkTheme}
         messages={[createMessage({ id: "fractional-timestamp", timestamp })]}
       />,
@@ -581,7 +581,7 @@ describe("ConversationThread", () => {
 
     render(
       <ConversationThread
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         theme={workspaceDarkTheme}
         messages={[createMessage({ id: "whole-second-timestamp", timestamp })]}
       />,
@@ -595,7 +595,7 @@ describe("ConversationThread", () => {
   it("falls back to invalid timestamp strings", () => {
     render(
       <ConversationThread
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         theme={workspaceDarkTheme}
         messages={[
           createMessage({
@@ -614,7 +614,7 @@ describe("ConversationThread", () => {
 
     render(
       <ConversationThread
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         theme={workspaceDarkTheme}
         messages={[
           createMessage({ id: "raw-fractional-timestamp", timestamp }),
@@ -657,7 +657,7 @@ describe("ToolChoiceCard", () => {
   it("renders non-compact horizontal grid layout with selected summary and scores", () => {
     render(
       <ToolChoiceCard
-        toolChoices={MOCK_AGENT_WORKSPACE_RUN.toolChoices}
+        toolChoices={TEST_AGENT_WORKSPACE_RUN.toolChoices}
         theme={workspaceDarkTheme}
         compact={false}
       />,
@@ -671,7 +671,7 @@ describe("ToolChoiceCard", () => {
   it("renders compact vertical layout", () => {
     render(
       <ToolChoiceCard
-        toolChoices={MOCK_AGENT_WORKSPACE_RUN.toolChoices}
+        toolChoices={TEST_AGENT_WORKSPACE_RUN.toolChoices}
         theme={workspaceDarkTheme}
         compact
       />,
@@ -709,7 +709,7 @@ describe("WorkspacePromptInput", () => {
 
     render(
       <WorkspacePromptInput
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         theme={workspaceDarkTheme}
         onSubmitPrompt={onSubmitPrompt}
       />,
@@ -734,7 +734,7 @@ describe("WorkspacePromptInput", () => {
     const onSubmitPrompt = jest.fn();
     const { rerender } = render(
       <WorkspacePromptInput
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         theme={workspaceDarkTheme}
         isLoading
         onSubmitPrompt={onSubmitPrompt}
@@ -751,7 +751,7 @@ describe("WorkspacePromptInput", () => {
 
     rerender(
       <WorkspacePromptInput
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         theme={workspaceDarkTheme}
         isSubmittingPrompt
         onSubmitPrompt={onSubmitPrompt}
@@ -769,7 +769,7 @@ describe("WorkspacePromptInput", () => {
 
     rerender(
       <WorkspacePromptInput
-        run={{ ...MOCK_AGENT_WORKSPACE_RUN, id: "" }}
+        run={{ ...TEST_AGENT_WORKSPACE_RUN, id: "" }}
         runId="temporary-local-run-id"
         theme={workspaceDarkTheme}
         onSubmitPrompt={onSubmitPrompt}
@@ -795,7 +795,7 @@ describe("WorkspacePromptInput", () => {
     const { rerender } = render(
       <WorkspacePromptInput
         isPromptCancellable
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         theme={workspaceDarkTheme}
         onStopPrompt={onStopPrompt}
         onSubmitPrompt={onSubmitPrompt}
@@ -815,7 +815,7 @@ describe("WorkspacePromptInput", () => {
     rerender(
       <WorkspacePromptInput
         isStopLoading
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         theme={workspaceDarkTheme}
         onStopPrompt={onStopPrompt}
         onSubmitPrompt={onSubmitPrompt}
@@ -835,7 +835,7 @@ describe("WorkspacePromptInput", () => {
     const { rerender } = render(
       <WorkspacePromptInput
         isPromptCancellable
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         theme={workspaceDarkTheme}
         onStopPrompt={sharedStopPrompt}
         onSubmitPrompt={onSubmitPrompt}
@@ -847,7 +847,7 @@ describe("WorkspacePromptInput", () => {
     rerender(
       <WorkspacePromptInput
         isPromptCancellable
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         theme={workspaceDarkTheme}
         onStopPrompt={sharedStopPrompt}
         onSubmitPrompt={onSubmitPrompt}
@@ -867,7 +867,7 @@ describe("WorkspacePromptInput", () => {
     render(
       <WorkspacePromptInput
         isPromptCancellable
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         theme={workspaceDarkTheme}
         onStopPrompt={onStopPrompt}
         onSubmitPrompt={onSubmitPrompt}
@@ -913,7 +913,7 @@ describe("WorkspacePromptInput", () => {
 
     render(
       <WorkspacePromptInput
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         theme={workspaceDarkTheme}
         onSubmitPrompt={onSubmitPrompt}
       />,
@@ -949,7 +949,7 @@ describe("WorkspacePromptInput", () => {
 
     render(
       <WorkspacePromptInput
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         theme={workspaceDarkTheme}
         onSubmitPrompt={onSubmitPrompt}
         onAttach={onAttach}
@@ -992,7 +992,7 @@ describe("WorkspacePromptInput", () => {
     render(
       <WorkspacePromptInput
         purpose="evidence"
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         theme={workspaceDarkTheme}
         onAttach={onAttach}
       />,
@@ -1011,7 +1011,7 @@ describe("WorkspacePromptInput", () => {
     expect(fileInputClick).toHaveBeenCalledTimes(1);
     expect(mockUploadWorkspaceRunAttachment).toHaveBeenCalledWith(
       {
-        runId: MOCK_AGENT_WORKSPACE_RUN.id,
+        runId: TEST_AGENT_WORKSPACE_RUN.id,
         file: attachedFile,
         purpose: "evidence",
       },
@@ -1035,7 +1035,7 @@ describe("WorkspacePromptInput", () => {
       <WorkspacePromptInput
         flowId="flow-1"
         tenantId="tenant-1"
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         theme={workspaceDarkTheme}
         onSubmitPrompt={onSubmitPrompt}
       />,
@@ -1088,7 +1088,7 @@ describe("WorkspacePromptInput", () => {
       <WorkspacePromptInput
         flowId="flow-1"
         tenantId="tenant-1"
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         theme={workspaceDarkTheme}
         onSubmitPrompt={onSubmitPrompt}
       />,
@@ -1126,7 +1126,7 @@ describe("WorkspacePromptInput", () => {
     render(
       <WorkspacePromptInput
         purpose="evidence"
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         theme={workspaceDarkTheme}
       />,
     );
@@ -1145,7 +1145,7 @@ describe("WorkspacePromptInput", () => {
 
     expect(mockUploadWorkspaceRunAttachment).toHaveBeenCalledWith(
       {
-        runId: MOCK_AGENT_WORKSPACE_RUN.id,
+        runId: TEST_AGENT_WORKSPACE_RUN.id,
         file: attachedFile,
         purpose: "evidence",
         evidenceScopeId: WORKSPACE_UUID_SCOPE_ID,
@@ -1166,7 +1166,7 @@ describe("WorkspacePromptInput", () => {
           "  legal_agent  ",
           "",
         ]}
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         theme={workspaceDarkTheme}
         onSubmitPrompt={onSubmitPrompt}
       />,
@@ -1209,7 +1209,7 @@ describe("WorkspacePromptInput", () => {
 
     render(
       <WorkspacePromptInput
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         theme={workspaceDarkTheme}
         onSelectAgent={onSelectAgent}
       />,
@@ -1238,7 +1238,7 @@ describe("WorkspacePromptInput", () => {
     render(
       <WorkspacePromptInput
         availableAgents={["finance_sql_agent", "ops_agent"]}
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         theme={workspaceDarkTheme}
         onSubmitPrompt={onSubmitPrompt}
       />,
@@ -1277,7 +1277,7 @@ describe("WorkspacePromptInput", () => {
 
     render(
       <WorkspacePromptInput
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         theme={workspaceDarkTheme}
         onSubmitPrompt={onSubmitPrompt}
       />,
@@ -1315,7 +1315,7 @@ describe("WorkspacePromptInput", () => {
       <WorkspacePromptInput
         evidenceScopeLabel="scope-1"
         purpose="evidence"
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         theme={workspaceDarkTheme}
         onSubmitPrompt={onSubmitPrompt}
       />,
@@ -1332,7 +1332,7 @@ describe("WorkspacePromptInput", () => {
 
     expect(mockUploadWorkspaceRunAttachment).toHaveBeenCalledWith(
       {
-        runId: MOCK_AGENT_WORKSPACE_RUN.id,
+        runId: TEST_AGENT_WORKSPACE_RUN.id,
         file: attachedFile,
         purpose: "evidence",
       },
@@ -1429,7 +1429,7 @@ describe("WorkspacePromptInput", () => {
 
     render(
       <WorkspacePromptInput
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         theme={workspaceDarkTheme}
         onSubmitPrompt={onSubmitPrompt}
       />,
