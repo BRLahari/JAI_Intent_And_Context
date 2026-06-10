@@ -8,6 +8,7 @@ import {
 } from "@testing-library/react";
 import type { WorkspaceRunMessageRead } from "@/controllers/API/queries/workspace/use-get-run-messages";
 import type { WorkspaceRunMessageResponse } from "@/controllers/API/queries/workspace/use-post-run-message";
+import { TEST_SNOWFLAKE_TOOL_CARD } from "../__fixtures__/diagnosticFixtures";
 import AgentWorkspacePage from "../index";
 
 const mockNavigate = jest.fn();
@@ -1400,15 +1401,7 @@ describe("AgentWorkspacePage", () => {
   it("renders Snowflake in overview only when the run detail API returns it as a tool choice", async () => {
     await setupPersistedWorkspaceSession("RUNNING", {
       plan: [],
-      toolChoices: [
-        {
-          id: "tool-snowflake-api",
-          name: "snowflake.run_sql",
-          reason: "Returned by persisted run detail API",
-          score: 0.91,
-          selected: true,
-        },
-      ],
+      toolChoices: [TEST_SNOWFLAKE_TOOL_CARD],
       metadataJson: {},
     });
 

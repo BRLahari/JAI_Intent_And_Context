@@ -1,5 +1,6 @@
 import { render, screen } from "@testing-library/react";
 import { TEST_AGENT_WORKSPACE_RUN } from "../__fixtures__/agentWorkspaceRunFixtures";
+import { TEST_EVIDENCE_SUMMARY_METRICS } from "../__fixtures__/diagnosticFixtures";
 import { RunInspectorPanel } from "../components/RunInspectorPanel";
 import { workspaceLightTheme } from "../theme";
 import type { InspectorSectionMap } from "../types";
@@ -20,13 +21,7 @@ function buildInspectorSections(): InspectorSectionMap {
     },
     evidence: {
       data: {
-        summaryCards: [
-          {
-            id: "sources",
-            label: "Sources",
-            value: String(TEST_AGENT_WORKSPACE_RUN.evidenceSources.length),
-          },
-        ],
+        summaryCards: TEST_EVIDENCE_SUMMARY_METRICS,
         sourceRows: TEST_AGENT_WORKSPACE_RUN.evidenceSources.map((source) => ({
           id: source.id,
           name: source.name,
