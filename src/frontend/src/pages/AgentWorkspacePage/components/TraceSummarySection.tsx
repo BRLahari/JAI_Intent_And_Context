@@ -212,7 +212,7 @@ export function TraceSummarySection({
           {timelineIsLoading ? <LoadingRows theme={theme} /> : null}
           {!timelineIsLoading && timelineRows.length === 0 ? (
             <p className="text-[11px]" style={{ color: theme.textTertiary }}>
-              No trace events are available for this run yet.
+              No trace events recorded.
             </p>
           ) : null}
           {!timelineIsLoading

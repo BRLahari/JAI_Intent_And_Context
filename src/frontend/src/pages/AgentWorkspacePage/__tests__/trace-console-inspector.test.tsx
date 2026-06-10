@@ -1,6 +1,6 @@
-import { useState } from "react";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { useState } from "react";
 import { TEST_AGENT_WORKSPACE_RUN } from "../__fixtures__/agentWorkspaceRunFixtures";
 import { InspectorTabs } from "../components/InspectorTabs";
 import { RunInspectorPanel } from "../components/RunInspectorPanel";
@@ -713,7 +713,7 @@ describe("TraceSummarySection", () => {
       />,
     );
 
-  it("renders summary API timeline rows instead of fallback detail raw events", () => {
+  it("renders exactly the summary API timeline rows instead of fallback detail raw events", () => {
     renderTraceSummarySection({
       summary: {
         data: {
@@ -724,6 +724,13 @@ describe("TraceSummarySection", () => {
               time: "15:10:01",
               title: "Summary API timeline row",
               detail: "Summary API timeline detail",
+            },
+            {
+              id: "summary-api-timeline-2",
+              tone: "blue",
+              time: "15:10:02",
+              title: "Summary API timeline row two",
+              detail: "Summary API timeline detail two",
             },
           ],
           handoffRows: [],
@@ -749,6 +756,13 @@ describe("TraceSummarySection", () => {
 
     expect(screen.getByText("Summary API timeline row")).toBeInTheDocument();
     expect(screen.getByText("Summary API timeline detail")).toBeInTheDocument();
+    expect(
+      screen.getByText("Summary API timeline row two"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("Summary API timeline detail two"),
+    ).toBeInTheDocument();
+    expect(screen.queryAllByText(/Summary API timeline row/)).toHaveLength(2);
     expect(
       screen.queryByText("Detail raw fallback should be hidden"),
     ).not.toBeInTheDocument();
@@ -779,6 +793,44 @@ describe("TraceSummarySection", () => {
     expect(
       screen.getByText("Warning raw event fallback detail"),
     ).toBeInTheDocument();
+  });
+
+  it("renders an explicit empty state without placeholder rows for empty API trace data", () => {
+    renderTraceSummarySection({
+      summary: { data: { timeline: [], handoffRows: [] }, isLoading: false },
+      detail: { data: { rawEvents: [], retryGroups: [] }, isLoading: false },
+    });
+
+    expect(screen.getByText("No trace events recorded.")).toBeInTheDocument();
+    expect(screen.queryByText("Trace event")).not.toBeInTheDocument();
+    expect(screen.queryByText("Untitled trace item")).not.toBeInTheDocument();
+  });
+
+  it("uses a minimal safe label only for actual raw events without labels", () => {
+    renderTraceSummarySection({
+      summary: { data: { timeline: [], handoffRows: [] }, isLoading: false },
+      detail: {
+        data: {
+          rawEvents: [
+            {
+              id: "raw-event-without-label",
+              timestamp: "15:13:00",
+              laneId: "Raw trace event",
+              level: "info",
+              message: "No event details recorded",
+            },
+          ],
+          retryGroups: [],
+        },
+        isLoading: false,
+      },
+    });
+
+    expect(screen.getByText("Raw trace event")).toBeInTheDocument();
+    expect(screen.getByText("No event details recorded")).toBeInTheDocument();
+    expect(
+      screen.queryByText("No trace events recorded."),
+    ).not.toBeInTheDocument();
   });
 
   it("renders handoff rows from summary.handoff normalization", () => {
@@ -908,9 +960,7 @@ describe("TraceSummarySection", () => {
         theme={workspaceDarkTheme}
       />,
     );
-    expect(
-      screen.getByText("No trace events are available for this run yet."),
-    ).toBeInTheDocument();
+    expect(screen.getByText("No trace events recorded.")).toBeInTheDocument();
     expect(
       screen.getByText("No handoff verification rows recorded."),
     ).toBeInTheDocument();
