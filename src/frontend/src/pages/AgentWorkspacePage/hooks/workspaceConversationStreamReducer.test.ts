@@ -3,6 +3,7 @@ import type {
   WorkspaceRunMessageRead,
 } from "@/controllers/API/queries/workspace";
 import {
+  extractRenderableDelta,
   isSameUserPromptIdentity,
   reconcileClientOnlyUserPromptMessages,
   reduceWorkspaceConversationStreamEvent,
@@ -46,6 +47,42 @@ const buildEvent = (type: string, payload: Record<string, unknown>) => ({
 });
 
 describe("workspaceConversationStreamReducer", () => {
+  it("extracts primitive string deltas without trimming renderable whitespace", () => {
+    expect(extractRenderableDelta({ delta: "  hello world  " })).toBe(
+      "  hello world  ",
+    );
+    expect(extractRenderableDelta({ chunk: "\n  next token" })).toBe(
+      "\n  next token",
+    );
+  });
+
+  it("rejects non-string delta fields instead of falling back to renderable text", () => {
+    expect(
+      extractRenderableDelta({
+        delta: { text: "object text" },
+        text: "fallback text",
+      }),
+    ).toBeUndefined();
+    expect(
+      extractRenderableDelta({ delta: ["array text"], text: "fallback text" }),
+    ).toBeUndefined();
+  });
+
+  it.each([
+    { delta: '{"text":"object text"}' },
+    { delta: '["array text"]' },
+    { delta: ' {"event":"message.delta","data":{"delta":"object text"}} ' },
+  ])("rejects deltas that parse as JSON objects or arrays", (payload) => {
+    expect(extractRenderableDelta(payload)).toBeUndefined();
+  });
+
+  it.each([
+    { delta: '{title: "debug", contents: "object text"}' },
+    { delta: "[{ tool: 'search', status: 'running' }]" },
+    { delta: "{payload: {steps: []}}" },
+  ])("rejects JSON-like deltas with control keys", (payload) => {
+    expect(extractRenderableDelta(payload)).toBeUndefined();
+  });
   it("appends new message.created entries and deduplicates repeats by message id", () => {
     const currentMessages = buildMessageList([
       buildMessage({ id: "message-1", text: "Existing" }),
@@ -135,6 +172,27 @@ describe("workspaceConversationStreamReducer", () => {
       streaming: true,
       clientOnly: true,
     });
+  });
+
+  it("preserves whitespace-prefixed token chunks during assistant streaming", () => {
+    const firstReduction = reduceWorkspaceConversationStreamEvent(
+      buildMessageList(),
+      buildEvent("message.delta", {
+        message_id: "assistant-message-1",
+        session_id: "session-1",
+        delta: "Hello",
+      }),
+    );
+    const secondReduction = reduceWorkspaceConversationStreamEvent(
+      firstReduction.messages,
+      buildEvent("message.delta", {
+        message_id: "assistant-message-1",
+        session_id: "session-1",
+        delta: "\n  world",
+      }),
+    );
+
+    expect(secondReduction.messages?.items[0]?.text).toBe("Hello\n  world");
   });
 
   it("does not create a partial assistant message for empty deltas", () => {

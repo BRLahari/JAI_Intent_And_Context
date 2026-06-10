@@ -163,28 +163,61 @@ const getCompleteMessage = (
 
 const DELTA_KEYS = ["delta", "chunk", "token", "text"] as const;
 
-const isStructuredJsonString = (value: string) => {
-  const trimmedValue = value.trim();
+const CONTROL_DELTA_KEYS = [
+  "title",
+  "contents",
+  "tool",
+  "trace",
+  "payload",
+  "event",
+  "data",
+  "steps",
+  "status",
+  "properties",
+] as const;
 
-  return (
-    trimmedValue.startsWith("{") &&
-    /"(?:event|data|payload)"\s*:/.test(trimmedValue)
-  );
+const isJsonObjectOrArrayString = (value: string) => {
+  try {
+    const parsedValue = JSON.parse(value);
+
+    return typeof parsedValue === "object" && parsedValue !== null;
+  } catch {
+    return false;
+  }
 };
 
-const getDelta = (payload: Record<string, unknown>) => {
+const isJsonLikeString = (value: string) =>
+  (value.startsWith("{") && value.includes("}")) ||
+  (value.startsWith("[") && value.includes("]"));
+
+const hasControlDeltaKey = (value: string) =>
+  CONTROL_DELTA_KEYS.some((key) =>
+    new RegExp(`(?:["']?${key}["']?\\s*:)`, "i").test(value),
+  );
+
+export const extractRenderableDelta = (payload: Record<string, unknown>) => {
   for (const key of DELTA_KEYS) {
     const value = payload[key];
 
-    if (typeof value !== "string") {
+    if (value === undefined || value === null) {
       continue;
     }
 
-    if (!value.trim()) {
-      return "";
+    if (typeof value !== "string") {
+      return undefined;
     }
 
-    if (isStructuredJsonString(value)) {
+    const trimmedValue = value.trim();
+
+    if (!trimmedValue) {
+      return undefined;
+    }
+
+    if (isJsonObjectOrArrayString(trimmedValue)) {
+      return undefined;
+    }
+
+    if (isJsonLikeString(trimmedValue) && hasControlDeltaKey(trimmedValue)) {
       return undefined;
     }
 
@@ -618,7 +651,7 @@ const applyDeltaMessage = (
   payload: Record<string, unknown>,
   runId?: string,
 ) => {
-  const chunk = getDelta(payload);
+  const chunk = extractRenderableDelta(payload);
 
   if (!chunk) {
     return currentMessages;
