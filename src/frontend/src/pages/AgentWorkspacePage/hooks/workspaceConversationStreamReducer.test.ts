@@ -4,6 +4,7 @@ import type {
 } from "@/controllers/API/queries/workspace";
 import {
   extractRenderableDelta,
+  isRenderableConversationMessage,
   isSameUserPromptIdentity,
   reconcileClientOnlyUserPromptMessages,
   reduceWorkspaceConversationStreamEvent,
@@ -106,6 +107,58 @@ describe("workspaceConversationStreamReducer", () => {
         (message) => message.id === "message-2",
       ),
     ).toHaveLength(1);
+  });
+
+  it("identifies natural text and safe errors as renderable, but rejects structured payloads", () => {
+    expect(
+      isRenderableConversationMessage(
+        buildMessage({ actor: "assistant", text: "Here is your summary." }),
+      ),
+    ).toBe(true);
+    expect(
+      isRenderableConversationMessage(
+        buildMessage({ actor: "user", text: "Run the report" }),
+      ),
+    ).toBe(true);
+    expect(
+      isRenderableConversationMessage(
+        buildMessage({ error: true, category: "error", text: "Tool failed" }),
+      ),
+    ).toBe(true);
+    expect(
+      isRenderableConversationMessage(
+        buildMessage({
+          text: '{"title":"Agent Steps","contents":[{"tool":"search"}]}',
+        }),
+      ),
+    ).toBe(false);
+    expect(
+      isRenderableConversationMessage(
+        buildMessage({
+          text: "",
+          contentBlocks: [{ type: "agent_steps", title: "Agent Steps" }],
+        }),
+      ),
+    ).toBe(false);
+  });
+
+  it("skips message.created Agent Steps payloads instead of rendering JSON bubbles", () => {
+    const currentMessages = buildMessageList([
+      buildMessage({ id: "existing-message", text: "Existing" }),
+    ]);
+    const agentStepsMessage = buildMessage({
+      id: "agent-steps-message",
+      text: '{"title":"Agent Steps","contents":[{"tool":"search","status":"completed"}]}',
+    });
+
+    const reduction = reduceWorkspaceConversationStreamEvent(
+      currentMessages,
+      buildEvent("message.created", { message: agentStepsMessage }),
+    );
+
+    expect(reduction.messages).toBe(currentMessages);
+    expect(reduction.messages?.items).toHaveLength(1);
+    expect(reduction.messages?.items[0]?.id).toBe("existing-message");
   });
 
   it("appends string token chunks into one assistant partial bubble", () => {
@@ -274,6 +327,48 @@ describe("workspaceConversationStreamReducer", () => {
     expect(completedReduction.messages?.items[0]).not.toHaveProperty(
       "clientOnly",
     );
+  });
+
+  it("removes a streaming partial when message.completed resolves to Agent Steps JSON", () => {
+    const partialReduction = reduceWorkspaceConversationStreamEvent(
+      buildMessageList(),
+      buildEvent("message.delta", {
+        message_id: "assistant-message-1",
+        session_id: "session-1",
+        delta: "Thinking",
+      }),
+    );
+    const agentStepsMessage = buildMessage({
+      id: "assistant-message-1",
+      text: '{"title":"Agent Steps","contents":[{"tool":"search","status":"completed"}]}',
+    });
+
+    const completedReduction = reduceWorkspaceConversationStreamEvent(
+      partialReduction.messages,
+      buildEvent("message.completed", { message: agentStepsMessage }),
+    );
+
+    expect(completedReduction.messages?.items).toHaveLength(0);
+  });
+
+  it("ignores message.completed Agent Steps payloads when no matching partial exists", () => {
+    const currentMessages = buildMessageList([
+      buildMessage({ id: "existing-message", text: "Existing" }),
+    ]);
+    const agentStepsMessage = buildMessage({
+      id: "agent-steps-message",
+      text: "",
+      contentBlocks: [{ type: "agent_steps", title: "Agent Steps" }],
+    });
+
+    const reduction = reduceWorkspaceConversationStreamEvent(
+      currentMessages,
+      buildEvent("message.completed", { message: agentStepsMessage }),
+    );
+
+    expect(reduction.messages).toBe(currentMessages);
+    expect(reduction.messages?.items).toHaveLength(1);
+    expect(reduction.messages?.items[0]?.id).toBe("existing-message");
   });
 
   it("does not append duplicate user prompts by same normalized role, session, and text", () => {

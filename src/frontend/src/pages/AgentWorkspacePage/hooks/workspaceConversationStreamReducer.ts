@@ -195,6 +195,123 @@ const hasControlDeltaKey = (value: string) =>
     new RegExp(`(?:["']?${key}["']?\\s*:)`, "i").test(value),
   );
 
+const NON_RENDERABLE_MESSAGE_CATEGORIES = new Set([
+  "tool",
+  "status",
+  "debug",
+  "trace",
+]);
+
+const NON_RENDERABLE_MESSAGE_AUTHOR_ROLES = new Set([
+  "tool",
+  "status",
+  "debug",
+  "trace",
+]);
+
+const RENDERABLE_ASSISTANT_ROLE_ALIASES = new Set([
+  "assistant",
+  "agent",
+  "ai",
+  "bot",
+  "machine",
+]);
+
+const STRUCTURED_CONTENT_BLOCK_TYPES = new Set([
+  "agent_steps",
+  "agent-steps",
+  "tool",
+  "status",
+  "debug",
+  "trace",
+]);
+
+const hasNonRenderableCategory = (message: WorkspaceRunMessageRead) => {
+  const category = normalizeComparableString(message.category);
+
+  return NON_RENDERABLE_MESSAGE_CATEGORIES.has(category);
+};
+
+const hasNonRenderableAuthorRole = (message: WorkspaceRunMessageRead) =>
+  getPromptAuthorValues(message).some((value) =>
+    NON_RENDERABLE_MESSAGE_AUTHOR_ROLES.has(normalizeRoleValue(value)),
+  );
+
+const isAssistantConversationMessage = (message: WorkspaceRunMessageRead) =>
+  getPromptAuthorValues(message).some((value) =>
+    RENDERABLE_ASSISTANT_ROLE_ALIASES.has(normalizeRoleValue(value)),
+  );
+
+const hasStructuredOnlyContentBlocks = (message: WorkspaceRunMessageRead) =>
+  !message.text.trim() && message.contentBlocks.length > 0;
+
+const hasNonRenderableContentBlock = (message: WorkspaceRunMessageRead) =>
+  message.contentBlocks.some((block) => {
+    const type = normalizeComparableString(asString(block.type));
+    const title = normalizeComparableString(asString(block.title));
+
+    return (
+      STRUCTURED_CONTENT_BLOCK_TYPES.has(type) ||
+      STRUCTURED_CONTENT_BLOCK_TYPES.has(title.replace(/\s+/g, "_")) ||
+      title === "agent steps"
+    );
+  });
+
+const hasRenderableText = (message: WorkspaceRunMessageRead) => {
+  const trimmedText = message.text.trim();
+
+  if (!trimmedText) {
+    return false;
+  }
+
+  if (isJsonObjectOrArrayString(trimmedText)) {
+    return false;
+  }
+
+  if (isJsonLikeString(trimmedText) && hasControlDeltaKey(trimmedText)) {
+    return false;
+  }
+
+  return true;
+};
+
+const isExplicitSafeErrorMessage = (message: WorkspaceRunMessageRead) =>
+  (message.error || normalizeComparableString(message.category) === "error") &&
+  hasRenderableText(message);
+
+export const isRenderableConversationMessage = (
+  message: WorkspaceRunMessageRead,
+) => {
+  if (isExplicitSafeErrorMessage(message)) {
+    return true;
+  }
+
+  if (
+    hasNonRenderableCategory(message) ||
+    hasNonRenderableAuthorRole(message)
+  ) {
+    return false;
+  }
+
+  if (hasStructuredOnlyContentBlocks(message)) {
+    return false;
+  }
+
+  if (hasNonRenderableContentBlock(message)) {
+    return false;
+  }
+
+  if (!hasRenderableText(message)) {
+    return false;
+  }
+
+  return (
+    isUserPromptMessage(message) ||
+    isAssistantConversationMessage(message) ||
+    !hasNonUserPromptRole(message)
+  );
+};
+
 export const extractRenderableDelta = (payload: Record<string, unknown>) => {
   for (const key of DELTA_KEYS) {
     const value = payload[key];
@@ -608,7 +725,7 @@ const applyCreatedMessage = (
 ) => {
   const message = getCompleteMessage(payload);
 
-  if (!message) {
+  if (!message || !isRenderableConversationMessage(message)) {
     return currentMessages;
   }
 
@@ -707,6 +824,23 @@ const applyCompletedMessage = (
   const existingIndex = currentMessages.items.findIndex(
     (item) => item.id === message.id,
   );
+
+  if (!isRenderableConversationMessage(message)) {
+    if (
+      existingIndex !== -1 &&
+      currentMessages.items[existingIndex]?.clientOnly &&
+      currentMessages.items[existingIndex]?.streaming
+    ) {
+      return {
+        ...currentMessages,
+        items: currentMessages.items.filter(
+          (_item, index) => index !== existingIndex,
+        ),
+      };
+    }
+
+    return currentMessages;
+  }
 
   if (existingIndex === -1) {
     return {
