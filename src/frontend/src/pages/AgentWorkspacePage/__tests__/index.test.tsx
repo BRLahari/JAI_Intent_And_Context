@@ -645,6 +645,7 @@ const setupPersistedWorkspaceSession = async (
     | "BLOCKED"
     | "COMPLETED"
     | "FAILED" = "RUNNING",
+  detailOverrides: Record<string, unknown> = {},
 ) => {
   mockUseGetWorkspaceEvidenceScopes.mockReturnValue({
     data: {
@@ -671,6 +672,7 @@ const setupPersistedWorkspaceSession = async (
               evidence: {
                 warehouse: "123e4567-e89b-12d3-a456-426614174000",
               },
+              ...detailOverrides,
             })
           : undefined,
       isLoading: false,
@@ -1341,6 +1343,66 @@ describe("AgentWorkspacePage", () => {
       inputs: [{ id: "in-1" }],
       outputs: [{ id: "out-1" }],
     });
+  });
+
+  it("does not render Snowflake or demo tool cards when persisted run detail has no tool data", async () => {
+    await setupPersistedWorkspaceSession("RUNNING", {
+      plan: [],
+      stages: [
+        { id: "stage-snowflake-label", label: "Snowflake", status: "DONE" },
+      ],
+      toolChoices: [],
+      metadataJson: {
+        toolChoices: [
+          {
+            id: "metadata-snowflake",
+            name: "snowflake.run_sql",
+            reason: "metadata must not drive overview tool cards",
+            score: 1,
+            selected: true,
+          },
+        ],
+      },
+    });
+
+    const inspectorPanel = getInspectorPanel();
+
+    expect(
+      within(inspectorPanel).getByTestId("tool-choice-empty-state"),
+    ).toHaveTextContent(
+      "No API-backed tool candidates available for this run.",
+    );
+    expect(
+      within(inspectorPanel).queryByText(/snowflake\.run_sql/i),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByText(/Authoritative \+ fresh financial source/i),
+    ).not.toBeInTheDocument();
+  });
+
+  it("renders Snowflake in overview only when the run detail API returns it as a tool choice", async () => {
+    await setupPersistedWorkspaceSession("RUNNING", {
+      plan: [],
+      toolChoices: [
+        {
+          id: "tool-snowflake-api",
+          name: "snowflake.run_sql",
+          reason: "Returned by persisted run detail API",
+          score: 0.91,
+          selected: true,
+        },
+      ],
+      metadataJson: {},
+    });
+
+    const inspectorPanel = getInspectorPanel();
+
+    expect(
+      within(inspectorPanel).getByText("snowflake.run_sql"),
+    ).toBeInTheDocument();
+    expect(
+      within(inspectorPanel).getByText("Returned by persisted run detail API"),
+    ).toBeInTheDocument();
   });
 
   it("rolls back a persisted run scope lock toggle after a forbidden PATCH", async () => {
