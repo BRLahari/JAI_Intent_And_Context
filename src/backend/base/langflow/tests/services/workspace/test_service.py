@@ -3222,22 +3222,20 @@ async def test_list_evidence_scopes_filters_by_current_user_and_tenant_permissio
     db: AsyncSession, user: User, foreign_user: User, flow: Flow
 ) -> None:
     object.__setattr__(user, "tenant_id", "tenant-allowed")
-    db.add(
-        WorkspaceEvidenceScope(
-            flow_id=flow.id,
-            user_id=user.id,
-            tenant_id="tenant-allowed",
-            scope="allowed-user-scope",
-        )
+    allowed_user_scope = WorkspaceEvidenceScope(
+        flow_id=flow.id,
+        user_id=user.id,
+        tenant_id="tenant-allowed",
+        scope="allowed-user-scope",
     )
-    db.add(
-        WorkspaceEvidenceScope(
-            flow_id=flow.id,
-            user_id=None,
-            tenant_id="tenant-allowed",
-            scope="allowed-shared-scope",
-        )
+    allowed_shared_scope = WorkspaceEvidenceScope(
+        flow_id=flow.id,
+        user_id=None,
+        tenant_id="tenant-allowed",
+        scope="allowed-shared-scope",
     )
+    db.add(allowed_user_scope)
+    db.add(allowed_shared_scope)
     db.add(
         WorkspaceEvidenceScope(
             flow_id=flow.id,
@@ -3279,11 +3277,14 @@ async def test_list_evidence_scopes_filters_by_current_user_and_tenant_permissio
     scopes = await WorkspaceRunService.list_evidence_scopes(db, user, flow.id, tenant_id="tenant-allowed")
     denied_scopes = await WorkspaceRunService.list_evidence_scopes(db, user, flow.id, tenant_id="tenant-denied")
 
-    assert [(item.scope, item.tenant_id, item.run_count) for item in scopes.items] == [
-        ("allowed-shared-scope", "tenant-allowed", 0),
-        ("allowed-user-scope", "tenant-allowed", 0),
-        ("run-scope", "tenant-allowed", 1),
+    assert [(item.scope, item.id, item.tenant_id, item.run_count, item.disabled) for item in scopes.items] == [
+        ("allowed-shared-scope", allowed_shared_scope.id, "tenant-allowed", 0, False),
+        ("allowed-user-scope", allowed_user_scope.id, "tenant-allowed", 0, False),
+        ("run-scope", None, "tenant-allowed", 1, True),
     ]
+    assert scopes.items[-1].disabled_reason == (
+        "This evidence scope cannot be selected because it has no persisted UUID id."
+    )
     assert denied_scopes.items == []
 
 
@@ -3315,9 +3316,9 @@ async def test_list_evidence_scopes_can_list_owned_scopes_without_flow_filter(
 
     scopes = await WorkspaceRunService.list_evidence_scopes(db, user, tenant_id="tenant-allowed")
 
-    assert [(item.scope, item.tenant_id, item.run_count) for item in scopes.items] == [
-        ("first-scope", "tenant-allowed", 1),
-        ("second-scope", "tenant-allowed", 1),
+    assert [(item.scope, item.id, item.tenant_id, item.run_count, item.disabled) for item in scopes.items] == [
+        ("first-scope", None, "tenant-allowed", 1, True),
+        ("second-scope", None, "tenant-allowed", 1, True),
     ]
 
 

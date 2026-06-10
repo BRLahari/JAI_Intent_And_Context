@@ -37,6 +37,14 @@ associate the visitor with a real authenticated identity.
   promotion succeeds; promotion changes `isLocalShell` from `true` to `false`
   and attaches the returned `runId` and status for subsequent session
   operations.
+- **Evidence Scope uses backend UUID authority.** The composer loads options from
+  `GET /api/v1/workspace/evidence-scopes` and treats each option's UUID `id` as
+  the only selected value that may become `evidenceScopeId`. Scope rows without a
+  UUID `id` stay visible but disabled with a `disabledReason` so users cannot
+  select a textual scope that would be dropped from the payload. First prompt
+  shared-run creation still sends only `sourceFlowId`, `sessionId`, and `title`;
+  the selected UUID evidence scope is sent only when the prompt is posted to
+  `/messages/stream`.
 - **Authenticated sessions persist through shared workspace APIs.** Persisted
   session lists and session details come from the shared workspace session APIs
   when the backend can resolve a real authenticated user identity. In shared
@@ -196,7 +204,7 @@ This README was updated during the final regression pass only; no new Agent Work
 8. TraceConsole tab, collapse, and height state are independent from Inspector state.
 9. Export JSON/Markdown uses the run export endpoint; redaction is backend-owned and must be verified in exported memory/evidence/trace payloads.
 10. Attachments are uploaded only for persisted runs; filenames and error messages are sanitized before display.
-11. Evidence scope selection sends only a validated selected scope id in prompt and attachment payloads.
+11. Evidence scope selection sends only a backend-returned UUID `id` in prompt and attachment payloads; no-UUID options are disabled and first-prompt create-run payloads omit evidence scope context.
 12. Scope Lock is disabled without a persisted run and handles mutation rollback/error state on persisted runs.
 13. Sidebar search/filter is wired to shared-session query params and local fallback filtering.
 14. 1024×768 layout remains supported by the flex/resizable shell.

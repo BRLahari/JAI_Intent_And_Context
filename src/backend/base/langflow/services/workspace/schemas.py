@@ -474,8 +474,11 @@ class WorkspaceRunEvidenceResponse(WorkspaceEvidenceResponse):
 
 class WorkspaceEvidenceScopeRead(WorkspaceReadSchema):
     scope: str
+    id: uuid.UUID | None = None
     tenant_id: str | None = None
     run_count: int = 0
+    disabled: bool = False
+    disabled_reason: str | None = None
 
 
 class WorkspaceEvidenceScopeListResponse(WorkspaceReadSchema):

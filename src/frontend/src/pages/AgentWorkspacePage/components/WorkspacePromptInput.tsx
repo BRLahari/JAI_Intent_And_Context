@@ -239,14 +239,23 @@ export function WorkspacePromptInput({
   const evidenceScopeOptions = useMemo(
     () =>
       (evidenceScopesData?.items ?? []).map((scope) => {
-        const id = scope.id ?? scope.scope;
+        const hasUuidId = isUuidEvidenceScopeId(scope.id);
+        const id =
+          hasUuidId && typeof scope.id === "string"
+            ? scope.id
+            : `${scope.scope}-${scope.tenantId ?? "global"}`;
         const label = scope.label ?? scope.scope;
-        const disabledReason = scope.disabledReason ?? scope.reason;
+        const disabledReason =
+          scope.disabledReason ??
+          scope.reason ??
+          (!hasUuidId
+            ? "This evidence scope cannot be selected because the server did not return a UUID id."
+            : undefined);
         return {
           ...scope,
           id,
           label,
-          disabled: scope.disabled ?? false,
+          disabled: scope.disabled ?? !hasUuidId,
           disabledReason,
         };
       }),
@@ -751,6 +760,7 @@ export function WorkspacePromptInput({
                           aria-describedby={optionDescriptionId}
                           aria-disabled={isDisabled}
                           aria-selected={scope.id === selectedEvidenceScopeId}
+                          disabled={isDisabled}
                           className="flex w-full items-start justify-between gap-3 rounded-[8px] px-3 py-2 text-left text-[12px]"
                           role="option"
                           style={{

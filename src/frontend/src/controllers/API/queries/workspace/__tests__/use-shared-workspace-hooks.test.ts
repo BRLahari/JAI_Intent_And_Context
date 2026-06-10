@@ -154,7 +154,14 @@ describe("shared workspace hooks", () => {
 
   it("gets workspace evidence scopes with optional filters", async () => {
     const scopes = {
-      items: [{ scope: "finance_curated", tenantId: "tenant-1", runCount: 3 }],
+      items: [
+        {
+          id: WORKSPACE_UUID_SCOPE_ID,
+          scope: "finance_curated",
+          tenantId: "tenant-1",
+          runCount: 3,
+        },
+      ],
     };
     mockApiGet.mockResolvedValue({ data: scopes });
 
