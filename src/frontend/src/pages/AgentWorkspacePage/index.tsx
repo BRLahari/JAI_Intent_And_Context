@@ -1359,13 +1359,17 @@ export default function AgentWorkspacePage() {
   const selectedSession = workspaceSessions.find(
     (session) => session.id === selectedSessionId,
   );
+  const isSelectedRunScopedQueryEnabled =
+    Boolean(selectedRunId) && selectedSession?.isLocalShell !== true;
+  const selectedRunScopedQueryId = isSelectedRunScopedQueryEnabled
+    ? selectedRunId
+    : undefined;
   const inspectorSessionState: InspectorSessionState = !selectedSession
     ? "none"
-    : selectedSession.isLocalShell === true || !selectedRunId
-      ? "local-shell"
-      : "persisted-run";
-  const isPersistedRunSelected =
-    inspectorSessionState === "persisted-run" && !!selectedRunId;
+    : isSelectedRunScopedQueryEnabled
+      ? "persisted-run"
+      : "local-shell";
+  const isPersistedRunSelected = isSelectedRunScopedQueryEnabled;
   const inspectorEvidenceEnabled =
     isPersistedRunSelected && activeTab === "evidence";
   const inspectorMemoryEnabled =
@@ -1390,7 +1394,7 @@ export default function AgentWorkspacePage() {
     error: workspaceRunDetailError,
     refetch: refetchWorkspaceRunDetail,
   } = useGetWorkspaceRunDetail(
-    { runId: selectedRunId },
+    { runId: selectedRunScopedQueryId },
     { enabled: isPersistedRunSelected, retry: false },
   );
   const {
@@ -1399,7 +1403,7 @@ export default function AgentWorkspacePage() {
     isFetching: isWorkspaceRunTopBarFetching,
     refetch: refetchWorkspaceRunTopBar,
   } = useGetWorkspaceRunTopBar(
-    { runId: selectedRunId },
+    { runId: selectedRunScopedQueryId },
     { enabled: isPersistedRunSelected, retry: false },
   );
   const {
@@ -1409,7 +1413,7 @@ export default function AgentWorkspacePage() {
     error: workspaceRunMessagesError,
     refetch: refetchWorkspaceRunMessages,
   } = useGetWorkspaceRunMessages(
-    { runId: selectedRunId, limit: 50, order_by: "timestamp" },
+    { runId: selectedRunScopedQueryId, limit: 50, order_by: "timestamp" },
     { enabled: isPersistedRunSelected, retry: false },
   );
   const mainTraceEnabled = isPersistedRunSelected && activeTab === "trace";
@@ -1436,7 +1440,7 @@ export default function AgentWorkspacePage() {
     error: workspaceRunGuardrailsError,
     refetch: refetchWorkspaceRunGuardrails,
   } = useGetWorkspaceRunGuardrails(
-    { runId: selectedRunId },
+    { runId: selectedRunScopedQueryId },
     { enabled: mainGuardrailsEnabled, retry: false },
   );
   const {
@@ -1446,7 +1450,7 @@ export default function AgentWorkspacePage() {
     error: workspaceRunEvidenceError,
     refetch: refetchWorkspaceRunEvidence,
   } = useGetWorkspaceRunEvidence(
-    { runId: selectedRunId },
+    { runId: selectedRunScopedQueryId },
     { enabled: inspectorEvidenceEnabled, retry: false },
   );
   const {
@@ -1456,7 +1460,7 @@ export default function AgentWorkspacePage() {
     error: workspaceRunTraceSummaryError,
     refetch: refetchWorkspaceRunTraceSummary,
   } = useGetWorkspaceRunTraceSummary(
-    { runId: selectedRunId },
+    { runId: selectedRunScopedQueryId },
     { enabled: mainTraceEnabled, retry: false },
   );
   const {
@@ -1466,7 +1470,7 @@ export default function AgentWorkspacePage() {
     error: workspaceRunTraceError,
     refetch: refetchWorkspaceRunTrace,
   } = useGetWorkspaceRunTrace(
-    { runId: selectedRunId },
+    { runId: selectedRunScopedQueryId },
     { enabled: mainTraceEnabled, retry: false },
   );
   const {
@@ -1476,7 +1480,7 @@ export default function AgentWorkspacePage() {
     error: workspaceRunMemoryError,
     refetch: refetchWorkspaceRunMemory,
   } = useGetWorkspaceRunMemory(
-    { runId: selectedRunId },
+    { runId: selectedRunScopedQueryId },
     { enabled: inspectorMemoryEnabled, retry: false },
   );
   const {
@@ -1486,16 +1490,16 @@ export default function AgentWorkspacePage() {
     error: workspaceRunOpsError,
     refetch: refetchWorkspaceRunOps,
   } = useGetWorkspaceRunOps(
-    { runId: selectedRunId },
+    { runId: selectedRunScopedQueryId },
     { enabled: mainOpsEnabled, retry: false },
   );
   const { data: consoleWorkspaceRunTraceSummary } =
     useGetWorkspaceRunTraceSummary(
-      { runId: selectedRunId },
+      { runId: selectedRunScopedQueryId },
       { enabled: consoleTraceEnabled, retry: false },
     );
   const { data: consoleWorkspaceRunTrace } = useGetWorkspaceRunTrace(
-    { runId: selectedRunId },
+    { runId: selectedRunScopedQueryId },
     { enabled: consoleTraceEnabled, retry: false },
   );
   useEffect(() => {
@@ -1527,7 +1531,7 @@ export default function AgentWorkspacePage() {
     error: consoleWorkspaceRunEventsError,
     refetch: refetchConsoleWorkspaceRunEvents,
   } = useGetWorkspaceRunEvents(
-    { runId: selectedRunId, limit: 100 },
+    { runId: selectedRunScopedQueryId, limit: 100 },
     { enabled: consoleRawEventsEnabled, retry: false },
   );
   const lastConsoleWorkspaceRunTraceRef = useRef<{
@@ -1553,11 +1557,11 @@ export default function AgentWorkspacePage() {
     error: consoleWorkspaceRunGuardrailsError,
     refetch: refetchConsoleWorkspaceRunGuardrails,
   } = useGetWorkspaceRunGuardrails(
-    { runId: selectedRunId },
+    { runId: selectedRunScopedQueryId },
     { enabled: consoleGuardrailsEnabled, retry: false },
   );
   const { data: consoleWorkspaceRunOps } = useGetWorkspaceRunOps(
-    { runId: selectedRunId },
+    { runId: selectedRunScopedQueryId },
     { enabled: consoleOpsEnabled, retry: false },
   );
   const requestRef = useRef(0);
@@ -2003,7 +2007,7 @@ export default function AgentWorkspacePage() {
   // session lifecycle reducer events but its SSE envelope omits session.renamed,
   // session.deleted, and session.archived from the supported event names.
   const workspaceRunStreamState = useWorkspaceRunEventsStream(
-    selectedRunId,
+    selectedRunScopedQueryId,
     { onCanonicalEvent: handleWorkspaceRunStreamEvent },
     { streamUrl: "events" },
   );

@@ -773,6 +773,23 @@ const expectNoEnabledRunScopedInspectorTabQueries = () => {
   }
 };
 
+const expectNoEnabledRunScopedWorkspaceQueries = () => {
+  for (const hook of [
+    mockUseGetWorkspaceRunDetail,
+    mockUseGetWorkspaceRunTopBar,
+    mockUseGetWorkspaceRunMessages,
+    mockUseGetWorkspaceRunGuardrails,
+    mockUseGetWorkspaceRunEvidence,
+    mockUseGetWorkspaceRunEvents,
+    mockUseGetWorkspaceRunTraceSummary,
+    mockUseGetWorkspaceRunTrace,
+    mockUseGetWorkspaceRunMemory,
+    mockUseGetWorkspaceRunOps,
+  ]) {
+    expect(getWorkspaceQueryCalls(hook, { enabled: true })).toHaveLength(0);
+  }
+};
+
 const getTraceConsoleBar = () => screen.getByTestId("trace-console-bar");
 
 const getTraceConsoleHeightElement = () => {
@@ -4485,6 +4502,89 @@ describe("AgentWorkspacePage", () => {
           within(inspectorPanel).getByTestId("inspector-tab-dot-trace"),
         ).toBeInTheDocument();
       });
+    });
+
+    it("keeps local shell diagnostic tabs on no-run copy without enabling run-scoped queries", async () => {
+      mockGetSharedWorkspaceSessions.mockResolvedValue(
+        buildSharedSessionsResponse([
+          buildSharedSession("persisted-1", "Persisted shared session", {
+            runId: "run-persisted-1",
+            isLocalShell: false,
+          }),
+        ]),
+      );
+
+      render(<AgentWorkspacePage />);
+
+      const persistedSession = await findSessionButton(
+        "Persisted shared session",
+      );
+      fireEvent.click(persistedSession);
+      await screen.findByTestId("workspace-run-detail");
+
+      const defaultSession = getSessionButton("Default Session");
+      fireEvent.click(defaultSession);
+      await waitFor(() => {
+        expect(defaultSession).not.toHaveAttribute("data-run-id");
+      });
+
+      const inspectorPanel = getInspectorPanel();
+      const cases = [
+        {
+          label: "Trace",
+          expectedCopy: "Run data will appear after first execution.",
+        },
+        {
+          label: "Guardrails",
+          expectedCopy: "Run data will appear after first execution.",
+        },
+        {
+          label: "Evidence",
+          expectedCopy: "Run data will appear after first execution.",
+        },
+        {
+          label: "Memory",
+          expectedCopy: "Run data will appear after first execution.",
+        },
+        {
+          label: "Ops",
+          expectedCopy: "Ops telemetry is unavailable in a local shell.",
+        },
+      ];
+
+      for (const hook of [
+        mockUseGetWorkspaceRunDetail,
+        mockUseGetWorkspaceRunTopBar,
+        mockUseGetWorkspaceRunMessages,
+        mockUseGetWorkspaceRunGuardrails,
+        mockUseGetWorkspaceRunEvidence,
+        mockUseGetWorkspaceRunEvents,
+        mockUseGetWorkspaceRunTraceSummary,
+        mockUseGetWorkspaceRunTrace,
+        mockUseGetWorkspaceRunMemory,
+        mockUseGetWorkspaceRunOps,
+      ]) {
+        hook.mockClear();
+      }
+      MockEventSource.constructedUrls = [];
+
+      for (const { label, expectedCopy } of cases) {
+        fireEvent.click(
+          within(inspectorPanel).getByRole("tab", { name: label }),
+        );
+
+        await waitFor(() => {
+          expect(
+            within(inspectorPanel).getByRole("tab", { name: label }),
+          ).toHaveAttribute("aria-selected", "true");
+          expect(
+            within(inspectorPanel).getByText(expectedCopy, { exact: false }),
+          ).toBeInTheDocument();
+        });
+
+        expectNoEnabledRunScopedWorkspaceQueries();
+        expect(MockEventSource.constructedUrls).toHaveLength(0);
+      }
     });
 
     it("disables Evidence fetching for a local shell before a run is persisted", async () => {
