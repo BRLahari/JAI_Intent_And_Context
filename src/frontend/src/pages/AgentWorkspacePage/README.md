@@ -179,3 +179,39 @@ work when their backend and UX contracts are ready:
 2. Approval workflows for human-in-the-loop actions.
 3. Attachment upload, preview, retention, and provenance handling.
 4. Follow-up continuation against an active or completed promoted session.
+
+## Final regression pass — 2026-06-10
+
+This README was updated during the final regression pass only; no new Agent Workspace UI capability was introduced.
+
+### Covered regression items
+
+1. First user message deduplication is owned by the page-level prompt path and message reconciliation: optimistic first prompts are replaced by persisted `/messages/stream` messages rather than rendered twice.
+2. Streaming diagnostic JSON is excluded from the center transcript; only renderable text/markdown/plaintext blocks are displayed as conversation body text.
+3. `RunMainPanel` does not render Overview / Guardrails / Evidence / Trace / Memory / Ops tabs; those tabs remain Inspector-owned.
+4. Local shells do not enable run-scoped detail/message/trace/guardrails/evidence/memory/ops queries and cannot upload attachments before a `runId` exists.
+5. First prompt promotion order is create shared run without `initialMessage`, bind returned `runId`, then stream the prompt once.
+6. Persisted runs/messages are refetched through workspace queries and restored after refresh.
+7. Inspector sections consume API-backed normalized data or explicit loading/error/empty/local-shell states; active content must not use mock fixtures.
+8. TraceConsole tab, collapse, and height state are independent from Inspector state.
+9. Export JSON/Markdown uses the run export endpoint; redaction is backend-owned and must be verified in exported memory/evidence/trace payloads.
+10. Attachments are uploaded only for persisted runs; filenames and error messages are sanitized before display.
+11. Evidence scope selection sends only a validated selected scope id in prompt and attachment payloads.
+12. Scope Lock is disabled without a persisted run and handles mutation rollback/error state on persisted runs.
+13. Sidebar search/filter is wired to shared-session query params and local fallback filtering.
+14. 1024×768 layout remains supported by the flex/resizable shell.
+15. Conversation timestamps render browser-local `YYYY-MM-DD HH:mm:ss`.
+16. Markdown-like text, including `javascript:` URLs, is rendered as text and not executed.
+17. Random workspace URLs use the generic unavailable fallback.
+18. The automated unit regression run did not surface unhandled AgentWorkspacePage AxiosError or blocking JavaScript errors; manual browser validation should still confirm the console stays clean.
+
+### Commands run
+
+- `cd src/frontend && npm run test -- src/pages/AgentWorkspacePage` ✅ passed: 28 suites, 635 tests.
+- `cd src/frontend && npm run test -- src/controllers/API/queries/workspace` ✅ passed: 4 suites, 59 tests.
+- `cd src/frontend && npm run lint` ⚠️ failed with existing unrelated repository-wide Biome diagnostics outside AgentWorkspacePage.
+- `cd src/frontend && npm run type-check` ⚠️ failed with existing unrelated repository-wide TypeScript diagnostics outside AgentWorkspacePage.
+- `cd src/frontend && npm run build` ✅ passed with existing build warnings.
+- `cd src/backend/base && pytest langflow/tests/services/workspace -q` ❌ failed before collection in ambient Python because backend dependencies were unavailable.
+- `cd src/backend/base && pytest langflow/tests/api/v1/test_workspace.py -q` ❌ failed before collection in ambient Python because the backend package was unavailable.
+- `cd src/backend/base && uv run pytest ...` ⚠️ was attempted for both backend targets but could not complete because PyPI dependency fetches were blocked by tunnel/connect failures.
