@@ -220,6 +220,10 @@ async def _create_message(
     return message
 
 
+async def _collect_async(stream):
+    return [item async for item in stream]
+
+
 def _collect_mapping_key_paths(value: object, prefix: tuple[str, ...] = ()) -> set[tuple[str, ...]]:
     if isinstance(value, dict):
         paths = {(*prefix, str(key)) for key in value}
@@ -731,6 +735,195 @@ async def test_create_shared_run_derives_virtual_flow_id_and_source_metadata(
     assert run.metadata_json == {"source_flow_id": str(public_flow.id)}
     assert message is not None
     assert message.session_metadata == {"workspace_run_id": str(response.id), "user_id": str(user.id)}
+
+
+@pytest.mark.asyncio
+async def test_create_shared_run_without_initial_message_does_not_persist_user_message(
+    db: AsyncSession, user: User, public_flow: Flow
+) -> None:
+    response = await WorkspaceRunService.create_shared_run(
+        db,
+        user,
+        public_flow.id,
+        WorkspaceRunCreate(title="Shared empty run", session_id="shared-empty-session"),
+    )
+
+    messages = (
+        await db.exec(
+            select(MessageTable)
+            .where(MessageTable.flow_id == response.flow_id)
+            .where(MessageTable.session_id == response.session_id)
+            .where(MessageTable.sender == "User")
+        )
+    ).all()
+
+    assert messages == []
+
+
+@pytest.mark.asyncio
+async def test_stream_workspace_run_message_deletes_runtime_prompt_echo_and_keeps_authoritative_metadata(
+    db: AsyncSession, user: User, flow: Flow, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run = await _create_run(
+        db, flow_id=flow.id, created_by=user.id, title="Stream prompt run", session_id="prompt-session"
+    )
+
+    class FakeQueueEventManager:
+        def on_end(self, _data):
+            return None
+
+    class FakeQueueService:
+        def get_queue_data(self, _job_id):
+            return None, FakeQueueEventManager(), None, None
+
+    async def fake_start_workspace_flow_build(**_kwargs):
+        return "prompt-job"
+
+    async def fake_workspace_envelopes_from_build_queue(**kwargs):
+        duplicate = await _create_message(
+            db,
+            flow_id=flow.id,
+            session_id=run.session_id,
+            text="First prompt",
+            sender="User",
+            sender_name="User",
+        )
+        await WorkspaceRunService._delete_duplicate_prompt_build_message(
+            kwargs["session"],
+            kwargs["run"],
+            {"id": str(duplicate.id), "text": "First prompt", "sender": "User"},
+            "First prompt",
+        )
+        if False:
+            yield {}
+
+    monkeypatch.setattr(workspace_service, "get_queue_service", lambda: FakeQueueService())
+    monkeypatch.setattr(workspace_service, "_start_workspace_flow_build", fake_start_workspace_flow_build)
+    monkeypatch.setattr(
+        WorkspaceRunService, "_workspace_envelopes_from_build_queue", fake_workspace_envelopes_from_build_queue
+    )
+
+    await _collect_async(
+        WorkspaceRunService.stream_run_message(
+            session=db,
+            current_user=user,
+            run=run,
+            payload=WorkspaceRunMessageCreate(text="First prompt", agent_name="agent-a"),
+        )
+    )
+
+    messages = (
+        await db.exec(
+            select(MessageTable)
+            .where(MessageTable.flow_id == flow.id)
+            .where(MessageTable.session_id == run.session_id)
+            .where(MessageTable.sender == "User")
+        )
+    ).all()
+
+    assert [message.text for message in messages] == ["First prompt"]
+    assert messages[0].session_metadata["workspace_run_id"] == str(run.id)
+    assert messages[0].session_metadata["user_id"] == str(user.id)
+    assert messages[0].session_metadata["agent_name"] == "agent-a"
+
+
+@pytest.mark.asyncio
+async def test_stream_workspace_run_message_followup_prompts_keep_one_user_message_each(
+    db: AsyncSession, user: User, flow: Flow, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run = await _create_run(
+        db, flow_id=flow.id, created_by=user.id, title="Follow up run", session_id="followup-session"
+    )
+
+    class FakeQueueEventManager:
+        def on_end(self, _data):
+            return None
+
+    class FakeQueueService:
+        def get_queue_data(self, _job_id):
+            return None, FakeQueueEventManager(), None, None
+
+    async def fake_start_workspace_flow_build(**_kwargs):
+        return "followup-job"
+
+    async def fake_workspace_envelopes_from_build_queue(**kwargs):
+        prompt_text = kwargs["prompt_text"]
+        duplicate = await _create_message(
+            db,
+            flow_id=flow.id,
+            session_id=run.session_id,
+            text=prompt_text,
+            sender="User",
+            sender_name="User",
+        )
+        await WorkspaceRunService._delete_duplicate_prompt_build_message(
+            kwargs["session"],
+            kwargs["run"],
+            {"id": str(duplicate.id), "text": prompt_text, "sender": "User"},
+            prompt_text,
+        )
+        if False:
+            yield {}
+
+    monkeypatch.setattr(workspace_service, "get_queue_service", lambda: FakeQueueService())
+    monkeypatch.setattr(workspace_service, "_start_workspace_flow_build", fake_start_workspace_flow_build)
+    monkeypatch.setattr(
+        WorkspaceRunService, "_workspace_envelopes_from_build_queue", fake_workspace_envelopes_from_build_queue
+    )
+
+    for prompt in ("First prompt", "Follow-up prompt"):
+        await _collect_async(
+            WorkspaceRunService.stream_run_message(
+                session=db, current_user=user, run=run, payload=WorkspaceRunMessageCreate(text=prompt)
+            )
+        )
+
+    messages = (
+        await db.exec(
+            select(MessageTable)
+            .where(MessageTable.flow_id == flow.id)
+            .where(MessageTable.session_id == run.session_id)
+            .where(MessageTable.sender == "User")
+            .order_by(MessageTable.timestamp)
+        )
+    ).all()
+
+    assert [message.text for message in messages] == ["First prompt", "Follow-up prompt"]
+    assert all(message.session_metadata["workspace_run_id"] == str(run.id) for message in messages)
+
+
+@pytest.mark.asyncio
+async def test_list_run_messages_hides_legacy_duplicate_prompt_row(db: AsyncSession, user: User, flow: Flow) -> None:
+    run = await _create_run(db, flow_id=flow.id, created_by=user.id, title="Dedup run", session_id="dedup-session")
+    base_time = datetime.now(timezone.utc)
+    legacy = await _create_message(
+        db,
+        flow_id=flow.id,
+        session_id=run.session_id,
+        text="Same prompt",
+        sender="User",
+        sender_name="User",
+        timestamp=base_time,
+        session_metadata={"user_id": str(user.id)},
+    )
+    retained = await _create_message(
+        db,
+        flow_id=flow.id,
+        session_id=run.session_id,
+        text="Same prompt",
+        sender="User",
+        sender_name="User",
+        timestamp=base_time + timedelta(seconds=1),
+        session_metadata={"workspace_run_id": str(run.id), "user_id": str(user.id), "agent_name": "agent-a"},
+    )
+
+    response = await WorkspaceRunService.list_run_messages(db, user, run.id)
+
+    assert [message.id for message in response.items] == [retained.id]
+    assert legacy.id not in [message.id for message in response.items]
+    assert response.items[0].session_metadata["workspace_run_id"] == str(run.id)
+    assert response.items[0].session_metadata["user_id"] == str(user.id)
+    assert response.items[0].session_metadata["agent_name"] == "agent-a"
 
 
 @pytest.mark.asyncio
