@@ -209,7 +209,7 @@ export function RunMainPanel({
         }
         style={{ backgroundColor: theme.pageBg }}
       >
-        <div className="flex min-h-0 flex-1 items-center justify-center px-6">
+        <div className="flex min-h-0 min-w-0 flex-1 items-center justify-center px-6">
           <div className="max-w-[520px] text-center">
             <p
               className="text-[11px] font-semibold uppercase tracking-[0.12em]"
@@ -230,7 +230,7 @@ export function RunMainPanel({
             </p>
           </div>
         </div>
-        <div className="h-[128px] shrink-0">
+        <div className="h-[144px] shrink-0 sm:h-[128px]">
           <WorkspacePromptInput
             agentName={agentName ?? emptySessionAgentName}
             availableAgents={availableAgents}
@@ -280,7 +280,7 @@ export function RunMainPanel({
         messagesError={messagesError}
         onRetryMessages={onRetryMessages}
       />
-      <div className="h-[128px] shrink-0">
+      <div className="h-[144px] shrink-0 sm:h-[128px]">
         <WorkspacePromptInput
           agentName={agentName}
           availableAgents={availableAgents}
@@ -299,7 +299,7 @@ export function RunMainPanel({
         />
       </div>
       <div
-        className="relative shrink-0 min-h-0"
+        className="relative min-h-0 min-w-0 shrink-0"
         style={{ height: consoleHeight }}
       >
         {!resolvedTraceCollapsed ? (

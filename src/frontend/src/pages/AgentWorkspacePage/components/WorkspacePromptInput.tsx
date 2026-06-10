@@ -591,15 +591,15 @@ export function WorkspacePromptInput({
 
   return (
     <div
-      className="h-full border-t px-4 py-2"
+      className="h-full min-h-0 min-w-0 overflow-hidden border-t px-3 py-2 sm:px-4"
       style={{ borderColor: theme.panelBorder }}
     >
       <div
-        className="mx-auto h-full w-full max-w-[760px]"
+        className="mx-auto h-full min-h-0 w-full min-w-0 max-w-[760px]"
         data-testid="workspace-composer-centered-wrapper"
       >
         <form
-          className="flex h-full min-h-0 flex-col rounded-[10px] border px-3 py-2"
+          className="flex h-full min-h-0 min-w-0 flex-col rounded-[10px] border px-3 py-2"
           style={{
             borderColor: theme.panelBorder,
             backgroundColor: theme.surface,
@@ -609,7 +609,7 @@ export function WorkspacePromptInput({
           <textarea
             aria-label="Continue run prompt"
             data-testid="workspace-prompt-input"
-            className="min-h-0 flex-1 w-full resize-none bg-transparent text-sm leading-[1.35] outline-none"
+            className="min-h-0 w-full min-w-0 flex-1 resize-none bg-transparent text-sm leading-[1.35] outline-none"
             style={{ color: theme.textPrimary }}
             placeholder="Ask the agent, refine the analysis, or paste a URL…"
             value={prompt}
@@ -617,7 +617,7 @@ export function WorkspacePromptInput({
             onKeyDown={handleKeyboardSubmit}
           />
           <div
-            className="mt-auto flex items-center justify-between gap-2 text-xs"
+            className="mt-auto flex min-w-0 items-center justify-between gap-2 text-xs"
             style={{ color: theme.textTertiary }}
           >
             <div className="flex min-w-0 flex-1 gap-2 overflow-x-auto pb-1">
@@ -885,7 +885,7 @@ export function WorkspacePromptInput({
                 </span>
               ))}
             </div>
-            <div className="flex shrink-0 items-center gap-3">
+            <div className="flex shrink-0 items-center gap-2 sm:gap-3">
               <span>⌘↵ to send</span>
               {shouldShowStopPrompt ? (
                 <button

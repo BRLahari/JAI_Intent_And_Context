@@ -1404,6 +1404,8 @@ export default function AgentWorkspacePage() {
     max: MAX_TRACE_HEIGHT,
     storageKey: STORAGE_KEYS.traceHeight,
   });
+  const [isSidebarDrawerOpen, setIsSidebarDrawerOpen] = useState(false);
+  const [isInspectorDrawerOpen, setIsInspectorDrawerOpen] = useState(false);
   const sharedSessionsErrorMessage =
     sharedPersistenceMode === "unavailable"
       ? null
@@ -2319,9 +2321,9 @@ export default function AgentWorkspacePage() {
       consoleGuardrailsSummary.status === "failed";
     const hasConsoleGuardrailsData = Boolean(
       consoleWorkspaceRunGuardrails &&
-        (hasMeaningfulConsoleGuardrailsSummary ||
-          consoleGuardrailChecks.length > 0 ||
-          consoleGuardrailEvents.length > 0),
+      (hasMeaningfulConsoleGuardrailsSummary ||
+        consoleGuardrailChecks.length > 0 ||
+        consoleGuardrailEvents.length > 0),
     );
 
     // Keep center main-tab data separate from the bottom debug drawer display model.
@@ -2760,12 +2762,14 @@ export default function AgentWorkspacePage() {
       const session = workspaceSessions.find((item) => item.id === sessionId);
       setSelectedSessionId(sessionId);
       setSelectedRunId(session?.runId);
+      setIsSidebarDrawerOpen(false);
     },
     [workspaceSessions],
   );
 
   const handleSelectRun = useCallback((runId: string) => {
     setSelectedRunId(runId);
+    setIsSidebarDrawerOpen(false);
   }, []);
 
   const handleRenameSession = useCallback(
@@ -4215,6 +4219,10 @@ export default function AgentWorkspacePage() {
     inspectorSections,
     inspectorActionState,
   );
+  const handleInspectorTabChange = useCallback((tab: WorkspaceTab) => {
+    setActiveTab(tab);
+    setIsInspectorDrawerOpen(true);
+  }, []);
   const hasActiveSharedSessionSearchOrFilter =
     debouncedSidebarSearchQuery.trim().length > 0 || sidebarFilter !== "all";
   const hasVisibleSharedSessionSearchResult = persistedWorkspaceSessions.some(
@@ -4236,7 +4244,7 @@ export default function AgentWorkspacePage() {
   if (isLoading) {
     return (
       <div
-        className="flex h-screen w-screen items-center justify-center"
+        className="flex h-screen min-h-0 w-screen min-w-0 items-center justify-center overflow-hidden"
         style={{ backgroundColor: theme.pageBg, color: theme.textMuted }}
       >
         Loading workspace...
@@ -4246,56 +4254,86 @@ export default function AgentWorkspacePage() {
 
   return (
     <div
-      className="h-screen w-screen overflow-hidden"
+      className="h-screen min-h-0 w-screen min-w-0 overflow-hidden"
       data-workspace-run-stream-error={workspaceRunStreamState.errorMessage}
       data-workspace-run-stream-status={workspaceRunStreamState.status}
       style={{ backgroundColor: theme.pageBg, color: theme.textPrimary }}
     >
       <div
-        className="flex h-full w-full"
+        className="flex h-full min-h-0 w-full min-w-0"
         data-testid="agent-workspace-layout-row"
       >
-        <RunSidebar
-          run={workspaceRunForChrome}
-          theme={theme}
-          width={sidebarWidth}
-          sessionGroups={workspaceSessionGroups}
-          isLoadingSessions={
-            sharedPersistenceMode === "unknown" ||
-            isFetchingSharedWorkspaceSessions ||
-            isRefreshingSharedWorkspaceSessionsForQuery
-          }
-          sessionsError={sharedSessionsErrorMessage}
-          onRetrySessions={() => void getSharedWorkspaceSessions()}
-          isLocalOnly={sharedPersistenceMode === "unavailable"}
-          hasMoreSessions={!!nextCursor}
-          isLoadingMoreSessions={isLoadingMoreSessions}
-          onLoadMoreSessions={handleLoadMoreSessions}
-          selectedSessionId={selectedSessionId}
-          selectedRunId={selectedRunId}
-          onSelectSession={handleSelectSession}
-          onSelectRun={handleSelectRun}
-          onRenameSession={handleRenameSession}
-          onDeleteSession={handleDeleteSession}
-          onCreateRun={handleCreateRun}
-          isCreatingRun={isCreatingLocalRun}
-          forceNoMatchingSessions={shouldShowEmptySharedSessionSearchState}
-          useExternalSessionFiltering={sharedPersistenceMode === "available"}
-          onSearchChange={setSidebarSearchQuery}
-          onFilterChange={setSidebarFilter}
-          searchInputRef={searchInputRef}
-        />
+        <div className="agent-workspace-sidebar-desktop min-h-0 shrink-0">
+          <RunSidebar
+            run={workspaceRunForChrome}
+            theme={theme}
+            width={sidebarWidth}
+            sessionGroups={workspaceSessionGroups}
+            isLoadingSessions={
+              sharedPersistenceMode === "unknown" ||
+              isFetchingSharedWorkspaceSessions ||
+              isRefreshingSharedWorkspaceSessionsForQuery
+            }
+            sessionsError={sharedSessionsErrorMessage}
+            onRetrySessions={() => void getSharedWorkspaceSessions()}
+            isLocalOnly={sharedPersistenceMode === "unavailable"}
+            hasMoreSessions={!!nextCursor}
+            isLoadingMoreSessions={isLoadingMoreSessions}
+            onLoadMoreSessions={handleLoadMoreSessions}
+            selectedSessionId={selectedSessionId}
+            selectedRunId={selectedRunId}
+            onSelectSession={handleSelectSession}
+            onSelectRun={handleSelectRun}
+            onRenameSession={handleRenameSession}
+            onDeleteSession={handleDeleteSession}
+            onCreateRun={handleCreateRun}
+            isCreatingRun={isCreatingLocalRun}
+            forceNoMatchingSessions={shouldShowEmptySharedSessionSearchState}
+            useExternalSessionFiltering={sharedPersistenceMode === "available"}
+            onSearchChange={setSidebarSearchQuery}
+            onFilterChange={setSidebarFilter}
+            searchInputRef={searchInputRef}
+          />
+        </div>
         <ResizeHandle
           ariaLabel="Resize left sidebar"
-          className="hidden md:block"
+          className="agent-workspace-sidebar-resize"
           onResizeStart={startSidebarResize}
           orientation="vertical"
           theme={theme}
         />
         <div
-          className="flex min-w-0 flex-1 flex-col"
+          className="flex min-h-0 min-w-0 flex-1 flex-col"
           data-testid="agent-workspace-right-column"
         >
+          <div
+            className="flex min-w-0 shrink-0 items-center gap-2 overflow-x-auto border-b px-3 py-2 lg:flex xl:hidden"
+            data-testid="workspace-responsive-access-row"
+            style={{
+              backgroundColor: theme.panelBg,
+              borderColor: theme.panelBorder,
+              color: theme.textSecondary,
+            }}
+          >
+            <button
+              className="rounded-md border px-3 py-1.5 text-xs font-medium lg:hidden"
+              data-testid="workspace-sidebar-toggle"
+              style={{ borderColor: theme.panelBorder }}
+              type="button"
+              onClick={() => setIsSidebarDrawerOpen(true)}
+            >
+              Open runs
+            </button>
+            <button
+              className="rounded-md border px-3 py-1.5 text-xs font-medium xl:hidden"
+              data-testid="workspace-inspector-toggle"
+              style={{ borderColor: theme.panelBorder }}
+              type="button"
+              onClick={() => setIsInspectorDrawerOpen(true)}
+            >
+              Open inspector
+            </button>
+          </div>
           <WorkspaceTopBar
             run={workspaceRunForChrome}
             theme={theme}
@@ -4335,7 +4373,7 @@ export default function AgentWorkspacePage() {
             </div>
           ) : null}
           <div
-            className="flex min-h-0 flex-1"
+            className="flex min-h-0 min-w-0 flex-1"
             data-testid="agent-workspace-content-row"
           >
             <RunMainPanel
@@ -4394,10 +4432,135 @@ export default function AgentWorkspacePage() {
             />
             <ResizeHandle
               ariaLabel="Resize inspector panel"
+              className="agent-workspace-inspector-resize"
               onResizeStart={startInspectorResize}
               orientation="vertical"
               theme={theme}
             />
+            <div className="agent-workspace-inspector-desktop min-h-0 shrink-0">
+              <RunInspectorPanel
+                run={workspaceRunForChrome}
+                sessionState={inspectorSessionState}
+                sections={inspectorSections}
+                tabDots={inspectorTabDots}
+                theme={theme}
+                activeTab={activeTab}
+                onTabChange={setActiveTab}
+                width={inspectorWidth}
+                actions={{
+                  approval: {
+                    onResolve: handleResolveApproval,
+                  },
+                  memory: {
+                    onRollback: handleRollbackMemoryRow,
+                    onExport: handleExportMemoryLedger,
+                  },
+                }}
+                actionState={inspectorActionState}
+              />
+            </div>
+          </div>
+        </div>
+      </div>
+      {isSidebarDrawerOpen ? (
+        <div
+          className="fixed inset-0 z-[990] flex min-h-0 min-w-0 bg-black/40 lg:hidden"
+          data-testid="workspace-sidebar-drawer"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Workspace runs drawer"
+          onClick={(event) => {
+            if (event.target === event.currentTarget) {
+              setIsSidebarDrawerOpen(false);
+            }
+          }}
+        >
+          <div className="flex h-full min-h-0 w-[min(88vw,360px)] min-w-0 flex-col shadow-2xl">
+            <div
+              className="flex shrink-0 items-center justify-between border-b px-3 py-2 text-xs"
+              style={{
+                backgroundColor: theme.panelBg,
+                borderColor: theme.panelBorder,
+                color: theme.textSecondary,
+              }}
+            >
+              <span className="font-semibold">Runs</span>
+              <button
+                className="rounded-md border px-2 py-1"
+                style={{ borderColor: theme.panelBorder }}
+                type="button"
+                onClick={() => setIsSidebarDrawerOpen(false)}
+              >
+                Close
+              </button>
+            </div>
+            <RunSidebar
+              run={workspaceRunForChrome}
+              theme={theme}
+              width={Math.min(sidebarWidth, 360)}
+              sessionGroups={workspaceSessionGroups}
+              isLoadingSessions={
+                sharedPersistenceMode === "unknown" ||
+                isFetchingSharedWorkspaceSessions ||
+                isRefreshingSharedWorkspaceSessionsForQuery
+              }
+              sessionsError={sharedSessionsErrorMessage}
+              onRetrySessions={() => void getSharedWorkspaceSessions()}
+              isLocalOnly={sharedPersistenceMode === "unavailable"}
+              hasMoreSessions={!!nextCursor}
+              isLoadingMoreSessions={isLoadingMoreSessions}
+              onLoadMoreSessions={handleLoadMoreSessions}
+              selectedSessionId={selectedSessionId}
+              selectedRunId={selectedRunId}
+              onSelectSession={handleSelectSession}
+              onSelectRun={handleSelectRun}
+              onRenameSession={handleRenameSession}
+              onDeleteSession={handleDeleteSession}
+              onCreateRun={handleCreateRun}
+              isCreatingRun={isCreatingLocalRun}
+              forceNoMatchingSessions={shouldShowEmptySharedSessionSearchState}
+              useExternalSessionFiltering={
+                sharedPersistenceMode === "available"
+              }
+              onSearchChange={setSidebarSearchQuery}
+              onFilterChange={setSidebarFilter}
+              searchInputRef={searchInputRef}
+            />
+          </div>
+        </div>
+      ) : null}
+      {isInspectorDrawerOpen ? (
+        <div
+          className="fixed inset-0 z-[991] flex min-h-0 min-w-0 justify-end bg-black/40 xl:hidden"
+          data-testid="workspace-inspector-drawer"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Workspace inspector drawer"
+          onClick={(event) => {
+            if (event.target === event.currentTarget) {
+              setIsInspectorDrawerOpen(false);
+            }
+          }}
+        >
+          <div className="flex h-full min-h-0 w-[min(92vw,420px)] min-w-0 flex-col shadow-2xl">
+            <div
+              className="flex shrink-0 items-center justify-between border-b px-3 py-2 text-xs"
+              style={{
+                backgroundColor: theme.panelBg,
+                borderColor: theme.panelBorder,
+                color: theme.textSecondary,
+              }}
+            >
+              <span className="font-semibold">Inspector</span>
+              <button
+                className="rounded-md border px-2 py-1"
+                style={{ borderColor: theme.panelBorder }}
+                type="button"
+                onClick={() => setIsInspectorDrawerOpen(false)}
+              >
+                Close
+              </button>
+            </div>
             <RunInspectorPanel
               run={workspaceRunForChrome}
               sessionState={inspectorSessionState}
@@ -4405,8 +4568,8 @@ export default function AgentWorkspacePage() {
               tabDots={inspectorTabDots}
               theme={theme}
               activeTab={activeTab}
-              onTabChange={setActiveTab}
-              width={inspectorWidth}
+              onTabChange={handleInspectorTabChange}
+              width={Math.min(inspectorWidth, 420)}
               actions={{
                 approval: {
                   onResolve: handleResolveApproval,
@@ -4420,7 +4583,7 @@ export default function AgentWorkspacePage() {
             />
           </div>
         </div>
-      </div>
+      ) : null}
       {isRunMenuOpen && selectedRunId && selectedPersistedRunSession ? (
         <div
           className="fixed inset-0 z-[998] flex items-center justify-center bg-black/40 px-4"

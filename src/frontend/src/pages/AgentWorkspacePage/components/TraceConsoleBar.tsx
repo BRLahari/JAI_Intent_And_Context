@@ -76,7 +76,7 @@ export function TraceConsoleBar({
 
   return (
     <footer
-      className="flex h-full min-h-0 flex-col border-t"
+      className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden border-t"
       data-testid="trace-console-bar"
       style={{ borderColor: theme.panelBorder, backgroundColor: theme.panelBg }}
     >
@@ -89,7 +89,7 @@ export function TraceConsoleBar({
         theme={theme}
       />
       {!collapsed ? (
-        <div className="min-h-0 flex-1 overflow-auto">
+        <div className="min-h-0 min-w-0 flex-1 overflow-auto">
           {resolvedActiveTab === "timeline" && (
             <TraceTimeline run={run} theme={theme} />
           )}

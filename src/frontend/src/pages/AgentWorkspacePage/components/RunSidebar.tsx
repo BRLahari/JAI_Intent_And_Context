@@ -295,11 +295,12 @@ export function RunSidebar({
 
   return (
     <aside
-      className="hidden h-full shrink-0 flex-col md:flex"
+      className="flex h-full min-h-0 min-w-0 shrink-0 flex-col"
       style={{
         backgroundColor: theme.panelBg,
         borderRight: `1px solid ${theme.panelBorder}`,
         width: width ?? DEFAULT_SIDEBAR_WIDTH,
+        maxWidth: "100%",
       }}
     >
       <div
