@@ -71,12 +71,12 @@ The current `AgentWorkspacePage` UI uses shared/public workspace identity only. 
 
 - Owner/private workspace APIs use the real owned `flow_id` in `/api/v1/workspace/flows/{flow_id}/...`. Existing owner/private behavior is unchanged, but these owner/private hooks are not wired into `AgentWorkspacePage` yet.
 - Shared/public workspace APIs use the public `source_flow_id` from the page URL in `/api/v1/workspace/shared/flows/{source_flow_id}/...`. The backend derives the virtual workspace persistence flow id from `current_user.id + source_flow_id`.
-- The client must never send or persist the virtual flow id as authority. Do not put it in route params, mutation payloads, local storage, session storage, Zustand stores, query keys, or hidden form state as the workspace id.
+- The client must never send or persist the virtual flow id as authority. Do not put it in route params, mutation payloads, local storage, session storage, Zustand stores, query keys, or hidden form state as the workspace id. Client-provided virtual-flow, source-flow, user, tenant, or scope identifiers must never be treated as authorization input; the backend derives and verifies those values from the current user plus persisted run metadata.
 - Shared session and run queries are isolated by the authenticated user's identity plus the public `source_flow_id`; different signed-in users opening the same public flow must not share sidebar sessions or run state.
 - Anonymous/AUTO_LOGIN fallback visitors are local-only for shared persistence. If shared session list returns the explicit identity-gate response, keep the Default Session/local shells in memory, mark shared persistence unavailable for first-prompt promotion, and do not fall back to owner/private `/flows/{flow_id}` endpoints for the public source flow. Shared create-run is skipped while unavailable, so local-only visitors do not make invalid persistence calls on first prompt.
 - Private, foreign, missing, or non-public source flows must navigate away or show a generic unavailable state based on the existing non-leaking backend errors; the UI should not distinguish “private but exists” from “not found.”
 - Generic runtime endpoints under `/api/v1/workspace/runs/{run_id}/...` accept both owner/private real-flow runs and current-user shared/public virtual-flow runs. Shared/public detail, TopBar, messages, events, cancel, safe display-metadata patch, and branch operations are verified from the persisted run plus server-derived `current_user.id + source_flow_id`, not from any client-provided virtual namespace.
-- `PATCH /api/v1/workspace/runs/{run_id}` is shared-aware and may update only safe display metadata such as `title`, `scopeLocked` / `scope_locked`, and `pinned`. It must not be used to update status, real `flow_id`, `created_by`, tenant authority, source-flow authority, or virtual-flow authority.
+- `PATCH /api/v1/workspace/runs/{run_id}` is shared-aware for owner/private runs and current-user persisted shared/public runs, and may update only safe display metadata such as `title`, `scopeLocked` / `scope_locked`, and `pinned`. Shared/public access is verified from persisted run metadata and the server-derived virtual flow id. The UI must not send or rely on client-provided status, real `flow_id`, `created_by`, tenant authority, source-flow authority, virtual-flow authority, or user authority.
 - `POST /api/v1/workspace/runs/{run_id}/branch` is supported for shared/public runs while the Branch control is exposed. The child run keeps the server-owned source provenance (`source_flow_id`) and continues to use the virtual workspace namespace derived from `current_user.id + source_flow_id`; the client must not pass or persist `virtual_flow_id` as authority. If Branch is disabled by product policy in the future, the frontend must hide or disable the control instead of calling this endpoint.
 - Cross-user access to shared/public runs through generic runtime endpoints must continue to return non-leaking `404 Run not found` responses, including patch and branch attempts.
 
@@ -1159,13 +1159,13 @@ Exports sanitized memory ledger data for one persisted workspace run owned by th
 
 #### `PATCH /api/v1/workspace/runs/{run_id}`
 
-Updates safe display-level fields for one workspace run owned by the current active user.
+Updates safe display-level fields for one accessible workspace run, including owner/private runs and current-user persisted shared/public runs. Shared/public access is verified from persisted run metadata plus the server-derived virtual flow id, not from client-provided virtual/source/user/tenant ids.
 
 **Request**
 
 - Authentication: required; caller must resolve through the current active user dependency.
 - Path parameters:
-  - `run_id: UUID` — workspace run identifier. The run must belong to a flow owned by the current user and must have been created by the current user.
+  - `run_id: UUID` — workspace run identifier. The run must either belong to a flow owned by the current user and have been created by the current user, or be a current-user persisted shared/public run whose source provenance can be verified from persisted run metadata and a server-derived virtual flow id.
 - Body:
 
 ```ts
@@ -1188,12 +1188,12 @@ Safe mutable fields are limited to:
 
 The `metadata` object is not a generic raw-metadata write surface: only the allowlisted display flags above are copied into run metadata, and unrelated metadata keys are ignored.
 
-Forbidden immutable fields include run identity, ownership, tenancy, execution state, and timestamps: `id`, `flowId`, `sessionId`, `traceId`, `status`, `tenantId`, `environment`, `scope`, `createdBy`, `parentRunId`, `createdAt`, `updatedAt`, `startedAt`, `completedAt`, and `failedAt`. Unknown top-level fields are rejected by the write schema.
+Forbidden immutable fields include run identity, ownership, tenancy, execution state, source/virtual provenance, user authority, and timestamps: `id`, `flowId`, `sessionId`, `traceId`, `status`, `tenantId`, `environment`, `scope`, `createdBy`, `parentRunId`, `sourceFlowId`, `source_flow_id`, `virtualFlowId`, `virtual_flow_id`, `userId`, `user_id`, `createdAt`, `updatedAt`, `startedAt`, `completedAt`, and `failedAt`. Unknown top-level fields are rejected by the write schema. The UI must treat client-held source, virtual, user, and tenant ids as display/query context only, never as patch authority.
 
 **Responses**
 
 - `200 OK`: returns the updated `WorkspaceRunSummary`.
-- `404 Not Found`: returned when the run does not exist, is a shared/public virtual run, belongs to a foreign flow, or belongs to an owned flow but was created by another user. These foreign-resource cases intentionally use the same missing-run response so the API does not leak cross-user run existence. Shared session display changes should use the shared session rename/delete routes instead of this owner/private patch route.
+- `404 Not Found`: returned when the run does not exist, belongs to a foreign flow, belongs to an owned flow but was created by another user, has malformed shared/public provenance, is a shared/public run for another user, or points at a source flow that is no longer public. These foreign-resource cases intentionally use the same missing-run response so the API does not leak cross-user run existence. Shared session rename/delete remains separate from this run display-metadata patch route.
 - `422 Unprocessable Entity`: returned by FastAPI/Pydantic path/body validation, including attempts to send forbidden immutable fields as unknown top-level body fields.
 
 The patch response preserves the sensitive-data boundary: it does not expose raw secrets, prompts, hidden reasoning, credentials, raw tool payloads, or arbitrary raw metadata payloads.
@@ -1203,20 +1203,20 @@ The patch response preserves the sensitive-data boundary: it does not expose raw
 - `RunHeader` is presentational: it receives `onBranchRun`, `onExportRun`, `onOpenRunMenu`, `isBranchingRun`, `isExportingRun`, `isUpdatingRun`, and `actionsDisabled` from `RunMainPanel`/`AgentWorkspacePage`, and it does not import or call API hooks.
 - Branch, Export, and More buttons have explicit accessible labels and are disabled while another run action is pending so duplicate branch/export/update requests cannot be started from the header. The stopping/cancellation behavior is intentionally excluded from this header and is owned by `WorkspaceTopBar` plus the chat composer stop control.
 - The More menu is available only for the selected persisted run. Opening it seeds draft state from the selected run title, `display.pinned`, and `display.scopeLocked`.
-- Saving the menu renames the run title through `PATCH /api/v1/workspace/runs/{run_id}` with `title`, `pinned`, and `scopeLocked`. Pin/unpin and scope lock/unlock controls call the same patch route immediately with the toggled flag plus the current title and companion flag.
-- The UI applies an optimistic update to the selected run detail and both in-memory sidebar session lists before awaiting the backend response. The optimistic update changes the visible title and selected run display flags (`pinned`, `scopeLocked`) without altering immutable run identity, status, tenant, scope, timestamps, or session ids.
+- Saving the menu renames the run title through `PATCH /api/v1/workspace/runs/{run_id}` with `title`, `pinned`, and `scopeLocked`. Pin/unpin and scope lock/unlock controls call the same patch route immediately with the toggled flag plus the current title and companion flag. Scope Lock is disabled for local shells or any selected item without a `runId` because there is no persisted run metadata to patch.
+- The UI applies an optimistic update to the selected run detail and both in-memory sidebar session lists before awaiting the backend response. The optimistic update changes the visible title and selected run display flags (`pinned`, `scopeLocked`) without altering immutable run identity, status, tenant, scope, timestamps, or session ids. While the PATCH request is pending, Scope Lock remains disabled so a second scope-lock mutation cannot overlap the in-flight update.
 - On success, the UI merges the returned `WorkspaceRunSummary`, refreshes draft fields from the response, refetches the selected run detail, and refetches shared sessions so server ordering/display state wins.
-- On failure, the UI rolls back the run-detail map, workspace session list, persisted session list, selected session id, and selected run id to the pre-mutation snapshot, restores the toggled draft control when applicable, and shows an "Unable to update run" error.
+- On failure, the UI rolls back the run-detail map, workspace session list, persisted session list, selected session id, and selected run id to the pre-mutation snapshot, restores the toggled draft control when applicable, and shows a user-visible action-specific error (for example, an unable-to-update-scope-lock message for Scope Lock instead of a silent failure).
 
 #### `GET /api/v1/workspace/runs/{run_id}`
 
-Returns the frontend-ready Agent Workspace run detail payload for one run that belongs to and was created by the current active user. The route is authenticated and must resolve the caller through the current active user dependency before exposing run state.
+Returns the frontend-ready Agent Workspace run detail payload for one accessible owner/private or current-user persisted shared/public run. The route is authenticated and must resolve the caller through the current active user dependency before exposing run state.
 
 **Request**
 
 - Authentication: required; caller must be the current active user.
 - Path parameters:
-  - `run_id: UUID` — workspace run identifier. The run must belong to a flow owned by the current user and must have been created by the current user.
+  - `run_id: UUID` — workspace run identifier. The run must either belong to a flow owned by the current user and have been created by the current user, or be a current-user persisted shared/public run whose source provenance can be verified from persisted run metadata and a server-derived virtual flow id.
 
 **Responses**
 
@@ -1781,7 +1781,7 @@ Concise evidence for remaining repository-wide issues:
 - Persisted-run Stop is a soft persisted-state transition, not a proven worker/task kill. The backend persists `FAILED` with safe cancellation metadata and emits a `run.failed` event for existing stream/reducer compatibility unless a real execution-layer cancellation handle is added later.
 - TopBar Refresh currently refreshes the lightweight TopBar summary, messages, and the current active tab data. It does not necessarily refetch full run detail unless that query is explicitly wired into the refresh path.
 - TopBar Approvals opens the Inspector Overview tab because `BlockedSection` owns the visible approval actions (`Approve`, `Deny`, and `Review`). Do not route this action to Guardrails unless approval buttons move under a documented approval-specific contract.
-- Scope lock remains a safe run metadata/display flag patched through `PATCH /api/v1/workspace/runs/{run_id}`. It does not switch the active evidence, memory, tenant, or execution scope.
+- Scope Lock remains a safe run metadata/display flag patched through `PATCH /api/v1/workspace/runs/{run_id}`. It does not switch the active evidence, memory, tenant, or execution scope. It is disabled for local shells/no `runId`, stays disabled while the PATCH mutation is pending, and any PATCH failure rolls back the optimistic UI state before showing a user-visible Scope Lock-specific error.
 - Notification badges represent attention counts from TopBar summary/display data. They must not be described as unread counts unless a real per-user read-state model is added. A standalone notifications summary API remains optional and is only needed for a dedicated bell list or drawer.
 
 ### Targeted frontend verification (historical TopBar-specific)
