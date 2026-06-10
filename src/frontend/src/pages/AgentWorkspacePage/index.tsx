@@ -2931,6 +2931,7 @@ export default function AgentWorkspacePage() {
           ),
         );
         setSelectedRunId(response.id);
+        selectedRunIdRef.current = response.id;
 
         try {
           const promptSignal = getActivePromptSignal();
