@@ -2,6 +2,10 @@ import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { TEST_AGENT_WORKSPACE_RUN } from "../__fixtures__/agentWorkspaceRunFixtures";
+import {
+  TEST_TRACE_HANDOFF_ITEMS,
+  TEST_TRACE_TIMELINE_ITEMS,
+} from "../__fixtures__/diagnosticFixtures";
 import { InspectorTabs } from "../components/InspectorTabs";
 import { RunInspectorPanel } from "../components/RunInspectorPanel";
 import { TraceConsoleBar } from "../components/TraceConsoleBar";
@@ -1038,22 +1042,8 @@ describe("TraceSummarySection", () => {
     renderTraceSummarySection({
       summary: {
         data: {
-          timeline: [
-            {
-              id: "api-only-timeline",
-              tone: "blue",
-              time: "15:14:00",
-              title: "API-only trace timeline",
-              detail: "Rendered from summary endpoint data",
-            },
-          ],
-          handoffRows: [
-            {
-              id: "api-only-handoff",
-              label: "API-only handoff",
-              value: "complete",
-            },
-          ],
+          timeline: TEST_TRACE_TIMELINE_ITEMS,
+          handoffRows: TEST_TRACE_HANDOFF_ITEMS,
         },
         isLoading: false,
       },
