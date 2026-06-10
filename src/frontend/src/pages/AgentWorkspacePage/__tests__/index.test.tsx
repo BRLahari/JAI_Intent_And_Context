@@ -5774,7 +5774,11 @@ describe("AgentWorkspacePage", () => {
       jest.useRealTimers();
     }
 
-    expect(await screen.findByText("No matching sessions")).toBeInTheDocument();
+    expect(
+      await screen.findByText(
+        "No sessions match the current search or filter.",
+      ),
+    ).toBeInTheDocument();
     expect(querySessionButton("Persisted session one")).toBeUndefined();
     expect(getSessionButton("Default Session")).toBeInTheDocument();
     await waitFor(() => {
@@ -5880,6 +5884,62 @@ describe("AgentWorkspacePage", () => {
         expect.objectContaining({ status: ["FAILED"], cursor: undefined }),
         { enabled: false, retry: false },
       );
+    });
+  });
+
+  it("omits the previous load-more cursor when search and status filters change", async () => {
+    mockGetSharedWorkspaceSessions.mockResolvedValue(
+      buildSharedSessionsResponse(
+        [buildSharedSession("persisted-session-1", "Persisted session one")],
+        "cursor-2",
+      ),
+    );
+
+    render(<AgentWorkspacePage />);
+
+    await findSessionButton("Persisted session one");
+
+    mockGetSharedWorkspaceSessions.mockResolvedValueOnce(
+      buildSharedSessionsResponse(
+        [buildSharedSession("persisted-session-2", "Persisted session two")],
+        "cursor-3",
+      ),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Load more" }));
+    await findSessionButton("Persisted session two");
+
+    mockGetSharedWorkspaceSessions.mockClear();
+    mockUseGetSharedWorkspaceSessions.mockClear();
+    mockGetSharedWorkspaceSessions.mockResolvedValue(
+      buildSharedSessionsResponse([]),
+    );
+
+    jest.useFakeTimers();
+    try {
+      fireEvent.change(
+        screen.getByRole("textbox", { name: "Search runs, agents" }),
+        { target: { value: "codex-browser-test-no-match" } },
+      );
+      fireEvent.click(screen.getByRole("tab", { name: "Failed" }));
+
+      await act(async () => {
+        jest.advanceTimersByTime(250);
+      });
+    } finally {
+      jest.useRealTimers();
+    }
+
+    await waitFor(() => {
+      expect(mockUseGetSharedWorkspaceSessions).toHaveBeenCalledWith(
+        expect.objectContaining({
+          q: "codex-browser-test-no-match",
+          status: ["FAILED"],
+          limit: 50,
+          cursor: undefined,
+        }),
+        { enabled: false, retry: false },
+      );
+      expect(mockGetSharedWorkspaceSessions).toHaveBeenCalled();
     });
   });
 

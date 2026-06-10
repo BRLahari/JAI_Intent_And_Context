@@ -122,6 +122,33 @@ describe("shared workspace hooks", () => {
     expect(result).toEqual(sessions);
   });
 
+  it("serializes shared session filters and cursor params for loading more", async () => {
+    const sessions = { items: [], nextCursor: "next-cursor" };
+    mockApiGet.mockResolvedValue({ data: sessions });
+
+    const query = useGetSharedWorkspaceSessions({
+      sourceFlowId: "source-flow-1",
+      q: "codex-browser-test-no-match",
+      status: ["FAILED"],
+      limit: 25,
+      cursor: "cursor-1",
+    });
+    const result = await query.refetch();
+
+    expect(mockApiGet).toHaveBeenCalledWith(
+      "/api/v1/workspace/shared/flows/source-flow-1/sessions",
+      {
+        params: {
+          q: "codex-browser-test-no-match",
+          status: ["FAILED"],
+          limit: 25,
+          cursor: "cursor-1",
+        },
+      },
+    );
+    expect(result).toEqual(sessions);
+  });
+
   it("gets workspace evidence scopes with optional filters", async () => {
     const scopes = {
       items: [{ scope: "finance_curated", tenantId: "tenant-1", runCount: 3 }],
