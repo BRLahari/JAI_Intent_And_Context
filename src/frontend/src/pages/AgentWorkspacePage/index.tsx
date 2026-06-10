@@ -226,6 +226,16 @@ const mapRunFilterToWorkspaceStatuses = (
   }
 };
 
+const getSharedWorkspaceSessionsQueryKey = ({
+  sourceFlowId,
+  q,
+  status,
+}: {
+  sourceFlowId: string;
+  q?: string;
+  status?: WorkspaceRunStatus[];
+}) => JSON.stringify([sourceFlowId, q ?? "", status ?? []]);
+
 const formatWorkspaceRunTimeLabel = (timestamp?: string) => {
   if (!timestamp) {
     return "now";
@@ -1216,6 +1226,17 @@ export default function AgentWorkspacePage() {
     () => mapRunFilterToWorkspaceStatuses(sidebarFilter),
     [sidebarFilter],
   );
+  const sharedSessionsSourceFlowId = id ?? "";
+  const sharedSessionsSearchQuery = debouncedSidebarSearchQuery.trim();
+  const activeSharedSessionsQueryKey = useMemo(
+    () =>
+      getSharedWorkspaceSessionsQueryKey({
+        sourceFlowId: sharedSessionsSourceFlowId,
+        q: sharedSessionsSearchQuery || undefined,
+        status: mappedStatusFilter,
+      }),
+    [mappedStatusFilter, sharedSessionsSearchQuery, sharedSessionsSourceFlowId],
+  );
   const limit = SHARED_WORKSPACE_SESSIONS_LIMIT;
   const {
     refetch: getSharedWorkspaceSessions,
@@ -1223,8 +1244,8 @@ export default function AgentWorkspacePage() {
     error: sharedSessionsError,
   } = useGetSharedWorkspaceSessions(
     {
-      sourceFlowId: id ?? "",
-      q: debouncedSidebarSearchQuery.trim() || undefined,
+      sourceFlowId: sharedSessionsSourceFlowId,
+      q: sharedSessionsSearchQuery || undefined,
       status: mappedStatusFilter,
       limit,
     },
@@ -1265,8 +1286,8 @@ export default function AgentWorkspacePage() {
   const { refetch: getMoreSharedWorkspaceSessions } =
     useGetSharedWorkspaceSessions(
       {
-        sourceFlowId: id ?? "",
-        q: debouncedSidebarSearchQuery.trim() || undefined,
+        sourceFlowId: sharedSessionsSourceFlowId,
+        q: sharedSessionsSearchQuery || undefined,
         status: mappedStatusFilter,
         limit,
         cursor: nextCursor ?? undefined,
@@ -1520,7 +1541,7 @@ export default function AgentWorkspacePage() {
     { enabled: consoleOpsEnabled, retry: false },
   );
   const requestRef = useRef(0);
-  const sharedSessionQueryKeyRef = useRef<string>();
+  const sharedSessionQueryKeyRef = useRef<string | undefined>(undefined);
 
   useEffect(() => {
     const debounceTimeoutId = window.setTimeout(() => {
@@ -1636,40 +1657,35 @@ export default function AgentWorkspacePage() {
   }, [selectedSession]);
 
   useEffect(() => {
-    const sharedSessionQueryKey = [
-      id ?? "",
-      debouncedSidebarSearchQuery.trim(),
-      sidebarFilter,
-    ].join("\0");
-
     if (sharedSessionQueryKeyRef.current === undefined) {
-      sharedSessionQueryKeyRef.current = sharedSessionQueryKey;
+      sharedSessionQueryKeyRef.current = activeSharedSessionsQueryKey;
       return;
     }
 
-    if (sharedSessionQueryKeyRef.current === sharedSessionQueryKey) {
+    if (sharedSessionQueryKeyRef.current === activeSharedSessionsQueryKey) {
       return;
     }
 
-    sharedSessionQueryKeyRef.current = sharedSessionQueryKey;
+    sharedSessionQueryKeyRef.current = activeSharedSessionsQueryKey;
     setPersistedWorkspaceSessions([]);
     setNextCursor(null);
     setIsLoadingMoreSessions(false);
     reconcilePersistedSharedSessions([]);
-  }, [
-    debouncedSidebarSearchQuery,
-    sidebarFilter,
-    id,
-    reconcilePersistedSharedSessions,
-  ]);
+  }, [activeSharedSessionsQueryKey, reconcilePersistedSharedSessions]);
 
   const refreshSharedWorkspaceSessionsFromStream = useCallback(() => {
     if (sharedPersistenceMode !== "available" || !id) {
       return;
     }
 
+    const queryKey = activeSharedSessionsQueryKey;
+
     void getSharedWorkspaceSessions()
       .then((sharedSessionsResult) => {
+        if (sharedSessionQueryKeyRef.current !== queryKey) {
+          return;
+        }
+
         const refreshedSessions =
           sharedSessionsResult.data?.items.map(mapSharedWorkspaceSession) ?? [];
         setPersistedWorkspaceSessions(refreshedSessions);
@@ -1680,6 +1696,7 @@ export default function AgentWorkspacePage() {
         // Streaming is advisory; static query retry controls own user-visible errors.
       });
   }, [
+    activeSharedSessionsQueryKey,
     getSharedWorkspaceSessions,
     id,
     reconcilePersistedSharedSessions,
@@ -1975,11 +1992,13 @@ export default function AgentWorkspacePage() {
 
     let cancelled = false;
 
+    const queryKey = activeSharedSessionsQueryKey;
+
     const refetchSharedWorkspaceSessions = async () => {
       setIsRefreshingSharedWorkspaceSessionsForQuery(true);
       try {
         const sharedSessionsResult = await getSharedWorkspaceSessions();
-        if (cancelled) {
+        if (cancelled || sharedSessionQueryKeyRef.current !== queryKey) {
           return;
         }
 
@@ -1989,7 +2008,7 @@ export default function AgentWorkspacePage() {
         setNextCursor(sharedSessionsResult.data?.nextCursor ?? null);
         reconcilePersistedSharedSessions(persistedSharedSessions);
       } catch (error) {
-        if (cancelled) {
+        if (cancelled || sharedSessionQueryKeyRef.current !== queryKey) {
           return;
         }
 
@@ -2002,7 +2021,7 @@ export default function AgentWorkspacePage() {
           });
         }
       } finally {
-        if (!cancelled) {
+        if (!cancelled && sharedSessionQueryKeyRef.current === queryKey) {
           setIsRefreshingSharedWorkspaceSessionsForQuery(false);
         }
       }
@@ -2014,9 +2033,8 @@ export default function AgentWorkspacePage() {
       cancelled = true;
     };
   }, [
+    activeSharedSessionsQueryKey,
     sharedPersistenceMode,
-    debouncedSidebarSearchQuery,
-    sidebarFilter,
     id,
     getSharedWorkspaceSessions,
     reconcilePersistedSharedSessions,
@@ -2598,9 +2616,15 @@ export default function AgentWorkspacePage() {
       return;
     }
 
+    const queryKey = activeSharedSessionsQueryKey;
+
     setIsLoadingMoreSessions(true);
     try {
       const sharedSessionsResult = await getMoreSharedWorkspaceSessions();
+      if (sharedSessionQueryKeyRef.current !== queryKey) {
+        return;
+      }
+
       const loadedPersistedSessions =
         sharedSessionsResult.data?.items.map(mapSharedWorkspaceSession) ?? [];
       const persistedSessionIds = new Set(
@@ -2617,6 +2641,10 @@ export default function AgentWorkspacePage() {
       setNextCursor(sharedSessionsResult.data?.nextCursor ?? null);
       reconcilePersistedSharedSessions(appendedPersistedSessions);
     } catch (error) {
+      if (sharedSessionQueryKeyRef.current !== queryKey) {
+        return;
+      }
+
       if (isSharedWorkspaceIdentityGateError(error)) {
         setSharedPersistenceMode("unavailable");
       } else {
@@ -2626,9 +2654,12 @@ export default function AgentWorkspacePage() {
         });
       }
     } finally {
-      setIsLoadingMoreSessions(false);
+      if (sharedSessionQueryKeyRef.current === queryKey) {
+        setIsLoadingMoreSessions(false);
+      }
     }
   }, [
+    activeSharedSessionsQueryKey,
     getMoreSharedWorkspaceSessions,
     id,
     isLoadingMoreSessions,
