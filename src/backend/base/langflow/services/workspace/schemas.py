@@ -605,11 +605,18 @@ class WorkspaceRunBranchCreate(WorkspaceWriteSchema):
     initial_message: str | None = Field(default=None, max_length=10_000)
 
 
+class WorkspaceRunSafeMetadata(WorkspaceWriteSchema):
+    """Safe display metadata clients may update on a workspace run."""
+
+    scope_locked: bool | None = None
+    pinned: bool | None = None
+
+
 class WorkspaceRunUpdate(WorkspaceWriteSchema):
     title: str | None = Field(default=None, min_length=1, max_length=255)
     scope_locked: bool | None = None
     pinned: bool | None = None
-    metadata: dict[str, Any] | None = None
+    metadata: WorkspaceRunSafeMetadata | None = None
 
 
 class WorkspaceRunCancelRequest(WorkspaceWriteSchema):

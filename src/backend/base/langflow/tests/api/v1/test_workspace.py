@@ -901,6 +901,48 @@ def test_list_workspace_runs_returns_422_for_invalid_status(
     assert response.status_code == 422
 
 
+@pytest.mark.parametrize(
+    "protected_field",
+    [
+        "status",
+        "flow_id",
+        "created_by",
+        "tenant_id",
+        "source_flow_id",
+        "virtual_flow_id",
+        "flowId",
+        "createdBy",
+        "tenantId",
+        "sourceFlowId",
+        "virtualFlowId",
+    ],
+)
+def test_update_workspace_run_rejects_protected_fields(
+    workspace_client: TestClient, monkeypatch: pytest.MonkeyPatch, protected_field: str
+) -> None:
+    async def fail_update_run(*_args, **_kwargs):
+        pytest.fail("WorkspaceRunService.update_run should not be called for invalid payloads")
+
+    monkeypatch.setattr(WorkspaceRunService, "update_run", fail_update_run)
+
+    response = workspace_client.patch(f"/workspace/runs/{uuid4()}", json={protected_field: "protected"})
+
+    assert response.status_code == 422
+
+
+def test_update_workspace_run_rejects_client_supplied_virtual_flow_id_in_metadata(
+    workspace_client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def fail_update_run(*_args, **_kwargs):
+        pytest.fail("WorkspaceRunService.update_run should not be called for invalid payloads")
+
+    monkeypatch.setattr(WorkspaceRunService, "update_run", fail_update_run)
+
+    response = workspace_client.patch(f"/workspace/runs/{uuid4()}", json={"metadata": {"virtualFlowId": str(uuid4())}})
+
+    assert response.status_code == 422
+
+
 def test_rename_workspace_session_routes_to_service(
     workspace_client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
