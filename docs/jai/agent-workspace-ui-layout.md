@@ -227,6 +227,22 @@ Deleting Default Session keeps the stable Default Session row locally in both mo
 - `RunMainPanel` must not accept Guardrails, Evidence, Trace, Memory, or Ops inspector data props. Those diagnostics are routed to `RunInspectorPanel` or `TraceConsoleBar` only, keeping the center column conversation-only.
 - Stream events must not take ownership of, reset, or infer the active workspace or trace console tab.
 
+### Center conversation rendering contract
+
+`RunMainPanel` treats the center conversation as a human-readable transcript, not
+as a generic event viewer. The center conversation renders only:
+
+- user-authored text;
+- assistant-authored natural-language text; and
+- safe error text that is already suitable for user display.
+
+Agent Steps JSON, tool/status/debug payloads, trace payloads, raw build events,
+and non-text content blocks must not be rendered as center chat bubbles. When
+these records are safe to expose in raw form, they may appear only in diagnostic
+surfaces such as `TraceConsoleBar` / TraceConsole or Raw Events views. Streaming
+reducers may use those payloads for invalidation, status updates, and supporting
+panel data, but they must not promote them into the center conversation thread.
+
 ### Stream-driven invalidation
 
 Stream events are data-refetch signals only. Handling these flags must not reset inspector active tab, inspector/sidebar widths, trace console height/collapse state, or the center conversation layout.
