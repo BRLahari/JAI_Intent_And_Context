@@ -854,9 +854,7 @@ class WorkspaceRunService:
         safe_updates = {key: update_data[key] for key in ("scope_locked", "pinned") if key in update_data}
         metadata = update_data.get("metadata")
         if isinstance(metadata, dict):
-            safe_updates.update(
-                {key: metadata[key] for key in ("scope_locked", "scopeLocked", "pinned") if key in metadata}
-            )
+            safe_updates.update({key: metadata[key] for key in ("scope_locked", "pinned") if key in metadata})
         return safe_updates
 
     @staticmethod
