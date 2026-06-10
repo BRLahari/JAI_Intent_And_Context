@@ -6502,6 +6502,188 @@ describe("AgentWorkspacePage", () => {
     expect(mockCreateOwnerPrivateWorkspaceRun).not.toHaveBeenCalled();
   });
 
+  it("creates a shared run for the shared sessions flow and renders the persisted first prompt once", async () => {
+    const sharedSourceFlowId = "8358e20e-55dc-49f7-bd30-cb69ad601cce";
+    const firstPrompt =
+      "codex-browser-test: first prompt duplicate fix validation";
+    const persistedUserMessage = buildWorkspaceRunMessage({
+      id: "persisted-first-prompt-message",
+      sessionId: "local-workspace-session-generated-client-id",
+      text: firstPrompt,
+      actor: "user",
+      sender: "User",
+      senderName: "User",
+      timestamp: "2026-01-03T12:04:00Z",
+    });
+    let messageQueryData = {
+      items: [] as WorkspaceRunMessageRead[],
+      nextCursor: null,
+    };
+
+    mockRouteParams = { id: sharedSourceFlowId };
+    mockGetFlow.mockResolvedValueOnce({
+      ...publicFlow,
+      id: sharedSourceFlowId,
+      name: "Shared Sessions Flow",
+    });
+    mockCreateSharedWorkspaceRun.mockResolvedValueOnce({
+      id: "run-shared-first-prompt",
+      sessionId: "local-workspace-session-generated-client-id",
+      status: "RUNNING",
+      title: "New run",
+    });
+    mockUseGetWorkspaceRunMessages.mockImplementation(
+      (params: { runId?: string }, options?: { enabled?: boolean }) => ({
+        data:
+          params.runId === "run-shared-first-prompt" &&
+          options?.enabled !== false
+            ? messageQueryData
+            : undefined,
+        isLoading: false,
+        error: null,
+        refetch: mockRefetchWorkspaceRunMessages,
+      }),
+    );
+    mockQueryClient.setQueriesData.mockImplementation((_filters, updater) => {
+      messageQueryData = updater(messageQueryData) ?? messageQueryData;
+    });
+    mockRefetchWorkspaceRunMessages.mockImplementationOnce(async () => {
+      messageQueryData = { items: [persistedUserMessage], nextCursor: null };
+      return { data: messageQueryData };
+    });
+    mockSendWorkspaceRunMessage.mockImplementationOnce(async (payload) => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      payload.onEvent?.({
+        type: "message.created",
+        data: JSON.stringify({
+          type: "message.created",
+          runId: "run-shared-first-prompt",
+          payload: { message: persistedUserMessage },
+        }),
+      });
+
+      return { runId: "run-shared-first-prompt" };
+    });
+
+    const view = render(<AgentWorkspacePage />);
+
+    await findSessionButton("Default Session");
+    fireEvent.click(screen.getByRole("button", { name: "Create new run" }));
+    await findSessionButton("New run");
+    fireEvent.change(
+      screen.getByRole("textbox", { name: "Continue run prompt" }),
+      { target: { value: firstPrompt } },
+    );
+    fireEvent.click(screen.getByRole("button", { name: /send/i }));
+
+    await waitFor(() => {
+      expect(mockCreateSharedWorkspaceRun).toHaveBeenCalledWith(
+        expect.objectContaining({
+          sourceFlowId: sharedSourceFlowId,
+          sessionId: "local-workspace-session-generated-client-id",
+          title: "New run",
+          signal: expect.any(AbortSignal),
+        }),
+      );
+    });
+    const createRunPayload = mockCreateSharedWorkspaceRun.mock.calls[0][0];
+    expect(createRunPayload).not.toHaveProperty("initialMessage");
+    expect(createRunPayload).not.toHaveProperty("files");
+    expect(createRunPayload).not.toHaveProperty("evidenceScopeId");
+    expect(createRunPayload).not.toHaveProperty("agentName");
+
+    await waitFor(() => {
+      expect(mockSendWorkspaceRunMessage).toHaveBeenCalledWith(
+        expect.objectContaining({
+          runId: "run-shared-first-prompt",
+          text: firstPrompt,
+          files: [],
+          agentName: "Shared Sessions Flow",
+          signal: expect.any(AbortSignal),
+          onEvent: expect.any(Function),
+        }),
+      );
+    });
+    await waitFor(() => {
+      expect(mockRefetchWorkspaceRunMessages).toHaveBeenCalledTimes(1);
+    });
+    expect(await mockRefetchWorkspaceRunMessages.mock.results[0].value).toEqual(
+      { data: { items: [persistedUserMessage], nextCursor: null } },
+    );
+
+    view.rerender(<AgentWorkspacePage />);
+
+    const conversation = screen.getByTestId("conversation-centered-column");
+    expect(within(conversation).getAllByText(firstPrompt)).toHaveLength(1);
+    expect(
+      screen
+        .getAllByTestId("workspace-message")
+        .filter((message) => within(message).queryByText(firstPrompt)),
+    ).toHaveLength(1);
+  });
+
+  it("keeps the first prompt in the composer when shared-run streaming fails", async () => {
+    const sharedSourceFlowId = "8358e20e-55dc-49f7-bd30-cb69ad601cce";
+    const firstPrompt =
+      "codex-browser-test: first prompt duplicate fix validation";
+
+    mockRouteParams = { id: sharedSourceFlowId };
+    mockGetFlow.mockResolvedValueOnce({
+      ...publicFlow,
+      id: sharedSourceFlowId,
+      name: "Shared Sessions Flow",
+    });
+    mockCreateSharedWorkspaceRun.mockResolvedValueOnce({
+      id: "run-shared-stream-failure",
+      sessionId: "local-workspace-session-generated-client-id",
+      status: "RUNNING",
+      title: "New run",
+    });
+    mockSendWorkspaceRunMessage.mockRejectedValueOnce(
+      new Error("Stream failed before the user message persisted"),
+    );
+
+    render(<AgentWorkspacePage />);
+
+    await findSessionButton("Default Session");
+    fireEvent.click(screen.getByRole("button", { name: "Create new run" }));
+    await findSessionButton("New run");
+    const textarea = screen.getByRole("textbox", {
+      name: "Continue run prompt",
+    }) as HTMLTextAreaElement;
+
+    fireEvent.change(textarea, { target: { value: firstPrompt } });
+    fireEvent.click(screen.getByRole("button", { name: /send/i }));
+
+    await waitFor(() => {
+      expect(mockCreateSharedWorkspaceRun).toHaveBeenCalledWith(
+        expect.objectContaining({
+          sourceFlowId: sharedSourceFlowId,
+          sessionId: "local-workspace-session-generated-client-id",
+          title: "New run",
+          signal: expect.any(AbortSignal),
+        }),
+      );
+    });
+    await waitFor(() => {
+      expect(mockSendWorkspaceRunMessage).toHaveBeenCalledWith(
+        expect.objectContaining({
+          runId: "run-shared-stream-failure",
+          text: firstPrompt,
+          signal: expect.any(AbortSignal),
+        }),
+      );
+    });
+    await waitFor(() => {
+      expect(mockSetErrorData).toHaveBeenCalledWith({
+        title: "Unable to send workspace message",
+        list: ["Stream failed before the user message persisted"],
+      });
+    });
+
+    expect(textarea.value).toBe(firstPrompt);
+  });
+
   it("creates one shared run then streams the first local prompt into one user message and assistant output", async () => {
     let messageQueryData = {
       items: [] as WorkspaceRunMessageRead[],
