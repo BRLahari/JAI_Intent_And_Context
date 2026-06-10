@@ -29,6 +29,7 @@ type WorkspaceTopBarProps = {
   isRefreshing?: boolean;
   onToggleLock?: () => void;
   isScopeLockDisabled?: boolean;
+  isScopeLockLoading?: boolean;
   onOpenApprovals?: () => void;
   isApprovalsDisabled?: boolean;
   onOpenNotifications?: () => void;
@@ -102,6 +103,7 @@ export function WorkspaceTopBar({
   isRefreshing = false,
   onToggleLock,
   isScopeLockDisabled = false,
+  isScopeLockLoading = false,
   onOpenApprovals,
   isApprovalsDisabled = false,
   onOpenNotifications,
@@ -266,10 +268,13 @@ export function WorkspaceTopBar({
           ↻
         </IconButton>
         <IconButton
-          label="Toggle scope lock"
+          label={
+            isScopeLockLoading ? "Updating scope lock…" : "Toggle scope lock"
+          }
           onClick={onToggleLock ?? NOOP}
-          disabled={isScopeLockDisabled}
+          disabled={isScopeLockDisabled || isScopeLockLoading}
           theme={theme}
+          ariaBusy={isScopeLockLoading || undefined}
         >
           <IconLock theme={theme} />
         </IconButton>
