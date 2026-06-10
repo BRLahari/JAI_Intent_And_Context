@@ -3508,6 +3508,68 @@ async def test_stream_run_events_redacts_sensitive_payloads(db: AsyncSession, us
     assert event_payload["items"][0]["password"] == "[REDACTED]"  # noqa: S105
 
 
+@pytest.mark.parametrize(
+    ("payload", "expected"),
+    [
+        ({"delta": "hello"}, "hello"),
+        ({"chunk": " world"}, " world"),
+        ({"token": "!"}, "!"),
+        ({"text": "answer"}, "answer"),
+        ({"content": "renderable"}, "renderable"),
+        ({"message": "assistant text"}, "assistant text"),
+        ("bare string", None),
+        ({"delta": {"text": "nested control text"}}, None),
+        ({"content": [{"text": "tool payload text"}]}, None),
+        ({"message": {"text": "agent step text"}}, None),
+        ({"delta": ""}, None),
+    ],
+)
+def test_extract_text_delta_only_accepts_direct_natural_language_fields(payload: object, expected: str | None) -> None:
+    assert WorkspaceRunService._extract_text_delta(payload) == expected
+
+
+@pytest.mark.asyncio
+async def test_add_message_agent_steps_without_persisted_message_emits_trace_event_only(
+    db: AsyncSession, user: User, flow: Flow
+) -> None:
+    run = await _create_run(
+        db,
+        flow_id=flow.id,
+        created_by=user.id,
+        title="Agent steps stream",
+        status=WorkspaceRunStatus.RUNNING,
+        session_id="agent-steps-session",
+    )
+    payload = {
+        "id": str(uuid4()),
+        "message": {"type": "agent_steps", "steps": [{"tool": "search", "status": "started"}]},
+        "content": [{"type": "tool_call", "name": "search"}],
+        "properties": {"source": "agent_steps"},
+        "rawToolInput": {"api_key": "sk-test", "query": "private query"},
+    }
+
+    envelopes = [
+        envelope async for envelope in WorkspaceRunService._build_message_envelopes_from_add_message(db, run, payload)
+    ]
+    persisted_events = (
+        await db.exec(
+            select(WorkspaceRunEvent).where(WorkspaceRunEvent.run_id == run.id).order_by(WorkspaceRunEvent.sequence)
+        )
+    ).all()
+    persisted_messages = (
+        await db.exec(
+            select(MessageTable).where(MessageTable.flow_id == flow.id).where(MessageTable.session_id == run.session_id)
+        )
+    ).all()
+
+    assert [envelope["event"] for envelope in envelopes] == ["trace.event.created"]
+    assert persisted_messages == []
+    assert [event.event_type for event in persisted_events] == ["trace.event.created"]
+    raw_event = persisted_events[0].payload_json["raw_event"]
+    assert raw_event["message"] == payload["message"]
+    assert raw_event["rawToolInput"] == "[REDACTED]"
+
+
 def test_redact_workspace_event_payload_masks_sensitive_keys_recursively() -> None:
     payload = {
         "safe": "value",
