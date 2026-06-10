@@ -32,11 +32,46 @@ export type WorkspaceConversationStreamReduction = {
   type?: WorkspaceConversationStreamEventType;
   known: boolean;
   malformed: boolean;
+  ignored?: boolean;
   runId?: string;
   status?: WorkspaceRunStatus;
   error?: string;
   messages?: WorkspaceRunMessageListResponse;
 };
+
+type NormalizedWorkspaceConversationStreamEvent =
+  | {
+      kind: "message.delta";
+      known: true;
+      malformed: false;
+      runId?: string;
+      messageId: string;
+      delta: string;
+      payload: Record<string, unknown>;
+    }
+  | {
+      kind: "message.created" | "message.completed";
+      known: true;
+      malformed: false;
+      runId?: string;
+      message: WorkspaceRunMessageRead;
+      payload: Record<string, unknown>;
+    }
+  | {
+      kind: "workspace.error";
+      known: true;
+      malformed: false;
+      runId?: string;
+      error: string;
+      payload: Record<string, unknown>;
+    }
+  | {
+      kind: "ignored";
+      known: boolean;
+      malformed: boolean;
+      runId?: string;
+      type?: WorkspaceConversationStreamEventType;
+    };
 
 const STREAM_EVENT_TYPES = new Set<string>([
   "message.created",
@@ -224,6 +259,21 @@ const STRUCTURED_CONTENT_BLOCK_TYPES = new Set([
   "status",
   "debug",
   "trace",
+]);
+
+const CONTROL_EVENT_TYPES = new Set([
+  "status",
+  "debug",
+  "trace",
+  "build",
+  "build.start",
+  "build.started",
+  "build.end",
+  "build.completed",
+  "build.error",
+  "tool",
+  "tool.started",
+  "tool.completed",
 ]);
 
 const hasNonRenderableCategory = (message: WorkspaceRunMessageRead) => {
@@ -638,11 +688,154 @@ const getMessageId = (payload: Record<string, unknown>, runId?: string) =>
   asString(payload.messageId ?? payload.message_id ?? payload.id) ??
   (runId ? `streaming-assistant-${runId}` : undefined);
 
+const asSafeRenderableString = (value: unknown) => {
+  const stringValue = asString(value);
+
+  if (!stringValue) {
+    return undefined;
+  }
+
+  const trimmedValue = stringValue.trim();
+
+  if (isJsonObjectOrArrayString(trimmedValue)) {
+    return undefined;
+  }
+
+  if (isJsonLikeString(trimmedValue) && hasControlDeltaKey(trimmedValue)) {
+    return undefined;
+  }
+
+  return stringValue;
+};
+
 const getErrorText = (payload: Record<string, unknown>) =>
-  asString(payload.error) ??
-  asString(payload.message) ??
-  asString(payload.detail) ??
+  asSafeRenderableString(payload.error) ??
+  asSafeRenderableString(payload.message) ??
+  asSafeRenderableString(payload.detail) ??
   "Workspace run stream failed.";
+
+const getEnvelopeEventType = (
+  event: WorkspaceConversationStreamEvent,
+  envelope: Record<string, unknown>,
+) =>
+  getCanonicalEventType(event.type) ??
+  getCanonicalEventType(
+    asString(envelope.event) ??
+      asString(envelope.type) ??
+      asString(envelope.eventType),
+  );
+
+const hasKnownControlEventType = (
+  event: WorkspaceConversationStreamEvent,
+  envelope: Record<string, unknown>,
+) => {
+  const rawType =
+    asString(event.type) ??
+    asString(envelope.event) ??
+    asString(envelope.type) ??
+    asString(envelope.eventType);
+
+  return rawType ? CONTROL_EVENT_TYPES.has(rawType) : false;
+};
+
+const isStructuredControlRecord = (record: Record<string, unknown>) => {
+  const category = normalizeComparableString(asString(record.category));
+  const type = normalizeComparableString(asString(record.type));
+  const eventType = normalizeComparableString(asString(record.event));
+  const title = normalizeComparableString(asString(record.title));
+
+  return (
+    NON_RENDERABLE_MESSAGE_CATEGORIES.has(category) ||
+    CONTROL_EVENT_TYPES.has(type) ||
+    CONTROL_EVENT_TYPES.has(eventType) ||
+    STRUCTURED_CONTENT_BLOCK_TYPES.has(type) ||
+    STRUCTURED_CONTENT_BLOCK_TYPES.has(title.replace(/\s+/g, "_")) ||
+    title === "agent steps"
+  );
+};
+
+const isJsonControlPayload = (payload: Record<string, unknown>) => {
+  if (isStructuredControlRecord(payload)) {
+    return true;
+  }
+
+  const message = asRecord(payload.message);
+
+  if (Object.keys(message).length > 0 && isStructuredControlRecord(message)) {
+    return true;
+  }
+
+  const text = asString(payload.delta) ?? asString(payload.text);
+
+  return text ? isJsonLikeString(text) && hasControlDeltaKey(text) : false;
+};
+
+export const normalizeWorkspaceStreamEnvelope = (
+  event: WorkspaceConversationStreamEvent,
+): NormalizedWorkspaceConversationStreamEvent => {
+  const parsed = parseEnvelope(event);
+  const envelope = parsed.envelope;
+  const payload = getPayloadRecord(envelope);
+  const type = getEnvelopeEventType(event, envelope);
+  const runId = getRunId(payload, envelope);
+
+  if (parsed.malformed) {
+    return { kind: "ignored", known: !!type, malformed: true, runId, type };
+  }
+
+  if (!type || hasKnownControlEventType(event, envelope)) {
+    return { kind: "ignored", known: false, malformed: false, runId, type };
+  }
+
+  if (type === "run.status.updated" || isJsonControlPayload(payload)) {
+    return { kind: "ignored", known: false, malformed: false, runId, type };
+  }
+
+  if (type === "message.delta") {
+    const delta = extractRenderableDelta(payload);
+    const messageId = getMessageId(payload, runId);
+
+    if (!delta || !messageId) {
+      return { kind: "ignored", known: false, malformed: false, runId, type };
+    }
+
+    return {
+      kind: "message.delta",
+      known: true,
+      malformed: false,
+      runId,
+      messageId,
+      delta,
+      payload,
+    };
+  }
+
+  if (type === "message.created" || type === "message.completed") {
+    const message = getCompleteMessage(payload);
+
+    if (!message || !isRenderableConversationMessage(message)) {
+      return { kind: "ignored", known: false, malformed: false, runId, type };
+    }
+
+    return {
+      kind: type,
+      known: true,
+      malformed: false,
+      runId,
+      message,
+      payload,
+    };
+  }
+
+  return {
+    kind: "workspace.error",
+    known: true,
+    malformed: false,
+    runId,
+    error: getErrorText(payload),
+    payload,
+  };
+};
 
 const makePartialAssistantMessage = ({
   messageId,
@@ -720,15 +913,10 @@ const upsertMessageById = (
 
 const applyCreatedMessage = (
   currentMessages: WorkspaceRunMessageListResponse,
+  message: WorkspaceRunMessageRead,
   payload: Record<string, unknown>,
   runId?: string,
 ) => {
-  const message = getCompleteMessage(payload);
-
-  if (!message || !isRenderableConversationMessage(message)) {
-    return currentMessages;
-  }
-
   const hasMessageWithSameId = currentMessages.items.some(
     (item) => item.id === message.id,
   );
@@ -766,20 +954,10 @@ const applyCreatedMessage = (
 const applyDeltaMessage = (
   currentMessages: WorkspaceRunMessageListResponse,
   payload: Record<string, unknown>,
+  messageId: string,
+  chunk: string,
   runId?: string,
 ) => {
-  const chunk = extractRenderableDelta(payload);
-
-  if (!chunk) {
-    return currentMessages;
-  }
-
-  const messageId = getMessageId(payload, runId);
-
-  if (!messageId) {
-    return currentMessages;
-  }
-
   const existingIndex = currentMessages.items.findIndex(
     (message) => message.id === messageId,
   );
@@ -813,34 +991,11 @@ const applyDeltaMessage = (
 
 const applyCompletedMessage = (
   currentMessages: WorkspaceRunMessageListResponse,
-  payload: Record<string, unknown>,
+  message: WorkspaceRunMessageRead,
 ) => {
-  const message = getCompleteMessage(payload);
-
-  if (!message) {
-    return currentMessages;
-  }
-
   const existingIndex = currentMessages.items.findIndex(
     (item) => item.id === message.id,
   );
-
-  if (!isRenderableConversationMessage(message)) {
-    if (
-      existingIndex !== -1 &&
-      currentMessages.items[existingIndex]?.clientOnly &&
-      currentMessages.items[existingIndex]?.streaming
-    ) {
-      return {
-        ...currentMessages,
-        items: currentMessages.items.filter(
-          (_item, index) => index !== existingIndex,
-        ),
-      };
-    }
-
-    return currentMessages;
-  }
 
   if (existingIndex === -1) {
     return {
@@ -875,39 +1030,43 @@ export const reduceWorkspaceConversationStreamEvent = (
   currentMessages: WorkspaceRunMessageListResponse | undefined,
   event: WorkspaceConversationStreamEvent,
 ): WorkspaceConversationStreamReduction => {
-  const parsed = parseEnvelope(event);
-  const envelope = parsed.envelope;
-  const payload = getPayloadRecord(envelope);
-  const type =
-    getCanonicalEventType(event.type) ??
-    getCanonicalEventType(
-      asString(envelope.event) ??
-        asString(envelope.type) ??
-        asString(envelope.eventType),
-    );
-  const runId = getRunId(payload, envelope);
-  const base = {
-    type,
-    known: !!type,
-    malformed: parsed.malformed,
-    runId,
-  };
+  const normalizedEvent = normalizeWorkspaceStreamEnvelope(event);
 
-  if (!type || parsed.malformed) {
-    return base;
-  }
+  if (normalizedEvent.kind === "ignored") {
+    const parsed = parseEnvelope(event);
+    const payload = getPayloadRecord(parsed.envelope);
 
-  if (type === "run.status.updated") {
+    if (normalizedEvent.type === "run.status.updated" && !parsed.malformed) {
+      return {
+        type: normalizedEvent.type,
+        known: true,
+        malformed: false,
+        ignored: true,
+        runId: normalizedEvent.runId,
+        status: getStatus(payload),
+      };
+    }
+
     return {
-      ...base,
-      status: getStatus(payload),
+      type: normalizedEvent.type,
+      known: normalizedEvent.known,
+      malformed: normalizedEvent.malformed,
+      ignored: true,
+      runId: normalizedEvent.runId,
     };
   }
 
-  if (type === "workspace.error" && !currentMessages) {
+  const base = {
+    type: normalizedEvent.kind,
+    known: normalizedEvent.known,
+    malformed: normalizedEvent.malformed,
+    runId: normalizedEvent.runId,
+  };
+
+  if (normalizedEvent.kind === "workspace.error" && !currentMessages) {
     return {
       ...base,
-      error: getErrorText(payload),
+      error: normalizedEvent.error,
     };
   }
 
@@ -915,30 +1074,46 @@ export const reduceWorkspaceConversationStreamEvent = (
     return base;
   }
 
-  switch (type) {
+  switch (normalizedEvent.kind) {
     case "message.created":
       return {
         ...base,
-        messages: applyCreatedMessage(currentMessages, payload, runId),
+        messages: applyCreatedMessage(
+          currentMessages,
+          normalizedEvent.message,
+          normalizedEvent.payload,
+          normalizedEvent.runId,
+        ),
       };
     case "message.delta":
       return {
         ...base,
-        messages: applyDeltaMessage(currentMessages, payload, runId),
+        messages: applyDeltaMessage(
+          currentMessages,
+          normalizedEvent.payload,
+          normalizedEvent.messageId,
+          normalizedEvent.delta,
+          normalizedEvent.runId,
+        ),
       };
     case "message.completed":
       return {
         ...base,
-        messages: applyCompletedMessage(currentMessages, payload),
+        messages: applyCompletedMessage(
+          currentMessages,
+          normalizedEvent.message,
+        ),
       };
-    case "workspace.error": {
-      const error = getErrorText(payload);
+    case "workspace.error":
       return {
         ...base,
-        error,
-        messages: applyErrorMessage(currentMessages, payload, runId),
+        error: normalizedEvent.error,
+        messages: applyErrorMessage(
+          currentMessages,
+          normalizedEvent.payload,
+          normalizedEvent.runId,
+        ),
       };
-    }
   }
 };
 
