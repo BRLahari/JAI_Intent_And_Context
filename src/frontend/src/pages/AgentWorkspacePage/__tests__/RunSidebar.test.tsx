@@ -274,6 +274,62 @@ describe("RunSidebar", () => {
     expect(screen.queryByText("Customer escalation")).not.toBeInTheDocument();
   });
 
+  it("shows a clear empty filter state without falling back to unfiltered sessions", () => {
+    render(
+      <RunSidebar
+        run={MOCK_AGENT_WORKSPACE_RUN}
+        theme={workspaceLightTheme}
+        sessionGroups={[
+          {
+            label: "TODAY",
+            sessions: [
+              {
+                id: "running-session",
+                title: "Revenue analysis",
+                agentName: "revenue_agent",
+                status: "RUNNING",
+                timeLabel: "now",
+              },
+            ],
+          },
+        ]}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("tab", { name: "Failed" }));
+
+    expect(
+      screen.getByText("No sessions match the current search or filter."),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Revenue analysis")).not.toBeInTheDocument();
+    expect(
+      screen.queryByTestId("workspace-session-item"),
+    ).not.toBeInTheDocument();
+  });
+
+  it("shows a clear empty filter state without falling back to unfiltered runs", () => {
+    render(
+      <RunSidebar
+        run={MOCK_AGENT_WORKSPACE_RUN}
+        theme={workspaceLightTheme}
+        runGroups={MOCK_RUN_GROUPS}
+      />,
+    );
+
+    fireEvent.change(
+      screen.getByRole("textbox", { name: "Search runs, agents" }),
+      { target: { value: "missing" } },
+    );
+
+    expect(
+      screen.getByText("No runs match the current search or filter."),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Q3 revenue analysis")).not.toBeInTheDocument();
+    expect(
+      screen.queryByText("Customer escalation #4821"),
+    ).not.toBeInTheDocument();
+  });
+
   it("shows Load more for paginated session groups and calls the load callback", () => {
     const onLoadMoreSessions = jest.fn();
 
@@ -761,10 +817,12 @@ describe("RunSidebar", () => {
       },
     );
 
-    expect(screen.getByText("No matching sessions")).toBeInTheDocument();
+    expect(
+      screen.getByText("No sessions match the current search or filter."),
+    ).toBeInTheDocument();
   });
 
-  it("keeps Default Session first when local failed filter excludes its pending status", () => {
+  it("hides Default Session when local failed filter excludes its pending status", () => {
     render(
       <RunSidebar
         run={MOCK_AGENT_WORKSPACE_RUN}
@@ -799,10 +857,12 @@ describe("RunSidebar", () => {
     fireEvent.click(screen.getByRole("tab", { name: "Failed" }));
 
     const sessionItems = screen.getAllByTestId("workspace-session-item");
-    expect(sessionItems).toHaveLength(2);
-    expect(sessionItems[0]).toHaveTextContent("Default Session");
-    expect(sessionItems[1]).toHaveTextContent("Failed workspace session");
-    expect(screen.queryByText("No matching sessions")).not.toBeInTheDocument();
+    expect(sessionItems).toHaveLength(1);
+    expect(sessionItems[0]).toHaveTextContent("Failed workspace session");
+    expect(screen.queryByText("Default Session")).not.toBeInTheDocument();
+    expect(
+      screen.queryByText("No sessions match the current search or filter."),
+    ).not.toBeInTheDocument();
   });
 
   it("shows no matching sessions when search does not match the Default Session", () => {
@@ -836,7 +896,9 @@ describe("RunSidebar", () => {
       },
     );
 
-    expect(screen.getByText("No matching sessions")).toBeInTheDocument();
+    expect(
+      screen.getByText("No sessions match the current search or filter."),
+    ).toBeInTheDocument();
     expect(
       screen.queryByTestId("workspace-session-item"),
     ).not.toBeInTheDocument();
