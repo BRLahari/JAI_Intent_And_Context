@@ -543,17 +543,24 @@ const mapWorkspaceTraceHandoffRows = (
 const mapWorkspaceTraceEvent = (
   event: WorkspaceTraceRawEvent,
   index: number,
-): AgentWorkspaceRun["traceEvents"][number] => ({
-  id: asString(event.id, `trace-event-${index}`),
-  timestamp: asString(event.timestamp ?? event.time, "—"),
-  laneId: asString(event.laneId ?? event.lane, "trace"),
-  level: asTraceEventLevel(event.level ?? event.severity),
-  message: asString(
-    event.message ?? event.summary ?? event.title,
-    "Untitled trace item",
-  ),
-  payload: event.payload,
-});
+): AgentWorkspaceRun["traceEvents"][number] => {
+  const label = asString(
+    event.laneId ?? event.lane ?? event.title,
+    "Raw trace event",
+  );
+
+  return {
+    id: asString(event.id, `trace-event-${index}`),
+    timestamp: asString(event.timestamp ?? event.time, "—"),
+    laneId: label,
+    level: asTraceEventLevel(event.level ?? event.severity),
+    message: asString(
+      event.message ?? event.summary ?? event.title,
+      "No event details recorded",
+    ),
+    payload: event.payload,
+  };
+};
 
 // Support both events[]/items[] and type/eventType because the API docs and
 // implementation may differ in naming while the workspace endpoint stabilizes.
@@ -599,7 +606,6 @@ const mapTraceEventToTimelineItem = (
 });
 
 const normalizeTraceInspector = ({
-  aggregateTraceEvents = [],
   detail,
   fallbackLatencySamples,
   fallbackMetrics,
@@ -608,7 +614,6 @@ const normalizeTraceInspector = ({
 }: {
   summary?: Partial<WorkspaceTraceSummaryResponse> | null;
   detail?: Partial<WorkspaceTraceResponse> | null;
-  aggregateTraceEvents?: NormalizedTraceRawEvent[];
   fallbackTrace: AgentWorkspaceRun["trace"];
   fallbackLatencySamples: AgentWorkspaceRun["latencySamples"];
   fallbackMetrics: AgentWorkspaceRun["metrics"];
@@ -629,19 +634,9 @@ const normalizeTraceInspector = ({
     mapWorkspaceTraceSummaryTimelineItem,
   );
   const detailRawEvents = (detail?.rawEvents ?? []).map(mapWorkspaceTraceEvent);
-  const aggregateRawEvents = aggregateTraceEvents.map((event, index) => ({
-    ...event,
-    id: asString(event.id, `trace-aggregate-${index}`),
-    timestamp: asString(event.timestamp, "—"),
-    laneId: asString(event.laneId, "trace"),
-    level: asTraceEventLevel(event.level),
-    message: asString(event.message, "Untitled trace item"),
-  }));
   const timeline = summaryTimeline.length
     ? summaryTimeline
-    : detailRawEvents.length
-      ? detailRawEvents.map(mapTraceEventToTimelineItem)
-      : aggregateRawEvents.map(mapTraceEventToTimelineItem);
+    : detailRawEvents.map(mapTraceEventToTimelineItem);
   const retryGroups = mapWorkspaceTraceRetryGroups(detail?.retryGroups ?? []);
   const detailLanes = (detail?.lanes ?? []).map((lane, index) => ({
     id: asString(lane.id, `trace-lane-${index}`),
@@ -660,9 +655,7 @@ const normalizeTraceInspector = ({
   const sectionRetryGroups = detail
     ? retryGroups
     : (fallbackTrace.retryGroups ?? []);
-  const traceEvents = detailRawEvents.length
-    ? detailRawEvents
-    : aggregateRawEvents;
+  const traceEvents = detailRawEvents;
   const normalizedSummary = {
     timeline,
     handoffRows: mapWorkspaceTraceHandoffRows(summary?.handoff),
@@ -2352,9 +2345,6 @@ export default function AgentWorkspacePage() {
   const normalizedTraceInspector = normalizeTraceInspector({
     summary: inspectorTraceSummaryData,
     detail: inspectorTraceDetailData,
-    aggregateTraceEvents: selectedWorkspaceRun?.traceEvents.length
-      ? selectedWorkspaceRun.traceEvents
-      : workspaceRunForChrome.traceEvents,
     fallbackTrace: selectedWorkspaceRun?.trace ?? workspaceRunForChrome.trace,
     fallbackLatencySamples:
       selectedWorkspaceRun?.latencySamples ??
