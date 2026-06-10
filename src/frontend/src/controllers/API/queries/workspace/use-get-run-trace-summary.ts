@@ -15,9 +15,9 @@ export interface WorkspaceTraceSummaryTimelineItem {
 }
 
 export interface WorkspaceTraceSummaryResponse {
-  timeline: WorkspaceTraceSummaryTimelineItem[];
-  handoff: Record<string, unknown>;
-  replayAvailable: boolean;
+  timeline?: WorkspaceTraceSummaryTimelineItem[];
+  handoff?: Record<string, unknown>;
+  replayAvailable?: boolean;
 }
 
 interface WorkspaceRunTraceSummaryParams {

@@ -49,7 +49,7 @@ export interface WorkspaceTraceResponse {
   lanes: WorkspaceTraceLane[];
   segments: WorkspaceTraceSegment[];
   rawEvents: WorkspaceTraceRawEvent[];
-  retryGroups: WorkspaceTraceRetryGroup[];
+  retryGroups?: WorkspaceTraceRetryGroup[];
 }
 
 interface WorkspaceRunTraceParams {
