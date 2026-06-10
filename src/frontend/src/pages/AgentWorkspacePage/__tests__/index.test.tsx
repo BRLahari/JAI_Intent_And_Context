@@ -5813,16 +5813,21 @@ describe("AgentWorkspacePage", () => {
     }
   });
 
-  it("opening run menu focuses title input", async () => {
+  it("opening run menu focuses and selects the full title input", async () => {
     render(<AgentWorkspacePage />);
 
     await bindDefaultSessionToWorkspaceRun();
     fireEvent.click(screen.getByRole("button", { name: "Open run menu" }));
 
-    const titleInput = screen.getByTestId("workspace-run-menu-title-input");
+    const titleInput = screen.getByTestId(
+      "workspace-run-menu-title-input",
+    ) as HTMLInputElement;
     expect(titleInput).toHaveAttribute("id", "workspace-run-menu-title-input");
+    expect(titleInput).toHaveValue("API workspace run detail");
     await waitFor(() => {
       expect(titleInput).toHaveFocus();
+      expect(titleInput.selectionStart).toBe(0);
+      expect(titleInput.selectionEnd).toBe("API workspace run detail".length);
     });
   });
 
@@ -5933,6 +5938,35 @@ describe("AgentWorkspacePage", () => {
     );
   });
 
+  it("saves the exact trimmed run menu title without falling back to the old title", async () => {
+    mockPatchWorkspaceRun.mockReset();
+    mockPatchWorkspaceRun.mockResolvedValue(
+      buildWorkspaceRunDetail({
+        id: "run-created-1",
+        title: "codex-browser-regression-renamed-run-menu",
+      }),
+    );
+
+    render(<AgentWorkspacePage />);
+
+    await bindDefaultSessionToWorkspaceRun();
+    fireEvent.click(screen.getByRole("button", { name: "Open run menu" }));
+    fireEvent.change(screen.getByTestId("workspace-run-menu-title-input"), {
+      target: { value: "codex-browser-regression-renamed-run-menu" },
+    });
+    fireEvent.click(screen.getByTestId("workspace-run-menu-save"));
+
+    await waitFor(() => {
+      expect(mockPatchWorkspaceRun).toHaveBeenCalledTimes(1);
+    });
+    expect(mockPatchWorkspaceRun.mock.calls[0][0]).toEqual({
+      runId: "run-created-1",
+      title: "codex-browser-regression-renamed-run-menu",
+      pinned: false,
+      scopeLocked: false,
+    });
+  });
+
   it("updates title from the run menu and refreshes detail/sidebar/topbar UI", async () => {
     mockPatchWorkspaceRun.mockReset();
     mockPatchWorkspaceRun.mockResolvedValueOnce({
@@ -5985,10 +6019,14 @@ describe("AgentWorkspacePage", () => {
     );
     expect(mockRefetchWorkspaceRunDetail).toHaveBeenCalled();
     expect(mockGetSharedWorkspaceSessions).toHaveBeenCalled();
-    expect(await findSessionButton("Renamed workspace run")).toHaveAttribute(
+    const refreshedSelectedRun = await findSessionButton(
+      "Renamed workspace run",
+    );
+    expect(refreshedSelectedRun).toHaveAttribute(
       "data-run-id",
       "run-created-1",
     );
+    expect(refreshedSelectedRun).toHaveAttribute("aria-current", "true");
     expect(screen.getAllByText("Renamed workspace run").length).toBeGreaterThan(
       1,
     );

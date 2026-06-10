@@ -1393,6 +1393,7 @@ export default function AgentWorkspacePage() {
   const [selectedRunId, setSelectedRunId] = useState<string>();
   const [isRunMenuOpen, setIsRunMenuOpen] = useState(false);
   const [draftTitle, setDraftTitle] = useState("");
+  const runMenuTitleInputRef = useRef<HTMLInputElement | null>(null);
   const [draftPinned, setDraftPinned] = useState(false);
   const [draftScopeLocked, setDraftScopeLocked] = useState(false);
   const [runActionError, setRunActionError] = useState<RunActionError | null>(
@@ -3773,6 +3774,25 @@ export default function AgentWorkspacePage() {
     }
   }, [exportWorkspaceRunMemory, selectedRunId, selectedSession?.isLocalShell]);
 
+  useEffect(() => {
+    if (!isRunMenuOpen) {
+      return;
+    }
+
+    const animationFrameId = requestAnimationFrame(() => {
+      const titleInput = runMenuTitleInputRef.current;
+
+      if (!titleInput) {
+        return;
+      }
+
+      titleInput.focus();
+      titleInput.select();
+    });
+
+    return () => cancelAnimationFrame(animationFrameId);
+  }, [isRunMenuOpen]);
+
   const handleOpenRunMenu = useCallback(() => {
     if (!selectedRunId || !selectedWorkspaceRun) {
       return;
@@ -3978,7 +3998,7 @@ export default function AgentWorkspacePage() {
 
   const handleSaveRunMenu = useCallback(async () => {
     const didUpdate = await patchSelectedRun({
-      title: draftTitle,
+      title: draftTitle.trim(),
       pinned: draftPinned,
       scopeLocked: draftScopeLocked,
       action: "save",
@@ -4711,7 +4731,7 @@ export default function AgentWorkspacePage() {
               <input
                 id="workspace-run-menu-title-input"
                 data-testid="workspace-run-menu-title-input"
-                autoFocus
+                ref={runMenuTitleInputRef}
                 className="min-w-0 flex-1 rounded-md border px-3 py-2 text-sm outline-none"
                 style={{
                   backgroundColor: theme.pageBg,
