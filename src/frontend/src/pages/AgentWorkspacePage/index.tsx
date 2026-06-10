@@ -59,10 +59,10 @@ import { useUtilityStore } from "@/stores/utilityStore";
 import { getInputsAndOutputs } from "@/utils/storeUtils";
 import { type CookieOptions, getCookie, setCookie } from "@/utils/utils";
 import { ResizeHandle } from "./components/ResizeHandle";
+import type { WorkspaceRunExportFormat } from "./components/RunHeader";
 import { RunInspectorPanel } from "./components/RunInspectorPanel";
 import { RunMainPanel } from "./components/RunMainPanel";
 import { RunSidebar } from "./components/RunSidebar";
-import type { WorkspaceRunExportFormat } from "./components/RunHeader";
 import type { WorkspacePromptSubmitPayload } from "./components/WorkspacePromptInput";
 import { WorkspaceTopBar } from "./components/WorkspaceTopBar";
 import {
@@ -395,19 +395,61 @@ const orderWorkspaceSessionsWithDefaultFirst = (
 const buildInitialWorkspaceSessions = (
   persistedSharedSessions: WorkspaceSidebarSessionItem[],
   agentName: string,
+  { includeDefaultSession = true }: { includeDefaultSession?: boolean } = {},
 ): WorkspaceSidebarSessionItem[] => {
   if (persistedSharedSessions.length === 0) {
-    return [createDefaultSession(agentName)];
+    return includeDefaultSession ? [createDefaultSession(agentName)] : [];
   }
 
   const hasBackendDefaultSession = persistedSharedSessions.some(
     (session) => session.isDefault,
   );
-  const sessions = hasBackendDefaultSession
-    ? persistedSharedSessions
-    : [createDefaultSession(agentName), ...persistedSharedSessions];
+  const sessions =
+    includeDefaultSession && !hasBackendDefaultSession
+      ? [createDefaultSession(agentName), ...persistedSharedSessions]
+      : persistedSharedSessions;
 
   return orderWorkspaceSessionsWithDefaultFirst(sessions);
+};
+
+const shouldIncludeWorkspaceSessionByFilter = (
+  status: WorkspaceSidebarSessionItem["status"],
+  filter: RunFilter,
+) => {
+  switch (filter) {
+    case "active":
+      return status === "RUNNING";
+    case "pending":
+      return status === "PENDING" || status === "BLOCKED";
+    case "failed":
+      return status === "FAILED";
+    case "all":
+    default:
+      return true;
+  }
+};
+
+const applyWorkspaceSessionSearchAndFilter = (
+  sessions: WorkspaceSidebarSessionItem[],
+  searchQuery: string,
+  filter: RunFilter,
+): WorkspaceSidebarSessionItem[] => {
+  const normalizedQuery = searchQuery.trim().toLowerCase();
+  const hasQuery = normalizedQuery.length > 0;
+
+  return orderWorkspaceSessionsWithDefaultFirst(
+    sessions.filter((session) => {
+      const queryMatch =
+        !hasQuery ||
+        session.title.toLowerCase().includes(normalizedQuery) ||
+        session.agentName.toLowerCase().includes(normalizedQuery);
+
+      return (
+        queryMatch &&
+        shouldIncludeWorkspaceSessionByFilter(session.status, filter)
+      );
+    }),
+  );
 };
 
 const reconcileWorkspaceSessionsWithSharedSessions = (
@@ -415,6 +457,13 @@ const reconcileWorkspaceSessionsWithSharedSessions = (
   persistedSharedSessions: WorkspaceSidebarSessionItem[],
   agentName: string,
   pendingPromotionSessionIds: Set<string>,
+  {
+    includeDefaultSession = true,
+    selectedSessionIdToPreserve,
+  }: {
+    includeDefaultSession?: boolean;
+    selectedSessionIdToPreserve?: string;
+  } = {},
 ): WorkspaceSidebarSessionItem[] => {
   const persistedSessionIds = new Set(
     persistedSharedSessions.map((session) => session.id),
@@ -422,13 +471,18 @@ const reconcileWorkspaceSessionsWithSharedSessions = (
   const sourceOfTruthSessions = buildInitialWorkspaceSessions(
     persistedSharedSessions,
     agentName,
+    { includeDefaultSession },
   );
   const sourceOfTruthSessionIds = new Set(
     sourceOfTruthSessions.map((session) => session.id),
   );
   const preservedLocalShells = currentSessions.filter(
     (session) =>
-      (session.isLocalShell || pendingPromotionSessionIds.has(session.id)) &&
+      (includeDefaultSession || !isDefaultWorkspaceSession(session)) &&
+      (session.isLocalShell ||
+        pendingPromotionSessionIds.has(session.id) ||
+        (includeDefaultSession &&
+          session.id === selectedSessionIdToPreserve)) &&
       !persistedSessionIds.has(session.id) &&
       !sourceOfTruthSessionIds.has(session.id),
   );
@@ -1306,6 +1360,11 @@ export default function AgentWorkspacePage() {
       }),
     [mappedStatusFilter, sharedSessionsSearchQuery, sharedSessionsSourceFlowId],
   );
+  const hasActiveSharedSessionSearchOrFilter =
+    sidebarSearchQuery.trim().length > 0 || sidebarFilter !== "all";
+  const hasActiveSharedSessionSearchOrFilterRef = useRef(false);
+  hasActiveSharedSessionSearchOrFilterRef.current =
+    hasActiveSharedSessionSearchOrFilter;
   const limit = SHARED_WORKSPACE_SESSIONS_LIMIT;
   const {
     refetch: getSharedWorkspaceSessions,
@@ -1382,9 +1441,6 @@ export default function AgentWorkspacePage() {
   const [resolvingApprovalAction, setResolvingApprovalAction] =
     useState<ApprovalAction | null>(null);
   const workspaceRunsByIdRef = useRef(workspaceRunsById);
-  const [workspaceSessionGroups, setWorkspaceSessionGroups] = useState<
-    WorkspaceSessionGroup[]
-  >([]);
   const { value: sidebarWidth, setValue: setSidebarWidth } = useResizablePanel({
     defaultValue: DEFAULT_SIDEBAR_WIDTH,
     min: MIN_SIDEBAR_WIDTH,
@@ -1687,13 +1743,22 @@ export default function AgentWorkspacePage() {
   );
 
   const reconcilePersistedSharedSessions = useCallback(
-    (persistedSharedSessions: WorkspaceSidebarSessionItem[]) => {
+    (
+      persistedSharedSessions: WorkspaceSidebarSessionItem[],
+      {
+        includeDefaultSession = !hasActiveSharedSessionSearchOrFilterRef.current,
+      }: { includeDefaultSession?: boolean } = {},
+    ) => {
       setWorkspaceSessions((currentSessions) => {
         const reconciledSessions = reconcileWorkspaceSessionsWithSharedSessions(
           currentSessions,
           persistedSharedSessions,
           workspaceAgentNameRef.current,
           pendingPromotionSessionIdsRef.current,
+          {
+            includeDefaultSession,
+            selectedSessionIdToPreserve: selectedSessionIdRef.current,
+          },
         );
         const selectedId = selectedSessionIdRef.current;
 
@@ -1754,7 +1819,9 @@ export default function AgentWorkspacePage() {
     setPersistedWorkspaceSessions([]);
     setNextCursor(null);
     setIsLoadingMoreSessions(false);
-    reconcilePersistedSharedSessions([]);
+    reconcilePersistedSharedSessions([], {
+      includeDefaultSession: !hasActiveSharedSessionSearchOrFilter,
+    });
   }, [activeSharedSessionsQueryKey, reconcilePersistedSharedSessions]);
 
   const refreshSharedWorkspaceSessionsFromStream = useCallback(() => {
@@ -2130,10 +2197,6 @@ export default function AgentWorkspacePage() {
   }, [workspaceRunsById]);
 
   useEffect(() => {
-    setWorkspaceSessionGroups(buildWorkspaceSessionGroups(workspaceSessions));
-  }, [workspaceSessions]);
-
-  useEffect(() => {
     if (!workspaceRunDetail || isUpdatingRunRef.current) return;
 
     const mappedRun = mapWorkspaceRunDetail(
@@ -2321,9 +2384,9 @@ export default function AgentWorkspacePage() {
       consoleGuardrailsSummary.status === "failed";
     const hasConsoleGuardrailsData = Boolean(
       consoleWorkspaceRunGuardrails &&
-      (hasMeaningfulConsoleGuardrailsSummary ||
-        consoleGuardrailChecks.length > 0 ||
-        consoleGuardrailEvents.length > 0),
+        (hasMeaningfulConsoleGuardrailsSummary ||
+          consoleGuardrailChecks.length > 0 ||
+          consoleGuardrailEvents.length > 0),
     );
 
     // Keep center main-tab data separate from the bottom debug drawer display model.
@@ -4223,12 +4286,37 @@ export default function AgentWorkspacePage() {
     setActiveTab(tab);
     setIsInspectorDrawerOpen(true);
   }, []);
-  const hasActiveSharedSessionSearchOrFilter =
-    debouncedSidebarSearchQuery.trim().length > 0 || sidebarFilter !== "all";
-  const hasVisibleSharedSessionSearchResult = persistedWorkspaceSessions.some(
+  const sidebarWorkspaceSessions = useMemo(
+    () =>
+      sharedPersistenceMode === "available"
+        ? applyWorkspaceSessionSearchAndFilter(
+            workspaceSessions,
+            sidebarSearchQuery,
+            sidebarFilter,
+          )
+        : workspaceSessions,
+    [
+      sharedPersistenceMode,
+      sidebarFilter,
+      sidebarSearchQuery,
+      workspaceSessions,
+    ],
+  );
+  const workspaceSessionGroups = useMemo(
+    () => buildWorkspaceSessionGroups(sidebarWorkspaceSessions),
+    [sidebarWorkspaceSessions],
+  );
+  const isSidebarSessionsLoading =
+    sharedPersistenceMode === "unknown" ||
+    isFetchingSharedWorkspaceSessions ||
+    isRefreshingSharedWorkspaceSessionsForQuery;
+  const renderedWorkspaceSessionGroups = isSidebarSessionsLoading
+    ? []
+    : workspaceSessionGroups;
+  const hasVisibleSharedSessionSearchResult = sidebarWorkspaceSessions.some(
     (session) => !isDefaultWorkspaceSession(session),
   );
-  const hasVisibleLocalSearchShell = workspaceSessions.some(
+  const hasVisibleLocalSearchShell = sidebarWorkspaceSessions.some(
     (session) =>
       session.isLocalShell === true && !isDefaultWorkspaceSession(session),
   );
@@ -4268,12 +4356,8 @@ export default function AgentWorkspacePage() {
             run={workspaceRunForChrome}
             theme={theme}
             width={sidebarWidth}
-            sessionGroups={workspaceSessionGroups}
-            isLoadingSessions={
-              sharedPersistenceMode === "unknown" ||
-              isFetchingSharedWorkspaceSessions ||
-              isRefreshingSharedWorkspaceSessionsForQuery
-            }
+            sessionGroups={renderedWorkspaceSessionGroups}
+            isLoadingSessions={isSidebarSessionsLoading}
             sessionsError={sharedSessionsErrorMessage}
             onRetrySessions={() => void getSharedWorkspaceSessions()}
             isLocalOnly={sharedPersistenceMode === "unavailable"}
@@ -4498,12 +4582,8 @@ export default function AgentWorkspacePage() {
               run={workspaceRunForChrome}
               theme={theme}
               width={Math.min(sidebarWidth, 360)}
-              sessionGroups={workspaceSessionGroups}
-              isLoadingSessions={
-                sharedPersistenceMode === "unknown" ||
-                isFetchingSharedWorkspaceSessions ||
-                isRefreshingSharedWorkspaceSessionsForQuery
-              }
+              sessionGroups={renderedWorkspaceSessionGroups}
+              isLoadingSessions={isSidebarSessionsLoading}
               sessionsError={sharedSessionsErrorMessage}
               onRetrySessions={() => void getSharedWorkspaceSessions()}
               isLocalOnly={sharedPersistenceMode === "unavailable"}

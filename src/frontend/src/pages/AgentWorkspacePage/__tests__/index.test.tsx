@@ -6623,10 +6623,49 @@ describe("AgentWorkspacePage", () => {
       ),
     ).toBeInTheDocument();
     expect(querySessionButton("Persisted session one")).toBeUndefined();
-    expect(getSessionButton("Default Session")).toBeInTheDocument();
+    expect(querySessionButton("Default Session")).toBeUndefined();
     await waitFor(() => {
       expect(mockUseGetSharedWorkspaceSessions).toHaveBeenCalledWith(
         expect.objectContaining({ q: "no matches", cursor: undefined }),
+        { enabled: false, retry: false },
+      );
+    });
+  });
+
+  it("does not render stale or default sessions when a shared status filter returns no matches", async () => {
+    mockGetSharedWorkspaceSessions.mockResolvedValue(
+      buildSharedSessionsResponse([
+        buildSharedSession("persisted-running", "Running persisted session", {
+          status: "RUNNING",
+        }),
+      ]),
+    );
+
+    render(<AgentWorkspacePage />);
+
+    await findSessionButton("Running persisted session");
+
+    mockGetSharedWorkspaceSessions.mockClear();
+    mockUseGetSharedWorkspaceSessions.mockClear();
+    mockGetSharedWorkspaceSessions.mockResolvedValueOnce(
+      buildSharedSessionsResponse([]),
+    );
+
+    fireEvent.click(screen.getByRole("tab", { name: "Failed" }));
+
+    expect(
+      await screen.findByText(
+        "No sessions match the current search or filter.",
+      ),
+    ).toBeInTheDocument();
+    expect(querySessionButton("Running persisted session")).toBeUndefined();
+    expect(querySessionButton("Default Session")).toBeUndefined();
+    expect(
+      screen.queryByTestId("workspace-session-item"),
+    ).not.toBeInTheDocument();
+    await waitFor(() => {
+      expect(mockUseGetSharedWorkspaceSessions).toHaveBeenCalledWith(
+        expect.objectContaining({ status: ["FAILED"], cursor: undefined }),
         { enabled: false, retry: false },
       );
     });
@@ -6786,7 +6825,7 @@ describe("AgentWorkspacePage", () => {
     });
   });
 
-  it("refreshes shared persistence search and filters without hiding the local Default Session", async () => {
+  it("refreshes shared persistence search and filters without injecting local Default Session into no-match results", async () => {
     const sourceFlowId = "8358e20e-55dc-49f7-bd30-cb69ad601cce";
     mockRouteParams = { id: sourceFlowId };
     mockGetFlow.mockImplementation(({ id }: { id: string }) =>
@@ -6872,18 +6911,16 @@ describe("AgentWorkspacePage", () => {
     for (const title of persistedTitles) {
       expect(querySessionButton(title)).toBeUndefined();
     }
-    const defaultSession = getSessionButton("Default Session");
-    expect(defaultSession).toBeInTheDocument();
-    expect(defaultSession).not.toHaveAttribute("data-run-id");
-    expect(screen.getAllByTestId("workspace-session-item")[0]).toBe(
-      defaultSession,
-    );
+    expect(querySessionButton("Default Session")).toBeUndefined();
+    expect(
+      screen.queryByTestId("workspace-session-item"),
+    ).not.toBeInTheDocument();
     expect(
       screen.queryByRole("button", { name: "Rename session Default Session" }),
     ).not.toBeInTheDocument();
     expect(
-      screen.getByRole("button", { name: "Delete session Default Session" }),
-    ).toBeInTheDocument();
+      screen.queryByRole("button", { name: "Delete session Default Session" }),
+    ).not.toBeInTheDocument();
     await waitFor(() => {
       expect(mockUseGetSharedWorkspaceSessions).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -6912,7 +6949,13 @@ describe("AgentWorkspacePage", () => {
 
     fireEvent.click(screen.getByRole("tab", { name: "Failed" }));
 
-    await findSessionButton("Failed persisted session");
+    expect(
+      await screen.findByText(
+        "No sessions match the current search or filter.",
+      ),
+    ).toBeInTheDocument();
+    expect(querySessionButton("Failed persisted session")).toBeUndefined();
+    expect(querySessionButton("Default Session")).toBeUndefined();
     expect(querySessionButton("Running persisted session")).toBeUndefined();
     expect(querySessionButton("Pending persisted session")).toBeUndefined();
     expect(querySessionButton("Blocked persisted session")).toBeUndefined();
@@ -6935,7 +6978,20 @@ describe("AgentWorkspacePage", () => {
       buildSharedSessionsResponse(persistedSessions),
     );
 
+    fireEvent.change(
+      screen.getByRole("textbox", { name: "Search runs, agents" }),
+      { target: { value: "" } },
+    );
     fireEvent.click(screen.getByRole("tab", { name: "All" }));
+
+    jest.useFakeTimers();
+    try {
+      await act(async () => {
+        jest.advanceTimersByTime(250);
+      });
+    } finally {
+      jest.useRealTimers();
+    }
 
     await findSessionButton("Completed persisted session");
     for (const title of persistedTitles) {
@@ -7010,7 +7066,7 @@ describe("AgentWorkspacePage", () => {
     fireEvent.click(screen.getByRole("tab", { name: "Failed" }));
 
     await findSessionButton("Failed persisted session");
-    expect(getSessionButton("New run")).toBeInTheDocument();
+    expect(querySessionButton("New run")).toBeUndefined();
     expect(querySessionButton("Running persisted session")).toBeUndefined();
     expect(querySessionButton("Completed persisted session")).toBeUndefined();
     await waitFor(() => {
@@ -7679,9 +7735,11 @@ describe("AgentWorkspacePage", () => {
       );
     });
     expect(selectedLocalSession).toHaveAttribute("aria-current", "true");
-    expect(
-      screen.queryByTestId("empty-workspace-session"),
-    ).not.toBeInTheDocument();
+    await waitFor(() => {
+      expect(
+        screen.queryByTestId("empty-workspace-session"),
+      ).not.toBeInTheDocument();
+    });
     expect(mockUsePostCreateOwnerPrivateWorkspaceRun).not.toHaveBeenCalled();
     expect(mockCreateOwnerPrivateWorkspaceRun).not.toHaveBeenCalled();
   });

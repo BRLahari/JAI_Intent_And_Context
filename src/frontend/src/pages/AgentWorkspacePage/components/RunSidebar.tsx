@@ -70,6 +70,20 @@ const shouldIncludeByFilter = (status: RunStatus, filter: RunFilter) => {
   return status === "FAILED";
 };
 
+const orderSessionsWithDefaultFirst = (
+  sessions: WorkspaceSidebarSessionItem[],
+) => {
+  const defaultSession = sessions.find((session) => session.isDefault);
+  if (!defaultSession) {
+    return sessions;
+  }
+
+  return [
+    defaultSession,
+    ...sessions.filter((session) => session.id !== defaultSession.id),
+  ];
+};
+
 const DEFAULT_SELECTED_ID = "q3-revenue-analysis";
 
 const isMacLikePlatform = () =>
@@ -157,7 +171,10 @@ export function RunSidebar({
           return filterMatch && queryMatch;
         });
 
-        return { ...group, sessions };
+        return {
+          ...group,
+          sessions: orderSessionsWithDefaultFirst(sessions),
+        };
       })
       .filter((group) => group.sessions.length > 0);
   }, [activeFilter, query, sessionGroups, useExternalSessionFiltering]);
@@ -180,8 +197,8 @@ export function RunSidebar({
   const showNoMatchingSessions =
     !isLoadingSessions &&
     !sessionsError &&
-    hasActiveSessionSearchOrFilter &&
-    (filteredSessionCount === 0 || forceNoMatchingSessions);
+    filteredSessionCount === 0 &&
+    (hasActiveSessionSearchOrFilter || forceNoMatchingSessions);
 
   useEffect(() => {
     if (
