@@ -76,8 +76,8 @@ import { useGetWorkspaceRunTraceSummary } from "../use-get-run-trace-summary";
 import { useGetSharedWorkspaceSessions } from "../use-get-shared-sessions";
 import { usePatchRenameSharedWorkspaceSession } from "../use-patch-rename-shared-session";
 import { usePatchWorkspaceRun } from "../use-patch-run";
-import { usePostWorkspaceApprovalResolve } from "../use-post-approval-resolve";
 import type { WorkspaceApprovalRequestRead } from "../use-post-approval-resolve";
+import { usePostWorkspaceApprovalResolve } from "../use-post-approval-resolve";
 import { usePostCreateSharedWorkspaceRun } from "../use-post-create-shared-run";
 import { usePostWorkspaceRunAttachment } from "../use-post-run-attachment";
 import { usePostWorkspaceRunBranch } from "../use-post-run-branch";
@@ -1086,14 +1086,14 @@ describe("shared workspace hooks", () => {
       title: "Renamed run",
       scopeLocked: true,
       pinned: true,
-      metadata: { priority: "high" },
+      metadata: { scopeLocked: true, pinned: true },
     });
 
     expect(mockApiPatch).toHaveBeenCalledWith("/api/v1/workspace/runs/run-1", {
       title: "Renamed run",
       scopeLocked: true,
       pinned: true,
-      metadata: { priority: "high" },
+      metadata: { scopeLocked: true, pinned: true },
     });
     expect(mockApiPatch.mock.calls[0][1]).not.toHaveProperty("runId");
     expect(mockApiPatch.mock.calls[0][1]).not.toHaveProperty("selectedAgent");
