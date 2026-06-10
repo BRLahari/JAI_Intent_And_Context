@@ -26,10 +26,10 @@ export const usePostCreateSharedWorkspaceRun: useMutationFunctionType<
   const postCreateSharedRunFn = async (
     payload: SharedWorkspaceCreateRunRequest,
   ): Promise<WorkspaceCreateRunResponse> => {
-    const { sourceFlowId, signal, ...requestPayload } = payload;
+    const { sourceFlowId, signal, sessionId, title } = payload;
     const response = await api.post<WorkspaceCreateRunResponse>(
       `${getURL("WORKSPACE")}/shared/flows/${sourceFlowId}/runs`,
-      requestPayload,
+      { sessionId, title },
       { signal },
     );
     return response.data;
