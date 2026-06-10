@@ -1861,6 +1861,69 @@ async def test_update_title_succeeds_for_owned_run(db: AsyncSession, user: User,
 
 
 @pytest.mark.asyncio
+async def test_update_run_succeeds_for_current_user_shared_virtual_namespace(
+    db: AsyncSession, user: User, public_flow: Flow
+) -> None:
+    virtual_flow_id = compute_virtual_flow_id(user.id, public_flow.id)
+    run = await _create_run(
+        db,
+        flow_id=virtual_flow_id,
+        created_by=user.id,
+        title="Old shared title",
+        metadata_json={"sourceFlowId": str(public_flow.id)},
+    )
+
+    response = await WorkspaceRunService.update_run(db, user, run.id, WorkspaceRunUpdate(title="New shared title"))
+
+    await db.refresh(run)
+    assert response.id == run.id
+    assert response.title == "New shared title"
+    assert run.flow_id == virtual_flow_id
+    assert run.created_by == user.id
+    assert run.metadata_json == {"sourceFlowId": str(public_flow.id)}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "metadata_json",
+    [
+        {},
+        {"source_flow_id": "not-a-uuid"},
+        {"source_flow_id": str(uuid4())},
+        {"source_flow_id": str(uuid4()), "sourceFlowId": str(uuid4())},
+    ],
+)
+async def test_update_run_rejects_malformed_shared_metadata_with_404(
+    db: AsyncSession, user: User, public_flow: Flow, metadata_json: dict[str, str]
+) -> None:
+    run = await _create_run(
+        db,
+        flow_id=compute_virtual_flow_id(user.id, public_flow.id),
+        created_by=user.id,
+        title="Malformed shared run",
+        metadata_json=metadata_json,
+    )
+
+    await _assert_not_found(WorkspaceRunService.update_run(db, user, run.id, WorkspaceRunUpdate(title="No leak")))
+
+
+@pytest.mark.asyncio
+async def test_update_run_rejects_shared_virtual_namespace_mismatch_with_404(
+    db: AsyncSession, user: User, foreign_user: User, public_flow: Flow
+) -> None:
+    wrong_virtual_flow_id = compute_virtual_flow_id(foreign_user.id, public_flow.id)
+    run = await _create_run(
+        db,
+        flow_id=wrong_virtual_flow_id,
+        created_by=user.id,
+        title="Wrong virtual namespace",
+        metadata_json={"source_flow_id": str(public_flow.id)},
+    )
+
+    await _assert_not_found(WorkspaceRunService.update_run(db, user, run.id, WorkspaceRunUpdate(title="No leak")))
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     "initial_status", [WorkspaceRunStatus.PENDING, WorkspaceRunStatus.RUNNING, WorkspaceRunStatus.BLOCKED]
 )
