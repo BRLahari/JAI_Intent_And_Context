@@ -578,21 +578,21 @@ class WorkspaceRunService:
 
     @staticmethod
     async def _verify_shared_run_access(session: AsyncSession, current_user: User, run_id: UUID) -> WorkspaceRun:
-        """Return a shared-workspace run only when it belongs to the current user namespace."""
-        run = (
-            await session.exec(
-                select(WorkspaceRun).where(WorkspaceRun.id == run_id).where(WorkspaceRun.created_by == current_user.id)
-            )
-        ).first()
+        """Return a shared-workspace run only when it belongs to the current user namespace.
+
+        Shared workspace runs are persisted under a server-derived virtual flow
+        ID. Authorization must derive that namespace from the authenticated user
+        and the server-written source-flow metadata instead of accepting any
+        client-provided flow, tenant, or virtual namespace identifiers.
+        """
+        run = (await session.exec(select(WorkspaceRun).where(WorkspaceRun.id == run_id))).first()
         if run is None:
             raise _run_not_found()
 
-        source_flow_id = WorkspaceRunService._metadata_uuid(run.metadata_json, "source_flow_id", "sourceFlowId")
-        if source_flow_id is None:
-            raise _run_not_found()
+        source_flow_id = WorkspaceRunService._shared_source_flow_id_from_metadata(run.metadata_json)
         await WorkspaceRunService._verify_public_source_flow(session, source_flow_id)
         virtual_flow_id = WorkspaceRunService._shared_workspace_flow_id(current_user, source_flow_id)
-        if run.flow_id != virtual_flow_id:
+        if run.flow_id != virtual_flow_id or run.created_by != current_user.id:
             raise _run_not_found()
         return run
 
@@ -4124,6 +4124,39 @@ class WorkspaceRunService:
                 except ValueError:
                     return None
         return None
+
+    @staticmethod
+    def _shared_source_flow_id_from_metadata(metadata: dict[str, Any] | None) -> UUID:
+        """Return the source flow UUID only from well-formed shared-run metadata.
+
+        The service writes ``source_flow_id`` for shared workspace runs, while
+        older/front-end shapes may use ``sourceFlowId``. Treat missing, invalid,
+        or conflicting values as not found so malformed or forged shared-run
+        rows do not leak existence through PATCH/read authorization.
+        """
+        if not metadata:
+            raise _run_not_found()
+
+        parsed_source_flow_ids: list[UUID] = []
+        for key in ("source_flow_id", "sourceFlowId"):
+            if key not in metadata:
+                continue
+            value = metadata[key]
+            if isinstance(value, UUID):
+                parsed_source_flow_ids.append(value)
+                continue
+            if isinstance(value, str):
+                try:
+                    parsed_source_flow_ids.append(UUID(value))
+                except ValueError as exc:
+                    raise _run_not_found() from exc
+                continue
+            raise _run_not_found()
+
+        has_conflicting_ids = any(source_id != parsed_source_flow_ids[0] for source_id in parsed_source_flow_ids)
+        if not parsed_source_flow_ids or has_conflicting_ids:
+            raise _run_not_found()
+        return parsed_source_flow_ids[0]
 
     @staticmethod
     def _metadata_dict(metadata: dict[str, Any] | None, *keys: str) -> dict[str, Any]:
