@@ -258,6 +258,14 @@ Stream events are data-refetch signals only. Handling these flags must not reset
 | `run.status.updated` / `run.stage.updated` / `run.completed` / `run.failed` | Run detail, topbar |
 | `message.created` / `message.completed` / `message.delta` | Messages/conversation only |
 
+### Inspector API-backed rendering contract
+- Active Inspector tabs, including Overview, render only API-backed normalized data, loading, error, explicit empty state, or local-shell/no-run copy. They must not render fixed demo data, local diagnostic constants, or compatibility placeholders as active tab content.
+- Trace Inspector data comes only from the run-scoped workspace APIs `/workspace/runs/{run_id}/trace/summary` and `/workspace/runs/{run_id}/trace` (served by the frontend as `GET /api/v1/workspace/runs/{run_id}/trace/summary` and `GET /api/v1/workspace/runs/{run_id}/trace`), normalized by `AgentWorkspacePage` before rendering.
+- Trace timeline priority is `summary.timeline` first, then `detail.rawEvents` as a fallback, then the Trace empty state when neither source has displayable rows.
+- Missing Trace handoff data and missing or empty `retryGroups` render their explicit empty states instead of static placeholders.
+- Overview must not render fixed demo cards such as Snowflake or any other canned integration card unless that card is returned by the API and included in the page-owned normalized Overview data.
+- Local-shell non-Overview tabs must not issue run-scoped API calls; they render local-shell/no-run copy until the shell is promoted to a persisted run with a `runId`.
+
 ### Step 1 inspector normalized state contract
 - `AgentWorkspacePage` owns all run-scoped inspector queries and normalizers.
 - Active Guardrails, Evidence, Trace, Memory, and Ops sections must render only normalized server data, loading/error/empty states, or local-shell/no-run copy.
