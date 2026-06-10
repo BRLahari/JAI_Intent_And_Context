@@ -29,12 +29,14 @@ associate the visitor with a real authenticated identity.
   `TODAY`.
 - **First prompt promotes only when shared persistence is available.** When the
   authenticated shared session list succeeds, the first prompt from a local shell
-  promotes that shell through the shared workspace run creation path. The
-  backend run id is bound to the existing local shell; the stable sidebar
-  `sessionId` is preserved. The shell's `runId` is optional and absent until
-  first prompt promotion succeeds; promotion changes `isLocalShell` from `true`
-  to `false` and attaches the returned `runId` and status for subsequent
-  session operations.
+  promotes that shell through the shared workspace run creation path. Shared run
+  creation receives only `sourceFlowId`, `sessionId`, and `title`; it must not
+  receive the prompt text, files, evidence scope, or agent name. The backend run
+  id is bound to the existing local shell; the stable sidebar `sessionId` is
+  preserved. The shell's `runId` is optional and absent until first prompt
+  promotion succeeds; promotion changes `isLocalShell` from `true` to `false`
+  and attaches the returned `runId` and status for subsequent session
+  operations.
 - **Authenticated sessions persist through shared workspace APIs.** Persisted
   session lists and session details come from the shared workspace session APIs
   when the backend can resolve a real authenticated user identity. Sidebar
@@ -75,9 +77,16 @@ associate the visitor with a real authenticated identity.
 - **Prompt execution has one shared entry point.** The bottom composer owns the
   editable prompt context through the page-level prompt composer state, and both
   composer Send and TopBar Run call the same shared submission path. Local shells
-  are promoted with the shared create-run endpoint, persisted runs send follow-up
-  messages to the run message endpoint, and successful submissions clear prompt
-  text plus pending file chips while failed submissions preserve them for retry.
+  are promoted with the shared create-run endpoint, but
+  `POST /api/v1/workspace/runs/{run_id}/messages/stream` is the only
+  first-prompt persistence and execution entry point. Persisted runs send
+  follow-up messages to the same run message endpoint. The composer may render a
+  temporary client-only user message for immediate feedback, but the persisted
+  server message from `/messages/stream` replaces that optimistic copy. The same
+  user prompt is deduped by session/user/text (`sessionId`, user actor, and
+  text) so refreshes or message refetches must not render both the optimistic
+  prompt and the persisted server copy. Successful submissions clear prompt text plus pending file chips
+  while failed submissions preserve them for retry.
 - **Stop uses a two-layer cancellation model.** Composer Stop and TopBar Stop
   share the same cancellation path. The first layer aborts the active frontend
   create/message HTTP request with `AbortSignal`. If no request is in flight, the

@@ -43,7 +43,24 @@ Owner/private backend workspace routes exist and continue to use real owned flow
 - Clicking **New run** creates a local Agent Workspace session shell in the sidebar immediately.
 - The local shell is prompt-ready and intentionally has a stable `sessionId` but no `runId` while the user is composing.
 - A persisted `workspace_run` is created and bound to that local session later, on first execution or first message, only after the shared session list proves shared persistence is available for the current visitor. The `runId` is optional until that first prompt promotion succeeds.
-- First-message promotion in the current page sends only the selected local `sessionId`, session `title`, and abort `signal` to `POST /api/v1/workspace/shared/flows/{source_flow_id}/runs`, then updates the same sidebar item with the returned `runId` and status while preserving the sidebar `sessionId`. Promotion changes `isLocalShell` from `true` to `false` and attaches `runId`/status. The first prompt text is then sent exactly once to `POST /api/v1/workspace/runs/{run_id}/messages/stream`; create-run intentionally does not receive `initialMessage`, `files`, `evidenceScopeId`, or `agentName` so the streaming endpoint remains the single owner of first-prompt persistence and assistant execution. Owner/private flows have a backend route at `POST /api/v1/workspace/flows/{flow_id}/runs`, but that route is not used by `AgentWorkspacePage` today.
+- First-message promotion in the current page calls
+  `POST /api/v1/workspace/shared/flows/{source_flow_id}/runs` with a
+  run-creation contract that includes only the shared `sourceFlowId`, selected
+  local `sessionId`, and session `title`, then updates the same sidebar item with
+  the returned `runId` and status while preserving the sidebar `sessionId`.
+  Promotion changes `isLocalShell` from `true` to `false` and attaches
+  `runId`/status. The first prompt text is then sent exactly once to
+  `POST /api/v1/workspace/runs/{run_id}/messages/stream`; create-run
+  intentionally does not receive `initialMessage`, `files`, `evidenceScopeId`, or
+  `agentName` so the streaming endpoint remains the single owner of first-prompt
+  persistence and assistant execution. The composer may render a temporary
+  client-only user message for immediate feedback while `/messages/stream` is in
+  flight, but the persisted server message returned by `/messages/stream`
+  replaces that optimistic copy. Refreshes and message refetches must dedupe by
+  session/user/text and must not render both the optimistic first prompt and the
+  persisted server copy. Owner/private flows have a backend route at
+  `POST /api/v1/workspace/flows/{flow_id}/runs`, but that route is not used by
+  `AgentWorkspacePage` today.
 - If the shared session list returns the identity gate (`401`/`403` for anonymous or `AUTO_LOGIN` fallback), the page marks shared persistence unavailable. First-message submission from a local shell does not call shared create-run, shows "Sign in required to persist Agent Workspace runs.", keeps the local shell selected with no `runId`, and leaves the prompt retryable.
 - If promotion fails after shared persistence is available, the local shell stays selected with no `runId`, the prompt remains retryable, and the UI shows an error without creating a replacement session.
 - This keeps sidebar navigation responsive while preserving a stable session id once backend schema support is available.
