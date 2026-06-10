@@ -276,20 +276,107 @@ describe("ConversationThread", () => {
             senderName: "Revenue assistant",
             text: "",
             contentBlocks: [
-              { summary: "Content block summary fallback" },
-              { output: "Content block output fallback" },
+              { type: "markdown", text: "Content block text fallback" },
+              { type: "plain_text", content: "Content block content fallback" },
             ],
           }),
         ]}
       />,
     );
 
+    expect(screen.getByText("Content block text fallback")).toBeInTheDocument();
     expect(
-      screen.getByText("Content block summary fallback"),
+      screen.getByText("Content block content fallback"),
     ).toBeInTheDocument();
+  });
+
+  it("omits messages that only contain non-text content blocks", () => {
+    render(
+      <ConversationThread
+        run={{ ...MOCK_AGENT_WORKSPACE_RUN, plan: [], toolChoices: [] }}
+        theme={workspaceDarkTheme}
+        messages={[
+          createMessage({
+            id: "non-text-block-message",
+            actor: "assistant",
+            sender: "assistant",
+            senderName: "Revenue assistant",
+            text: "",
+            contentBlocks: [
+              { type: "image", url: "https://example.com/chart.png" },
+              { type: "tool", output: "Do not render tool output" },
+              { type: "status", text: "Do not render status text" },
+              { type: "debug", message: "Do not render debug message" },
+              { type: "trace", content: "Do not render trace content" },
+              { type: "json", value: { nested: "Do not stringify" } },
+            ],
+          }),
+        ]}
+      />,
+    );
+
+    expect(screen.queryByTestId("workspace-message")).not.toBeInTheDocument();
     expect(
-      screen.getByText("Content block output fallback"),
-    ).toBeInTheDocument();
+      screen.queryByText("Do not render tool output"),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByText("Do not render status text"),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByText(/Do not stringify/)).not.toBeInTheDocument();
+    expect(screen.getByText("No messages yet")).toBeInTheDocument();
+  });
+
+  it("does not stringify text-like blocks without an explicit text block type", () => {
+    render(
+      <ConversationThread
+        run={{ ...MOCK_AGENT_WORKSPACE_RUN, plan: [], toolChoices: [] }}
+        theme={workspaceDarkTheme}
+        messages={[
+          createMessage({
+            id: "missing-type-content-block-message",
+            text: "",
+            contentBlocks: [
+              { summary: "Do not render summary fallback" },
+              { output: "Do not render output fallback" },
+              { result: { nested: "Do not stringify result" } },
+            ],
+          }),
+        ]}
+      />,
+    );
+
+    expect(screen.queryByTestId("workspace-message")).not.toBeInTheDocument();
+    expect(
+      screen.queryByText("Do not render summary fallback"),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByText("Do not render output fallback"),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByText(/Do not stringify result/),
+    ).not.toBeInTheDocument();
+    expect(screen.getByText("No messages yet")).toBeInTheDocument();
+  });
+
+  it("ignores non-string fields in explicit text content blocks", () => {
+    render(
+      <ConversationThread
+        run={{ ...MOCK_AGENT_WORKSPACE_RUN, plan: [], toolChoices: [] }}
+        theme={workspaceDarkTheme}
+        messages={[
+          createMessage({
+            id: "numeric-text-block-message",
+            text: "",
+            contentBlocks: [{ type: "text", text: 42, content: false }],
+          }),
+        ]}
+      />,
+    );
+
+    expect(screen.queryByTestId("workspace-message")).not.toBeInTheDocument();
+    expect(screen.queryByText("42")).not.toBeInTheDocument();
+    expect(screen.queryByText("false")).not.toBeInTheDocument();
+    expect(screen.getByText("No messages yet")).toBeInTheDocument();
   });
 
   it("uses run.plan and run.toolChoices as the empty-message fallback", () => {

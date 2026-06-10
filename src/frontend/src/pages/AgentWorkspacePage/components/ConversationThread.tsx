@@ -16,15 +16,14 @@ type ConversationThreadProps = {
 
 type MessageRole = "user" | "assistant" | "tool" | "unknown";
 
-const TEXT_LIKE_BLOCK_FIELDS = [
+const RENDERABLE_CONVERSATION_BLOCK_TYPES = new Set([
+  "markdown",
+  "plain text",
+  "plaintext",
   "text",
-  "content",
-  "message",
-  "summary",
-  "value",
-  "output",
-  "result",
-] as const;
+]);
+
+const CONVERSATION_TEXT_BLOCK_FIELDS = ["text", "content", "message"] as const;
 
 const roleLabels: Record<MessageRole, string> = {
   user: "User",
@@ -100,20 +99,33 @@ function getMessageDisplayName(
   return roleLabels[role];
 }
 
-function getBlockText(block: Record<string, unknown>) {
-  for (const field of TEXT_LIKE_BLOCK_FIELDS) {
-    const value = block[field];
+function normalizeConversationBlockType(blockType: string) {
+  return blockType
+    .trim()
+    .toLowerCase()
+    .replace(/[\s_-]+/g, " ");
+}
 
-    if (typeof value === "string" && value.trim()) {
-      return value;
-    }
+function isRenderableConversationBlock(block: Record<string, unknown>) {
+  const blockType = block.type;
 
-    if (typeof value === "number" || typeof value === "boolean") {
-      return String(value);
-    }
+  return (
+    typeof blockType === "string" &&
+    RENDERABLE_CONVERSATION_BLOCK_TYPES.has(
+      normalizeConversationBlockType(blockType),
+    )
+  );
+}
+
+function getConversationBlockText(block: Record<string, unknown>) {
+  if (!isRenderableConversationBlock(block)) {
+    return [];
   }
 
-  return JSON.stringify(block, null, 2);
+  return CONVERSATION_TEXT_BLOCK_FIELDS.map((field) => block[field]).filter(
+    (value): value is string =>
+      typeof value === "string" && value.trim() !== "",
+  );
 }
 
 function getMessageBody(message: WorkspaceRunMessageRead) {
@@ -121,7 +133,11 @@ function getMessageBody(message: WorkspaceRunMessageRead) {
     return [message.text];
   }
 
-  return message.contentBlocks.map(getBlockText).filter(Boolean);
+  return message.contentBlocks.flatMap(getConversationBlockText);
+}
+
+function isRenderableConversationMessage(message: WorkspaceRunMessageRead) {
+  return message.streaming === true || getMessageBody(message).length > 0;
 }
 
 function compareMessagesChronologically(
@@ -400,9 +416,9 @@ export function ConversationThread({
   messagesError = null,
   onRetryMessages,
 }: ConversationThreadProps) {
-  const chronologicalMessages = [...messages].sort(
-    compareMessagesChronologically,
-  );
+  const chronologicalMessages = [...messages]
+    .filter(isRenderableConversationMessage)
+    .sort(compareMessagesChronologically);
   const hasPlanningFallback = run.plan.length > 0 || run.toolChoices.length > 0;
 
   return (
