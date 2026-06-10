@@ -83,8 +83,9 @@ describe("ConversationThread", () => {
       />,
     );
 
-    expect(screen.getByText("Workspace user")).toBeInTheDocument();
-    expect(screen.getByText("Break down Q3 revenue.")).toBeInTheDocument();
+    expect(screen.getByText("User")).toBeInTheDocument();
+    expect(screen.queryByText("Workspace user")).not.toBeInTheDocument();
+    expect(screen.getAllByText("Break down Q3 revenue.")).toHaveLength(1);
     expect(screen.getByText("message")).toBeInTheDocument();
     expect(screen.getByText("PM")).toBeInTheDocument();
     expect(screen.getAllByTestId("workspace-message")).toHaveLength(1);
