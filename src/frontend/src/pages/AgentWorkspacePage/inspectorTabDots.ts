@@ -3,10 +3,8 @@ import type {
   ApprovalAction,
   InspectorSectionMap,
   InspectorSessionState,
-  NormalizedEvidence,
   WorkspaceTab,
 } from "./types";
-import { normalizeFreshnessScore } from "./normalizeEvidenceSection";
 
 export type InspectorActionState = {
   sessionState?: InspectorSessionState;
@@ -22,20 +20,18 @@ export type InspectorActionState = {
   trace?: {
     enabled?: boolean;
     sessionState?: InspectorSessionState;
+    error?: Error | string | null;
   };
 };
 
-const WARNING_GUARDRAIL_STATUSES = new Set(["warn", "warning", "failed"]);
-const WARNING_EVENT_LEVELS = new Set(["warning", "error"]);
-const WARNING_OPS_STATUSES = new Set(["warning", "failed"]);
-const LOW_CONFIDENCE_THRESHOLD = 0.5;
-const STALE_FRESHNESS_SCORE_THRESHOLD = 80;
-const STALE_FRESHNESS_STATUSES = new Set([
-  "stale",
-  "expired",
-  "outdated",
-  "old",
-]);
+const isWarningGuardrailStatus = (status: string): boolean =>
+  status === "warn" || status === "warning" || status === "failed";
+
+const isWarningEventLevel = (level: string): boolean =>
+  level === "warning" || level === "error";
+
+const isWarningOpsStatus = (status: string): boolean =>
+  status === "warning" || status === "failed";
 
 const hasSectionError = (
   section: InspectorSectionMap[keyof InspectorSectionMap],
@@ -88,58 +84,6 @@ const isRestrictedOrRedactedRecord = (value: unknown): boolean => {
   ].some(isRestrictedOrRedactedValue);
 };
 
-const isNumericValue = (value: unknown): value is number =>
-  typeof value === "number" && Number.isFinite(value);
-
-const isLowConfidenceValue = (value: unknown): boolean =>
-  isNumericValue(value) && value < LOW_CONFIDENCE_THRESHOLD;
-
-const isStaleFreshnessScore = (value: unknown): boolean => {
-  const freshnessScore = normalizeFreshnessScore(value);
-
-  return (
-    isNumericValue(freshnessScore) &&
-    freshnessScore < STALE_FRESHNESS_SCORE_THRESHOLD
-  );
-};
-
-const isStaleFreshnessStatus = (value: unknown): boolean =>
-  typeof value === "string" &&
-  STALE_FRESHNESS_STATUSES.has(value.trim().toLowerCase());
-
-const hasNoNormalizedEvidenceSources = (
-  evidenceData: NormalizedEvidence | undefined,
-): boolean =>
-  evidenceData !== undefined && evidenceData.sourceRows.length === 0;
-
-const hasLowEvidenceConfidence = (
-  evidenceData: NormalizedEvidence | undefined,
-): boolean =>
-  isLowConfidenceValue(evidenceData?.confidence) ||
-  (evidenceData?.sourceRows ?? []).some((source) =>
-    isLowConfidenceValue(source.confidence),
-  );
-
-const hasStaleEvidenceFreshness = (
-  evidenceData: NormalizedEvidence | undefined,
-): boolean =>
-  isStaleFreshnessStatus(evidenceData?.freshnessStatus) ||
-  (evidenceData?.sourceRows ?? []).some(
-    (source) =>
-      isStaleFreshnessStatus(source.freshnessStatus) ||
-      isStaleFreshnessScore(source.freshnessScore),
-  ) ||
-  (evidenceData?.freshnessItems ?? []).some(
-    (item) =>
-      isStaleFreshnessStatus(item.freshnessStatus) ||
-      isStaleFreshnessScore(item.freshnessScore),
-  );
-
-const hasRestrictedOrRedactedEvidenceSource = (
-  evidenceData: NormalizedEvidence | undefined,
-): boolean =>
-  (evidenceData?.sourceRows ?? []).some(isRestrictedOrRedactedRecord);
-
 const hasUnavailableMarker = (value: unknown): boolean => {
   if (typeof value !== "object" || value === null) {
     return false;
@@ -168,45 +112,8 @@ const hasUnavailableMarker = (value: unknown): boolean => {
   ].some((flag) => flag === true);
 };
 
-const getNormalizedTraceSummary = (sections: InspectorSectionMap) =>
-  sections.traceSummary?.data ?? sections.trace.data?.summary;
-
 const getNormalizedTraceDetail = (sections: InspectorSectionMap) =>
   sections.traceDetail?.data ?? sections.trace.data?.detail;
-
-const hasAggregateFallbackTraceEvents = (
-  sections: InspectorSectionMap,
-): boolean => (sections.trace.data?.traceEvents ?? []).length > 0;
-
-const hasDetailTraceGeometry = (sections: InspectorSectionMap): boolean => {
-  const traceDetail = getNormalizedTraceDetail(sections);
-
-  return (
-    (traceDetail?.lanes ?? sections.trace.data?.trace?.lanes ?? []).length >
-      0 ||
-    (traceDetail?.segments ?? sections.trace.data?.trace?.segments ?? [])
-      .length > 0
-  );
-};
-
-const hasCompletedPersistedRunWithoutTraceData = (
-  run: AgentWorkspaceRun,
-  sections: InspectorSectionMap,
-): boolean => {
-  if (run.status !== "COMPLETED") {
-    return false;
-  }
-
-  const traceSummary = getNormalizedTraceSummary(sections);
-  const traceDetail = getNormalizedTraceDetail(sections);
-
-  return (
-    (traceSummary?.timeline ?? []).length === 0 &&
-    (traceDetail?.rawEvents ?? []).length === 0 &&
-    !hasDetailTraceGeometry(sections) &&
-    !hasAggregateFallbackTraceEvents(sections)
-  );
-};
 
 const isPersistedInspectorSession = (state?: InspectorSessionState): boolean =>
   state === "persisted-run";
@@ -216,20 +123,8 @@ const getInspectorSessionState = (
 ): InspectorSessionState | undefined =>
   actionState.sessionState ?? actionState.trace?.sessionState;
 
-const hasTraceAttempted = (sections: InspectorSectionMap): boolean =>
-  sections.trace.data !== undefined ||
-  sections.traceSummary?.data !== undefined ||
-  sections.traceDetail?.data !== undefined ||
-  Boolean(
-    sections.trace.error ||
-      sections.traceSummary?.error ||
-      sections.traceDetail?.error,
-  );
-
-const hasLatencySpike = (
-  run: AgentWorkspaceRun,
-  sections: InspectorSectionMap,
-) => (sections.ops.data?.summary.spikeCount ?? run.metrics.spikeCount) > 0;
+const hasLatencySpike = (sections: InspectorSectionMap) =>
+  (sections.ops.data?.summary.spikeCount ?? 0) > 0;
 
 const hasAttentionWorthyMemoryRow = (row: unknown): boolean => {
   if (typeof row !== "object" || row === null) {
@@ -252,20 +147,18 @@ const hasAttentionWorthyMemoryRow = (row: unknown): boolean => {
 
 // This must only use normalized server data and inspector action state; do not read DOM state or center-panel state.
 export const computeInspectorTabDots = (
-  run: AgentWorkspaceRun,
+  _run: AgentWorkspaceRun,
   sections: InspectorSectionMap,
   actionState: InspectorActionState = {},
 ): Partial<Record<WorkspaceTab, boolean>> => {
-  const guardrailChecks =
-    sections.guardrails.data?.checks ?? run.guardrailChecks;
-  const guardrailEvents =
-    sections.guardrails.data?.events ?? run.guardrailEvents;
+  const guardrailChecks = sections.guardrails.data?.checks ?? [];
+  const guardrailEvents = sections.guardrails.data?.events ?? [];
   const evidenceData = sections.evidence.data;
   const traceDetail = getNormalizedTraceDetail(sections);
   const traceRawEvents = traceDetail?.rawEvents ?? [];
   const retryGroups = traceDetail?.retryGroups ?? [];
-  const memoryLedger = sections.memory.data?.items ?? run.memoryLedger;
-  const opsEvalMetrics = sections.ops.data?.evalMetrics ?? run.opsEvalMetrics;
+  const memoryLedger = sections.memory.data?.items ?? [];
+  const opsEvalMetrics = sections.ops.data?.evalMetrics ?? [];
   const opsSignals = sections.ops.data?.signals ?? [];
 
   if (!isPersistedInspectorSession(getInspectorSessionState(actionState))) {
@@ -278,44 +171,32 @@ export const computeInspectorTabDots = (
     };
   }
 
-  const traceAttempted = hasTraceAttempted(sections);
-
   return {
+    ...(actionState.approval?.error ? { overview: true } : {}),
     guardrails:
       hasSectionError(sections.guardrails) ||
-      guardrailChecks.some((check) =>
-        WARNING_GUARDRAIL_STATUSES.has(check.status),
-      ) ||
-      guardrailEvents.some((event) =>
-        WARNING_GUARDRAIL_STATUSES.has(event.status),
-      ),
+      guardrailChecks.some((check) => isWarningGuardrailStatus(check.status)) ||
+      guardrailEvents.some((event) => isWarningGuardrailStatus(event.status)),
     evidence:
       hasSectionError(sections.evidence) ||
-      hasNoNormalizedEvidenceSources(evidenceData) ||
-      hasLowEvidenceConfidence(evidenceData) ||
-      hasStaleEvidenceFreshness(evidenceData) ||
-      hasRestrictedOrRedactedEvidenceSource(evidenceData),
+      (evidenceData?.sourceRows ?? []).some(isRestrictedOrRedactedRecord),
     trace:
       hasSectionError(sections.trace) ||
       hasSectionError(sections.traceSummary) ||
       hasSectionError(sections.traceDetail) ||
-      traceRawEvents.some((event) => WARNING_EVENT_LEVELS.has(event.level)) ||
-      retryGroups.length > 0 ||
+      Boolean(actionState.trace?.error) ||
+      traceRawEvents.some((event) => isWarningEventLevel(event.level)) ||
       retryGroups.some(hasUnavailableMarker) ||
-      traceRawEvents.some(hasUnavailableMarker) ||
-      (traceAttempted &&
-        hasCompletedPersistedRunWithoutTraceData(run, sections)),
+      traceRawEvents.some(hasUnavailableMarker),
     memory:
       hasSectionError(sections.memory) ||
       memoryLedger.some(hasAttentionWorthyMemoryRow) ||
       Boolean(actionState.memory?.error),
     ops:
       hasSectionError(sections.ops) ||
-      opsEvalMetrics.some((metric) =>
-        WARNING_OPS_STATUSES.has(metric.status),
-      ) ||
+      opsEvalMetrics.some((metric) => isWarningOpsStatus(metric.status)) ||
       opsSignals.some((signal) => signal.tone === "warning") ||
-      hasLatencySpike(run, sections) ||
+      hasLatencySpike(sections) ||
       (sections.ops.data?.regressionWatch?.openCount ?? 0) > 0,
   };
 };
