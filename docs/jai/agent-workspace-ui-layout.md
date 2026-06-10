@@ -56,9 +56,13 @@ Owner/private backend workspace routes exist and continue to use real owned flow
   persistence and assistant execution. The composer may render a temporary
   client-only user message for immediate feedback while `/messages/stream` is in
   flight, but the persisted server message returned by `/messages/stream`
-  replaces that optimistic copy. Refreshes and message refetches must dedupe by
-  session/user/text and must not render both the optimistic first prompt and the
-  persisted server copy. Owner/private flows have a backend route at
+  replaces that optimistic copy. `/messages/stream` is the single authoritative
+  persistence path for Agent Workspace user prompts; runtime `ChatInput` echoes
+  without `sessionMetadata.workspace_run_id` are backend-hidden compatibility
+  rows and must not be rendered as a second user message. Refreshes and message
+  refetches must dedupe by session/user/text and must not render both the
+  optimistic first prompt, a runtime input echo, and the persisted server copy.
+  Owner/private flows have a backend route at
   `POST /api/v1/workspace/flows/{flow_id}/runs`, but that route is not used by
   `AgentWorkspacePage` today.
 - If the shared session list returns the identity gate (`401`/`403` for anonymous or `AUTO_LOGIN` fallback), the page marks shared persistence unavailable. First-message submission from a local shell does not call shared create-run, shows "Sign in required to persist Agent Workspace runs.", keeps the local shell selected with no `runId`, and leaves the prompt retryable.

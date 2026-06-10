@@ -1243,7 +1243,7 @@ def test_list_workspace_evidence_scopes_response_includes_persisted_uuid_id(
 ) -> None:
     persisted_scope_id = uuid4()
 
-    async def fake_list_evidence_scopes(*args):
+    async def fake_list_evidence_scopes(*_args):
         return WorkspaceEvidenceScopeListResponse(
             items=[
                 WorkspaceEvidenceScopeRead(
@@ -1795,3 +1795,118 @@ async def test_stream_workspace_run_message_abort_marks_run_failed_and_reraises_
     assert run.status == WorkspaceRunStatus.FAILED
     assert failed_event is not None
     assert failed_event.summary == "Workspace run message stream aborted"
+
+
+async def test_get_workspace_run_messages_hides_duplicate_legacy_prompt_row(workspace_db: AsyncSession) -> None:
+    current_user = _workspace_user()
+    flow = _workspace_flow(current_user)
+    await _persist_workspace_records(workspace_db, current_user, flow)
+    run = _workspace_run(
+        flow_id=flow.id,
+        created_by=current_user.id,
+        title="GET dedup run",
+        status=WorkspaceRunStatus.RUNNING,
+        session_id="get-dedup-session",
+        updated_at=datetime(2026, 1, 3, tzinfo=timezone.utc),
+    )
+    await _persist_workspace_records(workspace_db, run)
+    base_time = datetime(2026, 1, 3, 12, 0, tzinfo=timezone.utc)
+    legacy = MessageTable(
+        flow_id=flow.id,
+        session_id=run.session_id,
+        sender="User",
+        sender_name="User",
+        text="Duplicate prompt",
+        timestamp=base_time,
+        files=[],
+        content_blocks=[],
+        category="message",
+        session_metadata={"user_id": str(current_user.id)},
+    )
+    retained = MessageTable(
+        flow_id=flow.id,
+        session_id=run.session_id,
+        sender="User",
+        sender_name="User",
+        text="Duplicate prompt",
+        timestamp=base_time + timedelta(seconds=1),
+        files=[],
+        content_blocks=[],
+        category="message",
+        session_metadata={
+            "workspace_run_id": str(run.id),
+            "user_id": str(current_user.id),
+            "agent_name": "agent-a",
+        },
+    )
+    await _persist_workspace_records(workspace_db, legacy, retained)
+
+    response = TestClient(_workspace_api_test_app(current_user=current_user, session=workspace_db)).get(
+        f"/api/v1/workspace/runs/{run.id}/messages"
+    )
+
+    assert response.status_code == 200
+    items = response.json()["items"]
+    assert [item["id"] for item in items] == [str(retained.id)]
+    assert items[0]["sessionMetadata"]["workspace_run_id"] == str(run.id)
+
+
+async def test_stream_workspace_run_message_api_suppresses_duplicate_prompt_message_created(
+    workspace_db: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    current_user = _workspace_user()
+    flow = _workspace_flow(current_user)
+    await _persist_workspace_records(workspace_db, current_user, flow)
+    run = _workspace_run(
+        flow_id=flow.id,
+        created_by=current_user.id,
+        title="Stream duplicate run",
+        status=WorkspaceRunStatus.PENDING,
+        session_id="api-stream-dedup-session",
+        updated_at=datetime(2026, 1, 3, tzinfo=timezone.utc),
+    )
+    await _persist_workspace_records(workspace_db, run)
+
+    class FakeQueueEventManager:
+        def on_end(self, data):
+            self.ended_with = data
+
+    class FakeQueueService:
+        def __init__(self):
+            self.queue = asyncio.Queue()
+            self.event_manager = FakeQueueEventManager()
+
+        def get_queue_data(self, _job_id):
+            return self.queue, self.event_manager, None, None
+
+    fake_queue_service = FakeQueueService()
+    await fake_queue_service.queue.put(
+        (
+            "event-1",
+            json.dumps({"event": "add_message", "data": {"text": "Hello once", "sender": "User"}}).encode("utf-8"),
+            0,
+        )
+    )
+    await fake_queue_service.queue.put(("event-2", None, 0))
+
+    async def fake_start_workspace_flow_build(**_kwargs):
+        return "api-stream-dedup-job"
+
+    monkeypatch.setattr(workspace_service_module, "get_queue_service", lambda: fake_queue_service)
+    monkeypatch.setattr(workspace_service_module, "_start_workspace_flow_build", fake_start_workspace_flow_build)
+
+    response = TestClient(_workspace_api_test_app(current_user=current_user, session=workspace_db)).post(
+        f"/api/v1/workspace/runs/{run.id}/messages/stream", json={"text": "Hello once"}
+    )
+
+    assert response.status_code == 200
+    assert response.text.count('"event":"message.created"') == 1
+    messages = (
+        await workspace_db.exec(
+            select(MessageTable)
+            .where(MessageTable.flow_id == flow.id)
+            .where(MessageTable.session_id == run.session_id)
+            .where(MessageTable.sender == "User")
+        )
+    ).all()
+    assert [message.text for message in messages] == ["Hello once"]

@@ -118,6 +118,7 @@ _MINUTES_PER_HOUR = 60
 _HOURS_PER_DAY = 24
 _DEFAULT_MESSAGE_LIST_LIMIT = 50
 _DEFAULT_EVENT_LIST_LIMIT = 100
+_WORKSPACE_PROMPT_ECHO_DEDUP_SECONDS = 5
 _MAX_WORKSPACE_LIST_LIMIT = 100
 _DEFAULT_WORKSPACE_SESSION_ID = "default-session"
 _DEFAULT_WORKSPACE_SESSION_TITLE = "Default Session"
@@ -524,6 +525,22 @@ def _utc_isoformat(value: datetime | None = None) -> str:
     if timestamp.tzinfo is None:
         timestamp = timestamp.replace(tzinfo=timezone.utc)
     return timestamp.astimezone(timezone.utc).isoformat()
+
+
+def _normalized_workspace_message_text(value: str | None) -> str:
+    """Return a stable comparison key for workspace prompt de-duplication."""
+    return " ".join((value or "").split())
+
+
+def _message_workspace_run_id(message: MessageTable) -> str | None:
+    metadata = message.session_metadata if isinstance(message.session_metadata, dict) else {}
+    value = metadata.get("workspace_run_id")
+    return str(value) if value is not None else None
+
+
+def _is_workspace_hidden_message(message: MessageTable) -> bool:
+    metadata = message.session_metadata if isinstance(message.session_metadata, dict) else {}
+    return metadata.get("workspace_hidden") is True
 
 
 class WorkspaceRunService:
@@ -2556,17 +2573,119 @@ class WorkspaceRunService:
                 )
             )
 
-        messages = (
-            await session.exec(
-                stmt.order_by(col(MessageTable.timestamp).asc(), col(MessageTable.id).asc()).limit(page_limit + 1)
-            )
-        ).all()
-        page = list(messages[:page_limit])
-        next_cursor = _encode_message_cursor(page[-1]) if len(messages) > page_limit and page else None
+        page = await WorkspaceRunService._fetch_deduped_workspace_message_page(
+            session=session,
+            run=run,
+            base_stmt=stmt,
+            page_limit=page_limit,
+        )
+        next_cursor = _encode_message_cursor(page[page_limit - 1]) if len(page) > page_limit else None
         return WorkspaceRunMessageListResponse(
-            items=[WorkspaceRunService._build_message_read(message) for message in page],
+            items=[WorkspaceRunService._build_message_read(message) for message in page[:page_limit]],
             next_cursor=next_cursor,
         )
+
+    @staticmethod
+    async def _fetch_deduped_workspace_message_page(
+        *,
+        session: AsyncSession,
+        run: WorkspaceRun,
+        base_stmt: Any,
+        page_limit: int,
+    ) -> list[MessageTable]:
+        """Fetch a message page while hiding legacy workspace prompt echoes before mapping.
+
+        Workspace streams persist the user prompt before running the graph. Older
+        runtimes can also persist an identical ChatInput user row without the
+        trusted workspace_run_id metadata. Fetch in bounded chunks and de-dup
+        before applying the public page size so callers do not receive short
+        pages solely because a hidden legacy echo was present.
+        """
+        page: list[MessageTable] = []
+        raw_cursor: MessageTable | None = None
+        batch_limit = min(max(page_limit * 2, page_limit + 1), _MAX_WORKSPACE_LIST_LIMIT + 1)
+
+        while len(page) <= page_limit:
+            stmt = base_stmt
+            if raw_cursor is not None:
+                stmt = stmt.where(
+                    or_(
+                        MessageTable.timestamp > raw_cursor.timestamp,
+                        (MessageTable.timestamp == raw_cursor.timestamp) & (col(MessageTable.id) > raw_cursor.id),
+                    )
+                )
+            batch = (
+                await session.exec(
+                    stmt.order_by(col(MessageTable.timestamp).asc(), col(MessageTable.id).asc()).limit(batch_limit)
+                )
+            ).all()
+            if not batch:
+                break
+            raw_cursor = batch[-1]
+            for message in batch:
+                WorkspaceRunService._append_workspace_message_if_visible(page, run, message)
+                if len(page) > page_limit:
+                    break
+            if len(batch) < batch_limit:
+                break
+        return page
+
+    @staticmethod
+    def _append_workspace_message_if_visible(
+        page: list[MessageTable], run: WorkspaceRun, message: MessageTable
+    ) -> None:
+        """Append a message unless it is a legacy duplicate of this workspace run prompt."""
+        if _is_workspace_hidden_message(message):
+            return
+        actor = WorkspaceRunService._derive_message_actor(message.sender, message.sender_name)
+        if actor != "user":
+            page.append(message)
+            return
+
+        message_workspace_run_id = _message_workspace_run_id(message)
+        message_text = _normalized_workspace_message_text(message.text)
+        for index, existing in enumerate(page):
+            if not WorkspaceRunService._is_workspace_prompt_duplicate_pair(
+                run=run,
+                first=existing,
+                second=message,
+                first_run_id=_message_workspace_run_id(existing),
+                second_run_id=message_workspace_run_id,
+                first_text=_normalized_workspace_message_text(existing.text),
+                second_text=message_text,
+            ):
+                continue
+            existing_run_id = _message_workspace_run_id(existing)
+            if existing_run_id == str(run.id) and message_workspace_run_id != str(run.id):
+                return
+            if message_workspace_run_id == str(run.id) and existing_run_id != str(run.id):
+                page[index] = message
+                return
+        page.append(message)
+
+    @staticmethod
+    def _is_workspace_prompt_duplicate_pair(
+        *,
+        run: WorkspaceRun,
+        first: MessageTable,
+        second: MessageTable,
+        first_run_id: str | None,
+        second_run_id: str | None,
+        first_text: str,
+        second_text: str,
+    ) -> bool:
+        if first.session_id != second.session_id or first_text != second_text or not first_text:
+            return False
+        if WorkspaceRunService._derive_message_actor(first.sender, first.sender_name) != "user":
+            return False
+        if WorkspaceRunService._derive_message_actor(second.sender, second.sender_name) != "user":
+            return False
+        run_id = str(run.id)
+        if {first_run_id, second_run_id} != {run_id, None}:
+            return False
+        first_timestamp = WorkspaceRunService._normalize_datetime(first.timestamp)
+        second_timestamp = WorkspaceRunService._normalize_datetime(second.timestamp)
+        return abs((second_timestamp - first_timestamp).total_seconds()) < _WORKSPACE_PROMPT_ECHO_DEDUP_SECONDS
 
     @staticmethod
     async def _next_event_sequence(session: AsyncSession, run_id: UUID) -> int:
@@ -3600,8 +3719,11 @@ class WorkspaceRunService:
                     yield envelope
             elif event_type == "add_message":
                 if WorkspaceRunService._is_duplicate_prompt_build_message(data, prompt_text):
+                    await WorkspaceRunService._delete_duplicate_prompt_build_message(session, run, data, prompt_text)
                     continue
-                async for envelope in WorkspaceRunService._build_message_envelopes_from_add_message(session, run, data):
+                async for envelope in WorkspaceRunService._build_message_envelopes_from_add_message(
+                    session, run, data, prompt_text=prompt_text
+                ):
                     yield envelope
             elif event_type == "remove_message":
                 yield WorkspaceRunService._build_message_removed_envelope(run, data)
@@ -3637,15 +3759,74 @@ class WorkspaceRunService:
         if prompt_text is None or not WorkspaceRunService._is_user_build_message(data):
             return False
         text = data.get("text")
-        return isinstance(text, str) and text.strip() == prompt_text.strip()
+        return isinstance(text, str) and (
+            _normalized_workspace_message_text(text) == _normalized_workspace_message_text(prompt_text)
+        )
+
+    @staticmethod
+    async def _delete_duplicate_prompt_build_message(
+        session: AsyncSession, run: WorkspaceRun, data: dict[str, Any], prompt_text: str | None
+    ) -> None:
+        """Remove an unstamped runtime echo of the workspace prompt when the runtime persisted one."""
+        if prompt_text is None:
+            return
+
+        message = await WorkspaceRunService._find_duplicate_prompt_build_message(session, run, data, prompt_text)
+        if message is None:
+            return
+        await session.delete(message)
+        await session.commit()
+
+    @staticmethod
+    async def _find_duplicate_prompt_build_message(
+        session: AsyncSession, run: WorkspaceRun, data: dict[str, Any], prompt_text: str
+    ) -> MessageTable | None:
+        message_id = data.get("id") or data.get("message_id") or data.get("messageId")
+        if message_id:
+            try:
+                message = await session.get(MessageTable, UUID(str(message_id)))
+            except ValueError:
+                message = None
+            if message is not None and WorkspaceRunService._is_unstamped_prompt_echo(message, prompt_text):
+                return message
+
+        execution_flow_id, persistence_flow_id = WorkspaceRunService._workspace_run_flow_ids(run)
+        candidate_flow_ids = [persistence_flow_id]
+        if execution_flow_id != persistence_flow_id:
+            candidate_flow_ids.append(execution_flow_id)
+
+        for flow_id in candidate_flow_ids:
+            stmt = (
+                select(MessageTable)
+                .where(MessageTable.flow_id == flow_id)
+                .where(MessageTable.session_id == run.session_id)
+                .order_by(col(MessageTable.timestamp).desc(), col(MessageTable.id).desc())
+                .limit(10)
+            )
+            for message in (await session.exec(stmt)).all():
+                if WorkspaceRunService._is_unstamped_prompt_echo(message, prompt_text):
+                    return message
+        return None
+
+    @staticmethod
+    def _is_unstamped_prompt_echo(message: MessageTable, prompt_text: str | None) -> bool:
+        if prompt_text is None:
+            return False
+        if _message_workspace_run_id(message) is not None:
+            return False
+        if WorkspaceRunService._derive_message_actor(message.sender, message.sender_name) != "user":
+            return False
+        return _normalized_workspace_message_text(message.text) == _normalized_workspace_message_text(prompt_text)
 
     @staticmethod
     async def _build_message_envelopes_from_add_message(
         session: AsyncSession,
         run: WorkspaceRun,
         data: dict[str, Any],
+        *,
+        prompt_text: str | None = None,
     ) -> AsyncIterator[dict[str, Any]]:
-        message = await WorkspaceRunService._message_from_build_event(session, run, data)
+        message = await WorkspaceRunService._message_from_build_event(session, run, data, prompt_text=prompt_text)
         if message is None:
             envelope = WorkspaceRunService._build_message_created_envelope_from_build_data(run, data)
             if envelope is not None:
@@ -3671,6 +3852,8 @@ class WorkspaceRunService:
         session: AsyncSession,
         run: WorkspaceRun,
         data: dict[str, Any],
+        *,
+        prompt_text: str | None = None,
     ) -> MessageTable | None:
         message_id = data.get("id") or data.get("message_id") or data.get("messageId")
         if message_id:
@@ -3679,7 +3862,9 @@ class WorkspaceRunService:
             except ValueError:
                 message = None
             if message is not None:
-                return await WorkspaceRunService._message_in_workspace_run_namespace(session, run, message)
+                return await WorkspaceRunService._message_in_workspace_run_namespace(
+                    session, run, message, prompt_text=prompt_text
+                )
         text = data.get("text")
         if not isinstance(text, str):
             text = WorkspaceRunService._extract_text_delta(data)
@@ -3709,7 +3894,9 @@ class WorkspaceRunService:
         )
         for message in (await session.exec(source_stmt)).all():
             if WorkspaceRunService._message_matches_build_event(message, text, sender, sender_name):
-                return await WorkspaceRunService._message_in_workspace_run_namespace(session, run, message)
+                return await WorkspaceRunService._message_in_workspace_run_namespace(
+                    session, run, message, prompt_text=prompt_text
+                )
         return None
 
     @staticmethod
@@ -3722,8 +3909,13 @@ class WorkspaceRunService:
 
     @staticmethod
     async def _message_in_workspace_run_namespace(
-        session: AsyncSession, run: WorkspaceRun, message: MessageTable
+        session: AsyncSession, run: WorkspaceRun, message: MessageTable, *, prompt_text: str | None = None
     ) -> MessageTable | None:
+        if WorkspaceRunService._is_unstamped_prompt_echo(message, prompt_text):
+            await session.delete(message)
+            await session.commit()
+            return None
+
         if message.flow_id == run.flow_id and message.session_id == run.session_id:
             return message
 
