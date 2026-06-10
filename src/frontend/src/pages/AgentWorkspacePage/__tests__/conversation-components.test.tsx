@@ -621,6 +621,23 @@ describe("ConversationThread", () => {
     expect(screen.getByText("not a timestamp")).toBeInTheDocument();
   });
 
+  it("preserves structurally invalid date strings instead of normalizing them", () => {
+    render(
+      <ConversationThread
+        run={TEST_AGENT_WORKSPACE_RUN}
+        theme={workspaceDarkTheme}
+        messages={[
+          createMessage({
+            id: "invalid-calendar-timestamp",
+            timestamp: "2026-02-30T12:00:00Z",
+          }),
+        ]}
+      />,
+    );
+
+    expect(screen.getByText("2026-02-30T12:00:00Z")).toBeInTheDocument();
+  });
+
   it("does not render raw fractional ISO timestamps", () => {
     const timestamp = "2026-06-08T07:39:15.954663";
 

@@ -74,6 +74,10 @@ associate the visitor with a real authenticated identity.
   global keydown listener. The page-owned shortcut intentionally does not steal
   focus from inputs, textareas, selects, or contenteditable regions so prompt
   drafting and other text editing keep their native keyboard behavior.
+- **Rename is keyboard-testable.** Session rename uses the focused
+  `data-testid="workspace-session-rename-input"` textbox and supports direct
+  keyboard input without browser clipboard access. `Enter` saves the draft
+  through the parent rename handler and `Escape` cancels the draft.
 - **Public and `AUTO_LOGIN` visitors stay ephemeral.** Visitors without a real
   authenticated identity, including public fallback and `AUTO_LOGIN` fallback
   flows, remain local-only. When the shared session list is identity-gated with
@@ -130,11 +134,13 @@ associate the visitor with a real authenticated identity.
 
 ## Inspector contract
 
-- Active Inspector tabs, including Overview, render only API-backed normalized data, loading, error, explicit empty state, or local-shell/no-run copy. They must not render fixed demo data or local diagnostic constants as active tab content.
+- Active Inspector tabs, including Overview, render only API-backed normalized data, loading, error, explicit empty state, or local-shell/no-run copy. They must not render fixed demo data or local diagnostic constants as active tab content. Lazy inspector retries are page-owned refetch handlers passed down through section state; child components must not start their own run-scoped queries.
 - Trace data comes from `/workspace/runs/{run_id}/trace/summary` and `/workspace/runs/{run_id}/trace`. Trace rendering priority is `summary.timeline` first, then `detail.rawEvents` as fallback, then the empty state.
 - Missing Trace handoff data and missing or empty `retryGroups` render their empty states.
 - Overview must not render fixed demo cards such as Snowflake unless those cards are returned by the API and present in normalized Overview data.
 - Local-shell non-Overview tabs do not issue run-scoped API calls; they render local-shell/no-run copy until a persisted `runId` exists.
+- `computeInspectorTabDots` is the single source for Inspector warning dots. It uses normalized section data plus endpoint/action errors for Guardrails, Evidence, Trace, Memory, and Ops, and suppresses dots for no selected session or local-shell sessions.
+- Conversation message timestamps render in browser-local `YYYY-MM-DD HH:mm:ss`; invalid or structurally impossible timestamp strings remain unchanged.
 
 ## TopBar action contract
 

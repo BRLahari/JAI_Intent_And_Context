@@ -220,16 +220,28 @@ describe("computeInspectorTabDots", () => {
     ).toBe(false);
   });
 
-  it("does not mark Evidence when attempted normalized data has no source rows", () => {
+  it("marks Evidence when attempted normalized data has explicit empty source rows", () => {
     const sections = buildSections();
     sections.evidence.data = { ...sections.evidence.data!, sourceRows: [] };
 
     expect(
       computePersistedInspectorTabDots(buildRun(), sections).evidence,
-    ).toBe(false);
+    ).toBe(true);
   });
 
-  it("returns no dots for empty normalized trace, evidence, guardrails, memory, and ops data", () => {
+  it("marks Evidence for explicit stale freshness", () => {
+    const sections = buildSections();
+    sections.evidence.data = {
+      ...sections.evidence.data!,
+      freshnessStatus: "stale",
+    };
+
+    expect(
+      computePersistedInspectorTabDots(buildRun(), sections).evidence,
+    ).toBe(true);
+  });
+
+  it("returns no dots for empty normalized trace, guardrails, memory, and ops data while marking explicit empty evidence", () => {
     const sections = buildSections({
       guardrails: {
         data: {
@@ -302,7 +314,7 @@ describe("computeInspectorTabDots", () => {
 
     expect(computePersistedInspectorTabDots(buildRun(), sections)).toEqual({
       guardrails: false,
-      evidence: false,
+      evidence: true,
       trace: false,
       memory: false,
       ops: false,
@@ -338,6 +350,56 @@ describe("computeInspectorTabDots", () => {
       );
     },
   );
+
+  it("marks Trace for retry groups even when the group has no unavailable marker", () => {
+    const sections = buildSections({
+      traceDetail: {
+        data: {
+          rawEvents: [],
+          retryGroups: [{ id: "retry-plain", label: "Retry", count: 1 }],
+          lanes: [],
+          segments: [],
+        },
+        isLoading: false,
+        error: null,
+      },
+    });
+
+    expect(computePersistedInspectorTabDots(buildRun(), sections).trace).toBe(
+      true,
+    );
+  });
+
+  it("marks Trace when a completed run has no trace data", () => {
+    const sections = buildSections({
+      trace: {
+        data: {
+          summary: { timeline: [], handoffRows: [] },
+          detail: { rawEvents: [], retryGroups: [], lanes: [], segments: [] },
+        },
+        isLoading: false,
+        error: null,
+      },
+      traceSummary: {
+        data: { timeline: [], handoffRows: [] },
+        isLoading: false,
+        error: null,
+      },
+      traceDetail: {
+        data: { rawEvents: [], retryGroups: [], lanes: [], segments: [] },
+        isLoading: false,
+        error: null,
+      },
+    });
+
+    expect(
+      computePersistedInspectorTabDots(
+        { ...buildRun(), status: "COMPLETED" },
+        sections,
+      ).trace,
+    ).toBe(true);
+  });
+
   it.each(nonOverviewTabs)(
     "returns false for %s when normalized data has no warning signals",
     (tab) => {
@@ -465,6 +527,20 @@ describe("computeInspectorTabDots", () => {
       trace: false,
       memory: true,
       ops: false,
+    });
+  });
+
+  it("sets only the Ops dot for ops action errors", () => {
+    expect(
+      computePersistedInspectorTabDots(buildRun(), buildSections(), {
+        ops: { error: "Ops export failed" },
+      }),
+    ).toEqual({
+      guardrails: false,
+      evidence: false,
+      trace: false,
+      memory: false,
+      ops: true,
     });
   });
 

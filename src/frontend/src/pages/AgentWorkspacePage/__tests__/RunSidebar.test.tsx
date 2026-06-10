@@ -513,6 +513,89 @@ describe("RunSidebar", () => {
     expect(await screen.findByText("Renamed local shell")).toBeInTheDocument();
   });
 
+  it("autofocuses the rename input and saves keyboard edits with Enter", async () => {
+    const onRenameSession = jest.fn();
+
+    render(
+      <RunSidebar
+        run={TEST_AGENT_WORKSPACE_RUN}
+        theme={workspaceLightTheme}
+        sessionGroups={[
+          {
+            label: "TODAY",
+            sessions: [
+              {
+                id: "local-session-1",
+                title: "Local shell",
+                agentName: "finance_agent",
+                status: "PENDING",
+                timeLabel: "now",
+                isLocalShell: true,
+              },
+            ],
+          },
+        ]}
+        selectedSessionId="local-session-1"
+        onRenameSession={onRenameSession}
+      />,
+    );
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "Rename session Local shell" }),
+    );
+
+    const input = screen.getByTestId("workspace-session-rename-input");
+    expect(input).toHaveFocus();
+
+    fireEvent.input(input, { target: { value: "Typed title" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+
+    expect(onRenameSession).toHaveBeenCalledWith(
+      "local-session-1",
+      "Typed title",
+    );
+  });
+
+  it("cancels keyboard rename edits with Escape", () => {
+    const onRenameSession = jest.fn();
+
+    render(
+      <RunSidebar
+        run={TEST_AGENT_WORKSPACE_RUN}
+        theme={workspaceLightTheme}
+        sessionGroups={[
+          {
+            label: "TODAY",
+            sessions: [
+              {
+                id: "local-session-1",
+                title: "Local shell",
+                agentName: "finance_agent",
+                status: "PENDING",
+                timeLabel: "now",
+                isLocalShell: true,
+              },
+            ],
+          },
+        ]}
+        selectedSessionId="local-session-1"
+        onRenameSession={onRenameSession}
+      />,
+    );
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "Rename session Local shell" }),
+    );
+
+    const input = screen.getByTestId("workspace-session-rename-input");
+    fireEvent.input(input, { target: { value: "Discarded title" } });
+    fireEvent.keyDown(input, { key: "Escape" });
+
+    expect(onRenameSession).not.toHaveBeenCalled();
+    expect(screen.getByText("Local shell")).toBeInTheDocument();
+    expect(screen.queryByTestId("workspace-session-rename-input")).toBeNull();
+  });
+
   it("does not expose rename for the default session", () => {
     render(
       <RunSidebar

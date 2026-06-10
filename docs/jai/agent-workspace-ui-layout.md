@@ -220,7 +220,10 @@ Deleting Default Session keeps the stable Default Session row locally in both mo
 - `TraceConsoleBar` remains a collapsible bottom console for timeline, raw events, guardrail, retry, latency, and debug-oriented trace views. It is driven by independent `traceConsoleTab` state and must not read from or mutate the workspace active tab.
 
 ### Timestamp display
-- Conversation message timestamps are rendered in the browser's local time as `YYYY-MM-DD HH:mm:ss`. Invalid or non-date timestamp strings remain visible as their original value rather than being reformatted.
+- Conversation message timestamps are rendered in the browser's local time as `YYYY-MM-DD HH:mm:ss`. Invalid, non-date, or structurally impossible timestamp strings remain visible as their original value rather than being reformatted.
+
+### Sidebar rename testability
+- Session rename is keyboard-first and does not depend on clipboard paste. Opening rename focuses the `data-testid="workspace-session-rename-input"` textbox, direct typing updates its controlled draft value, `Enter` saves through the page-owned rename handler, and `Escape` cancels without mutating the parent session title.
 
 ### Workspace tab synchronization model
 - `activeTab` remains owned by `AgentWorkspacePage` for supporting workspace surfaces.
@@ -265,6 +268,8 @@ Stream events are data-refetch signals only. Handling these flags must not reset
 - Missing Trace handoff data and missing or empty `retryGroups` render their explicit empty states instead of static placeholders.
 - Overview must not render fixed demo cards such as Snowflake or any other canned integration card unless that card is returned by the API and included in the page-owned normalized Overview data.
 - Local-shell non-Overview tabs must not issue run-scoped API calls; they render local-shell/no-run copy until the shell is promoted to a persisted run with a `runId`.
+- Lazy inspector sections expose the same state contract: loading skeleton, explicit empty copy, endpoint error copy, and Retry controls wired to page-owned refetch handlers. Section components render the passed state only and must not start their own run-scoped queries.
+- Inspector tab attention dots are derived only by `computeInspectorTabDots` from normalized section data, endpoint errors, and action state. Child sections must not duplicate attention-dot derivation. The dot rules are Guardrails endpoint errors or warning/failed checks/events; Evidence endpoint errors, explicit empty sources, or stale freshness; Trace endpoint errors, warning/error raw events, retry groups, or completed runs with missing trace; Memory rollbackable/redacted rows or action errors; and Ops warning/failed metrics, warning signals, or action errors. No selected session and local-shell sessions suppress all warning dots.
 - Composer attachments are also run-scoped. A persisted run with a `runId` enables the Attach label/input pair, where the label `htmlFor` matches the file input `id` and the input is `type="file"` with `data-testid="workspace-attachment-input"`. File selection posts multipart data to `POST /api/v1/workspace/runs/{run_id}/attachments` using fields `file`, optional `purpose`, and optional `evidence_scope_id`. A local shell without `runId` keeps Attach disabled with explanatory copy and must not call the run-scoped attachment endpoint. Attachment chips display sanitized basenames and safe response metadata only; absolute storage paths/URIs are never rendered, and failed uploads remain as a single retryable chip.
 
 ### Step 1 inspector normalized state contract

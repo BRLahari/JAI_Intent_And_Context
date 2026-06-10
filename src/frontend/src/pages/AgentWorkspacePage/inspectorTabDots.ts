@@ -22,6 +22,9 @@ export type InspectorActionState = {
     sessionState?: InspectorSessionState;
     error?: Error | string | null;
   };
+  ops?: {
+    error?: Error | string | null;
+  };
 };
 
 const isWarningGuardrailStatus = (status: string): boolean =>
@@ -32,6 +35,12 @@ const isWarningEventLevel = (level: string): boolean =>
 
 const isWarningOpsStatus = (status: string): boolean =>
   status === "warning" || status === "failed";
+
+const STALE_FRESHNESS_STATUSES = new Set(["expired", "outdated", "stale"]);
+
+const isStaleFreshnessStatus = (status?: string): boolean =>
+  status !== undefined &&
+  STALE_FRESHNESS_STATUSES.has(status.trim().toLowerCase());
 
 const hasSectionError = (
   section: InspectorSectionMap[keyof InspectorSectionMap],
@@ -126,6 +135,57 @@ const getInspectorSessionState = (
 const hasLatencySpike = (sections: InspectorSectionMap) =>
   (sections.ops.data?.summary.spikeCount ?? 0) > 0;
 
+const hasExplicitEmptyEvidenceSources = (sections: InspectorSectionMap) =>
+  sections.evidence.data !== undefined &&
+  !sections.evidence.isLoading &&
+  !sections.evidence.error &&
+  sections.evidence.data.sourceRows.length === 0;
+
+const hasStaleEvidenceFreshness = (sections: InspectorSectionMap) => {
+  const evidenceData = sections.evidence.data;
+
+  return (
+    isStaleFreshnessStatus(evidenceData?.freshnessStatus) ||
+    (evidenceData?.sourceRows ?? []).some((source) =>
+      isStaleFreshnessStatus(source.freshnessStatus),
+    ) ||
+    (evidenceData?.freshnessItems ?? []).some((item) =>
+      isStaleFreshnessStatus(item.freshnessStatus),
+    )
+  );
+};
+
+const hasTraceContent = (sections: InspectorSectionMap) => {
+  const traceDetail = getNormalizedTraceDetail(sections);
+  const traceSummary =
+    sections.traceSummary?.data ?? sections.trace.data?.summary;
+
+  return (
+    (traceDetail?.rawEvents ?? []).length > 0 ||
+    (traceDetail?.retryGroups ?? []).length > 0 ||
+    (traceDetail?.lanes ?? []).length > 0 ||
+    (traceDetail?.segments ?? []).length > 0 ||
+    (traceSummary?.timeline ?? []).length > 0 ||
+    (traceSummary?.handoffRows ?? []).length > 0
+  );
+};
+
+const isCompletedRunMissingTrace = (
+  run: AgentWorkspaceRun,
+  sections: InspectorSectionMap,
+) =>
+  run.status === "COMPLETED" &&
+  (sections.trace.data !== undefined ||
+    sections.traceSummary?.data !== undefined ||
+    sections.traceDetail?.data !== undefined) &&
+  !sections.trace.isLoading &&
+  !sections.traceSummary?.isLoading &&
+  !sections.traceDetail?.isLoading &&
+  !hasSectionError(sections.trace) &&
+  !hasSectionError(sections.traceSummary) &&
+  !hasSectionError(sections.traceDetail) &&
+  !hasTraceContent(sections);
+
 const hasAttentionWorthyMemoryRow = (row: unknown): boolean => {
   if (typeof row !== "object" || row === null) {
     return false;
@@ -147,7 +207,7 @@ const hasAttentionWorthyMemoryRow = (row: unknown): boolean => {
 
 // This must only use normalized server data and inspector action state; do not read DOM state or center-panel state.
 export const computeInspectorTabDots = (
-  _run: AgentWorkspaceRun,
+  run: AgentWorkspaceRun,
   sections: InspectorSectionMap,
   actionState: InspectorActionState = {},
 ): Partial<Record<WorkspaceTab, boolean>> => {
@@ -179,6 +239,8 @@ export const computeInspectorTabDots = (
       guardrailEvents.some((event) => isWarningGuardrailStatus(event.status)),
     evidence:
       hasSectionError(sections.evidence) ||
+      hasExplicitEmptyEvidenceSources(sections) ||
+      hasStaleEvidenceFreshness(sections) ||
       (evidenceData?.sourceRows ?? []).some(isRestrictedOrRedactedRecord),
     trace:
       hasSectionError(sections.trace) ||
@@ -186,8 +248,10 @@ export const computeInspectorTabDots = (
       hasSectionError(sections.traceDetail) ||
       Boolean(actionState.trace?.error) ||
       traceRawEvents.some((event) => isWarningEventLevel(event.level)) ||
+      retryGroups.length > 0 ||
       retryGroups.some(hasUnavailableMarker) ||
-      traceRawEvents.some(hasUnavailableMarker),
+      traceRawEvents.some(hasUnavailableMarker) ||
+      isCompletedRunMissingTrace(run, sections),
     memory:
       hasSectionError(sections.memory) ||
       memoryLedger.some(hasAttentionWorthyMemoryRow) ||
@@ -196,6 +260,7 @@ export const computeInspectorTabDots = (
       hasSectionError(sections.ops) ||
       opsEvalMetrics.some((metric) => isWarningOpsStatus(metric.status)) ||
       opsSignals.some((signal) => signal.tone === "warning") ||
+      Boolean(actionState.ops?.error) ||
       hasLatencySpike(sections) ||
       (sections.ops.data?.regressionWatch?.openCount ?? 0) > 0,
   };

@@ -256,9 +256,42 @@ function compareMessagesChronologically(
   return leftTime - rightTime;
 }
 
+function isStructurallyInvalidTimestamp(timestamp: string) {
+  const match = timestamp.match(
+    /^(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{2}):(\d{2}):(\d{2})(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?)?$/,
+  );
+
+  if (!match) {
+    return false;
+  }
+
+  const [, year, month, day, hour = "00", minute = "00", second = "00"] = match;
+  const yearValue = Number(year);
+  const monthValue = Number(month);
+  const dayValue = Number(day);
+  const hourValue = Number(hour);
+  const minuteValue = Number(minute);
+  const secondValue = Number(second);
+  const daysInMonth = new Date(yearValue, monthValue, 0).getDate();
+
+  return (
+    monthValue < 1 ||
+    monthValue > 12 ||
+    dayValue < 1 ||
+    dayValue > daysInMonth ||
+    hourValue > 23 ||
+    minuteValue > 59 ||
+    secondValue > 59
+  );
+}
+
 function formatLocalMessageTimestamp(timestamp?: string | null) {
   if (!timestamp) {
     return "—";
+  }
+
+  if (isStructurallyInvalidTimestamp(timestamp)) {
+    return timestamp;
   }
 
   const normalized = timestamp.replace(

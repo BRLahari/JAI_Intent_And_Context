@@ -315,7 +315,7 @@ describe("computeInspectorTabDots", () => {
     );
   });
 
-  it("does not mark Evidence when normalized sources are empty", () => {
+  it("marks Evidence when normalized sources are explicitly empty", () => {
     const run = buildQuietRun();
     const sections = buildSections(run);
     sections.evidence.data = {
@@ -324,9 +324,18 @@ describe("computeInspectorTabDots", () => {
       freshnessItems: [],
     };
 
-    expect(computePersistedInspectorTabDots(run, sections).evidence).toBe(
-      false,
-    );
+    expect(computePersistedInspectorTabDots(run, sections).evidence).toBe(true);
+  });
+
+  it("marks Evidence when normalized freshness is explicitly stale", () => {
+    const run = buildQuietRun();
+    const sections = buildSections(run);
+    sections.evidence.data = {
+      ...sections.evidence.data!,
+      freshnessStatus: "stale",
+    };
+
+    expect(computePersistedInspectorTabDots(run, sections).evidence).toBe(true);
   });
 
   it("marks Evidence when the evidence endpoint returns an error", () => {
@@ -575,7 +584,7 @@ describe("computeInspectorTabDots", () => {
     expect(computePersistedInspectorTabDots(run, sections).trace).toBe(true);
   });
 
-  it("does not mark Trace when normalized retry groups have no warning markers", () => {
+  it("marks Trace when normalized retry groups are present", () => {
     const run = buildQuietRun();
     const sections = buildSections(run);
     sections.traceDetail!.data = {
@@ -583,7 +592,7 @@ describe("computeInspectorTabDots", () => {
       retryGroups: [{ id: "retry-1", label: "Retry", count: 1 }],
     };
 
-    expect(computePersistedInspectorTabDots(run, sections).trace).toBe(false);
+    expect(computePersistedInspectorTabDots(run, sections).trace).toBe(true);
   });
 
   it("does not mark a completed run for absent trace data before trace is attempted", () => {
@@ -609,7 +618,7 @@ describe("computeInspectorTabDots", () => {
     expect(computePersistedInspectorTabDots(run, sections).trace).toBe(false);
   });
 
-  it("does not mark Trace for a completed persisted run with empty normalized trace data", () => {
+  it("marks Trace for a completed persisted run with empty normalized trace data", () => {
     const run: AgentWorkspaceRun = {
       ...buildQuietRun(),
       status: "COMPLETED",
@@ -644,7 +653,7 @@ describe("computeInspectorTabDots", () => {
       computePersistedInspectorTabDots(run, sections, {
         trace: { enabled: true, sessionState: "persisted-run" },
       }).trace,
-    ).toBe(false);
+    ).toBe(true);
   });
 
   it("does not mark Trace for local shell but keeps inactive Trace warnings visible", () => {
