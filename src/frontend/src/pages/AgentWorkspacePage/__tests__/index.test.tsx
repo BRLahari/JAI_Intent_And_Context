@@ -1590,16 +1590,21 @@ describe("AgentWorkspacePage", () => {
     expect(document.title).toBe("Public Flow · Agent Workspace");
 
     const layoutRow = screen.getByTestId("agent-workspace-layout-row");
-    const sidebar = layoutRow.querySelector("aside");
+    const sidebarWrapper = layoutRow.firstElementChild as HTMLElement;
+    const sidebar = sidebarWrapper.querySelector("aside");
     const rightColumn = screen.getByTestId("agent-workspace-right-column");
     const topBar = rightColumn.querySelector("header");
 
     expect(sidebar).toBeInTheDocument();
+    expect(layoutRow).toHaveClass("min-h-0", "min-w-0");
+    expect(sidebarWrapper).toHaveClass(
+      "agent-workspace-sidebar-desktop",
+      "min-h-0",
+    );
     expect(rightColumn.parentElement).toBe(layoutRow);
-    expect(sidebar?.parentElement).toBe(layoutRow);
+    expect(sidebarWrapper.parentElement).toBe(layoutRow);
     expect(topBar).toBeInTheDocument();
     expect(topBar?.parentElement).toBe(rightColumn);
-    expect(layoutRow.firstElementChild).toBe(sidebar);
 
     expect(
       within(topBar as HTMLElement).getByRole("button", { name: "Run prompt" }),
@@ -1607,6 +1612,57 @@ describe("AgentWorkspacePage", () => {
     expect(
       within(topBar as HTMLElement).getByRole("button", { name: "Stop run" }),
     ).toBeInTheDocument();
+  });
+
+  it("keeps responsive shell classes and narrow-layout drawer entry points available", async () => {
+    render(<AgentWorkspacePage />);
+
+    await waitFor(() => {
+      expect(
+        screen.queryByText("Loading workspace..."),
+      ).not.toBeInTheDocument();
+    });
+
+    const layoutRow = screen.getByTestId("agent-workspace-layout-row");
+    const rightColumn = screen.getByTestId("agent-workspace-right-column");
+    const contentRow = screen.getByTestId("agent-workspace-content-row");
+    const responsiveAccessRow = screen.getByTestId(
+      "workspace-responsive-access-row",
+    );
+
+    expect(layoutRow.parentElement).toHaveClass(
+      "h-screen",
+      "w-screen",
+      "min-h-0",
+      "min-w-0",
+      "overflow-hidden",
+    );
+    expect(layoutRow).toHaveClass("min-h-0", "min-w-0");
+    expect(rightColumn).toHaveClass("min-h-0", "min-w-0");
+    expect(contentRow).toHaveClass("min-h-0", "min-w-0");
+    expect(screen.getByTestId("empty-workspace-session")).toHaveClass(
+      "min-h-0",
+      "min-w-0",
+    );
+    expect(responsiveAccessRow).toHaveClass(
+      "overflow-x-auto",
+      "lg:flex",
+      "xl:hidden",
+    );
+
+    fireEvent.click(screen.getByTestId("workspace-sidebar-toggle"));
+    expect(screen.getByTestId("workspace-sidebar-drawer")).toHaveClass(
+      "min-h-0",
+      "min-w-0",
+      "lg:hidden",
+    );
+
+    fireEvent.click(screen.getByTestId("workspace-inspector-toggle"));
+    expect(screen.getByTestId("workspace-inspector-drawer")).toHaveClass(
+      "min-h-0",
+      "min-w-0",
+      "xl:hidden",
+    );
   });
 
   it("opens exactly one EventSource stream for the selected run", async () => {
@@ -4289,7 +4345,11 @@ describe("AgentWorkspacePage", () => {
                 sourceType: "warehouse",
                 confidence: 0.31,
                 freshness: "stale",
-                metadata: { freshnessScore: 40, freshnessStatus: "stale" },
+                metadata: {
+                  freshnessScore: 40,
+                  freshnessStatus: "stale",
+                  restricted: true,
+                },
                 createdAt: "2026-01-03T12:04:00Z",
               },
             ],
@@ -4474,6 +4534,29 @@ describe("AgentWorkspacePage", () => {
     });
 
     it("keeps the Trace dot visible after switching away from Trace", async () => {
+      mockUseGetWorkspaceRunTrace.mockImplementation(
+        (params: { runId?: string }, options?: { enabled?: boolean }) =>
+          buildPanelQueryResult(
+            params,
+            options,
+            {
+              lanes: [],
+              segments: [],
+              rawEvents: [
+                {
+                  id: "trace-warning-persisted-dot",
+                  timestamp: "12:04",
+                  title: "Trace warning",
+                  message: "Trace warning detail",
+                  level: "warning",
+                },
+              ],
+              retryGroups: [],
+            },
+            mockRefetchWorkspaceRunTrace,
+          ),
+      );
+
       render(<AgentWorkspacePage />);
 
       await bindDefaultSessionToWorkspaceRun();

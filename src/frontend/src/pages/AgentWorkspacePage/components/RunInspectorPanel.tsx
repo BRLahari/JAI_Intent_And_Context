@@ -198,7 +198,7 @@ export function RunInspectorPanel({
 
   return (
     <aside
-      className="h-full shrink-0 overflow-hidden border-l"
+      className="h-full min-h-0 min-w-0 shrink-0 overflow-hidden border-l"
       style={{
         borderColor: theme.panelBorder,
         backgroundColor: theme.panelBg,

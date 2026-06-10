@@ -1866,3 +1866,21 @@ Persisted Agent Workspace runs expose an **Export** button in the RunHeader. Loc
 After a successful export the RunHeader shows `Export completed` and a safe QA summary of the response (format, byte size, safe section count where available, and whether restricted preview content was hidden). The summary never renders payload values or sensitive field names such as secrets, passwords, tokens, API keys, credentials, private prompts, hidden reasoning, or raw tool input/output. If the browser automation environment cannot observe the native download event, this safe summary is the verification surface for export and redaction behavior.
 
 Failures show `Export failed: <safe message>` inline and through the normal alert store. If an error message itself appears to include sensitive markers, the UI replaces it with a generic hidden-details message.
+
+## Responsive workspace behavior
+
+The Agent Workspace shell is viewport-bound: the root keeps `h-screen w-screen overflow-hidden`, and each flex row/column participating in the layout carries `min-h-0` and `min-w-0` so scroll is owned by panels instead of the document.
+
+### Breakpoints
+
+- **`>= 1280px` (`xl`)**: the run sidebar, conversation main panel, and inspector panel are visible in one row. Sidebar and inspector resize handles are available, and the main panel remains `min-w-0 flex-1` so long tab rows or trace content cannot push it off-canvas.
+- **`1024px–1279px` (`lg` to below `xl`)**: the sidebar remains visible as the left column. The inspector is collapsed out of the row and is opened through the **Open inspector** trigger in the responsive access row. This prevents the inspector from compressing the conversation and prompt composer at tablet-landscape widths.
+- **`768px–1023px` (`md` to below `lg`)**: the conversation is the primary column. The sidebar is opened as an overlay drawer through **Open runs**, and the inspector is opened as an overlay drawer through **Open inspector**. Neither supporting panel disappears without a reopen trigger.
+- **`< 768px`**: the workspace behaves as a single-column conversation surface. Runs and inspector remain accessible through the same overlay triggers, and overlays are constrained with viewport-relative widths so they do not create global horizontal scroll.
+
+### Overflow ownership
+
+- The shell and layout rows never allow document-level horizontal scrolling.
+- The sidebar filter row remains no-wrap (`flex-nowrap`); if labels exceed available width, the filter container scrolls horizontally inside the sidebar only.
+- `WorkspaceTopBar` and `TraceConsoleBar` use internal horizontal scrolling for chip/tab rows, so expanded trace content does not widen the page.
+- The prompt composer is a fixed-height, non-shrinking region above the trace console. Trace expansion is clamped by height limits and the composer remains visible and usable.
