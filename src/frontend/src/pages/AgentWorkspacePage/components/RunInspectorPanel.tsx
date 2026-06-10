@@ -128,6 +128,14 @@ export function RunInspectorPanel({
       );
     }
 
+    if (
+      sessionState === "local-shell" &&
+      activeTab !== "memory" &&
+      activeTab !== "ops"
+    ) {
+      return <InspectorLocalShellState theme={theme} />;
+    }
+
     if (!run) {
       return <InspectorNoSessionState theme={theme} />;
     }
@@ -153,10 +161,6 @@ export function RunInspectorPanel({
           sessionState={sessionState}
         />
       );
-    }
-
-    if (sessionState === "local-shell") {
-      return <InspectorLocalShellState theme={theme} />;
     }
 
     if (activeTab === "guardrails") {
