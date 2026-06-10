@@ -14,6 +14,9 @@ const STATIC_MOCK_TOKENS = [
   "OPS_SIGNALS",
   "Snowflake",
   "Trace event",
+  "Untitled trace item",
+  "Raw trace event",
+  "No event details recorded",
 ] as const;
 
 const PAGE_ROOT = join(__dirname, "..");

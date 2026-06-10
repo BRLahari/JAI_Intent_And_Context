@@ -803,18 +803,18 @@ describe("TraceSummarySection", () => {
     expect(screen.queryByText("Untitled trace item")).not.toBeInTheDocument();
   });
 
-  it("uses a minimal safe label only for actual raw events without labels", () => {
+  it("does not create fallback timeline rows for raw events without displayable content", () => {
     renderTraceSummarySection({
       summary: { data: { timeline: [], handoffRows: [] }, isLoading: false },
       detail: {
         data: {
           rawEvents: [
             {
-              id: "raw-event-without-label",
-              timestamp: "15:13:00",
-              laneId: "Raw trace event",
+              id: "raw-event-without-displayable-content",
+              timestamp: "",
+              laneId: "",
               level: "info",
-              message: "No event details recorded",
+              message: "",
             },
           ],
           retryGroups: [],
@@ -823,11 +823,7 @@ describe("TraceSummarySection", () => {
       },
     });
 
-    expect(screen.getByText("Raw trace event")).toBeInTheDocument();
-    expect(screen.getByText("No event details recorded")).toBeInTheDocument();
-    expect(
-      screen.queryByText("No trace events recorded."),
-    ).not.toBeInTheDocument();
+    expect(screen.getByText("No trace events recorded.")).toBeInTheDocument();
   });
 
   it("renders handoff rows from summary.handoff normalization", () => {

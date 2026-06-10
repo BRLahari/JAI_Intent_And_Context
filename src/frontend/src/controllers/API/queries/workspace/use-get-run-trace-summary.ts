@@ -11,6 +11,7 @@ export interface WorkspaceTraceSummaryTimelineItem {
   tone?: "green" | "blue" | "amber" | string;
   title?: string;
   detail?: string;
+  message?: string;
   metadata?: Record<string, unknown>;
 }
 
