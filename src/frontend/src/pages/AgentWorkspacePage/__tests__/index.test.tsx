@@ -1343,6 +1343,61 @@ describe("AgentWorkspacePage", () => {
     });
   });
 
+  it("rolls back a persisted run scope lock toggle after a forbidden PATCH", async () => {
+    const patchDeferred =
+      createDeferred<ReturnType<typeof buildWorkspaceRunDetail>>();
+    const consoleErrorSpy = jest
+      .spyOn(console, "error")
+      .mockImplementation(() => undefined);
+    mockPatchWorkspaceRun.mockReturnValueOnce(patchDeferred.promise);
+
+    try {
+      await setupPersistedWorkspaceSession();
+
+      fireEvent.click(
+        screen.getByRole("button", { name: "Toggle scope lock" }),
+      );
+
+      expect(mockPatchWorkspaceRun).toHaveBeenCalledWith(
+        expect.objectContaining({
+          runId: "run-persisted-1",
+          scopeLocked: true,
+        }),
+      );
+
+      fireEvent.click(screen.getByRole("button", { name: "Open run menu" }));
+      expect(
+        screen.getByRole("button", { name: "Unlock scope" }),
+      ).toBeInTheDocument();
+
+      await act(async () => {
+        patchDeferred.reject(
+          Object.assign(new Error("Forbidden"), {
+            response: { status: 403 },
+          }),
+        );
+        await patchDeferred.promise.catch(() => undefined);
+      });
+
+      expect(
+        await screen.findByText("Scope lock update failed"),
+      ).toBeInTheDocument();
+      expect(screen.getByText("Forbidden")).toBeInTheDocument();
+      await waitFor(() => {
+        expect(
+          screen.getByRole("button", { name: "Lock scope" }),
+        ).toBeInTheDocument();
+      });
+      expect(mockSetErrorData).toHaveBeenCalledWith({
+        title: "Scope lock update failed",
+        list: ["Forbidden"],
+      });
+      expect(consoleErrorSpy).not.toHaveBeenCalled();
+    } finally {
+      consoleErrorSpy.mockRestore();
+    }
+  });
+
   describe("RunInspectorPanel states", () => {
     it("renders the no-session inspector copy and keeps run-scoped inspector tab queries disabled", async () => {
       mockGetSharedWorkspaceSessions.mockResolvedValue(
@@ -4936,7 +4991,7 @@ describe("AgentWorkspacePage", () => {
 
     await waitFor(() => {
       expect(mockSetErrorData).toHaveBeenCalledWith({
-        title: "Unable to update run",
+        title: "Scope lock update failed",
         list: ["Patch failed"],
       });
     });
@@ -4965,11 +5020,11 @@ describe("AgentWorkspacePage", () => {
   });
 
   it("disables Scope Lock while the run PATCH mutation is pending", async () => {
-    mockIsUpdatingRun = true;
-
-    render(<AgentWorkspacePage />);
+    const { rerender } = render(<AgentWorkspacePage />);
 
     await bindDefaultSessionToWorkspaceRun();
+    mockIsUpdatingRun = true;
+    rerender(<AgentWorkspacePage />);
 
     const scopeLockButton = screen.getByRole("button", {
       name: "Updating scope lock…",

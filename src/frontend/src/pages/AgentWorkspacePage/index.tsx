@@ -122,6 +122,8 @@ const SHARED_WORKSPACE_SESSIONS_LIMIT = 50;
 
 type SharedPersistenceMode = "unknown" | "available" | "unavailable";
 type WorkspacePromptSubmitSource = "composer" | "topbar";
+type RunPatchAction = "save" | "pin" | "scope-lock";
+type RunActionError = { title: string; message: string };
 
 const CANCELLABLE_WORKSPACE_RUN_STATUSES: WorkspaceRunStatus[] = [
   "PENDING",
@@ -1266,6 +1268,9 @@ export default function AgentWorkspacePage() {
   const [draftTitle, setDraftTitle] = useState("");
   const [draftPinned, setDraftPinned] = useState(false);
   const [draftScopeLocked, setDraftScopeLocked] = useState(false);
+  const [runActionError, setRunActionError] = useState<RunActionError | null>(
+    null,
+  );
   const [isCreatingLocalRun, setIsCreatingLocalRun] = useState(false);
   const [isAttachmentUploadInFlight, setIsAttachmentUploadInFlight] =
     useState(false);
@@ -2055,7 +2060,7 @@ export default function AgentWorkspacePage() {
   }, [workspaceSessions]);
 
   useEffect(() => {
-    if (!workspaceRunDetail) return;
+    if (!workspaceRunDetail || isUpdatingRunRef.current) return;
 
     const mappedRun = mapWorkspaceRunDetail(
       workspaceRunDetail,
@@ -3627,6 +3632,7 @@ export default function AgentWorkspacePage() {
       title: string;
       pinned: boolean;
       scopeLocked: boolean;
+      action?: RunPatchAction;
     }) => {
       if (
         selectedSession?.isLocalShell === true ||
@@ -3645,12 +3651,17 @@ export default function AgentWorkspacePage() {
       const previousPersistedWorkspaceSessions = persistedWorkspaceSessions;
       const previousSelectedSessionId = selectedSessionId;
       const previousSelectedRunId = selectedRunId;
+      const previousDraftTitle = draftTitle;
+      const previousDraftPinned = draftPinned;
+      const previousDraftScopeLocked = draftScopeLocked;
       const optimisticTitle = payload.title.trim();
       const optimisticStatus = selectedWorkspaceRun.status;
 
       if (!optimisticTitle) {
         return false;
       }
+
+      setRunActionError(null);
 
       const updateRunSession = (
         session: WorkspaceSidebarSessionItem,
@@ -3685,6 +3696,9 @@ export default function AgentWorkspacePage() {
       setPersistedWorkspaceSessions((currentSessions) =>
         currentSessions.map(updateRunSession),
       );
+      setDraftTitle(optimisticTitle);
+      setDraftPinned(payload.pinned);
+      setDraftScopeLocked(payload.scopeLocked);
 
       isUpdatingRunRef.current = true;
 
@@ -3760,9 +3774,19 @@ export default function AgentWorkspacePage() {
         setPersistedWorkspaceSessions(previousPersistedWorkspaceSessions);
         setSelectedSessionId(previousSelectedSessionId);
         setSelectedRunId(previousSelectedRunId);
+        setDraftTitle(previousDraftTitle);
+        setDraftPinned(previousDraftPinned);
+        setDraftScopeLocked(previousDraftScopeLocked);
+
+        const title =
+          payload.action === "scope-lock"
+            ? "Scope lock update failed"
+            : "Unable to update run";
+        const message = error instanceof Error ? error.message : "Try again.";
+        setRunActionError({ title, message });
         setErrorData({
-          title: "Unable to update run",
-          list: [error instanceof Error ? error.message : "Try again."],
+          title,
+          list: [message],
         });
         return false;
       } finally {
@@ -3777,6 +3801,9 @@ export default function AgentWorkspacePage() {
       refetchWorkspaceRunDetail,
       selectedPersistedRunSession,
       selectedRunId,
+      draftPinned,
+      draftScopeLocked,
+      draftTitle,
       selectedSession?.isLocalShell,
       selectedSession?.runId,
       selectedSessionId,
@@ -3793,6 +3820,7 @@ export default function AgentWorkspacePage() {
       title: draftTitle,
       pinned: draftPinned,
       scopeLocked: draftScopeLocked,
+      action: "save",
     });
 
     if (didUpdate) {
@@ -3807,6 +3835,7 @@ export default function AgentWorkspacePage() {
       title: draftTitle,
       pinned: nextPinned,
       scopeLocked: draftScopeLocked,
+      action: "pin",
     });
 
     if (!didUpdate) {
@@ -3821,6 +3850,7 @@ export default function AgentWorkspacePage() {
       title: draftTitle,
       pinned: draftPinned,
       scopeLocked: nextScopeLocked,
+      action: "scope-lock",
     });
 
     if (!didUpdate) {
@@ -3972,12 +4002,24 @@ export default function AgentWorkspacePage() {
       title: selectedWorkspaceRun.title,
       pinned: selectedWorkspaceRun.display?.pinned === true,
       scopeLocked: nextScopeLocked,
+      action: "scope-lock",
+    }).catch((error) => {
+      const message = error instanceof Error ? error.message : "Try again.";
+      setRunActionError({
+        title: "Scope lock update failed",
+        message,
+      });
+      setErrorData({
+        title: "Scope lock update failed",
+        list: [message],
+      });
     });
   }, [
     hasPatchableSelectedRun,
     patchSelectedRun,
     selectedPersistedRunSession,
     selectedWorkspaceRun,
+    setErrorData,
   ]);
 
   const isTopBarScopeLockDisabled =
@@ -4184,6 +4226,20 @@ export default function AgentWorkspacePage() {
             isStopDisabled={isStopDisabled}
             isStopLoading={isStopLoading}
           />
+          {runActionError ? (
+            <div
+              role="alert"
+              className="border-b px-4 py-2 text-sm"
+              style={{
+                backgroundColor: theme.surfaceError,
+                borderColor: theme.surfaceErrorBorder,
+                color: theme.error,
+              }}
+            >
+              <span className="font-semibold">{runActionError.title}</span>
+              <span className="ml-2">{runActionError.message}</span>
+            </div>
+          ) : null}
           <div
             className="flex min-h-0 flex-1"
             data-testid="agent-workspace-content-row"
