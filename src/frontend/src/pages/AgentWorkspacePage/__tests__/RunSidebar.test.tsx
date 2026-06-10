@@ -330,6 +330,169 @@ describe("RunSidebar", () => {
     ).not.toBeInTheDocument();
   });
 
+  it("does not show Default Session for externally filtered no-match search results", () => {
+    render(
+      <RunSidebar
+        run={TEST_AGENT_WORKSPACE_RUN}
+        theme={workspaceLightTheme}
+        sessionGroups={[]}
+        forceNoMatchingSessions
+        useExternalSessionFiltering
+      />,
+    );
+
+    expect(
+      screen.getByText("No sessions match the current search or filter."),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Default Session")).not.toBeInTheDocument();
+    expect(
+      screen.queryByTestId("workspace-session-item"),
+    ).not.toBeInTheDocument();
+  });
+
+  it("shows only FAILED sessions when the Failed filter is active", () => {
+    render(
+      <RunSidebar
+        run={TEST_AGENT_WORKSPACE_RUN}
+        theme={workspaceLightTheme}
+        sessionGroups={[
+          {
+            label: "TODAY",
+            sessions: [
+              {
+                id: "failed-session",
+                title: "Failed session",
+                agentName: "support_agent",
+                status: "FAILED",
+                timeLabel: "3m",
+              },
+              {
+                id: "running-session",
+                title: "Running session",
+                agentName: "revenue_agent",
+                status: "RUNNING",
+                timeLabel: "now",
+              },
+              {
+                id: "pending-session",
+                title: "Pending session",
+                agentName: "invoice_agent",
+                status: "PENDING",
+                timeLabel: "1m",
+              },
+            ],
+          },
+        ]}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("tab", { name: "Failed" }));
+
+    expect(screen.getByText("Failed session")).toBeInTheDocument();
+    expect(screen.queryByText("Running session")).not.toBeInTheDocument();
+    expect(screen.queryByText("Pending session")).not.toBeInTheDocument();
+  });
+
+  it("shows only PENDING and BLOCKED sessions when the Pending filter is active", () => {
+    render(
+      <RunSidebar
+        run={TEST_AGENT_WORKSPACE_RUN}
+        theme={workspaceLightTheme}
+        sessionGroups={[
+          {
+            label: "TODAY",
+            sessions: [
+              {
+                id: "pending-session",
+                title: "Pending session",
+                agentName: "invoice_agent",
+                status: "PENDING",
+                timeLabel: "1m",
+              },
+              {
+                id: "blocked-session",
+                title: "Blocked session",
+                agentName: "compliance_agent",
+                status: "BLOCKED",
+                timeLabel: "2m",
+              },
+              {
+                id: "running-session",
+                title: "Running session",
+                agentName: "revenue_agent",
+                status: "RUNNING",
+                timeLabel: "now",
+              },
+              {
+                id: "failed-session",
+                title: "Failed session",
+                agentName: "support_agent",
+                status: "FAILED",
+                timeLabel: "3m",
+              },
+            ],
+          },
+        ]}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("tab", { name: "Pending" }));
+
+    expect(screen.getByText("Pending session")).toBeInTheDocument();
+    expect(screen.getByText("Blocked session")).toBeInTheDocument();
+    expect(screen.queryByText("Running session")).not.toBeInTheDocument();
+    expect(screen.queryByText("Failed session")).not.toBeInTheDocument();
+  });
+
+  it("restores Default Session first when the All filter is active", () => {
+    render(
+      <RunSidebar
+        run={TEST_AGENT_WORKSPACE_RUN}
+        theme={workspaceLightTheme}
+        sessionGroups={[
+          {
+            label: "TODAY",
+            sessions: [
+              {
+                id: "running-session",
+                title: "Running session",
+                agentName: "revenue_agent",
+                status: "RUNNING",
+                timeLabel: "now",
+              },
+              {
+                id: "default-session",
+                title: "Default Session",
+                agentName: "Revenue agent",
+                status: "PENDING",
+                timeLabel: "now",
+                isDefault: true,
+              },
+              {
+                id: "failed-session",
+                title: "Failed session",
+                agentName: "support_agent",
+                status: "FAILED",
+                timeLabel: "3m",
+              },
+            ],
+          },
+        ]}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("tab", { name: "Failed" }));
+    expect(screen.getByText("Failed session")).toBeInTheDocument();
+    expect(screen.queryByText("Default Session")).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("tab", { name: "All" }));
+
+    const sessionItems = screen.getAllByTestId("workspace-session-item");
+    expect(sessionItems[0]).toHaveTextContent("Default Session");
+    expect(sessionItems[1]).toHaveTextContent("Running session");
+    expect(sessionItems[2]).toHaveTextContent("Failed session");
+  });
+
   it("shows Load more for paginated session groups and calls the load callback", () => {
     const onLoadMoreSessions = jest.fn();
 
