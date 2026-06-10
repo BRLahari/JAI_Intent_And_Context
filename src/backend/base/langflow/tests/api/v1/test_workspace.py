@@ -20,6 +20,7 @@ from langflow.services.database.models.message.model import MessageTable
 from langflow.services.database.models.user.model import User
 from langflow.services.database.models.workspace import (
     WorkspaceApprovalRequest,
+    WorkspaceEvidenceScope,
     WorkspaceOpsMetric,
     WorkspaceRun,
     WorkspaceRunEvent,
@@ -1274,6 +1275,60 @@ def test_list_workspace_evidence_scopes_response_includes_persisted_uuid_id(
                 "scope": "finance_curated",
                 "tenantId": "tenant-1",
                 "runCount": 2,
+                "disabled": False,
+                "disabledReason": None,
+            },
+            {
+                "id": None,
+                "scope": "run-only-scope",
+                "tenantId": "tenant-1",
+                "runCount": 1,
+                "disabled": True,
+                "disabledReason": "This evidence scope cannot be selected because it has no persisted UUID id.",
+            },
+        ]
+    }
+
+
+@pytest.mark.asyncio
+async def test_list_workspace_evidence_scopes_api_returns_persisted_uuid_selectable_and_run_scope_disabled(
+    workspace_db: AsyncSession,
+) -> None:
+    current_user = _workspace_user()
+    object.__setattr__(current_user, "tenant_id", "tenant-1")
+    owned_flow = _workspace_flow(current_user)
+    await _persist_workspace_records(workspace_db, current_user, owned_flow)
+
+    persisted_scope = WorkspaceEvidenceScope(
+        flow_id=owned_flow.id,
+        user_id=current_user.id,
+        tenant_id="tenant-1",
+        scope="finance_curated",
+    )
+    run_only_scope = _workspace_run(
+        flow_id=owned_flow.id,
+        created_by=current_user.id,
+        title="Run-derived evidence scope",
+        status="RUNNING",
+        session_id="run-derived-scope-session",
+        updated_at=datetime(2026, 1, 3, 12, 0, tzinfo=timezone.utc),
+    )
+    run_only_scope.scope = "run-only-scope"
+    run_only_scope.tenant_id = "tenant-1"
+    await _persist_workspace_records(workspace_db, persisted_scope, run_only_scope)
+
+    response = TestClient(_workspace_api_test_app(current_user=current_user, session=workspace_db)).get(
+        f"/api/v1/workspace/evidence-scopes?flow_id={owned_flow.id}&tenant_id=tenant-1"
+    )
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "items": [
+            {
+                "id": str(persisted_scope.id),
+                "scope": "finance_curated",
+                "tenantId": "tenant-1",
+                "runCount": 0,
                 "disabled": False,
                 "disabledReason": None,
             },

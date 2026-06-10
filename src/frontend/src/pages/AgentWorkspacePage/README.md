@@ -39,12 +39,14 @@ associate the visitor with a real authenticated identity.
   operations.
 - **Evidence Scope uses backend UUID authority.** The composer loads options from
   `GET /api/v1/workspace/evidence-scopes` and treats each option's UUID `id` as
-  the only selected value that may become `evidenceScopeId`. Scope rows without a
-  UUID `id` stay visible but disabled with a `disabledReason` so users cannot
-  select a textual scope that would be dropped from the payload. First prompt
-  shared-run creation still sends only `sourceFlowId`, `sessionId`, and `title`;
-  the selected UUID evidence scope is sent only when the prompt is posted to
-  `/messages/stream`.
+  the only selected value that may become `evidenceScopeId`. The composer starts
+  empty when there is no selectable UUID-backed scope and never defaults to a
+  textual scope such as `finance_curated`. Scope rows without a UUID `id` stay
+  visible but disabled with a `disabledReason` as unavailable/context-only
+  options so users cannot select a textual scope that would be dropped from the
+  payload. First prompt shared-run creation still sends only `sourceFlowId`,
+  `sessionId`, and `title`; the selected UUID evidence scope is sent only when
+  the prompt is posted to `/messages/stream`.
 - **Authenticated sessions persist through shared workspace APIs.** Persisted
   session lists and session details come from the shared workspace session APIs
   when the backend can resolve a real authenticated user identity. In shared

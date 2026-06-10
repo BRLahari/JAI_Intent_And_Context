@@ -1,5 +1,6 @@
 import type { UseMutationResult } from "@tanstack/react-query";
 import { getFetchCredentials } from "@/customization/utils/get-fetch-credentials";
+import { isUuidEvidenceScopeId } from "@/utils/evidenceScope";
 import type { useMutationFunctionType } from "@/types/api";
 import { getURL } from "../../helpers/constants";
 import { UseRequestProcessor } from "../../services/request-processor";
@@ -99,7 +100,7 @@ const buildStreamRequestBody = ({
 }: WorkspaceRunMessageStreamRequest): WorkspaceRunMessageStreamBody => ({
   text,
   files: files ?? [],
-  ...(evidenceScopeId ? { evidenceScopeId } : {}),
+  ...(isUuidEvidenceScopeId(evidenceScopeId) ? { evidenceScopeId } : {}),
   ...(agentName ? { agentName } : {}),
 });
 

@@ -3475,6 +3475,9 @@ async def test_list_evidence_scopes_filters_by_current_user_and_tenant_permissio
         ("allowed-user-scope", allowed_user_scope.id, "tenant-allowed", 0, False),
         ("run-scope", None, "tenant-allowed", 1, True),
     ]
+    selectable_scope_ids = [item.id for item in scopes.items if not item.disabled]
+    assert selectable_scope_ids == [allowed_shared_scope.id, allowed_user_scope.id]
+    assert all(isinstance(scope_id, UUID) for scope_id in selectable_scope_ids)
     assert scopes.items[-1].disabled_reason == (
         "This evidence scope cannot be selected because it has no persisted UUID id."
     )

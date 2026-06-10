@@ -1369,6 +1369,80 @@ describe("AgentWorkspacePage", () => {
     });
   });
 
+  it("lets users select a UUID-backed evidence scope, updates the label, and closes the menu", async () => {
+    mockUseGetWorkspaceEvidenceScopes.mockReturnValue({
+      data: {
+        items: [
+          {
+            id: "123e4567-e89b-42d3-a456-426614174000",
+            scope: "finance_curated",
+            label: "Finance curated",
+            tenantId: null,
+            runCount: 2,
+            disabled: false,
+          },
+        ],
+      },
+      error: null,
+      isError: false,
+      isLoading: false,
+      refetch: jest.fn(),
+    });
+
+    render(<AgentWorkspacePage />);
+    await findSessionButton("Default Session");
+
+    fireEvent.click(screen.getByRole("button", { name: /Select scope/i }));
+    fireEvent.click(
+      await screen.findByRole("option", { name: /Finance curated/i }),
+    );
+
+    expect(
+      screen.getByRole("button", { name: /Finance curated/i }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByTestId("workspace-evidence-scope-popover"),
+    ).not.toBeInTheDocument();
+  });
+
+  it("Product Decision Needed: shows unavailable state when no UUID-backed evidence scope is selectable", async () => {
+    mockUseGetWorkspaceEvidenceScopes.mockReturnValue({
+      data: {
+        items: [
+          {
+            scope: "finance_curated",
+            label: "Finance curated",
+            tenantId: null,
+            runCount: 2,
+            disabled: true,
+            disabledReason:
+              "This evidence scope cannot be selected because it has no persisted UUID id.",
+          },
+        ],
+      },
+      error: null,
+      isError: false,
+      isLoading: false,
+      refetch: jest.fn(),
+    });
+
+    render(<AgentWorkspacePage />);
+    await findSessionButton("Default Session");
+
+    fireEvent.click(screen.getByRole("button", { name: /Select scope/i }));
+
+    // Product Decision Needed: non-UUID run-derived scopes are context-only until
+    // the product chooses a persistence path for making them selectable.
+    expect(
+      screen.getByText(
+        /No selectable evidence scopes available\. Persisted UUID-backed scopes are required\./i,
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("option", { name: /Finance curated/i }),
+    ).toBeDisabled();
+  });
+
   it("does not render Snowflake or demo tool cards when persisted run detail has no tool data", async () => {
     await setupPersistedWorkspaceSession("RUNNING", {
       plan: [],
