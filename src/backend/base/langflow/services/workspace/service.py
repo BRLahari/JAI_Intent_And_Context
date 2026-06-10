@@ -130,6 +130,18 @@ _TOKEN_METRIC_NAMES = {"tokens", "token_count", "total_tokens"}
 _COST_METRIC_NAMES = {"cost", "cost_usd", "total_cost"}
 _EVENT_COUNT_METRIC_NAMES = {"events", "event_count", "total_events"}
 _TEXT_DELTA_KEYS = ("delta", "chunk", "token", "text", "content", "message")
+_NON_CONVERSATION_MESSAGE_MARKERS = {
+    "agent steps",
+    "agent_steps",
+    "tool",
+    "tool use",
+    "tool_use",
+    "tools",
+    "status",
+    "trace",
+    "traces",
+    "debug",
+}
 _TOPBAR_METRIC_NAMES = _P95_METRIC_NAMES | _TOKEN_METRIC_NAMES | _COST_METRIC_NAMES | _EVENT_COUNT_METRIC_NAMES
 _ATTENTION_EVENT_LEVELS = {"warning", "error", "attention"}
 _RESUMABLE_RUN_STATUSES = {WorkspaceRunStatus.PENDING, WorkspaceRunStatus.BLOCKED}
@@ -3605,6 +3617,8 @@ class WorkspaceRunService:
         await session.refresh(status_event)
         await session.refresh(message_event)
 
+        emitted_message_ids: set[UUID] = {message.id}
+
         yield _workspace_sse_payload(WorkspaceRunService._build_run_event_stream_envelope(status_event))
         yield _workspace_sse_payload(
             WorkspaceRunService._build_message_stream_envelope("message.created", run, message)
@@ -3636,6 +3650,7 @@ class WorkspaceRunService:
                 queue_service=queue_service,
                 job_id=job_id,
                 prompt_text=payload.text,
+                emitted_message_ids=emitted_message_ids,
             ):
                 if envelope["event"] == "workspace.error":
                     failed = True
@@ -3696,8 +3711,10 @@ class WorkspaceRunService:
         queue_service: Any,
         job_id: str,
         prompt_text: str | None = None,
+        emitted_message_ids: set[UUID] | None = None,
     ) -> AsyncIterator[dict[str, Any]]:
         """Map raw build queue events into workspace stream envelopes."""
+        emitted_message_ids = emitted_message_ids if emitted_message_ids is not None else set()
         main_queue, _, event_task, _ = queue_service.get_queue_data(job_id)
         while True:
             _event_id, value, _put_time = await main_queue.get()
@@ -3722,7 +3739,7 @@ class WorkspaceRunService:
                     await WorkspaceRunService._delete_duplicate_prompt_build_message(session, run, data, prompt_text)
                     continue
                 async for envelope in WorkspaceRunService._build_message_envelopes_from_add_message(
-                    session, run, data, prompt_text=prompt_text
+                    session, run, data, prompt_text=prompt_text, emitted_message_ids=emitted_message_ids
                 ):
                     yield envelope
             elif event_type == "remove_message":
@@ -3825,13 +3842,23 @@ class WorkspaceRunService:
         data: dict[str, Any],
         *,
         prompt_text: str | None = None,
+        emitted_message_ids: set[UUID] | None = None,
     ) -> AsyncIterator[dict[str, Any]]:
+        emitted_message_ids = emitted_message_ids if emitted_message_ids is not None else set()
+        build_message_id = WorkspaceRunService._message_id_from_build_data(data)
+        if build_message_id is not None and build_message_id in emitted_message_ids:
+            return
+
         message = await WorkspaceRunService._message_from_build_event(session, run, data, prompt_text=prompt_text)
         if message is None:
             envelope = WorkspaceRunService._build_message_created_envelope_from_build_data(run, data)
             if envelope is not None:
+                if build_message_id is not None:
+                    emitted_message_ids.add(build_message_id)
                 yield envelope
                 return
+            if build_message_id is not None:
+                emitted_message_ids.add(build_message_id)
             raw_event = await WorkspaceRunService._append_raw_build_trace_event(
                 session,
                 run,
@@ -3841,11 +3868,97 @@ class WorkspaceRunService:
             )
             yield WorkspaceRunService._build_run_event_stream_envelope(raw_event)
             return
+        if message.id in emitted_message_ids:
+            return
+        if WorkspaceRunService._is_non_conversation_assistant_message(message):
+            emitted_message_ids.add(message.id)
+            raw_event = await WorkspaceRunService._append_raw_build_trace_event(
+                session,
+                run,
+                source_event="add_message",
+                payload=WorkspaceRunService._trace_payload_from_message(message, data),
+                summary="Build add_message event captured as a non-conversation assistant event",
+            )
+            await session.delete(message)
+            await session.commit()
+            yield WorkspaceRunService._build_run_event_stream_envelope(raw_event)
+            return
+        emitted_message_ids.add(message.id)
         yield WorkspaceRunService._build_message_stream_envelope("message.created", run, message)
         actor = WorkspaceRunService._derive_message_actor(message.sender, message.sender_name)
         properties = data.get("properties") if isinstance(data.get("properties"), dict) else {}
         if actor == "assistant" and properties.get("state") in {None, "complete", "completed"}:
             yield WorkspaceRunService._build_message_stream_envelope("message.completed", run, message)
+
+    @staticmethod
+    def _message_id_from_build_data(data: dict[str, Any]) -> UUID | None:
+        message_id = data.get("id") or data.get("message_id") or data.get("messageId")
+        if not message_id:
+            return None
+        try:
+            return UUID(str(message_id))
+        except ValueError:
+            return None
+
+    @staticmethod
+    def _is_non_conversation_assistant_message(message: MessageTable) -> bool:
+        """Return whether an assistant message only carries runtime trace/status metadata."""
+        if WorkspaceRunService._derive_message_actor(message.sender, message.sender_name) != "assistant":
+            return False
+        if isinstance(message.text, str) and message.text.strip():
+            return False
+        return WorkspaceRunService._has_non_conversation_marker(message.category, message.content_blocks)
+
+    @staticmethod
+    def _has_non_conversation_marker(category: Any, content_blocks: Any) -> bool:
+        normalized_category = WorkspaceRunService._normalize_non_conversation_marker(category)
+        if normalized_category in _NON_CONVERSATION_MESSAGE_MARKERS:
+            return True
+
+        if not isinstance(content_blocks, list):
+            return False
+        for block in content_blocks:
+            title = block.get("title") if isinstance(block, dict) else getattr(block, "title", None)
+            if WorkspaceRunService._normalize_non_conversation_marker(title) in _NON_CONVERSATION_MESSAGE_MARKERS:
+                return True
+            contents = block.get("contents") if isinstance(block, dict) else getattr(block, "contents", None)
+            if WorkspaceRunService._content_list_has_non_conversation_marker(contents):
+                return True
+        return False
+
+    @staticmethod
+    def _content_list_has_non_conversation_marker(contents: Any) -> bool:
+        if not isinstance(contents, list):
+            return False
+        for content in contents:
+            content_type = content.get("type") if isinstance(content, dict) else getattr(content, "type", None)
+            if (
+                WorkspaceRunService._normalize_non_conversation_marker(content_type)
+                in _NON_CONVERSATION_MESSAGE_MARKERS
+            ):
+                return True
+            header = content.get("header") if isinstance(content, dict) else getattr(content, "header", None)
+            if not isinstance(header, dict):
+                continue
+            if (
+                WorkspaceRunService._normalize_non_conversation_marker(header.get("title"))
+                in _NON_CONVERSATION_MESSAGE_MARKERS
+            ):
+                return True
+        return False
+
+    @staticmethod
+    def _normalize_non_conversation_marker(value: Any) -> str:
+        if not isinstance(value, str):
+            return ""
+        return " ".join(value.replace("_", " ").replace("-", " ").strip().lower().split())
+
+    @staticmethod
+    def _trace_payload_from_message(message: MessageTable, data: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "build_event": data,
+            "message": WorkspaceRunService._build_message_read(message).model_dump(mode="json", by_alias=True),
+        }
 
     @staticmethod
     async def _message_from_build_event(

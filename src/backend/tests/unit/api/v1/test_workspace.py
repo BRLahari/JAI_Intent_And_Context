@@ -3967,6 +3967,70 @@ async def test_stream_workspace_run_message_updates_status_persists_messages_and
     assert actor_by_text == {"Hello workspace": "user", "Hello from the assistant": "assistant"}
 
 
+async def test_stream_workspace_run_message_suppresses_duplicate_empty_agent_steps_add_messages(
+    async_session: AsyncSession,
+    current_user: User,
+    workspace_run: WorkspaceRun,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    workspace_run.status = WorkspaceRunStatus.PENDING
+    await _persist(async_session, workspace_run)
+    fake_queue_service = _WorkspaceStreamFakeQueueService()
+    agent_steps_message = MessageTable(
+        text="",
+        sender="Machine",
+        sender_name="AI",
+        session_id=workspace_run.session_id,
+        flow_id=workspace_run.flow_id,
+        content_blocks=[{"title": "Agent Steps", "contents": []}],
+        category="message",
+    )
+
+    async def fake_start_flow_build(**kwargs):  # noqa: ARG001
+        async_session.add(agent_steps_message)
+        await async_session.commit()
+        await async_session.refresh(agent_steps_message)
+        fake_queue_service.set_events(
+            [
+                {
+                    "event": "add_message",
+                    "data": {"id": str(agent_steps_message.id), "properties": {"state": "complete"}},
+                },
+                {
+                    "event": "add_message",
+                    "data": {"id": str(agent_steps_message.id), "properties": {"state": "complete"}},
+                },
+                {"event": "end", "data": {}},
+            ]
+        )
+        return "workspace-agent-steps-job"
+
+    monkeypatch.setattr("langflow.services.workspace.service.get_queue_service", lambda: fake_queue_service)
+    monkeypatch.setattr("langflow.services.workspace.service._start_workspace_flow_build", fake_start_flow_build)
+
+    events = await _collect_workspace_stream_events(
+        WorkspaceRunService.stream_run_message(
+            session=async_session,
+            current_user=current_user,
+            run=workspace_run,
+            payload=WorkspaceRunMessageCreate(text="Run with agent steps"),
+        )
+    )
+
+    runtime_events = [event for event in events if event["event"] not in {"run.status.updated", "message.created"}]
+    assert [event["event"] for event in runtime_events] == ["trace.event.created"]
+    assistant_message_events = [
+        event
+        for event in events
+        if event["event"] == "message.created" and event["payload"].get("actor") == "assistant"
+    ]
+    assert assistant_message_events == []
+
+    messages = await WorkspaceRunService.list_run_messages(async_session, current_user, workspace_run.id)
+    assert [(message.actor, message.text) for message in messages.items] == [("user", "Run with agent steps")]
+    assert await async_session.get(MessageTable, agent_steps_message.id) is None
+
+
 async def test_shared_workspace_stream_persists_source_add_message_in_run_namespace_for_get_messages(
     async_session: AsyncSession,
     current_user: User,
