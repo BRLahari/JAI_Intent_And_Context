@@ -2,7 +2,10 @@ import type {
   WorkspaceRunMessageListResponse,
   WorkspaceRunMessageRead,
 } from "@/controllers/API/queries/workspace";
-import { reduceWorkspaceConversationStreamEvent } from "./workspaceConversationStreamReducer";
+import {
+  isSameUserPromptIdentity,
+  reduceWorkspaceConversationStreamEvent,
+} from "./workspaceConversationStreamReducer";
 
 const buildMessage = (
   overrides: Partial<WorkspaceRunMessageRead> = {},
@@ -242,6 +245,153 @@ describe("workspaceConversationStreamReducer", () => {
     expect(reduction.messages?.items[0]?.id).toBe("user-message-1");
   });
 
+  it("replaces a matching client-only optimistic user prompt with the server message", () => {
+    const optimisticPrompt = buildMessage({
+      id: "client-user-message-1",
+      actor: "user",
+      sender: "You",
+      senderName: "You",
+      text: "Run   the\nreport",
+      timestamp: "2026-01-03T12:03:59Z",
+      clientOnly: true,
+      sessionMetadata: {
+        runId: "run-1",
+        clientCorrelationId: "client-prompt-1",
+      },
+    });
+    const serverPrompt = buildMessage({
+      id: "server-user-message-1",
+      actor: "human",
+      sender: "Human",
+      senderName: "Human",
+      text: "  Run the report  ",
+      timestamp: "2026-01-03T12:04:01Z",
+      sessionMetadata: { clientCorrelationId: "client-prompt-1" },
+    });
+
+    const reduction = reduceWorkspaceConversationStreamEvent(
+      buildMessageList([optimisticPrompt]),
+      buildEvent("message.created", { message: serverPrompt }),
+    );
+
+    expect(reduction.messages?.items).toHaveLength(1);
+    expect(reduction.messages?.items[0]).toEqual(serverPrompt);
+    expect(reduction.messages?.items[0]).not.toHaveProperty("clientOnly");
+  });
+
+  it("keeps client-only optimistic prompts when prompt identity metadata conflicts", () => {
+    const optimisticPrompt = buildMessage({
+      id: "client-user-message-1",
+      actor: "user",
+      sender: "You",
+      senderName: "You",
+      text: "Run the report",
+      clientOnly: true,
+      sessionMetadata: { runId: "run-other" },
+    });
+    const serverPrompt = buildMessage({
+      id: "server-user-message-1",
+      actor: "user",
+      sender: "User",
+      senderName: "User",
+      text: "Run the report",
+    });
+
+    const reduction = reduceWorkspaceConversationStreamEvent(
+      buildMessageList([optimisticPrompt]),
+      buildEvent("message.created", { message: serverPrompt }),
+    );
+
+    expect(reduction.messages?.items).toHaveLength(2);
+    expect(reduction.messages?.items.map((message) => message.id)).toEqual([
+      "client-user-message-1",
+      "server-user-message-1",
+    ]);
+  });
+
+  it("matches user prompt identities by run, session, role alias, text, timestamp, and correlation id", () => {
+    expect(
+      isSameUserPromptIdentity(
+        buildMessage({
+          actor: null,
+          sender: "You",
+          senderName: "You",
+          text: "Summarize   this\nthread",
+          sessionMetadata: {
+            run_id: "run-1",
+            client_message_id: "client-1",
+          },
+        }),
+        buildMessage({
+          id: "server-user-message-1",
+          actor: "human",
+          sender: "Human",
+          senderName: "Human",
+          text: "  Summarize this thread ",
+          timestamp: "2026-01-03T12:04:30Z",
+        }),
+        {
+          payload: {
+            runId: "run-1",
+            clientMessageId: "client-1",
+          },
+        },
+      ),
+    ).toBe(true);
+  });
+
+  it("does not match user prompt identities outside the timestamp tolerance", () => {
+    expect(
+      isSameUserPromptIdentity(
+        buildMessage({
+          actor: "user",
+          sender: "You",
+          senderName: "You",
+          text: "Run the report",
+          timestamp: "2026-01-03T12:03:00Z",
+        }),
+        buildMessage({
+          id: "server-user-message-1",
+          actor: "user",
+          sender: "User",
+          senderName: "User",
+          text: "Run the report",
+          timestamp: "2026-01-03T12:10:00Z",
+        }),
+      ),
+    ).toBe(false);
+  });
+
+  it("does not apply user-prompt dedupe to message.completed events", () => {
+    const currentMessages = buildMessageList([
+      buildMessage({
+        id: "user-message-1",
+        actor: "user",
+        sender: "User",
+        senderName: "User",
+        text: "Run the report",
+      }),
+    ]);
+    const completedUserPrompt = buildMessage({
+      id: "user-message-2",
+      actor: "human",
+      sender: "Human",
+      senderName: "Human",
+      text: "Run the report",
+    });
+
+    const reduction = reduceWorkspaceConversationStreamEvent(
+      currentMessages,
+      buildEvent("message.completed", { message: completedUserPrompt }),
+    );
+
+    expect(reduction.messages?.items).toHaveLength(2);
+    expect(reduction.messages?.items.map((message) => message.id)).toEqual([
+      "user-message-1",
+      "user-message-2",
+    ]);
+  });
+
   it("keeps identical assistant replies when they have different message ids", () => {
     const currentMessages = buildMessageList([
       buildMessage({ id: "assistant-message-1", text: "Same reply" }),
@@ -290,6 +440,30 @@ describe("workspaceConversationStreamReducer", () => {
       category: "error",
       clientOnly: true,
     });
+  });
+
+  it("ignores unknown stream events without changing messages", () => {
+    const currentMessages = buildMessageList([buildMessage()]);
+
+    const reduction = reduceWorkspaceConversationStreamEvent(currentMessages, {
+      type: "unknown.event",
+      data: JSON.stringify({ event: "unknown.event" }),
+    });
+
+    expect(reduction.known).toBe(false);
+    expect(reduction.messages).toBeUndefined();
+  });
+
+  it("ignores malformed stream event payloads without changing messages", () => {
+    const currentMessages = buildMessageList([buildMessage()]);
+
+    const reduction = reduceWorkspaceConversationStreamEvent(currentMessages, {
+      type: "message.created",
+      data: "{not-json",
+    });
+
+    expect(reduction.malformed).toBe(true);
+    expect(reduction.messages).toBeUndefined();
   });
 
   it("exposes run.status.updated values without changing messages", () => {
