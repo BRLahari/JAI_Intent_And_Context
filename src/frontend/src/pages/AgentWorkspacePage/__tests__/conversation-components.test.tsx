@@ -191,10 +191,10 @@ describe("ConversationThread", () => {
     expect(screen.getByText("Streaming…")).toBeInTheDocument();
   });
 
-  it("renders tool messages from message hook data", () => {
+  it("omits tool messages from the central conversation", () => {
     render(
       <ConversationThread
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={{ ...MOCK_AGENT_WORKSPACE_RUN, plan: [], toolChoices: [] }}
         theme={workspaceDarkTheme}
         messages={[
           createMessage({
@@ -210,10 +210,89 @@ describe("ConversationThread", () => {
       />,
     );
 
-    expect(screen.getByText("snowflake.run_sql")).toBeInTheDocument();
-    expect(screen.getByText("Returned 42 rows.")).toBeInTheDocument();
-    expect(screen.getByText("tool")).toBeInTheDocument();
-    expect(screen.getByText("TL")).toBeInTheDocument();
+    expect(screen.queryByText("snowflake.run_sql")).not.toBeInTheDocument();
+    expect(screen.queryByText("Returned 42 rows.")).not.toBeInTheDocument();
+    expect(screen.queryByText("tool")).not.toBeInTheDocument();
+    expect(screen.queryByText("TL")).not.toBeInTheDocument();
+    expect(screen.getByText("No messages yet")).toBeInTheDocument();
+  });
+
+  it("filters Agent Steps JSON and tool/debug payloads from central conversation text", () => {
+    render(
+      <ConversationThread
+        run={{ ...MOCK_AGENT_WORKSPACE_RUN, plan: [], toolChoices: [] }}
+        theme={workspaceDarkTheme}
+        messages={[
+          createMessage({
+            id: "user-message",
+            actor: "user",
+            sender: "user",
+            senderName: "You",
+            timestamp: "2026-01-03T12:03:00Z",
+            text: "Please summarize revenue risk.",
+          }),
+          createMessage({
+            id: "agent-steps-json",
+            actor: "assistant",
+            sender: "assistant",
+            senderName: "Revenue assistant",
+            timestamp: "2026-01-03T12:04:00Z",
+            text: '{"title":"Agent Steps","contents":[{"tool":"search","status":"completed"}]}',
+          }),
+          createMessage({
+            id: "tool-json",
+            actor: "tool",
+            sender: "tool",
+            senderName: "snowflake.run_sql",
+            timestamp: "2026-01-03T12:05:00Z",
+            text: '{"tool":"snowflake.run_sql","data":{"rows":42}}',
+            category: "tool",
+          }),
+          createMessage({
+            id: "debug-payload",
+            actor: "assistant",
+            sender: "debug",
+            senderName: "debug",
+            timestamp: "2026-01-03T12:06:00Z",
+            text: "Trace payload should not be central conversation copy",
+            category: "debug",
+          }),
+          createMessage({
+            id: "debug-event-json",
+            actor: "assistant",
+            sender: "assistant",
+            senderName: "Revenue assistant",
+            timestamp: "2026-01-03T12:06:30Z",
+            text: '{"event":"debug","payload":{"trace":"control event"}}',
+          }),
+          createMessage({
+            id: "assistant-message",
+            actor: "assistant",
+            sender: "assistant",
+            senderName: "Revenue assistant",
+            timestamp: "2026-01-03T12:07:00Z",
+            text: "Revenue risk is concentrated in enterprise renewals.",
+            category: "answer",
+          }),
+        ]}
+      />,
+    );
+
+    const conversation = screen.getByTestId("conversation-centered-column");
+
+    expect(conversation).toHaveTextContent("Please summarize revenue risk.");
+    expect(conversation).toHaveTextContent(
+      "Revenue risk is concentrated in enterprise renewals.",
+    );
+    expect(conversation).not.toHaveTextContent("{");
+    expect(conversation).not.toHaveTextContent("}");
+    expect(conversation).not.toHaveTextContent("Agent Steps");
+    expect(conversation).not.toHaveTextContent("contents");
+    expect(conversation).not.toHaveTextContent("event");
+    expect(conversation).not.toHaveTextContent("control event");
+    expect(conversation).not.toHaveTextContent("snowflake.run_sql");
+    expect(conversation).not.toHaveTextContent("Trace payload");
+    expect(screen.getAllByTestId("workspace-message")).toHaveLength(2);
   });
 
   it("renders error messages with error styling labels", () => {

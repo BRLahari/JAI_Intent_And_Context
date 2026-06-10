@@ -85,6 +85,23 @@ describe("workspaceConversationStreamReducer", () => {
   ])("rejects JSON-like deltas with control keys", (payload) => {
     expect(extractRenderableDelta(payload)).toBeUndefined();
   });
+
+  it("stream parser ignores Agent Steps payloads", () => {
+    const normalizedEvent = normalizeWorkspaceStreamEnvelope(
+      buildEvent("message.delta", {
+        message_id: "assistant-message-1",
+        session_id: "session-1",
+        delta: '{"title":"Agent Steps","contents":[{"tool":"search"}]}',
+      }),
+    );
+
+    expect(normalizedEvent).toMatchObject({
+      kind: "ignored",
+      known: false,
+      malformed: false,
+      type: "message.delta",
+    });
+  });
   it("appends new message.created entries and deduplicates repeats by message id", () => {
     const currentMessages = buildMessageList([
       buildMessage({ id: "message-1", text: "Existing" }),
@@ -143,6 +160,25 @@ describe("workspaceConversationStreamReducer", () => {
     ).toBe(false);
   });
 
+  it("does not render arbitrary JSON payloads as assistant text", () => {
+    const currentMessages = buildMessageList([
+      buildMessage({ id: "existing-message", text: "Existing" }),
+    ]);
+    const jsonMessage = buildMessage({
+      id: "json-message",
+      text: '{"foo":"bar","nested":{"value":true}}',
+    });
+
+    const reduction = reduceWorkspaceConversationStreamEvent(
+      currentMessages,
+      buildEvent("message.created", { message: jsonMessage }),
+    );
+
+    expect(reduction.known).toBe(false);
+    expect(reduction.ignored).toBe(true);
+    expect(reduction.messages).toBeUndefined();
+  });
+
   it("skips message.created Agent Steps payloads instead of rendering JSON bubbles", () => {
     const currentMessages = buildMessageList([
       buildMessage({ id: "existing-message", text: "Existing" }),
@@ -160,6 +196,33 @@ describe("workspaceConversationStreamReducer", () => {
     expect(reduction.known).toBe(false);
     expect(reduction.ignored).toBe(true);
     expect(reduction.messages).toBeUndefined();
+  });
+
+  it("message.delta with a plain token string appends assistant text", () => {
+    const firstReduction = reduceWorkspaceConversationStreamEvent(
+      buildMessageList(),
+      buildEvent("message.delta", {
+        message_id: "assistant-message-1",
+        session_id: "session-1",
+        token: "Hello",
+      }),
+    );
+    const secondReduction = reduceWorkspaceConversationStreamEvent(
+      firstReduction.messages,
+      buildEvent("message.delta", {
+        message_id: "assistant-message-1",
+        session_id: "session-1",
+        token: " world",
+      }),
+    );
+
+    expect(secondReduction.messages?.items).toHaveLength(1);
+    expect(secondReduction.messages?.items[0]).toMatchObject({
+      id: "assistant-message-1",
+      text: "Hello world",
+      streaming: true,
+      clientOnly: true,
+    });
   });
 
   it("appends string token chunks into one assistant partial bubble", () => {
@@ -301,6 +364,35 @@ describe("workspaceConversationStreamReducer", () => {
     expect(reduction.known).toBe(false);
     expect(reduction.ignored).toBe(true);
     expect(reduction.messages).toBeUndefined();
+  });
+
+  it("message.completed replaces a streaming partial instead of appending a JSON bubble", () => {
+    const partialReduction = reduceWorkspaceConversationStreamEvent(
+      buildMessageList(),
+      buildEvent("message.delta", {
+        messageId: "assistant-message-1",
+        sessionId: "session-1",
+        delta: "Partial answer",
+      }),
+    );
+    const completedMessage = buildMessage({
+      id: "assistant-message-1",
+      text: "Final answer",
+      timestamp: "2026-01-03T12:05:00Z",
+    });
+
+    const completedReduction = reduceWorkspaceConversationStreamEvent(
+      partialReduction.messages,
+      buildEvent("message.completed", { message: completedMessage }),
+    );
+
+    expect(completedReduction.messages?.items).toHaveLength(1);
+    expect(completedReduction.messages?.items[0]).toEqual(completedMessage);
+    expect(
+      completedReduction.messages?.items.some((message) =>
+        message.text.includes("{"),
+      ),
+    ).toBe(false);
   });
 
   it("replaces a client-only partial message with the completed backend message", () => {
@@ -674,6 +766,34 @@ describe("workspaceConversationStreamReducer", () => {
       "assistant-message-1",
       "assistant-message-2",
     ]);
+  });
+
+  it("workspace.error renders only safe user-visible error text", () => {
+    const unsafeReduction = reduceWorkspaceConversationStreamEvent(
+      buildMessageList(),
+      buildEvent("workspace.error", {
+        id: "workspace-error-run-1",
+        session_id: "session-1",
+        error: '{"trace":"internal stack","debug":true}',
+      }),
+    );
+    const safeReduction = reduceWorkspaceConversationStreamEvent(
+      buildMessageList(),
+      buildEvent("workspace.error", {
+        id: "workspace-error-run-2",
+        session_id: "session-1",
+        error: "Tool failed safely",
+        detail: '{"trace":"do not expose"}',
+      }),
+    );
+
+    expect(unsafeReduction.error).toBe("Workspace run stream failed.");
+    expect(unsafeReduction.messages?.items[0]?.text).toBe(
+      "Workspace run stream failed.",
+    );
+    expect(unsafeReduction.messages?.items[0]?.text).not.toContain("{");
+    expect(safeReduction.error).toBe("Tool failed safely");
+    expect(safeReduction.messages?.items[0]?.text).toBe("Tool failed safely");
   });
 
   it("creates one deduplicated error message for workspace.error events", () => {
