@@ -1258,6 +1258,10 @@ export default function AgentWorkspacePage() {
   >([]);
   const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [isLoadingMoreSessions, setIsLoadingMoreSessions] = useState(false);
+  const [
+    isRefreshingSharedWorkspaceSessionsForQuery,
+    setIsRefreshingSharedWorkspaceSessionsForQuery,
+  ] = useState(false);
   const { refetch: getMoreSharedWorkspaceSessions } =
     useGetSharedWorkspaceSessions(
       {
@@ -1516,6 +1520,7 @@ export default function AgentWorkspacePage() {
     { enabled: consoleOpsEnabled, retry: false },
   );
   const requestRef = useRef(0);
+  const sharedSessionQueryKeyRef = useRef<string>();
 
   useEffect(() => {
     const debounceTimeoutId = window.setTimeout(() => {
@@ -1631,10 +1636,32 @@ export default function AgentWorkspacePage() {
   }, [selectedSession]);
 
   useEffect(() => {
+    const sharedSessionQueryKey = [
+      id ?? "",
+      debouncedSidebarSearchQuery.trim(),
+      sidebarFilter,
+    ].join("\0");
+
+    if (sharedSessionQueryKeyRef.current === undefined) {
+      sharedSessionQueryKeyRef.current = sharedSessionQueryKey;
+      return;
+    }
+
+    if (sharedSessionQueryKeyRef.current === sharedSessionQueryKey) {
+      return;
+    }
+
+    sharedSessionQueryKeyRef.current = sharedSessionQueryKey;
     setPersistedWorkspaceSessions([]);
     setNextCursor(null);
     setIsLoadingMoreSessions(false);
-  }, [debouncedSidebarSearchQuery, sidebarFilter, id]);
+    reconcilePersistedSharedSessions([]);
+  }, [
+    debouncedSidebarSearchQuery,
+    sidebarFilter,
+    id,
+    reconcilePersistedSharedSessions,
+  ]);
 
   const refreshSharedWorkspaceSessionsFromStream = useCallback(() => {
     if (sharedPersistenceMode !== "available" || !id) {
@@ -1942,12 +1969,14 @@ export default function AgentWorkspacePage() {
 
   useEffect(() => {
     if (sharedPersistenceMode !== "available" || !id) {
+      setIsRefreshingSharedWorkspaceSessionsForQuery(false);
       return;
     }
 
     let cancelled = false;
 
     const refetchSharedWorkspaceSessions = async () => {
+      setIsRefreshingSharedWorkspaceSessionsForQuery(true);
       try {
         const sharedSessionsResult = await getSharedWorkspaceSessions();
         if (cancelled) {
@@ -1971,6 +2000,10 @@ export default function AgentWorkspacePage() {
             title: "Unable to refresh workspace sessions",
             list: [error instanceof Error ? error.message : "Try again."],
           });
+        }
+      } finally {
+        if (!cancelled) {
+          setIsRefreshingSharedWorkspaceSessionsForQuery(false);
         }
       }
     };
@@ -4000,6 +4033,23 @@ export default function AgentWorkspacePage() {
     inspectorSections,
     inspectorActionState,
   );
+  const hasActiveSharedSessionSearchOrFilter =
+    debouncedSidebarSearchQuery.trim().length > 0 || sidebarFilter !== "all";
+  const hasVisibleSharedSessionSearchResult = persistedWorkspaceSessions.some(
+    (session) => !isDefaultWorkspaceSession(session),
+  );
+  const hasVisibleLocalSearchShell = workspaceSessions.some(
+    (session) =>
+      session.isLocalShell === true && !isDefaultWorkspaceSession(session),
+  );
+  const shouldShowEmptySharedSessionSearchState =
+    sharedPersistenceMode === "available" &&
+    hasActiveSharedSessionSearchOrFilter &&
+    !isFetchingSharedWorkspaceSessions &&
+    !isRefreshingSharedWorkspaceSessionsForQuery &&
+    !sharedSessionsErrorMessage &&
+    !hasVisibleSharedSessionSearchResult &&
+    !hasVisibleLocalSearchShell;
 
   if (isLoading) {
     return (
@@ -4030,7 +4080,8 @@ export default function AgentWorkspacePage() {
           sessionGroups={workspaceSessionGroups}
           isLoadingSessions={
             sharedPersistenceMode === "unknown" ||
-            isFetchingSharedWorkspaceSessions
+            isFetchingSharedWorkspaceSessions ||
+            isRefreshingSharedWorkspaceSessionsForQuery
           }
           sessionsError={sharedSessionsErrorMessage}
           onRetrySessions={() => void getSharedWorkspaceSessions()}
@@ -4046,6 +4097,7 @@ export default function AgentWorkspacePage() {
           onDeleteSession={handleDeleteSession}
           onCreateRun={handleCreateRun}
           isCreatingRun={isCreatingLocalRun}
+          forceNoMatchingSessions={shouldShowEmptySharedSessionSearchState}
           useExternalSessionFiltering={sharedPersistenceMode === "available"}
           onSearchChange={setSidebarSearchQuery}
           onFilterChange={setSidebarFilter}
