@@ -18,7 +18,7 @@ import type { WorkspaceTheme } from "../theme";
 import type { AgentWorkspaceRun, TraceTab } from "../types";
 import { ConversationThread } from "./ConversationThread";
 import { ResizeHandle } from "./ResizeHandle";
-import { RunHeader } from "./RunHeader";
+import { RunHeader, type WorkspaceRunExportFormat } from "./RunHeader";
 import { TraceConsoleBar } from "./TraceConsoleBar";
 import {
   type WorkspacePromptComposer,
@@ -41,7 +41,9 @@ type RunMainPanelProps = {
   emptySessionTitle?: string;
   emptySessionAgentName?: string;
   onBranchRun?: () => void;
-  onExportRun?: () => void;
+  onExportRun?: (
+    format: WorkspaceRunExportFormat,
+  ) => void | Promise<{ previewSummary?: string } | void>;
   onOpenRunMenu?: () => void;
   isBranchingRun?: boolean;
   isExportingRun?: boolean;
@@ -267,6 +269,8 @@ export function RunMainPanel({
         isExportingRun={isExportingRun}
         isUpdatingRun={isUpdatingRun}
         actionsDisabled={actionsDisabled}
+        canExport={!!run.id}
+        exportDisabledReason="Export is available after this session has a persisted workspace run."
       />
       <ConversationThread
         run={run}

@@ -62,6 +62,7 @@ import { ResizeHandle } from "./components/ResizeHandle";
 import { RunInspectorPanel } from "./components/RunInspectorPanel";
 import { RunMainPanel } from "./components/RunMainPanel";
 import { RunSidebar } from "./components/RunSidebar";
+import type { WorkspaceRunExportFormat } from "./components/RunHeader";
 import type { WorkspacePromptSubmitPayload } from "./components/WorkspacePromptInput";
 import { WorkspaceTopBar } from "./components/WorkspaceTopBar";
 import {
@@ -298,6 +299,58 @@ const getWorkspaceRunExportFilename = (
     format === "markdown" || contentType.includes("markdown") ? "md" : "json";
 
   return `workspace-run-${runId}.${extension}`;
+};
+
+const RESTRICTED_EXPORT_PREVIEW_PATTERN =
+  /(secret|password|token|api[_-]?key|credential|private\s+prompt|hidden\s+reasoning|raw(?:[_-]?|\s+)tool(?:[_-]?|\s+)(?:input|output))/i;
+
+const getSafeWorkspaceRunExportErrorMessage = (error: unknown) => {
+  const message = error instanceof Error ? error.message : "Try again.";
+
+  return RESTRICTED_EXPORT_PREVIEW_PATTERN.test(message)
+    ? "The export request failed. Sensitive error details were hidden."
+    : message;
+};
+
+const readWorkspaceRunExportPreviewText = async (blob: Blob) => {
+  try {
+    return await blob.text();
+  } catch {
+    return "";
+  }
+};
+
+const buildWorkspaceRunExportPreviewSummary = async (
+  blob: Blob,
+  format: WorkspaceRunExportFormat,
+  rawText?: string,
+) => {
+  const text = rawText ?? (await readWorkspaceRunExportPreviewText(blob));
+  const sizeLabel = `${blob.size} bytes`;
+  const restrictedMarkerDetected = RESTRICTED_EXPORT_PREVIEW_PATTERN.test(text);
+  const parts = [`${format.toUpperCase()} download prepared`, sizeLabel];
+
+  if (format === "json" && text) {
+    try {
+      const parsed = JSON.parse(text) as Record<string, unknown>;
+      const safeSectionCount = Object.keys(parsed).filter(
+        (key) => !RESTRICTED_EXPORT_PREVIEW_PATTERN.test(key),
+      ).length;
+      parts.push(`${safeSectionCount} safe sections`);
+    } catch {
+      parts.push("response received");
+    }
+  } else if (format === "markdown") {
+    parts.push("response received");
+  }
+
+  parts.push(
+    restrictedMarkerDetected
+      ? "restricted preview content hidden"
+      : "restricted preview markers not shown",
+  );
+
+  return parts.join(" · ");
 };
 
 const createDefaultSession = (
@@ -1270,6 +1323,7 @@ export default function AgentWorkspacePage() {
   const setCurrentFlow = useFlowsManagerStore((state) => state.setCurrentFlow);
   const setClientId = useUtilityStore((state) => state.setClientId);
   const setErrorData = useAlertStore((state) => state.setErrorData);
+  const setSuccessData = useAlertStore((state) => state.setSuccessData);
   const [isLoading, setIsLoading] = useState(true);
   const isDark = useDarkStore((state) => state.dark);
   const theme = isDark ? workspaceDarkTheme : workspaceLightTheme;
@@ -2265,9 +2319,9 @@ export default function AgentWorkspacePage() {
       consoleGuardrailsSummary.status === "failed";
     const hasConsoleGuardrailsData = Boolean(
       consoleWorkspaceRunGuardrails &&
-        (hasMeaningfulConsoleGuardrailsSummary ||
-          consoleGuardrailChecks.length > 0 ||
-          consoleGuardrailEvents.length > 0),
+      (hasMeaningfulConsoleGuardrailsSummary ||
+        consoleGuardrailChecks.length > 0 ||
+        consoleGuardrailEvents.length > 0),
     );
 
     // Keep center main-tab data separate from the bottom debug drawer display model.
@@ -3440,9 +3494,11 @@ export default function AgentWorkspacePage() {
   ]);
 
   const handleExportRun = useCallback(
-    async (format: "json" | "markdown" = "json") => {
-      if (!selectedRunId) {
-        return;
+    async (format: WorkspaceRunExportFormat = "json") => {
+      if (!selectedRunId || !selectedPersistedRunSession) {
+        throw new Error(
+          "Export is available after this session has a persisted workspace run.",
+        );
       }
 
       try {
@@ -3463,6 +3519,11 @@ export default function AgentWorkspacePage() {
                 type:
                   format === "markdown" ? "text/markdown" : "application/json",
               });
+        const previewSummary = await buildWorkspaceRunExportPreviewSummary(
+          blob,
+          format,
+          typeof response.data === "string" ? response.data : undefined,
+        );
         const objectUrl = URL.createObjectURL(blob);
         const link = document.createElement("a");
         link.href = objectUrl;
@@ -3472,14 +3533,24 @@ export default function AgentWorkspacePage() {
         link.click();
         link.remove();
         URL.revokeObjectURL(objectUrl);
+        setSuccessData({ title: "Export completed" });
+        return { previewSummary };
       } catch (error) {
+        const safeMessage = getSafeWorkspaceRunExportErrorMessage(error);
         setErrorData({
-          title: "Unable to export run",
-          list: [error instanceof Error ? error.message : "Try again."],
+          title: "Export failed",
+          list: [safeMessage],
         });
+        throw new Error(safeMessage);
       }
     },
-    [exportWorkspaceRun, selectedRunId, setErrorData],
+    [
+      exportWorkspaceRun,
+      selectedPersistedRunSession,
+      selectedRunId,
+      setErrorData,
+      setSuccessData,
+    ],
   );
 
   const handleResolveApproval = useCallback(

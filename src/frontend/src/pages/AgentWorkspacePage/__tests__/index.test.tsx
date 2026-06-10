@@ -15,6 +15,7 @@ const mockNavigate = jest.fn();
 const mockSetCurrentFlow = jest.fn();
 const mockSetClientId = jest.fn();
 const mockSetErrorData = jest.fn();
+const mockSetSuccessData = jest.fn();
 const mockGetFlow = jest.fn();
 const mockCreateOwnerPrivateWorkspaceRun = jest.fn();
 const mockCreateSharedWorkspaceRun = jest.fn();
@@ -377,10 +378,14 @@ jest.mock("@/stores/utilityStore", () => ({
 jest.mock("@/stores/alertStore", () => ({
   __esModule: true,
   default: (
-    selector: (state: { setErrorData: typeof mockSetErrorData }) => unknown,
+    selector: (state: {
+      setErrorData: typeof mockSetErrorData;
+      setSuccessData: typeof mockSetSuccessData;
+    }) => unknown,
   ) =>
     selector({
       setErrorData: mockSetErrorData,
+      setSuccessData: mockSetSuccessData,
     }),
 }));
 
@@ -5480,7 +5485,7 @@ describe("AgentWorkspacePage", () => {
     expectMainConversationPrimary(mainPanel);
   });
 
-  it("exports the selected run without mutating selected run or sidebar state", async () => {
+  it("opens export menu and exports the selected run as JSON with safe feedback", async () => {
     if (!("createObjectURL" in URL)) {
       Object.defineProperty(URL, "createObjectURL", {
         configurable: true,
@@ -5505,7 +5510,10 @@ describe("AgentWorkspacePage", () => {
         capturedAnchorDownloads.push(this.download);
       });
     mockExportWorkspaceRun.mockResolvedValueOnce({
-      data: JSON.stringify({ id: "run-created-1" }),
+      data: JSON.stringify({
+        id: "run-created-1",
+        audit: { eventType: "run.exported" },
+      }),
       headers: {
         "content-disposition": 'attachment; filename="workspace-run.json"',
       },
@@ -5516,9 +5524,12 @@ describe("AgentWorkspacePage", () => {
 
       await bindDefaultSessionToWorkspaceRun();
       mockGetSharedWorkspaceSessions.mockClear();
-      fireEvent.click(
-        screen.getByRole("button", { name: "Export workspace run" }),
-      );
+      fireEvent.click(screen.getByTestId("workspace-export-button"));
+      expect(screen.getByTestId("workspace-export-json")).toBeInTheDocument();
+      expect(
+        screen.getByTestId("workspace-export-markdown"),
+      ).toBeInTheDocument();
+      fireEvent.click(screen.getByTestId("workspace-export-json"));
 
       await waitFor(() => {
         expect(mockExportWorkspaceRun).toHaveBeenCalledWith({
@@ -5529,6 +5540,17 @@ describe("AgentWorkspacePage", () => {
       expectPayloadToExcludeUnsupportedSchemaFields(
         mockExportWorkspaceRun.mock.calls[0][0],
       );
+      await waitFor(() =>
+        expect(screen.getByTestId("workspace-export-status")).toHaveTextContent(
+          "Export completed",
+        ),
+      );
+      expect(screen.getByTestId("workspace-export-status")).toHaveTextContent(
+        "restricted preview markers not shown",
+      );
+      expect(mockSetSuccessData).toHaveBeenCalledWith({
+        title: "Export completed",
+      });
       expect(createObjectURL).toHaveBeenCalledWith(expect.any(Blob));
       expect(clickAnchor).toHaveBeenCalled();
       expect(revokeObjectURL).toHaveBeenCalledWith("blob:workspace-run-export");
@@ -5542,6 +5564,164 @@ describe("AgentWorkspacePage", () => {
       expect(
         screen.getByRole("heading", { name: "API workspace run detail" }),
       ).toBeInTheDocument();
+    } finally {
+      createObjectURL.mockRestore();
+      revokeObjectURL.mockRestore();
+      clickAnchor.mockRestore();
+    }
+  });
+
+  it("exports the selected run as Markdown from the export menu", async () => {
+    if (!("createObjectURL" in URL)) {
+      Object.defineProperty(URL, "createObjectURL", {
+        configurable: true,
+        value: jest.fn(),
+      });
+    }
+    if (!("revokeObjectURL" in URL)) {
+      Object.defineProperty(URL, "revokeObjectURL", {
+        configurable: true,
+        value: jest.fn(),
+      });
+    }
+    const createObjectURL = jest
+      .spyOn(URL, "createObjectURL")
+      .mockReturnValue("blob:workspace-run-export-md");
+    const revokeObjectURL = jest
+      .spyOn(URL, "revokeObjectURL")
+      .mockImplementation(() => undefined);
+    const clickAnchor = jest
+      .spyOn(HTMLAnchorElement.prototype, "click")
+      .mockImplementation(function (this: HTMLAnchorElement) {
+        capturedAnchorDownloads.push(this.download);
+      });
+    mockExportWorkspaceRun.mockResolvedValueOnce({
+      data: "# Workspace Run\n\n## Audit\n",
+      headers: {
+        "content-disposition": 'attachment; filename="workspace-run.md"',
+      },
+    });
+
+    try {
+      render(<AgentWorkspacePage />);
+      await bindDefaultSessionToWorkspaceRun();
+
+      fireEvent.click(screen.getByTestId("workspace-export-button"));
+      fireEvent.click(screen.getByTestId("workspace-export-markdown"));
+
+      await waitFor(() => {
+        expect(mockExportWorkspaceRun).toHaveBeenCalledWith({
+          runId: "run-created-1",
+          format: "markdown",
+        });
+      });
+      await waitFor(() =>
+        expect(screen.getByTestId("workspace-export-status")).toHaveTextContent(
+          "Export completed",
+        ),
+      );
+      expect(createObjectURL).toHaveBeenCalledWith(expect.any(Blob));
+      expect(clickAnchor).toHaveBeenCalled();
+      expect(revokeObjectURL).toHaveBeenCalledWith(
+        "blob:workspace-run-export-md",
+      );
+    } finally {
+      createObjectURL.mockRestore();
+      revokeObjectURL.mockRestore();
+      clickAnchor.mockRestore();
+    }
+  });
+
+  it("shows a safe export failure without leaking sensitive error details", async () => {
+    mockExportWorkspaceRun.mockRejectedValueOnce(
+      new Error("password token raw tool output failed"),
+    );
+
+    render(<AgentWorkspacePage />);
+    await bindDefaultSessionToWorkspaceRun();
+
+    fireEvent.click(screen.getByTestId("workspace-export-button"));
+    fireEvent.click(screen.getByTestId("workspace-export-json"));
+
+    await waitFor(() =>
+      expect(screen.getByTestId("workspace-export-status")).toHaveTextContent(
+        "Export failed: The export request failed. Sensitive error details were hidden.",
+      ),
+    );
+    expect(mockSetErrorData).toHaveBeenCalledWith({
+      title: "Export failed",
+      list: ["The export request failed. Sensitive error details were hidden."],
+    });
+    expect(
+      screen.queryByText(/password token raw tool output/i),
+    ).not.toBeInTheDocument();
+  });
+
+  it("does not render export controls or call export for a local shell", async () => {
+    mockGetSharedWorkspaceSessions.mockResolvedValueOnce({
+      items: [],
+      nextCursor: null,
+    });
+
+    render(<AgentWorkspacePage />);
+
+    await waitFor(() =>
+      expect(screen.getByTestId("empty-workspace-session")).toBeInTheDocument(),
+    );
+    expect(
+      screen.queryByTestId("workspace-export-button"),
+    ).not.toBeInTheDocument();
+    expect(mockExportWorkspaceRun).not.toHaveBeenCalled();
+  });
+
+  it("keeps the export preview summary free of sensitive payload content", async () => {
+    if (!("createObjectURL" in URL)) {
+      Object.defineProperty(URL, "createObjectURL", {
+        configurable: true,
+        value: jest.fn(),
+      });
+    }
+    if (!("revokeObjectURL" in URL)) {
+      Object.defineProperty(URL, "revokeObjectURL", {
+        configurable: true,
+        value: jest.fn(),
+      });
+    }
+    const createObjectURL = jest
+      .spyOn(URL, "createObjectURL")
+      .mockReturnValue("blob:workspace-run-export-sensitive");
+    const revokeObjectURL = jest
+      .spyOn(URL, "revokeObjectURL")
+      .mockImplementation(() => undefined);
+    const clickAnchor = jest
+      .spyOn(HTMLAnchorElement.prototype, "click")
+      .mockImplementation(() => undefined);
+    mockExportWorkspaceRun.mockResolvedValueOnce({
+      data: JSON.stringify({
+        run: { id: "run-created-1" },
+        secret: "do-not-render",
+        token: "do-not-render",
+        rawToolInput: "do-not-render",
+      }),
+      headers: {},
+    });
+
+    try {
+      render(<AgentWorkspacePage />);
+      await bindDefaultSessionToWorkspaceRun();
+
+      fireEvent.click(screen.getByTestId("workspace-export-button"));
+      fireEvent.click(screen.getByTestId("workspace-export-json"));
+
+      await waitFor(() =>
+        expect(screen.getByTestId("workspace-export-status")).toHaveTextContent(
+          "restricted preview content hidden",
+        ),
+      );
+      expect(screen.queryByText(/do-not-render/i)).not.toBeInTheDocument();
+      expect(
+        screen.queryByText(/secret|token|rawToolInput/i),
+      ).not.toBeInTheDocument();
     } finally {
       createObjectURL.mockRestore();
       revokeObjectURL.mockRestore();
@@ -8077,6 +8257,7 @@ describe("AgentWorkspacePage", () => {
   it("ignores canceled persisted run prompts without erroring or refetching messages", async () => {
     await setupPersistedWorkspaceSession();
     mockSetErrorData.mockClear();
+    mockSetSuccessData.mockClear();
     mockRefetchWorkspaceRunMessages.mockClear();
 
     const cancellationError = new Error("Request aborted");
@@ -8280,6 +8461,7 @@ describe("AgentWorkspacePage", () => {
   it("aborts an in-flight persisted run message without appending optimistic messages or surfacing send failure", async () => {
     await setupPersistedWorkspaceSession();
     mockSetErrorData.mockClear();
+    mockSetSuccessData.mockClear();
     let capturedSignal: AbortSignal | undefined;
     mockSendWorkspaceRunMessage.mockImplementationOnce((payload) => {
       capturedSignal = payload.signal;
@@ -8317,6 +8499,7 @@ describe("AgentWorkspacePage", () => {
   it("stops an active message stream, ignores later deltas, refreshes run data, and does not show the generic send alert", async () => {
     await setupPersistedWorkspaceSession();
     mockSetErrorData.mockClear();
+    mockSetSuccessData.mockClear();
     mockRefetchWorkspaceRunMessages.mockClear();
     mockRefetchWorkspaceRunDetail.mockClear();
     mockRefetchWorkspaceRunTopBar.mockClear();

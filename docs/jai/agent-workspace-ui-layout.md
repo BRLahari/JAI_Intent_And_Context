@@ -1854,3 +1854,11 @@ The code paths needed for the requested scenarios were statically verified, but 
 | Refresh TopBar summary, messages, and current active tab data. | Not manually run | Covered by TopBar focused tests and backend TopBar API tests; full run detail is not implied unless explicitly wired. |
 | Open approvals/notifications. | Not manually run | Covered by TopBar focused tests. |
 | Confirm stream updates still reconcile run status and sidebar status. | Not manually run | Covered by `workspaceRunEventsReducer` focused tests. |
+
+### Run export UI and QA preview
+
+Persisted Agent Workspace runs expose an **Export** button in the RunHeader. Local shells do not render export controls because there is no backend `workspace_run` id to export. Clicking Export opens a small format menu with **Export JSON** and **Export Markdown**. The UI calls the run-scoped export endpoint with `format=json` or `format=markdown`, disables export while the request is in flight, and then uses the browser blob-download path for the returned payload.
+
+After a successful export the RunHeader shows `Export completed` and a safe QA summary of the response (format, byte size, safe section count where available, and whether restricted preview content was hidden). The summary never renders payload values or sensitive field names such as secrets, passwords, tokens, API keys, credentials, private prompts, hidden reasoning, or raw tool input/output. If the browser automation environment cannot observe the native download event, this safe summary is the verification surface for export and redaction behavior.
+
+Failures show `Export failed: <safe message>` inline and through the normal alert store. If an error message itself appears to include sensitive markers, the UI replaces it with a generic hidden-details message.
