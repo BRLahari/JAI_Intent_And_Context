@@ -3635,7 +3635,18 @@ class WorkspaceRunService:
     ) -> AsyncIterator[dict[str, Any]]:
         message = await WorkspaceRunService._message_from_build_event(session, run, data)
         if message is None:
-            yield WorkspaceRunService._build_message_created_envelope_from_build_data(run, data)
+            envelope = WorkspaceRunService._build_message_created_envelope_from_build_data(run, data)
+            if envelope is not None:
+                yield envelope
+                return
+            raw_event = await WorkspaceRunService._append_raw_build_trace_event(
+                session,
+                run,
+                source_event="add_message",
+                payload=data,
+                summary="Build add_message event captured without renderable chat text",
+            )
+            yield WorkspaceRunService._build_run_event_stream_envelope(raw_event)
             return
         yield WorkspaceRunService._build_message_stream_envelope("message.created", run, message)
         actor = WorkspaceRunService._derive_message_actor(message.sender, message.sender_name)
@@ -3658,6 +3669,10 @@ class WorkspaceRunService:
             if message is not None:
                 return await WorkspaceRunService._message_in_workspace_run_namespace(session, run, message)
         text = data.get("text")
+        if not isinstance(text, str):
+            text = WorkspaceRunService._extract_text_delta(data)
+        if not isinstance(text, str):
+            return None
         sender = data.get("sender")
         sender_name = data.get("sender_name") or data.get("senderName")
         stmt = (
@@ -3687,7 +3702,7 @@ class WorkspaceRunService:
 
     @staticmethod
     def _message_matches_build_event(message: MessageTable, text: Any, sender: Any, sender_name: Any) -> bool:
-        if isinstance(text, str) and message.text != text:
+        if not isinstance(text, str) or message.text != text:
             return False
         if isinstance(sender, str) and message.sender != sender:
             return False
@@ -3791,25 +3806,57 @@ class WorkspaceRunService:
         }
 
     @staticmethod
-    def _build_message_created_envelope_from_build_data(run: WorkspaceRun, data: dict[str, Any]) -> dict[str, Any]:
+    def _build_message_created_envelope_from_build_data(
+        run: WorkspaceRun, data: dict[str, Any]
+    ) -> dict[str, Any] | None:
+        text = WorkspaceRunService._extract_text_delta(data)
+        if text is None:
+            return None
+        payload = WorkspaceRunService._sanitize_public_metadata(redact_workspace_event_payload(data))
+        if isinstance(payload, dict):
+            payload["text"] = text
+        else:
+            payload = {"text": text}
         return {
             "event": "message.created",
             "run_id": str(run.id),
             "timestamp": _utc_isoformat(),
-            "payload": WorkspaceRunService._sanitize_public_metadata(redact_workspace_event_payload(data)),
+            "payload": payload,
         }
 
     @staticmethod
     def _extract_text_delta(value: Any) -> str | None:
-        if isinstance(value, str):
-            return value if value else None
-        if isinstance(value, dict):
-            for key in _TEXT_DELTA_KEYS:
-                if key in value:
-                    delta = WorkspaceRunService._extract_text_delta(value[key])
-                    if delta is not None:
-                        return delta
+        if not isinstance(value, dict):
+            return None
+        for key in _TEXT_DELTA_KEYS:
+            field_value = value.get(key)
+            if isinstance(field_value, str) and field_value:
+                return field_value
         return None
+
+    @staticmethod
+    async def _append_raw_build_trace_event(
+        session: AsyncSession,
+        run: WorkspaceRun,
+        *,
+        source_event: str,
+        payload: dict[str, Any],
+        summary: str,
+    ) -> WorkspaceRunEvent:
+        event = WorkspaceRunEvent(
+            run_id=run.id,
+            sequence=await WorkspaceRunService._next_event_sequence(session, run.id),
+            event_type="trace.event.created",
+            actor="system",
+            summary=summary,
+            payload_json=redact_workspace_event_payload(
+                {"level": "debug", "source_event": source_event, "raw_event": payload}
+            ),
+        )
+        session.add(event)
+        await session.commit()
+        await session.refresh(event)
+        return event
 
     @staticmethod
     def _build_message_delta_envelope(run: WorkspaceRun, data: Any) -> dict[str, Any] | None:

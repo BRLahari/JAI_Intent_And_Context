@@ -1303,6 +1303,91 @@ async def test_stream_workspace_run_message_persists_message_updates_status_and_
     assert started_builds[0]["source_flow_id"] is None
 
 
+async def test_stream_workspace_run_message_agent_steps_payload_stays_trace_only(
+    workspace_db: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    current_user = _workspace_user()
+    flow = _workspace_flow(current_user)
+    await _persist_workspace_records(workspace_db, current_user, flow)
+    run = _workspace_run(
+        flow_id=flow.id,
+        created_by=current_user.id,
+        title="Agent steps API stream",
+        status=WorkspaceRunStatus.PENDING,
+        session_id="agent-steps-api-session",
+        updated_at=datetime(2026, 1, 3, tzinfo=timezone.utc),
+    )
+    await _persist_workspace_records(workspace_db, run)
+    agent_steps_payload = {
+        "event": "add_message",
+        "data": {
+            "id": str(uuid4()),
+            "message": {"type": "agent_steps", "steps": [{"tool": "search", "status": "started"}]},
+            "content": [{"type": "tool_call", "name": "search"}],
+            "properties": {"source": "agent_steps"},
+            "rawToolOutput": {"password": "pw-test", "result": "private"},
+        },
+    }
+
+    class FakeQueueEventManager:
+        def on_end(self, data):
+            self.ended_with = data
+
+    class FakeQueueService:
+        def __init__(self):
+            self.queue = asyncio.Queue()
+            self.queue.put_nowait(("event-1", json.dumps(agent_steps_payload).encode("utf-8"), 0.0))
+            self.queue.put_nowait(("event-2", json.dumps({"event": "build_end", "data": {}}).encode("utf-8"), 0.0))
+            self.queue_manager = FakeQueueEventManager()
+
+        def get_queue_data(self, _job_id):
+            return self.queue, self.queue_manager, None, None
+
+    fake_queue_service = FakeQueueService()
+
+    async def fake_start_workspace_flow_build(**_kwargs):
+        return "workspace-agent-steps-job"
+
+    monkeypatch.setattr(workspace_service_module, "get_queue_service", lambda: fake_queue_service)
+    monkeypatch.setattr(workspace_service_module, "_start_workspace_flow_build", fake_start_workspace_flow_build)
+
+    envelopes = await _collect_stream_envelopes(
+        WorkspaceRunService.stream_run_message(
+            session=workspace_db,
+            current_user=current_user,
+            run=run,
+            payload=WorkspaceRunMessageCreate(text="Run the agent"),
+        )
+    )
+    persisted_events = (
+        await workspace_db.exec(
+            select(WorkspaceRunEvent).where(WorkspaceRunEvent.run_id == run.id).order_by(WorkspaceRunEvent.sequence)
+        )
+    ).all()
+    persisted_messages = (
+        await workspace_db.exec(select(MessageTable).where(MessageTable.session_id == "agent-steps-api-session"))
+    ).all()
+
+    assert [envelope["event"] for envelope in envelopes] == [
+        "run.status.updated",
+        "message.created",
+        "trace.event.created",
+        "run.status.updated",
+    ]
+    assert [message.text for message in persisted_messages] == ["Run the agent"]
+    assert [event.event_type for event in persisted_events] == [
+        "run.status.updated",
+        "message.created",
+        "trace.event.created",
+        "run.status.updated",
+    ]
+    trace_payload = next(
+        envelope["payload"]["payload"] for envelope in envelopes if envelope["event"] == "trace.event.created"
+    )
+    assert trace_payload["raw_event"]["message"] == agent_steps_payload["data"]["message"]
+    assert trace_payload["raw_event"]["rawToolOutput"] == "[REDACTED]"
+
+
 async def test_stream_workspace_run_message_uses_public_virtual_flow_identity(
     workspace_db: AsyncSession, monkeypatch: pytest.MonkeyPatch
 ) -> None:
