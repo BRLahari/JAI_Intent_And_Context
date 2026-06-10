@@ -43,6 +43,7 @@ import {
   type WorkspaceRunStatus,
   type WorkspaceRunSummary,
   type WorkspaceSessionListItem,
+  type WorkspaceToolChoiceRead,
   type WorkspaceTraceRawEvent,
   type WorkspaceTraceResponse,
   type WorkspaceTraceRetryGroup,
@@ -106,6 +107,7 @@ import type {
   NormalizedTraceRawEvent,
   NormalizedTraceSummary,
   RunFilter,
+  ToolChoice,
   TraceRetryGroup,
   TraceTab,
   TraceTimelineItem,
@@ -574,6 +576,25 @@ const mapWorkspaceRunEventToTraceEvent = (
   message: event.summary ?? event.message ?? event.type ?? "Workspace event",
 });
 
+const mapWorkspaceToolChoice = (
+  choice: WorkspaceToolChoiceRead,
+  index: number,
+): ToolChoice | null => {
+  const name = asString(choice.name, "").trim();
+
+  if (!name) {
+    return null;
+  }
+
+  return {
+    id: asString(choice.id, `tool-choice-${index}`),
+    name,
+    reason: asString(choice.reason, "No tool rationale provided."),
+    score: asNumber(choice.score, 0),
+    selected: choice.selected === true,
+  };
+};
+
 // Backend may return either `count` or `events`; frontend normalizes these into a display count.
 const mapWorkspaceTraceRetryGroups = (
   groups: WorkspaceTraceRetryGroup[] = [],
@@ -966,7 +987,9 @@ const mapWorkspaceRunDetail = (
       label: step.label,
       status: asStepStatus(step.status),
     })),
-    toolChoices: richDetail.toolChoices ?? [],
+    toolChoices: (richDetail.toolChoices ?? [])
+      .map(mapWorkspaceToolChoice)
+      .filter((choice): choice is ToolChoice => choice !== null),
     metrics: {
       p95Ms: asNumber(
         metricsByName.get("p95_ms") ?? metricsByName.get("p95Ms"),
