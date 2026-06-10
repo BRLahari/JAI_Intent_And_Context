@@ -6,6 +6,7 @@ import {
   extractRenderableDelta,
   isRenderableConversationMessage,
   isSameUserPromptIdentity,
+  normalizeWorkspaceStreamEnvelope,
   reconcileClientOnlyUserPromptMessages,
   reduceWorkspaceConversationStreamEvent,
 } from "./workspaceConversationStreamReducer";
@@ -156,9 +157,9 @@ describe("workspaceConversationStreamReducer", () => {
       buildEvent("message.created", { message: agentStepsMessage }),
     );
 
-    expect(reduction.messages).toBe(currentMessages);
-    expect(reduction.messages?.items).toHaveLength(1);
-    expect(reduction.messages?.items[0]?.id).toBe("existing-message");
+    expect(reduction.known).toBe(false);
+    expect(reduction.ignored).toBe(true);
+    expect(reduction.messages).toBeUndefined();
   });
 
   it("appends string token chunks into one assistant partial bubble", () => {
@@ -260,8 +261,9 @@ describe("workspaceConversationStreamReducer", () => {
       }),
     );
 
-    expect(reduction.messages).toBe(currentMessages);
-    expect(reduction.messages?.items).toHaveLength(0);
+    expect(reduction.known).toBe(false);
+    expect(reduction.ignored).toBe(true);
+    expect(reduction.messages).toBeUndefined();
   });
 
   it.each([{ delta: { text: "object text" } }, { delta: ["array text"] }])(
@@ -278,8 +280,9 @@ describe("workspaceConversationStreamReducer", () => {
         }),
       );
 
-      expect(reduction.messages).toBe(currentMessages);
-      expect(reduction.messages?.items).toHaveLength(0);
+      expect(reduction.known).toBe(false);
+      expect(reduction.ignored).toBe(true);
+      expect(reduction.messages).toBeUndefined();
     },
   );
 
@@ -295,8 +298,9 @@ describe("workspaceConversationStreamReducer", () => {
       }),
     );
 
-    expect(reduction.messages).toBe(currentMessages);
-    expect(reduction.messages?.items).toHaveLength(0);
+    expect(reduction.known).toBe(false);
+    expect(reduction.ignored).toBe(true);
+    expect(reduction.messages).toBeUndefined();
   });
 
   it("replaces a client-only partial message with the completed backend message", () => {
@@ -348,7 +352,9 @@ describe("workspaceConversationStreamReducer", () => {
       buildEvent("message.completed", { message: agentStepsMessage }),
     );
 
-    expect(completedReduction.messages?.items).toHaveLength(0);
+    expect(completedReduction.known).toBe(false);
+    expect(completedReduction.ignored).toBe(true);
+    expect(completedReduction.messages).toBeUndefined();
   });
 
   it("ignores message.completed Agent Steps payloads when no matching partial exists", () => {
@@ -366,9 +372,9 @@ describe("workspaceConversationStreamReducer", () => {
       buildEvent("message.completed", { message: agentStepsMessage }),
     );
 
-    expect(reduction.messages).toBe(currentMessages);
-    expect(reduction.messages?.items).toHaveLength(1);
-    expect(reduction.messages?.items[0]?.id).toBe("existing-message");
+    expect(reduction.known).toBe(false);
+    expect(reduction.ignored).toBe(true);
+    expect(reduction.messages).toBeUndefined();
   });
 
   it("does not append duplicate user prompts by same normalized role, session, and text", () => {
@@ -709,6 +715,52 @@ describe("workspaceConversationStreamReducer", () => {
 
     expect(reduction.known).toBe(false);
     expect(reduction.messages).toBeUndefined();
+  });
+
+  it("normalizes renderable conversation events into discriminated payloads", () => {
+    const message = buildMessage({ id: "message-2", text: "Created" });
+
+    expect(
+      normalizeWorkspaceStreamEnvelope(
+        buildEvent("message.created", { message }),
+      ),
+    ).toMatchObject({
+      kind: "message.created",
+      known: true,
+      malformed: false,
+      message,
+    });
+
+    expect(
+      normalizeWorkspaceStreamEnvelope(
+        buildEvent("message.delta", {
+          message_id: "assistant-message-1",
+          delta: " token",
+        }),
+      ),
+    ).toMatchObject({
+      kind: "message.delta",
+      known: true,
+      malformed: false,
+      messageId: "assistant-message-1",
+      delta: " token",
+    });
+  });
+
+  it("normalizes JSON control payloads as unknown ignored events", () => {
+    const normalizedEvent = normalizeWorkspaceStreamEnvelope(
+      buildEvent("message.delta", {
+        message_id: "assistant-message-1",
+        delta: '{"title":"Agent Steps","contents":[{"tool":"search"}]}',
+      }),
+    );
+
+    expect(normalizedEvent).toMatchObject({
+      kind: "ignored",
+      known: false,
+      malformed: false,
+      type: "message.delta",
+    });
   });
 
   it("ignores malformed stream event payloads without changing messages", () => {
