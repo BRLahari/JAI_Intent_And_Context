@@ -501,6 +501,15 @@ const asRecord = (value: unknown): Record<string, unknown> =>
 const asString = (value: unknown, fallback = "—") =>
   typeof value === "string" && value.trim() ? value : fallback;
 
+const asDisplayString = (value: unknown) =>
+  typeof value === "string" && value.trim() ? value : undefined;
+
+const hasDisplayString = (...values: unknown[]) =>
+  values.some((value) => asDisplayString(value) !== undefined);
+
+const isPresent = <T,>(value: T | null | undefined): value is T =>
+  value !== null && value !== undefined;
+
 const asNumber = (value: unknown, fallback = 0) =>
   typeof value === "number" && Number.isFinite(value) ? value : fallback;
 
@@ -626,13 +635,23 @@ const formatTraceHandoffLabel = (key: string) =>
 const mapWorkspaceTraceSummaryTimelineItem = (
   item: WorkspaceTraceSummaryTimelineItem,
   index: number,
-): TraceTimelineItem => ({
-  id: asString(item.id, `trace-summary-${index}`),
-  tone: asTraceTimelineTone(item.tone),
-  time: asString(item.time ?? item.timestamp, "—"),
-  title: asString(item.title, "Untitled trace item"),
-  detail: asString(item.detail, "Untitled trace item"),
-});
+): TraceTimelineItem | null => {
+  const time = asDisplayString(item.time ?? item.timestamp) ?? "";
+  const title = asDisplayString(item.title) ?? "";
+  const detail = asDisplayString(item.detail ?? item.message) ?? "";
+
+  if (!hasDisplayString(time, title, detail)) {
+    return null;
+  }
+
+  return {
+    id: asString(item.id, `trace-summary-${index}`),
+    tone: asTraceTimelineTone(item.tone),
+    time,
+    title,
+    detail,
+  };
+};
 
 const mapWorkspaceTraceHandoffRows = (
   handoff?: Record<string, unknown> | null,
@@ -652,21 +671,22 @@ const mapWorkspaceTraceHandoffRows = (
 const mapWorkspaceTraceEvent = (
   event: WorkspaceTraceRawEvent,
   index: number,
-): AgentWorkspaceRun["traceEvents"][number] => {
-  const label = asString(
-    event.laneId ?? event.lane ?? event.title,
-    "Raw trace event",
-  );
+): AgentWorkspaceRun["traceEvents"][number] | null => {
+  const laneId =
+    asDisplayString(event.laneId ?? event.lane ?? event.title) ?? "";
+  const message =
+    asDisplayString(event.message ?? event.summary ?? event.title) ?? "";
+
+  if (!hasDisplayString(laneId, message)) {
+    return null;
+  }
 
   return {
     id: asString(event.id, `trace-event-${index}`),
-    timestamp: asString(event.timestamp ?? event.time, "—"),
-    laneId: label,
+    timestamp: asDisplayString(event.timestamp ?? event.time) ?? "",
+    laneId,
     level: asTraceEventLevel(event.level ?? event.severity),
-    message: asString(
-      event.message ?? event.summary ?? event.title,
-      "No event details recorded",
-    ),
+    message,
     payload: event.payload,
   };
 };
@@ -728,9 +748,9 @@ const mapTraceEventToTimelineItem = (
 ): TraceTimelineItem => ({
   id: asString(event.id, `trace-raw-timeline-${index}`),
   tone: event.level === "error" || event.level === "warning" ? "amber" : "blue",
-  time: asString(event.timestamp, "—"),
-  title: asString(event.laneId, "Untitled trace item"),
-  detail: asString(event.message, "Untitled trace item"),
+  time: asDisplayString(event.timestamp) ?? "",
+  title: asDisplayString(event.laneId) ?? "",
+  detail: asDisplayString(event.message) ?? "",
 });
 
 const normalizeTraceInspector = ({
@@ -758,10 +778,12 @@ const normalizeTraceInspector = ({
     metrics: AgentWorkspaceRun["metrics"];
   };
 } => {
-  const summaryTimeline = (summary?.timeline ?? []).map(
-    mapWorkspaceTraceSummaryTimelineItem,
-  );
-  const detailRawEvents = (detail?.rawEvents ?? []).map(mapWorkspaceTraceEvent);
+  const summaryTimeline = (summary?.timeline ?? [])
+    .map(mapWorkspaceTraceSummaryTimelineItem)
+    .filter(isPresent);
+  const detailRawEvents = (detail?.rawEvents ?? [])
+    .map(mapWorkspaceTraceEvent)
+    .filter(isPresent);
   const timeline = summaryTimeline.length
     ? summaryTimeline
     : detailRawEvents.map(mapTraceEventToTimelineItem);
@@ -1214,7 +1236,9 @@ const mapWorkspaceRunDetail = (
     evidenceSources: (richDetail.evidenceSources ?? []).map(
       mapWorkspaceEvidenceSourceToRunSource,
     ),
-    traceEvents: (richDetail.traceEvents ?? []).map(mapWorkspaceTraceEvent),
+    traceEvents: (richDetail.traceEvents ?? [])
+      .map(mapWorkspaceTraceEvent)
+      .filter(isPresent),
     memoryLedger: (richDetail.memoryLedger ?? []).map((item) => ({
       id: asString(item.id, `memory-${uuid()}`),
       scope:
@@ -2350,7 +2374,7 @@ export default function AgentWorkspacePage() {
     const traceEvents = consoleWorkspaceRunEventRows.length
       ? consoleWorkspaceRunEventRows.map(mapWorkspaceRunEventToTraceEvent)
       : consoleRawTraceEvents.length
-        ? consoleRawTraceEvents.map(mapWorkspaceTraceEvent)
+        ? consoleRawTraceEvents.map(mapWorkspaceTraceEvent).filter(isPresent)
         : selectedTraceEvents.length
           ? selectedTraceEvents
           : workspaceRunForChrome.traceEvents;

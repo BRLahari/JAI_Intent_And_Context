@@ -3675,6 +3675,207 @@ describe("AgentWorkspacePage", () => {
     ).not.toBeInTheDocument();
   });
 
+  it("filters trace summary timeline items without title, detail, time, or message", async () => {
+    mockUseGetWorkspaceRunTraceSummary.mockImplementation(
+      (params: { runId?: string }, options?: { enabled?: boolean }) =>
+        buildPanelQueryResult(
+          params,
+          options,
+          {
+            timeline: [
+              { id: "empty-summary-row", tone: "blue" },
+              {
+                id: "displayable-summary-row",
+                tone: "green",
+                title: "Displayable trace summary row",
+                detail: "Displayable trace summary detail",
+              },
+            ],
+            handoff: {},
+          },
+          mockRefetchWorkspaceRunTraceSummary,
+        ),
+    );
+    mockUseGetWorkspaceRunTrace.mockImplementation(
+      (params: { runId?: string }, options?: { enabled?: boolean }) =>
+        buildPanelQueryResult(
+          params,
+          options,
+          { lanes: [], segments: [], rawEvents: [], retryGroups: [] },
+          mockRefetchWorkspaceRunTrace,
+        ),
+    );
+
+    render(<AgentWorkspacePage />);
+
+    await bindDefaultSessionToWorkspaceRun();
+    const { inspectorPanel } = selectInspectorTab("Trace");
+
+    await waitFor(() => {
+      expect(
+        within(inspectorPanel).getByText("Displayable trace summary row"),
+      ).toBeInTheDocument();
+    });
+    expect(
+      within(inspectorPanel).queryByText("empty-summary-row"),
+    ).not.toBeInTheDocument();
+    expect(
+      within(inspectorPanel).queryByText("Untitled trace item"),
+    ).not.toBeInTheDocument();
+  });
+
+  it("filters raw trace events without a usable lane, title, message, or summary", async () => {
+    mockUseGetWorkspaceRunTraceSummary.mockImplementation(
+      (params: { runId?: string }, options?: { enabled?: boolean }) =>
+        buildPanelQueryResult(
+          params,
+          options,
+          { timeline: [], handoff: {}, replayAvailable: false },
+          mockRefetchWorkspaceRunTraceSummary,
+        ),
+    );
+    mockUseGetWorkspaceRunTrace.mockImplementation(
+      (params: { runId?: string }, options?: { enabled?: boolean }) =>
+        buildPanelQueryResult(
+          params,
+          options,
+          {
+            lanes: [],
+            segments: [],
+            rawEvents: [
+              { id: "empty-raw-event", timestamp: "12:13", level: "info" },
+              {
+                id: "displayable-raw-event",
+                timestamp: "12:14",
+                laneId: "trace.displayable",
+                level: "info",
+                summary: "Displayable raw trace summary",
+              },
+            ],
+            retryGroups: [],
+          },
+          mockRefetchWorkspaceRunTrace,
+        ),
+    );
+
+    render(<AgentWorkspacePage />);
+
+    await bindDefaultSessionToWorkspaceRun();
+    const { inspectorPanel } = selectInspectorTab("Trace");
+
+    await waitFor(() => {
+      expect(
+        within(inspectorPanel).getByText("Displayable raw trace summary"),
+      ).toBeInTheDocument();
+    });
+    expect(
+      within(inspectorPanel).queryByText("Raw trace event"),
+    ).not.toBeInTheDocument();
+    expect(
+      within(inspectorPanel).queryByText("No event details recorded"),
+    ).not.toBeInTheDocument();
+
+    fireEvent.click(
+      within(screen.getByTestId("trace-console-bar")).getByRole("button", {
+        name: "Open Raw events tab",
+      }),
+    );
+    const traceConsole = screen.getByTestId("trace-console-bar");
+    expect(
+      within(traceConsole).getByText("Displayable raw trace summary"),
+    ).toBeInTheDocument();
+    expect(
+      within(traceConsole).queryByText("empty-raw-event"),
+    ).not.toBeInTheDocument();
+  });
+
+  it("shows the trace empty state when every summary and raw event is undisplayable", async () => {
+    mockUseGetWorkspaceRunTraceSummary.mockImplementation(
+      (params: { runId?: string }, options?: { enabled?: boolean }) =>
+        buildPanelQueryResult(
+          params,
+          options,
+          {
+            timeline: [{ id: "empty-summary-only", tone: "blue" }],
+            handoff: {},
+          },
+          mockRefetchWorkspaceRunTraceSummary,
+        ),
+    );
+    mockUseGetWorkspaceRunTrace.mockImplementation(
+      (params: { runId?: string }, options?: { enabled?: boolean }) =>
+        buildPanelQueryResult(
+          params,
+          options,
+          {
+            lanes: [],
+            segments: [],
+            rawEvents: [{ id: "empty-raw-only", level: "info" }],
+            retryGroups: [],
+          },
+          mockRefetchWorkspaceRunTrace,
+        ),
+    );
+
+    render(<AgentWorkspacePage />);
+
+    await bindDefaultSessionToWorkspaceRun();
+    const { inspectorPanel } = selectInspectorTab("Trace");
+
+    await waitFor(() => {
+      expect(
+        within(inspectorPanel).getByText("No trace events recorded."),
+      ).toBeInTheDocument();
+    });
+    expect(
+      within(inspectorPanel).queryByText("Raw trace event"),
+    ).not.toBeInTheDocument();
+    expect(
+      within(inspectorPanel).queryByText("Untitled trace item"),
+    ).not.toBeInTheDocument();
+  });
+
+  it("does not show static or mock trace rows in the persisted run Trace tab", async () => {
+    mockUseGetWorkspaceRunTraceSummary.mockImplementation(
+      (params: { runId?: string }, options?: { enabled?: boolean }) =>
+        buildPanelQueryResult(
+          params,
+          options,
+          { timeline: [], handoff: {}, replayAvailable: false },
+          mockRefetchWorkspaceRunTraceSummary,
+        ),
+    );
+    mockUseGetWorkspaceRunTrace.mockImplementation(
+      (params: { runId?: string }, options?: { enabled?: boolean }) =>
+        buildPanelQueryResult(
+          params,
+          options,
+          { lanes: [], segments: [], rawEvents: [], retryGroups: [] },
+          mockRefetchWorkspaceRunTrace,
+        ),
+    );
+
+    render(<AgentWorkspacePage />);
+
+    await bindDefaultSessionToWorkspaceRun();
+    const { inspectorPanel } = selectInspectorTab("Trace");
+
+    await waitFor(() => {
+      expect(
+        within(inspectorPanel).getByText("No trace events recorded."),
+      ).toBeInTheDocument();
+    });
+    expect(
+      within(inspectorPanel).queryByText("Planner → retrieval"),
+    ).not.toBeInTheDocument();
+    expect(
+      within(inspectorPanel).queryByText("Handoff complete"),
+    ).not.toBeInTheDocument();
+    expect(
+      within(inspectorPanel).queryByText("Trace event"),
+    ).not.toBeInTheDocument();
+  });
+
   it("falls back from an empty API summary timeline to API detail raw events in the inspector", async () => {
     mockUseGetWorkspaceRunTraceSummary.mockImplementation(
       (params: { runId?: string }, options?: { enabled?: boolean }) =>

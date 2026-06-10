@@ -76,10 +76,16 @@ function EndpointError({
   );
 }
 
+const asDisplayString = (value: string | undefined) =>
+  typeof value === "string" && value.trim() ? value : "";
+
+const isPresent = <T,>(value: T | null | undefined): value is T =>
+  value !== null && value !== undefined;
+
 function timelineItemFromRawEvent(
   event: TraceEvent,
   index: number,
-): TraceTimelineItem {
+): TraceTimelineItem | null {
   const tone =
     event.level === "error"
       ? "amber"
@@ -87,12 +93,20 @@ function timelineItemFromRawEvent(
         ? "amber"
         : "blue";
 
+  const time = asDisplayString(event.timestamp);
+  const title = asDisplayString(event.laneId);
+  const detail = asDisplayString(event.message);
+
+  if (!time && !title && !detail) {
+    return null;
+  }
+
   return {
     id: event.id || `trace-raw-fallback-${index}`,
     tone,
-    time: event.timestamp || "—",
-    title: event.laneId || "Untitled trace item",
-    detail: event.message || "Untitled trace item",
+    time,
+    title,
+    detail,
   };
 }
 
@@ -158,7 +172,9 @@ export function TraceSummarySection({
   const summaryTimeline = summarySection.data?.timeline ?? [];
   const fallbackTimeline =
     summaryTimeline.length === 0
-      ? (detailSection.data?.rawEvents ?? []).map(timelineItemFromRawEvent)
+      ? (detailSection.data?.rawEvents ?? [])
+          .map(timelineItemFromRawEvent)
+          .filter(isPresent)
       : [];
   const timelineRows =
     summaryTimeline.length > 0 ? summaryTimeline : fallbackTimeline;
