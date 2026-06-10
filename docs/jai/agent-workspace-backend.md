@@ -1131,3 +1131,28 @@ The expected Postman runtime validation sequence now returns `200 OK` for runtim
 The Agent Workspace RunHeader export action uses `GET /api/v1/workspace/runs/{run_id}/export?format=json` and `GET /api/v1/workspace/runs/{run_id}/export?format=markdown` for persisted runs only. Local session shells must not call the export API.
 
 The backend returns a frontend-safe export payload or Markdown attachment after run access verification. Unsupported formats return `422`. The frontend downloads the returned blob and may display only a safe QA summary for browser-test verification. That summary must not expose secret/password/token/API-key/credential values, private prompts, hidden reasoning, or raw tool input/output; redaction must be verified by assertions against the downloaded blob/API response and by ensuring the in-app preview/status never renders restricted content.
+
+## Final regression pass — 2026-06-10
+
+This pass did not add backend API behavior. It revalidated that the documented Agent Workspace UI contract still maps to the existing backend endpoints and records the environment-limited backend test status.
+
+### Validated backend contract
+
+- Shared first-prompt promotion uses `POST /api/v1/workspace/shared/flows/{source_flow_id}/runs` to create a run shell from `sourceFlowId`, `sessionId`, and `title` only. The initial prompt, files, selected evidence scope, and selected agent are intentionally sent later through `POST /api/v1/workspace/runs/{run_id}/messages/stream`.
+- Run detail, messages, trace summary/detail/events, guardrails, evidence, memory, ops, export, attachment, cancel, approval, and Scope Lock patch endpoints remain run-scoped and require an accessible persisted run id.
+- Run export supports `format=json` and `format=markdown`; optional trace/evidence/memory/ops sections are permission checked and export events are recorded with redacted payload metadata.
+- Attachment upload persists a sanitized basename and safe storage metadata; API responses should expose safe filename, MIME type, byte size, storage URI/metadata, and selected evidence scope id without leaking client paths.
+- Evidence scope selection uses API-provided scope ids. Prompt and attachment payloads include only a selected, enabled, UUID-backed evidence scope id.
+- Memory and export redaction remains backend-owned; clients must display redacted values as returned and must not reconstruct hidden raw values.
+- Unauthorized scoped memory/export operations can still return controlled 403 responses, but the current UI contract avoids unhandled 403s by disabling local-shell/no-run actions and handling persisted-run mutation errors.
+
+### Backend command results
+
+- `cd src/backend/base && pytest langflow/tests/services/workspace -q` ❌ failed in the ambient Python 3.14 environment before running tests: `ModuleNotFoundError: No module named 'langflow'` and `ModuleNotFoundError: No module named 'fastapi'`.
+- `cd src/backend/base && uv run pytest langflow/tests/services/workspace -q` ⚠️ could not complete because `uv` attempted to fetch missing dev dependency `types-markdown==3.10.2.20260518` from PyPI and the environment returned a tunnel/connect failure.
+- `cd src/backend/base && pytest langflow/tests/api/v1/test_workspace.py -q` ❌ failed in the ambient Python 3.14 environment before running tests: `ModuleNotFoundError: No module named 'langflow'`.
+- `cd src/backend/base && uv run pytest langflow/tests/api/v1/test_workspace.py -q` ⚠️ could not complete because `uv` attempted to fetch missing dev dependency `devtools==0.12.2` from PyPI and the environment returned a tunnel/connect failure.
+
+### Release note
+
+Frontend targeted tests and build pass, but backend regression tests could not execute in this container because dependencies are not installed and `uv` dependency fetches are blocked. Release status is therefore **Conditionally ready** only after the two backend pytest commands pass in a fully provisioned environment.

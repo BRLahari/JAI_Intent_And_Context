@@ -1889,3 +1889,33 @@ The Agent Workspace shell is viewport-bound: the root keeps `h-screen w-screen o
 - The sidebar filter row remains no-wrap (`flex-nowrap`); if labels exceed available width, the filter container scrolls horizontally inside the sidebar only.
 - `WorkspaceTopBar` and `TraceConsoleBar` use internal horizontal scrolling for chip/tab rows, so expanded trace content does not widen the page.
 - The prompt composer is a fixed-height, non-shrinking region above the trace console. Trace expansion is clamped by height limits and the composer remains visible and usable.
+
+## Final regression pass — 2026-06-10
+
+This pass did not add UI features. It revalidated the existing Agent Workspace fixes against the release-blocking regression list and documents the current contract for follow-up manual browser verification.
+
+### Validated UI behavior
+
+- First prompt promotion remains two-step and single-submit: create the shared run without `initialMessage`, then send the prompt once through `/messages/stream` after the returned `runId` is bound to the existing sidebar `sessionId`.
+- The center conversation renders only safe user/assistant transcript text. Structured JSON, tool/status/debug/trace blocks, and raw stream payloads stay out of the chat transcript and belong in Trace/Raw diagnostic surfaces.
+- `RunMainPanel` contains the run header, conversation, composer, and bottom `TraceConsoleBar`; Overview, Guardrails, Evidence, Trace, Memory, and Ops navigation remains owned by the Inspector panel rather than the center panel.
+- Local shells and no-run selections keep run-scoped queries disabled. Attachments also remain disabled until a persisted `runId` exists.
+- Persisted runs and messages remain query-backed and refetchable, with first user prompts deduped by session/user/text so refreshes do not show both the optimistic and persisted first message.
+- Inspector sections continue to render API-backed normalized data, loading/error/empty copy, or local-shell copy; active Inspector tabs must not render static demo/mock data.
+- TraceConsole tab, collapsed state, and height remain independent page state and are not coupled to Inspector tab/width state.
+- Export actions use the run export endpoint for JSON/Markdown; memory export uses a separate sanitized JSON endpoint and must not infer redacted values.
+- Attachment display uses sanitized basenames and safe metadata only; upload payloads include the selected valid evidence scope id when available.
+- Scope Lock remains a persisted-run-only patch action and local shells keep the action disabled to avoid unhandled 403s.
+- Sidebar search and status filter are server-backed for shared sessions and reset pagination; local fallback filtering applies the same predicates.
+- Narrow 1024×768 layouts rely on flex `min-h-0`/`min-w-0`, capped inspector/sidebar widths, and resizable TraceConsole bounds rather than viewport-height calc hacks.
+- Message timestamps render in browser-local `YYYY-MM-DD HH:mm:ss`, while structurally invalid timestamps remain unchanged.
+- Markdown-like content is rendered as React text nodes, not injected HTML, so `javascript:` links/scripts are not executed by the conversation renderer.
+- Unknown/random workspace URLs continue through the generic shared-flow unavailable path instead of exposing owner/private workspace details.
+
+### Regression command results
+
+- `cd src/frontend && npm run test -- src/pages/AgentWorkspacePage` ✅ passed: 28 suites, 635 tests.
+- `cd src/frontend && npm run test -- src/controllers/API/queries/workspace` ✅ passed: 4 suites, 59 tests.
+- `cd src/frontend && npm run lint` ⚠️ failed before AgentWorkspacePage-specific diagnostics with existing repository-wide Biome diagnostics outside this pass, including `src/CustomNodes/GenericNode/components/NodeDescription/index.tsx:194 lint/a11y/noStaticElementInteractions`, Playwright `noConsole`, GenericNode test `noExplicitAny`, and ListSelection unused/`any` diagnostics. No AgentWorkspacePage-related lint failure was observed in the emitted diagnostics.
+- `cd src/frontend && npm run type-check` ⚠️ failed with existing repository-wide TypeScript diagnostics outside this pass, including GenericNode `TS2739` fixture shape errors, `NodeDialogComponent` missing `showParameter`/`inspectionPanel`, `NodeInputField` missing `inspectionPanel`, and dropdown test prop-shape errors. No AgentWorkspacePage-related type-check failure was observed in the emitted diagnostics.
+- `cd src/frontend && npm run build` ✅ passed with existing Vite/Tailwind chunk-size and mixed-screen-unit warnings.
