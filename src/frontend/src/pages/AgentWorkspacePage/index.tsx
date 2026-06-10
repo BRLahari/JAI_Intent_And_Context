@@ -1358,6 +1358,7 @@ export default function AgentWorkspacePage() {
   const pendingPromotionSessionIdsRef = useRef(new Set<string>());
   const selectedSessionIdRef = useRef<string | undefined>(undefined);
   const selectedRunIdRef = useRef<string | undefined>(undefined);
+  const isUpdatingRunRef = useRef(isUpdatingRun);
   const lastInspectorTraceDataRef = useRef<{
     runId?: string;
     summary?: Partial<WorkspaceTraceSummaryResponse> | null;
@@ -1560,6 +1561,10 @@ export default function AgentWorkspacePage() {
   useEffect(() => {
     selectedRunIdRef.current = selectedRunId;
   }, [selectedRunId]);
+
+  useEffect(() => {
+    isUpdatingRunRef.current = isUpdatingRun;
+  }, [isUpdatingRun]);
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -3313,6 +3318,12 @@ export default function AgentWorkspacePage() {
         (session) => session.runId === selectedRunId && !session.isLocalShell,
       )
     : undefined;
+  const hasPatchableSelectedRun =
+    selectedSession?.isLocalShell !== true &&
+    !!selectedSession?.runId &&
+    !!selectedRunId &&
+    !!selectedWorkspaceRun &&
+    !isUpdatingRun;
 
   const handleBranchRun = useCallback(async () => {
     if (!selectedRunId || !selectedPersistedRunSession) {
@@ -3618,9 +3629,13 @@ export default function AgentWorkspacePage() {
       scopeLocked: boolean;
     }) => {
       if (
+        selectedSession?.isLocalShell === true ||
+        !selectedSession?.runId ||
         !selectedRunId ||
         !selectedWorkspaceRun ||
-        !selectedPersistedRunSession
+        !selectedPersistedRunSession ||
+        isUpdatingRun ||
+        isUpdatingRunRef.current
       ) {
         return false;
       }
@@ -3670,6 +3685,8 @@ export default function AgentWorkspacePage() {
       setPersistedWorkspaceSessions((currentSessions) =>
         currentSessions.map(updateRunSession),
       );
+
+      isUpdatingRunRef.current = true;
 
       try {
         const response = await patchWorkspaceRun({
@@ -3748,15 +3765,20 @@ export default function AgentWorkspacePage() {
           list: [error instanceof Error ? error.message : "Try again."],
         });
         return false;
+      } finally {
+        isUpdatingRunRef.current = false;
       }
     },
     [
       getSharedWorkspaceSessions,
+      isUpdatingRun,
       patchWorkspaceRun,
       reconcilePersistedSharedSessions,
       refetchWorkspaceRunDetail,
       selectedPersistedRunSession,
       selectedRunId,
+      selectedSession?.isLocalShell,
+      selectedSession?.runId,
       selectedSessionId,
       selectedWorkspaceRun,
       setErrorData,
@@ -3938,11 +3960,7 @@ export default function AgentWorkspacePage() {
   }, [submitPrompt]);
 
   const handleTopBarToggleScopeLock = useCallback(() => {
-    if (
-      !selectedRunId ||
-      !selectedWorkspaceRun ||
-      !selectedPersistedRunSession
-    ) {
+    if (!hasPatchableSelectedRun || !selectedPersistedRunSession) {
       return;
     }
 
@@ -3956,17 +3974,14 @@ export default function AgentWorkspacePage() {
       scopeLocked: nextScopeLocked,
     });
   }, [
+    hasPatchableSelectedRun,
     patchSelectedRun,
     selectedPersistedRunSession,
-    selectedRunId,
     selectedWorkspaceRun,
   ]);
 
   const isTopBarScopeLockDisabled =
-    selectedSession?.isLocalShell === true ||
-    !selectedRunId ||
-    !selectedWorkspaceRun ||
-    !selectedPersistedRunSession;
+    !hasPatchableSelectedRun || !selectedPersistedRunSession;
   const isTopBarApprovalsDisabled =
     selectedSession?.isLocalShell === true || !selectedRunId;
   const isTopBarNotificationsDisabled =
@@ -4155,6 +4170,7 @@ export default function AgentWorkspacePage() {
             isRefreshing={isTopBarRefreshLoading}
             onToggleLock={handleTopBarToggleScopeLock}
             isScopeLockDisabled={isTopBarScopeLockDisabled}
+            isScopeLockLoading={isUpdatingRun}
             onOpenApprovals={handleTopBarOpenApprovals}
             isApprovalsDisabled={isTopBarApprovalsDisabled}
             onOpenNotifications={handleTopBarOpenNotifications}

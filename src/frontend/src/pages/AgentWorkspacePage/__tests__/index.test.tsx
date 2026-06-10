@@ -25,6 +25,7 @@ const mockCancelWorkspaceRun = jest.fn();
 let mockIsCreatingSharedWorkspaceRun = false;
 let mockIsSendingWorkspaceRunMessage = false;
 let mockIsCancelingWorkspaceRun = false;
+let mockIsUpdatingRun = false;
 let mockDeselectSessionOnSidebarRender = false;
 const mockBranchWorkspaceRun = jest.fn();
 const mockExportWorkspaceRun = jest.fn();
@@ -330,7 +331,7 @@ jest.mock("@/controllers/API/queries/workspace", () => ({
   },
   usePatchWorkspaceRun: () => ({
     mutateAsync: mockPatchWorkspaceRun,
-    isPending: false,
+    isPending: mockIsUpdatingRun,
   }),
   usePostWorkspaceApprovalResolve: () => ({
     mutateAsync: mockResolveWorkspaceApproval,
@@ -951,6 +952,7 @@ describe("AgentWorkspacePage", () => {
     mockIsCreatingSharedWorkspaceRun = false;
     mockIsSendingWorkspaceRunMessage = false;
     mockIsCancelingWorkspaceRun = false;
+    mockIsUpdatingRun = false;
     mockDeselectSessionOnSidebarRender = false;
     mockRouteParams = { id: "flow-1" };
     capturedAnchorDownloads = [];
@@ -4948,14 +4950,35 @@ describe("AgentWorkspacePage", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("disables Scope Lock for a local shell before a run is persisted", async () => {
+  it("disables Scope Lock for a local shell before a run is persisted and does not patch", async () => {
     render(<AgentWorkspacePage />);
 
     await findSessionButton("Default Session");
 
-    expect(
-      screen.getByRole("button", { name: "Toggle scope lock" }),
-    ).toBeDisabled();
+    const scopeLockButton = screen.getByRole("button", {
+      name: "Toggle scope lock",
+    });
+
+    expect(scopeLockButton).toBeDisabled();
+    fireEvent.click(scopeLockButton);
+    expect(mockPatchWorkspaceRun).not.toHaveBeenCalled();
+  });
+
+  it("disables Scope Lock while the run PATCH mutation is pending", async () => {
+    mockIsUpdatingRun = true;
+
+    render(<AgentWorkspacePage />);
+
+    await bindDefaultSessionToWorkspaceRun();
+
+    const scopeLockButton = screen.getByRole("button", {
+      name: "Updating scope lock…",
+    });
+
+    expect(scopeLockButton).toBeDisabled();
+    expect(scopeLockButton).toHaveAttribute("aria-busy", "true");
+    fireEvent.click(scopeLockButton);
+    expect(mockPatchWorkspaceRun).not.toHaveBeenCalled();
   });
 
   it("keeps notification aria-label counts synchronized with the badge", async () => {
