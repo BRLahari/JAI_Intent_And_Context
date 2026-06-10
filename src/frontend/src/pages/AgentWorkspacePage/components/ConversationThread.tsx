@@ -23,6 +23,33 @@ const RENDERABLE_CONVERSATION_BLOCK_TYPES = new Set([
   "text",
 ]);
 
+const NON_RENDERABLE_MESSAGE_CATEGORIES = new Set([
+  "tool",
+  "status",
+  "debug",
+  "trace",
+]);
+
+const NON_RENDERABLE_MESSAGE_ROLES = new Set([
+  "tool",
+  "status",
+  "debug",
+  "trace",
+]);
+
+const CONTROL_PAYLOAD_KEYS = [
+  "title",
+  "contents",
+  "tool",
+  "trace",
+  "payload",
+  "event",
+  "data",
+  "steps",
+  "status",
+  "properties",
+] as const;
+
 const CONVERSATION_TEXT_BLOCK_FIELDS = ["text", "content", "message"] as const;
 
 const roleLabels: Record<MessageRole, string> = {
@@ -106,6 +133,68 @@ function normalizeConversationBlockType(blockType: string) {
     .replace(/[\s_-]+/g, " ");
 }
 
+function normalizeConversationControlValue(value?: string | null) {
+  return (
+    value
+      ?.trim()
+      .replace(/[\s_-]+/g, " ")
+      .toLowerCase() ?? ""
+  );
+}
+
+function isJsonObjectOrArrayString(value: string) {
+  try {
+    const parsedValue = JSON.parse(value);
+
+    return typeof parsedValue === "object" && parsedValue !== null;
+  } catch {
+    return false;
+  }
+}
+
+function isJsonLikeString(value: string) {
+  return (
+    (value.startsWith("{") && value.includes("}")) ||
+    (value.startsWith("[") && value.includes("]"))
+  );
+}
+
+function hasControlPayloadKey(value: string) {
+  return CONTROL_PAYLOAD_KEYS.some((key) =>
+    new RegExp(`(?:["']?${key}["']?\\s*:)`, "i").test(value),
+  );
+}
+
+function getSafeConversationText(value: string) {
+  const trimmedValue = value.trim();
+
+  if (!trimmedValue) {
+    return undefined;
+  }
+
+  if (isJsonObjectOrArrayString(trimmedValue)) {
+    return undefined;
+  }
+
+  if (isJsonLikeString(trimmedValue) && hasControlPayloadKey(trimmedValue)) {
+    return undefined;
+  }
+
+  return value;
+}
+
+function hasNonRenderableCategory(message: WorkspaceRunMessageRead) {
+  return NON_RENDERABLE_MESSAGE_CATEGORIES.has(
+    normalizeConversationControlValue(message.category),
+  );
+}
+
+function hasNonRenderableRole(message: WorkspaceRunMessageRead) {
+  return [message.actor, message.sender, message.senderName].some((role) =>
+    NON_RENDERABLE_MESSAGE_ROLES.has(normalizeConversationControlValue(role)),
+  );
+}
+
 function isRenderableConversationBlock(block: Record<string, unknown>) {
   const blockType = block.type;
 
@@ -122,22 +211,35 @@ function getConversationBlockText(block: Record<string, unknown>) {
     return [];
   }
 
-  return CONVERSATION_TEXT_BLOCK_FIELDS.map((field) => block[field]).filter(
-    (value): value is string =>
-      typeof value === "string" && value.trim() !== "",
-  );
+  return CONVERSATION_TEXT_BLOCK_FIELDS.map((field) => {
+    const value = block[field];
+
+    return typeof value === "string"
+      ? getSafeConversationText(value)
+      : undefined;
+  }).filter((value): value is string => value !== undefined);
 }
 
 function getMessageBody(message: WorkspaceRunMessageRead) {
-  if (message.text.trim()) {
-    return [message.text];
+  const text = getSafeConversationText(message.text);
+
+  if (text) {
+    return [text];
   }
 
   return message.contentBlocks.flatMap(getConversationBlockText);
 }
 
 function isRenderableConversationMessage(message: WorkspaceRunMessageRead) {
-  return message.streaming === true || getMessageBody(message).length > 0;
+  if (message.streaming === true && !message.text.trim()) {
+    return true;
+  }
+
+  if (hasNonRenderableCategory(message) || hasNonRenderableRole(message)) {
+    return false;
+  }
+
+  return getMessageBody(message).length > 0;
 }
 
 function compareMessagesChronologically(
