@@ -697,7 +697,7 @@ describe("shared workspace hooks", () => {
     });
   });
 
-  it("posts shared workspace run creation to the source flow", async () => {
+  it("posts shared workspace first-prompt promotion runs with only session id and title", async () => {
     const createdRun = {
       id: "run-1",
       sessionId: "session-1",
@@ -714,21 +714,28 @@ describe("shared workspace hooks", () => {
       initialMessage: "Start run",
       files: ["file-1"],
       evidenceScopeId: "123e4567-e89b-12d3-a456-426614174000",
+      evidence_scope_id: "123e4567-e89b-12d3-a456-426614174000",
       agentName: "finance_sql_agent",
+      agent_name: "finance_sql_agent",
+    } as Parameters<typeof mutation.mutate>[0] & {
+      evidence_scope_id: string;
+      agent_name: string;
     });
 
-    expect(mockApiPost).toHaveBeenCalledWith(
-      "/api/v1/workspace/shared/flows/source-flow-1/runs",
-      {
-        sessionId: "session-1",
-        title: "Default Session",
-        initialMessage: "Start run",
-        files: ["file-1"],
-        evidenceScopeId: "123e4567-e89b-12d3-a456-426614174000",
-        agentName: "finance_sql_agent",
-      },
-      expect.objectContaining({ signal: undefined }),
-    );
+    const [requestUrl, requestBody, axiosConfig] = mockApiPost.mock.calls[0];
+    expect(requestUrl).toContain("/workspace/shared/flows/source-flow-1/runs");
+    expect(requestBody).toEqual({
+      sessionId: "session-1",
+      title: "Default Session",
+    });
+    expect(requestBody).not.toHaveProperty("initialMessage");
+    expect(requestBody).not.toHaveProperty("files");
+    expect(requestBody).not.toHaveProperty("evidenceScopeId");
+    expect(requestBody).not.toHaveProperty("evidence_scope_id");
+    expect(requestBody).not.toHaveProperty("agentName");
+    expect(requestBody).not.toHaveProperty("agent_name");
+    expect(requestBody).not.toHaveProperty("signal");
+    expect(axiosConfig).toEqual({ signal: undefined });
     expect(mockApiPost).not.toHaveBeenCalledWith(
       "/api/v1/workspace/flows/source-flow-1/runs",
       expect.anything(),
@@ -793,7 +800,6 @@ describe("shared workspace hooks", () => {
     expect(requestBody).toEqual({
       sessionId: "session-config-signal",
       title: "Config signal session",
-      initialMessage: "Signal belongs in config",
     });
     expect(requestBody).not.toHaveProperty("signal");
     expect(axiosConfig).toEqual({ signal: controller.signal });
