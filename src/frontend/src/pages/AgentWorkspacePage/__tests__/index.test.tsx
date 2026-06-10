@@ -5943,6 +5943,245 @@ describe("AgentWorkspacePage", () => {
     });
   });
 
+  it("refreshes shared persistence search and filters without hiding the local Default Session", async () => {
+    const sourceFlowId = "8358e20e-55dc-49f7-bd30-cb69ad601cce";
+    mockRouteParams = { id: sourceFlowId };
+    mockGetFlow.mockImplementation(({ id }: { id: string }) =>
+      Promise.resolve({
+        ...publicFlow,
+        id,
+      }),
+    );
+    const persistedSessions = [
+      buildSharedSession(
+        "persisted-running-session",
+        "Running persisted session",
+        {
+          status: "RUNNING",
+        },
+      ),
+      buildSharedSession(
+        "persisted-pending-session",
+        "Pending persisted session",
+        {
+          status: "PENDING",
+        },
+      ),
+      buildSharedSession(
+        "persisted-blocked-session",
+        "Blocked persisted session",
+        {
+          status: "BLOCKED",
+        },
+      ),
+      buildSharedSession(
+        "persisted-completed-session",
+        "Completed persisted session",
+        {
+          status: "COMPLETED",
+        },
+      ),
+      buildSharedSession(
+        "persisted-failed-session",
+        "Failed persisted session",
+        {
+          status: "FAILED",
+        },
+      ),
+    ];
+    const persistedTitles = persistedSessions.map((session) =>
+      String(session.title),
+    );
+
+    mockGetSharedWorkspaceSessions.mockResolvedValue(
+      buildSharedSessionsResponse(persistedSessions),
+    );
+
+    render(<AgentWorkspacePage />);
+
+    await findSessionButton("Failed persisted session");
+
+    mockGetSharedWorkspaceSessions.mockClear();
+    mockUseGetSharedWorkspaceSessions.mockClear();
+    mockGetSharedWorkspaceSessions.mockResolvedValueOnce(
+      buildSharedSessionsResponse([]),
+    );
+
+    jest.useFakeTimers();
+    try {
+      fireEvent.change(
+        screen.getByRole("textbox", { name: "Search runs, agents" }),
+        { target: { value: "codex-browser-test-no-match" } },
+      );
+
+      await act(async () => {
+        jest.advanceTimersByTime(250);
+      });
+    } finally {
+      jest.useRealTimers();
+    }
+
+    expect(
+      await screen.findByText(
+        "No sessions match the current search or filter.",
+      ),
+    ).toBeInTheDocument();
+    for (const title of persistedTitles) {
+      expect(querySessionButton(title)).toBeUndefined();
+    }
+    const defaultSession = getSessionButton("Default Session");
+    expect(defaultSession).toBeInTheDocument();
+    expect(defaultSession).not.toHaveAttribute("data-run-id");
+    expect(screen.getAllByTestId("workspace-session-item")[0]).toBe(
+      defaultSession,
+    );
+    expect(
+      screen.queryByRole("button", { name: "Rename session Default Session" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Delete session Default Session" }),
+    ).toBeInTheDocument();
+    await waitFor(() => {
+      expect(mockUseGetSharedWorkspaceSessions).toHaveBeenCalledWith(
+        expect.objectContaining({
+          sourceFlowId,
+          q: "codex-browser-test-no-match",
+          limit: 50,
+          cursor: undefined,
+        }),
+        { enabled: false, retry: false },
+      );
+    });
+
+    mockGetSharedWorkspaceSessions.mockClear();
+    mockUseGetSharedWorkspaceSessions.mockClear();
+    mockGetSharedWorkspaceSessions.mockResolvedValueOnce(
+      buildSharedSessionsResponse([
+        buildSharedSession(
+          "persisted-failed-session",
+          "Failed persisted session",
+          {
+            status: "FAILED",
+          },
+        ),
+      ]),
+    );
+
+    fireEvent.click(screen.getByRole("tab", { name: "Failed" }));
+
+    await findSessionButton("Failed persisted session");
+    expect(querySessionButton("Running persisted session")).toBeUndefined();
+    expect(querySessionButton("Pending persisted session")).toBeUndefined();
+    expect(querySessionButton("Blocked persisted session")).toBeUndefined();
+    expect(querySessionButton("Completed persisted session")).toBeUndefined();
+    await waitFor(() => {
+      expect(mockUseGetSharedWorkspaceSessions).toHaveBeenCalledWith(
+        expect.objectContaining({
+          sourceFlowId,
+          q: "codex-browser-test-no-match",
+          status: ["FAILED"],
+          cursor: undefined,
+        }),
+        { enabled: false, retry: false },
+      );
+    });
+
+    mockGetSharedWorkspaceSessions.mockClear();
+    mockUseGetSharedWorkspaceSessions.mockClear();
+    mockGetSharedWorkspaceSessions.mockResolvedValueOnce(
+      buildSharedSessionsResponse(persistedSessions),
+    );
+
+    fireEvent.click(screen.getByRole("tab", { name: "All" }));
+
+    await findSessionButton("Completed persisted session");
+    for (const title of persistedTitles) {
+      expect(getSessionButton(title)).toBeInTheDocument();
+      expect(
+        screen
+          .getAllByTestId("workspace-session-item")
+          .filter((item) => within(item).queryByText(title)),
+      ).toHaveLength(1);
+    }
+    await waitFor(() => {
+      expect(mockUseGetSharedWorkspaceSessions).toHaveBeenCalledWith(
+        expect.objectContaining({
+          sourceFlowId,
+          q: "codex-browser-test-no-match",
+          status: undefined,
+          cursor: undefined,
+        }),
+        { enabled: false, retry: false },
+      );
+    });
+  });
+
+  it("preserves a local New run shell when filtered shared sessions refresh", async () => {
+    const sourceFlowId = "8358e20e-55dc-49f7-bd30-cb69ad601cce";
+    mockRouteParams = { id: sourceFlowId };
+    mockGetFlow.mockImplementation(({ id }: { id: string }) =>
+      Promise.resolve({
+        ...publicFlow,
+        id,
+      }),
+    );
+    mockGetSharedWorkspaceSessions.mockResolvedValue(
+      buildSharedSessionsResponse([
+        buildSharedSession(
+          "persisted-running-session",
+          "Running persisted session",
+          {
+            status: "RUNNING",
+          },
+        ),
+        buildSharedSession(
+          "persisted-completed-session",
+          "Completed persisted session",
+          {
+            status: "COMPLETED",
+          },
+        ),
+      ]),
+    );
+
+    render(<AgentWorkspacePage />);
+
+    await findSessionButton("Running persisted session");
+    fireEvent.click(screen.getByRole("button", { name: "Create new run" }));
+    await findSessionButton("New run");
+
+    mockGetSharedWorkspaceSessions.mockClear();
+    mockUseGetSharedWorkspaceSessions.mockClear();
+    mockGetSharedWorkspaceSessions.mockResolvedValueOnce(
+      buildSharedSessionsResponse([
+        buildSharedSession(
+          "persisted-failed-session",
+          "Failed persisted session",
+          {
+            status: "FAILED",
+          },
+        ),
+      ]),
+    );
+
+    fireEvent.click(screen.getByRole("tab", { name: "Failed" }));
+
+    await findSessionButton("Failed persisted session");
+    expect(getSessionButton("New run")).toBeInTheDocument();
+    expect(querySessionButton("Running persisted session")).toBeUndefined();
+    expect(querySessionButton("Completed persisted session")).toBeUndefined();
+    await waitFor(() => {
+      expect(mockUseGetSharedWorkspaceSessions).toHaveBeenCalledWith(
+        expect.objectContaining({
+          sourceFlowId,
+          status: ["FAILED"],
+          cursor: undefined,
+        }),
+        { enabled: false, retry: false },
+      );
+    });
+  });
+
   it("resets cursor-page sessions and omits cursor when the source flow id changes", async () => {
     mockGetFlow.mockImplementation(({ id }: { id: string }) =>
       Promise.resolve({
