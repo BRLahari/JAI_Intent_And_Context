@@ -1125,3 +1125,9 @@ Root cause for the shared-runtime Postman failure was that the generic run verif
 The fix is a shared-aware verifier that falls back from owner/private real-flow access to current-user shared virtual namespace verification. That fallback reads persisted run metadata `source_flow_id` / `sourceFlowId`, verifies the source flow is public for the current user, derives the expected namespace with `compute_virtual_flow_id(current_user.id, source_flow_id)`, and compares it to `WorkspaceRun.flow_id` without trusting any client-supplied `virtual_flow_id`.
 
 The expected Postman runtime validation sequence now returns `200 OK` for runtime detail, TopBar, messages, events, ops, trace, guardrails, and evidence endpoints reached with the returned run id, and returns `409 Conflict` on duplicate cancel after the first persisted soft-cancel transition succeeds.
+
+### Export UI contract and redaction verification
+
+The Agent Workspace RunHeader export action uses `GET /api/v1/workspace/runs/{run_id}/export?format=json` and `GET /api/v1/workspace/runs/{run_id}/export?format=markdown` for persisted runs only. Local session shells must not call the export API.
+
+The backend returns a frontend-safe export payload or Markdown attachment after run access verification. Unsupported formats return `422`. The frontend downloads the returned blob and may display only a safe QA summary for browser-test verification. That summary must not expose secret/password/token/API-key/credential values, private prompts, hidden reasoning, or raw tool input/output; redaction must be verified by assertions against the downloaded blob/API response and by ensuring the in-app preview/status never renders restricted content.

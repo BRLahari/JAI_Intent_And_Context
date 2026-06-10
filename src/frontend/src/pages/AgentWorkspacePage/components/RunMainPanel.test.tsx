@@ -120,10 +120,11 @@ describe("RunMainPanel", () => {
     fireEvent.click(
       screen.getByRole("button", { name: "Export workspace run" }),
     );
+    fireEvent.click(screen.getByTestId("workspace-export-json"));
     fireEvent.click(screen.getByRole("button", { name: "Open run menu" }));
 
     expect(onBranchRun).toHaveBeenCalledTimes(1);
-    expect(onExportRun).toHaveBeenCalledTimes(1);
+    expect(onExportRun).toHaveBeenCalledWith("json");
     expect(onOpenRunMenu).toHaveBeenCalledTimes(1);
   });
 
