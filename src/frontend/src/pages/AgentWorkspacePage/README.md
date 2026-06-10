@@ -87,6 +87,14 @@ associate the visitor with a real authenticated identity.
   text) so refreshes or message refetches must not render both the optimistic
   prompt and the persisted server copy. Successful submissions clear prompt text plus pending file chips
   while failed submissions preserve them for retry.
+- **Center conversation renders only user-safe transcript text.** `RunMainPanel`
+  renders user-authored text, assistant natural-language text, and safe error
+  text that is already suitable for user display. Agent Steps JSON, tool/status
+  or debug payloads, trace payloads, raw build events, and non-text content
+  blocks are diagnostics, not chat bubbles. If those raw events are safe to
+  expose, keep them in `TraceConsoleBar` / TraceConsole or Raw Events surfaces
+  only; streaming reducers may use them for invalidation and status updates but
+  must not promote them into the center conversation thread.
 - **Stop uses a two-layer cancellation model.** Composer Stop and TopBar Stop
   share the same cancellation path. The first layer aborts the active frontend
   create/message HTTP request with `AbortSignal`. If no request is in flight, the
