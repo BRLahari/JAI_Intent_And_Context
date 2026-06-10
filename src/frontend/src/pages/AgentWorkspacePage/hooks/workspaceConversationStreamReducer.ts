@@ -194,20 +194,161 @@ const getDelta = (payload: Record<string, unknown>) => {
   return undefined;
 };
 
-const normalizeRole = (message: WorkspaceRunMessageRead) => {
-  const role = (message.actor ?? message.sender).trim().toLowerCase();
+const USER_PROMPT_ROLE_ALIASES = new Set(["user", "human", "you"]);
+const DEFAULT_USER_PROMPT_TIMESTAMP_TOLERANCE_MS = 5 * 60 * 1000;
+const RUN_ID_KEYS = [
+  "runId",
+  "run_id",
+  "workspaceRunId",
+  "workspace_run_id",
+] as const;
+const CLIENT_CORRELATION_ID_KEYS = [
+  "clientCorrelationId",
+  "client_correlation_id",
+  "correlationId",
+  "correlation_id",
+  "clientMessageId",
+  "client_message_id",
+  "requestId",
+  "request_id",
+] as const;
 
-  return role === "human" ? "user" : role;
+export type UserPromptIdentityContext = {
+  payload?: Record<string, unknown>;
+  runId?: string;
+  timestampToleranceMs?: number;
 };
 
-const isSameUserPromptMessage = (
+const normalizeComparableString = (value?: string | null) =>
+  value?.trim().replace(/\s+/g, " ").toLowerCase() ?? "";
+
+const normalizePromptText = (value: string) =>
+  value.trim().replace(/\s+/g, " ");
+
+const normalizeRoleValue = (value?: string | null) => {
+  const normalizedValue = normalizeComparableString(value);
+
+  return USER_PROMPT_ROLE_ALIASES.has(normalizedValue)
+    ? "user"
+    : normalizedValue;
+};
+
+const isUserPromptMessage = (message: WorkspaceRunMessageRead) =>
+  [message.actor, message.sender, message.senderName].some(
+    (value) => normalizeRoleValue(value) === "user",
+  );
+
+const getNestedString = (
+  record: Record<string, unknown>,
+  keys: readonly string[],
+): string | undefined => {
+  for (const key of keys) {
+    const value = asString(record[key]);
+
+    if (value) {
+      return value;
+    }
+  }
+
+  return undefined;
+};
+
+const getMessageMetadata = (message: WorkspaceRunMessageRead) =>
+  asRecord(message.sessionMetadata);
+
+const getPayloadMessageRecord = (payload?: Record<string, unknown>) =>
+  payload ? getMessagePayload(payload) : {};
+
+const getRunIdFromMessage = (message: WorkspaceRunMessageRead) =>
+  getNestedString(getMessageMetadata(message), RUN_ID_KEYS);
+
+const getRunIdFromPayload = (payload?: Record<string, unknown>) =>
+  payload
+    ? (getNestedString(getPayloadMessageRecord(payload), RUN_ID_KEYS) ??
+      getNestedString(payload, RUN_ID_KEYS))
+    : undefined;
+
+const getClientCorrelationIdFromMessage = (message: WorkspaceRunMessageRead) =>
+  getNestedString(getMessageMetadata(message), CLIENT_CORRELATION_ID_KEYS);
+
+const getClientCorrelationIdFromPayload = (
+  payload?: Record<string, unknown>,
+) =>
+  payload
+    ? (getNestedString(
+        getPayloadMessageRecord(payload),
+        CLIENT_CORRELATION_ID_KEYS,
+      ) ?? getNestedString(payload, CLIENT_CORRELATION_ID_KEYS))
+    : undefined;
+
+const timestampsAreWithinTolerance = (
   a: WorkspaceRunMessageRead,
   b: WorkspaceRunMessageRead,
-) =>
-  normalizeRole(a) === "user" &&
-  normalizeRole(b) === "user" &&
-  a.sessionId === b.sessionId &&
-  a.text.trim() === b.text.trim();
+  timestampToleranceMs: number,
+) => {
+  const firstTimestamp = Date.parse(a.timestamp);
+  const secondTimestamp = Date.parse(b.timestamp);
+
+  if (Number.isNaN(firstTimestamp) || Number.isNaN(secondTimestamp)) {
+    return true;
+  }
+
+  return Math.abs(firstTimestamp - secondTimestamp) <= timestampToleranceMs;
+};
+
+export const isSameUserPromptIdentity = (
+  existingMessage: WorkspaceRunMessageRead,
+  serverMessage: WorkspaceRunMessageRead,
+  context: UserPromptIdentityContext = {},
+) => {
+  if (
+    !isUserPromptMessage(existingMessage) ||
+    !isUserPromptMessage(serverMessage)
+  ) {
+    return false;
+  }
+
+  const existingRunId = getRunIdFromMessage(existingMessage);
+  const serverRunId =
+    getRunIdFromMessage(serverMessage) ??
+    getRunIdFromPayload(context.payload) ??
+    context.runId;
+
+  if (existingRunId && serverRunId && existingRunId !== serverRunId) {
+    return false;
+  }
+
+  if (existingMessage.sessionId !== serverMessage.sessionId) {
+    return false;
+  }
+
+  const existingCorrelationId =
+    getClientCorrelationIdFromMessage(existingMessage);
+  const serverCorrelationId =
+    getClientCorrelationIdFromMessage(serverMessage) ??
+    getClientCorrelationIdFromPayload(context.payload);
+
+  if (
+    existingCorrelationId &&
+    serverCorrelationId &&
+    existingCorrelationId !== serverCorrelationId
+  ) {
+    return false;
+  }
+
+  if (
+    normalizePromptText(existingMessage.text) !==
+    normalizePromptText(serverMessage.text)
+  ) {
+    return false;
+  }
+
+  return timestampsAreWithinTolerance(
+    existingMessage,
+    serverMessage,
+    context.timestampToleranceMs ?? DEFAULT_USER_PROMPT_TIMESTAMP_TOLERANCE_MS,
+  );
+};
 
 const getMessageId = (payload: Record<string, unknown>, runId?: string) =>
   asString(payload.messageId ?? payload.message_id ?? payload.id) ??
@@ -296,6 +437,7 @@ const upsertMessageById = (
 const applyCreatedMessage = (
   currentMessages: WorkspaceRunMessageListResponse,
   payload: Record<string, unknown>,
+  runId?: string,
 ) => {
   const message = getCompleteMessage(payload);
 
@@ -307,12 +449,25 @@ const applyCreatedMessage = (
     (item) => item.id === message.id,
   );
 
-  if (
-    !hasMessageWithSameId &&
-    normalizeRole(message) === "user" &&
-    currentMessages.items.some((item) => isSameUserPromptMessage(item, message))
-  ) {
-    return currentMessages;
+  if (!hasMessageWithSameId && isUserPromptMessage(message)) {
+    const matchingUserPromptIndex = currentMessages.items.findIndex((item) =>
+      isSameUserPromptIdentity(item, message, { payload, runId }),
+    );
+
+    if (matchingUserPromptIndex !== -1) {
+      const matchingUserPrompt = currentMessages.items[matchingUserPromptIndex];
+
+      if (matchingUserPrompt?.clientOnly) {
+        return {
+          ...currentMessages,
+          items: currentMessages.items.map((item, index) =>
+            index === matchingUserPromptIndex ? message : item,
+          ),
+        };
+      }
+
+      return currentMessages;
+    }
   }
 
   return {
@@ -460,7 +615,7 @@ export const reduceWorkspaceConversationStreamEvent = (
     case "message.created":
       return {
         ...base,
-        messages: applyCreatedMessage(currentMessages, payload),
+        messages: applyCreatedMessage(currentMessages, payload, runId),
       };
     case "message.delta":
       return {
