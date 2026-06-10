@@ -5743,6 +5743,48 @@ describe("AgentWorkspacePage", () => {
     ).toHaveLength(1);
   });
 
+  it("shows an empty search state when filtered shared sessions return no matches", async () => {
+    mockGetSharedWorkspaceSessions.mockResolvedValue(
+      buildSharedSessionsResponse([
+        buildSharedSession("persisted-session-1", "Persisted session one"),
+      ]),
+    );
+
+    render(<AgentWorkspacePage />);
+
+    await findSessionButton("Persisted session one");
+
+    mockGetSharedWorkspaceSessions.mockClear();
+    mockUseGetSharedWorkspaceSessions.mockClear();
+    mockGetSharedWorkspaceSessions.mockResolvedValueOnce(
+      buildSharedSessionsResponse([]),
+    );
+
+    jest.useFakeTimers();
+    try {
+      fireEvent.change(
+        screen.getByRole("textbox", { name: "Search runs, agents" }),
+        { target: { value: "no matches" } },
+      );
+
+      await act(async () => {
+        jest.advanceTimersByTime(250);
+      });
+    } finally {
+      jest.useRealTimers();
+    }
+
+    expect(await screen.findByText("No matching sessions")).toBeInTheDocument();
+    expect(querySessionButton("Persisted session one")).toBeUndefined();
+    expect(getSessionButton("Default Session")).toBeInTheDocument();
+    await waitFor(() => {
+      expect(mockUseGetSharedWorkspaceSessions).toHaveBeenCalledWith(
+        expect.objectContaining({ q: "no matches", cursor: undefined }),
+        { enabled: false, retry: false },
+      );
+    });
+  });
+
   it("resets cursor-page sessions and omits cursor when sidebar search changes", async () => {
     mockGetSharedWorkspaceSessions.mockResolvedValue(
       buildSharedSessionsResponse(
