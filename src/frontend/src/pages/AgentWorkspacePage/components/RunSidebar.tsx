@@ -145,14 +145,14 @@ export function RunSidebar({
             item.title.toLowerCase().includes(normalizedQuery) ||
             item.agentName.toLowerCase().includes(normalizedQuery);
 
-          if (item.isDefault) {
-            // Default Session is a stable local shell/reset target. Keep it in
-            // local status-filtered views when the parent still provided it,
-            // but let active search hide it when the query does not match.
-            return queryMatch;
-          }
-
           const filterMatch = shouldIncludeByFilter(item.status, activeFilter);
+
+          if (item.isDefault) {
+            // Product behavior: Default Session is only preserved when the
+            // parent supplies it and it matches the same local title/agent
+            // search and status-filter rules as every other session.
+            return filterMatch && queryMatch;
+          }
 
           return filterMatch && queryMatch;
         });
@@ -438,7 +438,7 @@ export function RunSidebar({
                   color: theme.textMuted,
                 }}
               >
-                No matching sessions
+                No sessions match the current search or filter.
               </div>
             ) : null}
             {filteredSessionGroups.map((group) => (
@@ -651,7 +651,9 @@ export function RunSidebar({
               color: theme.textMuted,
             }}
           >
-            No runs yet
+            {hasActiveSessionSearchOrFilter
+              ? "No runs match the current search or filter."
+              : "No runs yet"}
           </div>
         ) : (
           filteredGroups.map((group) => (
