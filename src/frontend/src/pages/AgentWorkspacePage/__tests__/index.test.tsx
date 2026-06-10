@@ -7512,6 +7512,22 @@ describe("AgentWorkspacePage", () => {
       status: "RUNNING",
       title: "New run",
     });
+    mockUseGetWorkspaceEvidenceScopes.mockReturnValue({
+      data: {
+        items: [
+          {
+            id: "123e4567-e89b-12d3-a456-426614174000",
+            scope: "user",
+            label: "user",
+            runCount: 1,
+          },
+        ],
+      },
+      error: null,
+      isError: false,
+      isLoading: false,
+      refetch: jest.fn(),
+    });
     mockUseGetWorkspaceRunMessages.mockImplementation(
       (params: { runId?: string }, options?: { enabled?: boolean }) => ({
         data:
@@ -7550,6 +7566,7 @@ describe("AgentWorkspacePage", () => {
     await findSessionButton("Default Session");
     fireEvent.click(screen.getByRole("button", { name: "Create new run" }));
     await findSessionButton("New run");
+    await selectEvidenceScope("user");
     fireEvent.change(
       screen.getByRole("textbox", { name: "Continue run prompt" }),
       { target: { value: firstPrompt } },
@@ -7578,6 +7595,7 @@ describe("AgentWorkspacePage", () => {
           runId: "run-shared-first-prompt",
           text: firstPrompt,
           files: [],
+          evidenceScopeId: "123e4567-e89b-12d3-a456-426614174000",
           agentName: "Shared Sessions Flow",
           signal: expect.any(AbortSignal),
           onEvent: expect.any(Function),

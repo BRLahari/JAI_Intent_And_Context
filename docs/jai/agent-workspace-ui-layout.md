@@ -601,9 +601,12 @@ The create-run request intentionally omits `initialMessage`, `files`, `evidenceS
 
 #### Evidence Scope behavior
 
-- The Evidence Scope selector is UI state before the first run is created.
-- The selected `evidenceScopeId` is included in follow-up message payloads after a `runId` exists.
-- The selected `evidenceScopeId` is not included in create-run payloads until backend schema support is added.
+- The Evidence Scope selector is controlled composer state with separate `selectedEvidenceScopeId` and `selectedEvidenceScopeLabel` values. The trigger renders the label, while prompt/attachment payloads use the id only after the current `GET /api/v1/workspace/evidence-scopes` response includes that id as an enabled, UUID-backed option.
+- Scope discovery calls `GET /api/v1/workspace/evidence-scopes` with the source flow id (`flow_id`) and optional `tenant_id`; the UI must not synthesize stale scope ids into the menu. If the selected id disappears from the response, is disabled, or the query errors, the composer clears the selected id and falls back to the `Select scope` label.
+- Clicking or keyboard-selecting an enabled option sets the selected id, updates the visible label, and closes the menu. Disabled options remain visible with their disabled reason, but pointer and keyboard activation do not select them or close the menu.
+- Failed scope loading shows an inline error plus Retry action. An empty successful list shows an explicit empty state.
+- The selected `evidenceScopeId` is included in follow-up `/messages/stream` payloads after a `runId` exists.
+- First prompt promotion still omits `evidenceScopeId` from create-run. After create-run returns the promoted `runId`, the subsequent `/messages/stream` call receives the selected `evidenceScopeId` when the selection is still validated by the evidence-scopes response.
 
 #### Agent behavior
 

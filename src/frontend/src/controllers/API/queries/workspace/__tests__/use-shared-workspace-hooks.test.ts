@@ -1,3 +1,5 @@
+import { TextDecoder } from "node:util";
+
 const mockApiGet = jest.fn();
 const mockApiPost = jest.fn();
 const mockApiPatch = jest.fn();
@@ -84,6 +86,7 @@ import { usePostWorkspaceRunBranch } from "../use-post-run-branch";
 import { usePostWorkspaceRunCancel } from "../use-post-run-cancel";
 import { usePostWorkspaceRunMemoryRollback } from "../use-post-run-memory-rollback";
 import { usePostWorkspaceRunMessage } from "../use-post-run-message";
+import { postWorkspaceRunMessageStream } from "../use-post-run-message-stream";
 
 describe("shared workspace hooks", () => {
   beforeEach(() => {
@@ -1152,6 +1155,48 @@ describe("shared workspace hooks", () => {
       expect.objectContaining({ signal: undefined }),
     );
     expect(result).toEqual(createdMessage);
+  });
+
+  it("includes evidenceScopeId in workspace run message stream payloads", async () => {
+    const originalFetch = globalThis.fetch;
+    const originalTextDecoder = globalThis.TextDecoder;
+    globalThis.TextDecoder = TextDecoder as typeof globalThis.TextDecoder;
+    const fetchMock = jest.fn().mockResolvedValue({
+      ok: true,
+      body: {
+        getReader: () => ({
+          read: jest.fn().mockResolvedValue({ done: true }),
+          releaseLock: jest.fn(),
+        }),
+      },
+    } as unknown as Response);
+    globalThis.fetch = fetchMock;
+
+    try {
+      await postWorkspaceRunMessageStream({
+        runId: "run-1",
+        text: "Stream follow up",
+        files: ["attachment-1"],
+        evidenceScopeId: WORKSPACE_UUID_SCOPE_ID,
+        agentName: "legal_agent",
+      });
+
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/v1/workspace/runs/run-1/messages/stream",
+        expect.objectContaining({
+          method: "POST",
+          body: JSON.stringify({
+            text: "Stream follow up",
+            files: ["attachment-1"],
+            evidenceScopeId: WORKSPACE_UUID_SCOPE_ID,
+            agentName: "legal_agent",
+          }),
+        }),
+      );
+    } finally {
+      globalThis.fetch = originalFetch;
+      globalThis.TextDecoder = originalTextDecoder;
+    }
   });
 
   it("omits agent name from workspace run messages when no agent is selected", async () => {

@@ -2319,9 +2319,9 @@ export default function AgentWorkspacePage() {
       consoleGuardrailsSummary.status === "failed";
     const hasConsoleGuardrailsData = Boolean(
       consoleWorkspaceRunGuardrails &&
-      (hasMeaningfulConsoleGuardrailsSummary ||
-        consoleGuardrailChecks.length > 0 ||
-        consoleGuardrailEvents.length > 0),
+        (hasMeaningfulConsoleGuardrailsSummary ||
+          consoleGuardrailChecks.length > 0 ||
+          consoleGuardrailEvents.length > 0),
     );
 
     // Keep center main-tab data separate from the bottom debug drawer display model.
@@ -2926,6 +2926,7 @@ export default function AgentWorkspacePage() {
       ? runEvidenceScope
       : "finance_curated";
   }, [selectedWorkspaceRun?.evidence.warehouse]);
+  const selectedEvidenceScopeLabelForPrompt = selectedEvidenceScopeIdForPrompt;
   const isSubmittingWorkspacePrompt =
     isStreamingWorkspaceRunMessage || isCreatingSharedWorkspaceRun;
   const canCancelPersistedRunYet =
@@ -3342,6 +3343,7 @@ export default function AgentWorkspacePage() {
   const promptComposer = useWorkspacePromptComposer({
     defaults: {
       evidenceScopeId: selectedEvidenceScopeIdForPrompt,
+      evidenceScopeLabel: selectedEvidenceScopeLabelForPrompt,
       agentName: selectedAgentNameForPrompt ?? "agent",
     },
     isSubmittingPrompt: isSubmittingWorkspacePrompt,
