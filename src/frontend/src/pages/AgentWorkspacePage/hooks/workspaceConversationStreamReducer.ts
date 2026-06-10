@@ -350,6 +350,75 @@ export const isSameUserPromptIdentity = (
   );
 };
 
+export const reconcileClientOnlyUserPromptMessages = (
+  currentMessages: WorkspaceRunMessageListResponse,
+  context: UserPromptIdentityContext = {},
+): WorkspaceRunMessageListResponse => {
+  const persistedUserMessages = currentMessages.items.filter(
+    (message) => !message.clientOnly && isUserPromptMessage(message),
+  );
+
+  if (persistedUserMessages.length === 0) {
+    return currentMessages;
+  }
+
+  const clientOnlyToPersistedMessage = new Map<
+    string,
+    WorkspaceRunMessageRead
+  >();
+  const matchedPersistedMessageIds = new Set<string>();
+
+  for (const message of currentMessages.items) {
+    if (!message.clientOnly || !isUserPromptMessage(message)) {
+      continue;
+    }
+
+    const matchingPersistedMessage = persistedUserMessages.find(
+      (persistedMessage) =>
+        !matchedPersistedMessageIds.has(persistedMessage.id) &&
+        isSameUserPromptIdentity(message, persistedMessage, context),
+    );
+
+    if (matchingPersistedMessage) {
+      clientOnlyToPersistedMessage.set(message.id, matchingPersistedMessage);
+      matchedPersistedMessageIds.add(matchingPersistedMessage.id);
+    }
+  }
+
+  if (clientOnlyToPersistedMessage.size === 0) {
+    return currentMessages;
+  }
+
+  const insertedPersistedMessageIds = new Set<string>();
+  const reconciledItems = currentMessages.items.flatMap((message) => {
+    const replacementMessage = clientOnlyToPersistedMessage.get(message.id);
+
+    if (replacementMessage) {
+      if (insertedPersistedMessageIds.has(replacementMessage.id)) {
+        return [];
+      }
+
+      insertedPersistedMessageIds.add(replacementMessage.id);
+      return [replacementMessage];
+    }
+
+    if (matchedPersistedMessageIds.has(message.id)) {
+      if (insertedPersistedMessageIds.has(message.id)) {
+        return [];
+      }
+
+      insertedPersistedMessageIds.add(message.id);
+    }
+
+    return [message];
+  });
+
+  return {
+    ...currentMessages,
+    items: reconciledItems,
+  };
+};
+
 const getMessageId = (payload: Record<string, unknown>, runId?: string) =>
   asString(payload.messageId ?? payload.message_id ?? payload.id) ??
   (runId ? `streaming-assistant-${runId}` : undefined);
@@ -450,23 +519,26 @@ const applyCreatedMessage = (
   );
 
   if (!hasMessageWithSameId && isUserPromptMessage(message)) {
-    const matchingUserPromptIndex = currentMessages.items.findIndex((item) =>
-      isSameUserPromptIdentity(item, message, { payload, runId }),
+    const matchingPersistedPrompt = currentMessages.items.find(
+      (item) =>
+        !item.clientOnly &&
+        isSameUserPromptIdentity(item, message, { payload, runId }),
     );
 
-    if (matchingUserPromptIndex !== -1) {
-      const matchingUserPrompt = currentMessages.items[matchingUserPromptIndex];
-
-      if (matchingUserPrompt?.clientOnly) {
-        return {
-          ...currentMessages,
-          items: currentMessages.items.map((item, index) =>
-            index === matchingUserPromptIndex ? message : item,
-          ),
-        };
-      }
-
+    if (matchingPersistedPrompt) {
       return currentMessages;
+    }
+
+    const reconciledMessages = reconcileClientOnlyUserPromptMessages(
+      {
+        ...currentMessages,
+        items: [...currentMessages.items, message],
+      },
+      { payload, runId },
+    );
+
+    if (reconciledMessages.items.length !== currentMessages.items.length + 1) {
+      return reconciledMessages;
     }
   }
 
