@@ -1493,16 +1493,27 @@ describe("AgentWorkspacePage", () => {
     );
   });
 
-  it("unauthorized restored run clears stale storage and falls back to Default Session", async () => {
+  it("unauthorized restored run clears stale storage, falls back to Default Session, and allows manual reselect", async () => {
     setupSharedRunSelectionSessions();
     window.localStorage.setItem(getSelectedSessionStorageKey(), "persisted-b");
     window.localStorage.setItem(getSelectedRunStorageKey(), "run-persisted-b");
+    const blockedRunIds = new Set(["run-persisted-b"]);
     mockUseGetWorkspaceRunDetail.mockImplementation(
       (params: { runId?: string }, options?: { enabled?: boolean }) => ({
-        data: undefined,
+        data:
+          params.runId &&
+          !blockedRunIds.has(params.runId) &&
+          options?.enabled !== false
+            ? buildWorkspaceRunDetail({
+                id: params.runId,
+                ...getDefaultWorkspaceRunDetailOverrides(params.runId),
+              })
+            : undefined,
         isLoading: false,
         error:
-          params.runId === "run-persisted-b" && options?.enabled !== false
+          params.runId &&
+          blockedRunIds.has(params.runId) &&
+          options?.enabled !== false
             ? { response: { status: 403 } }
             : null,
         refetch: mockRefetchWorkspaceRunDetail,
@@ -1521,6 +1532,22 @@ describe("AgentWorkspacePage", () => {
       "default-session",
     );
     expect(window.localStorage.getItem(getSelectedRunStorageKey())).toBeNull();
+
+    blockedRunIds.clear();
+    fireEvent.click(await findSessionButton("Persisted run B"));
+
+    await waitFor(() => {
+      expect(getSessionButton("Persisted run B")).toHaveAttribute(
+        "aria-current",
+        "true",
+      );
+    });
+    expect(window.localStorage.getItem(getSelectedSessionStorageKey())).toBe(
+      "persisted-b",
+    );
+    expect(window.localStorage.getItem(getSelectedRunStorageKey())).toBe(
+      "run-persisted-b",
+    );
   });
 
   it("lets users select a UUID-backed evidence scope, updates the label, and closes the menu", async () => {
