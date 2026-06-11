@@ -49,6 +49,8 @@ type RunSidebarProps = {
   searchInputRef?: Ref<HTMLInputElement>;
 };
 
+const DEFAULT_WORKSPACE_SESSION_ID = "default-session";
+
 const FILTERS: { label: string; value: RunFilter }[] = [
   { label: "All", value: "all" },
   { label: "Active", value: "active" },
@@ -71,17 +73,44 @@ const statusColor = (status: RunStatus, theme: WorkspaceTheme) => {
   }
 };
 
-const shouldIncludeByFilter = (status: RunStatus, filter: RunFilter) => {
-  if (filter === "all") return true;
-  if (filter === "active") return status === "RUNNING";
-  if (filter === "pending") return status === "PENDING" || status === "BLOCKED";
+const hasPersistedWorkspaceRunId = (session: WorkspaceSidebarSessionItem) =>
+  typeof session.runId === "string" && session.runId.trim().length > 0;
+
+const shouldIncludeRunByFilter = (status: RunStatus, filter: RunFilter) => {
+  if (filter === "all") {
+    return true;
+  }
+  if (filter === "active") {
+    return status === "RUNNING";
+  }
+  if (filter === "pending") {
+    return status === "PENDING" || status === "BLOCKED";
+  }
   return status === "FAILED";
 };
+
+const shouldIncludeSessionByFilter = (
+  session: WorkspaceSidebarSessionItem,
+  filter: RunFilter,
+) => {
+  if (filter === "all") {
+    return true;
+  }
+
+  if (session.isLocalShell || !hasPersistedWorkspaceRunId(session)) {
+    return false;
+  }
+
+  return shouldIncludeRunByFilter(session.status, filter);
+};
+
+const isDefaultWorkspaceSession = (session: WorkspaceSidebarSessionItem) =>
+  session.isDefault || session.id === DEFAULT_WORKSPACE_SESSION_ID;
 
 const orderSessionsWithDefaultFirst = (
   sessions: WorkspaceSidebarSessionItem[],
 ) => {
-  const defaultSession = sessions.find((session) => session.isDefault);
+  const defaultSession = sessions.find(isDefaultWorkspaceSession);
   if (!defaultSession) {
     return sessions;
   }
@@ -168,14 +197,7 @@ export function RunSidebar({
             item.title.toLowerCase().includes(normalizedQuery) ||
             item.agentName.toLowerCase().includes(normalizedQuery);
 
-          const filterMatch = shouldIncludeByFilter(item.status, activeFilter);
-
-          if (item.isDefault) {
-            // Product behavior: Default Session is only preserved when the
-            // parent supplies it and it matches the same local title/agent
-            // search and status-filter rules as every other session.
-            return filterMatch && queryMatch;
-          }
+          const filterMatch = shouldIncludeSessionByFilter(item, activeFilter);
 
           return filterMatch && queryMatch;
         });
@@ -241,7 +263,10 @@ export function RunSidebar({
     return groups
       .map((group) => {
         const runs = group.runs.filter((item) => {
-          const filterMatch = shouldIncludeByFilter(item.status, activeFilter);
+          const filterMatch = shouldIncludeRunByFilter(
+            item.status,
+            activeFilter,
+          );
           const queryMatch =
             normalizedQuery.length === 0 ||
             item.title.toLowerCase().includes(normalizedQuery) ||

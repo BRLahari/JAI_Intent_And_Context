@@ -211,6 +211,7 @@ describe("RunSidebar", () => {
                 title: "Revenue analysis",
                 agentName: "revenue_agent",
                 status: "RUNNING",
+                runId: "run-running-session",
                 timeLabel: "now",
               },
               {
@@ -218,6 +219,7 @@ describe("RunSidebar", () => {
                 title: "Invoice review",
                 agentName: "invoice_agent",
                 status: "PENDING",
+                runId: "run-pending-session",
                 timeLabel: "1m",
               },
               {
@@ -225,6 +227,7 @@ describe("RunSidebar", () => {
                 title: "Compliance approval",
                 agentName: "compliance_agent",
                 status: "BLOCKED",
+                runId: "run-blocked-session",
                 timeLabel: "2m",
               },
               {
@@ -232,6 +235,7 @@ describe("RunSidebar", () => {
                 title: "Customer escalation",
                 agentName: "support_agent",
                 status: "FAILED",
+                runId: "run-failed-session",
                 timeLabel: "3m",
               },
             ],
@@ -288,6 +292,7 @@ describe("RunSidebar", () => {
                 title: "Revenue analysis",
                 agentName: "revenue_agent",
                 status: "RUNNING",
+                runId: "run-running-session",
                 timeLabel: "now",
               },
             ],
@@ -364,6 +369,7 @@ describe("RunSidebar", () => {
                 title: "Failed session",
                 agentName: "support_agent",
                 status: "FAILED",
+                runId: "run-failed-session",
                 timeLabel: "3m",
               },
               {
@@ -371,6 +377,7 @@ describe("RunSidebar", () => {
                 title: "Running session",
                 agentName: "revenue_agent",
                 status: "RUNNING",
+                runId: "run-running-session",
                 timeLabel: "now",
               },
               {
@@ -378,6 +385,7 @@ describe("RunSidebar", () => {
                 title: "Pending session",
                 agentName: "invoice_agent",
                 status: "PENDING",
+                runId: "run-pending-session",
                 timeLabel: "1m",
               },
             ],
@@ -407,6 +415,7 @@ describe("RunSidebar", () => {
                 title: "Pending session",
                 agentName: "invoice_agent",
                 status: "PENDING",
+                runId: "run-pending-session",
                 timeLabel: "1m",
               },
               {
@@ -414,6 +423,7 @@ describe("RunSidebar", () => {
                 title: "Blocked session",
                 agentName: "compliance_agent",
                 status: "BLOCKED",
+                runId: "run-blocked-session",
                 timeLabel: "2m",
               },
               {
@@ -421,6 +431,7 @@ describe("RunSidebar", () => {
                 title: "Running session",
                 agentName: "revenue_agent",
                 status: "RUNNING",
+                runId: "run-running-session",
                 timeLabel: "now",
               },
               {
@@ -428,6 +439,7 @@ describe("RunSidebar", () => {
                 title: "Failed session",
                 agentName: "support_agent",
                 status: "FAILED",
+                runId: "run-failed-session",
                 timeLabel: "3m",
               },
             ],
@@ -444,6 +456,98 @@ describe("RunSidebar", () => {
     expect(screen.queryByText("Failed session")).not.toBeInTheDocument();
   });
 
+  it("hides Default Session from Pending until it has a persisted pending run", () => {
+    render(
+      <RunSidebar
+        run={TEST_AGENT_WORKSPACE_RUN}
+        theme={workspaceLightTheme}
+        sessionGroups={[
+          {
+            label: "TODAY",
+            sessions: [
+              {
+                id: "default-session",
+                title: "Default Session",
+                agentName: "Revenue agent",
+                status: "PENDING",
+                timeLabel: "now",
+                isDefault: true,
+                isLocalShell: true,
+              },
+              {
+                id: "persisted-pending-session",
+                title: "Persisted pending session",
+                agentName: "invoice_agent",
+                status: "PENDING",
+                runId: "run-persisted-pending-session",
+                timeLabel: "1m",
+              },
+            ],
+          },
+        ]}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("tab", { name: "Pending" }));
+
+    const sessionItems = screen.getAllByTestId("workspace-session-item");
+    expect(sessionItems).toHaveLength(1);
+    expect(sessionItems[0]).toHaveTextContent("Persisted pending session");
+    expect(screen.queryByText("Default Session")).not.toBeInTheDocument();
+  });
+
+  it("applies session search and status filters as an intersection", () => {
+    render(
+      <RunSidebar
+        run={TEST_AGENT_WORKSPACE_RUN}
+        theme={workspaceLightTheme}
+        sessionGroups={[
+          {
+            label: "TODAY",
+            sessions: [
+              {
+                id: "pending-invoice-session",
+                title: "Invoice approval",
+                agentName: "invoice_agent",
+                status: "PENDING",
+                runId: "run-pending-invoice-session",
+                timeLabel: "1m",
+              },
+              {
+                id: "pending-revenue-session",
+                title: "Revenue approval",
+                agentName: "revenue_agent",
+                status: "PENDING",
+                runId: "run-pending-revenue-session",
+                timeLabel: "2m",
+              },
+              {
+                id: "failed-invoice-session",
+                title: "Invoice failure",
+                agentName: "invoice_agent",
+                status: "FAILED",
+                runId: "run-failed-invoice-session",
+                timeLabel: "3m",
+              },
+            ],
+          },
+        ]}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("tab", { name: "Pending" }));
+    fireEvent.change(
+      screen.getByRole("textbox", { name: "Search runs, agents" }),
+      { target: { value: "invoice" } },
+    );
+
+    const sessionItems = screen.getAllByTestId("workspace-session-item");
+    expect(sessionItems).toHaveLength(1);
+    expect(sessionItems[0]).toHaveTextContent("Invoice approval");
+    expect(screen.queryByText("Revenue approval")).not.toBeInTheDocument();
+    expect(screen.queryByText("Invoice failure")).not.toBeInTheDocument();
+  });
+
   it("restores Default Session first when the All filter is active", () => {
     render(
       <RunSidebar
@@ -458,6 +562,7 @@ describe("RunSidebar", () => {
                 title: "Running session",
                 agentName: "revenue_agent",
                 status: "RUNNING",
+                runId: "run-running-session",
                 timeLabel: "now",
               },
               {
@@ -473,6 +578,7 @@ describe("RunSidebar", () => {
                 title: "Failed session",
                 agentName: "support_agent",
                 status: "FAILED",
+                runId: "run-failed-session",
                 timeLabel: "3m",
               },
             ],
@@ -1139,10 +1245,20 @@ describe("RunSidebar", () => {
                 isDefault: true,
               },
               {
+                id: "running-workspace-session",
+                title: "Running workspace session",
+                agentName: "ops_agent",
+                status: "RUNNING",
+                runId: "run-running-workspace-session",
+                timeLabel: "now",
+                isLocalShell: false,
+              },
+              {
                 id: "failed-workspace-session",
                 title: "Failed workspace session",
                 agentName: "ops_agent",
                 status: "FAILED",
+                runId: "run-failed-workspace-session",
                 timeLabel: "1m ago",
                 isLocalShell: false,
               },
@@ -1158,6 +1274,9 @@ describe("RunSidebar", () => {
     expect(sessionItems).toHaveLength(1);
     expect(sessionItems[0]).toHaveTextContent("Failed workspace session");
     expect(screen.queryByText("Default Session")).not.toBeInTheDocument();
+    expect(
+      screen.queryByText("Running workspace session"),
+    ).not.toBeInTheDocument();
     expect(
       screen.queryByText("No sessions match the current search or filter."),
     ).not.toBeInTheDocument();
