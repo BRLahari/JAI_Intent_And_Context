@@ -413,20 +413,30 @@ const buildInitialWorkspaceSessions = (
   return orderWorkspaceSessionsWithDefaultFirst(sessions);
 };
 
+const hasPersistedWorkspaceRunId = (session: WorkspaceSidebarSessionItem) =>
+  typeof session.runId === "string" && session.runId.trim().length > 0;
+
 const shouldIncludeWorkspaceSessionByFilter = (
-  status: WorkspaceSidebarSessionItem["status"],
+  session: WorkspaceSidebarSessionItem,
   filter: RunFilter,
 ) => {
+  if (filter === "all") {
+    return true;
+  }
+
+  if (session.isLocalShell || !hasPersistedWorkspaceRunId(session)) {
+    return false;
+  }
+
   switch (filter) {
     case "active":
-      return status === "RUNNING";
+      return session.status === "RUNNING";
     case "pending":
-      return status === "PENDING" || status === "BLOCKED";
+      return session.status === "PENDING" || session.status === "BLOCKED";
     case "failed":
-      return status === "FAILED";
-    case "all":
+      return session.status === "FAILED";
     default:
-      return true;
+      return false;
   }
 };
 
@@ -446,8 +456,7 @@ const applyWorkspaceSessionSearchAndFilter = (
         session.agentName.toLowerCase().includes(normalizedQuery);
 
       return (
-        queryMatch &&
-        shouldIncludeWorkspaceSessionByFilter(session.status, filter)
+        queryMatch && shouldIncludeWorkspaceSessionByFilter(session, filter)
       );
     }),
   );
