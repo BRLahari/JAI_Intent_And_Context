@@ -3587,6 +3587,47 @@ async def test_list_run_messages_filters_by_run_flow_and_session_and_maps_actor(
 
 
 @pytest.mark.asyncio
+async def test_list_run_messages_uses_causal_order_with_same_second_timestamp_precision(
+    db: AsyncSession, user: User, flow: Flow
+) -> None:
+    run = await _create_run(db, flow_id=flow.id, created_by=user.id, title="Causal order", session_id="causal")
+    base_time = datetime(2026, 6, 10, 20, 49, 46, tzinfo=timezone.utc)
+    assistant_message = await _create_message(
+        db,
+        flow_id=flow.id,
+        session_id="causal",
+        text="Q3 revenue improved because renewals recovered.",
+        timestamp=base_time,
+        sender="assistant",
+        sender_name="assistant",
+    )
+    user_message = await _create_message(
+        db,
+        flow_id=flow.id,
+        session_id="causal",
+        text="What changed in Q3 revenue?",
+        timestamp=base_time + timedelta(microseconds=403297),
+        sender="User",
+        sender_name="User",
+        session_metadata={"workspace_run_id": str(run.id), "user_id": str(user.id)},
+    )
+    next_user_message = await _create_message(
+        db,
+        flow_id=flow.id,
+        session_id="causal",
+        text="What about churn?",
+        timestamp=base_time + timedelta(seconds=1),
+        sender="User",
+        sender_name="User",
+        session_metadata={"workspace_run_id": str(run.id), "user_id": str(user.id)},
+    )
+
+    response = await WorkspaceRunService.list_run_messages(db, user, run.id)
+
+    assert [item.id for item in response.items] == [user_message.id, assistant_message.id, next_user_message.id]
+
+
+@pytest.mark.asyncio
 async def test_list_run_messages_paginates_with_timestamp_cursor(db: AsyncSession, user: User, flow: Flow) -> None:
     run = await _create_run(db, flow_id=flow.id, created_by=user.id, title="Paged messages", session_id="paged")
     now = datetime.now(timezone.utc)

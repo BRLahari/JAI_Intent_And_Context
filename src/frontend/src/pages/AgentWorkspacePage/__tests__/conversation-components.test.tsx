@@ -128,6 +128,80 @@ describe("ConversationThread", () => {
     expect(screen.getByText("AI")).toBeInTheDocument();
   });
 
+  it("renders conversation messages in the provided API order", () => {
+    render(
+      <ConversationThread
+        run={TEST_AGENT_WORKSPACE_RUN}
+        theme={workspaceDarkTheme}
+        messages={[
+          createMessage({
+            id: "user-message",
+            actor: "user",
+            sender: "user",
+            senderName: "You",
+            timestamp: "2026-06-10T20:49:46.403297Z",
+            text: "What changed in Q3 revenue?",
+          }),
+          createMessage({
+            id: "assistant-message",
+            actor: "assistant",
+            sender: "assistant",
+            senderName: "Revenue assistant",
+            timestamp: "2026-06-10T20:49:46Z",
+            text: "Q3 revenue increased because renewals improved.",
+          }),
+        ]}
+      />,
+    );
+
+    expect(
+      screen
+        .getAllByTestId("workspace-message")
+        .map((message) => message.textContent),
+    ).toEqual([
+      expect.stringContaining("What changed in Q3 revenue?"),
+      expect.stringContaining(
+        "Q3 revenue increased because renewals improved.",
+      ),
+    ]);
+  });
+
+  it("keeps a same-second user prompt before the assistant response despite timestamp precision differences", () => {
+    render(
+      <ConversationThread
+        run={TEST_AGENT_WORKSPACE_RUN}
+        theme={workspaceDarkTheme}
+        messages={[
+          createMessage({
+            id: "same-turn-user",
+            actor: "user",
+            sender: "user",
+            senderName: "You",
+            timestamp: "2026-06-10T20:49:46.403297Z",
+            text: "Explain the churn variance.",
+          }),
+          createMessage({
+            id: "same-turn-assistant",
+            actor: "assistant",
+            sender: "assistant",
+            senderName: "Revenue assistant",
+            timestamp: "2026-06-10T20:49:46Z",
+            text: "Churn variance came from enterprise downgrades.",
+          }),
+        ]}
+      />,
+    );
+
+    const renderedMessages = screen
+      .getAllByTestId("workspace-message")
+      .map((message) => message.textContent ?? "");
+
+    expect(renderedMessages[0]).toContain("Explain the churn variance.");
+    expect(renderedMessages[1]).toContain(
+      "Churn variance came from enterprise downgrades.",
+    );
+  });
+
   it("renders a streaming assistant badge and waiting state before the first token", () => {
     render(
       <ConversationThread
@@ -540,7 +614,7 @@ describe("ConversationThread", () => {
     expect(retry).toHaveBeenCalledTimes(1);
   });
 
-  it("orders message hook data chronologically before rendering", () => {
+  it("does not reorder message hook data before rendering", () => {
     render(
       <ConversationThread
         run={TEST_AGENT_WORKSPACE_RUN}
@@ -565,8 +639,8 @@ describe("ConversationThread", () => {
     );
 
     const messages = screen.getAllByTestId("workspace-message");
-    expect(messages[0]).toHaveTextContent("Break down Q3 revenue.");
-    expect(messages[1]).toHaveTextContent("Here is the answer.");
+    expect(messages[0]).toHaveTextContent("Here is the answer.");
+    expect(messages[1]).toHaveTextContent("Break down Q3 revenue.");
     expect(
       screen.getByTestId("conversation-centered-column"),
     ).toBeInTheDocument();
