@@ -1,4 +1,12 @@
-import { type Ref, useCallback, useEffect, useMemo, useState } from "react";
+import {
+  type Ref,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { JaiLogo } from "@/components/jai/JaiLogo";
 import CustomAccountMenu from "@/customization/components/custom-AccountMenu";
 import { DEFAULT_SIDEBAR_WIDTH } from "../constants";
@@ -124,6 +132,7 @@ export function RunSidebar({
     useState(DEFAULT_SELECTED_ID);
   const [renamingSessionId, setRenamingSessionId] = useState<string>();
   const [draftSessionTitle, setDraftSessionTitle] = useState("");
+  const renameInputRef = useRef<HTMLInputElement | null>(null);
   const setSearchInputRef = useCallback(
     (element: HTMLInputElement | null) => {
       if (typeof searchInputRef === "function") {
@@ -210,6 +219,21 @@ export function RunSidebar({
       cancelRenameSession();
     }
   }, [renamingSessionId, sessionGroups]);
+
+  useLayoutEffect(() => {
+    if (!renamingSessionId || !renameInputRef.current) {
+      return;
+    }
+
+    const input = renameInputRef.current;
+    input.focus();
+
+    const frameId = requestAnimationFrame(() => {
+      input.select();
+    });
+
+    return () => cancelAnimationFrame(frameId);
+  }, [renamingSessionId, draftSessionTitle]);
 
   const filteredGroups = useMemo(() => {
     const normalizedQuery = query.trim().toLowerCase();
@@ -520,9 +544,9 @@ export function RunSidebar({
                                     borderColor: theme.panelBorder,
                                     color: theme.textPrimary,
                                   }}
+                                  ref={renameInputRef}
                                   type="text"
                                   value={draftSessionTitle}
-                                  autoFocus
                                 />
                                 <span
                                   className="block truncate text-[11px]"

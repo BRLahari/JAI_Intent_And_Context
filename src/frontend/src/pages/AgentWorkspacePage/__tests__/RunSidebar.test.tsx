@@ -676,6 +676,58 @@ describe("RunSidebar", () => {
     expect(await screen.findByText("Renamed local shell")).toBeInTheDocument();
   });
 
+  it("selects the full rename input value after entering rename mode", () => {
+    const originalRequestAnimationFrame = window.requestAnimationFrame;
+    const originalCancelAnimationFrame = window.cancelAnimationFrame;
+
+    window.requestAnimationFrame = (callback: FrameRequestCallback) => {
+      callback(0);
+      return 1;
+    };
+    window.cancelAnimationFrame = jest.fn();
+
+    try {
+      render(
+        <RunSidebar
+          run={TEST_AGENT_WORKSPACE_RUN}
+          theme={workspaceLightTheme}
+          sessionGroups={[
+            {
+              label: "TODAY",
+              sessions: [
+                {
+                  id: "local-session-1",
+                  title: "Local shell",
+                  agentName: "finance_agent",
+                  status: "PENDING",
+                  timeLabel: "now",
+                  isLocalShell: true,
+                },
+              ],
+            },
+          ]}
+          selectedSessionId="local-session-1"
+          onRenameSession={jest.fn()}
+        />,
+      );
+
+      fireEvent.click(
+        screen.getByRole("button", { name: "Rename session Local shell" }),
+      );
+
+      const input = screen.getByTestId(
+        "workspace-session-rename-input",
+      ) as HTMLInputElement;
+
+      expect(input).toHaveFocus();
+      expect(input.selectionStart).toBe(0);
+      expect(input.selectionEnd).toBe("Local shell".length);
+    } finally {
+      window.requestAnimationFrame = originalRequestAnimationFrame;
+      window.cancelAnimationFrame = originalCancelAnimationFrame;
+    }
+  });
+
   it("autofocuses the rename input and saves keyboard edits with Enter", async () => {
     const onRenameSession = jest.fn();
 

@@ -9780,6 +9780,37 @@ describe("AgentWorkspacePage", () => {
     );
   });
 
+  it("saves a typed New run rename as exactly the new title", async () => {
+    render(<AgentWorkspacePage />);
+
+    await findSessionButton("Default Session");
+    fireEvent.click(screen.getByRole("button", { name: "Create new run" }));
+
+    await findSessionButton("New run");
+    fireEvent.click(
+      screen.getByRole("button", { name: "Rename session New run" }),
+    );
+
+    const input = screen.getByTestId(
+      "workspace-session-rename-input",
+    ) as HTMLInputElement;
+    fireEvent.input(input, { target: { value: "Quarterly diligence" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+
+    expect(
+      await screen.findByRole("heading", { name: "Quarterly diligence" }),
+    ).toBeInTheDocument();
+    expect(getSessionButton("Quarterly diligence")).toHaveAttribute(
+      "aria-current",
+      "true",
+    );
+    expect(querySessionButton("New runQuarterly diligence")).toBeUndefined();
+    expect(querySessionButton("New run Quarterly diligence")).toBeUndefined();
+    expect(
+      screen.queryByRole("heading", { name: /^New run.*Quarterly diligence$/ }),
+    ).not.toBeInTheDocument();
+  });
+
   it("deletes the selected non-default session and falls back to Default Session", async () => {
     render(<AgentWorkspacePage />);
 
@@ -9870,6 +9901,66 @@ describe("AgentWorkspacePage", () => {
     expect(
       await screen.findByText("Renamed shared session"),
     ).toBeInTheDocument();
+  });
+
+  it("keeps an exact persisted shared session rename after reload", async () => {
+    let persistedTitle = "Persisted shared session";
+
+    mockGetSharedWorkspaceSessions.mockImplementation(() =>
+      Promise.resolve(
+        buildSharedSessionsResponse([
+          buildSharedSession("persisted-session", persistedTitle, {
+            runId: "run-persisted-1",
+            status: "RUNNING",
+            isLocalShell: false,
+          }),
+        ]),
+      ),
+    );
+    mockRenameSharedWorkspaceSession.mockImplementation(
+      async ({ title }: { title: string }) => {
+        persistedTitle = title;
+        return {};
+      },
+    );
+
+    const { unmount } = render(<AgentWorkspacePage />);
+
+    await findSessionButton("Persisted shared session");
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Rename session Persisted shared session",
+      }),
+    );
+    fireEvent.input(screen.getByTestId("workspace-session-rename-input"), {
+      target: { value: "Reload-safe title" },
+    });
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Save session Persisted shared session",
+      }),
+    );
+
+    await waitFor(() => {
+      expect(mockRenameSharedWorkspaceSession).toHaveBeenCalledWith({
+        sourceFlowId: "flow-1",
+        sessionId: "persisted-session",
+        title: "Reload-safe title",
+      });
+    });
+    expect(await findSessionButton("Reload-safe title")).toBeInTheDocument();
+
+    unmount();
+    render(<AgentWorkspacePage />);
+
+    expect(await findSessionButton("Reload-safe title")).toBeInTheDocument();
+    expect(querySessionButton("Persisted shared session")).toBeUndefined();
+    expect(
+      querySessionButton("Persisted shared sessionReload-safe title"),
+    ).toBeUndefined();
+    expect(
+      querySessionButton("Persisted shared session Reload-safe title"),
+    ).toBeUndefined();
   });
 
   it("rolls back a failed persisted shared session rename", async () => {
