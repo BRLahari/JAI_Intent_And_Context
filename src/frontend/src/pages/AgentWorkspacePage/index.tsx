@@ -128,6 +128,10 @@ type SharedPersistenceMode = "unknown" | "available" | "unavailable";
 type WorkspacePromptSubmitSource = "composer" | "topbar";
 type RunPatchAction = "save" | "pin" | "scope-lock";
 type RunActionError = { title: string; message: string };
+type StoredWorkspaceSelection = {
+  selectedSessionId?: string;
+  selectedRunId?: string;
+};
 
 const CANCELLABLE_WORKSPACE_RUN_STATUSES: WorkspaceRunStatus[] = [
   "PENDING",
@@ -260,7 +264,9 @@ const getSafeLocalStorage = () => {
   }
 };
 
-const readStoredWorkspaceSelection = (sourceFlowId: string) => {
+const readStoredWorkspaceSelection = (
+  sourceFlowId: string,
+): StoredWorkspaceSelection => {
   const storage = getSafeLocalStorage();
   const selectedSessionId = storage
     ?.getItem(getSelectedWorkspaceSessionStorageKey(sourceFlowId))
