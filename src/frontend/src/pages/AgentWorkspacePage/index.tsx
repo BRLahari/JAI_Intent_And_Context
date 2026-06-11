@@ -242,6 +242,144 @@ const getSharedWorkspaceSessionsQueryKey = ({
   status?: WorkspaceRunStatus[];
 }) => JSON.stringify([sourceFlowId, q ?? "", status ?? []]);
 
+const getSelectedWorkspaceSessionStorageKey = (sourceFlowId: string) =>
+  `agent-workspace:selected-session:${sourceFlowId}`;
+
+const getSelectedWorkspaceRunStorageKey = (sourceFlowId: string) =>
+  `agent-workspace:selected-run:${sourceFlowId}`;
+
+const getSafeLocalStorage = () => {
+  if (typeof window === "undefined") {
+    return undefined;
+  }
+
+  try {
+    return window.localStorage;
+  } catch {
+    return undefined;
+  }
+};
+
+const readStoredWorkspaceSelection = (sourceFlowId: string) => {
+  const storage = getSafeLocalStorage();
+  const selectedSessionId = storage
+    ?.getItem(getSelectedWorkspaceSessionStorageKey(sourceFlowId))
+    ?.trim();
+  const selectedRunId = storage
+    ?.getItem(getSelectedWorkspaceRunStorageKey(sourceFlowId))
+    ?.trim();
+
+  return {
+    selectedSessionId: selectedSessionId || undefined,
+    selectedRunId: selectedRunId || undefined,
+  };
+};
+
+const writeStoredWorkspaceSelection = (
+  sourceFlowId: string,
+  selectedSessionId?: string,
+  selectedRunId?: string,
+) => {
+  const storage = getSafeLocalStorage();
+  if (!storage) {
+    return;
+  }
+
+  const selectedSessionStorageKey =
+    getSelectedWorkspaceSessionStorageKey(sourceFlowId);
+  const selectedRunStorageKey = getSelectedWorkspaceRunStorageKey(sourceFlowId);
+
+  if (selectedSessionId) {
+    storage.setItem(selectedSessionStorageKey, selectedSessionId);
+  } else {
+    storage.removeItem(selectedSessionStorageKey);
+  }
+
+  if (selectedRunId) {
+    storage.setItem(selectedRunStorageKey, selectedRunId);
+  } else {
+    storage.removeItem(selectedRunStorageKey);
+  }
+};
+
+const clearStoredWorkspaceSelection = (sourceFlowId: string) => {
+  const storage = getSafeLocalStorage();
+  if (!storage) {
+    return;
+  }
+
+  storage.removeItem(getSelectedWorkspaceSessionStorageKey(sourceFlowId));
+  storage.removeItem(getSelectedWorkspaceRunStorageKey(sourceFlowId));
+};
+
+const getDefaultWorkspaceSession = (sessions: WorkspaceSidebarSessionItem[]) =>
+  sessions.find(isDefaultWorkspaceSession);
+
+const resolveStoredWorkspaceSelection = (
+  sourceFlowId: string,
+  sessions: WorkspaceSidebarSessionItem[],
+): {
+  session?: WorkspaceSidebarSessionItem;
+  runId?: string;
+  isStale: boolean;
+} => {
+  const defaultSession = getDefaultWorkspaceSession(sessions);
+  const storedSelection = readStoredWorkspaceSelection(sourceFlowId);
+
+  if (!storedSelection.selectedSessionId) {
+    return {
+      session: defaultSession,
+      runId: defaultSession?.runId,
+      isStale: false,
+    };
+  }
+
+  const storedSession = sessions.find(
+    (session) => session.id === storedSelection.selectedSessionId,
+  );
+  if (!storedSession) {
+    return {
+      session: defaultSession,
+      runId: defaultSession?.runId,
+      isStale: true,
+    };
+  }
+
+  if (!storedSelection.selectedRunId) {
+    return {
+      session: storedSession,
+      runId: storedSession.runId,
+      isStale: false,
+    };
+  }
+
+  if (storedSession.runId === storedSelection.selectedRunId) {
+    return {
+      session: storedSession,
+      runId: storedSelection.selectedRunId,
+      isStale: false,
+    };
+  }
+
+  const runBackedSession = sessions.find(
+    (session) => session.runId === storedSelection.selectedRunId,
+  );
+
+  if (runBackedSession) {
+    return {
+      session: runBackedSession,
+      runId: storedSelection.selectedRunId,
+      isStale: false,
+    };
+  }
+
+  return {
+    session: defaultSession,
+    runId: defaultSession?.runId,
+    isStale: true,
+  };
+};
+
 const formatWorkspaceRunTimeLabel = (timestamp?: string) => {
   if (!timestamp) {
     return "now";
@@ -1725,14 +1863,6 @@ export default function AgentWorkspacePage() {
   }, [sidebarSearchQuery]);
 
   useEffect(() => {
-    selectedSessionIdRef.current = selectedSessionId;
-  }, [selectedSessionId]);
-
-  useEffect(() => {
-    selectedRunIdRef.current = selectedRunId;
-  }, [selectedRunId]);
-
-  useEffect(() => {
     isUpdatingRunRef.current = isUpdatingRun;
   }, [isUpdatingRun]);
 
@@ -1777,12 +1907,45 @@ export default function AgentWorkspacePage() {
     [],
   );
 
+  const selectWorkspaceSessionAndRun = useCallback(
+    (sessionId: string | undefined, runId: string | undefined) => {
+      selectedSessionIdRef.current = sessionId;
+      selectedRunIdRef.current = runId;
+      setSelectedSessionId(sessionId);
+      setSelectedRunId(runId);
+
+      if (id) {
+        writeStoredWorkspaceSelection(id, sessionId, runId);
+      }
+    },
+    [id],
+  );
+
+  const fallbackToDefaultWorkspaceSession = useCallback(
+    (
+      sessions: WorkspaceSidebarSessionItem[],
+      { clearStorage = false } = {},
+    ) => {
+      if (id && clearStorage) {
+        clearStoredWorkspaceSelection(id);
+      }
+
+      const defaultSession = getDefaultWorkspaceSession(sessions);
+      selectWorkspaceSessionAndRun(defaultSession?.id, defaultSession?.runId);
+    },
+    [id, selectWorkspaceSessionAndRun],
+  );
+
   const reconcilePersistedSharedSessions = useCallback(
     (
       persistedSharedSessions: WorkspaceSidebarSessionItem[],
       {
         includeDefaultSession = !hasActiveSharedSessionSearchOrFilterRef.current,
-      }: { includeDefaultSession?: boolean } = {},
+        restoreStoredSelection = false,
+      }: {
+        includeDefaultSession?: boolean;
+        restoreStoredSelection?: boolean;
+      } = {},
     ) => {
       setWorkspaceSessions((currentSessions) => {
         const reconciledSessions = reconcileWorkspaceSessionsWithSharedSessions(
@@ -1795,6 +1958,46 @@ export default function AgentWorkspacePage() {
             selectedSessionIdToPreserve: selectedSessionIdRef.current,
           },
         );
+        if (restoreStoredSelection && id) {
+          const currentSelectedSession = currentSessions.find(
+            (session) => session.id === selectedSessionIdRef.current,
+          );
+          if (
+            currentSelectedSession &&
+            !isDefaultWorkspaceSession(currentSelectedSession)
+          ) {
+            return reconciledSessions;
+          }
+
+          const storedWorkspaceSelection = readStoredWorkspaceSelection(id);
+          if (storedWorkspaceSelection.selectedSessionId) {
+            const storedSelection = resolveStoredWorkspaceSelection(
+              id,
+              reconciledSessions,
+            );
+            if (storedSelection.isStale) {
+              clearStoredWorkspaceSelection(id);
+            }
+            selectWorkspaceSessionAndRun(
+              storedSelection.session?.id,
+              storedSelection.runId,
+            );
+            return reconciledSessions;
+          }
+
+          const defaultSession = getDefaultWorkspaceSession(reconciledSessions);
+          if (
+            defaultSession &&
+            defaultSession.id !== selectedSessionIdRef.current
+          ) {
+            selectWorkspaceSessionAndRun(
+              defaultSession.id,
+              defaultSession.runId,
+            );
+            return reconciledSessions;
+          }
+        }
+
         const selectedId = selectedSessionIdRef.current;
 
         if (selectedId) {
@@ -1806,30 +2009,27 @@ export default function AgentWorkspacePage() {
           );
           const shouldResetSelectedSession =
             !selectedSessionStillExists &&
+            !selectedId.startsWith("local-workspace-session-") &&
             !currentSelectedSession?.isLocalShell &&
             !pendingPromotionSessionIdsRef.current.has(selectedId);
 
           if (shouldResetSelectedSession) {
-            const defaultSession = reconciledSessions.find(
-              isDefaultWorkspaceSession,
-            );
-            setSelectedSessionId(defaultSession?.id);
-            setSelectedRunId(defaultSession?.runId);
+            fallbackToDefaultWorkspaceSession(reconciledSessions);
           }
         } else {
-          const defaultSession = reconciledSessions.find(
-            isDefaultWorkspaceSession,
-          );
+          const defaultSession = getDefaultWorkspaceSession(reconciledSessions);
           if (defaultSession) {
-            setSelectedSessionId(defaultSession.id);
-            setSelectedRunId(defaultSession.runId);
+            selectWorkspaceSessionAndRun(
+              defaultSession.id,
+              defaultSession.runId,
+            );
           }
         }
 
         return reconciledSessions;
       });
     },
-    [],
+    [fallbackToDefaultWorkspaceSession, id, selectWorkspaceSessionAndRun],
   );
 
   const selectedSessionRef = useRef<WorkspaceSidebarSessionItem | undefined>(
@@ -1977,13 +2177,13 @@ export default function AgentWorkspacePage() {
         const defaultSession = workspaceSessions.find(
           isDefaultWorkspaceSession,
         );
-        setSelectedSessionId(
+        selectWorkspaceSessionAndRun(
           defaultSession?.id ?? DEFAULT_WORKSPACE_SESSION_ID,
+          defaultSession?.runId,
         );
-        setSelectedRunId(defaultSession?.runId);
       }
     },
-    [workspaceSessions],
+    [selectWorkspaceSessionAndRun, workspaceSessions],
   );
 
   const handleWorkspaceRunStreamEvent = useCallback(
@@ -2230,6 +2430,26 @@ export default function AgentWorkspacePage() {
   useEffect(() => {
     workspaceRunsByIdRef.current = workspaceRunsById;
   }, [workspaceRunsById]);
+
+  useEffect(() => {
+    if (!selectedRunId || !workspaceRunDetailError) {
+      return;
+    }
+
+    const status = getErrorStatus(workspaceRunDetailError);
+    if (status !== 401 && status !== 403 && status !== 404) {
+      return;
+    }
+
+    fallbackToDefaultWorkspaceSession(workspaceSessions, {
+      clearStorage: true,
+    });
+  }, [
+    fallbackToDefaultWorkspaceSession,
+    selectedRunId,
+    workspaceRunDetailError,
+    workspaceSessions,
+  ]);
 
   useEffect(() => {
     if (!workspaceRunDetail || isUpdatingRunRef.current) return;
@@ -2702,6 +2922,8 @@ export default function AgentWorkspacePage() {
     pendingPromotionSessionIdsRef.current.clear();
     setWorkspaceRunsById({});
     setWorkspaceSessions([]);
+    selectedSessionIdRef.current = undefined;
+    selectedRunIdRef.current = undefined;
     setSelectedSessionId(undefined);
     setSelectedRunId(undefined);
 
@@ -2732,6 +2954,8 @@ export default function AgentWorkspacePage() {
             }
 
             const defaultSession = createDefaultSession(flow.name);
+            selectedSessionIdRef.current = defaultSession.id;
+            selectedRunIdRef.current = defaultSession.runId;
             setSelectedSessionId(defaultSession.id);
             setSelectedRunId(defaultSession.runId);
             return [defaultSession];
@@ -2748,7 +2972,9 @@ export default function AgentWorkspacePage() {
               setSharedPersistenceMode("available");
               setPersistedWorkspaceSessions(persistedSharedSessions);
               setNextCursor(sharedSessionsResult.data?.nextCursor ?? null);
-              reconcilePersistedSharedSessions(persistedSharedSessions);
+              reconcilePersistedSharedSessions(persistedSharedSessions, {
+                restoreStoredSelection: true,
+              });
             }
           } catch (error) {
             // Shared session persistence requires a real authenticated identity.
@@ -2858,17 +3084,25 @@ export default function AgentWorkspacePage() {
   const handleSelectSession = useCallback(
     (sessionId: string) => {
       const session = workspaceSessions.find((item) => item.id === sessionId);
-      setSelectedSessionId(sessionId);
-      setSelectedRunId(session?.runId);
+      selectWorkspaceSessionAndRun(sessionId, session?.runId);
       setIsSidebarDrawerOpen(false);
     },
-    [workspaceSessions],
+    [selectWorkspaceSessionAndRun, workspaceSessions],
   );
 
-  const handleSelectRun = useCallback((runId: string) => {
-    setSelectedRunId(runId);
-    setIsSidebarDrawerOpen(false);
-  }, []);
+  const handleSelectRun = useCallback(
+    (runId: string) => {
+      const runSession = workspaceSessions.find(
+        (session) => session.runId === runId,
+      );
+      selectWorkspaceSessionAndRun(
+        runSession?.id ?? selectedSessionIdRef.current,
+        runId,
+      );
+      setIsSidebarDrawerOpen(false);
+    },
+    [selectWorkspaceSessionAndRun, workspaceSessions],
+  );
 
   const handleRenameSession = useCallback(
     async (sessionId: string, title: string) => {
@@ -2941,8 +3175,7 @@ export default function AgentWorkspacePage() {
       const isDefaultSession = isDefaultWorkspaceSession(sessionToDelete);
 
       const resetSelectedSession = () => {
-        setSelectedSessionId(DEFAULT_WORKSPACE_SESSION_ID);
-        setSelectedRunId(undefined);
+        selectWorkspaceSessionAndRun(DEFAULT_WORKSPACE_SESSION_ID, undefined);
       };
 
       if (isDefaultSession) {
@@ -2985,8 +3218,10 @@ export default function AgentWorkspacePage() {
         });
       } catch (error) {
         setWorkspaceSessions(rollbackSessions);
-        setSelectedSessionId(rollbackSelectedSessionId);
-        setSelectedRunId(rollbackSelectedRunId);
+        selectWorkspaceSessionAndRun(
+          rollbackSelectedSessionId,
+          rollbackSelectedRunId,
+        );
         setErrorData({
           title: "Unable to delete session",
           list: [error instanceof Error ? error.message : "Try again."],
@@ -2996,6 +3231,7 @@ export default function AgentWorkspacePage() {
     [
       deleteSharedWorkspaceSession,
       id,
+      selectWorkspaceSessionAndRun,
       selectedRunId,
       selectedSessionId,
       setErrorData,
@@ -3126,7 +3362,10 @@ export default function AgentWorkspacePage() {
             onEvent: buildGuardedStreamEventHandler(promptSignal),
             refetchTraceOnSuccess: mainTraceEnabled || consoleTraceEnabled,
           });
-          setSelectedRunId(selectedSession.runId);
+          selectWorkspaceSessionAndRun(
+            selectedSession.id,
+            selectedSession.runId,
+          );
           return true;
         } catch (error) {
           if (isIntentionalPromptStop(error)) {
@@ -3180,8 +3419,7 @@ export default function AgentWorkspacePage() {
               : session,
           ),
         );
-        setSelectedRunId(response.id);
-        selectedRunIdRef.current = response.id;
+        selectWorkspaceSessionAndRun(promotingSession.id, response.id);
 
         try {
           const promptSignal = getActivePromptSignal();
@@ -3226,8 +3464,7 @@ export default function AgentWorkspacePage() {
               : session,
           ),
         );
-        setSelectedSessionId(promotingSession.id);
-        setSelectedRunId(undefined);
+        selectWorkspaceSessionAndRun(promotingSession.id, undefined);
         setErrorData({
           title: "Unable to start workspace run",
           list: [error instanceof Error ? error.message : "Try again."],
@@ -3246,6 +3483,7 @@ export default function AgentWorkspacePage() {
       id,
       markWorkspaceRunStreamingMessagesStopped,
       refreshAbortedPromptRunData,
+      selectWorkspaceSessionAndRun,
       selectedSession,
       setErrorData,
       sharedPersistenceMode,
@@ -3472,6 +3710,7 @@ export default function AgentWorkspacePage() {
       isLocalShell: true,
     };
 
+    selectWorkspaceSessionAndRun(session.id, undefined);
     // Workspace sessions are created locally first and bound to workspace_run on first execution.
     syncWorkspaceSessions((currentSessions) => {
       const defaultIndex = currentSessions.findIndex(isDefaultWorkspaceSession);
@@ -3485,15 +3724,17 @@ export default function AgentWorkspacePage() {
         ...currentSessions.slice(defaultIndex + 1),
       ];
     });
-    setSelectedSessionId(session.id);
-    setSelectedRunId(undefined);
 
     createRunGuardTimeoutRef.current = window.setTimeout(() => {
       createRunGuardRef.current = false;
       setIsCreatingLocalRun(false);
       createRunGuardTimeoutRef.current = undefined;
     }, 0);
-  }, [selectedSession?.agentName, syncWorkspaceSessions]);
+  }, [
+    selectWorkspaceSessionAndRun,
+    selectedSession?.agentName,
+    syncWorkspaceSessions,
+  ]);
 
   const selectedPersistedRunSession = selectedRunId
     ? workspaceSessions.find(
@@ -3560,9 +3801,7 @@ export default function AgentWorkspacePage() {
         ...currentRuns,
         [childRun.id]: mapWorkspaceRunDetail(childRun, childSession),
       }));
-      selectedSessionIdRef.current = childSession.id;
-      setSelectedSessionId(childSession.id);
-      setSelectedRunId(childRun.id);
+      selectWorkspaceSessionAndRun(childSession.id, childRun.id);
 
       void getSharedWorkspaceSessions()
         .then((sharedSessionsResult) => {
@@ -3588,6 +3827,7 @@ export default function AgentWorkspacePage() {
     reconcilePersistedSharedSessions,
     refetchWorkspaceRunDetail,
     refetchWorkspaceRunMessages,
+    selectWorkspaceSessionAndRun,
     selectedPersistedRunSession,
     selectedRunId,
     selectedWorkspaceRun?.agentName,
@@ -3985,8 +4225,10 @@ export default function AgentWorkspacePage() {
         setWorkspaceRunsById(previousWorkspaceRunsById);
         setWorkspaceSessions(previousWorkspaceSessions);
         setPersistedWorkspaceSessions(previousPersistedWorkspaceSessions);
-        setSelectedSessionId(previousSelectedSessionId);
-        setSelectedRunId(previousSelectedRunId);
+        selectWorkspaceSessionAndRun(
+          previousSelectedSessionId,
+          previousSelectedRunId,
+        );
         setDraftTitle(previousDraftTitle);
         setDraftPinned(previousDraftPinned);
         setDraftScopeLocked(previousDraftScopeLocked);
@@ -4012,6 +4254,7 @@ export default function AgentWorkspacePage() {
       patchWorkspaceRun,
       reconcilePersistedSharedSessions,
       refetchWorkspaceRunDetail,
+      selectWorkspaceSessionAndRun,
       selectedPersistedRunSession,
       selectedRunId,
       draftPinned,

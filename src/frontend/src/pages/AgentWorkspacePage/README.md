@@ -47,6 +47,13 @@ associate the visitor with a real authenticated identity.
   payload. First prompt shared-run creation still sends only `sourceFlowId`,
   `sessionId`, and `title`; the selected UUID evidence scope is sent only when
   the prompt is posted to `/messages/stream`.
+- **Refresh restores the last accessible run selection.** The page stores the
+  selected session id and selected run id per source flow in browser storage.
+  After shared sessions are fetched and mapped on reload, it restores the last
+  selected persisted run when that session/run is still present and accessible.
+  If the stored session or run no longer exists, or run detail returns a
+  not-found/unauthorized response, the page clears the stale run selection and
+  falls back to Default Session.
 - **Authenticated sessions persist through shared workspace APIs.** Persisted
   session lists and session details come from the shared workspace session APIs
   when the backend can resolve a real authenticated user identity. In shared

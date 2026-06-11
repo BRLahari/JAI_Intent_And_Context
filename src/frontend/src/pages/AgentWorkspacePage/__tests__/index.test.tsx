@@ -708,6 +708,27 @@ const setupPersistedWorkspaceSession = async (
   return persistedSession;
 };
 
+const getSelectedSessionStorageKey = (sourceFlowId = "flow-1") =>
+  `agent-workspace:selected-session:${sourceFlowId}`;
+
+const getSelectedRunStorageKey = (sourceFlowId = "flow-1") =>
+  `agent-workspace:selected-run:${sourceFlowId}`;
+
+const setupSharedRunSelectionSessions = () => {
+  mockGetSharedWorkspaceSessions.mockResolvedValue(
+    buildSharedSessionsResponse([
+      buildSharedSession("persisted-a", "Persisted run A", {
+        runId: "run-persisted-a",
+        isDefault: false,
+      }),
+      buildSharedSession("persisted-b", "Persisted run B", {
+        runId: "run-persisted-b",
+        isDefault: false,
+      }),
+    ]),
+  );
+};
+
 const expectLastSharedSessionQueryParams = (
   expectedParams: Record<string, unknown>,
 ) => {
@@ -970,6 +991,7 @@ const expectOnlyWorkspaceStreamRefetches = (refetchMocks: jest.Mock[]) => {
 describe("AgentWorkspacePage", () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    window.localStorage.clear();
     mockQueryClient.setQueriesData.mockImplementation(() => undefined);
     mockQueryClient.invalidateQueries.mockResolvedValue(undefined);
     mockQueryClient.refetchQueries.mockResolvedValue(undefined);
@@ -1367,6 +1389,138 @@ describe("AgentWorkspacePage", () => {
       inputs: [{ id: "in-1" }],
       outputs: [{ id: "out-1" }],
     });
+  });
+
+  it("selecting a run writes the selected session and run to source-flow storage", async () => {
+    setupSharedRunSelectionSessions();
+
+    render(<AgentWorkspacePage />);
+
+    await findSessionButton("Persisted run A");
+    fireEvent.click(await findSessionButton("Persisted run B"));
+
+    await waitFor(() => {
+      expect(getSessionButton("Persisted run B")).toHaveAttribute(
+        "aria-current",
+        "true",
+      );
+    });
+    expect(window.localStorage.getItem(getSelectedSessionStorageKey())).toBe(
+      "persisted-b",
+    );
+    expect(window.localStorage.getItem(getSelectedRunStorageKey())).toBe(
+      "run-persisted-b",
+    );
+  });
+
+  it("reload restores the selected run and messages query uses the restored runId", async () => {
+    setupSharedRunSelectionSessions();
+    window.localStorage.setItem(getSelectedSessionStorageKey(), "persisted-b");
+    window.localStorage.setItem(getSelectedRunStorageKey(), "run-persisted-b");
+
+    const { unmount } = render(<AgentWorkspacePage />);
+
+    await waitFor(() => {
+      expect(getSessionButton("Persisted run B")).toHaveAttribute(
+        "aria-current",
+        "true",
+      );
+    });
+    await waitFor(() => {
+      expect(mockUseGetWorkspaceRunMessages).toHaveBeenCalledWith(
+        { runId: "run-persisted-b", limit: 50, order_by: "timestamp" },
+        { enabled: true, retry: false },
+      );
+    });
+
+    unmount();
+    jest.clearAllMocks();
+    mockGetSharedWorkspaceSessions.mockResolvedValue(
+      buildSharedSessionsResponse([
+        buildSharedSession("persisted-b", "Persisted run B", {
+          runId: "run-persisted-b",
+        }),
+      ]),
+    );
+
+    render(<AgentWorkspacePage />);
+
+    await waitFor(() => {
+      expect(getSessionButton("Persisted run B")).toHaveAttribute(
+        "aria-current",
+        "true",
+      );
+    });
+    await waitFor(() => {
+      expect(mockUseGetWorkspaceRunMessages).toHaveBeenCalledWith(
+        { runId: "run-persisted-b", limit: 50, order_by: "timestamp" },
+        { enabled: true, retry: false },
+      );
+    });
+  });
+
+  it("missing stored run falls back to Default Session and manual reselect still works", async () => {
+    setupSharedRunSelectionSessions();
+    window.localStorage.setItem(getSelectedSessionStorageKey(), "persisted-b");
+    window.localStorage.setItem(getSelectedRunStorageKey(), "run-missing");
+
+    render(<AgentWorkspacePage />);
+
+    await waitFor(() => {
+      expect(getSessionButton("Default Session")).toHaveAttribute(
+        "aria-current",
+        "true",
+      );
+    });
+    expect(window.localStorage.getItem(getSelectedSessionStorageKey())).toBe(
+      "default-session",
+    );
+    expect(window.localStorage.getItem(getSelectedRunStorageKey())).toBeNull();
+
+    fireEvent.click(await findSessionButton("Persisted run B"));
+
+    await waitFor(() => {
+      expect(getSessionButton("Persisted run B")).toHaveAttribute(
+        "aria-current",
+        "true",
+      );
+    });
+    expect(window.localStorage.getItem(getSelectedSessionStorageKey())).toBe(
+      "persisted-b",
+    );
+    expect(window.localStorage.getItem(getSelectedRunStorageKey())).toBe(
+      "run-persisted-b",
+    );
+  });
+
+  it("unauthorized restored run clears stale storage and falls back to Default Session", async () => {
+    setupSharedRunSelectionSessions();
+    window.localStorage.setItem(getSelectedSessionStorageKey(), "persisted-b");
+    window.localStorage.setItem(getSelectedRunStorageKey(), "run-persisted-b");
+    mockUseGetWorkspaceRunDetail.mockImplementation(
+      (params: { runId?: string }, options?: { enabled?: boolean }) => ({
+        data: undefined,
+        isLoading: false,
+        error:
+          params.runId === "run-persisted-b" && options?.enabled !== false
+            ? { response: { status: 403 } }
+            : null,
+        refetch: mockRefetchWorkspaceRunDetail,
+      }),
+    );
+
+    render(<AgentWorkspacePage />);
+
+    await waitFor(() => {
+      expect(getSessionButton("Default Session")).toHaveAttribute(
+        "aria-current",
+        "true",
+      );
+    });
+    expect(window.localStorage.getItem(getSelectedSessionStorageKey())).toBe(
+      "default-session",
+    );
+    expect(window.localStorage.getItem(getSelectedRunStorageKey())).toBeNull();
   });
 
   it("lets users select a UUID-backed evidence scope, updates the label, and closes the menu", async () => {
