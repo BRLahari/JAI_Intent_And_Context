@@ -41,10 +41,12 @@ associate the visitor with a real authenticated identity.
   `GET /api/v1/workspace/evidence-scopes` and treats each option's UUID `id` as
   the only selected value that may become `evidenceScopeId`. The composer starts
   empty when there is no selectable UUID-backed scope and never defaults to a
-  textual scope such as `finance_curated`. Scope rows without a UUID `id` stay
-  visible but disabled with a `disabledReason` as unavailable/context-only
-  options so users cannot select a textual scope that would be dropped from the
-  payload. First prompt shared-run creation still sends only `sourceFlowId`,
+  textual scope such as `finance_curated`. Test and development fixtures should
+  seed at least one UUID-backed option for happy paths. Scope rows without a
+  UUID `id` stay visible but disabled with a `disabledReason` as
+  unavailable/context-only options so users cannot select a textual scope that
+  would be dropped from the payload. First prompt shared-run creation still
+  sends only `sourceFlowId`,
   `sessionId`, and `title`; the selected UUID evidence scope is sent only when
   the prompt is posted to `/messages/stream`.
 - **Refresh restores the last accessible run selection.** The page stores the

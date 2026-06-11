@@ -656,12 +656,22 @@ const setupPersistedWorkspaceSession = async (
   mockUseGetWorkspaceEvidenceScopes.mockReturnValue({
     data: {
       items: [
-        { scope: "finance_curated", tenantId: null, runCount: 2 },
         {
           id: "123e4567-e89b-12d3-a456-426614174000",
-          scope: "123e4567-e89b-12d3-a456-426614174000",
+          scope: "finance_curated",
+          label: "Finance curated",
+          tenantId: null,
+          runCount: 2,
+          disabled: false,
+        },
+        {
+          scope: "run_derived_context",
+          label: "Run-derived context",
           tenantId: null,
           runCount: 1,
+          disabled: true,
+          disabledReason:
+            "This evidence scope cannot be selected because it has no persisted UUID id.",
         },
       ],
     },
@@ -1586,7 +1596,7 @@ describe("AgentWorkspacePage", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("Product Decision Needed: shows unavailable state when no UUID-backed evidence scope is selectable", async () => {
+  it("shows unavailable state when no UUID-backed evidence scope is selectable", async () => {
     mockUseGetWorkspaceEvidenceScopes.mockReturnValue({
       data: {
         items: [
@@ -1612,8 +1622,8 @@ describe("AgentWorkspacePage", () => {
 
     fireEvent.click(screen.getByRole("button", { name: /Select scope/i }));
 
-    // Product Decision Needed: non-UUID run-derived scopes are context-only until
-    // the product chooses a persistence path for making them selectable.
+    // Product decision: run-derived scopes stay context-only until persisted
+    // as UUID-backed WorkspaceEvidenceScope rows.
     expect(
       screen.getByText(
         /No selectable evidence scopes available\. Persisted UUID-backed scopes are required\./i,
@@ -9663,7 +9673,7 @@ describe("AgentWorkspacePage", () => {
     const uploadedTopBarFileId = await uploadComposerFile(
       "topbar-evidence.csv",
     );
-    await selectEvidenceScope("123e4567-e89b-12d3-a456-426614174000");
+    await selectEvidenceScope("Finance curated");
 
     fireEvent.change(textarea, {
       target: { value: "TopBar persisted prompt" },

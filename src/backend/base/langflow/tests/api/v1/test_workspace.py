@@ -5,7 +5,7 @@ import json
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from urllib.parse import urlencode
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import langflow.services.workspace.service as workspace_service_module
 import pytest
@@ -1268,7 +1268,12 @@ def test_list_workspace_evidence_scopes_response_includes_persisted_uuid_id(
     response = workspace_client.get(f"/workspace/evidence-scopes?flow_id={uuid4()}&tenant_id=tenant-1")
 
     assert response.status_code == 200
-    assert response.json() == {
+    payload = response.json()
+    selectable_items = [item for item in payload["items"] if item["disabled"] is False]
+    selectable_scope_ids = [UUID(item["id"]) for item in selectable_items]
+    assert selectable_scope_ids
+    assert any(item["scope"] == "finance_curated" and item["disabled"] is False for item in selectable_items)
+    assert payload == {
         "items": [
             {
                 "id": str(persisted_scope_id),
@@ -1322,7 +1327,12 @@ async def test_list_workspace_evidence_scopes_api_returns_persisted_uuid_selecta
     )
 
     assert response.status_code == 200
-    assert response.json() == {
+    payload = response.json()
+    selectable_items = [item for item in payload["items"] if item["disabled"] is False]
+    selectable_scope_ids = [UUID(item["id"]) for item in selectable_items]
+    assert selectable_scope_ids
+    assert any(item["scope"] == "finance_curated" and item["disabled"] is False for item in selectable_items)
+    assert payload == {
         "items": [
             {
                 "id": str(persisted_scope.id),

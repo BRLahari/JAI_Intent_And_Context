@@ -760,7 +760,7 @@ Query parameters:
 | `flow_id` | UUID | `null` | Optional owned-flow filter. |
 | `tenant_id` | string | `null` | Optional tenant filter. The server validates this against the current user's trusted tenant state before applying it. |
 
-The evidence scopes endpoint returns scopes available to the current user across owned flows, or for a single owned flow when `flow_id` is provided. Client-provided `tenant_id` values never expand access; they only narrow results after server-side validation. Shared scopes (`user_id = null`) and current-user scopes are included, while foreign-user scopes and denied tenants are excluded.
+The evidence scopes endpoint returns scopes available to the current user across owned flows, or for a single owned flow when `flow_id` is provided. Client-provided `tenant_id` values never expand access; they only narrow results after server-side validation. Shared scopes (`user_id = null`) and current-user scopes are included, while foreign-user scopes and denied tenants are excluded. Development and test fixtures should seed at least one persisted `WorkspaceEvidenceScope` row with a UUID `id` for the relevant flow so the selector remains usable; run-derived rows without that persisted id are context-only and disabled.
 
 ### Verification
 
