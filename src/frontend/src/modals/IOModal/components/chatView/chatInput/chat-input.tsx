@@ -16,6 +16,9 @@ import { VoiceAssistant } from "./components/voice-assistant/voice-assistant";
 import useAutoResizeTextArea from "./hooks/use-auto-resize-text-area";
 import useFocusOnUnlock from "./hooks/use-focus-unlock";
 
+const WORKFLOW_FILE_UPLOAD_DISABLED_REASON =
+  "This workflow does not accept file uploads.";
+
 export default function ChatInput({
   sendMessage,
   inputRef,
@@ -24,6 +27,7 @@ export default function ChatInput({
   setFiles,
   isDragging,
   playgroundPage,
+  supportsFileUpload = true,
 }: ChatInputType): JSX.Element {
   const currentFlowId = useFlowsManagerStore((state) => state.currentFlowId);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -56,6 +60,8 @@ export default function ChatInput({
     currentFlowId,
     setFiles,
     playgroundPage: !!playgroundPage,
+    uploadEnabled: supportsFileUpload,
+    disabledReason: WORKFLOW_FILE_UPLOAD_DISABLED_REASON,
   });
 
   useEffect(() => {
@@ -69,9 +75,9 @@ export default function ChatInput({
 
   const send = async () => {
     const storedChatValue = chatValue;
-    const filesToSend = files
-      .map((file) => file.path ?? "")
-      .filter((file) => file !== "");
+    const filesToSend = supportsFileUpload
+      ? files.map((file) => file.path ?? "").filter((file) => file !== "")
+      : [];
     const storedFiles = [...files];
     setFiles([]);
     try {
@@ -156,6 +162,8 @@ export default function ChatInput({
             setShowAudioInput={setShowAudioInput}
             currentFlowId={currentFlowId}
             playgroundPage={playgroundPage}
+            uploadEnabled={supportsFileUpload}
+            uploadDisabledReason={WORKFLOW_FILE_UPLOAD_DISABLED_REASON}
           />
         </motion.div>
       )}

@@ -345,4 +345,70 @@ describe("useChatFileUpload", () => {
     expect(mutateMock).not.toHaveBeenCalled();
     expect(setErrorDataMock).not.toHaveBeenCalled();
   });
+
+  it("workflow gating: uploadEnabled false blocks handleFiles", () => {
+    const { result } = renderHook(() => {
+      const [, setFiles] = useState<FilePreviewType[]>([]);
+      const { handleFiles } = useChatFileUpload({
+        currentFlowId: "flow123",
+        setFiles,
+        playgroundPage: true,
+        uploadEnabled: false,
+        disabledReason: "This workflow does not accept file uploads.",
+      });
+      return { handleFiles };
+    });
+
+    act(() => {
+      result.current.handleFiles(makeFileList(new File(["x"], "blocked.png")));
+    });
+
+    expect(validateFileSizeMock).not.toHaveBeenCalled();
+    expect(mutateMock).not.toHaveBeenCalled();
+    expect(setErrorDataMock).not.toHaveBeenCalled();
+  });
+
+  it("workflow gating: uploadEnabled false blocks pasted files and clears file input", () => {
+    const { result } = renderHook(() => {
+      const [, setFiles] = useState<FilePreviewType[]>([]);
+      const { handleFileChange } = useChatFileUpload({
+        currentFlowId: "flow123",
+        setFiles,
+        playgroundPage: true,
+        uploadEnabled: false,
+        disabledReason: "This workflow does not accept file uploads.",
+      });
+      return { handleFileChange };
+    });
+
+    const pastedFile = new File(["x"], "paste.png", { type: "image/png" });
+    const fakeClipboardEvent = {
+      clipboardData: {
+        items: [
+          {
+            getAsFile: () => pastedFile,
+          },
+        ],
+      },
+    } as unknown as ClipboardEvent;
+
+    act(() => {
+      result.current.handleFileChange(fakeClipboardEvent);
+    });
+
+    expect(validateFileSizeMock).not.toHaveBeenCalled();
+    expect(mutateMock).not.toHaveBeenCalled();
+
+    const input = document.createElement("input");
+    input.value = "should-clear";
+
+    act(() => {
+      result.current.handleFileChange({
+        target: input,
+      } as unknown as ChangeEvent<HTMLInputElement>);
+    });
+
+    expect(input.value).toBe("");
+    expect(mutateMock).not.toHaveBeenCalled();
+  });
 });

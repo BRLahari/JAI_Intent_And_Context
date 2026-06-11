@@ -3,9 +3,11 @@ import { ENABLE_FILES_ON_PLAYGROUND } from "@/customization/feature-flags";
 const useDragAndDrop = (
   setIsDragging: (value: boolean) => void,
   playgroundPage: boolean,
+  uploadEnabled = true,
 ) => {
   const dragOver = (e) => {
-    if (!ENABLE_FILES_ON_PLAYGROUND && playgroundPage) return;
+    if (playgroundPage && (!ENABLE_FILES_ON_PLAYGROUND || !uploadEnabled))
+      return;
     e.preventDefault();
     if (e.dataTransfer.types.some((type) => type === "Files")) {
       setIsDragging(true);
@@ -13,7 +15,8 @@ const useDragAndDrop = (
   };
 
   const dragEnter = (e) => {
-    if (!ENABLE_FILES_ON_PLAYGROUND && playgroundPage) return;
+    if (playgroundPage && (!ENABLE_FILES_ON_PLAYGROUND || !uploadEnabled))
+      return;
     if (e.dataTransfer.types.some((type) => type === "Files")) {
       setIsDragging(true);
     }
@@ -21,7 +24,8 @@ const useDragAndDrop = (
   };
 
   const dragLeave = (e) => {
-    if (!ENABLE_FILES_ON_PLAYGROUND && playgroundPage) return;
+    if (playgroundPage && (!ENABLE_FILES_ON_PLAYGROUND || !uploadEnabled))
+      return;
     e.preventDefault();
     setIsDragging(false);
   };

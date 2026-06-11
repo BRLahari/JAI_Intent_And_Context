@@ -35,6 +35,10 @@ For flows that require another type of input, such as a webhook event, file uplo
 
 For technical details about how the **Playground** works, see [Monitor endpoints](/api-monitor).
 
+### Upload files in Playground chat
+
+The file upload control in the **Playground** and **Shareable Playground** depends on both the global Playground file-upload setting and the current flow. Langflow shows file upload only when the global setting allows Playground uploads. When uploads are globally allowed, the upload control is enabled only for flows with a file-capable input field or component, such as `FileInput`, `file`, `files`, `file_path`, `file_paths`, `upload`, `attachments`, or `input_file`. If the current flow doesn't accept files, the upload control is disabled and pasted, dragged, or selected files aren't sent with the flow run.
+
 ### Review agent logic
 
 If your flow has an **Agent** component, the **Playground** prints the tools used by the agent and the output from each tool.

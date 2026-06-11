@@ -1,6 +1,6 @@
 //import LangflowLogoColor from "@/assets/LangflowLogocolor.svg?react";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useShallow } from "zustand/react/shallow";
 import ThemeButtons from "@/components/core/appHeaderComponent/components/ThemeButtons";
@@ -24,6 +24,7 @@ import useFlowsManagerStore from "../../stores/flowsManagerStore";
 import { useMessagesStore } from "../../stores/messagesStore";
 import type { IOModalPropsType } from "../../types/components";
 import { cn, getNumberFromString } from "../../utils/utils";
+import { workflowSupportsFileUpload } from "../../utils/workflow-file-upload";
 import BaseModal from "../baseModal";
 import { ChatViewWrapper } from "./components/chat-view-wrapper";
 import { createNewSessionName } from "./components/chatView/chatInput/components/voice-assistant/helpers/create-new-session-name";
@@ -31,9 +32,7 @@ import { SelectedViewField } from "./components/selected-view-field";
 import { SidebarOpenView } from "./components/sidebar-open-view";
 import { useGetFlowId } from "./hooks/useGetFlowId";
 
-import {
-  PLAYGROUND_BACKGROUNDS
-} from "@/constants/playground-backgrounds";
+import { PLAYGROUND_BACKGROUNDS } from "@/constants/playground-backgrounds";
 
 export default function IOModal({
   children,
@@ -66,6 +65,10 @@ export default function IOModal({
       flowGradient: state.currentFlow?.gradient,
       flowName: state.currentFlow?.name,
     })),
+  );
+  const supportsFileUpload = useMemo(
+    () => workflowSupportsFileUpload(nodes, inputs),
+    [nodes, inputs],
   );
   const filteredInputs = inputs.filter((input) => input.type !== "ChatInput");
   const chatInput = inputs.find((input) => input.type === "ChatInput");
@@ -222,7 +225,7 @@ export default function IOModal({
         await buildFlow({
           input_value: chatValue,
           startNodeId: chatInput?.id,
-          files: files,
+          files: supportsFileUpload ? files : [],
           silent: true,
           session: sessionId,
           eventDelivery: eventDeliveryConfig,
@@ -232,7 +235,16 @@ export default function IOModal({
         });
       }
     },
-    [isBuilding, setIsBuilding, chatValue, chatInput?.id, sessionId, buildFlow],
+    [
+      isBuilding,
+      chatValue,
+      chatInput?.id,
+      sessionId,
+      buildFlow,
+      supportsFileUpload,
+      setChatValue,
+      eventDeliveryConfig,
+    ],
   );
 
   useEffect(() => {
@@ -375,7 +387,7 @@ export default function IOModal({
                 className={cn(
                   "relative flex h-full flex-col overflow-y-auto border-r border-border bg-muted p-4 text-center custom-scroll dark:bg-canvas",
                   playgroundPage ? "pt-[15px]" : "pt-3.5",
-                )} 
+                )}
                 style={{
                   backgroundImage: `url(${PLAYGROUND_BACKGROUNDS.sidebar})`,
                   backgroundSize: "cover",
@@ -468,7 +480,7 @@ export default function IOModal({
                 </ShadTooltip>
               </div>
             )} */}
-            <div 
+            <div
               className="relative flex h-full min-w-96 flex-grow overflow-hidden bg-background"
               style={{
                 backgroundImage: `url(${PLAYGROUND_BACKGROUNDS.main})`,

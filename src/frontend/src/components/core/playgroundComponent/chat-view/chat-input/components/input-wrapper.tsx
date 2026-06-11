@@ -20,6 +20,8 @@ interface InputWrapperProps {
   fileInputRef: React.RefObject<HTMLInputElement | null>;
   handleFileChange: (event: React.ChangeEvent<HTMLInputElement>) => void;
   handleButtonClick: () => void;
+  uploadEnabled: boolean;
+  uploadDisabledReason?: string;
   audioRecordingState: AudioRecordingState;
   onStartRecording: () => void;
   onStopRecording: () => void;
@@ -39,6 +41,8 @@ const InputWrapper = ({
   fileInputRef,
   handleFileChange,
   handleButtonClick,
+  uploadEnabled,
+  uploadDisabledReason,
   audioRecordingState,
   onStartRecording,
   onStopRecording,
@@ -139,6 +143,8 @@ const InputWrapper = ({
                 fileInputRef={fileInputRef}
                 handleFileChange={handleFileChange}
                 handleButtonClick={handleButtonClick}
+                disabled={isBuilding || !uploadEnabled}
+                disabledReason={isBuilding ? undefined : uploadDisabledReason}
               />
             )}
           </div>
