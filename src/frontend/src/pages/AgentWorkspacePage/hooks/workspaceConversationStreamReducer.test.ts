@@ -198,6 +198,77 @@ describe("workspaceConversationStreamReducer", () => {
     expect(reduction.messages).toBeUndefined();
   });
 
+  it("appends streaming assistant partials after the user prompt", () => {
+    const currentMessages = buildMessageList([
+      buildMessage({
+        id: "user-message-1",
+        actor: "user",
+        sender: "User",
+        senderName: "User",
+        text: "Summarize Q3 revenue",
+        timestamp: "2026-06-10T20:49:46.403297Z",
+      }),
+    ]);
+
+    const reduction = reduceWorkspaceConversationStreamEvent(
+      currentMessages,
+      buildEvent("message.delta", {
+        message_id: "assistant-message-1",
+        session_id: "session-1",
+        delta: "Revenue improved",
+        timestamp: "2026-06-10T20:49:46Z",
+      }),
+    );
+
+    expect(reduction.messages?.items.map((message) => message.id)).toEqual([
+      "user-message-1",
+      "assistant-message-1",
+    ]);
+    expect(reduction.messages?.items[1]).toMatchObject({
+      actor: "assistant",
+      text: "Revenue improved",
+      streaming: true,
+      clientOnly: true,
+    });
+  });
+
+  it("message.completed replaces an assistant partial without moving the user prompt", () => {
+    const userMessage = buildMessage({
+      id: "user-message-1",
+      actor: "user",
+      sender: "User",
+      senderName: "User",
+      text: "Summarize Q3 revenue",
+      timestamp: "2026-06-10T20:49:46.403297Z",
+    });
+    const partialReduction = reduceWorkspaceConversationStreamEvent(
+      buildMessageList([userMessage]),
+      buildEvent("message.delta", {
+        message_id: "assistant-message-1",
+        session_id: "session-1",
+        delta: "Revenue",
+      }),
+    );
+    const completedMessage = buildMessage({
+      id: "assistant-message-1",
+      actor: "assistant",
+      sender: "assistant",
+      senderName: "assistant",
+      text: "Revenue improved in Q3.",
+      timestamp: "2026-06-10T20:49:46Z",
+    });
+
+    const completedReduction = reduceWorkspaceConversationStreamEvent(
+      partialReduction.messages,
+      buildEvent("message.completed", { message: completedMessage }),
+    );
+
+    expect(completedReduction.messages?.items).toEqual([
+      userMessage,
+      completedMessage,
+    ]);
+  });
+
   it("message.delta with a plain token string appends assistant text", () => {
     const firstReduction = reduceWorkspaceConversationStreamEvent(
       buildMessageList(),

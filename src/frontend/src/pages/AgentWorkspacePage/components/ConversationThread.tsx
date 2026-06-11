@@ -242,20 +242,6 @@ function isRenderableConversationMessage(message: WorkspaceRunMessageRead) {
   return getMessageBody(message).length > 0;
 }
 
-function compareMessagesChronologically(
-  left: WorkspaceRunMessageRead,
-  right: WorkspaceRunMessageRead,
-) {
-  const leftTime = Date.parse(left.timestamp);
-  const rightTime = Date.parse(right.timestamp);
-
-  if (Number.isNaN(leftTime) || Number.isNaN(rightTime)) {
-    return left.timestamp.localeCompare(right.timestamp);
-  }
-
-  return leftTime - rightTime;
-}
-
 function isStructurallyInvalidTimestamp(timestamp: string) {
   const match = timestamp.match(
     /^(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{2}):(\d{2}):(\d{2})(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?)?$/,
@@ -551,9 +537,9 @@ export function ConversationThread({
   messagesError = null,
   onRetryMessages,
 }: ConversationThreadProps) {
-  const chronologicalMessages = [...messages]
-    .filter(isRenderableConversationMessage)
-    .sort(compareMessagesChronologically);
+  const chronologicalMessages = messages.filter(
+    isRenderableConversationMessage,
+  );
   const hasPlanningFallback = run.plan.length > 0 || run.toolChoices.length > 0;
 
   return (

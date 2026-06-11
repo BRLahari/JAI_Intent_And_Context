@@ -550,6 +550,38 @@ def _message_workspace_run_id(message: MessageTable) -> str | None:
     return str(value) if value is not None else None
 
 
+def _workspace_message_timestamp_bucket(message: MessageTable) -> datetime:
+    timestamp = WorkspaceRunService._normalize_datetime(message.timestamp)
+    return timestamp.replace(microsecond=0)
+
+
+def _workspace_message_role_priority(message: MessageTable) -> int:
+    actor = WorkspaceRunService._derive_message_actor(message.sender, message.sender_name)
+    if actor == "user":
+        return 0
+    if actor == "assistant":
+        return 1
+    if actor == "tool":
+        return 2
+    return 3
+
+
+def _order_workspace_transcript_messages(messages: list[MessageTable]) -> list[MessageTable]:
+    """Return causal transcript order while keeping timestamp ordering across distinct seconds."""
+    return [
+        message
+        for _, message in sorted(
+            enumerate(messages),
+            key=lambda indexed_message: (
+                _workspace_message_timestamp_bucket(indexed_message[1]),
+                indexed_message[1].session_id,
+                _workspace_message_role_priority(indexed_message[1]),
+                indexed_message[0],
+            ),
+        )
+    ]
+
+
 def _is_workspace_hidden_message(message: MessageTable) -> bool:
     metadata = message.session_metadata if isinstance(message.session_metadata, dict) else {}
     return metadata.get("workspace_hidden") is True
@@ -2592,8 +2624,9 @@ class WorkspaceRunService:
             page_limit=page_limit,
         )
         next_cursor = _encode_message_cursor(page[page_limit - 1]) if len(page) > page_limit else None
+        ordered_page = _order_workspace_transcript_messages(page[:page_limit])
         return WorkspaceRunMessageListResponse(
-            items=[WorkspaceRunService._build_message_read(message) for message in page[:page_limit]],
+            items=[WorkspaceRunService._build_message_read(message) for message in ordered_page],
             next_cursor=next_cursor,
         )
 
