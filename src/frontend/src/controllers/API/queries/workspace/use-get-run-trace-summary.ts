@@ -8,10 +8,19 @@ export interface WorkspaceTraceSummaryTimelineItem {
   id?: string;
   time?: string;
   timestamp?: string;
+  created_at?: string;
+  createdAt?: string;
   tone?: "green" | "blue" | "amber" | string;
   title?: string;
+  event_type?: string;
+  eventType?: string;
+  actor?: string;
   detail?: string;
   message?: string;
+  summary?: string;
+  status?: string;
+  level?: string;
+  sequence?: number;
   metadata?: Record<string, unknown>;
 }
 

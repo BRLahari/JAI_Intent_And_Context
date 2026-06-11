@@ -173,11 +173,21 @@ Returns compact summary content for the Trace inspector tab.
 type WorkspaceTraceSummaryResponse = {
   timeline: Array<{
     id?: string;
+    sequence?: number;
     time?: string;
     timestamp?: string;
+    created_at?: string;
+    createdAt?: string;
     tone?: "green" | "blue" | "amber" | string;
     title?: string;
+    event_type?: string;
+    eventType?: string;
+    actor?: string;
     detail?: string;
+    message?: string;
+    summary?: string;
+    status?: string;
+    level?: string;
     metadata?: Record<string, unknown>;
   }>;
   handoff: Record<string, unknown>;
@@ -703,7 +713,7 @@ If a run has no trace, or if its referenced trace row is unavailable for the run
 
 The trace summary endpoint returns compact inspector-ready data:
 
-- `timeline`: payload-free event summaries derived from workspace run events.
+- `timeline`: payload-free event summaries derived from workspace run events. Timeline rows may use either frontend display aliases (`time`, `title`, `detail`) or backend event fields (`timestamp`, `createdAt`/`created_at`, `eventType`/`event_type`, `actor`, `message`, `summary`, `status`, `level`, `sequence`). The UI resolves display time from `time`, `timestamp`, `createdAt`, then `created_at`; display title from `title`, `eventType`, `event_type`, then `actor`; and display detail from `detail`, `message`, `summary`, then `status`. `level: "error" | "warning"` renders amber, `status: "success" | "completed"` renders green, and other rows render blue unless an explicit supported `tone` is supplied.
 - `handoff`: the last actor handoff when it can be safely derived.
 - `replayAvailable`: `true` only when the run references an existing trace row for the same flow.
 

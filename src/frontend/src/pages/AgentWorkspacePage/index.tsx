@@ -771,9 +771,25 @@ const mapWorkspaceEvidenceSourceToRunSource = (
   };
 };
 
-const asTraceTimelineTone = (
-  tone: WorkspaceTraceSummaryTimelineItem["tone"],
-): TraceTimelineItem["tone"] => {
+const asTraceTimelineTone = ({
+  level,
+  status,
+  tone,
+}: Pick<
+  WorkspaceTraceSummaryTimelineItem,
+  "level" | "status" | "tone"
+>): TraceTimelineItem["tone"] => {
+  const normalizedLevel = level?.toLowerCase();
+  const normalizedStatus = status?.toLowerCase();
+
+  if (normalizedLevel === "error" || normalizedLevel === "warning") {
+    return "amber";
+  }
+
+  if (normalizedStatus === "success" || normalizedStatus === "completed") {
+    return "green";
+  }
+
   if (tone === "green" || tone === "blue" || tone === "amber") {
     return tone;
   }
@@ -790,9 +806,18 @@ const mapWorkspaceTraceSummaryTimelineItem = (
   item: WorkspaceTraceSummaryTimelineItem,
   index: number,
 ): TraceTimelineItem | null => {
-  const time = asDisplayString(item.time ?? item.timestamp) ?? "";
-  const title = asDisplayString(item.title) ?? "";
-  const detail = asDisplayString(item.detail ?? item.message) ?? "";
+  const time =
+    asDisplayString(
+      item.time ?? item.timestamp ?? item.createdAt ?? item.created_at,
+    ) ?? "";
+  const title =
+    asDisplayString(
+      item.title ?? item.eventType ?? item.event_type ?? item.actor,
+    ) ?? "";
+  const detail =
+    asDisplayString(
+      item.detail ?? item.message ?? item.summary ?? item.status,
+    ) ?? "";
 
   if (!hasDisplayString(time, title, detail)) {
     return null;
@@ -800,7 +825,7 @@ const mapWorkspaceTraceSummaryTimelineItem = (
 
   return {
     id: asString(item.id, `trace-summary-${index}`),
-    tone: asTraceTimelineTone(item.tone),
+    tone: asTraceTimelineTone(item),
     time,
     title,
     detail,

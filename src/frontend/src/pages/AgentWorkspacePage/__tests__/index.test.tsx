@@ -3930,6 +3930,90 @@ describe("AgentWorkspacePage", () => {
     ).not.toBeInTheDocument();
   });
 
+  it("renders /trace/summary timeline rows with backend-shaped fields", async () => {
+    mockUseGetWorkspaceRunTraceSummary.mockImplementation(
+      (params: { runId?: string }, options?: { enabled?: boolean }) =>
+        buildPanelQueryResult(
+          params,
+          options,
+          {
+            timeline: [
+              {
+                id: "backend-summary-row",
+                sequence: 1,
+                created_at: "2026-06-11T10:15:30Z",
+                event_type: "trace.event.created",
+                actor: "planner",
+                summary: "Planner selected a retrieval step",
+                level: "warning",
+                status: "running",
+              },
+              {
+                id: "backend-completed-row",
+                createdAt: "2026-06-11T10:16:00Z",
+                eventType: "run.completed",
+                status: "completed",
+              },
+            ],
+            handoff: {},
+            replayAvailable: false,
+          },
+          mockRefetchWorkspaceRunTraceSummary,
+        ),
+    );
+    mockUseGetWorkspaceRunTrace.mockImplementation(
+      (params: { runId?: string }, options?: { enabled?: boolean }) =>
+        buildPanelQueryResult(
+          params,
+          options,
+          {
+            lanes: [],
+            segments: [],
+            rawEvents: [
+              {
+                id: "raw-fallback-row",
+                timestamp: "10:17",
+                laneId: "trace.raw",
+                level: "info",
+                message: "Raw fallback should not replace summary timeline",
+              },
+            ],
+            retryGroups: [],
+          },
+          mockRefetchWorkspaceRunTrace,
+        ),
+    );
+
+    render(<AgentWorkspacePage />);
+
+    await bindDefaultSessionToWorkspaceRun();
+    const { inspectorPanel } = selectInspectorTab("Trace");
+
+    await waitFor(() => {
+      expect(
+        within(inspectorPanel).getByText("trace.event.created"),
+      ).toBeInTheDocument();
+    });
+    expect(
+      within(inspectorPanel).getByText("Planner selected a retrieval step"),
+    ).toBeInTheDocument();
+    expect(
+      within(inspectorPanel).getByText("2026-06-11T10:15:30Z"),
+    ).toBeInTheDocument();
+    expect(
+      within(inspectorPanel).getByText("run.completed"),
+    ).toBeInTheDocument();
+    expect(within(inspectorPanel).getByText("completed")).toBeInTheDocument();
+    expect(
+      within(inspectorPanel).queryByText(
+        "Raw fallback should not replace summary timeline",
+      ),
+    ).not.toBeInTheDocument();
+    expect(
+      within(inspectorPanel).queryByText("Untitled trace item"),
+    ).not.toBeInTheDocument();
+  });
+
   it("filters trace summary timeline items without title, detail, time, or message", async () => {
     mockUseGetWorkspaceRunTraceSummary.mockImplementation(
       (params: { runId?: string }, options?: { enabled?: boolean }) =>
