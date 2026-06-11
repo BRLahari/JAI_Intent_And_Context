@@ -77,6 +77,8 @@ const renderWrapper = () => {
       setShowAudioInput={() => {}}
       currentFlowId="flow-1"
       playgroundPage={true}
+      uploadEnabled={true}
+      uploadDisabledReason="This workflow does not accept file uploads."
     />,
   );
 };
@@ -152,6 +154,8 @@ describe("IOModal chat input wrapper", () => {
         setShowAudioInput={() => {}}
         currentFlowId="flow-1"
         playgroundPage={true}
+        uploadEnabled={true}
+        uploadDisabledReason="This workflow does not accept file uploads."
       />,
     );
     const wrapper = screen.getByTestId("input-wrapper");
@@ -226,6 +230,8 @@ describe("IOModal chat input wrapper", () => {
         setShowAudioInput={() => {}}
         currentFlowId="flow-1"
         playgroundPage={true}
+        uploadEnabled={true}
+        uploadDisabledReason="This workflow does not accept file uploads."
       />,
     );
     const wrapper = screen.getByTestId("input-wrapper");
@@ -264,6 +270,8 @@ describe("IOModal chat input wrapper", () => {
         setShowAudioInput={() => {}}
         currentFlowId="flow-1"
         playgroundPage={false}
+        uploadEnabled={true}
+        uploadDisabledReason="This workflow does not accept file uploads."
       />,
     );
 
@@ -295,6 +303,8 @@ describe("IOModal chat input wrapper", () => {
         setShowAudioInput={() => {}}
         currentFlowId="flow-1"
         playgroundPage={true}
+        uploadEnabled={true}
+        uploadDisabledReason="This workflow does not accept file uploads."
       />,
     );
     const textarea = screen.getByTestId("text-area");

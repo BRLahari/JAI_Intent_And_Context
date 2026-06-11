@@ -564,6 +564,7 @@ export type ChatInputType = {
     files?: string[];
   }) => Promise<void>;
   playgroundPage: boolean;
+  supportsFileUpload?: boolean;
 };
 
 export type editNodeToggleType = {

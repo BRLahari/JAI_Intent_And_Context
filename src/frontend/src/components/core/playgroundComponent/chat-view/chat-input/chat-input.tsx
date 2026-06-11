@@ -10,12 +10,16 @@ import InputWrapper from "./components/input-wrapper";
 import NoInputView from "./components/no-input";
 import { useAudioRecording } from "./hooks/use-audio-recording";
 
+const WORKFLOW_FILE_UPLOAD_DISABLED_REASON =
+  "This workflow does not accept file uploads.";
+
 interface ChatInputProps
-  extends Omit<ChatInputType, "sendMessage" | "inputRef"> {
+  extends Omit<ChatInputType, "sendMessage" | "inputRef" | "playgroundPage"> {
   sendMessage: (params: {
     inputValue: string;
     files: string[];
   }) => Promise<void>;
+  supportsFileUpload?: boolean;
 }
 
 export default function ChatInput({
@@ -24,6 +28,7 @@ export default function ChatInput({
   setFiles,
   isDragging,
   sendMessage,
+  supportsFileUpload = true,
 }: ChatInputProps): JSX.Element {
   const currentFlowId = useFlowsManagerStore((state) => state.currentFlowId);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -41,6 +46,8 @@ export default function ChatInput({
     currentFlowId,
     setFiles,
     playgroundPage: true,
+    uploadEnabled: supportsFileUpload,
+    disabledReason: WORKFLOW_FILE_UPLOAD_DISABLED_REASON,
   });
 
   // Audio transcription handler - appends transcribed text to the chat input
@@ -88,9 +95,9 @@ export default function ChatInput({
     // Indicate we are awaiting a bot response so typing animation can start
     setAwaitingBotResponse?.(true);
     const storedChatValue = chatValue;
-    const filesToSend = files
-      .map((file) => file.path ?? "")
-      .filter((file) => file !== "");
+    const filesToSend = supportsFileUpload
+      ? files.map((file) => file.path ?? "").filter((file) => file !== "")
+      : [];
     const storedFiles = [...files];
     setFiles([]);
     setChatValueStore("");
@@ -155,6 +162,8 @@ export default function ChatInput({
           fileInputRef={fileInputRef}
           handleFileChange={handleFileChange}
           handleButtonClick={handleButtonClick}
+          uploadEnabled={supportsFileUpload}
+          uploadDisabledReason={WORKFLOW_FILE_UPLOAD_DISABLED_REASON}
           audioRecordingState={audioRecordingState}
           onStartRecording={startRecording}
           onStopRecording={stopRecording}

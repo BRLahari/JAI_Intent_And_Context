@@ -12,6 +12,7 @@ import { useMessagesStore } from "@/stores/messagesStore";
 import { useUtilityStore } from "@/stores/utilityStore";
 import { useVoiceStore } from "@/stores/voiceStore";
 import { cn } from "@/utils/utils";
+import { workflowSupportsFileUpload } from "@/utils/workflow-file-upload";
 import useTabVisibility from "../../../../../shared/hooks/use-tab-visibility";
 import useFlowStore from "../../../../../stores/flowStore";
 import type { ChatMessageType } from "../../../../../types/chat";
@@ -20,6 +21,9 @@ import FlowRunningSqueleton from "../../flow-running-squeleton";
 import useDragAndDrop from "../chatInput/hooks/use-drag-and-drop";
 import ChatMessage from "../chatMessage/chat-message";
 import sortSenderMessages from "../helpers/sort-sender-messages";
+
+const WORKFLOW_FILE_UPLOAD_DISABLED_REASON =
+  "This workflow does not accept file uploads.";
 
 const MemoizedChatMessage = memo(ChatMessage, (prevProps, nextProps) => {
   return (
@@ -56,6 +60,10 @@ export default function ChatView({
 
   const isBuilding = useFlowStore((state) => state.isBuilding);
 
+  const supportsFileUpload = useMemo(
+    () => workflowSupportsFileUpload(nodes, inputs),
+    [nodes, inputs],
+  );
   const inputTypes = inputs.map((obj) => obj.type);
   const updateFlowPool = useFlowStore((state) => state.updateFlowPool);
   const setChatValueStore = useUtilityStore((state) => state.setChatValueStore);
@@ -63,7 +71,7 @@ export default function ChatView({
 
   //build chat history
   useEffect(() => {
-    const messagesFromMessagesStore: ChatMessageType[] = messages
+    const messagesFromMessagesStore = messages
       .filter(
         (message) =>
           message.flow_id === currentFlowId &&
@@ -102,9 +110,9 @@ export default function ChatView({
         };
       });
 
-    const finalChatHistory = [...messagesFromMessagesStore].sort(
-      sortSenderMessages,
-    );
+    const finalChatHistory = [
+      ...(messagesFromMessagesStore as ChatMessageType[]),
+    ].sort(sortSenderMessages);
 
     if (messages.length === 0 && !isBuilding && chatInputNode && isTabHidden) {
       setChatValueStore(
@@ -137,12 +145,15 @@ export default function ChatView({
   const { files, setFiles, handleFiles } = useCustomUseFileHandler(
     realFlowId,
     !!playgroundPage,
+    supportsFileUpload,
+    WORKFLOW_FILE_UPLOAD_DISABLED_REASON,
   );
   const [isDragging, setIsDragging] = useState(false);
 
   const { dragOver, dragEnter, dragLeave } = useDragAndDrop(
     setIsDragging,
     !!playgroundPage,
+    supportsFileUpload,
   );
 
   const onDrop = (e: React.DragEvent<HTMLDivElement>) => {
@@ -234,13 +245,17 @@ export default function ChatView({
           playgroundPage={!!playgroundPage}
           noInput={!inputTypes.includes("ChatInput")}
           sendMessage={async ({ repeat, files }) => {
-            await sendMessage({ repeat, files });
+            await sendMessage({
+              repeat,
+              files: supportsFileUpload ? files : [],
+            });
             track("Playground Message Sent");
           }}
           inputRef={ref}
           files={files}
           setFiles={setFiles}
           isDragging={isDragging}
+          supportsFileUpload={supportsFileUpload}
         />
       </div>
     </StickToBottom>
