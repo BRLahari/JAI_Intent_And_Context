@@ -90,7 +90,6 @@ export function GroupDistributionsTab({ groupId }: GroupDistributionsTabProps) {
   const [targetMode, setTargetMode] = useState<"all" | "selected">("all");
   const [selectedTargetIds, setSelectedTargetIds] = useState<string[]>([]);
   const [excludeSelf, setExcludeSelf] = useState(true);
-  const [sanitizeSecrets, setSanitizeSecrets] = useState(true);
 
   const { data, isLoading, isPending, isError } = useGetGroupDistributions({
     groupId,
@@ -142,7 +141,6 @@ export function GroupDistributionsTab({ groupId }: GroupDistributionsTabProps) {
       {
         target_user_ids: targetUserIds,
         mode: "COPY",
-        sanitize_secrets: sanitizeSecrets,
       },
       {
         onSuccess: () => {
@@ -151,7 +149,6 @@ export function GroupDistributionsTab({ groupId }: GroupDistributionsTabProps) {
           setSelectedTargetIds([]);
           setTargetMode("all");
           setExcludeSelf(true);
-          setSanitizeSecrets(true);
           setSuccessData({ title: "Distribution submitted" });
         },
         onError: (error) =>
@@ -243,7 +240,7 @@ export function GroupDistributionsTab({ groupId }: GroupDistributionsTabProps) {
           </DialogHeader>
           <div className="space-y-4">
             <div className="space-y-2">
-              <label className="text-sm font-medium">Source own workflow</label>
+              <div className="text-sm font-medium">Source own workflow</div>
               <Select value={selectedFlowId} onValueChange={setSelectedFlowId}>
                 <SelectTrigger>
                   <SelectValue placeholder="Select workflow" />
@@ -261,22 +258,13 @@ export function GroupDistributionsTab({ groupId }: GroupDistributionsTabProps) {
             <div className="rounded-md border bg-muted/30 p-3 text-sm">
               <p className="font-medium">Sanitize notice</p>
               <p className="text-muted-foreground">
-                Secret values are sanitized by default before distribution. Keep
-                this enabled unless you intentionally need an unsanitized copy.
+                Secret values are always sanitized before distribution copies are
+                created.
               </p>
-              <label className="mt-3 flex items-center gap-2 text-sm">
-                <Checkbox
-                  checked={sanitizeSecrets}
-                  onCheckedChange={(checked) =>
-                    setSanitizeSecrets(checked === true)
-                  }
-                />
-                Sanitize secrets
-              </label>
             </div>
 
             <div className="space-y-2">
-              <label className="text-sm font-medium">Targets</label>
+              <div className="text-sm font-medium">Targets</div>
               <Select
                 value={targetMode}
                 onValueChange={(value) =>
@@ -293,30 +281,32 @@ export function GroupDistributionsTab({ groupId }: GroupDistributionsTabProps) {
                   </SelectItem>
                 </SelectContent>
               </Select>
-              <label className="flex items-center gap-2 text-sm text-muted-foreground">
+              <div className="flex items-center gap-2 text-sm text-muted-foreground">
                 <Checkbox
+                  aria-label="Exclude myself by default"
                   checked={excludeSelf}
                   onCheckedChange={(checked) =>
                     setExcludeSelf(checked === true)
                   }
                 />
                 Exclude myself by default
-              </label>
+              </div>
               {targetMode === "selected" ? (
                 <div className="max-h-52 space-y-2 overflow-y-auto rounded-md border p-3">
                   {activeTargets.map((member) => (
-                    <label
+                    <div
                       key={member.user_id}
                       className="flex items-center gap-2 text-sm"
                     >
                       <Checkbox
+                        aria-label={`Select ${member.username || member.user_id}`}
                         checked={selectedTargetIds.includes(member.user_id)}
                         onCheckedChange={(checked) =>
                           handleToggleTarget(member.user_id, checked === true)
                         }
                       />
                       {member.username || member.user_id}
-                    </label>
+                    </div>
                   ))}
                   {activeTargets.length === 0 ? (
                     <p className="text-sm text-muted-foreground">

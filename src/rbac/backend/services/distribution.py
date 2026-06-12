@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import copy
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
@@ -92,6 +91,8 @@ async def distribute_workflow(
         else:
             assignment = await assignment_crud.reactivate_assignment(session, assignment, assigned_by=actor_user.id)
 
+    # Retain the metadata field for responses while preventing callers from disabling copy sanitization.
+    sanitize_secrets = True
     distribution = await distribution_crud.create_distribution(
         session,
         source_flow_id=source_flow.id,
@@ -139,7 +140,6 @@ async def distribute_workflow(
                     session,
                     source_flow=source_flow,
                     target_user_id=target_user_id,
-                    sanitize_secrets=sanitize_secrets,
                 )
         except Exception as exc:  # noqa: BLE001 - per-target failures must not abort the batch.
             target_results.append(
@@ -198,7 +198,6 @@ async def _copy_flow_for_target(
     *,
     source_flow: Flow,
     target_user_id: UUID,
-    sanitize_secrets: bool,
 ) -> Flow:
     folder = await distribution_crud.get_or_create_received_workflows_folder(session, user_id=target_user_id)
     existing_names = await distribution_crud.list_user_flow_names(session, user_id=target_user_id)
@@ -208,7 +207,7 @@ async def _copy_flow_for_target(
         icon=source_flow.icon,
         icon_bg_color=source_flow.icon_bg_color,
         gradient=source_flow.gradient,
-        data=sanitize_for_distribution_copy(source_flow.data) if sanitize_secrets else copy.deepcopy(source_flow.data),
+        data=sanitize_for_distribution_copy(source_flow.data),
         is_component=source_flow.is_component,
         webhook=source_flow.webhook,
         endpoint_name=None,
