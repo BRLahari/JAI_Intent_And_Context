@@ -323,8 +323,6 @@ jobs:
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
-        with:
-          install: true
 
       - name: Install zstd
         if: ${{ inputs.no_export == false }}
@@ -440,6 +438,7 @@ jobs:
           ARCHIVE_FILE="${{ steps.export.outputs.archive_file }}"
           ALIAS_FILE="${{ steps.export.outputs.alias_file }}"
           ARCHIVE_BASENAME="$(basename "$ARCHIVE_FILE")"
+          LOAD_ASSET_NAME="$ARCHIVE_BASENAME"
 
           echo "Release page:"
           echo "https://github.com/${REPO}/releases/tag/${RELEASE_TAG}"
@@ -448,34 +447,43 @@ jobs:
           echo "Direct archive download:"
           echo "https://github.com/${REPO}/releases/download/${RELEASE_TAG}/${ARCHIVE_BASENAME}"
 
-          {
-            echo "## Docker package download links"
-            echo ""
-            echo "- Release page: https://github.com/${REPO}/releases/tag/${RELEASE_TAG}"
-            echo "- Direct archive: https://github.com/${REPO}/releases/download/${RELEASE_TAG}/${ARCHIVE_BASENAME}"
-          } >> "$GITHUB_STEP_SUMMARY"
+          cat >> "$GITHUB_STEP_SUMMARY" <<EOF
+          ## Docker package download links
+
+          - Release page: https://github.com/${REPO}/releases/tag/${RELEASE_TAG}
+          - Direct archive: https://github.com/${REPO}/releases/download/${RELEASE_TAG}/${ARCHIVE_BASENAME}
+          EOF
 
           if [[ -n "$ALIAS_FILE" ]]; then
             ALIAS_BASENAME="$(basename "$ALIAS_FILE")"
+            LOAD_ASSET_NAME="$ALIAS_BASENAME"
 
             echo ""
             echo "Stable alias download:"
             echo "https://github.com/${REPO}/releases/download/${RELEASE_TAG}/${ALIAS_BASENAME}"
 
-            {
-              echo "- Stable alias: https://github.com/${REPO}/releases/download/${RELEASE_TAG}/${ALIAS_BASENAME}"
-              echo ""
-              echo "Download and Load command:"
-              echo '```bash'
-              echo "curl -L https://github.com/${REPO}/releases/download/${RELEASE_TAG}/${ALIAS_BASENAME} | zstd -d | docker load"
-              echo '```'
-            } >> "$GITHUB_STEP_SUMMARY"
-          else
-            {
-              echo ""
-              echo "Download and Load command:"
-              echo '```bash'
-              echo "curl -L https://github.com/${REPO}/releases/download/${RELEASE_TAG}/${ARCHIVE_BASENAME} | zstd -d | docker load"
-              echo '```'
-            } >> "$GITHUB_STEP_SUMMARY"
+            cat >> "$GITHUB_STEP_SUMMARY" <<EOF
+          - Stable alias: https://github.com/${REPO}/releases/download/${RELEASE_TAG}/${ALIAS_BASENAME}
+          EOF
           fi
+
+          cat >> "$GITHUB_STEP_SUMMARY" <<EOF
+
+          ### Install prerequisites on the target Ubuntu host
+          ~~~bash
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y zstd gh
+          gh auth status || gh auth login
+          ~~~
+
+          ### Download, decompress, and load the Docker image
+          ~~~bash
+          REPO="${REPO}"
+          RELEASE_TAG="${RELEASE_TAG}"
+          ASSET_NAME="${LOAD_ASSET_NAME}"
+          export ASSET_NAME
+          ASSET_ID="\$(gh api "repos/\${REPO}/releases/tags/\${RELEASE_TAG}" --jq '.assets[] | select(.name == env.ASSET_NAME) | .id')"
+          test -n "\${ASSET_ID}" || { echo "Release asset not found: \${ASSET_NAME}" >&2; exit 1; }
+          gh api "repos/\${REPO}/releases/assets/\${ASSET_ID}" -H "Accept: application/octet-stream" | zstd -dc | docker load
+          ~~~
+          EOF
