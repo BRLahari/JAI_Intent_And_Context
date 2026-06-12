@@ -5,6 +5,7 @@ import {
   Outlet,
   Route,
 } from "react-router-dom";
+import { RbacGroupPageGuard } from "../../rbac/frontend/guards/RbacGroupPageGuard";
 import { ProtectedAdminRoute } from "./components/authorization/authAdminGuard";
 import { ProtectedRoute } from "./components/authorization/authGuard";
 import { ProtectedLoginRoute } from "./components/authorization/authLoginGuard";
@@ -44,6 +45,7 @@ import ViewPage from "./pages/ViewPage";
 
 const AdminPage = lazy(() => import("./pages/AdminPage"));
 const LoginAdminPage = lazy(() => import("./pages/AdminPage/LoginPage"));
+const GroupPage = lazy(() => import("./pages/GroupPage"));
 const DeleteAccountPage = lazy(() => import("./pages/DeleteAccountPage"));
 
 const PlaygroundPage = lazy(() => import("./pages/Playground"));
@@ -188,6 +190,14 @@ const router = createBrowserRouter(
                 <Route path="account">
                   <Route path="delete" element={<DeleteAccountPage />}></Route>
                 </Route>
+                <Route
+                  path="groups"
+                  element={
+                    <RbacGroupPageGuard>
+                      <GroupPage />
+                    </RbacGroupPageGuard>
+                  }
+                />
                 <Route
                   path="admin"
                   element={
