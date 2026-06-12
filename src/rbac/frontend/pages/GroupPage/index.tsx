@@ -26,13 +26,13 @@ import useAlertStore from "@/stores/alertStore";
 import useAuthStore from "@/stores/authStore";
 import type { CreateGroupRequest, Group } from "../../types";
 import {
-  AuditLogsTab,
-  DistributionsTab,
   EmptyState,
-  MembersTab,
-  OverviewTab,
-  PermissionsTab,
-  WorkflowsTab,
+  GroupAuditTab,
+  GroupDistributionsTab,
+  GroupMembersTab,
+  GroupOverviewTab,
+  GroupPermissionsTab,
+  GroupWorkflowsTab,
 } from "./components";
 import { type CountableGroup, formatDate, getCount } from "./components/utils";
 
@@ -309,22 +309,22 @@ export default function GroupPage() {
                   ))}
                 </TabsList>
                 <TabsContent value="overview">
-                  <OverviewTab group={selectedGroup} />
+                  <GroupOverviewTab group={selectedGroup} />
                 </TabsContent>
                 <TabsContent value="members">
-                  <MembersTab groupId={selectedGroup.id} />
+                  <GroupMembersTab group={selectedGroup} />
                 </TabsContent>
                 <TabsContent value="permissions">
-                  <PermissionsTab groupId={selectedGroup.id} />
+                  <GroupPermissionsTab group={selectedGroup} />
                 </TabsContent>
                 <TabsContent value="workflows">
-                  <WorkflowsTab groupId={selectedGroup.id} />
+                  <GroupWorkflowsTab groupId={selectedGroup.id} />
                 </TabsContent>
                 <TabsContent value="distributions">
-                  <DistributionsTab groupId={selectedGroup.id} />
+                  <GroupDistributionsTab groupId={selectedGroup.id} />
                 </TabsContent>
                 <TabsContent value="audit">
-                  <AuditLogsTab groupId={selectedGroup.id} />
+                  <GroupAuditTab groupId={selectedGroup.id} />
                 </TabsContent>
               </Tabs>
             </>
