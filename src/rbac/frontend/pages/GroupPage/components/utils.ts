@@ -4,6 +4,7 @@ export type CountableGroup = {
   owner_count?: number;
   admin_count?: number;
   member_count?: number;
+  workflow_count?: number;
 };
 
 export const formatDate = (value?: string | null) => {
@@ -36,3 +37,11 @@ export const getRoleName = (role?: Role | string | null) => {
 };
 
 export const getCount = (value?: number) => value ?? 0;
+
+export const normalizeRoleName = (role?: Role | string | null) =>
+  getRoleName(role).toUpperCase();
+
+export const isRole = (
+  role: Role | string | null | undefined,
+  expected: string,
+) => normalizeRoleName(role) === expected.toUpperCase();
