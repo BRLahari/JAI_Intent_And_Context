@@ -1,0 +1,525 @@
+import type { AxiosError } from "axios";
+import {
+  addGroupMember,
+  assignGroupWorkflow,
+  canAccessGroupPageFromState,
+  createGroup,
+  createReceivedWorkflowMarkerMap,
+  deleteGroup,
+  deleteGroupMember,
+  distributeGroupWorkflow,
+  getGroup,
+  getGroupAudit,
+  getGroupDistribution,
+  getGroupDistributions,
+  getGroupMembers,
+  getGroupPermissions,
+  getGroupWorkflow,
+  getGroupWorkflowHistory,
+  getGroupWorkflowLogs,
+  getGroupWorkflowMessages,
+  getGroupWorkflowProject,
+  getGroupWorkflows,
+  getGroups,
+  getRbacAudit,
+  getReceivedWorkflows,
+  groupHasManageableRole,
+  RBAC_QUERY_KEYS,
+  searchGroupUsers,
+  unassignGroupWorkflow,
+  updateGroup,
+  updateGroupMemberRole,
+  updateGroupPermissions,
+  useAddGroupMember,
+  useCanAccessGroupPage,
+  useCreateGroup,
+  useDistributeGroupWorkflow,
+  useUpdateGroupPermissions,
+} from "../index";
+import { api } from "@/controllers/API/api";
+import useAuthStore from "@/stores/authStore";
+
+jest.mock("@/controllers/API/api", () => ({
+  api: {
+    get: jest.fn(),
+    post: jest.fn(),
+    patch: jest.fn(),
+    put: jest.fn(),
+    delete: jest.fn(),
+  },
+}));
+
+jest.mock("@/controllers/API/helpers/constants", () => ({
+  getURL: (key: string) =>
+    key === "GROUPS" ? "/api/v1/groups" : `/api/v1/${key.toLowerCase()}`,
+}));
+
+const invalidateQueries = jest.fn();
+const removeQueries = jest.fn();
+const query = jest.fn();
+const mutate = jest.fn();
+
+jest.mock("@/controllers/API/services/request-processor", () => ({
+  UseRequestProcessor: () => ({
+    query,
+    mutate,
+    queryClient: { invalidateQueries, removeQueries },
+  }),
+}));
+
+jest.mock("@/stores/authStore", () => jest.fn());
+
+const mockedApi = api as jest.Mocked<typeof api>;
+const mockedUseAuthStore = useAuthStore as unknown as jest.Mock;
+
+describe("RBAC frontend API clients", () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockedApi.get.mockResolvedValue({ data: [] });
+    mockedApi.post.mockResolvedValue({ data: { id: "created" } });
+    mockedApi.patch.mockResolvedValue({ data: { id: "updated" } });
+    mockedApi.put.mockResolvedValue({ data: [] });
+    mockedApi.delete.mockResolvedValue({ data: undefined });
+  });
+
+  it.each([
+    ["getGroups", () => getGroups(), "get", "/api/v1/groups", undefined],
+    [
+      "createGroup",
+      () => createGroup({ name: "Team" }),
+      "post",
+      "/api/v1/groups",
+      { name: "Team" },
+    ],
+    [
+      "getGroup",
+      () => getGroup("group-1"),
+      "get",
+      "/api/v1/groups/group-1",
+      undefined,
+    ],
+    [
+      "updateGroup",
+      () => updateGroup("group-1", { name: "New" }),
+      "patch",
+      "/api/v1/groups/group-1",
+      { name: "New" },
+    ],
+    [
+      "deleteGroup",
+      () => deleteGroup("group-1"),
+      "delete",
+      "/api/v1/groups/group-1",
+      undefined,
+    ],
+    [
+      "getGroupMembers",
+      () => getGroupMembers("group-1"),
+      "get",
+      "/api/v1/groups/group-1/members",
+      undefined,
+    ],
+    [
+      "addGroupMember",
+      () => addGroupMember("group-1", { user_id: "user-1", role: "ADMIN" }),
+      "post",
+      "/api/v1/groups/group-1/members",
+      { user_id: "user-1", role: "ADMIN" },
+    ],
+    [
+      "updateGroupMemberRole",
+      () => updateGroupMemberRole("group-1", "user-1", { role: "OWNER" }),
+      "patch",
+      "/api/v1/groups/group-1/members/user-1/role",
+      { role: "OWNER" },
+    ],
+    [
+      "deleteGroupMember",
+      () => deleteGroupMember("group-1", "user-1"),
+      "delete",
+      "/api/v1/groups/group-1/members/user-1",
+      undefined,
+    ],
+    [
+      "searchGroupUsers",
+      () => searchGroupUsers({ query: "jane doe", limit: 5 }),
+      "get",
+      "/api/v1/groups/users/search?query=jane+doe&limit=5",
+      undefined,
+    ],
+    [
+      "getGroupPermissions",
+      () => getGroupPermissions("group-1"),
+      "get",
+      "/api/v1/groups/group-1/permissions",
+      undefined,
+    ],
+    [
+      "updateGroupPermissions",
+      () =>
+        updateGroupPermissions("group-1", {
+          permissions: [
+            { object_type: "workflow", action: "read", is_enabled: true },
+          ],
+        }),
+      "put",
+      "/api/v1/groups/group-1/permissions",
+      {
+        permissions: [
+          { object_type: "workflow", action: "read", is_enabled: true },
+        ],
+      },
+    ],
+    [
+      "getGroupWorkflows",
+      () => getGroupWorkflows("group-1"),
+      "get",
+      "/api/v1/groups/group-1/workflows",
+      undefined,
+    ],
+    [
+      "assignGroupWorkflow",
+      () => assignGroupWorkflow("group-1", "flow-1"),
+      "post",
+      "/api/v1/groups/group-1/workflows/flow-1/assign",
+      undefined,
+    ],
+    [
+      "unassignGroupWorkflow",
+      () => unassignGroupWorkflow("group-1", "flow-1"),
+      "delete",
+      "/api/v1/groups/group-1/workflows/flow-1/assign",
+      undefined,
+    ],
+    [
+      "getGroupWorkflow",
+      () => getGroupWorkflow("group-1", "flow-1"),
+      "get",
+      "/api/v1/groups/group-1/workflows/flow-1",
+      undefined,
+    ],
+    [
+      "getGroupWorkflowMessages",
+      () => getGroupWorkflowMessages("group-1", "flow-1"),
+      "get",
+      "/api/v1/groups/group-1/workflows/flow-1/messages",
+      undefined,
+    ],
+    [
+      "getGroupWorkflowLogs",
+      () => getGroupWorkflowLogs("group-1", "flow-1"),
+      "get",
+      "/api/v1/groups/group-1/workflows/flow-1/logs",
+      undefined,
+    ],
+    [
+      "getGroupWorkflowHistory",
+      () => getGroupWorkflowHistory("group-1", "flow-1"),
+      "get",
+      "/api/v1/groups/group-1/workflows/flow-1/history",
+      undefined,
+    ],
+    [
+      "getGroupWorkflowProject",
+      () => getGroupWorkflowProject("group-1", "flow-1"),
+      "get",
+      "/api/v1/groups/group-1/workflows/flow-1/project",
+      undefined,
+    ],
+    [
+      "distributeGroupWorkflow",
+      () =>
+        distributeGroupWorkflow("group-1", "flow-1", {
+          target_user_ids: ["user-1"],
+        }),
+      "post",
+      "/api/v1/groups/group-1/workflows/flow-1/distribute",
+      { target_user_ids: ["user-1"] },
+    ],
+    [
+      "getGroupDistributions",
+      () => getGroupDistributions("group-1"),
+      "get",
+      "/api/v1/groups/group-1/distributions",
+      undefined,
+    ],
+    [
+      "getGroupDistribution",
+      () => getGroupDistribution("group-1", "dist-1"),
+      "get",
+      "/api/v1/groups/group-1/distributions/dist-1",
+      undefined,
+    ],
+    [
+      "getReceivedWorkflows",
+      () => getReceivedWorkflows(),
+      "get",
+      "/api/v1/groups/received-workflows",
+      undefined,
+    ],
+    [
+      "getGroupAudit",
+      () => getGroupAudit("group-1", { limit: 10, offset: 20 }),
+      "get",
+      "/api/v1/groups/group-1/audit?limit=10&offset=20",
+      undefined,
+    ],
+    [
+      "getRbacAudit",
+      () => getRbacAudit({ action: "group.create" }),
+      "get",
+      "/api/v1/groups/audit?action=group.create",
+      undefined,
+    ],
+  ])(
+    "%s calls the expected endpoint",
+    async (_name, callClient, method, url, payload) => {
+      await callClient();
+
+      if (payload === undefined) {
+        expect(mockedApi[method]).toHaveBeenCalledWith(url);
+      } else {
+        expect(mockedApi[method]).toHaveBeenCalledWith(url, payload);
+      }
+    },
+  );
+});
+
+describe("RBAC frontend API helpers", () => {
+  it("transforms received workflow markers into a map keyed by target flow id or workflow id", () => {
+    expect(
+      createReceivedWorkflowMarkerMap([
+        {
+          id: "marker-1",
+          target_flow_id: "target-flow-1",
+          workflow_id: "workflow-1",
+        },
+        { id: "marker-2", target_flow_id: null, workflow_id: "workflow-2" },
+      ]),
+    ).toEqual({
+      "target-flow-1": {
+        id: "marker-1",
+        target_flow_id: "target-flow-1",
+        workflow_id: "workflow-1",
+      },
+      "workflow-2": {
+        id: "marker-2",
+        target_flow_id: null,
+        workflow_id: "workflow-2",
+      },
+    });
+  });
+
+  it.each([
+    ["OWNER", true],
+    ["ADMIN", true],
+    ["USER", false],
+  ])("treats %s group membership manageability as %s", (role, expected) => {
+    expect(
+      groupHasManageableRole({
+        id: "group-1",
+        name: "Group",
+        current_user_role: role,
+      }),
+    ).toBe(expected);
+  });
+
+  it("computes capability access for superuser, manageable memberships, user-only memberships, no groups, 403, and unauthenticated state", () => {
+    const forbiddenError = { response: { status: 403 } } as AxiosError;
+
+    expect(
+      canAccessGroupPageFromState({
+        isAuthenticated: true,
+        isSuperuser: true,
+        groups: [],
+      }),
+    ).toBe(true);
+    expect(
+      canAccessGroupPageFromState({
+        isAuthenticated: true,
+        isSuperuser: false,
+        groups: [{ id: "1", name: "Owner", current_user_role: "OWNER" }],
+      }),
+    ).toBe(true);
+    expect(
+      canAccessGroupPageFromState({
+        isAuthenticated: true,
+        isSuperuser: false,
+        groups: [
+          { id: "1", name: "Admin", role: { id: "role-1", name: "ADMIN" } },
+        ],
+      }),
+    ).toBe(true);
+    expect(
+      canAccessGroupPageFromState({
+        isAuthenticated: true,
+        isSuperuser: false,
+        groups: [{ id: "1", name: "User", current_user_role: "USER" }],
+      }),
+    ).toBe(false);
+    expect(
+      canAccessGroupPageFromState({
+        isAuthenticated: true,
+        isSuperuser: false,
+        groups: [],
+      }),
+    ).toBe(false);
+    expect(
+      canAccessGroupPageFromState({
+        isAuthenticated: true,
+        isSuperuser: false,
+        error: forbiddenError,
+      }),
+    ).toBe(false);
+    expect(
+      canAccessGroupPageFromState({
+        isAuthenticated: false,
+        isSuperuser: true,
+        groups: [{ id: "1", name: "Owner", current_user_role: "OWNER" }],
+      }),
+    ).toBe(false);
+  });
+});
+
+describe("RBAC frontend hooks", () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockedUseAuthStore.mockImplementation((selector) =>
+      selector({
+        isAuthenticated: true,
+        isAdmin: false,
+        userData: { is_superuser: false },
+      }),
+    );
+    query.mockReturnValue({ data: undefined });
+    mutate.mockImplementation((_key, _fn, options) => ({ options }));
+  });
+
+  it("create group invalidates group list and group-page capability keys", () => {
+    const mutation = useCreateGroup() as unknown as {
+      options: { onSettled: () => void };
+    };
+
+    mutation.options.onSettled();
+
+    expect(invalidateQueries).toHaveBeenCalledWith({
+      queryKey: RBAC_QUERY_KEYS.groups,
+    });
+    expect(invalidateQueries).toHaveBeenCalledWith({
+      queryKey: RBAC_QUERY_KEYS.canAccessGroupPage,
+    });
+  });
+
+  it("member mutations invalidate members and group capability keys", () => {
+    const mutation = useAddGroupMember({ groupId: "group-1" }) as unknown as {
+      options: { onSettled: () => void };
+    };
+
+    mutation.options.onSettled();
+
+    expect(invalidateQueries).toHaveBeenCalledWith({
+      queryKey: RBAC_QUERY_KEYS.members("group-1"),
+    });
+    expect(invalidateQueries).toHaveBeenCalledWith({
+      queryKey: RBAC_QUERY_KEYS.groups,
+    });
+    expect(invalidateQueries).toHaveBeenCalledWith({
+      queryKey: RBAC_QUERY_KEYS.canAccessGroupPage,
+    });
+  });
+
+  it("permission mutation invalidates group permissions", () => {
+    const mutation = useUpdateGroupPermissions({
+      groupId: "group-1",
+    }) as unknown as { options: { onSettled: () => void } };
+
+    mutation.options.onSettled();
+
+    expect(invalidateQueries).toHaveBeenCalledWith({
+      queryKey: RBAC_QUERY_KEYS.permissions("group-1"),
+    });
+  });
+
+  it("distribution mutation invalidates distributions and received workflow markers", () => {
+    const mutation = useDistributeGroupWorkflow({
+      groupId: "group-1",
+      flowId: "flow-1",
+    }) as unknown as { options: { onSettled: () => void } };
+
+    mutation.options.onSettled();
+
+    expect(invalidateQueries).toHaveBeenCalledWith({
+      queryKey: RBAC_QUERY_KEYS.distributions("group-1"),
+    });
+    expect(invalidateQueries).toHaveBeenCalledWith({
+      queryKey: RBAC_QUERY_KEYS.receivedWorkflows,
+    });
+  });
+
+  it.each([
+    ["superuser", true, true, [], true],
+    [
+      "OWNER",
+      true,
+      false,
+      [{ id: "group-1", name: "Group", current_user_role: "OWNER" }],
+      true,
+    ],
+    [
+      "ADMIN",
+      true,
+      false,
+      [{ id: "group-1", name: "Group", current_user_role: "ADMIN" }],
+      true,
+    ],
+    [
+      "USER",
+      true,
+      false,
+      [{ id: "group-1", name: "Group", current_user_role: "USER" }],
+      false,
+    ],
+    ["no groups", true, false, [], false],
+    [
+      "unauthenticated",
+      false,
+      true,
+      [{ id: "group-1", name: "Group", current_user_role: "OWNER" }],
+      false,
+    ],
+  ])(
+    "capability hook resolves %s access to %s",
+    async (_case, isAuthenticated, isSuperuser, groups, expected) => {
+      mockedUseAuthStore.mockImplementation((selector) =>
+        selector({
+          isAuthenticated,
+          isAdmin: isSuperuser,
+          userData: { is_superuser: isSuperuser },
+        }),
+      );
+      mockedApi.get.mockResolvedValue({ data: groups });
+
+      useCanAccessGroupPage();
+      const queryFn = query.mock.calls[0][1];
+
+      await expect(queryFn()).resolves.toBe(expected);
+      expect(query.mock.calls[0][2]).toMatchObject({
+        retry: false,
+        throwOnError: false,
+      });
+    },
+  );
+
+  it("capability hook converts 403 responses to false without surfacing a query error", async () => {
+    mockedApi.get.mockRejectedValue({ response: { status: 403 } });
+
+    useCanAccessGroupPage();
+    const queryFn = query.mock.calls[0][1];
+
+    await expect(queryFn()).resolves.toBe(false);
+    expect(query.mock.calls[0][2]).toMatchObject({
+      retry: false,
+      throwOnError: false,
+    });
+  });
+});
