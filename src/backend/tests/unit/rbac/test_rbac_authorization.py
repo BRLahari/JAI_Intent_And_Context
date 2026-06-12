@@ -130,7 +130,7 @@ async def test_superuser_detection_and_group_creation(rbac_authz_session: AsyncS
 
     assert not is_superuser(regular_user)
     assert is_superuser(superuser)
-    assert can_create_group(regular_user)
+    assert not can_create_group(regular_user)
     assert can_create_group(superuser)
     assert not can_create_group(inactive_user)
 
@@ -156,7 +156,7 @@ async def test_active_membership_and_role_lookup_require_active_membership_and_r
 @pytest.mark.parametrize(
     ("role_name", "can_update", "can_disable", "can_permissions", "can_view"),
     [
-        (ROLE_OWNER, True, True, True, True),
+        (ROLE_OWNER, False, False, True, True),
         (ROLE_ADMIN, False, False, False, True),
         (ROLE_USER, False, False, False, True),
     ],
@@ -197,7 +197,7 @@ async def test_superuser_can_manage_group_objects_without_membership(rbac_authz_
     ("actor_role", "action", "existing_role", "target_role", "new_role", "expected"),
     [
         (ROLE_OWNER, "add", None, ROLE_USER, None, True),
-        (ROLE_OWNER, "add", None, ROLE_ADMIN, None, True),
+        (ROLE_OWNER, "add", None, ROLE_ADMIN, None, False),
         (ROLE_OWNER, "add", None, ROLE_OWNER, None, False),
         (ROLE_OWNER, "remove", ROLE_USER, None, None, True),
         (ROLE_OWNER, "remove", ROLE_ADMIN, None, None, True),

@@ -37,6 +37,19 @@ from rbac.backend.services.authorization import (
     has_group_role,
     is_superuser,
 )
+from rbac.backend.services.groups import (
+    GroupDetail,
+    create_group,
+    disable_group,
+    get_group_detail,
+    list_groups,
+    update_group,
+)
+from rbac.backend.services.memberships import (
+    add_member,
+    change_member_role,
+    remove_member,
+)
 from rbac.backend.services.sanitizer import (
     SENSITIVE_MASK,
     sanitize_for_cross_user_read,
@@ -63,6 +76,8 @@ __all__ = [
     "WORKFLOW_DISTRIBUTED",
     "WORKFLOW_DISTRIBUTION_TARGET_CREATED",
     "WORKFLOW_REMOVED_FROM_GROUP",
+    "GroupDetail",
+    "add_member",
     "can_assign_workflow",
     "can_create_group",
     "can_disable_group",
@@ -72,12 +87,19 @@ __all__ = [
     "can_update_group",
     "can_update_permissions",
     "can_view_group_page",
+    "change_member_role",
     "create_audit_log",
+    "create_group",
+    "disable_group",
     "get_active_membership",
+    "get_group_detail",
     "has_group_role",
     "is_fail_closed_audit_action",
     "is_read_only_audit_action",
     "is_superuser",
+    "list_groups",
+    "remove_member",
     "sanitize_for_cross_user_read",
     "sanitize_for_distribution_copy",
+    "update_group",
 ]

@@ -83,22 +83,18 @@ async def can_view_group_page(session: AsyncSession, user: Any, group_id: UUID) 
 
 
 def can_create_group(user: Any) -> bool:
-    """Allow active users to create groups; superusers are always allowed."""
-    return is_superuser(user) or bool(getattr(user, "is_active", False))
+    """Allow only superusers to create groups."""
+    return is_superuser(user)
 
 
-async def can_update_group(session: AsyncSession, user: Any, group_id: UUID) -> bool:
-    """Allow superusers and group owners to update group metadata."""
-    if is_superuser(user):
-        return True
-    return await has_group_role(session, user.id, group_id, {ROLE_OWNER})
+async def can_update_group(_session: AsyncSession, user: Any, _group_id: UUID) -> bool:
+    """Allow only superusers to update group metadata."""
+    return is_superuser(user)
 
 
-async def can_disable_group(session: AsyncSession, user: Any, group_id: UUID) -> bool:
-    """Allow superusers and group owners to disable a group."""
-    if is_superuser(user):
-        return True
-    return await has_group_role(session, user.id, group_id, {ROLE_OWNER})
+async def can_disable_group(_session: AsyncSession, user: Any, _group_id: UUID) -> bool:
+    """Allow only superusers to disable a group."""
+    return is_superuser(user)
 
 
 async def can_update_permissions(session: AsyncSession, user: Any, group_id: UUID) -> bool:
@@ -240,7 +236,7 @@ def _owner_can_manage_member(
     action: ManageMemberAction,
 ) -> bool:
     if action == _MANAGE_MEMBER_ADD:
-        return target_role in {ROLE_ADMIN, ROLE_USER}
+        return target_role == ROLE_USER
     return existing_role in {ROLE_ADMIN, ROLE_USER}
 
 
