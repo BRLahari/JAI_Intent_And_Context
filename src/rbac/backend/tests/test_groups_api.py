@@ -15,7 +15,7 @@ from langflow.services.auth.service import AuthService
 from langflow.services.auth.utils import ACCESS_TOKEN_TYPE, create_token
 from langflow.services.database.models.api_key.crud import hash_api_key
 from langflow.services.database.models.api_key.model import ApiKey
-from langflow.services.database.models.flow.model import Flow
+from langflow.services.database.models.flow.model import AccessTypeEnum, Flow
 from langflow.services.database.models.flow_version.model import FlowVersion
 from langflow.services.database.models.folder.model import Folder
 from langflow.services.database.models.message.model import MessageTable
@@ -29,13 +29,16 @@ from sqlmodel import select
 from rbac.backend.api.deps import get_current_active_rbac_user
 from rbac.backend.api.groups import router as groups_router
 from rbac.backend.constants import (
+    DISTRIBUTION_STATUS_FAILED,
+    DISTRIBUTION_STATUS_SKIPPED,
     DISTRIBUTION_STATUS_SUCCESS,
     RECEIVED_WORKFLOWS_FOLDER_NAME,
     ROLE_ADMIN,
     ROLE_OWNER,
     ROLE_USER,
 )
-from rbac.backend.models import RbacAuditLog, UserGroupMembership
+from rbac.backend.crud import distributions as distribution_crud
+from rbac.backend.models import FlowDistributionTarget, RbacAuditLog, UserGroupMembership, WorkflowGroupAssignment
 from rbac.backend.services.audit import (
     ADMIN_VIEWED_WORKFLOW,
     ADMIN_VIEWED_WORKFLOW_HISTORY,
@@ -484,6 +487,59 @@ async def test_workflow_assignment_api_rules(
     await assert_status(super_outsider_assign, 201)
 
 
+async def test_role_user_member_cannot_distribute_group_workflow(
+    rbac_api_client: AsyncClient,
+    rbac_session: AsyncSession,
+) -> None:
+    owner = await create_user(rbac_session, "owner")
+    user = await create_user(rbac_session, "user")
+    group = await create_group(rbac_session, owner)
+    await add_membership(rbac_session, group, owner, ROLE_OWNER)
+    await add_membership(rbac_session, group, user, ROLE_USER)
+    source_flow = await create_flow(rbac_session, owner, name="Owner Shared Flow")
+    await assign_flow(rbac_session, group, source_flow, owner)
+
+    response = await rbac_api_client.post(
+        f"/groups/{entity_id(group)}/workflows/{entity_id(source_flow)}/distribute",
+        headers=auth_headers(user),
+        json={},
+    )
+
+    await assert_status(response, 403)
+
+
+async def test_role_admin_distributes_own_assigned_workflow_but_not_another_users_workflow(
+    rbac_api_client: AsyncClient,
+    rbac_session: AsyncSession,
+) -> None:
+    owner = await create_user(rbac_session, "owner")
+    admin = await create_user(rbac_session, "admin")
+    recipient = await create_user(rbac_session, "recipient")
+    group = await create_group(rbac_session, owner)
+    await add_membership(rbac_session, group, owner, ROLE_OWNER)
+    await add_membership(rbac_session, group, admin, ROLE_ADMIN)
+    await add_membership(rbac_session, group, recipient, ROLE_USER)
+    admin_flow = await create_flow(rbac_session, admin, name="Admin Flow")
+    owner_flow = await create_flow(rbac_session, owner, name="Owner Flow")
+    await assign_flow(rbac_session, group, admin_flow, admin)
+    await assign_flow(rbac_session, group, owner_flow, owner)
+
+    own_response = await rbac_api_client.post(
+        f"/groups/{entity_id(group)}/workflows/{entity_id(admin_flow)}/distribute",
+        headers=auth_headers(admin),
+        json={"target_user_ids": [str(entity_id(recipient))]},
+    )
+    other_response = await rbac_api_client.post(
+        f"/groups/{entity_id(group)}/workflows/{entity_id(owner_flow)}/distribute",
+        headers=auth_headers(admin),
+        json={"target_user_ids": [str(entity_id(recipient))]},
+    )
+
+    await assert_status(own_response, 200)
+    await assert_status(other_response, 403)
+    assert own_response.json()["targets"][0]["status"] == DISTRIBUTION_STATUS_SUCCESS
+
+
 async def test_group_workflow_read_api_assignment_sanitization_and_audit(
     rbac_api_client: AsyncClient,
     rbac_session: AsyncSession,
@@ -561,39 +617,98 @@ async def test_group_workflow_read_api_assignment_sanitization_and_audit(
 async def test_distribution_api_copy_received_workflows_and_history_metadata(
     rbac_api_client: AsyncClient,
     rbac_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     owner = await create_user(rbac_session, "owner")
     recipient = await create_user(rbac_session, "recipient")
+    failed_recipient = await create_user(rbac_session, "failed-recipient")
+    inactive_recipient = await create_user(rbac_session, "inactive-recipient", active=False)
+    outsider = await create_user(rbac_session, "outsider")
     group = await create_group(rbac_session, owner)
     await add_membership(rbac_session, group, owner, ROLE_OWNER)
     await add_membership(rbac_session, group, recipient, ROLE_USER)
+    await add_membership(rbac_session, group, failed_recipient, ROLE_USER)
+    await add_membership(rbac_session, group, inactive_recipient, ROLE_USER)
+    existing_folder = Folder(name=RECEIVED_WORKFLOWS_FOLDER_NAME, user_id=entity_id(recipient))
+    rbac_session.add(existing_folder)
+    await rbac_session.commit()
+    await rbac_session.refresh(existing_folder)
     source_flow = await create_flow(
         rbac_session,
         owner,
         name="Shared Flow",
         data={"nodes": [{"data": {"api_key": "secret", "safe": "visible"}}], "edges": []},
     )
+    source_flow.endpoint_name = "shared-flow-endpoint"
+    source_flow.access_type = AccessTypeEnum.PUBLIC
+    await rbac_session.commit()
     await assign_flow(rbac_session, group, source_flow, owner)
+    original_create_flow_copy = distribution_crud.create_flow_copy
+
+    async def fail_for_one_target(session: AsyncSession, flow: Flow) -> Flow:
+        if flow.user_id == entity_id(failed_recipient):
+            msg = "copy failed"
+            raise RuntimeError(msg)
+        return await original_create_flow_copy(session, flow)
+
+    monkeypatch.setattr(distribution_crud, "create_flow_copy", fail_for_one_target)
 
     response = await rbac_api_client.post(
         f"/groups/{entity_id(group)}/workflows/{entity_id(source_flow)}/distribute",
         headers=auth_headers(owner),
-        json={},
+        json={
+            "target_user_ids": [
+                str(entity_id(recipient)),
+                str(entity_id(failed_recipient)),
+                str(entity_id(inactive_recipient)),
+                str(entity_id(outsider)),
+            ]
+        },
     )
     await assert_status(response, 200)
     payload = response.json()
     assert payload["source_flow_id"] == str(entity_id(source_flow))
-    assert [target["target_user_id"] for target in payload["targets"]] == [str(entity_id(recipient))]
-    assert payload["targets"][0]["status"] == DISTRIBUTION_STATUS_SUCCESS
-    assert payload["targets"][0]["target_flow_id"] is not None
+    targets_by_user = {target["target_user_id"]: target for target in payload["targets"]}
+    assert targets_by_user[str(entity_id(recipient))]["status"] == DISTRIBUTION_STATUS_SUCCESS
+    assert targets_by_user[str(entity_id(failed_recipient))]["status"] == DISTRIBUTION_STATUS_FAILED
+    assert targets_by_user[str(entity_id(failed_recipient))]["target_flow_id"] is None
+    assert targets_by_user[str(entity_id(failed_recipient))]["error"] == "copy failed"
+    assert targets_by_user[str(entity_id(inactive_recipient))]["status"] == DISTRIBUTION_STATUS_SKIPPED
+    assert targets_by_user[str(entity_id(inactive_recipient))]["target_flow_id"] is None
+    assert targets_by_user[str(entity_id(outsider))]["status"] == DISTRIBUTION_STATUS_SKIPPED
+    assert targets_by_user[str(entity_id(outsider))]["target_flow_id"] is None
 
-    target_flow = await rbac_session.get(Flow, UUID(payload["targets"][0]["target_flow_id"]))
+    target_flow = await rbac_session.get(Flow, UUID(targets_by_user[str(entity_id(recipient))]["target_flow_id"]))
     assert target_flow is not None
     assert target_flow.user_id == entity_id(recipient)
-    assert target_flow.folder_id is not None
+    assert target_flow.folder_id == existing_folder.id
+    assert target_flow.access_type == AccessTypeEnum.PRIVATE
+    assert target_flow.endpoint_name is None
+    assert target_flow.data["nodes"][0]["data"] == {"api_key": None, "safe": "visible"}
+    assert target_flow.data["nodes"][0]["data"]["api_key"] != "******"
     target_folder = await rbac_session.get(Folder, target_flow.folder_id)
     assert target_folder is not None
     assert target_folder.name == RECEIVED_WORKFLOWS_FOLDER_NAME
+    assert target_folder.id == existing_folder.id
+
+    target_flow_assignment = (
+        await rbac_session.exec(
+            select(WorkflowGroupAssignment).where(
+                WorkflowGroupAssignment.flow_id == entity_id(target_flow),
+                WorkflowGroupAssignment.group_id == entity_id(group),
+                WorkflowGroupAssignment.is_active.is_(True),
+            )
+        )
+    ).first()
+    assert target_flow_assignment is None
+
+    persisted_targets = (await rbac_session.exec(select(FlowDistributionTarget))).all()
+    assert {str(target.target_user_id): target.status for target in persisted_targets} == {
+        str(entity_id(recipient)): DISTRIBUTION_STATUS_SUCCESS,
+        str(entity_id(failed_recipient)): DISTRIBUTION_STATUS_FAILED,
+        str(entity_id(inactive_recipient)): DISTRIBUTION_STATUS_SKIPPED,
+        str(entity_id(outsider)): DISTRIBUTION_STATUS_SKIPPED,
+    }
 
     history = await rbac_api_client.get(f"/groups/{entity_id(group)}/distributions", headers=auth_headers(owner))
     received = await rbac_api_client.get("/groups/received-workflows", headers=auth_headers(recipient))
@@ -602,11 +717,15 @@ async def test_distribution_api_copy_received_workflows_and_history_metadata(
     await assert_status(history, 200)
     await assert_status(received, 200)
     await assert_status(owner_received, 200)
-    assert history.json()[0]["targets"][0]["target_flow_id"] == str(entity_id(target_flow))
-    assert history.json()[0]["targets"][0]["target_username"] == recipient.username
+    history_targets_by_user = {target["target_user_id"]: target for target in history.json()[0]["targets"]}
+    assert history_targets_by_user[str(entity_id(recipient))]["target_flow_id"] == str(entity_id(target_flow))
+    assert history_targets_by_user[str(entity_id(recipient))]["target_username"] == recipient.username
+    assert history_targets_by_user[str(entity_id(failed_recipient))]["status"] == DISTRIBUTION_STATUS_FAILED
+    assert history_targets_by_user[str(entity_id(inactive_recipient))]["status"] == DISTRIBUTION_STATUS_SKIPPED
     assert received.json()[0]["target_flow_id"] == str(entity_id(target_flow))
     assert received.json()[0]["source_flow_id"] == str(entity_id(source_flow))
     assert received.json()[0]["group_name"] == group.name
+    assert received.json()[0]["status"] == DISTRIBUTION_STATUS_SUCCESS
     assert owner_received.json() == []
 
 

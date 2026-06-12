@@ -6,7 +6,8 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 import pytest
-from langflow.services.database.models.flow.model import Flow
+from langflow.services.database.models.flow.model import AccessTypeEnum, Flow
+from langflow.services.database.models.folder.model import Folder
 from sqlmodel import select
 
 if TYPE_CHECKING:
@@ -16,11 +17,12 @@ from rbac.backend.constants import (
     DISTRIBUTION_STATUS_FAILED,
     DISTRIBUTION_STATUS_SKIPPED,
     DISTRIBUTION_STATUS_SUCCESS,
+    RECEIVED_WORKFLOWS_FOLDER_NAME,
     ROLE_OWNER,
     ROLE_USER,
 )
 from rbac.backend.crud import distributions as distribution_crud
-from rbac.backend.models import FlowDistributionTarget
+from rbac.backend.models import FlowDistributionTarget, WorkflowGroupAssignment
 from rbac.backend.services.distribution import distribute_workflow
 from rbac.backend.services.workflow_assignments import assign_workflow_to_group
 from rbac.backend.tests.fixtures import add_membership, create_flow, create_group, create_user
@@ -34,17 +36,26 @@ async def test_distribution_records_partial_failure_and_received_workflow_marker
     owner = await create_user(rbac_session, "owner")
     success_target = await create_user(rbac_session, "success")
     failed_target = await create_user(rbac_session, "failed")
+    inactive_target = await create_user(rbac_session, "inactive", active=False)
     outsider = await create_user(rbac_session, "outsider")
     group = await create_group(rbac_session, owner)
     await add_membership(rbac_session, group, owner, ROLE_OWNER)
     await add_membership(rbac_session, group, success_target, ROLE_USER)
     await add_membership(rbac_session, group, failed_target, ROLE_USER)
+    await add_membership(rbac_session, group, inactive_target, ROLE_USER)
+    existing_folder = Folder(name=RECEIVED_WORKFLOWS_FOLDER_NAME, user_id=success_target.id)
+    rbac_session.add(existing_folder)
+    await rbac_session.commit()
+    await rbac_session.refresh(existing_folder)
     source_flow = await create_flow(
         rbac_session,
         owner,
         name="Shared Flow",
         data={"nodes": [{"data": {"api_key": "secret", "safe": "visible"}}], "edges": []},
     )
+    source_flow.endpoint_name = "shared-flow-endpoint"
+    source_flow.access_type = AccessTypeEnum.PUBLIC
+    await rbac_session.commit()
     await assign_workflow_to_group(rbac_session, owner, group_id=group.id, flow_id=source_flow.id)
     original_create_flow_copy = distribution_crud.create_flow_copy
 
@@ -61,7 +72,7 @@ async def test_distribution_records_partial_failure_and_received_workflow_marker
         owner,
         group_id=group.id,
         flow_id=source_flow.id,
-        target_user_ids=[success_target.id, failed_target.id, outsider.id],
+        target_user_ids=[success_target.id, failed_target.id, inactive_target.id, outsider.id],
     )
     await rbac_session.commit()
 
@@ -69,18 +80,63 @@ async def test_distribution_records_partial_failure_and_received_workflow_marker
     assert statuses_by_user == {
         success_target.id: DISTRIBUTION_STATUS_SUCCESS,
         failed_target.id: DISTRIBUTION_STATUS_FAILED,
+        inactive_target.id: DISTRIBUTION_STATUS_SKIPPED,
         outsider.id: DISTRIBUTION_STATUS_SKIPPED,
     }
     success_marker = next(target for target in result.targets if target.target_user_id == success_target.id)
     failed_marker = next(target for target in result.targets if target.target_user_id == failed_target.id)
+    inactive_marker = next(target for target in result.targets if target.target_user_id == inactive_target.id)
+    outsider_marker = next(target for target in result.targets if target.target_user_id == outsider.id)
     assert success_marker.target_flow_id is not None
     assert failed_marker.target_flow_id is None
     assert failed_marker.error == "copy failed"
+    assert inactive_marker.target_flow_id is None
+    assert inactive_marker.error == "Target user is not an active group member."
+    assert outsider_marker.target_flow_id is None
+    assert outsider_marker.error == "Target user is not an active group member."
 
     copied_flow = (await rbac_session.exec(select(Flow).where(Flow.id == success_marker.target_flow_id))).one()
     assert copied_flow.user_id == success_target.id
-    assert copied_flow.folder_id is not None
+    assert copied_flow.folder_id == existing_folder.id
+    assert copied_flow.access_type == AccessTypeEnum.PRIVATE
+    assert copied_flow.endpoint_name is None
     assert copied_flow.data["nodes"][0]["data"] == {"api_key": None, "safe": "visible"}
+    assert copied_flow.data["nodes"][0]["data"]["api_key"] != "******"
+
+    target_flow_assignment = (
+        await rbac_session.exec(
+            select(WorkflowGroupAssignment).where(
+                WorkflowGroupAssignment.flow_id == success_marker.target_flow_id,
+                WorkflowGroupAssignment.group_id == group.id,
+                WorkflowGroupAssignment.is_active.is_(True),
+            )
+        )
+    ).first()
+    assert target_flow_assignment is None
 
     persisted_markers = (await rbac_session.exec(select(FlowDistributionTarget))).all()
     assert {marker.id for marker in persisted_markers} == {marker.id for marker in result.targets}
+
+
+@pytest.mark.asyncio
+async def test_get_or_create_received_workflows_folder_recreates_missing_folder(
+    rbac_session: AsyncSession,
+) -> None:
+    recipient = await create_user(rbac_session, "recipient")
+    deleted_folder = Folder(name=RECEIVED_WORKFLOWS_FOLDER_NAME, user_id=recipient.id)
+    rbac_session.add(deleted_folder)
+    await rbac_session.commit()
+    deleted_folder_id = deleted_folder.id
+
+    await rbac_session.delete(deleted_folder)
+    await rbac_session.commit()
+
+    recreated_folder = await distribution_crud.get_or_create_received_workflows_folder(
+        rbac_session,
+        user_id=recipient.id,
+    )
+    await rbac_session.commit()
+
+    assert recreated_folder.name == RECEIVED_WORKFLOWS_FOLDER_NAME
+    assert recreated_folder.user_id == recipient.id
+    assert recreated_folder.id != deleted_folder_id
