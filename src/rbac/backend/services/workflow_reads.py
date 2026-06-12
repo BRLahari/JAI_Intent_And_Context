@@ -171,6 +171,9 @@ async def _require_group_workflow_read(
     if group is None:
         msg = f"Group not found: {group_id}"
         raise LookupError(msg)
+    if not group.is_enabled:
+        msg = "Disabled groups cannot be used to read workflows."
+        raise PermissionError(msg)
     if not await can_view_group_page(session, actor_user, group_id):
         msg = "Actor is not allowed to view this group."
         raise PermissionError(msg)
