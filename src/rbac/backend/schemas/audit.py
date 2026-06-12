@@ -79,7 +79,7 @@ class AuditListRequest(_RbacSchema):
     action: str | None = None
     object_type: str | None = None
     object_id: UUID | None = None
-    limit: int = Field(default=100, ge=1, le=500)
+    limit: int = Field(default=50, ge=1, le=500)
     offset: int = Field(default=0, ge=0)
 
     @field_validator("action")
@@ -125,8 +125,8 @@ class AuditListResponse(_RbacSchema):
     """Response envelope for RBAC audit list results."""
 
     items: list[AuditLogResponse]
-    total: int | None = Field(default=None, ge=0)
-    limit: int = Field(default=100, ge=1)
+    total: int = Field(ge=0)
+    limit: int = Field(default=50, ge=1)
     offset: int = Field(default=0, ge=0)
 
 

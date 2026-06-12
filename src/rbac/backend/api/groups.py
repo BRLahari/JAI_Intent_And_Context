@@ -10,17 +10,17 @@ from langflow.services.database.models.flow.model import Flow
 from langflow.services.database.models.user.model import User
 from lfx.services.deps import injectable_session_scope
 from pydantic import ConfigDict, field_validator
-from sqlmodel import SQLModel, col, func, select
+from sqlmodel import SQLModel, col, select
 
 from rbac.backend.api.deps import get_current_active_rbac_user
 from rbac.backend.constants import ROLE_ADMIN, ROLE_OWNER
+from rbac.backend.crud import audit as audit_crud
 from rbac.backend.crud import distributions as distribution_crud
 from rbac.backend.crud import memberships as membership_crud
 from rbac.backend.crud import permissions as permission_crud
 from rbac.backend.models import (
     FlowDistribution,
     FlowDistributionTarget,
-    RbacAuditLog,
     Role,
     UserGroup,
     UserGroupMembership,
@@ -69,12 +69,15 @@ from rbac.backend.services.audit import (
     PERMISSION_REVOKED,
     create_audit_log,
 )
-from rbac.backend.services.authorization import can_view_group_page, is_superuser
+from rbac.backend.services.authorization import can_view_group_page, has_group_role, is_superuser
 from rbac.backend.services.distribution import distribute_workflow
+from rbac.backend.services.sanitizer import sanitize_for_cross_user_read
 
 if TYPE_CHECKING:
     from langflow.services.database.models.user.model import UserRead
     from sqlmodel.ext.asyncio.session import AsyncSession
+
+    from rbac.backend.models import RbacAuditLog
 
 router = APIRouter(prefix="/groups", tags=["Groups"])
 
@@ -159,23 +162,16 @@ async def list_rbac_audit(
     current_user: CurrentRbacUser,
     session: DbSession,
     actor_user_id: Annotated[UUID | None, Query()] = None,
-    target_user_id: Annotated[UUID | None, Query()] = None,
     action: Annotated[str | None, Query()] = None,
-    object_type: Annotated[str | None, Query()] = None,
-    object_id: Annotated[UUID | None, Query()] = None,
-    limit: Annotated[int, Query(ge=1, le=500)] = 100,
+    limit: Annotated[int, Query(ge=1, le=500)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> AuditListResponse:
-    """List RBAC audit events. Global audit listing is superuser-only."""
-    _require_superuser(current_user, "Only superusers can view global RBAC audit logs.")
+    """List RBAC audit events visible to the current RBAC session user."""
     return await _list_audit_logs(
         session,
         actor_user_id=actor_user_id,
-        target_user_id=target_user_id,
         action=action,
-        object_type=object_type,
-        object_id=object_id,
-        group_id=None,
+        group_id=await _audit_scope_group_ids(session, current_user),
         limit=limit,
         offset=offset,
     )
@@ -719,22 +715,16 @@ async def list_group_audit(
     current_user: CurrentRbacUser,
     session: DbSession,
     actor_user_id: Annotated[UUID | None, Query()] = None,
-    target_user_id: Annotated[UUID | None, Query()] = None,
     action: Annotated[str | None, Query()] = None,
-    object_type: Annotated[str | None, Query()] = None,
-    object_id: Annotated[UUID | None, Query()] = None,
-    limit: Annotated[int, Query(ge=1, le=500)] = 100,
+    limit: Annotated[int, Query(ge=1, le=500)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> AuditListResponse:
     """List paginated audit events for one group."""
-    await _require_group_page_access(session, current_user, group_id)
+    await _require_group_audit_access(session, current_user, group_id)
     return await _list_audit_logs(
         session,
         actor_user_id=actor_user_id,
-        target_user_id=target_user_id,
         action=action,
-        object_type=object_type,
-        object_id=object_id,
         group_id=group_id,
         limit=limit,
         offset=offset,
@@ -780,6 +770,43 @@ async def _require_group_page_access(session: AsyncSession, current_user: User |
         raise _http_error(status.HTTP_404_NOT_FOUND, exc) from exc
     if not await can_view_group_page(session, current_user, group_id):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Actor is not allowed to view this group.")
+
+
+async def _require_group_audit_access(session: AsyncSession, current_user: User | UserRead, group_id: UUID) -> None:
+    try:
+        group = await _require_group(session, group_id)
+    except LookupError as exc:
+        raise _http_error(status.HTTP_404_NOT_FOUND, exc) from exc
+    if is_superuser(current_user):
+        return
+    if group.is_enabled and await has_group_role(session, current_user.id, group_id, {ROLE_OWNER, ROLE_ADMIN}):
+        return
+    raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Actor is not allowed to view group audit logs.")
+
+
+async def _audit_scope_group_ids(session: AsyncSession, current_user: User | UserRead) -> set[UUID] | None:
+    if is_superuser(current_user):
+        return None
+
+    statement = (
+        select(UserGroupMembership.group_id)
+        .join(UserGroup, UserGroupMembership.group_id == UserGroup.id)
+        .join(Role, UserGroupMembership.role_id == Role.id)
+        .where(
+            UserGroupMembership.user_id == current_user.id,
+            UserGroupMembership.is_active.is_(True),
+            UserGroup.is_enabled.is_(True),
+            Role.is_active.is_(True),
+            col(Role.name).in_({ROLE_OWNER, ROLE_ADMIN}),
+        )
+    )
+    group_ids = set((await session.exec(statement)).all())
+    if not group_ids:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Actor is not allowed to view RBAC audit logs.",
+        )
+    return group_ids
 
 
 def _require_superuser(current_user: User | UserRead, detail: str) -> None:
@@ -943,37 +970,26 @@ async def _distribution_response(
 async def _list_audit_logs(
     session: AsyncSession,
     *,
-    group_id: UUID | None,
+    group_id: audit_crud.GroupAuditFilter,
     actor_user_id: UUID | None,
-    target_user_id: UUID | None,
     action: str | None,
-    object_type: str | None,
-    object_id: UUID | None,
     limit: int,
     offset: int,
 ) -> AuditListResponse:
-    conditions = []
-    if group_id is not None:
-        conditions.append(RbacAuditLog.group_id == group_id)
-    if actor_user_id is not None:
-        conditions.append(RbacAuditLog.actor_user_id == actor_user_id)
-    if target_user_id is not None:
-        conditions.append(RbacAuditLog.target_user_id == target_user_id)
-    if action is not None:
-        conditions.append(RbacAuditLog.action == action)
-    if object_type is not None:
-        conditions.append(RbacAuditLog.object_type == object_type)
-    if object_id is not None:
-        conditions.append(RbacAuditLog.object_id == object_id)
-
-    count_statement = select(func.count(RbacAuditLog.id))
-    statement = select(RbacAuditLog).order_by(col(RbacAuditLog.created_at).desc()).offset(offset).limit(limit)
-    for condition in conditions:
-        count_statement = count_statement.where(condition)
-        statement = statement.where(condition)
-
-    total = int((await session.exec(count_statement)).one())
-    audit_logs = (await session.exec(statement)).all()
+    total = await audit_crud.count_audit_logs(
+        session,
+        group_id=group_id,
+        actor_user_id=actor_user_id,
+        action=action,
+    )
+    audit_logs = await audit_crud.list_audit_logs(
+        session,
+        group_id=group_id,
+        actor_user_id=actor_user_id,
+        action=action,
+        limit=limit,
+        offset=offset,
+    )
     items = [await _audit_log_response(session, audit_log) for audit_log in audit_logs]
     return AuditListResponse(items=items, total=total, limit=limit, offset=offset)
 
@@ -983,6 +999,7 @@ async def _audit_log_response(session: AsyncSession, audit_log: RbacAuditLog) ->
     target = await session.get(User, audit_log.target_user_id) if audit_log.target_user_id is not None else None
     group = await session.get(UserGroup, audit_log.group_id) if audit_log.group_id is not None else None
     data = audit_log.model_dump(by_alias=True)
+    data["metadata"] = sanitize_for_cross_user_read(audit_log.metadata_) if audit_log.metadata_ is not None else None
     data.update(
         {
             "actor_username": actor.username if actor is not None else None,
