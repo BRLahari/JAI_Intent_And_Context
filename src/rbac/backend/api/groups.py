@@ -18,10 +18,19 @@ from pydantic import ConfigDict, field_validator
 from sqlmodel import SQLModel, col, func, select
 
 from rbac.backend.api.deps import get_current_active_rbac_user
+from rbac.backend.constants import ROLE_ADMIN, ROLE_OWNER
 from rbac.backend.crud import distributions as distribution_crud
 from rbac.backend.crud import memberships as membership_crud
 from rbac.backend.crud import permissions as permission_crud
-from rbac.backend.models import FlowDistribution, FlowDistributionTarget, RbacAuditLog, UserGroup, UserGroupPermission
+from rbac.backend.models import (
+    FlowDistribution,
+    FlowDistributionTarget,
+    RbacAuditLog,
+    Role,
+    UserGroup,
+    UserGroupMembership,
+    UserGroupPermission,
+)
 from rbac.backend.schemas.audit import AuditListResponse, AuditLogResponse
 from rbac.backend.schemas.distribution import (
     DistributionCreateRequest,
@@ -39,6 +48,7 @@ from rbac.backend.schemas.groups import (
     GroupResponse,
     GroupUpdateRequest,
     GroupUpdateResponse,
+    GroupUserSearchResponse,
 )
 from rbac.backend.schemas.memberships import (
     MembershipCreateRequest,
@@ -221,6 +231,31 @@ async def create_group(
         await session.rollback()
         raise _http_error(status.HTTP_400_BAD_REQUEST, exc) from exc
     return GroupCreateResponse.model_validate(detail.group)
+
+
+@router.get("/users/search", response_model=list[GroupUserSearchResponse])
+async def search_group_users(
+    current_user: CurrentRbacUser,
+    session: DbSession,
+    username: Annotated[str, Query(min_length=1, max_length=255)],
+    limit: Annotated[int, Query(ge=1, le=100)] = 20,
+) -> list[GroupUserSearchResponse]:
+    """Search users by username for authorized group managers."""
+    await _require_group_user_search_access(session, current_user)
+
+    search_term = username.strip()
+    if not search_term:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Username search must not be empty.")
+
+    username_filter = f"%{search_term}%"
+    statement = (
+        select(User)
+        .where(User.username.ilike(username_filter))  # type: ignore[attr-defined]
+        .order_by(col(User.username))
+        .limit(limit)
+    )
+    users = (await session.exec(statement)).all()
+    return [GroupUserSearchResponse.model_validate(user) for user in users]
 
 
 @router.get("/{group_id}", response_model=GroupDetailResponse)
@@ -702,6 +737,30 @@ async def list_group_audit(
         limit=limit,
         offset=offset,
     )
+
+
+async def _require_group_user_search_access(session: AsyncSession, current_user: User | UserRead) -> None:
+    """Require superuser or active OWNER/ADMIN membership in at least one enabled group."""
+    if is_superuser(current_user):
+        return
+
+    statement = (
+        select(UserGroupMembership.id)
+        .join(UserGroup, UserGroupMembership.group_id == UserGroup.id)
+        .join(Role, UserGroupMembership.role_id == Role.id)
+        .where(
+            UserGroupMembership.user_id == current_user.id,
+            UserGroupMembership.is_active.is_(True),
+            UserGroup.is_enabled.is_(True),
+            Role.is_active.is_(True),
+            col(Role.name).in_({ROLE_OWNER, ROLE_ADMIN}),
+        )
+    )
+    if (await session.exec(statement)).first() is None:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only superusers or active group owners/admins can search users.",
+        )
 
 
 async def _require_group(session: AsyncSession, group_id: UUID) -> UserGroup:
