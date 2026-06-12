@@ -1,14 +1,7 @@
-import { FaDiscord, FaGithub } from "react-icons/fa";
 import { useTranslation } from "react-i18next";
-import { ForwardedIconComponent } from "@/components/common/genericIconComponent";
-import {
-  DATASTAX_DOCS_URL,
-  DISCORD_URL,
-  DOCS_URL,
-  GITHUB_URL,
-  TWITTER_URL,
-} from "@/constants/constants";
+import { DATASTAX_DOCS_URL, DOCS_URL } from "@/constants/constants";
 import { useLogout } from "@/controllers/API/queries/auth";
+import { useCanAccessGroupPage } from "@/controllers/API/queries/rbac";
 import { CustomProfileIcon } from "@/customization/components/custom-profile-icon";
 import { ENABLE_DATASTAX_LANGFLOW } from "@/customization/feature-flags";
 import { useCustomNavigate } from "@/customization/hooks/use-custom-navigate";
@@ -30,6 +23,8 @@ export const AccountMenu = () => {
   const latestVersion = useDarkStore((state) => state.latestVersion);
   const navigate = useCustomNavigate();
   const { mutate: mutationLogout } = useLogout();
+  const { data: canAccessGroupPage } = useCanAccessGroupPage();
+  const canShowGroupPage = Boolean(canAccessGroupPage);
 
   const { isAdmin, autoLogin } = useAuthStore((state) => ({
     isAdmin: state.isAdmin,
@@ -117,6 +112,22 @@ export const AccountMenu = () => {
                 </HeaderMenuItemButton>
               </div>
             )}
+
+            {canShowGroupPage && (
+              <HeaderMenuItemButton
+                onClick={() => {
+                  navigate("/groups");
+                }}
+              >
+                <span
+                  data-testid="menu_group_page_button"
+                  id="menu_group_page_button"
+                >
+                  {t("account.groupPage")}
+                </span>
+              </HeaderMenuItemButton>
+            )}
+
             <HeaderMenuItemLink
               newPage
               href={ENABLE_DATASTAX_LANGFLOW ? DATASTAX_DOCS_URL : DOCS_URL}
