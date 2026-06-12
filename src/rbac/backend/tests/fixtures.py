@@ -15,8 +15,8 @@ from sqlalchemy.pool import StaticPool
 from sqlmodel import SQLModel, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
-from rbac.backend.constants import ROLE_ADMIN, ROLE_OWNER, ROLE_USER
 from rbac.backend.models import Role, UserGroup, UserGroupMembership, WorkflowGroupAssignment
+from rbac.backend.services.roles import ensure_system_roles
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator
@@ -50,8 +50,7 @@ async def rbac_session() -> AsyncGenerator[AsyncSession, None]:
 
 
 async def seed_roles(session: AsyncSession) -> None:
-    for role_name in (ROLE_OWNER, ROLE_ADMIN, ROLE_USER):
-        session.add(Role(name=role_name))
+    await ensure_system_roles(session)
     await session.commit()
 
 
