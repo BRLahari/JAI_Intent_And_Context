@@ -1,0 +1,561 @@
+# ruff: noqa: S101
+"""RBAC group API contract tests."""
+
+from __future__ import annotations
+
+from datetime import timedelta
+from typing import TYPE_CHECKING
+from uuid import UUID
+
+import pytest
+from fastapi import FastAPI
+from httpx import ASGITransport, AsyncClient
+from langflow.services.auth.service import AuthService
+from langflow.services.auth.utils import ACCESS_TOKEN_TYPE, create_token
+from langflow.services.database.models.flow.model import Flow
+from langflow.services.database.models.flow_version.model import FlowVersion
+from langflow.services.database.models.folder.model import Folder
+from langflow.services.database.models.message.model import MessageTable
+from langflow.services.database.models.transactions.model import TransactionTable
+from lfx.services.deps import injectable_session_scope
+from lfx.services.manager import get_service_manager
+from lfx.services.schema import ServiceType
+from sqlalchemy import inspect as sqlalchemy_inspect
+from sqlmodel import select
+
+from rbac.backend.api.groups import router as groups_router
+from rbac.backend.constants import (
+    DISTRIBUTION_STATUS_SUCCESS,
+    RECEIVED_WORKFLOWS_FOLDER_NAME,
+    ROLE_ADMIN,
+    ROLE_OWNER,
+    ROLE_USER,
+)
+from rbac.backend.models import RbacAuditLog, UserGroupMembership
+from rbac.backend.services.audit import (
+    ADMIN_VIEWED_WORKFLOW,
+    ADMIN_VIEWED_WORKFLOW_HISTORY,
+    ADMIN_VIEWED_WORKFLOW_LOGS,
+    ADMIN_VIEWED_WORKFLOW_MESSAGES,
+    PERMISSION_GRANTED,
+    PERMISSION_REVOKED,
+)
+from rbac.backend.services.distribution import distribute_workflow
+from rbac.backend.tests.fixtures import add_membership, assign_flow, create_flow, create_group, create_user
+
+if TYPE_CHECKING:
+    from collections.abc import AsyncGenerator
+
+    from langflow.services.database.models.user.model import User
+    from sqlmodel.ext.asyncio.session import AsyncSession
+
+pytestmark = pytest.mark.asyncio
+
+
+@pytest.fixture(autouse=True)
+def _auth_service() -> AsyncGenerator[None, None]:
+    """Install the auth service needed by JWT token creation/verification."""
+    service_manager = get_service_manager()
+    original_factories = service_manager.factories.copy()
+    original_services = service_manager.services.copy()
+    original_service_classes = service_manager.service_classes.copy()
+    original_factory_registered = service_manager.factory_registered
+    original_plugins_discovered = service_manager._plugins_discovered  # noqa: SLF001
+
+    service_manager.factories.clear()
+    service_manager.services.clear()
+    service_manager.service_classes.clear()
+    service_manager.factory_registered = False
+    service_manager._plugins_discovered = True  # noqa: SLF001
+    service_manager.register_service_class(ServiceType.AUTH_SERVICE, AuthService)
+
+    yield
+
+    service_manager.factories = original_factories
+    service_manager.services = original_services
+    service_manager.service_classes = original_service_classes
+    service_manager.factory_registered = original_factory_registered
+    service_manager._plugins_discovered = original_plugins_discovered  # noqa: SLF001
+
+
+@pytest.fixture
+async def rbac_api_client(rbac_session: AsyncSession) -> AsyncGenerator[AsyncClient, None]:
+    """Expose the RBAC group router against the isolated RBAC session."""
+    app = FastAPI()
+
+    async def get_test_session() -> AsyncGenerator[AsyncSession, None]:
+        yield rbac_session
+
+    app.include_router(groups_router)
+    app.dependency_overrides[injectable_session_scope] = get_test_session
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://testserver") as client:
+        yield client
+    app.dependency_overrides.clear()
+
+
+def entity_id(model: object) -> UUID:
+    return sqlalchemy_inspect(model).identity[0]
+
+
+def auth_headers(user: User) -> dict[str, str]:
+    user_id = entity_id(user)
+    token = create_token(
+        {"sub": str(user_id), "type": ACCESS_TOKEN_TYPE},
+        expires_delta=timedelta(minutes=5),
+    )
+    return {"Authorization": f"Bearer {token}"}
+
+
+def role_name(membership_payload: dict) -> str:
+    role = membership_payload["role"]
+    return role["name"] if isinstance(role, dict) else role
+
+
+async def assert_status(response, expected_status: int) -> None:
+    assert response.status_code == expected_status, response.text
+
+
+async def create_api_group(client: AsyncClient, superuser: User, owner: User, name: str = "api-group") -> UUID:
+    response = await client.post(
+        "/groups",
+        headers=auth_headers(superuser),
+        json={"name": name, "owner_user_ids": [str(entity_id(owner))]},
+    )
+    await assert_status(response, 201)
+    return UUID(response.json()["id"])
+
+
+async def test_session_only_rejects_api_key_header_and_query_but_allows_session_token(
+    rbac_api_client: AsyncClient,
+    rbac_session: AsyncSession,
+) -> None:
+    superuser = await create_user(rbac_session, "super", superuser=True)
+    owner = await create_user(rbac_session, "owner")
+    await create_api_group(rbac_api_client, superuser, owner)
+    headers = auth_headers(superuser)
+
+    header_response = await rbac_api_client.get("/groups", headers={**headers, "x-api-key": "api-key-value"})
+    query_response = await rbac_api_client.get("/groups", headers=headers, params={"x-api-key": "api-key-value"})
+    session_response = await rbac_api_client.get("/groups", headers=headers)
+
+    await assert_status(header_response, 403)
+    await assert_status(query_response, 403)
+    await assert_status(session_response, 200)
+    assert len(session_response.json()) == 1
+
+
+async def test_group_crud_superuser_and_manager_visibility(
+    rbac_api_client: AsyncClient,
+    rbac_session: AsyncSession,
+) -> None:
+    superuser = await create_user(rbac_session, "super", superuser=True)
+    owner = await create_user(rbac_session, "owner")
+    admin = await create_user(rbac_session, "admin")
+    outsider_owner = await create_user(rbac_session, "outsider-owner")
+    group_id = await create_api_group(rbac_api_client, superuser, owner, name="managed-by-owner")
+    other_group_id = await create_api_group(rbac_api_client, superuser, outsider_owner, name="not-managed")
+
+    response = await rbac_api_client.post(
+        f"/groups/{group_id}/members",
+        headers=auth_headers(superuser),
+        json={"user_id": str(entity_id(admin)), "role": ROLE_ADMIN},
+    )
+    await assert_status(response, 201)
+
+    super_list = await rbac_api_client.get("/groups", headers=auth_headers(superuser))
+    owner_list = await rbac_api_client.get("/groups", headers=auth_headers(owner))
+    admin_list = await rbac_api_client.get("/groups", headers=auth_headers(admin))
+    owner_detail = await rbac_api_client.get(f"/groups/{group_id}", headers=auth_headers(owner))
+    admin_detail = await rbac_api_client.get(f"/groups/{group_id}", headers=auth_headers(admin))
+    owner_other_detail = await rbac_api_client.get(f"/groups/{other_group_id}", headers=auth_headers(owner))
+
+    await assert_status(super_list, 200)
+    await assert_status(owner_list, 200)
+    await assert_status(admin_list, 200)
+    await assert_status(owner_detail, 200)
+    await assert_status(admin_detail, 200)
+    await assert_status(owner_other_detail, 403)
+    assert {item["id"] for item in super_list.json()} == {str(group_id), str(other_group_id)}
+    assert [item["id"] for item in owner_list.json()] == [str(group_id)]
+    assert [item["id"] for item in admin_list.json()] == [str(group_id)]
+
+    denied_create = await rbac_api_client.post(
+        "/groups",
+        headers=auth_headers(owner),
+        json={"name": "owner-create-denied", "owner_user_ids": [str(entity_id(owner))]},
+    )
+    patch_response = await rbac_api_client.patch(
+        f"/groups/{group_id}", headers=auth_headers(superuser), json={"description": "updated"}
+    )
+    denied_patch = await rbac_api_client.patch(
+        f"/groups/{group_id}", headers=auth_headers(admin), json={"description": "denied"}
+    )
+    denied_delete = await rbac_api_client.delete(f"/groups/{group_id}", headers=auth_headers(owner))
+    delete_response = await rbac_api_client.delete(f"/groups/{group_id}", headers=auth_headers(superuser))
+
+    await assert_status(denied_create, 403)
+    await assert_status(patch_response, 200)
+    await assert_status(denied_patch, 403)
+    await assert_status(denied_delete, 403)
+    await assert_status(delete_response, 204)
+
+
+async def test_member_crud_boundaries_duplicate_and_owner_protection(
+    rbac_api_client: AsyncClient,
+    rbac_session: AsyncSession,
+) -> None:
+    owner = await create_user(rbac_session, "owner")
+    other_owner = await create_user(rbac_session, "other-owner")
+    admin = await create_user(rbac_session, "admin")
+    user = await create_user(rbac_session, "user")
+    added_by_owner = await create_user(rbac_session, "owner-added-user")
+    added_by_admin = await create_user(rbac_session, "admin-added-user")
+    group = await create_group(rbac_session, owner)
+    await add_membership(rbac_session, group, owner, ROLE_OWNER)
+    await add_membership(rbac_session, group, other_owner, ROLE_OWNER)
+    await add_membership(rbac_session, group, admin, ROLE_ADMIN)
+    await add_membership(rbac_session, group, user, ROLE_USER)
+    admin_target = await create_user(rbac_session, "admin-target")
+
+    owner_add_user = await rbac_api_client.post(
+        f"/groups/{entity_id(group)}/members",
+        headers=auth_headers(owner),
+        json={"user_id": str(entity_id(added_by_owner)), "role": ROLE_USER},
+    )
+    duplicate = await rbac_api_client.post(
+        f"/groups/{entity_id(group)}/members",
+        headers=auth_headers(owner),
+        json={"user_id": str(entity_id(added_by_owner)), "role": ROLE_USER},
+    )
+    promote = await rbac_api_client.patch(
+        f"/groups/{entity_id(group)}/members/{entity_id(added_by_owner)}/role",
+        headers=auth_headers(owner),
+        json={"role": ROLE_ADMIN},
+    )
+    demote = await rbac_api_client.patch(
+        f"/groups/{entity_id(group)}/members/{entity_id(added_by_owner)}/role",
+        headers=auth_headers(owner),
+        json={"role": ROLE_USER},
+    )
+    admin_add_user = await rbac_api_client.post(
+        f"/groups/{entity_id(group)}/members",
+        headers=auth_headers(admin),
+        json={"user_id": str(entity_id(added_by_admin)), "role": ROLE_USER},
+    )
+    admin_promote_denied = await rbac_api_client.patch(
+        f"/groups/{entity_id(group)}/members/{entity_id(added_by_admin)}/role",
+        headers=auth_headers(admin),
+        json={"role": ROLE_ADMIN},
+    )
+    admin_remove_user = await rbac_api_client.delete(
+        f"/groups/{entity_id(group)}/members/{entity_id(added_by_admin)}", headers=auth_headers(admin)
+    )
+    admin_add_admin_denied = await rbac_api_client.post(
+        f"/groups/{entity_id(group)}/members",
+        headers=auth_headers(admin),
+        json={"user_id": str(entity_id(admin_target)), "role": ROLE_ADMIN},
+    )
+    owner_remove_owner_denied = await rbac_api_client.delete(
+        f"/groups/{entity_id(group)}/members/{entity_id(other_owner)}", headers=auth_headers(owner)
+    )
+    owner_downgrade_owner_denied = await rbac_api_client.patch(
+        f"/groups/{entity_id(group)}/members/{entity_id(other_owner)}/role",
+        headers=auth_headers(owner),
+        json={"role": ROLE_ADMIN},
+    )
+
+    await assert_status(owner_add_user, 201)
+    await assert_status(duplicate, 400)
+    await assert_status(promote, 200)
+    await assert_status(demote, 200)
+    await assert_status(admin_add_user, 201)
+    await assert_status(admin_promote_denied, 403)
+    await assert_status(admin_remove_user, 204)
+    await assert_status(admin_add_admin_denied, 403)
+    await assert_status(owner_remove_owner_denied, 403)
+    await assert_status(owner_downgrade_owner_denied, 403)
+    assert role_name(promote.json()) == ROLE_ADMIN
+    assert role_name(demote.json()) == ROLE_USER
+
+    last_owner = await create_user(rbac_session, "last-owner")
+    last_owner_group = await create_group(rbac_session, last_owner, name="last-owner-group")
+    await add_membership(rbac_session, last_owner_group, last_owner, ROLE_OWNER)
+    remove_last_owner = await rbac_api_client.delete(
+        f"/groups/{entity_id(last_owner_group)}/members/{entity_id(last_owner)}", headers=auth_headers(last_owner)
+    )
+    downgrade_last_owner = await rbac_api_client.patch(
+        f"/groups/{entity_id(last_owner_group)}/members/{entity_id(last_owner)}/role",
+        headers=auth_headers(last_owner),
+        json={"role": ROLE_ADMIN},
+    )
+
+    await assert_status(remove_last_owner, 403)
+    await assert_status(downgrade_last_owner, 403)
+
+
+async def test_permissions_get_matrix_put_superuser_only_and_audit(
+    rbac_api_client: AsyncClient,
+    rbac_session: AsyncSession,
+) -> None:
+    superuser = await create_user(rbac_session, "super", superuser=True)
+    owner = await create_user(rbac_session, "owner")
+    admin = await create_user(rbac_session, "admin")
+    group_id = await create_api_group(rbac_api_client, superuser, owner, name="permission-group")
+    add_admin = await rbac_api_client.post(
+        f"/groups/{group_id}/members",
+        headers=auth_headers(superuser),
+        json={"user_id": str(entity_id(admin)), "role": ROLE_ADMIN},
+    )
+    await assert_status(add_admin, 201)
+
+    for actor in (superuser, owner, admin):
+        response = await rbac_api_client.get(f"/groups/{group_id}/permissions", headers=auth_headers(actor))
+        await assert_status(response, 200)
+        assert response.json()
+
+    denied = await rbac_api_client.put(
+        f"/groups/{group_id}/permissions",
+        headers=auth_headers(owner),
+        json={"permissions": [{"object_type": "Workflow", "action": "Read", "is_enabled": True}]},
+    )
+    updated = await rbac_api_client.put(
+        f"/groups/{group_id}/permissions",
+        headers=auth_headers(superuser),
+        json={
+            "permissions": [
+                {"object_type": "Workflow", "action": "Read", "is_enabled": True},
+                {"object_type": "Dataset", "action": "Read", "is_enabled": True},
+                {"object_type": "Workflow", "action": "Delete", "is_enabled": False},
+            ]
+        },
+    )
+
+    await assert_status(denied, 403)
+    await assert_status(updated, 200)
+    permissions = {(item["object_type"], item["action"]): item["is_enabled"] for item in updated.json()}
+    assert permissions[("Workflow", "Read")] is True
+    assert permissions[("Workflow", "Delete")] is False
+    audit_actions = (await rbac_session.exec(select(RbacAuditLog.action))).all()
+    assert PERMISSION_GRANTED in audit_actions
+    assert PERMISSION_REVOKED in audit_actions
+
+
+async def test_workflow_assignment_api_rules(
+    rbac_api_client: AsyncClient,
+    rbac_session: AsyncSession,
+) -> None:
+    superuser = await create_user(rbac_session, "super", superuser=True)
+    owner = await create_user(rbac_session, "owner")
+    admin = await create_user(rbac_session, "admin")
+    user = await create_user(rbac_session, "user")
+    outsider = await create_user(rbac_session, "outsider")
+    group = await create_group(rbac_session, owner)
+    await add_membership(rbac_session, group, owner, ROLE_OWNER)
+    await add_membership(rbac_session, group, admin, ROLE_ADMIN)
+    await add_membership(rbac_session, group, user, ROLE_USER)
+    owner_flow = await create_flow(rbac_session, owner, name="Owner Flow")
+    admin_flow = await create_flow(rbac_session, admin, name="Admin Flow")
+    outsider_flow = await create_flow(rbac_session, outsider, name="Outsider Flow")
+
+    user_denied = await rbac_api_client.post(
+        f"/groups/{entity_id(group)}/workflows/{entity_id(owner_flow)}/assign", headers=auth_headers(user)
+    )
+    owner_assign = await rbac_api_client.post(
+        f"/groups/{entity_id(group)}/workflows/{entity_id(owner_flow)}/assign", headers=auth_headers(owner)
+    )
+    admin_assign = await rbac_api_client.post(
+        f"/groups/{entity_id(group)}/workflows/{entity_id(admin_flow)}/assign", headers=auth_headers(admin)
+    )
+    owner_outsider_denied = await rbac_api_client.post(
+        f"/groups/{entity_id(group)}/workflows/{entity_id(outsider_flow)}/assign", headers=auth_headers(owner)
+    )
+    super_outsider_assign = await rbac_api_client.post(
+        f"/groups/{entity_id(group)}/workflows/{entity_id(outsider_flow)}/assign", headers=auth_headers(superuser)
+    )
+
+    await assert_status(user_denied, 403)
+    await assert_status(owner_assign, 201)
+    await assert_status(admin_assign, 201)
+    await assert_status(owner_outsider_denied, 403)
+    await assert_status(super_outsider_assign, 201)
+
+
+async def test_group_workflow_read_api_assignment_sanitization_and_audit(
+    rbac_api_client: AsyncClient,
+    rbac_session: AsyncSession,
+) -> None:
+    owner = await create_user(rbac_session, "owner")
+    admin = await create_user(rbac_session, "admin")
+    group = await create_group(rbac_session, owner)
+    await add_membership(rbac_session, group, owner, ROLE_OWNER)
+    await add_membership(rbac_session, group, admin, ROLE_ADMIN)
+    assigned_flow = await create_flow(rbac_session, owner, data={"api_key": "flow-secret"})
+    legacy_flow = await create_flow(rbac_session, owner, data={"api_key": "legacy-secret"})
+    await assign_flow(rbac_session, group, assigned_flow, owner)
+    message = MessageTable(
+        flow_id=entity_id(assigned_flow),
+        sender="User",
+        sender_name="Owner",
+        session_id=str(entity_id(assigned_flow)),
+        text="hello",
+        files=[],
+        content_blocks=[{"title": "Sensitive", "contents": [{"type": "json", "data": {"api_key": "message-secret"}}]}],
+        properties={},
+    )
+    transaction = TransactionTable(
+        flow_id=entity_id(assigned_flow),
+        vertex_id="vertex",
+        status="success",
+        inputs={"api_key": "input-secret"},
+        outputs={"token": "output-secret"},
+    )
+    version = FlowVersion(
+        flow_id=entity_id(assigned_flow),
+        user_id=entity_id(owner),
+        data={"api_key": "version-secret"},
+        version_number=1,
+    )
+    rbac_session.add(message)
+    rbac_session.add(transaction)
+    rbac_session.add(version)
+    await rbac_session.commit()
+
+    detail = await rbac_api_client.get(
+        f"/groups/{entity_id(group)}/workflows/{entity_id(assigned_flow)}", headers=auth_headers(admin)
+    )
+    messages = await rbac_api_client.get(
+        f"/groups/{entity_id(group)}/workflows/{entity_id(assigned_flow)}/messages", headers=auth_headers(admin)
+    )
+    logs = await rbac_api_client.get(
+        f"/groups/{entity_id(group)}/workflows/{entity_id(assigned_flow)}/logs", headers=auth_headers(admin)
+    )
+    history = await rbac_api_client.get(
+        f"/groups/{entity_id(group)}/workflows/{entity_id(assigned_flow)}/history", headers=auth_headers(admin)
+    )
+    legacy = await rbac_api_client.get(
+        f"/groups/{entity_id(group)}/workflows/{entity_id(legacy_flow)}", headers=auth_headers(admin)
+    )
+
+    await assert_status(detail, 200)
+    await assert_status(messages, 200)
+    await assert_status(logs, 200)
+    await assert_status(history, 200)
+    await assert_status(legacy, 404)
+    assert detail.json()["workflow"]["data"] == {"api_key": "******"}
+    assert messages.json()[0]["content_blocks"][0]["contents"][0]["data"] == {"api_key": "******"}
+    assert logs.json()[0]["inputs"] == {"api_key": "******"}
+    assert logs.json()[0]["outputs"] == {"token": "******"}
+    assert history.json()[0]["data"] == {"api_key": "******"}
+
+    audit_actions = (await rbac_session.exec(select(RbacAuditLog.action))).all()
+    assert ADMIN_VIEWED_WORKFLOW in audit_actions
+    assert ADMIN_VIEWED_WORKFLOW_MESSAGES in audit_actions
+    assert ADMIN_VIEWED_WORKFLOW_LOGS in audit_actions
+    assert ADMIN_VIEWED_WORKFLOW_HISTORY in audit_actions
+
+
+async def test_distribution_api_copy_received_workflows_and_history_metadata(
+    rbac_api_client: AsyncClient,
+    rbac_session: AsyncSession,
+) -> None:
+    owner = await create_user(rbac_session, "owner")
+    recipient = await create_user(rbac_session, "recipient")
+    group = await create_group(rbac_session, owner)
+    await add_membership(rbac_session, group, owner, ROLE_OWNER)
+    await add_membership(rbac_session, group, recipient, ROLE_USER)
+    source_flow = await create_flow(
+        rbac_session,
+        owner,
+        name="Shared Flow",
+        data={"nodes": [{"data": {"api_key": "secret", "safe": "visible"}}], "edges": []},
+    )
+    await assign_flow(rbac_session, group, source_flow, owner)
+
+    response = await rbac_api_client.post(
+        f"/groups/{entity_id(group)}/workflows/{entity_id(source_flow)}/distribute",
+        headers=auth_headers(owner),
+        json={},
+    )
+    await assert_status(response, 200)
+    payload = response.json()
+    assert payload["source_flow_id"] == str(entity_id(source_flow))
+    assert [target["target_user_id"] for target in payload["targets"]] == [str(entity_id(recipient))]
+    assert payload["targets"][0]["status"] == DISTRIBUTION_STATUS_SUCCESS
+    assert payload["targets"][0]["target_flow_id"] is not None
+
+    target_flow = await rbac_session.get(Flow, UUID(payload["targets"][0]["target_flow_id"]))
+    assert target_flow is not None
+    assert target_flow.user_id == entity_id(recipient)
+    assert target_flow.folder_id is not None
+    target_folder = await rbac_session.get(Folder, target_flow.folder_id)
+    assert target_folder is not None
+    assert target_folder.name == RECEIVED_WORKFLOWS_FOLDER_NAME
+
+    history = await rbac_api_client.get(f"/groups/{entity_id(group)}/distributions", headers=auth_headers(owner))
+    received = await rbac_api_client.get("/groups/received-workflows", headers=auth_headers(recipient))
+    owner_received = await rbac_api_client.get("/groups/received-workflows", headers=auth_headers(owner))
+
+    await assert_status(history, 200)
+    await assert_status(received, 200)
+    await assert_status(owner_received, 200)
+    assert history.json()[0]["targets"][0]["target_flow_id"] == str(entity_id(target_flow))
+    assert history.json()[0]["targets"][0]["target_username"] == recipient.username
+    assert received.json()[0]["target_flow_id"] == str(entity_id(target_flow))
+    assert received.json()[0]["source_flow_id"] == str(entity_id(source_flow))
+    assert received.json()[0]["group_name"] == group.name
+    assert owner_received.json() == []
+
+
+async def test_distribution_service_excludes_self_target_by_default(
+    rbac_session: AsyncSession,
+) -> None:
+    owner = await create_user(rbac_session, "owner")
+    recipient = await create_user(rbac_session, "recipient")
+    group = await create_group(rbac_session, owner)
+    await add_membership(rbac_session, group, owner, ROLE_OWNER)
+    await add_membership(rbac_session, group, recipient, ROLE_USER)
+    source_flow = await create_flow(rbac_session, owner, name="Service Shared Flow")
+    await assign_flow(rbac_session, group, source_flow, owner)
+
+    result = await distribute_workflow(rbac_session, owner, group_id=entity_id(group), flow_id=entity_id(source_flow))
+    await rbac_session.commit()
+
+    assert [target.target_user_id for target in result.targets] == [entity_id(recipient)]
+
+
+async def test_removed_member_can_be_readded_with_single_membership_row(
+    rbac_api_client: AsyncClient,
+    rbac_session: AsyncSession,
+) -> None:
+    owner = await create_user(rbac_session, "owner")
+    user = await create_user(rbac_session, "user")
+    group = await create_group(rbac_session, owner)
+    await add_membership(rbac_session, group, owner, ROLE_OWNER)
+
+    first_add = await rbac_api_client.post(
+        f"/groups/{entity_id(group)}/members",
+        headers=auth_headers(owner),
+        json={"user_id": str(entity_id(user)), "role": ROLE_USER},
+    )
+    remove = await rbac_api_client.delete(
+        f"/groups/{entity_id(group)}/members/{entity_id(user)}", headers=auth_headers(owner)
+    )
+    second_add = await rbac_api_client.post(
+        f"/groups/{entity_id(group)}/members",
+        headers=auth_headers(owner),
+        json={"user_id": str(entity_id(user)), "role": ROLE_USER},
+    )
+
+    await assert_status(first_add, 201)
+    await assert_status(remove, 204)
+    await assert_status(second_add, 201)
+    memberships = (
+        await rbac_session.exec(
+            select(UserGroupMembership).where(
+                UserGroupMembership.group_id == entity_id(group),
+                UserGroupMembership.user_id == entity_id(user),
+            )
+        )
+    ).all()
+    assert len(memberships) == 1
+    assert memberships[0].is_active is True
