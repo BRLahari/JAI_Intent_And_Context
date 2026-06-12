@@ -37,6 +37,7 @@ from rbac.backend.services.authorization import (
     has_group_role,
     is_superuser,
 )
+from rbac.backend.services.distribution import WorkflowDistributionResult, distribute_workflow
 from rbac.backend.services.groups import (
     GroupDetail,
     create_group,
@@ -83,6 +84,7 @@ __all__ = [
     "WORKFLOW_DISTRIBUTION_TARGET_CREATED",
     "WORKFLOW_REMOVED_FROM_GROUP",
     "GroupDetail",
+    "WorkflowDistributionResult",
     "add_member",
     "assign_workflow_to_group",
     "can_assign_workflow",
@@ -98,6 +100,7 @@ __all__ = [
     "create_audit_log",
     "create_group",
     "disable_group",
+    "distribute_workflow",
     "get_active_assignment",
     "get_active_membership",
     "get_group_detail",
