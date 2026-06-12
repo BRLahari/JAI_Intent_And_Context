@@ -30,6 +30,7 @@ from sqlmodel import select
 from rbac.backend.api.deps import get_current_active_rbac_user
 from rbac.backend.api.groups import router as groups_router
 from rbac.backend.constants import (
+    DISTRIBUTION_MODE_COPY,
     DISTRIBUTION_STATUS_FAILED,
     DISTRIBUTION_STATUS_SKIPPED,
     DISTRIBUTION_STATUS_SUCCESS,
@@ -330,6 +331,60 @@ async def test_group_crud_superuser_and_manager_visibility(
     await assert_status(denied_patch, 403)
     await assert_status(denied_delete, 403)
     await assert_status(delete_response, 204)
+
+
+async def test_role_user_member_cannot_access_group_page_apis(
+    rbac_api_client: AsyncClient,
+    rbac_session: AsyncSession,
+) -> None:
+    owner = await create_user(rbac_session, "page-owner")
+    user = await create_user(rbac_session, "page-user")
+    group = await create_group(rbac_session, owner, name="user-page-denied")
+    await add_membership(rbac_session, group, owner, ROLE_OWNER)
+    await add_membership(rbac_session, group, user, ROLE_USER)
+    source_flow = await create_flow(rbac_session, owner, name="Page API Flow")
+    await assign_flow(rbac_session, group, source_flow, owner)
+    distribution = await distribution_crud.create_distribution(
+        rbac_session,
+        source_flow_id=entity_id(source_flow),
+        source_owner_id=entity_id(owner),
+        group_id=entity_id(group),
+        distributed_by=entity_id(owner),
+        mode=DISTRIBUTION_MODE_COPY,
+    )
+    await rbac_session.commit()
+
+    denied_requests = [
+        ("GET", f"/groups/{entity_id(group)}"),
+        ("GET", f"/groups/{entity_id(group)}/members"),
+        ("GET", f"/groups/{entity_id(group)}/permissions"),
+        ("GET", f"/groups/{entity_id(group)}/workflows"),
+        ("GET", f"/groups/{entity_id(group)}/distributions"),
+        ("GET", f"/groups/{entity_id(group)}/distributions/{entity_id(distribution)}"),
+        ("GET", f"/groups/{entity_id(group)}/audit"),
+    ]
+
+    for method, path in denied_requests:
+        response = await rbac_api_client.request(method, path, headers=auth_headers(user))
+        await assert_status(response, 403)
+
+
+async def test_disabled_group_page_apis_are_hidden_from_non_superusers(
+    rbac_api_client: AsyncClient,
+    rbac_session: AsyncSession,
+) -> None:
+    superuser = await create_user(rbac_session, "disabled-super", superuser=True)
+    owner = await create_user(rbac_session, "disabled-owner")
+    group = await create_group(rbac_session, owner, enabled=False, name="disabled-api-group")
+    await add_membership(rbac_session, group, owner, ROLE_OWNER)
+
+    owner_detail = await rbac_api_client.get(f"/groups/{entity_id(group)}", headers=auth_headers(owner))
+    owner_members = await rbac_api_client.get(f"/groups/{entity_id(group)}/members", headers=auth_headers(owner))
+    super_detail = await rbac_api_client.get(f"/groups/{entity_id(group)}", headers=auth_headers(superuser))
+
+    await assert_status(owner_detail, 403)
+    await assert_status(owner_members, 403)
+    await assert_status(super_detail, 200)
 
 
 async def test_member_crud_boundaries_duplicate_and_owner_protection(

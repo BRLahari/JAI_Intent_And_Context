@@ -23,7 +23,6 @@ _MANAGE_MEMBER_ADD: ManageMemberAction = "add"
 _MANAGE_MEMBER_REMOVE: ManageMemberAction = "remove"
 _MANAGE_MEMBER_UPDATE: ManageMemberAction = "update"
 _OWNER_ADMIN_ROLES = {ROLE_OWNER, ROLE_ADMIN}
-_ALL_GROUP_ROLES = {ROLE_OWNER, ROLE_ADMIN, ROLE_USER}
 
 
 def is_superuser(user: Any) -> bool:
@@ -76,10 +75,15 @@ async def has_group_role(
 
 
 async def can_view_group_page(session: AsyncSession, user: Any, group_id: UUID) -> bool:
-    """Allow superusers or active members to view an RBAC group page."""
+    """Allow superusers or active OWNER/ADMIN members to view an enabled RBAC group page."""
     if is_superuser(user):
         return True
-    return await has_group_role(session, user.id, group_id, _ALL_GROUP_ROLES)
+
+    group = await session.get(UserGroup, group_id)
+    if group is None or not group.is_enabled:
+        return False
+
+    return await has_group_role(session, user.id, group_id, _OWNER_ADMIN_ROLES)
 
 
 def can_create_group(user: Any) -> bool:

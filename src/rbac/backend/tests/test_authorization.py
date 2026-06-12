@@ -40,7 +40,7 @@ from rbac.backend.tests.fixtures import add_membership, assign_flow, create_flow
     [
         (ROLE_OWNER, True, True, True, True, False, True, True),
         (ROLE_ADMIN, True, False, True, False, False, True, True),
-        (ROLE_USER, True, False, False, False, False, False, False),
+        (ROLE_USER, False, False, False, False, False, False, False),
     ],
 )
 async def test_authorization_service_role_matrix(
@@ -106,3 +106,17 @@ async def test_superuser_authorization_matrix_allows_global_management(rbac_sess
     assert not await can_read_group_workflow(rbac_session, superuser, group.id, flow.id)
     await assign_flow(rbac_session, group, flow, superuser)
     assert await can_read_group_workflow(rbac_session, superuser, group.id, flow.id)
+
+
+@pytest.mark.asyncio
+async def test_can_view_group_page_rejects_disabled_group_for_non_superusers(rbac_session: AsyncSession) -> None:
+    owner = await create_user(rbac_session, "disabled-owner")
+    admin = await create_user(rbac_session, "disabled-admin")
+    superuser = await create_user(rbac_session, "disabled-super", superuser=True)
+    group = await create_group(rbac_session, owner, enabled=False, name="disabled-view-group")
+    await add_membership(rbac_session, group, owner, ROLE_OWNER)
+    await add_membership(rbac_session, group, admin, ROLE_ADMIN)
+
+    assert await can_view_group_page(rbac_session, owner, group.id) is False
+    assert await can_view_group_page(rbac_session, admin, group.id) is False
+    assert await can_view_group_page(rbac_session, superuser, group.id) is True
