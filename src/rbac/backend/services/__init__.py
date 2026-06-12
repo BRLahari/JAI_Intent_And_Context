@@ -55,6 +55,12 @@ from rbac.backend.services.sanitizer import (
     sanitize_for_cross_user_read,
     sanitize_for_distribution_copy,
 )
+from rbac.backend.services.workflow_assignments import (
+    assign_workflow_to_group,
+    get_active_assignment,
+    list_group_workflows,
+    remove_workflow_assignment,
+)
 
 __all__ = [
     "ADMIN_VIEWED_WORKFLOW",
@@ -78,6 +84,7 @@ __all__ = [
     "WORKFLOW_REMOVED_FROM_GROUP",
     "GroupDetail",
     "add_member",
+    "assign_workflow_to_group",
     "can_assign_workflow",
     "can_create_group",
     "can_disable_group",
@@ -91,14 +98,17 @@ __all__ = [
     "create_audit_log",
     "create_group",
     "disable_group",
+    "get_active_assignment",
     "get_active_membership",
     "get_group_detail",
     "has_group_role",
     "is_fail_closed_audit_action",
     "is_read_only_audit_action",
     "is_superuser",
+    "list_group_workflows",
     "list_groups",
     "remove_member",
+    "remove_workflow_assignment",
     "sanitize_for_cross_user_read",
     "sanitize_for_distribution_copy",
     "update_group",
