@@ -103,4 +103,6 @@ async def test_superuser_authorization_matrix_allows_global_management(rbac_sess
     assert await can_manage_member(rbac_session, superuser, group.id, target_role=ROLE_USER, action="add")
     assert await can_assign_workflow(rbac_session, superuser, group.id, flow.id)
     assert await can_distribute_workflow(rbac_session, superuser, group.id, flow.id)
+    assert not await can_read_group_workflow(rbac_session, superuser, group.id, flow.id)
+    await assign_flow(rbac_session, group, flow, superuser)
     assert await can_read_group_workflow(rbac_session, superuser, group.id, flow.id)

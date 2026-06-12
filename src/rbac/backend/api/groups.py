@@ -6,12 +6,7 @@ from typing import TYPE_CHECKING, Annotated, Any
 from uuid import UUID  # noqa: TC003
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
-from langflow.schema.message import MessageResponse
 from langflow.services.database.models.flow.model import Flow
-from langflow.services.database.models.flow_version.model import FlowVersion, FlowVersionReadWithData
-from langflow.services.database.models.folder.model import Folder
-from langflow.services.database.models.message.model import MessageTable
-from langflow.services.database.models.transactions.model import TransactionLogsResponse, TransactionTable
 from langflow.services.database.models.user.model import User
 from lfx.services.deps import injectable_session_scope
 from pydantic import ConfigDict, field_validator
@@ -68,18 +63,14 @@ from rbac.backend.schemas.workflow_assignments import (
 from rbac.backend.services import groups as group_service
 from rbac.backend.services import memberships as membership_service
 from rbac.backend.services import workflow_assignments as assignment_service
+from rbac.backend.services import workflow_reads as workflow_read_service
 from rbac.backend.services.audit import (
-    ADMIN_VIEWED_WORKFLOW,
-    ADMIN_VIEWED_WORKFLOW_HISTORY,
-    ADMIN_VIEWED_WORKFLOW_LOGS,
-    ADMIN_VIEWED_WORKFLOW_MESSAGES,
     PERMISSION_GRANTED,
     PERMISSION_REVOKED,
     create_audit_log,
 )
-from rbac.backend.services.authorization import can_read_group_workflow, can_view_group_page, is_superuser
+from rbac.backend.services.authorization import can_view_group_page, is_superuser
 from rbac.backend.services.distribution import distribute_workflow
-from rbac.backend.services.sanitizer import sanitize_for_cross_user_read
 
 if TYPE_CHECKING:
     from langflow.services.database.models.user.model import UserRead
@@ -538,17 +529,21 @@ async def get_group_workflow(
     session: DbSession,
 ) -> GroupWorkflowResponse:
     """Read a group workflow through the RBAC route boundary."""
-    flow, assignment = await _require_group_workflow_read(session, current_user, group_id, flow_id)
-    await _audit_cross_user_read(
-        session,
-        current_user,
-        group_id,
-        flow,
-        ADMIN_VIEWED_WORKFLOW,
-        metadata={"resource": "workflow"},
-    )
-    await session.commit()
-    return await _workflow_response(session, flow, assignment=assignment, include_data=True)
+    try:
+        response = await workflow_read_service.get_group_workflow_detail(
+            session,
+            current_user,
+            group_id=group_id,
+            flow_id=flow_id,
+        )
+        await session.commit()
+    except PermissionError as exc:
+        await session.rollback()
+        raise _http_error(status.HTTP_403_FORBIDDEN, exc) from exc
+    except LookupError as exc:
+        await session.rollback()
+        raise _http_error(status.HTTP_404_NOT_FOUND, exc) from exc
+    return response
 
 
 @router.get("/{group_id}/workflows/{flow_id}/messages", response_model=list[dict[str, Any]])
@@ -559,15 +554,21 @@ async def get_group_workflow_messages(
     session: DbSession,
 ) -> list[dict[str, Any]]:
     """Read workflow messages through the RBAC route boundary."""
-    flow, _assignment = await _require_group_workflow_read(session, current_user, group_id, flow_id)
-    statement = select(MessageTable).where(MessageTable.flow_id == flow_id).order_by(col(MessageTable.timestamp).asc())
-    messages = (await session.exec(statement)).all()
-    await _audit_cross_user_read(session, current_user, group_id, flow, ADMIN_VIEWED_WORKFLOW_MESSAGES)
-    await session.commit()
-    return [
-        sanitize_for_cross_user_read(MessageResponse.model_validate(message, from_attributes=True).model_dump())
-        for message in messages
-    ]
+    try:
+        messages = await workflow_read_service.get_group_workflow_messages(
+            session,
+            current_user,
+            group_id=group_id,
+            flow_id=flow_id,
+        )
+        await session.commit()
+    except PermissionError as exc:
+        await session.rollback()
+        raise _http_error(status.HTTP_403_FORBIDDEN, exc) from exc
+    except LookupError as exc:
+        await session.rollback()
+        raise _http_error(status.HTTP_404_NOT_FOUND, exc) from exc
+    return messages
 
 
 @router.get("/{group_id}/workflows/{flow_id}/logs", response_model=list[dict[str, Any]])
@@ -578,21 +579,21 @@ async def get_group_workflow_logs(
     session: DbSession,
 ) -> list[dict[str, Any]]:
     """Read workflow execution logs through the RBAC route boundary."""
-    flow, _assignment = await _require_group_workflow_read(session, current_user, group_id, flow_id)
-    statement = (
-        select(TransactionTable)
-        .where(TransactionTable.flow_id == flow_id)
-        .order_by(col(TransactionTable.timestamp).desc())
-    )
-    transactions = (await session.exec(statement)).all()
-    await _audit_cross_user_read(session, current_user, group_id, flow, ADMIN_VIEWED_WORKFLOW_LOGS)
-    await session.commit()
-    return [
-        sanitize_for_cross_user_read(
-            TransactionLogsResponse.model_validate(transaction, from_attributes=True).model_dump()
+    try:
+        logs = await workflow_read_service.get_group_workflow_logs(
+            session,
+            current_user,
+            group_id=group_id,
+            flow_id=flow_id,
         )
-        for transaction in transactions
-    ]
+        await session.commit()
+    except PermissionError as exc:
+        await session.rollback()
+        raise _http_error(status.HTTP_403_FORBIDDEN, exc) from exc
+    except LookupError as exc:
+        await session.rollback()
+        raise _http_error(status.HTTP_404_NOT_FOUND, exc) from exc
+    return logs
 
 
 @router.get("/{group_id}/workflows/{flow_id}/history", response_model=list[dict[str, Any]])
@@ -605,21 +606,23 @@ async def get_group_workflow_history(
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> list[dict[str, Any]]:
     """Read workflow version history through the RBAC route boundary."""
-    flow, _assignment = await _require_group_workflow_read(session, current_user, group_id, flow_id)
-    statement = (
-        select(FlowVersion)
-        .where(FlowVersion.flow_id == flow_id)
-        .order_by(col(FlowVersion.version_number).desc())
-        .offset(offset)
-        .limit(limit)
-    )
-    versions = (await session.exec(statement)).all()
-    await _audit_cross_user_read(session, current_user, group_id, flow, ADMIN_VIEWED_WORKFLOW_HISTORY)
-    await session.commit()
-    return [
-        sanitize_for_cross_user_read(FlowVersionReadWithData.model_validate(version, from_attributes=True).model_dump())
-        for version in versions
-    ]
+    try:
+        history = await workflow_read_service.get_group_workflow_history(
+            session,
+            current_user,
+            group_id=group_id,
+            flow_id=flow_id,
+            limit=limit,
+            offset=offset,
+        )
+        await session.commit()
+    except PermissionError as exc:
+        await session.rollback()
+        raise _http_error(status.HTTP_403_FORBIDDEN, exc) from exc
+    except LookupError as exc:
+        await session.rollback()
+        raise _http_error(status.HTTP_404_NOT_FOUND, exc) from exc
+    return history
 
 
 @router.get("/{group_id}/workflows/{flow_id}/project", response_model=dict[str, Any])
@@ -630,22 +633,21 @@ async def get_group_workflow_project(
     session: DbSession,
 ) -> dict[str, Any]:
     """Read the project that contains a group workflow through the RBAC route boundary."""
-    flow, _assignment = await _require_group_workflow_read(session, current_user, group_id, flow_id)
-    if flow.folder_id is None:
-        project: dict[str, Any] = {}
-    else:
-        folder = await session.get(Folder, flow.folder_id)
-        project = folder.model_dump() if folder is not None else {}
-    await _audit_cross_user_read(
-        session,
-        current_user,
-        group_id,
-        flow,
-        ADMIN_VIEWED_WORKFLOW,
-        metadata={"resource": "project", "project_id": str(flow.folder_id) if flow.folder_id else None},
-    )
-    await session.commit()
-    return sanitize_for_cross_user_read(project)
+    try:
+        project = await workflow_read_service.get_group_workflow_project(
+            session,
+            current_user,
+            group_id=group_id,
+            flow_id=flow_id,
+        )
+        await session.commit()
+    except PermissionError as exc:
+        await session.rollback()
+        raise _http_error(status.HTTP_403_FORBIDDEN, exc) from exc
+    except LookupError as exc:
+        await session.rollback()
+        raise _http_error(status.HTTP_404_NOT_FOUND, exc) from exc
+    return project
 
 
 @router.post("/{group_id}/workflows/{flow_id}/distribute", response_model=DistributionCreateResponse)
@@ -881,72 +883,6 @@ def _workflow_record_response(record: Any) -> GroupWorkflowResponse:
         assignment=WorkflowAssignmentMetadata.model_validate(record.assignment),
         received=record.received,
         can_view=True,
-    )
-
-
-async def _require_group_workflow_read(
-    session: AsyncSession,
-    current_user: User | UserRead,
-    group_id: UUID,
-    flow_id: UUID,
-) -> tuple[Flow, Any]:
-    await _require_group_page_access(session, current_user, group_id)
-    flow = await session.get(Flow, flow_id)
-    if flow is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Workflow not found.")
-    if not await can_read_group_workflow(session, current_user, group_id, flow_id):
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Actor is not allowed to read this workflow.")
-    assignment = await assignment_service.get_active_assignment(session, group_id=group_id, flow_id=flow_id)
-    if assignment is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Active workflow assignment not found.")
-    return flow, assignment
-
-
-async def _workflow_response(
-    session: AsyncSession,
-    flow: Flow,
-    *,
-    assignment: Any,
-    include_data: bool,
-) -> GroupWorkflowResponse:
-    owner = await session.get(User, flow.user_id) if flow.user_id is not None else None
-    workflow_data = flow.model_dump()
-    if include_data:
-        workflow_data["data"] = sanitize_for_cross_user_read(workflow_data.get("data"))
-    else:
-        workflow_data.pop("data", None)
-    workflow = WorkflowBasicInfo.model_validate(workflow_data)
-    return GroupWorkflowResponse(
-        workflow=workflow,
-        owner=WorkflowOwnerMetadata(
-            owner_id=flow.user_id,
-            owner_username=owner.username if owner is not None else None,
-            owner_email=owner.email if owner is not None else None,
-            owner_profile_image=getattr(owner, "profile_image", None) if owner is not None else None,
-        ),
-        assignment=WorkflowAssignmentMetadata.model_validate(assignment),
-        can_view=True,
-    )
-
-
-async def _audit_cross_user_read(
-    session: AsyncSession,
-    current_user: User | UserRead,
-    group_id: UUID,
-    flow: Flow,
-    action: Any,
-    *,
-    metadata: dict[str, Any] | None = None,
-) -> None:
-    await create_audit_log(
-        session,
-        actor_user_id=current_user.id,
-        action=action,
-        object_type="workflow",
-        object_id=flow.id,
-        group_id=group_id,
-        target_user_id=flow.user_id if flow.user_id != current_user.id else None,
-        metadata={"flow_id": str(flow.id), **(metadata or {})},
     )
 
 

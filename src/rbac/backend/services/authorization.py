@@ -158,21 +158,12 @@ async def can_assign_workflow(session: AsyncSession, user: Any, group_id: UUID, 
 
 
 async def can_read_group_workflow(session: AsyncSession, user: Any, group_id: UUID, flow_id: UUID) -> bool:
-    """Allow reads of active group workflow assignments according to RBAC V1."""
+    """Allow reads only through active assignments for superusers or group OWNER/ADMIN members."""
+    if not await _has_active_assignment(session, group_id, flow_id):
+        return False
     if is_superuser(user):
         return True
-
-    flow = await session.get(Flow, flow_id)
-    if flow is None:
-        return False
-
-    if flow.user_id == user.id:
-        return await _has_active_assignment(session, group_id, flow_id)
-
-    if await has_group_role(session, user.id, group_id, _OWNER_ADMIN_ROLES):
-        return await _has_active_assignment(session, group_id, flow_id)
-
-    return False
+    return await has_group_role(session, user.id, group_id, _OWNER_ADMIN_ROLES)
 
 
 async def can_distribute_workflow(session: AsyncSession, user: Any, group_id: UUID, flow_id: UUID) -> bool:
