@@ -2,32 +2,182 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Annotated
+from typing import TYPE_CHECKING, Annotated, Any
 from uuid import UUID  # noqa: TC003
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
+from langflow.schema.message import MessageResponse
+from langflow.services.database.models.flow.model import Flow
+from langflow.services.database.models.flow_version.model import FlowVersion, FlowVersionReadWithData
+from langflow.services.database.models.folder.model import Folder
+from langflow.services.database.models.message.model import MessageTable
+from langflow.services.database.models.transactions.model import TransactionLogsResponse, TransactionTable
+from langflow.services.database.models.user.model import User
 from lfx.services.deps import injectable_session_scope
+from pydantic import ConfigDict, field_validator
+from sqlmodel import SQLModel, col, func, select
 
 from rbac.backend.api.deps import get_current_active_rbac_user
+from rbac.backend.crud import distributions as distribution_crud
+from rbac.backend.crud import memberships as membership_crud
+from rbac.backend.crud import permissions as permission_crud
+from rbac.backend.models import FlowDistribution, FlowDistributionTarget, RbacAuditLog, UserGroup, UserGroupPermission
+from rbac.backend.schemas.audit import AuditListResponse, AuditLogResponse
+from rbac.backend.schemas.distribution import (
+    DistributionCreateRequest,
+    DistributionCreateResponse,
+    DistributionDetailResponse,
+    DistributionResponse,
+    DistributionTargetResponse,
+)
 from rbac.backend.schemas.groups import (
     GroupCreateRequest,
     GroupCreateResponse,
     GroupDetailResponse,
     GroupListRequest,
+    GroupPermissionResponse,
     GroupResponse,
     GroupUpdateRequest,
     GroupUpdateResponse,
 )
+from rbac.backend.schemas.memberships import (
+    MembershipCreateRequest,
+    MembershipCreateResponse,
+    MembershipResponse,
+    MembershipUpdateRequest,
+    MembershipUpdateResponse,
+)
+from rbac.backend.schemas.workflow_assignments import (
+    GroupWorkflowResponse,
+    ReceivedWorkflowMarker,
+    WorkflowAssignmentCreateResponse,
+    WorkflowAssignmentMetadata,
+    WorkflowBasicInfo,
+    WorkflowOwnerMetadata,
+)
 from rbac.backend.services import groups as group_service
+from rbac.backend.services import memberships as membership_service
+from rbac.backend.services import workflow_assignments as assignment_service
+from rbac.backend.services.audit import (
+    ADMIN_VIEWED_WORKFLOW,
+    ADMIN_VIEWED_WORKFLOW_HISTORY,
+    ADMIN_VIEWED_WORKFLOW_LOGS,
+    ADMIN_VIEWED_WORKFLOW_MESSAGES,
+    PERMISSION_GRANTED,
+    PERMISSION_REVOKED,
+    create_audit_log,
+)
+from rbac.backend.services.authorization import can_read_group_workflow, can_view_group_page, is_superuser
+from rbac.backend.services.distribution import distribute_workflow
+from rbac.backend.services.sanitizer import sanitize_for_cross_user_read
 
 if TYPE_CHECKING:
-    from langflow.services.database.models.user.model import User, UserRead
+    from langflow.services.database.models.user.model import UserRead
     from sqlmodel.ext.asyncio.session import AsyncSession
 
 router = APIRouter(prefix="/groups", tags=["Groups"])
 
 CurrentRbacUser = Annotated["User | UserRead", Depends(get_current_active_rbac_user)]
 DbSession = Annotated["AsyncSession", Depends(injectable_session_scope)]
+
+
+class PermissionUpdateItem(SQLModel):
+    """Permission update item accepted by the group permission route."""
+
+    model_config = ConfigDict(extra="forbid", from_attributes=True, populate_by_name=True)
+
+    object_type: str
+    action: str
+    is_enabled: bool = True
+
+    @field_validator("object_type", "action")
+    @classmethod
+    def normalize_non_empty(cls, value: str) -> str:
+        normalized = value.strip()
+        if not normalized:
+            msg = "Permission object_type and action must not be empty."
+            raise ValueError(msg)
+        return normalized
+
+
+class PermissionUpdateRequest(SQLModel):
+    """Request payload for replacing a group's permission template."""
+
+    model_config = ConfigDict(extra="forbid", from_attributes=True, populate_by_name=True)
+
+    permissions: list[PermissionUpdateItem]
+
+
+@router.get("/received-workflows", response_model=list[ReceivedWorkflowMarker])
+async def list_received_workflows(
+    current_user: CurrentRbacUser,
+    session: DbSession,
+    flow_id: Annotated[UUID | None, Query()] = None,
+    target_flow_id: Annotated[UUID | None, Query()] = None,
+) -> list[ReceivedWorkflowMarker]:
+    """List distribution markers for workflows received by the current user."""
+    statement = (
+        select(FlowDistribution, FlowDistributionTarget, Flow, UserGroup, User)
+        .join(FlowDistributionTarget, FlowDistributionTarget.distribution_id == FlowDistribution.id)
+        .outerjoin(Flow, Flow.id == FlowDistribution.source_flow_id)
+        .outerjoin(UserGroup, UserGroup.id == FlowDistribution.group_id)
+        .outerjoin(User, User.id == FlowDistribution.source_owner_id)
+        .where(FlowDistributionTarget.target_user_id == current_user.id)
+        .order_by(col(FlowDistributionTarget.created_at).desc())
+    )
+    if flow_id is not None:
+        statement = statement.where(FlowDistribution.source_flow_id == flow_id)
+    if target_flow_id is not None:
+        statement = statement.where(FlowDistributionTarget.target_flow_id == target_flow_id)
+
+    rows = (await session.exec(statement)).all()
+    return [
+        ReceivedWorkflowMarker(
+            id=target.id,
+            workflow_id=target.target_flow_id,
+            flow_id=target.target_flow_id,
+            source_flow_id=distribution.source_flow_id,
+            source_flow_name=source_flow.name if source_flow is not None else None,
+            source_owner_id=distribution.source_owner_id,
+            source_owner_username=source_owner.username if source_owner is not None else None,
+            group_id=distribution.group_id,
+            group_name=group.name if group is not None else None,
+            distribution_id=distribution.id,
+            target_flow_id=target.target_flow_id,
+            distributed_by=distribution.distributed_by,
+            distributed_at=distribution.created_at,
+            status=target.status,
+            note=distribution.note,
+        )
+        for distribution, target, source_flow, group, source_owner in rows
+    ]
+
+
+@router.get("/audit", response_model=AuditListResponse)
+async def list_rbac_audit(
+    current_user: CurrentRbacUser,
+    session: DbSession,
+    actor_user_id: Annotated[UUID | None, Query()] = None,
+    target_user_id: Annotated[UUID | None, Query()] = None,
+    action: Annotated[str | None, Query()] = None,
+    object_type: Annotated[str | None, Query()] = None,
+    object_id: Annotated[UUID | None, Query()] = None,
+    limit: Annotated[int, Query(ge=1, le=500)] = 100,
+    offset: Annotated[int, Query(ge=0)] = 0,
+) -> AuditListResponse:
+    """List RBAC audit events. Global audit listing is superuser-only."""
+    _require_superuser(current_user, "Only superusers can view global RBAC audit logs.")
+    return await _list_audit_logs(
+        session,
+        actor_user_id=actor_user_id,
+        target_user_id=target_user_id,
+        action=action,
+        object_type=object_type,
+        object_id=object_id,
+        group_id=None,
+        limit=limit,
+        offset=offset,
+    )
 
 
 @router.get("", response_model=list[GroupResponse])
@@ -138,6 +288,714 @@ async def delete_group(
         await session.rollback()
         raise _http_error(status.HTTP_404_NOT_FOUND, exc) from exc
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.get("/{group_id}/members", response_model=list[MembershipResponse])
+async def list_group_members(
+    group_id: UUID,
+    current_user: CurrentRbacUser,
+    session: DbSession,
+    active_only: Annotated[bool, Query()] = True,  # noqa: FBT002
+    role: Annotated[str | None, Query()] = None,
+) -> list[MembershipResponse]:
+    """List group members visible to group-page readers."""
+    await _require_group_page_access(session, current_user, group_id)
+    memberships = await membership_crud.list_memberships(session, group_id, active_only=active_only)
+    if role is not None:
+        normalized_role = role.strip().upper()
+        memberships = [
+            membership
+            for membership in memberships
+            if await _membership_role_name(session, membership) == normalized_role
+        ]
+    return [await _membership_response(session, membership) for membership in memberships]
+
+
+@router.post("/{group_id}/members", response_model=MembershipCreateResponse, status_code=status.HTTP_201_CREATED)
+async def add_group_member(
+    group_id: UUID,
+    payload: MembershipCreateRequest,
+    current_user: CurrentRbacUser,
+    session: DbSession,
+) -> MembershipCreateResponse:
+    """Add or reactivate a group member."""
+    try:
+        membership = await membership_service.add_member(
+            session,
+            current_user,
+            group_id,
+            user_id=payload.user_id,
+            role=payload.role,
+        )
+        await session.commit()
+    except PermissionError as exc:
+        await session.rollback()
+        raise _http_error(status.HTTP_403_FORBIDDEN, exc) from exc
+    except LookupError as exc:
+        await session.rollback()
+        raise _http_error(status.HTTP_404_NOT_FOUND, exc) from exc
+    except ValueError as exc:
+        await session.rollback()
+        raise _http_error(status.HTTP_400_BAD_REQUEST, exc) from exc
+    return MembershipCreateResponse.model_validate(await _membership_response(session, membership))
+
+
+@router.patch("/{group_id}/members/{user_id}/role", response_model=MembershipUpdateResponse)
+async def update_group_member_role(
+    group_id: UUID,
+    user_id: UUID,
+    payload: MembershipUpdateRequest,
+    current_user: CurrentRbacUser,
+    session: DbSession,
+) -> MembershipUpdateResponse:
+    """Change a group member role."""
+    try:
+        membership = await membership_service.change_member_role(
+            session,
+            current_user,
+            group_id,
+            user_id=user_id,
+            role=payload.role,
+        )
+        await session.commit()
+    except PermissionError as exc:
+        await session.rollback()
+        raise _http_error(status.HTTP_403_FORBIDDEN, exc) from exc
+    except LookupError as exc:
+        await session.rollback()
+        raise _http_error(status.HTTP_404_NOT_FOUND, exc) from exc
+    except ValueError as exc:
+        await session.rollback()
+        raise _http_error(status.HTTP_400_BAD_REQUEST, exc) from exc
+    return MembershipUpdateResponse.model_validate(await _membership_response(session, membership))
+
+
+@router.delete("/{group_id}/members/{user_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_group_member(
+    group_id: UUID,
+    user_id: UUID,
+    current_user: CurrentRbacUser,
+    session: DbSession,
+) -> Response:
+    """Remove a member from a group."""
+    try:
+        await membership_service.remove_member(session, current_user, group_id, user_id=user_id)
+        await session.commit()
+    except PermissionError as exc:
+        await session.rollback()
+        raise _http_error(status.HTTP_403_FORBIDDEN, exc) from exc
+    except LookupError as exc:
+        await session.rollback()
+        raise _http_error(status.HTTP_404_NOT_FOUND, exc) from exc
+    except ValueError as exc:
+        await session.rollback()
+        raise _http_error(status.HTTP_400_BAD_REQUEST, exc) from exc
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.get("/{group_id}/permissions", response_model=list[GroupPermissionResponse])
+async def list_group_permissions(
+    group_id: UUID,
+    current_user: CurrentRbacUser,
+    session: DbSession,
+) -> list[GroupPermissionResponse]:
+    """List group permissions using the group-page access rule."""
+    await _require_group_page_access(session, current_user, group_id)
+    permissions = await permission_crud.list_permissions(session, group_id)
+    return [GroupPermissionResponse.model_validate(permission) for permission in permissions]
+
+
+@router.put("/{group_id}/permissions", response_model=list[GroupPermissionResponse])
+async def replace_group_permissions(
+    group_id: UUID,
+    payload: PermissionUpdateRequest,
+    current_user: CurrentRbacUser,
+    session: DbSession,
+) -> list[GroupPermissionResponse]:
+    """Replace group permissions. This route is restricted to superusers."""
+    try:
+        _require_superuser(current_user, "Only superusers can update group permissions.")
+        await _require_group(session, group_id)
+        permissions = await _replace_permissions(session, current_user, group_id, payload.permissions)
+        await session.commit()
+    except PermissionError as exc:
+        await session.rollback()
+        raise _http_error(status.HTTP_403_FORBIDDEN, exc) from exc
+    except LookupError as exc:
+        await session.rollback()
+        raise _http_error(status.HTTP_404_NOT_FOUND, exc) from exc
+    except ValueError as exc:
+        await session.rollback()
+        raise _http_error(status.HTTP_400_BAD_REQUEST, exc) from exc
+    return [GroupPermissionResponse.model_validate(permission) for permission in permissions]
+
+
+@router.get("/{group_id}/workflows", response_model=list[GroupWorkflowResponse])
+async def list_group_workflows(
+    group_id: UUID,
+    current_user: CurrentRbacUser,
+    session: DbSession,
+) -> list[GroupWorkflowResponse]:
+    """List workflows actively assigned to a group."""
+    try:
+        records = await assignment_service.list_group_workflows(session, current_user, group_id=group_id)
+    except PermissionError as exc:
+        raise _http_error(status.HTTP_403_FORBIDDEN, exc) from exc
+    except LookupError as exc:
+        raise _http_error(status.HTTP_404_NOT_FOUND, exc) from exc
+    return [_workflow_record_response(record) for record in records]
+
+
+@router.post(
+    "/{group_id}/workflows/{flow_id}/assign",
+    response_model=WorkflowAssignmentCreateResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+async def assign_group_workflow(
+    group_id: UUID,
+    flow_id: UUID,
+    current_user: CurrentRbacUser,
+    session: DbSession,
+) -> WorkflowAssignmentCreateResponse:
+    """Assign a workflow to a group."""
+    try:
+        assignment = await assignment_service.assign_workflow_to_group(
+            session,
+            current_user,
+            group_id=group_id,
+            flow_id=flow_id,
+        )
+        await session.commit()
+    except PermissionError as exc:
+        await session.rollback()
+        raise _http_error(status.HTTP_403_FORBIDDEN, exc) from exc
+    except LookupError as exc:
+        await session.rollback()
+        raise _http_error(status.HTTP_404_NOT_FOUND, exc) from exc
+    return WorkflowAssignmentCreateResponse.model_validate(assignment)
+
+
+@router.delete("/{group_id}/workflows/{flow_id}/assign", status_code=status.HTTP_204_NO_CONTENT)
+async def unassign_group_workflow(
+    group_id: UUID,
+    flow_id: UUID,
+    current_user: CurrentRbacUser,
+    session: DbSession,
+) -> Response:
+    """Remove a workflow assignment from a group."""
+    try:
+        await assignment_service.remove_workflow_assignment(session, current_user, group_id=group_id, flow_id=flow_id)
+        await session.commit()
+    except PermissionError as exc:
+        await session.rollback()
+        raise _http_error(status.HTTP_403_FORBIDDEN, exc) from exc
+    except LookupError as exc:
+        await session.rollback()
+        raise _http_error(status.HTTP_404_NOT_FOUND, exc) from exc
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.get("/{group_id}/workflows/{flow_id}", response_model=GroupWorkflowResponse)
+async def get_group_workflow(
+    group_id: UUID,
+    flow_id: UUID,
+    current_user: CurrentRbacUser,
+    session: DbSession,
+) -> GroupWorkflowResponse:
+    """Read a group workflow through the RBAC route boundary."""
+    flow, assignment = await _require_group_workflow_read(session, current_user, group_id, flow_id)
+    await _audit_cross_user_read(
+        session,
+        current_user,
+        group_id,
+        flow,
+        ADMIN_VIEWED_WORKFLOW,
+        metadata={"resource": "workflow"},
+    )
+    await session.commit()
+    return await _workflow_response(session, flow, assignment=assignment, include_data=True)
+
+
+@router.get("/{group_id}/workflows/{flow_id}/messages", response_model=list[dict[str, Any]])
+async def get_group_workflow_messages(
+    group_id: UUID,
+    flow_id: UUID,
+    current_user: CurrentRbacUser,
+    session: DbSession,
+) -> list[dict[str, Any]]:
+    """Read workflow messages through the RBAC route boundary."""
+    flow, _assignment = await _require_group_workflow_read(session, current_user, group_id, flow_id)
+    statement = select(MessageTable).where(MessageTable.flow_id == flow_id).order_by(col(MessageTable.timestamp).asc())
+    messages = (await session.exec(statement)).all()
+    await _audit_cross_user_read(session, current_user, group_id, flow, ADMIN_VIEWED_WORKFLOW_MESSAGES)
+    await session.commit()
+    return [
+        sanitize_for_cross_user_read(MessageResponse.model_validate(message, from_attributes=True).model_dump())
+        for message in messages
+    ]
+
+
+@router.get("/{group_id}/workflows/{flow_id}/logs", response_model=list[dict[str, Any]])
+async def get_group_workflow_logs(
+    group_id: UUID,
+    flow_id: UUID,
+    current_user: CurrentRbacUser,
+    session: DbSession,
+) -> list[dict[str, Any]]:
+    """Read workflow execution logs through the RBAC route boundary."""
+    flow, _assignment = await _require_group_workflow_read(session, current_user, group_id, flow_id)
+    statement = (
+        select(TransactionTable)
+        .where(TransactionTable.flow_id == flow_id)
+        .order_by(col(TransactionTable.timestamp).desc())
+    )
+    transactions = (await session.exec(statement)).all()
+    await _audit_cross_user_read(session, current_user, group_id, flow, ADMIN_VIEWED_WORKFLOW_LOGS)
+    await session.commit()
+    return [
+        sanitize_for_cross_user_read(
+            TransactionLogsResponse.model_validate(transaction, from_attributes=True).model_dump()
+        )
+        for transaction in transactions
+    ]
+
+
+@router.get("/{group_id}/workflows/{flow_id}/history", response_model=list[dict[str, Any]])
+async def get_group_workflow_history(
+    group_id: UUID,
+    flow_id: UUID,
+    current_user: CurrentRbacUser,
+    session: DbSession,
+    limit: Annotated[int, Query(ge=1, le=100)] = 50,
+    offset: Annotated[int, Query(ge=0)] = 0,
+) -> list[dict[str, Any]]:
+    """Read workflow version history through the RBAC route boundary."""
+    flow, _assignment = await _require_group_workflow_read(session, current_user, group_id, flow_id)
+    statement = (
+        select(FlowVersion)
+        .where(FlowVersion.flow_id == flow_id)
+        .order_by(col(FlowVersion.version_number).desc())
+        .offset(offset)
+        .limit(limit)
+    )
+    versions = (await session.exec(statement)).all()
+    await _audit_cross_user_read(session, current_user, group_id, flow, ADMIN_VIEWED_WORKFLOW_HISTORY)
+    await session.commit()
+    return [
+        sanitize_for_cross_user_read(FlowVersionReadWithData.model_validate(version, from_attributes=True).model_dump())
+        for version in versions
+    ]
+
+
+@router.get("/{group_id}/workflows/{flow_id}/project", response_model=dict[str, Any])
+async def get_group_workflow_project(
+    group_id: UUID,
+    flow_id: UUID,
+    current_user: CurrentRbacUser,
+    session: DbSession,
+) -> dict[str, Any]:
+    """Read the project that contains a group workflow through the RBAC route boundary."""
+    flow, _assignment = await _require_group_workflow_read(session, current_user, group_id, flow_id)
+    if flow.folder_id is None:
+        project: dict[str, Any] = {}
+    else:
+        folder = await session.get(Folder, flow.folder_id)
+        project = folder.model_dump() if folder is not None else {}
+    await _audit_cross_user_read(
+        session,
+        current_user,
+        group_id,
+        flow,
+        ADMIN_VIEWED_WORKFLOW,
+        metadata={"resource": "project", "project_id": str(flow.folder_id) if flow.folder_id else None},
+    )
+    await session.commit()
+    return sanitize_for_cross_user_read(project)
+
+
+@router.post("/{group_id}/workflows/{flow_id}/distribute", response_model=DistributionCreateResponse)
+async def distribute_group_workflow(
+    group_id: UUID,
+    flow_id: UUID,
+    payload: DistributionCreateRequest,
+    current_user: CurrentRbacUser,
+    session: DbSession,
+) -> DistributionCreateResponse:
+    """Distribute a group workflow to active group members."""
+    try:
+        result = await distribute_workflow(
+            session,
+            current_user,
+            group_id=group_id,
+            flow_id=flow_id,
+            target_user_ids=payload.target_user_ids,
+            mode=payload.mode,
+            sanitize_secrets=payload.sanitize_secrets,
+            note=payload.note,
+            auto_assign_source_to_group=payload.auto_assign_source_to_group,
+        )
+        await session.commit()
+    except PermissionError as exc:
+        await session.rollback()
+        raise _http_error(status.HTTP_403_FORBIDDEN, exc) from exc
+    except LookupError as exc:
+        await session.rollback()
+        raise _http_error(status.HTTP_404_NOT_FOUND, exc) from exc
+    except ValueError as exc:
+        await session.rollback()
+        raise _http_error(status.HTTP_400_BAD_REQUEST, exc) from exc
+    return await _distribution_response(session, result.distribution, targets=result.targets)
+
+
+@router.get("/{group_id}/distributions", response_model=list[DistributionResponse])
+async def list_group_distributions(
+    group_id: UUID,
+    current_user: CurrentRbacUser,
+    session: DbSession,
+) -> list[DistributionResponse]:
+    """List distribution batches for a group."""
+    await _require_group_page_access(session, current_user, group_id)
+    distributions = await distribution_crud.list_group_distributions(session, group_id=group_id)
+    return [await _distribution_response(session, distribution) for distribution in distributions]
+
+
+@router.get("/{group_id}/distributions/{distribution_id}", response_model=DistributionDetailResponse)
+async def get_group_distribution(
+    group_id: UUID,
+    distribution_id: UUID,
+    current_user: CurrentRbacUser,
+    session: DbSession,
+) -> DistributionDetailResponse:
+    """Return a distribution batch with target results."""
+    await _require_group_page_access(session, current_user, group_id)
+    distribution = await session.get(FlowDistribution, distribution_id)
+    if distribution is None or distribution.group_id != group_id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Distribution not found.")
+    targets = await distribution_crud.list_distribution_targets(session, distribution_id=distribution_id)
+    response = await _distribution_response(session, distribution, targets=targets)
+    return DistributionDetailResponse.model_validate(response)
+
+
+@router.get("/{group_id}/audit", response_model=AuditListResponse)
+async def list_group_audit(
+    group_id: UUID,
+    current_user: CurrentRbacUser,
+    session: DbSession,
+    actor_user_id: Annotated[UUID | None, Query()] = None,
+    target_user_id: Annotated[UUID | None, Query()] = None,
+    action: Annotated[str | None, Query()] = None,
+    object_type: Annotated[str | None, Query()] = None,
+    object_id: Annotated[UUID | None, Query()] = None,
+    limit: Annotated[int, Query(ge=1, le=500)] = 100,
+    offset: Annotated[int, Query(ge=0)] = 0,
+) -> AuditListResponse:
+    """List paginated audit events for one group."""
+    await _require_group_page_access(session, current_user, group_id)
+    return await _list_audit_logs(
+        session,
+        actor_user_id=actor_user_id,
+        target_user_id=target_user_id,
+        action=action,
+        object_type=object_type,
+        object_id=object_id,
+        group_id=group_id,
+        limit=limit,
+        offset=offset,
+    )
+
+
+async def _require_group(session: AsyncSession, group_id: UUID) -> UserGroup:
+    group = await session.get(UserGroup, group_id)
+    if group is None:
+        msg = f"Group not found: {group_id}"
+        raise LookupError(msg)
+    return group
+
+
+async def _require_group_page_access(session: AsyncSession, current_user: User | UserRead, group_id: UUID) -> None:
+    try:
+        await _require_group(session, group_id)
+    except LookupError as exc:
+        raise _http_error(status.HTTP_404_NOT_FOUND, exc) from exc
+    if not await can_view_group_page(session, current_user, group_id):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Actor is not allowed to view this group.")
+
+
+def _require_superuser(current_user: User | UserRead, detail: str) -> None:
+    if not is_superuser(current_user):
+        raise PermissionError(detail)
+
+
+async def _membership_role_name(session: AsyncSession, membership: Any) -> str | None:
+    role = await session.get(membership_crud.Role, membership.role_id) if hasattr(membership_crud, "Role") else None
+    if role is None:
+        from rbac.backend.models import Role
+
+        role = await session.get(Role, membership.role_id)
+    return role.name if role is not None else None
+
+
+async def _membership_response(session: AsyncSession, membership: Any) -> MembershipResponse:
+    from rbac.backend.models import Role
+
+    user = await session.get(User, membership.user_id)
+    role = await session.get(Role, membership.role_id)
+    data = membership.model_dump()
+    data.update(
+        {
+            "username": user.username if user is not None else None,
+            "email": user.email if user is not None else None,
+            "profile_image": getattr(user, "profile_image", None) if user is not None else None,
+            "role": role.model_dump() if role is not None else None,
+        }
+    )
+    return MembershipResponse.model_validate(data)
+
+
+async def _replace_permissions(
+    session: AsyncSession,
+    current_user: User | UserRead,
+    group_id: UUID,
+    permissions: list[PermissionUpdateItem],
+) -> list[UserGroupPermission]:
+    desired = {(permission.object_type, permission.action): permission for permission in permissions}
+    existing = {
+        (permission.object_type, permission.action): permission
+        for permission in await permission_crud.list_permissions(session, group_id)
+    }
+    result: list[UserGroupPermission] = []
+
+    for key, item in desired.items():
+        permission = existing.get(key)
+        previous_enabled = permission.is_enabled if permission is not None else False
+        if permission is None:
+            permission = UserGroupPermission(
+                group_id=group_id,
+                object_type=item.object_type,
+                action=item.action,
+                is_enabled=item.is_enabled,
+                created_by=current_user.id,
+                updated_by=current_user.id,
+            )
+        else:
+            permission.is_enabled = item.is_enabled
+            permission.updated_by = current_user.id
+        session.add(permission)
+        await session.flush()
+        result.append(permission)
+        if previous_enabled != item.is_enabled:
+            await create_audit_log(
+                session,
+                actor_user_id=current_user.id,
+                action=PERMISSION_GRANTED if item.is_enabled else PERMISSION_REVOKED,
+                object_type="group_permission",
+                object_id=permission.id,
+                group_id=group_id,
+                metadata={"object_type": item.object_type, "action": item.action},
+            )
+
+    for key, permission in existing.items():
+        if key in desired:
+            continue
+        if permission.is_enabled:
+            permission.is_enabled = False
+            permission.updated_by = current_user.id
+            session.add(permission)
+            await session.flush()
+            await create_audit_log(
+                session,
+                actor_user_id=current_user.id,
+                action=PERMISSION_REVOKED,
+                object_type="group_permission",
+                object_id=permission.id,
+                group_id=group_id,
+                metadata={"object_type": permission.object_type, "action": permission.action},
+            )
+        result.append(permission)
+    return result
+
+
+def _workflow_record_response(record: Any) -> GroupWorkflowResponse:
+    return GroupWorkflowResponse(
+        workflow=WorkflowBasicInfo.model_validate(record.workflow),
+        owner=WorkflowOwnerMetadata(owner_id=record.owner_id, owner_username=record.owner_username),
+        assignment=WorkflowAssignmentMetadata.model_validate(record.assignment),
+        received=record.received,
+        can_view=True,
+    )
+
+
+async def _require_group_workflow_read(
+    session: AsyncSession,
+    current_user: User | UserRead,
+    group_id: UUID,
+    flow_id: UUID,
+) -> tuple[Flow, Any]:
+    await _require_group_page_access(session, current_user, group_id)
+    flow = await session.get(Flow, flow_id)
+    if flow is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Workflow not found.")
+    if not await can_read_group_workflow(session, current_user, group_id, flow_id):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Actor is not allowed to read this workflow.")
+    assignment = await assignment_service.get_active_assignment(session, group_id=group_id, flow_id=flow_id)
+    if assignment is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Active workflow assignment not found.")
+    return flow, assignment
+
+
+async def _workflow_response(
+    session: AsyncSession,
+    flow: Flow,
+    *,
+    assignment: Any,
+    include_data: bool,
+) -> GroupWorkflowResponse:
+    owner = await session.get(User, flow.user_id) if flow.user_id is not None else None
+    workflow_data = flow.model_dump()
+    if include_data:
+        workflow_data["data"] = sanitize_for_cross_user_read(workflow_data.get("data"))
+    else:
+        workflow_data.pop("data", None)
+    workflow = WorkflowBasicInfo.model_validate(workflow_data)
+    return GroupWorkflowResponse(
+        workflow=workflow,
+        owner=WorkflowOwnerMetadata(
+            owner_id=flow.user_id,
+            owner_username=owner.username if owner is not None else None,
+            owner_email=owner.email if owner is not None else None,
+            owner_profile_image=getattr(owner, "profile_image", None) if owner is not None else None,
+        ),
+        assignment=WorkflowAssignmentMetadata.model_validate(assignment),
+        can_view=True,
+    )
+
+
+async def _audit_cross_user_read(
+    session: AsyncSession,
+    current_user: User | UserRead,
+    group_id: UUID,
+    flow: Flow,
+    action: Any,
+    *,
+    metadata: dict[str, Any] | None = None,
+) -> None:
+    await create_audit_log(
+        session,
+        actor_user_id=current_user.id,
+        action=action,
+        object_type="workflow",
+        object_id=flow.id,
+        group_id=group_id,
+        target_user_id=flow.user_id if flow.user_id != current_user.id else None,
+        metadata={"flow_id": str(flow.id), **(metadata or {})},
+    )
+
+
+async def _distribution_response(
+    session: AsyncSession,
+    distribution: FlowDistribution,
+    *,
+    targets: list[FlowDistributionTarget] | None = None,
+) -> DistributionResponse:
+    source_flow = (
+        await session.get(Flow, distribution.source_flow_id) if distribution.source_flow_id is not None else None
+    )
+    group = await session.get(UserGroup, distribution.group_id)
+    source_owner = await session.get(User, distribution.source_owner_id)
+    distributed_by = await session.get(User, distribution.distributed_by)
+    target_rows = (
+        targets
+        if targets is not None
+        else await distribution_crud.list_distribution_targets(
+            session,
+            distribution_id=distribution.id,
+        )
+    )
+    target_responses = []
+    for target in target_rows:
+        target_user = await session.get(User, target.target_user_id)
+        target_responses.append(
+            DistributionTargetResponse(
+                id=target.id,
+                distribution_id=target.distribution_id,
+                target_user_id=target.target_user_id,
+                target_username=target_user.username if target_user is not None else None,
+                target_email=target_user.email if target_user is not None else None,
+                target_flow_id=target.target_flow_id,
+                status=target.status,
+                error=target.error,
+                created_at=target.created_at,
+            )
+        )
+    return DistributionResponse(
+        id=distribution.id,
+        source_flow_id=distribution.source_flow_id,
+        source_flow_name=source_flow.name if source_flow is not None else None,
+        source_owner_id=distribution.source_owner_id,
+        source_owner_username=source_owner.username if source_owner is not None else None,
+        group_id=distribution.group_id,
+        group_name=group.name if group is not None else None,
+        distributed_by=distribution.distributed_by,
+        distributed_by_username=distributed_by.username if distributed_by is not None else None,
+        mode=distribution.mode,
+        sanitize_secrets=distribution.sanitize_secrets,
+        note=distribution.note,
+        created_at=distribution.created_at,
+        targets=target_responses,
+    )
+
+
+async def _list_audit_logs(
+    session: AsyncSession,
+    *,
+    group_id: UUID | None,
+    actor_user_id: UUID | None,
+    target_user_id: UUID | None,
+    action: str | None,
+    object_type: str | None,
+    object_id: UUID | None,
+    limit: int,
+    offset: int,
+) -> AuditListResponse:
+    conditions = []
+    if group_id is not None:
+        conditions.append(RbacAuditLog.group_id == group_id)
+    if actor_user_id is not None:
+        conditions.append(RbacAuditLog.actor_user_id == actor_user_id)
+    if target_user_id is not None:
+        conditions.append(RbacAuditLog.target_user_id == target_user_id)
+    if action is not None:
+        conditions.append(RbacAuditLog.action == action)
+    if object_type is not None:
+        conditions.append(RbacAuditLog.object_type == object_type)
+    if object_id is not None:
+        conditions.append(RbacAuditLog.object_id == object_id)
+
+    count_statement = select(func.count(RbacAuditLog.id))
+    statement = select(RbacAuditLog).order_by(col(RbacAuditLog.created_at).desc()).offset(offset).limit(limit)
+    for condition in conditions:
+        count_statement = count_statement.where(condition)
+        statement = statement.where(condition)
+
+    total = int((await session.exec(count_statement)).one())
+    audit_logs = (await session.exec(statement)).all()
+    items = [await _audit_log_response(session, audit_log) for audit_log in audit_logs]
+    return AuditListResponse(items=items, total=total, limit=limit, offset=offset)
+
+
+async def _audit_log_response(session: AsyncSession, audit_log: RbacAuditLog) -> AuditLogResponse:
+    actor = await session.get(User, audit_log.actor_user_id)
+    target = await session.get(User, audit_log.target_user_id) if audit_log.target_user_id is not None else None
+    group = await session.get(UserGroup, audit_log.group_id) if audit_log.group_id is not None else None
+    data = audit_log.model_dump(by_alias=True)
+    data.update(
+        {
+            "actor_username": actor.username if actor is not None else None,
+            "target_username": target.username if target is not None else None,
+            "group_name": group.name if group is not None else None,
+        }
+    )
+    return AuditLogResponse.model_validate(data)
 
 
 def _http_error(status_code: int, exc: Exception) -> HTTPException:
