@@ -258,9 +258,11 @@ async def get_group(
         raise _http_error(status.HTTP_403_FORBIDDEN, exc) from exc
     except LookupError as exc:
         raise _http_error(status.HTTP_404_NOT_FOUND, exc) from exc
-    response = GroupDetailResponse.model_validate(detail.group)
-    response.memberships = [membership.model_dump() for membership in detail.memberships]
-    response.permissions = [permission.model_dump() for permission in detail.permissions]
+    response = GroupDetailResponse.model_validate(detail.group.model_dump())
+    response.memberships = [(await _membership_response(session, membership)) for membership in detail.memberships]
+    response.permissions = [
+        GroupPermissionResponse.model_validate(permission.model_dump()) for permission in detail.permissions
+    ]
     return response
 
 
@@ -424,7 +426,7 @@ async def list_group_permissions(
     """List group permissions using the group-page access rule."""
     await _require_group_page_access(session, current_user, group_id)
     permissions = await permission_crud.list_permissions(session, group_id)
-    return [GroupPermissionResponse.model_validate(permission) for permission in permissions]
+    return [GroupPermissionResponse.model_validate(permission.model_dump()) for permission in permissions]
 
 
 @router.put("/{group_id}/permissions", response_model=list[GroupPermissionResponse])
@@ -440,6 +442,8 @@ async def replace_group_permissions(
         await _require_group(session, group_id)
         permissions = await _replace_permissions(session, current_user, group_id, payload.permissions)
         await session.commit()
+        for permission in permissions:
+            await session.refresh(permission)
     except PermissionError as exc:
         await session.rollback()
         raise _http_error(status.HTTP_403_FORBIDDEN, exc) from exc
@@ -449,7 +453,7 @@ async def replace_group_permissions(
     except ValueError as exc:
         await session.rollback()
         raise _http_error(status.HTTP_400_BAD_REQUEST, exc) from exc
-    return [GroupPermissionResponse.model_validate(permission) for permission in permissions]
+    return [GroupPermissionResponse.model_validate(permission.model_dump()) for permission in permissions]
 
 
 @router.get("/{group_id}/workflows", response_model=list[GroupWorkflowResponse])
@@ -832,7 +836,7 @@ async def _membership_response(session: AsyncSession, membership: Any) -> Member
     data.update(
         {
             "username": user.username if user is not None else None,
-            "email": user.email if user is not None else None,
+            "email": getattr(user, "email", None) if user is not None else None,
             "profile_image": getattr(user, "profile_image", None) if user is not None else None,
             "role": role.model_dump() if role is not None else None,
         }
@@ -942,7 +946,7 @@ async def _distribution_response(
                 distribution_id=target.distribution_id,
                 target_user_id=target.target_user_id,
                 target_username=target_user.username if target_user is not None else None,
-                target_email=target_user.email if target_user is not None else None,
+                target_email=getattr(target_user, "email", None) if target_user is not None else None,
                 target_flow_id=target.target_flow_id,
                 status=target.status,
                 error=target.error,
