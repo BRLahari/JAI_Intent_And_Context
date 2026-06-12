@@ -7,6 +7,7 @@ import tempfile
 from pathlib import Path
 
 import pytest
+import sqlalchemy as sa
 from alembic import command
 from alembic.autogenerate import compare_metadata
 from alembic.config import Config
@@ -16,6 +17,18 @@ from sqlalchemy import create_engine, text
 
 _WORKSPACE_ROOT = Path(__file__).resolve().parents[5]
 _SCRIPT_LOCATION = _WORKSPACE_ROOT / "src/backend/base/langflow/alembic"
+_RBAC_REVISION = "b8c7d6e5f4a3"
+_RBAC_TABLES = {
+    "role",
+    "user_group",
+    "user_group_membership",
+    "user_group_permission",
+    "workflow_group_assignment",
+    "flow_distribution",
+    "flow_distribution_target",
+    "rbac_audit_log",
+}
+_RBAC_ROLE_NAMES = ["ADMIN", "OWNER", "USER"]
 
 
 def _make_alembic_cfg(db_url: str) -> Config:
@@ -347,6 +360,41 @@ def _filter_diffs(diffs: list, db_url: str) -> list:
     if "sqlite" in db_url:
         filtered_diffs = _filter_sqlite_noise(filtered_diffs)
     return filtered_diffs
+
+
+def test_project_migration_graph_has_single_rbac_head() -> None:
+    """The project intentionally keeps one Alembic project head.
+
+    RBAC V1 is the current project head, so clean ``upgrade head`` runs the
+    workspace/microsoft migration line first and then applies the RBAC tables.
+    If another migration lands on a parallel branch, it must be merged before
+    shipping so fresh databases do not require branch-specific upgrade targets.
+    """
+    from alembic.script import ScriptDirectory
+
+    alembic_cfg = Config()
+    alembic_cfg.set_main_option("script_location", str(_SCRIPT_LOCATION))
+    script = ScriptDirectory.from_config(alembic_cfg)
+
+    assert script.get_heads() == [_RBAC_REVISION]
+
+
+def test_clean_database_upgrade_through_rbac_revision_creates_tables_and_seed_roles(db_url) -> None:
+    """Upgrade a clean database through RBAC V1 and validate its persisted contract."""
+    alembic_cfg = _make_alembic_cfg(db_url)
+    command.upgrade(alembic_cfg, _RBAC_REVISION)
+
+    engine = create_engine(_engine_url(db_url))
+    try:
+        with engine.connect() as connection:
+            inspector = sa.inspect(connection)
+            table_names = set(inspector.get_table_names())
+            role_names = connection.execute(text("SELECT name FROM role ORDER BY name")).scalars().all()
+    finally:
+        engine.dispose()
+
+    assert _RBAC_TABLES.issubset(table_names)
+    assert role_names == _RBAC_ROLE_NAMES
 
 
 def test_no_phantom_migrations(db_url):
