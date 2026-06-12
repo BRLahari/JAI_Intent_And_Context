@@ -147,6 +147,18 @@ class GroupListResponse(_RbacSchema):
     offset: int = Field(default=0, ge=0)
 
 
+class GroupUserSearchResult(_RbacSchema):
+    """Minimal user record returned by group user search."""
+
+    id: UUID
+    username: str
+    is_active: bool
+
+
+class GroupUserSearchResponse(GroupUserSearchResult):
+    """Response item returned by group user search."""
+
+
 class GroupDetailRequest(_RbacSchema):
     """Request object for retrieving a single group detail."""
 
