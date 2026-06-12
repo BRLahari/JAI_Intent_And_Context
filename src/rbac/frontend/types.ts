@@ -182,7 +182,6 @@ export interface WorkflowAssignmentRequest {
 export interface WorkflowDistributionRequest {
   target_user_ids?: string[];
   mode?: string;
-  sanitize_secrets?: boolean;
   note?: string | null;
 }
 

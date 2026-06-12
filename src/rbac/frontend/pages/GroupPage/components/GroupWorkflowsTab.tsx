@@ -109,7 +109,7 @@ function WorkflowActionButtons({
 
   const handleDistribute = () => {
     distributeWorkflow(
-      { target_user_ids: undefined, mode: "COPY", sanitize_secrets: true },
+      { target_user_ids: undefined, mode: "COPY" },
       {
         onSuccess: () =>
           setSuccessData({ title: "Workflow distribution started" }),
@@ -190,7 +190,7 @@ export function GroupWorkflowsTab({ groupId }: GroupWorkflowsTabProps) {
     useAssignGroupWorkflow({
       groupId,
       flowId: selectedAssignFlowId,
-    }) as MutationState<unknown, void>;
+    }) as MutationState<unknown, undefined>;
 
   const workflows = data ?? [];
   const assignedFlowIds = useMemo(
@@ -207,7 +207,7 @@ export function GroupWorkflowsTab({ groupId }: GroupWorkflowsTabProps) {
 
   const handleAssign = () => {
     if (!selectedAssignFlowId) return;
-    assignWorkflow(undefined as void, {
+    assignWorkflow(undefined, {
       onSuccess: () => {
         setAssignDialogOpen(false);
         setSelectedAssignFlowId("");

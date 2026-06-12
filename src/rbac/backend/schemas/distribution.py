@@ -34,6 +34,11 @@ class DistributionCreateRequest(_RbacSchema):
     note: str | None = None
     auto_assign_source_to_group: bool = False
 
+    @field_validator("sanitize_secrets", mode="before")
+    @classmethod
+    def force_sanitize_secrets(cls, _value: object) -> bool:
+        return True
+
     @field_validator("target_user_ids")
     @classmethod
     def deduplicate_target_user_ids(cls, value: list[UUID] | None) -> list[UUID] | None:

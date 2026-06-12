@@ -23,6 +23,7 @@ from rbac.backend.constants import (
 )
 from rbac.backend.crud import distributions as distribution_crud
 from rbac.backend.models import FlowDistributionTarget, WorkflowGroupAssignment
+from rbac.backend.schemas.distribution import DistributionCreateRequest
 from rbac.backend.services.distribution import distribute_workflow
 from rbac.backend.services.workflow_assignments import assign_workflow_to_group
 from rbac.backend.tests.fixtures import add_membership, create_flow, create_group, create_user
@@ -116,6 +117,65 @@ async def test_distribution_records_partial_failure_and_received_workflow_marker
 
     persisted_markers = (await rbac_session.exec(select(FlowDistributionTarget))).all()
     assert {marker.id for marker in persisted_markers} == {marker.id for marker in result.targets}
+
+
+@pytest.mark.asyncio
+async def test_distribution_sanitizes_copy_when_request_attempts_to_disable_sanitization(
+    rbac_session: AsyncSession,
+) -> None:
+    owner = await create_user(rbac_session, "sanitize-owner")
+    target = await create_user(rbac_session, "sanitize-target")
+    group = await create_group(rbac_session, owner)
+    await add_membership(rbac_session, group, owner, ROLE_OWNER)
+    await add_membership(rbac_session, group, target, ROLE_USER)
+    source_flow = await create_flow(
+        rbac_session,
+        owner,
+        name="Sensitive Flow",
+        data={
+            "nodes": [
+                {
+                    "data": {
+                        "api_key": "secret-key",
+                        "token": "secret-token",
+                        "safe": "visible",
+                    }
+                }
+            ],
+            "edges": [],
+        },
+    )
+    await assign_workflow_to_group(rbac_session, owner, group_id=group.id, flow_id=source_flow.id)
+
+    payload = DistributionCreateRequest.model_validate(
+        {
+            "target_user_ids": [target.id],
+            "mode": "COPY",
+            "sanitize_secrets": False,
+        }
+    )
+    result = await distribute_workflow(
+        rbac_session,
+        owner,
+        group_id=group.id,
+        flow_id=source_flow.id,
+        target_user_ids=payload.target_user_ids,
+        mode=payload.mode,
+        sanitize_secrets=payload.sanitize_secrets,
+    )
+    await rbac_session.commit()
+
+    assert payload.sanitize_secrets is True
+    assert result.distribution.sanitize_secrets is True
+    target_marker = result.targets[0]
+    assert target_marker.status == DISTRIBUTION_STATUS_SUCCESS
+    assert target_marker.target_flow_id is not None
+    copied_flow = (await rbac_session.exec(select(Flow).where(Flow.id == target_marker.target_flow_id))).one()
+    assert copied_flow.data["nodes"][0]["data"] == {
+        "api_key": None,
+        "token": None,
+        "safe": "visible",
+    }
 
 
 @pytest.mark.asyncio
