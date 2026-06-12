@@ -9,9 +9,12 @@ from uuid import UUID
 
 import pytest
 from fastapi import FastAPI
+from fastapi.routing import APIRoute
 from httpx import ASGITransport, AsyncClient
 from langflow.services.auth.service import AuthService
 from langflow.services.auth.utils import ACCESS_TOKEN_TYPE, create_token
+from langflow.services.database.models.api_key.crud import hash_api_key
+from langflow.services.database.models.api_key.model import ApiKey
 from langflow.services.database.models.flow.model import Flow
 from langflow.services.database.models.flow_version.model import FlowVersion
 from langflow.services.database.models.folder.model import Folder
@@ -23,6 +26,7 @@ from lfx.services.schema import ServiceType
 from sqlalchemy import inspect as sqlalchemy_inspect
 from sqlmodel import select
 
+from rbac.backend.api.deps import get_current_active_rbac_user
 from rbac.backend.api.groups import router as groups_router
 from rbac.backend.constants import (
     DISTRIBUTION_STATUS_SUCCESS,
@@ -97,13 +101,23 @@ def entity_id(model: object) -> UUID:
     return sqlalchemy_inspect(model).identity[0]
 
 
-def auth_headers(user: User) -> dict[str, str]:
-    user_id = entity_id(user)
-    token = create_token(
-        {"sub": str(user_id), "type": ACCESS_TOKEN_TYPE},
+def auth_token(user: User, *, token_type: str = ACCESS_TOKEN_TYPE) -> str:
+    return create_token(
+        {"sub": str(entity_id(user)), "type": token_type},
         expires_delta=timedelta(minutes=5),
     )
-    return {"Authorization": f"Bearer {token}"}
+
+
+def auth_headers(user: User) -> dict[str, str]:
+    return {"Authorization": f"Bearer {auth_token(user)}"}
+
+
+def auth_cookies(user: User) -> dict[str, str]:
+    return {"access_token_lf": auth_token(user)}
+
+
+def route_depends_on(dependant, dependency) -> bool:
+    return dependant.call is dependency or any(route_depends_on(child, dependency) for child in dependant.dependencies)
 
 
 def role_name(membership_payload: dict) -> str:
@@ -113,6 +127,18 @@ def role_name(membership_payload: dict) -> str:
 
 async def assert_status(response, expected_status: int) -> None:
     assert response.status_code == expected_status, response.text
+
+
+async def create_test_api_key(rbac_session: AsyncSession, user: User, api_key: str) -> None:
+    rbac_session.add(
+        ApiKey(
+            api_key=api_key,
+            api_key_hash=hash_api_key(api_key),
+            name="rbac-test-key",
+            user_id=entity_id(user),
+        )
+    )
+    await rbac_session.commit()
 
 
 async def create_api_group(client: AsyncClient, superuser: User, owner: User, name: str = "api-group") -> UUID:
@@ -125,23 +151,101 @@ async def create_api_group(client: AsyncClient, superuser: User, owner: User, na
     return UUID(response.json()["id"])
 
 
-async def test_session_only_rejects_api_key_header_and_query_but_allows_session_token(
+async def test_all_rbac_management_routes_depend_on_session_only_user() -> None:
+    unsecured_routes = [
+        f"{next(iter(route.methods or []))} {route.path}"
+        for route in groups_router.routes
+        if isinstance(route, APIRoute) and not route_depends_on(route.dependant, get_current_active_rbac_user)
+    ]
+
+    assert unsecured_routes == []
+
+
+async def test_session_only_allows_cookie_access_token(
     rbac_api_client: AsyncClient,
     rbac_session: AsyncSession,
 ) -> None:
     superuser = await create_user(rbac_session, "super", superuser=True)
     owner = await create_user(rbac_session, "owner")
     await create_api_group(rbac_api_client, superuser, owner)
-    headers = auth_headers(superuser)
 
-    header_response = await rbac_api_client.get("/groups", headers={**headers, "x-api-key": "api-key-value"})
-    query_response = await rbac_api_client.get("/groups", headers=headers, params={"x-api-key": "api-key-value"})
-    session_response = await rbac_api_client.get("/groups", headers=headers)
+    response = await rbac_api_client.get("/groups", cookies=auth_cookies(superuser))
+
+    await assert_status(response, 200)
+    assert len(response.json()) == 1
+
+
+async def test_session_only_requires_authentication(
+    rbac_api_client: AsyncClient,
+) -> None:
+    response = await rbac_api_client.get("/groups")
+
+    await assert_status(response, 403)
+
+
+async def test_session_only_rejects_api_key_header_and_query_with_cookie_auth(
+    rbac_api_client: AsyncClient,
+    rbac_session: AsyncSession,
+) -> None:
+    superuser = await create_user(rbac_session, "super", superuser=True)
+    owner = await create_user(rbac_session, "owner")
+    await create_api_group(rbac_api_client, superuser, owner)
+    cookies = auth_cookies(superuser)
+
+    header_response = await rbac_api_client.get("/groups", cookies=cookies, headers={"x-api-key": "api-key-value"})
+    query_response = await rbac_api_client.get("/groups", cookies=cookies, params={"x-api-key": "api-key-value"})
+    session_response = await rbac_api_client.get("/groups", cookies=cookies)
 
     await assert_status(header_response, 403)
     await assert_status(query_response, 403)
     await assert_status(session_response, 200)
     assert len(session_response.json()) == 1
+
+
+@pytest.mark.parametrize(
+    ("credential_name", "credential_value"),
+    [
+        ("Authorization", "Bearer not-a-jwt"),
+        ("Authorization", "Bearer {api_key_jwt}"),
+        ("Cookie", "not-a-jwt"),
+        ("Cookie", "{api_key_jwt}"),
+    ],
+)
+async def test_session_only_rejects_invalid_and_api_key_typed_jwt_credentials(
+    rbac_api_client: AsyncClient,
+    rbac_session: AsyncSession,
+    credential_name: str,
+    credential_value: str,
+) -> None:
+    superuser = await create_user(rbac_session, "super", superuser=True)
+    owner = await create_user(rbac_session, "owner")
+    await create_api_group(rbac_api_client, superuser, owner)
+    api_key_jwt = auth_token(superuser, token_type="api_key")  # noqa: S106
+    resolved_value = credential_value.format(api_key_jwt=api_key_jwt)
+    headers = {credential_name: resolved_value} if credential_name == "Authorization" else {}
+    cookies = {"access_token_lf": resolved_value} if credential_name == "Cookie" else {}
+
+    response = await rbac_api_client.get("/groups", headers=headers, cookies=cookies)
+
+    await assert_status(response, 401)
+
+
+async def test_session_only_rejects_invalid_jwt_before_api_key_fallback(
+    rbac_api_client: AsyncClient,
+    rbac_session: AsyncSession,
+) -> None:
+    superuser = await create_user(rbac_session, "super", superuser=True)
+    owner = await create_user(rbac_session, "owner")
+    await create_api_group(rbac_api_client, superuser, owner)
+    api_key = "sk-valid-rbac-test-key"
+    await create_test_api_key(rbac_session, superuser, api_key)
+
+    response = await rbac_api_client.get(
+        "/groups",
+        headers={"Authorization": "Bearer not-a-jwt", "x-api-key": api_key},
+    )
+
+    await assert_status(response, 403)
 
 
 async def test_group_crud_superuser_and_manager_visibility(
