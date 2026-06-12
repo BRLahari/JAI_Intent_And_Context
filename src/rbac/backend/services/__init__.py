@@ -51,6 +51,7 @@ from rbac.backend.services.memberships import (
     change_member_role,
     remove_member,
 )
+from rbac.backend.services.roles import ensure_system_roles
 from rbac.backend.services.sanitizer import (
     SENSITIVE_MASK,
     sanitize_for_cross_user_read,
@@ -101,6 +102,7 @@ __all__ = [
     "create_group",
     "disable_group",
     "distribute_workflow",
+    "ensure_system_roles",
     "get_active_assignment",
     "get_active_membership",
     "get_group_detail",
