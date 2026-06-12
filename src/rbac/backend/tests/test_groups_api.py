@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+from copy import deepcopy
 from datetime import timedelta
 from typing import TYPE_CHECKING
 from uuid import UUID
@@ -126,6 +127,30 @@ def route_depends_on(dependant, dependency) -> bool:
 def role_name(membership_payload: dict) -> str:
     role = membership_payload["role"]
     return role["name"] if isinstance(role, dict) else role
+
+
+def flow_integrity_snapshot(flow: Flow) -> dict[str, object]:
+    return {
+        "id": entity_id(flow),
+        "user_id": flow.user_id,
+        "data": deepcopy(flow.data),
+        "persistent": sqlalchemy_inspect(flow).persistent,
+        "deleted": sqlalchemy_inspect(flow).deleted,
+        "detached": sqlalchemy_inspect(flow).detached,
+    }
+
+
+async def assert_flow_integrity_unchanged(session: AsyncSession, flow_id: UUID, expected: dict[str, object]) -> Flow:
+    session.expire_all()
+    flow = await session.get(Flow, flow_id)
+    assert flow is not None
+    inspection = sqlalchemy_inspect(flow)
+    assert flow.user_id == expected["user_id"]
+    assert flow.data == expected["data"]
+    assert inspection.persistent is expected["persistent"]
+    assert inspection.deleted is expected["deleted"]
+    assert inspection.detached is expected["detached"]
+    return flow
 
 
 async def assert_status(response, expected_status: int) -> None:
@@ -485,6 +510,71 @@ async def test_workflow_assignment_api_rules(
     await assert_status(admin_assign, 201)
     await assert_status(owner_outsider_denied, 403)
     await assert_status(super_outsider_assign, 201)
+
+
+async def test_rbac_group_workflow_routes_do_not_mutate_or_delete_other_user_workflow(
+    rbac_api_client: AsyncClient,
+    rbac_session: AsyncSession,
+) -> None:
+    superuser = await create_user(rbac_session, "super", superuser=True)
+    owner = await create_user(rbac_session, "owner")
+    admin = await create_user(rbac_session, "admin")
+    flow_owner = await create_user(rbac_session, "flow-owner")
+    group = await create_group(rbac_session, owner, name="cross-user-workflow-group")
+    await add_membership(rbac_session, group, owner, ROLE_OWNER)
+    await add_membership(rbac_session, group, admin, ROLE_ADMIN)
+    assigned_flow = await create_flow(
+        rbac_session,
+        flow_owner,
+        name="Other User Assigned Flow",
+        data={"nodes": [{"id": "node-1", "data": {"value": "unchanged"}}], "edges": []},
+    )
+    await assign_flow(rbac_session, group, assigned_flow, superuser)
+    group_id = entity_id(group)
+    flow_id = entity_id(assigned_flow)
+    expected_flow = flow_integrity_snapshot(assigned_flow)
+    attempted_update = {
+        "name": "mutated-through-rbac",
+        "data": {"nodes": [{"id": "node-1", "data": {"value": "mutated"}}], "edges": []},
+    }
+
+    for actor in (owner, admin, superuser):
+        patch_response = await rbac_api_client.patch(
+            f"/groups/{group_id}/workflows/{flow_id}",
+            headers=auth_headers(actor),
+            json=attempted_update,
+        )
+        await assert_status(patch_response, 405)
+        await assert_flow_integrity_unchanged(rbac_session, flow_id, expected_flow)
+
+        delete_response = await rbac_api_client.delete(
+            f"/groups/{group_id}/workflows/{flow_id}",
+            headers=auth_headers(actor),
+        )
+        await assert_status(delete_response, 405)
+        await assert_flow_integrity_unchanged(rbac_session, flow_id, expected_flow)
+
+    project_execute_routes = [
+        route
+        for route in groups_router.routes
+        if isinstance(route, APIRoute)
+        and route.path.startswith("/groups/{group_id}/workflows/{flow_id}/")
+        and "project" in route.path
+        and any(segment in route.path for segment in ("execute", "run"))
+    ]
+    for route in project_execute_routes:
+        route_path = route.path.replace("{group_id}", str(group_id)).replace("{flow_id}", str(flow_id))
+        methods = sorted((route.methods or set()) - {"HEAD", "OPTIONS"})
+        for method in methods:
+            for actor in (owner, admin, superuser):
+                response = await rbac_api_client.request(
+                    method,
+                    route_path,
+                    headers=auth_headers(actor),
+                    json={},
+                )
+                assert response.status_code in {403, 404, 405}, response.text
+                await assert_flow_integrity_unchanged(rbac_session, flow_id, expected_flow)
 
 
 async def test_role_user_member_cannot_distribute_group_workflow(
