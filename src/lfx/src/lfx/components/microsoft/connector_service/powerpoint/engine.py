@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping
+from copy import deepcopy
 from io import BytesIO
 from typing import Any
 
@@ -70,8 +71,14 @@ def create_from_template(
     request = _coerce_template_request(request_model)
     _validate_request_payload(request.model_dump())
     presentation = _load_presentation(template_bytes, file_name, converter=converter)
+    if not presentation.slides:
+        message = "PowerPoint template presentations must contain at least one slide."
+        raise invalid_input(message)
+
+    template_slide = presentation.slides[0]
     for slide_payload in request.slides:
-        _apply_updates_to_slide(presentation.slides[0], _flatten_slide_payload(slide_payload))
+        slide = _add_slide_from_template_basis(presentation, template_slide)
+        _apply_updates_to_slide(slide, _flatten_slide_payload(slide_payload))
     return _save_presentation(presentation)
 
 
@@ -134,6 +141,46 @@ def _load_presentation(
 def _validate_request_payload(payload: Mapping[str, Any]) -> None:
     validate_no_unsafe_refs(payload)
     validate_placeholders(payload)
+    _validate_update_placeholder_keys(payload)
+
+
+def _add_slide_from_template_basis(presentation: Any, template_slide: Any) -> Any:
+    try:
+        slide = presentation.slides.add_slide(template_slide.slide_layout)
+    except (IndexError, KeyError, AttributeError, ValueError):
+        slide = presentation.slides.add_slide(presentation.slide_layouts[6])
+
+    # python-pptx does not expose a public full-slide clone API. Copying raw shape
+    # XML is safe for the text/table placeholder shapes this engine owns, but it
+    # does not recreate arbitrary source relationships such as embedded media,
+    # charts, or slide-level theme overrides. Those template/theme details remain
+    # constrained by the selected slide layout until python-pptx supports cloning.
+    _copy_safe_template_shapes(template_slide, slide)
+    return slide
+
+
+def _copy_safe_template_shapes(source_slide: Any, target_slide: Any) -> None:
+    for shape in source_slide.shapes:
+        if _shape_has_external_relationships(shape):
+            continue
+        target_slide.shapes._spTree.insert_element_before(deepcopy(shape.element), "p:extLst")  # noqa: SLF001
+
+
+def _shape_has_external_relationships(shape: Any) -> bool:
+    return shape.shape_type in {MSO_SHAPE_TYPE.PICTURE, MSO_SHAPE_TYPE.CHART, MSO_SHAPE_TYPE.MEDIA}
+
+
+def _validate_update_placeholder_keys(payload: Any) -> None:
+    if isinstance(payload, Mapping):
+        for key, value in payload.items():
+            if str(key) in {"text", "images", "tables"} and isinstance(value, Mapping):
+                for placeholder in value:
+                    validate_placeholder_name(str(placeholder))
+            else:
+                _validate_update_placeholder_keys(value)
+    elif isinstance(payload, list | tuple):
+        for item in payload:
+            _validate_update_placeholder_keys(item)
 
 
 def _apply_updates_to_slide(slide: Any, updates: Mapping[str, Any]) -> None:
