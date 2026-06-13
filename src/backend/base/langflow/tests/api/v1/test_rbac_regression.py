@@ -24,7 +24,15 @@ from langflow.services.deps import get_db_service, session_scope
 from sqlmodel import select
 
 from rbac.backend.constants import ROLE_OWNER, ROLE_USER
-from rbac.backend.models import Role, UserGroup, UserGroupMembership, WorkflowGroupAssignment
+from rbac.backend.models import (
+    FlowDistribution,
+    FlowDistributionTarget,
+    RbacAuditLog,
+    Role,
+    UserGroup,
+    UserGroupMembership,
+    WorkflowGroupAssignment,
+)
 from rbac.backend.services.roles import ensure_system_roles
 
 _BACKEND_ROOT = Path(__file__).resolve().parents[5]
@@ -157,6 +165,52 @@ async def _assign_flow_to_group(flow_id: str, group_id: UUID, assigned_by: UserR
     async with session_scope() as session:
         session.add(WorkflowGroupAssignment(flow_id=UUID(flow_id), group_id=group_id, assigned_by=assigned_by.id))
         await session.flush()
+
+
+async def _create_rbac_group_with_members(owner: UserRead, member: UserRead) -> UUID:
+    owner_role_id = await _role_id(ROLE_OWNER)
+    member_role_id = await _role_id(ROLE_USER)
+    async with session_scope() as session:
+        group = UserGroup(name=f"rbac-delete-cleanup-group-{uuid4().hex}", created_by=owner.id)
+        session.add(group)
+        await session.flush()
+        session.add_all(
+            [
+                UserGroupMembership(group_id=group.id, user_id=owner.id, role_id=owner_role_id, added_by=owner.id),
+                UserGroupMembership(group_id=group.id, user_id=member.id, role_id=member_role_id, added_by=owner.id),
+            ]
+        )
+        await session.flush()
+        return group.id
+
+
+async def _record_distribution_copy(
+    *,
+    source_flow_id: str,
+    source_owner_id: UUID,
+    group_id: UUID,
+    distributed_by: UUID,
+    target_user_id: UUID,
+    target_flow_id: str,
+) -> tuple[UUID, UUID]:
+    async with session_scope() as session:
+        distribution = FlowDistribution(
+            source_flow_id=UUID(source_flow_id),
+            source_owner_id=source_owner_id,
+            group_id=group_id,
+            distributed_by=distributed_by,
+        )
+        session.add(distribution)
+        await session.flush()
+        target = FlowDistributionTarget(
+            distribution_id=distribution.id,
+            target_user_id=target_user_id,
+            target_flow_id=UUID(target_flow_id),
+            status="success",
+        )
+        session.add(target)
+        await session.flush()
+        return distribution.id, target.id
 
 
 def _flow_payload(name: str) -> dict:
@@ -407,3 +461,104 @@ async def test_existing_api_key_run_route_still_uses_owner_only_flow_lookup(
     non_owner_response = await client.post(f"/api/v1/run/{flow_id}", headers={"x-api-key": user_b_api_key})
     assert non_owner_response.status_code == status.HTTP_404_NOT_FOUND, non_owner_response.text
     assert "permission" not in non_owner_response.text.lower()
+
+
+async def test_delete_received_distribution_copy_detaches_rbac_target_history(
+    client: AsyncClient,
+    active_user: UserRead,
+    logged_in_headers: dict[str, str],
+    rbac_user_b: UserRead,
+    rbac_user_b_headers: dict[str, str],
+) -> None:
+    group_id = await _create_rbac_group_with_members(owner=rbac_user_b, member=active_user)
+    source_response = await client.post(
+        "api/v1/flows/", json=_flow_payload("rbac source for target delete"), headers=rbac_user_b_headers
+    )
+    assert source_response.status_code == status.HTTP_201_CREATED, source_response.text
+    target_response = await client.post(
+        "api/v1/flows/", json=_flow_payload("rbac received copy delete"), headers=logged_in_headers
+    )
+    assert target_response.status_code == status.HTTP_201_CREATED, target_response.text
+    target_flow_id = target_response.json()["id"]
+    _, target_marker_id = await _record_distribution_copy(
+        source_flow_id=source_response.json()["id"],
+        source_owner_id=rbac_user_b.id,
+        group_id=group_id,
+        distributed_by=rbac_user_b.id,
+        target_user_id=active_user.id,
+        target_flow_id=target_flow_id,
+    )
+
+    delete_response = await client.delete(f"api/v1/flows/{target_flow_id}", headers=logged_in_headers)
+    assert delete_response.status_code == status.HTTP_200_OK, delete_response.text
+    missing_response = await client.get(f"api/v1/flows/{target_flow_id}", headers=logged_in_headers)
+    assert missing_response.status_code == status.HTTP_404_NOT_FOUND, missing_response.text
+    async with session_scope() as session:
+        target_marker = await session.get(FlowDistributionTarget, target_marker_id)
+        assert target_marker is not None
+        assert target_marker.target_flow_id is None
+
+
+async def test_delete_assigned_source_flow_removes_assignment_and_preserves_distribution_audit(
+    client: AsyncClient,
+    active_user: UserRead,
+    rbac_user_b: UserRead,
+    rbac_user_b_headers: dict[str, str],
+) -> None:
+    group_id = await _create_rbac_group_with_members(owner=rbac_user_b, member=active_user)
+    source_response = await client.post(
+        "api/v1/flows/", json=_flow_payload("rbac assigned source delete"), headers=rbac_user_b_headers
+    )
+    assert source_response.status_code == status.HTTP_201_CREATED, source_response.text
+    target_response = await client.post(
+        "api/v1/flows/", json=_flow_payload("rbac copied flow"), headers=rbac_user_b_headers
+    )
+    assert target_response.status_code == status.HTTP_201_CREATED, target_response.text
+    source_flow_id = source_response.json()["id"]
+    await _assign_flow_to_group(source_flow_id, group_id, assigned_by=rbac_user_b)
+    distribution_id, _ = await _record_distribution_copy(
+        source_flow_id=source_flow_id,
+        source_owner_id=rbac_user_b.id,
+        group_id=group_id,
+        distributed_by=rbac_user_b.id,
+        target_user_id=active_user.id,
+        target_flow_id=target_response.json()["id"],
+    )
+    async with session_scope() as session:
+        audit = RbacAuditLog(
+            actor_user_id=rbac_user_b.id,
+            action="WorkflowDistributed",
+            object_type="flow_distribution",
+            object_id=distribution_id,
+            group_id=group_id,
+        )
+        session.add(audit)
+        await session.flush()
+        audit_id = audit.id
+
+    delete_response = await client.delete(f"api/v1/flows/{source_flow_id}", headers=rbac_user_b_headers)
+    assert delete_response.status_code == status.HTTP_200_OK, delete_response.text
+    async with session_scope() as session:
+        assignments = (
+            await session.exec(
+                select(WorkflowGroupAssignment).where(WorkflowGroupAssignment.flow_id == UUID(source_flow_id))
+            )
+        ).all()
+        assert assignments == []
+        distribution = await session.get(FlowDistribution, distribution_id)
+        assert distribution is not None
+        assert distribution.source_flow_id is None
+        assert await session.get(RbacAuditLog, audit_id) is not None
+
+
+async def test_delete_legacy_flow_without_rbac_references_still_succeeds(
+    client: AsyncClient, logged_in_headers: dict[str, str]
+) -> None:
+    create_response = await client.post(
+        "api/v1/flows/", json=_flow_payload("legacy delete without rbac refs"), headers=logged_in_headers
+    )
+    assert create_response.status_code == status.HTTP_201_CREATED, create_response.text
+    flow_id = create_response.json()["id"]
+
+    delete_response = await client.delete(f"api/v1/flows/{flow_id}", headers=logged_in_headers)
+    assert delete_response.status_code == status.HTTP_200_OK, delete_response.text
