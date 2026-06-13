@@ -75,13 +75,13 @@ Superusers retain global RBAC management capability. Disabled groups and inactiv
 - Non-superusers passing `include_disabled=true` receive `403 Forbidden`; they never see disabled groups from `/groups`, even when they still have an active `OWNER` or `ADMIN` membership. Disabled group detail, members, permissions, workflow, distribution, and audit page APIs are likewise hidden from non-superusers.
 - `GroupResponse` rows must keep the stable role fields `current_user_role` and `membership_role` for the frontend guard. These fields are strings containing the active membership role name (`OWNER`, `ADMIN`, or `USER`) when applicable, not nested role objects.
 
-`GET /api/v1/groups/capabilities` is the lightweight session-only guard endpoint for opening the group page. It returns the current session user's aggregate page capability without returning group rows: `can_access_group_page` is true for superusers or users with at least one active enabled-group `OWNER`/`ADMIN` membership; `is_superuser` mirrors superuser status; `managed_group_count` counts all groups for superusers and distinct manageable enabled groups for non-superusers; `roles` is `["SUPERUSER"]` for superusers or the sorted active manageable role names (`OWNER`/`ADMIN`) for non-superusers. Plain `USER` memberships return `can_access_group_page: false`, `managed_group_count: 0`, and an empty `roles` list.
+`GET /api/v1/groups/capabilities` is the lightweight session-only guard endpoint for opening the group page. It returns the current session user's aggregate page capability without returning group rows: `can_access_group_page` is true for superusers or users with at least one active enabled-group `OWNER`/`ADMIN` membership whose group has an enabled `Group:Read` permission row; `is_superuser` mirrors superuser status; `managed_group_count` counts all groups for superusers and distinct manageable enabled groups for non-superusers; `roles` is `["SUPERUSER"]` for superusers or the sorted active manageable role names (`OWNER`/`ADMIN`) for non-superusers. Plain `USER` memberships return `can_access_group_page: false`, `managed_group_count: 0`, and an empty `roles` list.
 
 ### Permission-row enforcement
 
 Shared workflow and group-page operations require enabled `UserGroupPermission` rows in addition to role membership and active group/assignment checks. Superusers bypass permission rows but still respect enabled-group and active-assignment boundaries for workflow reads. OWNER/ADMIN members must have enabled rows for these operations:
 
-- `Workflow:Read` gates group workflow detail reads and the broader group workflow page surface.
+- `Workflow:Read` gates `GET /groups/{group_id}/workflows` and `GET /groups/{group_id}/workflows/{flow_id}`. It also covers the broader group workflow page surface.
 - `Workflow:ViewMessages` gates workflow message reads.
 - `Workflow:ViewLogs` gates workflow log reads.
 - `Workflow:ViewHistory` gates workflow history reads.
@@ -90,6 +90,11 @@ Shared workflow and group-page operations require enabled `UserGroupPermission` 
 - `Project:ReadLinked` gates linked project/folder reads for an assigned workflow.
 - `Group:Read` gates OWNER/ADMIN access to group page APIs such as group detail, members, permissions, workflows, distributions, and audit.
 - `Group:ManageMembers` gates membership creation, removal, and role changes, subject to the OWNER/ADMIN boundary rules above.
+
+
+### Enabled permission helper ownership
+
+`src/rbac/backend/services/permissions.py` is the single implementation source for enabled group permission checks: it normalizes object/action values, verifies the group exists and is enabled, and requires an enabled `UserGroupPermission` row. `src/rbac/backend/services/authorization.py` should not duplicate that lookup logic; if compatibility exports remain there, they are thin wrappers around `permissions.py`.
 
 ## Redaction and distribution
 
@@ -178,119 +183,15 @@ npm run lint:types -- src/controllers/API/queries/rbac src/pages/GroupPage src/c
 ../../../../.venv/bin/alembic heads && LANGFLOW_DATABASE_URL=sqlite:////tmp/jai-rbac-alembic-$(date +%s).db ../../../../.venv/bin/alembic upgrade head && LANGFLOW_DATABASE_URL=sqlite:////tmp/jai-rbac-alembic-check-$(date +%s).db ../../../../.venv/bin/alembic check
 ```
 
-Pass results recorded on 2026-06-13 against commit `35df4663`:
+Pass results recorded on 2026-06-13 after this RBAC documentation fix:
 
-- Backend pytest from `src/backend/base`: `../../../.venv/bin/python -m pytest ../../rbac/backend/tests -q` passed with 132 passed and 6 warnings in 45.21s.
-- Frontend Jest from `src/frontend`: `npm test -- --runInBand src/controllers/API/queries/rbac/__tests__/rbac-api.test.ts src/pages/GroupPage/__tests__/GroupPage.test.tsx src/components/core/appHeaderComponent/components/AccountMenu/__tests__/AccountMenu.test.tsx` passed with 3 suites and 67 tests passing in 4.219s.
-- Frontend lint/type gate from `src/frontend`: `npm run lint:types -- src/controllers/API/queries/rbac src/pages/GroupPage src/components/core/appHeaderComponent/components/AccountMenu ../../src/rbac/frontend` passed with Biome checking 27 files and no fixes applied.
-- Alembic migration validation from `src/backend/base/langflow`: `../../../../.venv/bin/alembic heads && LANGFLOW_DATABASE_URL=sqlite:////tmp/jai-rbac-alembic-$(date +%s).db ../../../../.venv/bin/alembic upgrade head && LANGFLOW_DATABASE_URL=sqlite:////tmp/jai-rbac-alembic-check-$(date +%s).db ../../../../.venv/bin/alembic check` passed; `heads` reported only `b8c7d6e5f4a3 (head)`, `upgrade head` completed on a fresh SQLite database, and `check` reported no new upgrade operations detected.
+- Backend pytest from `src/backend/base`: `../../../.venv/bin/python -m pytest ../../rbac/backend/tests -q` passed with 135 passed and 6 warnings in 62.89s.
+- Frontend Jest from `src/frontend`: `npm test -- --runInBand src/controllers/API/queries/rbac/__tests__/rbac-api.test.ts src/pages/GroupPage/__tests__/GroupPage.test.tsx src/components/core/appHeaderComponent/components/AccountMenu/__tests__/AccountMenu.test.tsx` passed with 3 suites and 67 tests passing in 11.07s.
+- Frontend lint/type gate from `src/frontend`: `npm run lint:types -- src/controllers/API/queries/rbac src/pages/GroupPage src/components/core/appHeaderComponent/components/AccountMenu ../../src/rbac/frontend` passed with Biome checking 27 files in 184ms and no fixes applied.
+- Alembic migration validation from `src/backend/base/langflow` passed:
+  - `python` AST inspection confirmed RBAC revision `b8c7d6e5f4a3` has `down_revision` `9f2a1b6c3d4e`.
+  - `../../../../.venv/bin/alembic -c alembic.ini heads` reported a single Alembic head: `b8c7d6e5f4a3 (head)`.
+  - `LANGFLOW_DATABASE_URL=sqlite:////tmp/jai-rbac-alembic-$(date +%s).db ../../../../.venv/bin/alembic -c alembic.ini upgrade head` completed against a fresh SQLite database and ran the final migration step `9f2a1b6c3d4e -> b8c7d6e5f4a3, Add RBAC V1 tables`.
+  - `LANGFLOW_DATABASE_URL=sqlite:////tmp/jai-rbac-alembic-check-$(date +%s).db ../../../../.venv/bin/alembic -c alembic.ini check` reported `No new upgrade operations detected.` after a fresh upgrade of the check database. SQLite emitted the known reflection warnings for the `file.user_id` foreign-key pragma and metadata-specified expression indexes `ix_message_session_metadata_user` / `ix_message_session_metadata_tenant`.
 
 For dependency-managed CI parity, prefer `uv run pytest ...` once package build dependencies are available. If local package build dependencies cannot be fetched, run the already-created virtualenv command and note the environment limitation.
-
-
-### Alembic graph verification on 2026-06-13
-
-Commands were run from `src/backend/base` using the project Alembic working directory at `src/backend/base/langflow`. The Microsoft connector migration declares the expected revision:
-
-```text
-$ ../../../.venv/bin/python - <<'PY'
-from pathlib import Path
-p = Path('langflow/alembic/versions/9f2a1b6c3d4e_add_microsoft_connector_tables.py')
-ns = {}
-exec(p.read_text(), ns)
-print(ns['revision'])
-PY
-9f2a1b6c3d4e
-```
-
-`alembic heads` reported a single head:
-
-```text
-$ cd langflow && ../../../../.venv/bin/alembic -c alembic.ini heads
-/workspace/JAI/.venv/lib/python3.14/site-packages/langchain_core/utils/pydantic.py:41: UserWarning: Core Pydantic V1 functionality isn't compatible with Python 3.14 or greater.
-  from pydantic.v1 import BaseModel as BaseModelV1
-b8c7d6e5f4a3 (head)
-```
-
-`alembic history --verbose` confirmed the RBAC revision is the only head, with the Microsoft connector revision as its parent and the workspace revision as the Microsoft connector parent:
-
-```text
-$ cd langflow && ../../../../.venv/bin/alembic -c alembic.ini history --verbose
-/workspace/JAI/.venv/lib/python3.14/site-packages/langchain_core/utils/pydantic.py:41: UserWarning: Core Pydantic V1 functionality isn't compatible with Python 3.14 or greater.
-  from pydantic.v1 import BaseModel as BaseModelV1
-Rev: b8c7d6e5f4a3 (head)
-Parent: 9f2a1b6c3d4e
-Path: /workspace/JAI/src/backend/base/langflow/alembic/versions/b8c7d6e5f4a3_add_rbac_v1_tables.py
-
-    Add RBAC V1 tables
-
-    Revision ID: b8c7d6e5f4a3
-    Revises: 9f2a1b6c3d4e
-    Create Date: 2026-06-12 00:00:00.000000
-
-    Phase: EXPAND
-
-Rev: 9f2a1b6c3d4e
-Parent: e7c4b1a9d2f6
-Path: /workspace/JAI/src/backend/base/langflow/alembic/versions/9f2a1b6c3d4e_add_microsoft_connector_tables.py
-
-    Add Microsoft connector tables
-
-    Revision ID: 9f2a1b6c3d4e
-    Revises: e7c4b1a9d2f6
-    Create Date: 2026-06-05 23:22:00.000000
-
-    Phase: EXPAND
-
-Rev: e7c4b1a9d2f6
-Parent: a4f9c2d8e1b3
-Path: /workspace/JAI/src/backend/base/langflow/alembic/versions/e7c4b1a9d2f6_add_workspace_tables.py
-```
-
-`alembic upgrade head` completed against a fresh SQLite database (`src/backend/base/langflow/langflow.db` removed before the command). The command emitted the expected migration chain ending at RBAC V1:
-
-```text
-$ cd langflow && rm -f langflow.db && ../../../../.venv/bin/alembic -c alembic.ini upgrade head
-/workspace/JAI/.venv/lib/python3.14/site-packages/langchain_core/utils/pydantic.py:41: UserWarning: Core Pydantic V1 functionality isn't compatible with Python 3.14 or greater.
-  from pydantic.v1 import BaseModel as BaseModelV1
-INFO  [alembic.runtime.migration] Context impl SQLiteImpl.
-INFO  [alembic.runtime.migration] Will assume non-transactional DDL.
-...
-INFO  [alembic.runtime.migration] Running upgrade a4f9c2d8e1b3 -> e7c4b1a9d2f6, Add workspace tables
-DEBUG [alembic.runtime.migration] update a4f9c2d8e1b3 to e7c4b1a9d2f6
-INFO  [alembic.runtime.migration] Running upgrade e7c4b1a9d2f6 -> 9f2a1b6c3d4e, Add Microsoft connector tables
-DEBUG [alembic.runtime.migration] update e7c4b1a9d2f6 to 9f2a1b6c3d4e
-INFO  [alembic.runtime.migration] Running upgrade 9f2a1b6c3d4e -> b8c7d6e5f4a3, Add RBAC V1 tables
-DEBUG [alembic.runtime.migration] update 9f2a1b6c3d4e to b8c7d6e5f4a3
-```
-
-`alembic check` was run against the freshly upgraded SQLite database and reported no pending upgrade operations:
-
-```text
-$ cd langflow && ../../../../.venv/bin/alembic -c alembic.ini check
-/workspace/JAI/.venv/lib/python3.14/site-packages/langchain_core/utils/pydantic.py:41: UserWarning: Core Pydantic V1 functionality isn't compatible with Python 3.14 or greater.
-  from pydantic.v1 import BaseModel as BaseModelV1
-INFO  [alembic.runtime.migration] Context impl SQLiteImpl.
-INFO  [alembic.runtime.migration] Will assume non-transactional DDL.
-INFO  [alembic.runtime.plugins] setting up autogenerate plugin alembic.autogenerate.schemas
-INFO  [alembic.runtime.plugins] setting up autogenerate plugin alembic.autogenerate.tables
-INFO  [alembic.runtime.plugins] setting up autogenerate plugin alembic.autogenerate.types
-INFO  [alembic.runtime.plugins] setting up autogenerate plugin alembic.autogenerate.constraints
-INFO  [alembic.runtime.plugins] setting up autogenerate plugin alembic.autogenerate.defaults
-INFO  [alembic.runtime.plugins] setting up autogenerate plugin alembic.autogenerate.comments
-/workspace/JAI/src/backend/base/langflow/alembic/env.py:118: SAWarning: WARNING: SQL-parsed foreign key constraint '('user_id', 'user', 'id')' could not be located in PRAGMA foreign_keys for table file
-  context.run_migrations()
-/workspace/JAI/.venv/lib/python3.14/site-packages/alembic/ddl/impl.py:851: UserWarning: autogenerate skipping metadata-specified expression-based index 'ix_message_session_metadata_user'; dialect 'sqlite' under SQLAlchemy 2.0.50 can't reflect these indexes so they can't be compared
-  util.warn(
-/workspace/JAI/.venv/lib/python3.14/site-packages/alembic/ddl/impl.py:851: UserWarning: autogenerate skipping metadata-specified expression-based index 'ix_message_session_metadata_tenant'; dialect 'sqlite' under SQLAlchemy 2.0.50 can't reflect these indexes so they can't be compared
-  util.warn(
-No new upgrade operations detected.
-```
-
-The focused migration pytest passed from `src/backend/base`:
-
-```text
-$ ../../../.venv/bin/python -m pytest ../tests/unit/alembic/test_migration_execution.py -q
-...
-=================== 9 passed, 4 skipped, 1 warning in 6.52s ====================
-```
