@@ -266,7 +266,11 @@ async def test_distribution_auto_assign_source_writes_assignment_audit_for_creat
     ).one()
     assert audit_log.object_type == "workflow_group_assignment"
     assert audit_log.group_id == group.id
-    assert audit_log.metadata_ == {"flow_id": str(source_flow.id), "assignment_id": str(result.assignment.id)}
+    assert audit_log.metadata_ == {
+        "flow_id": str(source_flow.id),
+        "assignment_id": str(result.assignment.id),
+        "source": "distribution_auto_assign",
+    }
 
 
 @pytest.mark.asyncio
@@ -315,7 +319,11 @@ async def test_distribution_auto_assign_source_writes_assignment_audit_for_react
     ).one()
     assert audit_log.object_type == "workflow_group_assignment"
     assert audit_log.group_id == group.id
-    assert audit_log.metadata_ == {"flow_id": str(source_flow.id), "assignment_id": str(result.assignment.id)}
+    assert audit_log.metadata_ == {
+        "flow_id": str(source_flow.id),
+        "assignment_id": str(result.assignment.id),
+        "source": "distribution_auto_assign",
+    }
 
 
 @pytest.mark.asyncio

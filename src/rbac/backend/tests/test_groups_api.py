@@ -58,6 +58,7 @@ from rbac.backend.services.audit import (
     ADMIN_VIEWED_WORKFLOW_MESSAGES,
     PERMISSION_GRANTED,
     PERMISSION_REVOKED,
+    WORKFLOW_ASSIGNED_TO_GROUP,
 )
 from rbac.backend.services.distribution import distribute_workflow
 from rbac.backend.tests.fixtures import add_membership, assign_flow, create_flow, create_group, create_user
@@ -1191,6 +1192,66 @@ async def test_distribution_api_all_active_members_distributes_to_active_members
     await assert_status(response, 200)
     assert [target["target_user_id"] for target in response.json()["targets"]] == [str(entity_id(recipient))]
     assert response.json()["targets"][0]["status"] == DISTRIBUTION_STATUS_SUCCESS
+
+
+async def test_distribution_api_auto_assign_source_audits_only_created_assignment(
+    rbac_api_client: AsyncClient,
+    rbac_session: AsyncSession,
+) -> None:
+    owner = await create_user(rbac_session, "api-auto-assign-owner")
+    recipient = await create_user(rbac_session, "api-auto-assign-recipient")
+    group = await create_group(rbac_session, owner)
+    await add_membership(rbac_session, group, owner, ROLE_OWNER)
+    await add_membership(rbac_session, group, recipient, ROLE_USER)
+    source_flow = await create_flow(rbac_session, owner, name="API Auto Assign Flow")
+
+    response = await rbac_api_client.post(
+        f"/groups/{entity_id(group)}/workflows/{entity_id(source_flow)}/distribute",
+        headers=auth_headers(owner),
+        json={"target_user_ids": [str(entity_id(recipient))], "auto_assign_source_to_group": True},
+    )
+
+    await assert_status(response, 200)
+    assignment = (
+        await rbac_session.exec(
+            select(WorkflowGroupAssignment).where(
+                WorkflowGroupAssignment.group_id == entity_id(group),
+                WorkflowGroupAssignment.flow_id == entity_id(source_flow),
+            )
+        )
+    ).one()
+    audit_log = (
+        await rbac_session.exec(
+            select(RbacAuditLog).where(
+                RbacAuditLog.action == WORKFLOW_ASSIGNED_TO_GROUP,
+                RbacAuditLog.object_id == assignment.id,
+            )
+        )
+    ).one()
+    assert audit_log.object_type == "workflow_group_assignment"
+    assert audit_log.group_id == entity_id(group)
+    assert audit_log.metadata_ == {
+        "flow_id": str(entity_id(source_flow)),
+        "assignment_id": str(assignment.id),
+        "source": "distribution_auto_assign",
+    }
+
+    second_response = await rbac_api_client.post(
+        f"/groups/{entity_id(group)}/workflows/{entity_id(source_flow)}/distribute",
+        headers=auth_headers(owner),
+        json={"target_user_ids": [str(entity_id(recipient))], "auto_assign_source_to_group": True},
+    )
+
+    await assert_status(second_response, 200)
+    audit_logs = (
+        await rbac_session.exec(
+            select(RbacAuditLog).where(
+                RbacAuditLog.action == WORKFLOW_ASSIGNED_TO_GROUP,
+                RbacAuditLog.object_id == assignment.id,
+            )
+        )
+    ).all()
+    assert len(audit_logs) == 1
 
 
 async def test_distribution_api_rejects_all_active_members_with_explicit_targets(
