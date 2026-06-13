@@ -42,9 +42,16 @@ class _FakeAsyncClient:
         *,
         params: dict[str, Any],
         headers: dict[str, str],
+        json: dict[str, Any] | None = None,
     ) -> httpx.Response:
         self.calls.append(
-            {"method": method, "url": f"{self.base_url}{path}", "params": params, "headers": dict(headers)}
+            {
+                "method": method,
+                "url": f"{self.base_url}{path}",
+                "params": params,
+                "headers": dict(headers),
+                "json": json,
+            }
         )
         response = self.routes[(method, path)]
         response.request = httpx.Request(method, f"{self.base_url}{path}")
@@ -95,6 +102,7 @@ async def test_graph_adapter_uses_fixed_operation_mapping_and_authorization_head
             "url": "https://graph.microsoft.com/v1.0/me/messages",
             "params": {"$top": 1},
             "headers": {"Authorization": f"Bearer {_ACCESS_TOKEN}"},
+            "json": None,
         }
     ]
 
@@ -123,10 +131,10 @@ async def test_old_graph_public_operation_names_are_not_registered() -> None:
 @pytest.mark.asyncio
 async def test_graph_adapter_unmapped_operation_is_not_implemented() -> None:
     with pytest.raises(MicrosoftAdapterError) as exc_info:
-        await _execute("outlook.send_draft", {"draft_id": "draft-1"})
+        await _execute("onedrive.index_folder_for_rag", {"drive_id": "drive-1", "folder_id": "folder-1"})
 
     assert exc_info.value.code == MicrosoftErrorCode.OPERATION_NOT_IMPLEMENTED.value
-    assert exc_info.value.details == {"operation": "outlook.send_draft"}
+    assert exc_info.value.details == {"operation": "onedrive.index_folder_for_rag"}
 
 
 @pytest.mark.asyncio

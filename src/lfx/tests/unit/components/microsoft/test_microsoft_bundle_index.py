@@ -26,10 +26,16 @@ def test_component_index_microsoft_bundle_includes_connector_service_info() -> N
     assert "MicrosoftConnectorServiceInfo" in entries["microsoft"]
 
 
-def test_placeholder_application_folders_are_not_user_facing_components() -> None:
+def test_component_index_microsoft_bundle_includes_stage_4b_components() -> None:
     entries = _load_component_index_entries()
     microsoft_components = set(entries["microsoft"])
 
-    assert "MicrosoftConnectorServiceInfo" in microsoft_components
+    assert {"MicrosoftOneDrive", "MicrosoftPlanner"} <= microsoft_components
+
+
+def test_unimplemented_application_folders_are_not_user_facing_components() -> None:
+    entries = _load_component_index_entries()
+    microsoft_components = set(entries["microsoft"])
+
     assert not any(component.startswith("MicrosoftPowerPoint") for component in microsoft_components)
     assert not any(component in {"PowerPoint", "Excel", "OneDrive", "SharePoint"} for component in microsoft_components)

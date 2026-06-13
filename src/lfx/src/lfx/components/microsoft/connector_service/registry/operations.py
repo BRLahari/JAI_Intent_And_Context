@@ -669,7 +669,7 @@ OPERATION_SPECS: tuple[OperationSpec, ...] = (
         ("Files.Read.All",),
         "Download a OneDrive file.",
         request_fields=("drive_id", "item_id"),
-        response_fields=("download_url", "content"),
+        response_fields=("content", "metadata"),
     ),
     _spec(
         "onedrive.upload_file",

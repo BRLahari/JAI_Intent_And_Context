@@ -246,3 +246,80 @@ async def test_graph_adapter_sharepoint_read_file_preserves_metadata_and_content
     assert result["file"]["lastModifiedDateTime"] == "2025-01-15T12:00:00Z"
     assert result["file"]["content_type"] == "text/plain"
     assert result["content"] == "ZmlsZQ=="
+
+
+@pytest.mark.asyncio
+@respx.mock
+@pytest.mark.parametrize(
+    ("operation", "payload", "method", "path"),
+    [
+        (
+            "onedrive.search_files",
+            {"drive_id": "drive/1", "query": "budget"},
+            "GET",
+            "/drives/drive%2F1/root/search(q='budget')",
+        ),
+        (
+            "onedrive.create_folder",
+            {"drive_id": "drive/1", "parent_folder_id": "folder/1", "name": "New"},
+            "POST",
+            "/drives/drive%2F1/items/folder%2F1/children",
+        ),
+        (
+            "onedrive.remove_file",
+            {"drive_id": "drive/1", "item_id": "item/1"},
+            "DELETE",
+            "/drives/drive%2F1/items/item%2F1",
+        ),
+        (
+            "planner.create_task",
+            {"plan_id": "plan/1", "bucket_id": "bucket/1", "title": "Task"},
+            "POST",
+            "/planner/tasks",
+        ),
+        (
+            "planner.update_task",
+            {"task_id": "task/1", "changes": {"title": "Task"}},
+            "PATCH",
+            "/planner/tasks/task%2F1",
+        ),
+        ("planner.assign_task", {"task_id": "task/1", "user_id": "user-1"}, "PATCH", "/planner/tasks/task%2F1"),
+        ("planner.remove_task", {"task_id": "task/1"}, "DELETE", "/planner/tasks/task%2F1"),
+    ],
+)
+async def test_graph_adapter_maps_onedrive_and_planner_operations(operation, payload, method, path) -> None:
+    url = f"https://graph.microsoft.com/v1.0{path}"
+    route = respx.request(method, url).mock(
+        return_value=httpx.Response(200, json={"id": "graph-id", "value": [{"id": "value-id"}]})
+    )
+
+    result = await _execute(operation, payload | {"url": "https://evil.example", "Authorization": "Bearer nope"})
+
+    assert route.called
+    request = route.calls[0].request
+    assert str(request.url).split("?", 1)[0] == url
+    assert request.headers["Authorization"] == f"Bearer {_ACCESS_TOKEN}"
+    assert "evil.example" not in str(request.url)
+    assert "Bearer nope" not in request.content.decode(errors="ignore")
+    assert result
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_graph_adapter_upload_uses_graph_created_upload_session() -> None:
+    session_route = respx.post(
+        "https://graph.microsoft.com/v1.0/drives/drive%2F1/items/folder%2F1:/report.txt:/createUploadSession"
+    ).mock(return_value=httpx.Response(200, json={"uploadUrl": "https://upload.example/session"}))
+    upload_route = respx.put("https://upload.example/session").mock(
+        return_value=httpx.Response(201, json={"id": "item-1", "name": "report.txt"})
+    )
+
+    result = await _execute(
+        "onedrive.upload_file",
+        {"drive_id": "drive/1", "folder_id": "folder/1", "name": "report.txt", "content": "hello"},
+    )
+
+    assert result == {"file": {"id": "item-1", "name": "report.txt"}}
+    assert session_route.called
+    assert upload_route.called
+    assert upload_route.calls[0].request.headers["Content-Range"] == "bytes 0-4/5"

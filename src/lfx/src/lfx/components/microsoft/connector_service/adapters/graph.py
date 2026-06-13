@@ -6,7 +6,7 @@ import base64
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
-from urllib.parse import quote
+from urllib.parse import quote, quote_plus
 
 import httpx
 
@@ -41,6 +41,11 @@ _GraphResultBuilder = Callable[[Any], dict[str, Any]]
 
 
 @dataclass(frozen=True)
+class _UploadSessionOperation:
+    pass
+
+
+@dataclass(frozen=True)
 class _GraphOperation:
     build_request: _GraphRequestBuilder
     build_result: _GraphResultBuilder
@@ -64,6 +69,17 @@ def _get_value_collection(data: Any) -> list[Any]:
         value = data.get("value", [])
         return value if isinstance(value, list) else []
     return []
+
+
+def _content_bytes(value: Any) -> bytes:
+    if isinstance(value, bytes):
+        return value
+    if isinstance(value, str):
+        try:
+            return base64.b64decode(value, validate=True)
+        except ValueError:
+            return value.encode()
+    return b""
 
 
 def _me_result(data: Any) -> dict[str, Any]:
@@ -283,6 +299,57 @@ def _drive_file_content_request(payload: Mapping[str, Any]) -> _GraphRequest:
     return _GraphRequest("GET", path)
 
 
+def _drive_search_request(payload: Mapping[str, Any]) -> _GraphRequest:
+    drive_id = payload.get("drive_id")
+    folder_id = payload.get("folder_id")
+    query = quote_plus(str(payload.get("query", "")))
+    if drive_id and folder_id:
+        path = f"/drives/{_segment(drive_id)}/items/{_segment(folder_id)}/search(q='{query}')"
+    elif drive_id:
+        path = f"/drives/{_segment(drive_id)}/root/search(q='{query}')"
+    else:
+        path = f"/me/drive/root/search(q='{query}')"
+    return _GraphRequest("GET", path, _optional_params(payload, "top"))
+
+
+def _drive_upload_session_request(payload: Mapping[str, Any]) -> _GraphRequest:
+    drive_id = payload.get("drive_id")
+    folder_id = payload.get("folder_id")
+    name = _segment(payload.get("name"))
+    conflict_behavior = str(payload.get("conflict_behavior") or "rename")
+    if folder_id:
+        path = f"/drives/{_segment(drive_id)}/items/{_segment(folder_id)}:/{name}:/createUploadSession"
+    else:
+        path = f"/drives/{_segment(drive_id)}/root:/{name}:/createUploadSession"
+    return _GraphRequest(
+        "POST",
+        path,
+        body={"item": {"@microsoft.graph.conflictBehavior": conflict_behavior, "name": str(payload.get("name"))}},
+    )
+
+
+def _drive_create_folder_request(payload: Mapping[str, Any]) -> _GraphRequest:
+    drive_id = payload.get("drive_id")
+    parent_id = payload.get("parent_folder_id") or "root"
+    path = f"/drives/{_segment(drive_id)}/items/{_segment(parent_id)}/children"
+    return _GraphRequest(
+        "POST",
+        path,
+        body={
+            "name": str(payload.get("name")),
+            "folder": {},
+            "@microsoft.graph.conflictBehavior": str(payload.get("conflict_behavior") or "rename"),
+        },
+    )
+
+
+def _drive_delete_request(payload: Mapping[str, Any]) -> _GraphRequest:
+    drive_id = payload.get("drive_id")
+    item_id = payload.get("item_id") or payload.get("file_id")
+    path = f"/drives/{_segment(drive_id)}/items/{_segment(item_id)}"
+    return _GraphRequest("DELETE", path, body={})
+
+
 def _me_request(payload: Mapping[str, Any]) -> _GraphRequest:
     del payload
     return _GraphRequest("GET", "/me")
@@ -379,6 +446,25 @@ def _planner_tasks_list_request(payload: Mapping[str, Any]) -> _GraphRequest:
     return _GraphRequest("GET", path, _optional_params(payload, "top"))
 
 
+def _planner_task_payload(payload: Mapping[str, Any]) -> dict[str, Any]:
+    changes = payload.get("changes") if isinstance(payload.get("changes"), Mapping) else payload
+    body: dict[str, Any] = {}
+    for source, target in (
+        ("plan_id", "planId"),
+        ("bucket_id", "bucketId"),
+        ("title", "title"),
+        ("due_date", "dueDateTime"),
+    ):
+        if changes.get(source) not in (None, ""):
+            body[target] = changes[source]
+    return body
+
+
+def _planner_assign_payload(payload: Mapping[str, Any]) -> dict[str, Any]:
+    user_id = str(payload.get("user_id"))
+    return {"assignments": {user_id: {"@odata.type": "microsoft.graph.plannerAssignment", "orderHint": " !"}}}
+
+
 _GRAPH_OPERATIONS: Mapping[str, _GraphOperation] = {
     "graph.me.get": _GraphOperation(_me_request, _me_result),
     "graph.users.list": _GraphOperation(
@@ -421,8 +507,12 @@ _GRAPH_OPERATIONS: Mapping[str, _GraphOperation] = {
     "calendar.create_event": _GraphOperation(_calendar_event_create_request, _object_result("event")),
     "calendar.update_event": _GraphOperation(_calendar_event_update_request, _object_result("event")),
     "calendar.cancel_event": _GraphOperation(_calendar_event_cancel_request, lambda _data: {"cancelled": True}),
+    "onedrive.search_files": _GraphOperation(_drive_search_request, _collection_result("files")),
     "onedrive.list_folder": _GraphOperation(_drive_files_list_request, _collection_result("items")),
     "onedrive.read_file": _GraphOperation(_drive_file_metadata_request, _object_result("file")),
+    "onedrive.upload_file": _UploadSessionOperation(),
+    "onedrive.create_folder": _GraphOperation(_drive_create_folder_request, _object_result("folder")),
+    "onedrive.remove_file": _GraphOperation(_drive_delete_request, lambda _data: {"removed": True}),
     "teams.list_teams": _GraphOperation(
         lambda payload: _GraphRequest("GET", "/me/joinedTeams", _optional_params(payload, "top", "filter")),
         _collection_result("teams"),
@@ -486,6 +576,30 @@ _GRAPH_OPERATIONS: Mapping[str, _GraphOperation] = {
         _collection_result("buckets"),
     ),
     "planner.list_tasks": _GraphOperation(_planner_tasks_list_request, _collection_result("tasks")),
+    "planner.create_task": _GraphOperation(
+        lambda payload: _GraphRequest("POST", "/planner/tasks", body=_planner_task_payload(payload)),
+        _object_result("task"),
+    ),
+    "planner.update_task": _GraphOperation(
+        lambda payload: _GraphRequest(
+            "PATCH",
+            f"/planner/tasks/{_segment(payload.get('task_id'))}",
+            body=_planner_task_payload(payload),
+        ),
+        _object_result("task"),
+    ),
+    "planner.assign_task": _GraphOperation(
+        lambda payload: _GraphRequest(
+            "PATCH",
+            f"/planner/tasks/{_segment(payload.get('task_id'))}",
+            body=_planner_assign_payload(payload),
+        ),
+        _object_result("task"),
+    ),
+    "planner.remove_task": _GraphOperation(
+        lambda payload: _GraphRequest("DELETE", f"/planner/tasks/{_segment(payload.get('task_id'))}", body={}),
+        lambda _data: {"removed": True},
+    ),
 }
 
 
@@ -510,6 +624,8 @@ class MicrosoftGraphAdapter(BaseMicrosoftAdapter):
         operation = _GRAPH_OPERATIONS.get(operation_spec.operation)
         if operation is None:
             raise MicrosoftAdapterError.operation_not_implemented(operation_spec.operation)
+        if isinstance(operation, _UploadSessionOperation):
+            return await self._upload_drive_file(invoke_request.payload, access_token)
 
         graph_request = operation.build_request(invoke_request.payload)
         response = await self._send(operation_spec.operation, graph_request, access_token)
@@ -572,6 +688,49 @@ class MicrosoftGraphAdapter(BaseMicrosoftAdapter):
                 details=_response_error_details(operation, response),
             )
         return response
+
+    async def _upload_drive_file(self, payload: Mapping[str, Any], access_token: str) -> dict[str, Any]:
+        """Upload OneDrive content via a fixed Graph upload-session route.
+
+        The session URL is returned by Microsoft Graph after the adapter chooses the
+        registered createUploadSession path; callers never provide arbitrary URLs.
+        """
+        session_response = await self._send(
+            "onedrive.upload_file", _drive_upload_session_request(payload), access_token
+        )
+        upload_url = session_response.json().get("uploadUrl")
+        if not isinstance(upload_url, str) or not upload_url.startswith("https://"):
+            message = "Microsoft Graph upload session did not return a usable upload URL."
+            raise MicrosoftAdapterError(
+                message,
+                code=MicrosoftErrorCode.MICROSOFT_API_ERROR,
+                details={"operation": "onedrive.upload_file"},
+            )
+        content = _content_bytes(payload.get("content", b""))
+        headers = {
+            "Content-Length": str(len(content)),
+            "Content-Range": f"bytes 0-{max(len(content) - 1, 0)}/{len(content)}",
+        }
+        try:
+            async with httpx.AsyncClient(timeout=MicrosoftConnectorSettings().http_timeout_seconds) as client:
+                response = await client.put(upload_url, content=content, headers=headers)
+        except httpx.HTTPError as exc:
+            message = "Microsoft Graph upload session request failed."
+            raise MicrosoftAdapterError(
+                message,
+                code=MicrosoftErrorCode.MICROSOFT_API_ERROR,
+                details=_http_error_details("onedrive.upload_file", exc),
+            ) from exc
+        if response.status_code == _HTTP_TOO_MANY_REQUESTS:
+            raise RateLimitError(details=_response_error_details("onedrive.upload_file", response))
+        if not response.is_success:
+            message = "Microsoft Graph upload session request failed."
+            raise MicrosoftAdapterError(
+                message,
+                code=MicrosoftErrorCode.MICROSOFT_API_ERROR,
+                details=_response_error_details("onedrive.upload_file", response),
+            )
+        return {"file": response.json()}
 
 
 def _http_error_details(operation: str, exc: httpx.HTTPError) -> dict[str, Any]:
