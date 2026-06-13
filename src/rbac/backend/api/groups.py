@@ -256,9 +256,7 @@ async def get_group_page_capabilities(
 ) -> GroupPageCapabilityResponse:
     """Return the current session user's RBAC group-page capabilities."""
     if is_superuser(current_user):
-        managed_group_count = (
-            await session.exec(select(func.count()).select_from(UserGroup))
-        ).one()
+        managed_group_count = (await session.exec(select(func.count()).select_from(UserGroup))).one()
         return GroupPageCapabilityResponse(
             can_access_group_page=True,
             is_superuser=True,
@@ -513,7 +511,7 @@ async def list_group_workflows(
         raise _http_error(status.HTTP_403_FORBIDDEN, exc) from exc
     except LookupError as exc:
         raise _http_error(status.HTTP_404_NOT_FOUND, exc) from exc
-    return [_workflow_record_response(record) for record in records]
+    return [_workflow_record_response(record, current_user) for record in records]
 
 
 @router.post(
@@ -994,9 +992,16 @@ async def _replace_permissions(
     return result
 
 
-def _workflow_record_response(record: Any) -> GroupWorkflowResponse:
+def _workflow_record_response(record: Any, current_user: User | UserRead) -> GroupWorkflowResponse:
+    workflow = record.workflow
+    workflow_payload = workflow.model_dump() if hasattr(workflow, "model_dump") else workflow
+    if getattr(workflow, "user_id", None) is not None and workflow.user_id != current_user.id:
+        workflow_payload = sanitize_for_cross_user_read(workflow_payload)
+    workflow_payload = {
+        key: workflow_payload.get(key) for key in WorkflowBasicInfo.model_fields if key in workflow_payload
+    }
     return GroupWorkflowResponse(
-        workflow=WorkflowBasicInfo.model_validate(record.workflow),
+        workflow=WorkflowBasicInfo.model_validate(workflow_payload),
         owner=WorkflowOwnerMetadata(owner_id=record.owner_id, owner_username=record.owner_username),
         assignment=WorkflowAssignmentMetadata.model_validate(record.assignment),
         received=record.received,
