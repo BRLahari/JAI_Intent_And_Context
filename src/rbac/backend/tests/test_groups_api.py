@@ -440,6 +440,7 @@ async def test_list_groups_superuser_role_fields_use_active_membership_only(
     owner = await create_user(rbac_session, "role-field-owner")
     active_group = await create_group(rbac_session, owner, name="super-active-role-fields")
     inactive_group = await create_group(rbac_session, owner, name="super-inactive-role-fields")
+    unrelated_group = await create_group(rbac_session, owner, name="super-unrelated-role-fields")
     await add_membership(rbac_session, active_group, superuser, ROLE_ADMIN)
     await add_membership(rbac_session, inactive_group, superuser, ROLE_OWNER, active=False)
 
@@ -451,6 +452,8 @@ async def test_list_groups_superuser_role_fields_use_active_membership_only(
     assert groups_by_id[str(entity_id(active_group))]["membership_role"] == ROLE_ADMIN
     assert groups_by_id[str(entity_id(inactive_group))]["current_user_role"] is None
     assert groups_by_id[str(entity_id(inactive_group))]["membership_role"] is None
+    assert groups_by_id[str(entity_id(unrelated_group))]["current_user_role"] is None
+    assert groups_by_id[str(entity_id(unrelated_group))]["membership_role"] is None
 
 
 async def test_list_groups_non_superuser_include_disabled_does_not_return_disabled_groups(
