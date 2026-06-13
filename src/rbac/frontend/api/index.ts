@@ -1,7 +1,7 @@
-import useAuthStore from "@/stores/authStore";
 import { api } from "@/controllers/API/api";
 import { getURL } from "@/controllers/API/helpers/constants";
 import { UseRequestProcessor } from "@/controllers/API/services/request-processor";
+import useAuthStore from "@/stores/authStore";
 import type {
   AddGroupMemberRequest,
   AuditLogItem,
