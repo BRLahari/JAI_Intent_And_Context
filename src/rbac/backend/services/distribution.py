@@ -16,6 +16,7 @@ from rbac.backend.constants import (
 from rbac.backend.crud import distributions as distribution_crud
 from rbac.backend.crud import workflow_assignments as assignment_crud
 from rbac.backend.services.audit import (
+    WORKFLOW_ASSIGNED_TO_GROUP,
     WORKFLOW_DISTRIBUTED,
     WORKFLOW_DISTRIBUTION_TARGET_CREATED,
     create_audit_log,
@@ -76,6 +77,7 @@ async def distribute_workflow(
         raise PermissionError(msg)
 
     assignment = await assignment_crud.get_active_assignment(session, group_id=group_id, flow_id=flow_id)
+    assignment_audit_needed = False
     if assignment is None:
         if not auto_assign_source_to_group:
             msg = f"Active workflow assignment not found for group {group_id} and flow {flow_id}."
@@ -90,6 +92,18 @@ async def distribute_workflow(
             )
         else:
             assignment = await assignment_crud.reactivate_assignment(session, assignment, assigned_by=actor_user.id)
+        assignment_audit_needed = True
+
+    if assignment_audit_needed:
+        await create_audit_log(
+            session,
+            actor_user_id=actor_user.id,
+            action=WORKFLOW_ASSIGNED_TO_GROUP,
+            object_type="workflow_group_assignment",
+            object_id=assignment.id,
+            group_id=group_id,
+            metadata={"flow_id": str(flow_id), "assignment_id": str(assignment.id)},
+        )
 
     # Retain the metadata field for responses while preventing callers from disabling copy sanitization.
     sanitize_secrets = True
