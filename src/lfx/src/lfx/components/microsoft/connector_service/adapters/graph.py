@@ -16,6 +16,7 @@ from lfx.components.microsoft.connector_service.adapters.base import (
     MicrosoftAdapterError,
     RateLimitError,
 )
+from lfx.components.microsoft.connector_service.adapters.graph_operations import upload_session
 from lfx.components.microsoft.connector_service.powerpoint import engine as powerpoint_engine
 from lfx.components.microsoft.connector_service.powerpoint.models import (
     PowerPointAddSlideRequest,
@@ -357,7 +358,6 @@ def _drive_delete_request(payload: Mapping[str, Any]) -> _GraphRequest:
 
 
 _POWERPOINT_EXTENSIONS = (".pptx", ".ppt")
-_UPLOAD_SESSION_CHUNK_SIZE = 4 * 1024 * 1024
 
 
 def _presentation_item_path(payload: Mapping[str, Any]) -> str:
@@ -1075,7 +1075,12 @@ class MicrosoftGraphAdapter(BaseMicrosoftAdapter):
     ) -> dict[str, Any]:
         # PowerPoint uploads always start from fixed OneDrive createUploadSession paths chosen by this adapter.
         session_response = await self._send(operation, _presentation_upload_session_request(payload), access_token)
-        return await self._put_upload_session(operation, session_response, content)
+        return await upload_session.upload_bytes_to_graph_session(
+            operation=operation,
+            session=session_response.json(),
+            content=content,
+            normalize_metadata=_presentation_metadata,
+        )
 
     async def _replace_powerpoint_content(
         self,
@@ -1087,41 +1092,12 @@ class MicrosoftGraphAdapter(BaseMicrosoftAdapter):
         session_response = await self._send(
             operation, _presentation_replace_upload_session_request(payload), access_token
         )
-        return await self._put_upload_session(operation, session_response, content)
-
-    async def _put_upload_session(
-        self, operation: str, session_response: httpx.Response, content: bytes
-    ) -> dict[str, Any]:
-        upload_url = session_response.json().get("uploadUrl")
-        if not isinstance(upload_url, str) or not upload_url.startswith("https://"):
-            message = "Microsoft Graph upload session did not return a usable upload URL."
-            raise MicrosoftAdapterError(
-                message, code=MicrosoftErrorCode.MICROSOFT_API_ERROR, details={"operation": operation}
-            )
-        headers = {
-            "Content-Length": str(len(content)),
-            "Content-Range": f"bytes 0-{max(len(content) - 1, 0)}/{len(content)}",
-        }
-        try:
-            async with httpx.AsyncClient(timeout=MicrosoftConnectorSettings().http_timeout_seconds) as client:
-                response = await client.put(upload_url, content=content, headers=headers)
-        except httpx.HTTPError as exc:
-            message = "Microsoft Graph upload session request failed."
-            raise MicrosoftAdapterError(
-                message,
-                code=MicrosoftErrorCode.MICROSOFT_API_ERROR,
-                details=_http_error_details(operation, exc),
-            ) from exc
-        if response.status_code == _HTTP_TOO_MANY_REQUESTS:
-            raise RateLimitError(details=_response_error_details(operation, response))
-        if not response.is_success:
-            message = "Microsoft Graph upload session request failed."
-            raise MicrosoftAdapterError(
-                message,
-                code=MicrosoftErrorCode.MICROSOFT_API_ERROR,
-                details=_response_error_details(operation, response),
-            )
-        return _presentation_metadata(response.json())
+        return await upload_session.upload_bytes_to_graph_session(
+            operation=operation,
+            session=session_response.json(),
+            content=content,
+            normalize_metadata=_presentation_metadata,
+        )
 
     async def _download_drive_file(
         self,
@@ -1190,39 +1166,13 @@ class MicrosoftGraphAdapter(BaseMicrosoftAdapter):
         session_response = await self._send(
             "onedrive.upload_file", _drive_upload_session_request(payload), access_token
         )
-        upload_url = session_response.json().get("uploadUrl")
-        if not isinstance(upload_url, str) or not upload_url.startswith("https://"):
-            message = "Microsoft Graph upload session did not return a usable upload URL."
-            raise MicrosoftAdapterError(
-                message,
-                code=MicrosoftErrorCode.MICROSOFT_API_ERROR,
-                details={"operation": "onedrive.upload_file"},
-            )
         content = _content_bytes(payload.get("content", b""))
-        headers = {
-            "Content-Length": str(len(content)),
-            "Content-Range": f"bytes 0-{max(len(content) - 1, 0)}/{len(content)}",
-        }
-        try:
-            async with httpx.AsyncClient(timeout=MicrosoftConnectorSettings().http_timeout_seconds) as client:
-                response = await client.put(upload_url, content=content, headers=headers)
-        except httpx.HTTPError as exc:
-            message = "Microsoft Graph upload session request failed."
-            raise MicrosoftAdapterError(
-                message,
-                code=MicrosoftErrorCode.MICROSOFT_API_ERROR,
-                details=_http_error_details("onedrive.upload_file", exc),
-            ) from exc
-        if response.status_code == _HTTP_TOO_MANY_REQUESTS:
-            raise RateLimitError(details=_response_error_details("onedrive.upload_file", response))
-        if not response.is_success:
-            message = "Microsoft Graph upload session request failed."
-            raise MicrosoftAdapterError(
-                message,
-                code=MicrosoftErrorCode.MICROSOFT_API_ERROR,
-                details=_response_error_details("onedrive.upload_file", response),
-            )
-        return {"file": response.json()}
+        file_metadata = await upload_session.upload_bytes_to_graph_session(
+            operation="onedrive.upload_file",
+            session=session_response.json(),
+            content=content,
+        )
+        return {"file": file_metadata}
 
 
 def _http_error_details(operation: str, exc: httpx.HTTPError) -> dict[str, Any]:

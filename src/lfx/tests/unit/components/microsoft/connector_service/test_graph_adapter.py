@@ -23,9 +23,10 @@ _ACCESS_TOKEN = "secret-access-token"  # noqa: S105
 
 class _FakeAsyncClient:
     routes: dict[tuple[str, str], httpx.Response] = {}
+    upload_responses: list[httpx.Response] = []
     calls: list[dict[str, Any]] = []
 
-    def __init__(self, *, base_url: str, timeout: float) -> None:
+    def __init__(self, *, base_url: str = "", timeout: float) -> None:
         self.base_url = base_url.rstrip("/")
         self.timeout = timeout
 
@@ -57,12 +58,23 @@ class _FakeAsyncClient:
         response.request = httpx.Request(method, f"{self.base_url}{path}")
         return response
 
+    async def put(self, url: str, *, content: bytes, headers: dict[str, str]) -> httpx.Response:
+        self.calls.append({"method": "PUT", "url": url, "content": content, "headers": dict(headers)})
+        response = self.upload_responses.pop(0)
+        response.request = httpx.Request("PUT", url)
+        return response
+
 
 @pytest.fixture(autouse=True)
 def fake_graph_client(monkeypatch: pytest.MonkeyPatch) -> type[_FakeAsyncClient]:
     _FakeAsyncClient.routes = {}
+    _FakeAsyncClient.upload_responses = []
     _FakeAsyncClient.calls = []
     monkeypatch.setattr("lfx.components.microsoft.connector_service.adapters.graph.httpx.AsyncClient", _FakeAsyncClient)
+    monkeypatch.setattr(
+        "lfx.components.microsoft.connector_service.adapters.graph_operations.upload_session.httpx.AsyncClient",
+        _FakeAsyncClient,
+    )
     return _FakeAsyncClient
 
 
@@ -241,3 +253,120 @@ async def test_graph_adapter_maps_bookings_operations(fake_graph_client: type[_F
         {"business_id": "business-1", "appointment_id": "appointment-1", "reason": "Customer request"},
     ) == {"cancelled": True}
     assert fake_graph_client.calls[-1]["json"] == {"cancellationMessage": "Customer request"}
+
+
+@pytest.mark.asyncio
+async def test_onedrive_upload_uses_shared_session_helper_with_one_chunk_headers(
+    fake_graph_client: type[_FakeAsyncClient],
+) -> None:
+    fake_graph_client.routes[("POST", "/drives/drive-1/root:/report.txt:/createUploadSession")] = httpx.Response(
+        200, json={"uploadUrl": "https://upload.example/session?secret=sas-token"}
+    )
+    fake_graph_client.upload_responses = [httpx.Response(201, json={"id": "file-1", "name": "report.txt"})]
+
+    result = await _execute(
+        "onedrive.upload_file",
+        {
+            "drive_id": "drive-1",
+            "name": "report.txt",
+            "content": b"hello",
+            "uploadUrl": "https://evil.example/session",
+        },
+    )
+
+    assert result == {"file": {"id": "file-1", "name": "report.txt"}}
+    assert fake_graph_client.calls[0]["url"] == (
+        "https://graph.microsoft.com/v1.0/drives/drive-1/root:/report.txt:/createUploadSession"
+    )
+    assert fake_graph_client.calls[1] == {
+        "method": "PUT",
+        "url": "https://upload.example/session?secret=sas-token",
+        "content": b"hello",
+        "headers": {"Content-Length": "5", "Content-Range": "bytes 0-4/5"},
+    }
+
+
+@pytest.mark.asyncio
+async def test_onedrive_upload_splits_large_content_and_honors_202_next_expected_ranges(
+    fake_graph_client: type[_FakeAsyncClient], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        "lfx.components.microsoft.connector_service.adapters.graph_operations.upload_session._UPLOAD_SESSION_CHUNK_SIZE",
+        3,
+    )
+    fake_graph_client.routes[("POST", "/drives/drive-1/root:/large.bin:/createUploadSession")] = httpx.Response(
+        200, json={"uploadUrl": "https://upload.example/large-session"}
+    )
+    fake_graph_client.upload_responses = [
+        httpx.Response(202, json={"nextExpectedRanges": ["3-"]}),
+        httpx.Response(202, json={"nextExpectedRanges": ["6-"]}),
+        httpx.Response(200, json={"id": "file-1", "size": 8}),
+    ]
+
+    result = await _execute(
+        "onedrive.upload_file", {"drive_id": "drive-1", "name": "large.bin", "content": b"abcdefgh"}
+    )
+
+    assert result == {"file": {"id": "file-1", "size": 8}}
+    put_calls = [call for call in fake_graph_client.calls if call["method"] == "PUT"]
+    assert [call["content"] for call in put_calls] == [b"abc", b"def", b"gh"]
+    assert [call["headers"] for call in put_calls] == [
+        {"Content-Length": "3", "Content-Range": "bytes 0-2/8"},
+        {"Content-Length": "3", "Content-Range": "bytes 3-5/8"},
+        {"Content-Length": "2", "Content-Range": "bytes 6-7/8"},
+    ]
+
+
+@pytest.mark.asyncio
+async def test_powerpoint_upload_uses_shared_helper_and_normalizes_final_metadata(
+    fake_graph_client: type[_FakeAsyncClient],
+) -> None:
+    fake_graph_client.routes[("POST", "/me/drive/root:/deck.pptx:/createUploadSession")] = httpx.Response(
+        200, json={"uploadUrl": "https://upload.example/ppt-session"}
+    )
+    fake_graph_client.upload_responses = [
+        httpx.Response(
+            201,
+            json={
+                "id": "deck-1",
+                "name": "deck.pptx",
+                "webUrl": "https://example.invalid/deck",
+                "size": 5,
+                "lastModifiedDateTime": "2026-01-01T00:00:00Z",
+                "parentReference": {"driveId": "drive-1"},
+            },
+        )
+    ]
+
+    result = await _execute("powerpoint.upload_presentation", {"file_name": "deck.pptx", "content": b"hello"})
+
+    assert result == {
+        "presentation": {
+            "drive_id": "drive-1",
+            "item_id": "deck-1",
+            "name": "deck.pptx",
+            "web_url": "https://example.invalid/deck",
+            "size": 5,
+            "last_modified_at": "2026-01-01T00:00:00Z",
+        }
+    }
+
+
+@pytest.mark.asyncio
+async def test_upload_session_errors_do_not_leak_upload_url_or_token_material(
+    fake_graph_client: type[_FakeAsyncClient],
+) -> None:
+    upload_url = f"https://upload.example/session?token={_ACCESS_TOKEN}"
+    fake_graph_client.routes[("POST", "/drives/drive-1/root:/report.txt:/createUploadSession")] = httpx.Response(
+        200, json={"uploadUrl": upload_url}
+    )
+    fake_graph_client.upload_responses = [
+        httpx.Response(500, json={"error": {"message": f"failed {upload_url} {_ACCESS_TOKEN}"}})
+    ]
+
+    with pytest.raises(MicrosoftAdapterError) as exc_info:
+        await _execute("onedrive.upload_file", {"drive_id": "drive-1", "name": "report.txt", "content": b"hello"})
+
+    error = str(exc_info.value.to_dict())
+    assert upload_url not in error
+    assert _ACCESS_TOKEN not in error
