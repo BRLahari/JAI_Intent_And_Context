@@ -140,6 +140,76 @@ async def test_distribution_records_partial_failure_and_received_workflow_marker
 
 
 @pytest.mark.asyncio
+async def test_distribution_service_requires_explicit_target_selection(
+    rbac_session: AsyncSession,
+) -> None:
+    owner = await create_user(rbac_session, "explicit-selection-owner")
+    target = await create_user(rbac_session, "explicit-selection-target")
+    group = await create_group(rbac_session, owner)
+    await add_membership(rbac_session, group, owner, ROLE_OWNER)
+    await add_membership(rbac_session, group, target, ROLE_USER)
+    source_flow = await create_flow(rbac_session, owner, name="Explicit Selection Flow")
+    await assign_workflow_to_group(rbac_session, owner, group_id=group.id, flow_id=source_flow.id)
+
+    with pytest.raises(ValueError, match="target_user_ids must contain at least one user"):
+        await distribute_workflow(rbac_session, owner, group_id=group.id, flow_id=source_flow.id)
+
+    assert (await rbac_session.exec(select(FlowDistributionTarget))).all() == []
+
+
+@pytest.mark.asyncio
+async def test_distribution_service_all_active_members_distributes_to_active_members(
+    rbac_session: AsyncSession,
+) -> None:
+    owner = await create_user(rbac_session, "service-all-active-owner")
+    target = await create_user(rbac_session, "service-all-active-target")
+    inactive_target = await create_user(rbac_session, "service-all-active-inactive", active=False)
+    group = await create_group(rbac_session, owner)
+    await add_membership(rbac_session, group, owner, ROLE_OWNER)
+    await add_membership(rbac_session, group, target, ROLE_USER)
+    await add_membership(rbac_session, group, inactive_target, ROLE_USER)
+    source_flow = await create_flow(rbac_session, owner, name="Service All Active Flow")
+    await assign_workflow_to_group(rbac_session, owner, group_id=group.id, flow_id=source_flow.id)
+
+    result = await distribute_workflow(
+        rbac_session,
+        owner,
+        group_id=group.id,
+        flow_id=source_flow.id,
+        all_active_members=True,
+    )
+
+    assert [target_result.target_user_id for target_result in result.targets] == [target.id]
+    assert result.targets[0].status == DISTRIBUTION_STATUS_SUCCESS
+
+
+@pytest.mark.asyncio
+async def test_distribution_service_explicit_target_user_ids_distributes_only_to_those_users(
+    rbac_session: AsyncSession,
+) -> None:
+    owner = await create_user(rbac_session, "service-explicit-owner")
+    target = await create_user(rbac_session, "service-explicit-target")
+    other_target = await create_user(rbac_session, "service-explicit-other")
+    group = await create_group(rbac_session, owner)
+    await add_membership(rbac_session, group, owner, ROLE_OWNER)
+    await add_membership(rbac_session, group, target, ROLE_USER)
+    await add_membership(rbac_session, group, other_target, ROLE_USER)
+    source_flow = await create_flow(rbac_session, owner, name="Service Explicit Flow")
+    await assign_workflow_to_group(rbac_session, owner, group_id=group.id, flow_id=source_flow.id)
+
+    result = await distribute_workflow(
+        rbac_session,
+        owner,
+        group_id=group.id,
+        flow_id=source_flow.id,
+        target_user_ids=[target.id],
+    )
+
+    assert [target_result.target_user_id for target_result in result.targets] == [target.id]
+    assert result.targets[0].status == DISTRIBUTION_STATUS_SUCCESS
+
+
+@pytest.mark.asyncio
 async def test_distribution_auto_assign_source_writes_assignment_audit_for_created_assignment(
     rbac_session: AsyncSession,
 ) -> None:
