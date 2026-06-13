@@ -4,11 +4,45 @@ from __future__ import annotations
 
 import copy
 
+import pytest
+
 from rbac.backend.services.sanitizer import (
     SENSITIVE_MASK,
     sanitize_for_cross_user_read,
     sanitize_for_distribution_copy,
 )
+
+
+@pytest.mark.parametrize(
+    ("payload", "masked", "nulled"),
+    [
+        ({"api_key": "sk"}, {"api_key": SENSITIVE_MASK}, {"api_key": None}),
+        ({"nested": {"token": "tok"}}, {"nested": {"token": SENSITIVE_MASK}}, {"nested": {"token": None}}),
+        (
+            {"name": "OPENAI_API_KEY", "value": "sk-live", "password": True},
+            {"name": "OPENAI_API_KEY", "value": SENSITIVE_MASK, "password": True},
+            {"name": "OPENAI_API_KEY", "value": None, "password": True},
+        ),
+        (
+            {"name": "not_secret", "value": "secret-ish", "password": True},
+            {"name": "not_secret", "value": SENSITIVE_MASK, "password": True},
+            {"name": "not_secret", "value": None, "password": True},
+        ),
+        (
+            {"name": "OPENAI_API_KEY", "value": "sk-live", "password": False},
+            {"name": "OPENAI_API_KEY", "value": SENSITIVE_MASK, "password": False},
+            {"name": "OPENAI_API_KEY", "value": None, "password": False},
+        ),
+    ],
+)
+def test_sanitizes_required_sensitive_shapes_without_mutating_input(
+    payload: dict[str, object], masked: dict[str, object], nulled: dict[str, object]
+) -> None:
+    original = copy.deepcopy(payload)
+
+    assert sanitize_for_cross_user_read(payload) == masked
+    assert sanitize_for_distribution_copy(payload) == nulled
+    assert payload == original
 
 
 def test_cross_user_read_sanitizes_nested_workflow_data_without_mutating_input() -> None:
@@ -17,7 +51,18 @@ def test_cross_user_read_sanitizes_nested_workflow_data_without_mutating_input()
             {
                 "id": "OpenAI-1",
                 "data": {
-                    "node": {"template": {"openai_api_key": {"value": "sk-live"}, "model_name": "gpt-4o"}},
+                    "node": {
+                        "template": {
+                            "openai_api_key": {
+                                "name": "OPENAI_API_KEY",
+                                "display_name": "OpenAI API Key",
+                                "value": "sk-live",
+                                "password": False,
+                                "load_from_db": True,
+                            },
+                            "model_name": {"name": "model_name", "value": "gpt-4o", "load_from_db": False},
+                        }
+                    },
                     "private_key": "-----BEGIN PRIVATE KEY-----",
                 },
             },
@@ -37,7 +82,18 @@ def test_cross_user_read_sanitizes_nested_workflow_data_without_mutating_input()
             {
                 "id": "OpenAI-1",
                 "data": {
-                    "node": {"template": {"openai_api_key": SENSITIVE_MASK, "model_name": "gpt-4o"}},
+                    "node": {
+                        "template": {
+                            "openai_api_key": {
+                                "name": "OPENAI_API_KEY",
+                                "display_name": "OpenAI API Key",
+                                "value": SENSITIVE_MASK,
+                                "password": False,
+                                "load_from_db": True,
+                            },
+                            "model_name": {"name": "model_name", "value": "gpt-4o", "load_from_db": False},
+                        }
+                    },
                     "private_key": SENSITIVE_MASK,
                 },
             },
@@ -56,7 +112,7 @@ def test_cross_user_read_sanitizes_nested_workflow_data_without_mutating_input()
 def test_distribution_copy_clears_node_template_sensitive_values() -> None:
     node_template = {
         "template": {
-            "api_key": {"value": "secret-api-key", "type": "str"},
+            "api_key": {"name": "OPENAI_API_KEY", "value": "secret-api-key", "type": "str", "load_from_db": True},
             "credentials": {"username": "demo", "password": "secret-password"},
             "headers": {"authorization": "Bearer abc", "content-type": "application/json"},
             "metadata": {"display_name": "OpenAI"},
@@ -67,18 +123,23 @@ def test_distribution_copy_clears_node_template_sensitive_values() -> None:
 
     assert sanitized == {
         "template": {
-            "api_key": None,
+            "api_key": {"name": "OPENAI_API_KEY", "value": None, "type": "str", "load_from_db": True},
             "credentials": None,
             "headers": {"authorization": None, "content-type": "application/json"},
             "metadata": {"display_name": "OpenAI"},
         }
     }
-    assert node_template["template"]["api_key"] == {"value": "secret-api-key", "type": "str"}
+    assert node_template["template"]["api_key"] == {
+        "name": "OPENAI_API_KEY",
+        "value": "secret-api-key",
+        "type": "str",
+        "load_from_db": True,
+    }
     assert node_template["template"]["credentials"] == {"username": "demo", "password": "secret-password"}
 
 
-def test_sanitizes_messages_and_logs_with_exact_and_suffix_sensitive_keys() -> None:
-    messages_and_logs = {
+def test_sanitizes_messages_logs_history_and_variable_references() -> None:
+    messages_logs_and_history = {
         "messages": [
             {"role": "user", "content": "hello", "auth_token": "token-1"},
             {"role": "assistant", "content": "done", "tool_api_key": "tool-key"},
@@ -87,9 +148,10 @@ def test_sanitizes_messages_and_logs_with_exact_and_suffix_sensitive_keys() -> N
             {"event": "request", "bearer": "bearer-token", "headers": {"api-key": "header-key"}},
             {"event": "response", "session_token": "session-token", "trace_secret": "trace-secret"},
         ],
+        "history": ({"name": "OPENAI_API_KEY", "value": "${OPENAI_API_KEY}", "password": False, "load_from_db": True},),
     }
 
-    sanitized = sanitize_for_cross_user_read(messages_and_logs)
+    sanitized = sanitize_for_cross_user_read(messages_logs_and_history)
 
     assert sanitized["messages"][0] == {"role": "user", "content": "hello", "auth_token": SENSITIVE_MASK}
     assert sanitized["messages"][1] == {"role": "assistant", "content": "done", "tool_api_key": SENSITIVE_MASK}
@@ -103,6 +165,9 @@ def test_sanitizes_messages_and_logs_with_exact_and_suffix_sensitive_keys() -> N
         "session_token": SENSITIVE_MASK,
         "trace_secret": SENSITIVE_MASK,
     }
+    assert sanitized["history"] == (
+        {"name": "OPENAI_API_KEY", "value": SENSITIVE_MASK, "password": False, "load_from_db": True},
+    )
 
 
 def test_sanitizes_mixed_dict_list_and_tuple_structures_case_insensitively() -> None:

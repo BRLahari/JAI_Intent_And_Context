@@ -32,6 +32,7 @@ _SENSITIVE_KEYS = {
     "anthropic_api_key",
 }
 _SENSITIVE_SUFFIXES = ("_api_key", "-api-key", "_token", "_secret")
+_VALUE_METADATA_KEYS = {"name", "display_name", "info", "title", "placeholder", "field_type", "type"}
 
 
 def sanitize_for_cross_user_read(value: Any) -> Any:
@@ -46,10 +47,16 @@ def sanitize_for_distribution_copy(value: Any) -> Any:
 
 def _sanitize(value: Any, *, replacement: Any) -> Any:
     if isinstance(value, dict):
+        if _should_replace_value_field(value):
+            return {
+                copy.deepcopy(key): copy.deepcopy(replacement)
+                if key == "value"
+                else _sanitize(item, replacement=replacement)
+                for key, item in value.items()
+            }
+
         return {
-            copy.deepcopy(key): copy.deepcopy(replacement)
-            if _is_sensitive_key(key)
-            else _sanitize(item, replacement=replacement)
+            copy.deepcopy(key): _sanitize_sensitive_item(key, item, replacement=replacement)
             for key, item in value.items()
         }
     if isinstance(value, list):
@@ -57,6 +64,43 @@ def _sanitize(value: Any, *, replacement: Any) -> Any:
     if isinstance(value, tuple):
         return tuple(_sanitize(item, replacement=replacement) for item in value)
     return copy.deepcopy(value)
+
+
+def _sanitize_sensitive_item(key: Any, item: Any, *, replacement: Any) -> Any:
+    if not _is_sensitive_key(key):
+        return _sanitize(item, replacement=replacement)
+
+    if isinstance(item, dict) and "value" in item:
+        return {
+            copy.deepcopy(item_key): copy.deepcopy(replacement)
+            if item_key == "value"
+            else _sanitize(item_value, replacement=replacement)
+            for item_key, item_value in item.items()
+        }
+
+    return copy.deepcopy(replacement)
+
+
+def _should_replace_value_field(value: dict[Any, Any]) -> bool:
+    return "value" in value and (bool(value.get("password")) or _has_sensitive_value_metadata(value))
+
+
+def _has_sensitive_value_metadata(value: dict[Any, Any]) -> bool:
+    return any(
+        _contains_sensitive_token(metadata_value)
+        for key, metadata_value in value.items()
+        if key in _VALUE_METADATA_KEYS
+    )
+
+
+def _contains_sensitive_token(value: Any) -> bool:
+    if not isinstance(value, str):
+        return False
+
+    normalized_value = value.strip().lower()
+    return any(sensitive_key in normalized_value for sensitive_key in _SENSITIVE_KEYS) or normalized_value.endswith(
+        _SENSITIVE_SUFFIXES
+    )
 
 
 def _is_sensitive_key(key: Any) -> bool:
