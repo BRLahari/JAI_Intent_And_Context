@@ -33,7 +33,7 @@ class DistributionCreateRequest(_RbacSchema):
     mode: str = DISTRIBUTION_MODE_COPY
     sanitize_secrets: bool = True
     note: str | None = None
-    auto_assign_source_to_group: bool = False
+    auto_assign_source_to_group: bool = True
 
     @model_validator(mode="after")
     def validate_target_selection(self) -> DistributionCreateRequest:

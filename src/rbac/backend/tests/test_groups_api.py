@@ -1287,7 +1287,7 @@ async def test_distribution_api_auto_assign_source_audits_only_created_assignmen
     response = await rbac_api_client.post(
         f"/groups/{entity_id(group)}/workflows/{entity_id(source_flow)}/distribute",
         headers=auth_headers(owner),
-        json={"target_user_ids": [str(entity_id(recipient))], "auto_assign_source_to_group": True},
+        json={"target_user_ids": [str(entity_id(recipient))]},
     )
 
     await assert_status(response, 200)
@@ -1318,7 +1318,7 @@ async def test_distribution_api_auto_assign_source_audits_only_created_assignmen
     second_response = await rbac_api_client.post(
         f"/groups/{entity_id(group)}/workflows/{entity_id(source_flow)}/distribute",
         headers=auth_headers(owner),
-        json={"target_user_ids": [str(entity_id(recipient))], "auto_assign_source_to_group": True},
+        json={"target_user_ids": [str(entity_id(recipient))]},
     )
 
     await assert_status(second_response, 200)

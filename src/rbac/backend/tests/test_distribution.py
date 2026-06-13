@@ -66,6 +66,7 @@ def test_distribution_create_request_target_selection_validator_contract() -> No
     payload = DistributionCreateRequest.model_validate({"target_user_ids": [explicit_target_id]})
 
     assert payload.all_active_members is False
+    assert payload.auto_assign_source_to_group is True
     assert [str(target_user_id) for target_user_id in payload.target_user_ids or []] == [explicit_target_id]
 
 
