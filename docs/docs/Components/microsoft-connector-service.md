@@ -198,12 +198,12 @@ Mock mode validates the same registry metadata and normalized envelopes as live 
 ## MicrosoftConnectorClient usage
 
 ```python
-from lfx.components.microsoft.connector_client import MicrosoftConnectorClient
+from lfx.components.microsoft.connector_client import build_connector_client
 
-client = MicrosoftConnectorClient(
+client = build_connector_client(
     connector_base_url="http://localhost:7860/api/v1/microsoft",
-    connector_api_key="fake-server-side-connector-key",
-    connection_id="mconn_mock_outlook_read_001",
+    connection={"connection_id": "mconn_mock_outlook_read_001"},
+    connection_slot="default",
     user_id="user_mock_001",
     timeout_seconds=30.0,
     default_context={

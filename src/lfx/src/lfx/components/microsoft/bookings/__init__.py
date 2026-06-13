@@ -2,11 +2,10 @@
 
 from __future__ import annotations
 
-import os
 from typing import Any
 
 from lfx.components.microsoft._shared.component_connection import require_resolved_connection_id
-from lfx.components.microsoft.connector_client import MicrosoftConnectorClient, MockMicrosoftConnectorClient
+from lfx.components.microsoft.connector_client import build_connector_client
 from lfx.custom import Component
 from lfx.inputs.inputs import ConnectionInput
 from lfx.io import BoolInput, DictInput, DropdownInput, Output, StrInput
@@ -95,12 +94,13 @@ class MicrosoftBookingsOperation(Component):
             self.microsoft_connection_slot,
         )
 
-    def _build_client(self) -> MicrosoftConnectorClient | MockMicrosoftConnectorClient:
-        client_type = MockMicrosoftConnectorClient if self.use_mock_connector else MicrosoftConnectorClient
-        return client_type(
-            connector_base_url=self.connector_base_url,
-            connector_api_key=os.environ.get("LANGFLOW_MICROSOFT_CONNECTOR_KEY", "mock-connector-key"),
-            connection_id=self._connection_id(),
+    def _build_client(self):
+        connection = {"connection_id": self._connection_id()}
+        base_url = "mock://connector" if self.use_mock_connector else self.connector_base_url
+        return build_connector_client(
+            connection=connection,
+            connection_slot=self.microsoft_connection_slot,
+            connector_base_url=base_url,
             user_id=self.internal_user_id or "mock-user",
         )
 
