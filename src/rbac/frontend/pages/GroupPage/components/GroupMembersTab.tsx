@@ -214,7 +214,7 @@ export function GroupMembersTab({ group }: GroupMembersTabProps) {
     groupId,
   }) as QueryState<GroupMember[]>;
   const { data: searchResults } = useSearchGroupUsers(
-    { query: search.trim(), limit: 10 },
+    { username: search.trim(), limit: 10 },
     { enabled: search.trim().length > 1 },
   ) as QueryState<UserSearchResult[]>;
   const { mutate: addMember, isPending: isAdding } = useAddGroupMember({

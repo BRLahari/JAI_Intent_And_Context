@@ -86,10 +86,19 @@ describe("RBAC frontend API clients", () => {
     ["getGroups", () => getGroups(), "get", "/api/v1/groups", undefined],
     [
       "createGroup",
-      () => createGroup({ name: "Team" }),
+      () =>
+        createGroup({
+          name: "Team",
+          owner_user_ids: ["owner-1"],
+          permission_template: ["Workflow:Read"],
+        }),
       "post",
       "/api/v1/groups",
-      { name: "Team" },
+      {
+        name: "Team",
+        owner_user_ids: ["owner-1"],
+        permission_template: ["Workflow:Read"],
+      },
     ],
     [
       "getGroup",
@@ -142,9 +151,9 @@ describe("RBAC frontend API clients", () => {
     ],
     [
       "searchGroupUsers",
-      () => searchGroupUsers({ query: "jane doe", limit: 5 }),
+      () => searchGroupUsers({ username: "jane doe", limit: 5 }),
       "get",
-      "/api/v1/groups/users/search?query=jane+doe&limit=5",
+      "/api/v1/groups/users/search?username=jane+doe&limit=5",
       undefined,
     ],
     [

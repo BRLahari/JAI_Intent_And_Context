@@ -68,29 +68,51 @@ export interface WorkflowGroupAssignment {
   removed_at?: string | null;
 }
 
-export interface GroupWorkflowListItem {
+export interface WorkflowBasicInfo {
   id: string;
-  flow_id?: string;
   name: string;
   description?: string | null;
-  updated_at?: string;
-  created_at?: string;
-  owner_id?: string;
-  owner_username?: string;
-  assignment?: WorkflowGroupAssignment;
-  can_view?: boolean;
-  can_edit?: boolean;
-  can_run?: boolean;
-  can_distribute?: boolean;
-}
-
-export interface GroupWorkflowDetail extends GroupWorkflowListItem {
-  data?: unknown;
+  created_at?: string | null;
+  updated_at?: string | null;
+  icon?: string | null;
+  icon_bg_color?: string | null;
+  gradient?: string | null;
   endpoint_name?: string | null;
-  is_component?: boolean;
+  is_component?: boolean | null;
   folder_id?: string | null;
   project_id?: string | null;
+  data?: unknown;
 }
+
+export interface WorkflowOwnerMetadata {
+  owner_id?: string | null;
+  owner_username?: string | null;
+  owner_email?: string | null;
+  owner_profile_image?: string | null;
+}
+
+export interface WorkflowAssignmentMetadata {
+  id: string;
+  assigned_by: string;
+  assigned_at: string;
+  is_active: boolean;
+  removed_by?: string | null;
+  removed_at?: string | null;
+}
+
+export interface GroupWorkflowListItem {
+  workflow: WorkflowBasicInfo;
+  owner: WorkflowOwnerMetadata;
+  assignment: WorkflowAssignmentMetadata;
+  received_marker?: ReceivedWorkflowMarker | null;
+  received?: boolean;
+  can_view?: boolean | null;
+  can_edit?: boolean | null;
+  can_run?: boolean | null;
+  can_distribute?: boolean | null;
+}
+
+export type GroupWorkflowDetail = GroupWorkflowListItem;
 
 export interface DistributionTarget {
   id: string;
@@ -151,6 +173,8 @@ export interface ReceivedWorkflowMarker {
 export interface CreateGroupRequest {
   name: string;
   description?: string | null;
+  owner_user_ids: string[];
+  permission_template?: string[] | null;
 }
 
 export interface UpdateGroupRequest {
@@ -204,7 +228,7 @@ export interface PaginatedResponse<T> {
 export type AuditPaginationResponse = PaginatedResponse<AuditLogItem>;
 
 export interface UserSearchRequest {
-  query: string;
+  username: string;
   limit?: number;
 }
 
