@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
 import pytest
 from langflow.services.database.models.flow.model import AccessTypeEnum, Flow
 from langflow.services.database.models.folder.model import Folder
+from pydantic import ValidationError
 from sqlmodel import select
 
 if TYPE_CHECKING:
@@ -47,6 +48,25 @@ async def set_distribute_permission_enabled(rbac_session: AsyncSession, group_id
     permission.is_enabled = is_enabled
     rbac_session.add(permission)
     await rbac_session.commit()
+
+
+def test_distribution_create_request_target_selection_validator_contract() -> None:
+    with pytest.raises(ValidationError, match="target_user_ids must contain at least one user"):
+        DistributionCreateRequest.model_validate({"all_active_members": False})
+
+    with pytest.raises(ValidationError, match="target_user_ids cannot be specified"):
+        DistributionCreateRequest.model_validate(
+            {
+                "all_active_members": True,
+                "target_user_ids": ["00000000-0000-0000-0000-000000000001"],
+            }
+        )
+
+    explicit_target_id = "00000000-0000-0000-0000-000000000002"
+    payload = DistributionCreateRequest.model_validate({"target_user_ids": [explicit_target_id]})
+
+    assert payload.all_active_members is False
+    assert [str(target_user_id) for target_user_id in payload.target_user_ids or []] == [explicit_target_id]
 
 
 @pytest.mark.asyncio
@@ -418,6 +438,90 @@ async def test_distribution_sanitizes_copy_when_request_attempts_to_disable_sani
         "token": None,
         "safe": "visible",
     }
+
+
+@pytest.mark.asyncio
+async def test_distribution_copy_clears_nested_template_secret_field_values(
+    rbac_session: AsyncSession,
+) -> None:
+    owner = await create_user(rbac_session, "nested-template-secret-owner")
+    target = await create_user(rbac_session, "nested-template-secret-target")
+    group = await create_group(rbac_session, owner)
+    await add_membership(rbac_session, group, owner, ROLE_OWNER)
+    await add_membership(rbac_session, group, target, ROLE_USER)
+    source_data = {
+        "nodes": [
+            {
+                "id": "nested-node",
+                "data": {
+                    "node": {
+                        "template": {
+                            "password_flag_record": {
+                                "password": True,
+                                "value": "flag-secret",
+                                "display_name": "Password Flag",
+                            },
+                            "password_type_record": {
+                                "type": "password",
+                                "value": "type-secret",
+                                "display_name": "Password Type",
+                            },
+                            "field_name_api_key_record": {
+                                "field_name": "SERVICE_API_KEY",
+                                "value": "field-name-secret",
+                                "display_name": "Service API Key",
+                            },
+                            "key_api_key_record": {
+                                "key": "VENDOR_API_KEY",
+                                "value": "key-secret",
+                                "display_name": "Vendor API Key",
+                            },
+                            "name_api_key_record": {
+                                "name": "MODEL_API_KEY",
+                                "value": "name-secret",
+                                "display_name": "Model API Key",
+                            },
+                            "plain_record": {
+                                "name": "plain_input",
+                                "value": "visible",
+                                "display_name": "Plain Input",
+                            },
+                        }
+                    }
+                },
+            }
+        ],
+        "edges": [],
+    }
+    source_flow = await create_flow(rbac_session, owner, name="Nested Template Secret Flow", data=source_data)
+    await assign_workflow_to_group(rbac_session, owner, group_id=group.id, flow_id=source_flow.id)
+
+    result = await distribute_workflow(
+        rbac_session,
+        owner,
+        group_id=group.id,
+        flow_id=source_flow.id,
+        target_user_ids=[target.id],
+    )
+    await rbac_session.commit()
+
+    target_marker = result.targets[0]
+    assert target_marker.status == DISTRIBUTION_STATUS_SUCCESS
+    assert target_marker.target_flow_id is not None
+    copied_flow = (await rbac_session.exec(select(Flow).where(Flow.id == target_marker.target_flow_id))).one()
+    copied_template = copied_flow.data["nodes"][0]["data"]["node"]["template"]
+
+    assert copied_template["password_flag_record"]["value"] is None
+    assert copied_template["password_type_record"]["value"] is None
+    assert copied_template["field_name_api_key_record"]["value"] is None
+    assert copied_template["key_api_key_record"]["value"] is None
+    assert copied_template["name_api_key_record"]["value"] is None
+    assert copied_template["plain_record"]["value"] == "visible"
+    assert "flag-secret" not in json.dumps(copied_flow.data)
+    assert "type-secret" not in json.dumps(copied_flow.data)
+    assert "field-name-secret" not in json.dumps(copied_flow.data)
+    assert "key-secret" not in json.dumps(copied_flow.data)
+    assert "name-secret" not in json.dumps(copied_flow.data)
 
 
 @pytest.mark.asyncio
