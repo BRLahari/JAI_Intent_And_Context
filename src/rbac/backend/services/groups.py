@@ -8,11 +8,11 @@ from typing import TYPE_CHECKING, Any
 from langflow.services.database.models.user.model import User
 from sqlmodel import col, select
 
-from rbac.backend.constants import DEFAULT_PERMISSION_TEMPLATE, ROLE_OWNER
+from rbac.backend.constants import DEFAULT_PERMISSION_TEMPLATE, ROLE_ADMIN, ROLE_OWNER
 from rbac.backend.crud import groups as group_crud
 from rbac.backend.crud import memberships as membership_crud
 from rbac.backend.crud import permissions as permission_crud
-from rbac.backend.models import UserGroup, UserGroupMembership, UserGroupPermission
+from rbac.backend.models import Role, UserGroup, UserGroupMembership, UserGroupPermission
 from rbac.backend.services.audit import GROUP_CREATED, GROUP_DISABLED, GROUP_UPDATED, create_audit_log
 from rbac.backend.services.authorization import can_view_group_page, is_superuser
 
@@ -153,14 +153,16 @@ async def list_groups(session: AsyncSession, actor_user: Any, *, include_disable
     statement = (
         select(UserGroup)
         .join(UserGroupMembership, UserGroupMembership.group_id == UserGroup.id)
+        .join(Role, UserGroupMembership.role_id == Role.id)
         .where(
             UserGroupMembership.user_id == actor_user.id,
             UserGroupMembership.is_active.is_(True),
+            UserGroup.is_enabled.is_(True),
+            Role.is_active.is_(True),
+            col(Role.name).in_({ROLE_OWNER, ROLE_ADMIN}),
         )
         .order_by(col(UserGroup.created_at).desc())
     )
-    if not include_disabled:
-        statement = statement.where(UserGroup.is_enabled.is_(True))
     return list((await session.exec(statement)).all())
 
 
