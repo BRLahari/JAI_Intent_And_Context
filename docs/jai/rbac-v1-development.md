@@ -108,6 +108,8 @@ Distribution target selection is explicit. A request must choose exactly one tar
 
 Distribution also assigns the source workflow to the group by default before creating recipient copies. `auto_assign_source_to_group` defaults to `true`; the service creates or reactivates the source workflow's group assignment when needed and leaves an already-active assignment unchanged. Set `auto_assign_source_to_group=false` only when the caller has intentionally pre-managed assignment state and wants distribution to avoid changing it.
 
+Flow deletion detaches RBAC references before deleting the underlying `Flow`. Distribution history is retained by setting nullable `flow_distribution.source_flow_id` and `flow_distribution_target.target_flow_id` links to `NULL` when the referenced source or copied target flow is deleted. Workflow group assignments are removed when their underlying flow is deleted because `workflow_group_assignment.flow_id` is non-nullable and cannot continue to point at a deleted workflow. Audit log rows remain append-only historical records.
+
 ## Audit behavior
 
 RBAC writes auditable events for group management, membership changes, permission changes, workflow assignment changes, cross-user workflow reads, and distribution. Audit metadata is sanitized before persistence. Global audit listing is available to superusers; group owners/admins can read audit scoped to groups they manage.
@@ -182,6 +184,13 @@ npm run lint:types -- src/controllers/API/queries/rbac src/pages/GroupPage src/c
 # from src/backend/base/langflow; validates single Alembic head, upgrade-to-head, and phantom-diff/autogenerate status
 ../../../../.venv/bin/alembic heads && LANGFLOW_DATABASE_URL=sqlite:////tmp/jai-rbac-alembic-$(date +%s).db ../../../../.venv/bin/alembic upgrade head && LANGFLOW_DATABASE_URL=sqlite:////tmp/jai-rbac-alembic-check-$(date +%s).db ../../../../.venv/bin/alembic check
 ```
+
+Pass results recorded on 2026-06-13 for RBAC flow deletion cleanup:
+
+- Focused regression pytest from `src/backend/base`: `../../../.venv/bin/python -m pytest langflow/tests/api/v1/test_rbac_regression.py::test_delete_received_distribution_copy_detaches_rbac_target_history langflow/tests/api/v1/test_rbac_regression.py::test_delete_assigned_source_flow_removes_assignment_and_preserves_distribution_audit langflow/tests/api/v1/test_rbac_regression.py::test_delete_legacy_flow_without_rbac_references_still_succeeds -q` passed with 3 passed and 27 warnings in 36.50s.
+- Backend pytest from `src/backend/base`: `../../../.venv/bin/python -m pytest ../../rbac/backend/tests -q` passed with 135 passed and 6 warnings in 31.53s.
+- Bridge/regression pytest from `src/backend/base`: `../../../.venv/bin/python -m pytest langflow/tests/api/v1/test_rbac_groups.py langflow/tests/api/v1/test_rbac_regression.py -q` passed with 53 passed and 69 warnings in 57.06s.
+- Alembic unit pytest from `src/backend/base`: `../../../.venv/bin/python -m pytest ../tests/unit/alembic/test_migration_execution.py -q` passed with 9 passed, 4 skipped, and 1 warning in 3.14s.
 
 Pass results recorded on 2026-06-13 after the RBAC regression fixture path fix:
 
