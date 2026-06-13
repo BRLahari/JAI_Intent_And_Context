@@ -1,0 +1,140 @@
+# RBAC V1 Development Notes
+
+## Scope and placement
+
+RBAC V1 keeps cross-user authorization out of the legacy owner-only workflow routes. The backend implementation lives under `src/rbac/backend/` and is mounted into the existing API only once, from the base router. The frontend implementation lives under `src/rbac/frontend/` and is exposed to the existing app through small adapters in `src/frontend/src/`.
+
+The intent is to make every shared/group workflow capability explicit:
+
+- Legacy flow, project, monitor, and helper routes keep their owner-only semantics.
+- Cross-user reads, workflow assignment, distribution/copy, redaction, and audit are available only through `/api/v1/groups...` RBAC routes.
+- RBAC routes authenticate with browser/session credentials only and reject API-key credentials even when a valid session cookie is also present.
+
+## Backend module map
+
+| Area | Files | Responsibility |
+| --- | --- | --- |
+| Models | `src/rbac/backend/models/` | SQLModel tables for roles, groups, memberships, permissions, workflow assignments, distribution records, distribution targets, and audit logs. |
+| Schemas | `src/rbac/backend/schemas/` | Request/response contracts for RBAC routes. Keep response payloads minimal and avoid leaking sensitive owner-only data. |
+| API dependencies | `src/rbac/backend/api/deps.py` | Session-only current-user dependency. It rejects `x-api-key` in headers/query params and rejects API-key JWT credentials. |
+| Router | `src/rbac/backend/api/groups.py` | The `/groups` route tree for group management, memberships, permissions, workflow assignment, cross-user workflow reads, distribution, received-workflow markers, and audit. |
+| CRUD | `src/rbac/backend/crud/` | Narrow persistence helpers that do not decide authorization policy. |
+| Services | `src/rbac/backend/services/` | Authorization, group/member/permission policy, workflow reads, sanitization/redaction, distribution copy behavior, and audit writes. |
+| Tests | `src/rbac/backend/tests/` | Backend service/API coverage for session-only auth, role boundaries, assignments, redaction, distribution, audit, and owner-only compatibility. |
+
+The only Langflow base integration points are:
+
+1. `src/backend/base/langflow/api/router.py` imports and includes the RBAC groups router.
+2. `src/backend/base/langflow/services/database/models/__init__.py` imports the RBAC SQLModel classes so SQLModel metadata and Alembic discovery can see the tables.
+3. `src/backend/base/langflow/alembic/versions/b8c7d6e5f4a3_add_rbac_v1_tables.py` creates the RBAC V1 tables and seeds the system roles.
+
+## Route contract
+
+The RBAC router is mounted under `/api/v1/groups` and owns these workflows:
+
+- Group create/list/detail/update/disable.
+- User search for superusers or active group managers.
+- Member add/remove/role-change with OWNER/ADMIN/USER boundaries.
+- Group permission list/update.
+- Workflow assignment and unassignment.
+- Cross-user workflow detail/messages/logs/history/project reads with redaction.
+- Workflow distribution copy and received-workflow marker reads.
+- Group-scoped and global RBAC audit reads.
+
+When adding a new shared capability, add it to this route tree rather than changing owner-only routes in `src/backend/base/langflow/api/v1/flows.py`, `flows_helpers.py`, `projects.py`, or `monitor.py`.
+
+## Session-only authentication
+
+RBAC management and shared workflow routes must depend on `get_current_active_rbac_user` from `src/rbac/backend/api/deps.py`. Do not replace it with the normal API-key-aware current-user dependency.
+
+The dependency rejects:
+
+- `x-api-key` header credentials.
+- `x-api-key` query parameter credentials.
+- API-key typed JWT bearer tokens.
+- Invalid bearer tokens.
+
+This prevents API keys from becoming a cross-user management authority. Browser/session credentials are required for RBAC administration and shared workflow access.
+
+## Authorization rules
+
+RBAC V1 uses three system roles:
+
+- `OWNER`: can manage the group, permissions, workflow assignments, distributions, audit for managed groups, and USER/ADMIN membership boundaries. Owners cannot remove or downgrade the last active owner.
+- `ADMIN`: can manage USER members and shared workflow operations allowed by group permissions. Admins cannot create owners/admins, remove owners/admins, or edit owner/admin roles.
+- `USER`: can consume assigned workflows according to enabled group permissions, but cannot manage group structure.
+
+Superusers retain global RBAC management capability. Disabled groups and inactive memberships do not grant access.
+
+## Redaction and distribution
+
+Cross-user workflow reads must pass through RBAC workflow-read services and sanitizer logic before returning data. Owner reads through legacy owner-only routes are unchanged and keep full owner-visible data.
+
+Distribution copy always sanitizes secrets in the target copy. A request that attempts to disable sanitization must not bypass redaction. Distribution records preserve status for each target so partial failures are auditable without blocking successful recipients.
+
+## Audit behavior
+
+RBAC writes auditable events for group management, membership changes, permission changes, workflow assignment changes, cross-user workflow reads, and distribution. Audit metadata is sanitized before persistence. Global audit listing is available to superusers; group owners/admins can read audit scoped to groups they manage.
+
+## Migration notes
+
+RBAC V1 uses one Alembic revision: `b8c7d6e5f4a3_add_rbac_v1_tables.py`.
+
+Development checks for migration changes should include:
+
+```bash
+python - <<'PY'
+import ast
+from pathlib import Path
+versions = Path('src/backend/base/langflow/alembic/versions')
+revisions = {}
+down_revisions = {}
+for path in versions.glob('*.py'):
+    tree = ast.parse(path.read_text())
+    values = {}
+    for node in tree.body:
+        if isinstance(node, ast.Assign):
+            for target in node.targets:
+                if isinstance(target, ast.Name) and target.id in {'revision', 'down_revision'}:
+                    values[target.id] = ast.literal_eval(node.value)
+        elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name) and node.target.id in {'revision', 'down_revision'}:
+            values[node.target.id] = ast.literal_eval(node.value)
+    if 'revision' in values:
+        revisions[values['revision']] = path.name
+        down_revisions[values['revision']] = values.get('down_revision')
+parents = set()
+for down_revision in down_revisions.values():
+    if isinstance(down_revision, (tuple, list)):
+        parents.update(down_revision)
+    elif down_revision:
+        parents.add(down_revision)
+heads = [revision for revision in revisions if revision not in parents]
+print(heads)
+PY
+```
+
+The expected result is a single Alembic head. If another migration lands concurrently, merge or rebase the RBAC revision so the repository does not ship multiple heads.
+
+## Frontend module map
+
+| Area | Files | Responsibility |
+| --- | --- | --- |
+| RBAC package | `src/rbac/frontend/` | API functions, hooks, types, guard, and group page UI. |
+| Query adapter | `src/frontend/src/controllers/API/queries/rbac/index.ts` | Re-exports the RBAC frontend package through the existing frontend import convention. |
+| Page adapter | `src/frontend/src/pages/GroupPage/index.tsx` | Lazy-route adapter for the RBAC group page. |
+| App routes | `src/frontend/src/routes.tsx` | Adds `/groups` behind `RbacGroupPageGuard`. |
+| Account menu | `src/frontend/src/components/core/appHeaderComponent/components/AccountMenu/index.tsx` | Shows the Groups menu item only when `useCanAccessGroupPage` reports access. |
+
+Keep additional RBAC UI in `src/rbac/frontend/` unless a minimal adapter is necessary for the host app router, menu, or existing query import convention.
+
+## Test expectations
+
+Use focused backend and frontend tests for RBAC changes:
+
+```bash
+.venv/bin/python -m pytest src/rbac/backend/tests -q
+npm test -- --runInBand src/frontend/src/controllers/API/queries/rbac/__tests__/rbac-api.test.ts src/frontend/src/pages/GroupPage/__tests__/GroupPage.test.tsx src/frontend/src/components/core/appHeaderComponent/components/AccountMenu/__tests__/AccountMenu.test.tsx
+```
+
+For dependency-managed CI parity, prefer `uv run pytest ...` once package build dependencies are available. If local package build dependencies cannot be fetched, run the already-created virtualenv command and note the environment limitation.
+

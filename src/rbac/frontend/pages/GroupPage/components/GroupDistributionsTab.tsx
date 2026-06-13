@@ -258,8 +258,8 @@ export function GroupDistributionsTab({ groupId }: GroupDistributionsTabProps) {
             <div className="rounded-md border bg-muted/30 p-3 text-sm">
               <p className="font-medium">Sanitize notice</p>
               <p className="text-muted-foreground">
-                Secret values are always sanitized before distribution copies are
-                created.
+                Secret values are always sanitized before distribution copies
+                are created.
               </p>
             </div>
 

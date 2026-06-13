@@ -1,4 +1,6 @@
 import type { AxiosError } from "axios";
+import { api } from "@/controllers/API/api";
+import useAuthStore from "@/stores/authStore";
 import {
   addGroupMember,
   assignGroupWorkflow,
@@ -14,13 +16,13 @@ import {
   getGroupDistributions,
   getGroupMembers,
   getGroupPermissions,
+  getGroups,
   getGroupWorkflow,
   getGroupWorkflowHistory,
   getGroupWorkflowLogs,
   getGroupWorkflowMessages,
   getGroupWorkflowProject,
   getGroupWorkflows,
-  getGroups,
   getRbacAudit,
   getReceivedWorkflows,
   groupHasManageableRole,
@@ -36,8 +38,6 @@ import {
   useDistributeGroupWorkflow,
   useUpdateGroupPermissions,
 } from "../index";
-import { api } from "@/controllers/API/api";
-import useAuthStore from "@/stores/authStore";
 
 jest.mock("@/controllers/API/api", () => ({
   api: {
