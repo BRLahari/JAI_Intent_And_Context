@@ -64,6 +64,21 @@ import { MaritalkIcon } from "@/icons/Maritalk";
 import { Mem0 } from "@/icons/Mem0";
 import { MetaIcon } from "@/icons/Meta";
 import { MicrosoftIcon } from "@/icons/Microsoft";
+import { MicrosoftBookingsIcon } from "@/icons/MicrosoftBookings";
+import { MicrosoftCalendarIcon } from "@/icons/MicrosoftCalendar";
+import { MicrosoftDataverseIcon } from "@/icons/MicrosoftDataverse";
+import { MicrosoftDynamicsIcon } from "@/icons/MicrosoftDynamics";
+import { MicrosoftExcelIcon } from "@/icons/MicrosoftExcel";
+import { MicrosoftFabricIcon } from "@/icons/MicrosoftFabric";
+import { MicrosoftOneDriveIcon } from "@/icons/MicrosoftOneDrive";
+import { MicrosoftOneNoteIcon } from "@/icons/MicrosoftOneNote";
+import { MicrosoftOutlookIcon } from "@/icons/MicrosoftOutlook";
+import { MicrosoftPlannerIcon } from "@/icons/MicrosoftPlanner";
+import { MicrosoftPowerBIIcon } from "@/icons/MicrosoftPowerBI";
+import { MicrosoftPowerPointIcon } from "@/icons/MicrosoftPowerPoint";
+import { MicrosoftSharePointIcon } from "@/icons/MicrosoftSharePoint";
+import { MicrosoftTeamsIcon } from "@/icons/MicrosoftTeams";
+import { MicrosoftToDoIcon } from "@/icons/MicrosoftToDo";
 import { MidjourneyIcon } from "@/icons/Midjorney";
 import { MilvusIcon } from "@/icons/Milvus";
 import { MongoDBIcon } from "@/icons/MongoDB";
@@ -138,6 +153,21 @@ export const eagerIconsMapping = {
   AWSInverted: AWSInvertedIcon,
   Azure: AzureIcon,
   Microsoft: MicrosoftIcon,
+  MicrosoftOutlook: MicrosoftOutlookIcon,
+  MicrosoftCalendar: MicrosoftCalendarIcon,
+  MicrosoftSharePoint: MicrosoftSharePointIcon,
+  MicrosoftTeams: MicrosoftTeamsIcon,
+  MicrosoftExcel: MicrosoftExcelIcon,
+  MicrosoftToDo: MicrosoftToDoIcon,
+  MicrosoftOneDrive: MicrosoftOneDriveIcon,
+  MicrosoftPlanner: MicrosoftPlannerIcon,
+  MicrosoftOneNote: MicrosoftOneNoteIcon,
+  MicrosoftBookings: MicrosoftBookingsIcon,
+  MicrosoftPowerBI: MicrosoftPowerBIIcon,
+  MicrosoftFabric: MicrosoftFabricIcon,
+  MicrosoftDataverse: MicrosoftDataverseIcon,
+  MicrosoftDynamics: MicrosoftDynamicsIcon,
+  MicrosoftPowerPoint: MicrosoftPowerPointIcon,
   Bing: BingIcon,
   BotMessageSquare: BotMessageSquareIcon,
   BWPython: BWPythonIcon,

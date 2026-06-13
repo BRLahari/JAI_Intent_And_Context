@@ -110,6 +110,66 @@ export const lazyIconsMapping = {
     import("@/icons/Microsoft").then((mod) => ({
       default: mod.MicrosoftIcon,
     })),
+  MicrosoftOutlook: () =>
+    import("@/icons/MicrosoftOutlook").then((mod) => ({
+      default: mod.MicrosoftOutlookIcon,
+    })),
+  MicrosoftCalendar: () =>
+    import("@/icons/MicrosoftCalendar").then((mod) => ({
+      default: mod.MicrosoftCalendarIcon,
+    })),
+  MicrosoftSharePoint: () =>
+    import("@/icons/MicrosoftSharePoint").then((mod) => ({
+      default: mod.MicrosoftSharePointIcon,
+    })),
+  MicrosoftTeams: () =>
+    import("@/icons/MicrosoftTeams").then((mod) => ({
+      default: mod.MicrosoftTeamsIcon,
+    })),
+  MicrosoftExcel: () =>
+    import("@/icons/MicrosoftExcel").then((mod) => ({
+      default: mod.MicrosoftExcelIcon,
+    })),
+  MicrosoftToDo: () =>
+    import("@/icons/MicrosoftToDo").then((mod) => ({
+      default: mod.MicrosoftToDoIcon,
+    })),
+  MicrosoftOneDrive: () =>
+    import("@/icons/MicrosoftOneDrive").then((mod) => ({
+      default: mod.MicrosoftOneDriveIcon,
+    })),
+  MicrosoftPlanner: () =>
+    import("@/icons/MicrosoftPlanner").then((mod) => ({
+      default: mod.MicrosoftPlannerIcon,
+    })),
+  MicrosoftOneNote: () =>
+    import("@/icons/MicrosoftOneNote").then((mod) => ({
+      default: mod.MicrosoftOneNoteIcon,
+    })),
+  MicrosoftBookings: () =>
+    import("@/icons/MicrosoftBookings").then((mod) => ({
+      default: mod.MicrosoftBookingsIcon,
+    })),
+  MicrosoftPowerBI: () =>
+    import("@/icons/MicrosoftPowerBI").then((mod) => ({
+      default: mod.MicrosoftPowerBIIcon,
+    })),
+  MicrosoftFabric: () =>
+    import("@/icons/MicrosoftFabric").then((mod) => ({
+      default: mod.MicrosoftFabricIcon,
+    })),
+  MicrosoftDataverse: () =>
+    import("@/icons/MicrosoftDataverse").then((mod) => ({
+      default: mod.MicrosoftDataverseIcon,
+    })),
+  MicrosoftDynamics: () =>
+    import("@/icons/MicrosoftDynamics").then((mod) => ({
+      default: mod.MicrosoftDynamicsIcon,
+    })),
+  MicrosoftPowerPoint: () =>
+    import("@/icons/MicrosoftPowerPoint").then((mod) => ({
+      default: mod.MicrosoftPowerPointIcon,
+    })),
   Bing: () => import("@/icons/Bing").then((mod) => ({ default: mod.BingIcon })),
   Bolna: () =>
     import("@/icons/Bolna").then((mod) => ({ default: mod.BolnaIcon })),
