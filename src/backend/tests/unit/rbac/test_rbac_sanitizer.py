@@ -191,3 +191,68 @@ def test_sanitizes_mixed_dict_list_and_tuple_structures_case_insensitively() -> 
     assert isinstance(sanitized["items"][1], tuple)
     assert mixed_value["items"][0]["ACCESS-KEY"] == "access"
     assert mixed_value["items"][1][1]["bearer_token"] == "bearer"  # noqa: S105
+
+
+def test_sanitizes_sensitive_langflow_input_objects_before_recursing_fields() -> None:
+    payload = {
+        "nodes": [
+            {
+                "data": {
+                    "node": {
+                        "template": {
+                            "secret_input": {
+                                "name": "OPENAI_API_KEY",
+                                "display_name": "OpenAI API Key",
+                                "value": "sk-nested",
+                                "password": True,
+                                "load_from_db": True,
+                                "advanced": False,
+                            },
+                            "suffix_secret": {
+                                "name": "provider_token",
+                                "value": "token-nested",
+                                "password": False,
+                                "info": "Token used by the provider",
+                            },
+                            "plain_input": {
+                                "name": "plain_input",
+                                "value": "visible",
+                                "password": False,
+                            },
+                        }
+                    }
+                }
+            }
+        ],
+        "metadata": {"items": [{"name": "api-key", "value": "metadata-secret", "password": False}]},
+    }
+    original = copy.deepcopy(payload)
+
+    masked = sanitize_for_cross_user_read(payload)
+    nulled = sanitize_for_distribution_copy(payload)
+
+    masked_template = masked["nodes"][0]["data"]["node"]["template"]
+    nulled_template = nulled["nodes"][0]["data"]["node"]["template"]
+    assert masked_template["secret_input"] == {
+        "name": "OPENAI_API_KEY",
+        "display_name": "OpenAI API Key",
+        "value": SENSITIVE_MASK,
+        "password": True,
+        "load_from_db": True,
+        "advanced": False,
+    }
+    assert nulled_template["secret_input"] == {
+        "name": "OPENAI_API_KEY",
+        "display_name": "OpenAI API Key",
+        "value": None,
+        "password": True,
+        "load_from_db": True,
+        "advanced": False,
+    }
+    assert masked_template["suffix_secret"]["value"] == SENSITIVE_MASK
+    assert nulled_template["suffix_secret"]["value"] is None
+    assert masked_template["plain_input"]["value"] == "visible"
+    assert nulled_template["plain_input"]["value"] == "visible"
+    assert masked["metadata"]["items"][0] == {"name": "api-key", "value": SENSITIVE_MASK, "password": False}
+    assert nulled["metadata"]["items"][0] == {"name": "api-key", "value": None, "password": False}
+    assert payload == original
