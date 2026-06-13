@@ -87,7 +87,7 @@ async def set_group_permission_enabled(
         "can_read_others_workflow",
     ),
     [
-        (ROLE_OWNER, True, True, True, True, False, True, True),
+        (ROLE_OWNER, True, False, True, True, False, True, True),
         (ROLE_ADMIN, True, False, True, False, False, True, True),
         (ROLE_USER, False, False, False, False, False, False, False),
     ],

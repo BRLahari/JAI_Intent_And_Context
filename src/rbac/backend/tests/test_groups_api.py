@@ -770,12 +770,12 @@ async def test_permissions_get_matrix_put_superuser_only_and_audit(
         await assert_status(response, 200)
         assert response.json()
 
-    denied = await rbac_api_client.put(
+    owner_update_denied = await rbac_api_client.put(
         f"/groups/{group_id}/permissions",
         headers=auth_headers(owner),
         json={"permissions": [{"object_type": "Workflow", "action": "Read", "is_enabled": True}]},
     )
-    updated = await rbac_api_client.put(
+    superuser_update_allowed = await rbac_api_client.put(
         f"/groups/{group_id}/permissions",
         headers=auth_headers(superuser),
         json={
@@ -787,9 +787,11 @@ async def test_permissions_get_matrix_put_superuser_only_and_audit(
         },
     )
 
-    await assert_status(denied, 403)
-    await assert_status(updated, 200)
-    permissions = {(item["object_type"], item["action"]): item["is_enabled"] for item in updated.json()}
+    await assert_status(owner_update_denied, 403)
+    await assert_status(superuser_update_allowed, 200)
+    permissions = {
+        (item["object_type"], item["action"]): item["is_enabled"] for item in superuser_update_allowed.json()
+    }
     assert permissions[("Workflow", "Read")] is True
     assert permissions[("Workflow", "Delete")] is False
     audit_actions = (await rbac_session.exec(select(RbacAuditLog.action))).all()
