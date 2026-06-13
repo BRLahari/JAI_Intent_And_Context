@@ -66,11 +66,38 @@ RBAC V1 uses three system roles:
 
 Superusers retain global RBAC management capability. Disabled groups and inactive memberships do not grant access.
 
+### `/groups` visibility and role fields
+
+`GET /api/v1/groups` is intentionally a management-page listing, not a list of every group a user belongs to:
+
+- Superusers can list all enabled groups. With `include_disabled=true`, superusers can also see disabled groups. Superuser response rows include the stable frontend role fields `current_user_role` and `current_user_role_name` only when the superuser also has an active membership in that group; otherwise both fields are `null`.
+- Non-superusers see only enabled groups where they have an active `OWNER` or `ADMIN` membership. Plain `USER` memberships are excluded from `/groups` so a user-only member does not get group-management page visibility.
+- Non-superusers never see disabled groups from `/groups`, even when they pass `include_disabled=true` and even when they still have an active `OWNER` or `ADMIN` membership. Disabled group detail, members, permissions, workflow, distribution, and audit page APIs are likewise hidden from non-superusers.
+- `GroupResponse` rows must keep the stable role fields `current_user_role` and `current_user_role_name` for the frontend guard. These fields are strings containing the active membership role name (`OWNER`, `ADMIN`, or `USER`) when applicable, not nested role objects.
+
+### Permission-row enforcement
+
+Shared workflow and group-page operations require enabled `UserGroupPermission` rows in addition to role membership and active group/assignment checks. Superusers bypass permission rows but still respect enabled-group and active-assignment boundaries for workflow reads. OWNER/ADMIN members must have enabled rows for these operations:
+
+- `Workflow:Read` gates group workflow detail reads and the broader group workflow page surface.
+- `Workflow:ViewMessages` gates workflow message reads.
+- `Workflow:ViewLogs` gates workflow log reads.
+- `Workflow:ViewHistory` gates workflow history reads.
+- `Workflow:AssignToGroup` gates workflow assign/unassign operations.
+- `Workflow:Distribute` gates workflow distribution/copy operations.
+- `Project:ReadLinked` gates linked project/folder reads for an assigned workflow.
+- `Group:Read` gates OWNER/ADMIN access to group page APIs such as group detail, members, permissions, workflows, distributions, and audit.
+- `Group:ManageMembers` gates membership creation, removal, and role changes, subject to the OWNER/ADMIN boundary rules above.
+
 ## Redaction and distribution
 
 Cross-user workflow reads must pass through RBAC workflow-read services and sanitizer logic before returning data. Owner reads through legacy owner-only routes are unchanged and keep full owner-visible data.
 
+Langflow template input objects are sanitized by replacing only the secret-bearing `value` field while preserving non-secret metadata such as `name`, `display_name`, `password`, `load_from_db`, `variables`, and `variable_reference`. A template input is treated as secret when its `password` field is `true`, when its `name` is a sensitive key such as `OPENAI_API_KEY`, or when the template key/name has a sensitive suffix such as `_token` or `_secret`. Plain template controls with `password: false` and non-sensitive names keep their `value` and keep the `password` flag unchanged. Cross-user reads mask secret values as `******`; distribution copies clear secret values to `null`.
+
 Distribution copy always sanitizes secrets in the target copy. A request that attempts to disable sanitization must not bypass redaction. Distribution records preserve status for each target so partial failures are auditable without blocking successful recipients.
+
+Distribution target selection is explicit. A request must choose exactly one target mode: `all_active_members=true` or a non-empty `target_user_ids` list. Empty JSON does not imply broadcast. `all_active_members=true` distributes only to active members of the enabled group, excludes inactive memberships, and excludes the distributing actor by default so users do not receive a redundant copy of their own workflow.
 
 ## Audit behavior
 

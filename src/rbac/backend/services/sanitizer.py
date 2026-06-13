@@ -69,6 +69,9 @@ def _sanitize_sensitive_item(key: Any, item: Any, *, replacement: Any) -> Any:
     if not _is_sensitive_key(key):
         return _sanitize(item, replacement=replacement)
 
+    if _is_langflow_password_metadata(key, item):
+        return copy.deepcopy(item)
+
     if isinstance(item, dict) and "value" in item:
         return {
             copy.deepcopy(item_key): copy.deepcopy(replacement)
@@ -78,6 +81,11 @@ def _sanitize_sensitive_item(key: Any, item: Any, *, replacement: Any) -> Any:
         }
 
     return copy.deepcopy(replacement)
+
+
+def _is_langflow_password_metadata(key: Any, item: Any) -> bool:
+    """Return whether the item is a Langflow template password flag, not a secret value."""
+    return isinstance(key, str) and key.strip().lower() == "password" and isinstance(item, bool)
 
 
 def _is_sensitive_input_object(value: dict[Any, Any]) -> bool:

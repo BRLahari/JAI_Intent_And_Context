@@ -2,14 +2,15 @@
 
 from __future__ import annotations
 
+import ast
+import json
 from typing import TYPE_CHECKING, Any
 
-from langflow.schema.message import MessageResponse
 from langflow.services.database.models.flow.model import Flow
 from langflow.services.database.models.flow_version.model import FlowVersion, FlowVersionReadWithData
 from langflow.services.database.models.folder.model import Folder
 from langflow.services.database.models.message.model import MessageTable
-from langflow.services.database.models.transactions.model import TransactionLogsResponse, TransactionTable
+from langflow.services.database.models.transactions.model import TransactionTable
 from langflow.services.database.models.user.model import User
 from sqlmodel import col, select
 
@@ -89,7 +90,7 @@ async def get_group_workflow_messages(
     await _audit_cross_user_read(session, actor_user, group_id, flow, ADMIN_VIEWED_WORKFLOW_MESSAGES)
     return [
         _sanitize_if_cross_user(
-            MessageResponse.model_validate(message, from_attributes=True).model_dump(),
+            message.model_dump(),
             actor_user=actor_user,
             flow=flow,
         )
@@ -121,7 +122,11 @@ async def get_group_workflow_logs(
     await _audit_cross_user_read(session, actor_user, group_id, flow, ADMIN_VIEWED_WORKFLOW_LOGS)
     return [
         _sanitize_if_cross_user(
-            TransactionLogsResponse.model_validate(transaction, from_attributes=True).model_dump(),
+            {
+                **transaction.model_dump(),
+                "inputs": _deserialize_json_string(transaction.inputs),
+                "outputs": _deserialize_json_string(transaction.outputs),
+            },
             actor_user=actor_user,
             flow=flow,
         )
@@ -296,6 +301,22 @@ def _sanitize_if_cross_user(value: Any, *, actor_user: User | UserRead, flow: Fl
     if _is_cross_user(actor_user, flow):
         return sanitize_for_cross_user_read(value)
     return value
+
+
+def _deserialize_json_string(value: Any) -> Any:
+    if isinstance(value, dict):
+        return {key: _deserialize_json_string(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_deserialize_json_string(item) for item in value]
+    if not isinstance(value, str):
+        return value
+    try:
+        return json.loads(value)
+    except json.JSONDecodeError:
+        try:
+            return _deserialize_json_string(ast.literal_eval(value))
+        except (SyntaxError, ValueError):
+            return value
 
 
 def _is_cross_user(actor_user: User | UserRead, flow: Flow) -> bool:

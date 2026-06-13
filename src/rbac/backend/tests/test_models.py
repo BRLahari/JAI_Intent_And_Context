@@ -95,10 +95,14 @@ async def test_user_group_permission_is_unique_per_group_object_and_action(rbac_
     owner = await create_user(rbac_session, "permission-owner")
     group = await create_group(rbac_session, owner)
 
-    rbac_session.add(UserGroupPermission(group_id=group.id, object_type="Workflow", action="Read", created_by=owner.id))
+    rbac_session.add(
+        UserGroupPermission(group_id=group.id, object_type="CustomObject", action="CustomAction", created_by=owner.id)
+    )
     await rbac_session.commit()
 
-    rbac_session.add(UserGroupPermission(group_id=group.id, object_type="Workflow", action="Read", created_by=owner.id))
+    rbac_session.add(
+        UserGroupPermission(group_id=group.id, object_type="CustomObject", action="CustomAction", created_by=owner.id)
+    )
     with pytest.raises(IntegrityError, match=_UNIQUE_CONSTRAINT_PATTERN):
         await rbac_session.commit()
     await rbac_session.rollback()
