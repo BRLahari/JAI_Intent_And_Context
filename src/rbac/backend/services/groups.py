@@ -14,6 +14,7 @@ from rbac.backend.constants import (
     OBJECT_GROUP,
     ROLE_ADMIN,
     ROLE_OWNER,
+    ROLE_USER,
 )
 from rbac.backend.crud import groups as group_crud
 from rbac.backend.crud import memberships as membership_crud
@@ -159,7 +160,7 @@ async def list_groups(session: AsyncSession, actor_user: Any, *, include_disable
         msg = "Only superusers can include disabled groups."
         raise PermissionError(msg)
 
-    statement = (
+    managed_group_statement = (
         select(UserGroup)
         .join(UserGroupMembership, UserGroupMembership.group_id == UserGroup.id)
         .join(Role, UserGroupMembership.role_id == Role.id)
@@ -176,7 +177,26 @@ async def list_groups(session: AsyncSession, actor_user: Any, *, include_disable
         )
         .order_by(col(UserGroup.created_at).desc())
     )
-    return list((await session.exec(statement)).all())
+    managed_groups = list((await session.exec(managed_group_statement)).all())
+    if managed_groups:
+        return managed_groups
+
+    active_role_statement = (
+        select(Role.name)
+        .join(UserGroupMembership, UserGroupMembership.role_id == Role.id)
+        .join(UserGroup, UserGroupMembership.group_id == UserGroup.id)
+        .where(
+            UserGroupMembership.user_id == actor_user.id,
+            UserGroupMembership.is_active.is_(True),
+            UserGroup.is_enabled.is_(True),
+            Role.is_active.is_(True),
+        )
+    )
+    active_role_names = set((await session.exec(active_role_statement)).all())
+    if active_role_names and active_role_names <= {ROLE_USER}:
+        msg = "ROLE_USER memberships do not grant group page access."
+        raise PermissionError(msg)
+    return []
 
 
 async def get_group_detail(session: AsyncSession, actor_user: Any, group_id: UUID) -> GroupDetail:

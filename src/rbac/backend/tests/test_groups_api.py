@@ -366,20 +366,27 @@ async def test_group_crud_superuser_and_manager_visibility(
     await assert_status(delete_response, 204)
 
 
-async def test_list_groups_excludes_plain_user_memberships(
+async def test_list_groups_rejects_plain_user_memberships_without_group_page_capability(
     rbac_api_client: AsyncClient,
     rbac_session: AsyncSession,
 ) -> None:
     owner = await create_user(rbac_session, "list-owner")
     user = await create_user(rbac_session, "list-user")
-    group = await create_group(rbac_session, owner, name="plain-user-list-hidden")
+    group = await create_group(rbac_session, owner, name="plain-user-list-forbidden")
     await add_membership(rbac_session, group, user, ROLE_USER)
     await set_group_read_permission(rbac_session, entity_id(group), owner)
 
     response = await rbac_api_client.get("/groups", headers=auth_headers(user))
+    capabilities_response = await rbac_api_client.get("/groups/capabilities", headers=auth_headers(user))
 
-    await assert_status(response, 200)
-    assert response.json() == []
+    await assert_status(response, 403)
+    await assert_status(capabilities_response, 200)
+    assert capabilities_response.json() == {
+        "can_access_group_page": False,
+        "is_superuser": False,
+        "managed_group_count": 0,
+        "roles": [],
+    }
 
 
 async def test_list_groups_returns_owner_memberships(
@@ -546,8 +553,8 @@ async def test_group_page_capabilities_denies_user_no_group_and_disabled_group_o
     rbac_api_client: AsyncClient,
     rbac_session: AsyncSession,
     membership_role: str | None,
-    has_group: bool,
-    group_enabled: bool,
+    has_group: bool,  # noqa: FBT001 - values are supplied by pytest parametrization
+    group_enabled: bool,  # noqa: FBT001 - values are supplied by pytest parametrization
 ) -> None:
     creator = await create_user(rbac_session, "capability-denied-creator")
     member = await create_user(rbac_session, f"capability-denied-member-{membership_role or 'none'}")
