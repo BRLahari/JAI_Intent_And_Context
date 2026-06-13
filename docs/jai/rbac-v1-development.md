@@ -183,9 +183,12 @@ npm run lint:types -- src/controllers/API/queries/rbac src/pages/GroupPage src/c
 ../../../../.venv/bin/alembic heads && LANGFLOW_DATABASE_URL=sqlite:////tmp/jai-rbac-alembic-$(date +%s).db ../../../../.venv/bin/alembic upgrade head && LANGFLOW_DATABASE_URL=sqlite:////tmp/jai-rbac-alembic-check-$(date +%s).db ../../../../.venv/bin/alembic check
 ```
 
-Pass results recorded on 2026-06-13 after this RBAC documentation fix:
+Pass results recorded on 2026-06-13 after the RBAC regression fixture path fix:
 
-- Backend pytest from `src/backend/base`: `../../../.venv/bin/python -m pytest ../../rbac/backend/tests -q` passed with 135 passed and 6 warnings in 62.89s.
+- Focused regression pytest from `src/backend/base`: `../../../.venv/bin/python -m pytest langflow/tests/api/v1/test_rbac_regression.py::test_existing_api_key_run_route_still_uses_owner_only_flow_lookup -q` passed with 1 passed and 9 warnings in 54.14s.
+- Bridge/regression pytest from `src/backend/base`: `../../../.venv/bin/python -m pytest langflow/tests/api/v1/test_rbac_groups.py langflow/tests/api/v1/test_rbac_regression.py -q` passed with 50 passed and 42 warnings in 88.60s.
+- Backend pytest from `src/backend/base`: `../../../.venv/bin/python -m pytest ../../rbac/backend/tests -q` passed with 135 passed and 6 warnings in 71.88s.
+- Alembic unit pytest from `src/backend/base`: `../../../.venv/bin/python -m pytest ../tests/unit/alembic/test_migration_execution.py -q` passed with 9 passed, 4 skipped, and 1 warning in 7.18s.
 - Frontend Jest from `src/frontend`: `npm test -- --runInBand src/controllers/API/queries/rbac/__tests__/rbac-api.test.ts src/pages/GroupPage/__tests__/GroupPage.test.tsx src/components/core/appHeaderComponent/components/AccountMenu/__tests__/AccountMenu.test.tsx` passed with 3 suites and 67 tests passing in 11.07s.
 - Frontend lint/type gate from `src/frontend`: `npm run lint:types -- src/controllers/API/queries/rbac src/pages/GroupPage src/components/core/appHeaderComponent/components/AccountMenu ../../src/rbac/frontend` passed with Biome checking 27 files in 184ms and no fixes applied.
 - Alembic migration validation from `src/backend/base/langflow` passed:

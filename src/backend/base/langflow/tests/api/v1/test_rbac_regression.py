@@ -27,6 +27,9 @@ from rbac.backend.constants import ROLE_OWNER, ROLE_USER
 from rbac.backend.models import Role, UserGroup, UserGroupMembership, WorkflowGroupAssignment
 from rbac.backend.services.roles import ensure_system_roles
 
+_BACKEND_ROOT = Path(__file__).resolve().parents[5]
+_SIMPLE_API_TEST_FLOW = _BACKEND_ROOT / "tests/data/SimpleAPITest.json"
+
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator
 
@@ -377,7 +380,9 @@ async def user_b_api_key(rbac_user_b: UserRead) -> AsyncGenerator[str, None]:
 
 @pytest.fixture
 async def simple_api_flow(client: AsyncClient, logged_in_headers: dict[str, str]) -> AsyncGenerator[dict, None]:
-    flow_json = json.loads(Path("src/backend/tests/data/SimpleAPITest.json").read_text())
+    if not _SIMPLE_API_TEST_FLOW.exists():
+        pytest.fail(f"Simple API test flow fixture not found: {_SIMPLE_API_TEST_FLOW}")
+    flow_json = json.loads(_SIMPLE_API_TEST_FLOW.read_text())
     flow = FlowCreate(name=flow_json["name"], data=flow_json["data"], description=flow_json["description"])
     response = await client.post("api/v1/flows/", json=flow.model_dump(), headers=logged_in_headers)
     assert response.status_code == status.HTTP_201_CREATED, response.text
