@@ -6,6 +6,7 @@ import TableNodeComponent from "@/components/core/parameterRenderComponent/compo
 import TabComponent from "@/components/core/parameterRenderComponent/components/tabComponent";
 import { TEXT_FIELD_TYPES } from "@/constants/constants";
 import CustomConnectionComponent from "@/customization/components/custom-connectionComponent";
+import MicrosoftGraphConnectionComponent from "./components/microsoftGraphConnectionComponent";
 import CustomInputFileComponent from "@/customization/components/custom-input-file";
 import CustomLinkComponent from "@/customization/components/custom-linkComponent";
 import { ENABLE_INSPECTION_PANEL } from "@/customization/feature-flags";
@@ -280,6 +281,13 @@ export function ParameterRenderComponent({
           />
         );
       case "connect": {
+        if (
+          nodeClass.name === "MicrosoftConnectorServiceInfo" ||
+          name === "microsoft_connection_slot"
+        ) {
+          return <MicrosoftGraphConnectionComponent {...baseInputProps} />;
+        }
+
         const link =
           templateData?.options?.find(
             (option: any) => option?.name === templateValue,

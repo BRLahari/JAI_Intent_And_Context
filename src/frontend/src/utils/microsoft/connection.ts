@@ -1,0 +1,112 @@
+import type {
+  MicrosoftAuthorizeResponse,
+  MicrosoftConnectionApplication,
+  MicrosoftConnectionStatus,
+} from "@/controllers/API/queries/microsoft";
+
+const FORBIDDEN_SECRET_KEYS = new Set([
+  "access_token",
+  "refresh_token",
+  "encrypted_refresh_token",
+  "client_secret",
+  "connector_api_key",
+  "code",
+  "authorization_code",
+  "bearer",
+]);
+
+const APPLICATION_LABELS: Record<string, string> = {
+  outlook: "Outlook",
+  outlook_mail: "Outlook",
+  mail: "Outlook",
+  calendar: "Calendar",
+  onedrive: "OneDrive",
+  drive: "OneDrive",
+  powerpoint: "PowerPoint",
+  powerbi: "Power BI",
+  power_bi: "Power BI",
+  fabric: "Fabric",
+  dataverse: "Dataverse",
+  dynamics: "Dynamics",
+};
+
+export const getMicrosoftApplicationName = (
+  application: MicrosoftConnectionApplication,
+): string => {
+  const raw =
+    typeof application === "string"
+      ? application
+      : (application.display_name ??
+        application.name ??
+        application.application ??
+        "");
+  const normalized = raw.toLowerCase().replace(/[\s.-]+/g, "_");
+  return APPLICATION_LABELS[normalized] ?? raw;
+};
+
+export const sanitizeMicrosoftConnectionObject = (value: unknown): unknown => {
+  if (Array.isArray(value)) return value.map(sanitizeMicrosoftConnectionObject);
+  if (!value || typeof value !== "object") return value;
+
+  return Object.fromEntries(
+    Object.entries(value as Record<string, unknown>)
+      .filter(([key, item]) => {
+        const normalized = key.toLowerCase();
+        if (FORBIDDEN_SECRET_KEYS.has(normalized)) return false;
+        return !(
+          typeof item === "string" && item.toLowerCase().startsWith("bearer ")
+        );
+      })
+      .map(([key, item]) => [key, sanitizeMicrosoftConnectionObject(item)]),
+  );
+};
+
+export const getMicrosoftAuthorizationUrl = (
+  response: MicrosoftAuthorizeResponse,
+): string =>
+  response.authorization_url ?? response.data?.authorization_url ?? "";
+
+export const getMicrosoftConnectionEmail = (
+  status?: MicrosoftConnectionStatus,
+): string => status?.data?.email ?? status?.data?.user_principal_name ?? "";
+
+export const getMicrosoftAuthorizedApplications = (
+  status?: MicrosoftConnectionStatus,
+): string[] => {
+  const applications =
+    status?.data?.authorized_applications ?? status?.data?.applications ?? [];
+  return Array.from(
+    new Set(applications.map(getMicrosoftApplicationName).filter(Boolean)),
+  );
+};
+
+export const isMicrosoftMissingPermissionResponse = (
+  response: MicrosoftConnectionStatus,
+): boolean =>
+  response.error?.code === "MISSING_PERMISSION" &&
+  response.metadata?.reconsent_required === true;
+
+export const buildMicrosoftReturnPath = (): string =>
+  `${window.location.pathname}${window.location.search}${window.location.hash}`;
+
+export const getMicrosoftFlowIdFromLocation = (): string | undefined => {
+  const match = window.location.pathname.match(/\/flow\/([^/?#]+)/);
+  return match?.[1];
+};
+
+export type MicrosoftReconsentTrigger = (payload: {
+  flow_id?: string;
+  return_path: string;
+}) => void;
+
+export const triggerMicrosoftRefreshPermissions = (
+  response: MicrosoftConnectionStatus,
+  triggerReconsent: MicrosoftReconsentTrigger,
+): boolean => {
+  if (!isMicrosoftMissingPermissionResponse(response)) return false;
+  triggerReconsent({
+    flow_id: getMicrosoftFlowIdFromLocation(),
+    return_path: buildMicrosoftReturnPath(),
+  });
+  return true;
+};
