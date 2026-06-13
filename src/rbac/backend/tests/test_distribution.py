@@ -342,6 +342,12 @@ async def test_distribution_copy_clears_template_secret_values_and_preserves_met
                                 "variables": ["OPENAI_API_KEY"],
                                 "variable_reference": "OPENAI_API_KEY",
                             },
+                            "suffix_secret": {
+                                "name": "provider_token",
+                                "value": "token-live",
+                                "password": False,
+                                "load_from_db": True,
+                            },
                             "plain_control": {
                                 "name": "plain_control",
                                 "value": "visible",
@@ -382,6 +388,12 @@ async def test_distribution_copy_clears_template_secret_values_and_preserves_met
         "variables": ["OPENAI_API_KEY"],
         "variable_reference": "OPENAI_API_KEY",
     }
+    assert copied_template["suffix_secret"] == {
+        "name": "provider_token",
+        "value": None,
+        "password": False,
+        "load_from_db": True,
+    }
     assert copied_template["plain_control"] == {
         "name": "plain_control",
         "value": "visible",
@@ -389,6 +401,7 @@ async def test_distribution_copy_clears_template_secret_values_and_preserves_met
         "load_from_db": False,
     }
     assert "sk-live" not in json.dumps(copied_flow.data)
+    assert "token-live" not in json.dumps(copied_flow.data)
 
 
 @pytest.mark.asyncio

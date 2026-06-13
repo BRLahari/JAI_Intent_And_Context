@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import json
 from contextlib import asynccontextmanager
 from typing import TYPE_CHECKING
 
@@ -227,9 +228,8 @@ async def test_cross_user_group_workflow_reads_are_sanitized_and_audited(rbac_se
         "value": "visible",
         "password": False,
     }
-    message_template = messages[0]["content_blocks"][0]["contents"][0]["data"]["nodes"][0]["data"]["node"][
-        "template"
-    ]
+    assert "sk-live" not in json.dumps(detail.workflow.data)
+    message_template = messages[0]["content_blocks"][0]["contents"][0]["data"]["nodes"][0]["data"]["node"]["template"]
     assert message_template["openai_api_key"]["value"] == "******"
     assert message_template["openai_api_key"]["name"] == "OPENAI_API_KEY"
     assert message_template["openai_api_key"]["password"] is True
@@ -241,6 +241,9 @@ async def test_cross_user_group_workflow_reads_are_sanitized_and_audited(rbac_se
     assert logs[0]["outputs"]["nodes"][0]["data"]["node"]["template"]["plain_input"]["value"] == "visible"
     assert history[0]["data"]["nodes"][0]["data"]["node"]["template"]["openai_api_key"]["value"] == "******"
     assert history[0]["data"]["nodes"][0]["data"]["node"]["template"]["plain_input"]["value"] == "visible"
+    assert "sk-live" not in json.dumps(messages)
+    assert "sk-live" not in json.dumps(logs)
+    assert "sk-live" not in json.dumps(history)
     assert project["id"] == folder.id
     assert project["name"] == folder.name
     assert project["auth_settings"] == {"api_key": "******"}

@@ -32,7 +32,6 @@ _SENSITIVE_KEYS = {
     "anthropic_api_key",
 }
 _SENSITIVE_SUFFIXES = ("_api_key", "-api-key", "_token", "_secret")
-_VALUE_METADATA_KEYS = {"name", "display_name", "info", "title", "placeholder", "field_type", "type"}
 
 
 def sanitize_for_cross_user_read(value: Any) -> Any:
@@ -47,7 +46,7 @@ def sanitize_for_distribution_copy(value: Any) -> Any:
 
 def _sanitize(value: Any, *, replacement: Any) -> Any:
     if isinstance(value, dict):
-        if _should_replace_value_field(value):
+        if _is_sensitive_input_object(value):
             return {
                 copy.deepcopy(key): copy.deepcopy(replacement)
                 if key == "value"
@@ -81,26 +80,10 @@ def _sanitize_sensitive_item(key: Any, item: Any, *, replacement: Any) -> Any:
     return copy.deepcopy(replacement)
 
 
-def _should_replace_value_field(value: dict[Any, Any]) -> bool:
-    return "value" in value and (bool(value.get("password")) or _has_sensitive_value_metadata(value))
-
-
-def _has_sensitive_value_metadata(value: dict[Any, Any]) -> bool:
-    return any(
-        _contains_sensitive_token(metadata_value)
-        for key, metadata_value in value.items()
-        if key in _VALUE_METADATA_KEYS
-    )
-
-
-def _contains_sensitive_token(value: Any) -> bool:
-    if not isinstance(value, str):
+def _is_sensitive_input_object(value: dict[Any, Any]) -> bool:
+    if "value" not in value:
         return False
-
-    normalized_value = value.strip().lower()
-    return any(sensitive_key in normalized_value for sensitive_key in _SENSITIVE_KEYS) or normalized_value.endswith(
-        _SENSITIVE_SUFFIXES
-    )
+    return value.get("password") is True or _is_sensitive_key(value.get("name"))
 
 
 def _is_sensitive_key(key: Any) -> bool:
