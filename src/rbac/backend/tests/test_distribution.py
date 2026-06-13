@@ -25,8 +25,10 @@ from rbac.backend.constants import (
     ROLE_USER,
 )
 from rbac.backend.crud import distributions as distribution_crud
-from rbac.backend.models import FlowDistributionTarget, UserGroupPermission, WorkflowGroupAssignment
+from rbac.backend.crud import workflow_assignments as assignment_crud
+from rbac.backend.models import FlowDistributionTarget, RbacAuditLog, UserGroupPermission, WorkflowGroupAssignment
 from rbac.backend.schemas.distribution import DistributionCreateRequest
+from rbac.backend.services.audit import WORKFLOW_ASSIGNED_TO_GROUP
 from rbac.backend.services.distribution import distribute_workflow
 from rbac.backend.services.workflow_assignments import assign_workflow_to_group
 from rbac.backend.tests.fixtures import add_membership, create_flow, create_group, create_user
@@ -135,6 +137,125 @@ async def test_distribution_records_partial_failure_and_received_workflow_marker
 
     persisted_markers = (await rbac_session.exec(select(FlowDistributionTarget))).all()
     assert {marker.id for marker in persisted_markers} == {marker.id for marker in result.targets}
+
+
+@pytest.mark.asyncio
+async def test_distribution_auto_assign_source_writes_assignment_audit_for_created_assignment(
+    rbac_session: AsyncSession,
+) -> None:
+    owner = await create_user(rbac_session, "auto-assign-created-owner")
+    target = await create_user(rbac_session, "auto-assign-created-target")
+    group = await create_group(rbac_session, owner)
+    await add_membership(rbac_session, group, owner, ROLE_OWNER)
+    await add_membership(rbac_session, group, target, ROLE_USER)
+    source_flow = await create_flow(rbac_session, owner, name="Auto Assign Created Flow")
+
+    result = await distribute_workflow(
+        rbac_session,
+        owner,
+        group_id=group.id,
+        flow_id=source_flow.id,
+        target_user_ids=[target.id],
+        auto_assign_source_to_group=True,
+    )
+    await rbac_session.commit()
+
+    assert result.assignment is not None
+    audit_log = (
+        await rbac_session.exec(
+            select(RbacAuditLog).where(
+                RbacAuditLog.action == WORKFLOW_ASSIGNED_TO_GROUP,
+                RbacAuditLog.object_id == result.assignment.id,
+            )
+        )
+    ).one()
+    assert audit_log.object_type == "workflow_group_assignment"
+    assert audit_log.group_id == group.id
+    assert audit_log.metadata_ == {"flow_id": str(source_flow.id), "assignment_id": str(result.assignment.id)}
+
+
+@pytest.mark.asyncio
+async def test_distribution_auto_assign_source_writes_assignment_audit_for_reactivated_assignment(
+    rbac_session: AsyncSession,
+) -> None:
+    owner = await create_user(rbac_session, "auto-assign-reactivated-owner")
+    target = await create_user(rbac_session, "auto-assign-reactivated-target")
+    group = await create_group(rbac_session, owner)
+    await add_membership(rbac_session, group, owner, ROLE_OWNER)
+    await add_membership(rbac_session, group, target, ROLE_USER)
+    source_flow = await create_flow(rbac_session, owner, name="Auto Assign Reactivated Flow")
+    inactive_assignment = await assignment_crud.create_assignment(
+        rbac_session,
+        group_id=group.id,
+        flow_id=source_flow.id,
+        assigned_by=owner.id,
+    )
+    inactive_assignment = await assignment_crud.deactivate_assignment(
+        rbac_session,
+        inactive_assignment,
+        removed_by=owner.id,
+    )
+    await rbac_session.commit()
+
+    result = await distribute_workflow(
+        rbac_session,
+        owner,
+        group_id=group.id,
+        flow_id=source_flow.id,
+        target_user_ids=[target.id],
+        auto_assign_source_to_group=True,
+    )
+    await rbac_session.commit()
+
+    assert result.assignment is not None
+    assert result.assignment.id == inactive_assignment.id
+    assert result.assignment.is_active is True
+    audit_log = (
+        await rbac_session.exec(
+            select(RbacAuditLog).where(
+                RbacAuditLog.action == WORKFLOW_ASSIGNED_TO_GROUP,
+                RbacAuditLog.object_id == result.assignment.id,
+            )
+        )
+    ).one()
+    assert audit_log.object_type == "workflow_group_assignment"
+    assert audit_log.group_id == group.id
+    assert audit_log.metadata_ == {"flow_id": str(source_flow.id), "assignment_id": str(result.assignment.id)}
+
+
+@pytest.mark.asyncio
+async def test_distribution_auto_assign_source_skips_assignment_audit_for_existing_active_assignment(
+    rbac_session: AsyncSession,
+) -> None:
+    owner = await create_user(rbac_session, "auto-assign-existing-owner")
+    target = await create_user(rbac_session, "auto-assign-existing-target")
+    group = await create_group(rbac_session, owner)
+    await add_membership(rbac_session, group, owner, ROLE_OWNER)
+    await add_membership(rbac_session, group, target, ROLE_USER)
+    source_flow = await create_flow(rbac_session, owner, name="Auto Assign Existing Flow")
+    assignment = await assign_workflow_to_group(rbac_session, owner, group_id=group.id, flow_id=source_flow.id)
+    await rbac_session.commit()
+
+    result = await distribute_workflow(
+        rbac_session,
+        owner,
+        group_id=group.id,
+        flow_id=source_flow.id,
+        target_user_ids=[target.id],
+        auto_assign_source_to_group=True,
+    )
+    await rbac_session.commit()
+
+    assert result.assignment == assignment
+    audit_logs = (
+        await rbac_session.exec(
+            select(RbacAuditLog).where(
+                RbacAuditLog.action == WORKFLOW_ASSIGNED_TO_GROUP,
+                RbacAuditLog.object_id == assignment.id,
+            )
+        )
+    ).all()
+    assert len(audit_logs) == 1
 
 
 @pytest.mark.asyncio
