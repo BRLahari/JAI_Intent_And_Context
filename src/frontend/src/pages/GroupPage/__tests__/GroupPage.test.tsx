@@ -608,7 +608,7 @@ describe("GroupWorkflowsTab", () => {
 });
 
 describe("GroupDistributionsTab", () => {
-  it("excludes the current user by default and shows the sanitize notice", async () => {
+  it("always excludes the current user and shows the self-exclusion helper text", async () => {
     const user = userEvent.setup();
     mockAuthState.userData = { id: "current-user", is_superuser: false };
     mockRbacState.members = [
@@ -626,9 +626,41 @@ describe("GroupDistributionsTab", () => {
     expect(
       screen.getByText(/Secret values are always sanitized/),
     ).toBeInTheDocument();
-    expect(screen.getByLabelText("Exclude myself by default")).toBeChecked();
+    expect(
+      screen.getByText(
+        "Your account is always excluded from distribution targets.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("checkbox", { name: "Exclude myself by default" }),
+    ).not.toBeInTheDocument();
     expect(
       screen.getByText("1 active target member(s) will receive the workflow."),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Current User")).not.toBeInTheDocument();
+  });
+
+  it("does not list the current user as a selectable target", async () => {
+    const user = userEvent.setup();
+    mockAuthState.userData = { id: "current-user", is_superuser: false };
+    mockRbacState.members = [
+      member({ user_id: "current-user", username: "Current User" }),
+      member({ user_id: "teammate", username: "Team Mate" }),
+    ];
+    mockFlowsState.flows = [
+      { id: "flow-1", name: "My Workflow", user_id: "current-user" },
+    ];
+
+    render(<GroupDistributionsTab groupId="group-1" />);
+
+    await user.click(screen.getByRole("button", { name: "New Distribution" }));
+    await user.selectOptions(screen.getAllByRole("combobox")[1], "selected");
+
+    expect(
+      screen.queryByRole("checkbox", { name: "Select Current User" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("checkbox", { name: "Select Team Mate" }),
     ).toBeInTheDocument();
     expect(screen.queryByText("Current User")).not.toBeInTheDocument();
   });
