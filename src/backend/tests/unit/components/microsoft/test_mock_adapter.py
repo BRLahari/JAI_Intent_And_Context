@@ -158,12 +158,28 @@ async def test_sample_application_operations_return_semantic_nested_fields() -> 
     assert todo["task"]["status"] == "notStarted"
 
     onedrive = await _execute("onedrive.search_files")
-    assert set(onedrive["files"][0]) == {"drive_id", "item_id", "name", "web_url", "last_modified"}
+    assert set(onedrive["files"][0]) == {
+        "site_id",
+        "drive_id",
+        "item_id",
+        "name",
+        "web_url",
+        "last_modified",
+        "last_modified_at",
+    }
     assert onedrive["files"][0]["name"] == "mock-file.txt"
 
     onedrive_index = await _execute("onedrive.index_folder_for_rag")
     assert set(onedrive_index) == {"indexed_files", "index_id"}
-    assert set(onedrive_index["indexed_files"][0]) == {"drive_id", "item_id", "name", "web_url", "last_modified"}
+    assert set(onedrive_index["indexed_files"][0]) == {
+        "site_id",
+        "drive_id",
+        "item_id",
+        "name",
+        "web_url",
+        "last_modified",
+        "last_modified_at",
+    }
     assert onedrive_index["index_id"].startswith("mock-index-")
 
     powerbi = await _execute("powerbi.refresh_dataset")
@@ -182,6 +198,18 @@ async def test_sample_application_operations_return_semantic_nested_fields() -> 
         "changed_fields": ["name"],
     }
 
+    powerpoint_text = await _execute("powerpoint.extract_text")
+    assert set(powerpoint_text) == {"text", "slides"}
+    assert "index_id" not in powerpoint_text
+    assert powerpoint_text["text"] == "Mock PowerPoint slide text."
+    assert set(powerpoint_text["slides"][0]) == {"slide_id", "index", "text", "images", "tables"}
+
+    powerpoint_update = await _execute("powerpoint.update_slide")
+    assert set(powerpoint_update) == {"presentation", "slides_modified", "warnings"}
+    assert powerpoint_update["presentation"]["name"].endswith((".pptx", ".ppt"))
+    assert powerpoint_update["slides_modified"] == 1
+    assert powerpoint_update["warnings"] == []
+
 
 async def test_write_high_and_destructive_operations_return_mock_success_after_confirmation_layer() -> None:
     adapter = MockMicrosoftAdapter()
@@ -196,3 +224,18 @@ async def test_write_high_and_destructive_operations_return_mock_success_after_c
         assert isinstance(result, dict), operation_spec.operation
         assert set(result) == set(operation_spec.response_fields), operation_spec.operation
         assert result, operation_spec.operation
+
+
+async def test_powerpoint_mock_responses_match_registered_response_fields() -> None:
+    for spec in OPERATION_SPECS:
+        if spec.application != "powerpoint":
+            continue
+
+        result = await _execute(spec.operation)
+
+        assert set(result) == set(spec.response_fields), spec.operation
+        _assert_no_secret_keys(result)
+        assert "must-not-leak" not in repr(result), spec.operation
+        if spec.operation == "powerpoint.extract_text":
+            assert "index_id" not in result
+            assert set(result) == {"text", "slides"}

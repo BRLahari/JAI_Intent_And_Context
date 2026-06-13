@@ -33,9 +33,9 @@ def test_component_index_microsoft_bundle_includes_stage_4b_components() -> None
     assert {"MicrosoftExcel", "MicrosoftOneDrive", "MicrosoftPlanner", "MicrosoftToDo"} <= microsoft_components
 
 
-def test_unimplemented_application_folders_are_not_user_facing_components() -> None:
+def test_microsoft_bundle_includes_powerpoint_component_only_under_bundle() -> None:
     entries = _load_component_index_entries()
     microsoft_components = set(entries["microsoft"])
 
-    assert not any(component.startswith("MicrosoftPowerPoint") for component in microsoft_components)
+    assert "MicrosoftPowerPoint" in microsoft_components
     assert not any(component in {"PowerPoint", "Excel", "OneDrive", "SharePoint"} for component in microsoft_components)

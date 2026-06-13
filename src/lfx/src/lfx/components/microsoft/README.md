@@ -6,7 +6,7 @@ This package contains the Microsoft connector component surface, the shared conn
 
 - Frontend Bundles now include a Microsoft collection.
 - Microsoft is the only UI entry point for all Microsoft application components.
-- Future Outlook, Calendar, SharePoint, Teams, Excel, To Do, OneDrive, Planner, OneNote, Bookings, Power BI, Fabric, Dataverse, and Dynamics components must appear under the Microsoft bundle.
+- Future Outlook, Calendar, SharePoint, Teams, Excel, To Do, OneDrive, Planner, OneNote, Bookings, PowerPoint, Power BI, Fabric, Dataverse, and Dynamics components must appear under the Microsoft bundle.
 - Do not create new top-level frontend bundles for Outlook, OneDrive, Power BI, Fabric, Dataverse, or other Microsoft apps.
 - Application component code must live under `src/lfx/src/lfx/components/microsoft/<application>/`.
 - The current `MicrosoftConnectorServiceInfo` placeholder only makes the bundle visible and exposes development rules. It returns static bundle metadata only; it does not accept secrets, OAuth codes, tokens, or connector API keys, and it does not call Microsoft or connector service endpoints.
@@ -18,7 +18,7 @@ This package contains the Microsoft connector component surface, the shared conn
 - **Route base:** `/api/v1/microsoft`
 - **Development branch:** `ms-connector`
 - **Application folder ownership:** each Microsoft application owns its component code under `src/lfx/src/lfx/components/microsoft/<application>/`.
-- **Allowed application folders:** `outlook_mail`, `calendar`, `sharepoint`, `teams`, `excel`, `todo`, `onedrive`, `planner`, `onenote`, `bookings`, `powerbi`, `fabric`, `dataverse`, and `dynamics`.
+- **Allowed application folders:** `outlook_mail`, `calendar`, `sharepoint`, `teams`, `excel`, `todo`, `onedrive`, `planner`, `onenote`, `bookings`, `powerpoint`, `powerbi`, `fabric`, `dataverse`, and `dynamics`.
 - **Service/client infrastructure:** `graph_connection`, `connector_client`, and `connector_service` are connection-management infrastructure, not public application folders.
 - **Test mirror:** application tests should mirror that folder under `src/lfx/tests/unit/components/microsoft/<application>/` when they belong to `lfx`, or under the backend test tree when they require backend fixtures.
 - **Operation registry scope:** the registry is application-level. Operation names are stable contracts such as `outlook.search_emails`, `calendar.create_event`, and `powerbi.refresh_dataset`.

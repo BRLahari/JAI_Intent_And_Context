@@ -16,6 +16,12 @@ from lfx.components.microsoft.connector_service.adapters.base import (
     MicrosoftAdapterError,
     RateLimitError,
 )
+from lfx.components.microsoft.connector_service.powerpoint import engine as powerpoint_engine
+from lfx.components.microsoft.connector_service.powerpoint.models import (
+    PowerPointAddSlideRequest,
+    PowerPointTemplateRequest,
+    PowerPointUpdateSlideRequest,
+)
 from lfx.components.microsoft.connector_service.settings import MicrosoftConnectorSettings
 
 if TYPE_CHECKING:
@@ -348,6 +354,115 @@ def _drive_delete_request(payload: Mapping[str, Any]) -> _GraphRequest:
     item_id = payload.get("item_id") or payload.get("file_id")
     path = f"/drives/{_segment(drive_id)}/items/{_segment(item_id)}"
     return _GraphRequest("DELETE", path, body={})
+
+
+_POWERPOINT_EXTENSIONS = (".pptx", ".ppt")
+_UPLOAD_SESSION_CHUNK_SIZE = 4 * 1024 * 1024
+
+
+def _presentation_item_path(payload: Mapping[str, Any]) -> str:
+    drive_id = payload.get("drive_id")
+    item_id = payload.get("item_id")
+    if drive_id:
+        return f"/drives/{_segment(drive_id)}/items/{_segment(item_id)}"
+    return f"/me/drive/items/{_segment(item_id)}"
+
+
+def _presentation_content_path(payload: Mapping[str, Any]) -> str:
+    return f"{_presentation_item_path(payload)}/content"
+
+
+def _presentation_search_request(payload: Mapping[str, Any]) -> _GraphRequest:
+    query = quote_plus(str(payload.get("query", "")))
+    drive_id = payload.get("drive_id")
+    folder_id = payload.get("folder_id")
+    if drive_id and folder_id:
+        path = f"/drives/{_segment(drive_id)}/items/{_segment(folder_id)}/search(q='{query}')"
+    elif drive_id:
+        path = f"/drives/{_segment(drive_id)}/root/search(q='{query}')"
+    elif folder_id:
+        path = f"/me/drive/items/{_segment(folder_id)}/search(q='{query}')"
+    else:
+        path = f"/me/drive/root/search(q='{query}')"
+    return _GraphRequest("GET", path, _optional_params(payload, "top"))
+
+
+def _presentation_upload_session_request(payload: Mapping[str, Any]) -> _GraphRequest:
+    drive_id = payload.get("drive_id")
+    folder_id = payload.get("folder_id")
+    file_name = _segment(payload.get("file_name") or payload.get("name"))
+    conflict_behavior = str(payload.get("conflict_behavior") or "rename")
+    if folder_id:
+        path = f"/drives/{_segment(drive_id)}/items/{_segment(folder_id)}:/{file_name}:/createUploadSession"
+    elif drive_id:
+        path = f"/drives/{_segment(drive_id)}/root:/{file_name}:/createUploadSession"
+    else:
+        path = f"/me/drive/root:/{file_name}:/createUploadSession"
+    return _GraphRequest(
+        "POST",
+        path,
+        body={
+            "item": {
+                "@microsoft.graph.conflictBehavior": conflict_behavior,
+                "name": str(payload.get("file_name") or payload.get("name")),
+            }
+        },
+    )
+
+
+def _presentation_replace_upload_session_request(payload: Mapping[str, Any]) -> _GraphRequest:
+    return _GraphRequest("POST", f"{_presentation_item_path(payload)}/createUploadSession", body={"item": {}})
+
+
+def _presentation_metadata(data: Any) -> dict[str, Any]:
+    item = data if isinstance(data, Mapping) else {}
+    parent = item.get("parentReference") if isinstance(item.get("parentReference"), Mapping) else {}
+    return {
+        "drive_id": parent.get("driveId"),
+        "item_id": item.get("id"),
+        "name": item.get("name"),
+        "web_url": item.get("webUrl"),
+        "size": item.get("size"),
+        "last_modified_at": item.get("lastModifiedDateTime"),
+    }
+
+
+def _is_powerpoint_item(item: Any, allowed_extensions: tuple[str, ...] = _POWERPOINT_EXTENSIONS) -> bool:
+    if not isinstance(item, Mapping):
+        return False
+    name = str(item.get("name") or "").lower()
+    return name.endswith(allowed_extensions)
+
+
+def _powerpoint_file_name(payload: Mapping[str, Any], default: str) -> str:
+    output = payload.get("output") if isinstance(payload.get("output"), Mapping) else {}
+    return str(output.get("file_name") or payload.get("file_name") or payload.get("name") or default)
+
+
+def _powerpoint_output_payload(payload: Mapping[str, Any], *, default_name: str) -> dict[str, Any]:
+    output = payload.get("output") if isinstance(payload.get("output"), Mapping) else {}
+    return {
+        "drive_id": output.get("drive_id") or payload.get("drive_id"),
+        "folder_id": output.get("folder_id") or payload.get("folder_id"),
+        "file_name": _powerpoint_file_name(payload, default_name),
+        "conflict_behavior": output.get("conflict_behavior") or payload.get("conflict_behavior") or "rename",
+    }
+
+
+def _engine_output_options(payload: Mapping[str, Any]) -> dict[str, Any]:
+    output = payload.get("output") if isinstance(payload.get("output"), Mapping) else {}
+    return {key: output[key] for key in ("mode", "file_name") if output.get(key) not in (None, "")}
+
+
+def _safe_content_ref(value: Any) -> Mapping[str, Any]:
+    if not isinstance(value, Mapping):
+        message = "PowerPoint content references must be drive item mappings."
+        raise MicrosoftAdapterError(message, code=MicrosoftErrorCode.INVALID_INPUT, details={"operation": "powerpoint"})
+    forbidden = {"url", "host", "path", "headers", "authorization"}
+    if forbidden.intersection(str(key).lower() for key in value):
+        message = "PowerPoint content references cannot contain arbitrary URL, path, or header fields."
+        raise MicrosoftAdapterError(message, code=MicrosoftErrorCode.INVALID_INPUT, details={"operation": "powerpoint"})
+    return value
 
 
 def _me_request(payload: Mapping[str, Any]) -> _GraphRequest:
@@ -776,6 +891,8 @@ class MicrosoftGraphAdapter(BaseMicrosoftAdapter):
         access_token: str,
     ) -> dict[str, Any]:
         """Execute a registered Microsoft Graph operation with a bearer token."""
+        if operation_spec.operation.startswith("powerpoint."):
+            return await self._execute_powerpoint(operation_spec.operation, invoke_request.payload, access_token)
         if operation_spec.operation in {"onedrive.download_file", "onedrive.read_file", "sharepoint.read_file"}:
             return await self._download_drive_file(operation_spec.operation, invoke_request.payload, access_token)
 
@@ -788,6 +905,223 @@ class MicrosoftGraphAdapter(BaseMicrosoftAdapter):
         graph_request = operation.build_request(invoke_request.payload)
         response = await self._send(operation_spec.operation, graph_request, access_token)
         return operation.build_result(response.json())
+
+    async def _execute_powerpoint(
+        self,
+        operation: str,
+        payload: Mapping[str, Any],
+        access_token: str,
+    ) -> dict[str, Any]:
+        if operation == "powerpoint.search_presentations":
+            response = await self._send(operation, _presentation_search_request(payload), access_token)
+            extensions = tuple(str(item).lower() for item in payload.get("file_types") or _POWERPOINT_EXTENSIONS)
+            presentations = [
+                _presentation_metadata(item)
+                for item in _get_value_collection(response.json())
+                if _is_powerpoint_item(item, extensions)
+            ]
+            return {"presentations": presentations}
+        if operation == "powerpoint.get_presentation_metadata":
+            response = await self._send(operation, _GraphRequest("GET", _presentation_item_path(payload)), access_token)
+            return {"presentation": _presentation_metadata(response.json())}
+        if operation == "powerpoint.download_presentation":
+            return await self._download_powerpoint(payload, operation, access_token)
+        if operation == "powerpoint.extract_text":
+            download = await self._download_powerpoint(payload, operation, access_token, raw_content=True)
+            file_name = download["presentation"].get("name") or "presentation.pptx"
+            return powerpoint_engine.extract_text(download["raw_content"], str(file_name))
+        if operation == "powerpoint.create_from_template":
+            template_ref = _safe_content_ref(payload.get("template") or payload)
+            download = await self._download_powerpoint(template_ref, operation, access_token, raw_content=True)
+            content = powerpoint_engine.create_from_template(
+                download["raw_content"],
+                PowerPointTemplateRequest.model_validate(
+                    {
+                        "template": payload.get("template") or {},
+                        "output": _engine_output_options(payload),
+                        "slides": payload.get("slides") or [],
+                    }
+                ),
+                file_name=str(download["presentation"].get("name") or "template.pptx"),
+            )
+            output = _powerpoint_output_payload(payload, default_name="presentation.pptx")
+            presentation = await self._upload_powerpoint_content(operation, output, content, access_token)
+            return {"presentation": presentation, "slides_modified": len(payload.get("slides") or []), "warnings": []}
+        if operation == "powerpoint.add_slide":
+            download = await self._download_powerpoint(payload, operation, access_token, raw_content=True)
+            content = powerpoint_engine.add_slide(
+                download["raw_content"],
+                PowerPointAddSlideRequest.model_validate(
+                    {"output": _engine_output_options(payload), "slide": payload.get("slide") or {}}
+                ),
+                file_name=str(download["presentation"].get("name") or "presentation.pptx"),
+            )
+            presentation = await self._store_powerpoint_update(operation, payload, content, access_token)
+            return {"presentation": presentation, "slides_modified": 1, "warnings": []}
+        if operation == "powerpoint.update_slide":
+            payload = await self._resolve_powerpoint_images(payload, operation, access_token)
+            download = await self._download_powerpoint(payload, operation, access_token, raw_content=True)
+            content = powerpoint_engine.update_slide(
+                download["raw_content"],
+                PowerPointUpdateSlideRequest.model_validate(
+                    {
+                        "output": _engine_output_options(payload),
+                        "slide_selector": payload.get("slide_selector") or {},
+                        "updates": payload.get("updates") or {},
+                        "image_bytes": payload.get("image_bytes") or {},
+                    }
+                ),
+                file_name=str(download["presentation"].get("name") or "presentation.pptx"),
+            )
+            presentation = await self._store_powerpoint_update(operation, payload, content, access_token)
+            return {"presentation": presentation, "slides_modified": 1, "warnings": []}
+        if operation == "powerpoint.upload_presentation":
+            content = await self._powerpoint_payload_content(payload, operation, access_token)
+            output = {
+                "drive_id": payload.get("drive_id"),
+                "folder_id": payload.get("folder_id"),
+                "file_name": payload.get("file_name"),
+                "conflict_behavior": payload.get("conflict_behavior") or "rename",
+            }
+            return {"presentation": await self._upload_powerpoint_content(operation, output, content, access_token)}
+        if operation == "powerpoint.replace_presentation":
+            content = await self._powerpoint_payload_content(payload, operation, access_token)
+            return {"presentation": await self._replace_powerpoint_content(operation, payload, content, access_token)}
+        if operation == "powerpoint.delete_presentation":
+            await self._send(
+                operation, _GraphRequest("DELETE", _presentation_item_path(payload), body={}), access_token
+            )
+            return {"deleted": True}
+        raise MicrosoftAdapterError.operation_not_implemented(operation)
+
+    async def _download_powerpoint(
+        self,
+        payload: Mapping[str, Any],
+        operation: str,
+        access_token: str,
+        *,
+        raw_content: bool = False,
+    ) -> dict[str, Any]:
+        metadata_response = await self._send(
+            operation, _GraphRequest("GET", _presentation_item_path(payload)), access_token
+        )
+        content_response = await self._send(
+            operation, _GraphRequest("GET", _presentation_content_path(payload)), access_token
+        )
+        presentation = _presentation_metadata(metadata_response.json())
+        if raw_content:
+            return {"presentation": presentation, "raw_content": content_response.content}
+        content = base64.b64encode(content_response.content).decode("ascii")
+        return {"presentation": presentation, "content": content}
+
+    async def _store_powerpoint_update(
+        self,
+        operation: str,
+        payload: Mapping[str, Any],
+        content: bytes,
+        access_token: str,
+    ) -> dict[str, Any]:
+        output = payload.get("output") if isinstance(payload.get("output"), Mapping) else {}
+        if output.get("mode") == "replace":
+            return await self._replace_powerpoint_content(operation, payload, content, access_token)
+        upload_payload = _powerpoint_output_payload(
+            payload, default_name=_powerpoint_file_name(payload, "updated.pptx")
+        )
+        return await self._upload_powerpoint_content(operation, upload_payload, content, access_token)
+
+    async def _powerpoint_payload_content(
+        self,
+        payload: Mapping[str, Any],
+        operation: str,
+        access_token: str,
+    ) -> bytes:
+        if payload.get("content") not in (None, ""):
+            return _content_bytes(payload.get("content"))
+        if payload.get("content_ref") not in (None, ""):
+            content_ref = _safe_content_ref(payload.get("content_ref"))
+            download = await self._download_powerpoint(content_ref, operation, access_token, raw_content=True)
+            return download["raw_content"]
+        message = "PowerPoint upload content is required."
+        raise MicrosoftAdapterError(message, code=MicrosoftErrorCode.INVALID_INPUT, details={"operation": operation})
+
+    async def _resolve_powerpoint_images(
+        self,
+        payload: Mapping[str, Any],
+        operation: str,
+        access_token: str,
+    ) -> dict[str, Any]:
+        updates = dict(payload.get("updates") or {}) if isinstance(payload.get("updates"), Mapping) else {}
+        images = updates.get("images") if isinstance(updates.get("images"), Mapping) else {}
+        image_bytes: dict[str, bytes] = {}
+        for name, image_ref in images.items():
+            if isinstance(image_ref, Mapping) and isinstance(image_ref.get("content"), bytes):
+                image_bytes[str(name)] = image_ref["content"]
+                continue
+            ref = _safe_content_ref(image_ref)
+            download = await self._download_powerpoint(ref, operation, access_token, raw_content=True)
+            image_bytes[str(name)] = download["raw_content"]
+        if not image_bytes:
+            return dict(payload)
+        resolved = dict(payload)
+        resolved["image_bytes"] = image_bytes
+        return resolved
+
+    async def _upload_powerpoint_content(
+        self,
+        operation: str,
+        payload: Mapping[str, Any],
+        content: bytes,
+        access_token: str,
+    ) -> dict[str, Any]:
+        # PowerPoint uploads always start from fixed OneDrive createUploadSession paths chosen by this adapter.
+        session_response = await self._send(operation, _presentation_upload_session_request(payload), access_token)
+        return await self._put_upload_session(operation, session_response, content)
+
+    async def _replace_powerpoint_content(
+        self,
+        operation: str,
+        payload: Mapping[str, Any],
+        content: bytes,
+        access_token: str,
+    ) -> dict[str, Any]:
+        session_response = await self._send(
+            operation, _presentation_replace_upload_session_request(payload), access_token
+        )
+        return await self._put_upload_session(operation, session_response, content)
+
+    async def _put_upload_session(
+        self, operation: str, session_response: httpx.Response, content: bytes
+    ) -> dict[str, Any]:
+        upload_url = session_response.json().get("uploadUrl")
+        if not isinstance(upload_url, str) or not upload_url.startswith("https://"):
+            message = "Microsoft Graph upload session did not return a usable upload URL."
+            raise MicrosoftAdapterError(
+                message, code=MicrosoftErrorCode.MICROSOFT_API_ERROR, details={"operation": operation}
+            )
+        headers = {
+            "Content-Length": str(len(content)),
+            "Content-Range": f"bytes 0-{max(len(content) - 1, 0)}/{len(content)}",
+        }
+        try:
+            async with httpx.AsyncClient(timeout=MicrosoftConnectorSettings().http_timeout_seconds) as client:
+                response = await client.put(upload_url, content=content, headers=headers)
+        except httpx.HTTPError as exc:
+            message = "Microsoft Graph upload session request failed."
+            raise MicrosoftAdapterError(
+                message,
+                code=MicrosoftErrorCode.MICROSOFT_API_ERROR,
+                details=_http_error_details(operation, exc),
+            ) from exc
+        if response.status_code == _HTTP_TOO_MANY_REQUESTS:
+            raise RateLimitError(details=_response_error_details(operation, response))
+        if not response.is_success:
+            message = "Microsoft Graph upload session request failed."
+            raise MicrosoftAdapterError(
+                message,
+                code=MicrosoftErrorCode.MICROSOFT_API_ERROR,
+                details=_response_error_details(operation, response),
+            )
+        return _presentation_metadata(response.json())
 
     async def _download_drive_file(
         self,

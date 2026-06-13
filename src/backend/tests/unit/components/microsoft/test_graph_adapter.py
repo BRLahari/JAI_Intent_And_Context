@@ -410,3 +410,262 @@ async def test_graph_adapter_upload_uses_graph_created_upload_session() -> None:
     assert session_route.called
     assert upload_route.called
     assert upload_route.calls[0].request.headers["Content-Range"] == "bytes 0-4/5"
+
+
+_POWERPOINT_METADATA = {
+    "id": "item/1",
+    "name": "deck.pptx",
+    "webUrl": "https://contoso.invalid/deck.pptx",
+    "size": 128,
+    "lastModifiedDateTime": "2026-01-01T00:00:00Z",
+    "parentReference": {"driveId": "drive/1"},
+}
+
+
+def _ppt_url(path: str) -> str:
+    return f"https://graph.microsoft.com/v1.0{path}"
+
+
+@pytest.mark.asyncio
+@respx.mock
+@pytest.mark.parametrize(
+    ("operation", "payload", "method", "path"),
+    [
+        (
+            "powerpoint.search_presentations",
+            {"drive_id": "drive/1", "folder_id": "folder/1", "query": "q"},
+            "GET",
+            "/drives/drive%2F1/items/folder%2F1/search(q='q')",
+        ),
+        (
+            "powerpoint.get_presentation_metadata",
+            {"drive_id": "drive/1", "item_id": "item/1"},
+            "GET",
+            "/drives/drive%2F1/items/item%2F1",
+        ),
+        (
+            "powerpoint.delete_presentation",
+            {"drive_id": "drive/1", "item_id": "item/1"},
+            "DELETE",
+            "/drives/drive%2F1/items/item%2F1",
+        ),
+    ],
+)
+async def test_graph_adapter_maps_powerpoint_fixed_paths(operation, payload, method, path) -> None:
+    route = respx.request(method, _ppt_url(path)).mock(
+        return_value=httpx.Response(200, json={"value": [_POWERPOINT_METADATA], **_POWERPOINT_METADATA})
+    )
+
+    result = await _execute(operation, payload | {"url": "https://evil.example", "headers": {"x": "bad"}})
+
+    assert route.called
+    request = route.calls[0].request
+    assert str(request.url).split("?", 1)[0] == _ppt_url(path)
+    assert request.headers["Authorization"] == f"Bearer {_ACCESS_TOKEN}"
+    assert "evil.example" not in str(request.url)
+    assert "headers" not in request.content.decode(errors="ignore")
+    assert result
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_graph_adapter_powerpoint_search_filters_extensions_and_encodes_segments() -> None:
+    route = respx.get(_ppt_url("/drives/drive%2F1/root/search(q='quarterly+plan')")).mock(
+        return_value=httpx.Response(
+            200,
+            json={
+                "value": [
+                    _POWERPOINT_METADATA | {"name": "deck.pptx"},
+                    _POWERPOINT_METADATA | {"id": "item/2", "name": "legacy.ppt"},
+                    _POWERPOINT_METADATA | {"id": "item/3", "name": "notes.docx"},
+                ]
+            },
+        )
+    )
+
+    result = await _execute("powerpoint.search_presentations", {"drive_id": "drive/1", "query": "quarterly plan"})
+
+    assert route.called
+    assert [item["name"] for item in result["presentations"]] == ["deck.pptx", "legacy.ppt"]
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_graph_adapter_powerpoint_download_returns_sanitized_shape() -> None:
+    respx.get(_ppt_url("/drives/drive%2F1/items/item%2F1")).mock(
+        return_value=httpx.Response(200, json=_POWERPOINT_METADATA)
+    )
+    respx.get(_ppt_url("/drives/drive%2F1/items/item%2F1/content")).mock(
+        return_value=httpx.Response(200, content=b"pptx")
+    )
+
+    result = await _execute("powerpoint.download_presentation", {"drive_id": "drive/1", "item_id": "item/1"})
+
+    assert result == {
+        "presentation": {
+            "drive_id": "drive/1",
+            "item_id": "item/1",
+            "name": "deck.pptx",
+            "web_url": "https://contoso.invalid/deck.pptx",
+            "size": 128,
+            "last_modified_at": "2026-01-01T00:00:00Z",
+        },
+        "content": "cHB0eA==",
+    }
+    assert "downloadUrl" not in repr(result)
+    assert _ACCESS_TOKEN not in repr(result)
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_graph_adapter_powerpoint_extract_text_calls_engine(monkeypatch: pytest.MonkeyPatch) -> None:
+    from lfx.components.microsoft.connector_service.adapters import graph as graph_adapter
+
+    calls = []
+
+    def fake_extract(content: bytes, file_name: str):
+        calls.append((content, file_name))
+        return {"text": "hello", "slides": [{"slide_index": 0, "text": "hello"}]}
+
+    monkeypatch.setattr(graph_adapter.powerpoint_engine, "extract_text", fake_extract)
+    respx.get(_ppt_url("/drives/drive%2F1/items/item%2F1")).mock(
+        return_value=httpx.Response(200, json=_POWERPOINT_METADATA)
+    )
+    respx.get(_ppt_url("/drives/drive%2F1/items/item%2F1/content")).mock(
+        return_value=httpx.Response(200, content=b"pptx")
+    )
+
+    result = await _execute("powerpoint.extract_text", {"drive_id": "drive/1", "item_id": "item/1"})
+
+    assert result == {"text": "hello", "slides": [{"slide_index": 0, "text": "hello"}]}
+    assert calls == [(b"pptx", "deck.pptx")]
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_graph_adapter_powerpoint_create_from_template_downloads_processes_and_uploads(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from lfx.components.microsoft.connector_service.adapters import graph as graph_adapter
+
+    calls = []
+
+    def fake_create(content, request, *, file_name):
+        calls.append((content, request.output.mode, file_name))
+        return b"new-pptx"
+
+    monkeypatch.setattr(graph_adapter.powerpoint_engine, "create_from_template", fake_create)
+    respx.get(_ppt_url("/drives/drive%2F1/items/template%2F1")).mock(
+        return_value=httpx.Response(200, json=_POWERPOINT_METADATA | {"id": "template/1", "name": "template.pptx"})
+    )
+    respx.get(_ppt_url("/drives/drive%2F1/items/template%2F1/content")).mock(
+        return_value=httpx.Response(200, content=b"template")
+    )
+    session = respx.post(_ppt_url("/drives/drive%2F1/items/folder%2F1:/created.pptx:/createUploadSession")).mock(
+        return_value=httpx.Response(200, json={"uploadUrl": "https://upload.example/ppt"})
+    )
+    upload = respx.put("https://upload.example/ppt").mock(
+        return_value=httpx.Response(201, json=_POWERPOINT_METADATA | {"id": "created/1", "name": "created.pptx"})
+    )
+
+    result = await _execute(
+        "powerpoint.create_from_template",
+        {
+            "template": {"drive_id": "drive/1", "item_id": "template/1"},
+            "output": {"drive_id": "drive/1", "folder_id": "folder/1", "file_name": "created.pptx"},
+            "slides": [{"text": {"title": "Created"}}],
+        },
+    )
+
+    assert calls == [(b"template", "create_new", "template.pptx")]
+    assert session.called
+    assert upload.called
+    assert upload.calls[0].request.headers["Content-Range"] == "bytes 0-7/8"
+    assert result["presentation"]["item_id"] == "created/1"
+    assert result["slides_modified"] == 1
+    assert result["warnings"] == []
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_graph_adapter_powerpoint_update_slide_resolves_drive_item_image_and_uploads_new_file(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from lfx.components.microsoft.connector_service.adapters import graph as graph_adapter
+
+    calls = []
+
+    def fake_update(content, request, *, file_name):
+        calls.append((content, sorted(request.image_bytes), file_name))
+        return b"updated-pptx"
+
+    monkeypatch.setattr(graph_adapter.powerpoint_engine, "update_slide", fake_update)
+    respx.get(_ppt_url("/drives/drive%2F1/items/deck%2F1")).mock(
+        return_value=httpx.Response(200, json=_POWERPOINT_METADATA)
+    )
+    respx.get(_ppt_url("/drives/drive%2F1/items/deck%2F1/content")).mock(
+        return_value=httpx.Response(200, content=b"deck")
+    )
+    respx.get(_ppt_url("/drives/drive%2F1/items/image%2F1")).mock(
+        return_value=httpx.Response(200, json=_POWERPOINT_METADATA | {"id": "image/1", "name": "image.png"})
+    )
+    respx.get(_ppt_url("/drives/drive%2F1/items/image%2F1/content")).mock(
+        return_value=httpx.Response(200, content=b"png")
+    )
+    respx.post(_ppt_url("/drives/drive%2F1/root:/updated.pptx:/createUploadSession")).mock(
+        return_value=httpx.Response(200, json={"uploadUrl": "https://upload.example/update"})
+    )
+    respx.put("https://upload.example/update").mock(return_value=httpx.Response(201, json=_POWERPOINT_METADATA))
+
+    result = await _execute(
+        "powerpoint.update_slide",
+        {
+            "drive_id": "drive/1",
+            "item_id": "deck/1",
+            "output": {"drive_id": "drive/1", "file_name": "updated.pptx"},
+            "slide_selector": {"slide_index": 0},
+            "updates": {"images": {"hero_image": {"drive_id": "drive/1", "item_id": "image/1"}}},
+        },
+    )
+
+    assert calls == [(b"deck", ["hero_image"], "deck.pptx")]
+    assert result["slides_modified"] == 1
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_graph_adapter_powerpoint_rejects_url_content_refs_without_secret_leak() -> None:
+    with pytest.raises(MicrosoftAdapterError) as exc_info:
+        await _execute(
+            "powerpoint.upload_presentation",
+            {
+                "drive_id": "drive/1",
+                "folder_id": "folder/1",
+                "file_name": "bad.pptx",
+                "content_ref": {"url": "https://evil.example/file"},
+            },
+        )
+
+    assert exc_info.value.code == MicrosoftErrorCode.INVALID_INPUT.value
+    assert _ACCESS_TOKEN not in str(exc_info.value.to_dict())
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_graph_adapter_powerpoint_upload_uses_upload_session() -> None:
+    session = respx.post(_ppt_url("/drives/drive%2F1/items/folder%2F1:/upload.pptx:/createUploadSession")).mock(
+        return_value=httpx.Response(200, json={"uploadUrl": "https://upload.example/upload"})
+    )
+    upload = respx.put("https://upload.example/upload").mock(
+        return_value=httpx.Response(201, json=_POWERPOINT_METADATA | {"id": "upload/1", "name": "upload.pptx"})
+    )
+
+    result = await _execute(
+        "powerpoint.upload_presentation",
+        {"drive_id": "drive/1", "folder_id": "folder/1", "file_name": "upload.pptx", "content": "pptx-content"},
+    )
+
+    assert session.called
+    assert upload.called
+    assert upload.calls[0].request.headers["Content-Range"] == "bytes 0-11/12"
+    assert result["presentation"]["item_id"] == "upload/1"
