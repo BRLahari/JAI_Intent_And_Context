@@ -144,7 +144,12 @@ async def can_manage_member(
 
     actor_role = await _get_active_role_name(session, user.id, group_id)
     if actor_role == ROLE_OWNER:
-        return _owner_can_manage_member(existing_role=existing_role, target_role=target_role, action=normalized_action)
+        return _owner_can_manage_member(
+            existing_role=existing_role,
+            target_role=target_role,
+            new_role=new_role,
+            action=normalized_action,
+        )
     if actor_role == ROLE_ADMIN:
         return _admin_can_manage_member(
             existing_role=existing_role,
@@ -228,11 +233,15 @@ def _owner_can_manage_member(
     *,
     existing_role: GroupRole | None,
     target_role: GroupRole | None,
+    new_role: GroupRole | None,
     action: ManageMemberAction,
 ) -> bool:
+    manageable_roles = {ROLE_ADMIN, ROLE_USER}
     if action == _MANAGE_MEMBER_ADD:
-        return target_role == ROLE_USER
-    return existing_role in {ROLE_ADMIN, ROLE_USER}
+        return target_role in manageable_roles
+    if action == _MANAGE_MEMBER_REMOVE:
+        return existing_role in manageable_roles
+    return existing_role in manageable_roles and new_role in manageable_roles
 
 
 def _admin_can_manage_member(

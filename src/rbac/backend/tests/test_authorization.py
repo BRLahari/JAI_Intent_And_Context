@@ -120,3 +120,108 @@ async def test_can_view_group_page_rejects_disabled_group_for_non_superusers(rba
     assert await can_view_group_page(rbac_session, owner, group.id) is False
     assert await can_view_group_page(rbac_session, admin, group.id) is False
     assert await can_view_group_page(rbac_session, superuser, group.id) is True
+
+
+@pytest.mark.asyncio
+async def test_owner_member_management_allows_admin_user_boundaries(rbac_session: AsyncSession) -> None:
+    creator = await create_user(rbac_session, "owner-boundary-creator")
+    owner = await create_user(rbac_session, "owner-boundary-owner")
+    target_owner = await create_user(rbac_session, "owner-boundary-target-owner")
+    target_admin = await create_user(rbac_session, "owner-boundary-target-admin")
+    target_user = await create_user(rbac_session, "owner-boundary-target-user")
+    group = await create_group(rbac_session, creator, name="owner-member-boundaries")
+    await add_membership(rbac_session, group, creator, ROLE_OWNER)
+    await add_membership(rbac_session, group, owner, ROLE_OWNER)
+    await add_membership(rbac_session, group, target_owner, ROLE_OWNER)
+    await add_membership(rbac_session, group, target_admin, ROLE_ADMIN)
+    await add_membership(rbac_session, group, target_user, ROLE_USER)
+
+    assert await can_manage_member(rbac_session, owner, group.id, target_role=ROLE_ADMIN, action="add") is True
+    assert await can_manage_member(rbac_session, owner, group.id, target_role=ROLE_USER, action="add") is True
+    assert await can_manage_member(rbac_session, owner, group.id, target_role=ROLE_OWNER, action="add") is False
+    assert (
+        await can_manage_member(
+            rbac_session,
+            owner,
+            group.id,
+            target_user_id=target_user.id,
+            new_role=ROLE_ADMIN,
+            action="update",
+        )
+        is True
+    )
+    assert (
+        await can_manage_member(
+            rbac_session,
+            owner,
+            group.id,
+            target_user_id=target_admin.id,
+            new_role=ROLE_USER,
+            action="update",
+        )
+        is True
+    )
+    assert (
+        await can_manage_member(
+            rbac_session,
+            owner,
+            group.id,
+            target_user_id=target_user.id,
+            new_role=ROLE_OWNER,
+            action="update",
+        )
+        is False
+    )
+    assert (
+        await can_manage_member(
+            rbac_session,
+            owner,
+            group.id,
+            target_user_id=target_owner.id,
+            new_role=ROLE_USER,
+            action="update",
+        )
+        is False
+    )
+    assert (
+        await can_manage_member(rbac_session, owner, group.id, target_user_id=target_owner.id, action="remove") is False
+    )
+
+
+@pytest.mark.asyncio
+async def test_admin_member_management_stays_limited_to_users(rbac_session: AsyncSession) -> None:
+    creator = await create_user(rbac_session, "admin-boundary-creator")
+    admin = await create_user(rbac_session, "admin-boundary-admin")
+    target_owner = await create_user(rbac_session, "admin-boundary-target-owner")
+    target_admin = await create_user(rbac_session, "admin-boundary-target-admin")
+    target_user = await create_user(rbac_session, "admin-boundary-target-user")
+    group = await create_group(rbac_session, creator, name="admin-member-boundaries")
+    await add_membership(rbac_session, group, creator, ROLE_OWNER)
+    await add_membership(rbac_session, group, admin, ROLE_ADMIN)
+    await add_membership(rbac_session, group, target_owner, ROLE_OWNER)
+    await add_membership(rbac_session, group, target_admin, ROLE_ADMIN)
+    await add_membership(rbac_session, group, target_user, ROLE_USER)
+
+    assert await can_manage_member(rbac_session, admin, group.id, target_role=ROLE_USER, action="add") is True
+    assert await can_manage_member(rbac_session, admin, group.id, target_role=ROLE_ADMIN, action="add") is False
+    assert await can_manage_member(rbac_session, admin, group.id, target_role=ROLE_OWNER, action="add") is False
+    assert (
+        await can_manage_member(rbac_session, admin, group.id, target_user_id=target_user.id, action="remove") is True
+    )
+    assert (
+        await can_manage_member(rbac_session, admin, group.id, target_user_id=target_admin.id, action="remove") is False
+    )
+    assert (
+        await can_manage_member(rbac_session, admin, group.id, target_user_id=target_owner.id, action="remove") is False
+    )
+    assert (
+        await can_manage_member(
+            rbac_session,
+            admin,
+            group.id,
+            target_user_id=target_user.id,
+            new_role=ROLE_ADMIN,
+            action="update",
+        )
+        is False
+    )
