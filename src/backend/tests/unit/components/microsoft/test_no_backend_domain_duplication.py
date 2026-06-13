@@ -3,12 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 
 _BACKEND_CONNECTOR_SERVICE_DIR = (
-    Path(__file__).resolve().parents[4]
-    / "base"
-    / "langflow"
-    / "services"
-    / "microsoft_connector"
-    / "connector_service"
+    Path(__file__).resolve().parents[4] / "base" / "langflow" / "services" / "microsoft_connector" / "connector_service"
 )
 _FORBIDDEN_DOMAIN_IMPLEMENTATIONS = {
     "approve_confirmation",

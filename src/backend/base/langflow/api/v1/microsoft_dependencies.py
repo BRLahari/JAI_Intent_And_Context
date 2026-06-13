@@ -86,7 +86,6 @@ async def require_connection_owner(connection_id: str, session: Any, actor: Any)
         )
 
 
-
 __all__ = [
     "MICROSOFT_REPOSITORY_MODELS",
     "MicrosoftBackendConnectorRepository",

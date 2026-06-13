@@ -38,9 +38,7 @@ def get_registered_operation_metadata(operation: str) -> MicrosoftOperationMetad
 def list_mock_supported_operation_names(application: str | None = None) -> list[str]:
     """Return registered operations that currently have deterministic mock support."""
     return [
-        operation
-        for operation in list_registered_operation_names(application)
-        if supports_mock_operation(operation)
+        operation for operation in list_registered_operation_names(application) if supports_mock_operation(operation)
     ]
 
 

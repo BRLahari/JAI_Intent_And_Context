@@ -103,12 +103,13 @@ async def test_audit_events_are_sanitized_filterable_and_pageable(session) -> No
     )
     second = await create_audit_event(microsoft_repository(session), **common)
     await mark_audit_success(microsoft_repository(session), first.audit_id, 202, context={"authorization": "remove"})
-    await mark_audit_failure(microsoft_repository(session),
+    await mark_audit_failure(
+        microsoft_repository(session),
         second.audit_id,
         500,
         error_code="failure",
         error_message="authorization=Bearer super-secret",
-        context={"cookie": "remove"}
+        context={"cookie": "remove"},
     )
 
     successes = await list_audit_events(microsoft_repository(session), connection_id="conn", status="success")

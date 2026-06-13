@@ -4,6 +4,7 @@ Operation names are stable public contracts for components and downstream servic
 operation names are application-level names such as ``outlook.search_emails``. Service/API-family
 metadata is routing metadata only and must not be exposed as a component-team contract.
 """
+
 from lfx.components.microsoft._shared.api_family import ApiFamily, ServiceName
 from lfx.components.microsoft._shared.errors import INVALID_INPUT, OPERATION_NOT_IMPLEMENTED, MicrosoftConnectorError
 from lfx.components.microsoft._shared.operation_phase import OperationPhase
@@ -1036,7 +1037,6 @@ OPERATION_SPECS: tuple[OperationSpec, ...] = (
         request_fields=("business_id", "appointment_id", "reason"),
         response_fields=("cancelled",),
     ),
-
     _spec(
         "powerpoint.search_presentations",
         "powerpoint",
