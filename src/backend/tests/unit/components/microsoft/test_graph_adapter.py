@@ -306,6 +306,93 @@ async def test_graph_adapter_maps_onedrive_and_planner_operations(operation, pay
 
 @pytest.mark.asyncio
 @respx.mock
+@pytest.mark.parametrize(
+    ("operation", "payload", "method", "path"),
+    [
+        (
+            "excel.read_workbook",
+            {"drive_id": "drive/1", "item_id": "item/1"},
+            "GET",
+            "/drives/drive%2F1/items/item%2F1/workbook",
+        ),
+        (
+            "excel.read_worksheet",
+            {"drive_id": "drive/1", "item_id": "item/1", "worksheet_id": "sheet/1"},
+            "GET",
+            "/drives/drive%2F1/items/item%2F1/workbook/worksheets/sheet%2F1",
+        ),
+        (
+            "excel.read_table",
+            {"drive_id": "drive/1", "item_id": "item/1", "table_id": "table/1"},
+            "GET",
+            "/drives/drive%2F1/items/item%2F1/workbook/tables/table%2F1",
+        ),
+        (
+            "excel.read_range",
+            {"drive_id": "drive/1", "item_id": "item/1", "worksheet_id": "sheet/1", "address": "A1:B2"},
+            "GET",
+            "/drives/drive%2F1/items/item%2F1/workbook/worksheets/sheet%2F1/range(address='A1%3AB2')",
+        ),
+        (
+            "excel.append_rows",
+            {"drive_id": "drive/1", "item_id": "item/1", "table_id": "table/1", "values": [["A"]]},
+            "POST",
+            "/drives/drive%2F1/items/item%2F1/workbook/tables/table%2F1/rows/add",
+        ),
+        (
+            "excel.update_range",
+            {
+                "drive_id": "drive/1",
+                "item_id": "item/1",
+                "worksheet_id": "sheet/1",
+                "address": "A1:B2",
+                "values": [["A"]],
+            },
+            "PATCH",
+            "/drives/drive%2F1/items/item%2F1/workbook/worksheets/sheet%2F1/range(address='A1%3AB2')",
+        ),
+        ("todo.list_task_lists", {}, "GET", "/me/todo/lists"),
+        ("todo.list_tasks", {"task_list_id": "list/1"}, "GET", "/me/todo/lists/list%2F1/tasks"),
+        ("todo.create_task", {"task_list_id": "list/1", "title": "Task"}, "POST", "/me/todo/lists/list%2F1/tasks"),
+        (
+            "todo.update_task",
+            {"task_list_id": "list/1", "task_id": "task/1", "changes": {"title": "Task"}},
+            "PATCH",
+            "/me/todo/lists/list%2F1/tasks/task%2F1",
+        ),
+        (
+            "todo.complete_task",
+            {"task_list_id": "list/1", "task_id": "task/1"},
+            "PATCH",
+            "/me/todo/lists/list%2F1/tasks/task%2F1",
+        ),
+        (
+            "todo.remove_task",
+            {"task_list_id": "list/1", "task_id": "task/1"},
+            "DELETE",
+            "/me/todo/lists/list%2F1/tasks/task%2F1",
+        ),
+    ],
+)
+async def test_graph_adapter_maps_excel_and_todo_operations(operation, payload, method, path) -> None:
+    url = f"https://graph.microsoft.com/v1.0{path}"
+    route = respx.request(method, url).mock(
+        return_value=httpx.Response(200, json={"id": "graph-id", "value": [{"id": "value-id"}]})
+    )
+
+    result = await _execute(operation, payload | {"url": "https://evil.example", "Authorization": "Bearer nope"})
+
+    assert route.called
+    request = route.calls[0].request
+    assert str(request.url).split("?", 1)[0] == url
+    assert request.headers["Authorization"] == f"Bearer {_ACCESS_TOKEN}"
+    assert "evil.example" not in str(request.url)
+    assert "Bearer nope" not in request.content.decode(errors="ignore")
+    assert result
+
+
+@pytest.mark.asyncio
+@respx.mock
 async def test_graph_adapter_upload_uses_graph_created_upload_session() -> None:
     session_route = respx.post(
         "https://graph.microsoft.com/v1.0/drives/drive%2F1/items/folder%2F1:/report.txt:/createUploadSession"

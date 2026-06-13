@@ -30,7 +30,7 @@ def test_component_index_microsoft_bundle_includes_stage_4b_components() -> None
     entries = _load_component_index_entries()
     microsoft_components = set(entries["microsoft"])
 
-    assert {"MicrosoftOneDrive", "MicrosoftPlanner"} <= microsoft_components
+    assert {"MicrosoftExcel", "MicrosoftOneDrive", "MicrosoftPlanner", "MicrosoftToDo"} <= microsoft_components
 
 
 def test_unimplemented_application_folders_are_not_user_facing_components() -> None:
