@@ -438,6 +438,22 @@ def _teams_notify_user_request(payload: Mapping[str, Any]) -> _GraphRequest:
     )
 
 
+def _bookings_appointment_payload(payload: Mapping[str, Any]) -> dict[str, Any]:
+    body: dict[str, Any] = {}
+    for source, target in (("service_id", "serviceId"), ("start", "startDateTime"), ("end", "endDateTime")):
+        if payload.get(source) not in (None, ""):
+            body[target] = payload[source]
+    if payload.get("staff_member_ids") not in (None, ""):
+        body["staffMemberIds"] = payload["staff_member_ids"]
+    if isinstance(payload.get("customer"), Mapping):
+        body["customers"] = [dict(payload["customer"])]
+    return body
+
+
+def _bookings_cancel_payload(payload: Mapping[str, Any]) -> dict[str, Any]:
+    return {"cancellationMessage": str(payload.get("reason") or "Cancelled by Langflow.")}
+
+
 def _planner_tasks_list_request(payload: Mapping[str, Any]) -> _GraphRequest:
     if payload.get("bucket_id"):
         path = f"/planner/buckets/{_segment(payload.get('bucket_id'))}/tasks"
@@ -599,6 +615,38 @@ _GRAPH_OPERATIONS: Mapping[str, _GraphOperation] = {
     "planner.remove_task": _GraphOperation(
         lambda payload: _GraphRequest("DELETE", f"/planner/tasks/{_segment(payload.get('task_id'))}", body={}),
         lambda _data: {"removed": True},
+    ),
+    "bookings.list_businesses": _GraphOperation(
+        lambda payload: _GraphRequest("GET", "/solutions/bookingBusinesses", _optional_params(payload, "top")),
+        _collection_result("businesses"),
+    ),
+    "bookings.list_services": _GraphOperation(
+        lambda payload: _GraphRequest(
+            "GET", f"/solutions/bookingBusinesses/{_segment(payload.get('business_id'))}/services"
+        ),
+        _collection_result("services"),
+    ),
+    "bookings.list_staff": _GraphOperation(
+        lambda payload: _GraphRequest(
+            "GET", f"/solutions/bookingBusinesses/{_segment(payload.get('business_id'))}/staffMembers"
+        ),
+        _collection_result("staff"),
+    ),
+    "bookings.create_appointment": _GraphOperation(
+        lambda payload: _GraphRequest(
+            "POST",
+            f"/solutions/bookingBusinesses/{_segment(payload.get('business_id'))}/appointments",
+            body=_bookings_appointment_payload(payload),
+        ),
+        _object_result("appointment"),
+    ),
+    "bookings.cancel_appointment": _GraphOperation(
+        lambda payload: _GraphRequest(
+            "POST",
+            f"/solutions/bookingBusinesses/{_segment(payload.get('business_id'))}/appointments/{_segment(payload.get('appointment_id'))}/cancel",
+            body=_bookings_cancel_payload(payload),
+        ),
+        lambda _data: {"cancelled": True},
     ),
 }
 
