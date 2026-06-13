@@ -6,11 +6,27 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 import pytest
+from sqlmodel import select
 
 if TYPE_CHECKING:
+    from uuid import UUID
+
     from sqlmodel.ext.asyncio.session import AsyncSession
 
-from rbac.backend.constants import ROLE_ADMIN, ROLE_OWNER, ROLE_USER
+from rbac.backend.constants import (
+    ACTION_ASSIGN_TO_GROUP,
+    ACTION_DISTRIBUTE,
+    ACTION_MANAGE_MEMBERS,
+    ACTION_READ,
+    DEFAULT_PERMISSION_TEMPLATE,
+    OBJECT_GROUP,
+    OBJECT_WORKFLOW,
+    ROLE_ADMIN,
+    ROLE_OWNER,
+    ROLE_USER,
+)
+from rbac.backend.crud.permissions import set_permission_template
+from rbac.backend.models import UserGroup, UserGroupPermission
 from rbac.backend.services.authorization import (
     can_assign_workflow,
     can_create_group,
@@ -22,7 +38,40 @@ from rbac.backend.services.authorization import (
     can_update_permissions,
     can_view_group_page,
 )
+from rbac.backend.services.permissions import has_group_permission, require_group_permission
 from rbac.backend.tests.fixtures import add_membership, assign_flow, create_flow, create_group, create_user
+
+
+async def grant_default_permissions(rbac_session: AsyncSession, group: UserGroup, actor_id: UUID) -> None:
+    await set_permission_template(
+        rbac_session,
+        group_id=group.id,
+        template=DEFAULT_PERMISSION_TEMPLATE,
+        actor_user_id=actor_id,
+    )
+    await rbac_session.commit()
+
+
+async def set_group_permission_enabled(
+    rbac_session: AsyncSession,
+    group: UserGroup,
+    object_type: str,
+    action: str,
+    *,
+    is_enabled: bool,
+) -> None:
+    permission = (
+        await rbac_session.exec(
+            select(UserGroupPermission).where(
+                UserGroupPermission.group_id == group.id,
+                UserGroupPermission.object_type == object_type,
+                UserGroupPermission.action == action,
+            )
+        )
+    ).one()
+    permission.is_enabled = is_enabled
+    rbac_session.add(permission)
+    await rbac_session.commit()
 
 
 @pytest.mark.asyncio
@@ -60,6 +109,7 @@ async def test_authorization_service_role_matrix(
     target_admin = await create_user(rbac_session, "target-admin")
     target_user = await create_user(rbac_session, "target-user")
     group = await create_group(rbac_session, creator)
+    await grant_default_permissions(rbac_session, group, creator.id)
     await add_membership(rbac_session, group, creator, ROLE_OWNER)
     await add_membership(rbac_session, group, actor, role_name)
     await add_membership(rbac_session, group, target_owner, ROLE_OWNER)
@@ -87,6 +137,95 @@ async def test_authorization_service_role_matrix(
     assert await can_assign_workflow(rbac_session, actor, group.id, actor_flow.id) is can_share_own_workflow
     assert await can_distribute_workflow(rbac_session, actor, group.id, actor_flow.id) is can_share_own_workflow
     assert await can_read_group_workflow(rbac_session, actor, group.id, owner_flow.id) is can_read_others_workflow
+
+
+@pytest.mark.asyncio
+async def test_authorization_denies_disabled_permission_and_restores_when_enabled(rbac_session: AsyncSession) -> None:
+    creator = await create_user(rbac_session, "permission-toggle-creator")
+    owner = await create_user(rbac_session, "permission-toggle-owner")
+    target_user = await create_user(rbac_session, "permission-toggle-target")
+    group = await create_group(rbac_session, creator, name="permission-toggle-group")
+    await grant_default_permissions(rbac_session, group, creator.id)
+    await add_membership(rbac_session, group, owner, ROLE_OWNER)
+    await add_membership(rbac_session, group, target_user, ROLE_USER)
+    flow = await create_flow(rbac_session, owner)
+    await assign_flow(rbac_session, group, flow, owner)
+
+    await set_group_permission_enabled(rbac_session, group, OBJECT_GROUP, ACTION_READ, is_enabled=False)
+    assert await can_view_group_page(rbac_session, owner, group.id) is False
+    await set_group_permission_enabled(rbac_session, group, OBJECT_GROUP, ACTION_READ, is_enabled=True)
+    assert await can_view_group_page(rbac_session, owner, group.id) is True
+
+    await set_group_permission_enabled(rbac_session, group, OBJECT_GROUP, ACTION_MANAGE_MEMBERS, is_enabled=False)
+    assert (
+        await can_manage_member(rbac_session, owner, group.id, target_user_id=target_user.id, action="remove") is False
+    )
+    await set_group_permission_enabled(rbac_session, group, OBJECT_GROUP, ACTION_MANAGE_MEMBERS, is_enabled=True)
+    assert (
+        await can_manage_member(rbac_session, owner, group.id, target_user_id=target_user.id, action="remove") is True
+    )
+
+    await set_group_permission_enabled(rbac_session, group, OBJECT_WORKFLOW, ACTION_ASSIGN_TO_GROUP, is_enabled=False)
+    assert await can_assign_workflow(rbac_session, owner, group.id, flow.id) is False
+    await set_group_permission_enabled(rbac_session, group, OBJECT_WORKFLOW, ACTION_ASSIGN_TO_GROUP, is_enabled=True)
+    assert await can_assign_workflow(rbac_session, owner, group.id, flow.id) is True
+
+    await set_group_permission_enabled(rbac_session, group, OBJECT_WORKFLOW, ACTION_READ, is_enabled=False)
+    assert await can_read_group_workflow(rbac_session, owner, group.id, flow.id) is False
+    await set_group_permission_enabled(rbac_session, group, OBJECT_WORKFLOW, ACTION_READ, is_enabled=True)
+    assert await can_read_group_workflow(rbac_session, owner, group.id, flow.id) is True
+
+    await set_group_permission_enabled(rbac_session, group, OBJECT_WORKFLOW, ACTION_DISTRIBUTE, is_enabled=False)
+    assert await can_distribute_workflow(rbac_session, owner, group.id, flow.id) is False
+    await set_group_permission_enabled(rbac_session, group, OBJECT_WORKFLOW, ACTION_DISTRIBUTE, is_enabled=True)
+    assert await can_distribute_workflow(rbac_session, owner, group.id, flow.id) is True
+
+
+@pytest.mark.asyncio
+async def test_group_permission_helpers_normalize_and_require_enabled_permissions(rbac_session: AsyncSession) -> None:
+    creator = await create_user(rbac_session, "permission-helper-creator")
+    group = await create_group(rbac_session, creator, name="permission-helper-group")
+    await grant_default_permissions(rbac_session, group, creator.id)
+
+    assert await has_group_permission(rbac_session, group.id, " workflow ", " read ") is True
+    await require_group_permission(rbac_session, group.id, "group", "manageMembers")
+
+    await set_group_permission_enabled(rbac_session, group, OBJECT_GROUP, ACTION_MANAGE_MEMBERS, is_enabled=False)
+    assert await has_group_permission(rbac_session, group.id, OBJECT_GROUP, ACTION_MANAGE_MEMBERS) is False
+    with pytest.raises(PermissionError, match="Group:ManageMembers"):
+        await require_group_permission(rbac_session, group.id, OBJECT_GROUP, ACTION_MANAGE_MEMBERS)
+
+
+@pytest.mark.asyncio
+async def test_disabled_group_denies_non_superusers_without_honoring_permissions(rbac_session: AsyncSession) -> None:
+    creator = await create_user(rbac_session, "disabled-permission-creator")
+    owner = await create_user(rbac_session, "disabled-permission-owner")
+    target_user = await create_user(rbac_session, "disabled-permission-target")
+    superuser = await create_user(rbac_session, "disabled-permission-super", superuser=True)
+    group = await create_group(rbac_session, creator, enabled=False, name="disabled-permission-group")
+    await grant_default_permissions(rbac_session, group, creator.id)
+    await add_membership(rbac_session, group, owner, ROLE_OWNER)
+    await add_membership(rbac_session, group, target_user, ROLE_USER)
+    flow = await create_flow(rbac_session, owner)
+    await assign_flow(rbac_session, group, flow, owner)
+
+    assert await has_group_permission(rbac_session, group.id, OBJECT_GROUP, ACTION_READ) is False
+    assert await can_view_group_page(rbac_session, owner, group.id) is False
+    assert (
+        await can_manage_member(rbac_session, owner, group.id, target_user_id=target_user.id, action="remove") is False
+    )
+    assert await can_assign_workflow(rbac_session, owner, group.id, flow.id) is False
+    assert await can_read_group_workflow(rbac_session, owner, group.id, flow.id) is False
+    assert await can_distribute_workflow(rbac_session, owner, group.id, flow.id) is False
+
+    assert await can_view_group_page(rbac_session, superuser, group.id) is True
+    assert (
+        await can_manage_member(rbac_session, superuser, group.id, target_user_id=target_user.id, action="remove")
+        is True
+    )
+    assert await can_assign_workflow(rbac_session, superuser, group.id, flow.id) is True
+    assert await can_read_group_workflow(rbac_session, superuser, group.id, flow.id) is True
+    assert await can_distribute_workflow(rbac_session, superuser, group.id, flow.id) is True
 
 
 @pytest.mark.asyncio
@@ -130,6 +269,7 @@ async def test_owner_member_management_allows_admin_user_boundaries(rbac_session
     target_admin = await create_user(rbac_session, "owner-boundary-target-admin")
     target_user = await create_user(rbac_session, "owner-boundary-target-user")
     group = await create_group(rbac_session, creator, name="owner-member-boundaries")
+    await grant_default_permissions(rbac_session, group, creator.id)
     await add_membership(rbac_session, group, creator, ROLE_OWNER)
     await add_membership(rbac_session, group, owner, ROLE_OWNER)
     await add_membership(rbac_session, group, target_owner, ROLE_OWNER)
@@ -196,6 +336,7 @@ async def test_admin_member_management_stays_limited_to_users(rbac_session: Asyn
     target_admin = await create_user(rbac_session, "admin-boundary-target-admin")
     target_user = await create_user(rbac_session, "admin-boundary-target-user")
     group = await create_group(rbac_session, creator, name="admin-member-boundaries")
+    await grant_default_permissions(rbac_session, group, creator.id)
     await add_membership(rbac_session, group, creator, ROLE_OWNER)
     await add_membership(rbac_session, group, admin, ROLE_ADMIN)
     await add_membership(rbac_session, group, target_owner, ROLE_OWNER)
