@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 from typing import Any
 
+from lfx.components.microsoft._shared.component_connection import require_resolved_connection_id
 from lfx.components.microsoft.connector_client import MicrosoftConnectorClient, MockMicrosoftConnectorClient
 from lfx.custom import Component
 from lfx.inputs.inputs import ConnectionInput
@@ -79,7 +80,7 @@ class Dynamics365Operation(Component):
         client = self._build_client()
         response = await client.raw_invoke(
             operation=self.operation,
-            connection_id=self.connection_id or self.microsoft_connection_slot or "default",
+            connection_id=self._connection_id(),
             body=self._payload(),
             confirmation_id=self.confirmation_id or None,
             payload_hash=self.payload_hash or None,
@@ -109,12 +110,18 @@ class Dynamics365Operation(Component):
         }
         return {key: value for key, value in payload.items() if value not in (None, "", {})}
 
+    def _connection_id(self) -> str:
+        return require_resolved_connection_id(
+            {"connection_id": self.connection_id},
+            self.microsoft_connection_slot,
+        )
+
     def _build_client(self) -> MicrosoftConnectorClient | MockMicrosoftConnectorClient:
         client_type = MockMicrosoftConnectorClient if self.use_mock_connector else MicrosoftConnectorClient
         return client_type(
             connector_base_url=self.connector_base_url,
             connector_api_key=os.environ.get("LANGFLOW_MICROSOFT_CONNECTOR_KEY", "mock-connector-key"),
-            connection_id=self.connection_id or self.microsoft_connection_slot or "default",
+            connection_id=self._connection_id(),
             user_id=self.internal_user_id or "mock-user",
         )
 

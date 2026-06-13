@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 from typing import Any
 
+from lfx.components.microsoft._shared.component_connection import require_resolved_connection_id
 from lfx.components.microsoft.connector_client import MicrosoftConnectorClient, MockMicrosoftConnectorClient
 from lfx.custom import Component
 from lfx.io import DataInput, DictInput, DropdownInput, Output, StrInput
@@ -113,7 +114,7 @@ class OutlookCalendarComponent(Component):
     def _client(self) -> MicrosoftConnectorClient | MockMicrosoftConnectorClient:
         connection = _as_dict(getattr(self, "microsoft_connection", None))
         slot = str(getattr(self, "connection_slot", None) or _DEFAULT_SLOT)
-        connection_id = str(connection.get("connection_id") or connection.get("id") or slot)
+        connection_id = require_resolved_connection_id(connection, slot)
         base_url = str(
             connection.get("connector_base_url") or os.getenv("LANGFLOW_MICROSOFT_CONNECTOR_URL", "mock://connector")
         )

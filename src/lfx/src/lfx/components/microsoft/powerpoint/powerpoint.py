@@ -7,6 +7,7 @@ from typing import Any
 
 from lfx.components.microsoft._shared.errors import INVALID_INPUT, MicrosoftConnectorError
 from lfx.components.microsoft._shared.schemas import MicrosoftError, MicrosoftInvokeResponse
+from lfx.components.microsoft._shared.component_connection import require_resolved_connection_id
 from lfx.components.microsoft.connector_client import MicrosoftConnectorClient, MockMicrosoftConnectorClient
 from lfx.components.microsoft.connector_service.powerpoint.placeholders import (
     extract_placeholder_names,
@@ -235,7 +236,7 @@ class PowerPointComponent(Component):
     def _client(self) -> MicrosoftConnectorClient | MockMicrosoftConnectorClient:
         connection = _as_dict(getattr(self, "microsoft_connection", None))
         slot = str(getattr(self, "connection_slot", None) or _DEFAULT_SLOT)
-        connection_id = str(connection.get("connection_id") or connection.get("id") or slot)
+        connection_id = require_resolved_connection_id(connection, slot)
         base_url = os.getenv("LANGFLOW_MICROSOFT_CONNECTOR_URL", "mock://connector")
         user_id = str(connection.get("user_id") or os.getenv("LANGFLOW_MICROSOFT_USER_ID", "mock-user"))
         api_key = os.getenv("LANGFLOW_MICROSOFT_CONNECTOR_KEY", "mock-key")
