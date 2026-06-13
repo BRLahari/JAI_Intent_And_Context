@@ -4,6 +4,7 @@ import MicrosoftGraphConnectionComponent from ".";
 
 const mutateAuthorize = jest.fn();
 const mutateReconsent = jest.fn();
+const mutateDelete = jest.fn();
 let slotData: Record<string, unknown> = {
   ok: true,
   data: { connected: false },
@@ -16,8 +17,16 @@ let reconsentState: { isPending: boolean; isError: boolean } = {
   isPending: false,
   isError: false,
 };
+let deleteState: { isPending: boolean; isError: boolean } = {
+  isPending: false,
+  isError: false,
+};
 
 jest.mock("@/controllers/API/queries/microsoft", () => ({
+  useDeleteMicrosoftConnectionSlot: jest.fn(() => ({
+    ...deleteState,
+    mutate: mutateDelete,
+  })),
   useGetMicrosoftConnectionSlot: jest.fn(() => ({ data: slotData })),
   usePostMicrosoftAuthorize: jest.fn(() => ({
     ...authorizeState,
@@ -37,7 +46,7 @@ jest.mock("@/components/ui/button", () => ({
   }: React.ButtonHTMLAttributes<HTMLButtonElement> & {
     loading?: boolean;
     children: ReactNode;
-  }) => <button {...props}>{loading ? "Connecting..." : children}</button>,
+  }) => <button {...props}>{loading ? "Connecting" : children}</button>,
 }));
 
 const renderComponent = (handleOnNewValue = jest.fn()) =>
@@ -57,6 +66,7 @@ describe("MicrosoftGraphConnectionComponent", () => {
     slotData = { ok: true, data: { connected: false } };
     authorizeState = { isPending: false, isError: false };
     reconsentState = { isPending: false, isError: false };
+    deleteState = { isPending: false, isError: false };
     window.history.pushState({}, "", "/flow/flow-1?x=1#canvas");
   });
 
@@ -127,6 +137,42 @@ describe("MicrosoftGraphConnectionComponent", () => {
     expect(mutateReconsent).toHaveBeenCalledTimes(2);
   });
 
+  it("uses delete endpoint to disconnect", () => {
+    slotData = {
+      ok: true,
+      data: { connected: true, email: "user@example.com" },
+    };
+
+    renderComponent();
+    fireEvent.click(screen.getByRole("button", { name: "Disconnect" }));
+
+    expect(mutateDelete).toHaveBeenCalledWith(undefined);
+  });
+
+  it("shows Connecting and Connection failed states", () => {
+    authorizeState = { isPending: true, isError: false };
+    const { rerender } = renderComponent();
+
+    expect(
+      screen.getByRole("button", { name: "Connecting" }),
+    ).toBeInTheDocument();
+
+    authorizeState = { isPending: false, isError: true };
+    rerender(
+      <MicrosoftGraphConnectionComponent
+        value="default"
+        handleOnNewValue={jest.fn()}
+        id="microsoft_connection_slot"
+        editNode={true}
+        disabled={false}
+      />,
+    );
+
+    expect(
+      screen.getByRole("button", { name: "Connection failed" }),
+    ).toBeInTheDocument();
+  });
+
   it("does not render forbidden secrets and serializes only the safe slot", () => {
     const handleOnNewValue = jest.fn();
     slotData = {
@@ -147,11 +193,23 @@ describe("MicrosoftGraphConnectionComponent", () => {
       expect.objectContaining({ value: "default" }),
       { skipSnapshot: true },
     );
-    expect(JSON.stringify(handleOnNewValue.mock.calls.at(-1)?.[0])).toContain(
-      "microsoft_connection_slot",
+    expect(handleOnNewValue).toHaveBeenLastCalledWith(
+      { value: "default", connection: { connection_slot: "default" } },
+      { skipSnapshot: true },
     );
     expect(JSON.stringify(handleOnNewValue.mock.calls.at(-1)?.[0])).not.toMatch(
-      /access_token|refresh_token|connector_api_key|connection_id/,
+      /access_token|refresh_token|connector_api_key|connection_id|email|microsoft_connection_slot/,
     );
+  });
+
+  it("shows Not connected for shared-flow users without slot bindings", () => {
+    slotData = {
+      ok: true,
+      data: { connected: false, connection_slot: "default" },
+    };
+
+    renderComponent();
+
+    expect(screen.getByText("Not connected")).toBeInTheDocument();
   });
 });

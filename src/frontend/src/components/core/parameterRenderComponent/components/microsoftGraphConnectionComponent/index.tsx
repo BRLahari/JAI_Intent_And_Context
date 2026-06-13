@@ -2,6 +2,7 @@ import { memo, useEffect, useMemo } from "react";
 import { Button } from "@/components/ui/button";
 import {
   useGetMicrosoftConnectionSlot,
+  useDeleteMicrosoftConnectionSlot,
   usePostMicrosoftAuthorize,
   usePostMicrosoftReconsent,
   type MicrosoftAuthorizeResponse,
@@ -13,7 +14,6 @@ import {
   getMicrosoftAuthorizedApplications,
   getMicrosoftConnectionEmail,
   getMicrosoftFlowIdFromLocation,
-  sanitizeMicrosoftConnectionObject,
 } from "@/utils/microsoft/connection";
 import type { InputProps } from "../../types";
 
@@ -37,6 +37,10 @@ export const MicrosoftGraphConnectionComponent = ({
   const slotQuery = useGetMicrosoftConnectionSlot({ connectionSlot, flowId });
   const authorize = usePostMicrosoftAuthorize({ connectionSlot, flowId });
   const reconsent = usePostMicrosoftReconsent({ connectionSlot, flowId });
+  const disconnect = useDeleteMicrosoftConnectionSlot({
+    connectionSlot,
+    flowId,
+  });
 
   const status = slotQuery.data;
   const connected = status?.data?.connected === true;
@@ -47,30 +51,24 @@ export const MicrosoftGraphConnectionComponent = ({
     : DEFAULT_APPLICATIONS;
 
   useEffect(() => {
-    const sanitized = sanitizeMicrosoftConnectionObject({
-      microsoft_connection_slot: connectionSlot,
-      connection_slot: connectionSlot,
-      connected,
-      email,
-      authorized_applications: displayApplications.map(
-        getMicrosoftApplicationName,
-      ),
-    });
     handleOnNewValue(
-      { value: connectionSlot, connection: sanitized },
+      {
+        value: connectionSlot,
+        connection: { connection_slot: connectionSlot },
+      },
       { skipSnapshot: true },
     );
-  }, [
-    connectionSlot,
-    connected,
-    email,
-    displayApplications.join("|"),
-    handleOnNewValue,
-  ]);
+  }, [connectionSlot, handleOnNewValue]);
 
   const buttonLabel = useMemo(() => {
-    if (authorize.isPending || reconsent.isPending) return "Connecting...";
-    if (authorize.isError || reconsent.isError || status?.ok === false)
+    if (authorize.isPending || reconsent.isPending || disconnect.isPending)
+      return "Connecting";
+    if (
+      authorize.isError ||
+      reconsent.isError ||
+      disconnect.isError ||
+      status?.ok === false
+    )
       return "Connection failed";
     return connected ? "Refresh permissions" : "Connect Microsoft";
   }, [
@@ -78,6 +76,8 @@ export const MicrosoftGraphConnectionComponent = ({
     authorize.isError,
     reconsent.isPending,
     reconsent.isError,
+    disconnect.isPending,
+    disconnect.isError,
     status?.ok,
     connected,
   ]);
@@ -112,7 +112,9 @@ export const MicrosoftGraphConnectionComponent = ({
         <Button
           size="xs"
           variant="primary"
-          loading={authorize.isPending || reconsent.isPending}
+          loading={
+            authorize.isPending || reconsent.isPending || disconnect.isPending
+          }
           onClick={() => {
             if (connected)
               reconsent.mutate(payload, { onSuccess: followAuthorizationUrl });
@@ -123,15 +125,24 @@ export const MicrosoftGraphConnectionComponent = ({
           {buttonLabel}
         </Button>
         {connected && (
-          <Button
-            size="xs"
-            variant="outline"
-            onClick={() =>
-              reconsent.mutate(payload, { onSuccess: followAuthorizationUrl })
-            }
-          >
-            Reconnect Microsoft
-          </Button>
+          <>
+            <Button
+              size="xs"
+              variant="outline"
+              onClick={() =>
+                reconsent.mutate(payload, { onSuccess: followAuthorizationUrl })
+              }
+            >
+              Reconnect Microsoft
+            </Button>
+            <Button
+              size="xs"
+              variant="outline"
+              onClick={() => disconnect.mutate(undefined)}
+            >
+              Disconnect
+            </Button>
+          </>
         )}
       </div>
     </div>
