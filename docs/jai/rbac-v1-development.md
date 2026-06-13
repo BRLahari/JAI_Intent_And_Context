@@ -54,7 +54,7 @@ The dependency rejects:
 - API-key typed JWT bearer tokens.
 - Invalid bearer tokens.
 
-This prevents API keys from becoming a cross-user management authority. Browser/session credentials are required for RBAC administration and shared workflow access.
+This prevents API keys from becoming a cross-user management authority. Browser/session credentials are required for RBAC administration and shared workflow access. Treat the full RBAC route tree as session-only: API-key access is not supported for `/api/v1/groups`, `/api/v1/groups/capabilities`, group-page APIs, shared workflow reads, distribution, received-workflow markers, or RBAC audit routes.
 
 ## Authorization rules
 
@@ -66,14 +66,16 @@ RBAC V1 uses three system roles:
 
 Superusers retain global RBAC management capability. Disabled groups and inactive memberships do not grant access.
 
-### `/groups` visibility and role fields
+### `/groups` and `/groups/capabilities` management-page semantics
 
-`GET /api/v1/groups` is intentionally a management-page listing, not a list of every group a user belongs to:
+`GET /api/v1/groups` is intentionally a management-page listing for superusers and active group managers, not a list of every group a user belongs to:
 
-- Superusers can list all enabled groups. With `include_disabled=true`, superusers can also see disabled groups. Superuser response rows include the stable frontend role fields `current_user_role` and `current_user_role_name` only when the superuser also has an active membership in that group; otherwise both fields are `null`.
-- Non-superusers see only enabled groups where they have an active `OWNER` or `ADMIN` membership. Plain `USER` memberships are excluded from `/groups` so a user-only member does not get group-management page visibility.
-- Non-superusers never see disabled groups from `/groups`, even when they pass `include_disabled=true` and even when they still have an active `OWNER` or `ADMIN` membership. Disabled group detail, members, permissions, workflow, distribution, and audit page APIs are likewise hidden from non-superusers.
-- `GroupResponse` rows must keep the stable role fields `current_user_role` and `current_user_role_name` for the frontend guard. These fields are strings containing the active membership role name (`OWNER`, `ADMIN`, or `USER`) when applicable, not nested role objects.
+- Superusers can list all enabled groups. With `include_disabled=true`, superusers can also see disabled groups. Superuser response rows include the stable frontend role fields `current_user_role` and `membership_role` only when the superuser also has an active membership in that group; otherwise both fields are `null`.
+- Non-superusers see only enabled groups where they have an active `OWNER` or `ADMIN` membership and the group has enabled `Group:Read` permission. Plain `USER` memberships are excluded from `/groups` so a user-only member does not get group-management page visibility.
+- Non-superusers passing `include_disabled=true` receive `403 Forbidden`; they never see disabled groups from `/groups`, even when they still have an active `OWNER` or `ADMIN` membership. Disabled group detail, members, permissions, workflow, distribution, and audit page APIs are likewise hidden from non-superusers.
+- `GroupResponse` rows must keep the stable role fields `current_user_role` and `membership_role` for the frontend guard. These fields are strings containing the active membership role name (`OWNER`, `ADMIN`, or `USER`) when applicable, not nested role objects.
+
+`GET /api/v1/groups/capabilities` is the lightweight session-only guard endpoint for opening the group page. It returns the current session user's aggregate page capability without returning group rows: `can_access_group_page` is true for superusers or users with at least one active enabled-group `OWNER`/`ADMIN` membership; `is_superuser` mirrors superuser status; `managed_group_count` counts all groups for superusers and distinct manageable enabled groups for non-superusers; `roles` is `["SUPERUSER"]` for superusers or the sorted active manageable role names (`OWNER`/`ADMIN`) for non-superusers. Plain `USER` memberships return `can_access_group_page: false`, `managed_group_count: 0`, and an empty `roles` list.
 
 ### Permission-row enforcement
 
@@ -93,7 +95,7 @@ Shared workflow and group-page operations require enabled `UserGroupPermission` 
 
 Cross-user workflow reads must pass through RBAC workflow-read services and sanitizer logic before returning data. Owner reads through legacy owner-only routes are unchanged and keep full owner-visible data.
 
-Langflow template input objects are sanitized by replacing only the secret-bearing `value` field while preserving non-secret metadata such as `name`, `display_name`, `password`, `load_from_db`, `variables`, and `variable_reference`. A template input is treated as secret when its `password` field is `true`, when its `name` is a sensitive key such as `OPENAI_API_KEY`, or when the template key/name has a sensitive suffix such as `_token` or `_secret`. Plain template controls with `password: false` and non-sensitive names keep their `value` and keep the `password` flag unchanged. Cross-user reads mask secret values as `******`; distribution copies clear secret values to `null`.
+Langflow field/template input objects are sanitized by replacing only the secret-bearing `value` field while preserving non-secret metadata such as `name`, `display_name`, `password`, and `load_from_db`. A field object is treated as secret when its `password` field is `true`, when its `type` is `password`, when identifier metadata such as `name`, `field_name`, `key`, `id`, or `display_name` is a sensitive key such as `OPENAI_API_KEY`, or when that identifier has a sensitive suffix such as `_token` or `_secret`. Plain field controls with `password: false` and non-sensitive identifiers keep their `value` and keep the `password` flag unchanged. Cross-user reads mask secret values as `******` and preserve `variables` / `variable_reference` metadata for display. Distribution copies clear secret values to `null` and remove `variables` / `variable_reference` from secret field objects so copied workflows do not retain source-user variable bindings.
 
 Distribution copy always sanitizes secrets in the target copy. A request that attempts to disable sanitization must not bypass redaction. Distribution records preserve status for each target so partial failures are auditable without blocking successful recipients.
 
