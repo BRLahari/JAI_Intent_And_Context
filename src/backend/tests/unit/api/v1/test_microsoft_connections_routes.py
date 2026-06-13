@@ -9,7 +9,11 @@ import pytest
 import respx
 from httpx import AsyncClient
 from langflow.services.auth.microsoft_token_crypto import install_microsoft_refresh_token_crypto
-from langflow.services.database.models.microsoft_connector.model import MicrosoftConnection, MicrosoftTokenRecord
+from langflow.services.database.models.microsoft_connector.model import (
+    MicrosoftConnection,
+    MicrosoftConnectionSlot,
+    MicrosoftTokenRecord,
+)
 from langflow.services.deps import session_scope
 from lfx.components.microsoft._shared.schemas import ConnectionStatus
 from lfx.components.microsoft.connector_client.models import MicrosoftConnectionStatusResponse
@@ -59,6 +63,15 @@ async def _fetch_token_record(connection_id: str) -> MicrosoftTokenRecord | None
     async with session_scope() as session:
         statement = select(MicrosoftTokenRecord).where(MicrosoftTokenRecord.connection_id == connection_id)
         return (await session.exec(statement)).first()
+
+
+async def _fetch_slot_bindings(flow_id: str, connection_slot: str) -> list[MicrosoftConnectionSlot]:
+    async with session_scope() as session:
+        statement = select(MicrosoftConnectionSlot).where(
+            MicrosoftConnectionSlot.flow_id == flow_id,
+            MicrosoftConnectionSlot.connection_slot == connection_slot,
+        )
+        return list((await session.exec(statement)).all())
 
 
 async def _fetch_connection(connection_id: str) -> MicrosoftConnection | None:
@@ -550,7 +563,7 @@ async def test_connection_slot_is_scoped_by_flow_id_and_has_no_secret_strings(
         assert forbidden not in serialized
 
 
-async def test_reconsent_replaces_active_slot_binding_and_revokes_old_connection(
+async def test_reconsent_retains_existing_scopes_adds_requested_application_scopes_and_replaces_slot(
     client: AsyncClient,
     logged_in_headers: dict[str, str],
     monkeypatch: pytest.MonkeyPatch,
@@ -558,7 +571,7 @@ async def test_reconsent_replaces_active_slot_binding_and_revokes_old_connection
     monkeypatch.setenv("LANGFLOW_MICROSOFT_CONNECTOR_MODE", "mock")
     first = await client.post(
         "/api/v1/microsoft/connection-slots/default/authorize",
-        json={"flow_id": "reconsent-flow", "requested_scopes": ["User.Read"]},
+        json={"flow_id": "reconsent-flow", "requested_scopes": ["User.Read", "Mail.Read"]},
         headers=logged_in_headers,
     )
     assert first.status_code == 201
@@ -566,17 +579,42 @@ async def test_reconsent_replaces_active_slot_binding_and_revokes_old_connection
 
     second = await client.post(
         "/api/v1/microsoft/connection-slots/default/reconsent",
-        json={"flow_id": "reconsent-flow", "missing_scopes": ["Files.ReadWrite"], "applications": ["powerpoint"]},
+        json={"flow_id": "reconsent-flow", "missing_scopes": ["Files.ReadWrite.All"], "applications": ["powerpoint"]},
         headers=logged_in_headers,
     )
 
     assert second.status_code == 200
     payload = second.json()
     assert payload["connection_id"] != old_connection_id
+    assert "Mail.Read" in payload["granted_scopes"]
+    assert "Files.ReadWrite.All" in payload["granted_scopes"]
+    assert "offline_access" in payload["granted_scopes"]
+    assert "User.Read" in payload["granted_scopes"]
     assert "powerpoint" in payload["authorized_applications"]
+    _assert_no_token_fields(payload)
+
     old_connection = await _fetch_connection(old_connection_id)
     assert old_connection is not None
     assert old_connection.status == ConnectionStatus.REVOKED.value
+    assert old_connection.revoked_at is not None
+
+    slot_bindings = await _fetch_slot_bindings("reconsent-flow", "default")
+    old_slots = [slot for slot in slot_bindings if slot.connection_id == old_connection_id]
+    new_slots = [slot for slot in slot_bindings if slot.connection_id == payload["connection_id"]]
+    assert len(old_slots) == 1
+    assert old_slots[0].status == "superseded"
+    assert old_slots[0].superseded_at is not None
+    assert len(new_slots) == 1
+    assert new_slots[0].status == "active"
+
+    slot_response = await client.get(
+        "/api/v1/microsoft/connection-slots/default",
+        params={"flow_id": "reconsent-flow"},
+        headers=logged_in_headers,
+    )
+    assert slot_response.status_code == 200
+    assert slot_response.json()["connection_id"] == payload["connection_id"]
+    _assert_no_token_fields(slot_response.json())
 
 
 async def test_legacy_connections_route_remains_backwards_compatible(
