@@ -65,12 +65,12 @@ An operation spec defines:
 Use the actual constructor signature for both live client and mock client:
 
 ```python
-from lfx.components.microsoft.connector_client import MicrosoftConnectorClient
+from lfx.components.microsoft.connector_client import build_connector_client
 
-client = MicrosoftConnectorClient(
+client = build_connector_client(
     connector_base_url="http://localhost:7860/api/v1/microsoft",
-    connector_api_key="fake-server-side-connector-key",
-    connection_id="mconn_mock_outlook_read_001",
+    connection={"connection_id": "mconn_mock_outlook_read_001"},
+    connection_slot="default",
     user_id="user_mock_001",
     timeout_seconds=30.0,
     default_context={
@@ -167,17 +167,16 @@ test_<application>_<operation>_normalizes_response_envelope
 ```python
 import pytest
 
-from lfx.components.microsoft.connector_client import MockMicrosoftConnectorClient
+from lfx.components.microsoft.connector_client import build_connector_client
 
 
 @pytest.mark.asyncio
 async def test_outlook_search_emails_mock_client_returns_normalized_data():
-    client = MockMicrosoftConnectorClient(
-        connector_base_url="http://localhost:7860/api/v1/microsoft",
-        connector_api_key="fake-server-side-connector-key",
-        connection_id="mconn_mock_outlook_read_001",
+    client = build_connector_client(
+        connector_base_url="mock://connector",
+        connection={"connection_id": "mconn_mock_outlook_read_001"},
+        connection_slot="default",
         user_id="user_mock_001",
-        default_context={"tool": "outlook_mail_search", "mock": True},
     )
 
     response = await client.invoke(

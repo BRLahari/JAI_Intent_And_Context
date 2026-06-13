@@ -2,11 +2,10 @@
 
 from __future__ import annotations
 
-import os
 from typing import Any
 
-from lfx.components.microsoft._shared.component_connection import require_resolved_connection_id
-from lfx.components.microsoft.connector_client import MicrosoftConnectorClient, MockMicrosoftConnectorClient
+from lfx.components.microsoft._shared.sanitization import sanitize_secret_fields
+from lfx.components.microsoft.connector_client import build_connector_client
 from lfx.custom import Component
 from lfx.io import DataInput, DictInput, DropdownInput, Output, StrInput
 from lfx.schema import Data
@@ -22,15 +21,6 @@ _OPERATIONS = [
     "onedrive.remove_file",
     "onedrive.index_folder_for_rag",
 ]
-_SECRET_KEYS = {
-    "access_token",
-    "refresh_token",
-    "encrypted_refresh_token",
-    "client_secret",
-    "connector_api_key",
-    "oauth_code",
-    "authorization",
-}
 
 
 def _as_dict(value: Any) -> dict[str, Any]:
@@ -41,14 +31,6 @@ def _as_dict(value: Any) -> dict[str, Any]:
     if hasattr(value, "data") and isinstance(value.data, dict):
         return dict(value.data)
     return dict(value) if isinstance(value, dict) else {}
-
-
-def _sanitize(value: Any) -> Any:
-    if isinstance(value, dict):
-        return {key: _sanitize(inner) for key, inner in value.items() if key.lower() not in _SECRET_KEYS}
-    if isinstance(value, list):
-        return [_sanitize(item) for item in value]
-    return value
 
 
 class OneDriveComponent(Component):
@@ -99,22 +81,15 @@ class OneDriveComponent(Component):
         client = getattr(self, "_microsoft_client", None) or self._client()
         response = await client.raw_invoke(
             operation=self.operation,
-            params=_as_dict(self.params),
-            body=_as_dict(self.body),
-            confirmation=_as_dict(self.confirmation) or None,
+            params=sanitize_secret_fields(_as_dict(self.params)),
+            body=sanitize_secret_fields(_as_dict(self.body)),
+            confirmation=sanitize_secret_fields(_as_dict(self.confirmation)) or None,
         )
-        data = Data(data=_sanitize(response.model_dump(mode="json")))
+        data = Data(data=sanitize_secret_fields(response.model_dump(mode="json")))
         self.status = data
         return data
 
-    def _client(self) -> MicrosoftConnectorClient | MockMicrosoftConnectorClient:
+    def _client(self):
         connection = _as_dict(getattr(self, "microsoft_connection", None))
         slot = str(getattr(self, "connection_slot", None) or _DEFAULT_SLOT)
-        connection_id = require_resolved_connection_id(connection, slot)
-        base_url = str(
-            connection.get("connector_base_url") or os.getenv("LANGFLOW_MICROSOFT_CONNECTOR_URL", "mock://connector")
-        )
-        user_id = str(connection.get("user_id") or os.getenv("LANGFLOW_MICROSOFT_USER_ID", "mock-user"))
-        api_key = str(connection.get("connector_api_key") or os.getenv("LANGFLOW_MICROSOFT_CONNECTOR_KEY", "mock-key"))
-        client_cls = MockMicrosoftConnectorClient if base_url.startswith("mock://") else MicrosoftConnectorClient
-        return client_cls(base_url, api_key, connection_id, user_id)
+        return build_connector_client(connection=connection, connection_slot=slot)
