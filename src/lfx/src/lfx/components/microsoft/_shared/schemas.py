@@ -198,6 +198,21 @@ class MicrosoftConnectionCreateRequest(MicrosoftContractModel):
     metadata: dict[str, Any] = Field(default_factory=dict)
 
 
+class MicrosoftConnectionObjectResponse(MicrosoftContractModel):
+    """Sanitized flow-slot Microsoft connection object for canvas/runtime use."""
+
+    connection_slot: str
+    connection_id: str | None = None
+    tenant_id: str | None = None
+    status: ConnectionStatus | str
+    email: str | None = None
+    granted_scopes: list[str] = Field(default_factory=list)
+    authorized_applications: list[str] = Field(default_factory=list)
+    expires_at: datetime | None = None
+    authorization_url: str | None = None
+    error: MicrosoftError | None = None
+
+
 class MicrosoftConnectionStatusResponse(MicrosoftContractModel):
     """Current public state of a Microsoft connection without token material."""
 

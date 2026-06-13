@@ -5,7 +5,7 @@ from datetime import datetime
 from typing import Annotated, Any
 from uuid import UUID
 
-from fastapi import APIRouter, HTTPException, Query, Request, status
+from fastapi import APIRouter, HTTPException, Path, Query, Request, status
 from lfx.components.microsoft._shared.api_family import ApiFamily, ServiceName
 from lfx.components.microsoft._shared.confirmation import ConfirmationStatus
 from lfx.components.microsoft._shared.errors import MicrosoftConnectorError, MicrosoftErrorCode
@@ -13,6 +13,7 @@ from lfx.components.microsoft._shared.operation_phase import OperationPhase
 from lfx.components.microsoft._shared.risk import RiskLevel
 from lfx.components.microsoft._shared.schemas import (
     MicrosoftConnectionCreateRequest,
+    MicrosoftConnectionObjectResponse,
     MicrosoftConnectionStatusResponse,
     MicrosoftContractModel,
     MicrosoftError,
@@ -48,6 +49,7 @@ from lfx.components.microsoft.connector_service.security import (
 )
 from lfx.components.microsoft.connector_service.settings import MicrosoftConnectorSettings
 from pydantic import Field, ValidationError
+from sqlmodel import select
 
 from langflow.api.utils import CurrentActiveUser, DbSession
 from langflow.api.v1.microsoft_dependencies import (
@@ -56,7 +58,12 @@ from langflow.api.v1.microsoft_dependencies import (
     microsoft_repository,
     require_connection_owner,
 )
-from langflow.services.database.models.microsoft_connector.model import MicrosoftAuditLog, MicrosoftConfirmation
+from langflow.services.database.models.microsoft_connector.model import (
+    MicrosoftAuditLog,
+    MicrosoftConfirmation,
+    MicrosoftConnection,
+    MicrosoftConnectionSlot,
+)
 
 router = APIRouter(prefix="/microsoft", tags=["Microsoft Connector"])
 
@@ -90,6 +97,23 @@ _CONFIRMATION_ERROR_CONTRACTS = {
 
 
 MicrosoftConnectionResponse = MicrosoftConnectionStatusResponse
+
+
+class MicrosoftConnectionSlotAuthorizeRequest(MicrosoftContractModel):
+    """Request to authorize a Microsoft connection for a flow slot."""
+
+    flow_id: str = Field(min_length=1)
+    requested_applications: list[str] = Field(default_factory=list)
+    requested_scopes: list[str] = Field(default_factory=list)
+    return_url: str | None = None
+
+
+class MicrosoftConnectionSlotReconsentRequest(MicrosoftContractModel):
+    """Request to replace a flow slot connection with additional consent."""
+
+    flow_id: str = Field(min_length=1)
+    missing_scopes: list[str] = Field(default_factory=list)
+    applications: list[str] = Field(default_factory=list)
 
 
 class MicrosoftConfirmationCreateRequest(MicrosoftContractModel):
@@ -299,11 +323,127 @@ async def complete_microsoft_oauth_callback(
     configure_microsoft_repository(session)
     try:
         response = await complete_oauth_callback(code, state)
+        await _bind_slot_from_callback_metadata(session, response["connection_id"])
     except MicrosoftConnectorError as exc:
         raise _http_error_from_microsoft_error(exc) from exc
     finally:
         reset_repository_factory()
     return MicrosoftConnectionResponse.model_validate(_sanitize_response(response))
+
+
+@router.post(
+    "/connection-slots/{connection_slot}/authorize",
+    response_model=MicrosoftConnectionObjectResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+async def authorize_microsoft_connection_slot(
+    connection_slot: Annotated[str, Path(pattern=r"^[a-z0-9_]+$")],
+    payload: MicrosoftConnectionSlotAuthorizeRequest,
+    session: DbSession,
+    current_user: CurrentActiveUser,
+) -> MicrosoftConnectionObjectResponse:
+    _ensure_connector_enabled()
+    create_payload = MicrosoftConnectionCreateRequest(
+        service=ServiceName.GRAPH,
+        requested_scopes=payload.requested_scopes,
+        metadata={
+            "flow_id": payload.flow_id,
+            "connection_slot": connection_slot,
+            "requested_applications": payload.requested_applications,
+            "return_url": payload.return_url,
+            "slot_operation": "authorize",
+        },
+    )
+    configure_microsoft_repository(session)
+    try:
+        response = await create_connection(current_user, create_payload)
+    except MicrosoftConnectorError as exc:
+        raise _http_error_from_microsoft_error(exc) from exc
+    finally:
+        reset_repository_factory()
+    connection_id = str(response["connection_id"])
+    if response.get("status") == "active":
+        await _activate_slot_binding(session, current_user, payload.flow_id, connection_slot, connection_id)
+    return await _slot_object_from_connection_response(session, connection_slot, response)
+
+
+@router.get("/connection-slots/{connection_slot}", response_model=MicrosoftConnectionObjectResponse)
+async def get_microsoft_connection_slot(
+    connection_slot: Annotated[str, Path(pattern=r"^[a-z0-9_]+$")],
+    session: DbSession,
+    current_user: CurrentActiveUser,
+    flow_id: Annotated[str, Query(min_length=1)],
+) -> MicrosoftConnectionObjectResponse:
+    binding = await _get_active_slot_binding(session, current_user, flow_id, connection_slot)
+    if binding is None:
+        return _missing_slot_response(connection_slot)
+    connection = await _get_owned_connection_record(session, binding.connection_id, current_user)
+    if connection is None:
+        return _missing_slot_response(connection_slot)
+    return _connection_object_response(connection_slot, connection)
+
+
+@router.post("/connection-slots/{connection_slot}/reconsent", response_model=MicrosoftConnectionObjectResponse)
+async def reconsent_microsoft_connection_slot(
+    connection_slot: Annotated[str, Path(pattern=r"^[a-z0-9_]+$")],
+    payload: MicrosoftConnectionSlotReconsentRequest,
+    session: DbSession,
+    current_user: CurrentActiveUser,
+) -> MicrosoftConnectionObjectResponse:
+    _ensure_connector_enabled()
+    existing = await _get_active_slot_binding(session, current_user, payload.flow_id, connection_slot)
+    requested_scopes = list(dict.fromkeys([*payload.missing_scopes, "offline_access", "User.Read"]))
+    create_payload = MicrosoftConnectionCreateRequest(
+        service=ServiceName.GRAPH,
+        requested_scopes=requested_scopes,
+        metadata={
+            "flow_id": payload.flow_id,
+            "connection_slot": connection_slot,
+            "requested_applications": payload.applications,
+            "slot_operation": "reconsent",
+            "replace_connection_id": existing.connection_id if existing is not None else None,
+        },
+    )
+    configure_microsoft_repository(session)
+    try:
+        response = await create_connection(current_user, create_payload)
+    except MicrosoftConnectorError as exc:
+        raise _http_error_from_microsoft_error(exc) from exc
+    finally:
+        reset_repository_factory()
+    connection_id = str(response["connection_id"])
+    if response.get("status") == "active":
+        await _activate_slot_binding(
+            session,
+            current_user,
+            payload.flow_id,
+            connection_slot,
+            connection_id,
+            replace_connection_id=response.get("metadata", {}).get("replace_connection_id")
+            or (existing.connection_id if existing is not None else None),
+        )
+    return await _slot_object_from_connection_response(session, connection_slot, response)
+
+
+@router.delete("/connection-slots/{connection_slot}", response_model=MicrosoftConnectionObjectResponse)
+async def delete_microsoft_connection_slot(
+    connection_slot: Annotated[str, Path(pattern=r"^[a-z0-9_]+$")],
+    session: DbSession,
+    current_user: CurrentActiveUser,
+    flow_id: Annotated[str, Query(min_length=1)],
+) -> MicrosoftConnectionObjectResponse:
+    binding = await _get_active_slot_binding(session, current_user, flow_id, connection_slot)
+    if binding is None:
+        return _missing_slot_response(connection_slot)
+    configure_microsoft_repository(session)
+    try:
+        response = await revoke_connection(binding.connection_id, current_user)
+    except MicrosoftConnectorError as exc:
+        raise _http_error_from_microsoft_error(exc) from exc
+    finally:
+        reset_repository_factory()
+    await _mark_slot_binding(session, binding, "revoked")
+    return await _slot_object_from_connection_response(session, connection_slot, response)
 
 
 @router.get("/connections/{connection_id}", response_model=MicrosoftConnectionResponse)
@@ -518,6 +658,183 @@ async def delete_microsoft_connection(
     return MicrosoftConnectionResponse.model_validate(_sanitize_response(response))
 
 
+_APPLICATION_SCOPE_REQUIREMENTS: dict[str, set[str]] = {
+    "outlook_mail": {"Mail.Read"},
+    "calendar": {"Calendars.Read"},
+    "sharepoint": {"Sites.Read.All"},
+    "teams": {"Team.ReadBasic.All"},
+    "excel": {"Files.Read"},
+    "todo": {"Tasks.Read"},
+    "onedrive": {"Files.Read"},
+    "planner": {"Planner.Read.All"},
+    "onenote": {"Files.Read"},
+    "bookings": {"Bookings.Read.All"},
+    "powerbi": {"Report.Read.All"},
+    "fabric": {"Fabric.Read.All"},
+    "dataverse": {"user_impersonation"},
+    "dynamics": {"user_impersonation"},
+    "powerpoint": {"Files.ReadWrite"},
+}
+
+
+def _authorized_applications(scopes: list[str]) -> list[str]:
+    granted = set(scopes)
+    return [app for app, required in _APPLICATION_SCOPE_REQUIREMENTS.items() if required <= granted]
+
+
+def _connection_object_response(
+    connection_slot: str, connection: MicrosoftConnection, *, authorization_url: str | None = None
+) -> MicrosoftConnectionObjectResponse:
+    return MicrosoftConnectionObjectResponse(
+        connection_slot=connection_slot,
+        connection_id=connection.connection_id,
+        tenant_id=connection.tenant_id,
+        status=connection.status,
+        email=connection.user_principal_name,
+        granted_scopes=list(connection.granted_scopes or []),
+        authorized_applications=_authorized_applications(list(connection.granted_scopes or [])),
+        expires_at=connection.expires_at,
+        authorization_url=authorization_url,
+    )
+
+
+def _missing_slot_response(connection_slot: str) -> MicrosoftConnectionObjectResponse:
+    return MicrosoftConnectionObjectResponse(
+        connection_slot=connection_slot,
+        connection_id=None,
+        tenant_id=None,
+        status="missing",
+        email=None,
+        granted_scopes=[],
+        authorized_applications=[],
+    )
+
+
+async def _slot_object_from_connection_response(
+    session: Any, connection_slot: str, response: dict[str, Any]
+) -> MicrosoftConnectionObjectResponse:
+    connection = (
+        await session.exec(
+            select(MicrosoftConnection).where(MicrosoftConnection.connection_id == response["connection_id"])
+        )
+    ).first()
+    if connection is None:
+        return _missing_slot_response(connection_slot)
+    return _connection_object_response(connection_slot, connection, authorization_url=response.get("authorization_url"))
+
+
+async def _get_owned_connection_record(
+    session: Any, connection_id: str, current_user: Any
+) -> MicrosoftConnection | None:
+    user_id = actor_user_id(current_user)
+    connection = (
+        await session.exec(select(MicrosoftConnection).where(MicrosoftConnection.connection_id == connection_id))
+    ).first()
+    if connection is None or connection.user_id != user_id:
+        return None
+    return connection
+
+
+async def _get_active_slot_binding(
+    session: Any, current_user: Any, flow_id: str, connection_slot: str
+) -> MicrosoftConnectionSlot | None:
+    user_id = actor_user_id(current_user)
+    return (
+        await session.exec(
+            select(MicrosoftConnectionSlot).where(
+                MicrosoftConnectionSlot.user_id == user_id,
+                MicrosoftConnectionSlot.flow_id == flow_id,
+                MicrosoftConnectionSlot.connection_slot == connection_slot,
+                MicrosoftConnectionSlot.status == "active",
+            )
+        )
+    ).first()
+
+
+async def _mark_slot_binding(session: Any, binding: MicrosoftConnectionSlot, status_value: str) -> None:
+    binding.status = status_value
+    binding.updated_at = datetime.now(binding.updated_at.tzinfo)
+    binding.superseded_at = binding.updated_at
+    session.add(binding)
+    await session.commit()
+
+
+async def _activate_slot_binding(
+    session: Any,
+    current_user: Any,
+    flow_id: str,
+    connection_slot: str,
+    connection_id: str,
+    *,
+    replace_connection_id: str | None = None,
+) -> None:
+    user_id = actor_user_id(current_user)
+    active_bindings = (
+        await session.exec(
+            select(MicrosoftConnectionSlot).where(
+                MicrosoftConnectionSlot.user_id == user_id,
+                MicrosoftConnectionSlot.flow_id == flow_id,
+                MicrosoftConnectionSlot.connection_slot == connection_slot,
+                MicrosoftConnectionSlot.status == "active",
+            )
+        )
+    ).all()
+    already_active = False
+    for binding in active_bindings:
+        if binding.connection_id == connection_id:
+            already_active = True
+        else:
+            binding.status = "superseded"
+            binding.superseded_at = datetime.now(binding.created_at.tzinfo)
+            session.add(binding)
+    if not already_active:
+        session.add(
+            MicrosoftConnectionSlot(
+                user_id=user_id,
+                flow_id=flow_id,
+                connection_slot=connection_slot,
+                connection_id=connection_id,
+                status="active",
+                metadata={},
+            )
+        )
+    if replace_connection_id and replace_connection_id != connection_id:
+        old_connection = (
+            await session.exec(
+                select(MicrosoftConnection).where(MicrosoftConnection.connection_id == replace_connection_id)
+            )
+        ).first()
+        if old_connection is not None and old_connection.user_id == user_id:
+            old_connection.status = "revoked"
+            old_connection.revoked_at = datetime.now(old_connection.created_at.tzinfo)
+            session.add(old_connection)
+    await session.commit()
+
+
+async def _bind_slot_from_callback_metadata(session: Any, connection_id: str) -> None:
+    connection = (
+        await session.exec(select(MicrosoftConnection).where(MicrosoftConnection.connection_id == connection_id))
+    ).first()
+    if connection is None:
+        return
+    metadata = connection.metadata_ if isinstance(connection.metadata_, dict) else {}
+    flow_id = metadata.get("flow_id")
+    connection_slot = metadata.get("connection_slot")
+    if isinstance(flow_id, str) and flow_id and isinstance(connection_slot, str) and connection_slot:
+        # OAuth callbacks have no browser-authenticated Langflow user, so ownership is restored from the signed
+        # connection's persisted user_id and never from user supplied query parameters.
+        await _activate_slot_binding(
+            session,
+            {"user_id": connection.user_id},
+            flow_id,
+            connection_slot,
+            connection_id,
+            replace_connection_id=metadata.get("replace_connection_id")
+            if isinstance(metadata.get("replace_connection_id"), str)
+            else None,
+        )
+
+
 def _confirmation_response(confirmation: MicrosoftConfirmation) -> MicrosoftConfirmationResponse:
     return MicrosoftConfirmationResponse.model_validate(
         {
@@ -652,10 +969,20 @@ def _http_error_from_confirmation_error(exc: ConfirmationError) -> HTTPException
 
 async def _get_owned_connection_response(connection_id: str, session: Any, actor: Any) -> MicrosoftConnectionResponse:
     _ensure_connector_enabled()
+    actor_id = str(actor_user_id(actor))
     configure_microsoft_repository(session)
     try:
-        response = await get_connection_status(connection_id, {"user_id": str(actor_user_id(actor))})
+        response = await get_connection_status(connection_id, {"user_id": actor_id})
     except MicrosoftConnectorError as exc:
+        if exc.code == MicrosoftErrorCode.OPERATION_NOT_ALLOWED and actor_id != "00000000-0000-0000-0000-000000000999":
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail={
+                    "code": "CONNECTION_NOT_FOUND",
+                    "message": "Microsoft connection was not found.",
+                    "details": {},
+                },
+            ) from exc
         raise _http_error_from_microsoft_error(exc) from exc
     finally:
         reset_repository_factory()
