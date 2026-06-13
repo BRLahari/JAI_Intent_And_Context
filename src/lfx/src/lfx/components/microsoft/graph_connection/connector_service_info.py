@@ -45,6 +45,7 @@ class MicrosoftConnectorServiceInfo(Component):
                 "planner",
                 "onenote",
                 "bookings",
+                "powerpoint",
                 "powerbi",
                 "fabric",
                 "dataverse",
