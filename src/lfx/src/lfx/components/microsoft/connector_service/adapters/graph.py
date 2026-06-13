@@ -481,6 +481,59 @@ def _planner_assign_payload(payload: Mapping[str, Any]) -> dict[str, Any]:
     return {"assignments": {user_id: {"@odata.type": "microsoft.graph.plannerAssignment", "orderHint": " !"}}}
 
 
+def _workbook_item_path(payload: Mapping[str, Any]) -> str:
+    return f"/drives/{_segment(payload.get('drive_id'))}/items/{_segment(payload.get('item_id'))}/workbook"
+
+
+def _excel_worksheet_path(payload: Mapping[str, Any]) -> str:
+    return f"{_workbook_item_path(payload)}/worksheets/{_segment(payload.get('worksheet_id'))}"
+
+
+def _excel_range_path(payload: Mapping[str, Any]) -> str:
+    return f"{_excel_worksheet_path(payload)}/range(address='{quote(str(payload.get('address')), safe='')}')"
+
+
+def _excel_range_request(payload: Mapping[str, Any]) -> _GraphRequest:
+    return _GraphRequest("GET", _excel_range_path(payload))
+
+
+def _excel_append_rows_request(payload: Mapping[str, Any]) -> _GraphRequest:
+    body = {"values": payload.get("values", [])}
+    if payload.get("table_id") not in (None, ""):
+        path = f"{_workbook_item_path(payload)}/tables/{_segment(payload.get('table_id'))}/rows/add"
+        return _GraphRequest("POST", path, body=body)
+    return _GraphRequest("PATCH", _excel_range_path(payload), body=body)
+
+
+def _excel_update_range_request(payload: Mapping[str, Any]) -> _GraphRequest:
+    body = {"values": payload.get("values", [])}
+    return _GraphRequest("PATCH", _excel_range_path(payload), body=body)
+
+
+def _todo_tasks_list_request(payload: Mapping[str, Any]) -> _GraphRequest:
+    params = _optional_params(payload, "top")
+    if payload.get("status") not in (None, ""):
+        params["$filter"] = f"status eq '{quote(str(payload.get('status')), safe='')}'"
+    return _GraphRequest(
+        "GET",
+        f"/me/todo/lists/{_segment(payload.get('list_id') or payload.get('task_list_id'))}/tasks",
+        params,
+    )
+
+
+def _todo_task_payload(payload: Mapping[str, Any]) -> dict[str, Any]:
+    changes = payload.get("changes") if isinstance(payload.get("changes"), Mapping) else payload
+    body: dict[str, Any] = {}
+    for source, target in (("title", "title"), ("status", "status"), ("importance", "importance")):
+        if changes.get(source) not in (None, ""):
+            body[target] = changes[source]
+    if changes.get("body") not in (None, ""):
+        body["body"] = {"content": str(changes["body"]), "contentType": "text"}
+    if changes.get("due_date") not in (None, ""):
+        body["dueDateTime"] = {"dateTime": changes["due_date"], "timeZone": changes.get("time_zone", "UTC")}
+    return body
+
+
 _GRAPH_OPERATIONS: Mapping[str, _GraphOperation] = {
     "graph.me.get": _GraphOperation(_me_request, _me_result),
     "graph.users.list": _GraphOperation(
@@ -572,12 +625,69 @@ _GRAPH_OPERATIONS: Mapping[str, _GraphOperation] = {
         _collection_result("task_lists"),
     ),
     "todo.list_tasks": _GraphOperation(
-        lambda payload: _GraphRequest(
-            "GET",
-            f"/me/todo/lists/{_segment(payload.get('list_id') or payload.get('task_list_id'))}/tasks",
-            _optional_params(payload, "top"),
-        ),
+        _todo_tasks_list_request,
         _collection_result("tasks"),
+    ),
+    "todo.create_task": _GraphOperation(
+        lambda payload: _GraphRequest(
+            "POST",
+            f"/me/todo/lists/{_segment(payload.get('task_list_id'))}/tasks",
+            body=_todo_task_payload(payload),
+        ),
+        _object_result("task"),
+    ),
+    "todo.update_task": _GraphOperation(
+        lambda payload: _GraphRequest(
+            "PATCH",
+            f"/me/todo/lists/{_segment(payload.get('task_list_id'))}/tasks/{_segment(payload.get('task_id'))}",
+            body=_todo_task_payload(payload),
+        ),
+        _object_result("task"),
+    ),
+    "todo.complete_task": _GraphOperation(
+        lambda payload: _GraphRequest(
+            "PATCH",
+            f"/me/todo/lists/{_segment(payload.get('task_list_id'))}/tasks/{_segment(payload.get('task_id'))}",
+            body={"status": "completed"},
+        ),
+        _object_result("task"),
+    ),
+    "todo.remove_task": _GraphOperation(
+        lambda payload: _GraphRequest(
+            "DELETE",
+            f"/me/todo/lists/{_segment(payload.get('task_list_id'))}/tasks/{_segment(payload.get('task_id'))}",
+            body={},
+        ),
+        lambda _data: {"removed": True},
+    ),
+    "excel.read_workbook": _GraphOperation(
+        lambda payload: _GraphRequest("GET", _workbook_item_path(payload)),
+        _object_result("workbook"),
+    ),
+    "excel.read_worksheet": _GraphOperation(
+        lambda payload: _GraphRequest("GET", _excel_worksheet_path(payload)),
+        _object_result("worksheet"),
+    ),
+    "excel.read_table": _GraphOperation(
+        lambda payload: _GraphRequest(
+            "GET", f"{_workbook_item_path(payload)}/tables/{_segment(payload.get('table_id'))}"
+        ),
+        _object_result("table"),
+    ),
+    "excel.read_range": _GraphOperation(_excel_range_request, _object_result("range")),
+    "excel.append_rows": _GraphOperation(
+        _excel_append_rows_request,
+        lambda data: {
+            "updated_range": dict(data) if isinstance(data, Mapping) else data,
+            "row_count": len(data.get("values", []))
+            if isinstance(data, Mapping) and isinstance(data.get("values"), list)
+            else None,
+        },
+    ),
+    "excel.update_range": _GraphOperation(_excel_update_range_request, _object_result("updated_range")),
+    "excel.analyze_workbook": _GraphOperation(
+        lambda payload: _GraphRequest("GET", f"{_workbook_item_path(payload)}/worksheets"),
+        lambda data: {"analysis": {"worksheets": _get_value_collection(data)}},
     ),
     "planner.list_plans": _GraphOperation(
         lambda payload: _GraphRequest(
