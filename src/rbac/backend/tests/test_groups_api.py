@@ -256,10 +256,18 @@ async def test_session_only_rejects_api_key_header_and_query_with_cookie_auth(
 
     header_response = await rbac_api_client.get("/groups", cookies=cookies, headers={"x-api-key": "api-key-value"})
     query_response = await rbac_api_client.get("/groups", cookies=cookies, params={"x-api-key": "api-key-value"})
+    capabilities_header_response = await rbac_api_client.get(
+        "/groups/capabilities", cookies=cookies, headers={"x-api-key": "api-key-value"}
+    )
+    capabilities_query_response = await rbac_api_client.get(
+        "/groups/capabilities", cookies=cookies, params={"x-api-key": "api-key-value"}
+    )
     session_response = await rbac_api_client.get("/groups", cookies=cookies)
 
     await assert_status(header_response, 403)
     await assert_status(query_response, 403)
+    await assert_status(capabilities_header_response, 403)
+    await assert_status(capabilities_query_response, 403)
     await assert_status(session_response, 200)
     assert len(session_response.json()) == 1
 
@@ -529,6 +537,7 @@ async def test_group_page_capabilities_owner_and_admin_can_access(
     member = await create_user(rbac_session, f"capability-{membership_role.lower()}-member")
     group = await create_group(rbac_session, creator, name=f"capability-{membership_role.lower()}-group")
     await add_membership(rbac_session, group, member, membership_role)
+    await set_group_read_permission(rbac_session, entity_id(group), creator, enabled=True)
 
     response = await rbac_api_client.get("/groups/capabilities", headers=auth_headers(member))
 
@@ -538,6 +547,29 @@ async def test_group_page_capabilities_owner_and_admin_can_access(
         "is_superuser": False,
         "managed_group_count": 1,
         "roles": [membership_role],
+    }
+
+
+@pytest.mark.parametrize("membership_role", [ROLE_OWNER, ROLE_ADMIN])
+async def test_group_page_capabilities_owner_and_admin_with_disabled_group_read_are_denied(
+    rbac_api_client: AsyncClient,
+    rbac_session: AsyncSession,
+    membership_role: str,
+) -> None:
+    creator = await create_user(rbac_session, f"capability-disabled-read-{membership_role.lower()}-creator")
+    member = await create_user(rbac_session, f"capability-disabled-read-{membership_role.lower()}-member")
+    group = await create_group(rbac_session, creator, name=f"capability-disabled-read-{membership_role.lower()}-group")
+    await add_membership(rbac_session, group, member, membership_role)
+    await set_group_read_permission(rbac_session, entity_id(group), creator, enabled=False)
+
+    response = await rbac_api_client.get("/groups/capabilities", headers=auth_headers(member))
+
+    await assert_status(response, 200)
+    assert response.json() == {
+        "can_access_group_page": False,
+        "is_superuser": False,
+        "managed_group_count": 0,
+        "roles": [],
     }
 
 

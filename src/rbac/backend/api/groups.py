@@ -268,12 +268,16 @@ async def get_group_page_capabilities(
         select(UserGroupMembership.group_id, Role.name)
         .join(UserGroup, UserGroupMembership.group_id == UserGroup.id)
         .join(Role, UserGroupMembership.role_id == Role.id)
+        .join(UserGroupPermission, UserGroupPermission.group_id == UserGroup.id)
         .where(
             UserGroupMembership.user_id == current_user.id,
             UserGroupMembership.is_active.is_(True),
-            UserGroup.is_enabled.is_(True),
-            Role.is_active.is_(True),
             col(Role.name).in_({ROLE_OWNER, ROLE_ADMIN}),
+            Role.is_active.is_(True),
+            UserGroup.is_enabled.is_(True),
+            UserGroupPermission.object_type == OBJECT_GROUP,
+            UserGroupPermission.action == ACTION_READ,
+            UserGroupPermission.is_enabled.is_(True),
         )
     )
     rows = (await session.exec(statement)).all()
