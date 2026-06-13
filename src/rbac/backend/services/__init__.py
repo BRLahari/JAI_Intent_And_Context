@@ -34,6 +34,7 @@ from rbac.backend.services.authorization import (
     can_update_permissions,
     can_view_group_page,
     get_active_membership,
+    has_enabled_group_permission,
     has_group_role,
     is_superuser,
 )
@@ -106,6 +107,7 @@ __all__ = [
     "get_active_assignment",
     "get_active_membership",
     "get_group_detail",
+    "has_enabled_group_permission",
     "has_group_role",
     "is_fail_closed_audit_action",
     "is_read_only_audit_action",

@@ -400,6 +400,10 @@ async def test_group_workflow_read_endpoints_enforce_resource_permissions(
         async with _workflow_read_client(rbac_session, actor) as client:
             response = await client.get(endpoint_path)
             assert response.status_code == status.HTTP_403_FORBIDDEN, response.text
+            unrelated_path = f"/groups/{group.id}/workflows/{flow.id}/project"
+            if endpoint_suffix != "/project" and action != ACTION_READ:
+                unrelated_response = await client.get(unrelated_path)
+                assert unrelated_response.status_code == status.HTTP_200_OK, unrelated_response.text
 
     await rbac_session.refresh(superuser)
     async with _workflow_read_client(rbac_session, superuser) as client:
