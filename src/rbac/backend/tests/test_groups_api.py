@@ -333,6 +333,86 @@ async def test_group_crud_superuser_and_manager_visibility(
     await assert_status(delete_response, 204)
 
 
+async def test_list_groups_excludes_plain_user_memberships(
+    rbac_api_client: AsyncClient,
+    rbac_session: AsyncSession,
+) -> None:
+    owner = await create_user(rbac_session, "list-owner")
+    user = await create_user(rbac_session, "list-user")
+    group = await create_group(rbac_session, owner, name="plain-user-list-hidden")
+    await add_membership(rbac_session, group, user, ROLE_USER)
+
+    response = await rbac_api_client.get("/groups", headers=auth_headers(user))
+
+    await assert_status(response, 200)
+    assert response.json() == []
+
+
+async def test_list_groups_returns_owner_memberships(
+    rbac_api_client: AsyncClient,
+    rbac_session: AsyncSession,
+) -> None:
+    owner = await create_user(rbac_session, "list-owner")
+    group = await create_group(rbac_session, owner, name="owner-list-visible")
+    await add_membership(rbac_session, group, owner, ROLE_OWNER)
+
+    response = await rbac_api_client.get("/groups", headers=auth_headers(owner))
+
+    await assert_status(response, 200)
+    assert [item["id"] for item in response.json()] == [str(entity_id(group))]
+
+
+async def test_list_groups_returns_admin_memberships(
+    rbac_api_client: AsyncClient,
+    rbac_session: AsyncSession,
+) -> None:
+    owner = await create_user(rbac_session, "list-owner")
+    admin = await create_user(rbac_session, "list-admin")
+    group = await create_group(rbac_session, owner, name="admin-list-visible")
+    await add_membership(rbac_session, group, admin, ROLE_ADMIN)
+
+    response = await rbac_api_client.get("/groups", headers=auth_headers(admin))
+
+    await assert_status(response, 200)
+    assert [item["id"] for item in response.json()] == [str(entity_id(group))]
+
+
+async def test_list_groups_non_superuser_include_disabled_does_not_return_disabled_groups(
+    rbac_api_client: AsyncClient,
+    rbac_session: AsyncSession,
+) -> None:
+    owner = await create_user(rbac_session, "list-owner")
+    disabled_group = await create_group(rbac_session, owner, enabled=False, name="owner-disabled-hidden")
+    await add_membership(rbac_session, disabled_group, owner, ROLE_OWNER)
+
+    response = await rbac_api_client.get(
+        "/groups",
+        headers=auth_headers(owner),
+        params={"include_disabled": "true"},
+    )
+
+    await assert_status(response, 200)
+    assert response.json() == []
+
+
+async def test_list_groups_superuser_include_disabled_returns_disabled_groups(
+    rbac_api_client: AsyncClient,
+    rbac_session: AsyncSession,
+) -> None:
+    superuser = await create_user(rbac_session, "list-super", superuser=True)
+    owner = await create_user(rbac_session, "list-owner")
+    disabled_group = await create_group(rbac_session, owner, enabled=False, name="super-disabled-visible")
+
+    response = await rbac_api_client.get(
+        "/groups",
+        headers=auth_headers(superuser),
+        params={"include_disabled": "true"},
+    )
+
+    await assert_status(response, 200)
+    assert [item["id"] for item in response.json()] == [str(entity_id(disabled_group))]
+
+
 async def test_role_user_member_cannot_access_group_page_apis(
     rbac_api_client: AsyncClient,
     rbac_session: AsyncSession,
