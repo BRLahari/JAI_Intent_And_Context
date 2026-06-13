@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from langflow.services.database.models.flow.model import Flow
 from langflow.services.database.models.user.model import User
 from lfx.services.deps import injectable_session_scope
-from pydantic import ConfigDict, field_validator
+from pydantic import ConfigDict, ValidationInfo, field_validator
 from sqlmodel import SQLModel, col, select
 
 from rbac.backend.api.deps import get_current_active_rbac_user
@@ -71,6 +71,7 @@ from rbac.backend.services.audit import (
 )
 from rbac.backend.services.authorization import can_view_group_page, has_group_role, is_superuser
 from rbac.backend.services.distribution import distribute_workflow
+from rbac.backend.services.permissions import normalize_permission_action, normalize_permission_object_type
 from rbac.backend.services.sanitizer import sanitize_for_cross_user_read
 
 if TYPE_CHECKING:
@@ -96,12 +97,14 @@ class PermissionUpdateItem(SQLModel):
 
     @field_validator("object_type", "action")
     @classmethod
-    def normalize_non_empty(cls, value: str) -> str:
+    def normalize_non_empty(cls, value: str, info: ValidationInfo) -> str:
         normalized = value.strip()
         if not normalized:
             msg = "Permission object_type and action must not be empty."
             raise ValueError(msg)
-        return normalized
+        if info.field_name == "object_type":
+            return normalize_permission_object_type(normalized)
+        return normalize_permission_action(normalized)
 
 
 class PermissionUpdateRequest(SQLModel):

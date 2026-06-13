@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, NamedTuple
 from sqlmodel import select
 
 from rbac.backend.models import UserGroupPermission
+from rbac.backend.services.permissions import normalize_permission_action, normalize_permission_object_type
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -27,17 +28,32 @@ def parse_permission_template(template: Sequence[str | PermissionSpec | tuple[st
     permissions: list[PermissionSpec] = []
     for item in template:
         if isinstance(item, PermissionSpec):
-            permissions.append(item)
+            permissions.append(
+                PermissionSpec(
+                    object_type=normalize_permission_object_type(item.object_type),
+                    action=normalize_permission_action(item.action),
+                )
+            )
             continue
         if isinstance(item, str):
             object_type, separator, action = item.partition(":")
             if not separator or not object_type or not action:
                 msg = f"Invalid permission template entry: {item}"
                 raise ValueError(msg)
-            permissions.append(PermissionSpec(object_type=object_type, action=action))
+            permissions.append(
+                PermissionSpec(
+                    object_type=normalize_permission_object_type(object_type),
+                    action=normalize_permission_action(action),
+                )
+            )
             continue
         object_type, action = item
-        permissions.append(PermissionSpec(object_type=object_type, action=action))
+        permissions.append(
+            PermissionSpec(
+                object_type=normalize_permission_object_type(object_type),
+                action=normalize_permission_action(action),
+            )
+        )
     return permissions
 
 

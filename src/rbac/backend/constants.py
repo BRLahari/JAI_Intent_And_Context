@@ -4,6 +4,23 @@ ROLE_OWNER = "OWNER"
 ROLE_ADMIN = "ADMIN"
 ROLE_USER = "USER"
 
+OBJECT_WORKFLOW = "Workflow"
+OBJECT_PROJECT = "Project"
+OBJECT_GROUP = "Group"
+
+ACTION_CREATE = "Create"
+ACTION_READ = "Read"
+ACTION_UPDATE = "Update"
+ACTION_DELETE = "Delete"
+ACTION_EXECUTE = "Execute"
+ACTION_ASSIGN_TO_GROUP = "AssignToGroup"
+ACTION_DISTRIBUTE = "Distribute"
+ACTION_VIEW_HISTORY = "ViewHistory"
+ACTION_VIEW_MESSAGES = "ViewMessages"
+ACTION_VIEW_LOGS = "ViewLogs"
+ACTION_READ_LINKED = "ReadLinked"
+ACTION_MANAGE_MEMBERS = "ManageMembers"
+
 DISTRIBUTION_MODE_COPY = "COPY"
 
 DISTRIBUTION_STATUS_SUCCESS = "SUCCESS"
@@ -14,17 +31,17 @@ RECEIVED_WORKFLOWS_FOLDER_NAME = "Received Workflows"
 SENSITIVE_MASK = "******"
 
 DEFAULT_PERMISSION_TEMPLATE = [
-    "Workflow:Create",
-    "Workflow:Read",
-    "Workflow:Update",
-    "Workflow:Delete",
-    "Workflow:Execute",
-    "Workflow:AssignToGroup",
-    "Workflow:Distribute",
-    "Workflow:ViewHistory",
-    "Workflow:ViewMessages",
-    "Workflow:ViewLogs",
-    "Project:ReadLinked",
-    "Group:Read",
-    "Group:ManageMembers",
+    f"{OBJECT_WORKFLOW}:{ACTION_CREATE}",
+    f"{OBJECT_WORKFLOW}:{ACTION_READ}",
+    f"{OBJECT_WORKFLOW}:{ACTION_UPDATE}",
+    f"{OBJECT_WORKFLOW}:{ACTION_DELETE}",
+    f"{OBJECT_WORKFLOW}:{ACTION_EXECUTE}",
+    f"{OBJECT_WORKFLOW}:{ACTION_ASSIGN_TO_GROUP}",
+    f"{OBJECT_WORKFLOW}:{ACTION_DISTRIBUTE}",
+    f"{OBJECT_WORKFLOW}:{ACTION_VIEW_HISTORY}",
+    f"{OBJECT_WORKFLOW}:{ACTION_VIEW_MESSAGES}",
+    f"{OBJECT_WORKFLOW}:{ACTION_VIEW_LOGS}",
+    f"{OBJECT_PROJECT}:{ACTION_READ_LINKED}",
+    f"{OBJECT_GROUP}:{ACTION_READ}",
+    f"{OBJECT_GROUP}:{ACTION_MANAGE_MEMBERS}",
 ]

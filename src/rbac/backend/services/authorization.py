@@ -7,8 +7,19 @@ from typing import TYPE_CHECKING, Any
 from langflow.services.database.models.flow.model import Flow
 from sqlmodel import col, func, select
 
-from rbac.backend.constants import ROLE_ADMIN, ROLE_OWNER, ROLE_USER
+from rbac.backend.constants import (
+    ACTION_ASSIGN_TO_GROUP,
+    ACTION_DISTRIBUTE,
+    ACTION_MANAGE_MEMBERS,
+    ACTION_READ,
+    OBJECT_GROUP,
+    OBJECT_WORKFLOW,
+    ROLE_ADMIN,
+    ROLE_OWNER,
+    ROLE_USER,
+)
 from rbac.backend.models import Role, UserGroup, UserGroupMembership, WorkflowGroupAssignment
+from rbac.backend.services.permissions import has_group_permission
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -83,7 +94,9 @@ async def can_view_group_page(session: AsyncSession, user: Any, group_id: UUID) 
     if group is None or not group.is_enabled:
         return False
 
-    return await has_group_role(session, user.id, group_id, _OWNER_ADMIN_ROLES)
+    return await has_group_role(session, user.id, group_id, _OWNER_ADMIN_ROLES) and await has_group_permission(
+        session, group_id, OBJECT_GROUP, ACTION_READ
+    )
 
 
 def can_create_group(user: Any) -> bool:
@@ -142,6 +155,9 @@ async def can_manage_member(
     if is_superuser(user):
         return True
 
+    if not await has_group_permission(session, group_id, OBJECT_GROUP, ACTION_MANAGE_MEMBERS):
+        return False
+
     actor_role = await _get_active_role_name(session, user.id, group_id)
     if actor_role == ROLE_OWNER:
         return _owner_can_manage_member(
@@ -163,7 +179,9 @@ async def can_assign_workflow(session: AsyncSession, user: Any, group_id: UUID, 
     """Allow assignment when an OWNER/ADMIN assigns their own flow to their enabled group."""
     if is_superuser(user):
         return True
-    return await _can_share_own_workflow_to_enabled_group(session, user.id, group_id, flow_id)
+    return await _can_share_own_workflow_to_enabled_group(
+        session, user.id, group_id, flow_id
+    ) and await has_group_permission(session, group_id, OBJECT_WORKFLOW, ACTION_ASSIGN_TO_GROUP)
 
 
 async def can_read_group_workflow(session: AsyncSession, user: Any, group_id: UUID, flow_id: UUID) -> bool:
@@ -172,14 +190,23 @@ async def can_read_group_workflow(session: AsyncSession, user: Any, group_id: UU
         return False
     if is_superuser(user):
         return True
-    return await has_group_role(session, user.id, group_id, _OWNER_ADMIN_ROLES)
+
+    group = await session.get(UserGroup, group_id)
+    if group is None or not group.is_enabled:
+        return False
+
+    return await has_group_role(session, user.id, group_id, _OWNER_ADMIN_ROLES) and await has_group_permission(
+        session, group_id, OBJECT_WORKFLOW, ACTION_READ
+    )
 
 
 async def can_distribute_workflow(session: AsyncSession, user: Any, group_id: UUID, flow_id: UUID) -> bool:
     """Allow distribution when an OWNER/ADMIN distributes their own flow to their enabled group."""
     if is_superuser(user):
         return True
-    return await _can_share_own_workflow_to_enabled_group(session, user.id, group_id, flow_id)
+    return await _can_share_own_workflow_to_enabled_group(
+        session, user.id, group_id, flow_id
+    ) and await has_group_permission(session, group_id, OBJECT_WORKFLOW, ACTION_DISTRIBUTE)
 
 
 async def _get_active_role_name(session: AsyncSession, user_id: UUID | None, group_id: UUID) -> GroupRole | None:
