@@ -272,3 +272,5 @@ A shared flow stores only the slot alias and non-secret metadata. Each user auth
 ## PowerPoint Phase 3
 
 PowerPoint is registered as application `powerpoint` in the Microsoft bundle. The first PowerPoint phase uses OneDrive personal drive files, supports `.pptx` and `.ppt`, and covers search, metadata, download, read-only text extraction, create from template, add slide, update slide, upload, replace, and destructive delete. Destructive operations remain blocked by default and must use confirmation when policy allows them.
+
+For upload and replace operations, prefer `content_ref` drive item mappings, for example `{"content_ref": {"drive_id": "drive-1", "item_id": "template-1"}, "file_name": "deck.pptx"}`. Inline `content` is advanced and reserved for small mock/test payloads only; do not store PowerPoint file bytes or large base64 strings in flow JSON.

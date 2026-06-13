@@ -353,6 +353,57 @@ async def test_powerpoint_upload_uses_shared_helper_and_normalizes_final_metadat
 
 
 @pytest.mark.asyncio
+async def test_powerpoint_upload_rejects_large_inline_content_with_invalid_input() -> None:
+    with pytest.raises(MicrosoftAdapterError) as exc_info:
+        await _execute(
+            "powerpoint.upload_presentation",
+            {"file_name": "large.pptx", "content": b"x" * (64 * 1024 + 1)},
+        )
+
+    assert exc_info.value.code == MicrosoftErrorCode.INVALID_INPUT.value
+    assert "content_ref" in exc_info.value.message
+    assert exc_info.value.details == {
+        "operation": "powerpoint.upload_presentation",
+        "content_size": 64 * 1024 + 1,
+        "limit": 64 * 1024,
+    }
+
+
+@pytest.mark.asyncio
+async def test_powerpoint_upload_accepts_content_ref_mapping(
+    fake_graph_client: type[_FakeAsyncClient],
+) -> None:
+    fake_graph_client.routes[("GET", "/drives/source-drive/items/source-deck")] = httpx.Response(
+        200, json={"id": "source-deck", "name": "source.pptx", "parentReference": {"driveId": "source-drive"}}
+    )
+    fake_graph_client.routes[("GET", "/drives/source-drive/items/source-deck/content")] = httpx.Response(
+        200, content=b"pptx-bytes"
+    )
+    fake_graph_client.routes[("POST", "/me/drive/root:/deck-copy.pptx:/createUploadSession")] = httpx.Response(
+        200, json={"uploadUrl": "https://upload.example/ppt-session"}
+    )
+    fake_graph_client.upload_responses = [
+        httpx.Response(201, json={"id": "copy", "name": "deck-copy.pptx", "parentReference": {"driveId": "dest-drive"}})
+    ]
+
+    result = await _execute(
+        "powerpoint.upload_presentation",
+        {
+            "file_name": "deck-copy.pptx",
+            "content_ref": {"drive_id": "source-drive", "item_id": "source-deck"},
+        },
+    )
+
+    assert result["presentation"]["item_id"] == "copy"
+    assert fake_graph_client.calls[0]["url"] == "https://graph.microsoft.com/v1.0/drives/source-drive/items/source-deck"
+    assert (
+        fake_graph_client.calls[1]["url"]
+        == "https://graph.microsoft.com/v1.0/drives/source-drive/items/source-deck/content"
+    )
+    assert fake_graph_client.calls[-1]["content"] == b"pptx-bytes"
+
+
+@pytest.mark.asyncio
 async def test_upload_session_errors_do_not_leak_upload_url_or_token_material(
     fake_graph_client: type[_FakeAsyncClient],
 ) -> None:

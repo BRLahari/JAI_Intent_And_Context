@@ -33,6 +33,7 @@ if TYPE_CHECKING:
 _GRAPH_BASE_URL = "https://graph.microsoft.com/v1.0"
 _HTTP_TOO_MANY_REQUESTS = 429
 _REQUEST_ID_HEADERS = ("request-id", "client-request-id")
+_POWERPOINT_INLINE_CONTENT_LIMIT_BYTES = 64 * 1024
 
 
 @dataclass(frozen=True)
@@ -83,6 +84,14 @@ def _get_value_collection(data: Any) -> list[Any]:
         value = data.get("value", [])
         return value if isinstance(value, list) else []
     return []
+
+
+def _inline_content_length(value: Any) -> int:
+    if isinstance(value, bytes):
+        return len(value)
+    if isinstance(value, str):
+        return len(value.encode())
+    return 0
 
 
 def _content_bytes(value: Any) -> bytes:
@@ -1087,6 +1096,21 @@ class MicrosoftGraphAdapter(BaseMicrosoftAdapter):
         access_token: str,
     ) -> bytes:
         if payload.get("content") not in (None, ""):
+            content_size = _inline_content_length(payload.get("content"))
+            if content_size > _POWERPOINT_INLINE_CONTENT_LIMIT_BYTES:
+                message = (
+                    "Inline PowerPoint content is too large. Use content_ref for upload/replace operations "
+                    "instead of sending file bytes/base64 in the payload."
+                )
+                raise MicrosoftAdapterError(
+                    message,
+                    code=MicrosoftErrorCode.INVALID_INPUT,
+                    details={
+                        "operation": operation,
+                        "content_size": content_size,
+                        "limit": _POWERPOINT_INLINE_CONTENT_LIMIT_BYTES,
+                    },
+                )
             return _content_bytes(payload.get("content"))
         if payload.get("content_ref") not in (None, ""):
             content_ref = _safe_content_ref(payload.get("content_ref"))
