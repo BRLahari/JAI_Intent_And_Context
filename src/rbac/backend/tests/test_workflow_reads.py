@@ -192,6 +192,7 @@ async def test_cross_user_group_workflow_reads_are_sanitized_and_audited(rbac_se
         files=[],
         content_blocks=[{"title": "Sensitive", "contents": [{"type": "json", "data": langflow_template_payload}]}],
         properties={"control": {"value": "visible"}},
+        session_metadata={"nodes": langflow_template_payload["nodes"], "api_key": "message-meta-secret"},
     )
     transaction = TransactionTable(
         flow_id=flow.id,
@@ -236,6 +237,11 @@ async def test_cross_user_group_workflow_reads_are_sanitized_and_audited(rbac_se
     assert message_template["openai_api_key"]["password"] is True
     assert message_template["plain_input"]["value"] == "visible"
     assert messages[0]["properties"]["control"] == {"value": "visible"}
+    assert (
+        messages[0]["session_metadata"]["nodes"][0]["data"]["node"]["template"]["openai_api_key"]["value"] == "******"
+    )
+    assert messages[0]["session_metadata"]["api_key"] == "******"
+    assert "message-meta-secret" not in json.dumps(messages, default=str)
     assert "sk-live" not in json.dumps(logs[0]["inputs"])
     assert "sk-live" not in json.dumps(logs[0]["outputs"])
     assert history[0]["data"]["nodes"][0]["data"]["node"]["template"]["openai_api_key"]["value"] == "******"
@@ -252,6 +258,61 @@ async def test_cross_user_group_workflow_reads_are_sanitized_and_audited(rbac_se
     assert ADMIN_VIEWED_WORKFLOW_MESSAGES in audit_actions
     assert ADMIN_VIEWED_WORKFLOW_LOGS in audit_actions
     assert ADMIN_VIEWED_WORKFLOW_HISTORY in audit_actions
+
+
+@pytest.mark.asyncio
+async def test_group_workflow_list_sanitizes_cross_user_data_and_owner_only_flows_remain_hidden(
+    rbac_session: AsyncSession,
+) -> None:
+    owner = await create_user(rbac_session, "list-owner")
+    admin = await create_user(rbac_session, "list-admin")
+    group = await create_group(rbac_session, owner)
+    await _grant_default_permissions(rbac_session, group, owner)
+    await add_membership(rbac_session, group, owner, ROLE_OWNER)
+    await add_membership(rbac_session, group, admin, ROLE_ADMIN)
+    assigned_flow = await create_flow(
+        rbac_session,
+        owner,
+        data={
+            "nodes": [
+                {
+                    "data": {
+                        "node": {
+                            "template": {
+                                "openai_api_key": {
+                                    "name": "OPENAI_API_KEY",
+                                    "value": "sk-assigned-list",
+                                    "password": True,
+                                }
+                            }
+                        }
+                    }
+                }
+            ]
+        },
+    )
+    owner_only_flow = await create_flow(rbac_session, owner, data={"api_key": "owner-only-secret"})
+    await assign_flow(rbac_session, group, assigned_flow, owner)
+    group_id = group.id
+    assigned_flow_id = assigned_flow.id
+    owner_only_flow_id = owner_only_flow.id
+
+    async with _workflow_read_client(rbac_session, admin) as client:
+        list_response = await client.get(f"/groups/{group_id}/workflows")
+        detail_response = await client.get(f"/groups/{group_id}/workflows/{assigned_flow_id}")
+        owner_only_response = await client.get(f"/groups/{group_id}/workflows/{owner_only_flow_id}")
+
+    assert list_response.status_code == status.HTTP_200_OK, list_response.text
+    workflows = list_response.json()
+    assert [item["workflow"]["id"] for item in workflows] == [str(assigned_flow_id)]
+    template = workflows[0]["workflow"]["data"]["nodes"][0]["data"]["node"]["template"]
+    assert template["openai_api_key"]["value"] == "******"
+    assert "sk-assigned-list" not in json.dumps(workflows)
+    assert "owner-only-secret" not in json.dumps(workflows)
+
+    assert detail_response.status_code == status.HTTP_200_OK, detail_response.text
+    assert "sk-assigned-list" not in detail_response.text
+    assert owner_only_response.status_code == status.HTTP_404_NOT_FOUND, owner_only_response.text
 
 
 @pytest.mark.asyncio
