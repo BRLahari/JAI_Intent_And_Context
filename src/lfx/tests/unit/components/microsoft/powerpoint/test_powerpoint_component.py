@@ -191,6 +191,83 @@ def test_missing_permission_reconsent_metadata_is_preserved() -> None:
     assert result.data["metadata"]["missing_scopes"] == ["Files.Read.All"]
 
 
+def test_upload_rejects_large_inline_content_before_connector_invocation() -> None:
+    class FailingClient:
+        async def raw_invoke(self, **_kwargs):
+            msg = "connector service should not be invoked for oversized inline content"
+            raise AssertionError(msg)
+
+    component = _component("powerpoint.upload_presentation", client=FailingClient())
+    component.content = "x" * (64 * 1024 + 1)
+
+    result = _run(component)
+
+    assert result.data["ok"] is False
+    assert result.data["error"]["code"] == "INVALID_INPUT"
+    assert "content_ref" in result.data["error"]["message"]
+    assert result.data["error"]["details"]["limit"] == 64 * 1024
+
+
+def test_upload_accepts_content_ref_mapping_without_inline_content() -> None:
+    captured: dict[str, Any] = {}
+
+    class CapturingClient:
+        async def raw_invoke(self, **kwargs):
+            captured.update(kwargs)
+            return MicrosoftInvokeResponse(
+                operation=kwargs["operation"],
+                ok=True,
+                service="graph",
+                application="powerpoint",
+                api_family="microsoft_graph",
+                risk_level="write",
+                data={"presentation": {"item_id": "deck-1"}},
+            )
+
+    component = _component("powerpoint.upload_presentation", client=CapturingClient())
+    component.content_ref = {"drive_id": "drive-1", "item_id": "deck-1"}
+
+    result = _run(component)
+
+    assert result.data["ok"] is True
+    assert captured["body"]["content_ref"] == {"drive_id": "drive-1", "item_id": "deck-1"}
+    assert "content" not in captured["body"]
+
+
+def test_powerpoint_flow_json_fixture_uses_content_ref_not_inline_binary_or_base64() -> None:
+    content_input = next(item for item in PowerPointComponent.inputs if item.name == "content")
+    content_ref_input = next(item for item in PowerPointComponent.inputs if item.name == "content_ref")
+    flow_json_fixture = {
+        "data": {
+            "nodes": [
+                {
+                    "data": {
+                        "type": PowerPointComponent.name,
+                        "node": {
+                            "template": {
+                                "operation": {"value": "powerpoint.upload_presentation"},
+                                "content": {"value": getattr(content_input, "value", "")},
+                                "content_ref": {"value": {"drive_id": "drive-1", "item_id": "deck-1"}},
+                            }
+                        },
+                    }
+                }
+            ]
+        }
+    }
+
+    serialized = str(flow_json_fixture)
+
+    assert content_ref_input.info
+    assert "Preferred" in content_ref_input.info
+    assert content_input.info
+    assert "must never be stored in flow JSON" in content_input.info
+    assert "content_ref" in serialized
+    assert "UEsDB" not in serialized
+    assert "pptx-content" not in serialized
+    assert flow_json_fixture["data"]["nodes"][0]["data"]["node"]["template"]["content"]["value"] == ""
+
+
 def test_no_direct_http_imports() -> None:
     for path in APP_DIR.glob("*.py"):
         tree = ast.parse(path.read_text(encoding="utf-8"))

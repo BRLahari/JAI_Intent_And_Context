@@ -20,6 +20,8 @@ from lfx.io import DataInput, DictInput, DropdownInput, IntInput, Output, StrInp
 from lfx.schema import Data
 
 _DEFAULT_SLOT = "default"
+_INLINE_CONTENT_LIMIT_BYTES = 64 * 1024
+_UPLOAD_CONTENT_OPERATIONS = {"powerpoint.upload_presentation", "powerpoint.replace_presentation"}
 _OPERATIONS = [
     "powerpoint.search_presentations",
     "powerpoint.get_presentation_metadata",
@@ -47,6 +49,29 @@ def _as_dict(value: Any) -> dict[str, Any]:
 def _set_if_present(payload: dict[str, Any], key: str, value: Any) -> None:
     if value not in (None, "", {}, []):
         payload[key] = value
+
+
+def _inline_content_size(value: Any) -> int:
+    if isinstance(value, bytes):
+        return len(value)
+    if isinstance(value, str):
+        return len(value.encode())
+    return 0
+
+
+def _validate_inline_content_size(value: Any, operation: str) -> None:
+    size = _inline_content_size(value)
+    if size > _INLINE_CONTENT_LIMIT_BYTES:
+        msg = (
+            "Inline PowerPoint content is limited to "
+            f"{_INLINE_CONTENT_LIMIT_BYTES} bytes. Use content_ref for upload/replace operations so file "
+            "bytes/base64 are not serialized into flow JSON."
+        )
+        raise MicrosoftConnectorError(
+            code=INVALID_INPUT,
+            message=msg,
+            details={"operation": operation, "content_size": size, "limit": _INLINE_CONTENT_LIMIT_BYTES},
+        )
 
 
 def _validate_placeholder_payload(payload: Any) -> None:
@@ -119,8 +144,25 @@ class PowerPointComponent(Component):
             advanced=True,
             info="Text, image, and table placeholder updates. Images must reference backend-fetched content only.",
         ),
-        StrInput(name="content", display_name="Content", advanced=True),
-        DictInput(name="content_ref", display_name="Content Reference", value={}, advanced=True),
+        StrInput(
+            name="content",
+            display_name="Content",
+            advanced=True,
+            info=(
+                "Advanced test/mock-only inline content. Use Content Reference for PowerPoint uploads and "
+                "replacements; large file bytes/base64 must never be stored in flow JSON."
+            ),
+        ),
+        DictInput(
+            name="content_ref",
+            display_name="Content Reference",
+            value={},
+            advanced=True,
+            info=(
+                "Preferred for upload/replace operations. Provide a drive item mapping instead of storing "
+                "file bytes/base64 in flow JSON."
+            ),
+        ),
         DictInput(name="params", display_name="Query Parameters", value={}, advanced=True),
         DictInput(
             name="body",
@@ -195,6 +237,9 @@ class PowerPointComponent(Component):
     def _validate_body(self, body: dict[str, Any]) -> MicrosoftInvokeResponse | None:
         try:
             validate_no_unsafe_refs(body)
+            operation = str(getattr(self, "operation", ""))
+            if operation in _UPLOAD_CONTENT_OPERATIONS and body.get("content") not in (None, ""):
+                _validate_inline_content_size(body.get("content"), operation)
             if self.operation == "powerpoint.create_from_template":
                 _validate_placeholder_payload(body.get("slides") or {})
             elif self.operation == "powerpoint.update_slide":
