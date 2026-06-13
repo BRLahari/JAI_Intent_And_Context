@@ -115,6 +115,17 @@ async def cascade_delete_flow(session: AsyncSession, flow_id: uuid.UUID) -> None
         if trace_ids:
             await session.exec(delete(SpanTable).where(col(SpanTable.trace_id).in_(trace_ids)))
             await session.exec(delete(TraceTable).where(col(TraceTable.id).in_(trace_ids)))
+
+        try:
+            from rbac.backend.services.flow_delete import detach_rbac_flow_references_before_delete
+        except ImportError:
+            detach_rbac_flow_references_before_delete = None
+
+        if detach_rbac_flow_references_before_delete is not None:
+            # RBAC distribution history uses nullable flow links and must be detached before deleting a Flow,
+            # while assignment rows are removed because they cannot point to deleted workflows.
+            await detach_rbac_flow_references_before_delete(session, flow_id)
+
         await session.exec(delete(Flow).where(Flow.id == flow_id))
     except Exception as e:
         await araise_if_deployment_guard_error_or_skip(
