@@ -114,11 +114,9 @@ async def can_disable_group(_session: AsyncSession, user: Any, _group_id: UUID) 
     return is_superuser(user)
 
 
-async def can_update_permissions(session: AsyncSession, user: Any, group_id: UUID) -> bool:
-    """Allow superusers and group owners to update group permissions."""
-    if is_superuser(user):
-        return True
-    return await has_group_role(session, user.id, group_id, {ROLE_OWNER})
+async def can_update_permissions(_session: AsyncSession, user: Any, _group_id: UUID) -> bool:
+    """Allow superusers only to update group permissions."""
+    return is_superuser(user)
 
 
 async def can_manage_member(
