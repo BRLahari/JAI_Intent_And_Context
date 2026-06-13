@@ -174,3 +174,54 @@ def test_sanitizes_sensitive_langflow_input_objects_before_recursing_fields() ->
     assert masked["metadata"]["items"][0] == {"name": "api-key", "value": SENSITIVE_MASK, "password": False}
     assert nulled["metadata"]["items"][0] == {"name": "api-key", "value": None, "password": False}
     assert payload == original
+
+
+def test_nested_sensitive_input_objects_use_all_supported_metadata_identifiers() -> None:
+    payload = {
+        "data": {
+            "node": {
+                "template": {
+                    "password_flag": {"name": "OPENAI_API_KEY", "value": "sk-live", "password": True},
+                    "password_type": {"type": "password", "value": "secret"},
+                    "field_name_key": {"field_name": "ANTHROPIC_API_KEY", "value": "anthropic-secret"},
+                    "custom_token": {"key": "CUSTOM_TOKEN", "value": "custom-token"},
+                    "custom_secret_id": {"id": "CUSTOM_SECRET", "value": "custom-secret"},
+                    "display_api_key": {"display_name": "PROVIDER_API_KEY", "value": "provider-secret"},
+                    "plain": {"name": "plain", "value": "visible", "password": False},
+                    "nested_list": [
+                        {"field_name": "NESTED_API_KEY", "value": "nested-key"},
+                        (
+                            {"key": "NESTED_TOKEN", "value": "nested-token"},
+                            {"name": "safe", "value": "visible"},
+                        ),
+                    ],
+                }
+            }
+        }
+    }
+
+    masked = sanitize_for_cross_user_read(payload)
+    nulled = sanitize_for_distribution_copy(payload)
+
+    masked_template = masked["data"]["node"]["template"]
+    nulled_template = nulled["data"]["node"]["template"]
+
+    for input_name in (
+        "password_flag",
+        "password_type",
+        "field_name_key",
+        "custom_token",
+        "custom_secret_id",
+        "display_api_key",
+    ):
+        assert masked_template[input_name]["value"] == SENSITIVE_MASK
+        assert nulled_template[input_name]["value"] is None
+
+    assert masked_template["plain"]["value"] == "visible"
+    assert nulled_template["plain"]["value"] == "visible"
+    assert masked_template["nested_list"][0]["value"] == SENSITIVE_MASK
+    assert nulled_template["nested_list"][0]["value"] is None
+    assert masked_template["nested_list"][1][0]["value"] == SENSITIVE_MASK
+    assert nulled_template["nested_list"][1][0]["value"] is None
+    assert masked_template["nested_list"][1][1]["value"] == "visible"
+    assert nulled_template["nested_list"][1][1]["value"] == "visible"
