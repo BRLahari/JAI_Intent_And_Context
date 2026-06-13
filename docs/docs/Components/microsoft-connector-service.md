@@ -253,3 +253,22 @@ uv run pytest src/backend/tests/unit/components/microsoft/test_examples_parse.py
 uv run pytest src/backend/tests/unit/components/microsoft/test_docs_no_legacy_contract.py
 uv run ruff check src/backend/tests/unit/components/microsoft/test_docs_no_legacy_contract.py
 ```
+
+## Connection slots and per-user shared flows
+
+The route base remains `/api/v1/microsoft`. The focused Microsoft operation registry currently exposes 96 public operations, including PowerPoint Phase 3 operations.
+
+Connection slots decouple saved flow JSON from per-user OAuth state:
+
+| Area | Route | Purpose |
+|---|---|---|
+| Connection slots | `POST /api/v1/microsoft/connection-slots/{connection_slot}/authorize` | Start consent for a flow slot such as `default`. |
+| Connection slots | `GET /api/v1/microsoft/connection-slots/{connection_slot}?flow_id=...` | Resolve the current user's sanitized connection object for a flow slot. |
+| Connection slots | `POST /api/v1/microsoft/connection-slots/{connection_slot}/reconsent` | Replace the slot binding after consent for missing scopes or applications. |
+| Connection slots | `DELETE /api/v1/microsoft/connection-slots/{connection_slot}?flow_id=...` | Revoke the current user's slot binding. |
+
+A shared flow stores only the slot alias and non-secret metadata. Each user authorizes the same slot independently, so the slot resolves to that user's connection at runtime. Re-consent replaces the active slot binding without requiring a flow JSON edit.
+
+## PowerPoint Phase 3
+
+PowerPoint is registered as application `powerpoint` in the Microsoft bundle. The first PowerPoint phase uses OneDrive personal drive files, supports `.pptx` and `.ppt`, and covers search, metadata, download, read-only text extraction, create from template, add slide, update slide, upload, replace, and destructive delete. Destructive operations remain blocked by default and must use confirmation when policy allows them.

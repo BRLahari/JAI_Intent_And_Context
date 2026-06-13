@@ -198,7 +198,6 @@ async def test_real_client_raw_confirmation_envelope_and_invoke_exception_are_co
     assert API_KEY not in json.dumps(exc_info.value.to_dict())
 
 
-
 @pytest.mark.asyncio
 async def test_http_auth_error_is_sanitized(monkeypatch: pytest.MonkeyPatch) -> None:
     async def fake_request(_self: httpx.AsyncClient, _method: str, _url: str, **_kwargs: Any) -> httpx.Response:

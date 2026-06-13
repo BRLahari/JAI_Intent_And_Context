@@ -282,3 +282,18 @@ uv run pytest src/backend/tests/unit/components/microsoft/test_examples_parse.py
 uv run pytest src/backend/tests/unit/components/microsoft/test_docs_no_legacy_contract.py
 uv run ruff check src/backend/tests/unit/components/microsoft/test_docs_no_legacy_contract.py
 ```
+
+## Stage 8 connection-slot model
+
+The Microsoft connector now treats a saved flow connection as a non-secret connection object rather than a raw credential. Flow JSON should store only a `connection_slot` alias such as `default`, allowed non-secret metadata, and component inputs. The backend resolves that slot per current Langflow user and flow through `/api/v1/microsoft/connection-slots/{connection_slot}`.
+
+Connection slot behavior:
+
+- `default` is the default slot for Microsoft components unless the builder selects another snake-case alias.
+- Shared flows are per-user: when Alice and Bob open the same shared flow, the same slot name resolves to each user's own Microsoft connection.
+- Re-consent creates a replacement connection for the same slot when extra scopes or applications are needed. The old slot binding is replaced; flow JSON does not change and never receives token material.
+- The public object returned for a slot includes connection status, granted scopes, authorized applications, and expiry metadata only.
+
+PowerPoint is part of the Microsoft bundle under `src/lfx/src/lfx/components/microsoft/powerpoint/`. Its first release uses OneDrive personal drive files as the primary source, supports `.pptx` and `.ppt`, creates a new file by default, and supports read-only text extraction plus text, image, and table slide updates. Template placeholders use `{{placeholder_name}}` and placeholder names must match `^[a-z0-9_]+$`.
+
+Frontend Microsoft icons must be self-drawn, non-official, Microsoft-inspired Fluent 2 / 3D-style assets. Do not copy official Microsoft product SVG or icon files unless explicit compatible licensing is recorded in the repository.

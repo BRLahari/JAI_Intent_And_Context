@@ -293,7 +293,6 @@ _DATAVERSE_OPERATIONS: Mapping[str, _DataverseOperation] = {
 }
 
 
-
 class DataverseAdapter(BaseMicrosoftAdapter):
     """Execute Dataverse operations against a trusted, policy-approved environment."""
 

@@ -275,3 +275,17 @@ uv run pytest src/backend/tests/unit/components/microsoft/test_examples_parse.py
 uv run pytest src/backend/tests/unit/components/microsoft/test_docs_no_legacy_contract.py
 uv run ruff check src/backend/tests/unit/components/microsoft/test_docs_no_legacy_contract.py
 ```
+
+## Connection object and slot rules
+
+Microsoft application components should expose a non-secret connection object/slot input rather than a raw connection identifier. The default slot is `default`; custom slots must be stable aliases suitable for saved flow JSON. Components may store only the slot alias and non-secret connection metadata. They must never serialize credential material, OAuth callback data, connector service keys, or authorization header values.
+
+Shared flows are resolved per current Langflow user. If additional scopes are missing, components should direct the user through slot re-consent instead of changing flow JSON. Re-consent replaces the backend slot binding and preserves the same slot alias.
+
+## Current application folders
+
+The Microsoft bundle includes Outlook Mail, Calendar, SharePoint, Teams, Excel, To Do, OneDrive, Planner, OneNote, Bookings, PowerPoint, Power BI, Fabric, Dataverse, and Dynamics. PowerPoint components live under `src/lfx/src/lfx/components/microsoft/powerpoint/` and use application value `powerpoint`.
+
+## Icon policy
+
+Frontend Microsoft icons must be self-drawn, non-official, Microsoft-inspired assets in the project's style. Do not copy official Microsoft product SVGs or icon files into `src/frontend/src/icons/` unless explicit compatible licensing is documented with the asset.
