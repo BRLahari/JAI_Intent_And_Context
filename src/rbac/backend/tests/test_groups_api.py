@@ -377,6 +377,47 @@ async def test_list_groups_returns_admin_memberships(
     assert [item["id"] for item in response.json()] == [str(entity_id(group))]
 
 
+@pytest.mark.parametrize("membership_role", [ROLE_OWNER, ROLE_ADMIN])
+async def test_list_groups_includes_current_user_role_fields_for_frontend_guard(
+    rbac_api_client: AsyncClient,
+    rbac_session: AsyncSession,
+    membership_role: str,
+) -> None:
+    creator = await create_user(rbac_session, "role-field-creator")
+    member = await create_user(rbac_session, f"role-field-{membership_role.lower()}")
+    group = await create_group(rbac_session, creator, name=f"{membership_role.lower()}-role-fields")
+    await add_membership(rbac_session, group, member, membership_role)
+
+    response = await rbac_api_client.get("/groups", headers=auth_headers(member))
+
+    await assert_status(response, 200)
+    [group_payload] = response.json()
+    assert group_payload["id"] == str(entity_id(group))
+    assert group_payload["current_user_role"] == membership_role
+    assert group_payload["membership_role"] == membership_role
+
+
+async def test_list_groups_superuser_role_fields_use_active_membership_only(
+    rbac_api_client: AsyncClient,
+    rbac_session: AsyncSession,
+) -> None:
+    superuser = await create_user(rbac_session, "role-field-super", superuser=True)
+    owner = await create_user(rbac_session, "role-field-owner")
+    active_group = await create_group(rbac_session, owner, name="super-active-role-fields")
+    inactive_group = await create_group(rbac_session, owner, name="super-inactive-role-fields")
+    await add_membership(rbac_session, active_group, superuser, ROLE_ADMIN)
+    await add_membership(rbac_session, inactive_group, superuser, ROLE_OWNER, active=False)
+
+    response = await rbac_api_client.get("/groups", headers=auth_headers(superuser))
+
+    await assert_status(response, 200)
+    groups_by_id = {item["id"]: item for item in response.json()}
+    assert groups_by_id[str(entity_id(active_group))]["current_user_role"] == ROLE_ADMIN
+    assert groups_by_id[str(entity_id(active_group))]["membership_role"] == ROLE_ADMIN
+    assert groups_by_id[str(entity_id(inactive_group))]["current_user_role"] is None
+    assert groups_by_id[str(entity_id(inactive_group))]["membership_role"] is None
+
+
 async def test_list_groups_non_superuser_include_disabled_does_not_return_disabled_groups(
     rbac_api_client: AsyncClient,
     rbac_session: AsyncSession,

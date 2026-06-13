@@ -191,7 +191,10 @@ async def list_groups(
         groups = await group_service.list_groups(session, current_user, include_disabled=include_disabled)
     except PermissionError as exc:
         raise _http_error(status.HTTP_403_FORBIDDEN, exc) from exc
-    return [GroupResponse.model_validate(group) for group in groups]
+    role_names_by_group_id = await _active_membership_role_names_for_user(
+        session, current_user.id, [group.id for group in groups]
+    )
+    return [_group_response_with_current_user_role(group, role_names_by_group_id.get(group.id)) for group in groups]
 
 
 @router.post("", response_model=GroupCreateResponse, status_code=status.HTTP_201_CREATED)
@@ -819,6 +822,32 @@ async def _audit_scope_group_ids(session: AsyncSession, current_user: User | Use
 def _require_superuser(current_user: User | UserRead, detail: str) -> None:
     if not is_superuser(current_user):
         raise PermissionError(detail)
+
+
+async def _active_membership_role_names_for_user(
+    session: AsyncSession, user_id: UUID, group_ids: list[UUID]
+) -> dict[UUID, str]:
+    if not group_ids:
+        return {}
+
+    statement = (
+        select(UserGroupMembership.group_id, Role.name)
+        .join(Role, UserGroupMembership.role_id == Role.id)
+        .where(
+            UserGroupMembership.user_id == user_id,
+            UserGroupMembership.is_active.is_(True),
+            Role.is_active.is_(True),
+            col(UserGroupMembership.group_id).in_(group_ids),
+        )
+    )
+    return dict((await session.exec(statement)).all())
+
+
+def _group_response_with_current_user_role(group: UserGroup, role_name: str | None) -> GroupResponse:
+    response = GroupResponse.model_validate(group)
+    response.current_user_role = role_name
+    response.membership_role = role_name
+    return response
 
 
 async def _membership_role_name(session: AsyncSession, membership: Any) -> str | None:
