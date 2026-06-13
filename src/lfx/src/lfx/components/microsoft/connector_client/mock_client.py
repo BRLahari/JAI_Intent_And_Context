@@ -351,11 +351,13 @@ class MockMicrosoftConnectorClient:
                 )
                 self._confirmation_sequence += 1
                 self._confirmations[confirmation_id] = confirmation
-            return _confirmation_required_response(request.operation, confirmation)
+            return _confirmation_required_response(request.operation, confirmation, spec=spec)
 
         confirmation = self._confirmations.get(submitted.confirmation_id)
         if confirmation is None:
-            return _confirmation_required_response(request.operation, None, confirmation_id=submitted.confirmation_id)
+            return _confirmation_required_response(
+                request.operation, None, confirmation_id=submitted.confirmation_id, spec=spec
+            )
         if confirmation.operation != request.operation or confirmation.connection_id != request.connection_id:
             error = MicrosoftConnectorError(
                 code=OPERATION_NOT_ALLOWED,
@@ -371,9 +373,9 @@ class MockMicrosoftConnectorClient:
             )
             return _error_response(request.operation, error)
         if confirmation.status == ConfirmationStatus.CONSUMED.value:
-            return _confirmation_required_response(request.operation, confirmation)
+            return _confirmation_required_response(request.operation, confirmation, spec=spec)
         if confirmation.status != ConfirmationStatus.APPROVED.value:
-            return _confirmation_required_response(request.operation, confirmation)
+            return _confirmation_required_response(request.operation, confirmation, spec=spec)
         if confirmation.expires_at <= _timestamp(self._confirmation_sequence + 1):
             expired = _next_confirmation_state(
                 confirmation,
@@ -482,6 +484,7 @@ def _confirmation_required_response(
     confirmation: MicrosoftConfirmationResponse | None,
     *,
     confirmation_id: str | None = None,
+    spec: OperationSpec | None = None,
 ) -> MicrosoftInvokeResponse:
     details = {"confirmation_id": confirmation.confirmation_id if confirmation is not None else confirmation_id}
     info = None
@@ -497,6 +500,10 @@ def _confirmation_required_response(
     return MicrosoftInvokeResponse(
         operation=operation,
         ok=False,
+        service=spec.service if spec is not None else None,
+        application=spec.application if spec is not None else None,
+        api_family=spec.api_family if spec is not None else None,
+        risk_level=spec.risk_level if spec is not None else None,
         requires_confirmation=True,
         error=MicrosoftError(
             code=CONFIRMATION_REQUIRED,
