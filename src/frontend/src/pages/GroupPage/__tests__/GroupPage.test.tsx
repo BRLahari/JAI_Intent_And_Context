@@ -632,6 +632,40 @@ describe("GroupDistributionsTab", () => {
     ).toBeInTheDocument();
     expect(screen.queryByText("Current User")).not.toBeInTheDocument();
   });
+
+  it("submits all-members distributions with all_active_members and no target list", async () => {
+    const user = userEvent.setup();
+    mockAuthState.userData = { id: "current-user", is_superuser: false };
+    mockRbacState.members = [
+      member({ user_id: "current-user", username: "Current User" }),
+      member({ user_id: "teammate", username: "Team Mate" }),
+    ];
+    mockFlowsState.flows = [
+      { id: "flow-1", name: "My Workflow", user_id: "current-user" },
+    ];
+
+    render(<GroupDistributionsTab groupId="group-1" />);
+
+    await user.click(screen.getByRole("button", { name: "New Distribution" }));
+    await user.selectOptions(screen.getAllByRole("combobox")[0], "flow-1");
+    await user.click(
+      screen.getByRole("button", { name: "Submit Distribution" }),
+    );
+
+    expect(mockDistributeWorkflow).toHaveBeenCalledWith(
+      expect.objectContaining({
+        all_active_members: true,
+        auto_assign_source_to_group: true,
+        mode: "COPY",
+        sanitize_secrets: true,
+      }),
+      expect.any(Object),
+    );
+    const [payload] = mockDistributeWorkflow.mock.calls[0];
+    expect(payload.target_user_ids).not.toEqual(
+      expect.arrayContaining([expect.any(String)]),
+    );
+  });
 });
 
 describe("GroupAuditTab", () => {

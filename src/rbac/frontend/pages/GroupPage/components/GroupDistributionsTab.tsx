@@ -133,14 +133,14 @@ export function GroupDistributionsTab({ groupId }: GroupDistributionsTabProps) {
 
   const handleSubmit = () => {
     if (!selectedFlowId) return;
-    const targetUserIds =
-      targetMode === "all"
-        ? activeTargets.map((member) => member.user_id)
-        : selectedTargetIds;
     distributeWorkflow(
       {
-        target_user_ids: targetUserIds,
+        target_user_ids:
+          targetMode === "selected" ? selectedTargetIds : undefined,
+        all_active_members: targetMode === "all",
         mode: "COPY",
+        sanitize_secrets: true,
+        auto_assign_source_to_group: true,
       },
       {
         onSuccess: () => {
