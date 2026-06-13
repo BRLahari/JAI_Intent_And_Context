@@ -115,6 +115,8 @@ def _value_for_field(field: str, operation_spec: OperationSpec, invoke_request: 
         return f"Mock content for {operation_spec.operation}."
     if field == "download_url":
         return f"https://example.invalid/download/{_id('file', operation_spec, invoke_request, 'item_id')}"
+    if field == "metadata":
+        return _drive_file(operation_spec, invoke_request)
     if field == "values":
         return [["Mock value"]]
     if field == "results":
