@@ -457,7 +457,7 @@ async def test_list_groups_superuser_role_fields_use_active_membership_only(
     assert groups_by_id[str(entity_id(unrelated_group))]["membership_role"] is None
 
 
-async def test_list_groups_non_superuser_include_disabled_does_not_return_disabled_groups(
+async def test_list_groups_non_superuser_include_disabled_returns_403(
     rbac_api_client: AsyncClient,
     rbac_session: AsyncSession,
 ) -> None:
@@ -472,8 +472,7 @@ async def test_list_groups_non_superuser_include_disabled_does_not_return_disabl
         params={"include_disabled": "true"},
     )
 
-    await assert_status(response, 200)
-    assert response.json() == []
+    await assert_status(response, 403)
 
 
 async def test_list_groups_superuser_include_disabled_returns_disabled_groups(

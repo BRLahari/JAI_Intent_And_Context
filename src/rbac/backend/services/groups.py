@@ -155,6 +155,9 @@ async def list_groups(session: AsyncSession, actor_user: Any, *, include_disable
     """List groups visible to an actor."""
     if is_superuser(actor_user):
         return await group_crud.list_groups(session, include_disabled=include_disabled)
+    if include_disabled:
+        msg = "Only superusers can include disabled groups."
+        raise PermissionError(msg)
 
     statement = (
         select(UserGroup)
