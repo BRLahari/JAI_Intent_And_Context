@@ -158,6 +158,31 @@ async def test_distribution_service_requires_explicit_target_selection(
 
 
 @pytest.mark.asyncio
+async def test_distribution_service_rejects_conflicting_target_selection(
+    rbac_session: AsyncSession,
+) -> None:
+    owner = await create_user(rbac_session, "conflicting-selection-owner")
+    target = await create_user(rbac_session, "conflicting-selection-target")
+    group = await create_group(rbac_session, owner)
+    await add_membership(rbac_session, group, owner, ROLE_OWNER)
+    await add_membership(rbac_session, group, target, ROLE_USER)
+    source_flow = await create_flow(rbac_session, owner, name="Conflicting Selection Flow")
+    await assign_workflow_to_group(rbac_session, owner, group_id=group.id, flow_id=source_flow.id)
+
+    with pytest.raises(ValueError, match="target_user_ids cannot be specified"):
+        await distribute_workflow(
+            rbac_session,
+            owner,
+            group_id=group.id,
+            flow_id=source_flow.id,
+            target_user_ids=[target.id],
+            all_active_members=True,
+        )
+
+    assert (await rbac_session.exec(select(FlowDistributionTarget))).all() == []
+
+
+@pytest.mark.asyncio
 async def test_distribution_service_all_active_members_distributes_to_active_members(
     rbac_session: AsyncSession,
 ) -> None:
