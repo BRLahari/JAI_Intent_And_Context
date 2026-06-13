@@ -187,6 +187,202 @@ async def test_callback_with_mocked_token_response_stores_encrypted_refresh_toke
     _assert_raw_tokens_absent(status_payload)
 
 
+@respx.mock
+async def test_callback_binds_slot_from_signed_connection_metadata(
+    client: AsyncClient,
+    logged_in_headers: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _enable_live_mode(monkeypatch)
+    create_response = await client.post(
+        "/api/v1/microsoft/connection-slots/default/authorize",
+        json={
+            "flow_id": "signed-flow",
+            "requested_scopes": ["User.Read", "offline_access"],
+            "return_url": "/flows/signed-flow",
+        },
+        headers=logged_in_headers,
+    )
+    assert create_response.status_code == 201
+    created = create_response.json()
+    state = parse_qs(urlparse(created["authorization_url"]).query)["state"][0]
+    respx.post(TOKEN_URL).mock(
+        return_value=httpx.Response(
+            200,
+            json={
+                "access_token": RAW_ACCESS_TOKEN,
+                "refresh_token": RAW_REFRESH_TOKEN,
+                "expires_in": 3600,
+                "scope": "User.Read offline_access",
+                "token_type": "Bearer",
+            },
+        )
+    )
+
+    callback_response = await client.get(
+        "/api/v1/microsoft/oauth/callback",
+        params={"code": "authorization-code", "state": state, "response_mode": "json"},
+    )
+
+    assert callback_response.status_code == 200
+    slot_response = await client.get(
+        "/api/v1/microsoft/connection-slots/default",
+        params={"flow_id": "signed-flow"},
+        headers=logged_in_headers,
+    )
+    assert slot_response.status_code == 200
+    slot_payload = slot_response.json()
+    assert slot_payload["status"] == "active"
+    assert slot_payload["connection_id"] == created["connection_id"]
+
+
+@respx.mock
+async def test_browser_callback_redirects_to_original_canvas_return_url(
+    client: AsyncClient,
+    logged_in_headers: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _enable_live_mode(monkeypatch)
+    create_response = await client.post(
+        "/api/v1/microsoft/connection-slots/default/authorize",
+        json={
+            "flow_id": "redirect-flow",
+            "requested_scopes": ["User.Read", "offline_access"],
+            "return_url": "/flows/redirect-flow?panel=microsoft",
+        },
+        headers=logged_in_headers,
+    )
+    assert create_response.status_code == 201
+    state = parse_qs(urlparse(create_response.json()["authorization_url"]).query)["state"][0]
+    respx.post(TOKEN_URL).mock(
+        return_value=httpx.Response(
+            200,
+            json={
+                "access_token": RAW_ACCESS_TOKEN,
+                "refresh_token": RAW_REFRESH_TOKEN,
+                "expires_in": 3600,
+                "scope": "User.Read offline_access",
+                "token_type": "Bearer",
+            },
+        )
+    )
+
+    callback_response = await client.get(
+        "/api/v1/microsoft/oauth/callback",
+        params={"code": "authorization-code", "state": state},
+        headers={"accept": "text/html"},
+    )
+
+    assert callback_response.status_code == 303
+    assert callback_response.headers["location"] == "/flows/redirect-flow?panel=microsoft"
+
+
+@respx.mock
+async def test_forged_callback_query_params_cannot_alter_slot_binding_metadata(
+    client: AsyncClient,
+    logged_in_headers: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _enable_live_mode(monkeypatch)
+    create_response = await client.post(
+        "/api/v1/microsoft/connection-slots/default/authorize",
+        json={"flow_id": "original-flow", "requested_scopes": ["User.Read", "offline_access"]},
+        headers=logged_in_headers,
+    )
+    assert create_response.status_code == 201
+    created = create_response.json()
+    state = parse_qs(urlparse(created["authorization_url"]).query)["state"][0]
+    respx.post(TOKEN_URL).mock(
+        return_value=httpx.Response(
+            200,
+            json={
+                "access_token": RAW_ACCESS_TOKEN,
+                "refresh_token": RAW_REFRESH_TOKEN,
+                "expires_in": 3600,
+                "scope": "User.Read offline_access",
+                "token_type": "Bearer",
+            },
+        )
+    )
+
+    callback_response = await client.get(
+        "/api/v1/microsoft/oauth/callback",
+        params={
+            "code": "authorization-code",
+            "state": state,
+            "response_mode": "json",
+            "flow_id": "forged-flow",
+            "connection_slot": "forged_slot",
+            "user_id": "00000000-0000-0000-0000-000000000999",
+        },
+    )
+
+    assert callback_response.status_code == 200
+    original_slot_response = await client.get(
+        "/api/v1/microsoft/connection-slots/default",
+        params={"flow_id": "original-flow"},
+        headers=logged_in_headers,
+    )
+    forged_flow_response = await client.get(
+        "/api/v1/microsoft/connection-slots/default",
+        params={"flow_id": "forged-flow"},
+        headers=logged_in_headers,
+    )
+    forged_slot_response = await client.get(
+        "/api/v1/microsoft/connection-slots/forged_slot",
+        params={"flow_id": "original-flow"},
+        headers=logged_in_headers,
+    )
+    assert original_slot_response.json()["connection_id"] == created["connection_id"]
+    assert original_slot_response.json()["status"] == "active"
+    assert forged_flow_response.json()["status"] == "missing"
+    assert forged_slot_response.json()["status"] == "missing"
+
+
+@respx.mock
+async def test_json_callback_mode_still_returns_connection_payload_when_explicitly_requested(
+    client: AsyncClient,
+    logged_in_headers: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _enable_live_mode(monkeypatch)
+    create_response = await client.post(
+        "/api/v1/microsoft/connection-slots/default/authorize",
+        json={
+            "flow_id": "json-flow",
+            "requested_scopes": ["User.Read", "offline_access"],
+            "return_url": "/flows/json-flow",
+        },
+        headers=logged_in_headers,
+    )
+    assert create_response.status_code == 201
+    created = create_response.json()
+    state = parse_qs(urlparse(created["authorization_url"]).query)["state"][0]
+    respx.post(TOKEN_URL).mock(
+        return_value=httpx.Response(
+            200,
+            json={
+                "access_token": RAW_ACCESS_TOKEN,
+                "refresh_token": RAW_REFRESH_TOKEN,
+                "expires_in": 3600,
+                "scope": "User.Read offline_access",
+                "token_type": "Bearer",
+            },
+        )
+    )
+
+    callback_response = await client.get(
+        "/api/v1/microsoft/oauth/callback",
+        params={"code": "authorization-code", "state": state, "response_mode": "json"},
+        headers={"accept": "text/html"},
+    )
+
+    assert callback_response.status_code == 200
+    payload = callback_response.json()
+    assert payload["connection_id"] == created["connection_id"]
+    assert payload["status"] == ConnectionStatus.ACTIVE.value
+
+
 async def test_delete_marks_connection_revoked_without_returning_token_material(
     client: AsyncClient,
     logged_in_headers: dict[str, str],

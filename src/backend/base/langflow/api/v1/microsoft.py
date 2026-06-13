@@ -3,9 +3,11 @@ from __future__ import annotations
 import re
 from datetime import datetime
 from typing import Annotated, Any
+from urllib.parse import urlparse
 from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Path, Query, Request, status
+from fastapi.responses import RedirectResponse
 from lfx.components.microsoft._shared.api_family import ApiFamily, ServiceName
 from lfx.components.microsoft._shared.confirmation import ConfirmationStatus
 from lfx.components.microsoft._shared.errors import MicrosoftConnectorError, MicrosoftErrorCode
@@ -315,20 +317,26 @@ async def create_microsoft_connection(
 
 @router.get("/oauth/callback", response_model=MicrosoftConnectionResponse)
 async def complete_microsoft_oauth_callback(
+    request: Request,
     session: DbSession,
     code: Annotated[str, Query(min_length=1)],
     state: Annotated[str, Query(min_length=1)],
-) -> MicrosoftConnectionResponse:
+    response_mode: Annotated[str | None, Query(pattern=r"^(?:json|browser)$")] = None,
+) -> MicrosoftConnectionResponse | RedirectResponse:
     _ensure_connector_enabled()
     configure_microsoft_repository(session)
     try:
         response = await complete_oauth_callback(code, state)
-        await _bind_slot_from_callback_metadata(session, response["connection_id"])
+        callback_metadata = await _bind_slot_from_callback_metadata(session, response["connection_id"])
     except MicrosoftConnectorError as exc:
         raise _http_error_from_microsoft_error(exc) from exc
     finally:
         reset_repository_factory()
-    return MicrosoftConnectionResponse.model_validate(_sanitize_response(response))
+    sanitized_response = MicrosoftConnectionResponse.model_validate(_sanitize_response(response))
+    redirect_url = _validated_callback_return_url(request, callback_metadata)
+    if redirect_url and _should_redirect_oauth_callback(request, response_mode):
+        return RedirectResponse(url=redirect_url, status_code=status.HTTP_303_SEE_OTHER)
+    return sanitized_response
 
 
 @router.post(
@@ -811,12 +819,12 @@ async def _activate_slot_binding(
     await session.commit()
 
 
-async def _bind_slot_from_callback_metadata(session: Any, connection_id: str) -> None:
+async def _bind_slot_from_callback_metadata(session: Any, connection_id: str) -> dict[str, Any]:
     connection = (
         await session.exec(select(MicrosoftConnection).where(MicrosoftConnection.connection_id == connection_id))
     ).first()
     if connection is None:
-        return
+        return {}
     metadata = connection.metadata_ if isinstance(connection.metadata_, dict) else {}
     flow_id = metadata.get("flow_id")
     connection_slot = metadata.get("connection_slot")
@@ -833,6 +841,34 @@ async def _bind_slot_from_callback_metadata(session: Any, connection_id: str) ->
             if isinstance(metadata.get("replace_connection_id"), str)
             else None,
         )
+    return metadata
+
+
+def _should_redirect_oauth_callback(request: Request, response_mode: str | None) -> bool:
+    if response_mode == "json":
+        return False
+    if response_mode == "browser":
+        return True
+    accept = request.headers.get("accept", "")
+    return "text/html" in accept and "application/json" not in accept
+
+
+def _validated_callback_return_url(request: Request, metadata: dict[str, Any]) -> str | None:
+    return_url = metadata.get("return_url")
+    if not isinstance(return_url, str) or not return_url.strip():
+        return None
+    return_url = return_url.strip()
+    parsed = urlparse(return_url)
+    if not parsed.scheme and not parsed.netloc:
+        if return_url.startswith("/") and not return_url.startswith("//"):
+            return return_url
+        return None
+    if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+        return None
+    request_host = request.url.hostname
+    if parsed.hostname == request_host or parsed.hostname in {"localhost", "127.0.0.1", "::1"}:
+        return return_url
+    return None
 
 
 def _confirmation_response(confirmation: MicrosoftConfirmation) -> MicrosoftConfirmationResponse:
