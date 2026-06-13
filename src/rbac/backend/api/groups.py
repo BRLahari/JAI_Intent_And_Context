@@ -10,7 +10,7 @@ from langflow.services.database.models.flow.model import Flow
 from langflow.services.database.models.user.model import User
 from lfx.services.deps import injectable_session_scope
 from pydantic import ConfigDict, ValidationInfo, field_validator
-from sqlmodel import SQLModel, col, select
+from sqlmodel import SQLModel, col, func, select
 
 from rbac.backend.api.deps import get_current_active_rbac_user
 from rbac.backend.constants import ACTION_READ, OBJECT_GROUP, ROLE_ADMIN, ROLE_OWNER
@@ -39,6 +39,7 @@ from rbac.backend.schemas.groups import (
     GroupCreateResponse,
     GroupDetailResponse,
     GroupListRequest,
+    GroupPageCapabilityResponse,
     GroupPermissionResponse,
     GroupResponse,
     GroupUpdateRequest,
@@ -246,6 +247,46 @@ async def search_group_users(
     )
     users = (await session.exec(statement)).all()
     return [GroupUserSearchResponse.model_validate(user) for user in users]
+
+
+@router.get("/capabilities", response_model=GroupPageCapabilityResponse)
+async def get_group_page_capabilities(
+    current_user: CurrentRbacUser,
+    session: DbSession,
+) -> GroupPageCapabilityResponse:
+    """Return the current session user's RBAC group-page capabilities."""
+    if is_superuser(current_user):
+        managed_group_count = (
+            await session.exec(select(func.count()).select_from(UserGroup))
+        ).one()
+        return GroupPageCapabilityResponse(
+            can_access_group_page=True,
+            is_superuser=True,
+            managed_group_count=managed_group_count,
+            roles=["SUPERUSER"],
+        )
+
+    statement = (
+        select(UserGroupMembership.group_id, Role.name)
+        .join(UserGroup, UserGroupMembership.group_id == UserGroup.id)
+        .join(Role, UserGroupMembership.role_id == Role.id)
+        .where(
+            UserGroupMembership.user_id == current_user.id,
+            UserGroupMembership.is_active.is_(True),
+            UserGroup.is_enabled.is_(True),
+            Role.is_active.is_(True),
+            col(Role.name).in_({ROLE_OWNER, ROLE_ADMIN}),
+        )
+    )
+    rows = (await session.exec(statement)).all()
+    managed_group_ids = {group_id for group_id, _role_name in rows}
+    roles = sorted({role_name for _group_id, role_name in rows})
+    return GroupPageCapabilityResponse(
+        can_access_group_page=bool(managed_group_ids),
+        is_superuser=False,
+        managed_group_count=len(managed_group_ids),
+        roles=roles,
+    )
 
 
 @router.get("/{group_id}", response_model=GroupDetailResponse)
