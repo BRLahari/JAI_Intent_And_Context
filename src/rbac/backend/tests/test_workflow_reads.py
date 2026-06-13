@@ -18,8 +18,21 @@ from sqlmodel import select
 
 from rbac.backend.api.deps import get_current_active_rbac_user
 from rbac.backend.api.groups import router as groups_router
-from rbac.backend.constants import ROLE_ADMIN, ROLE_OWNER, ROLE_USER
-from rbac.backend.models import RbacAuditLog
+from rbac.backend.constants import (
+    ACTION_READ,
+    ACTION_READ_LINKED,
+    ACTION_VIEW_HISTORY,
+    ACTION_VIEW_LOGS,
+    ACTION_VIEW_MESSAGES,
+    DEFAULT_PERMISSION_TEMPLATE,
+    OBJECT_PROJECT,
+    OBJECT_WORKFLOW,
+    ROLE_ADMIN,
+    ROLE_OWNER,
+    ROLE_USER,
+)
+from rbac.backend.crud.permissions import set_permission_template
+from rbac.backend.models import RbacAuditLog, UserGroup, UserGroupPermission
 from rbac.backend.services.audit import (
     ADMIN_VIEWED_WORKFLOW,
     ADMIN_VIEWED_WORKFLOW_HISTORY,
@@ -60,6 +73,38 @@ async def _workflow_read_client(rbac_session: AsyncSession, actor: User) -> Asyn
     app.dependency_overrides.clear()
 
 
+async def _grant_default_permissions(rbac_session: AsyncSession, group: UserGroup, actor: User) -> None:
+    await set_permission_template(
+        rbac_session,
+        group_id=group.id,
+        template=DEFAULT_PERMISSION_TEMPLATE,
+        actor_user_id=actor.id,
+    )
+    await rbac_session.commit()
+
+
+async def _set_group_permission_enabled(
+    rbac_session: AsyncSession,
+    group: UserGroup,
+    object_type: str,
+    action: str,
+    *,
+    is_enabled: bool,
+) -> None:
+    permission = (
+        await rbac_session.exec(
+            select(UserGroupPermission).where(
+                UserGroupPermission.group_id == group.id,
+                UserGroupPermission.object_type == object_type,
+                UserGroupPermission.action == action,
+            )
+        )
+    ).one()
+    permission.is_enabled = is_enabled
+    rbac_session.add(permission)
+    await rbac_session.commit()
+
+
 EXPECTED_WORKFLOW_AUDIT_COUNT = 2
 
 
@@ -72,6 +117,7 @@ async def test_group_workflow_reads_require_active_assignment_and_owner_admin_ro
     user = await create_user(rbac_session, "user")
     superuser = await create_user(rbac_session, "superuser", superuser=True)
     group = await create_group(rbac_session, owner)
+    await _grant_default_permissions(rbac_session, group, owner)
     await add_membership(rbac_session, group, owner, ROLE_OWNER)
     await add_membership(rbac_session, group, admin, ROLE_ADMIN)
     await add_membership(rbac_session, group, user, ROLE_USER)
@@ -101,6 +147,7 @@ async def test_cross_user_group_workflow_reads_are_sanitized_and_audited(rbac_se
     owner = await create_user(rbac_session, "owner")
     admin = await create_user(rbac_session, "admin")
     group = await create_group(rbac_session, owner)
+    await _grant_default_permissions(rbac_session, group, owner)
     await add_membership(rbac_session, group, owner, ROLE_OWNER)
     await add_membership(rbac_session, group, admin, ROLE_ADMIN)
     folder = Folder(name="Only This Project", user_id=owner.id, auth_settings={"api_key": "folder-secret"})
@@ -209,6 +256,7 @@ async def test_cross_user_group_workflow_reads_are_sanitized_and_audited(rbac_se
 async def test_owner_reads_keep_secrets_and_do_not_write_cross_user_audit(rbac_session: AsyncSession) -> None:
     owner = await create_user(rbac_session, "owner")
     group = await create_group(rbac_session, owner)
+    await _grant_default_permissions(rbac_session, group, owner)
     await add_membership(rbac_session, group, owner, ROLE_OWNER)
     flow = await create_flow(rbac_session, owner, data={"api_key": "owner-secret"})
     await assign_flow(rbac_session, group, flow, owner)
@@ -226,6 +274,7 @@ async def test_disabled_group_blocks_all_workflow_read_services_without_audit(rb
     admin = await create_user(rbac_session, "disabled-admin")
     superuser = await create_user(rbac_session, "disabled-superuser", superuser=True)
     group = await create_group(rbac_session, owner, enabled=False)
+    await _grant_default_permissions(rbac_session, group, owner)
     await add_membership(rbac_session, group, owner, ROLE_OWNER)
     await add_membership(rbac_session, group, admin, ROLE_ADMIN)
     flow = await create_flow(rbac_session, owner, data={"api_key": "owner-secret"})
@@ -284,6 +333,7 @@ async def test_disabled_group_workflow_read_endpoints_return_403_without_audit(r
     admin = await create_user(rbac_session, "disabled-endpoint-admin")
     superuser = await create_user(rbac_session, "disabled-endpoint-superuser", superuser=True)
     group = await create_group(rbac_session, owner, enabled=False)
+    await _grant_default_permissions(rbac_session, group, owner)
     await add_membership(rbac_session, group, owner, ROLE_OWNER)
     await add_membership(rbac_session, group, admin, ROLE_ADMIN)
     flow = await create_flow(rbac_session, owner, data={"api_key": "owner-secret"})
@@ -308,3 +358,57 @@ async def test_disabled_group_workflow_read_endpoints_return_403_without_audit(r
     assert ADMIN_VIEWED_WORKFLOW_MESSAGES not in audit_actions
     assert ADMIN_VIEWED_WORKFLOW_LOGS not in audit_actions
     assert ADMIN_VIEWED_WORKFLOW_HISTORY not in audit_actions
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("endpoint_suffix", "object_type", "action"),
+    [
+        ("", OBJECT_WORKFLOW, ACTION_READ),
+        ("/messages", OBJECT_WORKFLOW, ACTION_VIEW_MESSAGES),
+        ("/logs", OBJECT_WORKFLOW, ACTION_VIEW_LOGS),
+        ("/history", OBJECT_WORKFLOW, ACTION_VIEW_HISTORY),
+        ("/project", OBJECT_PROJECT, ACTION_READ_LINKED),
+    ],
+)
+async def test_group_workflow_read_endpoints_enforce_resource_permissions(
+    rbac_session: AsyncSession,
+    endpoint_suffix: str,
+    object_type: str,
+    action: str,
+) -> None:
+    owner = await create_user(rbac_session, f"permission-endpoint-owner-{action}")
+    admin = await create_user(rbac_session, f"permission-endpoint-admin-{action}")
+    superuser = await create_user(rbac_session, f"permission-endpoint-superuser-{action}", superuser=True)
+    group = await create_group(rbac_session, owner)
+    await _grant_default_permissions(rbac_session, group, owner)
+    await add_membership(rbac_session, group, owner, ROLE_OWNER)
+    await add_membership(rbac_session, group, admin, ROLE_ADMIN)
+    flow = await create_flow(rbac_session, owner, data={"nodes": [], "edges": []})
+    await assign_flow(rbac_session, group, flow, owner)
+
+    endpoint_path = f"/groups/{group.id}/workflows/{flow.id}{endpoint_suffix}"
+    await _set_group_permission_enabled(rbac_session, group, object_type, action, is_enabled=False)
+    for actor in (owner, admin, superuser):
+        await rbac_session.refresh(actor)
+
+    for actor in (owner, admin):
+        await rbac_session.refresh(actor)
+        async with _workflow_read_client(rbac_session, actor) as client:
+            response = await client.get(endpoint_path)
+            assert response.status_code == status.HTTP_403_FORBIDDEN, response.text
+
+    await rbac_session.refresh(superuser)
+    async with _workflow_read_client(rbac_session, superuser) as client:
+        response = await client.get(endpoint_path)
+        assert response.status_code == status.HTTP_200_OK, response.text
+
+    await _set_group_permission_enabled(rbac_session, group, object_type, action, is_enabled=True)
+    for actor in (owner, admin):
+        await rbac_session.refresh(actor)
+
+    for actor in (owner, admin):
+        await rbac_session.refresh(actor)
+        async with _workflow_read_client(rbac_session, actor) as client:
+            response = await client.get(endpoint_path)
+            assert response.status_code == status.HTTP_200_OK, response.text

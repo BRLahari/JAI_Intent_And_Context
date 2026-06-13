@@ -13,6 +13,14 @@ from langflow.services.database.models.transactions.model import TransactionLogs
 from langflow.services.database.models.user.model import User
 from sqlmodel import col, select
 
+from rbac.backend.constants import (
+    ACTION_READ_LINKED,
+    ACTION_VIEW_HISTORY,
+    ACTION_VIEW_LOGS,
+    ACTION_VIEW_MESSAGES,
+    OBJECT_PROJECT,
+    OBJECT_WORKFLOW,
+)
 from rbac.backend.crud import groups as group_crud
 from rbac.backend.schemas.workflow_assignments import (
     GroupWorkflowResponse,
@@ -27,7 +35,8 @@ from rbac.backend.services.audit import (
     ADMIN_VIEWED_WORKFLOW_MESSAGES,
     create_audit_log,
 )
-from rbac.backend.services.authorization import can_read_group_workflow, can_view_group_page
+from rbac.backend.services.authorization import can_read_group_workflow, can_view_group_page, is_superuser
+from rbac.backend.services.permissions import require_group_permission
 from rbac.backend.services.sanitizer import sanitize_for_cross_user_read
 from rbac.backend.services.workflow_assignments import get_active_assignment
 
@@ -64,7 +73,13 @@ async def get_group_workflow_messages(
     flow_id: UUID,
 ) -> list[dict[str, Any]]:
     """Return messages for a group-assigned workflow visible to an authorized actor."""
-    flow, _assignment = await _require_group_workflow_read(session, actor_user, group_id=group_id, flow_id=flow_id)
+    flow, _assignment = await _require_group_workflow_read(
+        session,
+        actor_user,
+        group_id=group_id,
+        flow_id=flow_id,
+        required_permission=(OBJECT_WORKFLOW, ACTION_VIEW_MESSAGES),
+    )
     statement = select(MessageTable).where(MessageTable.flow_id == flow_id).order_by(col(MessageTable.timestamp).asc())
     messages = (await session.exec(statement)).all()
     await _audit_cross_user_read(session, actor_user, group_id, flow, ADMIN_VIEWED_WORKFLOW_MESSAGES)
@@ -86,7 +101,13 @@ async def get_group_workflow_logs(
     flow_id: UUID,
 ) -> list[dict[str, Any]]:
     """Return execution logs for a group-assigned workflow visible to an authorized actor."""
-    flow, _assignment = await _require_group_workflow_read(session, actor_user, group_id=group_id, flow_id=flow_id)
+    flow, _assignment = await _require_group_workflow_read(
+        session,
+        actor_user,
+        group_id=group_id,
+        flow_id=flow_id,
+        required_permission=(OBJECT_WORKFLOW, ACTION_VIEW_LOGS),
+    )
     statement = (
         select(TransactionTable)
         .where(TransactionTable.flow_id == flow_id)
@@ -114,7 +135,13 @@ async def get_group_workflow_history(
     offset: int = 0,
 ) -> list[dict[str, Any]]:
     """Return version history for a group-assigned workflow visible to an authorized actor."""
-    flow, _assignment = await _require_group_workflow_read(session, actor_user, group_id=group_id, flow_id=flow_id)
+    flow, _assignment = await _require_group_workflow_read(
+        session,
+        actor_user,
+        group_id=group_id,
+        flow_id=flow_id,
+        required_permission=(OBJECT_WORKFLOW, ACTION_VIEW_HISTORY),
+    )
     statement = (
         select(FlowVersion)
         .where(FlowVersion.flow_id == flow_id)
@@ -142,7 +169,13 @@ async def get_group_workflow_project(
     flow_id: UUID,
 ) -> dict[str, Any]:
     """Return only the folder/project associated with a group-assigned workflow."""
-    flow, _assignment = await _require_group_workflow_read(session, actor_user, group_id=group_id, flow_id=flow_id)
+    flow, _assignment = await _require_group_workflow_read(
+        session,
+        actor_user,
+        group_id=group_id,
+        flow_id=flow_id,
+        required_permission=(OBJECT_PROJECT, ACTION_READ_LINKED),
+    )
     if flow.folder_id is None:
         project: dict[str, Any] = {}
     else:
@@ -165,8 +198,9 @@ async def _require_group_workflow_read(
     *,
     group_id: UUID,
     flow_id: UUID,
+    required_permission: tuple[str, str] | None = None,
 ) -> tuple[Flow, WorkflowGroupAssignment]:
-    """Require an active assignment boundary plus group-workflow read authorization."""
+    """Require assignment, generic workflow read, and optional subresource permission."""
     group = await group_crud.get_group(session, group_id)
     if group is None:
         msg = f"Group not found: {group_id}"
@@ -191,6 +225,10 @@ async def _require_group_workflow_read(
     if not await can_read_group_workflow(session, actor_user, group_id, flow_id):
         msg = "Actor is not allowed to read this workflow."
         raise PermissionError(msg)
+
+    if required_permission is not None and not is_superuser(actor_user):
+        object_type, action = required_permission
+        await require_group_permission(session, group_id, object_type, action)
 
     return flow, assignment
 
