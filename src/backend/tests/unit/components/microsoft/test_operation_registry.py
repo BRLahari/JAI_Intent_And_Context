@@ -159,3 +159,10 @@ def test_invalid_risk_level_fails_validation() -> None:
             required_scopes=("Mail.Read",),
             description="Invalid risk test operation.",
         )
+
+
+def test_registry_contains_current_operation_count_before_powerpoint() -> None:
+    operation_names = [spec.operation for spec in list_operation_specs()]
+
+    assert len(operation_names) == 86
+    assert "powerpoint.create_presentation" not in operation_names
