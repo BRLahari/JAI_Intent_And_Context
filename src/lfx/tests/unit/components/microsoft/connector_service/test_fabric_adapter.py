@@ -187,3 +187,40 @@ async def test_fabric_adapter_sends_pipeline_body_from_allowed_fields_only(
     assert result == {"operation_id": "operation-1", "status": "accepted"}
     assert fake_fabric_client.calls[0]["params"] == {"jobType": "Pipeline"}
     assert fake_fabric_client.calls[0]["json"] == {"executionData": {"parameters": {"name": "daily"}}}
+
+
+@pytest.mark.asyncio
+async def test_fabric_adapter_get_item_definition_sanitizes_secrets(
+    fake_fabric_client: type[_FakeAsyncClient],
+) -> None:
+    fake_fabric_client.routes[("POST", "/workspaces/workspace-1/items/item-1/getDefinition")] = httpx.Response(
+        200,
+        json={"definition": {"parts": [{"payload": {"clientSecret": "secret-value", "safe": "ok"}}]}},
+    )
+
+    result = await _execute("fabric.get_item_definition", {"workspace_id": "workspace-1", "item_id": "item-1"})
+
+    assert result == {
+        "definition": {"definition": {"parts": [{"payload": {"clientSecret": "[REDACTED]", "safe": "ok"}}]}}
+    }
+    assert "secret-value" not in str(result)
+
+
+@pytest.mark.asyncio
+async def test_fabric_adapter_query_warehouse_uses_fixed_mapping(
+    fake_fabric_client: type[_FakeAsyncClient],
+) -> None:
+    fake_fabric_client.routes[("POST", "/workspaces/workspace-1/warehouses/warehouse-1/query")] = httpx.Response(
+        200, json={"results": {"rows": [{"value": 1}]}}
+    )
+
+    result = await _execute(
+        "fabric.query_warehouse",
+        {"workspace_id": "workspace-1", "warehouse_id": "warehouse-1", "query": "select 1", "url": "x"},
+    )
+
+    assert result == {"results": {"rows": [{"value": 1}]}}
+    assert fake_fabric_client.calls[0]["url"] == (
+        "https://api.fabric.microsoft.com/v1/workspaces/workspace-1/warehouses/warehouse-1/query"
+    )
+    assert fake_fabric_client.calls[0]["json"] == {"query": "select 1"}

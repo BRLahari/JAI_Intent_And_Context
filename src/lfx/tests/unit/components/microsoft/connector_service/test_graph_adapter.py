@@ -197,3 +197,47 @@ async def test_graph_adapter_download_returns_base64_content_and_safe_metadata(
             "content_length": 5,
         },
     }
+
+
+@pytest.mark.asyncio
+async def test_graph_adapter_maps_bookings_operations(fake_graph_client: type[_FakeAsyncClient]) -> None:
+    fake_graph_client.routes[("GET", "/solutions/bookingBusinesses")] = httpx.Response(
+        200, json={"value": [{"id": "business-1"}]}
+    )
+    fake_graph_client.routes[("GET", "/solutions/bookingBusinesses/business-1/services")] = httpx.Response(
+        200, json={"value": [{"id": "service-1"}]}
+    )
+    fake_graph_client.routes[("GET", "/solutions/bookingBusinesses/business-1/staffMembers")] = httpx.Response(
+        200, json={"value": [{"id": "staff-1"}]}
+    )
+    fake_graph_client.routes[("POST", "/solutions/bookingBusinesses/business-1/appointments")] = httpx.Response(
+        201, json={"id": "appointment-1"}
+    )
+    fake_graph_client.routes[
+        (
+            "POST",
+            "/solutions/bookingBusinesses/business-1/appointments/appointment-1/cancel",
+        )
+    ] = httpx.Response(200, json={})
+
+    assert await _execute("bookings.list_businesses") == {"businesses": [{"id": "business-1"}]}
+    assert await _execute("bookings.list_services", {"business_id": "business-1"}) == {
+        "services": [{"id": "service-1"}]
+    }
+    assert await _execute("bookings.list_staff", {"business_id": "business-1"}) == {"staff": [{"id": "staff-1"}]}
+    assert await _execute(
+        "bookings.create_appointment",
+        {
+            "business_id": "business-1",
+            "service_id": "service-1",
+            "staff_member_ids": ["staff-1"],
+            "customer": {"emailAddress": "customer@example.invalid"},
+            "start": "2025-01-15T12:00:00Z",
+            "end": "2025-01-15T13:00:00Z",
+        },
+    ) == {"appointment": {"id": "appointment-1"}}
+    assert await _execute(
+        "bookings.cancel_appointment",
+        {"business_id": "business-1", "appointment_id": "appointment-1", "reason": "Customer request"},
+    ) == {"cancelled": True}
+    assert fake_graph_client.calls[-1]["json"] == {"cancellationMessage": "Customer request"}

@@ -101,7 +101,9 @@ def _operation_id(response: httpx.Response, *body_fields: str) -> str | None:
 
 
 def _refresh_result(response: httpx.Response) -> dict[str, Any]:
-    return {"refresh_id": _operation_id(response, "id", "refreshId")}
+    body = _json_or_empty(response)
+    status = body.get("status") if isinstance(body, Mapping) else None
+    return {"refresh_id": _operation_id(response, "id", "refreshId"), "status": status or "requested"}
 
 
 def _export_result(response: httpx.Response) -> dict[str, Any]:
@@ -132,6 +134,22 @@ def _report_result(response: httpx.Response) -> dict[str, Any]:
     return {"report": dict(body) if isinstance(body, Mapping) else {}}
 
 
+def _dataset_query_request(payload: Mapping[str, Any]) -> _PowerBIRequest:
+    # Query text is only forwarded in the request body to the fixed executeQueries mapping; it is never logged here.
+    query = payload.get("query")
+    queries = query if isinstance(query, list) else [{"query": str(query or "")}]
+    return _PowerBIRequest(
+        "POST",
+        f"/groups/{_segment(payload.get('workspace_id'))}/datasets/{_segment(payload.get('dataset_id'))}/executeQueries",
+        json={"queries": queries},
+    )
+
+
+def _query_result(response: httpx.Response) -> dict[str, Any]:
+    body = _json_or_empty(response)
+    return {"results": body.get("results", []) if isinstance(body, Mapping) else []}
+
+
 def _dataset_refresh_request(payload: Mapping[str, Any]) -> _PowerBIRequest:
     return _PowerBIRequest(
         "POST",
@@ -155,10 +173,10 @@ _POWERBI_OPERATIONS: Mapping[str, _PowerBIOperation] = {
     ),
     "powerbi.list_reports": _PowerBIOperation(_reports_list_request, _collection_result("reports")),
     "powerbi.list_datasets": _PowerBIOperation(_datasets_list_request, _collection_result("datasets")),
+    "powerbi.query_dataset": _PowerBIOperation(_dataset_query_request, _query_result),
     "powerbi.get_report_metadata": _PowerBIOperation(_report_metadata_request, _report_result),
     "powerbi.refresh_dataset": _PowerBIOperation(_dataset_refresh_request, _refresh_result),
 }
-
 
 
 class PowerBIAdapter(BaseMicrosoftAdapter):
