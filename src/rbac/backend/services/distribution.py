@@ -85,6 +85,8 @@ async def distribute_workflow(
     )
 
     if auto_assign_source_to_group:
+        # Auto assignment applies only to the source workflow; recipient copies
+        # must not be assigned back to the source group.
         assignment = await assign_workflow_to_group(
             session,
             actor_user,
