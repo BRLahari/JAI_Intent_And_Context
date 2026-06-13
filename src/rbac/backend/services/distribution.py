@@ -203,7 +203,7 @@ async def _resolve_target_user_ids(
     all_active_members: bool,
 ) -> list[UUID]:
     if all_active_members:
-        if target_user_ids is not None:
+        if target_user_ids:
             msg = "target_user_ids cannot be specified when all_active_members is true."
             raise ValueError(msg)
         target_user_ids = list(await distribution_crud.get_active_group_member_user_ids(session, group_id=group_id))

@@ -38,7 +38,7 @@ class DistributionCreateRequest(_RbacSchema):
     @model_validator(mode="after")
     def validate_target_selection(self) -> DistributionCreateRequest:
         if self.all_active_members:
-            if self.target_user_ids is not None:
+            if self.target_user_ids:
                 msg = "target_user_ids cannot be specified when all_active_members is true."
                 raise ValueError(msg)
             return self
