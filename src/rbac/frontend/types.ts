@@ -214,6 +214,9 @@ export interface WorkflowDistributionRequest {
   target_user_ids?: string[];
   mode?: string;
   note?: string | null;
+  all_active_members?: boolean;
+  sanitize_secrets?: boolean;
+  auto_assign_source_to_group?: boolean;
 }
 
 export interface AuditPaginationRequest {
