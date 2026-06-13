@@ -90498,6 +90498,7 @@
           },
           "tool_mode": false
         },
+        "MicrosoftPowerPoint": {"base_classes":["Data"],"beta":false,"conditional_paths":[],"custom_fields":{},"description":"Run approved PowerPoint operations through the Microsoft Connector Service.","display_name":"PowerPoint","documentation":"docs/docs/Components/microsoft-connector-service.md","edited":false,"field_order":["microsoft_connection","connection_slot","operation","query","drive_id","item_id","folder_id","file_name","template_drive_id","template_item_id","output_folder_id","output_file_name","slide_index","slides","slide","updates","content","content_ref","params","body","confirmation"],"frozen":false,"icon":"MicrosoftPowerPoint","legacy":false,"metadata":{"module":"lfx.components.microsoft.powerpoint.PowerPointComponent"},"minimized":false,"output_types":[],"outputs":[{"display_name":"Response","method":"run_operation","name":"data","types":["Data"],"value":"__UNDEFINED__"}],"pinned":false,"template":{},"tool_mode":false},
         "MicrosoftOutlookCalendar": {
           "base_classes": [
             "JSON"
