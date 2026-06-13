@@ -89,7 +89,6 @@ export function GroupDistributionsTab({ groupId }: GroupDistributionsTabProps) {
   const [selectedFlowId, setSelectedFlowId] = useState("");
   const [targetMode, setTargetMode] = useState<"all" | "selected">("all");
   const [selectedTargetIds, setSelectedTargetIds] = useState<string[]>([]);
-  const [excludeSelf, setExcludeSelf] = useState(true);
 
   const { data, isLoading, isPending, isError } = useGetGroupDistributions({
     groupId,
@@ -110,10 +109,9 @@ export function GroupDistributionsTab({ groupId }: GroupDistributionsTabProps) {
   const activeTargets = useMemo(() => {
     return (membersData ?? []).filter((member) => {
       if (member.is_active === false) return false;
-      if (excludeSelf && member.user_id === currentUserId) return false;
-      return true;
+      return member.user_id !== currentUserId;
     });
-  }, [currentUserId, excludeSelf, membersData]);
+  }, [currentUserId, membersData]);
 
   const ownWorkflows = useMemo(() => {
     return getFlows(allFlowsData).filter(
@@ -148,7 +146,6 @@ export function GroupDistributionsTab({ groupId }: GroupDistributionsTabProps) {
           setSelectedFlowId("");
           setSelectedTargetIds([]);
           setTargetMode("all");
-          setExcludeSelf(true);
           setSuccessData({ title: "Distribution submitted" });
         },
         onError: (error) =>
@@ -281,16 +278,9 @@ export function GroupDistributionsTab({ groupId }: GroupDistributionsTabProps) {
                   </SelectItem>
                 </SelectContent>
               </Select>
-              <div className="flex items-center gap-2 text-sm text-muted-foreground">
-                <Checkbox
-                  aria-label="Exclude myself by default"
-                  checked={excludeSelf}
-                  onCheckedChange={(checked) =>
-                    setExcludeSelf(checked === true)
-                  }
-                />
-                Exclude myself by default
-              </div>
+              <p className="text-sm text-muted-foreground">
+                Your account is always excluded from distribution targets.
+              </p>
               {targetMode === "selected" ? (
                 <div className="max-h-52 space-y-2 overflow-y-auto rounded-md border p-3">
                   {activeTargets.map((member) => (
