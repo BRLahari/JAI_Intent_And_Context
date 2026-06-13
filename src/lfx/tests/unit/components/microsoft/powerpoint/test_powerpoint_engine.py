@@ -6,7 +6,11 @@ from io import BytesIO
 
 import pytest
 from lfx.components.microsoft._shared.errors import INVALID_INPUT, MicrosoftConnectorError
-from lfx.components.microsoft.connector_service.powerpoint.engine import create_from_template, extract_text
+from lfx.components.microsoft.connector_service.powerpoint.engine import (
+    create_from_template,
+    extract_text,
+    update_slide,
+)
 from pptx import Presentation
 from pptx.util import Inches
 
@@ -143,3 +147,30 @@ def test_extract_text_has_no_rag_side_effect_fields() -> None:
     assert {"text", "slides"} <= set(result)
     assert "index_id" not in repr(result)
     assert "rag" not in repr(result).lower()
+
+
+def test_update_slide_image_replacement_works_with_backend_fetched_bytes() -> None:
+    updated = update_slide(
+        _template_bytes(),
+        {
+            "slide_selector": {"slide_index": 0},
+            "updates": {"images": {"hero_image": {"content": _ONE_PIXEL_PNG}}},
+        },
+    )
+
+    slide = _presentation_from_bytes(updated).slides[0]
+    assert any(shape.shape_type == 13 for shape in slide.shapes)
+    assert "{{hero_image}}" not in _slide_text(slide)
+
+
+def test_update_slide_engine_never_fetches_urls() -> None:
+    with pytest.raises(MicrosoftConnectorError) as exc_info:
+        update_slide(
+            _template_bytes(),
+            {
+                "slide_selector": {"slide_index": 0},
+                "updates": {"images": {"hero_image": {"url": "https://evil.example/image.png"}}},
+            },
+        )
+
+    assert exc_info.value.code == INVALID_INPUT

@@ -370,3 +370,96 @@ async def test_upload_session_errors_do_not_leak_upload_url_or_token_material(
     error = str(exc_info.value.to_dict())
     assert upload_url not in error
     assert _ACCESS_TOKEN not in error
+
+
+@pytest.mark.asyncio
+async def test_powerpoint_drive_item_image_ref_downloads_bytes_through_fixed_path(
+    fake_graph_client: type[_FakeAsyncClient], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    captured: dict[str, Any] = {}
+
+    def fake_update_slide(presentation_bytes: bytes, request_model: Any, **_: Any) -> bytes:
+        captured["presentation_bytes"] = presentation_bytes
+        captured["request"] = request_model
+        return b"updated-pptx"
+
+    monkeypatch.setattr(
+        "lfx.components.microsoft.connector_service.adapters.graph.powerpoint_engine.update_slide", fake_update_slide
+    )
+    fake_graph_client.routes[("GET", "/drives/deck-drive/items/deck-item")] = httpx.Response(
+        200, json={"id": "deck-item", "name": "deck.pptx", "parentReference": {"driveId": "deck-drive"}}
+    )
+    fake_graph_client.routes[("GET", "/drives/deck-drive/items/deck-item/content")] = httpx.Response(
+        200, content=b"pptx-bytes"
+    )
+    fake_graph_client.routes[("GET", "/drives/image-drive/items/image-item")] = httpx.Response(
+        200, json={"id": "image-item", "name": "hero.png", "parentReference": {"driveId": "image-drive"}}
+    )
+    fake_graph_client.routes[("GET", "/drives/image-drive/items/image-item/content")] = httpx.Response(
+        200, content=b"png-bytes", headers={"content-type": "image/png; charset=binary"}
+    )
+    fake_graph_client.routes[("POST", "/drives/deck-drive/root:/deck.pptx:/createUploadSession")] = httpx.Response(
+        200, json={"uploadUrl": "https://upload.example/ppt-session"}
+    )
+    fake_graph_client.upload_responses = [
+        httpx.Response(201, json={"id": "updated", "name": "deck.pptx", "parentReference": {"driveId": "deck-drive"}})
+    ]
+
+    result = await _execute(
+        "powerpoint.update_slide",
+        {
+            "drive_id": "deck-drive",
+            "item_id": "deck-item",
+            "updates": {"images": {"hero_image": {"drive_id": "image-drive", "item_id": "image-item"}}},
+        },
+    )
+
+    assert result["slides_modified"] == 1
+    assert captured["presentation_bytes"] == b"pptx-bytes"
+    assert captured["request"].image_bytes == {"hero_image": b"png-bytes"}
+    assert [call["url"] for call in fake_graph_client.calls[:4]] == [
+        "https://graph.microsoft.com/v1.0/drives/image-drive/items/image-item",
+        "https://graph.microsoft.com/v1.0/drives/image-drive/items/image-item/content",
+        "https://graph.microsoft.com/v1.0/drives/deck-drive/items/deck-item",
+        "https://graph.microsoft.com/v1.0/drives/deck-drive/items/deck-item/content",
+    ]
+
+
+@pytest.mark.asyncio
+async def test_powerpoint_arbitrary_url_image_refs_are_rejected() -> None:
+    with pytest.raises(MicrosoftAdapterError) as exc_info:
+        await _execute(
+            "powerpoint.update_slide",
+            {
+                "drive_id": "deck-drive",
+                "item_id": "deck-item",
+                "updates": {"images": {"hero_image": {"url": "https://evil.example/image.png"}}},
+            },
+        )
+
+    assert exc_info.value.code == MicrosoftErrorCode.INVALID_INPUT.value
+
+
+@pytest.mark.asyncio
+async def test_powerpoint_non_image_drive_item_content_type_rejected(
+    fake_graph_client: type[_FakeAsyncClient],
+) -> None:
+    fake_graph_client.routes[("GET", "/drives/image-drive/items/image-item")] = httpx.Response(
+        200, json={"id": "image-item", "name": "not-image.txt"}
+    )
+    fake_graph_client.routes[("GET", "/drives/image-drive/items/image-item/content")] = httpx.Response(
+        200, content=b"hello", headers={"content-type": "text/plain"}
+    )
+
+    with pytest.raises(MicrosoftAdapterError) as exc_info:
+        await _execute(
+            "powerpoint.update_slide",
+            {
+                "drive_id": "deck-drive",
+                "item_id": "deck-item",
+                "updates": {"images": {"hero_image": {"drive_id": "image-drive", "item_id": "image-item"}}},
+            },
+        )
+
+    assert exc_info.value.code == MicrosoftErrorCode.INVALID_INPUT.value
+    assert exc_info.value.details["content_type"] == "text/plain"

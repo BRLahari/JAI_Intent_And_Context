@@ -48,6 +48,13 @@ _GraphResultBuilder = Callable[[Any], dict[str, Any]]
 
 
 @dataclass(frozen=True)
+class _DownloadedDriveItem:
+    content: bytes
+    metadata: dict[str, Any]
+    content_type: str
+
+
+@dataclass(frozen=True)
 class _UploadSessionOperation:
     pass
 
@@ -458,11 +465,55 @@ def _safe_content_ref(value: Any) -> Mapping[str, Any]:
     if not isinstance(value, Mapping):
         message = "PowerPoint content references must be drive item mappings."
         raise MicrosoftAdapterError(message, code=MicrosoftErrorCode.INVALID_INPUT, details={"operation": "powerpoint"})
-    forbidden = {"url", "host", "path", "headers", "authorization"}
+    forbidden = {"url", "host", "path", "endpoint", "headers", "authorization"}
     if forbidden.intersection(str(key).lower() for key in value):
-        message = "PowerPoint content references cannot contain arbitrary URL, path, or header fields."
+        message = "PowerPoint content references cannot contain arbitrary URL, path, endpoint, or header fields."
         raise MicrosoftAdapterError(message, code=MicrosoftErrorCode.INVALID_INPUT, details={"operation": "powerpoint"})
     return value
+
+
+_ALLOWED_DRIVE_ITEM_REF_KEYS = {"drive_id", "item_id"}
+_ALLOWED_IMAGE_CONTENT_TYPES = {"image/png", "image/jpeg", "image/gif"}
+
+
+def _safe_drive_item_ref(value: Any, operation: str) -> Mapping[str, Any]:
+    ref = _safe_content_ref(value)
+    unexpected = set(ref) - _ALLOWED_DRIVE_ITEM_REF_KEYS
+    if unexpected or ref.get("item_id") in (None, ""):
+        message = "PowerPoint image references must contain only drive_id and item_id fields."
+        raise MicrosoftAdapterError(message, code=MicrosoftErrorCode.INVALID_INPUT, details={"operation": operation})
+    return ref
+
+
+def _normalized_content_type(content_type: str | None) -> str:
+    return str(content_type or "").split(";", 1)[0].strip().lower()
+
+
+def _validated_image_content_type(content_type: str | None, operation: str) -> str:
+    normalized = _normalized_content_type(content_type)
+    if normalized == "image/svg+xml":
+        message = "PowerPoint image references cannot use SVG content unless it is explicitly sanitized first."
+        raise MicrosoftAdapterError(message, code=MicrosoftErrorCode.INVALID_INPUT, details={"operation": operation})
+    if normalized not in _ALLOWED_IMAGE_CONTENT_TYPES:
+        message = "PowerPoint image references must resolve to PNG, JPEG, or GIF content."
+        raise MicrosoftAdapterError(
+            message,
+            code=MicrosoftErrorCode.INVALID_INPUT,
+            details={"operation": operation, "content_type": normalized or None},
+        )
+    return normalized
+
+
+def _drive_item_metadata(data: Any) -> dict[str, Any]:
+    item = data if isinstance(data, Mapping) else {}
+    parent = item.get("parentReference") if isinstance(item.get("parentReference"), Mapping) else {}
+    return {
+        "drive_id": parent.get("driveId"),
+        "item_id": item.get("id"),
+        "name": item.get("name"),
+        "size": item.get("size"),
+        "last_modified_at": item.get("lastModifiedDateTime"),
+    }
 
 
 def _me_request(payload: Mapping[str, Any]) -> _GraphRequest:
@@ -1057,14 +1108,33 @@ class MicrosoftGraphAdapter(BaseMicrosoftAdapter):
             if isinstance(image_ref, Mapping) and isinstance(image_ref.get("content"), bytes):
                 image_bytes[str(name)] = image_ref["content"]
                 continue
-            ref = _safe_content_ref(image_ref)
-            download = await self._download_powerpoint(ref, operation, access_token, raw_content=True)
-            image_bytes[str(name)] = download["raw_content"]
+            download = await self._download_drive_item_bytes(image_ref, operation, access_token)
+            image_bytes[str(name)] = download.content
         if not image_bytes:
             return dict(payload)
         resolved = dict(payload)
         resolved["image_bytes"] = image_bytes
         return resolved
+
+    async def _download_drive_item_bytes(
+        self,
+        drive_item: Any,
+        operation: str,
+        access_token: str,
+    ) -> _DownloadedDriveItem:
+        """Download Graph DriveItem bytes through fixed drive item paths only."""
+        ref = _safe_drive_item_ref(drive_item, operation)
+        metadata_response = await self._send(operation, _drive_file_metadata_request(ref), access_token)
+        content_response = await self._send(operation, _drive_file_content_request(ref), access_token)
+        content_type = _validated_image_content_type(content_response.headers.get("content-type"), operation)
+        metadata = metadata_response.json()
+        safe_metadata = _drive_item_metadata(metadata)
+        safe_metadata.update({"content_type": content_type, "content_length": len(content_response.content)})
+        return _DownloadedDriveItem(
+            content=content_response.content,
+            metadata=safe_metadata,
+            content_type=content_type,
+        )
 
     async def _upload_powerpoint_content(
         self,
