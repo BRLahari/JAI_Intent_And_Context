@@ -191,10 +191,7 @@ async def list_groups(
         groups = await group_service.list_groups(session, current_user, include_disabled=include_disabled)
     except PermissionError as exc:
         raise _http_error(status.HTTP_403_FORBIDDEN, exc) from exc
-    role_names_by_group_id = await _active_membership_role_names_for_user(
-        session, current_user.id, [group.id for group in groups]
-    )
-    return [_group_response_with_current_user_role(group, role_names_by_group_id.get(group.id)) for group in groups]
+    return await _group_responses_for_actor(session, groups, current_user.id)
 
 
 @router.post("", response_model=GroupCreateResponse, status_code=status.HTTP_201_CREATED)
@@ -845,7 +842,21 @@ async def _active_membership_role_names_for_user(
     return dict((await session.exec(statement)).all())
 
 
-def _group_response_with_current_user_role(group: UserGroup, role_name: str | None) -> GroupResponse:
+async def _group_responses_for_actor(
+    session: AsyncSession, groups: list[UserGroup], actor_user_id: UUID
+) -> list[GroupResponse]:
+    """Build group list responses with actor membership role metadata.
+
+    Superuser visibility is broader than membership visibility, so role metadata
+    must come only from an actual active membership row for the actor.
+    """
+    role_names_by_group_id = await _active_membership_role_names_for_user(
+        session, actor_user_id, [group.id for group in groups]
+    )
+    return [_group_response_with_actor_role(group, role_names_by_group_id.get(group.id)) for group in groups]
+
+
+def _group_response_with_actor_role(group: UserGroup, role_name: str | None) -> GroupResponse:
     response = GroupResponse.model_validate(group)
     response.current_user_role = role_name
     response.membership_role = role_name
