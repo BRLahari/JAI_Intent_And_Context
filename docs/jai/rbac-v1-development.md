@@ -165,9 +165,25 @@ Keep additional RBAC UI in `src/rbac/frontend/` unless a minimal adapter is nece
 Use focused backend and frontend tests for RBAC changes:
 
 ```bash
-.venv/bin/python -m pytest src/rbac/backend/tests -q
-npm test -- --runInBand src/frontend/src/controllers/API/queries/rbac/__tests__/rbac-api.test.ts src/frontend/src/pages/GroupPage/__tests__/GroupPage.test.tsx src/frontend/src/components/core/appHeaderComponent/components/AccountMenu/__tests__/AccountMenu.test.tsx
+# from src/backend/base
+../../../.venv/bin/python -m pytest ../../rbac/backend/tests -q
+
+# from src/frontend
+npm test -- --runInBand src/controllers/API/queries/rbac/__tests__/rbac-api.test.ts src/pages/GroupPage/__tests__/GroupPage.test.tsx src/components/core/appHeaderComponent/components/AccountMenu/__tests__/AccountMenu.test.tsx
+
+# from src/frontend; selected after inspecting package.json scripts for the Biome lint/type gate
+npm run lint:types -- src/controllers/API/queries/rbac src/pages/GroupPage src/components/core/appHeaderComponent/components/AccountMenu ../../src/rbac/frontend
+
+# from src/backend/base/langflow; validates single Alembic head, upgrade-to-head, and phantom-diff/autogenerate status
+../../../../.venv/bin/alembic heads && LANGFLOW_DATABASE_URL=sqlite:////tmp/jai-rbac-alembic-$(date +%s).db ../../../../.venv/bin/alembic upgrade head && LANGFLOW_DATABASE_URL=sqlite:////tmp/jai-rbac-alembic-check-$(date +%s).db ../../../../.venv/bin/alembic check
 ```
+
+Pass results recorded on 2026-06-13 against commit `35df4663`:
+
+- Backend pytest from `src/backend/base`: `../../../.venv/bin/python -m pytest ../../rbac/backend/tests -q` passed with 132 passed and 6 warnings in 45.21s.
+- Frontend Jest from `src/frontend`: `npm test -- --runInBand src/controllers/API/queries/rbac/__tests__/rbac-api.test.ts src/pages/GroupPage/__tests__/GroupPage.test.tsx src/components/core/appHeaderComponent/components/AccountMenu/__tests__/AccountMenu.test.tsx` passed with 3 suites and 67 tests passing in 4.219s.
+- Frontend lint/type gate from `src/frontend`: `npm run lint:types -- src/controllers/API/queries/rbac src/pages/GroupPage src/components/core/appHeaderComponent/components/AccountMenu ../../src/rbac/frontend` passed with Biome checking 27 files and no fixes applied.
+- Alembic migration validation from `src/backend/base/langflow`: `../../../../.venv/bin/alembic heads && LANGFLOW_DATABASE_URL=sqlite:////tmp/jai-rbac-alembic-$(date +%s).db ../../../../.venv/bin/alembic upgrade head && LANGFLOW_DATABASE_URL=sqlite:////tmp/jai-rbac-alembic-check-$(date +%s).db ../../../../.venv/bin/alembic check` passed; `heads` reported only `b8c7d6e5f4a3 (head)`, `upgrade head` completed on a fresh SQLite database, and `check` reported no new upgrade operations detected.
 
 For dependency-managed CI parity, prefer `uv run pytest ...` once package build dependencies are available. If local package build dependencies cannot be fetched, run the already-created virtualenv command and note the environment limitation.
 
