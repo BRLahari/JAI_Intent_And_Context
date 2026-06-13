@@ -23,6 +23,7 @@ from lfx.components.microsoft._shared.schemas import (
     MicrosoftInvokeResponse,
     MicrosoftOperationMetadata,
 )
+from lfx.components.microsoft._shared.scopes import APPROVED_MICROSOFT_SCOPE_SET, REQUIRED_BASE_SCOPES
 from lfx.components.microsoft.connector_service.audit import (
     is_sensitive_key,
     list_audit_events,
@@ -400,7 +401,9 @@ async def reconsent_microsoft_connection_slot(
 ) -> MicrosoftConnectionObjectResponse:
     _ensure_connector_enabled()
     existing = await _get_active_slot_binding(session, current_user, payload.flow_id, connection_slot)
-    requested_scopes = list(dict.fromkeys([*payload.missing_scopes, "offline_access", "User.Read"]))
+    requested_scopes = await _reconsent_requested_scopes(
+        session, existing, payload.missing_scopes, payload.applications
+    )
     create_payload = MicrosoftConnectionCreateRequest(
         service=ServiceName.GRAPH,
         requested_scopes=requested_scopes,
@@ -666,23 +669,37 @@ async def delete_microsoft_connection(
     return MicrosoftConnectionResponse.model_validate(_sanitize_response(response))
 
 
-_APPLICATION_SCOPE_REQUIREMENTS: dict[str, set[str]] = {
-    "outlook_mail": {"Mail.Read"},
-    "calendar": {"Calendars.Read"},
-    "sharepoint": {"Sites.Read.All"},
-    "teams": {"Team.ReadBasic.All"},
-    "excel": {"Files.Read"},
-    "todo": {"Tasks.Read"},
-    "onedrive": {"Files.Read"},
-    "planner": {"Planner.Read.All"},
-    "onenote": {"Files.Read"},
-    "bookings": {"Bookings.Read.All"},
-    "powerbi": {"Report.Read.All"},
-    "fabric": {"Fabric.Read.All"},
-    "dataverse": {"user_impersonation"},
-    "dynamics": {"user_impersonation"},
-    "powerpoint": {"Files.ReadWrite"},
-}
+_APPLICATION_SCOPE_REQUIREMENTS: dict[str, set[str]] = {}
+for operation_spec in list_operation_specs():
+    _APPLICATION_SCOPE_REQUIREMENTS.setdefault(operation_spec.application, set()).update(
+        scope for scope in operation_spec.required_scopes if scope in APPROVED_MICROSOFT_SCOPE_SET
+    )
+
+
+async def _reconsent_requested_scopes(
+    session: Any,
+    existing: MicrosoftConnectionSlot | None,
+    missing_scopes: list[str],
+    applications: list[str],
+) -> list[str]:
+    requested_scopes: list[str] = []
+    if existing is not None:
+        existing_connection = (
+            await session.exec(
+                select(MicrosoftConnection).where(MicrosoftConnection.connection_id == existing.connection_id)
+            )
+        ).first()
+        if existing_connection is not None:
+            requested_scopes.extend(existing_connection.granted_scopes or [])
+    requested_scopes.extend(missing_scopes)
+    for application in applications:
+        requested_scopes.extend(_APPLICATION_SCOPE_REQUIREMENTS.get(application, set()))
+    requested_scopes.extend(REQUIRED_BASE_SCOPES)
+    return _approved_scope_union(requested_scopes)
+
+
+def _approved_scope_union(scopes: list[str]) -> list[str]:
+    return list(dict.fromkeys(scope for scope in scopes if scope in APPROVED_MICROSOFT_SCOPE_SET))
 
 
 def _authorized_applications(scopes: list[str]) -> list[str]:
