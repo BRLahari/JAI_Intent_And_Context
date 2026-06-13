@@ -33,6 +33,7 @@ class _GraphRequest:
     method: str
     path: str
     params: Mapping[str, Any] | None = None
+    body: Mapping[str, Any] | None = None
 
 
 _GraphRequestBuilder = Callable[[Mapping[str, Any]], _GraphRequest]
@@ -54,9 +55,7 @@ def _optional_params(payload: Mapping[str, Any], *fields: str) -> dict[str, Any]
     """Build a Microsoft Graph query mapping from allowed registry fields only."""
     graph_param_names = {"top": "$top", "filter": "$filter", "select": "$select"}
     return {
-        graph_param_names.get(field, field): payload[field]
-        for field in fields
-        if payload.get(field) not in (None, "")
+        graph_param_names.get(field, field): payload[field] for field in fields if payload.get(field) not in (None, "")
     }
 
 
@@ -120,6 +119,136 @@ def _calendar_event_get_request(payload: Mapping[str, Any]) -> _GraphRequest:
     event_id = _segment(payload.get("event_id"))
     path = f"/me/calendars/{_segment(calendar_id)}/events/{event_id}" if calendar_id else f"/me/events/{event_id}"
     return _GraphRequest("GET", path)
+
+
+def _recipients(values: Any) -> list[dict[str, Any]]:
+    if values in (None, ""):
+        return []
+    raw_values = values if isinstance(values, list) else [values]
+    recipients = []
+    for value in raw_values:
+        address = value.get("email") or value.get("address") if isinstance(value, Mapping) else str(value)
+        if address:
+            recipients.append({"emailAddress": {"address": str(address)}})
+    return recipients
+
+
+def _message_payload(payload: Mapping[str, Any]) -> dict[str, Any]:
+    message: dict[str, Any] = {}
+    if payload.get("subject") not in (None, ""):
+        message["subject"] = payload["subject"]
+    if payload.get("body") not in (None, ""):
+        message["body"] = {"contentType": "HTML", "content": str(payload["body"])}
+    for source, target in (("to", "toRecipients"), ("cc", "ccRecipients"), ("bcc", "bccRecipients")):
+        recipients = _recipients(payload.get(source))
+        if recipients:
+            message[target] = recipients
+    return {"message": message}
+
+
+def _create_draft_request(payload: Mapping[str, Any]) -> _GraphRequest:
+    return _GraphRequest("POST", "/me/messages", body=_message_payload(payload)["message"])
+
+
+def _update_draft_request(payload: Mapping[str, Any]) -> _GraphRequest:
+    return _GraphRequest(
+        "PATCH", f"/me/messages/{_segment(payload.get('draft_id'))}", body=_message_payload(payload)["message"]
+    )
+
+
+def _send_draft_request(payload: Mapping[str, Any]) -> _GraphRequest:
+    return _GraphRequest("POST", f"/me/messages/{_segment(payload.get('draft_id'))}/send", body={})
+
+
+def _reply_email_request(payload: Mapping[str, Any]) -> _GraphRequest:
+    return _GraphRequest(
+        "POST", f"/me/messages/{_segment(payload.get('message_id'))}/reply", body=_message_payload(payload)
+    )
+
+
+def _archive_email_request(payload: Mapping[str, Any]) -> _GraphRequest:
+    return _GraphRequest(
+        "POST", f"/me/messages/{_segment(payload.get('message_id'))}/move", body={"destinationId": "archive"}
+    )
+
+
+def _delete_email_request(payload: Mapping[str, Any]) -> _GraphRequest:
+    return _GraphRequest("DELETE", f"/me/messages/{_segment(payload.get('message_id'))}", body={})
+
+
+def _calendar_get_schedule_request(payload: Mapping[str, Any]) -> _GraphRequest:
+    body = {
+        "schedules": [
+            str(item.get("email") or item.get("address") if isinstance(item, Mapping) else item)
+            for item in payload.get("attendees", [])
+        ],
+        "startTime": {"dateTime": payload.get("start"), "timeZone": payload.get("time_zone", "UTC")},
+        "endTime": {"dateTime": payload.get("end"), "timeZone": payload.get("time_zone", "UTC")},
+    }
+    return _GraphRequest("POST", "/me/calendar/getSchedule", body=body)
+
+
+def _calendar_find_meeting_times_request(payload: Mapping[str, Any]) -> _GraphRequest:
+    body = {
+        "attendees": [
+            {"emailAddress": item["emailAddress"], "type": "required"} for item in _recipients(payload.get("attendees"))
+        ],
+        "timeConstraint": {
+            "timeslots": [
+                {
+                    "start": {"dateTime": payload.get("start"), "timeZone": payload.get("time_zone", "UTC")},
+                    "end": {"dateTime": payload.get("end"), "timeZone": payload.get("time_zone", "UTC")},
+                }
+            ]
+        },
+    }
+    if payload.get("duration") not in (None, ""):
+        body["meetingDuration"] = payload["duration"]
+    return _GraphRequest("POST", "/me/findMeetingTimes", body=body)
+
+
+def _event_payload(payload: Mapping[str, Any]) -> dict[str, Any]:
+    changes = payload.get("changes") if isinstance(payload.get("changes"), Mapping) else payload
+    event: dict[str, Any] = {}
+    for field in ("subject", "location"):
+        if changes.get(field) not in (None, ""):
+            event[field] = changes[field]
+    if changes.get("body") not in (None, ""):
+        event["body"] = {"contentType": "HTML", "content": str(changes["body"])}
+    for field in ("start", "end"):
+        if changes.get(field) not in (None, ""):
+            event[field] = {
+                "dateTime": changes[field],
+                "timeZone": changes.get("time_zone", payload.get("time_zone", "UTC")),
+            }
+    attendees = _recipients(changes.get("attendees"))
+    if attendees:
+        event["attendees"] = [{"emailAddress": item["emailAddress"], "type": "required"} for item in attendees]
+    return event
+
+
+def _calendar_event_create_request(payload: Mapping[str, Any]) -> _GraphRequest:
+    calendar_id = payload.get("calendar_id")
+    path = f"/me/calendars/{_segment(calendar_id)}/events" if calendar_id else "/me/events"
+    return _GraphRequest("POST", path, body=_event_payload(payload))
+
+
+def _calendar_event_update_request(payload: Mapping[str, Any]) -> _GraphRequest:
+    calendar_id = payload.get("calendar_id")
+    event_id = _segment(payload.get("event_id"))
+    path = f"/me/calendars/{_segment(calendar_id)}/events/{event_id}" if calendar_id else f"/me/events/{event_id}"
+    return _GraphRequest("PATCH", path, body=_event_payload(payload))
+
+
+def _calendar_event_cancel_request(payload: Mapping[str, Any]) -> _GraphRequest:
+    calendar_id = payload.get("calendar_id")
+    event_id = _segment(payload.get("event_id"))
+    path = (
+        f"/me/calendars/{_segment(calendar_id)}/events/{event_id}/cancel"
+        if calendar_id
+        else f"/me/events/{event_id}/cancel"
+    )
+    return _GraphRequest("POST", path, body={"comment": str(payload.get("comment", ""))})
 
 
 def _drive_files_list_request(payload: Mapping[str, Any]) -> _GraphRequest:
@@ -186,8 +315,36 @@ _GRAPH_OPERATIONS: Mapping[str, _GraphOperation] = {
         _mail_message_get_request,
         lambda data: {"messages": [dict(data)] if isinstance(data, Mapping) else []},
     ),
+    "outlook.create_draft": _GraphOperation(
+        _create_draft_request,
+        lambda data: {
+            "draft_id": data.get("id") if isinstance(data, Mapping) else None,
+            "message": dict(data) if isinstance(data, Mapping) else data,
+        },
+    ),
+    "outlook.update_draft": _GraphOperation(
+        _update_draft_request,
+        lambda data: {
+            "draft_id": data.get("id") if isinstance(data, Mapping) else None,
+            "message": dict(data) if isinstance(data, Mapping) else data,
+        },
+    ),
+    "outlook.send_draft": _GraphOperation(_send_draft_request, lambda _data: {"message_id": None, "sent": True}),
+    "outlook.reply_email": _GraphOperation(_reply_email_request, lambda _data: {"message_id": None, "sent": True}),
+    "outlook.archive_email": _GraphOperation(
+        _archive_email_request,
+        lambda data: {"message_id": data.get("id") if isinstance(data, Mapping) else None, "archived": True},
+    ),
+    "outlook.delete_email": _GraphOperation(_delete_email_request, lambda _data: {"deleted": True}),
     "calendar.list_events": _GraphOperation(_calendar_events_list_request, _collection_result("events")),
     "calendar.get_event": _GraphOperation(_calendar_event_get_request, _object_result("event")),
+    "calendar.find_free_busy": _GraphOperation(_calendar_get_schedule_request, _collection_result("availability")),
+    "calendar.suggest_meeting_times": _GraphOperation(
+        _calendar_find_meeting_times_request, _collection_result("suggestions")
+    ),
+    "calendar.create_event": _GraphOperation(_calendar_event_create_request, _object_result("event")),
+    "calendar.update_event": _GraphOperation(_calendar_event_update_request, _object_result("event")),
+    "calendar.cancel_event": _GraphOperation(_calendar_event_cancel_request, lambda _data: {"cancelled": True}),
     "onedrive.list_folder": _GraphOperation(_drive_files_list_request, _collection_result("items")),
     "onedrive.read_file": _GraphOperation(_drive_file_metadata_request, _object_result("file")),
     "teams.list_teams": _GraphOperation(
@@ -294,6 +451,7 @@ class MicrosoftGraphAdapter(BaseMicrosoftAdapter):
                     graph_request.path,
                     params=dict(graph_request.params or {}),
                     headers=headers,
+                    json=dict(graph_request.body) if graph_request.body is not None else None,
                 )
         except httpx.HTTPError as exc:
             message = "Microsoft Graph request failed."
