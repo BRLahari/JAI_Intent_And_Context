@@ -32,6 +32,7 @@ _SENSITIVE_KEYS = {
     "anthropic_api_key",
 }
 _SENSITIVE_SUFFIXES = ("_api_key", "-api-key", "_token", "_secret")
+_SENSITIVE_INPUT_IDENTIFIER_KEYS = ("name", "field_name", "key", "id", "display_name")
 
 
 def sanitize_for_cross_user_read(value: Any) -> Any:
@@ -91,7 +92,17 @@ def _is_langflow_password_metadata(key: Any, item: Any) -> bool:
 def _is_sensitive_input_object(value: dict[Any, Any]) -> bool:
     if "value" not in value:
         return False
-    return value.get("password") is True or _is_sensitive_key(value.get("name"))
+
+    if value.get("password") is True:
+        return True
+
+    if str(value.get("type")).lower() == "password":
+        return True
+
+    return any(
+        _is_sensitive_key(value.get(identifier_key))
+        for identifier_key in _SENSITIVE_INPUT_IDENTIFIER_KEYS
+    )
 
 
 def _is_sensitive_key(key: Any) -> bool:
