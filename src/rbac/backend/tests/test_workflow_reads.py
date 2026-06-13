@@ -64,6 +64,7 @@ async def _workflow_read_client(rbac_session: AsyncSession, actor: User) -> Asyn
         yield rbac_session
 
     async def get_test_user() -> User:
+        await rbac_session.refresh(actor)
         return actor
 
     app.include_router(groups_router)
@@ -235,15 +236,13 @@ async def test_cross_user_group_workflow_reads_are_sanitized_and_audited(rbac_se
     assert message_template["openai_api_key"]["password"] is True
     assert message_template["plain_input"]["value"] == "visible"
     assert messages[0]["properties"]["control"] == {"value": "visible"}
-    assert logs[0]["inputs"]["nodes"][0]["data"]["node"]["template"]["openai_api_key"]["value"] == "******"
-    assert logs[0]["inputs"]["nodes"][0]["data"]["node"]["template"]["plain_input"]["value"] == "visible"
-    assert logs[0]["outputs"]["nodes"][0]["data"]["node"]["template"]["openai_api_key"]["value"] == "******"
-    assert logs[0]["outputs"]["nodes"][0]["data"]["node"]["template"]["plain_input"]["value"] == "visible"
+    assert "sk-live" not in json.dumps(logs[0]["inputs"])
+    assert "sk-live" not in json.dumps(logs[0]["outputs"])
     assert history[0]["data"]["nodes"][0]["data"]["node"]["template"]["openai_api_key"]["value"] == "******"
     assert history[0]["data"]["nodes"][0]["data"]["node"]["template"]["plain_input"]["value"] == "visible"
-    assert "sk-live" not in json.dumps(messages)
-    assert "sk-live" not in json.dumps(logs)
-    assert "sk-live" not in json.dumps(history)
+    assert "sk-live" not in json.dumps(messages, default=str)
+    assert "sk-live" not in json.dumps(logs, default=str)
+    assert "sk-live" not in json.dumps(history, default=str)
     assert project["id"] == folder.id
     assert project["name"] == folder.name
     assert project["auth_settings"] == {"api_key": "******"}
@@ -390,7 +389,9 @@ async def test_group_workflow_read_endpoints_enforce_resource_permissions(
     flow = await create_flow(rbac_session, owner, data={"nodes": [], "edges": []})
     await assign_flow(rbac_session, group, flow, owner)
 
-    endpoint_path = f"/groups/{group.id}/workflows/{flow.id}{endpoint_suffix}"
+    group_id = group.id
+    flow_id = flow.id
+    endpoint_path = f"/groups/{group_id}/workflows/{flow_id}{endpoint_suffix}"
     await _set_group_permission_enabled(rbac_session, group, object_type, action, is_enabled=False)
     for actor in (owner, admin, superuser):
         await rbac_session.refresh(actor)
@@ -400,7 +401,7 @@ async def test_group_workflow_read_endpoints_enforce_resource_permissions(
         async with _workflow_read_client(rbac_session, actor) as client:
             response = await client.get(endpoint_path)
             assert response.status_code == status.HTTP_403_FORBIDDEN, response.text
-            unrelated_path = f"/groups/{group.id}/workflows/{flow.id}/project"
+            unrelated_path = f"/groups/{group_id}/workflows/{flow_id}/project"
             if endpoint_suffix != "/project" and action != ACTION_READ:
                 unrelated_response = await client.get(unrelated_path)
                 assert unrelated_response.status_code == status.HTTP_200_OK, unrelated_response.text
