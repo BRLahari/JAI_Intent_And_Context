@@ -187,3 +187,110 @@ Pass results recorded on 2026-06-13 against commit `35df4663`:
 
 For dependency-managed CI parity, prefer `uv run pytest ...` once package build dependencies are available. If local package build dependencies cannot be fetched, run the already-created virtualenv command and note the environment limitation.
 
+
+### Alembic graph verification on 2026-06-13
+
+Commands were run from `src/backend/base` using the project Alembic working directory at `src/backend/base/langflow`. The Microsoft connector migration declares the expected revision:
+
+```text
+$ ../../../.venv/bin/python - <<'PY'
+from pathlib import Path
+p = Path('langflow/alembic/versions/9f2a1b6c3d4e_add_microsoft_connector_tables.py')
+ns = {}
+exec(p.read_text(), ns)
+print(ns['revision'])
+PY
+9f2a1b6c3d4e
+```
+
+`alembic heads` reported a single head:
+
+```text
+$ cd langflow && ../../../../.venv/bin/alembic -c alembic.ini heads
+/workspace/JAI/.venv/lib/python3.14/site-packages/langchain_core/utils/pydantic.py:41: UserWarning: Core Pydantic V1 functionality isn't compatible with Python 3.14 or greater.
+  from pydantic.v1 import BaseModel as BaseModelV1
+b8c7d6e5f4a3 (head)
+```
+
+`alembic history --verbose` confirmed the RBAC revision is the only head, with the Microsoft connector revision as its parent and the workspace revision as the Microsoft connector parent:
+
+```text
+$ cd langflow && ../../../../.venv/bin/alembic -c alembic.ini history --verbose
+/workspace/JAI/.venv/lib/python3.14/site-packages/langchain_core/utils/pydantic.py:41: UserWarning: Core Pydantic V1 functionality isn't compatible with Python 3.14 or greater.
+  from pydantic.v1 import BaseModel as BaseModelV1
+Rev: b8c7d6e5f4a3 (head)
+Parent: 9f2a1b6c3d4e
+Path: /workspace/JAI/src/backend/base/langflow/alembic/versions/b8c7d6e5f4a3_add_rbac_v1_tables.py
+
+    Add RBAC V1 tables
+
+    Revision ID: b8c7d6e5f4a3
+    Revises: 9f2a1b6c3d4e
+    Create Date: 2026-06-12 00:00:00.000000
+
+    Phase: EXPAND
+
+Rev: 9f2a1b6c3d4e
+Parent: e7c4b1a9d2f6
+Path: /workspace/JAI/src/backend/base/langflow/alembic/versions/9f2a1b6c3d4e_add_microsoft_connector_tables.py
+
+    Add Microsoft connector tables
+
+    Revision ID: 9f2a1b6c3d4e
+    Revises: e7c4b1a9d2f6
+    Create Date: 2026-06-05 23:22:00.000000
+
+    Phase: EXPAND
+
+Rev: e7c4b1a9d2f6
+Parent: a4f9c2d8e1b3
+Path: /workspace/JAI/src/backend/base/langflow/alembic/versions/e7c4b1a9d2f6_add_workspace_tables.py
+```
+
+`alembic upgrade head` completed against a fresh SQLite database (`src/backend/base/langflow/langflow.db` removed before the command). The command emitted the expected migration chain ending at RBAC V1:
+
+```text
+$ cd langflow && rm -f langflow.db && ../../../../.venv/bin/alembic -c alembic.ini upgrade head
+/workspace/JAI/.venv/lib/python3.14/site-packages/langchain_core/utils/pydantic.py:41: UserWarning: Core Pydantic V1 functionality isn't compatible with Python 3.14 or greater.
+  from pydantic.v1 import BaseModel as BaseModelV1
+INFO  [alembic.runtime.migration] Context impl SQLiteImpl.
+INFO  [alembic.runtime.migration] Will assume non-transactional DDL.
+...
+INFO  [alembic.runtime.migration] Running upgrade a4f9c2d8e1b3 -> e7c4b1a9d2f6, Add workspace tables
+DEBUG [alembic.runtime.migration] update a4f9c2d8e1b3 to e7c4b1a9d2f6
+INFO  [alembic.runtime.migration] Running upgrade e7c4b1a9d2f6 -> 9f2a1b6c3d4e, Add Microsoft connector tables
+DEBUG [alembic.runtime.migration] update e7c4b1a9d2f6 to 9f2a1b6c3d4e
+INFO  [alembic.runtime.migration] Running upgrade 9f2a1b6c3d4e -> b8c7d6e5f4a3, Add RBAC V1 tables
+DEBUG [alembic.runtime.migration] update 9f2a1b6c3d4e to b8c7d6e5f4a3
+```
+
+`alembic check` was run against the freshly upgraded SQLite database and reported no pending upgrade operations:
+
+```text
+$ cd langflow && ../../../../.venv/bin/alembic -c alembic.ini check
+/workspace/JAI/.venv/lib/python3.14/site-packages/langchain_core/utils/pydantic.py:41: UserWarning: Core Pydantic V1 functionality isn't compatible with Python 3.14 or greater.
+  from pydantic.v1 import BaseModel as BaseModelV1
+INFO  [alembic.runtime.migration] Context impl SQLiteImpl.
+INFO  [alembic.runtime.migration] Will assume non-transactional DDL.
+INFO  [alembic.runtime.plugins] setting up autogenerate plugin alembic.autogenerate.schemas
+INFO  [alembic.runtime.plugins] setting up autogenerate plugin alembic.autogenerate.tables
+INFO  [alembic.runtime.plugins] setting up autogenerate plugin alembic.autogenerate.types
+INFO  [alembic.runtime.plugins] setting up autogenerate plugin alembic.autogenerate.constraints
+INFO  [alembic.runtime.plugins] setting up autogenerate plugin alembic.autogenerate.defaults
+INFO  [alembic.runtime.plugins] setting up autogenerate plugin alembic.autogenerate.comments
+/workspace/JAI/src/backend/base/langflow/alembic/env.py:118: SAWarning: WARNING: SQL-parsed foreign key constraint '('user_id', 'user', 'id')' could not be located in PRAGMA foreign_keys for table file
+  context.run_migrations()
+/workspace/JAI/.venv/lib/python3.14/site-packages/alembic/ddl/impl.py:851: UserWarning: autogenerate skipping metadata-specified expression-based index 'ix_message_session_metadata_user'; dialect 'sqlite' under SQLAlchemy 2.0.50 can't reflect these indexes so they can't be compared
+  util.warn(
+/workspace/JAI/.venv/lib/python3.14/site-packages/alembic/ddl/impl.py:851: UserWarning: autogenerate skipping metadata-specified expression-based index 'ix_message_session_metadata_tenant'; dialect 'sqlite' under SQLAlchemy 2.0.50 can't reflect these indexes so they can't be compared
+  util.warn(
+No new upgrade operations detected.
+```
+
+The focused migration pytest passed from `src/backend/base`:
+
+```text
+$ ../../../.venv/bin/python -m pytest ../tests/unit/alembic/test_migration_execution.py -q
+...
+=================== 9 passed, 4 skipped, 1 warning in 6.52s ====================
+```
