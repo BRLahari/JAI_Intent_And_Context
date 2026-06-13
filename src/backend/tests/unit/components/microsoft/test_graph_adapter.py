@@ -160,3 +160,89 @@ async def test_graph_adapter_maps_outlook_calendar_write_operations(operation, p
     assert "evil.example" not in str(request.url)
     assert "Bearer nope" not in request.content.decode(errors="ignore")
     assert result
+
+
+@pytest.mark.asyncio
+@respx.mock
+@pytest.mark.parametrize(
+    ("operation", "payload", "method", "path"),
+    [
+        (
+            "sharepoint.search_documents",
+            {"site_id": "site/1", "query": "budget"},
+            "GET",
+            "/sites/site%2F1/drive/root/search(q='budget')",
+        ),
+        (
+            "sharepoint.list_items",
+            {"site_id": "site/1", "list_id": "list/1"},
+            "GET",
+            "/sites/site%2F1/lists/list%2F1/items",
+        ),
+        (
+            "sharepoint.create_list_item",
+            {"site_id": "site/1", "list_id": "list/1", "fields": {"Title": "A"}},
+            "POST",
+            "/sites/site%2F1/lists/list%2F1/items",
+        ),
+        (
+            "sharepoint.update_list_item",
+            {"site_id": "site/1", "list_id": "list/1", "item_id": "item/1", "fields": {"Title": "B"}},
+            "PATCH",
+            "/sites/site%2F1/lists/list%2F1/items/item%2F1/fields",
+        ),
+        (
+            "sharepoint.delete_item",
+            {"site_id": "site/1", "list_id": "list/1", "item_id": "item/1"},
+            "DELETE",
+            "/sites/site%2F1/lists/list%2F1/items/item%2F1",
+        ),
+        ("teams.list_chats", {}, "GET", "/me/chats"),
+        (
+            "teams.send_channel_message",
+            {"team_id": "team/1", "channel_id": "chan/1", "message": "Hi"},
+            "POST",
+            "/teams/team%2F1/channels/chan%2F1/messages",
+        ),
+        ("teams.send_chat_message", {"chat_id": "chat/1", "message": "Hi"}, "POST", "/chats/chat%2F1/messages"),
+        ("teams.notify_user", {"user_id": "user/1", "message": "Hi"}, "POST", "/users/user%2F1/chats"),
+    ],
+)
+async def test_graph_adapter_maps_sharepoint_and_teams_operations(operation, payload, method, path) -> None:
+    url = f"https://graph.microsoft.com/v1.0{path}"
+    route = respx.request(method, url).mock(
+        return_value=httpx.Response(200, json={"id": "graph-id", "value": [{"id": "value-id"}]})
+    )
+
+    result = await _execute(operation, payload | {"url": "https://evil.example", "Authorization": "Bearer nope"})
+
+    assert route.called
+    request = route.calls[0].request
+    assert str(request.url).split("?", 1)[0] == url
+    assert request.headers["Authorization"] == f"Bearer {_ACCESS_TOKEN}"
+    assert "evil.example" not in str(request.url)
+    assert "Bearer nope" not in request.content.decode(errors="ignore")
+    assert result
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_graph_adapter_sharepoint_read_file_preserves_metadata_and_content() -> None:
+    metadata_url = "https://graph.microsoft.com/v1.0/drives/drive%2F1/items/item%2F1"
+    content_url = "https://graph.microsoft.com/v1.0/drives/drive%2F1/items/item%2F1/content"
+    respx.get(metadata_url).mock(
+        return_value=httpx.Response(
+            200, json={"id": "item/1", "webUrl": "https://contoso", "lastModifiedDateTime": "2025-01-15T12:00:00Z"}
+        )
+    )
+    respx.get(content_url).mock(
+        return_value=httpx.Response(200, content=b"file", headers={"content-type": "text/plain"})
+    )
+
+    result = await _execute("sharepoint.read_file", {"drive_id": "drive/1", "item_id": "item/1"})
+
+    assert result["file"]["id"] == "item/1"
+    assert result["file"]["webUrl"] == "https://contoso"
+    assert result["file"]["lastModifiedDateTime"] == "2025-01-15T12:00:00Z"
+    assert result["file"]["content_type"] == "text/plain"
+    assert result["content"] == "ZmlsZQ=="

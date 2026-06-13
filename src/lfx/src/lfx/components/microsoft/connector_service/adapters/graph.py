@@ -295,6 +295,82 @@ def _sharepoint_sites_list_request(payload: Mapping[str, Any]) -> _GraphRequest:
     return _GraphRequest("GET", "/sites", params)
 
 
+def _sharepoint_search_documents_request(payload: Mapping[str, Any]) -> _GraphRequest:
+    site_id = payload.get("site_id")
+    query = _segment(payload.get("query", ""))
+    path = (
+        f"/sites/{_segment(site_id)}/drive/root/search(q='{query}')"
+        if site_id
+        else f"/me/drive/root/search(q='{query}')"
+    )
+    return _GraphRequest("GET", path, _optional_params(payload, "top"))
+
+
+def _sharepoint_list_items_request(payload: Mapping[str, Any]) -> _GraphRequest:
+    return _GraphRequest(
+        "GET",
+        f"/sites/{_segment(payload.get('site_id'))}/lists/{_segment(payload.get('list_id'))}/items",
+        _optional_params(payload, "top", "filter", "select"),
+    )
+
+
+def _sharepoint_create_list_item_request(payload: Mapping[str, Any]) -> _GraphRequest:
+    return _GraphRequest(
+        "POST",
+        f"/sites/{_segment(payload.get('site_id'))}/lists/{_segment(payload.get('list_id'))}/items",
+        body={"fields": dict(payload.get("fields") or {})},
+    )
+
+
+def _sharepoint_update_list_item_request(payload: Mapping[str, Any]) -> _GraphRequest:
+    return _GraphRequest(
+        "PATCH",
+        f"/sites/{_segment(payload.get('site_id'))}/lists/{_segment(payload.get('list_id'))}/items/{_segment(payload.get('item_id'))}/fields",
+        body=dict(payload.get("fields") or {}),
+    )
+
+
+def _sharepoint_delete_item_request(payload: Mapping[str, Any]) -> _GraphRequest:
+    if payload.get("list_id"):
+        path = (
+            f"/sites/{_segment(payload.get('site_id'))}/lists/{_segment(payload.get('list_id'))}"
+            f"/items/{_segment(payload.get('item_id'))}"
+        )
+    else:
+        path = f"/drives/{_segment(payload.get('drive_id'))}/items/{_segment(payload.get('item_id'))}"
+    return _GraphRequest("DELETE", path, body={})
+
+
+def _chat_message_body(payload: Mapping[str, Any]) -> dict[str, Any]:
+    message = payload.get("message")
+    content = message.get("content") if isinstance(message, Mapping) else message
+    return {"body": {"contentType": "html", "content": str(content or "")}}
+
+
+def _teams_send_channel_message_request(payload: Mapping[str, Any]) -> _GraphRequest:
+    return _GraphRequest(
+        "POST",
+        f"/teams/{_segment(payload.get('team_id'))}/channels/{_segment(payload.get('channel_id'))}/messages",
+        body=_chat_message_body(payload),
+    )
+
+
+def _teams_send_chat_message_request(payload: Mapping[str, Any]) -> _GraphRequest:
+    return _GraphRequest(
+        "POST",
+        f"/chats/{_segment(payload.get('chat_id'))}/messages",
+        body=_chat_message_body(payload),
+    )
+
+
+def _teams_notify_user_request(payload: Mapping[str, Any]) -> _GraphRequest:
+    return _GraphRequest(
+        "POST",
+        f"/users/{_segment(payload.get('user_id'))}/chats",
+        body=_chat_message_body(payload),
+    )
+
+
 def _planner_tasks_list_request(payload: Mapping[str, Any]) -> _GraphRequest:
     if payload.get("bucket_id"):
         path = f"/planner/buckets/{_segment(payload.get('bucket_id'))}/tasks"
@@ -355,11 +431,36 @@ _GRAPH_OPERATIONS: Mapping[str, _GraphOperation] = {
         lambda payload: _GraphRequest("GET", f"/teams/{_segment(payload.get('team_id'))}/channels"),
         _collection_result("channels"),
     ),
+    "teams.list_chats": _GraphOperation(
+        lambda payload: _GraphRequest("GET", "/me/chats", _optional_params(payload, "top", "filter")),
+        _collection_result("chats"),
+    ),
+    "teams.send_channel_message": _GraphOperation(
+        _teams_send_channel_message_request,
+        lambda data: {"message_id": data.get("id") if isinstance(data, Mapping) else None, "sent": True},
+    ),
+    "teams.send_chat_message": _GraphOperation(
+        _teams_send_chat_message_request,
+        lambda data: {"message_id": data.get("id") if isinstance(data, Mapping) else None, "sent": True},
+    ),
+    "teams.notify_user": _GraphOperation(
+        _teams_notify_user_request,
+        lambda data: {"message_id": data.get("id") if isinstance(data, Mapping) else None, "sent": True},
+    ),
     "sharepoint.list_sites": _GraphOperation(_sharepoint_sites_list_request, _collection_result("sites")),
     "sharepoint.list_drives": _GraphOperation(
         lambda payload: _GraphRequest("GET", f"/sites/{_segment(payload.get('site_id'))}/drives"),
         _collection_result("drives"),
     ),
+    "sharepoint.search_documents": _GraphOperation(
+        _sharepoint_search_documents_request,
+        _collection_result("documents"),
+    ),
+    "sharepoint.read_file": _GraphOperation(_drive_file_metadata_request, _object_result("file")),
+    "sharepoint.list_items": _GraphOperation(_sharepoint_list_items_request, _collection_result("items")),
+    "sharepoint.create_list_item": _GraphOperation(_sharepoint_create_list_item_request, _object_result("item")),
+    "sharepoint.update_list_item": _GraphOperation(_sharepoint_update_list_item_request, _object_result("item")),
+    "sharepoint.delete_item": _GraphOperation(_sharepoint_delete_item_request, lambda _data: {"deleted": True}),
     "todo.list_task_lists": _GraphOperation(
         lambda payload: _GraphRequest("GET", "/me/todo/lists", _optional_params(payload, "top")),
         _collection_result("task_lists"),
@@ -403,7 +504,7 @@ class MicrosoftGraphAdapter(BaseMicrosoftAdapter):
         access_token: str,
     ) -> dict[str, Any]:
         """Execute a registered Microsoft Graph operation with a bearer token."""
-        if operation_spec.operation in {"onedrive.download_file", "onedrive.read_file"}:
+        if operation_spec.operation in {"onedrive.download_file", "onedrive.read_file", "sharepoint.read_file"}:
             return await self._download_drive_file(operation_spec.operation, invoke_request.payload, access_token)
 
         operation = _GRAPH_OPERATIONS.get(operation_spec.operation)
@@ -434,7 +535,7 @@ class MicrosoftGraphAdapter(BaseMicrosoftAdapter):
                 "content_length": len(content_response.content),
             }
         )
-        if operation == "onedrive.read_file":
+        if operation in {"onedrive.read_file", "sharepoint.read_file"}:
             return {"file": safe_metadata, "content": content}
         return {"content": content, "metadata": safe_metadata}
 
