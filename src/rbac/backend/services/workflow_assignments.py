@@ -25,6 +25,8 @@ async def assign_workflow_to_group(
     *,
     group_id: UUID,
     flow_id: UUID,
+    audit_metadata: dict[str, Any] | None = None,
+    audit_when_already_active: bool = True,
 ) -> WorkflowGroupAssignment:
     """Assign a workflow to a group through the workflow assignment boundary.
 
@@ -38,6 +40,7 @@ async def assign_workflow_to_group(
         raise PermissionError(msg)
 
     assignment = await assignment_crud.get_assignment(session, group_id=group_id, flow_id=flow_id)
+    should_audit = audit_when_already_active
     if assignment is None:
         assignment = await assignment_crud.create_assignment(
             session,
@@ -45,18 +48,24 @@ async def assign_workflow_to_group(
             flow_id=flow_id,
             assigned_by=actor_user.id,
         )
+        should_audit = True
     elif not assignment.is_active:
         assignment = await assignment_crud.reactivate_assignment(session, assignment, assigned_by=actor_user.id)
+        should_audit = True
 
-    await create_audit_log(
-        session,
-        actor_user_id=actor_user.id,
-        action=WORKFLOW_ASSIGNED_TO_GROUP,
-        object_type="workflow_group_assignment",
-        object_id=assignment.id,
-        group_id=group_id,
-        metadata={"flow_id": str(flow_id), "assignment_id": str(assignment.id)},
-    )
+    if should_audit:
+        metadata = {"flow_id": str(flow_id), "assignment_id": str(assignment.id)}
+        if audit_metadata:
+            metadata.update(audit_metadata)
+        await create_audit_log(
+            session,
+            actor_user_id=actor_user.id,
+            action=WORKFLOW_ASSIGNED_TO_GROUP,
+            object_type="workflow_group_assignment",
+            object_id=assignment.id,
+            group_id=group_id,
+            metadata=metadata,
+        )
     return assignment
 
 
