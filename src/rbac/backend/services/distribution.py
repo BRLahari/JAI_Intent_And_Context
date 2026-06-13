@@ -48,6 +48,7 @@ async def distribute_workflow(
     group_id: UUID,
     flow_id: UUID,
     target_user_ids: list[UUID] | None = None,
+    all_active_members: bool = False,
     mode: str = DISTRIBUTION_MODE_COPY,
     sanitize_secrets: bool = True,
     note: str | None = None,
@@ -75,6 +76,14 @@ async def distribute_workflow(
     if not await can_distribute_workflow(session, actor_user, group_id, flow_id):
         msg = "Actor is not allowed to distribute this workflow to the group."
         raise PermissionError(msg)
+
+    requested_targets = await _resolve_target_user_ids(
+        session,
+        group_id=group_id,
+        actor_user_id=actor_user.id,
+        target_user_ids=target_user_ids,
+        all_active_members=all_active_members,
+    )
 
     assignment = await assignment_crud.get_active_assignment(session, group_id=group_id, flow_id=flow_id)
     assignment_audit_needed = False
@@ -127,9 +136,6 @@ async def distribute_workflow(
         metadata={"flow_id": str(flow_id), "distribution_id": str(distribution.id)},
     )
 
-    requested_targets = await _resolve_target_user_ids(
-        session, group_id=group_id, actor_user_id=actor_user.id, target_user_ids=target_user_ids
-    )
     active_member_user_ids = await distribution_crud.get_active_group_member_user_ids(session, group_id=group_id)
 
     target_results: list[FlowDistributionTarget] = []
@@ -190,9 +196,16 @@ async def _resolve_target_user_ids(
     group_id: UUID,
     actor_user_id: UUID,
     target_user_ids: list[UUID] | None,
+    all_active_members: bool,
 ) -> list[UUID]:
-    if target_user_ids is None:
+    if all_active_members:
+        if target_user_ids is not None:
+            msg = "target_user_ids cannot be specified when all_active_members is true."
+            raise ValueError(msg)
         target_user_ids = list(await distribution_crud.get_active_group_member_user_ids(session, group_id=group_id))
+    elif not target_user_ids:
+        msg = "target_user_ids must contain at least one user unless all_active_members is true."
+        raise ValueError(msg)
     return _dedupe_target_user_ids(target_user_ids, excluded_user_id=actor_user_id)
 
 

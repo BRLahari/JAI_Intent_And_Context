@@ -669,6 +669,7 @@ async def distribute_group_workflow(
             group_id=group_id,
             flow_id=flow_id,
             target_user_ids=payload.target_user_ids,
+            all_active_members=payload.all_active_members,
             mode=payload.mode,
             sanitize_secrets=payload.sanitize_secrets,
             note=payload.note,

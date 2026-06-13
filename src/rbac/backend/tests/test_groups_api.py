@@ -919,7 +919,7 @@ async def test_role_user_member_cannot_distribute_group_workflow(
     response = await rbac_api_client.post(
         f"/groups/{entity_id(group)}/workflows/{entity_id(source_flow)}/distribute",
         headers=auth_headers(user),
-        json={},
+        json={"target_user_ids": [str(entity_id(owner))]},
     )
 
     await assert_status(response, 403)
@@ -1146,6 +1146,74 @@ async def test_distribution_api_copy_received_workflows_and_history_metadata(
     assert owner_received.json() == []
 
 
+async def test_distribution_api_empty_json_does_not_distribute_to_all_active_members(
+    rbac_api_client: AsyncClient,
+    rbac_session: AsyncSession,
+) -> None:
+    owner = await create_user(rbac_session, "empty-json-owner")
+    recipient = await create_user(rbac_session, "empty-json-recipient")
+    group = await create_group(rbac_session, owner)
+    await add_membership(rbac_session, group, owner, ROLE_OWNER)
+    await add_membership(rbac_session, group, recipient, ROLE_USER)
+    source_flow = await create_flow(rbac_session, owner, name="Empty JSON Flow")
+    await assign_flow(rbac_session, group, source_flow, owner)
+
+    response = await rbac_api_client.post(
+        f"/groups/{entity_id(group)}/workflows/{entity_id(source_flow)}/distribute",
+        headers=auth_headers(owner),
+        json={},
+    )
+
+    await assert_status(response, 422)
+    assert (await rbac_session.exec(select(FlowDistributionTarget))).all() == []
+
+
+async def test_distribution_api_all_active_members_distributes_to_active_members(
+    rbac_api_client: AsyncClient,
+    rbac_session: AsyncSession,
+) -> None:
+    owner = await create_user(rbac_session, "all-active-owner")
+    recipient = await create_user(rbac_session, "all-active-recipient")
+    inactive_recipient = await create_user(rbac_session, "all-active-inactive", active=False)
+    group = await create_group(rbac_session, owner)
+    await add_membership(rbac_session, group, owner, ROLE_OWNER)
+    await add_membership(rbac_session, group, recipient, ROLE_USER)
+    await add_membership(rbac_session, group, inactive_recipient, ROLE_USER)
+    source_flow = await create_flow(rbac_session, owner, name="All Active Flow")
+    await assign_flow(rbac_session, group, source_flow, owner)
+
+    response = await rbac_api_client.post(
+        f"/groups/{entity_id(group)}/workflows/{entity_id(source_flow)}/distribute",
+        headers=auth_headers(owner),
+        json={"all_active_members": True},
+    )
+
+    await assert_status(response, 200)
+    assert [target["target_user_id"] for target in response.json()["targets"]] == [str(entity_id(recipient))]
+    assert response.json()["targets"][0]["status"] == DISTRIBUTION_STATUS_SUCCESS
+
+
+async def test_distribution_api_rejects_all_active_members_with_explicit_targets(
+    rbac_api_client: AsyncClient,
+    rbac_session: AsyncSession,
+) -> None:
+    owner = await create_user(rbac_session, "mixed-target-owner")
+    recipient = await create_user(rbac_session, "mixed-target-recipient")
+    group = await create_group(rbac_session, owner)
+    await add_membership(rbac_session, group, owner, ROLE_OWNER)
+    await add_membership(rbac_session, group, recipient, ROLE_USER)
+    source_flow = await create_flow(rbac_session, owner, name="Mixed Target Flow")
+    await assign_flow(rbac_session, group, source_flow, owner)
+
+    response = await rbac_api_client.post(
+        f"/groups/{entity_id(group)}/workflows/{entity_id(source_flow)}/distribute",
+        headers=auth_headers(owner),
+        json={"all_active_members": True, "target_user_ids": [str(entity_id(recipient))]},
+    )
+
+    await assert_status(response, 422)
+
+
 async def test_distribution_service_excludes_self_target_by_default(
     rbac_session: AsyncSession,
 ) -> None:
@@ -1157,7 +1225,13 @@ async def test_distribution_service_excludes_self_target_by_default(
     source_flow = await create_flow(rbac_session, owner, name="Service Shared Flow")
     await assign_flow(rbac_session, group, source_flow, owner)
 
-    result = await distribute_workflow(rbac_session, owner, group_id=entity_id(group), flow_id=entity_id(source_flow))
+    result = await distribute_workflow(
+        rbac_session,
+        owner,
+        group_id=entity_id(group),
+        flow_id=entity_id(source_flow),
+        all_active_members=True,
+    )
     await rbac_session.commit()
 
     assert [target.target_user_id for target in result.targets] == [entity_id(recipient)]

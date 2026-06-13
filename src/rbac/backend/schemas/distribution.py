@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime  # noqa: TC003
 from uuid import UUID  # noqa: TC003
 
-from pydantic import ConfigDict, field_validator
+from pydantic import ConfigDict, field_validator, model_validator
 from sqlmodel import Field, SQLModel
 
 from rbac.backend.constants import (
@@ -29,10 +29,23 @@ class DistributionCreateRequest(_RbacSchema):
     """Request payload for distributing a workflow to group members."""
 
     target_user_ids: list[UUID] | None = None
+    all_active_members: bool = False
     mode: str = DISTRIBUTION_MODE_COPY
     sanitize_secrets: bool = True
     note: str | None = None
     auto_assign_source_to_group: bool = False
+
+    @model_validator(mode="after")
+    def validate_target_selection(self) -> DistributionCreateRequest:
+        if self.all_active_members:
+            if self.target_user_ids is not None:
+                msg = "target_user_ids cannot be specified when all_active_members is true."
+                raise ValueError(msg)
+            return self
+        if not self.target_user_ids:
+            msg = "target_user_ids must contain at least one user unless all_active_members is true."
+            raise ValueError(msg)
+        return self
 
     @field_validator("sanitize_secrets", mode="before")
     @classmethod
