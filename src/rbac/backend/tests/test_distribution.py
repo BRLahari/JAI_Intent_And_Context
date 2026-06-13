@@ -29,6 +29,7 @@ from rbac.backend.crud import distributions as distribution_crud
 from rbac.backend.crud import workflow_assignments as assignment_crud
 from rbac.backend.models import FlowDistributionTarget, RbacAuditLog, UserGroupPermission, WorkflowGroupAssignment
 from rbac.backend.schemas.distribution import DistributionCreateRequest
+from rbac.backend.services import distribution as distribution_service
 from rbac.backend.services.audit import WORKFLOW_ASSIGNED_TO_GROUP
 from rbac.backend.services.distribution import distribute_workflow
 from rbac.backend.services.workflow_assignments import assign_workflow_to_group
@@ -289,6 +290,7 @@ async def test_distribution_service_explicit_target_user_ids_distributes_only_to
 @pytest.mark.asyncio
 async def test_distribution_auto_assign_source_writes_assignment_audit_for_created_assignment(
     rbac_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     owner = await create_user(rbac_session, "auto-assign-created-owner")
     target = await create_user(rbac_session, "auto-assign-created-target")
@@ -296,6 +298,15 @@ async def test_distribution_auto_assign_source_writes_assignment_audit_for_creat
     await add_membership(rbac_session, group, owner, ROLE_OWNER)
     await add_membership(rbac_session, group, target, ROLE_USER)
     source_flow = await create_flow(rbac_session, owner, name="Auto Assign Created Flow")
+    original_assign_workflow_to_group = distribution_service.assign_workflow_to_group
+    assignment_service_calls = 0
+
+    async def track_assignment_service_call(*args, **kwargs):
+        nonlocal assignment_service_calls
+        assignment_service_calls += 1
+        return await original_assign_workflow_to_group(*args, **kwargs)
+
+    monkeypatch.setattr(distribution_service, "assign_workflow_to_group", track_assignment_service_call)
 
     result = await distribute_workflow(
         rbac_session,
@@ -308,6 +319,7 @@ async def test_distribution_auto_assign_source_writes_assignment_audit_for_creat
     await rbac_session.commit()
 
     assert result.assignment is not None
+    assert assignment_service_calls == 1
     audit_log = (
         await rbac_session.exec(
             select(RbacAuditLog).where(
@@ -328,6 +340,7 @@ async def test_distribution_auto_assign_source_writes_assignment_audit_for_creat
 @pytest.mark.asyncio
 async def test_distribution_auto_assign_source_writes_assignment_audit_for_reactivated_assignment(
     rbac_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     owner = await create_user(rbac_session, "auto-assign-reactivated-owner")
     target = await create_user(rbac_session, "auto-assign-reactivated-target")
@@ -347,6 +360,15 @@ async def test_distribution_auto_assign_source_writes_assignment_audit_for_react
         removed_by=owner.id,
     )
     await rbac_session.commit()
+    original_assign_workflow_to_group = distribution_service.assign_workflow_to_group
+    assignment_service_calls = 0
+
+    async def track_assignment_service_call(*args, **kwargs):
+        nonlocal assignment_service_calls
+        assignment_service_calls += 1
+        return await original_assign_workflow_to_group(*args, **kwargs)
+
+    monkeypatch.setattr(distribution_service, "assign_workflow_to_group", track_assignment_service_call)
 
     result = await distribute_workflow(
         rbac_session,
@@ -359,6 +381,7 @@ async def test_distribution_auto_assign_source_writes_assignment_audit_for_react
     await rbac_session.commit()
 
     assert result.assignment is not None
+    assert assignment_service_calls == 1
     assert result.assignment.id == inactive_assignment.id
     assert result.assignment.is_active is True
     audit_log = (
@@ -381,6 +404,7 @@ async def test_distribution_auto_assign_source_writes_assignment_audit_for_react
 @pytest.mark.asyncio
 async def test_distribution_auto_assign_source_skips_assignment_audit_for_existing_active_assignment(
     rbac_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     owner = await create_user(rbac_session, "auto-assign-existing-owner")
     target = await create_user(rbac_session, "auto-assign-existing-target")
@@ -390,6 +414,15 @@ async def test_distribution_auto_assign_source_skips_assignment_audit_for_existi
     source_flow = await create_flow(rbac_session, owner, name="Auto Assign Existing Flow")
     assignment = await assign_workflow_to_group(rbac_session, owner, group_id=group.id, flow_id=source_flow.id)
     await rbac_session.commit()
+    original_assign_workflow_to_group = distribution_service.assign_workflow_to_group
+    assignment_service_calls = 0
+
+    async def track_assignment_service_call(*args, **kwargs):
+        nonlocal assignment_service_calls
+        assignment_service_calls += 1
+        return await original_assign_workflow_to_group(*args, **kwargs)
+
+    monkeypatch.setattr(distribution_service, "assign_workflow_to_group", track_assignment_service_call)
 
     result = await distribute_workflow(
         rbac_session,
@@ -402,6 +435,7 @@ async def test_distribution_auto_assign_source_skips_assignment_audit_for_existi
     await rbac_session.commit()
 
     assert result.assignment == assignment
+    assert assignment_service_calls == 1
     audit_logs = (
         await rbac_session.exec(
             select(RbacAuditLog).where(

@@ -14,15 +14,14 @@ from rbac.backend.constants import (
     DISTRIBUTION_STATUS_SUCCESS,
 )
 from rbac.backend.crud import distributions as distribution_crud
-from rbac.backend.crud import workflow_assignments as assignment_crud
 from rbac.backend.services.audit import (
-    WORKFLOW_ASSIGNED_TO_GROUP,
     WORKFLOW_DISTRIBUTED,
     WORKFLOW_DISTRIBUTION_TARGET_CREATED,
     create_audit_log,
 )
 from rbac.backend.services.authorization import can_distribute_workflow
 from rbac.backend.services.sanitizer import sanitize_for_distribution_copy
+from rbac.backend.services.workflow_assignments import assign_workflow_to_group, get_active_assignment
 
 if TYPE_CHECKING:
     from uuid import UUID
@@ -85,38 +84,20 @@ async def distribute_workflow(
         all_active_members=all_active_members,
     )
 
-    assignment = await assignment_crud.get_active_assignment(session, group_id=group_id, flow_id=flow_id)
-    assignment_audit_needed = False
-    if assignment is None:
-        if not auto_assign_source_to_group:
+    if auto_assign_source_to_group:
+        assignment = await assign_workflow_to_group(
+            session,
+            actor_user,
+            group_id=group_id,
+            flow_id=flow_id,
+            audit_metadata={"source": "distribution_auto_assign"},
+            audit_when_already_active=False,
+        )
+    else:
+        assignment = await get_active_assignment(session, group_id=group_id, flow_id=flow_id)
+        if assignment is None:
             msg = f"Active workflow assignment not found for group {group_id} and flow {flow_id}."
             raise LookupError(msg)
-        assignment = await assignment_crud.get_assignment(session, group_id=group_id, flow_id=flow_id)
-        if assignment is None:
-            assignment = await assignment_crud.create_assignment(
-                session,
-                group_id=group_id,
-                flow_id=flow_id,
-                assigned_by=actor_user.id,
-            )
-        else:
-            assignment = await assignment_crud.reactivate_assignment(session, assignment, assigned_by=actor_user.id)
-        assignment_audit_needed = True
-
-    if assignment_audit_needed:
-        await create_audit_log(
-            session,
-            actor_user_id=actor_user.id,
-            action=WORKFLOW_ASSIGNED_TO_GROUP,
-            object_type="workflow_group_assignment",
-            object_id=assignment.id,
-            group_id=group_id,
-            metadata={
-                "flow_id": str(flow_id),
-                "assignment_id": str(assignment.id),
-                "source": "distribution_auto_assign",
-            },
-        )
 
     # Retain the metadata field for responses while preventing callers from disabling copy sanitization.
     sanitize_secrets = True
