@@ -278,3 +278,123 @@ async def test_internal_connection_status_returns_403_for_connection_owned_by_di
 
     assert response.status_code == 403
     assert response.json()["detail"]["code"] == "OPERATION_NOT_ALLOWED"
+
+
+async def test_authorize_connection_slot_mock_returns_active_connection_object(
+    client: AsyncClient,
+    logged_in_headers: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("LANGFLOW_MICROSOFT_CONNECTOR_MODE", "mock")
+
+    response = await client.post(
+        "/api/v1/microsoft/connection-slots/default/authorize",
+        json={
+            "flow_id": "flow-slot-1",
+            "requested_applications": ["powerpoint"],
+            "requested_scopes": ["User.Read", "offline_access", "Files.ReadWrite"],
+        },
+        headers=logged_in_headers,
+    )
+
+    assert response.status_code == 201
+    payload = response.json()
+    assert payload["connection_slot"] == "default"
+    assert payload["status"] == "active"
+    assert payload["connection_id"].startswith("mconn_mock_")
+    assert "powerpoint" in payload["authorized_applications"]
+    _assert_no_token_fields(payload)
+
+
+async def test_connection_slot_get_returns_missing_when_not_connected(
+    client: AsyncClient,
+    logged_in_headers: dict[str, str],
+) -> None:
+    response = await client.get(
+        "/api/v1/microsoft/connection-slots/default",
+        params={"flow_id": "missing-flow"},
+        headers=logged_in_headers,
+    )
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "missing"
+    assert response.json()["connection_id"] is None
+
+
+async def test_connection_slot_is_scoped_by_flow_id_and_has_no_secret_strings(
+    client: AsyncClient,
+    logged_in_headers: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("LANGFLOW_MICROSOFT_CONNECTOR_MODE", "mock")
+    create_response = await client.post(
+        "/api/v1/microsoft/connection-slots/default/authorize",
+        json={"flow_id": "owner-flow", "requested_scopes": ["User.Read", "Files.ReadWrite"]},
+        headers=logged_in_headers,
+    )
+    assert create_response.status_code == 201
+
+    owner_response = await client.get(
+        "/api/v1/microsoft/connection-slots/default",
+        params={"flow_id": "owner-flow"},
+        headers=logged_in_headers,
+    )
+    other_flow_response = await client.get(
+        "/api/v1/microsoft/connection-slots/default",
+        params={"flow_id": "other-flow"},
+        headers=logged_in_headers,
+    )
+
+    assert owner_response.status_code == 200
+    assert owner_response.json()["status"] == "active"
+    assert other_flow_response.status_code == 200
+    assert other_flow_response.json()["status"] == "missing"
+    serialized = json.dumps(owner_response.json(), default=str)
+    for forbidden in ("access_token", "refresh_token", "encrypted_refresh_token", "client_secret", "connector_api_key"):
+        assert forbidden not in serialized
+
+
+async def test_reconsent_replaces_active_slot_binding_and_revokes_old_connection(
+    client: AsyncClient,
+    logged_in_headers: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("LANGFLOW_MICROSOFT_CONNECTOR_MODE", "mock")
+    first = await client.post(
+        "/api/v1/microsoft/connection-slots/default/authorize",
+        json={"flow_id": "reconsent-flow", "requested_scopes": ["User.Read"]},
+        headers=logged_in_headers,
+    )
+    assert first.status_code == 201
+    old_connection_id = first.json()["connection_id"]
+
+    second = await client.post(
+        "/api/v1/microsoft/connection-slots/default/reconsent",
+        json={"flow_id": "reconsent-flow", "missing_scopes": ["Files.ReadWrite"], "applications": ["powerpoint"]},
+        headers=logged_in_headers,
+    )
+
+    assert second.status_code == 200
+    payload = second.json()
+    assert payload["connection_id"] != old_connection_id
+    assert "powerpoint" in payload["authorized_applications"]
+    old_connection = await _fetch_connection(old_connection_id)
+    assert old_connection is not None
+    assert old_connection.status == ConnectionStatus.REVOKED.value
+
+
+async def test_legacy_connections_route_remains_backwards_compatible(
+    client: AsyncClient,
+    logged_in_headers: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("LANGFLOW_MICROSOFT_CONNECTOR_MODE", "mock")
+
+    response = await client.post(
+        "/api/v1/microsoft/connections",
+        json={"service": "graph", "tenant_id": "common", "requested_scopes": ["User.Read"]},
+        headers=logged_in_headers,
+    )
+
+    assert response.status_code == 201
+    assert set(response.json()) >= {"connection_id", "service", "status", "tenant_id", "granted_scopes"}

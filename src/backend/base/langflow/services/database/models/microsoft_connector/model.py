@@ -53,6 +53,37 @@ class MicrosoftConnection(SQLModel, table=True):  # type: ignore[call-arg]
     )
 
 
+class MicrosoftConnectionSlot(SQLModel, table=True):  # type: ignore[call-arg]
+    """Per-user flow slot binding for Microsoft connections."""
+
+    __tablename__ = "microsoft_connection_slot"
+    __table_args__ = (
+        Index("ix_microsoft_connection_slot_user_flow_slot_status", "user_id", "flow_id", "connection_slot", "status"),
+        Index("ix_microsoft_connection_slot_created_at", "created_at"),
+    )
+
+    id: UUID = Field(default_factory=uuid4, primary_key=True)
+    user_id: UUID = Field(index=True, nullable=False)
+    flow_id: str = Field(index=True, nullable=False)
+    connection_slot: str = Field(default="default", index=True, nullable=False)
+    connection_id: str = Field(index=True, nullable=False)
+    status: str = Field(default="active", index=True, nullable=False)
+    created_at: datetime = Field(
+        default_factory=_utc_now,
+        sa_column=Column(DateTime(timezone=True), server_default=func.now(), nullable=False),
+    )
+    updated_at: datetime = Field(
+        default_factory=_utc_now,
+        sa_column=Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False),
+    )
+    superseded_at: datetime | None = Field(default=None, sa_column=Column(DateTime(timezone=True), nullable=True))
+    metadata_: dict[str, Any] = Field(
+        default_factory=dict,
+        alias="metadata",
+        sa_column=Column("metadata", JSON, nullable=False, default=dict),
+    )
+
+
 class MicrosoftTokenRecord(SQLModel, table=True):  # type: ignore[call-arg]
     """Encrypted Microsoft refresh token metadata for a connector connection."""
 
