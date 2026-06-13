@@ -107,7 +107,27 @@ async def test_cross_user_group_workflow_reads_are_sanitized_and_audited(rbac_se
     rbac_session.add(folder)
     await rbac_session.commit()
     await rbac_session.refresh(folder)
-    flow = await create_flow(rbac_session, owner, data={"api_key": "flow-secret"})
+    langflow_template_payload = {
+        "nodes": [
+            {
+                "data": {
+                    "node": {
+                        "template": {
+                            "openai_api_key": {
+                                "name": "OPENAI_API_KEY",
+                                "display_name": "OpenAI API Key",
+                                "value": "sk-live",
+                                "password": True,
+                                "load_from_db": True,
+                            },
+                            "plain_input": {"name": "plain_input", "value": "visible", "password": False},
+                        }
+                    }
+                }
+            }
+        ]
+    }
+    flow = await create_flow(rbac_session, owner, data=langflow_template_payload)
     flow.folder_id = folder.id
     rbac_session.add(flow)
     await rbac_session.commit()
@@ -121,20 +141,20 @@ async def test_cross_user_group_workflow_reads_are_sanitized_and_audited(rbac_se
         session_id=str(flow.id),
         text="hello",
         files=[],
-        content_blocks=[{"title": "Sensitive", "contents": [{"type": "json", "data": {"api_key": "message-secret"}}]}],
-        properties={},
+        content_blocks=[{"title": "Sensitive", "contents": [{"type": "json", "data": langflow_template_payload}]}],
+        properties={"control": {"value": "visible"}},
     )
     transaction = TransactionTable(
         flow_id=flow.id,
         vertex_id="vertex",
         status="success",
-        inputs={"api_key": "input-secret"},
-        outputs={"token": "output-secret"},
+        inputs=langflow_template_payload,
+        outputs=langflow_template_payload,
     )
     version = FlowVersion(
         flow_id=flow.id,
         user_id=owner.id,
-        data={"api_key": "version-secret"},
+        data=langflow_template_payload,
         version_number=1,
     )
     rbac_session.add(message)
@@ -148,11 +168,32 @@ async def test_cross_user_group_workflow_reads_are_sanitized_and_audited(rbac_se
     history = await get_group_workflow_history(rbac_session, admin, group_id=group.id, flow_id=flow.id)
     project = await get_group_workflow_project(rbac_session, admin, group_id=group.id, flow_id=flow.id)
 
-    assert detail.workflow.data == {"api_key": "******"}
-    assert messages[0]["content_blocks"][0]["contents"][0]["data"] == {"api_key": "******"}
-    assert logs[0]["inputs"] == {"api_key": "******"}
-    assert logs[0]["outputs"] == {"token": "******"}
-    assert history[0]["data"] == {"api_key": "******"}
+    assert detail.workflow.data["nodes"][0]["data"]["node"]["template"]["openai_api_key"] == {
+        "name": "OPENAI_API_KEY",
+        "display_name": "OpenAI API Key",
+        "value": "******",
+        "password": True,
+        "load_from_db": True,
+    }
+    assert detail.workflow.data["nodes"][0]["data"]["node"]["template"]["plain_input"] == {
+        "name": "plain_input",
+        "value": "visible",
+        "password": False,
+    }
+    message_template = messages[0]["content_blocks"][0]["contents"][0]["data"]["nodes"][0]["data"]["node"][
+        "template"
+    ]
+    assert message_template["openai_api_key"]["value"] == "******"
+    assert message_template["openai_api_key"]["name"] == "OPENAI_API_KEY"
+    assert message_template["openai_api_key"]["password"] is True
+    assert message_template["plain_input"]["value"] == "visible"
+    assert messages[0]["properties"]["control"] == {"value": "visible"}
+    assert logs[0]["inputs"]["nodes"][0]["data"]["node"]["template"]["openai_api_key"]["value"] == "******"
+    assert logs[0]["inputs"]["nodes"][0]["data"]["node"]["template"]["plain_input"]["value"] == "visible"
+    assert logs[0]["outputs"]["nodes"][0]["data"]["node"]["template"]["openai_api_key"]["value"] == "******"
+    assert logs[0]["outputs"]["nodes"][0]["data"]["node"]["template"]["plain_input"]["value"] == "visible"
+    assert history[0]["data"]["nodes"][0]["data"]["node"]["template"]["openai_api_key"]["value"] == "******"
+    assert history[0]["data"]["nodes"][0]["data"]["node"]["template"]["plain_input"]["value"] == "visible"
     assert project["id"] == folder.id
     assert project["name"] == folder.name
     assert project["auth_settings"] == {"api_key": "******"}
