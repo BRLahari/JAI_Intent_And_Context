@@ -225,3 +225,32 @@ def test_nested_sensitive_input_objects_use_all_supported_metadata_identifiers()
     assert nulled_template["nested_list"][1][0]["value"] is None
     assert masked_template["nested_list"][1][1]["value"] == "visible"
     assert nulled_template["nested_list"][1][1]["value"] == "visible"
+
+
+def test_distribution_copy_removes_secret_variable_bindings_from_langflow_field_objects() -> None:
+    payload = {
+        "name": "OPENAI_API_KEY",
+        "display_name": "OpenAI API Key",
+        "value": "sk-live",
+        "password": True,
+        "load_from_db": True,
+        "variables": ["OPENAI_API_KEY"],
+        "variable_reference": "OPENAI_API_KEY",
+    }
+
+    assert sanitize_for_cross_user_read(payload) == {
+        "name": "OPENAI_API_KEY",
+        "display_name": "OpenAI API Key",
+        "value": SENSITIVE_MASK,
+        "password": True,
+        "load_from_db": True,
+        "variables": ["OPENAI_API_KEY"],
+        "variable_reference": "OPENAI_API_KEY",
+    }
+    assert sanitize_for_distribution_copy(payload) == {
+        "name": "OPENAI_API_KEY",
+        "display_name": "OpenAI API Key",
+        "value": None,
+        "password": True,
+        "load_from_db": True,
+    }

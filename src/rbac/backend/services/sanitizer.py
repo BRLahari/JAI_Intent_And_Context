@@ -33,42 +33,73 @@ _SENSITIVE_KEYS = {
 }
 _SENSITIVE_SUFFIXES = ("_api_key", "-api-key", "_token", "_secret")
 _SENSITIVE_INPUT_IDENTIFIER_KEYS = ("name", "field_name", "key", "id", "display_name")
+_DISTRIBUTION_SECRET_REFERENCE_KEYS = {"variables", "variable_reference"}
 
 
 def sanitize_for_cross_user_read(value: Any) -> Any:
     """Return a deep-copied value with secrets masked for cross-user reads."""
-    return _sanitize(value, replacement=SENSITIVE_MASK)
+    return _sanitize(value, replacement=SENSITIVE_MASK, remove_variable_bindings=False)
 
 
 def sanitize_for_distribution_copy(value: Any) -> Any:
     """Return a deep-copied value with secrets removed for distributed workflow copies."""
-    return _sanitize(value, replacement=None)
+    return _sanitize(value, replacement=None, remove_variable_bindings=True)
 
 
-def _sanitize(value: Any, *, replacement: Any) -> Any:
+def _sanitize(value: Any, *, replacement: Any, remove_variable_bindings: bool) -> Any:
     if isinstance(value, dict):
         if _is_sensitive_input_object(value):
             return {
                 copy.deepcopy(key): copy.deepcopy(replacement)
                 if key == "value"
-                else _sanitize(item, replacement=replacement)
+                else _sanitize(
+                    item,
+                    replacement=replacement,
+                    remove_variable_bindings=remove_variable_bindings,
+                )
                 for key, item in value.items()
+                if not (remove_variable_bindings and key in _DISTRIBUTION_SECRET_REFERENCE_KEYS)
             }
 
         return {
-            copy.deepcopy(key): _sanitize_sensitive_item(key, item, replacement=replacement)
+            copy.deepcopy(key): _sanitize_sensitive_item(
+                key,
+                item,
+                replacement=replacement,
+                remove_variable_bindings=remove_variable_bindings,
+            )
             for key, item in value.items()
         }
     if isinstance(value, list):
-        return [_sanitize(item, replacement=replacement) for item in value]
+        return [
+            _sanitize(
+                item,
+                replacement=replacement,
+                remove_variable_bindings=remove_variable_bindings,
+            )
+            for item in value
+        ]
     if isinstance(value, tuple):
-        return tuple(_sanitize(item, replacement=replacement) for item in value)
+        return tuple(
+            _sanitize(
+                item,
+                replacement=replacement,
+                remove_variable_bindings=remove_variable_bindings,
+            )
+            for item in value
+        )
     return copy.deepcopy(value)
 
 
-def _sanitize_sensitive_item(key: Any, item: Any, *, replacement: Any) -> Any:
+def _sanitize_sensitive_item(
+    key: Any, item: Any, *, replacement: Any, remove_variable_bindings: bool
+) -> Any:
     if not _is_sensitive_key(key):
-        return _sanitize(item, replacement=replacement)
+        return _sanitize(
+            item,
+            replacement=replacement,
+            remove_variable_bindings=remove_variable_bindings,
+        )
 
     if _is_langflow_password_metadata(key, item):
         return copy.deepcopy(item)
@@ -77,8 +108,13 @@ def _sanitize_sensitive_item(key: Any, item: Any, *, replacement: Any) -> Any:
         return {
             copy.deepcopy(item_key): copy.deepcopy(replacement)
             if item_key == "value"
-            else _sanitize(item_value, replacement=replacement)
+            else _sanitize(
+                item_value,
+                replacement=replacement,
+                remove_variable_bindings=remove_variable_bindings,
+            )
             for item_key, item_value in item.items()
+            if not (remove_variable_bindings and item_key in _DISTRIBUTION_SECRET_REFERENCE_KEYS)
         }
 
     return copy.deepcopy(replacement)

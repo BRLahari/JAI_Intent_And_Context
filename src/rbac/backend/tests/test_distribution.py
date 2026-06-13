@@ -592,8 +592,6 @@ async def test_distribution_copy_clears_template_secret_values_and_preserves_met
         "value": None,
         "password": True,
         "load_from_db": True,
-        "variables": ["OPENAI_API_KEY"],
-        "variable_reference": "OPENAI_API_KEY",
     }
     assert copied_template["suffix_secret"] == {
         "name": "provider_token",
