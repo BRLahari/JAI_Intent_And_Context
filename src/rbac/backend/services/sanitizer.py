@@ -129,6 +129,8 @@ def _is_sensitive_input_object(value: dict[Any, Any]) -> bool:
     if "value" not in value:
         return False
 
+    # Workflow templates store secrets in objects like {name, value, password};
+    # key-name-only redaction would miss secret values under the generic "value" key.
     if value.get("password") is True:
         return True
 

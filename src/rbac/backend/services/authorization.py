@@ -68,9 +68,11 @@ async def has_enabled_group_permission(
 ) -> bool:
     """Return whether an enabled group has an enabled object/action permission row.
 
-    RBAC V1 treats superusers as global administrators in the caller-level
-    authorization checks. Callers that intentionally allow superusers to bypass
-    group permission rows must do so before calling this helper so row-gated
+    RBAC V1 performs two independent checks: role capability/membership first,
+    then group Object:Action permission rows. Superusers are treated as global
+    administrators in the caller-level authorization checks. Callers that
+    intentionally allow superusers to bypass group permission rows must do so
+    before calling this helper so row-gated
     behavior stays explicit at each decision point.
     """
     group = await session.get(UserGroup, group_id)
