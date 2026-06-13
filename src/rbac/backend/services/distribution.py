@@ -111,7 +111,11 @@ async def distribute_workflow(
             object_type="workflow_group_assignment",
             object_id=assignment.id,
             group_id=group_id,
-            metadata={"flow_id": str(flow_id), "assignment_id": str(assignment.id)},
+            metadata={
+                "flow_id": str(flow_id),
+                "assignment_id": str(assignment.id),
+                "source": "distribution_auto_assign",
+            },
         )
 
     # Retain the metadata field for responses while preventing callers from disabling copy sanitization.
