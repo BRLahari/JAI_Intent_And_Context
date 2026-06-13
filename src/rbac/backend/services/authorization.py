@@ -18,8 +18,8 @@ from rbac.backend.constants import (
     ROLE_OWNER,
     ROLE_USER,
 )
-from rbac.backend.models import Role, UserGroup, UserGroupMembership, WorkflowGroupAssignment
-from rbac.backend.services.permissions import has_group_permission
+from rbac.backend.models import Role, UserGroup, UserGroupMembership, UserGroupPermission, WorkflowGroupAssignment
+from rbac.backend.services.permissions import normalize_permission_action, normalize_permission_object_type
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -60,6 +60,32 @@ async def get_active_membership(
     return (await session.exec(statement)).first()
 
 
+async def has_enabled_group_permission(
+    session: AsyncSession,
+    group_id: UUID,
+    object_type: str,
+    action: str,
+) -> bool:
+    """Return whether an enabled group has an enabled object/action permission row.
+
+    RBAC V1 treats superusers as global administrators in the caller-level
+    authorization checks. Callers that intentionally allow superusers to bypass
+    group permission rows must do so before calling this helper so row-gated
+    behavior stays explicit at each decision point.
+    """
+    group = await session.get(UserGroup, group_id)
+    if group is None or not group.is_enabled:
+        return False
+
+    statement = select(UserGroupPermission.id).where(
+        UserGroupPermission.group_id == group_id,
+        UserGroupPermission.object_type == normalize_permission_object_type(object_type),
+        UserGroupPermission.action == normalize_permission_action(action),
+        UserGroupPermission.is_enabled.is_(True),
+    )
+    return (await session.exec(statement)).first() is not None
+
+
 async def has_group_role(
     session: AsyncSession,
     user_id: UUID,
@@ -94,7 +120,7 @@ async def can_view_group_page(session: AsyncSession, user: Any, group_id: UUID) 
     if group is None or not group.is_enabled:
         return False
 
-    return await has_group_role(session, user.id, group_id, _OWNER_ADMIN_ROLES) and await has_group_permission(
+    return await has_group_role(session, user.id, group_id, _OWNER_ADMIN_ROLES) and await has_enabled_group_permission(
         session, group_id, OBJECT_GROUP, ACTION_READ
     )
 
@@ -153,7 +179,7 @@ async def can_manage_member(
     if is_superuser(user):
         return True
 
-    if not await has_group_permission(session, group_id, OBJECT_GROUP, ACTION_MANAGE_MEMBERS):
+    if not await has_enabled_group_permission(session, group_id, OBJECT_GROUP, ACTION_MANAGE_MEMBERS):
         return False
 
     actor_role = await _get_active_role_name(session, user.id, group_id)
@@ -179,7 +205,9 @@ async def can_assign_workflow(session: AsyncSession, user: Any, group_id: UUID, 
         return True
 
     can_share_workflow = await _can_share_own_workflow_to_enabled_group(session, user.id, group_id, flow_id)
-    has_assign_permission = await has_group_permission(session, group_id, OBJECT_WORKFLOW, ACTION_ASSIGN_TO_GROUP)
+    has_assign_permission = await has_enabled_group_permission(
+        session, group_id, OBJECT_WORKFLOW, ACTION_ASSIGN_TO_GROUP
+    )
     return can_share_workflow and has_assign_permission
 
 
@@ -194,7 +222,7 @@ async def can_read_group_workflow(session: AsyncSession, user: Any, group_id: UU
     if group is None or not group.is_enabled:
         return False
 
-    return await has_group_role(session, user.id, group_id, _OWNER_ADMIN_ROLES) and await has_group_permission(
+    return await has_group_role(session, user.id, group_id, _OWNER_ADMIN_ROLES) and await has_enabled_group_permission(
         session, group_id, OBJECT_WORKFLOW, ACTION_READ
     )
 
@@ -205,7 +233,9 @@ async def can_distribute_workflow(session: AsyncSession, user: Any, group_id: UU
         return True
 
     can_share_workflow = await _can_share_own_workflow_to_enabled_group(session, user.id, group_id, flow_id)
-    has_distribute_permission = await has_group_permission(session, group_id, OBJECT_WORKFLOW, ACTION_DISTRIBUTE)
+    has_distribute_permission = await has_enabled_group_permission(
+        session, group_id, OBJECT_WORKFLOW, ACTION_DISTRIBUTE
+    )
     return can_share_workflow and has_distribute_permission
 
 

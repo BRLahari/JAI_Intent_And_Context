@@ -18,8 +18,13 @@ from rbac.backend.constants import (
     ACTION_DISTRIBUTE,
     ACTION_MANAGE_MEMBERS,
     ACTION_READ,
+    ACTION_READ_LINKED,
+    ACTION_VIEW_HISTORY,
+    ACTION_VIEW_LOGS,
+    ACTION_VIEW_MESSAGES,
     DEFAULT_PERMISSION_TEMPLATE,
     OBJECT_GROUP,
+    OBJECT_PROJECT,
     OBJECT_WORKFLOW,
     ROLE_ADMIN,
     ROLE_OWNER,
@@ -37,6 +42,7 @@ from rbac.backend.services.authorization import (
     can_update_group,
     can_update_permissions,
     can_view_group_page,
+    has_enabled_group_permission,
 )
 from rbac.backend.services.permissions import has_group_permission, require_group_permission
 from rbac.backend.tests.fixtures import add_membership, assign_flow, create_flow, create_group, create_user
@@ -179,6 +185,41 @@ async def test_authorization_denies_disabled_permission_and_restores_when_enable
     assert await can_distribute_workflow(rbac_session, owner, group.id, flow.id) is False
     await set_group_permission_enabled(rbac_session, group, OBJECT_WORKFLOW, ACTION_DISTRIBUTE, is_enabled=True)
     assert await can_distribute_workflow(rbac_session, owner, group.id, flow.id) is True
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("object_type", "action"),
+    [
+        (OBJECT_WORKFLOW, ACTION_READ),
+        (OBJECT_WORKFLOW, ACTION_VIEW_MESSAGES),
+        (OBJECT_WORKFLOW, ACTION_VIEW_LOGS),
+        (OBJECT_WORKFLOW, ACTION_VIEW_HISTORY),
+        (OBJECT_WORKFLOW, ACTION_ASSIGN_TO_GROUP),
+        (OBJECT_WORKFLOW, ACTION_DISTRIBUTE),
+        (OBJECT_PROJECT, ACTION_READ_LINKED),
+        (OBJECT_GROUP, ACTION_MANAGE_MEMBERS),
+    ],
+)
+async def test_enabled_group_permission_helper_requires_enabled_row_and_group(
+    rbac_session: AsyncSession,
+    object_type: str,
+    action: str,
+) -> None:
+    creator = await create_user(rbac_session, f"enabled-helper-creator-{object_type}-{action}")
+    group = await create_group(rbac_session, creator, name=f"enabled-helper-{object_type}-{action}")
+    await grant_default_permissions(rbac_session, group, creator.id)
+
+    assert await has_enabled_group_permission(rbac_session, group.id, object_type, action) is True
+
+    await set_group_permission_enabled(rbac_session, group, object_type, action, is_enabled=False)
+    assert await has_enabled_group_permission(rbac_session, group.id, object_type, action) is False
+    assert await has_enabled_group_permission(rbac_session, group.id, OBJECT_GROUP, ACTION_READ) is True
+
+    group.is_enabled = False
+    rbac_session.add(group)
+    await rbac_session.commit()
+    assert await has_enabled_group_permission(rbac_session, group.id, OBJECT_GROUP, ACTION_READ) is False
 
 
 @pytest.mark.asyncio

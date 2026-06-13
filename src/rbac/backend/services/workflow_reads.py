@@ -35,8 +35,12 @@ from rbac.backend.services.audit import (
     ADMIN_VIEWED_WORKFLOW_MESSAGES,
     create_audit_log,
 )
-from rbac.backend.services.authorization import can_read_group_workflow, can_view_group_page, is_superuser
-from rbac.backend.services.permissions import require_group_permission
+from rbac.backend.services.authorization import (
+    can_read_group_workflow,
+    can_view_group_page,
+    has_enabled_group_permission,
+    is_superuser,
+)
 from rbac.backend.services.sanitizer import sanitize_for_cross_user_read
 from rbac.backend.services.workflow_assignments import get_active_assignment
 
@@ -228,7 +232,11 @@ async def _require_group_workflow_read(
 
     if required_permission is not None and not is_superuser(actor_user):
         object_type, action = required_permission
-        await require_group_permission(session, group_id, object_type, action)
+        if not await has_enabled_group_permission(session, group_id, object_type, action):
+            msg = f"Missing required group permission: {object_type}:{action}"
+            raise PermissionError(msg)
+    # RBAC V1 superusers bypass enabled group permission rows above, but they
+    # still must pass enabled-group and active-assignment boundaries.
 
     return flow, assignment
 
