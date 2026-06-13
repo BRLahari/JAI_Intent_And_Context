@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import json
 from typing import TYPE_CHECKING
 
 import pytest
@@ -176,6 +177,80 @@ async def test_distribution_sanitizes_copy_when_request_attempts_to_disable_sani
         "token": None,
         "safe": "visible",
     }
+
+
+@pytest.mark.asyncio
+async def test_distribution_copy_clears_template_secret_values_and_preserves_metadata(
+    rbac_session: AsyncSession,
+) -> None:
+    owner = await create_user(rbac_session, "template-secret-owner")
+    target = await create_user(rbac_session, "template-secret-target")
+    group = await create_group(rbac_session, owner)
+    await add_membership(rbac_session, group, owner, ROLE_OWNER)
+    await add_membership(rbac_session, group, target, ROLE_USER)
+    source_data = {
+        "nodes": [
+            {
+                "id": "openai-node",
+                "data": {
+                    "node": {
+                        "template": {
+                            "openai_api_key": {
+                                "name": "OPENAI_API_KEY",
+                                "display_name": "OpenAI API Key",
+                                "value": "sk-live",
+                                "password": True,
+                                "load_from_db": True,
+                                "variables": ["OPENAI_API_KEY"],
+                                "variable_reference": "OPENAI_API_KEY",
+                            },
+                            "plain_control": {
+                                "name": "plain_control",
+                                "value": "visible",
+                                "password": False,
+                                "load_from_db": False,
+                            },
+                        }
+                    }
+                },
+            }
+        ],
+        "edges": [],
+    }
+    source_flow = await create_flow(rbac_session, owner, name="Template Secret Flow", data=source_data)
+    await assign_workflow_to_group(rbac_session, owner, group_id=group.id, flow_id=source_flow.id)
+
+    result = await distribute_workflow(
+        rbac_session,
+        owner,
+        group_id=group.id,
+        flow_id=source_flow.id,
+        target_user_ids=[target.id],
+    )
+    await rbac_session.commit()
+
+    target_marker = result.targets[0]
+    assert target_marker.status == DISTRIBUTION_STATUS_SUCCESS
+    assert target_marker.target_flow_id is not None
+    copied_flow = (await rbac_session.exec(select(Flow).where(Flow.id == target_marker.target_flow_id))).one()
+    copied_template = copied_flow.data["nodes"][0]["data"]["node"]["template"]
+
+    assert copied_template["openai_api_key"] == {
+        "name": "OPENAI_API_KEY",
+        "display_name": "OpenAI API Key",
+        "value": None,
+        "password": True,
+        "load_from_db": True,
+        "variables": ["OPENAI_API_KEY"],
+        "variable_reference": "OPENAI_API_KEY",
+    }
+    assert copied_template["plain_control"] == {
+        "name": "plain_control",
+        "value": "visible",
+        "password": False,
+        "load_from_db": False,
+    }
+    assert "sk-live" not in json.dumps(copied_flow.data)
 
 
 @pytest.mark.asyncio
