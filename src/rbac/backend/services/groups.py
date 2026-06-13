@@ -8,7 +8,13 @@ from typing import TYPE_CHECKING, Any
 from langflow.services.database.models.user.model import User
 from sqlmodel import col, select
 
-from rbac.backend.constants import DEFAULT_PERMISSION_TEMPLATE, ROLE_ADMIN, ROLE_OWNER
+from rbac.backend.constants import (
+    ACTION_READ,
+    DEFAULT_PERMISSION_TEMPLATE,
+    OBJECT_GROUP,
+    ROLE_ADMIN,
+    ROLE_OWNER,
+)
 from rbac.backend.crud import groups as group_crud
 from rbac.backend.crud import memberships as membership_crud
 from rbac.backend.crud import permissions as permission_crud
@@ -154,12 +160,16 @@ async def list_groups(session: AsyncSession, actor_user: Any, *, include_disable
         select(UserGroup)
         .join(UserGroupMembership, UserGroupMembership.group_id == UserGroup.id)
         .join(Role, UserGroupMembership.role_id == Role.id)
+        .join(UserGroupPermission, UserGroupPermission.group_id == UserGroup.id)
         .where(
             UserGroupMembership.user_id == actor_user.id,
             UserGroupMembership.is_active.is_(True),
             UserGroup.is_enabled.is_(True),
             Role.is_active.is_(True),
             col(Role.name).in_({ROLE_OWNER, ROLE_ADMIN}),
+            UserGroupPermission.object_type == OBJECT_GROUP,
+            UserGroupPermission.action == ACTION_READ,
+            UserGroupPermission.is_enabled.is_(True),
         )
         .order_by(col(UserGroup.created_at).desc())
     )
@@ -167,7 +177,7 @@ async def list_groups(session: AsyncSession, actor_user: Any, *, include_disable
 
 
 async def get_group_detail(session: AsyncSession, actor_user: Any, group_id: UUID) -> GroupDetail:
-    """Return group details for superusers or active group members."""
+    """Return group details for actors allowed by the group-page read policy."""
     group = await _require_group(session, group_id)
     if not await can_view_group_page(session, actor_user, group_id):
         msg = "Actor is not allowed to view this group."

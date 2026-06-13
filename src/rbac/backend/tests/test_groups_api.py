@@ -30,17 +30,27 @@ from sqlmodel import select
 from rbac.backend.api.deps import get_current_active_rbac_user
 from rbac.backend.api.groups import router as groups_router
 from rbac.backend.constants import (
+    ACTION_READ,
     DISTRIBUTION_MODE_COPY,
     DISTRIBUTION_STATUS_FAILED,
     DISTRIBUTION_STATUS_SKIPPED,
     DISTRIBUTION_STATUS_SUCCESS,
+    OBJECT_GROUP,
     RECEIVED_WORKFLOWS_FOLDER_NAME,
     ROLE_ADMIN,
     ROLE_OWNER,
     ROLE_USER,
 )
 from rbac.backend.crud import distributions as distribution_crud
-from rbac.backend.models import FlowDistributionTarget, RbacAuditLog, UserGroupMembership, WorkflowGroupAssignment
+from rbac.backend.crud import permissions as permission_crud
+from rbac.backend.models import (
+    FlowDistributionTarget,
+    RbacAuditLog,
+    UserGroup,
+    UserGroupMembership,
+    UserGroupPermission,
+    WorkflowGroupAssignment,
+)
 from rbac.backend.services.audit import (
     ADMIN_VIEWED_WORKFLOW,
     ADMIN_VIEWED_WORKFLOW_HISTORY,
@@ -178,6 +188,28 @@ async def create_api_group(client: AsyncClient, superuser: User, owner: User, na
     )
     await assert_status(response, 201)
     return UUID(response.json()["id"])
+
+
+async def set_group_read_permission(
+    session: AsyncSession,
+    group_id: UUID,
+    actor: User,
+    *,
+    enabled: bool = True,
+) -> UserGroupPermission:
+    permissions = await permission_crud.set_permission_template(
+        session,
+        group_id=group_id,
+        template=[(OBJECT_GROUP, ACTION_READ)],
+        actor_user_id=entity_id(actor),
+    )
+    permission = permissions[0]
+    permission.is_enabled = enabled
+    permission.updated_by = entity_id(actor)
+    session.add(permission)
+    await session.commit()
+    await session.refresh(permission)
+    return permission
 
 
 async def test_all_rbac_management_routes_depend_on_session_only_user() -> None:
@@ -341,6 +373,7 @@ async def test_list_groups_excludes_plain_user_memberships(
     user = await create_user(rbac_session, "list-user")
     group = await create_group(rbac_session, owner, name="plain-user-list-hidden")
     await add_membership(rbac_session, group, user, ROLE_USER)
+    await set_group_read_permission(rbac_session, entity_id(group), owner)
 
     response = await rbac_api_client.get("/groups", headers=auth_headers(user))
 
@@ -355,6 +388,7 @@ async def test_list_groups_returns_owner_memberships(
     owner = await create_user(rbac_session, "list-owner")
     group = await create_group(rbac_session, owner, name="owner-list-visible")
     await add_membership(rbac_session, group, owner, ROLE_OWNER)
+    await set_group_read_permission(rbac_session, entity_id(group), owner)
 
     response = await rbac_api_client.get("/groups", headers=auth_headers(owner))
 
@@ -370,6 +404,7 @@ async def test_list_groups_returns_admin_memberships(
     admin = await create_user(rbac_session, "list-admin")
     group = await create_group(rbac_session, owner, name="admin-list-visible")
     await add_membership(rbac_session, group, admin, ROLE_ADMIN)
+    await set_group_read_permission(rbac_session, entity_id(group), owner)
 
     response = await rbac_api_client.get("/groups", headers=auth_headers(admin))
 
@@ -384,6 +419,7 @@ async def test_list_groups_non_superuser_include_disabled_does_not_return_disabl
     owner = await create_user(rbac_session, "list-owner")
     disabled_group = await create_group(rbac_session, owner, enabled=False, name="owner-disabled-hidden")
     await add_membership(rbac_session, disabled_group, owner, ROLE_OWNER)
+    await set_group_read_permission(rbac_session, entity_id(disabled_group), owner)
 
     response = await rbac_api_client.get(
         "/groups",
@@ -447,6 +483,116 @@ async def test_role_user_member_cannot_access_group_page_apis(
     for method, path in denied_requests:
         response = await rbac_api_client.request(method, path, headers=auth_headers(user))
         await assert_status(response, 403)
+
+
+async def test_owner_admin_without_group_read_cannot_access_group_page_apis(
+    rbac_api_client: AsyncClient,
+    rbac_session: AsyncSession,
+) -> None:
+    superuser = await create_user(rbac_session, "read-disabled-super", superuser=True)
+    owner = await create_user(rbac_session, "read-disabled-owner")
+    admin = await create_user(rbac_session, "read-disabled-admin")
+    group_id = await create_api_group(rbac_api_client, superuser, owner, name="group-read-disabled")
+    add_admin = await rbac_api_client.post(
+        f"/groups/{group_id}/members",
+        headers=auth_headers(superuser),
+        json={"user_id": str(entity_id(admin)), "role": ROLE_ADMIN},
+    )
+    await assert_status(add_admin, 201)
+    group = await rbac_session.get(UserGroup, group_id)
+    assert group is not None
+    source_flow = await create_flow(rbac_session, owner, name="Group Read Disabled Flow")
+    await assign_flow(rbac_session, group, source_flow, owner)
+    distribution = await distribution_crud.create_distribution(
+        rbac_session,
+        source_flow_id=entity_id(source_flow),
+        source_owner_id=entity_id(owner),
+        group_id=group_id,
+        distributed_by=entity_id(owner),
+        mode=DISTRIBUTION_MODE_COPY,
+    )
+    await set_group_read_permission(rbac_session, group_id, superuser, enabled=False)
+
+    denied_paths = [
+        f"/groups/{group_id}",
+        f"/groups/{group_id}/members",
+        f"/groups/{group_id}/permissions",
+        f"/groups/{group_id}/workflows",
+        f"/groups/{group_id}/workflows/{entity_id(source_flow)}",
+        f"/groups/{group_id}/workflows/{entity_id(source_flow)}/messages",
+        f"/groups/{group_id}/workflows/{entity_id(source_flow)}/logs",
+        f"/groups/{group_id}/workflows/{entity_id(source_flow)}/history",
+        f"/groups/{group_id}/workflows/{entity_id(source_flow)}/project",
+        f"/groups/{group_id}/distributions",
+        f"/groups/{group_id}/distributions/{entity_id(distribution)}",
+        f"/groups/{group_id}/audit",
+        "/groups/audit",
+    ]
+
+    for actor in (owner, admin):
+        list_response = await rbac_api_client.get("/groups", headers=auth_headers(actor))
+        await assert_status(list_response, 200)
+        assert list_response.json() == []
+        for path in denied_paths:
+            response = await rbac_api_client.get(path, headers=auth_headers(actor))
+            await assert_status(response, 403)
+
+    for path in denied_paths:
+        response = await rbac_api_client.get(path, headers=auth_headers(superuser))
+        await assert_status(response, 200)
+
+
+async def test_owner_admin_with_group_read_can_access_group_page_apis(
+    rbac_api_client: AsyncClient,
+    rbac_session: AsyncSession,
+) -> None:
+    superuser = await create_user(rbac_session, "read-enabled-super", superuser=True)
+    owner = await create_user(rbac_session, "read-enabled-owner")
+    admin = await create_user(rbac_session, "read-enabled-admin")
+    group_id = await create_api_group(rbac_api_client, superuser, owner, name="group-read-enabled")
+    add_admin = await rbac_api_client.post(
+        f"/groups/{group_id}/members",
+        headers=auth_headers(superuser),
+        json={"user_id": str(entity_id(admin)), "role": ROLE_ADMIN},
+    )
+    await assert_status(add_admin, 201)
+    group = await rbac_session.get(UserGroup, group_id)
+    assert group is not None
+    source_flow = await create_flow(rbac_session, owner, name="Group Read Enabled Flow")
+    await assign_flow(rbac_session, group, source_flow, owner)
+    distribution = await distribution_crud.create_distribution(
+        rbac_session,
+        source_flow_id=entity_id(source_flow),
+        source_owner_id=entity_id(owner),
+        group_id=group_id,
+        distributed_by=entity_id(owner),
+        mode=DISTRIBUTION_MODE_COPY,
+    )
+    await rbac_session.commit()
+
+    allowed_paths = [
+        f"/groups/{group_id}",
+        f"/groups/{group_id}/members",
+        f"/groups/{group_id}/permissions",
+        f"/groups/{group_id}/workflows",
+        f"/groups/{group_id}/workflows/{entity_id(source_flow)}",
+        f"/groups/{group_id}/workflows/{entity_id(source_flow)}/messages",
+        f"/groups/{group_id}/workflows/{entity_id(source_flow)}/logs",
+        f"/groups/{group_id}/workflows/{entity_id(source_flow)}/history",
+        f"/groups/{group_id}/workflows/{entity_id(source_flow)}/project",
+        f"/groups/{group_id}/distributions",
+        f"/groups/{group_id}/distributions/{entity_id(distribution)}",
+        f"/groups/{group_id}/audit",
+        "/groups/audit",
+    ]
+
+    for actor in (owner, admin):
+        list_response = await rbac_api_client.get("/groups", headers=auth_headers(actor))
+        await assert_status(list_response, 200)
+        assert [item["id"] for item in list_response.json()] == [str(group_id)]
+        for path in allowed_paths:
+            response = await rbac_api_client.get(path, headers=auth_headers(actor))
+            await assert_status(response, 200)
 
 
 async def test_disabled_group_page_apis_are_hidden_from_non_superusers(

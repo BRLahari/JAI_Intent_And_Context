@@ -13,7 +13,7 @@ from pydantic import ConfigDict, ValidationInfo, field_validator
 from sqlmodel import SQLModel, col, select
 
 from rbac.backend.api.deps import get_current_active_rbac_user
-from rbac.backend.constants import ROLE_ADMIN, ROLE_OWNER
+from rbac.backend.constants import ACTION_READ, OBJECT_GROUP, ROLE_ADMIN, ROLE_OWNER
 from rbac.backend.crud import audit as audit_crud
 from rbac.backend.crud import distributions as distribution_crud
 from rbac.backend.crud import memberships as membership_crud
@@ -69,7 +69,7 @@ from rbac.backend.services.audit import (
     PERMISSION_REVOKED,
     create_audit_log,
 )
-from rbac.backend.services.authorization import can_view_group_page, has_group_role, is_superuser
+from rbac.backend.services.authorization import can_view_group_page, is_superuser
 from rbac.backend.services.distribution import distribute_workflow
 from rbac.backend.services.permissions import normalize_permission_action, normalize_permission_object_type
 from rbac.backend.services.sanitizer import sanitize_for_cross_user_read
@@ -781,12 +781,10 @@ async def _require_group_page_access(session: AsyncSession, current_user: User |
 
 async def _require_group_audit_access(session: AsyncSession, current_user: User | UserRead, group_id: UUID) -> None:
     try:
-        group = await _require_group(session, group_id)
+        await _require_group(session, group_id)
     except LookupError as exc:
         raise _http_error(status.HTTP_404_NOT_FOUND, exc) from exc
-    if is_superuser(current_user):
-        return
-    if group.is_enabled and await has_group_role(session, current_user.id, group_id, {ROLE_OWNER, ROLE_ADMIN}):
+    if await can_view_group_page(session, current_user, group_id):
         return
     raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Actor is not allowed to view group audit logs.")
 
@@ -799,12 +797,16 @@ async def _audit_scope_group_ids(session: AsyncSession, current_user: User | Use
         select(UserGroupMembership.group_id)
         .join(UserGroup, UserGroupMembership.group_id == UserGroup.id)
         .join(Role, UserGroupMembership.role_id == Role.id)
+        .join(UserGroupPermission, UserGroupPermission.group_id == UserGroup.id)
         .where(
             UserGroupMembership.user_id == current_user.id,
             UserGroupMembership.is_active.is_(True),
             UserGroup.is_enabled.is_(True),
             Role.is_active.is_(True),
             col(Role.name).in_({ROLE_OWNER, ROLE_ADMIN}),
+            UserGroupPermission.object_type == OBJECT_GROUP,
+            UserGroupPermission.action == ACTION_READ,
+            UserGroupPermission.is_enabled.is_(True),
         )
     )
     group_ids = set((await session.exec(statement)).all())
