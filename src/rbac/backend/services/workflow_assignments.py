@@ -6,10 +6,12 @@ from typing import TYPE_CHECKING, Any
 
 from langflow.services.database.models.flow.model import Flow
 
+from rbac.backend.constants import ACTION_READ, OBJECT_WORKFLOW
 from rbac.backend.crud import groups as group_crud
 from rbac.backend.crud import workflow_assignments as assignment_crud
 from rbac.backend.services.audit import WORKFLOW_ASSIGNED_TO_GROUP, WORKFLOW_REMOVED_FROM_GROUP, create_audit_log
-from rbac.backend.services.authorization import can_assign_workflow, can_view_group_page
+from rbac.backend.services.authorization import can_assign_workflow, can_view_group_page, is_superuser
+from rbac.backend.services.permissions import has_group_permission
 
 if TYPE_CHECKING:
     from uuid import UUID
@@ -114,6 +116,9 @@ async def list_group_workflows(
     """
     await _require_group(session, group_id)
     if not await can_view_group_page(session, actor_user, group_id):
+        msg = "Actor is not allowed to view this group's workflows."
+        raise PermissionError(msg)
+    if not is_superuser(actor_user) and not await has_group_permission(session, group_id, OBJECT_WORKFLOW, ACTION_READ):
         msg = "Actor is not allowed to view this group's workflows."
         raise PermissionError(msg)
     return await assignment_crud.list_group_workflows(session, group_id=group_id)

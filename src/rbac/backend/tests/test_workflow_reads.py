@@ -316,6 +316,60 @@ async def test_group_workflow_list_sanitizes_cross_user_data_and_owner_only_flow
 
 
 @pytest.mark.asyncio
+async def test_group_workflow_list_enforces_workflow_read_permission_and_assignment_boundary(
+    rbac_session: AsyncSession,
+) -> None:
+    owner = await create_user(rbac_session, "list-permission-owner")
+    admin = await create_user(rbac_session, "list-permission-admin")
+    superuser = await create_user(rbac_session, "list-permission-superuser", superuser=True)
+    outsider = await create_user(rbac_session, "list-permission-outsider")
+    group = await create_group(rbac_session, owner)
+    await _grant_default_permissions(rbac_session, group, owner)
+    await add_membership(rbac_session, group, owner, ROLE_OWNER)
+    await add_membership(rbac_session, group, admin, ROLE_ADMIN)
+
+    assigned_flow = await create_flow(rbac_session, owner, data={"api_key": "assigned-secret"})
+    owner_only_flow = await create_flow(rbac_session, owner, data={"api_key": "owner-only-secret"})
+    unassigned_flow = await create_flow(rbac_session, outsider, data={"api_key": "unassigned-secret"})
+    await assign_flow(rbac_session, group, assigned_flow, owner)
+
+    endpoint_path = f"/groups/{group.id}/workflows"
+    await _set_group_permission_enabled(rbac_session, group, OBJECT_WORKFLOW, ACTION_READ, is_enabled=False)
+
+    for actor in (owner, admin):
+        await rbac_session.refresh(actor)
+        async with _workflow_read_client(rbac_session, actor) as client:
+            response = await client.get(endpoint_path)
+            assert response.status_code == status.HTTP_403_FORBIDDEN, response.text
+
+    await rbac_session.refresh(superuser)
+    async with _workflow_read_client(rbac_session, superuser) as client:
+        superuser_response = await client.get(endpoint_path)
+
+    assert superuser_response.status_code == status.HTTP_200_OK, superuser_response.text
+    superuser_workflows = superuser_response.json()
+    assert [item["workflow"]["id"] for item in superuser_workflows] == [str(assigned_flow.id)]
+    assert str(owner_only_flow.id) not in json.dumps(superuser_workflows)
+    assert str(unassigned_flow.id) not in json.dumps(superuser_workflows)
+    assert "owner-only-secret" not in json.dumps(superuser_workflows)
+    assert "unassigned-secret" not in json.dumps(superuser_workflows)
+
+    await _set_group_permission_enabled(rbac_session, group, OBJECT_WORKFLOW, ACTION_READ, is_enabled=True)
+
+    for actor in (owner, admin):
+        await rbac_session.refresh(actor)
+        async with _workflow_read_client(rbac_session, actor) as client:
+            response = await client.get(endpoint_path)
+            assert response.status_code == status.HTTP_200_OK, response.text
+            workflows = response.json()
+            assert [item["workflow"]["id"] for item in workflows] == [str(assigned_flow.id)]
+            assert str(owner_only_flow.id) not in json.dumps(workflows)
+            assert str(unassigned_flow.id) not in json.dumps(workflows)
+            assert "owner-only-secret" not in json.dumps(workflows)
+            assert "unassigned-secret" not in json.dumps(workflows)
+
+
+@pytest.mark.asyncio
 async def test_owner_reads_keep_secrets_and_do_not_write_cross_user_audit(rbac_session: AsyncSession) -> None:
     owner = await create_user(rbac_session, "owner")
     group = await create_group(rbac_session, owner)
