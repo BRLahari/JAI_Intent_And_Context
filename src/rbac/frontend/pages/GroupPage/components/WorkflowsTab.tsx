@@ -49,40 +49,40 @@ export function WorkflowsTab({ groupId }: WorkflowsTabProps) {
           </TableRow>
         </TableHeader>
         <TableBody>
-          {workflows.map((workflow) => (
-            <TableRow key={workflow.flow_id ?? workflow.id}>
-              <TableCell className="font-medium">{workflow.name}</TableCell>
+          {workflows.map((item) => (
+            <TableRow key={item.workflow.id}>
+              <TableCell className="font-medium">
+                {item.workflow.name}
+              </TableCell>
               <TableCell>
-                {workflow.owner_username || workflow.owner_id || "—"}
+                {item.owner.owner_username || item.owner.owner_id || "—"}
               </TableCell>
               <TableCell>
                 <div className="flex flex-wrap gap-1">
-                  {workflow.can_view ? (
+                  {item.can_view ? (
                     <span className="rounded-full bg-secondary px-2 py-0.5 text-xs font-semibold text-secondary-foreground">
                       View
                     </span>
                   ) : null}
-                  {workflow.can_edit ? (
+                  {item.can_edit ? (
                     <span className="rounded-full bg-secondary px-2 py-0.5 text-xs font-semibold text-secondary-foreground">
                       Edit
                     </span>
                   ) : null}
-                  {workflow.can_run ? (
+                  {item.can_run ? (
                     <span className="rounded-full bg-secondary px-2 py-0.5 text-xs font-semibold text-secondary-foreground">
                       Run
                     </span>
                   ) : null}
-                  {workflow.can_distribute ? (
+                  {item.can_distribute ? (
                     <span className="rounded-full bg-secondary px-2 py-0.5 text-xs font-semibold text-secondary-foreground">
                       Distribute
                     </span>
                   ) : null}
                 </div>
               </TableCell>
-              <TableCell>
-                {formatDate(workflow.assignment?.assigned_at)}
-              </TableCell>
-              <TableCell>{formatDate(workflow.updated_at)}</TableCell>
+              <TableCell>{formatDate(item.assignment.assigned_at)}</TableCell>
+              <TableCell>{formatDate(item.workflow.updated_at)}</TableCell>
             </TableRow>
           ))}
         </TableBody>

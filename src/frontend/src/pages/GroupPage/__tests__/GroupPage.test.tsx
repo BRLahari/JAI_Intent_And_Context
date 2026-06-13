@@ -433,6 +433,48 @@ describe("GroupPage list", () => {
       screen.getByRole("button", { name: "New Group" }),
     ).toBeInTheDocument();
   });
+
+  it("requires an owner and permission template when creating a group", async () => {
+    const user = userEvent.setup();
+    mockAuthState.userData = { id: "root", is_superuser: true };
+    mockRbacState.searchUsers = [
+      { id: "owner-1", username: "owner.one", email: "owner@example.com" },
+    ];
+
+    render(<GroupPage />);
+
+    await user.click(screen.getByRole("button", { name: "New Group" }));
+
+    const createButton = screen.getByRole("button", { name: "Create Group" });
+    expect(createButton).toBeDisabled();
+
+    await user.type(screen.getByLabelText("Name"), "Platform Owners");
+    await user.type(screen.getByLabelText("Owner username search"), "owner");
+    expect(createButton).toBeDisabled();
+
+    const [ownerSelect, permissionTemplateSelect] =
+      screen.getAllByRole("combobox");
+    await user.selectOptions(ownerSelect, "owner-1");
+    expect(createButton).toBeDisabled();
+
+    await user.selectOptions(permissionTemplateSelect, "standard");
+    expect(createButton).not.toBeDisabled();
+
+    await user.click(createButton);
+
+    expect(mockCreateGroup).toHaveBeenCalledWith(
+      {
+        name: "Platform Owners",
+        description: null,
+        owner_user_ids: ["owner-1"],
+        permission_template: expect.arrayContaining([
+          "Workflow:Read",
+          "Group:ManageMembers",
+        ]),
+      },
+      expect.any(Object),
+    );
+  });
 });
 
 describe("GroupMembersTab", () => {
@@ -525,15 +567,20 @@ describe("GroupWorkflowsTab", () => {
     mockAuthState.userData = { id: "current-user", is_superuser: false };
     mockRbacState.workflows = [
       {
-        id: "workflow-1",
-        flow_id: "flow-1",
-        name: "Other User Workflow",
-        owner_id: "other-user",
-        owner_username: "other",
-        project_name: "Shared Project",
+        workflow: {
+          id: "flow-1",
+          name: "Other User Workflow",
+          project_id: "project-1",
+          updated_at: "2026-02-01T00:00:00Z",
+        },
+        owner: { owner_id: "other-user", owner_username: "other" },
         can_distribute: true,
-        assignment: { assigned_at: "2026-01-01T00:00:00Z" },
-        updated_at: "2026-02-01T00:00:00Z",
+        assignment: {
+          id: "assignment-1",
+          assigned_by: "root",
+          assigned_at: "2026-01-01T00:00:00Z",
+          is_active: true,
+        },
       },
     ];
 
@@ -577,7 +624,7 @@ describe("GroupDistributionsTab", () => {
 
     expect(screen.getByText("Sanitize notice")).toBeInTheDocument();
     expect(
-      screen.getByText(/Secret values are sanitized by default/),
+      screen.getByText(/Secret values are always sanitized/),
     ).toBeInTheDocument();
     expect(screen.getByLabelText("Exclude myself by default")).toBeChecked();
     expect(

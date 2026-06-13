@@ -56,15 +56,7 @@ type MutationState<_TData, TVariables = void> = {
   isPending?: boolean;
 };
 
-type WorkflowWithProject = GroupWorkflowListItem & {
-  project_id?: string | null;
-  project_name?: string | null;
-  folder_id?: string | null;
-  folder_name?: string | null;
-};
-
-const getFlowId = (workflow: GroupWorkflowListItem) =>
-  workflow.flow_id ?? workflow.id;
+const getFlowId = (item: GroupWorkflowListItem) => item.workflow.id;
 
 const getFlows = (data?: FlowType[] | PaginatedFlowsType) => {
   if (!data) return [];
@@ -179,7 +171,7 @@ export function GroupWorkflowsTab({ groupId }: GroupWorkflowsTabProps) {
 
   const { data, isLoading, isPending, isError } = useGetGroupWorkflows({
     groupId,
-  }) as QueryState<WorkflowWithProject[]>;
+  }) as QueryState<GroupWorkflowListItem[]>;
   const { data: receivedMarkers } =
     useGetReceivedWorkflowMarkers() as QueryState<Record<string, unknown>>;
   const { data: allFlowsData } = useGetRefreshFlowsQuery(
@@ -260,41 +252,43 @@ export function GroupWorkflowsTab({ groupId }: GroupWorkflowsTabProps) {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {workflows.map((workflow) => {
-                const flowId = getFlowId(workflow);
+              {workflows.map((item) => {
+                const flowId = getFlowId(item);
+                const ownerId = item.owner.owner_id;
                 const isOwnWorkflow =
-                  isSuperuser ||
-                  !workflow.owner_id ||
-                  workflow.owner_id === currentUserId;
+                  isSuperuser || !ownerId || ownerId === currentUserId;
                 const canDistributeOwnWorkflow =
-                  isOwnWorkflow && workflow.can_distribute !== false;
-                const received = Boolean(receivedMarkers?.[flowId]);
+                  isOwnWorkflow && item.can_distribute === true;
+                const received =
+                  item.received ||
+                  Boolean(item.received_marker) ||
+                  Boolean(receivedMarkers?.[flowId]);
                 return (
                   <TableRow key={flowId}>
                     <TableCell className="font-medium">
-                      {workflow.name}
+                      {item.workflow.name}
                     </TableCell>
                     <TableCell>
-                      {workflow.owner_username || workflow.owner_id || "—"}
+                      {item.owner.owner_username || ownerId || "—"}
                     </TableCell>
                     <TableCell>
-                      {workflow.project_name ||
-                        workflow.project_id ||
-                        workflow.folder_name ||
-                        workflow.folder_id ||
+                      {item.workflow.project_id ||
+                        item.workflow.folder_id ||
                         "—"}
                     </TableCell>
                     <TableCell>
-                      {formatDate(workflow.assignment?.assigned_at)}
+                      {formatDate(item.assignment.assigned_at)}
                     </TableCell>
                     <TableCell>{received ? "Yes" : "No"}</TableCell>
-                    <TableCell>{formatDate(workflow.updated_at)}</TableCell>
+                    <TableCell>
+                      {formatDate(item.workflow.updated_at)}
+                    </TableCell>
                     <TableCell>
                       <WorkflowActionButtons
                         canDistribute={canDistributeOwnWorkflow}
                         flowId={flowId}
                         groupId={groupId}
-                        workflowName={workflow.name}
+                        workflowName={item.workflow.name}
                       />
                     </TableCell>
                   </TableRow>

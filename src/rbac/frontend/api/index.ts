@@ -52,8 +52,8 @@ export const RBAC_QUERY_KEYS = {
   groups: ["rbac", "groups"] as const,
   group: (groupId: string) => ["rbac", "groups", groupId] as const,
   members: (groupId: string) => ["rbac", "groups", groupId, "members"] as const,
-  usersSearch: (query: string) =>
-    ["rbac", "groups", "users", "search", query] as const,
+  usersSearch: (username: string) =>
+    ["rbac", "groups", "users", "search", username] as const,
   permissions: (groupId: string) =>
     ["rbac", "groups", groupId, "permissions"] as const,
   workflows: (groupId: string) =>
@@ -169,11 +169,11 @@ export const deleteGroupMember = async (
 };
 
 export const searchGroupUsers = async ({
-  query,
+  username,
   limit,
 }: UserSearchRequest): Promise<UserSearchResponse> => {
   const response = await api.get<UserSearchResponse>(
-    withQueryParams(`${groupsURL()}/users/search`, { query, limit }),
+    withQueryParams(`${groupsURL()}/users/search`, { username, limit }),
   );
   return response.data;
 };
@@ -565,10 +565,10 @@ export const useSearchGroupUsers = (
 ) => {
   const { query } = UseRequestProcessor();
   return query(
-    RBAC_QUERY_KEYS.usersSearch(params.query),
+    RBAC_QUERY_KEYS.usersSearch(params.username),
     () => searchGroupUsers(params),
     {
-      enabled: Boolean(params.query) && (options?.enabled ?? true),
+      enabled: Boolean(params.username) && (options?.enabled ?? true),
       ...options,
     },
   );

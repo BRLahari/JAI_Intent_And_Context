@@ -11,6 +11,13 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import {
   Table,
   TableBody,
   TableCell,
@@ -19,12 +26,16 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { useCreateGroup, useGetGroups } from "@/controllers/API/queries/rbac";
+import {
+  useCreateGroup,
+  useGetGroups,
+  useSearchGroupUsers,
+} from "@/controllers/API/queries/rbac";
 import CustomLoader from "@/customization/components/custom-loader";
 import { useCustomNavigate } from "@/customization/hooks/use-custom-navigate";
 import useAlertStore from "@/stores/alertStore";
 import useAuthStore from "@/stores/authStore";
-import type { CreateGroupRequest, Group } from "../../types";
+import type { CreateGroupRequest, Group, UserSearchResult } from "../../types";
 import {
   EmptyState,
   GroupAuditTab,
@@ -65,6 +76,44 @@ const tabs = [
   { value: "audit", label: "Audit Logs" },
 ] as const;
 
+const permissionTemplateOptions = [
+  {
+    value: "standard",
+    label: "Standard workflow collaboration",
+    permissions: [
+      "Workflow:Create",
+      "Workflow:Read",
+      "Workflow:Update",
+      "Workflow:Delete",
+      "Workflow:Execute",
+      "Workflow:AssignToGroup",
+      "Workflow:Distribute",
+      "Workflow:ViewHistory",
+      "Workflow:ViewMessages",
+      "Workflow:ViewLogs",
+      "Project:ReadLinked",
+      "Group:Read",
+      "Group:ManageMembers",
+    ],
+  },
+  {
+    value: "read-only",
+    label: "Read-only workflow access",
+    permissions: [
+      "Workflow:Read",
+      "Workflow:ViewHistory",
+      "Workflow:ViewMessages",
+      "Workflow:ViewLogs",
+      "Project:ReadLinked",
+      "Group:Read",
+    ],
+  },
+] as const;
+
+const getPermissionTemplate = (templateValue: string) =>
+  permissionTemplateOptions.find((template) => template.value === templateValue)
+    ?.permissions;
+
 const getErrorMessage = (error: unknown) => {
   if (
     typeof error === "object" &&
@@ -96,12 +145,20 @@ export default function GroupPage() {
   const [isCreateOpen, setIsCreateOpen] = useState(false);
   const [newGroupName, setNewGroupName] = useState("");
   const [newGroupDescription, setNewGroupDescription] = useState("");
+  const [newGroupOwnerSearch, setNewGroupOwnerSearch] = useState("");
+  const [newGroupOwnerId, setNewGroupOwnerId] = useState("");
+  const [newGroupPermissionTemplate, setNewGroupPermissionTemplate] =
+    useState("");
 
   const { data, isLoading, isPending, isError } = useGetGroups({
     refetchOnWindowFocus: false,
   }) as QueryState<GroupWithCounts[]>;
   const { mutate: createGroup, isPending: isCreating } =
     useCreateGroup() as MutationState<CreateGroupRequest>;
+  const { data: ownerSearchResults } = useSearchGroupUsers(
+    { username: newGroupOwnerSearch.trim(), limit: 10 },
+    { enabled: newGroupOwnerSearch.trim().length > 1 && isCreateOpen },
+  ) as QueryState<UserSearchResult[]>;
 
   const groups = data ?? [];
   const filteredGroups = useMemo(() => {
@@ -117,16 +174,24 @@ export default function GroupPage() {
   const openCreateDialog = () => {
     setNewGroupName("");
     setNewGroupDescription("");
+    setNewGroupOwnerSearch("");
+    setNewGroupOwnerId("");
+    setNewGroupPermissionTemplate("");
     setIsCreateOpen(true);
   };
 
   const handleCreateGroup = () => {
     const name = newGroupName.trim();
-    if (!name) return;
+    const permissionTemplate = getPermissionTemplate(
+      newGroupPermissionTemplate,
+    );
+    if (!name || !newGroupOwnerId || !permissionTemplate) return;
     createGroup(
       {
         name,
         description: newGroupDescription.trim() || null,
+        owner_user_ids: [newGroupOwnerId],
+        permission_template: [...permissionTemplate],
       },
       {
         onSuccess: () => {
@@ -367,6 +432,66 @@ export default function GroupPage() {
                 placeholder="Optional description"
               />
             </div>
+            <div className="space-y-2">
+              <label
+                className="text-sm font-medium"
+                htmlFor="rbac-group-owner-search"
+              >
+                Owner username search
+              </label>
+              <Input
+                id="rbac-group-owner-search"
+                value={newGroupOwnerSearch}
+                onChange={(event) => {
+                  setNewGroupOwnerSearch(event.target.value);
+                  setNewGroupOwnerId("");
+                }}
+                placeholder="Search owner username"
+              />
+            </div>
+            <div className="space-y-2">
+              <label className="text-sm font-medium" htmlFor="rbac-group-owner">
+                Initial owner
+              </label>
+              <Select
+                value={newGroupOwnerId}
+                onValueChange={setNewGroupOwnerId}
+              >
+                <SelectTrigger id="rbac-group-owner">
+                  <SelectValue placeholder="Select an owner" />
+                </SelectTrigger>
+                <SelectContent>
+                  {(ownerSearchResults ?? []).map((user) => (
+                    <SelectItem key={user.id} value={user.id}>
+                      {user.username} {user.email ? `(${user.email})` : ""}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="space-y-2">
+              <label
+                className="text-sm font-medium"
+                htmlFor="rbac-group-permission-template"
+              >
+                Permission template
+              </label>
+              <Select
+                value={newGroupPermissionTemplate}
+                onValueChange={setNewGroupPermissionTemplate}
+              >
+                <SelectTrigger id="rbac-group-permission-template">
+                  <SelectValue placeholder="Select a permission template" />
+                </SelectTrigger>
+                <SelectContent>
+                  {permissionTemplateOptions.map((template) => (
+                    <SelectItem key={template.value} value={template.value}>
+                      {template.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
           </div>
           <DialogFooter>
             <Button variant="ghost" onClick={() => setIsCreateOpen(false)}>
@@ -374,7 +499,12 @@ export default function GroupPage() {
             </Button>
             <Button
               variant="primary"
-              disabled={!newGroupName.trim() || isCreating}
+              disabled={
+                !newGroupName.trim() ||
+                !newGroupOwnerId ||
+                !newGroupPermissionTemplate ||
+                isCreating
+              }
               loading={isCreating}
               onClick={handleCreateGroup}
             >
