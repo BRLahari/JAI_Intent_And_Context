@@ -176,12 +176,13 @@ async def can_manage_member(
 
 
 async def can_assign_workflow(session: AsyncSession, user: Any, group_id: UUID, flow_id: UUID) -> bool:
-    """Allow assignment when an OWNER/ADMIN assigns their own flow to their enabled group."""
+    """Allow assignment when the actor can share and Workflow:AssignToGroup is enabled."""
     if is_superuser(user):
         return True
-    return await _can_share_own_workflow_to_enabled_group(
-        session, user.id, group_id, flow_id
-    ) and await has_group_permission(session, group_id, OBJECT_WORKFLOW, ACTION_ASSIGN_TO_GROUP)
+
+    can_share_workflow = await _can_share_own_workflow_to_enabled_group(session, user.id, group_id, flow_id)
+    has_assign_permission = await has_group_permission(session, group_id, OBJECT_WORKFLOW, ACTION_ASSIGN_TO_GROUP)
+    return can_share_workflow and has_assign_permission
 
 
 async def can_read_group_workflow(session: AsyncSession, user: Any, group_id: UUID, flow_id: UUID) -> bool:
@@ -201,12 +202,13 @@ async def can_read_group_workflow(session: AsyncSession, user: Any, group_id: UU
 
 
 async def can_distribute_workflow(session: AsyncSession, user: Any, group_id: UUID, flow_id: UUID) -> bool:
-    """Allow distribution when an OWNER/ADMIN distributes their own flow to their enabled group."""
+    """Allow distribution when the actor can share and Workflow:Distribute is enabled."""
     if is_superuser(user):
         return True
-    return await _can_share_own_workflow_to_enabled_group(
-        session, user.id, group_id, flow_id
-    ) and await has_group_permission(session, group_id, OBJECT_WORKFLOW, ACTION_DISTRIBUTE)
+
+    can_share_workflow = await _can_share_own_workflow_to_enabled_group(session, user.id, group_id, flow_id)
+    has_distribute_permission = await has_group_permission(session, group_id, OBJECT_WORKFLOW, ACTION_DISTRIBUTE)
+    return can_share_workflow and has_distribute_permission
 
 
 async def _get_active_role_name(session: AsyncSession, user_id: UUID | None, group_id: UUID) -> GroupRole | None:

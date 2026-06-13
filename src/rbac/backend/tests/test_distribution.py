@@ -15,19 +15,36 @@ if TYPE_CHECKING:
     from sqlmodel.ext.asyncio.session import AsyncSession
 
 from rbac.backend.constants import (
+    ACTION_DISTRIBUTE,
     DISTRIBUTION_STATUS_FAILED,
     DISTRIBUTION_STATUS_SKIPPED,
     DISTRIBUTION_STATUS_SUCCESS,
+    OBJECT_WORKFLOW,
     RECEIVED_WORKFLOWS_FOLDER_NAME,
     ROLE_OWNER,
     ROLE_USER,
 )
 from rbac.backend.crud import distributions as distribution_crud
-from rbac.backend.models import FlowDistributionTarget, WorkflowGroupAssignment
+from rbac.backend.models import FlowDistributionTarget, UserGroupPermission, WorkflowGroupAssignment
 from rbac.backend.schemas.distribution import DistributionCreateRequest
 from rbac.backend.services.distribution import distribute_workflow
 from rbac.backend.services.workflow_assignments import assign_workflow_to_group
 from rbac.backend.tests.fixtures import add_membership, create_flow, create_group, create_user
+
+
+async def set_distribute_permission_enabled(rbac_session: AsyncSession, group_id, *, is_enabled: bool) -> None:
+    permission = (
+        await rbac_session.exec(
+            select(UserGroupPermission).where(
+                UserGroupPermission.group_id == group_id,
+                UserGroupPermission.object_type == OBJECT_WORKFLOW,
+                UserGroupPermission.action == ACTION_DISTRIBUTE,
+            )
+        )
+    ).one()
+    permission.is_enabled = is_enabled
+    rbac_session.add(permission)
+    await rbac_session.commit()
 
 
 @pytest.mark.asyncio
@@ -275,3 +292,39 @@ async def test_get_or_create_received_workflows_folder_recreates_missing_folder(
     assert recreated_folder.name == RECEIVED_WORKFLOWS_FOLDER_NAME
     assert recreated_folder.user_id == recipient.id
     assert recreated_folder.id != deleted_folder_id
+
+
+@pytest.mark.asyncio
+async def test_distribute_workflow_requires_enabled_distribute_permission(
+    rbac_session: AsyncSession,
+) -> None:
+    owner = await create_user(rbac_session, "distribution-permission-owner")
+    target = await create_user(rbac_session, "distribution-permission-target")
+    group = await create_group(rbac_session, owner, name="distribution-permission-group")
+    await add_membership(rbac_session, group, owner, ROLE_OWNER)
+    await add_membership(rbac_session, group, target, ROLE_USER)
+    source_flow = await create_flow(rbac_session, owner, name="Distribution Permission Flow")
+    await assign_workflow_to_group(rbac_session, owner, group_id=group.id, flow_id=source_flow.id)
+
+    await set_distribute_permission_enabled(rbac_session, group.id, is_enabled=False)
+    with pytest.raises(PermissionError):
+        await distribute_workflow(
+            rbac_session,
+            owner,
+            group_id=group.id,
+            flow_id=source_flow.id,
+            target_user_ids=[target.id],
+        )
+
+    await set_distribute_permission_enabled(rbac_session, group.id, is_enabled=True)
+    result = await distribute_workflow(
+        rbac_session,
+        owner,
+        group_id=group.id,
+        flow_id=source_flow.id,
+        target_user_ids=[target.id],
+    )
+
+    assert len(result.targets) == 1
+    assert result.targets[0].status == DISTRIBUTION_STATUS_SUCCESS
+    assert result.targets[0].target_flow_id is not None
