@@ -8,6 +8,7 @@ import httpx
 import pytest
 import respx
 from httpx import AsyncClient
+from langflow.api.v1.microsoft import _authorized_applications, _requested_application_summaries
 from langflow.services.auth.microsoft_token_crypto import install_microsoft_refresh_token_crypto
 from langflow.services.database.models.microsoft_connector.model import (
     MicrosoftConnection,
@@ -57,6 +58,31 @@ def _assert_raw_tokens_absent(value: Any) -> None:
     serialized = json.dumps(value, default=str)
     assert RAW_ACCESS_TOKEN not in serialized
     assert RAW_REFRESH_TOKEN not in serialized
+
+
+async def test_authorized_applications_honor_implied_microsoft_scopes() -> None:
+    assert "powerpoint" in _authorized_applications(["Files.ReadWrite.All"])
+    assert "onedrive" in _authorized_applications(["Files.ReadWrite.All"])
+
+    files_read_all_applications = _authorized_applications(["Files.Read.All"])
+    assert "excel" in files_read_all_applications
+    assert "onedrive" in files_read_all_applications
+
+    assert "powerbi" in _authorized_applications(["Dataset.ReadWrite.All"])
+    assert "fabric" in _authorized_applications(["Fabric.ReadWrite.All"])
+
+    user_impersonation_applications = _authorized_applications(["user_impersonation"])
+    assert "dataverse" in user_impersonation_applications
+    assert "dynamics" in user_impersonation_applications
+
+
+async def test_requested_application_summaries_use_display_names() -> None:
+    assert _requested_application_summaries(["powerpoint", "onedrive", "powerbi", "fabric"]) == [
+        "PowerPoint",
+        "OneDrive",
+        "Power BI",
+        "Microsoft Fabric",
+    ]
 
 
 async def _fetch_token_record(connection_id: str) -> MicrosoftTokenRecord | None:

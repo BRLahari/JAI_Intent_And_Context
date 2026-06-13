@@ -12,6 +12,7 @@ from lfx.components.microsoft._shared.api_family import ApiFamily, ServiceName
 from lfx.components.microsoft._shared.confirmation import ConfirmationStatus
 from lfx.components.microsoft._shared.errors import MicrosoftConnectorError, MicrosoftErrorCode
 from lfx.components.microsoft._shared.operation_phase import OperationPhase
+from lfx.components.microsoft._shared.permissions import has_implied_scope
 from lfx.components.microsoft._shared.risk import RiskLevel
 from lfx.components.microsoft._shared.schemas import (
     MicrosoftConnectionCreateRequest,
@@ -359,6 +360,7 @@ async def authorize_microsoft_connection_slot(
             "flow_id": payload.flow_id,
             "connection_slot": connection_slot,
             "requested_applications": payload.requested_applications,
+            "requested_application_summaries": _requested_application_summaries(payload.requested_applications),
             "return_url": payload.return_url,
             "slot_operation": "authorize",
         },
@@ -411,6 +413,7 @@ async def reconsent_microsoft_connection_slot(
             "flow_id": payload.flow_id,
             "connection_slot": connection_slot,
             "requested_applications": payload.applications,
+            "requested_application_summaries": _requested_application_summaries(payload.applications),
             "slot_operation": "reconsent",
             "replace_connection_id": existing.connection_id if existing is not None else None,
         },
@@ -670,7 +673,9 @@ async def delete_microsoft_connection(
 
 
 _APPLICATION_SCOPE_REQUIREMENTS: dict[str, set[str]] = {}
+_APPLICATION_DISPLAY_NAMES: dict[str, str] = {}
 for operation_spec in list_operation_specs():
+    _APPLICATION_DISPLAY_NAMES.setdefault(operation_spec.application, operation_spec.display_name)
     _APPLICATION_SCOPE_REQUIREMENTS.setdefault(operation_spec.application, set()).update(
         scope for scope in operation_spec.required_scopes if scope in APPROVED_MICROSOFT_SCOPE_SET
     )
@@ -702,9 +707,17 @@ def _approved_scope_union(scopes: list[str]) -> list[str]:
     return list(dict.fromkeys(scope for scope in scopes if scope in APPROVED_MICROSOFT_SCOPE_SET))
 
 
+def _requested_application_summaries(applications: list[str]) -> list[str]:
+    """Return user-facing application names for requested application identifiers."""
+    return [_APPLICATION_DISPLAY_NAMES.get(application, application) for application in applications]
+
+
 def _authorized_applications(scopes: list[str]) -> list[str]:
-    granted = set(scopes)
-    return [app for app, required in _APPLICATION_SCOPE_REQUIREMENTS.items() if required <= granted]
+    return [
+        app
+        for app, required_scopes in _APPLICATION_SCOPE_REQUIREMENTS.items()
+        if any(has_implied_scope(scopes, required_scope) for required_scope in required_scopes)
+    ]
 
 
 def _connection_object_response(
