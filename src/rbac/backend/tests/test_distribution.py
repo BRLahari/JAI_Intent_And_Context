@@ -54,6 +54,13 @@ def test_distribution_create_request_target_selection_validator_contract() -> No
     with pytest.raises(ValidationError, match="target_user_ids must contain at least one user"):
         DistributionCreateRequest.model_validate({"all_active_members": False})
 
+    with pytest.raises(ValidationError, match="target_user_ids must contain at least one user"):
+        DistributionCreateRequest.model_validate({"all_active_members": False, "target_user_ids": []})
+
+    all_active_payload = DistributionCreateRequest.model_validate({"all_active_members": True, "target_user_ids": []})
+    assert all_active_payload.all_active_members is True
+    assert all_active_payload.target_user_ids == []
+
     with pytest.raises(ValidationError, match="target_user_ids cannot be specified"):
         DistributionCreateRequest.model_validate(
             {
@@ -179,6 +186,30 @@ async def test_distribution_service_requires_explicit_target_selection(
 
 
 @pytest.mark.asyncio
+async def test_distribution_service_all_active_members_accepts_empty_target_user_ids(
+    rbac_session: AsyncSession,
+) -> None:
+    owner = await create_user(rbac_session, "empty-all-active-owner")
+    target = await create_user(rbac_session, "empty-all-active-target")
+    group = await create_group(rbac_session, owner)
+    await add_membership(rbac_session, group, owner, ROLE_OWNER)
+    await add_membership(rbac_session, group, target, ROLE_USER)
+    source_flow = await create_flow(rbac_session, owner, name="Empty All Active Flow")
+    await assign_workflow_to_group(rbac_session, owner, group_id=group.id, flow_id=source_flow.id)
+
+    result = await distribute_workflow(
+        rbac_session,
+        owner,
+        group_id=group.id,
+        flow_id=source_flow.id,
+        target_user_ids=[],
+        all_active_members=True,
+    )
+
+    assert [target_result.target_user_id for target_result in result.targets] == [target.id]
+    assert result.targets[0].status == DISTRIBUTION_STATUS_SUCCESS
+
+
 async def test_distribution_service_rejects_conflicting_target_selection(
     rbac_session: AsyncSession,
 ) -> None:

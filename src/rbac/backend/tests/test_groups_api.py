@@ -1248,6 +1248,51 @@ async def test_distribution_api_empty_json_does_not_distribute_to_all_active_mem
     assert (await rbac_session.exec(select(FlowDistributionTarget))).all() == []
 
 
+async def test_distribution_api_all_active_members_accepts_empty_target_user_ids(
+    rbac_api_client: AsyncClient,
+    rbac_session: AsyncSession,
+) -> None:
+    owner = await create_user(rbac_session, "all-active-empty-owner")
+    recipient = await create_user(rbac_session, "all-active-empty-recipient")
+    group = await create_group(rbac_session, owner)
+    await add_membership(rbac_session, group, owner, ROLE_OWNER)
+    await add_membership(rbac_session, group, recipient, ROLE_USER)
+    source_flow = await create_flow(rbac_session, owner, name="All Active Empty Targets Flow")
+    await assign_flow(rbac_session, group, source_flow, owner)
+
+    response = await rbac_api_client.post(
+        f"/groups/{entity_id(group)}/workflows/{entity_id(source_flow)}/distribute",
+        headers=auth_headers(owner),
+        json={"all_active_members": True, "target_user_ids": []},
+    )
+
+    await assert_status(response, 200)
+    assert [target["target_user_id"] for target in response.json()["targets"]] == [str(entity_id(recipient))]
+    assert response.json()["targets"][0]["status"] == DISTRIBUTION_STATUS_SUCCESS
+
+
+async def test_distribution_api_rejects_empty_target_user_ids_without_all_active_members(
+    rbac_api_client: AsyncClient,
+    rbac_session: AsyncSession,
+) -> None:
+    owner = await create_user(rbac_session, "empty-targets-owner")
+    recipient = await create_user(rbac_session, "empty-targets-recipient")
+    group = await create_group(rbac_session, owner)
+    await add_membership(rbac_session, group, owner, ROLE_OWNER)
+    await add_membership(rbac_session, group, recipient, ROLE_USER)
+    source_flow = await create_flow(rbac_session, owner, name="Empty Targets Flow")
+    await assign_flow(rbac_session, group, source_flow, owner)
+
+    response = await rbac_api_client.post(
+        f"/groups/{entity_id(group)}/workflows/{entity_id(source_flow)}/distribute",
+        headers=auth_headers(owner),
+        json={"all_active_members": False, "target_user_ids": []},
+    )
+
+    await assert_status(response, 422)
+    assert (await rbac_session.exec(select(FlowDistributionTarget))).all() == []
+
+
 async def test_distribution_api_all_active_members_distributes_to_active_members(
     rbac_api_client: AsyncClient,
     rbac_session: AsyncSession,
