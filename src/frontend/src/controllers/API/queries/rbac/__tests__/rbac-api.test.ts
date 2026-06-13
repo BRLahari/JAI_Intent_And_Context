@@ -12,6 +12,7 @@ import {
   distributeGroupWorkflow,
   getGroup,
   getGroupAudit,
+  getGroupPageCapabilities,
   getGroupDistribution,
   getGroupDistributions,
   getGroupMembers,
@@ -36,6 +37,7 @@ import {
   useCanAccessGroupPage,
   useCreateGroup,
   useDistributeGroupWorkflow,
+  useGetGroupPageCapabilities,
   useUpdateGroupPermissions,
 } from "../index";
 
@@ -84,6 +86,13 @@ describe("RBAC frontend API clients", () => {
 
   it.each([
     ["getGroups", () => getGroups(), "get", "/api/v1/groups", undefined],
+    [
+      "getGroupPageCapabilities",
+      () => getGroupPageCapabilities(),
+      "get",
+      "/api/v1/groups/capabilities",
+      undefined,
+    ],
     [
       "createGroup",
       () =>
@@ -466,52 +475,42 @@ describe("RBAC frontend hooks", () => {
   });
 
   it.each([
-    ["superuser", true, true, [], true],
-    [
-      "OWNER",
-      true,
-      false,
-      [{ id: "group-1", name: "Group", current_user_role: "OWNER" }],
-      true,
-    ],
-    [
-      "ADMIN",
-      true,
-      false,
-      [{ id: "group-1", name: "Group", current_user_role: "ADMIN" }],
-      true,
-    ],
-    [
-      "USER",
-      true,
-      false,
-      [{ id: "group-1", name: "Group", current_user_role: "USER" }],
-      false,
-    ],
-    ["no groups", true, false, [], false],
-    [
-      "unauthenticated",
-      false,
-      true,
-      [{ id: "group-1", name: "Group", current_user_role: "OWNER" }],
-      false,
-    ],
+    ["superuser", true, true],
+    ["OWNER", true, true],
+    ["ADMIN", true, true],
+    ["USER", true, false],
+    ["no groups", true, false],
+    ["unauthenticated", false, false],
   ])(
-    "capability hook resolves %s access to %s",
-    async (_case, isAuthenticated, isSuperuser, groups, expected) => {
+    "capability hook resolves %s access to %s from the capability endpoint",
+    async (_case, isAuthenticated, expected) => {
       mockedUseAuthStore.mockImplementation((selector) =>
         selector({
           isAuthenticated,
-          isAdmin: isSuperuser,
-          userData: { is_superuser: isSuperuser },
+          isAdmin: false,
+          userData: { is_superuser: false },
         }),
       );
-      mockedApi.get.mockResolvedValue({ data: groups });
+      mockedApi.get.mockResolvedValue({
+        data: {
+          can_access_group_page: expected,
+          is_superuser: _case === "superuser",
+          managed_group_count: expected ? 1 : 0,
+          roles: expected ? ["OWNER"] : [],
+        },
+      });
 
       useCanAccessGroupPage();
       const queryFn = query.mock.calls[0][1];
 
       await expect(queryFn()).resolves.toBe(expected);
+      if (isAuthenticated) {
+        expect(mockedApi.get).toHaveBeenCalledWith(
+          "/api/v1/groups/capabilities",
+        );
+      } else {
+        expect(mockedApi.get).not.toHaveBeenCalled();
+      }
       expect(query.mock.calls[0][2]).toMatchObject({
         retry: false,
         throwOnError: false,
@@ -530,5 +529,22 @@ describe("RBAC frontend hooks", () => {
       retry: false,
       throwOnError: false,
     });
+  });
+
+  it("group-page capability query is disabled until authenticated", () => {
+    mockedUseAuthStore.mockImplementation((selector) =>
+      selector({
+        isAuthenticated: false,
+        isAdmin: false,
+        userData: { is_superuser: false },
+      }),
+    );
+
+    useGetGroupPageCapabilities();
+
+    expect(query.mock.calls[0][0]).toEqual(
+      RBAC_QUERY_KEYS.groupPageCapabilities,
+    );
+    expect(query.mock.calls[0][2]).toMatchObject({ enabled: false });
   });
 });

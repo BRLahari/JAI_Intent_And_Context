@@ -11,6 +11,7 @@ import type {
   Distribution,
   DistributionListResponse,
   Group,
+  GroupPageCapability,
   GroupMember,
   GroupPermission,
   GroupPermissionsResponse,
@@ -78,6 +79,7 @@ export const RBAC_QUERY_KEYS = {
   audit: (params?: AuditPaginationRequest) =>
     ["rbac", "groups", "audit", params] as const,
   canAccessGroupPage: ["rbac", "groups", "can-access-page"] as const,
+  groupPageCapabilities: ["rbac", "groups", "capabilities"] as const,
 };
 
 const groupsURL = () => getURL("GROUPS");
@@ -102,6 +104,14 @@ export const getGroups = async (): Promise<Group[]> => {
   const response = await api.get<Group[]>(groupsURL());
   return response.data;
 };
+
+export const getGroupPageCapabilities =
+  async (): Promise<GroupPageCapability> => {
+    const response = await api.get<GroupPageCapability>(
+      `${groupsURL()}/capabilities`,
+    );
+    return response.data;
+  };
 
 export const createGroup = async (
   payload: CreateGroupRequest,
@@ -392,6 +402,9 @@ const invalidateGroups = (
   queryClient.invalidateQueries({
     queryKey: RBAC_QUERY_KEYS.canAccessGroupPage,
   });
+  queryClient.invalidateQueries({
+    queryKey: RBAC_QUERY_KEYS.groupPageCapabilities,
+  });
 };
 
 export const useGetGroups = (
@@ -400,6 +413,19 @@ export const useGetGroups = (
   const { query } = UseRequestProcessor();
   return query(RBAC_QUERY_KEYS.groups, getGroups, {
     refetchOnWindowFocus: false,
+    ...options,
+  });
+};
+
+export const useGetGroupPageCapabilities = (
+  options?: QueryOptions<GroupPageCapability>,
+): QueryResult<GroupPageCapability> => {
+  const { query } = UseRequestProcessor();
+  const isAuthenticated = useAuthStore((state) => state.isAuthenticated);
+  return query(RBAC_QUERY_KEYS.groupPageCapabilities, getGroupPageCapabilities, {
+    enabled: isAuthenticated && (options?.enabled ?? true),
+    refetchOnWindowFocus: false,
+    retry: false,
     ...options,
   });
 };
@@ -840,26 +866,18 @@ export const useCanAccessGroupPage = (
 ): QueryResult<boolean> => {
   const { query } = UseRequestProcessor();
   const isAuthenticated = useAuthStore((state) => state.isAuthenticated);
-  const isSuperuser = useAuthStore((state) =>
-    Boolean(state.userData?.is_superuser ?? state.isAdmin),
-  );
 
   return query(
     RBAC_QUERY_KEYS.canAccessGroupPage,
     async () => {
       if (!isAuthenticated) return false;
-      if (isSuperuser) return true;
       try {
-        const groups = await getGroups();
-        return canAccessGroupPageFromState({
-          isAuthenticated,
-          isSuperuser,
-          groups,
-        });
+        const response = await getGroupPageCapabilities();
+        return response.can_access_group_page;
       } catch (error) {
         return canAccessGroupPageFromState({
           isAuthenticated,
-          isSuperuser,
+          isSuperuser: false,
           error,
         });
       }
@@ -877,6 +895,7 @@ export const useCanAccessGroupPage = (
 export type {
   AuditLogItem,
   Group,
+  GroupPageCapability,
   GroupPermission,
   ReceivedWorkflowMarker,
   Role,

@@ -28,6 +28,13 @@ export interface Group {
   workflow_count?: number;
 }
 
+export interface GroupPageCapability {
+  can_access_group_page: boolean;
+  is_superuser: boolean;
+  managed_group_count: number;
+  roles: string[];
+}
+
 export interface GroupMember {
   id: string;
   group_id: string;

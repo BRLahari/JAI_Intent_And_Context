@@ -147,6 +147,15 @@ class GroupListResponse(_RbacSchema):
     offset: int = Field(default=0, ge=0)
 
 
+class GroupPageCapabilityResponse(_RbacSchema):
+    """Current user's ability to open the RBAC group page."""
+
+    can_access_group_page: bool
+    is_superuser: bool
+    managed_group_count: int
+    roles: list[str]
+
+
 class GroupUserSearchResult(_RbacSchema):
     """Minimal user record returned by group user search."""
 

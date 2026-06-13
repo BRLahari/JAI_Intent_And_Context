@@ -5,7 +5,7 @@ const mockLogout = jest.fn();
 const mockNavigate = jest.fn();
 const mockAuthState = { isAdmin: false, autoLogin: false };
 const mockDarkState = { version: "1.0.0", latestVersion: "1.0.0" };
-const mockRbacState = { canAccessGroupPage: false };
+const mockRbacState = { canAccessGroupPage: false, isLoading: false };
 
 jest.mock("react-i18next", () => ({
   useTranslation: () => ({
@@ -28,7 +28,10 @@ jest.mock("@/controllers/API/queries/auth", () => ({
 }));
 
 jest.mock("@/controllers/API/queries/rbac", () => ({
-  useCanAccessGroupPage: () => ({ data: mockRbacState.canAccessGroupPage }),
+  useCanAccessGroupPage: () => ({
+    data: mockRbacState.canAccessGroupPage,
+    isLoading: mockRbacState.isLoading,
+  }),
 }));
 
 jest.mock("@/stores/authStore", () => ({
@@ -104,6 +107,7 @@ beforeEach(() => {
   mockAuthState.isAdmin = false;
   mockAuthState.autoLogin = false;
   mockRbacState.canAccessGroupPage = false;
+  mockRbacState.isLoading = false;
 });
 
 describe("AccountMenu RBAC visibility", () => {
@@ -126,6 +130,17 @@ describe("AccountMenu RBAC visibility", () => {
 
   it("does not show Group Page for USER when RBAC denies access", () => {
     mockRbacState.canAccessGroupPage = false;
+
+    render(<AccountMenu />);
+
+    expect(
+      screen.queryByTestId("menu_group_page_button"),
+    ).not.toBeInTheDocument();
+  });
+
+  it("does not flash Group Page while RBAC capability is loading", () => {
+    mockRbacState.canAccessGroupPage = undefined as unknown as boolean;
+    mockRbacState.isLoading = true;
 
     render(<AccountMenu />);
 

@@ -494,6 +494,79 @@ async def test_list_groups_superuser_include_disabled_returns_disabled_groups(
     assert [item["id"] for item in response.json()] == [str(entity_id(disabled_group))]
 
 
+async def test_group_page_capabilities_superuser_can_access(
+    rbac_api_client: AsyncClient,
+    rbac_session: AsyncSession,
+) -> None:
+    superuser = await create_user(rbac_session, "capability-super", superuser=True)
+    creator = await create_user(rbac_session, "capability-super-creator")
+    await create_group(rbac_session, creator, name="capability-super-group")
+
+    response = await rbac_api_client.get("/groups/capabilities", headers=auth_headers(superuser))
+
+    await assert_status(response, 200)
+    assert response.json() == {
+        "can_access_group_page": True,
+        "is_superuser": True,
+        "managed_group_count": 1,
+        "roles": ["SUPERUSER"],
+    }
+
+
+@pytest.mark.parametrize("membership_role", [ROLE_OWNER, ROLE_ADMIN])
+async def test_group_page_capabilities_owner_and_admin_can_access(
+    rbac_api_client: AsyncClient,
+    rbac_session: AsyncSession,
+    membership_role: str,
+) -> None:
+    creator = await create_user(rbac_session, f"capability-{membership_role.lower()}-creator")
+    member = await create_user(rbac_session, f"capability-{membership_role.lower()}-member")
+    group = await create_group(rbac_session, creator, name=f"capability-{membership_role.lower()}-group")
+    await add_membership(rbac_session, group, member, membership_role)
+
+    response = await rbac_api_client.get("/groups/capabilities", headers=auth_headers(member))
+
+    await assert_status(response, 200)
+    assert response.json() == {
+        "can_access_group_page": True,
+        "is_superuser": False,
+        "managed_group_count": 1,
+        "roles": [membership_role],
+    }
+
+
+@pytest.mark.parametrize(
+    ("membership_role", "has_group", "group_enabled"),
+    [
+        (ROLE_USER, True, True),
+        (None, False, True),
+        (ROLE_OWNER, True, False),
+    ],
+)
+async def test_group_page_capabilities_denies_user_no_group_and_disabled_group_owner(
+    rbac_api_client: AsyncClient,
+    rbac_session: AsyncSession,
+    membership_role: str | None,
+    has_group: bool,
+    group_enabled: bool,
+) -> None:
+    creator = await create_user(rbac_session, "capability-denied-creator")
+    member = await create_user(rbac_session, f"capability-denied-member-{membership_role or 'none'}")
+    if has_group:
+        group = await create_group(rbac_session, creator, enabled=group_enabled)
+        await add_membership(rbac_session, group, member, membership_role or ROLE_USER)
+
+    response = await rbac_api_client.get("/groups/capabilities", headers=auth_headers(member))
+
+    await assert_status(response, 200)
+    assert response.json() == {
+        "can_access_group_page": False,
+        "is_superuser": False,
+        "managed_group_count": 0,
+        "roles": [],
+    }
+
+
 async def test_role_user_member_cannot_access_group_page_apis(
     rbac_api_client: AsyncClient,
     rbac_session: AsyncSession,
