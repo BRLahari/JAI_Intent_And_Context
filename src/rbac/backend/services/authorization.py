@@ -18,8 +18,8 @@ from rbac.backend.constants import (
     ROLE_OWNER,
     ROLE_USER,
 )
-from rbac.backend.models import Role, UserGroup, UserGroupMembership, UserGroupPermission, WorkflowGroupAssignment
-from rbac.backend.services.permissions import normalize_permission_action, normalize_permission_object_type
+from rbac.backend.models import Role, UserGroup, UserGroupMembership, WorkflowGroupAssignment
+from rbac.backend.services.permissions import has_group_permission
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -66,26 +66,8 @@ async def has_enabled_group_permission(
     object_type: str,
     action: str,
 ) -> bool:
-    """Return whether an enabled group has an enabled object/action permission row.
-
-    RBAC V1 performs two independent checks: role capability/membership first,
-    then group Object:Action permission rows. Superusers are treated as global
-    administrators in the caller-level authorization checks. Callers that
-    intentionally allow superusers to bypass group permission rows must do so
-    before calling this helper so row-gated
-    behavior stays explicit at each decision point.
-    """
-    group = await session.get(UserGroup, group_id)
-    if group is None or not group.is_enabled:
-        return False
-
-    statement = select(UserGroupPermission.id).where(
-        UserGroupPermission.group_id == group_id,
-        UserGroupPermission.object_type == normalize_permission_object_type(object_type),
-        UserGroupPermission.action == normalize_permission_action(action),
-        UserGroupPermission.is_enabled.is_(True),
-    )
-    return (await session.exec(statement)).first() is not None
+    """Return whether an enabled group has an enabled object/action permission row."""
+    return await has_group_permission(session, group_id, object_type, action)
 
 
 async def has_group_role(
