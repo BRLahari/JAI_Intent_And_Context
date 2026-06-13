@@ -274,11 +274,13 @@ def _drive_file(
     item_id = _id("item", operation_spec, invoke_request, "item_id", "folder_id")
     default_name = "mock-folder" if folder else "mock-file.txt"
     return {
+        "site_id": _str(payload.get("site_id"), _id("site", operation_spec, invoke_request, "site_id")),
         "drive_id": drive_id,
         "item_id": item_id,
         "name": _str(payload.get("name"), default_name),
         "web_url": f"https://example.invalid/{'folder' if folder else 'mock-file'}",
         "last_modified": _FIXED_TIMESTAMP,
+        "last_modified_at": _FIXED_TIMESTAMP,
     }
 
 
