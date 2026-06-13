@@ -15,6 +15,8 @@ from sqlalchemy.pool import StaticPool
 from sqlmodel import SQLModel, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
+from rbac.backend.constants import DEFAULT_PERMISSION_TEMPLATE
+from rbac.backend.crud.permissions import set_permission_template
 from rbac.backend.models import Role, UserGroup, UserGroupMembership, WorkflowGroupAssignment
 from rbac.backend.services.roles import ensure_system_roles
 
@@ -76,6 +78,14 @@ async def create_group(
 ) -> UserGroup:
     group = UserGroup(name=name or f"group-{uuid4()}", created_by=creator.id, is_enabled=enabled)
     session.add(group)
+    await session.commit()
+    await session.refresh(group)
+    await set_permission_template(
+        session,
+        group_id=group.id,
+        template=DEFAULT_PERMISSION_TEMPLATE,
+        actor_user_id=creator.id,
+    )
     await session.commit()
     await session.refresh(group)
     return group
