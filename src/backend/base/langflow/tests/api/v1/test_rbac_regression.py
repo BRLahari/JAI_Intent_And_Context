@@ -562,3 +562,228 @@ async def test_delete_legacy_flow_without_rbac_references_still_succeeds(
 
     delete_response = await client.delete(f"api/v1/flows/{flow_id}", headers=logged_in_headers)
     assert delete_response.status_code == status.HTTP_200_OK, delete_response.text
+
+
+@pytest.fixture
+async def superuser(client: AsyncClient) -> AsyncGenerator[UserRead, None]:  # noqa: ARG001
+    user_id = uuid4()
+    async with session_scope() as session:
+        user = User(
+            id=user_id,
+            username=f"rbac-regression-superuser-{user_id.hex}",
+            password=get_auth_service().get_password_hash("testpassword"),
+            is_active=True,
+            is_superuser=True,
+        )
+        session.add(user)
+        await session.flush()
+        await session.refresh(user)
+        user_read = UserRead.model_validate(user, from_attributes=True)
+
+    yield user_read
+
+    async with session_scope() as session:
+        db_user = await session.get(User, user_id)
+        if db_user:
+            await session.delete(db_user)
+
+
+@pytest.fixture
+async def superuser_headers(client: AsyncClient, superuser: UserRead) -> dict[str, str]:
+    response = await client.post("api/v1/login", data={"username": superuser.username, "password": "testpassword"})
+    assert response.status_code == status.HTTP_200_OK, response.text
+    return {"Authorization": f"Bearer {response.json()['access_token']}"}
+
+
+async def _create_delete_target_user(username_prefix: str = "rbac-delete-target") -> UserRead:
+    user_id = uuid4()
+    async with session_scope() as session:
+        user = User(
+            id=user_id,
+            username=f"{username_prefix}-{user_id.hex}",
+            password=get_auth_service().get_password_hash("testpassword"),
+            is_active=True,
+            is_superuser=False,
+        )
+        session.add(user)
+        await session.flush()
+        await session.refresh(user)
+        return UserRead.model_validate(user, from_attributes=True)
+
+
+async def test_delete_user_without_rbac_references_still_hard_deletes(
+    client: AsyncClient,
+    superuser_headers: dict[str, str],
+) -> None:
+    target = await _create_delete_target_user("no-rbac-delete-target")
+
+    response = await client.delete(f"api/v1/users/{target.id}", headers=superuser_headers)
+
+    assert response.status_code == status.HTTP_200_OK, response.text
+    assert response.json() == {"detail": "User deleted"}
+    async with session_scope() as session:
+        assert await session.get(User, target.id) is None
+
+
+async def test_delete_rbac_user_membership_deactivates_user_and_membership(
+    client: AsyncClient,
+    superuser: UserRead,
+    superuser_headers: dict[str, str],
+) -> None:
+    target = await _create_delete_target_user("member-delete-target")
+    member_role_id = await _role_id(ROLE_USER)
+    async with session_scope() as session:
+        group = UserGroup(name=f"rbac-user-delete-group-{uuid4().hex}", created_by=superuser.id)
+        session.add(group)
+        await session.flush()
+        membership = UserGroupMembership(
+            group_id=group.id, user_id=target.id, role_id=member_role_id, added_by=superuser.id
+        )
+        session.add(membership)
+        await session.flush()
+        membership_id = membership.id
+
+    response = await client.delete(f"api/v1/users/{target.id}", headers=superuser_headers)
+
+    assert response.status_code == status.HTTP_200_OK, response.text
+    assert response.json() == {"detail": "User deactivated because RBAC history exists"}
+    async with session_scope() as session:
+        db_user = await session.get(User, target.id)
+        assert db_user is not None
+        assert db_user.is_active is False
+        db_membership = await session.get(UserGroupMembership, membership_id)
+        assert db_membership is not None
+        assert db_membership.is_active is False
+        assert db_membership.removed_by == superuser.id
+        assert db_membership.removed_at is not None
+        assert db_membership.updated_by == superuser.id
+        assert db_membership.updated_at is not None
+
+
+async def test_delete_non_last_owner_deactivates_membership(
+    client: AsyncClient,
+    superuser: UserRead,
+    superuser_headers: dict[str, str],
+) -> None:
+    target = await _create_delete_target_user("owner-delete-target")
+    other_owner = await _create_delete_target_user("remaining-owner")
+    owner_role_id = await _role_id(ROLE_OWNER)
+    async with session_scope() as session:
+        group = UserGroup(name=f"rbac-user-delete-group-{uuid4().hex}", created_by=superuser.id)
+        session.add(group)
+        await session.flush()
+        target_membership = UserGroupMembership(
+            group_id=group.id, user_id=target.id, role_id=owner_role_id, added_by=superuser.id
+        )
+        other_membership = UserGroupMembership(
+            group_id=group.id, user_id=other_owner.id, role_id=owner_role_id, added_by=superuser.id
+        )
+        session.add_all([target_membership, other_membership])
+        await session.flush()
+        target_membership_id = target_membership.id
+        other_membership_id = other_membership.id
+
+    response = await client.delete(f"api/v1/users/{target.id}", headers=superuser_headers)
+
+    assert response.status_code == status.HTTP_200_OK, response.text
+    async with session_scope() as session:
+        db_user = await session.get(User, target.id)
+        assert db_user is not None
+        assert db_user.is_active is False
+        assert (await session.get(UserGroupMembership, target_membership_id)).is_active is False
+        assert (await session.get(UserGroupMembership, other_membership_id)).is_active is True
+
+
+async def test_delete_last_owner_of_enabled_group_returns_409(
+    client: AsyncClient,
+    superuser: UserRead,
+    superuser_headers: dict[str, str],
+) -> None:
+    target = await _create_delete_target_user("last-owner-delete-target")
+    owner_role_id = await _role_id(ROLE_OWNER)
+    async with session_scope() as session:
+        group = UserGroup(name=f"rbac-user-delete-group-{uuid4().hex}", created_by=superuser.id)
+        session.add(group)
+        await session.flush()
+        membership = UserGroupMembership(
+            group_id=group.id, user_id=target.id, role_id=owner_role_id, added_by=superuser.id
+        )
+        session.add(membership)
+        await session.flush()
+        membership_id = membership.id
+
+    response = await client.delete(f"api/v1/users/{target.id}", headers=superuser_headers)
+
+    assert response.status_code == status.HTTP_409_CONFLICT, response.text
+    assert response.json()["detail"] == (
+        "Cannot delete user because they are the last OWNER of enabled group(s). "
+        "Transfer ownership or disable the group first."
+    )
+    async with session_scope() as session:
+        db_user = await session.get(User, target.id)
+        assert db_user is not None
+        assert db_user.is_active is True
+        db_membership = await session.get(UserGroupMembership, membership_id)
+        assert db_membership is not None
+        assert db_membership.is_active is True
+
+
+async def test_delete_distribution_target_user_deactivates_and_preserves_history(
+    client: AsyncClient,
+    superuser: UserRead,
+    superuser_headers: dict[str, str],
+) -> None:
+    target = await _create_delete_target_user("distribution-target-delete")
+    group_id = await _create_rbac_group_with_members(owner=superuser, member=target)
+    async with session_scope() as session:
+        source_flow = Flow(name=f"source-{uuid4().hex}", user_id=superuser.id, data={"nodes": [], "edges": []})
+        session.add(source_flow)
+        await session.flush()
+        distribution = FlowDistribution(
+            source_flow_id=source_flow.id, source_owner_id=superuser.id, group_id=group_id, distributed_by=superuser.id
+        )
+        session.add(distribution)
+        await session.flush()
+        target_marker = FlowDistributionTarget(
+            distribution_id=distribution.id, target_user_id=target.id, status="success"
+        )
+        session.add(target_marker)
+        await session.flush()
+        marker_id = target_marker.id
+
+    response = await client.delete(f"api/v1/users/{target.id}", headers=superuser_headers)
+
+    assert response.status_code == status.HTTP_200_OK, response.text
+    async with session_scope() as session:
+        assert (await session.get(User, target.id)).is_active is False
+        marker = await session.get(FlowDistributionTarget, marker_id)
+        assert marker is not None
+        assert marker.target_user_id == target.id
+
+
+async def test_delete_audit_actor_or_target_deactivates_and_preserves_audit(
+    client: AsyncClient,
+    superuser_headers: dict[str, str],
+) -> None:
+    target = await _create_delete_target_user("audit-delete-target")
+    async with session_scope() as session:
+        audit = RbacAuditLog(
+            actor_user_id=target.id,
+            action="UserDeleteRegression",
+            object_type="user",
+            object_id=target.id,
+            target_user_id=target.id,
+        )
+        session.add(audit)
+        await session.flush()
+        audit_id = audit.id
+
+    response = await client.delete(f"api/v1/users/{target.id}", headers=superuser_headers)
+
+    assert response.status_code == status.HTTP_200_OK, response.text
+    async with session_scope() as session:
+        assert (await session.get(User, target.id)).is_active is False
+        db_audit = await session.get(RbacAuditLog, audit_id)
+        assert db_audit is not None
+        assert db_audit.actor_user_id == target.id
+        assert db_audit.target_user_id == target.id
