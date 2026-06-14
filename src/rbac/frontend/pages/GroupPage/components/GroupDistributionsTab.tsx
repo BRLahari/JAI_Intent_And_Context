@@ -80,6 +80,7 @@ const getErrorMessage = (error: unknown) => {
 
 export function GroupDistributionsTab({ groupId }: GroupDistributionsTabProps) {
   const currentUserId = useAuthStore((state) => state.userData?.id);
+  const currentUsername = useAuthStore((state) => state.userData?.username);
   const setSuccessData = useAlertStore((state) => state.setSuccessData);
   const setErrorData = useAlertStore((state) => state.setErrorData);
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -106,9 +107,20 @@ export function GroupDistributionsTab({ groupId }: GroupDistributionsTabProps) {
   const activeTargets = useMemo(() => {
     return (membersData ?? []).filter((member) => {
       if (member.is_active === false) return false;
-      return member.user_id !== currentUserId;
+      if (currentUserId && member.user_id === currentUserId) return false;
+      if (currentUsername && member.username === currentUsername) return false;
+      return true;
     });
-  }, [currentUserId, membersData]);
+  }, [currentUserId, currentUsername, membersData]);
+
+  const selectedActiveTargetIds = useMemo(() => {
+    const activeTargetIds = new Set(
+      activeTargets.map((member) => member.user_id),
+    );
+    return selectedTargetIds.filter((userId) => activeTargetIds.has(userId));
+  }, [activeTargets, selectedTargetIds]);
+
+  const isCurrentUserUnresolved = !currentUserId && !currentUsername;
 
   const ownWorkflows = useMemo(() => {
     return getFlows(allFlowsData);
@@ -129,7 +141,7 @@ export function GroupDistributionsTab({ groupId }: GroupDistributionsTabProps) {
     distributeWorkflow(
       {
         target_user_ids:
-          targetMode === "selected" ? selectedTargetIds : undefined,
+          targetMode === "selected" ? selectedActiveTargetIds : undefined,
         all_active_members: targetMode === "all",
         mode: "COPY",
         sanitize_secrets: true,
@@ -255,6 +267,13 @@ export function GroupDistributionsTab({ groupId }: GroupDistributionsTabProps) {
               </p>
             </div>
 
+            {isCurrentUserUnresolved ? (
+              <div className="rounded-md border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+                Current user could not be resolved locally; backend will still
+                exclude your account.
+              </div>
+            ) : null}
+
             <div className="space-y-2">
               <div className="text-sm font-medium">Targets</div>
               <Select
@@ -316,7 +335,8 @@ export function GroupDistributionsTab({ groupId }: GroupDistributionsTabProps) {
               disabled={
                 !selectedFlowId ||
                 isSubmitting ||
-                (targetMode === "selected" && selectedTargetIds.length === 0) ||
+                (targetMode === "selected" &&
+                  selectedActiveTargetIds.length === 0) ||
                 (targetMode === "all" && activeTargets.length === 0)
               }
               loading={isSubmitting}
