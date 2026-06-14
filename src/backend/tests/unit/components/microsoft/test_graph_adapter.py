@@ -83,6 +83,51 @@ async def _execute(operation: str, payload: dict[str, object] | None = None) -> 
 
 @pytest.mark.asyncio
 @respx.mock
+async def test_graph_adapter_get_me_executes_registered_operation() -> None:
+    spec = get_operation_spec("graph.me.get")
+    graph_me_url = "https://graph.microsoft.com/v1.0/me"
+    route = respx.get(graph_me_url).mock(
+        return_value=httpx.Response(
+            200,
+            json={
+                "id": "user-1",
+                "displayName": "Ada Lovelace",
+                "mail": "ada@example.com",
+                "userPrincipalName": "ada@contoso.example",
+                "jobTitle": "Principal Engineer",
+            },
+        )
+    )
+
+    result = await MicrosoftGraphAdapter().execute(
+        spec,
+        MicrosoftInvokeRequest(
+            operation="graph.me.get",
+            connection_id="conn-1",
+            service=spec.service,
+            application=spec.application,
+            api_family=spec.api_family,
+            risk_level=spec.risk_level,
+            required_scopes=list(spec.required_scopes),
+            payload={},
+        ),
+        _ACCESS_TOKEN,
+    )
+
+    assert result == {
+        "id": "user-1",
+        "displayName": "Ada Lovelace",
+        "mail": "ada@example.com",
+        "userPrincipalName": "ada@contoso.example",
+    }
+    assert route.called
+    request = route.calls[0].request
+    assert request.headers["Authorization"] == f"Bearer {_ACCESS_TOKEN}"
+    assert str(request.url) == graph_me_url
+
+
+@pytest.mark.asyncio
+@respx.mock
 async def test_graph_adapter_uses_application_operation_authorization() -> None:
     route = respx.get(_GRAPH_MESSAGES_URL).mock(return_value=httpx.Response(200, json={"value": [{"id": "message-1"}]}))
 

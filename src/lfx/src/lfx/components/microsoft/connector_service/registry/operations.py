@@ -49,6 +49,19 @@ def _spec(
 
 OPERATION_SPECS: tuple[OperationSpec, ...] = (
     _spec(
+        "graph.me.get",
+        "microsoft_graph",
+        "Microsoft Graph Profile",
+        ServiceName.GRAPH,
+        ApiFamily.MICROSOFT_GRAPH,
+        RiskLevel.READ,
+        OperationPhase.PHASE_1,
+        ("User.Read",),
+        "Get the connected Microsoft Graph user profile.",
+        request_fields=(),
+        response_fields=("id", "displayName", "mail", "userPrincipalName"),
+    ),
+    _spec(
         "outlook.search_emails",
         "outlook_mail",
         "Outlook Mail",
