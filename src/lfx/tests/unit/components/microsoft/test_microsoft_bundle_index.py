@@ -2,16 +2,55 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Any
+
+from lfx.components.microsoft.graph_connection.connector_service_info import MicrosoftConnectorServiceInfo
 
 COMPONENT_INDEX_PATH = Path(__file__).parents[4] / "src" / "lfx" / "_assets" / "component_index.json"
 
+MICROSOFT_APP_COMPONENTS = {
+    "MicrosoftOutlookMail",
+    "MicrosoftOutlookCalendar",
+    "MicrosoftSharePoint",
+    "MicrosoftTeams",
+    "MicrosoftExcel",
+    "MicrosoftToDo",
+    "MicrosoftOneDrive",
+    "MicrosoftPlanner",
+    "MicrosoftBookingsOperation",
+    "MicrosoftPowerBIOperation",
+    "MicrosoftFabricOperation",
+    "MicrosoftDataverseOperation",
+    "MicrosoftDynamics365Operation",
+    "MicrosoftPowerPoint",
+}
 
-def _load_component_index_entries() -> dict[str, dict[str, object]]:
+CONNECTOR_SERVICE_COMPONENT = "MicrosoftConnectorServiceInfo"
+GRAPH_CONNECTION_COMPONENT = "MicrosoftGraphConnection"
+COMPONENTS_WITH_DICT_INPUT_REGRESSION_COVERAGE = {
+    "MicrosoftBookingsOperation",
+    "MicrosoftDataverseOperation",
+    "MicrosoftDynamics365Operation",
+    "MicrosoftFabricOperation",
+}
+
+
+def _load_component_index_entries() -> dict[str, dict[str, dict[str, Any]]]:
     component_index = json.loads(COMPONENT_INDEX_PATH.read_text(encoding="utf-8"))
 
     # The built index stores entries as [category, components] pairs so JSON
     # preserves deterministic category ordering for production startup.
     return dict(component_index["entries"])
+
+
+def _microsoft_components() -> dict[str, dict[str, Any]]:
+    return _load_component_index_entries()["microsoft"]
+
+
+def _embedded_code(component: dict[str, Any]) -> str:
+    code = component["template"]["code"]["value"]
+    assert isinstance(code, str)
+    return code
 
 
 def test_component_index_contains_top_level_microsoft_bundle() -> None:
@@ -21,31 +60,40 @@ def test_component_index_contains_top_level_microsoft_bundle() -> None:
 
 
 def test_component_index_microsoft_bundle_has_one_visible_graph_connection() -> None:
-    entries = _load_component_index_entries()
+    microsoft_components = _microsoft_components()
+    visible_graph_connections = [
+        component_name
+        for component_name, component in microsoft_components.items()
+        if component_name == GRAPH_CONNECTION_COMPONENT
+        and not component.get("hidden", False)
+        and not component.get("internal", False)
+        and not component.get("legacy", False)
+    ]
 
-    microsoft_components = entries["microsoft"]
-
-    assert list(microsoft_components).count("MicrosoftGraphConnection") == 1
+    assert visible_graph_connections == [GRAPH_CONNECTION_COMPONENT]
 
 
 def test_component_index_microsoft_bundle_excludes_connector_service_info_from_sidebar() -> None:
-    entries = _load_component_index_entries()
+    microsoft_components = _microsoft_components()
 
-    microsoft_components = entries["microsoft"]
+    assert CONNECTOR_SERVICE_COMPONENT not in microsoft_components
 
-    assert list(microsoft_components).count("MicrosoftConnectorServiceInfo") == 0
+
+def test_microsoft_connector_service_info_source_remains_hidden_internal() -> None:
+    assert MicrosoftConnectorServiceInfo.hidden is True
+    assert MicrosoftConnectorServiceInfo.internal is True
+    assert MicrosoftConnectorServiceInfo.legacy is True
+    assert MicrosoftConnectorServiceInfo.replacement == [GRAPH_CONNECTION_COMPONENT]
 
 
 def test_component_index_microsoft_bundle_includes_stage_4b_components() -> None:
-    entries = _load_component_index_entries()
-    microsoft_components = set(entries["microsoft"])
+    microsoft_components = set(_microsoft_components())
 
     assert {"MicrosoftExcel", "MicrosoftOneDrive", "MicrosoftPlanner", "MicrosoftToDo"} <= microsoft_components
 
 
 def test_microsoft_bundle_includes_powerpoint_component_only_under_bundle() -> None:
-    entries = _load_component_index_entries()
-    microsoft_components = set(entries["microsoft"])
+    microsoft_components = set(_microsoft_components())
 
     assert "MicrosoftPowerPoint" in microsoft_components
     assert not any(component in {"PowerPoint", "Excel", "OneDrive", "SharePoint"} for component in microsoft_components)
@@ -53,36 +101,45 @@ def test_microsoft_bundle_includes_powerpoint_component_only_under_bundle() -> N
 
 def test_microsoft_app_components_remain_in_single_top_level_bundle() -> None:
     entries = _load_component_index_entries()
-    microsoft_app_components = {
-        "MicrosoftOutlookMail",
-        "MicrosoftOutlookCalendar",
-        "MicrosoftSharePoint",
-        "MicrosoftTeams",
-        "MicrosoftExcel",
-        "MicrosoftToDo",
-        "MicrosoftOneDrive",
-        "MicrosoftPlanner",
-        "MicrosoftBookingsOperation",
-        "MicrosoftPowerBIOperation",
-        "MicrosoftFabricOperation",
-        "MicrosoftDataverseOperation",
-        "MicrosoftDynamics365Operation",
-        "MicrosoftPowerPoint",
-    }
 
     owning_categories = {
         component: category
         for category, components in entries.items()
         for component in components
-        if component in microsoft_app_components
+        if component in MICROSOFT_APP_COMPONENTS
     }
 
-    assert owning_categories == dict.fromkeys(microsoft_app_components, "microsoft")
+    assert owning_categories == dict.fromkeys(MICROSOFT_APP_COMPONENTS, "microsoft")
+
+
+def test_microsoft_app_outputs_use_json_display_name() -> None:
+    microsoft_components = _microsoft_components()
+
+    for component_name in MICROSOFT_APP_COMPONENTS | {GRAPH_CONNECTION_COMPONENT}:
+        outputs = microsoft_components[component_name]["outputs"]
+        assert outputs, component_name
+        assert {output["display_name"] for output in outputs} == {"JSON"}, component_name
+
+
+def test_microsoft_embedded_code_no_longer_uses_response_output_display_name() -> None:
+    microsoft_components = _microsoft_components()
+
+    for component_name in COMPONENTS_WITH_DICT_INPUT_REGRESSION_COVERAGE:
+        code = _embedded_code(microsoft_components[component_name])
+        assert 'Output(display_name="Response")' not in code, component_name
+
+
+def test_microsoft_embedded_code_preserves_dict_input_default_values() -> None:
+    microsoft_components = _microsoft_components()
+
+    for component_name in COMPONENTS_WITH_DICT_INPUT_REGRESSION_COVERAGE:
+        code = _embedded_code(microsoft_components[component_name])
+        assert "DictInput(" in code, component_name
+        assert "value={}" in code, component_name
 
 
 def test_microsoft_graph_connection_index_metadata_matches_source_contract() -> None:
-    entries = _load_component_index_entries()
-    microsoft_graph_connection = entries["microsoft"]["MicrosoftGraphConnection"]
+    microsoft_graph_connection = _microsoft_components()[GRAPH_CONNECTION_COMPONENT]
     connection_slot = microsoft_graph_connection["template"]["connection_slot"]
 
     assert microsoft_graph_connection["metadata"]["module"].endswith(
