@@ -47,6 +47,7 @@ type QueryState<T> = {
   isLoading?: boolean;
   isPending?: boolean;
   isError?: boolean;
+  error?: unknown;
 };
 type MutationState<_TData, TVariables = void> = {
   mutate: (
@@ -77,7 +78,7 @@ const getErrorMessage = (error: unknown) => {
   ) {
     return String(error.response.data.detail);
   }
-  return "Unexpected RBAC workflow request failure.";
+  return "You do not have permission to read workflows in this group.";
 };
 
 function WorkflowActionButtons({
@@ -169,7 +170,7 @@ export function GroupWorkflowsTab({ groupId }: GroupWorkflowsTabProps) {
   const [assignDialogOpen, setAssignDialogOpen] = useState(false);
   const [selectedAssignFlowId, setSelectedAssignFlowId] = useState("");
 
-  const { data, isLoading, isPending, isError } = useGetGroupWorkflows({
+  const { data, error, isLoading, isPending, isError } = useGetGroupWorkflows({
     groupId,
   }) as QueryState<GroupWorkflowListItem[]>;
   const { data: receivedMarkers } =
@@ -213,8 +214,15 @@ export function GroupWorkflowsTab({ groupId }: GroupWorkflowsTabProps) {
     });
   };
 
+  if (isError) {
+    return (
+      <EmptyState
+        title="Unable to load workflows"
+        description={getErrorMessage(error)}
+      />
+    );
+  }
   if (isLoading || isPending) return <EmptyState title="Loading workflows…" />;
-  if (isError) return <EmptyState title="Unable to load workflows" />;
 
   return (
     <div className="space-y-4">
