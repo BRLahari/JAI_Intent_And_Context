@@ -34,7 +34,7 @@ def _as_dict(value: Any) -> dict[str, Any]:
 class MicrosoftTeamsComponent(Component):
     display_name = "Microsoft Teams"
     name = "MicrosoftTeams"
-    icon = "MessagesSquare"
+    icon = "MicrosoftTeams"
     description = "Run approved Microsoft Teams operations through the Microsoft Connector Service."
     documentation = "docs/docs/Components/microsoft-connector-service.md"
 

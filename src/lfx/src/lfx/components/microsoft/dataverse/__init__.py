@@ -24,7 +24,7 @@ _OPERATION_OPTIONS = [
 class DataverseOperation(Component):
     display_name = "Microsoft Dataverse"
     name = "MicrosoftDataverseOperation"
-    icon = "Microsoft"
+    icon = "MicrosoftDataverse"
     description = "Run policy-routed Dataverse operations through the Microsoft Connector Service."
     documentation = "docs/docs/Components/microsoft-connector-service.md"
     metadata = {"keywords": ["microsoft", "dataverse", "dynamics", "crm"]}

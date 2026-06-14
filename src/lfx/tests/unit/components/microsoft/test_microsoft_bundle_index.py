@@ -39,3 +39,32 @@ def test_microsoft_bundle_includes_powerpoint_component_only_under_bundle() -> N
 
     assert "MicrosoftPowerPoint" in microsoft_components
     assert not any(component in {"PowerPoint", "Excel", "OneDrive", "SharePoint"} for component in microsoft_components)
+
+
+def test_microsoft_app_components_remain_in_single_top_level_bundle() -> None:
+    entries = _load_component_index_entries()
+    microsoft_app_components = {
+        "MicrosoftOutlookMail",
+        "MicrosoftOutlookCalendar",
+        "MicrosoftSharePoint",
+        "MicrosoftTeams",
+        "MicrosoftExcel",
+        "MicrosoftToDo",
+        "MicrosoftOneDrive",
+        "MicrosoftPlanner",
+        "MicrosoftBookingsOperation",
+        "MicrosoftPowerBIOperation",
+        "MicrosoftFabricOperation",
+        "MicrosoftDataverseOperation",
+        "MicrosoftDynamics365Operation",
+        "MicrosoftPowerPoint",
+    }
+
+    owning_categories = {
+        component: category
+        for category, components in entries.items()
+        for component in components
+        if component in microsoft_app_components
+    }
+
+    assert owning_categories == dict.fromkeys(microsoft_app_components, "microsoft")

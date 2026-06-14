@@ -24,7 +24,7 @@ _OPERATION_OPTIONS = [
 class MicrosoftFabricOperation(Component):
     display_name = "Microsoft Fabric"
     name = "MicrosoftFabricOperation"
-    icon = "Microsoft"
+    icon = "MicrosoftFabric"
     description = "Run Microsoft Fabric operations through the Microsoft Connector Service."
     documentation = "docs/docs/Components/microsoft-connector-service.md"
     metadata = {"keywords": ["microsoft", "fabric", "pipeline", "warehouse"]}

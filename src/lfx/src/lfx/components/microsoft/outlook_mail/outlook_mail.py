@@ -37,7 +37,7 @@ def _as_dict(value: Any) -> dict[str, Any]:
 class OutlookMailComponent(Component):
     display_name = "Outlook Mail"
     name = "MicrosoftOutlookMail"
-    icon = "Mail"
+    icon = "MicrosoftOutlook"
     description = "Run approved Outlook Mail operations through the Microsoft Connector Service."
     documentation = "docs/docs/Components/microsoft-connector-service.md"
 

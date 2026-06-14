@@ -24,7 +24,7 @@ _OPERATION_OPTIONS = [
 class MicrosoftPowerBIOperation(Component):
     display_name = "Microsoft Power BI"
     name = "MicrosoftPowerBIOperation"
-    icon = "Microsoft"
+    icon = "MicrosoftPowerBI"
     description = "Run Power BI operations through the Microsoft Connector Service."
     documentation = "docs/docs/Components/microsoft-connector-service.md"
     metadata = {"keywords": ["microsoft", "powerbi", "analytics", "dataset", "report"]}

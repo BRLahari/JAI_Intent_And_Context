@@ -36,7 +36,7 @@ def _as_dict(value: Any) -> dict[str, Any]:
 class SharePointComponent(Component):
     display_name = "SharePoint"
     name = "MicrosoftSharePoint"
-    icon = "Share2"
+    icon = "MicrosoftSharePoint"
     description = "Run approved SharePoint operations through the Microsoft Connector Service."
     documentation = "docs/docs/Components/microsoft-connector-service.md"
 

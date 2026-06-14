@@ -23,7 +23,7 @@ _OPERATION_OPTIONS = [
 class Dynamics365Operation(Component):
     display_name = "Microsoft Dynamics 365"
     name = "MicrosoftDynamics365Operation"
-    icon = "Microsoft"
+    icon = "MicrosoftDynamics"
     description = "Run business-semantic Dynamics 365 operations through Dataverse connector mappings."
     documentation = "docs/docs/Components/microsoft-connector-service.md"
     metadata = {"keywords": ["microsoft", "dynamics", "dataverse", "crm"]}
