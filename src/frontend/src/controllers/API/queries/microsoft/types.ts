@@ -9,6 +9,12 @@ export type MicrosoftConnectionStatus = {
   operation?: string;
   api_family?: string;
   risk_level?: string;
+  status?: string;
+  connection_id?: string;
+  email?: string;
+  user_principal_name?: string;
+  applications?: MicrosoftConnectionApplication[];
+  authorized_applications?: MicrosoftConnectionApplication[];
   data?: {
     connected?: boolean;
     email?: string;

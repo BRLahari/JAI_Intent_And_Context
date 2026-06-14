@@ -66,15 +66,30 @@ export const getMicrosoftAuthorizationUrl = (
 ): string =>
   response.authorization_url ?? response.data?.authorization_url ?? "";
 
+export const isMicrosoftConnectionConnected = (
+  status?: MicrosoftConnectionStatus,
+): boolean =>
+  status?.data?.connected === true ||
+  (status?.status === "active" && Boolean(status?.connection_id));
+
 export const getMicrosoftConnectionEmail = (
   status?: MicrosoftConnectionStatus,
-): string => status?.data?.email ?? status?.data?.user_principal_name ?? "";
+): string =>
+  status?.data?.email ??
+  status?.data?.user_principal_name ??
+  status?.email ??
+  status?.user_principal_name ??
+  "";
 
 export const getMicrosoftAuthorizedApplications = (
   status?: MicrosoftConnectionStatus,
 ): string[] => {
   const applications =
-    status?.data?.authorized_applications ?? status?.data?.applications ?? [];
+    status?.data?.authorized_applications ??
+    status?.data?.applications ??
+    status?.authorized_applications ??
+    status?.applications ??
+    [];
   return Array.from(
     new Set(applications.map(getMicrosoftApplicationName).filter(Boolean)),
   );

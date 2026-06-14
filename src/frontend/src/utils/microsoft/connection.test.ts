@@ -1,16 +1,38 @@
 import {
+  getMicrosoftAuthorizedApplications,
+  getMicrosoftConnectionEmail,
+  isMicrosoftConnectionConnected,
   isMicrosoftMissingPermissionResponse,
   sanitizeMicrosoftConnectionObject,
   triggerMicrosoftRefreshPermissions,
 } from "./connection";
 
 describe("Microsoft connection helpers", () => {
-  it("redacts nested token material", () => {
+  it("redacts root and nested token material", () => {
     expect(
       sanitizeMicrosoftConnectionObject({
+        access_token: "root-token",
         data: { access_token: "x", safe: "ok", header: "Bearer x" },
       }),
     ).toEqual({ data: { safe: "ok" } });
+  });
+
+  it("supports flat and nested connection status fields", () => {
+    expect(
+      isMicrosoftConnectionConnected({
+        status: "active",
+        connection_id: "connection-1",
+      }),
+    ).toBe(true);
+    expect(isMicrosoftConnectionConnected({ data: { connected: true } })).toBe(
+      true,
+    );
+    expect(getMicrosoftConnectionEmail({ email: "root@example.com" })).toBe(
+      "root@example.com",
+    );
+    expect(
+      getMicrosoftAuthorizedApplications({ applications: ["power_bi"] }),
+    ).toEqual(["Power BI"]);
   });
 
   it("detects and triggers missing permission refresh permissions", () => {
