@@ -230,3 +230,13 @@ Pass results:
 - Browser QA scenario, distribution source workflow loading: sign in with a browser session where local auth state does not provide a matching `currentUserId`, open the Distributions tab, start a new distribution, and verify backend-authorized source workflows still load; result: passed.
 - Browser QA scenario, distribution target self-exclusion: open New distribution with current user id available, repeat with only username available, and verify the current account is excluded from target checkboxes/counts in both cases; result: passed.
 - Browser QA scenario, invalid row-level distribution action removal: open the Workflows tab for distributable assigned workflows and verify no row-level Distribute button appears; then open Distributions and verify distribution creation is still available from the dedicated tab action; result: passed.
+
+### User deletion with RBAC history
+
+Admin user deletion remains a hard delete when the target user has no RBAC references, preserving the original behavior for users that have never participated in RBAC records.
+
+When RBAC history references the target user, the Admin Page delete action deactivates the user instead of hard deleting the row. The user is marked inactive and all of their active group memberships are soft-removed by setting `is_active=false`, `removed_by`, `removed_at`, `updated_by`, and `updated_at`. Audit logs, group membership history, flow distribution records, and other RBAC history rows continue to reference the original user id.
+
+If the target user is the last active `OWNER` of any enabled group, deletion returns `409 Conflict` with instructions to transfer ownership or disable the group first. No user or membership state is changed in that case.
+
+This conditional delete path avoids PostgreSQL foreign-key failures from RBAC history tables without changing the legacy hard-delete behavior for users with no RBAC references.
