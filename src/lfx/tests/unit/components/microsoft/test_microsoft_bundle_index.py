@@ -78,3 +78,15 @@ def test_microsoft_app_components_remain_in_single_top_level_bundle() -> None:
     }
 
     assert owning_categories == dict.fromkeys(microsoft_app_components, "microsoft")
+
+
+def test_microsoft_graph_connection_index_metadata_matches_source_contract() -> None:
+    entries = _load_component_index_entries()
+    microsoft_graph_connection = entries["microsoft"]["MicrosoftGraphConnection"]
+    connection_slot = microsoft_graph_connection["template"]["connection_slot"]
+
+    assert microsoft_graph_connection["metadata"]["module"].endswith(
+        "graph_connection.connector_service_info.MicrosoftGraphConnection"
+    )
+    assert connection_slot["type"] == "connect"
+    assert connection_slot["name"] == "connection_slot"

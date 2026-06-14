@@ -5,13 +5,54 @@ import { ParameterRenderComponent } from ".";
 
 jest.mock("./components/microsoftGraphConnectionComponent", () => ({
   __esModule: true,
-  default: () => <div data-testid="microsoft-graph-connection" />,
+  default: () => (
+    <div data-testid="microsoft-graph-connection">Connect Microsoft</div>
+  ),
 }));
 
 jest.mock("@/customization/components/custom-connectionComponent", () => ({
   __esModule: true,
-  default: () => <div data-testid="custom-connection" />,
+  default: () => <div data-testid="custom-connection">Generic connection</div>,
 }));
+
+const microsoftGraphConnectionSlotTemplate = {
+  _input_type: "ConnectionInput",
+  advanced: false,
+  button_metadata: {
+    icon: "Microsoft",
+    variant: "primary",
+  },
+  display_name: "Microsoft Connection",
+  dynamic: false,
+  helper_text: "Connection slot/alias only; tokens stay in connector storage.",
+  info: "",
+  name: "connection_slot",
+  options: [{ icon: "Microsoft", link: "", name: "default" }],
+  override_skip: false,
+  placeholder: "",
+  required: false,
+  search_category: [],
+  show: true,
+  title_case: false,
+  tool_mode: false,
+  trace_as_metadata: true,
+  track_in_telemetry: false,
+  type: "connect",
+  value: "default",
+};
+
+const microsoftGraphConnectionNodeClass = {
+  name: "MicrosoftGraphConnection",
+  description:
+    "Connect Microsoft Graph for this flow without storing tokens in flow JSON.",
+  template: {
+    _type: "Component",
+    connection_slot: microsoftGraphConnectionSlotTemplate,
+  },
+  display_name: "Microsoft Graph Connection",
+  documentation: "docs/docs/Components/microsoft-connector-service.md",
+  icon: "Microsoft",
+};
 
 const baseProps = {
   handleOnNewValue: jest.fn(),
@@ -25,26 +66,22 @@ const baseProps = {
 };
 
 describe("ParameterRenderComponent", () => {
-  it("renders MicrosoftGraphConnectionComponent for the Microsoft Graph connection slot", () => {
+  it("renders MicrosoftGraphConnectionComponent for index-like Microsoft Graph connection metadata", () => {
     render(
       <ParameterRenderComponent
         {...baseProps}
         name="connection_slot"
-        templateData={{ type: "connect", name: "connection_slot" }}
-        nodeClass={{
-          name: "MicrosoftGraphConnection",
-          description: "Microsoft Graph Connection",
-          template: {},
-          display_name: "Microsoft Graph Connection",
-          documentation: "Microsoft Graph connection documentation",
-        }}
+        templateData={microsoftGraphConnectionSlotTemplate}
+        nodeClass={microsoftGraphConnectionNodeClass}
       />,
     );
 
     expect(
       screen.getByTestId("microsoft-graph-connection"),
     ).toBeInTheDocument();
+    expect(screen.getByText("Connect Microsoft")).toBeInTheDocument();
     expect(screen.queryByTestId("custom-connection")).not.toBeInTheDocument();
+    expect(screen.queryByText("Generic connection")).not.toBeInTheDocument();
   });
 
   it("keeps rendering MicrosoftGraphConnectionComponent for app connection slot inputs", () => {
@@ -66,6 +103,7 @@ describe("ParameterRenderComponent", () => {
     expect(
       screen.getByTestId("microsoft-graph-connection"),
     ).toBeInTheDocument();
+    expect(screen.getByText("Connect Microsoft")).toBeInTheDocument();
     expect(screen.queryByTestId("custom-connection")).not.toBeInTheDocument();
   });
 });
