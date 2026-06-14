@@ -31,6 +31,11 @@ const mockAuthState = {
 const mockRbacState = {
   canAccessGroupPage: true,
   groups: [] as Record<string, unknown>[],
+  groupDetail: undefined as Record<string, unknown> | undefined,
+  groupDetailCalls: [] as {
+    params: { groupId: string };
+    options?: Record<string, unknown>;
+  }[],
   members: [] as Record<string, unknown>[],
   permissions: [] as Record<string, unknown>[],
   workflows: [] as Record<string, unknown>[],
@@ -236,6 +241,13 @@ jest.mock(
 jest.mock("@/controllers/API/queries/rbac", () => ({
   useCanAccessGroupPage: () => ({ data: mockRbacState.canAccessGroupPage }),
   useGetGroups: () => ({ data: mockRbacState.groups }),
+  useGetGroup: (
+    params: { groupId: string },
+    options?: Record<string, unknown>,
+  ) => {
+    mockRbacState.groupDetailCalls.push({ params, options });
+    return { data: mockRbacState.groupDetail };
+  },
   useCreateGroup: () => ({ mutate: mockCreateGroup, isPending: false }),
   useGetGroupMembers: () => ({ data: mockRbacState.members }),
   useSearchGroupUsers: () => ({ data: mockRbacState.searchUsers }),
@@ -306,6 +318,8 @@ beforeEach(() => {
   mockAuthState.userData = { id: "current-user", is_superuser: false };
   mockRbacState.canAccessGroupPage = true;
   mockRbacState.groups = [];
+  mockRbacState.groupDetail = undefined;
+  mockRbacState.groupDetailCalls = [];
   mockRbacState.members = [];
   mockRbacState.permissions = [];
   mockRbacState.workflows = [];
@@ -432,6 +446,74 @@ describe("GroupPage list", () => {
     expect(
       screen.getByRole("button", { name: "New Group" }),
     ).toBeInTheDocument();
+  });
+
+  it("uses refreshed group detail counts in the overview dialog", async () => {
+    const user = userEvent.setup();
+    mockRbacState.groups = [
+      {
+        id: "group-1",
+        name: "Platform",
+        description: "Stale list description",
+        is_enabled: true,
+        owner_count: 1,
+        admin_count: 2,
+        member_count: 3,
+        workflow_count: 4,
+        current_user_role: "OWNER",
+      },
+    ];
+    mockRbacState.groupDetail = {
+      id: "group-1",
+      name: "Platform",
+      description: "Refreshed detail description",
+      is_enabled: true,
+      owner_count: 7,
+      admin_count: 8,
+      member_count: 9,
+      workflow_count: 10,
+      current_user_role: "OWNER",
+    };
+
+    render(<GroupPage />);
+
+    await user.click(
+      screen.getByRole("button", { name: "View Platform details" }),
+    );
+
+    const dialog = screen.getByRole("dialog");
+
+    expect(
+      within(dialog).getAllByText("Refreshed detail description"),
+    ).toHaveLength(2);
+    expect(
+      within(dialog).queryByText("Stale list description"),
+    ).not.toBeInTheDocument();
+    expect(
+      within(within(dialog).getByText("Owners").closest("div")!).getByText("7"),
+    ).toBeInTheDocument();
+    expect(
+      within(within(dialog).getByText("Admins").closest("div")!).getByText("8"),
+    ).toBeInTheDocument();
+    expect(
+      within(
+        within(dialog).getAllByText("Members")[1].closest("div")!,
+      ).getByText("9"),
+    ).toBeInTheDocument();
+    expect(
+      within(
+        within(dialog).getAllByText("Workflows")[1].closest("div")!,
+      ).getByText("10"),
+    ).toBeInTheDocument();
+    expect(mockRbacState.groupDetailCalls).toContainEqual({
+      params: { groupId: "group-1" },
+      options: expect.objectContaining({
+        enabled: true,
+        retry: false,
+        refetchOnWindowFocus: false,
+        throwOnError: false,
+      }),
+    });
   });
 
   it("requires an owner and permission template when creating a group", async () => {
