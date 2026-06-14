@@ -80,9 +80,6 @@ const getErrorMessage = (error: unknown) => {
 
 export function GroupDistributionsTab({ groupId }: GroupDistributionsTabProps) {
   const currentUserId = useAuthStore((state) => state.userData?.id);
-  const isSuperuser = useAuthStore((state) =>
-    Boolean(state.userData?.is_superuser ?? state.isAdmin),
-  );
   const setSuccessData = useAlertStore((state) => state.setSuccessData);
   const setErrorData = useAlertStore((state) => state.setErrorData);
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -114,10 +111,8 @@ export function GroupDistributionsTab({ groupId }: GroupDistributionsTabProps) {
   }, [currentUserId, membersData]);
 
   const ownWorkflows = useMemo(() => {
-    return getFlows(allFlowsData).filter(
-      (flow) => isSuperuser || !flow.user_id || flow.user_id === currentUserId,
-    );
-  }, [allFlowsData, currentUserId, isSuperuser]);
+    return getFlows(allFlowsData);
+  }, [allFlowsData]);
 
   const distributions = data ?? [];
 
