@@ -677,8 +677,9 @@ async def test_graph_adapter_powerpoint_create_from_template_downloads_processes
 
 @pytest.mark.asyncio
 @respx.mock
+@pytest.mark.parametrize("content_type", ["image/png", "image/jpeg", "image/gif"])
 async def test_graph_adapter_powerpoint_update_slide_resolves_drive_item_image_and_uploads_new_file(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, content_type: str
 ) -> None:
     from lfx.components.microsoft.connector_service.adapters import graph as graph_adapter
 
@@ -699,7 +700,7 @@ async def test_graph_adapter_powerpoint_update_slide_resolves_drive_item_image_a
         return_value=httpx.Response(200, json=_POWERPOINT_METADATA | {"id": "image/1", "name": "image.png"})
     )
     respx.get(_ppt_url("/drives/drive%2F1/items/image%2F1/content")).mock(
-        return_value=httpx.Response(200, content=b"png", headers={"content-type": "image/png"})
+        return_value=httpx.Response(200, content=b"image-bytes", headers={"content-type": content_type})
     )
     respx.post(_ppt_url("/drives/drive%2F1/root:/updated.pptx:/createUploadSession")).mock(
         return_value=httpx.Response(200, json={"uploadUrl": "https://upload.example/update"})
@@ -719,6 +720,41 @@ async def test_graph_adapter_powerpoint_update_slide_resolves_drive_item_image_a
 
     assert calls == [(b"deck", ["hero_image"], "deck.pptx")]
     assert result["slides_modified"] == 1
+
+
+@pytest.mark.asyncio
+@respx.mock
+@pytest.mark.parametrize(
+    ("content_headers", "expected_content_type"),
+    [
+        ({}, None),
+        ({"content-type": "text/plain"}, "text/plain"),
+    ],
+)
+async def test_graph_adapter_powerpoint_rejects_drive_item_image_invalid_content_type(
+    content_headers: dict[str, str], expected_content_type: str | None
+) -> None:
+    respx.get(_ppt_url("/drives/drive%2F1/items/image%2F1")).mock(
+        return_value=httpx.Response(200, json=_POWERPOINT_METADATA | {"id": "image/1", "name": "not-image.txt"})
+    )
+    respx.get(_ppt_url("/drives/drive%2F1/items/image%2F1/content")).mock(
+        return_value=httpx.Response(200, content=b"not-image", headers=content_headers)
+    )
+
+    with pytest.raises(MicrosoftAdapterError) as exc_info:
+        await _execute(
+            "powerpoint.update_slide",
+            {
+                "drive_id": "drive/1",
+                "item_id": "deck/1",
+                "slide_selector": {"slide_index": 0},
+                "updates": {"images": {"hero_image": {"drive_id": "drive/1", "item_id": "image/1"}}},
+            },
+        )
+
+    assert exc_info.value.code == MicrosoftErrorCode.INVALID_INPUT.value
+    if expected_content_type is not None:
+        assert exc_info.value.details["content_type"] == expected_content_type
 
 
 @pytest.mark.asyncio
