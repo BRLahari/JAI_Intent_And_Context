@@ -216,26 +216,9 @@ Mock mode still exercises operation names, routing metadata, required scopes, ri
 
 ## MicrosoftConnectorClient usage
 
-Use the actual constructor signature:
+Application components should use a backend-provided `MicrosoftConnectorClient` configured by the connector platform. The connector's internal service key is backend-only deployment configuration, supplied with `LANGFLOW_MICROSOFT_CONNECTOR_INTERNAL_API_KEY`; it must not be exposed to builders, frontend code, flow JSON, component inputs, examples, or fixtures.
 
 ```python
-from lfx.components.microsoft.connector_client import MicrosoftConnectorClient
-
-client = MicrosoftConnectorClient(
-    connector_base_url="http://localhost:7860/api/v1/microsoft",
-    connector_api_key="fake-server-side-connector-key",
-    connection_id="mconn_mock_outlook_read_001",
-    user_id="user_mock_001",
-    timeout_seconds=30.0,
-    default_context={
-        "workspace_id": "workspace_mock_001",
-        "flow_id": "flow_mock_outlook_search",
-        "component_id": "component_mock_outlook_search",
-        "tool": "outlook_mail_search",
-        "mock": True,
-    },
-)
-
 response = await client.invoke(
     operation="outlook.search_emails",
     application="outlook_mail",
@@ -249,7 +232,7 @@ response = await client.invoke(
 messages = response.data["messages"]
 ```
 
-For tests, use `MockMicrosoftConnectorClient` with the same constructor shape. The mock client is a drop-in async client backed by the registry and mock adapter, including the same `raw_invoke(...)` envelope-returning behavior and `invoke(...)` exception behavior as the real client.
+For tests, use `MockMicrosoftConnectorClient` through backend-owned fixtures or helpers so test examples exercise the same `raw_invoke(...)` envelope-returning behavior and `invoke(...)` exception behavior without documenting internal key plumbing.
 
 ## Adding a new application component
 
