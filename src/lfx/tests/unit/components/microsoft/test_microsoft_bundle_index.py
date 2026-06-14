@@ -138,6 +138,32 @@ def test_microsoft_embedded_code_preserves_dict_input_default_values() -> None:
         assert "value={}" in code, component_name
 
 
+def test_microsoft_stage_4b_components_render_from_sidebar_metadata_without_undefined_dict_values() -> None:
+    microsoft_components = _microsoft_components()
+
+    for component_name in COMPONENTS_WITH_DICT_INPUT_REGRESSION_COVERAGE:
+        component = microsoft_components[component_name]
+        template = component["template"]
+        assert {output["display_name"] for output in component["outputs"]} == {"JSON"}, component_name
+        assert template["microsoft_connection"]["advanced"] is True, component_name
+        assert template["connection_slot"]["value"] == "default", component_name
+        assert template["params"]["value"] == {}, component_name
+        assert template["body"]["value"] == {}, component_name
+        assert template["confirmation"]["value"] == {}, component_name
+        for field_name, field_template in template.items():
+            if field_template.get("type") == "dict":
+                assert field_template.get("value") == {}, (component_name, field_name)
+
+
+def test_microsoft_stage_4b_legacy_connector_fields_are_advanced_only() -> None:
+    microsoft_components = _microsoft_components()
+
+    for component_name in COMPONENTS_WITH_DICT_INPUT_REGRESSION_COVERAGE:
+        template = microsoft_components[component_name]["template"]
+        for field_name in ("connection_id", "internal_user_id", "connector_base_url", "use_mock_connector"):
+            assert template[field_name]["advanced"] is True, (component_name, field_name)
+
+
 def test_microsoft_graph_connection_index_metadata_matches_source_contract() -> None:
     microsoft_graph_connection = _microsoft_components()[GRAPH_CONNECTION_COMPONENT]
     connection_slot = microsoft_graph_connection["template"]["connection_slot"]
