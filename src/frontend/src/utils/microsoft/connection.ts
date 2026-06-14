@@ -105,7 +105,7 @@ export const buildMicrosoftReturnPath = (): string =>
   `${window.location.pathname}${window.location.search}${window.location.hash}`;
 
 export const getMicrosoftFlowIdFromLocation = (): string | undefined => {
-  const match = window.location.pathname.match(/\/flow\/([^/?#]+)/);
+  const match = window.location.pathname.match(/\/flows?\/([^/?#]+)/);
   return match?.[1];
 };
 
