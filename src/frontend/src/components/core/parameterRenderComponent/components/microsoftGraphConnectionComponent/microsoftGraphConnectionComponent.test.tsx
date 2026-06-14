@@ -178,6 +178,47 @@ describe("MicrosoftGraphConnectionComponent", () => {
     },
   );
 
+  it("stops loading and renders a stable message when authorize returns no authorization URL", () => {
+    mutateAuthorize.mockImplementation((_payload, callbacks) =>
+      callbacks.onSuccess({ ok: true, status: "active" }),
+    );
+
+    renderComponent();
+    fireEvent.click(screen.getByRole("button", { name: "Connect Microsoft" }));
+
+    expect(
+      screen.getByText(
+        "Microsoft connection is active, but no OAuth redirect is required.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Connect Microsoft" }),
+    ).toBeInTheDocument();
+  });
+
+  it("surfaces missing live OAuth client configuration without rendering secrets", () => {
+    mutateAuthorize.mockImplementation((_payload, callbacks) =>
+      callbacks.onError({
+        response: {
+          data: {
+            detail:
+              "invalid Microsoft settings: client_id/client_secret/redirect_uri missing; secret-value",
+          },
+        },
+      }),
+    );
+
+    renderComponent();
+    fireEvent.click(screen.getByRole("button", { name: "Connect Microsoft" }));
+
+    expect(
+      screen.getByText(
+        "Microsoft live OAuth is not configured. Missing client_id/client_secret/redirect_uri.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/secret-value/)).not.toBeInTheDocument();
+  });
+
   it("uses reconsent for refresh and reconnect when active", () => {
     slotData = {
       ok: true,

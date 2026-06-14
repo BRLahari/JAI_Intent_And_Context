@@ -84,6 +84,25 @@ describe("ParameterRenderComponent", () => {
     expect(screen.queryByText("Generic connection")).not.toBeInTheDocument();
   });
 
+  it("forces MicrosoftGraphConnectionComponent for Graph node even when input name differs", () => {
+    render(
+      <ParameterRenderComponent
+        {...baseProps}
+        name="legacy_slot"
+        templateData={{
+          ...microsoftGraphConnectionSlotTemplate,
+          name: "legacy_slot",
+        }}
+        nodeClass={microsoftGraphConnectionNodeClass}
+      />,
+    );
+
+    expect(
+      screen.getByTestId("microsoft-graph-connection"),
+    ).toBeInTheDocument();
+    expect(screen.queryByTestId("custom-connection")).not.toBeInTheDocument();
+  });
+
   it("keeps rendering MicrosoftGraphConnectionComponent for app connection slot inputs", () => {
     render(
       <ParameterRenderComponent
