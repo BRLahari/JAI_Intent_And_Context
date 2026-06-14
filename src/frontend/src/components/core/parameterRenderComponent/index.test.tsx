@@ -1,37 +1,71 @@
-// TypeScript-only test to verify component props interface
-// This test doesn't run any actual component code to avoid Jest configuration issues
+import { render, screen } from "@testing-library/react";
 
-describe("ParameterRenderComponent Types", () => {
-  it("should accept correct props type", () => {
-    // This test verifies that the component accepts the correct props structure
-    const baseProps = {
-      handleOnNewValue: jest.fn(),
-      name: "test-field",
-      nodeId: "test-node-id",
-      editNode: false,
-      handleNodeClass: jest.fn(),
-      nodeClass: {
-        description: "Test component",
-        template: {},
-        display_name: "Test Component",
-        documentation: "Test component documentation",
-      },
-      disabled: false,
-      templateValue: "Hello {{name}}!",
-    };
+jest.mock("nanoid", () => ({ nanoid: () => "test-id" }));
+import { ParameterRenderComponent } from ".";
 
-    // Test different template data types
-    const mustacheTemplateData = { type: "mustache", name: "template" };
-    const promptTemplateData = { type: "prompt", name: "template" };
+jest.mock("./components/microsoftGraphConnectionComponent", () => ({
+  __esModule: true,
+  default: () => <div data-testid="microsoft-graph-connection" />,
+}));
 
-    // If this compiles without TypeScript errors, the types are correct
-    expect(baseProps).toBeDefined();
-    expect(baseProps.nodeClass.description).toBe("Test component");
-    expect(baseProps.nodeClass.display_name).toBe("Test Component");
-    expect(baseProps.nodeClass.documentation).toBe(
-      "Test component documentation",
+jest.mock("@/customization/components/custom-connectionComponent", () => ({
+  __esModule: true,
+  default: () => <div data-testid="custom-connection" />,
+}));
+
+const baseProps = {
+  handleOnNewValue: jest.fn(),
+  nodeId: "test-node-id",
+  templateValue: "default",
+  editNode: false,
+  showParameter: true,
+  inspectionPanel: false,
+  handleNodeClass: jest.fn(),
+  disabled: false,
+};
+
+describe("ParameterRenderComponent", () => {
+  it("renders MicrosoftGraphConnectionComponent for the Microsoft Graph connection slot", () => {
+    render(
+      <ParameterRenderComponent
+        {...baseProps}
+        name="connection_slot"
+        templateData={{ type: "connect", name: "connection_slot" }}
+        nodeClass={{
+          name: "MicrosoftGraphConnection",
+          description: "Microsoft Graph Connection",
+          template: {},
+          display_name: "Microsoft Graph Connection",
+          documentation: "Microsoft Graph connection documentation",
+        }}
+      />,
     );
-    expect(mustacheTemplateData.type).toBe("mustache");
-    expect(promptTemplateData.type).toBe("prompt");
+
+    expect(
+      screen.getByTestId("microsoft-graph-connection"),
+    ).toBeInTheDocument();
+    expect(screen.queryByTestId("custom-connection")).not.toBeInTheDocument();
+  });
+
+  it("keeps rendering MicrosoftGraphConnectionComponent for app connection slot inputs", () => {
+    render(
+      <ParameterRenderComponent
+        {...baseProps}
+        name="microsoft_connection_slot"
+        templateData={{ type: "connect", name: "microsoft_connection_slot" }}
+        nodeClass={{
+          name: "SomeMicrosoftAppComponent",
+          description: "Microsoft App Component",
+          template: {},
+          display_name: "Microsoft App Component",
+          documentation: "Microsoft app component documentation",
+        }}
+      />,
+    );
+
+    expect(
+      screen.getByTestId("microsoft-graph-connection"),
+    ).toBeInTheDocument();
+    expect(screen.queryByTestId("custom-connection")).not.toBeInTheDocument();
   });
 });

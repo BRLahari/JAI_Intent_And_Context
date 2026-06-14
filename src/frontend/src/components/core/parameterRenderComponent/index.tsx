@@ -51,11 +51,11 @@ export function ParameterRenderComponent({
   name: string;
   nodeId: string;
   templateData: Partial<InputFieldType>;
-  templateValue: any;
+  templateValue: unknown;
   editNode: boolean;
   showParameter: boolean;
   inspectionPanel: boolean;
-  handleNodeClass: (value: any, code?: string, type?: string) => void;
+  handleNodeClass: (value: unknown, code?: string, type?: string) => void;
   nodeClass: APIClassType;
   disabled: boolean;
   placeholder?: string;
@@ -282,7 +282,8 @@ export function ParameterRenderComponent({
         );
       case "connect": {
         if (
-          nodeClass.name === "MicrosoftConnectorServiceInfo" ||
+          (nodeClass.name === "MicrosoftGraphConnection" &&
+            name === "connection_slot") ||
           name === "microsoft_connection_slot"
         ) {
           return <MicrosoftGraphConnectionComponent {...baseInputProps} />;
@@ -290,7 +291,8 @@ export function ParameterRenderComponent({
 
         const link =
           templateData?.options?.find(
-            (option: any) => option?.name === templateValue,
+            (option: { name?: unknown; link?: unknown }) =>
+              option?.name === templateValue,
           )?.link || "";
 
         return (
@@ -304,7 +306,7 @@ export function ParameterRenderComponent({
             options={templateData?.options}
             searchCategory={templateData?.search_category}
             buttonMetadata={templateData?.button_metadata}
-            connectionLink={link as string}
+            connectionLink={typeof link === "string" ? link : ""}
           />
         );
       }
