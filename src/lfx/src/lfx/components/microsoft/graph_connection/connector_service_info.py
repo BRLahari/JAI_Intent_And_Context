@@ -42,7 +42,7 @@ class MicrosoftGraphConnection(Component):
             button_metadata={"variant": "primary", "icon": "Microsoft"},
         )
     ]
-    outputs = [Output(display_name="Connection", name="data", method="build_connection")]
+    outputs = [Output(display_name="JSON", name="data", method="build_connection")]
 
     def build_connection(self) -> Data:
         """Return the safe connection contract stored with the flow."""
