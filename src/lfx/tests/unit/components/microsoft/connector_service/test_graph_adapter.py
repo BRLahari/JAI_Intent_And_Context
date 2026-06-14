@@ -17,6 +17,7 @@ from lfx.components.microsoft.connector_service.adapters.graph_operations import
     get_graph_operation_handler,
     list_graph_live_operation_names,
     register_graph_operations,
+    upload_session,
 )
 from lfx.components.microsoft.connector_service.registry.operations import get_operation_spec
 
@@ -415,6 +416,33 @@ async def test_powerpoint_upload_accepts_content_ref_mapping(
         == "https://graph.microsoft.com/v1.0/drives/source-drive/items/source-deck/content"
     )
     assert fake_graph_client.calls[-1]["content"] == b"pptx-bytes"
+
+
+@pytest.mark.asyncio
+async def test_upload_session_rejects_empty_content_before_put_and_without_secret_leak(
+    fake_graph_client: type[_FakeAsyncClient],
+) -> None:
+    upload_url = f"https://upload.example/session?token={_ACCESS_TOKEN}"
+
+    with pytest.raises(MicrosoftAdapterError) as exc_info:
+        await upload_session.upload_bytes_to_graph_session(
+            operation="onedrive.upload_file",
+            session={"uploadUrl": upload_url},
+            content=b"",
+        )
+
+    assert exc_info.value.code == MicrosoftErrorCode.INVALID_INPUT.value
+    assert exc_info.value.message == "Upload content must not be empty."
+    assert exc_info.value.details == {"operation": "onedrive.upload_file"}
+    assert [call for call in fake_graph_client.calls if call["method"] == "PUT"] == []
+
+    serialized_error = str(exc_info.value.to_dict())
+    assert upload_url not in serialized_error
+    assert _ACCESS_TOKEN not in serialized_error
+    assert "uploadUrl" not in serialized_error
+    assert "token" not in serialized_error
+    assert "Authorization" not in serialized_error
+    assert "Bearer" not in serialized_error
 
 
 @pytest.mark.asyncio

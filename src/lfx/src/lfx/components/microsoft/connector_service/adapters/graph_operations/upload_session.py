@@ -39,6 +39,13 @@ async def upload_bytes_to_graph_session(
     adapter requested through a fixed Graph route. Callers should pass only that
     response body, not user-supplied URL fields.
     """
+    if not content:
+        raise MicrosoftAdapterError(
+            "Upload content must not be empty.",
+            code=MicrosoftErrorCode.INVALID_INPUT,
+            details={"operation": operation},
+        )
+
     upload_url = session.get("uploadUrl")
     if not isinstance(upload_url, str) or not upload_url.startswith("https://"):
         message = "Microsoft Graph upload session did not return a usable upload URL."
