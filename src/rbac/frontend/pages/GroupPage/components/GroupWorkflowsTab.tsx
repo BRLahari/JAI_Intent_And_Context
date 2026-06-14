@@ -26,18 +26,13 @@ import {
 import { useGetRefreshFlowsQuery } from "@/controllers/API/queries/flows/use-get-refresh-flows-query";
 import {
   useAssignGroupWorkflow,
-  useDistributeGroupWorkflow,
   useGetGroupWorkflows,
   useGetReceivedWorkflowMarkers,
 } from "@/controllers/API/queries/rbac";
 import useAlertStore from "@/stores/alertStore";
 import useAuthStore from "@/stores/authStore";
 import type { FlowType, PaginatedFlowsType } from "@/types/flow";
-import type {
-  Distribution,
-  GroupWorkflowListItem,
-  WorkflowDistributionRequest,
-} from "../../../types";
+import type { GroupWorkflowListItem } from "../../../types";
 import { EmptyState } from "./EmptyState";
 import {
   type GroupWorkflowReadAction,
@@ -86,41 +81,12 @@ const getErrorMessage = (error: unknown) => {
 };
 
 function WorkflowActionButtons({
-  canDistribute,
-  flowId,
-  groupId,
   workflowName,
   onReadAction,
 }: {
-  canDistribute: boolean;
-  flowId: string;
-  groupId: string;
   workflowName: string;
   onReadAction: (action: GroupWorkflowReadAction) => void;
 }) {
-  const setSuccessData = useAlertStore((state) => state.setSuccessData);
-  const setErrorData = useAlertStore((state) => state.setErrorData);
-  const { mutate: distributeWorkflow, isPending: isDistributing } =
-    useDistributeGroupWorkflow({
-      groupId,
-      flowId,
-    }) as MutationState<Distribution, WorkflowDistributionRequest>;
-
-  const handleDistribute = () => {
-    distributeWorkflow(
-      { target_user_ids: undefined, mode: "COPY" },
-      {
-        onSuccess: () =>
-          setSuccessData({ title: "Workflow distribution started" }),
-        onError: (error) =>
-          setErrorData({
-            title: "Unable to distribute workflow",
-            list: [getErrorMessage(error)],
-          }),
-      },
-    );
-  };
-
   return (
     <div className="flex flex-wrap gap-2">
       <Button
@@ -155,17 +121,6 @@ function WorkflowActionButtons({
       >
         History
       </Button>
-      {canDistribute ? (
-        <Button
-          size="xs"
-          variant="primary"
-          disabled={isDistributing}
-          loading={isDistributing}
-          onClick={handleDistribute}
-        >
-          Distribute
-        </Button>
-      ) : null}
     </div>
   );
 }
@@ -284,10 +239,6 @@ export function GroupWorkflowsTab({ groupId }: GroupWorkflowsTabProps) {
               {workflows.map((item) => {
                 const flowId = getFlowId(item);
                 const ownerId = item.owner.owner_id;
-                const isOwnWorkflow =
-                  isSuperuser || !ownerId || ownerId === currentUserId;
-                const canDistributeOwnWorkflow =
-                  isOwnWorkflow && item.can_distribute === true;
                 const received =
                   item.received ||
                   Boolean(item.received_marker) ||
@@ -314,9 +265,6 @@ export function GroupWorkflowsTab({ groupId }: GroupWorkflowsTabProps) {
                     </TableCell>
                     <TableCell>
                       <WorkflowActionButtons
-                        canDistribute={canDistributeOwnWorkflow}
-                        flowId={flowId}
-                        groupId={groupId}
                         workflowName={item.workflow.name}
                         onReadAction={(action) => {
                           setSelectedReadWorkflow(item);
