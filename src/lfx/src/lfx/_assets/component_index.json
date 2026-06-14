@@ -87961,10 +87961,14 @@
           "documentation": "docs/docs/Components/microsoft-connector-service.md",
           "edited": false,
           "field_order": [
-            "microsoft_connection_slot",
+            "microsoft_connection",
+            "connection_slot",
             "connection_id",
             "internal_user_id",
             "operation",
+            "params",
+            "body",
+            "confirmation",
             "business_id",
             "service_id",
             "appointment_id",
@@ -87983,7 +87987,7 @@
           "icon": "MicrosoftBookings",
           "legacy": false,
           "metadata": {
-            "code_hash": "99b9c7da6e19",
+            "code_hash": "f8030c9d0dcb",
             "dependencies": {
               "dependencies": [
                 {
@@ -88043,6 +88047,26 @@
               "type": "str",
               "value": ""
             },
+            "body": {
+              "_input_type": "DictInput",
+              "advanced": false,
+              "display_name": "Body",
+              "dynamic": false,
+              "info": "",
+              "list": false,
+              "list_add_label": "Add More",
+              "name": "body",
+              "override_skip": false,
+              "placeholder": "",
+              "required": false,
+              "show": true,
+              "title_case": false,
+              "tool_mode": false,
+              "trace_as_input": true,
+              "track_in_telemetry": false,
+              "type": "dict",
+              "value": {}
+            },
             "business_id": {
               "_input_type": "StrInput",
               "advanced": true,
@@ -88080,7 +88104,27 @@
               "show": true,
               "title_case": false,
               "type": "code",
-              "value": "\"\"\"Microsoft Bookings Bundle components.\"\"\"\n\nfrom __future__ import annotations\n\nfrom typing import Any\n\nfrom lfx.components.microsoft._shared.component_connection import require_resolved_connection_id\nfrom lfx.components.microsoft.connector_client import build_connector_client\nfrom lfx.custom import Component\nfrom lfx.inputs.inputs import ConnectionInput\nfrom lfx.io import BoolInput, DictInput, DropdownInput, Output, StrInput\nfrom lfx.schema import Data\n\n_OPERATION_OPTIONS = [\n    \"bookings.list_businesses\",\n    \"bookings.list_services\",\n    \"bookings.list_staff\",\n    \"bookings.create_appointment\",\n    \"bookings.cancel_appointment\",\n]\n\n\nclass MicrosoftBookingsOperation(Component):\n    display_name = \"Microsoft Bookings\"\n    name = \"MicrosoftBookingsOperation\"\n    icon = \"MicrosoftBookings\"\n    description = \"Run Microsoft Bookings operations through the Microsoft Connector Service.\"\n    documentation = \"docs/docs/Components/microsoft-connector-service.md\"\n    metadata = {\"keywords\": [\"microsoft\", \"bookings\", \"appointments\", \"calendar\"]}\n\n    inputs = [\n        ConnectionInput(\n            name=\"microsoft_connection_slot\",\n            display_name=\"Microsoft Connection\",\n            value=\"default\",\n            options=[{\"name\": \"default\", \"icon\": \"Microsoft\", \"link\": \"\"}],\n            helper_text=\"Connection slot/alias only; tokens stay in connector storage.\",\n        ),\n        StrInput(name=\"connection_id\", display_name=\"Connection ID\", required=True, advanced=True),\n        StrInput(name=\"internal_user_id\", display_name=\"Internal User ID\", value=\"mock-user\", advanced=True),\n        DropdownInput(\n            name=\"operation\", display_name=\"Operation\", options=_OPERATION_OPTIONS, value=\"bookings.list_businesses\"\n        ),\n        StrInput(name=\"business_id\", display_name=\"Business ID\", advanced=True, tool_mode=True),\n        StrInput(name=\"service_id\", display_name=\"Service ID\", advanced=True, tool_mode=True),\n        StrInput(name=\"appointment_id\", display_name=\"Appointment ID\", advanced=True, tool_mode=True),\n        DictInput(name=\"customer\", display_name=\"Customer\", value={}, advanced=True, tool_mode=True),\n        DictInput(name=\"staff_member_ids\", display_name=\"Staff Member IDs\", value={}, advanced=True, tool_mode=True),\n        StrInput(name=\"start\", display_name=\"Start\", advanced=True),\n        StrInput(name=\"end\", display_name=\"End\", advanced=True),\n        StrInput(name=\"reason\", display_name=\"Cancel Reason\", advanced=True),\n        StrInput(name=\"top\", display_name=\"Top\", advanced=True),\n        StrInput(name=\"confirmation_id\", display_name=\"Confirmation ID\", advanced=True),\n        StrInput(name=\"payload_hash\", display_name=\"Payload Hash\", advanced=True),\n        BoolInput(name=\"use_mock_connector\", display_name=\"Use Mock Connector\", value=True, advanced=True),\n        StrInput(\n            name=\"connector_base_url\",\n            display_name=\"Connector Base URL\",\n            value=\"http://localhost:7860/api/v1/microsoft\",\n            advanced=True,\n        ),\n    ]\n    outputs = [Output(display_name=\"JSON\", name=\"data\", method=\"run_operation\")]\n\n    async def run_operation(self) -> Data:\n        response = await self._build_client().raw_invoke(\n            operation=self.operation,\n            connection_id=self._connection_id(),\n            body=self._payload(),\n            confirmation_id=self.confirmation_id or None,\n            payload_hash=self.payload_hash or None,\n        )\n        data = Data(data=response.model_dump(mode=\"json\"))\n        self.status = data\n        return data\n\n    def _payload(self) -> dict[str, Any]:\n        payload: dict[str, Any] = {\n            \"business_id\": self.business_id,\n            \"service_id\": self.service_id,\n            \"appointment_id\": self.appointment_id,\n            \"customer\": dict(self.customer or {}),\n            \"staff_member_ids\": list((self.staff_member_ids or {}).values()),\n            \"start\": self.start,\n            \"end\": self.end,\n            \"reason\": self.reason,\n            \"top\": self.top,\n        }\n        return {key: value for key, value in payload.items() if value not in (None, \"\", {}, [])}\n\n    def _connection_id(self) -> str:\n        return require_resolved_connection_id(\n            {\"connection_id\": self.connection_id},\n            self.microsoft_connection_slot,\n        )\n\n    def _build_client(self):\n        connection = {\"connection_id\": self._connection_id()}\n        base_url = \"mock://connector\" if self.use_mock_connector else self.connector_base_url\n        return build_connector_client(\n            connection=connection,\n            connection_slot=self.microsoft_connection_slot,\n            connector_base_url=base_url,\n            user_id=self.internal_user_id or \"mock-user\",\n        )\n\n\n__all__ = [\"MicrosoftBookingsOperation\"]\n"
+              "value": "\"\"\"Microsoft Bookings Bundle components.\"\"\"\n\nfrom __future__ import annotations\n\nfrom typing import Any\n\nfrom lfx.components.microsoft._shared.component_connection import require_resolved_connection_id\nfrom lfx.components.microsoft.connector_client import build_connector_client\nfrom lfx.custom import Component\nfrom lfx.io import BoolInput, DataInput, DictInput, DropdownInput, Output, StrInput\nfrom lfx.schema import Data\n\n_DEFAULT_SLOT = \"default\"\n\n\ndef _as_dict(value: Any) -> dict[str, Any]:\n    if value is None:\n        return {}\n    if isinstance(value, Data):\n        return dict(value.data or {})\n    if hasattr(value, \"data\") and isinstance(value.data, dict):\n        return dict(value.data)\n    return dict(value) if isinstance(value, dict) else {}\n\n\n_OPERATION_OPTIONS = [\n    \"bookings.list_businesses\",\n    \"bookings.list_services\",\n    \"bookings.list_staff\",\n    \"bookings.create_appointment\",\n    \"bookings.cancel_appointment\",\n]\n\n\nclass MicrosoftBookingsOperation(Component):\n    display_name = \"Microsoft Bookings\"\n    name = \"MicrosoftBookingsOperation\"\n    icon = \"MicrosoftBookings\"\n    description = \"Run Microsoft Bookings operations through the Microsoft Connector Service.\"\n    documentation = \"docs/docs/Components/microsoft-connector-service.md\"\n    metadata = {\"keywords\": [\"microsoft\", \"bookings\", \"appointments\", \"calendar\"]}\n\n    inputs = [\n        DataInput(name=\"microsoft_connection\", display_name=\"Microsoft Connection\", advanced=True),\n        StrInput(name=\"connection_slot\", display_name=\"Connection Slot\", value=_DEFAULT_SLOT),\n        StrInput(name=\"connection_id\", display_name=\"Connection ID\", advanced=True),\n        StrInput(name=\"internal_user_id\", display_name=\"Internal User ID\", value=\"mock-user\", advanced=True),\n        DropdownInput(\n            name=\"operation\", display_name=\"Operation\", options=_OPERATION_OPTIONS, value=\"bookings.list_businesses\"\n        ),\n        DictInput(name=\"params\", display_name=\"Query Parameters\", value={}, advanced=True),\n        DictInput(name=\"body\", display_name=\"Body\", value={}),\n        DictInput(name=\"confirmation\", display_name=\"Confirmation\", value={}, advanced=True),\n        StrInput(name=\"business_id\", display_name=\"Business ID\", advanced=True, tool_mode=True),\n        StrInput(name=\"service_id\", display_name=\"Service ID\", advanced=True, tool_mode=True),\n        StrInput(name=\"appointment_id\", display_name=\"Appointment ID\", advanced=True, tool_mode=True),\n        DictInput(name=\"customer\", display_name=\"Customer\", value={}, advanced=True, tool_mode=True),\n        DictInput(name=\"staff_member_ids\", display_name=\"Staff Member IDs\", value={}, advanced=True, tool_mode=True),\n        StrInput(name=\"start\", display_name=\"Start\", advanced=True),\n        StrInput(name=\"end\", display_name=\"End\", advanced=True),\n        StrInput(name=\"reason\", display_name=\"Cancel Reason\", advanced=True),\n        StrInput(name=\"top\", display_name=\"Top\", advanced=True),\n        StrInput(name=\"confirmation_id\", display_name=\"Confirmation ID\", advanced=True),\n        StrInput(name=\"payload_hash\", display_name=\"Payload Hash\", advanced=True),\n        BoolInput(name=\"use_mock_connector\", display_name=\"Use Mock Connector\", value=True, advanced=True),\n        StrInput(\n            name=\"connector_base_url\",\n            display_name=\"Connector Base URL\",\n            value=\"http://localhost:7860/api/v1/microsoft\",\n            advanced=True,\n        ),\n    ]\n    outputs = [Output(display_name=\"JSON\", name=\"data\", method=\"run_operation\")]\n\n    async def run_operation(self) -> Data:\n        response = await self._build_client().raw_invoke(\n            operation=self.operation,\n            connection_id=self._connection_id(),\n            params=_as_dict(self.params),\n            body=self._payload(),\n            confirmation=_as_dict(self.confirmation) or None,\n            confirmation_id=self.confirmation_id or None,\n            payload_hash=self.payload_hash or None,\n        )\n        data = Data(data=response.model_dump(mode=\"json\"))\n        self.status = data\n        return data\n\n    def _payload(self) -> dict[str, Any]:\n        payload: dict[str, Any] = {\n            \"business_id\": self.business_id,\n            \"service_id\": self.service_id,\n            \"appointment_id\": self.appointment_id,\n            \"customer\": dict(self.customer or {}),\n            \"staff_member_ids\": list((self.staff_member_ids or {}).values()),\n            \"start\": self.start,\n            \"end\": self.end,\n            \"reason\": self.reason,\n            \"top\": self.top,\n        }\n        payload.update(_as_dict(self.body))\n        return {key: value for key, value in payload.items() if value not in (None, \"\", {}, [])}\n\n    def _connection(self) -> dict[str, Any]:\n        connection = _as_dict(getattr(self, \"microsoft_connection\", None))\n        legacy_connection_id = getattr(self, \"connection_id\", None)\n        if legacy_connection_id and \"connection_id\" not in connection:\n            connection[\"connection_id\"] = legacy_connection_id\n        return connection\n\n    def _connection_id(self) -> str:\n        return require_resolved_connection_id(\n            self._connection(),\n            getattr(self, \"connection_slot\", None) or _DEFAULT_SLOT,\n        )\n\n    def _build_client(self):\n        connection = self._connection()\n        base_url = \"mock://connector\" if self.use_mock_connector else self.connector_base_url\n        return build_connector_client(\n            connection=connection,\n            connection_slot=getattr(self, \"connection_slot\", None) or _DEFAULT_SLOT,\n            connector_base_url=base_url,\n            user_id=self.internal_user_id or \"mock-user\",\n        )\n\n\n__all__ = [\"MicrosoftBookingsOperation\"]\n"
+            },
+            "confirmation": {
+              "_input_type": "DictInput",
+              "advanced": true,
+              "display_name": "Confirmation",
+              "dynamic": false,
+              "info": "",
+              "list": false,
+              "list_add_label": "Add More",
+              "name": "confirmation",
+              "override_skip": false,
+              "placeholder": "",
+              "required": false,
+              "show": true,
+              "title_case": false,
+              "tool_mode": false,
+              "trace_as_input": true,
+              "track_in_telemetry": false,
+              "type": "dict",
+              "value": {}
             },
             "confirmation_id": {
               "_input_type": "StrInput",
@@ -88115,7 +88159,7 @@
               "name": "connection_id",
               "override_skip": false,
               "placeholder": "",
-              "required": true,
+              "required": false,
               "show": true,
               "title_case": false,
               "tool_mode": false,
@@ -88123,6 +88167,27 @@
               "track_in_telemetry": false,
               "type": "str",
               "value": ""
+            },
+            "connection_slot": {
+              "_input_type": "StrInput",
+              "advanced": false,
+              "display_name": "Connection Slot",
+              "dynamic": false,
+              "info": "",
+              "list": false,
+              "list_add_label": "Add More",
+              "load_from_db": false,
+              "name": "connection_slot",
+              "override_skip": false,
+              "placeholder": "",
+              "required": false,
+              "show": true,
+              "title_case": false,
+              "tool_mode": false,
+              "trace_as_metadata": true,
+              "track_in_telemetry": false,
+              "type": "str",
+              "value": "default"
             },
             "connector_base_url": {
               "_input_type": "StrInput",
@@ -88207,32 +88272,30 @@
               "type": "str",
               "value": "mock-user"
             },
-            "microsoft_connection_slot": {
-              "_input_type": "ConnectionInput",
-              "advanced": false,
+            "microsoft_connection": {
+              "_input_type": "JSONInput",
+              "advanced": true,
               "display_name": "Microsoft Connection",
               "dynamic": false,
-              "helper_text": "Connection slot/alias only; tokens stay in connector storage.",
               "info": "",
-              "name": "microsoft_connection_slot",
-              "options": [
-                {
-                  "icon": "Microsoft",
-                  "link": "",
-                  "name": "default"
-                }
+              "input_types": [
+                "Data",
+                "JSON"
               ],
+              "list": false,
+              "list_add_label": "Add More",
+              "name": "microsoft_connection",
               "override_skip": false,
               "placeholder": "",
               "required": false,
-              "search_category": [],
               "show": true,
               "title_case": false,
               "tool_mode": false,
+              "trace_as_input": true,
               "trace_as_metadata": true,
               "track_in_telemetry": false,
-              "type": "connect",
-              "value": "default"
+              "type": "other",
+              "value": ""
             },
             "operation": {
               "_input_type": "DropdownInput",
@@ -88263,6 +88326,26 @@
               "track_in_telemetry": true,
               "type": "str",
               "value": "bookings.list_businesses"
+            },
+            "params": {
+              "_input_type": "DictInput",
+              "advanced": true,
+              "display_name": "Query Parameters",
+              "dynamic": false,
+              "info": "",
+              "list": false,
+              "list_add_label": "Add More",
+              "name": "params",
+              "override_skip": false,
+              "placeholder": "",
+              "required": false,
+              "show": true,
+              "title_case": false,
+              "tool_mode": false,
+              "trace_as_input": true,
+              "track_in_telemetry": false,
+              "type": "dict",
+              "value": {}
             },
             "payload_hash": {
               "_input_type": "StrInput",
@@ -88424,10 +88507,14 @@
           "documentation": "docs/docs/Components/microsoft-connector-service.md",
           "edited": false,
           "field_order": [
-            "microsoft_connection_slot",
+            "microsoft_connection",
+            "connection_slot",
             "connection_id",
             "internal_user_id",
             "operation",
+            "params",
+            "body",
+            "confirmation",
             "table",
             "record_id",
             "values",
@@ -88447,7 +88534,7 @@
           "icon": "MicrosoftDataverse",
           "legacy": false,
           "metadata": {
-            "code_hash": "6f28598389d2",
+            "code_hash": "f52a5714ca97",
             "dependencies": {
               "dependencies": [
                 {
@@ -88507,6 +88594,26 @@
               "type": "str",
               "value": ""
             },
+            "body": {
+              "_input_type": "DictInput",
+              "advanced": false,
+              "display_name": "Body",
+              "dynamic": false,
+              "info": "",
+              "list": false,
+              "list_add_label": "Add More",
+              "name": "body",
+              "override_skip": false,
+              "placeholder": "",
+              "required": false,
+              "show": true,
+              "title_case": false,
+              "tool_mode": false,
+              "trace_as_input": true,
+              "track_in_telemetry": false,
+              "type": "dict",
+              "value": {}
+            },
             "bound_record_id": {
               "_input_type": "StrInput",
               "advanced": true,
@@ -88565,7 +88672,27 @@
               "show": true,
               "title_case": false,
               "type": "code",
-              "value": "\"\"\"Dataverse Microsoft Bundle components.\"\"\"\n\nfrom __future__ import annotations\n\nfrom typing import Any\n\nfrom lfx.components.microsoft._shared.component_connection import require_resolved_connection_id\nfrom lfx.components.microsoft.connector_client import build_connector_client\nfrom lfx.custom import Component\nfrom lfx.inputs.inputs import ConnectionInput\nfrom lfx.io import BoolInput, DictInput, DropdownInput, Output, StrInput\nfrom lfx.schema import Data\n\n_OPERATION_OPTIONS = [\n    \"dataverse.query_table\",\n    \"dataverse.get_record\",\n    \"dataverse.create_record\",\n    \"dataverse.update_record\",\n    \"dataverse.remove_record\",\n    \"dataverse.execute_action\",\n]\n\n\nclass DataverseOperation(Component):\n    display_name = \"Microsoft Dataverse\"\n    name = \"MicrosoftDataverseOperation\"\n    icon = \"MicrosoftDataverse\"\n    description = \"Run policy-routed Dataverse operations through the Microsoft Connector Service.\"\n    documentation = \"docs/docs/Components/microsoft-connector-service.md\"\n    metadata = {\"keywords\": [\"microsoft\", \"dataverse\", \"dynamics\", \"crm\"]}\n\n    inputs = [\n        ConnectionInput(\n            name=\"microsoft_connection_slot\",\n            display_name=\"Microsoft Connection\",\n            value=\"default\",\n            options=[{\"name\": \"default\", \"icon\": \"Microsoft\", \"link\": \"\"}],\n            helper_text=\"Connection slot/alias only; tokens and Dataverse environment URL stay in connector storage.\",\n        ),\n        StrInput(name=\"connection_id\", display_name=\"Connection ID\", required=True, advanced=True),\n        StrInput(name=\"internal_user_id\", display_name=\"Internal User ID\", value=\"mock-user\", advanced=True),\n        DropdownInput(\n            name=\"operation\", display_name=\"Operation\", options=_OPERATION_OPTIONS, value=\"dataverse.query_table\"\n        ),\n        StrInput(name=\"table\", display_name=\"Table\", required=True, tool_mode=True),\n        StrInput(name=\"record_id\", display_name=\"Record ID\", advanced=True, tool_mode=True),\n        DictInput(name=\"values\", display_name=\"Values\", value={}, advanced=True, tool_mode=True),\n        StrInput(name=\"select\", display_name=\"Select\", advanced=True),\n        StrInput(name=\"filter\", display_name=\"Filter\", advanced=True),\n        StrInput(name=\"top\", display_name=\"Top\", advanced=True),\n        StrInput(name=\"action_name\", display_name=\"Action Name\", advanced=True),\n        DictInput(name=\"parameters\", display_name=\"Action Parameters\", value={}, advanced=True),\n        StrInput(name=\"bound_table\", display_name=\"Bound Table\", advanced=True),\n        StrInput(name=\"bound_record_id\", display_name=\"Bound Record ID\", advanced=True),\n        StrInput(name=\"confirmation_id\", display_name=\"Confirmation ID\", advanced=True),\n        StrInput(name=\"payload_hash\", display_name=\"Payload Hash\", advanced=True),\n        BoolInput(name=\"use_mock_connector\", display_name=\"Use Mock Connector\", value=True, advanced=True),\n        StrInput(\n            name=\"connector_base_url\",\n            display_name=\"Connector Base URL\",\n            value=\"http://localhost:7860/api/v1/microsoft\",\n            advanced=True,\n        ),\n    ]\n    outputs = [Output(display_name=\"JSON\", name=\"data\", method=\"run_operation\")]\n\n    async def run_operation(self) -> Data:\n        client = self._build_client()\n        response = await client.raw_invoke(\n            operation=self.operation,\n            connection_id=self._connection_id(),\n            body=self._payload(),\n            confirmation_id=self.confirmation_id or None,\n            payload_hash=self.payload_hash or None,\n        )\n        data = Data(data=response.model_dump(mode=\"json\"))\n        self.status = data\n        return data\n\n    def _payload(self) -> dict[str, Any]:\n        payload: dict[str, Any] = {\n            \"table\": self.table,\n            \"record_id\": self.record_id,\n            \"values\": dict(self.values or {}),\n            \"select\": self.select,\n            \"filter\": self.filter,\n            \"top\": self.top,\n            \"action_name\": self.action_name,\n            \"parameters\": dict(self.parameters or {}),\n            \"bound_table\": self.bound_table,\n            \"bound_record_id\": self.bound_record_id,\n        }\n        return {key: value for key, value in payload.items() if value not in (None, \"\", {})}\n\n    def _connection_id(self) -> str:\n        return require_resolved_connection_id(\n            {\"connection_id\": self.connection_id},\n            self.microsoft_connection_slot,\n        )\n\n    def _build_client(self):\n        connection = {\"connection_id\": self._connection_id()}\n        base_url = \"mock://connector\" if self.use_mock_connector else self.connector_base_url\n        return build_connector_client(\n            connection=connection,\n            connection_slot=self.microsoft_connection_slot,\n            connector_base_url=base_url,\n            user_id=self.internal_user_id or \"mock-user\",\n        )\n\n\n__all__ = [\"DataverseOperation\"]\n"
+              "value": "\"\"\"Dataverse Microsoft Bundle components.\"\"\"\n\nfrom __future__ import annotations\n\nfrom typing import Any\n\nfrom lfx.components.microsoft._shared.component_connection import require_resolved_connection_id\nfrom lfx.components.microsoft.connector_client import build_connector_client\nfrom lfx.custom import Component\nfrom lfx.io import BoolInput, DataInput, DictInput, DropdownInput, Output, StrInput\nfrom lfx.schema import Data\n\n_DEFAULT_SLOT = \"default\"\n\n\ndef _as_dict(value: Any) -> dict[str, Any]:\n    if value is None:\n        return {}\n    if isinstance(value, Data):\n        return dict(value.data or {})\n    if hasattr(value, \"data\") and isinstance(value.data, dict):\n        return dict(value.data)\n    return dict(value) if isinstance(value, dict) else {}\n\n\n_OPERATION_OPTIONS = [\n    \"dataverse.query_table\",\n    \"dataverse.get_record\",\n    \"dataverse.create_record\",\n    \"dataverse.update_record\",\n    \"dataverse.remove_record\",\n    \"dataverse.execute_action\",\n]\n\n\nclass DataverseOperation(Component):\n    display_name = \"Microsoft Dataverse\"\n    name = \"MicrosoftDataverseOperation\"\n    icon = \"MicrosoftDataverse\"\n    description = \"Run policy-routed Dataverse operations through the Microsoft Connector Service.\"\n    documentation = \"docs/docs/Components/microsoft-connector-service.md\"\n    metadata = {\"keywords\": [\"microsoft\", \"dataverse\", \"dynamics\", \"crm\"]}\n\n    inputs = [\n        DataInput(name=\"microsoft_connection\", display_name=\"Microsoft Connection\", advanced=True),\n        StrInput(name=\"connection_slot\", display_name=\"Connection Slot\", value=_DEFAULT_SLOT),\n        StrInput(name=\"connection_id\", display_name=\"Connection ID\", advanced=True),\n        StrInput(name=\"internal_user_id\", display_name=\"Internal User ID\", value=\"mock-user\", advanced=True),\n        DropdownInput(\n            name=\"operation\", display_name=\"Operation\", options=_OPERATION_OPTIONS, value=\"dataverse.query_table\"\n        ),\n        DictInput(name=\"params\", display_name=\"Query Parameters\", value={}, advanced=True),\n        DictInput(name=\"body\", display_name=\"Body\", value={}),\n        DictInput(name=\"confirmation\", display_name=\"Confirmation\", value={}, advanced=True),\n        StrInput(name=\"table\", display_name=\"Table\", required=True, tool_mode=True),\n        StrInput(name=\"record_id\", display_name=\"Record ID\", advanced=True, tool_mode=True),\n        DictInput(name=\"values\", display_name=\"Values\", value={}, advanced=True, tool_mode=True),\n        StrInput(name=\"select\", display_name=\"Select\", advanced=True),\n        StrInput(name=\"filter\", display_name=\"Filter\", advanced=True),\n        StrInput(name=\"top\", display_name=\"Top\", advanced=True),\n        StrInput(name=\"action_name\", display_name=\"Action Name\", advanced=True),\n        DictInput(name=\"parameters\", display_name=\"Action Parameters\", value={}, advanced=True),\n        StrInput(name=\"bound_table\", display_name=\"Bound Table\", advanced=True),\n        StrInput(name=\"bound_record_id\", display_name=\"Bound Record ID\", advanced=True),\n        StrInput(name=\"confirmation_id\", display_name=\"Confirmation ID\", advanced=True),\n        StrInput(name=\"payload_hash\", display_name=\"Payload Hash\", advanced=True),\n        BoolInput(name=\"use_mock_connector\", display_name=\"Use Mock Connector\", value=True, advanced=True),\n        StrInput(\n            name=\"connector_base_url\",\n            display_name=\"Connector Base URL\",\n            value=\"http://localhost:7860/api/v1/microsoft\",\n            advanced=True,\n        ),\n    ]\n    outputs = [Output(display_name=\"JSON\", name=\"data\", method=\"run_operation\")]\n\n    async def run_operation(self) -> Data:\n        client = self._build_client()\n        response = await client.raw_invoke(\n            operation=self.operation,\n            connection_id=self._connection_id(),\n            params=_as_dict(self.params),\n            body=self._payload(),\n            confirmation=_as_dict(self.confirmation) or None,\n            confirmation_id=self.confirmation_id or None,\n            payload_hash=self.payload_hash or None,\n        )\n        data = Data(data=response.model_dump(mode=\"json\"))\n        self.status = data\n        return data\n\n    def _payload(self) -> dict[str, Any]:\n        payload: dict[str, Any] = {\n            \"table\": self.table,\n            \"record_id\": self.record_id,\n            \"values\": dict(self.values or {}),\n            \"select\": self.select,\n            \"filter\": self.filter,\n            \"top\": self.top,\n            \"action_name\": self.action_name,\n            \"parameters\": dict(self.parameters or {}),\n            \"bound_table\": self.bound_table,\n            \"bound_record_id\": self.bound_record_id,\n        }\n        payload.update(_as_dict(self.body))\n        return {key: value for key, value in payload.items() if value not in (None, \"\", {})}\n\n    def _connection(self) -> dict[str, Any]:\n        connection = _as_dict(getattr(self, \"microsoft_connection\", None))\n        legacy_connection_id = getattr(self, \"connection_id\", None)\n        if legacy_connection_id and \"connection_id\" not in connection:\n            connection[\"connection_id\"] = legacy_connection_id\n        return connection\n\n    def _connection_id(self) -> str:\n        return require_resolved_connection_id(\n            self._connection(),\n            getattr(self, \"connection_slot\", None) or _DEFAULT_SLOT,\n        )\n\n    def _build_client(self):\n        connection = self._connection()\n        base_url = \"mock://connector\" if self.use_mock_connector else self.connector_base_url\n        return build_connector_client(\n            connection=connection,\n            connection_slot=getattr(self, \"connection_slot\", None) or _DEFAULT_SLOT,\n            connector_base_url=base_url,\n            user_id=self.internal_user_id or \"mock-user\",\n        )\n\n\n__all__ = [\"DataverseOperation\"]\n"
+            },
+            "confirmation": {
+              "_input_type": "DictInput",
+              "advanced": true,
+              "display_name": "Confirmation",
+              "dynamic": false,
+              "info": "",
+              "list": false,
+              "list_add_label": "Add More",
+              "name": "confirmation",
+              "override_skip": false,
+              "placeholder": "",
+              "required": false,
+              "show": true,
+              "title_case": false,
+              "tool_mode": false,
+              "trace_as_input": true,
+              "track_in_telemetry": false,
+              "type": "dict",
+              "value": {}
             },
             "confirmation_id": {
               "_input_type": "StrInput",
@@ -88600,7 +88727,7 @@
               "name": "connection_id",
               "override_skip": false,
               "placeholder": "",
-              "required": true,
+              "required": false,
               "show": true,
               "title_case": false,
               "tool_mode": false,
@@ -88608,6 +88735,27 @@
               "track_in_telemetry": false,
               "type": "str",
               "value": ""
+            },
+            "connection_slot": {
+              "_input_type": "StrInput",
+              "advanced": false,
+              "display_name": "Connection Slot",
+              "dynamic": false,
+              "info": "",
+              "list": false,
+              "list_add_label": "Add More",
+              "load_from_db": false,
+              "name": "connection_slot",
+              "override_skip": false,
+              "placeholder": "",
+              "required": false,
+              "show": true,
+              "title_case": false,
+              "tool_mode": false,
+              "trace_as_metadata": true,
+              "track_in_telemetry": false,
+              "type": "str",
+              "value": "default"
             },
             "connector_base_url": {
               "_input_type": "StrInput",
@@ -88672,32 +88820,30 @@
               "type": "str",
               "value": "mock-user"
             },
-            "microsoft_connection_slot": {
-              "_input_type": "ConnectionInput",
-              "advanced": false,
+            "microsoft_connection": {
+              "_input_type": "JSONInput",
+              "advanced": true,
               "display_name": "Microsoft Connection",
               "dynamic": false,
-              "helper_text": "Connection slot/alias only; tokens and Dataverse environment URL stay in connector storage.",
               "info": "",
-              "name": "microsoft_connection_slot",
-              "options": [
-                {
-                  "icon": "Microsoft",
-                  "link": "",
-                  "name": "default"
-                }
+              "input_types": [
+                "Data",
+                "JSON"
               ],
+              "list": false,
+              "list_add_label": "Add More",
+              "name": "microsoft_connection",
               "override_skip": false,
               "placeholder": "",
               "required": false,
-              "search_category": [],
               "show": true,
               "title_case": false,
               "tool_mode": false,
+              "trace_as_input": true,
               "trace_as_metadata": true,
               "track_in_telemetry": false,
-              "type": "connect",
-              "value": "default"
+              "type": "other",
+              "value": ""
             },
             "operation": {
               "_input_type": "DropdownInput",
@@ -88739,6 +88885,26 @@
               "list": false,
               "list_add_label": "Add More",
               "name": "parameters",
+              "override_skip": false,
+              "placeholder": "",
+              "required": false,
+              "show": true,
+              "title_case": false,
+              "tool_mode": false,
+              "trace_as_input": true,
+              "track_in_telemetry": false,
+              "type": "dict",
+              "value": {}
+            },
+            "params": {
+              "_input_type": "DictInput",
+              "advanced": true,
+              "display_name": "Query Parameters",
+              "dynamic": false,
+              "info": "",
+              "list": false,
+              "list_add_label": "Add More",
+              "name": "params",
               "override_skip": false,
               "placeholder": "",
               "required": false,
@@ -88910,10 +89076,14 @@
           "documentation": "docs/docs/Components/microsoft-connector-service.md",
           "edited": false,
           "field_order": [
-            "microsoft_connection_slot",
+            "microsoft_connection",
+            "connection_slot",
             "connection_id",
             "internal_user_id",
             "operation",
+            "params",
+            "body",
+            "confirmation",
             "account_id",
             "subject",
             "first_name",
@@ -88939,7 +89109,7 @@
           "icon": "MicrosoftDynamics",
           "legacy": false,
           "metadata": {
-            "code_hash": "a5023069bee6",
+            "code_hash": "c7db7aa07acd",
             "dependencies": {
               "dependencies": [
                 {
@@ -89027,6 +89197,26 @@
               "type": "str",
               "value": "task"
             },
+            "body": {
+              "_input_type": "DictInput",
+              "advanced": false,
+              "display_name": "Body",
+              "dynamic": false,
+              "info": "",
+              "list": false,
+              "list_add_label": "Add More",
+              "name": "body",
+              "override_skip": false,
+              "placeholder": "",
+              "required": false,
+              "show": true,
+              "title_case": false,
+              "tool_mode": false,
+              "trace_as_input": true,
+              "track_in_telemetry": false,
+              "type": "dict",
+              "value": {}
+            },
             "changes": {
               "_input_type": "DictInput",
               "advanced": true,
@@ -89063,7 +89253,7 @@
               "show": true,
               "title_case": false,
               "type": "code",
-              "value": "\"\"\"Dynamics 365 Microsoft Bundle components.\"\"\"\n\nfrom __future__ import annotations\n\nfrom typing import Any\n\nfrom lfx.components.microsoft._shared.component_connection import require_resolved_connection_id\nfrom lfx.components.microsoft.connector_client import build_connector_client\nfrom lfx.custom import Component\nfrom lfx.inputs.inputs import ConnectionInput\nfrom lfx.io import BoolInput, DictInput, DropdownInput, Output, StrInput\nfrom lfx.schema import Data\n\n_OPERATION_OPTIONS = [\n    \"dynamics.get_account_summary\",\n    \"dynamics.create_lead\",\n    \"dynamics.update_opportunity\",\n    \"dynamics.create_case\",\n    \"dynamics.add_activity\",\n]\n\n\nclass Dynamics365Operation(Component):\n    display_name = \"Microsoft Dynamics 365\"\n    name = \"MicrosoftDynamics365Operation\"\n    icon = \"MicrosoftDynamics\"\n    description = \"Run business-semantic Dynamics 365 operations through Dataverse connector mappings.\"\n    documentation = \"docs/docs/Components/microsoft-connector-service.md\"\n    metadata = {\"keywords\": [\"microsoft\", \"dynamics\", \"dataverse\", \"crm\"]}\n\n    inputs = [\n        ConnectionInput(\n            name=\"microsoft_connection_slot\",\n            display_name=\"Microsoft Connection\",\n            value=\"default\",\n            options=[{\"name\": \"default\", \"icon\": \"Microsoft\", \"link\": \"\"}],\n            helper_text=\"Connection slot/alias only; tokens and environment routing stay in connector storage.\",\n        ),\n        StrInput(name=\"connection_id\", display_name=\"Connection ID\", required=True, advanced=True),\n        StrInput(name=\"internal_user_id\", display_name=\"Internal User ID\", value=\"mock-user\", advanced=True),\n        DropdownInput(\n            name=\"operation\", display_name=\"Operation\", options=_OPERATION_OPTIONS, value=\"dynamics.get_account_summary\"\n        ),\n        StrInput(name=\"account_id\", display_name=\"Account ID\", advanced=True, tool_mode=True),\n        StrInput(name=\"subject\", display_name=\"Subject\", advanced=True, tool_mode=True),\n        StrInput(name=\"first_name\", display_name=\"First Name\", advanced=True),\n        StrInput(name=\"last_name\", display_name=\"Last Name\", advanced=True),\n        StrInput(name=\"company\", display_name=\"Company\", advanced=True),\n        StrInput(name=\"email\", display_name=\"Email\", advanced=True),\n        StrInput(name=\"opportunity_id\", display_name=\"Opportunity ID\", advanced=True, tool_mode=True),\n        DictInput(name=\"changes\", display_name=\"Changes\", value={}, advanced=True, tool_mode=True),\n        StrInput(name=\"customer_id\", display_name=\"Customer ID\", advanced=True),\n        StrInput(name=\"title\", display_name=\"Case Title\", advanced=True),\n        StrInput(name=\"description_text\", display_name=\"Description\", advanced=True),\n        StrInput(name=\"priority\", display_name=\"Priority\", advanced=True),\n        StrInput(name=\"regarding_id\", display_name=\"Regarding ID\", advanced=True),\n        DropdownInput(\n            name=\"activity_type\",\n            display_name=\"Activity Type\",\n            options=[\"task\", \"phonecall\", \"appointment\"],\n            value=\"task\",\n            advanced=True,\n        ),\n        BoolInput(name=\"include_opportunities\", display_name=\"Include Opportunities\", value=True, advanced=True),\n        BoolInput(name=\"include_cases\", display_name=\"Include Cases\", value=True, advanced=True),\n        StrInput(name=\"confirmation_id\", display_name=\"Confirmation ID\", advanced=True),\n        StrInput(name=\"payload_hash\", display_name=\"Payload Hash\", advanced=True),\n        BoolInput(name=\"use_mock_connector\", display_name=\"Use Mock Connector\", value=True, advanced=True),\n        StrInput(\n            name=\"connector_base_url\",\n            display_name=\"Connector Base URL\",\n            value=\"http://localhost:7860/api/v1/microsoft\",\n            advanced=True,\n        ),\n    ]\n    outputs = [Output(display_name=\"JSON\", name=\"data\", method=\"run_operation\")]\n\n    async def run_operation(self) -> Data:\n        client = self._build_client()\n        response = await client.raw_invoke(\n            operation=self.operation,\n            connection_id=self._connection_id(),\n            body=self._payload(),\n            confirmation_id=self.confirmation_id or None,\n            payload_hash=self.payload_hash or None,\n        )\n        data = Data(data=response.model_dump(mode=\"json\"))\n        self.status = data\n        return data\n\n    def _payload(self) -> dict[str, Any]:\n        payload: dict[str, Any] = {\n            \"account_id\": self.account_id,\n            \"include_opportunities\": self.include_opportunities,\n            \"include_cases\": self.include_cases,\n            \"subject\": self.subject,\n            \"first_name\": self.first_name,\n            \"last_name\": self.last_name,\n            \"company\": self.company,\n            \"email\": self.email,\n            \"opportunity_id\": self.opportunity_id,\n            \"changes\": dict(self.changes or {}),\n            \"customer_id\": self.customer_id,\n            \"title\": self.title,\n            \"description\": self.description_text,\n            \"priority\": self.priority,\n            \"regarding_id\": self.regarding_id,\n            \"activity_type\": self.activity_type,\n        }\n        return {key: value for key, value in payload.items() if value not in (None, \"\", {})}\n\n    def _connection_id(self) -> str:\n        return require_resolved_connection_id(\n            {\"connection_id\": self.connection_id},\n            self.microsoft_connection_slot,\n        )\n\n    def _build_client(self):\n        connection = {\"connection_id\": self._connection_id()}\n        base_url = \"mock://connector\" if self.use_mock_connector else self.connector_base_url\n        return build_connector_client(\n            connection=connection,\n            connection_slot=self.microsoft_connection_slot,\n            connector_base_url=base_url,\n            user_id=self.internal_user_id or \"mock-user\",\n        )\n\n\n__all__ = [\"Dynamics365Operation\"]\n"
+              "value": "\"\"\"Dynamics 365 Microsoft Bundle components.\"\"\"\n\nfrom __future__ import annotations\n\nfrom typing import Any\n\nfrom lfx.components.microsoft._shared.component_connection import require_resolved_connection_id\nfrom lfx.components.microsoft.connector_client import build_connector_client\nfrom lfx.custom import Component\nfrom lfx.io import BoolInput, DataInput, DictInput, DropdownInput, Output, StrInput\nfrom lfx.schema import Data\n\n_DEFAULT_SLOT = \"default\"\n\n\ndef _as_dict(value: Any) -> dict[str, Any]:\n    if value is None:\n        return {}\n    if isinstance(value, Data):\n        return dict(value.data or {})\n    if hasattr(value, \"data\") and isinstance(value.data, dict):\n        return dict(value.data)\n    return dict(value) if isinstance(value, dict) else {}\n\n\n_OPERATION_OPTIONS = [\n    \"dynamics.get_account_summary\",\n    \"dynamics.create_lead\",\n    \"dynamics.update_opportunity\",\n    \"dynamics.create_case\",\n    \"dynamics.add_activity\",\n]\n\n\nclass Dynamics365Operation(Component):\n    display_name = \"Microsoft Dynamics 365\"\n    name = \"MicrosoftDynamics365Operation\"\n    icon = \"MicrosoftDynamics\"\n    description = \"Run business-semantic Dynamics 365 operations through Dataverse connector mappings.\"\n    documentation = \"docs/docs/Components/microsoft-connector-service.md\"\n    metadata = {\"keywords\": [\"microsoft\", \"dynamics\", \"dataverse\", \"crm\"]}\n\n    inputs = [\n        DataInput(name=\"microsoft_connection\", display_name=\"Microsoft Connection\", advanced=True),\n        StrInput(name=\"connection_slot\", display_name=\"Connection Slot\", value=_DEFAULT_SLOT),\n        StrInput(name=\"connection_id\", display_name=\"Connection ID\", advanced=True),\n        StrInput(name=\"internal_user_id\", display_name=\"Internal User ID\", value=\"mock-user\", advanced=True),\n        DropdownInput(\n            name=\"operation\", display_name=\"Operation\", options=_OPERATION_OPTIONS, value=\"dynamics.get_account_summary\"\n        ),\n        DictInput(name=\"params\", display_name=\"Query Parameters\", value={}, advanced=True),\n        DictInput(name=\"body\", display_name=\"Body\", value={}),\n        DictInput(name=\"confirmation\", display_name=\"Confirmation\", value={}, advanced=True),\n        StrInput(name=\"account_id\", display_name=\"Account ID\", advanced=True, tool_mode=True),\n        StrInput(name=\"subject\", display_name=\"Subject\", advanced=True, tool_mode=True),\n        StrInput(name=\"first_name\", display_name=\"First Name\", advanced=True),\n        StrInput(name=\"last_name\", display_name=\"Last Name\", advanced=True),\n        StrInput(name=\"company\", display_name=\"Company\", advanced=True),\n        StrInput(name=\"email\", display_name=\"Email\", advanced=True),\n        StrInput(name=\"opportunity_id\", display_name=\"Opportunity ID\", advanced=True, tool_mode=True),\n        DictInput(name=\"changes\", display_name=\"Changes\", value={}, advanced=True, tool_mode=True),\n        StrInput(name=\"customer_id\", display_name=\"Customer ID\", advanced=True),\n        StrInput(name=\"title\", display_name=\"Case Title\", advanced=True),\n        StrInput(name=\"description_text\", display_name=\"Description\", advanced=True),\n        StrInput(name=\"priority\", display_name=\"Priority\", advanced=True),\n        StrInput(name=\"regarding_id\", display_name=\"Regarding ID\", advanced=True),\n        DropdownInput(\n            name=\"activity_type\",\n            display_name=\"Activity Type\",\n            options=[\"task\", \"phonecall\", \"appointment\"],\n            value=\"task\",\n            advanced=True,\n        ),\n        BoolInput(name=\"include_opportunities\", display_name=\"Include Opportunities\", value=True, advanced=True),\n        BoolInput(name=\"include_cases\", display_name=\"Include Cases\", value=True, advanced=True),\n        StrInput(name=\"confirmation_id\", display_name=\"Confirmation ID\", advanced=True),\n        StrInput(name=\"payload_hash\", display_name=\"Payload Hash\", advanced=True),\n        BoolInput(name=\"use_mock_connector\", display_name=\"Use Mock Connector\", value=True, advanced=True),\n        StrInput(\n            name=\"connector_base_url\",\n            display_name=\"Connector Base URL\",\n            value=\"http://localhost:7860/api/v1/microsoft\",\n            advanced=True,\n        ),\n    ]\n    outputs = [Output(display_name=\"JSON\", name=\"data\", method=\"run_operation\")]\n\n    async def run_operation(self) -> Data:\n        client = self._build_client()\n        response = await client.raw_invoke(\n            operation=self.operation,\n            connection_id=self._connection_id(),\n            params=_as_dict(self.params),\n            body=self._payload(),\n            confirmation=_as_dict(self.confirmation) or None,\n            confirmation_id=self.confirmation_id or None,\n            payload_hash=self.payload_hash or None,\n        )\n        data = Data(data=response.model_dump(mode=\"json\"))\n        self.status = data\n        return data\n\n    def _payload(self) -> dict[str, Any]:\n        payload: dict[str, Any] = {\n            \"account_id\": self.account_id,\n            \"include_opportunities\": self.include_opportunities,\n            \"include_cases\": self.include_cases,\n            \"subject\": self.subject,\n            \"first_name\": self.first_name,\n            \"last_name\": self.last_name,\n            \"company\": self.company,\n            \"email\": self.email,\n            \"opportunity_id\": self.opportunity_id,\n            \"changes\": dict(self.changes or {}),\n            \"customer_id\": self.customer_id,\n            \"title\": self.title,\n            \"description\": self.description_text,\n            \"priority\": self.priority,\n            \"regarding_id\": self.regarding_id,\n            \"activity_type\": self.activity_type,\n        }\n        payload.update(_as_dict(self.body))\n        return {key: value for key, value in payload.items() if value not in (None, \"\", {})}\n\n    def _connection(self) -> dict[str, Any]:\n        connection = _as_dict(getattr(self, \"microsoft_connection\", None))\n        legacy_connection_id = getattr(self, \"connection_id\", None)\n        if legacy_connection_id and \"connection_id\" not in connection:\n            connection[\"connection_id\"] = legacy_connection_id\n        return connection\n\n    def _connection_id(self) -> str:\n        return require_resolved_connection_id(\n            self._connection(),\n            getattr(self, \"connection_slot\", None) or _DEFAULT_SLOT,\n        )\n\n    def _build_client(self):\n        connection = self._connection()\n        base_url = \"mock://connector\" if self.use_mock_connector else self.connector_base_url\n        return build_connector_client(\n            connection=connection,\n            connection_slot=getattr(self, \"connection_slot\", None) or _DEFAULT_SLOT,\n            connector_base_url=base_url,\n            user_id=self.internal_user_id or \"mock-user\",\n        )\n\n\n__all__ = [\"Dynamics365Operation\"]\n"
             },
             "company": {
               "_input_type": "StrInput",
@@ -89085,6 +89275,26 @@
               "track_in_telemetry": false,
               "type": "str",
               "value": ""
+            },
+            "confirmation": {
+              "_input_type": "DictInput",
+              "advanced": true,
+              "display_name": "Confirmation",
+              "dynamic": false,
+              "info": "",
+              "list": false,
+              "list_add_label": "Add More",
+              "name": "confirmation",
+              "override_skip": false,
+              "placeholder": "",
+              "required": false,
+              "show": true,
+              "title_case": false,
+              "tool_mode": false,
+              "trace_as_input": true,
+              "track_in_telemetry": false,
+              "type": "dict",
+              "value": {}
             },
             "confirmation_id": {
               "_input_type": "StrInput",
@@ -89119,7 +89329,7 @@
               "name": "connection_id",
               "override_skip": false,
               "placeholder": "",
-              "required": true,
+              "required": false,
               "show": true,
               "title_case": false,
               "tool_mode": false,
@@ -89127,6 +89337,27 @@
               "track_in_telemetry": false,
               "type": "str",
               "value": ""
+            },
+            "connection_slot": {
+              "_input_type": "StrInput",
+              "advanced": false,
+              "display_name": "Connection Slot",
+              "dynamic": false,
+              "info": "",
+              "list": false,
+              "list_add_label": "Add More",
+              "load_from_db": false,
+              "name": "connection_slot",
+              "override_skip": false,
+              "placeholder": "",
+              "required": false,
+              "show": true,
+              "title_case": false,
+              "tool_mode": false,
+              "trace_as_metadata": true,
+              "track_in_telemetry": false,
+              "type": "str",
+              "value": "default"
             },
             "connector_base_url": {
               "_input_type": "StrInput",
@@ -89315,32 +89546,30 @@
               "type": "str",
               "value": ""
             },
-            "microsoft_connection_slot": {
-              "_input_type": "ConnectionInput",
-              "advanced": false,
+            "microsoft_connection": {
+              "_input_type": "JSONInput",
+              "advanced": true,
               "display_name": "Microsoft Connection",
               "dynamic": false,
-              "helper_text": "Connection slot/alias only; tokens and environment routing stay in connector storage.",
               "info": "",
-              "name": "microsoft_connection_slot",
-              "options": [
-                {
-                  "icon": "Microsoft",
-                  "link": "",
-                  "name": "default"
-                }
+              "input_types": [
+                "Data",
+                "JSON"
               ],
+              "list": false,
+              "list_add_label": "Add More",
+              "name": "microsoft_connection",
               "override_skip": false,
               "placeholder": "",
               "required": false,
-              "search_category": [],
               "show": true,
               "title_case": false,
               "tool_mode": false,
+              "trace_as_input": true,
               "trace_as_metadata": true,
               "track_in_telemetry": false,
-              "type": "connect",
-              "value": "default"
+              "type": "other",
+              "value": ""
             },
             "operation": {
               "_input_type": "DropdownInput",
@@ -89392,6 +89621,26 @@
               "track_in_telemetry": false,
               "type": "str",
               "value": ""
+            },
+            "params": {
+              "_input_type": "DictInput",
+              "advanced": true,
+              "display_name": "Query Parameters",
+              "dynamic": false,
+              "info": "",
+              "list": false,
+              "list_add_label": "Add More",
+              "name": "params",
+              "override_skip": false,
+              "placeholder": "",
+              "required": false,
+              "show": true,
+              "title_case": false,
+              "tool_mode": false,
+              "trace_as_input": true,
+              "track_in_telemetry": false,
+              "type": "dict",
+              "value": {}
             },
             "payload_hash": {
               "_input_type": "StrInput",
@@ -89748,10 +89997,14 @@
           "documentation": "docs/docs/Components/microsoft-connector-service.md",
           "edited": false,
           "field_order": [
-            "microsoft_connection_slot",
+            "microsoft_connection",
+            "connection_slot",
             "connection_id",
             "internal_user_id",
             "operation",
+            "params",
+            "body",
+            "confirmation",
             "workspace_id",
             "item_id",
             "pipeline_id",
@@ -89769,7 +90022,7 @@
           "icon": "MicrosoftFabric",
           "legacy": false,
           "metadata": {
-            "code_hash": "8dded17473dc",
+            "code_hash": "cf91df446246",
             "dependencies": {
               "dependencies": [
                 {
@@ -89808,6 +90061,26 @@
           "pinned": false,
           "template": {
             "_type": "Component",
+            "body": {
+              "_input_type": "DictInput",
+              "advanced": false,
+              "display_name": "Body",
+              "dynamic": false,
+              "info": "",
+              "list": false,
+              "list_add_label": "Add More",
+              "name": "body",
+              "override_skip": false,
+              "placeholder": "",
+              "required": false,
+              "show": true,
+              "title_case": false,
+              "tool_mode": false,
+              "trace_as_input": true,
+              "track_in_telemetry": false,
+              "type": "dict",
+              "value": {}
+            },
             "code": {
               "advanced": true,
               "dynamic": true,
@@ -89824,7 +90097,27 @@
               "show": true,
               "title_case": false,
               "type": "code",
-              "value": "\"\"\"Microsoft Fabric Bundle components.\"\"\"\n\nfrom __future__ import annotations\n\nfrom typing import Any\n\nfrom lfx.components.microsoft._shared.component_connection import require_resolved_connection_id\nfrom lfx.components.microsoft.connector_client import build_connector_client\nfrom lfx.custom import Component\nfrom lfx.inputs.inputs import ConnectionInput\nfrom lfx.io import BoolInput, DictInput, DropdownInput, Output, StrInput\nfrom lfx.schema import Data\n\n_OPERATION_OPTIONS = [\n    \"fabric.list_workspaces\",\n    \"fabric.list_items\",\n    \"fabric.get_item_definition\",\n    \"fabric.run_pipeline\",\n    \"fabric.get_operation_status\",\n    \"fabric.query_warehouse\",\n]\n\n\nclass MicrosoftFabricOperation(Component):\n    display_name = \"Microsoft Fabric\"\n    name = \"MicrosoftFabricOperation\"\n    icon = \"MicrosoftFabric\"\n    description = \"Run Microsoft Fabric operations through the Microsoft Connector Service.\"\n    documentation = \"docs/docs/Components/microsoft-connector-service.md\"\n    metadata = {\"keywords\": [\"microsoft\", \"fabric\", \"pipeline\", \"warehouse\"]}\n\n    inputs = [\n        ConnectionInput(\n            name=\"microsoft_connection_slot\",\n            display_name=\"Microsoft Connection\",\n            value=\"default\",\n            options=[{\"name\": \"default\", \"icon\": \"Microsoft\", \"link\": \"\"}],\n            helper_text=\"Connection slot/alias only; tokens stay in connector storage.\",\n        ),\n        StrInput(name=\"connection_id\", display_name=\"Connection ID\", required=True, advanced=True),\n        StrInput(name=\"internal_user_id\", display_name=\"Internal User ID\", value=\"mock-user\", advanced=True),\n        DropdownInput(\n            name=\"operation\", display_name=\"Operation\", options=_OPERATION_OPTIONS, value=\"fabric.list_workspaces\"\n        ),\n        StrInput(name=\"workspace_id\", display_name=\"Workspace ID\", advanced=True, tool_mode=True),\n        StrInput(name=\"item_id\", display_name=\"Item ID\", advanced=True, tool_mode=True),\n        StrInput(name=\"pipeline_id\", display_name=\"Pipeline ID\", advanced=True, tool_mode=True),\n        StrInput(name=\"operation_id\", display_name=\"Operation ID\", advanced=True, tool_mode=True),\n        StrInput(name=\"warehouse_id\", display_name=\"Warehouse ID\", advanced=True, tool_mode=True),\n        StrInput(name=\"query\", display_name=\"SQL Query\", advanced=True, tool_mode=True),\n        StrInput(name=\"type\", display_name=\"Item Type\", advanced=True),\n        DictInput(name=\"parameters\", display_name=\"Pipeline Parameters\", value={}, advanced=True, tool_mode=True),\n        StrInput(name=\"confirmation_id\", display_name=\"Confirmation ID\", advanced=True),\n        StrInput(name=\"payload_hash\", display_name=\"Payload Hash\", advanced=True),\n        BoolInput(name=\"use_mock_connector\", display_name=\"Use Mock Connector\", value=True, advanced=True),\n        StrInput(\n            name=\"connector_base_url\",\n            display_name=\"Connector Base URL\",\n            value=\"http://localhost:7860/api/v1/microsoft\",\n            advanced=True,\n        ),\n    ]\n    outputs = [Output(display_name=\"JSON\", name=\"data\", method=\"run_operation\")]\n\n    async def run_operation(self) -> Data:\n        response = await self._build_client().raw_invoke(\n            operation=self.operation,\n            connection_id=self._connection_id(),\n            body=self._payload(),\n            confirmation_id=self.confirmation_id or None,\n            payload_hash=self.payload_hash or None,\n        )\n        data = Data(data=response.model_dump(mode=\"json\"))\n        self.status = data\n        return data\n\n    def _payload(self) -> dict[str, Any]:\n        payload = {\n            \"workspace_id\": self.workspace_id,\n            \"item_id\": self.item_id,\n            \"pipeline_id\": self.pipeline_id,\n            \"operation_id\": self.operation_id,\n            \"warehouse_id\": self.warehouse_id,\n            \"query\": self.query,\n            \"type\": self.type,\n            \"parameters\": dict(self.parameters or {}),\n        }\n        return {key: value for key, value in payload.items() if value not in (None, \"\", {})}\n\n    def _connection_id(self) -> str:\n        return require_resolved_connection_id(\n            {\"connection_id\": self.connection_id},\n            self.microsoft_connection_slot,\n        )\n\n    def _build_client(self):\n        connection = {\"connection_id\": self._connection_id()}\n        base_url = \"mock://connector\" if self.use_mock_connector else self.connector_base_url\n        return build_connector_client(\n            connection=connection,\n            connection_slot=self.microsoft_connection_slot,\n            connector_base_url=base_url,\n            user_id=self.internal_user_id or \"mock-user\",\n        )\n\n\n__all__ = [\"MicrosoftFabricOperation\"]\n"
+              "value": "\"\"\"Microsoft Fabric Bundle components.\"\"\"\n\nfrom __future__ import annotations\n\nfrom typing import Any\n\nfrom lfx.components.microsoft._shared.component_connection import require_resolved_connection_id\nfrom lfx.components.microsoft.connector_client import build_connector_client\nfrom lfx.custom import Component\nfrom lfx.io import BoolInput, DataInput, DictInput, DropdownInput, Output, StrInput\nfrom lfx.schema import Data\n\n_DEFAULT_SLOT = \"default\"\n\n\ndef _as_dict(value: Any) -> dict[str, Any]:\n    if value is None:\n        return {}\n    if isinstance(value, Data):\n        return dict(value.data or {})\n    if hasattr(value, \"data\") and isinstance(value.data, dict):\n        return dict(value.data)\n    return dict(value) if isinstance(value, dict) else {}\n\n\n_OPERATION_OPTIONS = [\n    \"fabric.list_workspaces\",\n    \"fabric.list_items\",\n    \"fabric.get_item_definition\",\n    \"fabric.run_pipeline\",\n    \"fabric.get_operation_status\",\n    \"fabric.query_warehouse\",\n]\n\n\nclass MicrosoftFabricOperation(Component):\n    display_name = \"Microsoft Fabric\"\n    name = \"MicrosoftFabricOperation\"\n    icon = \"MicrosoftFabric\"\n    description = \"Run Microsoft Fabric operations through the Microsoft Connector Service.\"\n    documentation = \"docs/docs/Components/microsoft-connector-service.md\"\n    metadata = {\"keywords\": [\"microsoft\", \"fabric\", \"pipeline\", \"warehouse\"]}\n\n    inputs = [\n        DataInput(name=\"microsoft_connection\", display_name=\"Microsoft Connection\", advanced=True),\n        StrInput(name=\"connection_slot\", display_name=\"Connection Slot\", value=_DEFAULT_SLOT),\n        StrInput(name=\"connection_id\", display_name=\"Connection ID\", advanced=True),\n        StrInput(name=\"internal_user_id\", display_name=\"Internal User ID\", value=\"mock-user\", advanced=True),\n        DropdownInput(\n            name=\"operation\", display_name=\"Operation\", options=_OPERATION_OPTIONS, value=\"fabric.list_workspaces\"\n        ),\n        DictInput(name=\"params\", display_name=\"Query Parameters\", value={}, advanced=True),\n        DictInput(name=\"body\", display_name=\"Body\", value={}),\n        DictInput(name=\"confirmation\", display_name=\"Confirmation\", value={}, advanced=True),\n        StrInput(name=\"workspace_id\", display_name=\"Workspace ID\", advanced=True, tool_mode=True),\n        StrInput(name=\"item_id\", display_name=\"Item ID\", advanced=True, tool_mode=True),\n        StrInput(name=\"pipeline_id\", display_name=\"Pipeline ID\", advanced=True, tool_mode=True),\n        StrInput(name=\"operation_id\", display_name=\"Operation ID\", advanced=True, tool_mode=True),\n        StrInput(name=\"warehouse_id\", display_name=\"Warehouse ID\", advanced=True, tool_mode=True),\n        StrInput(name=\"query\", display_name=\"SQL Query\", advanced=True, tool_mode=True),\n        StrInput(name=\"type\", display_name=\"Item Type\", advanced=True),\n        DictInput(name=\"parameters\", display_name=\"Pipeline Parameters\", value={}, advanced=True, tool_mode=True),\n        StrInput(name=\"confirmation_id\", display_name=\"Confirmation ID\", advanced=True),\n        StrInput(name=\"payload_hash\", display_name=\"Payload Hash\", advanced=True),\n        BoolInput(name=\"use_mock_connector\", display_name=\"Use Mock Connector\", value=True, advanced=True),\n        StrInput(\n            name=\"connector_base_url\",\n            display_name=\"Connector Base URL\",\n            value=\"http://localhost:7860/api/v1/microsoft\",\n            advanced=True,\n        ),\n    ]\n    outputs = [Output(display_name=\"JSON\", name=\"data\", method=\"run_operation\")]\n\n    async def run_operation(self) -> Data:\n        response = await self._build_client().raw_invoke(\n            operation=self.operation,\n            connection_id=self._connection_id(),\n            params=_as_dict(self.params),\n            body=self._payload(),\n            confirmation=_as_dict(self.confirmation) or None,\n            confirmation_id=self.confirmation_id or None,\n            payload_hash=self.payload_hash or None,\n        )\n        data = Data(data=response.model_dump(mode=\"json\"))\n        self.status = data\n        return data\n\n    def _payload(self) -> dict[str, Any]:\n        payload = {\n            \"workspace_id\": self.workspace_id,\n            \"item_id\": self.item_id,\n            \"pipeline_id\": self.pipeline_id,\n            \"operation_id\": self.operation_id,\n            \"warehouse_id\": self.warehouse_id,\n            \"query\": self.query,\n            \"type\": self.type,\n            \"parameters\": dict(self.parameters or {}),\n        }\n        payload.update(_as_dict(self.body))\n        return {key: value for key, value in payload.items() if value not in (None, \"\", {})}\n\n    def _connection(self) -> dict[str, Any]:\n        connection = _as_dict(getattr(self, \"microsoft_connection\", None))\n        legacy_connection_id = getattr(self, \"connection_id\", None)\n        if legacy_connection_id and \"connection_id\" not in connection:\n            connection[\"connection_id\"] = legacy_connection_id\n        return connection\n\n    def _connection_id(self) -> str:\n        return require_resolved_connection_id(\n            self._connection(),\n            getattr(self, \"connection_slot\", None) or _DEFAULT_SLOT,\n        )\n\n    def _build_client(self):\n        connection = self._connection()\n        base_url = \"mock://connector\" if self.use_mock_connector else self.connector_base_url\n        return build_connector_client(\n            connection=connection,\n            connection_slot=getattr(self, \"connection_slot\", None) or _DEFAULT_SLOT,\n            connector_base_url=base_url,\n            user_id=self.internal_user_id or \"mock-user\",\n        )\n\n\n__all__ = [\"MicrosoftFabricOperation\"]\n"
+            },
+            "confirmation": {
+              "_input_type": "DictInput",
+              "advanced": true,
+              "display_name": "Confirmation",
+              "dynamic": false,
+              "info": "",
+              "list": false,
+              "list_add_label": "Add More",
+              "name": "confirmation",
+              "override_skip": false,
+              "placeholder": "",
+              "required": false,
+              "show": true,
+              "title_case": false,
+              "tool_mode": false,
+              "trace_as_input": true,
+              "track_in_telemetry": false,
+              "type": "dict",
+              "value": {}
             },
             "confirmation_id": {
               "_input_type": "StrInput",
@@ -89859,7 +90152,7 @@
               "name": "connection_id",
               "override_skip": false,
               "placeholder": "",
-              "required": true,
+              "required": false,
               "show": true,
               "title_case": false,
               "tool_mode": false,
@@ -89867,6 +90160,27 @@
               "track_in_telemetry": false,
               "type": "str",
               "value": ""
+            },
+            "connection_slot": {
+              "_input_type": "StrInput",
+              "advanced": false,
+              "display_name": "Connection Slot",
+              "dynamic": false,
+              "info": "",
+              "list": false,
+              "list_add_label": "Add More",
+              "load_from_db": false,
+              "name": "connection_slot",
+              "override_skip": false,
+              "placeholder": "",
+              "required": false,
+              "show": true,
+              "title_case": false,
+              "tool_mode": false,
+              "trace_as_metadata": true,
+              "track_in_telemetry": false,
+              "type": "str",
+              "value": "default"
             },
             "connector_base_url": {
               "_input_type": "StrInput",
@@ -89931,32 +90245,30 @@
               "type": "str",
               "value": ""
             },
-            "microsoft_connection_slot": {
-              "_input_type": "ConnectionInput",
-              "advanced": false,
+            "microsoft_connection": {
+              "_input_type": "JSONInput",
+              "advanced": true,
               "display_name": "Microsoft Connection",
               "dynamic": false,
-              "helper_text": "Connection slot/alias only; tokens stay in connector storage.",
               "info": "",
-              "name": "microsoft_connection_slot",
-              "options": [
-                {
-                  "icon": "Microsoft",
-                  "link": "",
-                  "name": "default"
-                }
+              "input_types": [
+                "Data",
+                "JSON"
               ],
+              "list": false,
+              "list_add_label": "Add More",
+              "name": "microsoft_connection",
               "override_skip": false,
               "placeholder": "",
               "required": false,
-              "search_category": [],
               "show": true,
               "title_case": false,
               "tool_mode": false,
+              "trace_as_input": true,
               "trace_as_metadata": true,
               "track_in_telemetry": false,
-              "type": "connect",
-              "value": "default"
+              "type": "other",
+              "value": ""
             },
             "operation": {
               "_input_type": "DropdownInput",
@@ -90025,6 +90337,26 @@
               "show": true,
               "title_case": false,
               "tool_mode": true,
+              "trace_as_input": true,
+              "track_in_telemetry": false,
+              "type": "dict",
+              "value": {}
+            },
+            "params": {
+              "_input_type": "DictInput",
+              "advanced": true,
+              "display_name": "Query Parameters",
+              "dynamic": false,
+              "info": "",
+              "list": false,
+              "list_add_label": "Add More",
+              "name": "params",
+              "override_skip": false,
+              "placeholder": "",
+              "required": false,
+              "show": true,
+              "title_case": false,
+              "tool_mode": false,
               "trace_as_input": true,
               "track_in_telemetry": false,
               "type": "dict",
@@ -121460,6 +121792,6 @@
     "num_components": 367,
     "num_modules": 96
   },
-  "sha256": "e69991fac1e45fc6757555bcd666fe789e889df11007a74f2007e793de0adcd5",
+  "sha256": "6167f20f88f531d42fd5a2ad62ecedbf95a842b98303409077b3f3eb70af9427",
   "version": "0.4.6"
 }

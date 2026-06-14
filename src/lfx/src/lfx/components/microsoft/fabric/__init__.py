@@ -7,9 +7,21 @@ from typing import Any
 from lfx.components.microsoft._shared.component_connection import require_resolved_connection_id
 from lfx.components.microsoft.connector_client import build_connector_client
 from lfx.custom import Component
-from lfx.inputs.inputs import ConnectionInput
-from lfx.io import BoolInput, DictInput, DropdownInput, Output, StrInput
+from lfx.io import BoolInput, DataInput, DictInput, DropdownInput, Output, StrInput
 from lfx.schema import Data
+
+_DEFAULT_SLOT = "default"
+
+
+def _as_dict(value: Any) -> dict[str, Any]:
+    if value is None:
+        return {}
+    if isinstance(value, Data):
+        return dict(value.data or {})
+    if hasattr(value, "data") and isinstance(value.data, dict):
+        return dict(value.data)
+    return dict(value) if isinstance(value, dict) else {}
+
 
 _OPERATION_OPTIONS = [
     "fabric.list_workspaces",
@@ -30,18 +42,16 @@ class MicrosoftFabricOperation(Component):
     metadata = {"keywords": ["microsoft", "fabric", "pipeline", "warehouse"]}
 
     inputs = [
-        ConnectionInput(
-            name="microsoft_connection_slot",
-            display_name="Microsoft Connection",
-            value="default",
-            options=[{"name": "default", "icon": "Microsoft", "link": ""}],
-            helper_text="Connection slot/alias only; tokens stay in connector storage.",
-        ),
-        StrInput(name="connection_id", display_name="Connection ID", required=True, advanced=True),
+        DataInput(name="microsoft_connection", display_name="Microsoft Connection", advanced=True),
+        StrInput(name="connection_slot", display_name="Connection Slot", value=_DEFAULT_SLOT),
+        StrInput(name="connection_id", display_name="Connection ID", advanced=True),
         StrInput(name="internal_user_id", display_name="Internal User ID", value="mock-user", advanced=True),
         DropdownInput(
             name="operation", display_name="Operation", options=_OPERATION_OPTIONS, value="fabric.list_workspaces"
         ),
+        DictInput(name="params", display_name="Query Parameters", value={}, advanced=True),
+        DictInput(name="body", display_name="Body", value={}),
+        DictInput(name="confirmation", display_name="Confirmation", value={}, advanced=True),
         StrInput(name="workspace_id", display_name="Workspace ID", advanced=True, tool_mode=True),
         StrInput(name="item_id", display_name="Item ID", advanced=True, tool_mode=True),
         StrInput(name="pipeline_id", display_name="Pipeline ID", advanced=True, tool_mode=True),
@@ -66,7 +76,9 @@ class MicrosoftFabricOperation(Component):
         response = await self._build_client().raw_invoke(
             operation=self.operation,
             connection_id=self._connection_id(),
+            params=_as_dict(self.params),
             body=self._payload(),
+            confirmation=_as_dict(self.confirmation) or None,
             confirmation_id=self.confirmation_id or None,
             payload_hash=self.payload_hash or None,
         )
@@ -85,20 +97,28 @@ class MicrosoftFabricOperation(Component):
             "type": self.type,
             "parameters": dict(self.parameters or {}),
         }
+        payload.update(_as_dict(self.body))
         return {key: value for key, value in payload.items() if value not in (None, "", {})}
+
+    def _connection(self) -> dict[str, Any]:
+        connection = _as_dict(getattr(self, "microsoft_connection", None))
+        legacy_connection_id = getattr(self, "connection_id", None)
+        if legacy_connection_id and "connection_id" not in connection:
+            connection["connection_id"] = legacy_connection_id
+        return connection
 
     def _connection_id(self) -> str:
         return require_resolved_connection_id(
-            {"connection_id": self.connection_id},
-            self.microsoft_connection_slot,
+            self._connection(),
+            getattr(self, "connection_slot", None) or _DEFAULT_SLOT,
         )
 
     def _build_client(self):
-        connection = {"connection_id": self._connection_id()}
+        connection = self._connection()
         base_url = "mock://connector" if self.use_mock_connector else self.connector_base_url
         return build_connector_client(
             connection=connection,
-            connection_slot=self.microsoft_connection_slot,
+            connection_slot=getattr(self, "connection_slot", None) or _DEFAULT_SLOT,
             connector_base_url=base_url,
             user_id=self.internal_user_id or "mock-user",
         )
