@@ -29,6 +29,23 @@ def test_live_mode_returns_service_adapter(service: ServiceName, adapter_type: t
     assert isinstance(get_adapter(service, "live"), adapter_type)
 
 
+def test_backward_graph_import_exports_microsoft_graph_adapter() -> None:
+    from lfx.components.microsoft.connector_service.adapters.graph import (
+        MicrosoftGraphAdapter as BackwardCompatibleGraphAdapter,
+    )
+    from lfx.components.microsoft.connector_service.adapters.graph_operations import (
+        MicrosoftGraphAdapter as GraphOperationsAdapter,
+    )
+
+    assert BackwardCompatibleGraphAdapter is GraphOperationsAdapter
+
+
+def test_factory_creates_live_graph_adapter_from_backward_import() -> None:
+    adapter = get_adapter("graph", "live")
+
+    assert isinstance(adapter, MicrosoftGraphAdapter)
+
+
 def test_unknown_live_service_returns_stable_error() -> None:
     with pytest.raises(MicrosoftConnectorError) as exc_info:
         get_adapter("unknown-service", "live")

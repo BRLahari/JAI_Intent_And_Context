@@ -979,6 +979,8 @@ class MicrosoftGraphAdapter(BaseMicrosoftAdapter):
     ) -> dict[str, Any]:
         """Execute a registered Microsoft Graph operation with a bearer token."""
         _reject_request_control_fields(invoke_request.payload, operation_spec.operation)
+        # TODO: PowerPoint remains an adapter special-case until its complete app domain is
+        # extracted into graph_operations/powerpoint.py without changing public operation contracts.
         if operation_spec.operation.startswith("powerpoint."):
             return await self._execute_powerpoint(operation_spec.operation, invoke_request.payload, access_token)
         if operation_spec.operation in {"onedrive.download_file", "onedrive.read_file", "sharepoint.read_file"}:

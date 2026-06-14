@@ -6,7 +6,12 @@ import respx
 from lfx.components.microsoft._shared.errors import MicrosoftConnectorError, MicrosoftErrorCode
 from lfx.components.microsoft._shared.schemas import MicrosoftInvokeRequest
 from lfx.components.microsoft.connector_service.adapters.base import MicrosoftAdapterError, RateLimitError
-from lfx.components.microsoft.connector_service.adapters.graph import MicrosoftGraphAdapter
+from lfx.components.microsoft.connector_service.adapters.graph import (
+    MicrosoftGraphAdapter,
+    get_graph_operation_handler,
+    list_graph_live_operation_names,
+    register_graph_operations,
+)
 from lfx.components.microsoft.connector_service.registry.operations import get_operation_spec
 
 
@@ -16,6 +21,46 @@ def _legacy_operation(*parts: str) -> str:
 
 _ACCESS_TOKEN = "secret-access-token"  # noqa: S105
 _GRAPH_MESSAGES_URL = "https://graph.microsoft.com/v1.0/me/messages"
+
+
+def test_list_graph_live_operation_names_includes_powerpoint_operations() -> None:
+    operations = list_graph_live_operation_names()
+
+    assert "powerpoint.search_presentations" in operations
+    assert "powerpoint.create_from_template" in operations
+    assert "powerpoint.update_slide" in operations
+
+
+def test_graph_operation_registry_rejects_duplicate_handler_registration() -> None:
+    existing_handler = get_graph_operation_handler("powerpoint.search_presentations")
+    assert existing_handler is not None
+
+    with pytest.raises(ValueError, match="Duplicate Microsoft Graph operation handler registration"):
+        register_graph_operations({"powerpoint.search_presentations": existing_handler})
+
+
+@pytest.mark.asyncio
+async def test_graph_adapter_unknown_operation_returns_operation_not_implemented() -> None:
+    spec = get_operation_spec("graph.me.get").model_copy(update={"operation": "graph.unknown_operation"})
+
+    with pytest.raises(MicrosoftAdapterError) as exc_info:
+        await MicrosoftGraphAdapter().execute(
+            spec,
+            MicrosoftInvokeRequest(
+                operation="graph.unknown_operation",
+                connection_id="conn-1",
+                service=spec.service,
+                application=spec.application,
+                api_family=spec.api_family,
+                risk_level=spec.risk_level,
+                required_scopes=list(spec.required_scopes),
+                payload={},
+            ),
+            _ACCESS_TOKEN,
+        )
+
+    assert exc_info.value.code == MicrosoftErrorCode.OPERATION_NOT_IMPLEMENTED.value
+    assert exc_info.value.details == {"operation": "graph.unknown_operation"}
 
 
 async def _execute(operation: str, payload: dict[str, object] | None = None) -> dict[str, object]:
