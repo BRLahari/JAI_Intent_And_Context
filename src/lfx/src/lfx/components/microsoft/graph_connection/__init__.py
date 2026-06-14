@@ -1,3 +1,3 @@
-from .connector_service_info import MicrosoftConnectorServiceInfo
+from .connector_service_info import MicrosoftGraphConnection
 
-__all__ = ["MicrosoftConnectorServiceInfo"]
+__all__ = ["MicrosoftGraphConnection"]
