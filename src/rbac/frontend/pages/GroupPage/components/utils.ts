@@ -1,12 +1,5 @@
 import type { Role } from "../../../types";
 
-export type CountableGroup = {
-  owner_count?: number;
-  admin_count?: number;
-  member_count?: number;
-  workflow_count?: number;
-};
-
 export const formatDate = (value?: string | null) => {
   if (!value) return "—";
   const date = new Date(value);

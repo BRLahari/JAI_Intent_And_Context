@@ -24,6 +24,8 @@ export interface Group {
   role?: Role | RoleName | null;
   current_user_role?: Role | RoleName | null;
   membership_role?: Role | RoleName | null;
+  owner_count?: number;
+  admin_count?: number;
   member_count?: number;
   workflow_count?: number;
 }

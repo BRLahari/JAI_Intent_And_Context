@@ -1,14 +1,8 @@
 import type { Group } from "../../../types";
-import {
-  type CountableGroup,
-  formatDateTime,
-  getCount,
-  getRoleName,
-  isRole,
-} from "./utils";
+import { formatDateTime, getCount, getRoleName, isRole } from "./utils";
 
 type GroupOverviewTabProps = {
-  group: Group & CountableGroup;
+  group: Group;
 };
 
 export function GroupOverviewTab({ group }: GroupOverviewTabProps) {
