@@ -240,3 +240,20 @@ When RBAC history references the target user, the Admin Page delete action deact
 If the target user is the last active `OWNER` of any enabled group, deletion returns `409 Conflict` with instructions to transfer ownership or disable the group first. No user or membership state is changed in that case.
 
 This conditional delete path avoids PostgreSQL foreign-key failures from RBAC history tables without changing the legacy hard-delete behavior for users with no RBAC references.
+
+## RBAC Group Page role/detail QA follow-up
+
+Recorded on 2026-06-14 for the RBAC Group Page role/detail integration fix:
+
+- Group detail responses now return actor membership role metadata (`current_user_role` and `membership_role`) by looking up the current actor's active membership for the requested group, matching the existing list response contract. Superusers continue to receive `null` role metadata unless they also have an active membership in that group.
+- The Group Page now defensively merges list/detail group data so fresh detail fields such as description, counts, memberships, and permissions override list data while `current_user_role` / `membership_role` fall back to the list row when an older or cached detail response lacks role metadata.
+- The Members tab now fails closed when the current actor's group role is missing or unknown, displaying a read-only message and hiding member mutation controls instead of assuming the actor can manage members.
+- ADMIN actors now see the read-only restriction message for OWNER and ADMIN member rows and do not see role comboboxes, Change Role, or Remove controls for those privileged rows.
+- The Group list table now includes a Workflow Count column between Member Count and Created By, using the same workflow count metadata already shown in the detail overview.
+
+Test and QA record for this change:
+
+- Backend API tests were extended to cover group detail role metadata for OWNER and ADMIN actors, list/detail role consistency, and superuser no-membership `null` role behavior.
+- Frontend unit tests were extended to cover detail role preservation, list-role fallback when detail omits role metadata, ADMIN member row restrictions through the GroupPage integration path, unknown-role fail-closed behavior, and the Workflow Count list column.
+- Browser QA retest: blocked in this local run because no runnable `APP_URL=http://localhost:7860` session and no test account passwords/superuser credentials were provided. The required scenarios remain Owner Overview role, Owner Members tab, Admin Members tab, read-only workflow dialogs, distribution modal behavior, USER guard, and Workflow:Read disabled 403 retest with valid superuser credentials.
+- Postman/API smoke: not run in this local run because no RBAC Postman collection/environment was found in the repository checkout.

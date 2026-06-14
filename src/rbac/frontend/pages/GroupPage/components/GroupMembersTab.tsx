@@ -86,11 +86,14 @@ function MemberRow({
   const [nextRole, setNextRole] = useState(memberRole);
   const isAdminActor = isRole(currentUserRole, "ADMIN");
   const isOwnerActor = isRole(currentUserRole, "OWNER");
+  const actorRoleKnown = isAdminActor || isOwnerActor;
   const targetIsPrivileged =
     isRole(memberRole, "OWNER") || isRole(memberRole, "ADMIN");
   const hideAdminActions = isAdminActor && targetIsPrivileged;
   const ownerConstraintMessage = isOwnerActor && isRole(memberRole, "OWNER");
-  const canShowActions = member.is_active !== false && !hideAdminActions;
+  const unknownRoleMessage = !actorRoleKnown;
+  const canShowActions =
+    member.is_active !== false && actorRoleKnown && !hideAdminActions;
   const manageableRoleOptions =
     isAdminActor || isOwnerActor ? ["USER"] : roleOptions;
   const { mutate: updateRole, isPending: isUpdating } =
@@ -156,6 +159,12 @@ function MemberRow({
         {hideAdminActions ? (
           <span className="text-xs text-muted-foreground">
             ADMIN users cannot manage OWNER or ADMIN members.
+          </span>
+        ) : null}
+        {unknownRoleMessage ? (
+          <span className="text-xs text-muted-foreground">
+            Your group role could not be determined. Member actions are
+            disabled.
           </span>
         ) : null}
         {canShowActions && !ownerConstraintMessage ? (

@@ -488,6 +488,7 @@ describe("GroupPage list", () => {
         owner_count: 1,
         admin_count: 2,
         member_count: 3,
+        workflow_count: 4,
         created_by: "root",
         created_at: "2026-01-01T00:00:00Z",
         updated_at: "2026-02-01T00:00:00Z",
@@ -500,6 +501,7 @@ describe("GroupPage list", () => {
         owner_count: 1,
         admin_count: 1,
         member_count: 4,
+        workflow_count: 5,
         created_by: "analyst",
         created_at: "2026-03-01T00:00:00Z",
         updated_at: "2026-04-01T00:00:00Z",
@@ -517,6 +519,7 @@ describe("GroupPage list", () => {
       "Owner Count",
       "Admin Count",
       "Member Count",
+      "Workflow Count",
       "Created By",
       "Created At",
       "Updated At",
@@ -535,6 +538,7 @@ describe("GroupPage list", () => {
     expect(dataScienceCells[2]).toHaveTextContent("1");
     expect(dataScienceCells[3]).toHaveTextContent("1");
     expect(dataScienceCells[4]).toHaveTextContent("4");
+    expect(dataScienceCells[5]).toHaveTextContent("5");
     expect(screen.queryByText("Platform")).not.toBeInTheDocument();
   });
 
@@ -548,6 +552,41 @@ describe("GroupPage list", () => {
     rerender(<GroupPage />);
     expect(
       screen.getByRole("button", { name: "New Group" }),
+    ).toBeInTheDocument();
+  });
+
+  it("preserves actor role from the detail response in the overview dialog", async () => {
+    const user = userEvent.setup();
+    mockRbacState.groups = [
+      {
+        id: "group-1",
+        name: "Platform",
+        description: "Platform list",
+        is_enabled: true,
+        current_user_role: "OWNER",
+      },
+    ];
+    mockRbacState.groupDetail = {
+      id: "group-1",
+      name: "Platform",
+      description: "Platform detail",
+      is_enabled: true,
+      current_user_role: "OWNER",
+      membership_role: "OWNER",
+    };
+
+    render(<GroupPage />);
+
+    await user.click(
+      screen.getByRole("button", { name: "View Platform details" }),
+    );
+
+    const dialog = screen.getByRole("dialog");
+    expect(within(dialog).getByText("Current user role")).toBeInTheDocument();
+    expect(
+      within(
+        within(dialog).getByText("Current user role").closest("div")!,
+      ).getByText("OWNER"),
     ).toBeInTheDocument();
   });
 
@@ -575,7 +614,6 @@ describe("GroupPage list", () => {
       admin_count: 8,
       member_count: 9,
       workflow_count: 10,
-      current_user_role: "OWNER",
     };
 
     render(<GroupPage />);
@@ -607,6 +645,11 @@ describe("GroupPage list", () => {
       within(
         within(dialog).getAllByText("Workflows")[1].closest("div")!,
       ).getByText("10"),
+    ).toBeInTheDocument();
+    expect(
+      within(
+        within(dialog).getByText("Current user role").closest("div")!,
+      ).getByText("OWNER"),
     ).toBeInTheDocument();
     expect(mockRbacState.groupDetailCalls).toContainEqual({
       params: { groupId: "group-1" },
@@ -684,6 +727,60 @@ describe("GroupWorkflowsTab", () => {
   });
 });
 
+describe("GroupPage members integration", () => {
+  it("hides OWNER and ADMIN row actions for ADMIN actors after detail opens without role metadata", async () => {
+    const user = userEvent.setup();
+    mockRbacState.groups = [
+      {
+        id: "group-1",
+        name: "Platform",
+        description: "Admin list role",
+        is_enabled: true,
+        current_user_role: "ADMIN",
+      },
+    ];
+    mockRbacState.groupDetail = {
+      id: "group-1",
+      name: "Platform",
+      description: "Detail missing role",
+      is_enabled: true,
+    };
+    mockRbacState.members = [
+      member({ user_id: "owner-1", username: "Owner One", role: "OWNER" }),
+      member({ user_id: "admin-1", username: "Admin One", role: "ADMIN" }),
+      member({ user_id: "user-1", username: "User One", role: "USER" }),
+    ];
+
+    render(<GroupPage />);
+
+    await user.click(
+      screen.getByRole("button", { name: "View Platform details" }),
+    );
+    const dialog = screen.getByRole("dialog");
+    expect(
+      within(dialog).getAllByText(
+        "ADMIN users cannot manage OWNER or ADMIN members.",
+      ),
+    ).toHaveLength(2);
+
+    for (const memberName of ["Owner One", "Admin One"]) {
+      const row = within(dialog).getByText(memberName).closest("tr")!;
+      expect(
+        within(row).queryByRole("button", { name: "Remove" }),
+      ).not.toBeInTheDocument();
+      expect(
+        within(row).queryByRole("button", { name: "Change Role" }),
+      ).not.toBeInTheDocument();
+      expect(within(row).queryByRole("combobox")).not.toBeInTheDocument();
+    }
+
+    const userRow = within(dialog).getByText("User One").closest("tr")!;
+    expect(
+      within(userRow).getByRole("button", { name: "Remove" }),
+    ).toBeInTheDocument();
+  });
+});
+
 describe("GroupMembersTab", () => {
   it("limits OWNER role actions while still allowing USER member actions", () => {
     mockRbacState.members = [
@@ -724,6 +821,36 @@ describe("GroupMembersTab", () => {
       screen.getAllByText("ADMIN users cannot manage OWNER or ADMIN members."),
     ).toHaveLength(2);
     expect(screen.getAllByRole("button", { name: "Remove" })).toHaveLength(1);
+  });
+
+  it("fails closed when the current user role is unknown", () => {
+    mockRbacState.members = [
+      member({ user_id: "user-1", username: "User One", role: "USER" }),
+    ];
+
+    render(
+      <GroupMembersTab
+        group={
+          {
+            ...baseGroup,
+            current_user_role: undefined,
+            membership_role: undefined,
+          } as never
+        }
+      />,
+    );
+
+    expect(
+      screen.getByText(
+        "Your group role could not be determined. Member actions are disabled.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Remove" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Change Role" }),
+    ).not.toBeInTheDocument();
   });
 });
 
