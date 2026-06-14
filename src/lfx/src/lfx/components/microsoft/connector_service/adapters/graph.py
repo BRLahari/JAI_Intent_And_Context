@@ -935,6 +935,24 @@ _GRAPH_OPERATIONS: Mapping[str, _GraphOperation] = {
     ),
 }
 
+_POWERPOINT_OPERATIONS: tuple[str, ...] = (
+    "powerpoint.search_presentations",
+    "powerpoint.get_presentation_metadata",
+    "powerpoint.download_presentation",
+    "powerpoint.extract_text",
+    "powerpoint.create_from_template",
+    "powerpoint.add_slide",
+    "powerpoint.update_slide",
+    "powerpoint.upload_presentation",
+    "powerpoint.replace_presentation",
+    "powerpoint.delete_presentation",
+)
+
+
+def list_graph_live_operation_names() -> frozenset[str]:
+    """Return operation names implemented by the live Microsoft Graph adapter."""
+    return frozenset((*_GRAPH_OPERATIONS, *_POWERPOINT_OPERATIONS))
+
 
 class MicrosoftGraphAdapter(BaseMicrosoftAdapter):
     """Execute the implemented read-only Microsoft Graph operation mappings.
@@ -1309,4 +1327,4 @@ def _add_request_ids_from_body(details: dict[str, Any], response: httpx.Response
             details["client_request_id"] = str(client_request_id)
 
 
-__all__ = ["MicrosoftGraphAdapter"]
+__all__ = ["MicrosoftGraphAdapter", "list_graph_live_operation_names"]
