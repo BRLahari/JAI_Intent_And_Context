@@ -81,7 +81,7 @@ class OutlookMailComponent(Component):
             info="Confirmation challenge returned by a prior protected operation invocation.",
         ),
     ]
-    outputs = [Output(display_name="Response", name="data", method="run_operation")]
+    outputs = [Output(display_name="JSON", name="data", method="run_operation")]
 
     async def run_operation(self) -> Data:
         client = getattr(self, "_microsoft_client", None) or self._client()

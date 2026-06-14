@@ -46,7 +46,7 @@ class ToDoComponent(Component):
         DictInput(name="body", display_name="Body", value={}),
         DictInput(name="confirmation", display_name="Confirmation", value={}, advanced=True),
     ]
-    outputs = [Output(display_name="Response", name="data", method="run_operation")]
+    outputs = [Output(display_name="JSON", name="data", method="run_operation")]
 
     async def run_operation(self) -> Data:
         client = getattr(self, "_microsoft_client", None) or self._client()
