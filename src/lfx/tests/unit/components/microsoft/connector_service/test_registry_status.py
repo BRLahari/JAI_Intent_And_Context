@@ -37,6 +37,12 @@ def test_registered_operation_names_document_current_count_including_powerpoint(
     assert set(operation_names) >= _POWERPOINT_OPERATIONS
 
 
+def test_public_operation_specs_do_not_expose_service_level_graph_operations() -> None:
+    operation_names = [spec.operation for spec in list_operation_specs()]
+
+    assert all(not operation.startswith("graph.") for operation in operation_names)
+
+
 def test_operation_names_can_be_listed_by_application() -> None:
     operation_names_by_application = list_operation_names_by_application()
 
@@ -63,6 +69,7 @@ def test_mock_and_live_adapter_status_are_explicit_and_separate() -> None:
     assert mock_supported == registered
     assert "outlook.search_emails" in live_supported
     assert "excel.create_workbook" not in live_supported
+    assert all(not operation.startswith("graph.") for operation in live_supported)
 
 
 def test_powerpoint_live_adapter_supported_operation_names_include_all_intended_operations() -> None:

@@ -140,7 +140,7 @@ async def test_internal_audit_is_scoped_to_asserted_user(
             await create_audit_event(
                 microsoft_repository(session),
                 request_hash="request-hash",
-                operation="graph.me.get",
+                operation="outlook.search_emails",
                 application="microsoft_graph",
                 connection_id=connection_id,
                 status="success",

@@ -166,6 +166,7 @@ def test_registry_contains_current_operation_count_with_powerpoint() -> None:
 
     assert len(operation_names) == 96
     assert "powerpoint.create_presentation" not in operation_names
+    assert all(not operation.startswith("graph.") for operation in operation_names)
 
 
 def test_powerpoint_registry_contracts() -> None:

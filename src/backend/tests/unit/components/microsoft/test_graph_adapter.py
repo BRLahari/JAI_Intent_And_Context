@@ -7,8 +7,6 @@ from lfx.components.microsoft._shared.errors import MicrosoftConnectorError, Mic
 from lfx.components.microsoft._shared.schemas import MicrosoftInvokeRequest
 from lfx.components.microsoft.connector_service.adapters.base import MicrosoftAdapterError, RateLimitError
 from lfx.components.microsoft.connector_service.adapters.graph import (
-    GraphExecutionContext,
-    GraphRequest,
     MicrosoftGraphAdapter,
     get_graph_operation_handler,
     list_graph_live_operation_names,
@@ -81,48 +79,6 @@ async def _execute(operation: str, payload: dict[str, object] | None = None) -> 
         ),
         _ACCESS_TOKEN,
     )
-
-
-@pytest.mark.asyncio
-async def test_internal_graph_get_me_handler_builds_profile_request() -> None:
-    handler = get_graph_operation_handler("graph.me.get")
-    assert handler is not None
-    sent_requests: list[tuple[str, GraphRequest, str]] = []
-
-    async def send(operation: str, request: GraphRequest, access_token: str) -> httpx.Response:
-        sent_requests.append((operation, request, access_token))
-        return httpx.Response(
-            200,
-            json={
-                "id": "user-1",
-                "displayName": "Ada Lovelace",
-                "mail": "ada@example.com",
-                "userPrincipalName": "ada@contoso.example",
-                "jobTitle": "Principal Engineer",
-            },
-        )
-
-    result = await handler.execute(
-        GraphExecutionContext(
-            operation="graph.me.get",
-            payload={},
-            access_token=_ACCESS_TOKEN,
-            send=send,
-        )
-    )
-
-    assert result == {
-        "id": "user-1",
-        "displayName": "Ada Lovelace",
-        "mail": "ada@example.com",
-        "userPrincipalName": "ada@contoso.example",
-    }
-    assert len(sent_requests) == 1
-    operation, request, access_token = sent_requests[0]
-    assert operation == "graph.me.get"
-    assert access_token == _ACCESS_TOKEN
-    assert request.method == "GET"
-    assert request.path == "/me"
 
 
 @pytest.mark.asyncio
