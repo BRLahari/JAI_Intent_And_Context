@@ -118,6 +118,7 @@ class MicrosoftConnectionSlotReconsentRequest(MicrosoftContractModel):
     flow_id: str = Field(min_length=1)
     missing_scopes: list[str] = Field(default_factory=list)
     applications: list[str] = Field(default_factory=list)
+    return_url: str | None = None
 
 
 class MicrosoftConfirmationCreateRequest(MicrosoftContractModel):
@@ -414,6 +415,7 @@ async def reconsent_microsoft_connection_slot(
             "connection_slot": connection_slot,
             "requested_applications": payload.applications,
             "requested_application_summaries": _requested_application_summaries(payload.applications),
+            "return_url": payload.return_url,
             "slot_operation": "reconsent",
             "replace_connection_id": existing.connection_id if existing is not None else None,
         },

@@ -26,7 +26,7 @@ export const usePostMicrosoftAuthorize: useMutationFunctionType<
       `${microsoftConnectionSlotUrl(params.connectionSlot)}/authorize`,
       {
         flow_id: payload.flow_id ?? params.flowId,
-        return_path: payload.return_path,
+        return_url: payload.return_url,
       },
     );
     return response.data;

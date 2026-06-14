@@ -26,7 +26,7 @@ describe("Microsoft connection helpers", () => {
     expect(triggerMicrosoftRefreshPermissions(response, trigger)).toBe(true);
     expect(trigger).toHaveBeenCalledWith({
       flow_id: "flow-1",
-      return_path: "/flow/flow-1",
+      return_url: "/flow/flow-1",
     });
   });
 });

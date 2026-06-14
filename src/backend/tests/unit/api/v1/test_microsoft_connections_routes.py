@@ -631,7 +631,12 @@ async def test_reconsent_retains_existing_scopes_adds_requested_application_scop
 
     second = await client.post(
         "/api/v1/microsoft/connection-slots/default/reconsent",
-        json={"flow_id": "reconsent-flow", "missing_scopes": ["Files.ReadWrite.All"], "applications": ["powerpoint"]},
+        json={
+            "flow_id": "reconsent-flow",
+            "missing_scopes": ["Files.ReadWrite.All"],
+            "applications": ["powerpoint"],
+            "return_url": "/flows/reconsent-flow?panel=microsoft",
+        },
         headers=logged_in_headers,
     )
 
@@ -644,6 +649,10 @@ async def test_reconsent_retains_existing_scopes_adds_requested_application_scop
     assert "User.Read" in payload["granted_scopes"]
     assert "powerpoint" in payload["authorized_applications"]
     _assert_no_token_fields(payload)
+
+    new_connection = await _fetch_connection(payload["connection_id"])
+    assert new_connection is not None
+    assert new_connection.connection_metadata["return_url"] == "/flows/reconsent-flow?panel=microsoft"
 
     old_connection = await _fetch_connection(old_connection_id)
     assert old_connection is not None
