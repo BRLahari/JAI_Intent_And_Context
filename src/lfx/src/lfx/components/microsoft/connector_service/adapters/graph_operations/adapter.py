@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import base64
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 from urllib.parse import quote, quote_plus
@@ -47,6 +47,7 @@ _REQUEST_ID_HEADERS = ("request-id", "client-request-id")
 _POWERPOINT_INLINE_CONTENT_LIMIT_BYTES = 64 * 1024
 
 _FORBIDDEN_REQUEST_CONTROL_FIELDS = {"url", "host", "path", "endpoint", "headers", "authorization"}
+_GraphResultBuilder = Callable[[Any], dict[str, Any]]
 
 
 def _reject_request_control_fields(payload: Mapping[str, Any], operation: str) -> None:
@@ -112,17 +113,6 @@ def _content_bytes(value: Any) -> bytes:
         except ValueError:
             return value.encode()
     return b""
-
-
-def _me_result(data: Any) -> dict[str, Any]:
-    if not isinstance(data, Mapping):
-        return {"id": None, "displayName": None, "mail": None, "userPrincipalName": None}
-    return {
-        "id": data.get("id"),
-        "displayName": data.get("displayName"),
-        "mail": data.get("mail"),
-        "userPrincipalName": data.get("userPrincipalName"),
-    }
 
 
 def _collection_result(field: str) -> _GraphResultBuilder:
@@ -534,11 +524,6 @@ def _drive_item_metadata(data: Any) -> dict[str, Any]:
     }
 
 
-def _me_request(payload: Mapping[str, Any]) -> GraphRequest:
-    del payload
-    return GraphRequest("GET", "/me")
-
-
 def _sharepoint_sites_list_request(payload: Mapping[str, Any]) -> GraphRequest:
     params = _optional_params(payload, "top")
     if payload.get("query") not in (None, ""):
@@ -719,11 +704,6 @@ def _todo_task_payload(payload: Mapping[str, Any]) -> dict[str, Any]:
 
 
 _GRAPH_OPERATIONS: Mapping[str, SimpleGraphOperation] = {
-    "graph.me.get": SimpleGraphOperation(_me_request, _me_result),
-    "graph.users.list": SimpleGraphOperation(
-        lambda payload: GraphRequest("GET", "/users", _optional_params(payload, "top", "filter", "select")),
-        _collection_result("users"),
-    ),
     "outlook.search_emails": SimpleGraphOperation(_mail_messages_list_request, _collection_result("messages")),
     "outlook.read_email": SimpleGraphOperation(_mail_message_get_request, _object_result("message")),
     "outlook.read_email_thread": SimpleGraphOperation(
@@ -1082,9 +1062,7 @@ class MicrosoftGraphAdapter(BaseMicrosoftAdapter):
             content = await self._powerpoint_payload_content(payload, operation, access_token)
             return {"presentation": await self._replace_powerpoint_content(operation, payload, content, access_token)}
         if operation == "powerpoint.delete_presentation":
-            await self._send(
-                operation, GraphRequest("DELETE", _presentation_item_path(payload), body={}), access_token
-            )
+            await self._send(operation, GraphRequest("DELETE", _presentation_item_path(payload), body={}), access_token)
             return {"deleted": True}
         raise MicrosoftAdapterError.operation_not_implemented(operation)
 

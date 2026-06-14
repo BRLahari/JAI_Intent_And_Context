@@ -31,14 +31,14 @@ async def test_base_adapter_can_be_implemented_with_required_signature() -> None
 
     adapter = EchoAdapter()
     result = await adapter.execute(
-        operation_spec=type("OperationSpec", (), {"operation": "graph.me.get"})(),
-        invoke_request=type("InvokeRequest", (), {"operation": "graph.me.get"})(),
+        operation_spec=type("OperationSpec", (), {"operation": "outlook.search_emails"})(),
+        invoke_request=type("InvokeRequest", (), {"operation": "outlook.search_emails"})(),
         access_token="test-token",  # noqa: S106
     )
 
     assert result == {
-        "operation": "graph.me.get",
-        "request_operation": "graph.me.get",
+        "operation": "outlook.search_emails",
+        "request_operation": "outlook.search_emails",
         "access_token": "test-token",
     }
 
