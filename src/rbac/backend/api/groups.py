@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Annotated, Any
 from uuid import UUID  # noqa: TC003
 
@@ -13,7 +14,7 @@ from pydantic import ConfigDict, ValidationInfo, field_validator
 from sqlmodel import SQLModel, col, func, select
 
 from rbac.backend.api.deps import get_current_active_rbac_user
-from rbac.backend.constants import ACTION_READ, OBJECT_GROUP, ROLE_ADMIN, ROLE_OWNER
+from rbac.backend.constants import ACTION_READ, OBJECT_GROUP, ROLE_ADMIN, ROLE_OWNER, ROLE_USER
 from rbac.backend.crud import audit as audit_crud
 from rbac.backend.crud import distributions as distribution_crud
 from rbac.backend.crud import memberships as membership_crud
@@ -25,6 +26,7 @@ from rbac.backend.models import (
     UserGroup,
     UserGroupMembership,
     UserGroupPermission,
+    WorkflowGroupAssignment,
 )
 from rbac.backend.schemas.audit import AuditListResponse, AuditLogResponse
 from rbac.backend.schemas.distribution import (
@@ -106,6 +108,16 @@ class PermissionUpdateItem(SQLModel):
         if info.field_name == "object_type":
             return normalize_permission_object_type(normalized)
         return normalize_permission_action(normalized)
+
+
+@dataclass(slots=True)
+class GroupCounts:
+    """Aggregated RBAC counts for a group response."""
+
+    owner_count: int = 0
+    admin_count: int = 0
+    member_count: int = 0
+    workflow_count: int = 0
 
 
 class PermissionUpdateRequest(SQLModel):
@@ -221,7 +233,11 @@ async def create_group(
     except ValueError as exc:
         await session.rollback()
         raise _http_error(status.HTTP_400_BAD_REQUEST, exc) from exc
-    return GroupCreateResponse.model_validate(detail.group)
+    await session.refresh(detail.group)
+    counts = await _group_counts_by_id(session, [detail.group.id])
+    return GroupCreateResponse.model_validate(
+        _group_response_payload(detail.group, counts.get(detail.group.id, GroupCounts()))
+    )
 
 
 @router.get("/users/search", response_model=list[GroupUserSearchResponse])
@@ -304,7 +320,10 @@ async def get_group(
         raise _http_error(status.HTTP_403_FORBIDDEN, exc) from exc
     except LookupError as exc:
         raise _http_error(status.HTTP_404_NOT_FOUND, exc) from exc
-    response = GroupDetailResponse.model_validate(detail.group.model_dump())
+    counts = await _group_counts_by_id(session, [group_id])
+    response = GroupDetailResponse.model_validate(
+        _group_response_payload(detail.group, counts.get(group_id, GroupCounts()))
+    )
     response.memberships = [(await _membership_response(session, membership)) for membership in detail.memberships]
     response.permissions = [
         GroupPermissionResponse.model_validate(permission.model_dump()) for permission in detail.permissions
@@ -338,7 +357,11 @@ async def update_group(
     except ValueError as exc:
         await session.rollback()
         raise _http_error(status.HTTP_400_BAD_REQUEST, exc) from exc
-    return GroupUpdateResponse.model_validate(group)
+    await session.refresh(group)
+    counts = await _group_counts_by_id(session, [group_id])
+    return GroupUpdateResponse.model_validate(
+        _group_response_payload(group, counts.get(group_id, GroupCounts()))
+    )
 
 
 @router.delete("/{group_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -894,14 +917,74 @@ async def _group_responses_for_actor(
     Superuser visibility is broader than membership visibility, so role metadata
     must come only from an actual active membership row for the actor.
     """
-    role_names_by_group_id = await _active_membership_role_names_for_user(
-        session, actor_user_id, [group.id for group in groups]
+    group_ids = [group.id for group in groups]
+    role_names_by_group_id = await _active_membership_role_names_for_user(session, actor_user_id, group_ids)
+    counts_by_group_id = await _group_counts_by_id(session, group_ids)
+    return [
+        _group_response_with_actor_role(
+            group,
+            role_names_by_group_id.get(group.id),
+            counts_by_group_id.get(group.id, GroupCounts()),
+        )
+        for group in groups
+    ]
+
+
+async def _group_counts_by_id(session: AsyncSession, group_ids: list[UUID]) -> dict[UUID, GroupCounts]:
+    """Return active role membership and workflow counts keyed by group id."""
+    if not group_ids:
+        return {}
+
+    counts_by_group_id = {group_id: GroupCounts() for group_id in group_ids}
+    membership_statement = (
+        select(UserGroupMembership.group_id, Role.name, func.count(UserGroupMembership.id))
+        .join(Role, UserGroupMembership.role_id == Role.id)
+        .where(
+            col(UserGroupMembership.group_id).in_(group_ids),
+            UserGroupMembership.is_active.is_(True),
+            Role.is_active.is_(True),
+        )
+        .group_by(UserGroupMembership.group_id, Role.name)
     )
-    return [_group_response_with_actor_role(group, role_names_by_group_id.get(group.id)) for group in groups]
+    for group_id, role_name, count in (await session.exec(membership_statement)).all():
+        group_counts = counts_by_group_id[group_id]
+        count_value = int(count)
+        if role_name == ROLE_OWNER:
+            group_counts.owner_count = count_value
+        elif role_name == ROLE_ADMIN:
+            group_counts.admin_count = count_value
+        elif role_name == ROLE_USER:
+            group_counts.member_count = count_value
+
+    workflow_statement = (
+        select(WorkflowGroupAssignment.group_id, func.count(WorkflowGroupAssignment.id))
+        .where(
+            col(WorkflowGroupAssignment.group_id).in_(group_ids),
+            WorkflowGroupAssignment.is_active.is_(True),
+        )
+        .group_by(WorkflowGroupAssignment.group_id)
+    )
+    for group_id, count in (await session.exec(workflow_statement)).all():
+        counts_by_group_id[group_id].workflow_count = int(count)
+
+    return counts_by_group_id
 
 
-def _group_response_with_actor_role(group: UserGroup, role_name: str | None) -> GroupResponse:
-    response = GroupResponse.model_validate(group)
+def _group_response_payload(group: UserGroup, counts: GroupCounts) -> dict[str, Any]:
+    payload = group.model_dump()
+    payload.update(
+        {
+            "owner_count": counts.owner_count,
+            "admin_count": counts.admin_count,
+            "member_count": counts.member_count,
+            "workflow_count": counts.workflow_count,
+        }
+    )
+    return payload
+
+
+def _group_response_with_actor_role(group: UserGroup, role_name: str | None, counts: GroupCounts) -> GroupResponse:
+    response = GroupResponse.model_validate(_group_response_payload(group, counts))
     response.current_user_role = role_name
     response.membership_role = role_name
     return response
