@@ -28,6 +28,7 @@ import {
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
   useCreateGroup,
+  useGetGroup,
   useGetGroups,
   useSearchGroupUsers,
 } from "@/controllers/API/queries/rbac";
@@ -139,9 +140,7 @@ export default function GroupPage() {
   const setSuccessData = useAlertStore((state) => state.setSuccessData);
   const setErrorData = useAlertStore((state) => state.setErrorData);
   const [search, setSearch] = useState("");
-  const [selectedGroup, setSelectedGroup] = useState<GroupWithCounts | null>(
-    null,
-  );
+  const [selectedGroupId, setSelectedGroupId] = useState<string | null>(null);
   const [isCreateOpen, setIsCreateOpen] = useState(false);
   const [newGroupName, setNewGroupName] = useState("");
   const [newGroupDescription, setNewGroupDescription] = useState("");
@@ -161,6 +160,21 @@ export default function GroupPage() {
   ) as QueryState<UserSearchResult[]>;
 
   const groups = data ?? [];
+  const listSelectedGroup = useMemo(
+    () => groups.find((group) => group.id === selectedGroupId) ?? null,
+    [groups, selectedGroupId],
+  );
+  const { data: selectedGroupDetail } = useGetGroup(
+    { groupId: selectedGroupId ?? "" },
+    {
+      enabled: Boolean(selectedGroupId),
+      retry: false,
+      refetchOnWindowFocus: false,
+      throwOnError: false,
+    },
+  ) as QueryState<GroupWithCounts>;
+  const selectedGroup = selectedGroupDetail ?? listSelectedGroup;
+
   const filteredGroups = useMemo(() => {
     const normalizedSearch = search.trim().toLowerCase();
     if (!normalizedSearch) return groups;
@@ -280,7 +294,7 @@ export default function GroupPage() {
           <Button
             variant="ghost"
             size="sm"
-            onClick={() => setSelectedGroup(group)}
+            onClick={() => setSelectedGroupId(group.id)}
             aria-label={`View ${group.name} details`}
           >
             View
@@ -353,8 +367,8 @@ export default function GroupPage() {
       </div>
 
       <Dialog
-        open={Boolean(selectedGroup)}
-        onOpenChange={(open) => !open && setSelectedGroup(null)}
+        open={Boolean(selectedGroupId)}
+        onOpenChange={(open) => !open && setSelectedGroupId(null)}
       >
         <DialogContent className="max-h-[85vh] max-w-5xl overflow-y-auto">
           {selectedGroup ? (
