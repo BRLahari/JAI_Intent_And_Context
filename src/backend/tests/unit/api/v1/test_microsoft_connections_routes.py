@@ -30,6 +30,7 @@ TOKEN_URL = "https://login.microsoftonline.com/common/oauth2/v2.0/token"  # noqa
 
 @pytest.fixture(autouse=True)
 def enable_microsoft_connector(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("LANGFLOW_UPDATE_STARTER_PROJECTS", "false")
     monkeypatch.setenv("LANGFLOW_MICROSOFT_CONNECTOR_ENABLED", "true")
     monkeypatch.setenv("LANGFLOW_MICROSOFT_OAUTH_STATE_SECRET", "state-secret")
     install_microsoft_refresh_token_crypto()

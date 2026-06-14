@@ -1,5 +1,12 @@
 import asyncio
 import json
+import os
+
+# Backend app startup refreshes starter projects by default. Tests use transient
+# databases and must not rewrite tracked starter project JSON fixtures. Set this
+# before importing langflow modules so settings initialization observes it.
+os.environ.setdefault("LANGFLOW_UPDATE_STARTER_PROJECTS", "false")
+
 import shutil
 
 # we need to import tmpdir

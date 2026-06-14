@@ -192,3 +192,41 @@ def test_converter_unavailable_returns_structured_error() -> None:
         )
     assert converter.called is True
     assert exc_info.value.code == "OPERATION_NOT_ALLOWED"
+
+
+def test_create_from_template_generates_one_slide_per_payload_with_independent_values() -> None:
+    source = make_pptx(with_placeholders=True)
+    output = create_from_template(
+        source,
+        PowerPointTemplateRequest(
+            slides=[
+                {"text": {"title": "First", "body": "Alpha"}},
+                {"text": {"title": "Second", "body": "Beta"}},
+                {"text": {"title": "Third", "body": "Gamma"}},
+            ]
+        ),
+    )
+
+    presentation = Presentation(BytesIO(output))
+    assert len(presentation.slides) == 3
+    slide_texts = [
+        "\n".join(text for shape in slide.shapes if getattr(shape, "has_text_frame", False) for text in [shape.text])
+        for slide in presentation.slides
+    ]
+    assert slide_texts == [
+        "First\nAlpha\n{{hero_image}}\n{{summary_table}}",
+        "Second\nBeta\n{{hero_image}}\n{{summary_table}}",
+        "Third\nGamma\n{{hero_image}}\n{{summary_table}}",
+    ]
+    assert "{{title}}" not in presentation_text(output)
+    assert "{{body}}" not in presentation_text(output)
+    assert slide_count(source) == 1
+
+
+def test_create_from_template_rejects_invalid_placeholder_update_names() -> None:
+    with pytest.raises(MicrosoftConnectorError) as exc_info:
+        create_from_template(
+            make_pptx(with_placeholders=True),
+            PowerPointTemplateRequest(slides=[{"text": {"Invalid-Name": "Nope"}}]),
+        )
+    assert exc_info.value.code == "INVALID_INPUT"

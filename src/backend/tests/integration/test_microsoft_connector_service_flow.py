@@ -62,6 +62,7 @@ ALL_SCOPES = sorted(
 
 @pytest.fixture(autouse=True)
 def configure_microsoft_connector(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("LANGFLOW_UPDATE_STARTER_PROJECTS", "false")
     monkeypatch.setenv("LANGFLOW_MICROSOFT_CONNECTOR_ENABLED", "true")
     monkeypatch.setenv("LANGFLOW_MICROSOFT_CONNECTOR_MODE", "mock")
     monkeypatch.setenv("LANGFLOW_MICROSOFT_CONNECTOR_INTERNAL_API_KEY", INTERNAL_API_KEY)
