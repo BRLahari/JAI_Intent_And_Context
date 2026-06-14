@@ -39,6 +39,10 @@ import type {
   WorkflowDistributionRequest,
 } from "../../../types";
 import { EmptyState } from "./EmptyState";
+import {
+  type GroupWorkflowReadAction,
+  GroupWorkflowReadDialog,
+} from "./GroupWorkflowReadDialog";
 import { formatDate } from "./utils";
 
 type GroupWorkflowsTabProps = { groupId: string };
@@ -86,11 +90,13 @@ function WorkflowActionButtons({
   flowId,
   groupId,
   workflowName,
+  onReadAction,
 }: {
   canDistribute: boolean;
   flowId: string;
   groupId: string;
   workflowName: string;
+  onReadAction: (action: GroupWorkflowReadAction) => void;
 }) {
   const setSuccessData = useAlertStore((state) => state.setSuccessData);
   const setErrorData = useAlertStore((state) => state.setErrorData);
@@ -121,6 +127,7 @@ function WorkflowActionButtons({
         size="xs"
         variant="ghost"
         aria-label={`View ${workflowName} detail`}
+        onClick={() => onReadAction("detail")}
       >
         Detail
       </Button>
@@ -128,6 +135,7 @@ function WorkflowActionButtons({
         size="xs"
         variant="ghost"
         aria-label={`View ${workflowName} messages`}
+        onClick={() => onReadAction("messages")}
       >
         Messages
       </Button>
@@ -135,6 +143,7 @@ function WorkflowActionButtons({
         size="xs"
         variant="ghost"
         aria-label={`View ${workflowName} logs`}
+        onClick={() => onReadAction("logs")}
       >
         Logs
       </Button>
@@ -142,6 +151,7 @@ function WorkflowActionButtons({
         size="xs"
         variant="ghost"
         aria-label={`View ${workflowName} history`}
+        onClick={() => onReadAction("history")}
       >
         History
       </Button>
@@ -169,6 +179,10 @@ export function GroupWorkflowsTab({ groupId }: GroupWorkflowsTabProps) {
   const setErrorData = useAlertStore((state) => state.setErrorData);
   const [assignDialogOpen, setAssignDialogOpen] = useState(false);
   const [selectedAssignFlowId, setSelectedAssignFlowId] = useState("");
+  const [selectedReadWorkflow, setSelectedReadWorkflow] =
+    useState<GroupWorkflowListItem | null>(null);
+  const [selectedReadAction, setSelectedReadAction] =
+    useState<GroupWorkflowReadAction | null>(null);
 
   const { data, error, isLoading, isPending, isError } = useGetGroupWorkflows({
     groupId,
@@ -197,6 +211,13 @@ export function GroupWorkflowsTab({ groupId }: GroupWorkflowsTabProps) {
       return isOwn && !assignedFlowIds.has(flow.id);
     });
   }, [allFlowsData, assignedFlowIds, currentUserId, isSuperuser]);
+
+  const handleReadDialogOpenChange = (nextOpen: boolean) => {
+    if (!nextOpen) {
+      setSelectedReadAction(null);
+      setSelectedReadWorkflow(null);
+    }
+  };
 
   const handleAssign = () => {
     if (!selectedAssignFlowId) return;
@@ -297,6 +318,10 @@ export function GroupWorkflowsTab({ groupId }: GroupWorkflowsTabProps) {
                         flowId={flowId}
                         groupId={groupId}
                         workflowName={item.workflow.name}
+                        onReadAction={(action) => {
+                          setSelectedReadWorkflow(item);
+                          setSelectedReadAction(action);
+                        }}
                       />
                     </TableCell>
                   </TableRow>
@@ -306,6 +331,14 @@ export function GroupWorkflowsTab({ groupId }: GroupWorkflowsTabProps) {
           </Table>
         </div>
       )}
+
+      <GroupWorkflowReadDialog
+        groupId={groupId}
+        workflow={selectedReadWorkflow}
+        action={selectedReadAction}
+        open={Boolean(selectedReadWorkflow && selectedReadAction)}
+        onOpenChange={handleReadDialogOpenChange}
+      />
 
       <Dialog open={assignDialogOpen} onOpenChange={setAssignDialogOpen}>
         <DialogContent>
