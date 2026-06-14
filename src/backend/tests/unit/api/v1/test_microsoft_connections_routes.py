@@ -652,7 +652,7 @@ async def test_reconsent_retains_existing_scopes_adds_requested_application_scop
 
     new_connection = await _fetch_connection(payload["connection_id"])
     assert new_connection is not None
-    assert new_connection.connection_metadata["return_url"] == "/flows/reconsent-flow?panel=microsoft"
+    assert new_connection.metadata_["return_url"] == "/flows/reconsent-flow?panel=microsoft"
 
     old_connection = await _fetch_connection(old_connection_id)
     assert old_connection is not None
