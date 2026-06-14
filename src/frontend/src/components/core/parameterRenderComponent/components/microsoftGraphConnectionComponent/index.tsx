@@ -9,7 +9,6 @@ import {
 } from "@/controllers/API/queries/microsoft";
 import {
   buildMicrosoftReturnPath,
-  getMicrosoftApplicationName,
   getMicrosoftAuthorizationUrl,
   getMicrosoftAuthorizedApplications,
   getMicrosoftConnectionEmail,
@@ -95,7 +94,7 @@ export const MicrosoftGraphConnectionComponent = ({
     }
   };
 
-  const payload = { flow_id: flowId, return_path: buildMicrosoftReturnPath() };
+  const payload = { flow_id: flowId, return_url: buildMicrosoftReturnPath() };
 
   return (
     <div

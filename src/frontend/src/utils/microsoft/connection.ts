@@ -96,7 +96,7 @@ export const getMicrosoftFlowIdFromLocation = (): string | undefined => {
 
 export type MicrosoftReconsentTrigger = (payload: {
   flow_id?: string;
-  return_path: string;
+  return_url: string;
 }) => void;
 
 export const triggerMicrosoftRefreshPermissions = (
@@ -106,7 +106,7 @@ export const triggerMicrosoftRefreshPermissions = (
   if (!isMicrosoftMissingPermissionResponse(response)) return false;
   triggerReconsent({
     flow_id: getMicrosoftFlowIdFromLocation(),
-    return_path: buildMicrosoftReturnPath(),
+    return_url: buildMicrosoftReturnPath(),
   });
   return true;
 };

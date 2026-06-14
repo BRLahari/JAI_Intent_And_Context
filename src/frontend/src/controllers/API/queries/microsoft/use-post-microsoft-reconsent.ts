@@ -26,7 +26,7 @@ export const usePostMicrosoftReconsent: useMutationFunctionType<
       `${microsoftConnectionSlotUrl(params.connectionSlot)}/reconsent`,
       {
         flow_id: payload.flow_id ?? params.flowId,
-        return_path: payload.return_path,
+        return_url: payload.return_url,
       },
     );
     return response.data;

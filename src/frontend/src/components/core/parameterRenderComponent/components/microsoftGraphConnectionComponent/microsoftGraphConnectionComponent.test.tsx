@@ -108,7 +108,7 @@ describe("MicrosoftGraphConnectionComponent", () => {
     fireEvent.click(screen.getByRole("button", { name: "Connect Microsoft" }));
 
     expect(mutateAuthorize).toHaveBeenCalledWith(
-      { flow_id: "flow-1", return_path: "/flow/flow-1?x=1#canvas" },
+      { flow_id: "flow-1", return_url: "/flow/flow-1?x=1#canvas" },
       expect.any(Object),
     );
     expect(eventListener).toHaveBeenCalledWith(

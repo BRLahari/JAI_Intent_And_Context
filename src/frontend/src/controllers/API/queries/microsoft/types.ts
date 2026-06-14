@@ -30,7 +30,7 @@ export type MicrosoftConnectionStatus = {
 
 export type MicrosoftAuthorizePayload = {
   flow_id?: string;
-  return_path?: string;
+  return_url?: string;
 };
 
 export type MicrosoftAuthorizeResponse = MicrosoftConnectionStatus & {
