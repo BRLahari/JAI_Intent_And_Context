@@ -1,6 +1,8 @@
 import {
+  buildMicrosoftReturnPath,
   getMicrosoftAuthorizedApplications,
   getMicrosoftConnectionEmail,
+  getMicrosoftFlowIdFromLocation,
   isMicrosoftConnectionConnected,
   isMicrosoftMissingPermissionResponse,
   sanitizeMicrosoftConnectionObject,
@@ -33,6 +35,30 @@ describe("Microsoft connection helpers", () => {
     expect(
       getMicrosoftAuthorizedApplications({ applications: ["power_bi"] }),
     ).toEqual(["Power BI"]);
+  });
+
+  it("extracts Microsoft flow ids from singular /flow paths", () => {
+    window.history.pushState({}, "", "/flow/flow-1");
+
+    expect(getMicrosoftFlowIdFromLocation()).toBe("flow-1");
+  });
+
+  it("extracts Microsoft flow ids from plural /flows paths", () => {
+    window.history.pushState({}, "", "/flows/flow-2");
+
+    expect(getMicrosoftFlowIdFromLocation()).toBe("flow-2");
+  });
+
+  it("preserves pathname, query, and hash in Microsoft return paths", () => {
+    window.history.pushState(
+      {},
+      "",
+      "/flows/flow-3?tab=playground&slot=default#connections",
+    );
+
+    expect(buildMicrosoftReturnPath()).toBe(
+      "/flows/flow-3?tab=playground&slot=default#connections",
+    );
   });
 
   it("detects and triggers missing permission refresh permissions", () => {
