@@ -374,6 +374,114 @@ async def test_group_crud_superuser_and_manager_visibility(
     await assert_status(delete_response, 204)
 
 
+async def test_create_group_response_includes_owner_count(
+    rbac_api_client: AsyncClient,
+    rbac_session: AsyncSession,
+) -> None:
+    superuser = await create_user(rbac_session, "counts-create-super", superuser=True)
+    owner = await create_user(rbac_session, "counts-create-owner")
+
+    response = await rbac_api_client.post(
+        "/groups",
+        headers=auth_headers(superuser),
+        json={"name": "counts-create-group", "owner_user_ids": [str(entity_id(owner))]},
+    )
+
+    await assert_status(response, 201)
+    payload = response.json()
+    assert payload["owner_count"] == 1
+    assert payload["admin_count"] == 0
+    assert payload["member_count"] == 0
+    assert payload["workflow_count"] == 0
+
+
+async def test_group_detail_counts_active_members_by_role(
+    rbac_api_client: AsyncClient,
+    rbac_session: AsyncSession,
+) -> None:
+    superuser = await create_user(rbac_session, "counts-detail-super", superuser=True)
+    owner = await create_user(rbac_session, "counts-detail-owner")
+    admin = await create_user(rbac_session, "counts-detail-admin")
+    user = await create_user(rbac_session, "counts-detail-user")
+    group_id = await create_api_group(rbac_api_client, superuser, owner, name="counts-detail-group")
+
+    admin_response = await rbac_api_client.post(
+        f"/groups/{group_id}/members",
+        headers=auth_headers(superuser),
+        json={"user_id": str(entity_id(admin)), "role": ROLE_ADMIN},
+    )
+    user_response = await rbac_api_client.post(
+        f"/groups/{group_id}/members",
+        headers=auth_headers(superuser),
+        json={"user_id": str(entity_id(user)), "role": ROLE_USER},
+    )
+    detail_response = await rbac_api_client.get(f"/groups/{group_id}", headers=auth_headers(superuser))
+
+    await assert_status(admin_response, 201)
+    await assert_status(user_response, 201)
+    await assert_status(detail_response, 200)
+    payload = detail_response.json()
+    assert payload["owner_count"] == 1
+    assert payload["admin_count"] == 1
+    assert payload["member_count"] == 1
+
+
+async def test_group_detail_counts_active_workflow_assignments(
+    rbac_api_client: AsyncClient,
+    rbac_session: AsyncSession,
+) -> None:
+    superuser = await create_user(rbac_session, "counts-workflow-super", superuser=True)
+    owner = await create_user(rbac_session, "counts-workflow-owner")
+    flow = await create_flow(rbac_session, superuser, name="counts-workflow-flow")
+    group_id = await create_api_group(rbac_api_client, superuser, owner, name="counts-workflow-group")
+
+    assign_response = await rbac_api_client.post(
+        f"/groups/{group_id}/workflows/{entity_id(flow)}/assign",
+        headers=auth_headers(superuser),
+    )
+    detail_response = await rbac_api_client.get(f"/groups/{group_id}", headers=auth_headers(superuser))
+
+    await assert_status(assign_response, 201)
+    await assert_status(detail_response, 200)
+    assert detail_response.json()["workflow_count"] == 1
+
+
+async def test_group_counts_exclude_inactive_members_and_assignments(
+    rbac_api_client: AsyncClient,
+    rbac_session: AsyncSession,
+) -> None:
+    superuser = await create_user(rbac_session, "counts-inactive-super", superuser=True)
+    owner = await create_user(rbac_session, "counts-inactive-owner")
+    inactive_admin = await create_user(rbac_session, "counts-inactive-admin")
+    inactive_user = await create_user(rbac_session, "counts-inactive-user")
+    group = await create_group(rbac_session, owner, name="counts-inactive-group")
+    await add_membership(rbac_session, group, owner, ROLE_OWNER)
+    await add_membership(rbac_session, group, inactive_admin, ROLE_ADMIN, active=False)
+    await add_membership(rbac_session, group, inactive_user, ROLE_USER, active=False)
+    flow = await create_flow(rbac_session, owner, name="counts-inactive-flow")
+    assignment = await assign_flow(rbac_session, group, flow, owner)
+    assignment.is_active = False
+    assignment.removed_by = entity_id(owner)
+    rbac_session.add(assignment)
+    await rbac_session.commit()
+
+    detail_response = await rbac_api_client.get(f"/groups/{entity_id(group)}", headers=auth_headers(superuser))
+    list_response = await rbac_api_client.get("/groups", headers=auth_headers(superuser))
+
+    await assert_status(detail_response, 200)
+    await assert_status(list_response, 200)
+    detail_payload = detail_response.json()
+    listed_payload = {item["id"]: item for item in list_response.json()}[str(entity_id(group))]
+    assert detail_payload["owner_count"] == 1
+    assert detail_payload["admin_count"] == 0
+    assert detail_payload["member_count"] == 0
+    assert detail_payload["workflow_count"] == 0
+    assert listed_payload["owner_count"] == 1
+    assert listed_payload["admin_count"] == 0
+    assert listed_payload["member_count"] == 0
+    assert listed_payload["workflow_count"] == 0
+
+
 async def test_list_groups_rejects_plain_user_memberships_without_group_page_capability(
     rbac_api_client: AsyncClient,
     rbac_session: AsyncSession,

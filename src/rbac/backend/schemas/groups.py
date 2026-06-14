@@ -126,8 +126,10 @@ class GroupResponse(_RbacSchema):
     disabled_at: datetime | None = None
     current_user_role: RoleResponse | str | None = None
     membership_role: RoleResponse | str | None = None
-    member_count: int | None = Field(default=None, ge=0)
-    workflow_count: int | None = Field(default=None, ge=0)
+    owner_count: int | None = Field(default=0, ge=0)
+    admin_count: int | None = Field(default=0, ge=0)
+    member_count: int | None = Field(default=0, ge=0)
+    workflow_count: int | None = Field(default=0, ge=0)
 
 
 class GroupCreateResponse(GroupResponse):
