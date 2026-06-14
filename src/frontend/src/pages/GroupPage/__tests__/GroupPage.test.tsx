@@ -1,6 +1,7 @@
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
+import type { Group } from "../../../../../rbac/frontend/types";
 import { RbacGroupPageGuard } from "../../../../../rbac/frontend/guards/RbacGroupPageGuard";
 import GroupPage from "../../../../../rbac/frontend/pages/GroupPage";
 import {
@@ -34,8 +35,8 @@ const mockAuthState = {
 
 const mockRbacState = {
   canAccessGroupPage: true,
-  groups: [] as Record<string, unknown>[],
-  groupDetail: undefined as Record<string, unknown> | undefined,
+  groups: [] as Group[],
+  groupDetail: undefined as Group | undefined,
   groupDetailCalls: [] as {
     params: { groupId: string };
     options?: Record<string, unknown>;
@@ -528,7 +529,12 @@ describe("GroupPage list", () => {
 
     await user.type(screen.getByPlaceholderText("Search groups"), "data");
 
-    expect(screen.getByText("Data Science")).toBeInTheDocument();
+    const dataScienceCells = within(
+      screen.getByText("Data Science").closest("tr")!,
+    ).getAllByRole("cell");
+    expect(dataScienceCells[2]).toHaveTextContent("1");
+    expect(dataScienceCells[3]).toHaveTextContent("1");
+    expect(dataScienceCells[4]).toHaveTextContent("4");
     expect(screen.queryByText("Platform")).not.toBeInTheDocument();
   });
 

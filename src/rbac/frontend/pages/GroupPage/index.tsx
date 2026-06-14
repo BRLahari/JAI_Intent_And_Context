@@ -46,7 +46,7 @@ import {
   GroupPermissionsTab,
   GroupWorkflowsTab,
 } from "./components";
-import { type CountableGroup, formatDate, getCount } from "./components/utils";
+import { formatDate, getCount } from "./components/utils";
 
 type QueryState<T> = {
   data?: T;
@@ -65,8 +65,6 @@ type MutationState<TVariables> = {
   ) => void;
   isPending?: boolean;
 };
-
-type GroupWithCounts = Group & CountableGroup;
 
 const tabs = [
   { value: "overview", label: "Overview" },
@@ -151,7 +149,7 @@ export default function GroupPage() {
 
   const { data, isLoading, isPending, isError } = useGetGroups({
     refetchOnWindowFocus: false,
-  }) as QueryState<GroupWithCounts[]>;
+  }) as QueryState<Group[]>;
   const { mutate: createGroup, isPending: isCreating } =
     useCreateGroup() as MutationState<CreateGroupRequest>;
   const { data: ownerSearchResults } = useSearchGroupUsers(
@@ -172,7 +170,7 @@ export default function GroupPage() {
       refetchOnWindowFocus: false,
       throwOnError: false,
     },
-  ) as QueryState<GroupWithCounts>;
+  ) as QueryState<Group>;
   const selectedGroup = selectedGroupDetail ?? listSelectedGroup;
 
   const filteredGroups = useMemo(() => {
