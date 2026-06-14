@@ -79,6 +79,7 @@ def create_from_template(
     for slide_payload in request.slides:
         slide = _add_slide_from_template_basis(presentation, template_slide)
         _apply_updates_to_slide(slide, _flatten_slide_payload(slide_payload))
+    _remove_slide(presentation, 0)
     return _save_presentation(presentation)
 
 
@@ -294,6 +295,14 @@ def _image_content(image_update: Any) -> bytes:
             raise invalid_input(message)
     message = "PowerPoint image placeholder updates require backend-fetched image bytes."
     raise invalid_input(message)
+
+
+def _remove_slide(presentation: Any, slide_index: int) -> None:
+    slides = presentation.slides
+    slide_id = slides._sldIdLst[slide_index]  # noqa: SLF001
+    relationship_id = slide_id.rId
+    slides._sldIdLst.remove(slide_id)  # noqa: SLF001
+    presentation.part.drop_rel(relationship_id)
 
 
 def _remove_shape(shape: Any) -> None:
