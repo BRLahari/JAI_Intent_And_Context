@@ -231,37 +231,67 @@ describe("MicrosoftGraphConnectionComponent", () => {
     ).toBeInTheDocument();
   });
 
-  it("does not render root and nested forbidden secrets and serializes only the safe slot", () => {
+  it("emits a safe runtime connection with connection_id while keeping value slot-only", () => {
     const handleOnNewValue = jest.fn();
     slotData = {
       ok: true,
       status: "active",
       connection_id: "connection-1",
+      tenant_id: "tenant-1",
       email: "user@example.com",
+      granted_scopes: ["User.Read"],
+      authorized_applications: ["excel"],
+      expires_at: "2026-01-01T00:00:00Z",
       access_token: "root-secret-token",
+      refresh_token: "secret-refresh",
+      encrypted_refresh_token: "encrypted-secret",
+      client_secret: "client-secret",
+      connector_api_key: "secret-key",
+      code: "oauth-code",
+      authorization_code: "oauth-authorization-code",
+      authorization_header: "Bearer token-value",
       data: {
         connected: true,
         email: "nested@example.com",
         access_token: "nested-secret-token",
-        refresh_token: "secret-refresh",
-        connector_api_key: "secret-key",
       },
     };
 
     renderComponent(handleOnNewValue);
 
+    const emittedPayload = handleOnNewValue.mock.calls.at(-1)?.[0];
     expect(screen.queryByText(/secret-/)).not.toBeInTheDocument();
-    expect(handleOnNewValue).toHaveBeenLastCalledWith(
-      expect.objectContaining({ value: "default" }),
-      { skipSnapshot: true },
+    expect(emittedPayload.value).toBe("default");
+    expect(emittedPayload.connection).toEqual({
+      connection_slot: "default",
+      connection_id: "connection-1",
+      tenant_id: "tenant-1",
+      status: "active",
+      email: "user@example.com",
+      granted_scopes: ["User.Read"],
+      authorized_applications: ["excel"],
+      expires_at: "2026-01-01T00:00:00Z",
+    });
+    expect(JSON.stringify(emittedPayload)).not.toMatch(
+      /access_token|refresh_token|encrypted_refresh_token|client_secret|connector_api_key|authorization_code|oauth-code|Bearer token-value|root-secret-token|nested-secret-token/,
     );
-    expect(handleOnNewValue).toHaveBeenLastCalledWith(
-      { value: "default", connection: { connection_slot: "default" } },
-      { skipSnapshot: true },
-    );
-    expect(JSON.stringify(handleOnNewValue.mock.calls.at(-1)?.[0])).not.toMatch(
-      /access_token|refresh_token|connector_api_key|connection_id|email|microsoft_connection_slot|root-secret-token|nested-secret-token/,
-    );
+  });
+
+  it("emits a controlled missing runtime connection for disconnected slots", () => {
+    const handleOnNewValue = jest.fn();
+    slotData = { ok: true, status: "missing" };
+
+    renderComponent(handleOnNewValue);
+
+    expect(handleOnNewValue.mock.calls.at(-1)?.[0]).toEqual({
+      value: "default",
+      connection: {
+        connection_slot: "default",
+        status: "missing",
+        connection_id: null,
+        authorized_applications: [],
+      },
+    });
   });
 
   it("shows Not connected for shared-flow users without slot bindings", () => {

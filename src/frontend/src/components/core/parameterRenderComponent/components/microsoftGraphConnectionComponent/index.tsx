@@ -13,9 +13,85 @@ import {
   getMicrosoftAuthorizedApplications,
   getMicrosoftConnectionEmail,
   getMicrosoftFlowIdFromLocation,
+  sanitizeMicrosoftConnectionObject,
   isMicrosoftConnectionConnected,
 } from "@/utils/microsoft/connection";
 import type { InputProps } from "../../types";
+
+type SafeMicrosoftConnection = {
+  connection_slot: string;
+  connection_id: unknown;
+  tenant_id?: unknown;
+  status: unknown;
+  email?: unknown;
+  granted_scopes?: unknown;
+  authorized_applications: unknown[];
+  expires_at?: unknown;
+};
+
+const SAFE_CONNECTION_FIELDS = [
+  "connection_slot",
+  "connection_id",
+  "tenant_id",
+  "status",
+  "email",
+  "granted_scopes",
+  "authorized_applications",
+  "expires_at",
+] as const;
+
+const pickFirstDefined = (...values: unknown[]): unknown =>
+  values.find((item) => item !== undefined);
+
+const asArray = (value: unknown): unknown[] =>
+  Array.isArray(value) ? value : [];
+
+const buildSafeMicrosoftConnection = (
+  status: ReturnType<typeof sanitizeMicrosoftConnectionObject>,
+  connectionSlot: string,
+  connected: boolean,
+): SafeMicrosoftConnection => {
+  const sanitized =
+    status && typeof status === "object"
+      ? (status as Record<string, unknown>)
+      : {};
+  const data =
+    sanitized.data && typeof sanitized.data === "object"
+      ? (sanitized.data as Record<string, unknown>)
+      : {};
+
+  if (!connected) {
+    return {
+      connection_slot: connectionSlot,
+      status: "missing",
+      connection_id: null,
+      authorized_applications: [],
+    };
+  }
+
+  const connection = Object.fromEntries(
+    SAFE_CONNECTION_FIELDS.map((field) => [
+      field,
+      field === "connection_slot"
+        ? pickFirstDefined(
+            sanitized.connection_slot,
+            data.connection_slot,
+            data.microsoft_connection_slot,
+            connectionSlot,
+          )
+        : pickFirstDefined(sanitized[field], data[field]),
+    ]).filter(([, item]) => item !== undefined),
+  ) as SafeMicrosoftConnection;
+
+  connection.connection_slot = connectionSlot;
+  connection.connection_id = connection.connection_id ?? null;
+  connection.status = connection.status ?? "active";
+  connection.authorized_applications = asArray(
+    connection.authorized_applications,
+  );
+
+  return connection;
+};
 
 const DEFAULT_APPLICATIONS = [
   "Outlook",
@@ -43,6 +119,10 @@ export const MicrosoftGraphConnectionComponent = ({
   });
 
   const status = slotQuery.data;
+  const safeStatus = useMemo(
+    () => sanitizeMicrosoftConnectionObject(status),
+    [status],
+  );
   const connected = isMicrosoftConnectionConnected(status);
   const email = getMicrosoftConnectionEmail(status);
   const applications = getMicrosoftAuthorizedApplications(status);
@@ -54,11 +134,15 @@ export const MicrosoftGraphConnectionComponent = ({
     handleOnNewValue(
       {
         value: connectionSlot,
-        connection: { connection_slot: connectionSlot },
+        connection: buildSafeMicrosoftConnection(
+          safeStatus,
+          connectionSlot,
+          connected,
+        ),
       },
       { skipSnapshot: true },
     );
-  }, [connectionSlot, handleOnNewValue]);
+  }, [connectionSlot, connected, handleOnNewValue, safeStatus]);
 
   const buttonLabel = useMemo(() => {
     if (authorize.isPending || reconsent.isPending || disconnect.isPending)
