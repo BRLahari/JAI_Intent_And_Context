@@ -299,6 +299,7 @@ async def test_onedrive_upload_uses_shared_session_helper_with_one_chunk_headers
         "content": b"hello",
         "headers": {"Content-Length": "5", "Content-Range": "bytes 0-4/5"},
     }
+    assert all("evil.example" not in call["url"] for call in fake_graph_client.calls)
 
 
 @pytest.mark.asyncio
@@ -419,6 +420,100 @@ async def test_powerpoint_upload_accepts_content_ref_mapping(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("content", "expected_range"),
+    [
+        (b"x", "bytes 0-0/1"),
+        (
+            b"x" * upload_session._UPLOAD_SESSION_CHUNK_SIZE,
+            f"bytes 0-{upload_session._UPLOAD_SESSION_CHUNK_SIZE - 1}/{upload_session._UPLOAD_SESSION_CHUNK_SIZE}",
+        ),
+    ],
+)
+async def test_upload_session_single_put_content_range_boundaries(
+    fake_graph_client: type[_FakeAsyncClient], content: bytes, expected_range: str
+) -> None:
+    fake_graph_client.upload_responses = [httpx.Response(201, json={"id": "file-1"})]
+
+    result = await upload_session.upload_bytes_to_graph_session(
+        operation="onedrive.upload_file",
+        session={"uploadUrl": "https://upload.example/boundary-session?token=graph-secret"},
+        content=content,
+    )
+
+    assert result == {"id": "file-1"}
+    put_calls = [call for call in fake_graph_client.calls if call["method"] == "PUT"]
+    assert len(put_calls) == 1
+    assert put_calls[0]["url"] == "https://upload.example/boundary-session?token=graph-secret"
+    assert put_calls[0]["content"] == content
+    assert put_calls[0]["headers"] == {"Content-Length": str(len(content)), "Content-Range": expected_range}
+
+
+@pytest.mark.asyncio
+async def test_upload_session_chunk_size_plus_one_sends_two_puts(
+    fake_graph_client: type[_FakeAsyncClient],
+) -> None:
+    content = b"x" * (upload_session._UPLOAD_SESSION_CHUNK_SIZE + 1)
+    fake_graph_client.upload_responses = [
+        httpx.Response(202, json={"nextExpectedRanges": [f"{upload_session._UPLOAD_SESSION_CHUNK_SIZE}-"]}),
+        httpx.Response(201, json={"id": "file-1"}),
+    ]
+
+    result = await upload_session.upload_bytes_to_graph_session(
+        operation="onedrive.upload_file",
+        session={"uploadUrl": "https://upload.example/two-chunk-session"},
+        content=content,
+    )
+
+    assert result == {"id": "file-1"}
+    put_calls = [call for call in fake_graph_client.calls if call["method"] == "PUT"]
+    assert [call["headers"]["Content-Range"] for call in put_calls] == [
+        "bytes 0-4194303/4194305",
+        "bytes 4194304-4194304/4194305",
+    ]
+    assert [call["headers"]["Content-Length"] for call in put_calls] == ["4194304", "1"]
+    assert [len(call["content"]) for call in put_calls] == [upload_session._UPLOAD_SESSION_CHUNK_SIZE, 1]
+
+
+@pytest.mark.asyncio
+async def test_upload_session_multiple_202_ranges_then_201_returns_normalized_metadata(
+    fake_graph_client: type[_FakeAsyncClient],
+) -> None:
+    content = b"a" * upload_session._UPLOAD_SESSION_CHUNK_SIZE
+    content += b"b" * upload_session._UPLOAD_SESSION_CHUNK_SIZE
+    content += b"c"
+    fake_graph_client.upload_responses = [
+        httpx.Response(202, json={"nextExpectedRanges": [f"{upload_session._UPLOAD_SESSION_CHUNK_SIZE}-"]}),
+        httpx.Response(202, json={"nextExpectedRanges": [f"{upload_session._UPLOAD_SESSION_CHUNK_SIZE * 2}-"]}),
+        httpx.Response(201, json={"id": "deck-1", "name": "deck.pptx", "parentReference": {"driveId": "drive-1"}}),
+    ]
+
+    result = await upload_session.upload_bytes_to_graph_session(
+        operation="powerpoint.upload_presentation",
+        session={"uploadUrl": "https://upload.example/multi-202-session"},
+        content=content,
+        normalize_metadata=lambda data: {
+            "drive_id": data["parentReference"]["driveId"],
+            "item_id": data["id"],
+            "name": data["name"],
+        },
+    )
+
+    assert result == {"drive_id": "drive-1", "item_id": "deck-1", "name": "deck.pptx"}
+    put_calls = [call for call in fake_graph_client.calls if call["method"] == "PUT"]
+    assert [call["headers"]["Content-Range"] for call in put_calls] == [
+        "bytes 0-4194303/8388609",
+        "bytes 4194304-8388607/8388609",
+        "bytes 8388608-8388608/8388609",
+    ]
+    assert [len(call["content"]) for call in put_calls] == [
+        upload_session._UPLOAD_SESSION_CHUNK_SIZE,
+        upload_session._UPLOAD_SESSION_CHUNK_SIZE,
+        1,
+    ]
+
+
+@pytest.mark.asyncio
 async def test_upload_session_rejects_empty_content_before_put_and_without_secret_leak(
     fake_graph_client: type[_FakeAsyncClient],
 ) -> None:
@@ -460,9 +555,15 @@ async def test_upload_session_errors_do_not_leak_upload_url_or_token_material(
     with pytest.raises(MicrosoftAdapterError) as exc_info:
         await _execute("onedrive.upload_file", {"drive_id": "drive-1", "name": "report.txt", "content": b"hello"})
 
-    error = str(exc_info.value.to_dict())
+    error_payload = exc_info.value.to_dict()
+    error = str(error_payload)
+    assert error_payload["details"] == {"operation": "onedrive.upload_file", "status_code": 500}
     assert upload_url not in error
     assert _ACCESS_TOKEN not in error
+    assert "uploadUrl" not in error
+    assert "token" not in error
+    assert "Authorization" not in error
+    assert "Bearer" not in error
 
 
 @pytest.mark.asyncio
