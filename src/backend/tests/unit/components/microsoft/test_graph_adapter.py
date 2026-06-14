@@ -758,6 +758,24 @@ async def test_graph_adapter_powerpoint_rejects_drive_item_image_invalid_content
 
 @pytest.mark.asyncio
 @respx.mock
+async def test_graph_adapter_powerpoint_update_slide_rejects_arbitrary_url_image_ref() -> None:
+    with pytest.raises(MicrosoftAdapterError) as exc_info:
+        await _execute(
+            "powerpoint.update_slide",
+            {
+                "drive_id": "drive/1",
+                "item_id": "deck/1",
+                "slide_selector": {"slide_index": 0},
+                "updates": {"images": {"hero_image": {"url": "https://evil.example/image.png"}}},
+            },
+        )
+
+    assert exc_info.value.code == MicrosoftErrorCode.INVALID_INPUT.value
+    assert _ACCESS_TOKEN not in str(exc_info.value.to_dict())
+
+
+@pytest.mark.asyncio
+@respx.mock
 async def test_graph_adapter_powerpoint_rejects_url_content_refs_without_secret_leak() -> None:
     with pytest.raises(MicrosoftAdapterError) as exc_info:
         await _execute(

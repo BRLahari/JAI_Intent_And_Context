@@ -39,14 +39,19 @@ class StubConverter(PowerPointConverter):
         return self.output
 
 
-def make_pptx(*, with_placeholders: bool = False) -> bytes:
+def make_pptx(*, with_placeholders: bool = False, split_run_placeholder: bool = False) -> bytes:
     presentation = Presentation()
     slide = presentation.slides.add_slide(presentation.slide_layouts[6])
     title = "{{title}}" if with_placeholders else "Quarterly Review"
     textbox = slide.shapes.add_textbox(Inches(0.5), Inches(0.5), Inches(5), Inches(0.6))
     textbox.text_frame.text = title
     body = slide.shapes.add_textbox(Inches(0.5), Inches(1.3), Inches(5), Inches(0.6))
-    body.text_frame.text = "{{body}}" if with_placeholders else "Revenue and roadmap"
+    if split_run_placeholder:
+        paragraph = body.text_frame.paragraphs[0]
+        paragraph.add_run().text = "{{bo"
+        paragraph.add_run().text = "dy}}"
+    else:
+        body.text_frame.text = "{{body}}" if with_placeholders else "Revenue and roadmap"
     image = slide.shapes.add_textbox(Inches(0.5), Inches(2.1), Inches(2), Inches(1))
     image.text_frame.text = "{{hero_image}}" if with_placeholders else "Image"
     table = slide.shapes.add_textbox(Inches(0.5), Inches(3.4), Inches(5), Inches(1.2))
@@ -58,6 +63,13 @@ def make_pptx(*, with_placeholders: bool = False) -> bytes:
 
 def slide_count(pptx_bytes: bytes) -> int:
     return len(Presentation(BytesIO(pptx_bytes)).slides)
+
+
+def slide_texts(pptx_bytes: bytes) -> list[str]:
+    return [
+        "\n".join(shape.text for shape in slide.shapes if getattr(shape, "has_text_frame", False))
+        for slide in Presentation(BytesIO(pptx_bytes)).slides
+    ]
 
 
 def image_bytes() -> bytes:
@@ -116,6 +128,52 @@ def test_create_from_template_returns_valid_pptx_and_defaults_to_create_new() ->
     assert "One" in presentation_text(output)
 
 
+def test_create_from_template_with_zero_slides_returns_valid_empty_template_output() -> None:
+    output = create_from_template(make_pptx(with_placeholders=True), PowerPointTemplateRequest(slides=[]))
+
+    assert slide_count(output) == 0
+    assert presentation_text(output) == ""
+
+
+def test_create_from_template_with_three_slide_payloads_generates_independent_slides() -> None:
+    output = create_from_template(
+        make_pptx(with_placeholders=True),
+        PowerPointTemplateRequest(
+            slides=[
+                {"text": {"title": "First", "body": "Alpha only"}},
+                {"text": {"title": "Second", "body": "Beta only"}},
+                {"text": {"title": "Third", "body": "Gamma only"}},
+            ]
+        ),
+    )
+
+    assert slide_count(output) == 3
+    texts = slide_texts(output)
+    assert "First" in texts[0]
+    assert "Alpha only" in texts[0]
+    assert "Beta only" not in texts[0]
+    assert "Gamma only" not in texts[0]
+    assert "Second" in texts[1]
+    assert "Beta only" in texts[1]
+    assert "Alpha only" not in texts[1]
+    assert "Gamma only" not in texts[1]
+    assert "Third" in texts[2]
+    assert "Gamma only" in texts[2]
+    assert "Alpha only" not in texts[2]
+    assert "Beta only" not in texts[2]
+
+
+def test_update_slide_replaces_text_placeholder_split_across_runs() -> None:
+    output = update_slide(
+        make_pptx(with_placeholders=True, split_run_placeholder=True),
+        PowerPointUpdateSlideRequest(updates={"text": {"body": "Replaced split run"}}),
+    )
+
+    text = presentation_text(output)
+    assert "Replaced split run" in text
+    assert "{{body}}" not in text
+
+
 def test_add_slide_increases_slide_count() -> None:
     source = make_pptx()
     output = add_slide(source, PowerPointAddSlideRequest(slide={"title": "Added slide", "bullets": ["A", "B"]}))
@@ -167,6 +225,16 @@ def test_update_slide_handles_table_placeholder() -> None:
     text = presentation_text(output)
     assert "Metric" in text
     assert "ARR" in text
+
+
+def test_update_slide_invalid_table_payload_returns_invalid_input() -> None:
+    with pytest.raises(MicrosoftConnectorError) as exc_info:
+        update_slide(
+            make_pptx(with_placeholders=True),
+            PowerPointUpdateSlideRequest(updates={"tables": {"summary_table": {"headers": [], "rows": "not rows"}}}),
+        )
+
+    assert exc_info.value.code == "INVALID_INPUT"
 
 
 def test_ppt_conversion_abstraction_is_called_for_legacy_ppt_editing() -> None:
