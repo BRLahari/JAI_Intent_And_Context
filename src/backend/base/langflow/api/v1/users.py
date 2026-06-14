@@ -1,4 +1,3 @@
-from importlib.util import find_spec
 from typing import Annotated
 from uuid import UUID
 
@@ -160,9 +159,12 @@ async def delete_user(
     if not user_db:
         raise HTTPException(status_code=404, detail="User not found")
 
-    if find_spec("rbac.backend.services.user_delete") is not None:
+    try:
         from rbac.backend.services.user_delete import deactivate_user_for_rbac_delete
+    except ImportError:
+        deactivate_user_for_rbac_delete = None
 
+    if deactivate_user_for_rbac_delete is not None:
         handled = await deactivate_user_for_rbac_delete(
             session,
             target_user=user_db,
