@@ -282,8 +282,7 @@ export function ParameterRenderComponent({
         );
       case "connect": {
         if (
-          (nodeClass.name === "MicrosoftGraphConnection" &&
-            name === "connection_slot") ||
+          nodeClass.name === "MicrosoftGraphConnection" ||
           name === "microsoft_connection_slot"
         ) {
           return <MicrosoftGraphConnectionComponent {...baseInputProps} />;

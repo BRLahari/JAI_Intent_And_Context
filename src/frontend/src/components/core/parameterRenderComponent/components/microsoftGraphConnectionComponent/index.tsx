@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo } from "react";
+import { memo, useEffect, useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
 import {
   type MicrosoftAuthorizeResponse,
@@ -129,6 +129,7 @@ export const MicrosoftGraphConnectionComponent = ({
   const displayApplications = applications.length
     ? applications
     : DEFAULT_APPLICATIONS;
+  const [authorizeMessage, setAuthorizeMessage] = useState("");
 
   useEffect(() => {
     handleOnNewValue(
@@ -166,7 +167,7 @@ export const MicrosoftGraphConnectionComponent = ({
     connected,
   ]);
 
-  const followAuthorizationUrl = (response: MicrosoftAuthorizeResponse) => {
+  const setAuthorizationResult = (response: MicrosoftAuthorizeResponse) => {
     const authorizationUrl = getMicrosoftAuthorizationUrl(response);
     // OAuth must return to the same canvas path, so navigate the current browsing context.
     if (authorizationUrl) {
@@ -176,7 +177,47 @@ export const MicrosoftGraphConnectionComponent = ({
         }),
       );
       window.location.assign(authorizationUrl);
+      return;
     }
+
+    setAuthorizeMessage(
+      response.error?.message ||
+        (response.ok === false
+          ? "Microsoft live OAuth is not configured. Missing client_id/client_secret/redirect_uri."
+          : "Microsoft connection is active, but no OAuth redirect is required."),
+    );
+  };
+
+  const getErrorMessage = (error: unknown): string => {
+    const responseData =
+      error && typeof error === "object" && "response" in error
+        ? (error as { response?: { data?: unknown } }).response?.data
+        : undefined;
+    const data =
+      responseData && typeof responseData === "object"
+        ? (responseData as {
+            detail?: unknown;
+            error?: { message?: unknown };
+            message?: unknown;
+          })
+        : undefined;
+    const detail = typeof data?.detail === "string" ? data.detail : "";
+    const message =
+      typeof data?.error?.message === "string"
+        ? data.error.message
+        : typeof data?.message === "string"
+          ? data.message
+          : "";
+    const combined = `${detail} ${message}`.toLowerCase();
+    if (
+      combined.includes("client_id") ||
+      combined.includes("client secret") ||
+      combined.includes("client_secret") ||
+      combined.includes("redirect_uri")
+    ) {
+      return "Microsoft live OAuth is not configured. Missing client_id/client_secret/redirect_uri.";
+    }
+    return message || detail || "Microsoft connection authorization failed.";
   };
 
   const payload = { flow_id: flowId, return_url: buildMicrosoftReturnPath() };
@@ -201,9 +242,15 @@ export const MicrosoftGraphConnectionComponent = ({
           }
           onClick={() => {
             if (connected)
-              reconsent.mutate(payload, { onSuccess: followAuthorizationUrl });
+              reconsent.mutate(payload, {
+                onSuccess: setAuthorizationResult,
+                onError: (error) => setAuthorizeMessage(getErrorMessage(error)),
+              });
             else
-              authorize.mutate(payload, { onSuccess: followAuthorizationUrl });
+              authorize.mutate(payload, {
+                onSuccess: setAuthorizationResult,
+                onError: (error) => setAuthorizeMessage(getErrorMessage(error)),
+              });
           }}
         >
           {buttonLabel}
@@ -214,7 +261,11 @@ export const MicrosoftGraphConnectionComponent = ({
               size="xs"
               variant="outline"
               onClick={() =>
-                reconsent.mutate(payload, { onSuccess: followAuthorizationUrl })
+                reconsent.mutate(payload, {
+                  onSuccess: setAuthorizationResult,
+                  onError: (error) =>
+                    setAuthorizeMessage(getErrorMessage(error)),
+                })
               }
             >
               Reconnect Microsoft
@@ -229,6 +280,9 @@ export const MicrosoftGraphConnectionComponent = ({
           </>
         )}
       </div>
+      {authorizeMessage && (
+        <div className="text-xs text-destructive">{authorizeMessage}</div>
+      )}
     </div>
   );
 };

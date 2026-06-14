@@ -155,13 +155,13 @@ def test_microsoft_stage_4b_components_render_from_sidebar_metadata_without_unde
                 assert field_template.get("value") == {}, (component_name, field_name)
 
 
-def test_microsoft_stage_4b_legacy_connector_fields_are_advanced_only() -> None:
+def test_microsoft_stage_4b_legacy_connector_fields_are_not_visible() -> None:
     microsoft_components = _microsoft_components()
 
     for component_name in COMPONENTS_WITH_DICT_INPUT_REGRESSION_COVERAGE:
         template = microsoft_components[component_name]["template"]
         for field_name in ("connection_id", "internal_user_id", "connector_base_url", "use_mock_connector"):
-            assert template[field_name]["advanced"] is True, (component_name, field_name)
+            assert field_name not in template, (component_name, field_name)
 
 
 def test_microsoft_graph_connection_index_metadata_matches_source_contract() -> None:
