@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from datetime import datetime, timedelta, timezone
 from typing import Any
 from urllib.parse import parse_qs, urlparse
 
@@ -615,6 +616,69 @@ async def test_connection_slot_is_scoped_by_flow_id_and_has_no_secret_strings(
     for forbidden in ("access_token", "refresh_token", "encrypted_refresh_token", "client_secret", "connector_api_key"):
         assert forbidden not in serialized
 
+
+
+async def test_connection_slot_resolution_returns_newest_active_binding_and_ignores_stale_duplicates(
+    client: AsyncClient,
+    logged_in_headers: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("LANGFLOW_MICROSOFT_CONNECTOR_MODE", "mock")
+    first = await client.post(
+        "/api/v1/microsoft/connection-slots/default/authorize",
+        json={"flow_id": "duplicate-active-flow", "requested_scopes": ["User.Read"]},
+        headers=logged_in_headers,
+    )
+    assert first.status_code == 201
+    old_connection_id = first.json()["connection_id"]
+
+    second = await client.post(
+        "/api/v1/microsoft/connection-slots/default/authorize",
+        json={"flow_id": "duplicate-active-flow", "requested_scopes": ["Mail.Read"]},
+        headers=logged_in_headers,
+    )
+    assert second.status_code == 201
+    newest_connection_id = second.json()["connection_id"]
+
+    old_created_at = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    newest_created_at = old_created_at + timedelta(minutes=1)
+    async with session_scope() as session:
+        old_binding = (
+            await session.exec(
+                select(MicrosoftConnectionSlot).where(MicrosoftConnectionSlot.connection_id == old_connection_id)
+            )
+        ).one()
+        newest_binding = (
+            await session.exec(
+                select(MicrosoftConnectionSlot).where(MicrosoftConnectionSlot.connection_id == newest_connection_id)
+            )
+        ).one()
+        old_binding.status = "active"
+        old_binding.created_at = old_created_at
+        old_binding.updated_at = old_created_at
+        old_binding.superseded_at = None
+        newest_binding.status = "active"
+        newest_binding.created_at = newest_created_at
+        newest_binding.updated_at = newest_created_at
+        session.add(old_binding)
+        session.add(newest_binding)
+        await session.commit()
+
+    slot_bindings = await _fetch_slot_bindings("duplicate-active-flow", "default")
+    active_bindings = [binding for binding in slot_bindings if binding.status == "active"]
+    assert {binding.connection_id for binding in active_bindings} == {old_connection_id, newest_connection_id}
+
+    response = await client.get(
+        "/api/v1/microsoft/connection-slots/default",
+        params={"flow_id": "duplicate-active-flow"},
+        headers=logged_in_headers,
+    )
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["status"] == "active"
+    assert payload["connection_id"] == newest_connection_id
+    assert "Mail.Read" in payload["granted_scopes"]
 
 async def test_reconsent_retains_existing_scopes_adds_requested_application_scopes_and_replaces_slot(
     client: AsyncClient,

@@ -789,11 +789,16 @@ async def _get_active_slot_binding(
     user_id = actor_user_id(current_user)
     return (
         await session.exec(
-            select(MicrosoftConnectionSlot).where(
+            select(MicrosoftConnectionSlot)
+            .where(
                 MicrosoftConnectionSlot.user_id == user_id,
                 MicrosoftConnectionSlot.flow_id == flow_id,
                 MicrosoftConnectionSlot.connection_slot == connection_slot,
                 MicrosoftConnectionSlot.status == "active",
+            )
+            .order_by(
+                MicrosoftConnectionSlot.created_at.desc(),
+                MicrosoftConnectionSlot.updated_at.desc(),
             )
         )
     ).first()
