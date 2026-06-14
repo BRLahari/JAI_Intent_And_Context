@@ -113,6 +113,34 @@ const getPermissionTemplate = (templateValue: string) =>
   permissionTemplateOptions.find((template) => template.value === templateValue)
     ?.permissions;
 
+const mergeSelectedGroup = (
+  detail?: Group,
+  listGroup?: Group | null,
+): Group | null => {
+  if (!detail) return listGroup ?? null;
+  if (!listGroup) return detail;
+
+  const currentUserRole =
+    detail.current_user_role ??
+    detail.membership_role ??
+    listGroup.current_user_role ??
+    listGroup.membership_role ??
+    null;
+  const membershipRole =
+    detail.membership_role ??
+    detail.current_user_role ??
+    listGroup.membership_role ??
+    listGroup.current_user_role ??
+    null;
+
+  return {
+    ...listGroup,
+    ...detail,
+    current_user_role: currentUserRole,
+    membership_role: membershipRole,
+  };
+};
+
 const getErrorMessage = (error: unknown) => {
   if (
     typeof error === "object" &&
@@ -171,7 +199,10 @@ export default function GroupPage() {
       throwOnError: false,
     },
   ) as QueryState<Group>;
-  const selectedGroup = selectedGroupDetail ?? listSelectedGroup;
+  const selectedGroup = useMemo(
+    () => mergeSelectedGroup(selectedGroupDetail, listSelectedGroup),
+    [selectedGroupDetail, listSelectedGroup],
+  );
 
   const filteredGroups = useMemo(() => {
     const normalizedSearch = search.trim().toLowerCase();
@@ -224,7 +255,7 @@ export default function GroupPage() {
     if (isLoading || isPending) {
       return (
         <TableRow>
-          <TableCell colSpan={9}>
+          <TableCell colSpan={10}>
             <div className="flex h-48 items-center justify-center">
               <CustomLoader remSize={8} />
             </div>
@@ -236,7 +267,7 @@ export default function GroupPage() {
     if (isError) {
       return (
         <TableRow>
-          <TableCell colSpan={9}>
+          <TableCell colSpan={10}>
             <EmptyState
               title="Unable to load groups"
               description="Check your access or try again later."
@@ -249,7 +280,7 @@ export default function GroupPage() {
     if (filteredGroups.length === 0) {
       return (
         <TableRow>
-          <TableCell colSpan={9}>
+          <TableCell colSpan={10}>
             <EmptyState
               title="No groups found"
               description="Try a different search term or create a new group."
@@ -285,6 +316,7 @@ export default function GroupPage() {
         <TableCell>{getCount(group.owner_count)}</TableCell>
         <TableCell>{getCount(group.admin_count)}</TableCell>
         <TableCell>{getCount(group.member_count)}</TableCell>
+        <TableCell>{getCount(group.workflow_count)}</TableCell>
         <TableCell>{group.created_by || "—"}</TableCell>
         <TableCell>{formatDate(group.created_at)}</TableCell>
         <TableCell>{formatDate(group.updated_at)}</TableCell>
@@ -354,6 +386,7 @@ export default function GroupPage() {
               <TableHead className="h-10">Owner Count</TableHead>
               <TableHead className="h-10">Admin Count</TableHead>
               <TableHead className="h-10">Member Count</TableHead>
+              <TableHead className="h-10">Workflow Count</TableHead>
               <TableHead className="h-10">Created By</TableHead>
               <TableHead className="h-10">Created At</TableHead>
               <TableHead className="h-10">Updated At</TableHead>

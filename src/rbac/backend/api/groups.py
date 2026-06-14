@@ -321,9 +321,13 @@ async def get_group(
     except LookupError as exc:
         raise _http_error(status.HTTP_404_NOT_FOUND, exc) from exc
     counts = await _group_counts_by_id(session, [group_id])
+    role_names_by_group_id = await _active_membership_role_names_for_user(session, current_user.id, [group_id])
+    role_name = role_names_by_group_id.get(group_id)
     response = GroupDetailResponse.model_validate(
         _group_response_payload(detail.group, counts.get(group_id, GroupCounts()))
     )
+    response.current_user_role = role_name
+    response.membership_role = role_name
     response.memberships = [(await _membership_response(session, membership)) for membership in detail.memberships]
     response.permissions = [
         GroupPermissionResponse.model_validate(permission.model_dump()) for permission in detail.permissions

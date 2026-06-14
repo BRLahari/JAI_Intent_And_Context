@@ -482,6 +482,54 @@ async def test_group_counts_exclude_inactive_members_and_assignments(
     assert listed_payload["workflow_count"] == 0
 
 
+@pytest.mark.parametrize("membership_role", [ROLE_OWNER, ROLE_ADMIN])
+async def test_group_detail_includes_current_user_role_fields_for_frontend_guard(
+    rbac_api_client: AsyncClient,
+    rbac_session: AsyncSession,
+    membership_role: str,
+) -> None:
+    creator = await create_user(rbac_session, f"detail-role-creator-{membership_role.lower()}")
+    member = await create_user(rbac_session, f"detail-role-{membership_role.lower()}")
+    group = await create_group(rbac_session, creator, name=f"detail-{membership_role.lower()}-role-fields")
+    await add_membership(rbac_session, group, member, membership_role)
+    await set_group_read_permission(rbac_session, entity_id(group), creator)
+
+    detail_response = await rbac_api_client.get(f"/groups/{entity_id(group)}", headers=auth_headers(member))
+    list_response = await rbac_api_client.get("/groups", headers=auth_headers(member))
+
+    await assert_status(detail_response, 200)
+    await assert_status(list_response, 200)
+    detail_payload = detail_response.json()
+    [list_payload] = list_response.json()
+    assert detail_payload["current_user_role"] == membership_role
+    assert detail_payload["membership_role"] == membership_role
+    assert list_payload["current_user_role"] == detail_payload["current_user_role"]
+    assert list_payload["membership_role"] == detail_payload["membership_role"]
+
+
+async def test_group_detail_superuser_role_fields_use_active_membership_only(
+    rbac_api_client: AsyncClient,
+    rbac_session: AsyncSession,
+) -> None:
+    superuser = await create_user(rbac_session, "detail-role-super", superuser=True)
+    owner = await create_user(rbac_session, "detail-role-owner")
+    active_group = await create_group(rbac_session, owner, name="detail-super-active-role-fields")
+    unrelated_group = await create_group(rbac_session, owner, name="detail-super-unrelated-role-fields")
+    await add_membership(rbac_session, active_group, superuser, ROLE_ADMIN)
+
+    active_response = await rbac_api_client.get(f"/groups/{entity_id(active_group)}", headers=auth_headers(superuser))
+    unrelated_response = await rbac_api_client.get(
+        f"/groups/{entity_id(unrelated_group)}", headers=auth_headers(superuser)
+    )
+
+    await assert_status(active_response, 200)
+    await assert_status(unrelated_response, 200)
+    assert active_response.json()["current_user_role"] == ROLE_ADMIN
+    assert active_response.json()["membership_role"] == ROLE_ADMIN
+    assert unrelated_response.json()["current_user_role"] is None
+    assert unrelated_response.json()["membership_role"] is None
+
+
 async def test_list_groups_rejects_plain_user_memberships_without_group_page_capability(
     rbac_api_client: AsyncClient,
     rbac_session: AsyncSession,
