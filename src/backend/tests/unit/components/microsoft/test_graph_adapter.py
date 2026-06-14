@@ -7,6 +7,8 @@ from lfx.components.microsoft._shared.errors import MicrosoftConnectorError, Mic
 from lfx.components.microsoft._shared.schemas import MicrosoftInvokeRequest
 from lfx.components.microsoft.connector_service.adapters.base import MicrosoftAdapterError, RateLimitError
 from lfx.components.microsoft.connector_service.adapters.graph import (
+    GraphExecutionContext,
+    GraphRequest,
     MicrosoftGraphAdapter,
     get_graph_operation_handler,
     list_graph_live_operation_names,
@@ -82,12 +84,14 @@ async def _execute(operation: str, payload: dict[str, object] | None = None) -> 
 
 
 @pytest.mark.asyncio
-@respx.mock
-async def test_graph_adapter_get_me_executes_registered_operation() -> None:
-    spec = get_operation_spec("graph.me.get")
-    graph_me_url = "https://graph.microsoft.com/v1.0/me"
-    route = respx.get(graph_me_url).mock(
-        return_value=httpx.Response(
+async def test_internal_graph_get_me_handler_builds_profile_request() -> None:
+    handler = get_graph_operation_handler("graph.me.get")
+    assert handler is not None
+    sent_requests: list[tuple[str, GraphRequest, str]] = []
+
+    async def send(operation: str, request: GraphRequest, access_token: str) -> httpx.Response:
+        sent_requests.append((operation, request, access_token))
+        return httpx.Response(
             200,
             json={
                 "id": "user-1",
@@ -97,21 +101,14 @@ async def test_graph_adapter_get_me_executes_registered_operation() -> None:
                 "jobTitle": "Principal Engineer",
             },
         )
-    )
 
-    result = await MicrosoftGraphAdapter().execute(
-        spec,
-        MicrosoftInvokeRequest(
+    result = await handler.execute(
+        GraphExecutionContext(
             operation="graph.me.get",
-            connection_id="conn-1",
-            service=spec.service,
-            application=spec.application,
-            api_family=spec.api_family,
-            risk_level=spec.risk_level,
-            required_scopes=list(spec.required_scopes),
             payload={},
-        ),
-        _ACCESS_TOKEN,
+            access_token=_ACCESS_TOKEN,
+            send=send,
+        )
     )
 
     assert result == {
@@ -120,10 +117,12 @@ async def test_graph_adapter_get_me_executes_registered_operation() -> None:
         "mail": "ada@example.com",
         "userPrincipalName": "ada@contoso.example",
     }
-    assert route.called
-    request = route.calls[0].request
-    assert request.headers["Authorization"] == f"Bearer {_ACCESS_TOKEN}"
-    assert str(request.url) == graph_me_url
+    assert len(sent_requests) == 1
+    operation, request, access_token = sent_requests[0]
+    assert operation == "graph.me.get"
+    assert access_token == _ACCESS_TOKEN
+    assert request.method == "GET"
+    assert request.path == "/me"
 
 
 @pytest.mark.asyncio
