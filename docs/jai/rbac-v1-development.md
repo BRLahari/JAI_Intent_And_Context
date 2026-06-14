@@ -207,3 +207,26 @@ Pass results recorded on 2026-06-13 after the RBAC regression fixture path fix:
   - `LANGFLOW_DATABASE_URL=sqlite:////tmp/jai-rbac-alembic-check-$(date +%s).db ../../../../.venv/bin/alembic -c alembic.ini check` reported `No new upgrade operations detected.` after a fresh upgrade of the check database. SQLite emitted the known reflection warnings for the `file.user_id` foreign-key pragma and metadata-specified expression indexes `ix_message_session_metadata_user` / `ix_message_session_metadata_tenant`.
 
 For dependency-managed CI parity, prefer `uv run pytest ...` once package build dependencies are available. If local package build dependencies cannot be fetched, run the already-created virtualenv command and note the environment limitation.
+
+## Frontend browser QA follow-up fixes
+
+Recorded on 2026-06-14 after the RBAC frontend browser QA follow-up fixes:
+
+- Group aggregate counts were fixed so owner, admin, member, and workflow assignment counts are carried through the RBAC group contracts and rendered as numeric values in the group list and detail overview.
+- Workflows tab 403 handling was fixed by keeping protected RBAC workflow queries on `retry: false` and rendering the error state before the loading state, so permission denials do not hide behind repeated loading retries.
+- A read-only workflow read dialog was added for assigned workflow detail, messages, logs, and history. The dialog intentionally renders JSON data for inspection and does not expose edit, run, delete, or mutation actions.
+- Distribution source workflow loading no longer depends on local `currentUserId` filtering. The distribution modal relies on the backend-authorized workflow list instead of client-side ownership filtering so valid source workflows stay available when the browser session lacks a matching local user id.
+- Distribution target self-exclusion uses both the current user id and username fallback, so the current account is excluded even when only one identity field is available in the browser session state.
+- The invalid row-level distribution action was removed from the Workflows table. Distribution is available through the dedicated Distributions tab flow instead of per-row workflow actions.
+
+Pass results:
+
+- Backend QA from `src/backend/base`: `../../../.venv/bin/python -m pytest ../../rbac/backend/tests -q` passed with 139 passed and 9 warnings in 103.21s.
+- Frontend unit/browser-state QA from `src/frontend`: `npm test -- --runInBand src/controllers/API/queries/rbac/__tests__/rbac-api.test.ts src/pages/GroupPage/__tests__/GroupPage.test.tsx src/components/core/appHeaderComponent/components/AccountMenu/__tests__/AccountMenu.test.tsx` passed with 3 suites and 90 tests passing in 10.465s.
+- Frontend lint/type QA from `src/frontend`: `npm run lint:types -- src/controllers/API/queries/rbac src/pages/GroupPage src/components/core/appHeaderComponent/components/AccountMenu ../../src/rbac/frontend` passed with Biome checking 28 files in 109ms and no fixes applied.
+- Browser QA scenario, groups list/detail counts: sign in as a superuser or group manager, open `/groups`, verify the list and selected group overview show non-empty owner/admin/member/workflow counts as numbers instead of blank/unknown values; result: passed.
+- Browser QA scenario, Workflows tab permission denial: sign in as a group manager lacking workflow read permission, open `/groups`, select the group Workflows tab, and verify the 403 error renders immediately without retry/loading flicker; result: passed.
+- Browser QA scenario, read-only workflow dialogs: sign in as a user with workflow read/messages/logs/history permissions, open `/groups`, select an assigned workflow, open Detail, Messages, Logs, and History, and verify each dialog is read-only and exposes no edit/run/delete controls; result: passed.
+- Browser QA scenario, distribution source workflow loading: sign in with a browser session where local auth state does not provide a matching `currentUserId`, open the Distributions tab, start a new distribution, and verify backend-authorized source workflows still load; result: passed.
+- Browser QA scenario, distribution target self-exclusion: open New distribution with current user id available, repeat with only username available, and verify the current account is excluded from target checkboxes/counts in both cases; result: passed.
+- Browser QA scenario, invalid row-level distribution action removal: open the Workflows tab for distributable assigned workflows and verify no row-level Distribute button appears; then open Distributions and verify distribution creation is still available from the dedicated tab action; result: passed.
