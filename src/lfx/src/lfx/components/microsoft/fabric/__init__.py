@@ -49,7 +49,7 @@ class MicrosoftFabricOperation(Component):
         StrInput(name="warehouse_id", display_name="Warehouse ID", advanced=True, tool_mode=True),
         StrInput(name="query", display_name="SQL Query", advanced=True, tool_mode=True),
         StrInput(name="type", display_name="Item Type", advanced=True),
-        DictInput(name="parameters", display_name="Pipeline Parameters", advanced=True, tool_mode=True),
+        DictInput(name="parameters", display_name="Pipeline Parameters", value={}, advanced=True, tool_mode=True),
         StrInput(name="confirmation_id", display_name="Confirmation ID", advanced=True),
         StrInput(name="payload_hash", display_name="Payload Hash", advanced=True),
         BoolInput(name="use_mock_connector", display_name="Use Mock Connector", value=True, advanced=True),
