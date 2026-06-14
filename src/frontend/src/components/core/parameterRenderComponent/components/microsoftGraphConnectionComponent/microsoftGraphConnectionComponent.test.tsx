@@ -1,5 +1,5 @@
-import type { ReactNode } from "react";
 import { fireEvent, render, screen } from "@testing-library/react";
+import type { ReactNode } from "react";
 import MicrosoftGraphConnectionComponent from ".";
 
 const mutateAuthorize = jest.fn();
@@ -79,46 +79,104 @@ describe("MicrosoftGraphConnectionComponent", () => {
     ).toBeInTheDocument();
   });
 
-  it("shows connected email and authorized application names", () => {
+  it("shows flat active response email as connected", () => {
     slotData = {
       ok: true,
-      data: {
-        connected: true,
-        email: "user@example.com",
-        authorized_applications: ["outlook_mail", "power_bi", "fabric"],
-      },
+      status: "active",
+      connection_id: "connection-1",
+      email: "user@example.com",
     };
 
     renderComponent();
 
     expect(screen.getByText("user@example.com connected")).toBeInTheDocument();
     expect(
+      screen.getByRole("button", { name: "Refresh permissions" }),
+    ).toBeInTheDocument();
+  });
+
+  it("shows Not connected for flat missing response", () => {
+    slotData = { ok: true, status: "missing" };
+
+    renderComponent();
+
+    expect(screen.getByText("Not connected")).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Connect Microsoft" }),
+    ).toBeInTheDocument();
+  });
+
+  it("renders flat application labels", () => {
+    slotData = {
+      ok: true,
+      status: "active",
+      connection_id: "connection-1",
+      email: "user@example.com",
+      authorized_applications: ["outlook_mail", "power_bi", "fabric"],
+    };
+
+    renderComponent();
+
+    expect(
       screen.getByText("Authorized: Outlook, Power BI, Fabric"),
     ).toBeInTheDocument();
   });
 
-  it("calls authorize endpoint and emits authorization navigation event with canvas return path", () => {
-    const eventListener = jest.fn();
-    window.addEventListener("langflow:microsoft-authorization", eventListener);
-    mutateAuthorize.mockImplementation((_payload, callbacks) =>
-      callbacks.onSuccess({ authorization_url: "/oauth/start" }),
-    );
+  it("keeps nested legacy connected shape working", () => {
+    slotData = {
+      ok: true,
+      data: {
+        connected: true,
+        email: "legacy@example.com",
+        authorized_applications: ["outlook_mail", "power_bi", "fabric"],
+      },
+    };
 
     renderComponent();
-    fireEvent.click(screen.getByRole("button", { name: "Connect Microsoft" }));
 
-    expect(mutateAuthorize).toHaveBeenCalledWith(
-      { flow_id: "flow-1", return_url: "/flow/flow-1?x=1#canvas" },
-      expect.any(Object),
-    );
-    expect(eventListener).toHaveBeenCalledWith(
-      expect.objectContaining({ detail: { authorizationUrl: "/oauth/start" } }),
-    );
-    window.removeEventListener(
-      "langflow:microsoft-authorization",
-      eventListener,
-    );
+    expect(
+      screen.getByText("legacy@example.com connected"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("Authorized: Outlook, Power BI, Fabric"),
+    ).toBeInTheDocument();
   });
+
+  it.each([
+    ["root", { authorization_url: "/oauth/start" }],
+    ["nested", { data: { authorization_url: "/oauth/nested" } }],
+  ])(
+    "calls authorize endpoint and follows %s authorization URL with canvas return path",
+    (_shape, response) => {
+      const eventListener = jest.fn();
+      window.addEventListener(
+        "langflow:microsoft-authorization",
+        eventListener,
+      );
+      mutateAuthorize.mockImplementation((_payload, callbacks) =>
+        callbacks.onSuccess(response),
+      );
+
+      renderComponent();
+      fireEvent.click(
+        screen.getByRole("button", { name: "Connect Microsoft" }),
+      );
+
+      const authorizationUrl =
+        response.authorization_url ?? response.data?.authorization_url;
+      expect(mutateAuthorize).toHaveBeenCalledWith(
+        { flow_id: "flow-1", return_url: "/flow/flow-1?x=1#canvas" },
+        expect.any(Object),
+      );
+      expect(eventListener).toHaveBeenCalledWith(
+        expect.objectContaining({ detail: { authorizationUrl } }),
+      );
+      window.removeEventListener(
+        "langflow:microsoft-authorization",
+        eventListener,
+      );
+    },
+  );
 
   it("uses reconsent for refresh and reconnect when active", () => {
     slotData = {
@@ -173,14 +231,18 @@ describe("MicrosoftGraphConnectionComponent", () => {
     ).toBeInTheDocument();
   });
 
-  it("does not render forbidden secrets and serializes only the safe slot", () => {
+  it("does not render root and nested forbidden secrets and serializes only the safe slot", () => {
     const handleOnNewValue = jest.fn();
     slotData = {
       ok: true,
+      status: "active",
+      connection_id: "connection-1",
+      email: "user@example.com",
+      access_token: "root-secret-token",
       data: {
         connected: true,
-        email: "user@example.com",
-        access_token: "secret-token",
+        email: "nested@example.com",
+        access_token: "nested-secret-token",
         refresh_token: "secret-refresh",
         connector_api_key: "secret-key",
       },
@@ -198,7 +260,7 @@ describe("MicrosoftGraphConnectionComponent", () => {
       { skipSnapshot: true },
     );
     expect(JSON.stringify(handleOnNewValue.mock.calls.at(-1)?.[0])).not.toMatch(
-      /access_token|refresh_token|connector_api_key|connection_id|email|microsoft_connection_slot/,
+      /access_token|refresh_token|connector_api_key|connection_id|email|microsoft_connection_slot|root-secret-token|nested-secret-token/,
     );
   });
 

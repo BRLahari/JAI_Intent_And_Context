@@ -1,11 +1,11 @@
 import { memo, useEffect, useMemo } from "react";
 import { Button } from "@/components/ui/button";
 import {
-  useGetMicrosoftConnectionSlot,
+  type MicrosoftAuthorizeResponse,
   useDeleteMicrosoftConnectionSlot,
+  useGetMicrosoftConnectionSlot,
   usePostMicrosoftAuthorize,
   usePostMicrosoftReconsent,
-  type MicrosoftAuthorizeResponse,
 } from "@/controllers/API/queries/microsoft";
 import {
   buildMicrosoftReturnPath,
@@ -13,6 +13,7 @@ import {
   getMicrosoftAuthorizedApplications,
   getMicrosoftConnectionEmail,
   getMicrosoftFlowIdFromLocation,
+  isMicrosoftConnectionConnected,
 } from "@/utils/microsoft/connection";
 import type { InputProps } from "../../types";
 
@@ -42,7 +43,7 @@ export const MicrosoftGraphConnectionComponent = ({
   });
 
   const status = slotQuery.data;
-  const connected = status?.data?.connected === true;
+  const connected = isMicrosoftConnectionConnected(status);
   const email = getMicrosoftConnectionEmail(status);
   const applications = getMicrosoftAuthorizedApplications(status);
   const displayApplications = applications.length
