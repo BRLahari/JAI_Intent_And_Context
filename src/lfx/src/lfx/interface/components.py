@@ -557,6 +557,9 @@ def _process_single_module(modname: str) -> tuple[str, dict] | None:
         ):
             continue
 
+        if _is_internal_component(obj):
+            continue
+
         try:
             comp_instance = obj()
             # modname is the full module name without the name of the obj
@@ -577,6 +580,11 @@ def _process_single_module(modname: str) -> tuple[str, dict] | None:
         )
     logger.debug(f"Processed module {modname}")
     return (top_level, module_components)
+
+
+def _is_internal_component(component_class: type) -> bool:
+    """Return whether a component class is internal-only and should be hidden from public indexes."""
+    return bool(getattr(component_class, "internal", False) or getattr(component_class, "hidden", False))
 
 
 async def _determine_loading_strategy(settings_service: "SettingsService") -> dict[str, Any]:

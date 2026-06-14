@@ -88412,82 +88412,6 @@
           },
           "tool_mode": false
         },
-        "MicrosoftConnectorServiceInfo": {
-          "base_classes": [
-            "JSON"
-          ],
-          "beta": false,
-          "conditional_paths": [],
-          "custom_fields": {},
-          "description": "Static Microsoft Bundle metadata. Use Microsoft Graph Connection for flow connections.",
-          "display_name": "Microsoft Connector Service",
-          "documentation": "docs/docs/Components/microsoft-connector-service.md",
-          "edited": false,
-          "field_order": [],
-          "frozen": false,
-          "icon": "Microsoft",
-          "legacy": true,
-          "metadata": {
-            "code_hash": "b90e92860f7f",
-            "dependencies": {
-              "dependencies": [
-                {
-                  "name": "lfx",
-                  "version": null
-                }
-              ],
-              "total_dependencies": 1
-            },
-            "keywords": [
-              "microsoft",
-              "graph",
-              "connection",
-              "oauth"
-            ],
-            "module": "lfx.components.microsoft.graph_connection.connector_service_info.MicrosoftConnectorServiceInfo"
-          },
-          "minimized": false,
-          "output_types": [],
-          "outputs": [
-            {
-              "allows_loop": false,
-              "cache": true,
-              "display_name": "Bundle Info",
-              "group_outputs": false,
-              "method": "build_info",
-              "name": "data",
-              "selected": "JSON",
-              "tool_mode": true,
-              "types": [
-                "JSON"
-              ],
-              "value": "__UNDEFINED__"
-            }
-          ],
-          "pinned": false,
-          "template": {
-            "_type": "Component",
-            "code": {
-              "advanced": true,
-              "dynamic": true,
-              "fileTypes": [],
-              "file_path": "",
-              "info": "",
-              "list": false,
-              "load_from_db": false,
-              "multiline": true,
-              "name": "code",
-              "password": false,
-              "placeholder": "",
-              "required": true,
-              "show": true,
-              "title_case": false,
-              "type": "code",
-              "value": "\"\"\"Microsoft Graph connection component and bundle metadata.\"\"\"\n\nfrom __future__ import annotations\n\nfrom typing import Any\n\nfrom lfx.custom import Component\nfrom lfx.inputs.inputs import ConnectionInput\nfrom lfx.io import Output\nfrom lfx.schema import Data\n\n_DEFAULT_SLOT = \"default\"\n_ALLOWED_CONNECTION_FIELDS = {\n    \"connection_slot\",\n    \"connection_id\",\n    \"tenant_id\",\n    \"status\",\n    \"email\",\n    \"granted_scopes\",\n    \"authorized_applications\",\n    \"expires_at\",\n    \"authorization_url\",\n    \"error\",\n}\n\n\nclass MicrosoftGraphConnection(Component):\n    display_name = \"Microsoft Graph Connection\"\n    name = \"MicrosoftGraphConnection\"\n    icon = \"Microsoft\"\n    description = \"Connect Microsoft Graph for this flow without storing tokens in flow JSON.\"\n    documentation = \"docs/docs/Components/microsoft-connector-service.md\"\n    metadata = {\"keywords\": [\"microsoft\", \"graph\", \"connection\", \"oauth\"]}\n\n    inputs = [\n        ConnectionInput(\n            name=\"connection_slot\",\n            display_name=\"Microsoft Connection\",\n            value=_DEFAULT_SLOT,\n            options=[{\"name\": _DEFAULT_SLOT, \"icon\": \"Microsoft\", \"link\": \"\"}],\n            helper_text=\"Connection slot/alias only; tokens stay in connector storage.\",\n            button_metadata={\"variant\": \"primary\", \"icon\": \"Microsoft\"},\n        )\n    ]\n    outputs = [Output(display_name=\"Connection\", name=\"data\", method=\"build_connection\")]\n\n    def build_connection(self) -> Data:\n        \"\"\"Return the safe connection contract stored with the flow.\"\"\"\n        data = Data(data={\"connection_slot\": self.connection_slot or _DEFAULT_SLOT})\n        self.status = data\n        return data\n\n    @staticmethod\n    def sanitize_connection_payload(payload: dict[str, Any]) -> dict[str, Any]:\n        \"\"\"Keep only frontend-safe Microsoft connection response fields.\"\"\"\n        return {key: value for key, value in payload.items() if key in _ALLOWED_CONNECTION_FIELDS}\n\n\nclass MicrosoftConnectorServiceInfo(Component):\n    display_name = \"Microsoft Connector Service\"\n    name = \"MicrosoftConnectorServiceInfo\"\n    icon = \"Microsoft\"\n    description = \"Static Microsoft Bundle metadata. Use Microsoft Graph Connection for flow connections.\"\n    documentation = \"docs/docs/Components/microsoft-connector-service.md\"\n    legacy = True\n    replacement = [\"MicrosoftGraphConnection\"]\n\n    inputs = []\n    outputs = [Output(display_name=\"Bundle Info\", name=\"data\", method=\"build_info\")]\n\n    def build_info(self) -> Data:\n        \"\"\"Return static Microsoft bundle information without connector runtime state.\"\"\"\n        bundle_info = {\n            \"bundle\": \"Microsoft\",\n            \"category\": \"microsoft\",\n            \"connector_service\": \"Microsoft Graph Connector Service\",\n            \"route_base\": \"/api/v1/microsoft\",\n            \"status\": \"metadata\",\n            \"connection_component\": \"MicrosoftGraphConnection\",\n            \"applications\": [\n                \"outlook_mail\",\n                \"calendar\",\n                \"sharepoint\",\n                \"teams\",\n                \"excel\",\n                \"todo\",\n                \"onedrive\",\n                \"planner\",\n                \"onenote\",\n                \"bookings\",\n                \"powerpoint\",\n                \"powerbi\",\n                \"fabric\",\n                \"dataverse\",\n                \"dynamics\",\n            ],\n            \"rules\": [\n                \"Application components must live under src/lfx/src/lfx/components/microsoft/<application>/\",\n                \"Application components must use MicrosoftConnectorClient\",\n                \"Application components must not handle OAuth, tokens, or direct Microsoft API calls\",\n            ],\n        }\n        data = Data(data=bundle_info)\n        self.status = data\n        return data\n"
-            }
-          },
-          "tool_mode": false
-        },
         "MicrosoftDataverseOperation": {
           "base_classes": [
             "JSON"
@@ -121533,9 +121457,9 @@
     ]
   ],
   "metadata": {
-    "num_components": 368,
+    "num_components": 367,
     "num_modules": 96
   },
-  "sha256": "36cbe7682120e444a3e96dedefbe2fdf37d9679deb26a226c29057af6f226729",
+  "sha256": "8a5f8b52898c6e8114484f96957cb8f80a54c8a3ffdaded1b3c9049a03ec756f",
   "version": "0.4.6"
 }
