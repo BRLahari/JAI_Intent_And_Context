@@ -62,6 +62,8 @@ class MicrosoftConnectorServiceInfo(Component):
     icon = "Microsoft"
     description = "Static Microsoft Bundle metadata. Use Microsoft Graph Connection for flow connections."
     documentation = "docs/docs/Components/microsoft-connector-service.md"
+    hidden = True
+    internal = True
     legacy = True
     replacement = ["MicrosoftGraphConnection"]
 

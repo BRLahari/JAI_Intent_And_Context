@@ -20,10 +20,20 @@ def test_component_index_contains_top_level_microsoft_bundle() -> None:
     assert "microsoft" in entries
 
 
-def test_component_index_microsoft_bundle_includes_connector_service_info() -> None:
+def test_component_index_microsoft_bundle_has_one_visible_graph_connection() -> None:
     entries = _load_component_index_entries()
 
-    assert "MicrosoftConnectorServiceInfo" in entries["microsoft"]
+    microsoft_components = entries["microsoft"]
+
+    assert list(microsoft_components).count("MicrosoftGraphConnection") == 1
+
+
+def test_component_index_microsoft_bundle_excludes_connector_service_info_from_sidebar() -> None:
+    entries = _load_component_index_entries()
+
+    microsoft_components = entries["microsoft"]
+
+    assert list(microsoft_components).count("MicrosoftConnectorServiceInfo") == 0
 
 
 def test_component_index_microsoft_bundle_includes_stage_4b_components() -> None:
