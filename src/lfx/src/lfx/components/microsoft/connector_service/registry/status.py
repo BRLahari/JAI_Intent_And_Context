@@ -11,7 +11,9 @@ if TYPE_CHECKING:
     from lfx.components.microsoft._shared.schemas import MicrosoftOperationMetadata
 from lfx.components.microsoft.connector_service.adapters.dataverse import _DATAVERSE_OPERATIONS
 from lfx.components.microsoft.connector_service.adapters.fabric import _FABRIC_OPERATIONS
-from lfx.components.microsoft.connector_service.adapters.graph import _GRAPH_OPERATIONS
+from lfx.components.microsoft.connector_service.adapters.graph_operations.registry import (
+    list_graph_live_operation_names,
+)
 from lfx.components.microsoft.connector_service.adapters.powerbi import _POWERBI_OPERATIONS
 from lfx.components.microsoft.connector_service.mock.catalog import supports_mock_operation
 from lfx.components.microsoft.connector_service.registry.operations import get_operation_spec, list_operation_specs
@@ -54,7 +56,7 @@ def list_live_adapter_supported_operation_names(application: str | None = None) 
 
 def _live_adapter_operation_names() -> frozenset[str]:
     return frozenset(
-        _operation_names_from_mapping(_GRAPH_OPERATIONS)
+        set(list_graph_live_operation_names())
         | _operation_names_from_mapping(_POWERBI_OPERATIONS)
         | _operation_names_from_mapping(_FABRIC_OPERATIONS)
         | _operation_names_from_mapping(_DATAVERSE_OPERATIONS)
