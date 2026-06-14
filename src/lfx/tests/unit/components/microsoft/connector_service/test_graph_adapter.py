@@ -10,7 +10,14 @@ import pytest
 from lfx.components.microsoft._shared.errors import MicrosoftConnectorError, MicrosoftErrorCode
 from lfx.components.microsoft._shared.schemas import MicrosoftInvokeRequest
 from lfx.components.microsoft.connector_service.adapters.base import MicrosoftAdapterError, RateLimitError
+from lfx.components.microsoft.connector_service.adapters.factory import get_adapter
 from lfx.components.microsoft.connector_service.adapters.graph import MicrosoftGraphAdapter
+from lfx.components.microsoft.connector_service.adapters.graph_operations import (
+    SimpleGraphOperation,
+    get_graph_operation_handler,
+    list_graph_live_operation_names,
+    register_graph_operations,
+)
 from lfx.components.microsoft.connector_service.registry.operations import get_operation_spec
 
 
@@ -102,10 +109,7 @@ async def test_graph_adapter_uses_fixed_operation_mapping_and_authorization_head
 ) -> None:
     fake_graph_client.routes[("GET", "/me/messages")] = httpx.Response(200, json={"value": [{"id": "message-1"}]})
 
-    result = await _execute(
-        "outlook.search_emails",
-        {"url": "https://evil.example/messages", "path": "/users", "endpoint": "/me", "top": 1},
-    )
+    result = await _execute("outlook.search_emails", {"top": 1})
 
     assert result == {"messages": [{"id": "message-1"}]}
     assert fake_graph_client.calls == [
@@ -117,6 +121,16 @@ async def test_graph_adapter_uses_fixed_operation_mapping_and_authorization_head
             "json": None,
         }
     ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("field", ["url", "host", "path", "endpoint", "headers", "authorization"])
+async def test_graph_adapter_rejects_arbitrary_request_control_fields(field: str) -> None:
+    with pytest.raises(MicrosoftAdapterError) as exc_info:
+        await _execute("outlook.search_emails", {field: "https://evil.example/messages", "top": 1})
+
+    assert exc_info.value.code == MicrosoftErrorCode.INVALID_INPUT.value
+    assert exc_info.value.details == {"operation": "outlook.search_emails", "fields": [field]}
 
 
 @pytest.mark.asyncio
@@ -514,3 +528,34 @@ async def test_powerpoint_non_image_drive_item_content_type_rejected(
 
     assert exc_info.value.code == MicrosoftErrorCode.INVALID_INPUT.value
     assert exc_info.value.details["content_type"] == "text/plain"
+
+
+def test_every_live_registered_graph_operation_has_a_handler() -> None:
+    missing = [name for name in list_graph_live_operation_names() if get_graph_operation_handler(name) is None]
+
+    assert missing == []
+
+
+def test_duplicate_graph_handler_registration_is_rejected() -> None:
+    operation_name = next(iter(list_graph_live_operation_names()))
+    handler = get_graph_operation_handler(operation_name)
+
+    with pytest.raises(ValueError, match=operation_name):
+        register_graph_operations({operation_name: handler})  # type: ignore[arg-type]
+
+
+def test_backward_compatible_graph_import_exports_adapter() -> None:
+    from lfx.components.microsoft.connector_service.adapters.graph import MicrosoftGraphAdapter as ImportedAdapter
+
+    assert ImportedAdapter is MicrosoftGraphAdapter
+
+
+def test_factory_still_returns_microsoft_graph_adapter() -> None:
+    assert isinstance(get_adapter("graph", "live"), MicrosoftGraphAdapter)
+
+
+def test_access_token_is_not_exposed_by_registered_handler() -> None:
+    handler = get_graph_operation_handler("outlook.search_emails")
+
+    assert isinstance(handler, SimpleGraphOperation)
+    assert _ACCESS_TOKEN not in repr(handler)
