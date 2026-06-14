@@ -43,6 +43,14 @@ const mockRbacState = {
   workflowsIsError: false,
   workflowsIsLoading: false,
   workflowsRequestCount: 0,
+  workflowReadCalls: [] as {
+    hook: string;
+    params: Record<string, string>;
+    options?: Record<string, unknown>;
+  }[],
+  workflowReadData: {} as Record<string, unknown>,
+  workflowReadError: undefined as unknown,
+  workflowReadIsError: false,
   distributions: [] as Record<string, unknown>[],
   audit: { items: [] as Record<string, unknown>[], total: 0 },
   receivedMarkers: {} as Record<string, unknown>,
@@ -280,6 +288,66 @@ jest.mock("@/controllers/API/queries/rbac", () => ({
     mutate: mockAssignWorkflow,
     isPending: false,
   }),
+  useGetGroupWorkflow: (
+    params: Record<string, string>,
+    options?: Record<string, unknown>,
+  ) => {
+    mockRbacState.workflowReadCalls.push({
+      hook: "detail",
+      params,
+      options,
+    });
+    return {
+      data: mockRbacState.workflowReadData.detail,
+      error: mockRbacState.workflowReadError,
+      isError: mockRbacState.workflowReadIsError,
+    };
+  },
+  useGetGroupWorkflowMessages: (
+    params: Record<string, string>,
+    options?: Record<string, unknown>,
+  ) => {
+    mockRbacState.workflowReadCalls.push({
+      hook: "messages",
+      params,
+      options,
+    });
+    return {
+      data: mockRbacState.workflowReadData.messages,
+      error: mockRbacState.workflowReadError,
+      isError: mockRbacState.workflowReadIsError,
+    };
+  },
+  useGetGroupWorkflowLogs: (
+    params: Record<string, string>,
+    options?: Record<string, unknown>,
+  ) => {
+    mockRbacState.workflowReadCalls.push({
+      hook: "logs",
+      params,
+      options,
+    });
+    return {
+      data: mockRbacState.workflowReadData.logs,
+      error: mockRbacState.workflowReadError,
+      isError: mockRbacState.workflowReadIsError,
+    };
+  },
+  useGetGroupWorkflowHistory: (
+    params: Record<string, string>,
+    options?: Record<string, unknown>,
+  ) => {
+    mockRbacState.workflowReadCalls.push({
+      hook: "history",
+      params,
+      options,
+    });
+    return {
+      data: mockRbacState.workflowReadData.history,
+      error: mockRbacState.workflowReadError,
+      isError: mockRbacState.workflowReadIsError,
+    };
+  },
   useGetReceivedWorkflowMarkers: () => ({
     data: mockRbacState.receivedMarkers,
   }),
@@ -340,6 +408,10 @@ beforeEach(() => {
   mockRbacState.workflowsIsError = false;
   mockRbacState.workflowsIsLoading = false;
   mockRbacState.workflowsRequestCount = 0;
+  mockRbacState.workflowReadCalls = [];
+  mockRbacState.workflowReadData = {};
+  mockRbacState.workflowReadError = undefined;
+  mockRbacState.workflowReadIsError = false;
   mockRbacState.distributions = [];
   mockRbacState.audit = { items: [], total: 0 };
   mockRbacState.receivedMarkers = {};
@@ -724,6 +796,134 @@ describe("GroupWorkflowsTab", () => {
     ).not.toBeInTheDocument();
     expect(
       within(row).queryByRole("button", { name: "Distribute" }),
+    ).not.toBeInTheDocument();
+  });
+  it.each([
+    [
+      "detail",
+      "Detail",
+      "useGetGroupWorkflow",
+      "View Other User Workflow detail",
+    ],
+    [
+      "messages",
+      "Messages",
+      "useGetGroupWorkflowMessages",
+      "View Other User Workflow messages",
+    ],
+    [
+      "logs",
+      "Logs",
+      "useGetGroupWorkflowLogs",
+      "View Other User Workflow logs",
+    ],
+    [
+      "history",
+      "History",
+      "useGetGroupWorkflowHistory",
+      "View Other User Workflow history",
+    ],
+  ])(
+    "opens the %s read-only dialog and enables the matching API call",
+    async (hookKey, label, _hookName, buttonName) => {
+      const user = userEvent.setup();
+      mockRbacState.workflows = [
+        {
+          workflow: {
+            id: "flow-1",
+            name: "Other User Workflow",
+            project_id: "project-1",
+            updated_at: "2026-02-01T00:00:00Z",
+          },
+          owner: { owner_id: "other-user", owner_username: "other" },
+          can_distribute: false,
+          assignment: {
+            id: "assignment-1",
+            assigned_by: "root",
+            assigned_at: "2026-01-01T00:00:00Z",
+            is_active: true,
+          },
+        },
+      ];
+      mockRbacState.workflowReadData = {
+        [hookKey]: { secret: "******", status: "ok" },
+      };
+
+      render(<GroupWorkflowsTab groupId="group-1" />);
+      await user.click(screen.getByRole("button", { name: buttonName }));
+
+      const dialog = screen.getByRole("dialog");
+      expect(
+        within(dialog).getByText("Other User Workflow"),
+      ).toBeInTheDocument();
+      expect(within(dialog).getByText("other")).toBeInTheDocument();
+      expect(within(dialog).getByText(label)).toBeInTheDocument();
+      expect(
+        within(dialog).getByText("Read-only administrative view"),
+      ).toBeInTheDocument();
+      expect(
+        within(dialog).getByText(/"secret": "\*\*\*\*\*\*"/),
+      ).toBeInTheDocument();
+      expect(
+        within(dialog).queryByRole("button", { name: /edit/i }),
+      ).not.toBeInTheDocument();
+      expect(
+        within(dialog).queryByRole("button", { name: /run/i }),
+      ).not.toBeInTheDocument();
+      expect(
+        within(dialog).queryByRole("button", { name: /delete/i }),
+      ).not.toBeInTheDocument();
+      expect(
+        mockRbacState.workflowReadCalls.some(
+          (call) =>
+            call.hook === hookKey &&
+            call.params.groupId === "group-1" &&
+            call.params.flowId === "flow-1" &&
+            call.options?.enabled === true &&
+            call.options?.retry === false &&
+            call.options?.refetchOnWindowFocus === false &&
+            call.options?.throwOnError === false,
+        ),
+      ).toBe(true);
+    },
+  );
+
+  it("shows 403 errors and clears selected read state on close", async () => {
+    const user = userEvent.setup();
+    mockRbacState.workflows = [
+      {
+        workflow: {
+          id: "flow-1",
+          name: "Other User Workflow",
+          updated_at: "2026-02-01T00:00:00Z",
+        },
+        owner: { owner_id: "other-user" },
+        assignment: {
+          id: "assignment-1",
+          assigned_by: "root",
+          assigned_at: "2026-01-01T00:00:00Z",
+          is_active: true,
+        },
+      },
+    ];
+    mockRbacState.workflowReadIsError = true;
+    mockRbacState.workflowReadError = {
+      response: { status: 403, data: { detail: "Forbidden workflow read" } },
+    };
+
+    render(<GroupWorkflowsTab groupId="group-1" />);
+    await user.click(
+      screen.getByRole("button", { name: "View Other User Workflow detail" }),
+    );
+
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "Forbidden workflow read",
+    );
+    await user.click(screen.getByRole("button", { name: "Close" }));
+
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(
+      screen.queryByText("Other User Workflow", { selector: "h2" }),
     ).not.toBeInTheDocument();
   });
 });
