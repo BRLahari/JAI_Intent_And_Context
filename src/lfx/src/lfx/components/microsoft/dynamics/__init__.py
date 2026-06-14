@@ -48,7 +48,7 @@ class Dynamics365Operation(Component):
         StrInput(name="company", display_name="Company", advanced=True),
         StrInput(name="email", display_name="Email", advanced=True),
         StrInput(name="opportunity_id", display_name="Opportunity ID", advanced=True, tool_mode=True),
-        DictInput(name="changes", display_name="Changes", advanced=True, tool_mode=True),
+        DictInput(name="changes", display_name="Changes", value={}, advanced=True, tool_mode=True),
         StrInput(name="customer_id", display_name="Customer ID", advanced=True),
         StrInput(name="title", display_name="Case Title", advanced=True),
         StrInput(name="description_text", display_name="Description", advanced=True),
