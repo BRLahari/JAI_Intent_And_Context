@@ -23,7 +23,7 @@ _OPERATION_OPTIONS = [
 class MicrosoftBookingsOperation(Component):
     display_name = "Microsoft Bookings"
     name = "MicrosoftBookingsOperation"
-    icon = "Microsoft"
+    icon = "MicrosoftBookings"
     description = "Run Microsoft Bookings operations through the Microsoft Connector Service."
     documentation = "docs/docs/Components/microsoft-connector-service.md"
     metadata = {"keywords": ["microsoft", "bookings", "appointments", "calendar"]}

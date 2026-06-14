@@ -35,7 +35,7 @@ def _as_dict(value: Any) -> dict[str, Any]:
 class OutlookCalendarComponent(Component):
     display_name = "Outlook Calendar"
     name = "MicrosoftOutlookCalendar"
-    icon = "Calendar"
+    icon = "MicrosoftCalendar"
     description = "Run approved Outlook Calendar operations through the Microsoft Connector Service."
     documentation = "docs/docs/Components/microsoft-connector-service.md"
 
