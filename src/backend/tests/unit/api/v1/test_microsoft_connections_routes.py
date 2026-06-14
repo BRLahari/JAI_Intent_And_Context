@@ -47,6 +47,7 @@ def _assert_no_token_fields(value: Any) -> None:
     if isinstance(value, dict):
         forbidden = {"access_token", "refresh_token", "encrypted_refresh_token", "token"}
         assert forbidden.isdisjoint(value)
+        assert not any("secret" in key.casefold() or "key" in key.casefold() for key in value)
         for nested in value.values():
             _assert_no_token_fields(nested)
     elif isinstance(value, list):
@@ -515,7 +516,7 @@ async def test_internal_connection_status_returns_403_for_connection_owned_by_di
     assert response.json()["detail"]["code"] == "OPERATION_NOT_ALLOWED"
 
 
-async def test_authorize_connection_slot_mock_returns_active_connection_object(
+async def test_authorize_connection_slot_adds_application_scopes_without_explicit_scopes(
     client: AsyncClient,
     logged_in_headers: dict[str, str],
     monkeypatch: pytest.MonkeyPatch,
@@ -524,11 +525,7 @@ async def test_authorize_connection_slot_mock_returns_active_connection_object(
 
     response = await client.post(
         "/api/v1/microsoft/connection-slots/default/authorize",
-        json={
-            "flow_id": "flow-slot-1",
-            "requested_applications": ["powerpoint"],
-            "requested_scopes": ["User.Read", "offline_access", "Files.ReadWrite"],
-        },
+        json={"flow_id": "flow-slot-1", "requested_applications": ["powerpoint"]},
         headers=logged_in_headers,
     )
 
@@ -538,7 +535,36 @@ async def test_authorize_connection_slot_mock_returns_active_connection_object(
     assert payload["status"] == "active"
     assert payload["connection_id"].startswith("mconn_mock_")
     assert "powerpoint" in payload["authorized_applications"]
+    assert "offline_access" in payload["granted_scopes"]
     _assert_no_token_fields(payload)
+    _assert_raw_tokens_absent(payload)
+
+
+async def test_authorize_connection_slot_preserves_explicit_scopes_and_adds_application_scopes(
+    client: AsyncClient,
+    logged_in_headers: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("LANGFLOW_MICROSOFT_CONNECTOR_MODE", "mock")
+
+    response = await client.post(
+        "/api/v1/microsoft/connection-slots/default/authorize",
+        json={
+            "flow_id": "flow-slot-2",
+            "requested_applications": ["powerpoint"],
+            "requested_scopes": ["Files.ReadWrite.All"],
+        },
+        headers=logged_in_headers,
+    )
+
+    assert response.status_code == 201
+    payload = response.json()
+    assert payload["connection_slot"] == "default"
+    assert payload["status"] == "active"
+    assert "Files.ReadWrite.All" in payload["granted_scopes"]
+    assert "powerpoint" in payload["authorized_applications"]
+    _assert_no_token_fields(payload)
+    _assert_raw_tokens_absent(payload)
 
 
 async def test_connection_slot_get_returns_missing_when_not_connected(
