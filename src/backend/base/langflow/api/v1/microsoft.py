@@ -355,7 +355,7 @@ async def authorize_microsoft_connection_slot(
     _ensure_connector_enabled()
     create_payload = MicrosoftConnectionCreateRequest(
         service=ServiceName.GRAPH,
-        requested_scopes=payload.requested_scopes,
+        requested_scopes=_authorize_requested_scopes(payload.requested_scopes, payload.requested_applications),
         metadata={
             "flow_id": payload.flow_id,
             "connection_slot": connection_slot,
@@ -679,6 +679,14 @@ for operation_spec in list_operation_specs():
     _APPLICATION_SCOPE_REQUIREMENTS.setdefault(operation_spec.application, set()).update(
         scope for scope in operation_spec.required_scopes if scope in APPROVED_MICROSOFT_SCOPE_SET
     )
+
+
+def _authorize_requested_scopes(requested_scopes: list[str], applications: list[str]) -> list[str]:
+    authorized_scopes = list(requested_scopes)
+    for application in applications:
+        authorized_scopes.extend(_APPLICATION_SCOPE_REQUIREMENTS.get(application, set()))
+    authorized_scopes.extend(REQUIRED_BASE_SCOPES)
+    return _approved_scope_union(authorized_scopes)
 
 
 async def _reconsent_requested_scopes(
