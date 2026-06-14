@@ -37,7 +37,15 @@ import {
   useCanAccessGroupPage,
   useCreateGroup,
   useDistributeGroupWorkflow,
+  useGetGroupAudit,
+  useGetGroupDistributions,
   useGetGroupPageCapabilities,
+  useGetGroupWorkflow,
+  useGetGroupWorkflowHistory,
+  useGetGroupWorkflowLogs,
+  useGetGroupWorkflowMessages,
+  useGetGroupWorkflowProject,
+  useGetGroupWorkflows,
   useUpdateGroupPermissions,
 } from "../index";
 
@@ -539,6 +547,75 @@ describe("RBAC frontend hooks", () => {
     await expect(queryFn()).resolves.toBe(false);
     expect(query.mock.calls[0][2]).toMatchObject({
       retry: false,
+      throwOnError: false,
+    });
+  });
+
+  it("workflow read hook keeps protected query defaults and does not retry a 403", async () => {
+    const forbiddenError = {
+      response: {
+        status: 403,
+        data: { detail: "You do not have permission to read workflows." },
+      },
+    };
+    mockedApi.get.mockRejectedValue(forbiddenError);
+
+    useGetGroupWorkflows({ groupId: "group-1" }, { retry: true });
+
+    expect(query.mock.calls[0][0]).toEqual(
+      RBAC_QUERY_KEYS.workflows("group-1"),
+    );
+    expect(query.mock.calls[0][2]).toMatchObject({
+      enabled: true,
+      retry: false,
+      refetchOnWindowFocus: false,
+      throwOnError: false,
+    });
+
+    const queryFn = query.mock.calls[0][1];
+    await expect(queryFn()).rejects.toBe(forbiddenError);
+    expect(mockedApi.get).toHaveBeenCalledTimes(1);
+    expect(mockedApi.get).toHaveBeenCalledWith(
+      "/api/v1/groups/group-1/workflows",
+    );
+  });
+
+  it.each([
+    [
+      "useGetGroupWorkflow",
+      () => useGetGroupWorkflow({ groupId: "group-1", flowId: "flow-1" }),
+    ],
+    [
+      "useGetGroupWorkflowMessages",
+      () =>
+        useGetGroupWorkflowMessages({ groupId: "group-1", flowId: "flow-1" }),
+    ],
+    [
+      "useGetGroupWorkflowLogs",
+      () => useGetGroupWorkflowLogs({ groupId: "group-1", flowId: "flow-1" }),
+    ],
+    [
+      "useGetGroupWorkflowHistory",
+      () =>
+        useGetGroupWorkflowHistory({ groupId: "group-1", flowId: "flow-1" }),
+    ],
+    [
+      "useGetGroupWorkflowProject",
+      () =>
+        useGetGroupWorkflowProject({ groupId: "group-1", flowId: "flow-1" }),
+    ],
+    [
+      "useGetGroupDistributions",
+      () => useGetGroupDistributions({ groupId: "group-1" }),
+    ],
+    ["useGetGroupAudit", () => useGetGroupAudit({ groupId: "group-1" })],
+  ])("%s applies protected no-retry query defaults", (_name, callHook) => {
+    callHook();
+
+    expect(query.mock.calls[0][2]).toMatchObject({
+      enabled: true,
+      retry: false,
+      refetchOnWindowFocus: false,
       throwOnError: false,
     });
   });

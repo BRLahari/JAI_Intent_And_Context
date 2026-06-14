@@ -422,12 +422,16 @@ export const useGetGroupPageCapabilities = (
 ): QueryResult<GroupPageCapability> => {
   const { query } = UseRequestProcessor();
   const isAuthenticated = useAuthStore((state) => state.isAuthenticated);
-  return query(RBAC_QUERY_KEYS.groupPageCapabilities, getGroupPageCapabilities, {
-    enabled: isAuthenticated && (options?.enabled ?? true),
-    refetchOnWindowFocus: false,
-    retry: false,
-    ...options,
-  });
+  return query(
+    RBAC_QUERY_KEYS.groupPageCapabilities,
+    getGroupPageCapabilities,
+    {
+      enabled: isAuthenticated && (options?.enabled ?? true),
+      refetchOnWindowFocus: false,
+      retry: false,
+      ...options,
+    },
+  );
 };
 
 export const useCreateGroup: (
@@ -646,8 +650,11 @@ export const useGetGroupWorkflows = (
     RBAC_QUERY_KEYS.workflows(params.groupId),
     () => getGroupWorkflows(params.groupId),
     {
-      enabled: Boolean(params.groupId) && (options?.enabled ?? true),
       ...options,
+      enabled: Boolean(params.groupId) && (options?.enabled ?? true),
+      retry: false,
+      refetchOnWindowFocus: false,
+      throwOnError: false,
     },
   );
 };
@@ -709,9 +716,12 @@ export const useGetGroupWorkflow = (
     RBAC_QUERY_KEYS.workflow(params.groupId, params.flowId),
     () => getGroupWorkflow(params.groupId, params.flowId),
     {
+      ...options,
       enabled:
         Boolean(params.groupId && params.flowId) && (options?.enabled ?? true),
-      ...options,
+      retry: false,
+      refetchOnWindowFocus: false,
+      throwOnError: false,
     },
   );
 };
@@ -724,7 +734,14 @@ export const useGetGroupWorkflowMessages = (
   return query(
     RBAC_QUERY_KEYS.workflowMessages(params.groupId, params.flowId),
     () => getGroupWorkflowMessages(params.groupId, params.flowId),
-    options,
+    {
+      ...options,
+      enabled:
+        Boolean(params.groupId && params.flowId) && (options?.enabled ?? true),
+      retry: false,
+      refetchOnWindowFocus: false,
+      throwOnError: false,
+    },
   );
 };
 
@@ -736,7 +753,14 @@ export const useGetGroupWorkflowLogs = (
   return query(
     RBAC_QUERY_KEYS.workflowLogs(params.groupId, params.flowId),
     () => getGroupWorkflowLogs(params.groupId, params.flowId),
-    options,
+    {
+      ...options,
+      enabled:
+        Boolean(params.groupId && params.flowId) && (options?.enabled ?? true),
+      retry: false,
+      refetchOnWindowFocus: false,
+      throwOnError: false,
+    },
   );
 };
 
@@ -748,7 +772,14 @@ export const useGetGroupWorkflowHistory = (
   return query(
     RBAC_QUERY_KEYS.workflowHistory(params.groupId, params.flowId),
     () => getGroupWorkflowHistory(params.groupId, params.flowId),
-    options,
+    {
+      ...options,
+      enabled:
+        Boolean(params.groupId && params.flowId) && (options?.enabled ?? true),
+      retry: false,
+      refetchOnWindowFocus: false,
+      throwOnError: false,
+    },
   );
 };
 
@@ -760,7 +791,14 @@ export const useGetGroupWorkflowProject = (
   return query(
     RBAC_QUERY_KEYS.workflowProject(params.groupId, params.flowId),
     () => getGroupWorkflowProject(params.groupId, params.flowId),
-    options,
+    {
+      ...options,
+      enabled:
+        Boolean(params.groupId && params.flowId) && (options?.enabled ?? true),
+      retry: false,
+      refetchOnWindowFocus: false,
+      throwOnError: false,
+    },
   );
 };
 
@@ -797,7 +835,13 @@ export const useGetGroupDistributions = (
   return query(
     RBAC_QUERY_KEYS.distributions(params.groupId),
     () => getGroupDistributions(params.groupId),
-    options,
+    {
+      ...options,
+      enabled: Boolean(params.groupId) && (options?.enabled ?? true),
+      retry: false,
+      refetchOnWindowFocus: false,
+      throwOnError: false,
+    },
   );
 };
 
@@ -845,7 +889,13 @@ export const useGetGroupAudit = (
   return query(
     RBAC_QUERY_KEYS.groupAudit(params.groupId, params.pagination),
     () => getGroupAudit(params.groupId, params.pagination),
-    options,
+    {
+      ...options,
+      enabled: Boolean(params.groupId) && (options?.enabled ?? true),
+      retry: false,
+      refetchOnWindowFocus: false,
+      throwOnError: false,
+    },
   );
 };
 

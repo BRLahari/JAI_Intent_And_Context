@@ -39,6 +39,10 @@ const mockRbacState = {
   members: [] as Record<string, unknown>[],
   permissions: [] as Record<string, unknown>[],
   workflows: [] as Record<string, unknown>[],
+  workflowsError: undefined as unknown,
+  workflowsIsError: false,
+  workflowsIsLoading: false,
+  workflowsRequestCount: 0,
   distributions: [] as Record<string, unknown>[],
   audit: { items: [] as Record<string, unknown>[], total: 0 },
   receivedMarkers: {} as Record<string, unknown>,
@@ -262,7 +266,16 @@ jest.mock("@/controllers/API/queries/rbac", () => ({
     mutate: mockUpdatePermissions,
     isPending: false,
   }),
-  useGetGroupWorkflows: () => ({ data: mockRbacState.workflows }),
+  useGetGroupWorkflows: () => {
+    mockRbacState.workflowsRequestCount += 1;
+    return {
+      data: mockRbacState.workflows,
+      error: mockRbacState.workflowsError,
+      isError: mockRbacState.workflowsIsError,
+      isLoading: mockRbacState.workflowsIsLoading,
+      isPending: mockRbacState.workflowsIsLoading,
+    };
+  },
   useAssignGroupWorkflow: () => ({
     mutate: mockAssignWorkflow,
     isPending: false,
@@ -323,6 +336,10 @@ beforeEach(() => {
   mockRbacState.members = [];
   mockRbacState.permissions = [];
   mockRbacState.workflows = [];
+  mockRbacState.workflowsError = undefined;
+  mockRbacState.workflowsIsError = false;
+  mockRbacState.workflowsIsLoading = false;
+  mockRbacState.workflowsRequestCount = 0;
   mockRbacState.distributions = [];
   mockRbacState.audit = { items: [], total: 0 };
   mockRbacState.receivedMarkers = {};
@@ -556,6 +573,28 @@ describe("GroupPage list", () => {
       },
       expect.any(Object),
     );
+  });
+});
+
+describe("GroupWorkflowsTab", () => {
+  it("renders backend workflow permission errors instead of lingering loading state", () => {
+    mockRbacState.workflowsError = {
+      response: {
+        status: 403,
+        data: { detail: "You do not have permission to read workflows." },
+      },
+    };
+    mockRbacState.workflowsIsError = true;
+    mockRbacState.workflowsIsLoading = true;
+
+    render(<GroupWorkflowsTab groupId="group-1" />);
+
+    expect(screen.getByText("Unable to load workflows")).toBeInTheDocument();
+    expect(
+      screen.getByText("You do not have permission to read workflows."),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Loading workflows…")).not.toBeInTheDocument();
+    expect(mockRbacState.workflowsRequestCount).toBe(1);
   });
 });
 
