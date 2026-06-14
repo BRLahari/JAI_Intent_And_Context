@@ -407,6 +407,16 @@ const invalidateGroups = (
   });
 };
 
+const invalidateGroupAndList = (
+  queryClient: ReturnType<typeof UseRequestProcessor>["queryClient"],
+  groupId: string,
+) => {
+  invalidateGroups(queryClient);
+  queryClient.invalidateQueries({
+    queryKey: RBAC_QUERY_KEYS.group(groupId),
+  });
+};
+
 export const useGetGroups = (
   options?: QueryOptions<Group[]>,
 ): QueryResult<Group[]> => {
@@ -475,10 +485,7 @@ export const useUpdateGroup = (
       retry: false,
       ...options,
       onSettled: (data, error, variables, context) => {
-        invalidateGroups(queryClient);
-        queryClient.invalidateQueries({
-          queryKey: RBAC_QUERY_KEYS.group(params.groupId),
-        });
+        invalidateGroupAndList(queryClient, params.groupId);
         options?.onSettled?.(data, error, variables, context);
       },
     },
@@ -537,7 +544,7 @@ export const useAddGroupMember = (
         queryClient.invalidateQueries({
           queryKey: RBAC_QUERY_KEYS.members(params.groupId),
         });
-        invalidateGroups(queryClient);
+        invalidateGroupAndList(queryClient, params.groupId);
         options?.onSettled?.(data, error, variables, context);
       },
     },
@@ -560,7 +567,7 @@ export const useUpdateGroupMemberRole = (
         queryClient.invalidateQueries({
           queryKey: RBAC_QUERY_KEYS.members(params.groupId),
         });
-        invalidateGroups(queryClient);
+        invalidateGroupAndList(queryClient, params.groupId);
         options?.onSettled?.(data, error, variables, context);
       },
     },
@@ -582,7 +589,7 @@ export const useDeleteGroupMember = (
         queryClient.invalidateQueries({
           queryKey: RBAC_QUERY_KEYS.members(params.groupId),
         });
-        invalidateGroups(queryClient);
+        invalidateGroupAndList(queryClient, params.groupId);
         options?.onSettled?.(data, error, variables, context);
       },
     },
@@ -635,6 +642,7 @@ export const useUpdateGroupPermissions = (
         queryClient.invalidateQueries({
           queryKey: RBAC_QUERY_KEYS.permissions(params.groupId),
         });
+        invalidateGroupAndList(queryClient, params.groupId);
         options?.onSettled?.(data, error, variables, context);
       },
     },
@@ -677,6 +685,7 @@ export const useAssignGroupWorkflow = (
         queryClient.invalidateQueries({
           queryKey: RBAC_QUERY_KEYS.workflow(params.groupId, params.flowId),
         });
+        invalidateGroupAndList(queryClient, params.groupId);
         options?.onSettled?.(data, error, variables, context);
       },
     },
@@ -698,6 +707,10 @@ export const useUnassignGroupWorkflow = (
         queryClient.invalidateQueries({
           queryKey: RBAC_QUERY_KEYS.workflows(params.groupId),
         });
+        queryClient.invalidateQueries({
+          queryKey: RBAC_QUERY_KEYS.workflow(params.groupId, params.flowId),
+        });
+        invalidateGroupAndList(queryClient, params.groupId);
         queryClient.removeQueries({
           queryKey: RBAC_QUERY_KEYS.workflow(params.groupId, params.flowId),
         });
@@ -821,6 +834,15 @@ export const useDistributeGroupWorkflow = (
         queryClient.invalidateQueries({
           queryKey: RBAC_QUERY_KEYS.receivedWorkflows,
         });
+        if (variables?.auto_assign_source_to_group) {
+          queryClient.invalidateQueries({
+            queryKey: RBAC_QUERY_KEYS.workflows(params.groupId),
+          });
+          queryClient.invalidateQueries({
+            queryKey: RBAC_QUERY_KEYS.workflow(params.groupId, params.flowId),
+          });
+          invalidateGroupAndList(queryClient, params.groupId);
+        }
         options?.onSettled?.(data, error, variables, context);
       },
     },

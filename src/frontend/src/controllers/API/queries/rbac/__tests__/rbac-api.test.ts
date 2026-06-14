@@ -34,8 +34,10 @@ import {
   updateGroupMemberRole,
   updateGroupPermissions,
   useAddGroupMember,
+  useAssignGroupWorkflow,
   useCanAccessGroupPage,
   useCreateGroup,
+  useDeleteGroupMember,
   useDistributeGroupWorkflow,
   useGetGroupAudit,
   useGetGroupDistributions,
@@ -46,6 +48,8 @@ import {
   useGetGroupWorkflowMessages,
   useGetGroupWorkflowProject,
   useGetGroupWorkflows,
+  useUnassignGroupWorkflow,
+  useUpdateGroupMemberRole,
   useUpdateGroupPermissions,
 } from "../index";
 
@@ -448,23 +452,72 @@ describe("RBAC frontend hooks", () => {
     });
   });
 
-  it("member mutations invalidate members and group capability keys", () => {
-    const mutation = useAddGroupMember({ groupId: "group-1" }) as unknown as {
-      options: { onSettled: () => void };
-    };
+  it.each([
+    ["add", () => useAddGroupMember({ groupId: "group-1" })],
+    [
+      "update role",
+      () => useUpdateGroupMemberRole({ groupId: "group-1", userId: "user-1" }),
+    ],
+    [
+      "delete",
+      () => useDeleteGroupMember({ groupId: "group-1", userId: "user-1" }),
+    ],
+  ])(
+    "%s member mutation invalidates members, group list, and group detail",
+    (_name, callHook) => {
+      const mutation = callHook() as unknown as {
+        options: { onSettled: () => void };
+      };
 
-    mutation.options.onSettled();
+      mutation.options.onSettled();
 
-    expect(invalidateQueries).toHaveBeenCalledWith({
-      queryKey: RBAC_QUERY_KEYS.members("group-1"),
-    });
-    expect(invalidateQueries).toHaveBeenCalledWith({
-      queryKey: RBAC_QUERY_KEYS.groups,
-    });
-    expect(invalidateQueries).toHaveBeenCalledWith({
-      queryKey: RBAC_QUERY_KEYS.canAccessGroupPage,
-    });
-  });
+      expect(invalidateQueries).toHaveBeenCalledWith({
+        queryKey: RBAC_QUERY_KEYS.members("group-1"),
+      });
+      expect(invalidateQueries).toHaveBeenCalledWith({
+        queryKey: RBAC_QUERY_KEYS.groups,
+      });
+      expect(invalidateQueries).toHaveBeenCalledWith({
+        queryKey: RBAC_QUERY_KEYS.group("group-1"),
+      });
+      expect(invalidateQueries).toHaveBeenCalledWith({
+        queryKey: RBAC_QUERY_KEYS.canAccessGroupPage,
+      });
+    },
+  );
+
+  it.each([
+    [
+      "assign",
+      () => useAssignGroupWorkflow({ groupId: "group-1", flowId: "flow-1" }),
+    ],
+    [
+      "unassign",
+      () => useUnassignGroupWorkflow({ groupId: "group-1", flowId: "flow-1" }),
+    ],
+  ])(
+    "%s workflow mutation invalidates group workflows, workflow detail, and group detail",
+    (_name, callHook) => {
+      const mutation = callHook() as unknown as {
+        options: { onSettled: () => void };
+      };
+
+      mutation.options.onSettled();
+
+      expect(invalidateQueries).toHaveBeenCalledWith({
+        queryKey: RBAC_QUERY_KEYS.workflows("group-1"),
+      });
+      expect(invalidateQueries).toHaveBeenCalledWith({
+        queryKey: RBAC_QUERY_KEYS.workflow("group-1", "flow-1"),
+      });
+      expect(invalidateQueries).toHaveBeenCalledWith({
+        queryKey: RBAC_QUERY_KEYS.groups,
+      });
+      expect(invalidateQueries).toHaveBeenCalledWith({
+        queryKey: RBAC_QUERY_KEYS.group("group-1"),
+      });
+    },
+  );
 
   it("permission mutation invalidates group permissions", () => {
     const mutation = useUpdateGroupPermissions({
@@ -476,6 +529,12 @@ describe("RBAC frontend hooks", () => {
     expect(invalidateQueries).toHaveBeenCalledWith({
       queryKey: RBAC_QUERY_KEYS.permissions("group-1"),
     });
+    expect(invalidateQueries).toHaveBeenCalledWith({
+      queryKey: RBAC_QUERY_KEYS.groups,
+    });
+    expect(invalidateQueries).toHaveBeenCalledWith({
+      queryKey: RBAC_QUERY_KEYS.group("group-1"),
+    });
   });
 
   it("distribution mutation invalidates distributions and received workflow markers", () => {
@@ -484,13 +543,32 @@ describe("RBAC frontend hooks", () => {
       flowId: "flow-1",
     }) as unknown as { options: { onSettled: () => void } };
 
-    mutation.options.onSettled();
+    mutation.options.onSettled(undefined, undefined, {
+      target_user_ids: ["user-1"],
+      mode: "copy",
+      note: null,
+      all_active_members: true,
+      sanitize_secrets: false,
+      auto_assign_source_to_group: true,
+    });
 
     expect(invalidateQueries).toHaveBeenCalledWith({
       queryKey: RBAC_QUERY_KEYS.distributions("group-1"),
     });
     expect(invalidateQueries).toHaveBeenCalledWith({
       queryKey: RBAC_QUERY_KEYS.receivedWorkflows,
+    });
+    expect(invalidateQueries).toHaveBeenCalledWith({
+      queryKey: RBAC_QUERY_KEYS.workflows("group-1"),
+    });
+    expect(invalidateQueries).toHaveBeenCalledWith({
+      queryKey: RBAC_QUERY_KEYS.workflow("group-1", "flow-1"),
+    });
+    expect(invalidateQueries).toHaveBeenCalledWith({
+      queryKey: RBAC_QUERY_KEYS.groups,
+    });
+    expect(invalidateQueries).toHaveBeenCalledWith({
+      queryKey: RBAC_QUERY_KEYS.group("group-1"),
     });
   });
 
