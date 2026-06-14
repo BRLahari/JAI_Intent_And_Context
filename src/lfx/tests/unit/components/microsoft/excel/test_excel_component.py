@@ -96,3 +96,45 @@ async def test_secret_fields_are_not_returned() -> None:
     result = await _component(body={"access_token": "secret", "connector_api_key": "secret"}).run_operation()
 
     assert "secret" not in repr(result.data)
+
+
+def test_excel_client_uses_safe_runtime_connection_id() -> None:
+    component = _component()
+    component.microsoft_connection = {
+        "connection_slot": "default",
+        "connection_id": "conn-runtime-1",
+        "tenant_id": "tenant-1",
+        "status": "active",
+        "email": "user@example.com",
+        "granted_scopes": ["Files.Read.All"],
+        "authorized_applications": ["Excel"],
+        "expires_at": "2026-01-01T00:00:00Z",
+    }
+
+    client = component._client()
+
+    assert client.connection_id == "conn-runtime-1"
+
+
+def test_excel_with_only_slot_raises_controlled_connection_required_error() -> None:
+    component = _component()
+    component.microsoft_connection = {"connection_slot": "default"}
+
+    with pytest.raises(Exception) as exc_info:
+        component._client()
+
+    assert getattr(exc_info.value, "message", "") == "Microsoft connection required"
+
+
+def test_graph_connection_to_excel_canvas_wiring_uses_safe_connection_object() -> None:
+    component = _component()
+    component.microsoft_connection = {
+        "connection_slot": "default",
+        "connection_id": "conn-wired-1",
+        "status": "active",
+        "authorized_applications": ["Excel"],
+    }
+
+    client = component._client()
+
+    assert client.connection_id == "conn-wired-1"
