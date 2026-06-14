@@ -62,7 +62,7 @@ class DataverseOperation(Component):
             advanced=True,
         ),
     ]
-    outputs = [Output(display_name="Response", name="data", method="run_operation")]
+    outputs = [Output(display_name="JSON", name="data", method="run_operation")]
 
     async def run_operation(self) -> Data:
         client = self._build_client()
