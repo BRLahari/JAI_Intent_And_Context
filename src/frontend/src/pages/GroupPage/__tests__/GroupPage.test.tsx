@@ -798,6 +798,59 @@ describe("GroupWorkflowsTab", () => {
       within(row).queryByRole("button", { name: "Distribute" }),
     ).not.toBeInTheDocument();
   });
+  it("does not render row-level distribution actions for own distributable workflows", () => {
+    mockAuthState.userData = { id: "current-user", is_superuser: false };
+    mockRbacState.workflows = [
+      {
+        workflow: {
+          id: "flow-own",
+          name: "Own Distributable Workflow",
+          project_id: "project-1",
+          updated_at: "2026-02-01T00:00:00Z",
+        },
+        owner: { owner_id: "current-user", owner_username: "me" },
+        can_distribute: true,
+        assignment: {
+          id: "assignment-1",
+          assigned_by: "root",
+          assigned_at: "2026-01-01T00:00:00Z",
+          is_active: true,
+        },
+      },
+    ];
+
+    render(<GroupWorkflowsTab groupId="group-1" />);
+
+    const row = screen.getByText("Own Distributable Workflow").closest("tr")!;
+    expect(
+      within(row).getByRole("button", {
+        name: "View Own Distributable Workflow detail",
+      }),
+    ).toBeInTheDocument();
+    expect(
+      within(row).getByRole("button", {
+        name: "View Own Distributable Workflow messages",
+      }),
+    ).toBeInTheDocument();
+    expect(
+      within(row).getByRole("button", {
+        name: "View Own Distributable Workflow logs",
+      }),
+    ).toBeInTheDocument();
+    expect(
+      within(row).getByRole("button", {
+        name: "View Own Distributable Workflow history",
+      }),
+    ).toBeInTheDocument();
+    expect(
+      within(row).queryByRole("button", { name: "Distribute" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Distribute" }),
+    ).not.toBeInTheDocument();
+    expect(mockDistributeWorkflow).not.toHaveBeenCalled();
+  });
+
   it.each([
     [
       "detail",
