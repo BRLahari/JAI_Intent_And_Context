@@ -2,7 +2,9 @@ import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { GroupDistributionsTab } from "../../../../rbac/frontend/pages/GroupPage/components/GroupDistributionsTab";
 
-let mockUserData: { id?: string; is_superuser?: boolean } | undefined;
+let mockUserData:
+  | { id?: string; username?: string; is_superuser?: boolean }
+  | undefined;
 const mockUseGetRefreshFlowsQuery = jest.fn();
 
 jest.mock(

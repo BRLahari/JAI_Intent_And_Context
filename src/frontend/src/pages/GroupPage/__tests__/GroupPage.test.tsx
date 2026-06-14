@@ -25,7 +25,11 @@ const mockDeleteMember = jest.fn();
 
 const mockAuthState = {
   isAdmin: false,
-  userData: { id: "current-user", is_superuser: false },
+  userData: {
+    id: "current-user",
+    username: "Current User",
+    is_superuser: false,
+  },
 };
 
 const mockRbacState = {
@@ -396,7 +400,11 @@ const member = (overrides: Record<string, unknown>) => ({
 beforeEach(() => {
   jest.clearAllMocks();
   mockAuthState.isAdmin = false;
-  mockAuthState.userData = { id: "current-user", is_superuser: false };
+  mockAuthState.userData = {
+    id: "current-user",
+    username: "Current User",
+    is_superuser: false,
+  };
   mockRbacState.canAccessGroupPage = true;
   mockRbacState.groups = [];
   mockRbacState.groupDetail = undefined;
@@ -757,7 +765,11 @@ describe("GroupPermissionsTab", () => {
 
 describe("GroupWorkflowsTab", () => {
   it("does not show edit, run, or delete actions for cross-user workflows", () => {
-    mockAuthState.userData = { id: "current-user", is_superuser: false };
+    mockAuthState.userData = {
+      id: "current-user",
+      username: "Current User",
+      is_superuser: false,
+    };
     mockRbacState.workflows = [
       {
         workflow: {
@@ -799,7 +811,11 @@ describe("GroupWorkflowsTab", () => {
     ).not.toBeInTheDocument();
   });
   it("does not render row-level distribution actions for own distributable workflows", () => {
-    mockAuthState.userData = { id: "current-user", is_superuser: false };
+    mockAuthState.userData = {
+      id: "current-user",
+      username: "Current User",
+      is_superuser: false,
+    };
     mockRbacState.workflows = [
       {
         workflow: {
@@ -984,7 +1000,11 @@ describe("GroupWorkflowsTab", () => {
 describe("GroupDistributionsTab", () => {
   it("always excludes the current user and shows the self-exclusion helper text", async () => {
     const user = userEvent.setup();
-    mockAuthState.userData = { id: "current-user", is_superuser: false };
+    mockAuthState.userData = {
+      id: "current-user",
+      username: "Current User",
+      is_superuser: false,
+    };
     mockRbacState.members = [
       member({ user_id: "current-user", username: "Current User" }),
       member({ user_id: "teammate", username: "Team Mate" }),
@@ -1016,7 +1036,11 @@ describe("GroupDistributionsTab", () => {
 
   it("does not list the current user as a selectable target", async () => {
     const user = userEvent.setup();
-    mockAuthState.userData = { id: "current-user", is_superuser: false };
+    mockAuthState.userData = {
+      id: "current-user",
+      username: "Current User",
+      is_superuser: false,
+    };
     mockRbacState.members = [
       member({ user_id: "current-user", username: "Current User" }),
       member({ user_id: "teammate", username: "Team Mate" }),
@@ -1039,9 +1063,96 @@ describe("GroupDistributionsTab", () => {
     expect(screen.queryByText("Current User")).not.toBeInTheDocument();
   });
 
+  it("falls back to username when excluding the current user from all-mode targets", async () => {
+    const user = userEvent.setup();
+    mockAuthState.userData = {
+      username: "Current User",
+      is_superuser: false,
+    } as typeof mockAuthState.userData;
+    mockRbacState.members = [
+      member({ user_id: "renamed-current-id", username: "Current User" }),
+      member({ user_id: "teammate", username: "Team Mate" }),
+      member({ user_id: "inactive", username: "Inactive", is_active: false }),
+    ];
+    mockFlowsState.flows = [{ id: "flow-1", name: "My Workflow" }];
+
+    render(<GroupDistributionsTab groupId="group-1" />);
+    await user.click(screen.getByRole("button", { name: "New Distribution" }));
+
+    expect(
+      screen.getByText("1 active target member(s) will receive the workflow."),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Current User")).not.toBeInTheDocument();
+    expect(screen.queryByText("Inactive")).not.toBeInTheDocument();
+  });
+
+  it("warns without disabling all-mode submit when local current user identity is missing", async () => {
+    const user = userEvent.setup();
+    mockAuthState.userData = {
+      is_superuser: false,
+    } as typeof mockAuthState.userData;
+    mockRbacState.members = [
+      member({ user_id: "teammate", username: "Team Mate" }),
+    ];
+    mockFlowsState.flows = [{ id: "flow-1", name: "My Workflow" }];
+
+    render(<GroupDistributionsTab groupId="group-1" />);
+    await user.click(screen.getByRole("button", { name: "New Distribution" }));
+    await user.selectOptions(screen.getAllByRole("combobox")[0], "flow-1");
+
+    expect(
+      screen.getByText(
+        /Current user could not be resolved locally; backend will still exclude your account\./,
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Submit Distribution" }),
+    ).toBeEnabled();
+  });
+
+  it("submits selected-members distributions with active target_user_ids only", async () => {
+    const user = userEvent.setup();
+    mockAuthState.userData = {
+      id: "current-user",
+      username: "Current User",
+      is_superuser: false,
+    };
+    mockRbacState.members = [
+      member({ user_id: "current-user", username: "Current User" }),
+      member({ user_id: "teammate", username: "Team Mate" }),
+    ];
+    mockFlowsState.flows = [
+      { id: "flow-1", name: "My Workflow", user_id: "current-user" },
+    ];
+
+    render(<GroupDistributionsTab groupId="group-1" />);
+
+    await user.click(screen.getByRole("button", { name: "New Distribution" }));
+    await user.selectOptions(screen.getAllByRole("combobox")[0], "flow-1");
+    await user.selectOptions(screen.getAllByRole("combobox")[1], "selected");
+    await user.click(
+      screen.getByRole("checkbox", { name: "Select Team Mate" }),
+    );
+    await user.click(
+      screen.getByRole("button", { name: "Submit Distribution" }),
+    );
+
+    expect(mockDistributeWorkflow).toHaveBeenCalledWith(
+      expect.objectContaining({
+        all_active_members: false,
+        target_user_ids: ["teammate"],
+      }),
+      expect.any(Object),
+    );
+  });
+
   it("submits all-members distributions with all_active_members and no target list", async () => {
     const user = userEvent.setup();
-    mockAuthState.userData = { id: "current-user", is_superuser: false };
+    mockAuthState.userData = {
+      id: "current-user",
+      username: "Current User",
+      is_superuser: false,
+    };
     mockRbacState.members = [
       member({ user_id: "current-user", username: "Current User" }),
       member({ user_id: "teammate", username: "Team Mate" }),
