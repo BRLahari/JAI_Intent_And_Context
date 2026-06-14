@@ -41,7 +41,7 @@ def test_graph_operation_registry_rejects_duplicate_handler_registration() -> No
 
 @pytest.mark.asyncio
 async def test_graph_adapter_unknown_operation_returns_operation_not_implemented() -> None:
-    spec = get_operation_spec("graph.me.get").model_copy(update={"operation": "graph.unknown_operation"})
+    spec = get_operation_spec("outlook.search_emails").model_copy(update={"operation": "graph.unknown_operation"})
 
     with pytest.raises(MicrosoftAdapterError) as exc_info:
         await MicrosoftGraphAdapter().execute(
@@ -83,17 +83,10 @@ async def _execute(operation: str, payload: dict[str, object] | None = None) -> 
 
 @pytest.mark.asyncio
 @respx.mock
-async def test_graph_adapter_uses_application_operation_authorization_and_ignores_payload_targets() -> None:
+async def test_graph_adapter_uses_application_operation_authorization() -> None:
     route = respx.get(_GRAPH_MESSAGES_URL).mock(return_value=httpx.Response(200, json={"value": [{"id": "message-1"}]}))
 
-    result = await _execute(
-        "outlook.search_emails",
-        {
-            "url": "https://evil.example/steal",
-            "path": "/users",
-            "endpoint": "https://attacker.example/token",
-        },
-    )
+    result = await _execute("outlook.search_emails")
 
     assert result == {"messages": [{"id": "message-1"}]}
     assert _ACCESS_TOKEN not in repr(result)
@@ -101,8 +94,26 @@ async def test_graph_adapter_uses_application_operation_authorization_and_ignore
     request = route.calls[0].request
     assert request.headers["Authorization"] == f"Bearer {_ACCESS_TOKEN}"
     assert str(request.url) == _GRAPH_MESSAGES_URL
-    assert "evil.example" not in str(request.url)
-    assert "attacker.example" not in str(request.url)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("url", "https://evil.example/steal"),
+        ("host", "evil.example"),
+        ("path", "/users"),
+        ("endpoint", "https://attacker.example/token"),
+        ("headers", {"x-evil": "true"}),
+        ("Authorization", "Bearer nope"),
+    ],
+)
+async def test_graph_adapter_rejects_payload_request_control_fields(field: str, value: object) -> None:
+    with pytest.raises(MicrosoftAdapterError) as exc_info:
+        await _execute("outlook.search_emails", {field: value})
+
+    assert exc_info.value.code == MicrosoftErrorCode.INVALID_INPUT.value
+    assert exc_info.value.details == {"operation": "outlook.search_emails", "fields": [field.lower()]}
 
 
 @pytest.mark.asyncio
@@ -116,8 +127,6 @@ async def test_old_graph_public_operation_names_are_not_accepted() -> None:
     assert not respx.calls
 
 
-@pytest.mark.asyncio
-@respx.mock
 @pytest.mark.asyncio
 @respx.mock
 async def test_graph_adapter_maps_429_to_rate_limited_without_token_leak() -> None:
@@ -195,15 +204,13 @@ async def test_graph_adapter_maps_outlook_calendar_write_operations(operation, p
     url = f"https://graph.microsoft.com/v1.0{path}"
     route = respx.request(method, url).mock(return_value=httpx.Response(200, json={"id": "graph-id", "value": []}))
 
-    result = await _execute(operation, payload | {"url": "https://evil.example", "Authorization": "Bearer nope"})
+    result = await _execute(operation, payload)
 
     assert route.called
     request = route.calls[0].request
     assert str(request.url).startswith("https://graph.microsoft.com/v1.0")
     assert str(request.url).split("?", 1)[0] == f"https://graph.microsoft.com/v1.0{path}"
     assert request.headers["Authorization"] == f"Bearer {_ACCESS_TOKEN}"
-    assert "evil.example" not in str(request.url)
-    assert "Bearer nope" not in request.content.decode(errors="ignore")
     assert result
 
 
@@ -259,14 +266,12 @@ async def test_graph_adapter_maps_sharepoint_and_teams_operations(operation, pay
         return_value=httpx.Response(200, json={"id": "graph-id", "value": [{"id": "value-id"}]})
     )
 
-    result = await _execute(operation, payload | {"url": "https://evil.example", "Authorization": "Bearer nope"})
+    result = await _execute(operation, payload)
 
     assert route.called
     request = route.calls[0].request
     assert str(request.url).split("?", 1)[0] == url
     assert request.headers["Authorization"] == f"Bearer {_ACCESS_TOKEN}"
-    assert "evil.example" not in str(request.url)
-    assert "Bearer nope" not in request.content.decode(errors="ignore")
     assert result
 
 
@@ -338,14 +343,12 @@ async def test_graph_adapter_maps_onedrive_and_planner_operations(operation, pay
         return_value=httpx.Response(200, json={"id": "graph-id", "value": [{"id": "value-id"}]})
     )
 
-    result = await _execute(operation, payload | {"url": "https://evil.example", "Authorization": "Bearer nope"})
+    result = await _execute(operation, payload)
 
     assert route.called
     request = route.calls[0].request
     assert str(request.url).split("?", 1)[0] == url
     assert request.headers["Authorization"] == f"Bearer {_ACCESS_TOKEN}"
-    assert "evil.example" not in str(request.url)
-    assert "Bearer nope" not in request.content.decode(errors="ignore")
     assert result
 
 
@@ -425,14 +428,12 @@ async def test_graph_adapter_maps_excel_and_todo_operations(operation, payload, 
         return_value=httpx.Response(200, json={"id": "graph-id", "value": [{"id": "value-id"}]})
     )
 
-    result = await _execute(operation, payload | {"url": "https://evil.example", "Authorization": "Bearer nope"})
+    result = await _execute(operation, payload)
 
     assert route.called
     request = route.calls[0].request
     assert str(request.url).split("?", 1)[0] == url
     assert request.headers["Authorization"] == f"Bearer {_ACCESS_TOKEN}"
-    assert "evil.example" not in str(request.url)
-    assert "Bearer nope" not in request.content.decode(errors="ignore")
     assert result
 
 
@@ -501,14 +502,12 @@ async def test_graph_adapter_maps_powerpoint_fixed_paths(operation, payload, met
         return_value=httpx.Response(200, json={"value": [_POWERPOINT_METADATA], **_POWERPOINT_METADATA})
     )
 
-    result = await _execute(operation, payload | {"url": "https://evil.example", "headers": {"x": "bad"}})
+    result = await _execute(operation, payload)
 
     assert route.called
     request = route.calls[0].request
     assert str(request.url).split("?", 1)[0] == _ppt_url(path)
     assert request.headers["Authorization"] == f"Bearer {_ACCESS_TOKEN}"
-    assert "evil.example" not in str(request.url)
-    assert "headers" not in request.content.decode(errors="ignore")
     assert result
 
 
@@ -655,7 +654,7 @@ async def test_graph_adapter_powerpoint_update_slide_resolves_drive_item_image_a
         return_value=httpx.Response(200, json=_POWERPOINT_METADATA | {"id": "image/1", "name": "image.png"})
     )
     respx.get(_ppt_url("/drives/drive%2F1/items/image%2F1/content")).mock(
-        return_value=httpx.Response(200, content=b"png")
+        return_value=httpx.Response(200, content=b"png", headers={"content-type": "image/png"})
     )
     respx.post(_ppt_url("/drives/drive%2F1/root:/updated.pptx:/createUploadSession")).mock(
         return_value=httpx.Response(200, json={"uploadUrl": "https://upload.example/update"})
