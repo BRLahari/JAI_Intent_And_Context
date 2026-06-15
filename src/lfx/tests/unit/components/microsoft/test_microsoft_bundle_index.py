@@ -126,6 +126,9 @@ def test_microsoft_app_connection_fields_match_sidebar_contract() -> None:
 
     for component_name in MICROSOFT_APP_COMPONENTS:
         template = microsoft_components[component_name]["template"]
+        assert "microsoft_connection" in template, component_name
+        assert "connection_slot" in template, component_name
+
         microsoft_connection = template["microsoft_connection"]
         connection_slot = template["connection_slot"]
 
@@ -140,7 +143,7 @@ def test_microsoft_app_connection_fields_match_sidebar_contract() -> None:
 def test_microsoft_embedded_code_no_longer_uses_response_output_display_name() -> None:
     microsoft_components = _microsoft_components()
 
-    for component_name in COMPONENTS_WITH_DICT_INPUT_REGRESSION_COVERAGE:
+    for component_name in MICROSOFT_APP_COMPONENTS:
         code = _embedded_code(microsoft_components[component_name])
         assert 'Output(display_name="Response")' not in code, component_name
 
@@ -185,10 +188,13 @@ def test_microsoft_graph_connection_index_metadata_matches_source_contract() -> 
     microsoft_graph_connection = _microsoft_components()[GRAPH_CONNECTION_COMPONENT]
     template = microsoft_graph_connection["template"]
     connection_slot = template["connection_slot"]
+    outputs = microsoft_graph_connection["outputs"]
 
     metadata = microsoft_graph_connection["metadata"]
 
     assert "microsoft_connection" not in template
+    assert outputs
+    assert {output["display_name"] for output in outputs} == {"JSON"}
     assert metadata["module"].endswith("graph_connection.connector_service_info.MicrosoftGraphConnection")
     assert metadata["frontend_renderer"] == "microsoft_graph_connection"
     assert metadata["connection_kind"] == "microsoft_graph"
