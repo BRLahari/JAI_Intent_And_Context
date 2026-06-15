@@ -4,7 +4,21 @@ import json
 from pathlib import Path
 from typing import Any
 
+from lfx.components.microsoft.bookings import MicrosoftBookingsOperation
+from lfx.components.microsoft.calendar.calendar import MicrosoftOutlookCalendar
+from lfx.components.microsoft.dataverse import DataverseOperation
+from lfx.components.microsoft.dynamics import Dynamics365Operation
+from lfx.components.microsoft.excel.excel import MicrosoftExcel
+from lfx.components.microsoft.fabric import MicrosoftFabricOperation
 from lfx.components.microsoft.graph_connection.connector_service_info import MicrosoftConnectorServiceInfo
+from lfx.components.microsoft.onedrive.onedrive import MicrosoftOneDrive
+from lfx.components.microsoft.outlook_mail.outlook_mail import MicrosoftOutlookMail
+from lfx.components.microsoft.planner.planner import MicrosoftPlanner
+from lfx.components.microsoft.powerbi import MicrosoftPowerBIOperation
+from lfx.components.microsoft.powerpoint.powerpoint import MicrosoftPowerPoint
+from lfx.components.microsoft.sharepoint.sharepoint import MicrosoftSharePoint
+from lfx.components.microsoft.teams.teams import MicrosoftTeams
+from lfx.components.microsoft.todo.todo import MicrosoftToDo
 
 COMPONENT_INDEX_PATH = Path(__file__).parents[4] / "src" / "lfx" / "_assets" / "component_index.json"
 
@@ -24,6 +38,23 @@ MICROSOFT_APP_COMPONENTS = {
     "MicrosoftDynamics365Operation",
     "MicrosoftPowerPoint",
 }
+
+MICROSOFT_APP_COMPONENT_CLASSES = (
+    MicrosoftOutlookMail,
+    MicrosoftOutlookCalendar,
+    MicrosoftSharePoint,
+    MicrosoftTeams,
+    MicrosoftExcel,
+    MicrosoftToDo,
+    MicrosoftOneDrive,
+    MicrosoftPlanner,
+    MicrosoftPowerPoint,
+    MicrosoftBookingsOperation,
+    MicrosoftPowerBIOperation,
+    MicrosoftFabricOperation,
+    DataverseOperation,
+    Dynamics365Operation,
+)
 
 CONNECTOR_SERVICE_COMPONENT = "MicrosoftConnectorServiceInfo"
 GRAPH_CONNECTION_COMPONENT = "MicrosoftGraphConnection"
@@ -138,6 +169,24 @@ def test_microsoft_app_connection_fields_match_sidebar_contract() -> None:
         assert {"Data", "JSON"} & set(microsoft_connection["input_types"]), component_name
         assert connection_slot["advanced"] is True, component_name
         assert connection_slot["value"] == "default", component_name
+
+
+def _input_by_name(component_class: type[Any]) -> dict[str, Any]:
+    return {input_field.name: input_field for input_field in component_class.inputs}
+
+
+def test_microsoft_app_connection_advanced_flags_match_source_inputs() -> None:
+    microsoft_components = _microsoft_components()
+
+    for component_class in MICROSOFT_APP_COMPONENT_CLASSES:
+        component_name = component_class.name
+        source_inputs = _input_by_name(component_class)
+        template = microsoft_components[component_name]["template"]
+
+        for field_name in ("microsoft_connection", "connection_slot"):
+            source_advanced = source_inputs[field_name].advanced
+            index_advanced = template[field_name]["advanced"]
+            assert source_advanced == index_advanced, (component_name, field_name)
 
 
 def test_microsoft_embedded_code_no_longer_uses_response_output_display_name() -> None:
