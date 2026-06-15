@@ -1021,7 +1021,7 @@ class Component(CustomComponent):
     async def _run(self):
         # Resolve callable inputs
         for key, _input in self._inputs.items():
-            if asyncio.iscoroutinefunction(_input.value):
+            if inspect.iscoroutinefunction(_input.value):
                 self._inputs[key].value = await _input.value()
             elif callable(_input.value):
                 self._inputs[key].value = await asyncio.to_thread(_input.value)
@@ -1548,7 +1548,7 @@ class Component(CustomComponent):
         """
         # Get tools from subclass implementation
         # Handle both sync and async _get_tools methods
-        if asyncio.iscoroutinefunction(self._get_tools):
+        if inspect.iscoroutinefunction(self._get_tools):
             tools = await self._get_tools()
         else:
             tools = self._get_tools()
@@ -1648,7 +1648,7 @@ class Component(CustomComponent):
         try:
             # Handle both sync and async _get_tools methods
             # TODO: this check can be remomved ince get tools is async
-            if asyncio.iscoroutinefunction(self._get_tools):
+            if inspect.iscoroutinefunction(self._get_tools):
                 tools = await self._get_tools()
             else:
                 tools = self._get_tools()
