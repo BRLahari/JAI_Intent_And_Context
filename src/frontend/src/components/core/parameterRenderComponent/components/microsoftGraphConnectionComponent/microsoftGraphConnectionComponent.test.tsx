@@ -6,7 +6,7 @@ import MicrosoftGraphConnectionComponent from ".";
 const mutateAuthorize = jest.fn();
 const mutateReconsent = jest.fn();
 const mutateDelete = jest.fn();
-let slotData: Record<string, unknown> = {
+let slotData: Record<string, unknown> | undefined = {
   ok: true,
   data: { connected: false },
 };
@@ -359,6 +359,64 @@ describe("MicrosoftGraphConnectionComponent", () => {
         authorized_applications: [],
       },
     });
+  });
+
+  it("emits the initial loading payload at most once across same-payload rerenders", () => {
+    const handleOnNewValue = jest.fn();
+    slotData = undefined;
+
+    const { rerender } = renderComponent(handleOnNewValue);
+
+    expect(handleOnNewValue).toHaveBeenCalledTimes(1);
+    expect(handleOnNewValue).toHaveBeenLastCalledWith(
+      {
+        value: "default",
+        connection: {
+          connection_slot: "default",
+          status: "missing",
+          connection_id: null,
+          authorized_applications: [],
+        },
+      },
+      { skipSnapshot: true },
+    );
+
+    rerender(
+      <MicrosoftGraphConnectionComponent
+        value="default"
+        handleOnNewValue={handleOnNewValue}
+        id="microsoft_connection_slot"
+        editNode={true}
+        disabled={false}
+      />,
+    );
+
+    expect(handleOnNewValue).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not emit again when the serialized payload is already the current value", () => {
+    const handleOnNewValue = jest.fn();
+    slotData = undefined;
+
+    render(
+      <MicrosoftGraphConnectionComponent
+        value={{
+          value: "default",
+          connection: {
+            connection_slot: "default",
+            status: "missing",
+            connection_id: null,
+            authorized_applications: [],
+          },
+        }}
+        handleOnNewValue={handleOnNewValue}
+        id="microsoft_connection_slot"
+        editNode={true}
+        disabled={false}
+      />,
+    );
+
+    expect(handleOnNewValue).not.toHaveBeenCalled();
   });
 
   it("shows Not connected for shared-flow users without slot bindings", () => {
