@@ -1,0 +1,430 @@
+import { memo, useEffect, useMemo, useRef, useState } from "react";
+import { Button } from "@/components/ui/button";
+import {
+  type MicrosoftAuthorizeResponse,
+  useDeleteMicrosoftConnectionSlot,
+  useGetMicrosoftConnectionSlot,
+  usePostMicrosoftAuthorize,
+  usePostMicrosoftReconsent,
+} from "@/controllers/API/queries/microsoft";
+import {
+  buildMicrosoftReturnPath,
+  type MicrosoftAuthorizationWindow,
+  navigateMicrosoftAuthorizationWindow,
+  openMicrosoftAuthorizationPlaceholder,
+  getMicrosoftAuthorizationUrl,
+  getMicrosoftAuthorizedApplications,
+  getMicrosoftConnectionEmail,
+  getMicrosoftFlowIdFromLocation,
+  isMicrosoftConnectionConnected,
+  sanitizeMicrosoftConnectionObject,
+} from "@/utils/microsoft/connection";
+import type { InputProps } from "../../types";
+
+type SafeMicrosoftConnection = {
+  connection_slot: string;
+  connection_id: unknown;
+  tenant_id?: unknown;
+  status: unknown;
+  email?: unknown;
+  granted_scopes?: unknown;
+  authorized_applications: unknown[];
+  expires_at?: unknown;
+};
+
+const SAFE_CONNECTION_FIELDS = [
+  "connection_slot",
+  "connection_id",
+  "tenant_id",
+  "status",
+  "email",
+  "granted_scopes",
+  "authorized_applications",
+  "expires_at",
+] as const;
+
+const pickFirstDefined = (...values: unknown[]): unknown =>
+  values.find((item) => item !== undefined);
+
+const asArray = (value: unknown): unknown[] =>
+  Array.isArray(value) ? value : [];
+
+const serializeMicrosoftConnectionPayload = (payload: unknown): string =>
+  JSON.stringify(payload);
+
+const getSerializedMicrosoftConnectionPayload = (value: unknown): string => {
+  if (!value || typeof value !== "object") {
+    return "";
+  }
+
+  const submittedValue = value as { connection?: unknown; value?: unknown };
+  if (!("connection" in submittedValue) || !("value" in submittedValue)) {
+    return "";
+  }
+
+  return serializeMicrosoftConnectionPayload({
+    value: submittedValue.value,
+    connection: submittedValue.connection,
+  });
+};
+
+const buildSafeMicrosoftConnection = (
+  status: ReturnType<typeof sanitizeMicrosoftConnectionObject>,
+  connectionSlot: string,
+  connected: boolean,
+): SafeMicrosoftConnection => {
+  const sanitized =
+    status && typeof status === "object"
+      ? (status as Record<string, unknown>)
+      : {};
+  const data =
+    sanitized.data && typeof sanitized.data === "object"
+      ? (sanitized.data as Record<string, unknown>)
+      : {};
+
+  if (!connected) {
+    return {
+      connection_slot: connectionSlot,
+      status: "missing",
+      connection_id: null,
+      authorized_applications: [],
+    };
+  }
+
+  const connection = Object.fromEntries(
+    SAFE_CONNECTION_FIELDS.map((field) => [
+      field,
+      field === "connection_slot"
+        ? pickFirstDefined(
+            sanitized.connection_slot,
+            data.connection_slot,
+            data.microsoft_connection_slot,
+            connectionSlot,
+          )
+        : pickFirstDefined(sanitized[field], data[field]),
+    ]).filter(([, item]) => item !== undefined),
+  ) as SafeMicrosoftConnection;
+
+  connection.connection_slot = connectionSlot;
+  connection.connection_id = connection.connection_id ?? null;
+  connection.status = connection.status ?? "active";
+  connection.authorized_applications = asArray(
+    connection.authorized_applications,
+  );
+
+  return connection;
+};
+
+const DEFAULT_APPLICATIONS = [
+  "Outlook",
+  "Calendar",
+  "OneDrive",
+  "PowerPoint",
+  "Power BI",
+  "Fabric",
+  "Dataverse",
+  "Dynamics",
+];
+
+const getNonEmptyString = (value: unknown): string | undefined =>
+  typeof value === "string" && value ? value : undefined;
+
+const getMicrosoftConnectionSlotValue = (value: unknown): string => {
+  const stringValue = getNonEmptyString(value);
+  if (stringValue) {
+    return stringValue;
+  }
+
+  if (!value || typeof value !== "object") {
+    return "default";
+  }
+
+  const connectionValue = value as {
+    value?: unknown;
+    connection_slot?: unknown;
+  };
+
+  return (
+    getNonEmptyString(connectionValue.value) ??
+    getNonEmptyString(connectionValue.connection_slot) ??
+    "default"
+  );
+};
+
+export const MicrosoftGraphConnectionComponent = ({
+  value,
+  handleOnNewValue,
+}: InputProps<string, object>) => {
+  const connectionSlot = getMicrosoftConnectionSlotValue(value);
+  const flowId = getMicrosoftFlowIdFromLocation();
+  const slotQuery = useGetMicrosoftConnectionSlot({ connectionSlot, flowId });
+  const authorize = usePostMicrosoftAuthorize({ connectionSlot, flowId });
+  const reconsent = usePostMicrosoftReconsent({ connectionSlot, flowId });
+  const disconnect = useDeleteMicrosoftConnectionSlot({
+    connectionSlot,
+    flowId,
+  });
+
+  const status = slotQuery.data;
+  const safeStatus = useMemo(
+    () => sanitizeMicrosoftConnectionObject(status),
+    [status],
+  );
+  const connected = isMicrosoftConnectionConnected(status);
+  const email = getMicrosoftConnectionEmail(status);
+  const applications = getMicrosoftAuthorizedApplications(status);
+  const displayApplications = applications.length
+    ? applications
+    : DEFAULT_APPLICATIONS;
+  const [authorizeMessage, setAuthorizeMessage] = useState("");
+  const [authorizationInProgress, setAuthorizationInProgress] = useState(false);
+  const authorizationStartedAtRef = useRef<number | null>(null);
+  const authorizationWindowRef = useRef<MicrosoftAuthorizationWindow>(null);
+  const handleOnNewValueRef = useRef(handleOnNewValue);
+  const safeConnection = useMemo(
+    () => buildSafeMicrosoftConnection(safeStatus, connectionSlot, connected),
+    [safeStatus, connectionSlot, connected],
+  );
+  const submittedPayload = useMemo(
+    () => ({ value: connectionSlot, connection: safeConnection }),
+    [connectionSlot, safeConnection],
+  );
+  const submittedPayloadKey = useMemo(
+    () => serializeMicrosoftConnectionPayload(submittedPayload),
+    [submittedPayload],
+  );
+  const currentValuePayloadKey = useMemo(
+    () => getSerializedMicrosoftConnectionPayload(value),
+    [value],
+  );
+  const lastSubmittedPayloadKeyRef = useRef<string>(currentValuePayloadKey);
+
+  useEffect(() => {
+    handleOnNewValueRef.current = handleOnNewValue;
+  }, [handleOnNewValue]);
+
+  useEffect(() => {
+    if (submittedPayloadKey === currentValuePayloadKey) {
+      lastSubmittedPayloadKeyRef.current = submittedPayloadKey;
+      return;
+    }
+
+    if (submittedPayloadKey === lastSubmittedPayloadKeyRef.current) {
+      return;
+    }
+
+    lastSubmittedPayloadKeyRef.current = submittedPayloadKey;
+    handleOnNewValueRef.current(submittedPayload, { skipSnapshot: true });
+  }, [currentValuePayloadKey, submittedPayload, submittedPayloadKey]);
+
+  const buttonLabel = useMemo(() => {
+    if (authorize.isPending || reconsent.isPending || disconnect.isPending)
+      return "Connecting";
+    if (
+      authorize.isError ||
+      reconsent.isError ||
+      disconnect.isError ||
+      status?.ok === false
+    )
+      return "Connection failed";
+    return connected ? "Refresh permissions" : "Connect Microsoft";
+  }, [
+    authorize.isPending,
+    authorize.isError,
+    reconsent.isPending,
+    reconsent.isError,
+    disconnect.isPending,
+    disconnect.isError,
+    status?.ok,
+    connected,
+  ]);
+
+  const closeAuthorizationWindow = () => {
+    const popup = authorizationWindowRef.current;
+    authorizationWindowRef.current = null;
+
+    if (popup && !popup.closed) {
+      try {
+        popup.close();
+      } catch {
+        // Ignore close failures.
+      }
+    }
+  };
+
+  const startSlotRefresh = () => {
+    authorizationStartedAtRef.current = Date.now();
+    setAuthorizationInProgress(true);
+    slotQuery.refetch?.();
+  };
+
+  const stopSlotRefresh = () => {
+    authorizationStartedAtRef.current = null;
+    setAuthorizationInProgress(false);
+  };
+
+  const setAuthorizationResult = (response: MicrosoftAuthorizeResponse) => {
+    const authorizationUrl = getMicrosoftAuthorizationUrl(response);
+    if (authorizationUrl) {
+      window.dispatchEvent(
+        new CustomEvent("langflow:microsoft-authorization", {
+          detail: { authorizationUrl },
+        }),
+      );
+      navigateMicrosoftAuthorizationWindow(
+        authorizationUrl,
+        authorizationWindowRef.current,
+      );
+      authorizationWindowRef.current = null;
+      startSlotRefresh();
+      return;
+    }
+
+    closeAuthorizationWindow();
+    stopSlotRefresh();
+    setAuthorizeMessage(
+      response.error?.message ||
+        (response.ok === false
+          ? "Microsoft live OAuth is not configured. Missing client_id/client_secret/redirect_uri."
+          : "Microsoft connection is active, but no OAuth redirect is required."),
+    );
+  };
+
+  const getErrorMessage = (error: unknown): string => {
+    const responseData =
+      error && typeof error === "object" && "response" in error
+        ? (error as { response?: { data?: unknown } }).response?.data
+        : undefined;
+    const data =
+      responseData && typeof responseData === "object"
+        ? (responseData as {
+            detail?: unknown;
+            error?: { message?: unknown };
+            message?: unknown;
+          })
+        : undefined;
+    const detail = typeof data?.detail === "string" ? data.detail : "";
+    const message =
+      typeof data?.error?.message === "string"
+        ? data.error.message
+        : typeof data?.message === "string"
+          ? data.message
+          : "";
+    const combined = `${detail} ${message}`.toLowerCase();
+    if (
+      combined.includes("client_id") ||
+      combined.includes("client secret") ||
+      combined.includes("client_secret") ||
+      combined.includes("redirect_uri")
+    ) {
+      return "Microsoft live OAuth is not configured. Missing client_id/client_secret/redirect_uri.";
+    }
+    return message || detail || "Microsoft connection authorization failed.";
+  };
+
+  const payload = { flow_id: flowId, return_url: buildMicrosoftReturnPath() };
+
+  const beginAuthorization = (
+    mutation: typeof authorize | typeof reconsent,
+  ) => {
+    setAuthorizeMessage("");
+    authorizationWindowRef.current = openMicrosoftAuthorizationPlaceholder();
+    mutation.mutate(payload, {
+      onSuccess: setAuthorizationResult,
+      onError: (error) => {
+        closeAuthorizationWindow();
+        stopSlotRefresh();
+        setAuthorizeMessage(getErrorMessage(error));
+      },
+    });
+  };
+
+  useEffect(() => {
+    if (!authorizationInProgress) return;
+
+    const interval = window.setInterval(() => {
+      if (
+        authorizationStartedAtRef.current &&
+        Date.now() - authorizationStartedAtRef.current > 120_000
+      ) {
+        stopSlotRefresh();
+        return;
+      }
+
+      slotQuery.refetch?.();
+    }, 2000);
+
+    return () => window.clearInterval(interval);
+  }, [authorizationInProgress, slotQuery.refetch]);
+
+  useEffect(() => {
+    if (connected) stopSlotRefresh();
+  }, [connected]);
+
+  useEffect(() => {
+    const handler = () => {
+      if (document.visibilityState === "visible") slotQuery.refetch?.();
+    };
+    document.addEventListener("visibilitychange", handler);
+    window.addEventListener("focus", handler);
+    return () => {
+      document.removeEventListener("visibilitychange", handler);
+      window.removeEventListener("focus", handler);
+    };
+  }, [slotQuery.refetch]);
+
+  return (
+    <div
+      className="flex w-full flex-col gap-2 rounded-md border border-border p-3"
+      data-testid="microsoft-graph-connection"
+    >
+      <div className="text-sm font-medium">
+        {connected && email ? `${email} connected` : "Not connected"}
+      </div>
+      <div className="text-xs text-muted-foreground">
+        Authorized: {displayApplications.join(", ")}
+      </div>
+      <div className="flex gap-2">
+        <Button
+          size="xs"
+          variant="primary"
+          loading={
+            authorize.isPending || reconsent.isPending || disconnect.isPending
+          }
+          onClick={() => {
+            beginAuthorization(connected ? reconsent : authorize);
+          }}
+        >
+          {buttonLabel}
+        </Button>
+        {connected && (
+          <>
+            <Button
+              size="xs"
+              variant="outline"
+              onClick={() => beginAuthorization(reconsent)}
+            >
+              Reconnect Microsoft
+            </Button>
+            <Button
+              size="xs"
+              variant="outline"
+              onClick={() => {
+                closeAuthorizationWindow();
+                stopSlotRefresh();
+                disconnect.mutate(undefined);
+              }}
+            >
+              Disconnect
+            </Button>
+          </>
+        )}
+      </div>
+      {authorizeMessage && (
+        <div className="text-xs text-destructive">{authorizeMessage}</div>
+      )}
+    </div>
+  );
+};
+
+export default memo(MicrosoftGraphConnectionComponent);

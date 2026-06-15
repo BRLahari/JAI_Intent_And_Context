@@ -159,3 +159,38 @@ def test_invalid_risk_level_fails_validation() -> None:
             required_scopes=("Mail.Read",),
             description="Invalid risk test operation.",
         )
+
+
+def test_registry_contains_current_operation_count_with_powerpoint() -> None:
+    operation_names = [spec.operation for spec in list_operation_specs()]
+
+    assert len(operation_names) == 96
+    assert "powerpoint.create_presentation" not in operation_names
+    assert all(not operation.startswith("graph.") for operation in operation_names)
+
+
+def test_powerpoint_registry_contracts() -> None:
+    specs = {spec.operation: spec for spec in list_operation_specs() if spec.application == "powerpoint"}
+
+    assert set(specs) == {
+        "powerpoint.search_presentations",
+        "powerpoint.get_presentation_metadata",
+        "powerpoint.download_presentation",
+        "powerpoint.extract_text",
+        "powerpoint.create_from_template",
+        "powerpoint.add_slide",
+        "powerpoint.update_slide",
+        "powerpoint.upload_presentation",
+        "powerpoint.replace_presentation",
+        "powerpoint.delete_presentation",
+    }
+    assert all(spec.application == "powerpoint" for spec in specs.values())
+    assert all(
+        spec.requires_confirmation is True
+        for spec in specs.values()
+        if spec.risk_level in {RiskLevel.WRITE_HIGH, RiskLevel.DESTRUCTIVE}
+    )
+    assert specs["powerpoint.extract_text"].risk_level == RiskLevel.READ
+    assert specs["powerpoint.extract_text"].response_fields == ("text", "slides")
+    assert "index_id" not in specs["powerpoint.extract_text"].response_fields
+    assert specs["powerpoint.delete_presentation"].risk_level == RiskLevel.DESTRUCTIVE

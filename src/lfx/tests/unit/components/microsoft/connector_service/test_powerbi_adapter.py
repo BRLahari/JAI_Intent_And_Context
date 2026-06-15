@@ -179,5 +179,26 @@ async def test_powerbi_adapter_sends_refresh_body_from_allowed_fields_only(
         {"workspace_id": "workspace-1", "dataset_id": "dataset-1", "notify_option": "MailOnFailure", "url": "x"},
     )
 
-    assert result == {"refresh_id": "refresh-1"}
+    assert result == {"refresh_id": "refresh-1", "status": "requested"}
     assert fake_powerbi_client.calls[0]["json"] == {"notifyOption": "MailOnFailure"}
+
+
+@pytest.mark.asyncio
+async def test_powerbi_adapter_queries_dataset_with_fixed_execute_queries_mapping(
+    fake_powerbi_client: type[_FakeAsyncClient],
+) -> None:
+    fake_powerbi_client.routes[("POST", "/groups/workspace-1/datasets/dataset-1/executeQueries")] = httpx.Response(
+        200, json={"results": [{"tables": []}], "access_token": _ACCESS_TOKEN}
+    )
+
+    result = await _execute(
+        "powerbi.query_dataset",
+        {"workspace_id": "workspace-1", "dataset_id": "dataset-1", "query": 'EVALUATE ROW("value", 1)', "url": "x"},
+    )
+
+    assert result == {"results": [{"tables": []}]}
+    assert fake_powerbi_client.calls[0]["url"] == (
+        "https://api.powerbi.com/v1.0/myorg/groups/workspace-1/datasets/dataset-1/executeQueries"
+    )
+    assert fake_powerbi_client.calls[0]["json"] == {"queries": [{"query": 'EVALUATE ROW("value", 1)'}]}
+    assert _ACCESS_TOKEN not in str(result)

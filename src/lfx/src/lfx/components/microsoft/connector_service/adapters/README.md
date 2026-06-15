@@ -5,7 +5,6 @@ The repository does not contain a separate Phase 1/2/3 Confluence response-schem
 Mapping rules:
 
 - Mock result dictionaries contain only keys listed in the operation's `response_fields`.
-- `graph.me.get` maps its profile fields to deterministic `id`, `displayName`, `mail`, and `userPrincipalName` values.
 - Collection response fields (`users`, `messages`, `events`, `files`, `workspaces`, `reports`, `datasets`, `items`, `tables`, and `rows`) map to one-item deterministic lists.
 - Object response fields (`message`, `event`, `file`, `item`, and `row`) map to deterministic objects.
 - Confirmation-gated write/destructive operations are assumed to be called only after invoke-layer confirmation succeeds; the adapter returns the operation's mock success fields such as `message_id`, `deleted`, `success`, or object fields.

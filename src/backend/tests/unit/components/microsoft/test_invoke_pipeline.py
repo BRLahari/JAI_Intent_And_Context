@@ -571,3 +571,37 @@ async def test_serialized_response_does_not_include_token_material() -> None:
     assert RAW_REFRESH_TOKEN not in serialized
     assert RAW_API_KEY not in serialized
     assert "[REDACTED]" in serialized
+
+
+async def test_powerpoint_add_slide_requires_confirmation_before_adapter_dispatch() -> None:
+    repository = FakeRepository(FakeConnection(granted_scopes=["Files.ReadWrite.All"]))
+    adapter = _install(repository, MockAdapter(), "powerpoint.add_slide")
+
+    response = await invoke_microsoft_operation(
+        _request(
+            "powerpoint.add_slide",
+            payload={"drive_id": "drive-1", "item_id": "item-1", "slide": {"title": "New"}},
+        )
+    )
+
+    assert response.ok is False
+    assert response.requires_confirmation is True
+    assert response.error is not None
+    assert response.error.code == MicrosoftErrorCode.CONFIRMATION_REQUIRED.value
+    assert adapter.calls == []
+    assert repository.audits[response.audit_id].operation == "powerpoint.add_slide"
+
+
+async def test_powerpoint_delete_is_destructive_and_blocked_by_default() -> None:
+    repository = FakeRepository(FakeConnection(granted_scopes=["Files.ReadWrite.All"]))
+    adapter = _install(repository, MockAdapter(), "powerpoint.delete_presentation")
+
+    response = await invoke_microsoft_operation(
+        _request("powerpoint.delete_presentation", payload={"drive_id": "drive-1", "item_id": "item-1"})
+    )
+
+    assert response.ok is False
+    assert response.error is not None
+    assert response.error.code == MicrosoftErrorCode.OPERATION_NOT_ALLOWED.value
+    assert response.audit_id is None
+    assert adapter.calls == []

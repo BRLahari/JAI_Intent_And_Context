@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useMemo } from "react";
 
 import { ICON_STROKE_WIDTH } from "@/constants/constants";
 import DictAreaModal from "../../../../../modals/dictAreaModal";
@@ -6,6 +6,30 @@ import { classNames, cn, toTitleCase } from "../../../../../utils/utils";
 import ForwardedIconComponent from "../../../../common/genericIconComponent";
 import { Button } from "../../../../ui/button";
 import type { InputProps } from "../../types";
+
+const normalizeDictValue = (
+  value: object | object[] | string | null | undefined,
+) => {
+  if (value == null || value === "{}") {
+    return {};
+  }
+
+  if (typeof value === "string") {
+    try {
+      const parsedValue = JSON.parse(value);
+
+      if (parsedValue !== null && typeof parsedValue === "object") {
+        return parsedValue;
+      }
+    } catch {
+      // Fall through to an empty object when the string is not valid JSON.
+    }
+
+    return {};
+  }
+
+  return value;
+};
 
 export default function DictComponent({
   value,
@@ -19,11 +43,13 @@ export default function DictComponent({
   object | object[] | string,
   { name: string }
 >): JSX.Element | null {
+  const normalizedValue = useMemo(() => normalizeDictValue(value), [value]);
+
   useEffect(() => {
-    if (disabled || value === null) {
-      handleOnNewValue({ value: {} }, { skipSnapshot: true });
+    if (disabled || value == null || typeof value === "string") {
+      handleOnNewValue({ value: normalizedValue }, { skipSnapshot: true });
     }
-  }, [disabled]);
+  }, [disabled, handleOnNewValue, normalizedValue, value]);
   const placeholderName = `Edit ${toTitleCase(name)}`;
 
   if (!showParameter) {
@@ -40,7 +66,7 @@ export default function DictComponent({
       {
         <div className="flex w-full gap-3" data-testid={id}>
           <DictAreaModal
-            value={(value || "").toString() === "{}" ? {} : value}
+            value={normalizedValue}
             onChange={(obj) => {
               handleOnNewValue({ value: obj });
             }}

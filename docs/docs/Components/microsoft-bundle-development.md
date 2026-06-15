@@ -65,12 +65,12 @@ An operation spec defines:
 Use the actual constructor signature for both live client and mock client:
 
 ```python
-from lfx.components.microsoft.connector_client import MicrosoftConnectorClient
+from lfx.components.microsoft.connector_client import build_connector_client
 
-client = MicrosoftConnectorClient(
+client = build_connector_client(
     connector_base_url="http://localhost:7860/api/v1/microsoft",
-    connector_api_key="fake-server-side-connector-key",
-    connection_id="mconn_mock_outlook_read_001",
+    connection={"connection_id": "mconn_mock_outlook_read_001"},
+    connection_slot="default",
     user_id="user_mock_001",
     timeout_seconds=30.0,
     default_context={
@@ -167,17 +167,16 @@ test_<application>_<operation>_normalizes_response_envelope
 ```python
 import pytest
 
-from lfx.components.microsoft.connector_client import MockMicrosoftConnectorClient
+from lfx.components.microsoft.connector_client import build_connector_client
 
 
 @pytest.mark.asyncio
 async def test_outlook_search_emails_mock_client_returns_normalized_data():
-    client = MockMicrosoftConnectorClient(
-        connector_base_url="http://localhost:7860/api/v1/microsoft",
-        connector_api_key="fake-server-side-connector-key",
-        connection_id="mconn_mock_outlook_read_001",
+    client = build_connector_client(
+        connector_base_url="mock://connector",
+        connection={"connection_id": "mconn_mock_outlook_read_001"},
+        connection_slot="default",
         user_id="user_mock_001",
-        default_context={"tool": "outlook_mail_search", "mock": True},
     )
 
     response = await client.invoke(
@@ -275,3 +274,17 @@ uv run pytest src/backend/tests/unit/components/microsoft/test_examples_parse.py
 uv run pytest src/backend/tests/unit/components/microsoft/test_docs_no_legacy_contract.py
 uv run ruff check src/backend/tests/unit/components/microsoft/test_docs_no_legacy_contract.py
 ```
+
+## Connection object and slot rules
+
+Microsoft application components should expose a non-secret connection object/slot input rather than a raw connection identifier. The default slot is `default`; custom slots must be stable aliases suitable for saved flow JSON. Components may store only the slot alias and non-secret connection metadata. They must never serialize credential material, OAuth callback data, connector service keys, or authorization header values.
+
+Shared flows are resolved per current Langflow user. If additional scopes are missing, components should direct the user through slot re-consent instead of changing flow JSON. Re-consent replaces the backend slot binding and preserves the same slot alias.
+
+## Current application folders
+
+The Microsoft bundle includes Outlook Mail, Calendar, SharePoint, Teams, Excel, To Do, OneDrive, Planner, OneNote, Bookings, PowerPoint, Power BI, Fabric, Dataverse, and Dynamics. PowerPoint components live under `src/lfx/src/lfx/components/microsoft/powerpoint/` and use application value `powerpoint`.
+
+## Icon policy
+
+Frontend Microsoft icons must be self-drawn, non-official, Microsoft-inspired assets in the project's style. Do not copy official Microsoft product SVGs or icon files into `src/frontend/src/icons/` unless explicit compatible licensing is documented with the asset.

@@ -1,83 +1,65 @@
-from __future__ import annotations
-
-from collections.abc import Mapping
-
-from lfx.components.microsoft.graph_connection.connector_service_info import MicrosoftConnectorServiceInfo
-from lfx.io import SecretStrInput
-from lfx.schema import Data
-
-REQUIRED_APPLICATION_FOLDERS = {
-    "outlook_mail",
-    "calendar",
-    "sharepoint",
-    "teams",
-    "excel",
-    "todo",
-    "onedrive",
-    "planner",
-    "onenote",
-    "bookings",
-    "powerbi",
-    "fabric",
-    "dataverse",
-    "dynamics",
-}
-
-SENSITIVE_KEYS = {"token", "refresh_token", "client_secret", "connector_api_key"}
-
-REQUIRED_RULES = {
-    "Application components must live under src/lfx/src/lfx/components/microsoft/<application>/",
-    "Application components must use MicrosoftConnectorClient",
-    "Application components must not handle OAuth, tokens, or direct Microsoft API calls",
-}
+from lfx.components.microsoft.graph_connection.connector_service_info import (
+    MicrosoftConnectorServiceInfo,
+    MicrosoftGraphConnection,
+)
 
 
-def _flatten_mapping_keys(value: object) -> set[str]:
-    if isinstance(value, Mapping):
-        keys = set(value)
-        for nested_value in value.values():
-            keys.update(_flatten_mapping_keys(nested_value))
-        return keys
-    if isinstance(value, list | tuple | set):
-        keys: set[str] = set()
-        for nested_value in value:
-            keys.update(_flatten_mapping_keys(nested_value))
-        return keys
-    return set()
+def test_graph_connection_defaults_to_safe_slot_only() -> None:
+    component = MicrosoftGraphConnection()
+
+    assert component.inputs[0].name == "connection_slot"
+    assert component.inputs[0].value == "default"
+
+    data = component.build_connection().data
+
+    assert data == {"connection_slot": "default"}
 
 
-def test_microsoft_connector_service_info_instantiates_with_expected_metadata() -> None:
+def test_graph_connection_sanitizes_api_payload_to_allowed_fields_only() -> None:
+    payload = {
+        "connection_slot": "default",
+        "connection_id": "conn-1",
+        "tenant_id": "tenant-1",
+        "status": "connected",
+        "email": "user@example.com",
+        "granted_scopes": ["User.Read"],
+        "authorized_applications": ["Outlook"],
+        "expires_at": "2026-01-01T00:00:00Z",
+        "access_token": "secret-token",
+        "refresh_token": "secret-refresh",
+        "connector_api_key": "secret-key",
+    }
+
+    assert MicrosoftGraphConnection.sanitize_connection_payload(payload) == {
+        "connection_slot": "default",
+        "connection_id": "conn-1",
+        "tenant_id": "tenant-1",
+        "status": "connected",
+        "email": "user@example.com",
+        "granted_scopes": ["User.Read"],
+        "authorized_applications": ["Outlook"],
+        "expires_at": "2026-01-01T00:00:00Z",
+    }
+
+
+def test_connector_service_info_is_static_bundle_metadata_only() -> None:
     component = MicrosoftConnectorServiceInfo()
 
-    assert component.display_name == "Microsoft Connector Service"
-    assert component.name == "MicrosoftConnectorServiceInfo"
-    assert component.icon == "Microsoft"
-    assert component.description == (
-        "Microsoft Bundle entry point for Microsoft Graph Connector Service "
-        "and future Microsoft application components."
-    )
+    assert component.inputs == []
+    assert component.legacy is True
+    assert component.replacement == ["MicrosoftGraphConnection"]
 
+    data = component.build_info().data
 
-def test_microsoft_connector_service_info_returns_placeholder_bundle_contract() -> None:
-    component = MicrosoftConnectorServiceInfo()
-
-    data = component.build_info()
-
-    assert isinstance(data, Data)
-    assert data.data["bundle"] == "Microsoft"
-    assert data.data["route_base"] == "/api/v1/microsoft"
-    assert REQUIRED_APPLICATION_FOLDERS.issubset(data.data["applications"])
-    assert REQUIRED_RULES.issubset(data.data["rules"])
-    assert component.status == data
-
-
-def test_microsoft_connector_service_info_does_not_return_sensitive_values() -> None:
-    data = MicrosoftConnectorServiceInfo().build_info()
-
-    assert SENSITIVE_KEYS.isdisjoint(_flatten_mapping_keys(data.data))
-
-
-def test_microsoft_connector_service_info_inputs_do_not_include_secret_inputs() -> None:
-    component = MicrosoftConnectorServiceInfo()
-
-    assert all(not isinstance(component_input, SecretStrInput) for component_input in component.inputs)
+    assert data["connection_component"] == "MicrosoftGraphConnection"
+    forbidden = {
+        "connection_slot",
+        "microsoft_connection_slot",
+        "access_token",
+        "refresh_token",
+        "encrypted_refresh_token",
+        "client_secret",
+        "connector_api_key",
+        "code",
+    }
+    assert forbidden.isdisjoint(data)

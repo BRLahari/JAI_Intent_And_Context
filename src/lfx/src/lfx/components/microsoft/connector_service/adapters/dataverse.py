@@ -178,6 +178,69 @@ def _parameters(payload: Mapping[str, Any]) -> dict[str, Any]:
     return dict(parameters) if isinstance(parameters, Mapping) else {}
 
 
+def _account_summary_request(payload: Mapping[str, Any]) -> _DataverseRequest:
+    params: dict[str, Any] = {"$select": "accountid,name,accountnumber,revenue,emailaddress1,telephone1"}
+    expands: list[str] = []
+    if payload.get("include_opportunities", True):
+        expands.append("opportunity_customer_accounts($select=opportunityid,name,estimatedvalue,statecode)")
+    if payload.get("include_cases", True):
+        expands.append("incident_customer_accounts($select=incidentid,title,prioritycode,statecode)")
+    if expands:
+        params["$expand"] = ",".join(expands)
+    return _DataverseRequest("GET", f"/accounts({_segment(payload.get('account_id'))})", params=params)
+
+
+def _lead_values(payload: Mapping[str, Any]) -> dict[str, Any]:
+    return {
+        "subject": payload.get("subject"),
+        "firstname": payload.get("first_name"),
+        "lastname": payload.get("last_name"),
+        "companyname": payload.get("company"),
+        "emailaddress1": payload.get("email"),
+    }
+
+
+def _opportunity_values(payload: Mapping[str, Any]) -> dict[str, Any]:
+    changes = payload.get("changes")
+    return dict(changes) if isinstance(changes, Mapping) else {}
+
+
+def _case_values(payload: Mapping[str, Any]) -> dict[str, Any]:
+    values = {
+        "title": payload.get("title"),
+        "description": payload.get("description"),
+        "prioritycode": payload.get("priority"),
+    }
+    customer_id = payload.get("customer_id")
+    if customer_id:
+        values["customerid_account@odata.bind"] = f"/accounts({_segment(customer_id)})"
+    return values
+
+
+def _activity_collection(payload: Mapping[str, Any]) -> str:
+    activity_type = str(payload.get("activity_type") or "task").strip().casefold()
+    return {"task": "tasks", "phonecall": "phonecalls", "appointment": "appointments"}.get(activity_type, "tasks")
+
+
+def _activity_values(payload: Mapping[str, Any]) -> dict[str, Any]:
+    values = {
+        "subject": payload.get("subject"),
+        "description": payload.get("description"),
+    }
+    regarding_id = payload.get("regarding_id")
+    if regarding_id:
+        values["regardingobjectid_account@odata.bind"] = f"/accounts({_segment(regarding_id)})"
+    return values
+
+
+def _dynamics_object_result(field: str) -> _DataverseResultBuilder:
+    def build(response: httpx.Response) -> dict[str, Any]:
+        body = _json_or_empty(response)
+        return {field: dict(body) if isinstance(body, Mapping) else {}}
+
+    return build
+
+
 _DATAVERSE_OPERATIONS: Mapping[str, _DataverseOperation] = {
     "dataverse.query_table": _DataverseOperation(
         lambda payload: _DataverseRequest("GET", _table_path(payload), params=_optional_params(payload)),
@@ -203,8 +266,31 @@ _DATAVERSE_OPERATIONS: Mapping[str, _DataverseOperation] = {
         lambda payload: _DataverseRequest("POST", _action_path(payload), json=_parameters(payload)),
         _action_result,
     ),
+    # Dynamics operations are business-semantic wrappers over fixed Dataverse entity-set mappings.
+    # Callers choose a business operation, never a Dataverse host, URL path, or request header.
+    "dynamics.get_account_summary": _DataverseOperation(
+        _account_summary_request,
+        _dynamics_object_result("account_summary"),
+    ),
+    "dynamics.create_lead": _DataverseOperation(
+        lambda payload: _DataverseRequest("POST", "/leads", json=_lead_values(payload)),
+        _dynamics_object_result("lead"),
+    ),
+    "dynamics.update_opportunity": _DataverseOperation(
+        lambda payload: _DataverseRequest(
+            "PATCH", f"/opportunities({_segment(payload.get('opportunity_id'))})", json=_opportunity_values(payload)
+        ),
+        _dynamics_object_result("opportunity"),
+    ),
+    "dynamics.create_case": _DataverseOperation(
+        lambda payload: _DataverseRequest("POST", "/incidents", json=_case_values(payload)),
+        _dynamics_object_result("case"),
+    ),
+    "dynamics.add_activity": _DataverseOperation(
+        lambda payload: _DataverseRequest("POST", f"/{_activity_collection(payload)}", json=_activity_values(payload)),
+        _dynamics_object_result("activity"),
+    ),
 }
-
 
 
 class DataverseAdapter(BaseMicrosoftAdapter):
@@ -230,6 +316,8 @@ class DataverseAdapter(BaseMicrosoftAdapter):
             self._environment_url = None
             return
 
+        # Only connection metadata, already written by the connector authorization flow, may select
+        # the Dataverse environment. Component/user payloads are limited to fixed entity mappings.
         try:
             normalized_url = normalize_environment_url(trusted_environment_url)
         except ValueError as exc:

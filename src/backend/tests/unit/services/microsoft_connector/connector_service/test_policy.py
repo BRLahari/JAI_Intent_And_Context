@@ -36,13 +36,7 @@ async def session():
 
 async def _approved_confirmation(session, risk_level: RiskLevel = RiskLevel.WRITE_HIGH) -> MicrosoftConfirmation:
     confirmation = await create_confirmation(
-        microsoft_repository(session),
-        "conn",
-        "mail.send",
-        risk_level.value,
-        "payload-hash",
-        {},
-        {}
+        microsoft_repository(session), "conn", "mail.send", risk_level.value, "payload-hash", {}, {}
     )
     await approve_confirmation(microsoft_repository(session), confirmation.confirmation_id, internal_caller="worker")
     return confirmation
@@ -54,12 +48,8 @@ async def _approved_confirmation(session, risk_level: RiskLevel = RiskLevel.WRIT
     [(RiskLevel.READ, False), (RiskLevel.WRITE_LOW, True)],
 )
 async def test_unprotected_risk_levels_do_not_require_confirmation(session, risk_level, audit_required) -> None:
-    decision = await validate_confirmation_policy_for_invoke(microsoft_repository(session),
-        risk_level,
-        "mail.send",
-        "payload-hash",
-        None,
-        allowed_by_policy=False
+    decision = await validate_confirmation_policy_for_invoke(
+        microsoft_repository(session), risk_level, "mail.send", "payload-hash", None, allowed_by_policy=False
     )
 
     assert decision.audit_required is audit_required
@@ -70,12 +60,13 @@ async def test_unprotected_risk_levels_do_not_require_confirmation(session, risk
 @pytest.mark.asyncio
 async def test_write_high_requires_confirmation_with_explicit_code(session) -> None:
     with pytest.raises(MicrosoftConnectorError) as exc_info:
-        await validate_confirmation_policy_for_invoke(microsoft_repository(session),
+        await validate_confirmation_policy_for_invoke(
+            microsoft_repository(session),
             RiskLevel.WRITE_HIGH,
             "mail.send",
             "payload-hash",
             None,
-            allowed_by_policy=False
+            allowed_by_policy=False,
         )
 
     assert exc_info.value.code == "CONFIRMATION_REQUIRED"
@@ -85,12 +76,13 @@ async def test_write_high_requires_confirmation_with_explicit_code(session) -> N
 async def test_write_high_confirmation_is_consumed_only_after_success(session) -> None:
     confirmation = await _approved_confirmation(session)
 
-    decision = await validate_confirmation_policy_for_invoke(microsoft_repository(session),
+    decision = await validate_confirmation_policy_for_invoke(
+        microsoft_repository(session),
         RiskLevel.WRITE_HIGH,
         "mail.send",
         "payload-hash",
         confirmation.confirmation_id,
-        allowed_by_policy=False
+        allowed_by_policy=False,
     )
 
     loaded = await get_confirmation(microsoft_repository(session), confirmation.confirmation_id)
@@ -117,12 +109,13 @@ async def test_write_high_rejects_confirmation_binding_mismatch(
     confirmation = await _approved_confirmation(session)
 
     with pytest.raises(MicrosoftConnectorError) as exc_info:
-        await validate_confirmation_policy_for_invoke(microsoft_repository(session),
+        await validate_confirmation_policy_for_invoke(
+            microsoft_repository(session),
             RiskLevel.WRITE_HIGH,
             operation,
             payload_hash,
             confirmation.confirmation_id,
-            allowed_by_policy=False
+            allowed_by_policy=False,
         )
 
     assert exc_info.value.code == expected_code
@@ -135,32 +128,35 @@ async def test_write_high_rejects_expired_and_consumed_confirmations(session) ->
     await session.commit()
 
     with pytest.raises(MicrosoftConnectorError) as expired_error:
-        await validate_confirmation_policy_for_invoke(microsoft_repository(session),
+        await validate_confirmation_policy_for_invoke(
+            microsoft_repository(session),
             RiskLevel.WRITE_HIGH,
             "mail.send",
             "payload-hash",
             expired.confirmation_id,
-            allowed_by_policy=False
+            allowed_by_policy=False,
         )
     assert expired_error.value.code == "CONFIRMATION_EXPIRED"
 
     consumed = await _approved_confirmation(session)
-    decision = await validate_confirmation_policy_for_invoke(microsoft_repository(session),
+    decision = await validate_confirmation_policy_for_invoke(
+        microsoft_repository(session),
         RiskLevel.WRITE_HIGH,
         "mail.send",
         "payload-hash",
         consumed.confirmation_id,
-        allowed_by_policy=False
+        allowed_by_policy=False,
     )
     await consume_confirmation_after_invoke(microsoft_repository(session), decision)
 
     with pytest.raises(MicrosoftConnectorError) as consumed_error:
-        await validate_confirmation_policy_for_invoke(microsoft_repository(session),
+        await validate_confirmation_policy_for_invoke(
+            microsoft_repository(session),
             RiskLevel.WRITE_HIGH,
             "mail.send",
             "payload-hash",
             consumed.confirmation_id,
-            allowed_by_policy=False
+            allowed_by_policy=False,
         )
     assert consumed_error.value.code == "CONFIRMATION_CONSUMED"
 
@@ -170,21 +166,23 @@ async def test_destructive_operation_requires_explicit_policy_allow_and_confirma
     confirmation = await _approved_confirmation(session, RiskLevel.DESTRUCTIVE)
 
     with pytest.raises(MicrosoftConnectorError) as blocked_error:
-        await validate_confirmation_policy_for_invoke(microsoft_repository(session),
+        await validate_confirmation_policy_for_invoke(
+            microsoft_repository(session),
             RiskLevel.DESTRUCTIVE,
             "mail.send",
             "payload-hash",
             confirmation.confirmation_id,
-            allowed_by_policy=False
+            allowed_by_policy=False,
         )
     assert blocked_error.value.code == "DESTRUCTIVE_OPERATION_BLOCKED"
 
-    decision = await validate_confirmation_policy_for_invoke(microsoft_repository(session),
+    decision = await validate_confirmation_policy_for_invoke(
+        microsoft_repository(session),
         RiskLevel.DESTRUCTIVE,
         "mail.send",
         "payload-hash",
         confirmation.confirmation_id,
-        allowed_by_policy=True
+        allowed_by_policy=True,
     )
     await consume_confirmation_after_invoke(microsoft_repository(session), decision)
 
@@ -198,12 +196,13 @@ async def test_confirmation_must_match_invocation_risk_level(session) -> None:
     confirmation = await _approved_confirmation(session, RiskLevel.DESTRUCTIVE)
 
     with pytest.raises(MicrosoftConnectorError) as exc_info:
-        await validate_confirmation_policy_for_invoke(microsoft_repository(session),
+        await validate_confirmation_policy_for_invoke(
+            microsoft_repository(session),
             RiskLevel.WRITE_HIGH,
             "mail.send",
             "payload-hash",
             confirmation.confirmation_id,
-            allowed_by_policy=False
+            allowed_by_policy=False,
         )
 
     assert exc_info.value.code == "CONFIRMATION_REQUIRED"

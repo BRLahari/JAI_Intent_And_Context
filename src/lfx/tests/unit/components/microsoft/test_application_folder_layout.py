@@ -12,6 +12,7 @@ APPLICATION_DIRECTORIES = (
     "planner",
     "onenote",
     "bookings",
+    "powerpoint",
     "powerbi",
     "fabric",
     "dataverse",

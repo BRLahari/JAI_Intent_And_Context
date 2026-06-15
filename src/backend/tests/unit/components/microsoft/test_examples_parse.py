@@ -28,6 +28,7 @@ FORBIDDEN_TOKEN_MATERIAL = (
     "encrypted_refresh_token",
     "client_secret",
     "Bearer ",
+    "connector_api_key",
 )
 
 FORBIDDEN_LEGACY_EXAMPLE_TEXT = (
@@ -40,6 +41,7 @@ FORBIDDEN_LEGACY_EXAMPLE_TEXT = (
     '"application": "Outlook Mail"',
     "receivedDateTime",
     "webLink",
+    "connector_api_key",
 )
 
 MARKDOWN_EXAMPLE_DOCS = (

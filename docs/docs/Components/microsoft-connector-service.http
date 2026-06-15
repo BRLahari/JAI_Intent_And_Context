@@ -204,3 +204,139 @@ X-Langflow-Microsoft-User-Id: {{userId}}
 GET {{baseUrl}}/api/v1/microsoft/audit?connection_id={{connectionId}}&operation=outlook.search_emails&application=outlook_mail&status=completed&limit=25
 X-Langflow-Microsoft-Connector-Key: {{connectorKey}}
 X-Langflow-Microsoft-User-Id: {{userId}}
+
+### Authorize default connection slot for a flow
+POST {{baseUrl}}/api/v1/microsoft/connection-slots/default/authorize
+Content-Type: application/json
+
+{
+  "flow_id": "flow_mock_powerpoint_001",
+  "requested_applications": ["powerpoint"],
+  "requested_scopes": ["Files.ReadWrite.All"],
+  "return_url": "http://localhost:3000/flows/flow_mock_powerpoint_001"
+}
+
+### Get default connection slot for a flow
+GET {{baseUrl}}/api/v1/microsoft/connection-slots/default?flow_id=flow_mock_powerpoint_001
+
+### Re-consent default connection slot for PowerPoint write scopes
+POST {{baseUrl}}/api/v1/microsoft/connection-slots/default/reconsent
+Content-Type: application/json
+
+{
+  "flow_id": "flow_mock_powerpoint_001",
+  "missing_scopes": ["Files.ReadWrite.All"],
+  "applications": ["powerpoint"]
+}
+
+### PowerPoint create from template and receive confirmation challenge
+POST {{baseUrl}}/api/v1/microsoft/invoke
+Content-Type: application/json
+X-Langflow-Microsoft-Connector-Key: {{connectorKey}}
+X-Langflow-Microsoft-User-Id: {{userId}}
+
+{
+  "operation": "powerpoint.create_from_template",
+  "connection_id": "mconn_mock_powerpoint_write_001",
+  "application": "powerpoint",
+  "service": "graph",
+  "api_family": "microsoft_graph",
+  "risk_level": "write_high",
+  "required_scopes": ["Files.ReadWrite.All"],
+  "params": {},
+  "body": {
+    "template_drive_item_id": "template_mock_001",
+    "output_name": "quarterly-review.pptx",
+    "placeholders": {
+      "title": "Quarterly Review",
+      "summary_table": [["Metric", "Value"], ["Revenue", "Example"]]
+    },
+    "output_mode": "create_new"
+  },
+  "confirmation": null,
+  "context": {
+    "user_id": "{{userId}}",
+    "flow_id": "flow_mock_powerpoint_001",
+    "component_id": "component_mock_powerpoint_create",
+    "tool": "powerpoint_create_from_template",
+    "mock": true
+  }
+}
+
+### PowerPoint extract text read-only
+POST {{baseUrl}}/api/v1/microsoft/invoke
+Content-Type: application/json
+X-Langflow-Microsoft-Connector-Key: {{connectorKey}}
+X-Langflow-Microsoft-User-Id: {{userId}}
+
+{
+  "operation": "powerpoint.extract_text",
+  "connection_id": "mconn_mock_powerpoint_read_001",
+  "application": "powerpoint",
+  "service": "graph",
+  "api_family": "microsoft_graph",
+  "risk_level": "read",
+  "required_scopes": ["Files.Read.All"],
+  "params": {},
+  "body": {
+    "drive_item_id": "presentation_mock_001",
+    "file_name": "quarterly-review.pptx"
+  },
+  "confirmation": null,
+  "context": {
+    "user_id": "{{userId}}",
+    "flow_id": "flow_mock_powerpoint_001",
+    "component_id": "component_mock_powerpoint_extract",
+    "tool": "powerpoint_extract_text",
+    "mock": true
+  }
+}
+
+### PowerPoint delete destructive blocked by default
+POST {{baseUrl}}/api/v1/microsoft/invoke
+Content-Type: application/json
+X-Langflow-Microsoft-Connector-Key: {{connectorKey}}
+X-Langflow-Microsoft-User-Id: {{userId}}
+
+{
+  "operation": "powerpoint.delete_presentation",
+  "connection_id": "mconn_mock_powerpoint_write_001",
+  "application": "powerpoint",
+  "service": "graph",
+  "api_family": "microsoft_graph",
+  "risk_level": "destructive",
+  "required_scopes": ["Files.ReadWrite.All"],
+  "params": {},
+  "body": {
+    "drive_item_id": "presentation_mock_001"
+  },
+  "confirmation": null,
+  "context": {
+    "user_id": "{{userId}}",
+    "flow_id": "flow_mock_powerpoint_001",
+    "component_id": "component_mock_powerpoint_delete",
+    "tool": "powerpoint_delete_presentation",
+    "mock": true
+  }
+}
+
+### Expected destructive blocked response shape
+# {
+#   "ok": false,
+#   "service": "graph",
+#   "application": "powerpoint",
+#   "operation": "powerpoint.delete_presentation",
+#   "api_family": "microsoft_graph",
+#   "risk_level": "destructive",
+#   "data": {},
+#   "requires_confirmation": false,
+#   "confirmation": null,
+#   "audit_id": "audit_mock_powerpoint_delete_001",
+#   "warnings": [],
+#   "error": {
+#     "code": "DESTRUCTIVE_OPERATION_BLOCKED",
+#     "message": "The destructive operation is blocked by policy.",
+#     "details": {}
+#   },
+#   "metadata": {"mock": true}
+# }

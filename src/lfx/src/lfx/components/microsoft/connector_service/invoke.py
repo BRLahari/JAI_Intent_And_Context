@@ -320,12 +320,18 @@ def _error_response(
     request: MicrosoftInvokeRequest | None = None,
     spec: OperationSpec | None = None,
 ) -> MicrosoftInvokeResponse:
+    metadata: dict[str, Any] = {}
+    if exc.code == MicrosoftErrorCode.MISSING_PERMISSION.value:
+        missing_scopes = exc.details.get("missing_scopes", [])
+        metadata["reconsent_required"] = True
+        metadata["missing_scopes"] = missing_scopes if isinstance(missing_scopes, list) else []
     return MicrosoftInvokeResponse(
         operation=operation,
         ok=False,
         audit_id=audit_id,
         **_response_metadata(request=request, spec=spec),
         error=MicrosoftError(code=exc.code, message=_sanitize_text(exc.message), details=_sanitize(exc.details)),
+        metadata=metadata,
     )
 
 

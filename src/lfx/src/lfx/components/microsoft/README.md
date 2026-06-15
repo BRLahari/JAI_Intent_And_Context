@@ -6,7 +6,7 @@ This package contains the Microsoft connector component surface, the shared conn
 
 - Frontend Bundles now include a Microsoft collection.
 - Microsoft is the only UI entry point for all Microsoft application components.
-- Future Outlook, Calendar, SharePoint, Teams, Excel, To Do, OneDrive, Planner, OneNote, Bookings, Power BI, Fabric, Dataverse, and Dynamics components must appear under the Microsoft bundle.
+- Future Outlook, Calendar, SharePoint, Teams, Excel, To Do, OneDrive, Planner, OneNote, Bookings, PowerPoint, Power BI, Fabric, Dataverse, and Dynamics components must appear under the Microsoft bundle.
 - Do not create new top-level frontend bundles for Outlook, OneDrive, Power BI, Fabric, Dataverse, or other Microsoft apps.
 - Application component code must live under `src/lfx/src/lfx/components/microsoft/<application>/`.
 - The current `MicrosoftConnectorServiceInfo` placeholder only makes the bundle visible and exposes development rules. It returns static bundle metadata only; it does not accept secrets, OAuth codes, tokens, or connector API keys, and it does not call Microsoft or connector service endpoints.
@@ -18,7 +18,7 @@ This package contains the Microsoft connector component surface, the shared conn
 - **Route base:** `/api/v1/microsoft`
 - **Development branch:** `ms-connector`
 - **Application folder ownership:** each Microsoft application owns its component code under `src/lfx/src/lfx/components/microsoft/<application>/`.
-- **Allowed application folders:** `outlook_mail`, `calendar`, `sharepoint`, `teams`, `excel`, `todo`, `onedrive`, `planner`, `onenote`, `bookings`, `powerbi`, `fabric`, `dataverse`, and `dynamics`.
+- **Allowed application folders:** `outlook_mail`, `calendar`, `sharepoint`, `teams`, `excel`, `todo`, `onedrive`, `planner`, `onenote`, `bookings`, `powerpoint`, `powerbi`, `fabric`, `dataverse`, and `dynamics`.
 - **Service/client infrastructure:** `graph_connection`, `connector_client`, and `connector_service` are connection-management infrastructure, not public application folders.
 - **Test mirror:** application tests should mirror that folder under `src/lfx/tests/unit/components/microsoft/<application>/` when they belong to `lfx`, or under the backend test tree when they require backend fixtures.
 - **Operation registry scope:** the registry is application-level. Operation names are stable contracts such as `outlook.search_emails`, `calendar.create_event`, and `powerbi.refresh_dataset`.
@@ -216,26 +216,9 @@ Mock mode still exercises operation names, routing metadata, required scopes, ri
 
 ## MicrosoftConnectorClient usage
 
-Use the actual constructor signature:
+Application components should use a backend-provided `MicrosoftConnectorClient` configured by the connector platform. The connector's internal service key is backend-only deployment configuration, supplied with `LANGFLOW_MICROSOFT_CONNECTOR_INTERNAL_API_KEY`; it must not be exposed to builders, frontend code, flow JSON, component inputs, examples, or fixtures.
 
 ```python
-from lfx.components.microsoft.connector_client import MicrosoftConnectorClient
-
-client = MicrosoftConnectorClient(
-    connector_base_url="http://localhost:7860/api/v1/microsoft",
-    connector_api_key="fake-server-side-connector-key",
-    connection_id="mconn_mock_outlook_read_001",
-    user_id="user_mock_001",
-    timeout_seconds=30.0,
-    default_context={
-        "workspace_id": "workspace_mock_001",
-        "flow_id": "flow_mock_outlook_search",
-        "component_id": "component_mock_outlook_search",
-        "tool": "outlook_mail_search",
-        "mock": True,
-    },
-)
-
 response = await client.invoke(
     operation="outlook.search_emails",
     application="outlook_mail",
@@ -249,7 +232,7 @@ response = await client.invoke(
 messages = response.data["messages"]
 ```
 
-For tests, use `MockMicrosoftConnectorClient` with the same constructor shape. The mock client is a drop-in async client backed by the registry and mock adapter, including the same `raw_invoke(...)` envelope-returning behavior and `invoke(...)` exception behavior as the real client.
+For tests, use `MockMicrosoftConnectorClient` through backend-owned fixtures or helpers so test examples exercise the same `raw_invoke(...)` envelope-returning behavior and `invoke(...)` exception behavior without documenting internal key plumbing.
 
 ## Adding a new application component
 
@@ -282,3 +265,18 @@ uv run pytest src/backend/tests/unit/components/microsoft/test_examples_parse.py
 uv run pytest src/backend/tests/unit/components/microsoft/test_docs_no_legacy_contract.py
 uv run ruff check src/backend/tests/unit/components/microsoft/test_docs_no_legacy_contract.py
 ```
+
+## Stage 8 connection-slot model
+
+The Microsoft connector now treats a saved flow connection as a non-secret connection object rather than a raw credential. Flow JSON should store only a `connection_slot` alias such as `default`, allowed non-secret metadata, and component inputs. The backend resolves that slot per current Langflow user and flow through `/api/v1/microsoft/connection-slots/{connection_slot}`.
+
+Connection slot behavior:
+
+- `default` is the default slot for Microsoft components unless the builder selects another snake-case alias.
+- Shared flows are per-user: when Alice and Bob open the same shared flow, the same slot name resolves to each user's own Microsoft connection.
+- Re-consent creates a replacement connection for the same slot when extra scopes or applications are needed. The old slot binding is replaced; flow JSON does not change and never receives token material.
+- The public object returned for a slot includes connection status, granted scopes, authorized applications, and expiry metadata only.
+
+PowerPoint is part of the Microsoft bundle under `src/lfx/src/lfx/components/microsoft/powerpoint/`. Its first release uses OneDrive personal drive files as the primary source, supports `.pptx` and `.ppt`, creates a new file by default, and supports read-only text extraction plus text, image, and table slide updates. Template placeholders use `{{placeholder_name}}` and placeholder names must match `^[a-z0-9_]+$`.
+
+Frontend Microsoft icons must be self-drawn, non-official, Microsoft-inspired Fluent 2 / 3D-style assets. Do not copy official Microsoft product SVG or icon files unless explicit compatible licensing is recorded in the repository.

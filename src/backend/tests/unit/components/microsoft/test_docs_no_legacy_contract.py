@@ -20,6 +20,9 @@ OUTLOOK_PUBLIC_RESPONSE_RAW_FIELD_TOKENS = (
     "emailAddress",
 )
 
+USER_FACING_CONNECTOR_KEY_FIELD = "connector_api_key"
+BACKEND_ONLY_CONNECTOR_KEY_ENV_VAR = "LANGFLOW_MICROSOFT_CONNECTOR_INTERNAL_API_KEY"
+
 MICROSOFT_DOC_PATHS = (
     Path("src/lfx/src/lfx/components/microsoft/README.md"),
     Path("src/lfx/src/lfx/components/microsoft/examples"),
@@ -101,3 +104,12 @@ def test_outlook_public_response_examples_do_not_use_raw_graph_message_fields() 
                     f"Raw Outlook Graph response field {token!r} found in {_relative(path)}:{line_number}; "
                     "public Outlook examples must use application-level message fields"
                 )
+
+
+def test_microsoft_docs_do_not_expose_internal_connector_key_field() -> None:
+    for path in _iter_contract_files():
+        for line_number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
+            assert USER_FACING_CONNECTOR_KEY_FIELD not in line, (
+                f"Internal connector key field name found in {_relative(path)}:{line_number}; "
+                f"user-facing docs may mention only backend-only {BACKEND_ONLY_CONNECTOR_KEY_ENV_VAR} configuration"
+            )

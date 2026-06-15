@@ -73,6 +73,29 @@ def _operation_overrides(
             "index_id": _id("index", operation_spec, invoke_request, "folder_id"),
         }
 
+    if operation == "powerpoint.search_presentations":
+        return {"presentations": [_presentation(operation_spec, invoke_request)]}
+    if operation in {
+        "powerpoint.get_presentation_metadata",
+        "powerpoint.upload_presentation",
+        "powerpoint.replace_presentation",
+    }:
+        return {"presentation": _presentation(operation_spec, invoke_request)}
+    if operation == "powerpoint.download_presentation":
+        return {
+            "presentation": _presentation(operation_spec, invoke_request),
+            "content": "mock-powerpoint-content",
+        }
+    if operation == "powerpoint.extract_text":
+        slide = _presentation_slide(operation_spec, invoke_request)
+        return {"text": slide["text"], "slides": [slide]}
+    if operation in {"powerpoint.create_from_template", "powerpoint.add_slide", "powerpoint.update_slide"}:
+        return {
+            "presentation": _presentation(operation_spec, invoke_request, modified=True),
+            "slides_modified": 1,
+            "warnings": [],
+        }
+
     if operation == "powerbi.refresh_dataset":
         return {"refresh_id": _id("refresh", operation_spec, invoke_request, "dataset_id"), "status": "requested"}
 
@@ -115,6 +138,8 @@ def _value_for_field(field: str, operation_spec: OperationSpec, invoke_request: 
         return f"Mock content for {operation_spec.operation}."
     if field == "download_url":
         return f"https://example.invalid/download/{_id('file', operation_spec, invoke_request, 'item_id')}"
+    if field == "metadata":
+        return _drive_file(operation_spec, invoke_request)
     if field == "values":
         return [["Mock value"]]
     if field == "results":
@@ -145,6 +170,18 @@ def _value_for_field(field: str, operation_spec: OperationSpec, invoke_request: 
         return [_drive_file(operation_spec, invoke_request)]
     if field == "indexed_files":
         return [_drive_file(operation_spec, invoke_request)]
+    if field == "presentations":
+        return [_presentation(operation_spec, invoke_request)]
+    if field == "presentation":
+        return _presentation(operation_spec, invoke_request)
+    if field == "slides":
+        return [_presentation_slide(operation_spec, invoke_request)]
+    if field == "slides_modified":
+        return 1
+    if field == "warnings":
+        return []
+    if field == "text":
+        return _presentation_slide(operation_spec, invoke_request)["text"]
     if field == "sites":
         return [_site(operation_spec, invoke_request)]
     if field == "drives":
@@ -274,11 +311,42 @@ def _drive_file(
     item_id = _id("item", operation_spec, invoke_request, "item_id", "folder_id")
     default_name = "mock-folder" if folder else "mock-file.txt"
     return {
+        "site_id": _str(payload.get("site_id"), _id("site", operation_spec, invoke_request, "site_id")),
         "drive_id": drive_id,
         "item_id": item_id,
         "name": _str(payload.get("name"), default_name),
         "web_url": f"https://example.invalid/{'folder' if folder else 'mock-file'}",
         "last_modified": _FIXED_TIMESTAMP,
+        "last_modified_at": _FIXED_TIMESTAMP,
+    }
+
+
+def _presentation(
+    operation_spec: OperationSpec, invoke_request: MicrosoftInvokeRequest, *, modified: bool = False
+) -> dict[str, Any]:
+    payload = _safe_payload(invoke_request)
+    item_id = _id("presentation", operation_spec, invoke_request, "item_id")
+    name = _str(payload.get("file_name") or payload.get("name"), "Mock presentation.pptx")
+    if modified and not name.lower().endswith((".pptx", ".ppt")):
+        name = f"{name}.pptx"
+    return {
+        "drive_id": _id("drive", operation_spec, invoke_request, "drive_id"),
+        "item_id": item_id,
+        "name": name,
+        "web_url": f"https://example.invalid/presentations/{item_id}",
+        "last_modified": _FIXED_TIMESTAMP,
+        "slide_count": 1,
+    }
+
+
+def _presentation_slide(operation_spec: OperationSpec, invoke_request: MicrosoftInvokeRequest) -> dict[str, Any]:
+    slide_id = _id("slide", operation_spec, invoke_request, "slide_id")
+    return {
+        "slide_id": slide_id,
+        "index": 1,
+        "text": "Mock PowerPoint slide text.",
+        "images": [],
+        "tables": [],
     }
 
 

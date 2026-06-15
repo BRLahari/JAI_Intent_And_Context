@@ -54,6 +54,7 @@ async def test_returns_all_operations(client: AsyncClient) -> None:
     assert "operations" in payload
     assert payload["operations"]
     assert all(operation.keys() >= EXPECTED_OPERATION_KEYS for operation in payload["operations"])
+    assert all(not operation["operation"].startswith("graph.") for operation in payload["operations"])
     assert any(
         operation
         == {

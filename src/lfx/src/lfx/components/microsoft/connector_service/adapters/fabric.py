@@ -26,6 +26,8 @@ _FABRIC_BASE_URL = "https://api.fabric.microsoft.com/v1"
 _HTTP_TOO_MANY_REQUESTS = 429
 _REQUEST_ID_HEADERS = ("request-id", "client-request-id", "x-ms-request-id", "x-ms-correlation-id")
 
+_SECRET_NAME_FRAGMENTS = ("token", "secret", "password", "authorization", "api_key", "client_secret")
+
 
 @dataclass(frozen=True)
 class _FabricRequest:
@@ -124,6 +126,46 @@ def _items_create_request(payload: Mapping[str, Any]) -> _FabricRequest:
     )
 
 
+def _item_definition_request(payload: Mapping[str, Any]) -> _FabricRequest:
+    return _FabricRequest(
+        "POST",
+        f"/workspaces/{_segment(payload.get('workspace_id'))}/items/{_segment(payload.get('item_id'))}/getDefinition",
+    )
+
+
+def _sanitize_definition(value: Any) -> Any:
+    if isinstance(value, Mapping):
+        sanitized = {}
+        for key, item in value.items():
+            if any(part in str(key).lower() for part in _SECRET_NAME_FRAGMENTS):
+                sanitized[key] = "[REDACTED]"
+            else:
+                sanitized[key] = _sanitize_definition(item)
+        return sanitized
+    if isinstance(value, list):
+        return [_sanitize_definition(item) for item in value]
+    return value
+
+
+def _definition_result(response: httpx.Response) -> dict[str, Any]:
+    # Fabric item definitions can include embedded connection material; redact by key before returning to flows.
+    return {"definition": _sanitize_definition(_json_or_empty(response))}
+
+
+def _warehouse_query_request(payload: Mapping[str, Any]) -> _FabricRequest:
+    # SQL text is confined to this fixed Warehouse query endpoint and is not copied into adapter errors.
+    return _FabricRequest(
+        "POST",
+        f"/workspaces/{_segment(payload.get('workspace_id'))}/warehouses/{_segment(payload.get('warehouse_id'))}/query",
+        json={"query": str(payload.get("query") or "")},
+    )
+
+
+def _query_result(response: httpx.Response) -> dict[str, Any]:
+    body = _json_or_empty(response)
+    return {"results": body.get("results", body) if isinstance(body, Mapping) else body}
+
+
 def _items_delete_request(payload: Mapping[str, Any]) -> _FabricRequest:
     return _FabricRequest(
         "DELETE", f"/workspaces/{_segment(payload.get('workspace_id'))}/items/{_segment(payload.get('item_id'))}"
@@ -167,10 +209,11 @@ def _workspaces_list_request(payload: Mapping[str, Any]) -> _FabricRequest:
 _FABRIC_OPERATIONS: Mapping[str, _FabricOperation] = {
     "fabric.list_workspaces": _FabricOperation(_workspaces_list_request, _collection_result("workspaces")),
     "fabric.list_items": _FabricOperation(_items_list_request, _collection_result("items")),
+    "fabric.get_item_definition": _FabricOperation(_item_definition_request, _definition_result),
     "fabric.get_operation_status": _FabricOperation(_operation_status_request, _status_result),
     "fabric.run_pipeline": _FabricOperation(_pipeline_run_request, _pipeline_run_result),
+    "fabric.query_warehouse": _FabricOperation(_warehouse_query_request, _query_result),
 }
-
 
 
 class FabricAdapter(BaseMicrosoftAdapter):

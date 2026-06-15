@@ -7,6 +7,7 @@ need to import all component modules during startup.
 """
 
 import hashlib
+import os
 import sys
 from pathlib import Path
 
@@ -78,8 +79,12 @@ def _import_components() -> tuple[dict, int]:
 
     from lfx.interface.components import import_langflow_components
 
+    previous_lfx_dev = os.environ.get("LFX_DEV")
+    os.environ["LFX_DEV"] = "1"
+
     try:
-        # Run the async function
+        # Run the async function with full dev mode enabled so the generated index
+        # is built from source instead of the production index/cache fallback.
         components_result = asyncio.run(import_langflow_components())
         modules_dict = components_result.get("components", {})
         components_count = sum(len(v) for v in modules_dict.values())
@@ -89,6 +94,11 @@ def _import_components() -> tuple[dict, int]:
         raise RuntimeError(msg) from e
     else:
         return modules_dict, components_count
+    finally:
+        if previous_lfx_dev is None:
+            os.environ.pop("LFX_DEV", None)
+        else:
+            os.environ["LFX_DEV"] = previous_lfx_dev
 
 
 def build_component_index() -> dict:

@@ -66,7 +66,7 @@ async def create_connection(current_user: Any, payload: Any) -> dict[str, Any]:
             user_principal_name=f"{user_id}@mock.microsoft.local",
             status=ConnectionStatus.ACTIVE,
             granted_scopes=requested_scopes,
-            metadata={"service": service, "mock": True},
+            metadata=_connection_metadata(service=service, mock=True, payload=payload),
         )
         return _connection_response(connection, authorization_url=None)
 
@@ -80,7 +80,7 @@ async def create_connection(current_user: Any, payload: Any) -> dict[str, Any]:
         status=ConnectionStatus.PENDING,
         granted_scopes=requested_scopes,
         expires_at=expires_at,
-        metadata={"service": service, "mock": False},
+        metadata=_connection_metadata(service=service, mock=False, payload=payload),
     )
     connection_id = str(_get_attr(connection, "connection_id"))
     state_payload = build_oauth_state_payload(
@@ -293,6 +293,14 @@ def _set_metadata(connection: Any, metadata: Mapping[str, Any]) -> None:
         connection.metadata_ = dict(metadata)
     elif hasattr(connection, "metadata"):
         connection.metadata = dict(metadata)
+
+
+def _connection_metadata(*, service: Any, mock: bool, payload: Any) -> dict[str, Any]:
+    metadata = {"service": service, "mock": mock}
+    payload_metadata = _payload_value(payload, "metadata")
+    if isinstance(payload_metadata, Mapping):
+        metadata.update(payload_metadata)
+    return metadata
 
 
 def _requested_scopes(payload: Any) -> list[str]:

@@ -35,13 +35,7 @@ async def session():
 
 async def _approved_confirmation(session, *, payload_hash: str = "payload-hash") -> MicrosoftConfirmation:
     confirmation = await create_confirmation(
-        microsoft_repository(session),
-        "connection-id",
-        "mail.send",
-        RiskLevel.WRITE_HIGH.value,
-        payload_hash,
-        {},
-        {}
+        microsoft_repository(session), "connection-id", "mail.send", RiskLevel.WRITE_HIGH.value, payload_hash, {}, {}
     )
     return await approve_confirmation(
         microsoft_repository(session), confirmation.confirmation_id, internal_caller="test"
@@ -51,13 +45,7 @@ async def _approved_confirmation(session, *, payload_hash: str = "payload-hash")
 @pytest.mark.asyncio
 async def test_create_confirmation_returns_confirmation_id(session) -> None:
     confirmation = await create_confirmation(
-        microsoft_repository(session),
-        "connection-id",
-        "mail.send",
-        RiskLevel.WRITE_HIGH.value,
-        "payload-hash",
-        {},
-        {}
+        microsoft_repository(session), "connection-id", "mail.send", RiskLevel.WRITE_HIGH.value, "payload-hash", {}, {}
     )
 
     assert confirmation.confirmation_id.startswith("mconf_")
@@ -70,10 +58,8 @@ async def test_expired_confirmation_is_rejected(session) -> None:
     await session.commit()
 
     with pytest.raises(ConfirmationError) as exc_info:
-        await validate_confirmation_for_invoke(microsoft_repository(session),
-            confirmation.confirmation_id,
-            "mail.send",
-            "payload-hash"
+        await validate_confirmation_for_invoke(
+            microsoft_repository(session), confirmation.confirmation_id, "mail.send", "payload-hash"
         )
 
     assert exc_info.value.code == "CONFIRMATION_EXPIRED"
@@ -95,10 +81,8 @@ async def test_payload_hash_mismatch_is_rejected(session) -> None:
     confirmation = await _approved_confirmation(session)
 
     with pytest.raises(ConfirmationError) as exc_info:
-        await validate_confirmation_for_invoke(microsoft_repository(session),
-            confirmation.confirmation_id,
-            "mail.send",
-            "different-payload-hash"
+        await validate_confirmation_for_invoke(
+            microsoft_repository(session), confirmation.confirmation_id, "mail.send", "different-payload-hash"
         )
 
     assert exc_info.value.code == "PAYLOAD_HASH_MISMATCH"
@@ -107,12 +91,13 @@ async def test_payload_hash_mismatch_is_rejected(session) -> None:
 @pytest.mark.asyncio
 async def test_write_high_operation_without_confirmation_returns_confirmation_required(session) -> None:
     with pytest.raises(MicrosoftConnectorError) as exc_info:
-        await validate_confirmation_policy_for_invoke(microsoft_repository(session),
+        await validate_confirmation_policy_for_invoke(
+            microsoft_repository(session),
             RiskLevel.WRITE_HIGH,
             "mail.send",
             "payload-hash",
             None,
-            allowed_by_policy=False
+            allowed_by_policy=False,
         )
 
     assert exc_info.value.code == "CONFIRMATION_REQUIRED"
