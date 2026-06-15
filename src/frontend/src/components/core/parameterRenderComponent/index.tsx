@@ -29,6 +29,64 @@ import ToolsComponent from "./components/ToolsComponent";
 import ToggleShadComponent from "./components/toggleShadComponent";
 import type { InputProps, NodeInfoType } from "./types";
 
+type MicrosoftGraphConnectionCandidate = {
+  type?: unknown;
+  name?: unknown;
+  display_name?: unknown;
+  displayName?: unknown;
+  metadata?: {
+    module?: unknown;
+    frontend_renderer?: unknown;
+    connection_kind?: unknown;
+  };
+};
+
+const MICROSOFT_GRAPH_CONNECTION_MODULE =
+  "lfx.components.microsoft.graph_connection.connector_service_info.MicrosoftGraphConnection";
+
+const isMicrosoftGraphConnectionCandidate = (
+  candidate?: MicrosoftGraphConnectionCandidate,
+): boolean => {
+  if (!candidate) {
+    return false;
+  }
+
+  const metadata = candidate.metadata;
+  const moduleName = metadata?.module;
+
+  return (
+    candidate.name === "MicrosoftGraphConnection" ||
+    candidate.type === "MicrosoftGraphConnection" ||
+    candidate.display_name === "Microsoft Graph Connection" ||
+    candidate.displayName === "Microsoft Graph Connection" ||
+    (typeof moduleName === "string" &&
+      (moduleName.includes(".MicrosoftGraphConnection") ||
+        moduleName === MICROSOFT_GRAPH_CONNECTION_MODULE)) ||
+    metadata?.frontend_renderer === "microsoft_graph_connection" ||
+    metadata?.connection_kind === "microsoft_graph"
+  );
+};
+
+const isMicrosoftGraphConnectionNode = ({
+  nodeClass,
+  nodeId,
+  nodeInformationMetadata,
+}: {
+  nodeClass?: APIClassType;
+  nodeId?: string;
+  nodeInformationMetadata?: NodeInfoType;
+}): boolean => {
+  return (
+    isMicrosoftGraphConnectionCandidate(
+      nodeClass as MicrosoftGraphConnectionCandidate | undefined,
+    ) ||
+    nodeId?.startsWith("MicrosoftGraphConnection-") === true ||
+    isMicrosoftGraphConnectionCandidate(
+      nodeInformationMetadata as MicrosoftGraphConnectionCandidate | undefined,
+    )
+  );
+};
+
 export function ParameterRenderComponent({
   handleOnNewValue,
   name,
@@ -282,8 +340,11 @@ export function ParameterRenderComponent({
         );
       case "connect": {
         if (
-          nodeClass.name === "MicrosoftGraphConnection" ||
-          name === "microsoft_connection_slot"
+          isMicrosoftGraphConnectionNode({
+            nodeClass,
+            nodeId,
+            nodeInformationMetadata,
+          })
         ) {
           return <MicrosoftGraphConnectionComponent {...baseInputProps} />;
         }

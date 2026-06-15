@@ -103,7 +103,7 @@ describe("ParameterRenderComponent", () => {
     expect(screen.queryByTestId("custom-connection")).not.toBeInTheDocument();
   });
 
-  it("keeps rendering MicrosoftGraphConnectionComponent for app connection slot inputs", () => {
+  it("falls back to CustomConnectionComponent for Microsoft slot names without Graph node identity", () => {
     render(
       <ParameterRenderComponent
         {...baseProps}
@@ -119,10 +119,43 @@ describe("ParameterRenderComponent", () => {
       />,
     );
 
+    expect(screen.getByTestId("custom-connection")).toBeInTheDocument();
+    expect(
+      screen.queryByTestId("microsoft-graph-connection"),
+    ).not.toBeInTheDocument();
+  });
+
+  it("renders MicrosoftGraphConnectionComponent for node information metadata identity", () => {
+    render(
+      <ParameterRenderComponent
+        {...baseProps}
+        name="connection_slot"
+        templateData={microsoftGraphConnectionSlotTemplate}
+        nodeClass={{
+          name: "GenericConnectionNode",
+          description: "Generic connection node",
+          template: {},
+          display_name: "Generic Connection Node",
+          documentation: "Generic connection node documentation",
+        }}
+        nodeInformationMetadata={
+          {
+            flowId: "flow-id",
+            nodeType: "node-type",
+            flowName: "flow-name",
+            isAuth: false,
+            variableName: "variable-name",
+            metadata: { connection_kind: "microsoft_graph" },
+          } as Parameters<
+            typeof ParameterRenderComponent
+          >[0]["nodeInformationMetadata"]
+        }
+      />,
+    );
+
     expect(
       screen.getByTestId("microsoft-graph-connection"),
     ).toBeInTheDocument();
-    expect(screen.getByText("Connect Microsoft")).toBeInTheDocument();
     expect(screen.queryByTestId("custom-connection")).not.toBeInTheDocument();
   });
 });
