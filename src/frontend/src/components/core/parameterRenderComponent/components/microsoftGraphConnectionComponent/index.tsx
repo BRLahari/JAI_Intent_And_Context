@@ -8,6 +8,7 @@ import {
   usePostMicrosoftReconsent,
 } from "@/controllers/API/queries/microsoft";
 import {
+  assignMicrosoftAuthorizationUrl,
   buildMicrosoftReturnPath,
   getMicrosoftAuthorizationUrl,
   getMicrosoftAuthorizedApplications,
@@ -176,7 +177,7 @@ export const MicrosoftGraphConnectionComponent = ({
           detail: { authorizationUrl },
         }),
       );
-      window.location.assign(authorizationUrl);
+      assignMicrosoftAuthorizationUrl(authorizationUrl);
       return;
     }
 
