@@ -15,29 +15,16 @@ import {
 } from "../constants";
 import { clampResizableValue } from "../hooks/useResizablePanel";
 import type { WorkspaceTheme } from "../theme";
-import type { AgentWorkspaceRun, WorkspaceTab } from "../types";
+import type { AgentWorkspaceRun, TraceTab } from "../types";
 import { ConversationThread } from "./ConversationThread";
-import {
-  MainEvidencePanel,
-  type MainEvidencePanelData,
-  MainGuardrailsPanel,
-  type MainGuardrailsPanelData,
-  MainMemoryPanel,
-  type MainMemoryPanelData,
-  MainOpsPanel,
-  type MainOpsPanelData,
-  MainTracePanel,
-  type MainTracePanelData,
-} from "./main-panels";
 import { ResizeHandle } from "./ResizeHandle";
-import { RunHeader } from "./RunHeader";
+import { RunHeader, type WorkspaceRunExportFormat } from "./RunHeader";
 import { TraceConsoleBar } from "./TraceConsoleBar";
 import {
   type WorkspacePromptComposer,
   WorkspacePromptInput,
   type WorkspacePromptSubmitPayload,
 } from "./WorkspacePromptInput";
-import { WorkspaceTabs } from "./WorkspaceTabs";
 
 type RunMainPanelProps = {
   run?: AgentWorkspaceRun;
@@ -51,32 +38,12 @@ type RunMainPanelProps = {
   isLoadingMessages?: boolean;
   messagesError?: Error | null;
   onRetryMessages?: () => void;
-  guardrailsData?: MainGuardrailsPanelData;
-  isLoadingGuardrails?: boolean;
-  guardrailsError?: Error | null;
-  onRetryGuardrails?: () => void;
-  evidenceData?: MainEvidencePanelData;
-  isLoadingEvidence?: boolean;
-  evidenceError?: Error | null;
-  onRetryEvidence?: () => void;
-  traceData?: MainTracePanelData;
-  isLoadingTrace?: boolean;
-  traceError?: Error | null;
-  onRetryTrace?: () => void;
-  memoryData?: MainMemoryPanelData;
-  isLoadingMemory?: boolean;
-  memoryError?: Error | null;
-  onRetryMemory?: () => void;
-  opsData?: MainOpsPanelData;
-  isLoadingOps?: boolean;
-  opsError?: Error | null;
-  onRetryOps?: () => void;
   emptySessionTitle?: string;
   emptySessionAgentName?: string;
-  activeTab?: WorkspaceTab;
-  onTabChange?: (tab: WorkspaceTab) => void;
   onBranchRun?: () => void;
-  onExportRun?: () => void;
+  onExportRun?: (
+    format: WorkspaceRunExportFormat,
+  ) => void | Promise<{ previewSummary?: string } | void>;
   onOpenRunMenu?: () => void;
   isBranchingRun?: boolean;
   isExportingRun?: boolean;
@@ -91,6 +58,17 @@ type RunMainPanelProps = {
   ) => boolean | Promise<boolean>;
   onAttachmentUploadInFlightChange?: (isUploadInFlight: boolean) => void;
   promptComposer?: WorkspacePromptComposer;
+  traceConsoleRun?: AgentWorkspaceRun;
+  traceConsoleTab?: TraceTab;
+  onTraceConsoleTabChange?: (tab: TraceTab) => void;
+  bottomRawEventsLoading?: boolean;
+  bottomRawEventsError?: Error | string | null;
+  onRetryBottomRawEvents?: () => void;
+  bottomGuardrailsLoading?: boolean;
+  bottomGuardrailsError?: Error | string | null;
+  onRetryBottomGuardrails?: () => void;
+  traceCollapsed?: boolean;
+  onTraceCollapsedChange?: (collapsed: boolean) => void;
   traceHeight?: number;
   onTraceHeightChange?: (height: number) => void;
 };
@@ -118,30 +96,8 @@ export function RunMainPanel({
   isLoadingMessages = false,
   messagesError = null,
   onRetryMessages,
-  guardrailsData,
-  isLoadingGuardrails = false,
-  guardrailsError = null,
-  onRetryGuardrails,
-  evidenceData,
-  isLoadingEvidence = false,
-  evidenceError = null,
-  onRetryEvidence,
-  traceData,
-  isLoadingTrace = false,
-  traceError = null,
-  onRetryTrace,
-  memoryData,
-  isLoadingMemory = false,
-  memoryError = null,
-  onRetryMemory,
-  opsData,
-  isLoadingOps = false,
-  opsError = null,
-  onRetryOps,
   emptySessionTitle = "Default Session",
   emptySessionAgentName = "agent",
-  activeTab = "overview",
-  onTabChange,
   onBranchRun,
   onExportRun,
   onOpenRunMenu,
@@ -156,10 +112,21 @@ export function RunMainPanel({
   onSubmitPrompt,
   onAttachmentUploadInFlightChange,
   promptComposer,
+  traceConsoleRun,
+  traceConsoleTab,
+  onTraceConsoleTabChange,
+  bottomRawEventsLoading = false,
+  bottomRawEventsError = null,
+  onRetryBottomRawEvents,
+  bottomGuardrailsLoading = false,
+  bottomGuardrailsError = null,
+  onRetryBottomGuardrails,
+  traceCollapsed,
+  onTraceCollapsedChange,
   traceHeight = DEFAULT_TRACE_HEIGHT,
   onTraceHeightChange,
 }: RunMainPanelProps) {
-  const [traceCollapsed, setTraceCollapsed] = useState(false);
+  const [internalTraceCollapsed, setInternalTraceCollapsed] = useState(false);
   const dragCleanupRef = useRef<(() => void) | null>(null);
 
   useEffect(
@@ -169,9 +136,21 @@ export function RunMainPanel({
     [],
   );
 
+  const resolvedTraceCollapsed = traceCollapsed ?? internalTraceCollapsed;
+
+  const handleTraceCollapsedChange = useCallback(
+    (collapsed: boolean) => {
+      if (traceCollapsed === undefined) {
+        setInternalTraceCollapsed(collapsed);
+      }
+      onTraceCollapsedChange?.(collapsed);
+    },
+    [traceCollapsed, onTraceCollapsedChange],
+  );
+
   const startTraceResize = useCallback(
     (event: ReactPointerEvent<HTMLDivElement>) => {
-      if (traceCollapsed) {
+      if (resolvedTraceCollapsed) {
         return;
       }
 
@@ -214,10 +193,10 @@ export function RunMainPanel({
       document.addEventListener("pointercancel", stopResize);
       dragCleanupRef.current = stopResize;
     },
-    [onTraceHeightChange, traceCollapsed, traceHeight],
+    [onTraceHeightChange, resolvedTraceCollapsed, traceHeight],
   );
 
-  const consoleHeight = traceCollapsed
+  const consoleHeight = resolvedTraceCollapsed
     ? COLLAPSED_TRACE_HEIGHT
     : clampResizableValue(traceHeight, MIN_TRACE_HEIGHT, getMaxTraceHeight());
 
@@ -230,7 +209,7 @@ export function RunMainPanel({
         }
         style={{ backgroundColor: theme.pageBg }}
       >
-        <div className="flex min-h-0 flex-1 items-center justify-center px-6">
+        <div className="flex min-h-0 min-w-0 flex-1 items-center justify-center px-6">
           <div className="max-w-[520px] text-center">
             <p
               className="text-[11px] font-semibold uppercase tracking-[0.12em]"
@@ -251,7 +230,7 @@ export function RunMainPanel({
             </p>
           </div>
         </div>
-        <div className="h-[128px] shrink-0">
+        <div className="h-[144px] shrink-0 sm:h-[128px]">
           <WorkspacePromptInput
             agentName={agentName ?? emptySessionAgentName}
             availableAgents={availableAgents}
@@ -274,77 +253,6 @@ export function RunMainPanel({
     );
   }
 
-  const renderActiveTab = () => {
-    switch (activeTab) {
-      case "overview":
-        return (
-          <ConversationThread
-            run={run}
-            theme={theme}
-            messages={messages ?? []}
-            isLoadingMessages={isLoadingMessages}
-            messagesError={messagesError}
-            onRetryMessages={onRetryMessages}
-          />
-        );
-      case "guardrails":
-        return (
-          <MainGuardrailsPanel
-            run={run}
-            theme={theme}
-            data={guardrailsData}
-            isLoading={isLoadingGuardrails}
-            error={guardrailsError}
-            onRetry={onRetryGuardrails}
-          />
-        );
-      case "evidence":
-        return (
-          <MainEvidencePanel
-            run={run}
-            theme={theme}
-            data={evidenceData}
-            isLoading={isLoadingEvidence}
-            error={evidenceError}
-            onRetry={onRetryEvidence}
-          />
-        );
-      case "trace":
-        return (
-          <MainTracePanel
-            run={run}
-            theme={theme}
-            data={traceData}
-            isLoading={isLoadingTrace}
-            error={traceError}
-            onRetry={onRetryTrace}
-          />
-        );
-      case "memory":
-        return (
-          <MainMemoryPanel
-            run={run}
-            theme={theme}
-            data={memoryData}
-            isLoading={isLoadingMemory}
-            error={memoryError}
-            onRetry={onRetryMemory}
-          />
-        );
-      case "ops":
-        return (
-          <MainOpsPanel
-            run={run}
-            theme={theme}
-            data={opsData}
-            isLoading={isLoadingOps}
-            error={opsError}
-            onRetry={onRetryOps}
-          />
-        );
-    }
-  };
-
   return (
     <main
       className="flex min-h-0 min-w-0 flex-1 flex-col"
@@ -361,15 +269,18 @@ export function RunMainPanel({
         isExportingRun={isExportingRun}
         isUpdatingRun={isUpdatingRun}
         actionsDisabled={actionsDisabled}
+        canExport={!!run.id}
+        exportDisabledReason="Export is available after this session has a persisted workspace run."
       />
-      {/* API/data orchestration stays in AgentWorkspacePage or containers so main and inspector tabs share page state. */}
-      <WorkspaceTabs
+      <ConversationThread
+        run={run}
         theme={theme}
-        activeTab={activeTab}
-        onTabChange={onTabChange}
+        messages={messages ?? []}
+        isLoadingMessages={isLoadingMessages}
+        messagesError={messagesError}
+        onRetryMessages={onRetryMessages}
       />
-      {renderActiveTab()}
-      <div className="h-[128px] shrink-0">
+      <div className="h-[144px] shrink-0 sm:h-[128px]">
         <WorkspacePromptInput
           agentName={agentName}
           availableAgents={availableAgents}
@@ -388,10 +299,10 @@ export function RunMainPanel({
         />
       </div>
       <div
-        className="relative shrink-0 min-h-0"
+        className="relative min-h-0 min-w-0 shrink-0"
         style={{ height: consoleHeight }}
       >
-        {!traceCollapsed ? (
+        {!resolvedTraceCollapsed ? (
           <ResizeHandle
             ariaLabel="Resize trace console"
             className="absolute left-0 top-0 z-10"
@@ -401,10 +312,18 @@ export function RunMainPanel({
           />
         ) : null}
         <TraceConsoleBar
-          run={run}
+          run={traceConsoleRun ?? run}
           theme={theme}
-          collapsed={traceCollapsed}
-          onToggleCollapsed={setTraceCollapsed}
+          activeTab={traceConsoleTab}
+          onTraceTabChange={onTraceConsoleTabChange}
+          rawEventsLoading={bottomRawEventsLoading}
+          rawEventsError={bottomRawEventsError}
+          onRetryRawEvents={onRetryBottomRawEvents}
+          guardrailsLoading={bottomGuardrailsLoading}
+          guardrailsError={bottomGuardrailsError}
+          onRetryGuardrails={onRetryBottomGuardrails}
+          collapsed={resolvedTraceCollapsed}
+          onToggleCollapsed={handleTraceCollapsedChange}
         />
       </div>
     </main>

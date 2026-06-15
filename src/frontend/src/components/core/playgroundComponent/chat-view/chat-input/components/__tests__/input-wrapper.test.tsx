@@ -45,6 +45,8 @@ describe("Playground chat input wrapper", () => {
         fileInputRef={fileInputRef}
         handleFileChange={() => {}}
         handleButtonClick={() => {}}
+        uploadEnabled={false}
+        uploadDisabledReason="This workflow does not accept file uploads."
         audioRecordingState="idle"
         onStartRecording={() => {}}
         onStopRecording={() => {}}

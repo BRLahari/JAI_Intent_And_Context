@@ -26,14 +26,14 @@ The owner/private backend routes documented below exist and remain supported, bu
 
 ## Shared run ids and generic runtime authorization
 
-After `POST /api/v1/workspace/shared/flows/{source_flow_id}/runs` succeeds, the returned run id is a normal workspace run id for the generic runtime endpoints under `/api/v1/workspace/runs/{run_id}/...`. Clients should use that `run_id` for runtime detail, TopBar, messages, events, ops, trace, guardrails, evidence, export, stream, attachment, memory, approvals, and cancel calls rather than switching to a shared-route URL shape. Branching and direct run display updates remain owner/private-only operations unless they are explicitly converted to the same shared-aware verifier in a future change; shared session rename/delete routes remain the shared-safe way to mutate shared session display state.
+After `POST /api/v1/workspace/shared/flows/{source_flow_id}/runs` succeeds, the returned run id is a normal workspace run id for the generic runtime endpoints under `/api/v1/workspace/runs/{run_id}/...`. Clients should use that `run_id` for runtime detail, TopBar, messages, events, ops, trace, guardrails, evidence, export, stream, attachment, memory, approvals, cancel, and safe display-field update calls rather than switching to a shared-route URL shape. `PATCH /api/v1/workspace/runs/{run_id}` supports both owner/private runs and current-user persisted shared/public runs, but only for allowlisted display fields. Shared session rename/delete routes remain the shared-safe way to mutate shared session list state.
 
 Generic run authorization supports two access modes:
 
 1. **Owner/private real-flow run ownership.** The verifier accepts a run when its real `WorkspaceRun.flow_id` belongs to the current active user and `WorkspaceRun.created_by` matches that user.
 2. **Shared/public virtual-flow namespace ownership.** If owner/private access does not match, the verifier checks shared-runtime access by reading the run metadata `source_flow_id` / `sourceFlowId`, verifying the current user, verifying that the source flow is still public, deriving the virtual workspace flow id with the server-side `compute_virtual_flow_id(current_user.id, source_flow_id)`, and matching that derived id to the persisted `WorkspaceRun.flow_id`.
 
-The client must not pass, persist, replay, or rely on `virtual_flow_id` as an authority. The server may expose sanitized provenance for display, but authorization never trusts a client-provided virtual flow id. `source_flow_id` is also not a generic runtime path parameter: it is used only by the shared flow session/run list/create/rename/delete routes. Once a shared run is created, generic `/api/v1/workspace/runs/{run_id}/...` endpoints validate shared runtime access through persisted run metadata, the current user, the source flow's public status, and the server-derived virtual flow id.
+The client must not pass, persist, replay, or rely on `virtual_flow_id` as an authority. The server may expose sanitized provenance for display, but authorization never trusts a client-provided virtual flow id. `source_flow_id` is also not a generic runtime path parameter: it is used only by the shared flow session/run list/create/rename/delete routes. Once a shared run is created, generic `/api/v1/workspace/runs/{run_id}/...` endpoints validate shared runtime access through persisted run metadata, the current user, the source flow's public status, and the server-derived virtual flow id. Client-provided virtual-flow, source-flow, user, tenant, or scope identifiers must never expand access or override the server-derived namespace.
 
 Shared/public runtime access remains non-disclosing. A run created by one authenticated user in a public flow's virtual namespace is not visible to another user opening the same public source flow, and runs whose source flow is no longer public are rejected. Cross-user access, non-public source flows, missing runs, and malformed shared metadata all return the same not-found behavior as owner/private failures rather than revealing which resource exists.
 
@@ -60,7 +60,7 @@ Notification display counts in run detail and TopBar summaries are `notification
 | `POST` | `/api/v1/workspace/flows/{flow_id}/runs` | Create a run for an owned flow using the real owned `flow_id`. |
 | `POST` | `/api/v1/workspace/shared/flows/{source_flow_id}/runs` | Create a run for a public shared source flow using `source_flow_id`; the virtual persistence flow id is derived server-side. |
 | `POST` | `/api/v1/workspace/runs/{run_id}/branch` | Create a child run from an owner/private source run. Shared/public source runs are not currently branchable through this route. |
-| `PATCH` | `/api/v1/workspace/runs/{run_id}` | Update safe mutable fields on an owner/private run. Shared/public session display state uses the shared session rename/delete routes. |
+| `PATCH` | `/api/v1/workspace/runs/{run_id}` | Update only safe mutable display fields on an accessible owner/private run or current-user persisted shared/public run; shared/public access is verified from persisted run metadata plus the server-derived virtual flow id, never from client-provided virtual/source/user/tenant ids. |
 | `POST` | `/api/v1/workspace/runs/{run_id}/cancel` | Soft-cancel an accessible active run by persisting a cancelled/failed state; does not guarantee worker/task termination. |
 | `GET` | `/api/v1/workspace/runs/{run_id}` | Return frontend-ready run detail for an accessible owner/private or current-user shared/public run. |
 | `GET` | `/api/v1/workspace/runs/{run_id}/topbar` | Return the payload-free run TopBar summary for an accessible owner/private or current-user shared/public run; [details](./agent-workspace-backend-run-topbar.md). |
@@ -71,6 +71,7 @@ Notification display counts in run detail and TopBar summaries are `notification
 | `GET` | `/api/v1/workspace/runs/{run_id}/ops` | Return persisted and frontend-mapped ops metrics for an accessible run. |
 | `GET` | `/api/v1/workspace/runs/{run_id}/messages` | List messages from an accessible run's reused `MessageTable` session. |
 | `POST` | `/api/v1/workspace/runs/{run_id}/messages` | Persist a user message in an accessible run's reused `MessageTable` session. |
+| `POST` | `/api/v1/workspace/runs/{run_id}/messages/stream` | Persist a user message, execute the workspace run through the playground pipeline, and stream conversation SSE envelopes. |
 | `GET` | `/api/v1/workspace/runs/{run_id}/approvals` | List approval requests for an accessible run. |
 | `POST` | `/api/v1/workspace/approvals/{approval_id}/resolve` | Resolve an approval request. |
 | `GET` | `/api/v1/workspace/runs/{run_id}/events` | List redacted persisted workspace events for an accessible run. |
@@ -82,6 +83,8 @@ Notification display counts in run detail and TopBar summaries are `notification
 | `POST` | `/api/v1/workspace/runs/{run_id}/attachments` | Store and attach an uploaded file for an accessible run. |
 | `GET` | `/api/v1/workspace/runs/{run_id}/stream` | Stream sanitized SSE envelopes for an accessible run. |
 | `GET` | `/api/v1/workspace/runs/{run_id}/events/stream` | Alias for the sanitized SSE stream for an accessible run. |
+
+`GET /api/v1/workspace/evidence-scopes` returns `items[]` with `id`, `scope`, `tenantId`, `runCount`, `disabled`, and `disabledReason`. The authoritative field for selecting an evidence scope is the persisted `WorkspaceEvidenceScope.id` UUID. Run-derived scopes that do not have a persisted UUID remain visible for context but are returned with `id: null`, `disabled: true`, and a `disabledReason`; clients must treat them as unavailable/context-only and must not send the textual `scope` value as `evidenceScopeId`. Shared run creation must still omit `evidenceScopeId`; only run message endpoints such as `/runs/{run_id}/messages/stream` may receive a validated UUID evidence scope id.
 
 ## Run TopBar summary
 
@@ -103,13 +106,15 @@ Use the embedded fields as follows:
 
 These values represent notifications that need attention, not notifications that are unread. Clients must not implement read/unread UI semantics from this contract. The current TopBar bell must not call or expect a separate notifications-summary endpoint; a future standalone endpoint should be reserved for a dedicated bell list or drawer with its own contract.
 
-## RunMainPanel data endpoints
+## Server-backed RunInspectorPanel diagnostic endpoints
 
-The frontend RunMainPanel data hooks consume the following run-scoped endpoints under the versioned `/api/v1/workspace` mount. The endpoint paths below use `{runId}` to match frontend hook parameters; the FastAPI implementation still names the path parameter `run_id` internally. Responses serialize with frontend camelCase aliases. Each endpoint requires authentication, verifies that the run is accessible to the current active user, and uses the same non-disclosing not-found behavior for missing or unauthorized runs.
+The frontend diagnostic data hooks consume the following run-scoped endpoints under the versioned `/api/v1/workspace` mount. These endpoints are consumed by `AgentWorkspacePage` and rendered through `RunInspectorPanel`; `RunMainPanel` remains conversation-only. Responses serialize with frontend camelCase aliases. Each endpoint requires authentication, verifies that the run is accessible to the current active user, and uses the same non-disclosing not-found behavior for missing or unauthorized runs.
 
-### `GET /api/v1/workspace/runs/{runId}/guardrails`
+These endpoints back the right-side RunInspectorPanel and related supporting surfaces. They must not be documented or consumed as center RunMainPanel diagnostic tabs; RunMainPanel remains conversation-only.
 
-Returns guardrail content for the Guardrails main tab.
+### `GET /api/v1/workspace/runs/{run_id}/guardrails`
+
+Returns guardrail content for the Guardrails inspector tab.
 
 ```ts
 type WorkspaceRunGuardrailsResponse = {
@@ -134,9 +139,9 @@ type WorkspaceRunGuardrailsResponse = {
 };
 ```
 
-### `GET /api/v1/workspace/runs/{runId}/evidence`
+### `GET /api/v1/workspace/runs/{run_id}/evidence`
 
-Returns evidence content for the Evidence main tab. `sources` and `evidenceSources` carry the same frontend-ready source row shape so existing and newer panel code can consume either field.
+Returns evidence content for the Evidence inspector tab. `sources` and `evidenceSources` carry the same frontend-ready source row shape so existing and newer panel code can consume either field.
 
 ```ts
 type WorkspaceRunEvidenceResponse = {
@@ -160,19 +165,29 @@ type WorkspaceEvidenceSourceItem = {
 };
 ```
 
-### `GET /api/v1/workspace/runs/{runId}/trace/summary`
+### `GET /api/v1/workspace/runs/{run_id}/trace/summary`
 
-Returns compact summary content for the Trace main tab.
+Returns compact summary content for the Trace inspector tab.
 
 ```ts
 type WorkspaceTraceSummaryResponse = {
   timeline: Array<{
     id?: string;
+    sequence?: number;
     time?: string;
     timestamp?: string;
+    created_at?: string;
+    createdAt?: string;
     tone?: "green" | "blue" | "amber" | string;
     title?: string;
+    event_type?: string;
+    eventType?: string;
+    actor?: string;
     detail?: string;
+    message?: string;
+    summary?: string;
+    status?: string;
+    level?: string;
     metadata?: Record<string, unknown>;
   }>;
   handoff: Record<string, unknown>;
@@ -180,9 +195,9 @@ type WorkspaceTraceSummaryResponse = {
 };
 ```
 
-### `GET /api/v1/workspace/runs/{runId}/trace`
+### `GET /api/v1/workspace/runs/{run_id}/trace`
 
-Returns sanitized trace detail for the Trace main tab, including enough structure for lanes, segments, raw event count, and retry groups. Raw event objects are sanitized display envelopes; they are not raw tool payloads or hidden reasoning.
+Returns sanitized trace detail for the Trace inspector tab, including enough structure for lanes, segments, raw event count, and retry groups. Raw event objects are sanitized display envelopes; they are not raw tool payloads or hidden reasoning.
 
 ```ts
 type WorkspaceTraceResponse = {
@@ -226,9 +241,9 @@ type WorkspaceTraceResponse = {
 };
 ```
 
-### `GET /api/v1/workspace/runs/{runId}/memory`
+### `GET /api/v1/workspace/runs/{run_id}/memory`
 
-Returns sanitized memory ledger rows for the Memory main tab. Restricted memory values use `value: null` with `redactedValue` populated instead of exposing the stored value.
+Returns sanitized memory ledger rows for the Memory inspector tab. Restricted memory values use `value: null` with `redactedValue` populated instead of exposing the stored value.
 
 ```ts
 type WorkspaceRunMemoryResponse = {
@@ -249,9 +264,9 @@ type WorkspaceRunMemoryResponse = {
 };
 ```
 
-### `GET /api/v1/workspace/runs/{runId}/ops`
+### `GET /api/v1/workspace/runs/{run_id}/ops`
 
-Returns persisted and frontend-mapped operational data for the Ops main tab.
+Returns persisted and frontend-mapped operational data for the Ops inspector tab.
 
 ```ts
 type WorkspaceRunOpsResponse = {
@@ -501,7 +516,7 @@ When `initialMessage` is present, creation persists that text through the existi
 
 `PATCH /api/v1/workspace/runs/{run_id}`
 
-The update schema is `WorkspaceRunUpdate` and accepts only `title`, `scopeLocked`/`scope_locked`, `pinned`, and `metadata`. `metadata` is not a generic raw-metadata write surface: the service copies only safe display flags (`scope_locked`, `scopeLocked`, and `pinned`) into stored run metadata and ignores unrelated metadata keys. Unknown or protected top-level fields are rejected with `422`; the route does not allow arbitrary ownership, tenant, scope, status, timestamps, session, trace, parent, environment, or execution-context mutation.
+The update schema is `WorkspaceRunUpdate` and accepts only `title`, `scopeLocked`/`scope_locked`, `pinned`, and `metadata`. `metadata` is not a generic raw-metadata write surface: the service copies only safe display flags (`scope_locked`, `scopeLocked`, and `pinned`) into stored run metadata and ignores unrelated metadata keys. Unknown or protected top-level fields are rejected with `422`; the route does not allow arbitrary ownership, tenant, scope, status, timestamps, session, trace, parent, environment, source-flow, virtual-flow, user, or execution-context mutation. Shared/public run access is resolved from persisted run metadata and the server-derived virtual flow id for the current user; client-provided virtual/source/user/tenant identifiers are ignored for authority.
 
 ### Run TopBar summary
 
@@ -536,6 +551,95 @@ The message list returns `items` and `nextCursor`, ordered by `MessageTable.time
 The send endpoint accepts a user message body with `text`, optional `files`, and optional `evidenceScopeId`. It persists a regular `MessageTable` row rather than creating a workspace-specific message table. If needed, it generates a `workspace-{run_id}` session id and reuses that session for later messages. Workspace-safe session metadata records `workspace_run_id`, the trusted `user_id`, and optional `evidence_scope_id`.
 
 Sending a message appends a redacted `message.created` workspace event. `PENDING` and `BLOCKED` runs transition to `RUNNING`. Completed and failed runs return `409` unless a configured continuation adapter explicitly allows a terminal continuation.
+
+
+## Workspace Conversation Streaming
+
+`POST /api/v1/workspace/runs/{run_id}/messages/stream`
+
+The conversation streaming endpoint is the execution path used by Agent Workspace prompts after a workspace run exists. It accepts the same `WorkspaceRunMessageCreate` body as the non-streaming message endpoint and returns `text/event-stream`:
+
+```ts
+type WorkspaceRunMessageCreate = {
+  text: string; // trimmed, 1-10_000 characters
+  files?: string[];
+  evidenceScopeId?: string | null;
+  agentName?: string | null;
+};
+```
+
+The endpoint first verifies generic run access, ensures the run has a stable `session_id` (creating `workspace-{run_id}` when needed), persists the user's prompt as a normal `MessageTable` row in the workspace run namespace, moves the run to `RUNNING`, writes the matching workspace events, and then starts the flow build through the playground pipeline with `InputValueRequest(input_value=text, session=run.session_id, type="chat")`. Shared/public runs execute the public source flow but persist messages back into the server-derived virtual workspace flow namespace.
+
+### Stream envelope format
+
+Each SSE frame is emitted with a canonical event name and a JSON data envelope. Clients should accept either named SSE frames (`event: message.delta`) or default `message` frames whose JSON body carries `event`, `type`, or `eventType`.
+
+```ts
+type WorkspaceConversationStreamEnvelope = {
+  event: string;
+  runId?: string; // serialized from backend run_id
+  run_id?: string;
+  timestamp: string;
+  payload: Record<string, unknown>;
+};
+```
+
+Canonical conversation stream events are:
+
+| Event | Payload shape | Effect |
+| --- | --- | --- |
+| `run.status.updated` | Redacted workspace event envelope whose payload includes `previous_status` / `previousStatus` and `status` when available. | Keeps run/sidebar status in sync while the prompt is executing. The stream sends an initial transition to `RUNNING` and later `COMPLETED` or `FAILED` events. |
+| `message.created` | A complete `WorkspaceRunMessageRead` serialized with camelCase aliases, or a redacted build-message payload when the build event cannot be matched to a persisted message row. | Appends or replaces a complete persisted user, assistant, or tool message in the conversation cache. |
+| `message.delta` | `{ delta: string, message_id: string }` with compatible aliases accepted by the frontend (`messageId`, `id`, `chunk`, `token`, or `text`). | Appends token text to a client-only partial assistant message until the complete persisted assistant message arrives. |
+| `message.completed` | A complete persisted `WorkspaceRunMessageRead` for the assistant message. | Replaces the client-only partial assistant message with the authoritative persisted message row. |
+| `message.removed` | Redacted build removal payload. | Reserved for build events that remove a transient message; clients should treat it as stream-only state unless a later message list refetch confirms persisted deletion. |
+| `workspace.error` | Redacted error payload, typically `{ error: string | object }`. | Displays a client-only assistant error message and is followed by a failed run status event when the backend marks the run failed. |
+
+`WorkspaceRunMessageRead` entries contain the persisted transcript fields the UI renders:
+
+```ts
+type WorkspaceRunMessageRead = {
+  id: string;
+  flowId: string | null;
+  sessionId: string;
+  timestamp: string;
+  actor: "user" | "assistant" | "tool" | string | null;
+  sender: string;
+  senderName: string;
+  text: string;
+  files: string[];
+  error: boolean;
+  edit: boolean;
+  category: string;
+  contentBlocks: Array<Record<string, unknown>>;
+  sessionMetadata: Record<string, unknown> | null;
+};
+```
+
+### Persistence model
+
+User messages are persisted before execution starts. The backend builds a normal `MessageTable` row with the trusted current user, the run's `flow_id`, the run's `session_id`, the submitted text/files, optional evidence scope, optional agent name, and workspace-safe session metadata containing `workspace_run_id`, `user_id`, and optional `evidence_scope_id`. It also writes a redacted `message.created` `WorkspaceRunEvent` whose payload records safe identifiers and counts instead of raw prompt text.
+
+`POST /api/v1/workspace/runs/{run_id}/messages/stream` is the only authoritative persistence path for Agent Workspace user prompts. Some playground/runtime graphs may still echo the same `ChatInput` prompt as an `add_message` event or persist an unstamped runtime input row. The workspace stream must not expose that echo as a second `message.created`, must not stamp it into a second workspace user message, and must hide or remove unstamped duplicate rows from the same run `flow_id`/`session_id` before message-list responses are mapped. The retained user prompt row is the one with trusted `sessionMetadata.workspace_run_id`, `user_id`, and optional `agent_name`/`evidence_scope_id`.
+
+Assistant and tool messages are persisted by the playground/build pipeline. When the stream receives an `add_message` build event, the service attempts to resolve the referenced `MessageTable` row by id or by recent message attributes. For shared/public runs, messages created against the public source flow are moved into the workspace persistence namespace by rewriting the message `flow_id` to the virtual workspace flow id, setting the run `session_id`, and stamping `workspace_run_id` in session metadata. The stream then emits `message.created`, and for completed assistant messages also emits `message.completed`.
+
+### Token deltas and partial messages
+
+Token events are not persisted as separate database rows. The backend maps build `token` events to `message.delta` frames containing the token text and the best available message id. The frontend reducer turns those deltas into a temporary `WorkspaceRunMessageRead`-compatible assistant entry with `streaming: true` and `clientOnly: true`; subsequent deltas with the same message id append to that entry's `text`. When `message.completed` arrives with the persisted assistant `WorkspaceRunMessageRead`, the reducer replaces the client-only partial entry by id. After stream success, the messages query is invalidated so `GET /api/v1/workspace/runs/{run_id}/messages` remains the authoritative transcript.
+
+### First-prompt local-shell promotion
+
+A local shell has a stable sidebar `sessionId` but no backend `run_id`, so it cannot call `POST /api/v1/workspace/runs/{run_id}/messages/stream` directly. The page first promotes the shell with `POST /api/v1/workspace/shared/flows/{source_flow_id}/runs` using only `sourceFlowId`, `sessionId`, `title`, and an abort `signal`. It intentionally does **not** pass `initialMessage`, `files`, `evidenceScopeId`, or `agentName` to create-run. After create-run returns the real `run_id`, the original prompt is sent once through `POST /api/v1/workspace/runs/{run_id}/messages/stream`.
+
+This two-step promotion prevents duplicate prompt persistence. If `initialMessage` were also sent to create-run, the backend create-run path would persist a user message before the streaming endpoint persisted the same prompt again. Keeping prompt text out of create-run makes the streaming endpoint the single owner of first-prompt message persistence and assistant execution.
+
+### Known limitations
+
+- The stream is tied to the request/response lifecycle for the prompt execution; the separate run event streams (`/stream` and `/events/stream`) still emit existing persisted event snapshots and are not a long-lived live-tail subscription to future event inserts.
+- Terminal-run continuation is adapter-gated. The default continuation adapter refuses completed/failed-run continuation for the non-streaming send endpoint, and production continuation behavior requires a tested adapter before the UI should promise it.
+- `message.delta` frames are transient UI state. Token chunks are not independently persisted; only complete `MessageTable` messages from the build pipeline become authoritative transcript rows.
+- Build-event matching is adapter/pipeline-dependent. If an `add_message` event cannot be matched to a persisted `MessageTable` row, the stream emits a redacted payload instead of a complete `WorkspaceRunMessageRead`; the messages refetch remains the source of truth.
 
 ### Attachments and existing file storage
 
@@ -580,11 +684,14 @@ Query parameters:
 | Name | Type | Default | Notes |
 | --- | --- | --- | --- |
 | `level` | string | `null` | Optional comma-separated or repeated filter. Matched against the normalized event payload `level`. |
-| `event_type` | string | `null` | Optional comma-separated or repeated filter. |
+| `type` | string | `null` | Optional comma-separated or repeated event type filter. The frontend hook parameter is named `eventType`, but it is serialized on the wire as backend query parameter `type`. |
+| `event_type` | string | `null` | Legacy-compatible spelling for the same event type filter where supported by deployed backends. Prefer `type` for new frontend calls. |
 | `limit` | integer | `100` | Must be between `1` and `100`. |
 | `cursor` | string | `null` | Cursor returned by a previous response. |
 
-The endpoint returns `items` and `nextCursor`. Events are ordered by `createdAt`, `sequence`, and `id`. Event payloads are recursively redacted before serialization; sensitive keys such as tokens, credentials, private prompts, hidden reasoning, and raw tool payloads are replaced with `[REDACTED]`.
+The endpoint response is compatibility-normalized by frontend consumers: clients must accept either `events` or `items` as the event array field, plus `nextCursor` when pagination continues. Current backend responses may expose `items`; newer or adapter-backed responses may expose `events`. Events are ordered by `createdAt`, `sequence`, and `id`. Event payloads are recursively redacted before serialization; sensitive keys such as tokens, credentials, private prompts, hidden reasoning, and raw tool payloads are replaced with `[REDACTED]`.
+
+Repository-level Raw events source priority is: prefer this events endpoint, fall back to trace detail `rawEvents`, and finally fall back to run detail `traceEvents` only when the higher-priority sources are unavailable or empty. All three sources remain sanitized display envelopes and must not be treated as raw hidden prompts, credentials, reasoning, or tool payload dumps.
 
 ### Trace
 
@@ -606,7 +713,7 @@ If a run has no trace, or if its referenced trace row is unavailable for the run
 
 The trace summary endpoint returns compact inspector-ready data:
 
-- `timeline`: payload-free event summaries derived from workspace run events.
+- `timeline`: payload-free event summaries derived from workspace run events. Timeline rows may use either frontend display aliases (`time`, `title`, `detail`) or backend event fields (`timestamp`, `createdAt`/`created_at`, `eventType`/`event_type`, `actor`, `message`, `summary`, `status`, `level`, `sequence`). The UI resolves display time from `time`, `timestamp`, `createdAt`, then `created_at`; display title from `title`, `eventType`, `event_type`, then `actor`; and display detail from `detail`, `message`, `summary`, then `status`. `level: "error" | "warning"` renders amber, `status: "success" | "completed"` renders green, and other rows render blue unless an explicit supported `tone` is supplied.
 - `handoff`: the last actor handoff when it can be safely derived.
 - `replayAvailable`: `true` only when the run references an existing trace row for the same flow.
 
@@ -623,6 +730,8 @@ The guardrails endpoint returns:
 - `summary`: `{ passed, total, status }` where `status` is `passed`, `warning`, or `failed`.
 
 Guardrail reads use the same run ownership verification as the rest of the run-scoped workspace APIs.
+
+These endpoints back the right-side RunInspectorPanel and related supporting surfaces. They must not be documented or consumed as center RunMainPanel diagnostic tabs; RunMainPanel remains conversation-only.
 
 ### Evidence
 
@@ -651,7 +760,7 @@ Query parameters:
 | `flow_id` | UUID | `null` | Optional owned-flow filter. |
 | `tenant_id` | string | `null` | Optional tenant filter. The server validates this against the current user's trusted tenant state before applying it. |
 
-The evidence scopes endpoint returns scopes available to the current user across owned flows, or for a single owned flow when `flow_id` is provided. Client-provided `tenant_id` values never expand access; they only narrow results after server-side validation. Shared scopes (`user_id = null`) and current-user scopes are included, while foreign-user scopes and denied tenants are excluded.
+The evidence scopes endpoint returns scopes available to the current user across owned flows, or for a single owned flow when `flow_id` is provided. Client-provided `tenant_id` values never expand access; they only narrow results after server-side validation. Shared scopes (`user_id = null`) and current-user scopes are included, while foreign-user scopes and denied tenants are excluded. Development and test fixtures should seed at least one persisted `WorkspaceEvidenceScope` row with a UUID `id` for the relevant flow so the selector remains usable; run-derived rows without that persisted id are context-only and disabled.
 
 ### Verification
 
@@ -734,7 +843,7 @@ Schema fields are `title` (default `"Untitled run"`, 1–255 characters), `from_
 - `status` initialized to `PENDING`;
 - shared/public child metadata preserving the server-owned `source_flow_id` provenance from the source run, plus only safe display flags such as `scope_locked` / `scopeLocked` and `pinned`.
 
-Branching does not mutate the source run. Evidence sources, memory entries, and tool choices are copied only when the matching request flag is enabled and the server-side copy policy allows it. Branch creation writes `run.branched` on the source run and `run.branch.created` on the child run. Shared/public child runs must remain accessible through generic `/api/v1/workspace/runs/{child_run_id}` detail and TopBar endpoints because verification can re-derive the same virtual namespace from `current_user.id + source_flow_id`. Foreign source runs, cross-user shared runs, malformed shared provenance, and source flows that are no longer public return non-leaking `404 Run not found` responses and do not create a child run. If product policy disables shared/public branching in the future, the frontend must hide or disable Branch instead of calling this endpoint.
+Branching does not mutate the source run. Evidence sources, memory entries, and tool choices are copied only when the matching request flag is enabled and the server-side copy policy allows it. Branch creation writes `run.branched` on the source run and `run.branch.created` on the child run. Shared/public child runs must remain accessible through generic `/api/v1/workspace/runs/{run_id}` detail and TopBar endpoints using the returned child run id because verification can re-derive the same virtual namespace from `current_user.id + source_flow_id`. Foreign source runs, cross-user shared runs, malformed shared provenance, and source flows that are no longer public return non-leaking `404 Run not found` responses and do not create a child run. If product policy disables shared/public branching in the future, the frontend must hide or disable Branch instead of calling this endpoint.
 
 ### Update workspace run display metadata
 
@@ -787,6 +896,8 @@ Phase 6 keeps the Agent Workspace API under `/api/v1/workspace`. Run-scoped memo
 `POST /api/v1/workspace/runs/{run_id}/cancel` provides the backend entry point for the Agent Workspace Stop control on persisted active runs. The operation is intentionally a soft cancel: it persists the run as `FAILED`, sets `failed_at`, stores only safe cancellation metadata (`cancelled`, `cancelled_at`, optional `cancel_reason`, and `cancelled_by`), and appends a `run.failed` event with `payload.cancelled === true` for existing stream compatibility. The endpoint does not claim to terminate an execution worker or background job unless a future implementation wires in a tested task/job cancellation handle.
 
 The cancel route uses the same generic run access verification as other run mutations: owner/private real-flow ownership first, then current-user shared/public virtual namespace verification when run metadata carries `source_flow_id` / `sourceFlowId`. Missing runs, foreign-flow runs, cross-user shared runs, shared runs whose source flow is no longer public, and malformed shared metadata return `404 Run not found`; terminal `COMPLETED` or `FAILED` runs return `409 Conflict`. The response metadata is narrower than raw run metadata and must not expose unrelated metadata, secrets, credentials, prompts, hidden reasoning, or raw tool payloads.
+
+These endpoints back the right-side RunInspectorPanel and related supporting surfaces. They must not be documented or consumed as center RunMainPanel diagnostic tabs; RunMainPanel remains conversation-only.
 
 ### Memory ledger
 
@@ -1028,3 +1139,34 @@ Root cause for the shared-runtime Postman failure was that the generic run verif
 The fix is a shared-aware verifier that falls back from owner/private real-flow access to current-user shared virtual namespace verification. That fallback reads persisted run metadata `source_flow_id` / `sourceFlowId`, verifies the source flow is public for the current user, derives the expected namespace with `compute_virtual_flow_id(current_user.id, source_flow_id)`, and compares it to `WorkspaceRun.flow_id` without trusting any client-supplied `virtual_flow_id`.
 
 The expected Postman runtime validation sequence now returns `200 OK` for runtime detail, TopBar, messages, events, ops, trace, guardrails, and evidence endpoints reached with the returned run id, and returns `409 Conflict` on duplicate cancel after the first persisted soft-cancel transition succeeds.
+
+### Export UI contract and redaction verification
+
+The Agent Workspace RunHeader export action uses `GET /api/v1/workspace/runs/{run_id}/export?format=json` and `GET /api/v1/workspace/runs/{run_id}/export?format=markdown` for persisted runs only. Local session shells must not call the export API.
+
+The backend returns a frontend-safe export payload or Markdown attachment after run access verification. Unsupported formats return `422`. The frontend downloads the returned blob and may display only a safe QA summary for browser-test verification. That summary must not expose secret/password/token/API-key/credential values, private prompts, hidden reasoning, or raw tool input/output; redaction must be verified by assertions against the downloaded blob/API response and by ensuring the in-app preview/status never renders restricted content.
+
+## Final regression pass — 2026-06-10
+
+This pass did not add backend API behavior. It revalidated that the documented Agent Workspace UI contract still maps to the existing backend endpoints and records the environment-limited backend test status.
+
+### Validated backend contract
+
+- Shared first-prompt promotion uses `POST /api/v1/workspace/shared/flows/{source_flow_id}/runs` to create a run shell from `sourceFlowId`, `sessionId`, and `title` only. The initial prompt, files, selected evidence scope, and selected agent are intentionally sent later through `POST /api/v1/workspace/runs/{run_id}/messages/stream`.
+- Run detail, messages, trace summary/detail/events, guardrails, evidence, memory, ops, export, attachment, cancel, approval, and Scope Lock patch endpoints remain run-scoped and require an accessible persisted run id.
+- Run export supports `format=json` and `format=markdown`; optional trace/evidence/memory/ops sections are permission checked and export events are recorded with redacted payload metadata.
+- Attachment upload persists a sanitized basename and safe storage metadata; API responses should expose safe filename, MIME type, byte size, storage URI/metadata, and selected evidence scope id without leaking client paths.
+- Evidence scope selection uses API-provided scope ids. Prompt and attachment payloads include only a selected, enabled, UUID-backed evidence scope id.
+- Memory and export redaction remains backend-owned; clients must display redacted values as returned and must not reconstruct hidden raw values.
+- Unauthorized scoped memory/export operations can still return controlled 403 responses, but the current UI contract avoids unhandled 403s by disabling local-shell/no-run actions and handling persisted-run mutation errors.
+
+### Backend command results
+
+- `cd src/backend/base && pytest langflow/tests/services/workspace -q` ❌ failed in the ambient Python 3.14 environment before running tests: `ModuleNotFoundError: No module named 'langflow'` and `ModuleNotFoundError: No module named 'fastapi'`.
+- `cd src/backend/base && uv run pytest langflow/tests/services/workspace -q` ⚠️ could not complete because `uv` attempted to fetch missing dev dependency `types-markdown==3.10.2.20260518` from PyPI and the environment returned a tunnel/connect failure.
+- `cd src/backend/base && pytest langflow/tests/api/v1/test_workspace.py -q` ❌ failed in the ambient Python 3.14 environment before running tests: `ModuleNotFoundError: No module named 'langflow'`.
+- `cd src/backend/base && uv run pytest langflow/tests/api/v1/test_workspace.py -q` ⚠️ could not complete because `uv` attempted to fetch missing dev dependency `devtools==0.12.2` from PyPI and the environment returned a tunnel/connect failure.
+
+### Release note
+
+Frontend targeted tests and build pass, but backend regression tests could not execute in this container because dependencies are not installed and `uv` dependency fetches are blocked. Release status is therefore **Conditionally ready** only after the two backend pytest commands pass in a fully provisioned environment.

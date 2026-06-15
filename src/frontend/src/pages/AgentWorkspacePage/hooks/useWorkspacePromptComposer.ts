@@ -16,6 +16,7 @@ import type {
 
 type UseWorkspacePromptComposerDefaults = {
   evidenceScopeId: string;
+  evidenceScopeLabel: string;
   agentName: string;
 };
 
@@ -65,6 +66,8 @@ export const useWorkspacePromptComposer = ({
   );
   const [selectedEvidenceScopeId, setSelectedEvidenceScopeId] =
     useSyncedComposerValue(defaults.evidenceScopeId);
+  const [selectedEvidenceScopeLabel, setSelectedEvidenceScopeLabel] =
+    useSyncedComposerValue(defaults.evidenceScopeLabel);
   const [selectedAgentName, setSelectedAgentName] = useSyncedComposerValue(
     defaults.agentName,
   );
@@ -139,6 +142,7 @@ export const useWorkspacePromptComposer = ({
       prompt,
       selectedAgentName,
       selectedEvidenceScopeId,
+      selectedEvidenceScopeLabel,
       shouldBlockSubmit,
       trimmedPrompt,
     ],
@@ -152,6 +156,8 @@ export const useWorkspacePromptComposer = ({
       setPendingFiles,
       selectedEvidenceScopeId,
       setSelectedEvidenceScopeId,
+      selectedEvidenceScopeLabel,
+      setSelectedEvidenceScopeLabel,
       selectedAgentName,
       setSelectedAgentName,
       isSubmittingPrompt,
@@ -169,6 +175,7 @@ export const useWorkspacePromptComposer = ({
       prompt,
       selectedAgentName,
       selectedEvidenceScopeId,
+      selectedEvidenceScopeLabel,
       submitPrompt,
     ],
   );

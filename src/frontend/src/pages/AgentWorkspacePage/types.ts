@@ -132,12 +132,21 @@ export type TraceLane = {
   label: string;
 };
 
+export type TraceRetryGroup = {
+  id: string;
+  label: string;
+  reason?: string;
+  count: number;
+  eventCount?: number;
+};
+
 export type TraceState = {
   activeTab: TraceTab;
   tabs: TraceTab[];
   axisLabels: string[];
   lanes: TraceLane[];
   segments: TraceSegment[];
+  retryGroups?: TraceRetryGroup[];
 };
 
 export type GuardrailCheck = {
@@ -158,10 +167,11 @@ export type GuardrailEvent = {
 export type EvidenceSource = {
   id: string;
   name: string;
-  type: "table" | "query" | "document" | "api";
+  type: "table" | "query" | "document" | "api" | "unknown";
   freshness: string;
   confidence: number;
   freshnessScore: number;
+  metadata?: Record<string, unknown>;
 };
 
 export type TraceEvent = {
@@ -170,6 +180,7 @@ export type TraceEvent = {
   laneId: string;
   level: "info" | "warning" | "error";
   message: string;
+  payload?: Record<string, unknown>;
 };
 
 export type MemoryLedgerItem = {
@@ -184,6 +195,28 @@ export type MemoryLedgerItem = {
   expiresAt?: string | null;
   rollbackAllowed?: boolean;
   traceEventId?: string | null;
+  metadata?: Record<string, unknown>;
+};
+
+export type NormalizedMemoryLedgerRow = Omit<
+  MemoryLedgerItem,
+  "scope" | "value"
+> & {
+  scope: MemoryLedgerItem["scope"] | "unknown";
+  operation?: string;
+  createdAt?: string;
+  displayKey: string;
+  displayValue: string;
+  displayText: string;
+  canRollback: boolean;
+};
+
+export type NormalizedMemorySafetySummaryItem = KeyValueItem;
+
+// Normalized shape rendered by the Agent Workspace memory inspector section.
+export type NormalizedMemory = {
+  items: NormalizedMemoryLedgerRow[];
+  safetySummary: NormalizedMemorySafetySummaryItem[];
 };
 
 export type OpsEvalMetric = {
@@ -200,22 +233,6 @@ export type LatencySample = {
   p95Ms: number;
 };
 
-export type GuardrailFeedItem = {
-  id: string;
-  timestamp: string;
-  message: string;
-};
-export type EvidenceSummaryMetric = {
-  id: string;
-  label: string;
-  value: string;
-};
-export type FreshnessMetric = {
-  id: string;
-  label: string;
-  valueLabel: string;
-  valueHours: number;
-};
 export type TraceTimelineItem = {
   id: string;
   tone: "green" | "blue" | "amber";
@@ -229,6 +246,12 @@ export type KeyValueItem = {
   value: string;
   tone?: "default" | "success" | "warning";
 };
+
+export type NormalizedTraceTimelineItem = TraceTimelineItem;
+
+export type NormalizedTraceHandoffRow = KeyValueItem;
+
+export type NormalizedTraceRawEvent = TraceEvent;
 export type OpsSignal = {
   id: string;
   label: string;
@@ -296,4 +319,133 @@ export type AgentWorkspaceRun = {
   memoryLedger: MemoryLedgerItem[];
   opsEvalMetrics: OpsEvalMetric[];
   latencySamples: LatencySample[];
+};
+
+// AgentWorkspacePage owns query state; inspector sections only render normalized props.
+export type InspectorQuerySection<T> = {
+  data?: T;
+  isLoading: boolean;
+  isFetching?: boolean;
+  error?: Error | string | null;
+  onRetry?: () => void;
+};
+
+export type InspectorSessionState = "none" | "local-shell" | "persisted-run";
+
+// Normalized shape rendered by the Agent Workspace guardrails inspector section.
+export type NormalizedGuardrails = {
+  summary: GuardrailsState;
+  checks: GuardrailCheck[];
+  events: GuardrailEvent[];
+};
+
+export type NormalizedEvidenceSummaryCard = {
+  id: string;
+  label: string;
+  value: string;
+  tone?: "default" | "success" | "warning";
+};
+
+export type NormalizedEvidenceSourceRow = {
+  id: string;
+  name: string;
+  nameRedacted?: boolean;
+  sourceType?: "table" | "query" | "document" | "api" | "unknown";
+  typeLabel: string;
+  freshnessLabel: string;
+  freshnessStatus?: string;
+  confidenceLabel: string;
+  detail: string;
+  confidence?: number;
+  freshnessScore?: number;
+  metadata?: Record<string, unknown>;
+};
+
+export type NormalizedEvidenceFreshnessItem = {
+  id: string;
+  label: string;
+  valueLabel: string;
+  valueHours?: number;
+  freshnessScore?: number;
+  freshnessStatus?: string;
+  displayMode?: "bar" | "text";
+};
+
+// Normalized shape rendered by the Agent Workspace evidence inspector section.
+export type NormalizedEvidence = {
+  summaryCards: NormalizedEvidenceSummaryCard[];
+  sourceRows: NormalizedEvidenceSourceRow[];
+  confidenceLabel: string;
+  confidence?: number;
+  freshnessLabel: string;
+  freshnessStatus?: string;
+  freshnessItems: NormalizedEvidenceFreshnessItem[];
+};
+
+// Normalized shape rendered by the Agent Workspace trace inspector summary endpoint.
+export type NormalizedTraceSummary = {
+  timeline: NormalizedTraceTimelineItem[];
+  handoffRows?: NormalizedTraceHandoffRow[];
+  replayAvailable?: boolean;
+};
+
+// Normalized shape rendered by the Agent Workspace trace inspector detail endpoint.
+export type NormalizedTraceDetail = {
+  rawEvents: NormalizedTraceRawEvent[];
+  warningEvents?: NormalizedTraceRawEvent[];
+  retryGroups?: TraceRetryGroup[];
+  lanes?: TraceLane[];
+  segments?: TraceSegment[];
+};
+
+export type InspectorTraceSectionData = {
+  summary?: NormalizedTraceSummary;
+  detail?: NormalizedTraceDetail;
+  trace?: AgentWorkspaceRun["trace"];
+  traceEvents?: AgentWorkspaceRun["traceEvents"];
+  retryGroups?: TraceRetryGroup[];
+  latencySamples?: AgentWorkspaceRun["latencySamples"];
+  metrics?: AgentWorkspaceRun["metrics"];
+};
+
+export type InspectorMemorySectionData = NormalizedMemory;
+
+export type NormalizedOps = {
+  evalMetrics: Array<{
+    id: string;
+    name: string;
+    score: number;
+    threshold: number;
+    status: "pass" | "warning" | "failed";
+  }>;
+  signals: Array<{
+    id: string;
+    label: string;
+    value: string;
+    tone: "default" | "success" | "warning";
+  }>;
+  latencySamples: Array<{ timestamp: string; p50Ms: number; p95Ms: number }>;
+  regressionWatch: {
+    openCount: number;
+    label: string;
+    trendPoints: number[];
+  } | null;
+  summary: {
+    retryCount: number;
+    spikeCount: number;
+    eventCount: number;
+    budgetUsedLabel: string;
+  };
+  computedAt: string | null;
+};
+
+export type InspectorSectionMap = {
+  overview: InspectorQuerySection<AgentWorkspaceRun>;
+  guardrails: InspectorQuerySection<NormalizedGuardrails>;
+  evidence: InspectorQuerySection<NormalizedEvidence>;
+  trace: InspectorQuerySection<InspectorTraceSectionData>;
+  traceSummary?: InspectorQuerySection<NormalizedTraceSummary>;
+  traceDetail?: InspectorQuerySection<NormalizedTraceDetail>;
+  memory: InspectorQuerySection<NormalizedMemory>;
+  ops: InspectorQuerySection<NormalizedOps>;
 };

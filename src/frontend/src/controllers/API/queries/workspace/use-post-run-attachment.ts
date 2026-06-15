@@ -50,7 +50,9 @@ export const usePostWorkspaceRunAttachment: useMutationFunctionType<
       `${getURL("WORKSPACE")}/runs/${runId}/attachments`,
       formData,
     );
-    return response.data;
+    const { id, filename, mimeType, sizeBytes, createdAt } = response.data;
+
+    return { id, filename, mimeType, sizeBytes, createdAt };
   };
 
   const mutation: UseMutationResult<

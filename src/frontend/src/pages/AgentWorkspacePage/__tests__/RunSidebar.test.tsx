@@ -1,8 +1,8 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import React from "react";
 import {
-  MOCK_AGENT_WORKSPACE_RUN,
-  MOCK_RUN_GROUPS,
+  TEST_AGENT_WORKSPACE_RUN,
+  TEST_RUN_GROUPS,
 } from "../__fixtures__/agentWorkspaceRunFixtures";
 import { RunSidebar } from "../components/RunSidebar";
 import { workspaceLightTheme } from "../theme";
@@ -70,7 +70,7 @@ jest.mock("@/customization/components/custom-AccountMenu", () => {
 describe("RunSidebar", () => {
   it("renders full-row logo size and full-width new run button", () => {
     render(
-      <RunSidebar run={MOCK_AGENT_WORKSPACE_RUN} theme={workspaceLightTheme} />,
+      <RunSidebar run={TEST_AGENT_WORKSPACE_RUN} theme={workspaceLightTheme} />,
     );
     expect(screen.getByTestId("sidebar-logo")).toHaveClass("h-11", "w-full");
     expect(screen.getByRole("button", { name: "Create new run" })).toHaveClass(
@@ -82,7 +82,7 @@ describe("RunSidebar", () => {
 
   it("renders no production fallback mock rows when groups are omitted", () => {
     render(
-      <RunSidebar run={MOCK_AGENT_WORKSPACE_RUN} theme={workspaceLightTheme} />,
+      <RunSidebar run={TEST_AGENT_WORKSPACE_RUN} theme={workspaceLightTheme} />,
     );
 
     expect(screen.getByText("No runs yet")).toBeInTheDocument();
@@ -94,7 +94,7 @@ describe("RunSidebar", () => {
 
   it("uses the shared account menu instead of hard-coded identity text", () => {
     render(
-      <RunSidebar run={MOCK_AGENT_WORKSPACE_RUN} theme={workspaceLightTheme} />,
+      <RunSidebar run={TEST_AGENT_WORKSPACE_RUN} theme={workspaceLightTheme} />,
     );
 
     expect(screen.queryByText("Priya Menon")).not.toBeInTheDocument();
@@ -113,7 +113,7 @@ describe("RunSidebar", () => {
     try {
       render(
         <RunSidebar
-          run={MOCK_AGENT_WORKSPACE_RUN}
+          run={TEST_AGENT_WORKSPACE_RUN}
           theme={workspaceLightTheme}
         />,
       );
@@ -131,7 +131,7 @@ describe("RunSidebar", () => {
     try {
       render(
         <RunSidebar
-          run={MOCK_AGENT_WORKSPACE_RUN}
+          run={TEST_AGENT_WORKSPACE_RUN}
           theme={workspaceLightTheme}
         />,
       );
@@ -148,7 +148,7 @@ describe("RunSidebar", () => {
 
     render(
       <RunSidebar
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         theme={workspaceLightTheme}
         searchInputRef={searchInputRef}
       />,
@@ -165,7 +165,7 @@ describe("RunSidebar", () => {
     try {
       render(
         <RunSidebar
-          run={MOCK_AGENT_WORKSPACE_RUN}
+          run={TEST_AGENT_WORKSPACE_RUN}
           theme={workspaceLightTheme}
         />,
       );
@@ -183,9 +183,9 @@ describe("RunSidebar", () => {
   it("search input and filter behavior remain functional", () => {
     render(
       <RunSidebar
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         theme={workspaceLightTheme}
-        runGroups={MOCK_RUN_GROUPS}
+        runGroups={TEST_RUN_GROUPS}
       />,
     );
     fireEvent.click(screen.getByRole("tab", { name: "Failed" }));
@@ -200,7 +200,7 @@ describe("RunSidebar", () => {
   it("filters local-only session groups by search and status without parent handlers", () => {
     render(
       <RunSidebar
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         theme={workspaceLightTheme}
         sessionGroups={[
           {
@@ -211,6 +211,7 @@ describe("RunSidebar", () => {
                 title: "Revenue analysis",
                 agentName: "revenue_agent",
                 status: "RUNNING",
+                runId: "run-running-session",
                 timeLabel: "now",
               },
               {
@@ -218,6 +219,7 @@ describe("RunSidebar", () => {
                 title: "Invoice review",
                 agentName: "invoice_agent",
                 status: "PENDING",
+                runId: "run-pending-session",
                 timeLabel: "1m",
               },
               {
@@ -225,6 +227,7 @@ describe("RunSidebar", () => {
                 title: "Compliance approval",
                 agentName: "compliance_agent",
                 status: "BLOCKED",
+                runId: "run-blocked-session",
                 timeLabel: "2m",
               },
               {
@@ -232,6 +235,7 @@ describe("RunSidebar", () => {
                 title: "Customer escalation",
                 agentName: "support_agent",
                 status: "FAILED",
+                runId: "run-failed-session",
                 timeLabel: "3m",
               },
             ],
@@ -274,12 +278,333 @@ describe("RunSidebar", () => {
     expect(screen.queryByText("Customer escalation")).not.toBeInTheDocument();
   });
 
+  it("shows a clear empty filter state without falling back to unfiltered sessions", () => {
+    render(
+      <RunSidebar
+        run={TEST_AGENT_WORKSPACE_RUN}
+        theme={workspaceLightTheme}
+        sessionGroups={[
+          {
+            label: "TODAY",
+            sessions: [
+              {
+                id: "running-session",
+                title: "Revenue analysis",
+                agentName: "revenue_agent",
+                status: "RUNNING",
+                runId: "run-running-session",
+                timeLabel: "now",
+              },
+            ],
+          },
+        ]}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("tab", { name: "Failed" }));
+
+    expect(
+      screen.getByText("No sessions match the current search or filter."),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Revenue analysis")).not.toBeInTheDocument();
+    expect(
+      screen.queryByTestId("workspace-session-item"),
+    ).not.toBeInTheDocument();
+  });
+
+  it("shows a clear empty filter state without falling back to unfiltered runs", () => {
+    render(
+      <RunSidebar
+        run={TEST_AGENT_WORKSPACE_RUN}
+        theme={workspaceLightTheme}
+        runGroups={TEST_RUN_GROUPS}
+      />,
+    );
+
+    fireEvent.change(
+      screen.getByRole("textbox", { name: "Search runs, agents" }),
+      { target: { value: "missing" } },
+    );
+
+    expect(
+      screen.getByText("No runs match the current search or filter."),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Q3 revenue analysis")).not.toBeInTheDocument();
+    expect(
+      screen.queryByText("Customer escalation #4821"),
+    ).not.toBeInTheDocument();
+  });
+
+  it("does not show Default Session for externally filtered no-match search results", () => {
+    render(
+      <RunSidebar
+        run={TEST_AGENT_WORKSPACE_RUN}
+        theme={workspaceLightTheme}
+        sessionGroups={[]}
+        forceNoMatchingSessions
+        useExternalSessionFiltering
+      />,
+    );
+
+    expect(
+      screen.getByText("No sessions match the current search or filter."),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Default Session")).not.toBeInTheDocument();
+    expect(
+      screen.queryByTestId("workspace-session-item"),
+    ).not.toBeInTheDocument();
+  });
+
+  it("shows only FAILED sessions when the Failed filter is active", () => {
+    render(
+      <RunSidebar
+        run={TEST_AGENT_WORKSPACE_RUN}
+        theme={workspaceLightTheme}
+        sessionGroups={[
+          {
+            label: "TODAY",
+            sessions: [
+              {
+                id: "failed-session",
+                title: "Failed session",
+                agentName: "support_agent",
+                status: "FAILED",
+                runId: "run-failed-session",
+                timeLabel: "3m",
+              },
+              {
+                id: "running-session",
+                title: "Running session",
+                agentName: "revenue_agent",
+                status: "RUNNING",
+                runId: "run-running-session",
+                timeLabel: "now",
+              },
+              {
+                id: "pending-session",
+                title: "Pending session",
+                agentName: "invoice_agent",
+                status: "PENDING",
+                runId: "run-pending-session",
+                timeLabel: "1m",
+              },
+            ],
+          },
+        ]}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("tab", { name: "Failed" }));
+
+    expect(screen.getByText("Failed session")).toBeInTheDocument();
+    expect(screen.queryByText("Running session")).not.toBeInTheDocument();
+    expect(screen.queryByText("Pending session")).not.toBeInTheDocument();
+  });
+
+  it("shows only PENDING and BLOCKED sessions when the Pending filter is active", () => {
+    render(
+      <RunSidebar
+        run={TEST_AGENT_WORKSPACE_RUN}
+        theme={workspaceLightTheme}
+        sessionGroups={[
+          {
+            label: "TODAY",
+            sessions: [
+              {
+                id: "pending-session",
+                title: "Pending session",
+                agentName: "invoice_agent",
+                status: "PENDING",
+                runId: "run-pending-session",
+                timeLabel: "1m",
+              },
+              {
+                id: "blocked-session",
+                title: "Blocked session",
+                agentName: "compliance_agent",
+                status: "BLOCKED",
+                runId: "run-blocked-session",
+                timeLabel: "2m",
+              },
+              {
+                id: "running-session",
+                title: "Running session",
+                agentName: "revenue_agent",
+                status: "RUNNING",
+                runId: "run-running-session",
+                timeLabel: "now",
+              },
+              {
+                id: "failed-session",
+                title: "Failed session",
+                agentName: "support_agent",
+                status: "FAILED",
+                runId: "run-failed-session",
+                timeLabel: "3m",
+              },
+            ],
+          },
+        ]}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("tab", { name: "Pending" }));
+
+    expect(screen.getByText("Pending session")).toBeInTheDocument();
+    expect(screen.getByText("Blocked session")).toBeInTheDocument();
+    expect(screen.queryByText("Running session")).not.toBeInTheDocument();
+    expect(screen.queryByText("Failed session")).not.toBeInTheDocument();
+  });
+
+  it("hides Default Session from Pending until it has a persisted pending run", () => {
+    render(
+      <RunSidebar
+        run={TEST_AGENT_WORKSPACE_RUN}
+        theme={workspaceLightTheme}
+        sessionGroups={[
+          {
+            label: "TODAY",
+            sessions: [
+              {
+                id: "default-session",
+                title: "Default Session",
+                agentName: "Revenue agent",
+                status: "PENDING",
+                timeLabel: "now",
+                isDefault: true,
+                isLocalShell: true,
+              },
+              {
+                id: "persisted-pending-session",
+                title: "Persisted pending session",
+                agentName: "invoice_agent",
+                status: "PENDING",
+                runId: "run-persisted-pending-session",
+                timeLabel: "1m",
+              },
+            ],
+          },
+        ]}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("tab", { name: "Pending" }));
+
+    const sessionItems = screen.getAllByTestId("workspace-session-item");
+    expect(sessionItems).toHaveLength(1);
+    expect(sessionItems[0]).toHaveTextContent("Persisted pending session");
+    expect(screen.queryByText("Default Session")).not.toBeInTheDocument();
+  });
+
+  it("applies session search and status filters as an intersection", () => {
+    render(
+      <RunSidebar
+        run={TEST_AGENT_WORKSPACE_RUN}
+        theme={workspaceLightTheme}
+        sessionGroups={[
+          {
+            label: "TODAY",
+            sessions: [
+              {
+                id: "pending-invoice-session",
+                title: "Invoice approval",
+                agentName: "invoice_agent",
+                status: "PENDING",
+                runId: "run-pending-invoice-session",
+                timeLabel: "1m",
+              },
+              {
+                id: "pending-revenue-session",
+                title: "Revenue approval",
+                agentName: "revenue_agent",
+                status: "PENDING",
+                runId: "run-pending-revenue-session",
+                timeLabel: "2m",
+              },
+              {
+                id: "failed-invoice-session",
+                title: "Invoice failure",
+                agentName: "invoice_agent",
+                status: "FAILED",
+                runId: "run-failed-invoice-session",
+                timeLabel: "3m",
+              },
+            ],
+          },
+        ]}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("tab", { name: "Pending" }));
+    fireEvent.change(
+      screen.getByRole("textbox", { name: "Search runs, agents" }),
+      { target: { value: "invoice" } },
+    );
+
+    const sessionItems = screen.getAllByTestId("workspace-session-item");
+    expect(sessionItems).toHaveLength(1);
+    expect(sessionItems[0]).toHaveTextContent("Invoice approval");
+    expect(screen.queryByText("Revenue approval")).not.toBeInTheDocument();
+    expect(screen.queryByText("Invoice failure")).not.toBeInTheDocument();
+  });
+
+  it("restores Default Session first when the All filter is active", () => {
+    render(
+      <RunSidebar
+        run={TEST_AGENT_WORKSPACE_RUN}
+        theme={workspaceLightTheme}
+        sessionGroups={[
+          {
+            label: "TODAY",
+            sessions: [
+              {
+                id: "running-session",
+                title: "Running session",
+                agentName: "revenue_agent",
+                status: "RUNNING",
+                runId: "run-running-session",
+                timeLabel: "now",
+              },
+              {
+                id: "default-session",
+                title: "Default Session",
+                agentName: "Revenue agent",
+                status: "PENDING",
+                timeLabel: "now",
+                isDefault: true,
+              },
+              {
+                id: "failed-session",
+                title: "Failed session",
+                agentName: "support_agent",
+                status: "FAILED",
+                runId: "run-failed-session",
+                timeLabel: "3m",
+              },
+            ],
+          },
+        ]}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("tab", { name: "Failed" }));
+    expect(screen.getByText("Failed session")).toBeInTheDocument();
+    expect(screen.queryByText("Default Session")).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("tab", { name: "All" }));
+
+    const sessionItems = screen.getAllByTestId("workspace-session-item");
+    expect(sessionItems[0]).toHaveTextContent("Default Session");
+    expect(sessionItems[1]).toHaveTextContent("Running session");
+    expect(sessionItems[2]).toHaveTextContent("Failed session");
+  });
+
   it("shows Load more for paginated session groups and calls the load callback", () => {
     const onLoadMoreSessions = jest.fn();
 
     render(
       <RunSidebar
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         theme={workspaceLightTheme}
         sessionGroups={[
           {
@@ -311,7 +636,7 @@ describe("RunSidebar", () => {
   it("disables Load more while additional sessions are loading", () => {
     render(
       <RunSidebar
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         theme={workspaceLightTheme}
         sessionGroups={[
           {
@@ -345,7 +670,7 @@ describe("RunSidebar", () => {
 
     render(
       <RunSidebar
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         theme={workspaceLightTheme}
         sessionGroups={[
           {
@@ -384,7 +709,7 @@ describe("RunSidebar", () => {
 
     render(
       <RunSidebar
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         theme={workspaceLightTheme}
         sessionGroups={[
           {
@@ -419,7 +744,7 @@ describe("RunSidebar", () => {
 
       return (
         <RunSidebar
-          run={MOCK_AGENT_WORKSPACE_RUN}
+          run={TEST_AGENT_WORKSPACE_RUN}
           theme={workspaceLightTheme}
           sessionGroups={[
             {
@@ -457,10 +782,145 @@ describe("RunSidebar", () => {
     expect(await screen.findByText("Renamed local shell")).toBeInTheDocument();
   });
 
+  it("selects the full rename input value after entering rename mode", () => {
+    const originalRequestAnimationFrame = window.requestAnimationFrame;
+    const originalCancelAnimationFrame = window.cancelAnimationFrame;
+
+    window.requestAnimationFrame = (callback: FrameRequestCallback) => {
+      callback(0);
+      return 1;
+    };
+    window.cancelAnimationFrame = jest.fn();
+
+    try {
+      render(
+        <RunSidebar
+          run={TEST_AGENT_WORKSPACE_RUN}
+          theme={workspaceLightTheme}
+          sessionGroups={[
+            {
+              label: "TODAY",
+              sessions: [
+                {
+                  id: "local-session-1",
+                  title: "Local shell",
+                  agentName: "finance_agent",
+                  status: "PENDING",
+                  timeLabel: "now",
+                  isLocalShell: true,
+                },
+              ],
+            },
+          ]}
+          selectedSessionId="local-session-1"
+          onRenameSession={jest.fn()}
+        />,
+      );
+
+      fireEvent.click(
+        screen.getByRole("button", { name: "Rename session Local shell" }),
+      );
+
+      const input = screen.getByTestId(
+        "workspace-session-rename-input",
+      ) as HTMLInputElement;
+
+      expect(input).toHaveFocus();
+      expect(input.selectionStart).toBe(0);
+      expect(input.selectionEnd).toBe("Local shell".length);
+    } finally {
+      window.requestAnimationFrame = originalRequestAnimationFrame;
+      window.cancelAnimationFrame = originalCancelAnimationFrame;
+    }
+  });
+
+  it("autofocuses the rename input and saves keyboard edits with Enter", async () => {
+    const onRenameSession = jest.fn();
+
+    render(
+      <RunSidebar
+        run={TEST_AGENT_WORKSPACE_RUN}
+        theme={workspaceLightTheme}
+        sessionGroups={[
+          {
+            label: "TODAY",
+            sessions: [
+              {
+                id: "local-session-1",
+                title: "Local shell",
+                agentName: "finance_agent",
+                status: "PENDING",
+                timeLabel: "now",
+                isLocalShell: true,
+              },
+            ],
+          },
+        ]}
+        selectedSessionId="local-session-1"
+        onRenameSession={onRenameSession}
+      />,
+    );
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "Rename session Local shell" }),
+    );
+
+    const input = screen.getByTestId("workspace-session-rename-input");
+    expect(input).toHaveFocus();
+
+    fireEvent.input(input, { target: { value: "Typed title" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+
+    expect(onRenameSession).toHaveBeenCalledWith(
+      "local-session-1",
+      "Typed title",
+    );
+  });
+
+  it("cancels keyboard rename edits with Escape", () => {
+    const onRenameSession = jest.fn();
+
+    render(
+      <RunSidebar
+        run={TEST_AGENT_WORKSPACE_RUN}
+        theme={workspaceLightTheme}
+        sessionGroups={[
+          {
+            label: "TODAY",
+            sessions: [
+              {
+                id: "local-session-1",
+                title: "Local shell",
+                agentName: "finance_agent",
+                status: "PENDING",
+                timeLabel: "now",
+                isLocalShell: true,
+              },
+            ],
+          },
+        ]}
+        selectedSessionId="local-session-1"
+        onRenameSession={onRenameSession}
+      />,
+    );
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "Rename session Local shell" }),
+    );
+
+    const input = screen.getByTestId("workspace-session-rename-input");
+    fireEvent.input(input, { target: { value: "Discarded title" } });
+    fireEvent.keyDown(input, { key: "Escape" });
+
+    expect(onRenameSession).not.toHaveBeenCalled();
+    expect(screen.getByText("Local shell")).toBeInTheDocument();
+    expect(screen.queryByTestId("workspace-session-rename-input")).toBeNull();
+  });
+
   it("does not expose rename for the default session", () => {
     render(
       <RunSidebar
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         theme={workspaceLightTheme}
         sessionGroups={[
           {
@@ -497,7 +957,7 @@ describe("RunSidebar", () => {
 
     render(
       <RunSidebar
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         theme={workspaceLightTheme}
         sessionGroups={[
           {
@@ -542,7 +1002,7 @@ describe("RunSidebar", () => {
 
     render(
       <RunSidebar
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         theme={workspaceLightTheme}
         sessionGroups={[
           {
@@ -576,7 +1036,7 @@ describe("RunSidebar", () => {
 
     render(
       <RunSidebar
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         theme={workspaceLightTheme}
         sessionGroups={[
           {
@@ -616,7 +1076,7 @@ describe("RunSidebar", () => {
 
     render(
       <RunSidebar
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         theme={workspaceLightTheme}
         sessionGroups={[
           {
@@ -654,7 +1114,7 @@ describe("RunSidebar", () => {
   it("does not render load more when there are no additional sessions", () => {
     render(
       <RunSidebar
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         theme={workspaceLightTheme}
         sessionGroups={[
           {
@@ -682,7 +1142,7 @@ describe("RunSidebar", () => {
   it("shows compact loading state for workspace sessions", () => {
     render(
       <RunSidebar
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         theme={workspaceLightTheme}
         sessionGroups={[]}
         isLoadingSessions
@@ -697,7 +1157,7 @@ describe("RunSidebar", () => {
 
     render(
       <RunSidebar
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         theme={workspaceLightTheme}
         sessionGroups={[]}
         sessionsError="Request failed"
@@ -715,7 +1175,7 @@ describe("RunSidebar", () => {
   it("suppresses session error copy and prompts sign-in in local-only mode", () => {
     render(
       <RunSidebar
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         theme={workspaceLightTheme}
         sessionGroups={[]}
         sessionsError="Unable to load"
@@ -734,7 +1194,7 @@ describe("RunSidebar", () => {
   it("shows no matching sessions when search filters out all session rows", () => {
     render(
       <RunSidebar
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         theme={workspaceLightTheme}
         sessionGroups={[
           {
@@ -761,13 +1221,15 @@ describe("RunSidebar", () => {
       },
     );
 
-    expect(screen.getByText("No matching sessions")).toBeInTheDocument();
+    expect(
+      screen.getByText("No sessions match the current search or filter."),
+    ).toBeInTheDocument();
   });
 
-  it("keeps Default Session first when local failed filter excludes its pending status", () => {
+  it("hides Default Session when local failed filter excludes its pending status", () => {
     render(
       <RunSidebar
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         theme={workspaceLightTheme}
         sessionGroups={[
           {
@@ -783,10 +1245,20 @@ describe("RunSidebar", () => {
                 isDefault: true,
               },
               {
+                id: "running-workspace-session",
+                title: "Running workspace session",
+                agentName: "ops_agent",
+                status: "RUNNING",
+                runId: "run-running-workspace-session",
+                timeLabel: "now",
+                isLocalShell: false,
+              },
+              {
                 id: "failed-workspace-session",
                 title: "Failed workspace session",
                 agentName: "ops_agent",
                 status: "FAILED",
+                runId: "run-failed-workspace-session",
                 timeLabel: "1m ago",
                 isLocalShell: false,
               },
@@ -799,16 +1271,21 @@ describe("RunSidebar", () => {
     fireEvent.click(screen.getByRole("tab", { name: "Failed" }));
 
     const sessionItems = screen.getAllByTestId("workspace-session-item");
-    expect(sessionItems).toHaveLength(2);
-    expect(sessionItems[0]).toHaveTextContent("Default Session");
-    expect(sessionItems[1]).toHaveTextContent("Failed workspace session");
-    expect(screen.queryByText("No matching sessions")).not.toBeInTheDocument();
+    expect(sessionItems).toHaveLength(1);
+    expect(sessionItems[0]).toHaveTextContent("Failed workspace session");
+    expect(screen.queryByText("Default Session")).not.toBeInTheDocument();
+    expect(
+      screen.queryByText("Running workspace session"),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByText("No sessions match the current search or filter."),
+    ).not.toBeInTheDocument();
   });
 
   it("shows no matching sessions when search does not match the Default Session", () => {
     render(
       <RunSidebar
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         theme={workspaceLightTheme}
         sessionGroups={[
           {
@@ -836,7 +1313,9 @@ describe("RunSidebar", () => {
       },
     );
 
-    expect(screen.getByText("No matching sessions")).toBeInTheDocument();
+    expect(
+      screen.getByText("No sessions match the current search or filter."),
+    ).toBeInTheDocument();
     expect(
       screen.queryByTestId("workspace-session-item"),
     ).not.toBeInTheDocument();
@@ -845,7 +1324,7 @@ describe("RunSidebar", () => {
   it("keeps Default Session visible and adds an empty note when it is the only session", () => {
     render(
       <RunSidebar
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         theme={workspaceLightTheme}
         sessionGroups={[
           {
@@ -875,7 +1354,7 @@ describe("RunSidebar", () => {
   it("keeps the default session visible while loading shared sessions", () => {
     render(
       <RunSidebar
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         theme={workspaceLightTheme}
         sessionGroups={[
           {
@@ -907,7 +1386,7 @@ describe("RunSidebar", () => {
   it("keeps the default session visible when shared session loading fails", () => {
     render(
       <RunSidebar
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         theme={workspaceLightTheme}
         sessionGroups={[
           {

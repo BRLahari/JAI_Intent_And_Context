@@ -478,7 +478,6 @@
   }
 }
 
-
 .agent-workspace-hide-scrollbar {
   scrollbar-width: none;
   -ms-overflow-style: none;
@@ -488,4 +487,31 @@
   width: 0 !important;
   height: 0 !important;
   display: none !important;
+}
+
+.agent-workspace-sidebar-desktop {
+  display: flex;
+}
+
+.agent-workspace-sidebar-resize,
+.agent-workspace-inspector-resize {
+  display: block;
+}
+
+.agent-workspace-inspector-desktop {
+  display: block;
+}
+
+@media (max-width: 1023px) {
+  .agent-workspace-sidebar-desktop,
+  .agent-workspace-sidebar-resize {
+    display: none;
+  }
+}
+
+@media (max-width: 1279px) {
+  .agent-workspace-inspector-desktop,
+  .agent-workspace-inspector-resize {
+    display: none;
+  }
 }

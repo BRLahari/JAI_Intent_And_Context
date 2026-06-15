@@ -11,6 +11,7 @@ from langflow.services.workspace.schemas import (
     WorkspaceRunMessageRead,
     WorkspaceRunStatus,
     WorkspaceRunStreamEvent,
+    WorkspaceRunUpdate,
 )
 from pydantic import ValidationError
 
@@ -87,6 +88,42 @@ def test_workspace_run_display_info_syncs_legacy_notification_attention_alias():
 
     assert payload["notificationAttentionCount"] == 5
     assert payload["unreadNotificationsCount"] == 5
+
+
+def test_workspace_run_update_forbids_protected_fields():
+    assert WorkspaceRunUpdate.model_config["extra"] == "forbid"
+
+    for field_name in (
+        "status",
+        "flow_id",
+        "created_by",
+        "tenant_id",
+        "source_flow_id",
+        "virtual_flow_id",
+        "flowId",
+        "createdBy",
+        "tenantId",
+        "sourceFlowId",
+        "virtualFlowId",
+    ):
+        with pytest.raises(ValidationError):
+            WorkspaceRunUpdate.model_validate({field_name: "protected"})
+
+
+def test_workspace_run_update_accepts_only_safe_metadata_fields():
+    payload = WorkspaceRunUpdate.model_validate(
+        {"title": "Safe title", "scopeLocked": True, "pinned": False, "metadata": {"scopeLocked": False}}
+    )
+
+    assert payload.title == "Safe title"
+    assert payload.scope_locked is True
+    assert payload.pinned is False
+    assert payload.metadata is not None
+    assert payload.metadata.scope_locked is False
+
+    for field_name in ("status", "flowId", "createdBy", "tenantId", "sourceFlowId", "virtualFlowId"):
+        with pytest.raises(ValidationError):
+            WorkspaceRunUpdate.model_validate({"metadata": {field_name: "protected"}})
 
 
 def test_workspace_run_message_read_serializes_message_fields_with_aliases():

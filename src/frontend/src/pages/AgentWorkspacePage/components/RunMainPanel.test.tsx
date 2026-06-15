@@ -1,9 +1,8 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 
 import type { WorkspaceRunMessageRead } from "@/controllers/API/queries/workspace";
-import { MOCK_AGENT_WORKSPACE_RUN } from "../__fixtures__/agentWorkspaceRunFixtures";
+import { TEST_AGENT_WORKSPACE_RUN } from "../__fixtures__/agentWorkspaceRunFixtures";
 import { workspaceDarkTheme } from "../theme";
-import type { AgentWorkspaceRun, WorkspaceTab } from "../types";
 import { RunMainPanel } from "./RunMainPanel";
 
 jest.mock(
@@ -41,26 +40,6 @@ const createMessage = (
   ...overrides,
 });
 
-const emptyPanelRun = {
-  ...MOCK_AGENT_WORKSPACE_RUN,
-  guardrails: undefined,
-  guardrailChecks: [],
-  guardrailEvents: [],
-  evidence: undefined,
-  evidenceSources: [],
-  trace: {
-    activeTab: "timeline",
-    tabs: [],
-    axisLabels: [],
-    lanes: [],
-    segments: [],
-  },
-  traceEvents: [],
-  memoryLedger: [],
-  opsEvalMetrics: [],
-  latencySamples: [],
-} as unknown as AgentWorkspaceRun;
-
 describe("RunMainPanel", () => {
   it("renders the local/default session empty state and allows initial run creation prompts", () => {
     const onSubmitPrompt = jest.fn();
@@ -79,7 +58,11 @@ describe("RunMainPanel", () => {
     expect(
       screen.getByRole("heading", { name: "Default Session" }),
     ).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /attach/i })).toBeDisabled();
+    expect(screen.getByRole("button", { name: /attach/i })).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
+    expect(screen.getByTestId("workspace-attachment-input")).toBeDisabled();
 
     fireEvent.change(screen.getByLabelText("Continue run prompt"), {
       target: { value: "Create the first workspace run" },
@@ -117,7 +100,7 @@ describe("RunMainPanel", () => {
 
     render(
       <RunMainPanel
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         theme={workspaceDarkTheme}
         messages={[createMessage()]}
         onBranchRun={onBranchRun}
@@ -141,155 +124,113 @@ describe("RunMainPanel", () => {
     fireEvent.click(
       screen.getByRole("button", { name: "Export workspace run" }),
     );
+    fireEvent.click(screen.getByTestId("workspace-export-json"));
     fireEvent.click(screen.getByRole("button", { name: "Open run menu" }));
 
     expect(onBranchRun).toHaveBeenCalledTimes(1);
-    expect(onExportRun).toHaveBeenCalledTimes(1);
+    expect(onExportRun).toHaveBeenCalledWith("json");
     expect(onOpenRunMenu).toHaveBeenCalledTimes(1);
   });
 
-  it.each([
-    [
+  it("does not render center workspace tab controls for persisted runs", () => {
+    render(
+      <RunMainPanel
+        run={TEST_AGENT_WORKSPACE_RUN}
+        theme={workspaceDarkTheme}
+        messages={[createMessage()]}
+      />,
+    );
+
+    for (const tabLabel of [
+      "Overview",
       "Guardrails",
-      "guardrails",
-      "main-guardrails-panel",
-      "Prompt security center",
-    ],
-    ["Evidence", "evidence", "main-evidence-panel", "Provenance summary"],
-    ["Trace", "trace", "main-trace-panel", "Trace · stage timeline"],
-    ["Memory", "memory", "main-memory-panel", "Memory ledger"],
-    ["Ops", "ops", "main-ops-panel", "Metrics"],
-  ] as const)(
-    "switches to the %s tab through user-visible tab controls",
-    (label, tab, panelTestId, expectedText) => {
-      const onTabChange = jest.fn();
-      const { rerender } = render(
+      "Evidence",
+      "Trace",
+      "Memory",
+      "Ops",
+    ]) {
+      expect(
+        screen.queryByRole("tab", { name: tabLabel }),
+      ).not.toBeInTheDocument();
+    }
+  });
+
+  it.each(["evidence", "trace"] as const)(
+    "keeps ConversationThread rendered when activeTab is %s",
+    (activeTab) => {
+      render(
         <RunMainPanel
-          run={MOCK_AGENT_WORKSPACE_RUN}
+          run={TEST_AGENT_WORKSPACE_RUN}
           theme={workspaceDarkTheme}
-          activeTab="overview"
           messages={[createMessage()]}
-          onTabChange={onTabChange}
         />,
       );
 
-      fireEvent.click(screen.getByRole("tab", { name: label }));
-
-      expect(onTabChange).toHaveBeenCalledWith(tab);
-
-      rerender(
-        <RunMainPanel
-          run={MOCK_AGENT_WORKSPACE_RUN}
-          theme={workspaceDarkTheme}
-          activeTab={tab as WorkspaceTab}
-          messages={[createMessage()]}
-          onTabChange={onTabChange}
-        />,
-      );
-
-      expect(screen.getByTestId(panelTestId)).toBeInTheDocument();
-      expect(screen.getByText(expectedText)).toBeInTheDocument();
-      expect(screen.getByRole("tab", { name: label })).toHaveAttribute(
-        "aria-selected",
-        "true",
-      );
+      expect(
+        screen.getByText("Conversation message from the API"),
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByTestId(`main-${activeTab}-panel`),
+      ).not.toBeInTheDocument();
+      expect(screen.getByTestId("trace-console-bar")).toBeInTheDocument();
     },
   );
 
-  it.each([
-    [
-      "guardrails",
-      "main-guardrails-panel",
-      "Loading guardrail checks...",
-      "Guardrail API failed",
-      "Guardrail summaries, checks, and events will appear here when available.",
-    ],
-    [
-      "evidence",
-      "main-evidence-panel",
-      "Loading evidence sources...",
-      "Evidence API failed",
-      "Evidence summaries, sources, confidence, and freshness will appear here when available.",
-    ],
-    [
-      "trace",
-      "main-trace-panel",
-      "Loading run trace...",
-      "Trace API failed",
-      "Trace summaries, timelines, lanes, segments, raw events, and retry groups will appear here when available.",
-    ],
-    [
-      "memory",
-      "main-memory-panel",
-      "Loading memory ledger...",
-      "Memory API failed",
-      "Memory ledger rows will appear here when this run records retained context.",
-    ],
-    [
-      "ops",
-      "main-ops-panel",
-      "Loading operational signals...",
-      "Ops API failed",
-      "Metrics, eval metrics, signals, latency samples, and regression watch data will appear here when available.",
-    ],
-  ] as const)(
-    "renders loading, error, retry, and empty states for the %s panel",
-    (tab, panelTestId, loadingText, errorText, emptyText) => {
-      const retry = jest.fn();
-      const loadingProp = `isLoading${tab[0].toUpperCase()}${tab.slice(1)}`;
-      const errorProp = `${tab}Error`;
-      const retryProp = `onRetry${tab[0].toUpperCase()}${tab.slice(1)}`;
+  it("keeps bottom raw events state independent from removed main trace retry state", () => {
+    const onRetryBottomRawEvents = jest.fn();
 
-      const { rerender } = render(
-        <RunMainPanel
-          run={emptyPanelRun}
-          theme={workspaceDarkTheme}
-          activeTab={tab as WorkspaceTab}
-          {...{ [loadingProp]: true }}
-        />,
-      );
+    const { rerender } = render(
+      <RunMainPanel
+        run={TEST_AGENT_WORKSPACE_RUN}
+        theme={workspaceDarkTheme}
+        traceConsoleTab="raw"
+      />,
+    );
 
-      expect(screen.getByTestId(`${panelTestId}-loading`)).toBeInTheDocument();
-      expect(screen.getByText(loadingText)).toBeInTheDocument();
+    expect(screen.queryByText("Main trace API failed")).not.toBeInTheDocument();
+    expect(screen.getByText("Execution plan finalized")).toBeInTheDocument();
 
-      rerender(
-        <RunMainPanel
-          run={emptyPanelRun}
-          theme={workspaceDarkTheme}
-          activeTab={tab as WorkspaceTab}
-          {...{ [errorProp]: new Error(errorText), [retryProp]: retry }}
-        />,
-      );
+    rerender(
+      <RunMainPanel
+        run={TEST_AGENT_WORKSPACE_RUN}
+        theme={workspaceDarkTheme}
+        traceConsoleTab="raw"
+        bottomRawEventsError={new Error("Bottom raw events API failed")}
+        onRetryBottomRawEvents={onRetryBottomRawEvents}
+      />,
+    );
 
-      expect(screen.getByTestId(`${panelTestId}-error`)).toBeInTheDocument();
-      expect(screen.getByText(errorText)).toBeInTheDocument();
-      fireEvent.click(screen.getByRole("button", { name: "Retry" }));
-      expect(retry).toHaveBeenCalledTimes(1);
+    expect(
+      screen.getByText("Bottom raw events API failed"),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Main trace API failed")).not.toBeInTheDocument();
 
-      if (["guardrails", "evidence", "memory"].includes(tab)) {
-        rerender(
-          <RunMainPanel
-            run={emptyPanelRun}
-            theme={workspaceDarkTheme}
-            activeTab={tab as WorkspaceTab}
-          />,
-        );
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(onRetryBottomRawEvents).toHaveBeenCalledTimes(1);
+  });
 
-        expect(screen.getByTestId(`${panelTestId}-empty`)).toBeInTheDocument();
-        expect(screen.getByText(emptyText)).toBeInTheDocument();
-      }
-    },
-  );
+  it("forwards bottom raw events loading state to the raw trace console tab", () => {
+    render(
+      <RunMainPanel
+        run={{ ...TEST_AGENT_WORKSPACE_RUN, traceEvents: [] }}
+        theme={workspaceDarkTheme}
+        traceConsoleTab="raw"
+        bottomRawEventsLoading
+      />,
+    );
+
+    expect(screen.getByTestId("trace-raw-events-loading")).toBeInTheDocument();
+    expect(screen.getByText("Loading raw events...")).toBeInTheDocument();
+  });
 
   it("passes selected-run loading state to the composer send gate", () => {
     const onSubmitPrompt = jest.fn();
 
     render(
       <RunMainPanel
-        run={MOCK_AGENT_WORKSPACE_RUN}
-        runId={MOCK_AGENT_WORKSPACE_RUN.id}
+        run={TEST_AGENT_WORKSPACE_RUN}
+        runId={TEST_AGENT_WORKSPACE_RUN.id}
         theme={workspaceDarkTheme}
-        activeTab="overview"
         messages={[]}
         isLoadingRun
         onSubmitPrompt={onSubmitPrompt}
@@ -312,10 +253,9 @@ describe("RunMainPanel", () => {
 
     render(
       <RunMainPanel
-        run={MOCK_AGENT_WORKSPACE_RUN}
-        runId={MOCK_AGENT_WORKSPACE_RUN.id}
+        run={TEST_AGENT_WORKSPACE_RUN}
+        runId={TEST_AGENT_WORKSPACE_RUN.id}
         theme={workspaceDarkTheme}
-        activeTab="overview"
         messages={[]}
         isSubmittingPrompt
         onSubmitPrompt={onSubmitPrompt}
@@ -338,10 +278,9 @@ describe("RunMainPanel", () => {
 
     render(
       <RunMainPanel
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         runId="persisted-run-id"
         theme={workspaceDarkTheme}
-        activeTab="overview"
         messages={[]}
         onSubmitPrompt={onSubmitPrompt}
       />,
@@ -355,7 +294,7 @@ describe("RunMainPanel", () => {
     expect(onSubmitPrompt).toHaveBeenCalledWith({
       text: "Follow up on the selected run",
       files: [],
-      agentName: MOCK_AGENT_WORKSPACE_RUN.agentName,
+      agentName: TEST_AGENT_WORKSPACE_RUN.agentName,
     });
   });
 });

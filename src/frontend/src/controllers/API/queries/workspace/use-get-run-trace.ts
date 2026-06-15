@@ -1,5 +1,4 @@
 import type { UseQueryResult } from "@tanstack/react-query";
-import type { WorkspaceTab } from "@/pages/AgentWorkspacePage/types";
 import type { useQueryFunctionType } from "@/types/api";
 import { api } from "../../api";
 import { getURL } from "../../helpers/constants";
@@ -50,12 +49,11 @@ export interface WorkspaceTraceResponse {
   lanes: WorkspaceTraceLane[];
   segments: WorkspaceTraceSegment[];
   rawEvents: WorkspaceTraceRawEvent[];
-  retryGroups: WorkspaceTraceRetryGroup[];
+  retryGroups?: WorkspaceTraceRetryGroup[];
 }
 
 interface WorkspaceRunTraceParams {
   runId?: string;
-  activeTab?: WorkspaceTab;
 }
 
 export const useGetWorkspaceRunTrace: useQueryFunctionType<
@@ -77,10 +75,7 @@ export const useGetWorkspaceRunTrace: useQueryFunctionType<
     {
       refetchOnWindowFocus: false,
       ...options,
-      enabled:
-        !!params.runId &&
-        params.activeTab === "trace" &&
-        (options?.enabled ?? true),
+      enabled: !!params.runId && (options?.enabled ?? true),
     },
   );
 

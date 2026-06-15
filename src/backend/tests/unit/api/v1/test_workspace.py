@@ -1,3 +1,4 @@
+import asyncio
 import json
 from datetime import datetime, timezone
 from types import SimpleNamespace
@@ -31,6 +32,7 @@ from langflow.services.workspace.schemas import (
     WorkspaceRunDetail,
     WorkspaceRunDisplayInfo,
     WorkspaceRunListItem,
+    WorkspaceRunMessageCreate,
     WorkspaceRunStatus,
     WorkspaceRunUpdate,
     WorkspaceStageStatus,
@@ -239,6 +241,50 @@ def _workspace_event_types(events_payload: dict) -> list[str]:
 
 def _workspace_message_texts(messages_payload: dict) -> list[str]:
     return [item["text"] for item in messages_payload["items"]]
+
+
+async def test_create_shared_workspace_run_without_initial_message_promotes_session_without_messages(
+    async_session: AsyncSession,
+    current_user: User,
+    public_foreign_flow: Flow,
+) -> None:
+    app = _workspace_test_app(current_user=current_user, session=async_session)
+    session_id = "shared-session-no-initial"
+    response = TestClient(app).post(
+        f"/api/v1/workspace/shared/flows/{public_foreign_flow.id}/runs",
+        headers=_workspace_auth_headers(),
+        json={"title": "Shared run without initial", "sessionId": session_id},
+    )
+
+    assert response.status_code == 200
+    payload = response.json()
+    run_id = UUID(payload["id"])
+    virtual_flow_id = compute_virtual_flow_id(current_user.id, public_foreign_flow.id)
+    assert payload["flowId"] == str(virtual_flow_id)
+    assert payload["sessionId"] == session_id
+
+    run = (await async_session.exec(select(WorkspaceRun).where(WorkspaceRun.id == run_id))).one()
+    assert run.flow_id == virtual_flow_id
+    assert run.session_id == session_id
+    assert run.metadata_json == {"source_flow_id": str(public_foreign_flow.id)}
+
+    messages = (
+        await async_session.exec(
+            select(MessageTable)
+            .where(MessageTable.flow_id == virtual_flow_id)
+            .where(MessageTable.session_id == session_id)
+        )
+    ).all()
+    assert messages == []
+
+    events = (
+        await async_session.exec(
+            select(WorkspaceRunEvent).where(WorkspaceRunEvent.run_id == run_id).order_by(WorkspaceRunEvent.sequence)
+        )
+    ).all()
+    assert [event.event_type for event in events] == ["session.promoted", "run.created"]
+    assert events[0].payload_json["session_id"] == session_id
+    assert events[0].payload_json["session_id_client_provided"] is True
 
 
 async def test_shared_workspace_run_generic_endpoints_messages_events_cancel_and_sessions(
@@ -3723,3 +3769,428 @@ async def test_export_run_empty_state_export(
     assert payload["messages"] == []
     assert payload["evidence"] == {"summary": {}, "sources": []}
     assert payload["opsMetrics"] == []
+
+
+class _WorkspaceStreamFakeEventManager:
+    def on_end(self, *, data):  # noqa: ARG002
+        return None
+
+
+class _WorkspaceStreamFakeQueueService:
+    def __init__(self):
+        self.queue: asyncio.Queue | None = None
+        self.event_task: asyncio.Task | None = None
+        self.event_manager = _WorkspaceStreamFakeEventManager()
+
+    def set_events(self, events: list[dict[str, object]]) -> None:
+        self.queue = asyncio.Queue()
+        for event in events:
+            self.queue.put_nowait((event["event"], (json.dumps(event) + "\n\n").encode(), 0.0))
+        self.queue.put_nowait((None, None, 0.0))
+        self.event_task = asyncio.create_task(asyncio.sleep(3600))
+
+    def get_queue_data(self, job_id: str):  # noqa: ARG002
+        assert self.queue is not None
+        return self.queue, self.event_manager, self.event_task, None
+
+
+async def _collect_workspace_stream_events(stream) -> list[dict[str, object]]:
+    return [json.loads(payload["data"]) async for payload in stream]
+
+
+async def _collect_build_queue_workspace_envelopes(
+    session: AsyncSession,
+    run: WorkspaceRun,
+    events: list[dict[str, object]],
+) -> list[dict[str, object]]:
+    fake_queue_service = _WorkspaceStreamFakeQueueService()
+    fake_queue_service.set_events(events)
+    try:
+        return [
+            envelope
+            async for envelope in WorkspaceRunService._workspace_envelopes_from_build_queue(
+                session=session,
+                run=run,
+                queue_service=fake_queue_service,
+                job_id="workspace-token-job",
+            )
+        ]
+    finally:
+        if fake_queue_service.event_task is not None:
+            fake_queue_service.event_task.cancel()
+
+
+async def test_workspace_build_queue_string_token_payload_emits_message_delta(
+    async_session: AsyncSession,
+    workspace_run: WorkspaceRun,
+) -> None:
+    envelopes = await _collect_build_queue_workspace_envelopes(
+        async_session,
+        workspace_run,
+        [{"event": "token", "data": "Hello"}, {"event": "end", "data": {}}],
+    )
+
+    delta_events = [envelope for envelope in envelopes if envelope["event"] == "message.delta"]
+    assert [event["payload"] for event in delta_events] == [{"delta": "Hello", "message_id": ""}]
+
+
+async def test_workspace_build_queue_dict_token_payload_with_explicit_text_field_emits_text(
+    async_session: AsyncSession,
+    workspace_run: WorkspaceRun,
+) -> None:
+    envelopes = await _collect_build_queue_workspace_envelopes(
+        async_session,
+        workspace_run,
+        [
+            {"event": "token", "data": {"content": {"text": "Nested hello"}, "ignored": "metadata"}},
+            {"event": "end", "data": {}},
+        ],
+    )
+
+    delta_events = [envelope for envelope in envelopes if envelope["event"] == "message.delta"]
+    assert [event["payload"]["delta"] for event in delta_events] == ["Nested hello"]
+
+
+async def test_workspace_build_queue_dict_and_list_token_payloads_without_explicit_text_are_skipped(
+    async_session: AsyncSession,
+    workspace_run: WorkspaceRun,
+) -> None:
+    envelopes = await _collect_build_queue_workspace_envelopes(
+        async_session,
+        workspace_run,
+        [
+            {"event": "token", "data": {"metadata": {"text": "hidden"}}},
+            {"event": "token", "data": ["hidden"]},
+            {"event": "end", "data": {}},
+        ],
+    )
+
+    assert all(envelope["event"] != "message.delta" for envelope in envelopes)
+
+
+async def test_workspace_build_queue_object_token_payload_does_not_emit_json_like_message_delta(
+    async_session: AsyncSession,
+    workspace_run: WorkspaceRun,
+) -> None:
+    envelopes = await _collect_build_queue_workspace_envelopes(
+        async_session,
+        workspace_run,
+        [
+            {"event": "token", "data": {"chunk": {"unexpected": "object"}}},
+            {"event": "token", "data": {"token": ["unexpected", "list"]}},
+            {"event": "end", "data": {}},
+        ],
+    )
+
+    deltas = [envelope["payload"]["delta"] for envelope in envelopes if envelope["event"] == "message.delta"]
+    assert deltas == []
+    assert "{'unexpected': 'object'}" not in deltas
+    assert '["unexpected", "list"]' not in deltas
+
+
+async def test_stream_workspace_run_message_updates_status_persists_messages_and_maps_events(
+    async_session: AsyncSession,
+    current_user: User,
+    workspace_run: WorkspaceRun,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    workspace_run.status = WorkspaceRunStatus.PENDING
+    await _persist(async_session, workspace_run)
+    fake_queue_service = _WorkspaceStreamFakeQueueService()
+    assistant_message = MessageTable(
+        text="Hello from the assistant",
+        sender="Machine",
+        sender_name="AI",
+        session_id=workspace_run.session_id,
+        flow_id=workspace_run.flow_id,
+        content_blocks=[],
+        category="message",
+    )
+
+    async def fake_start_flow_build(**kwargs):
+        assert kwargs["flow_id"] == workspace_run.flow_id
+        assert kwargs["inputs"].input_value == "Hello workspace"
+        assert kwargs["inputs"].session == workspace_run.session_id
+        assert kwargs["inputs"].type == "chat"
+        async_session.add(assistant_message)
+        await async_session.commit()
+        await async_session.refresh(assistant_message)
+        fake_queue_service.set_events(
+            [
+                {"event": "token", "data": {"chunk": "Hello"}},
+                {
+                    "event": "add_message",
+                    "data": {"text": "  Hello workspace  ", "sender": "human"},
+                },
+                {
+                    "event": "add_message",
+                    "data": {"id": str(assistant_message.id), "properties": {"state": "complete"}},
+                },
+                {"event": "end", "data": {}},
+            ]
+        )
+        return "workspace-stream-job"
+
+    monkeypatch.setattr("langflow.services.workspace.service.get_queue_service", lambda: fake_queue_service)
+    monkeypatch.setattr("langflow.services.workspace.service._start_workspace_flow_build", fake_start_flow_build)
+
+    events = await _collect_workspace_stream_events(
+        WorkspaceRunService.stream_run_message(
+            session=async_session,
+            current_user=current_user,
+            run=workspace_run,
+            payload=WorkspaceRunMessageCreate(text="Hello workspace"),
+        )
+    )
+
+    event_names = [event["event"] for event in events]
+    assert event_names == [
+        "run.status.updated",
+        "message.created",
+        "message.delta",
+        "message.created",
+        "message.completed",
+        "run.status.updated",
+    ]
+    assert event_names.count("message.created") == 2
+    assert events[0]["payload"]["payload"]["status"] == "RUNNING"
+    assert events[2]["payload"] == {"delta": "Hello", "message_id": ""}
+    assert events[4]["payload"]["id"] == str(assistant_message.id)
+    assert events[-1]["payload"]["payload"]["status"] == "COMPLETED"
+
+    await async_session.refresh(workspace_run)
+    assert workspace_run.status == WorkspaceRunStatus.COMPLETED
+    messages = await WorkspaceRunService.list_run_messages(async_session, current_user, workspace_run.id)
+    assert [message.text for message in messages.items].count("Hello workspace") == 1
+    assert {message.text for message in messages.items} == {"Hello workspace", "Hello from the assistant"}
+    actor_by_text = {message.text: message.actor for message in messages.items}
+    assert actor_by_text == {"Hello workspace": "user", "Hello from the assistant": "assistant"}
+
+
+async def test_stream_workspace_run_message_suppresses_duplicate_empty_agent_steps_add_messages(
+    async_session: AsyncSession,
+    current_user: User,
+    workspace_run: WorkspaceRun,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    workspace_run.status = WorkspaceRunStatus.PENDING
+    await _persist(async_session, workspace_run)
+    fake_queue_service = _WorkspaceStreamFakeQueueService()
+    agent_steps_message = MessageTable(
+        text="",
+        sender="Machine",
+        sender_name="AI",
+        session_id=workspace_run.session_id,
+        flow_id=workspace_run.flow_id,
+        content_blocks=[{"title": "Agent Steps", "contents": []}],
+        category="message",
+    )
+
+    async def fake_start_flow_build(**kwargs):  # noqa: ARG001
+        async_session.add(agent_steps_message)
+        await async_session.commit()
+        await async_session.refresh(agent_steps_message)
+        fake_queue_service.set_events(
+            [
+                {
+                    "event": "add_message",
+                    "data": {"id": str(agent_steps_message.id), "properties": {"state": "complete"}},
+                },
+                {
+                    "event": "add_message",
+                    "data": {"id": str(agent_steps_message.id), "properties": {"state": "complete"}},
+                },
+                {"event": "end", "data": {}},
+            ]
+        )
+        return "workspace-agent-steps-job"
+
+    monkeypatch.setattr("langflow.services.workspace.service.get_queue_service", lambda: fake_queue_service)
+    monkeypatch.setattr("langflow.services.workspace.service._start_workspace_flow_build", fake_start_flow_build)
+
+    events = await _collect_workspace_stream_events(
+        WorkspaceRunService.stream_run_message(
+            session=async_session,
+            current_user=current_user,
+            run=workspace_run,
+            payload=WorkspaceRunMessageCreate(text="Run with agent steps"),
+        )
+    )
+
+    runtime_events = [event for event in events if event["event"] not in {"run.status.updated", "message.created"}]
+    assert [event["event"] for event in runtime_events] == ["trace.event.created"]
+    assistant_message_events = [
+        event
+        for event in events
+        if event["event"] == "message.created" and event["payload"].get("actor") == "assistant"
+    ]
+    assert assistant_message_events == []
+
+    messages = await WorkspaceRunService.list_run_messages(async_session, current_user, workspace_run.id)
+    assert [(message.actor, message.text) for message in messages.items] == [("user", "Run with agent steps")]
+    assert await async_session.get(MessageTable, agent_steps_message.id) is None
+
+
+async def test_shared_workspace_stream_persists_source_add_message_in_run_namespace_for_get_messages(
+    async_session: AsyncSession,
+    current_user: User,
+    public_foreign_flow: Flow,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    virtual_flow_id = compute_virtual_flow_id(current_user.id, public_foreign_flow.id)
+    shared_run = _workspace_run(public_foreign_flow, created_by=current_user.id, title="Shared workspace run")
+    shared_run.flow_id = virtual_flow_id
+    shared_run.session_id = "shared-workspace-session"
+    shared_run.metadata_json = {"source_flow_id": str(public_foreign_flow.id)}
+    shared_run.status = WorkspaceRunStatus.PENDING
+    await _persist(async_session, current_user, shared_run)
+
+    fake_queue_service = _WorkspaceStreamFakeQueueService()
+    assistant_message = MessageTable(
+        text="Assistant response from public source",
+        sender="Machine",
+        sender_name="AI",
+        session_id="source-flow-session",
+        flow_id=public_foreign_flow.id,
+        content_blocks=[],
+        category="message",
+    )
+
+    async def fake_start_flow_build(**kwargs):
+        assert kwargs["flow_id"] == virtual_flow_id
+        assert kwargs["source_flow_id"] == public_foreign_flow.id
+        assert kwargs["inputs"].input_value == "Run the shared flow"
+        assert kwargs["inputs"].session == shared_run.session_id
+        async_session.add(assistant_message)
+        await async_session.commit()
+        await async_session.refresh(assistant_message)
+        fake_queue_service.set_events(
+            [
+                {
+                    "event": "add_message",
+                    "data": {"id": str(assistant_message.id), "properties": {"state": "complete"}},
+                },
+                {"event": "end", "data": {}},
+            ]
+        )
+        return "shared-workspace-stream-job"
+
+    monkeypatch.setattr("langflow.services.workspace.service.get_queue_service", lambda: fake_queue_service)
+    monkeypatch.setattr("langflow.services.workspace.service._start_workspace_flow_build", fake_start_flow_build)
+
+    await _collect_workspace_stream_events(
+        WorkspaceRunService.stream_run_message(
+            session=async_session,
+            current_user=current_user,
+            run=shared_run,
+            payload=WorkspaceRunMessageCreate(text="Run the shared flow"),
+        )
+    )
+
+    await async_session.refresh(assistant_message)
+    assert assistant_message.flow_id == virtual_flow_id
+    assert assistant_message.session_id == shared_run.session_id
+
+    app = _workspace_test_app(current_user=current_user, session=async_session)
+    response = TestClient(app).get(f"/api/v1/workspace/runs/{shared_run.id}/messages")
+
+    assert response.status_code == 200
+    messages = response.json()["items"]
+    actor_by_text = {message["text"]: message["actor"] for message in messages}
+    assert actor_by_text == {
+        "Run the shared flow": "user",
+        "Assistant response from public source": "assistant",
+    }
+
+
+async def test_stream_workspace_run_message_error_emits_workspace_error_and_marks_failed(
+    async_session: AsyncSession,
+    current_user: User,
+    workspace_run: WorkspaceRun,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    fake_queue_service = _WorkspaceStreamFakeQueueService()
+
+    async def fake_start_flow_build(**kwargs):  # noqa: ARG001
+        fake_queue_service.set_events([{"event": "error", "data": {"message": "boom", "api_key": "secret"}}])
+        return "workspace-stream-error-job"
+
+    monkeypatch.setattr("langflow.services.workspace.service.get_queue_service", lambda: fake_queue_service)
+    monkeypatch.setattr("langflow.services.workspace.service._start_workspace_flow_build", fake_start_flow_build)
+
+    events = await _collect_workspace_stream_events(
+        WorkspaceRunService.stream_run_message(
+            session=async_session,
+            current_user=current_user,
+            run=workspace_run,
+            payload=WorkspaceRunMessageCreate(text="Trigger failure"),
+        )
+    )
+
+    event_names = [event["event"] for event in events]
+    assert "workspace.error" in event_names
+    assert event_names[-1] == "run.status.updated"
+    error_event = next(event for event in events if event["event"] == "workspace.error")
+    assert error_event["payload"] == {"message": "boom"}
+    assert events[-1]["payload"]["payload"]["status"] == "FAILED"
+    await async_session.refresh(workspace_run)
+    assert workspace_run.status == WorkspaceRunStatus.FAILED
+
+
+async def test_stream_workspace_run_message_access_check_hides_foreign_run(
+    async_session: AsyncSession,
+    current_user: User,
+    foreign_owned_workspace_run_on_owned_flow: WorkspaceRun,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    async def fail_start_flow_build(**kwargs):  # noqa: ARG001
+        pytest.fail("stream endpoint must verify run access before starting a build")
+
+    monkeypatch.setattr("langflow.services.workspace.service._start_workspace_flow_build", fail_start_flow_build)
+    app = _workspace_test_app(current_user=current_user, session=async_session)
+
+    response = TestClient(app).post(
+        f"/api/v1/workspace/runs/{foreign_owned_workspace_run_on_owned_flow.id}/messages/stream",
+        json={"text": "Forbidden stream"},
+    )
+
+    assert response.status_code == 404
+    assert response.json() == {"detail": "Run not found"}
+
+
+async def test_stream_workspace_run_message_abort_cancels_build_and_marks_failed(
+    async_session: AsyncSession,
+    current_user: User,
+    workspace_run: WorkspaceRun,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    fake_queue_service = _WorkspaceStreamFakeQueueService()
+
+    async def fake_start_flow_build(**kwargs):  # noqa: ARG001
+        fake_queue_service.queue = asyncio.Queue()
+        fake_queue_service.event_task = asyncio.create_task(asyncio.sleep(3600))
+        return "workspace-stream-abort-job"
+
+    monkeypatch.setattr("langflow.services.workspace.service.get_queue_service", lambda: fake_queue_service)
+    monkeypatch.setattr("langflow.services.workspace.service._start_workspace_flow_build", fake_start_flow_build)
+    stream = WorkspaceRunService.stream_run_message(
+        session=async_session,
+        current_user=current_user,
+        run=workspace_run,
+        payload=WorkspaceRunMessageCreate(text="Abort me"),
+    )
+
+    first_event = await anext(stream)
+    second_event = await anext(stream)
+    assert json.loads(first_event["data"])["event"] == "run.status.updated"
+    assert json.loads(second_event["data"])["event"] == "message.created"
+    blocked_read = asyncio.create_task(anext(stream))
+    await asyncio.sleep(0)
+    blocked_read.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await blocked_read
+
+    await async_session.refresh(workspace_run)
+    assert workspace_run.status == WorkspaceRunStatus.FAILED
+    assert fake_queue_service.event_task is not None
+    assert fake_queue_service.event_task.cancelled() or fake_queue_service.event_task.cancelling()

@@ -220,6 +220,10 @@ async def _create_message(
     return message
 
 
+async def _collect_async(stream):
+    return [item async for item in stream]
+
+
 def _collect_mapping_key_paths(value: object, prefix: tuple[str, ...] = ()) -> set[tuple[str, ...]]:
     if isinstance(value, dict):
         paths = {(*prefix, str(key)) for key in value}
@@ -731,6 +735,195 @@ async def test_create_shared_run_derives_virtual_flow_id_and_source_metadata(
     assert run.metadata_json == {"source_flow_id": str(public_flow.id)}
     assert message is not None
     assert message.session_metadata == {"workspace_run_id": str(response.id), "user_id": str(user.id)}
+
+
+@pytest.mark.asyncio
+async def test_create_shared_run_without_initial_message_does_not_persist_user_message(
+    db: AsyncSession, user: User, public_flow: Flow
+) -> None:
+    response = await WorkspaceRunService.create_shared_run(
+        db,
+        user,
+        public_flow.id,
+        WorkspaceRunCreate(title="Shared empty run", session_id="shared-empty-session"),
+    )
+
+    messages = (
+        await db.exec(
+            select(MessageTable)
+            .where(MessageTable.flow_id == response.flow_id)
+            .where(MessageTable.session_id == response.session_id)
+            .where(MessageTable.sender == "User")
+        )
+    ).all()
+
+    assert messages == []
+
+
+@pytest.mark.asyncio
+async def test_stream_workspace_run_message_deletes_runtime_prompt_echo_and_keeps_authoritative_metadata(
+    db: AsyncSession, user: User, flow: Flow, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run = await _create_run(
+        db, flow_id=flow.id, created_by=user.id, title="Stream prompt run", session_id="prompt-session"
+    )
+
+    class FakeQueueEventManager:
+        def on_end(self, _data):
+            return None
+
+    class FakeQueueService:
+        def get_queue_data(self, _job_id):
+            return None, FakeQueueEventManager(), None, None
+
+    async def fake_start_workspace_flow_build(**_kwargs):
+        return "prompt-job"
+
+    async def fake_workspace_envelopes_from_build_queue(**kwargs):
+        duplicate = await _create_message(
+            db,
+            flow_id=flow.id,
+            session_id=run.session_id,
+            text="First prompt",
+            sender="User",
+            sender_name="User",
+        )
+        await WorkspaceRunService._delete_duplicate_prompt_build_message(
+            kwargs["session"],
+            kwargs["run"],
+            {"id": str(duplicate.id), "text": "First prompt", "sender": "User"},
+            "First prompt",
+        )
+        if False:
+            yield {}
+
+    monkeypatch.setattr(workspace_service, "get_queue_service", lambda: FakeQueueService())
+    monkeypatch.setattr(workspace_service, "_start_workspace_flow_build", fake_start_workspace_flow_build)
+    monkeypatch.setattr(
+        WorkspaceRunService, "_workspace_envelopes_from_build_queue", fake_workspace_envelopes_from_build_queue
+    )
+
+    await _collect_async(
+        WorkspaceRunService.stream_run_message(
+            session=db,
+            current_user=user,
+            run=run,
+            payload=WorkspaceRunMessageCreate(text="First prompt", agent_name="agent-a"),
+        )
+    )
+
+    messages = (
+        await db.exec(
+            select(MessageTable)
+            .where(MessageTable.flow_id == flow.id)
+            .where(MessageTable.session_id == run.session_id)
+            .where(MessageTable.sender == "User")
+        )
+    ).all()
+
+    assert [message.text for message in messages] == ["First prompt"]
+    assert messages[0].session_metadata["workspace_run_id"] == str(run.id)
+    assert messages[0].session_metadata["user_id"] == str(user.id)
+    assert messages[0].session_metadata["agent_name"] == "agent-a"
+
+
+@pytest.mark.asyncio
+async def test_stream_workspace_run_message_followup_prompts_keep_one_user_message_each(
+    db: AsyncSession, user: User, flow: Flow, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run = await _create_run(
+        db, flow_id=flow.id, created_by=user.id, title="Follow up run", session_id="followup-session"
+    )
+
+    class FakeQueueEventManager:
+        def on_end(self, _data):
+            return None
+
+    class FakeQueueService:
+        def get_queue_data(self, _job_id):
+            return None, FakeQueueEventManager(), None, None
+
+    async def fake_start_workspace_flow_build(**_kwargs):
+        return "followup-job"
+
+    async def fake_workspace_envelopes_from_build_queue(**kwargs):
+        prompt_text = kwargs["prompt_text"]
+        duplicate = await _create_message(
+            db,
+            flow_id=flow.id,
+            session_id=run.session_id,
+            text=prompt_text,
+            sender="User",
+            sender_name="User",
+        )
+        await WorkspaceRunService._delete_duplicate_prompt_build_message(
+            kwargs["session"],
+            kwargs["run"],
+            {"id": str(duplicate.id), "text": prompt_text, "sender": "User"},
+            prompt_text,
+        )
+        if False:
+            yield {}
+
+    monkeypatch.setattr(workspace_service, "get_queue_service", lambda: FakeQueueService())
+    monkeypatch.setattr(workspace_service, "_start_workspace_flow_build", fake_start_workspace_flow_build)
+    monkeypatch.setattr(
+        WorkspaceRunService, "_workspace_envelopes_from_build_queue", fake_workspace_envelopes_from_build_queue
+    )
+
+    for prompt in ("First prompt", "Follow-up prompt"):
+        await _collect_async(
+            WorkspaceRunService.stream_run_message(
+                session=db, current_user=user, run=run, payload=WorkspaceRunMessageCreate(text=prompt)
+            )
+        )
+
+    messages = (
+        await db.exec(
+            select(MessageTable)
+            .where(MessageTable.flow_id == flow.id)
+            .where(MessageTable.session_id == run.session_id)
+            .where(MessageTable.sender == "User")
+            .order_by(MessageTable.timestamp)
+        )
+    ).all()
+
+    assert [message.text for message in messages] == ["First prompt", "Follow-up prompt"]
+    assert all(message.session_metadata["workspace_run_id"] == str(run.id) for message in messages)
+
+
+@pytest.mark.asyncio
+async def test_list_run_messages_hides_legacy_duplicate_prompt_row(db: AsyncSession, user: User, flow: Flow) -> None:
+    run = await _create_run(db, flow_id=flow.id, created_by=user.id, title="Dedup run", session_id="dedup-session")
+    base_time = datetime.now(timezone.utc)
+    legacy = await _create_message(
+        db,
+        flow_id=flow.id,
+        session_id=run.session_id,
+        text="Same prompt",
+        sender="User",
+        sender_name="User",
+        timestamp=base_time,
+        session_metadata={"user_id": str(user.id)},
+    )
+    retained = await _create_message(
+        db,
+        flow_id=flow.id,
+        session_id=run.session_id,
+        text="Same prompt",
+        sender="User",
+        sender_name="User",
+        timestamp=base_time + timedelta(seconds=1),
+        session_metadata={"workspace_run_id": str(run.id), "user_id": str(user.id), "agent_name": "agent-a"},
+    )
+
+    response = await WorkspaceRunService.list_run_messages(db, user, run.id)
+
+    assert [message.id for message in response.items] == [retained.id]
+    assert legacy.id not in [message.id for message in response.items]
+    assert response.items[0].session_metadata["workspace_run_id"] == str(run.id)
+    assert response.items[0].session_metadata["user_id"] == str(user.id)
+    assert response.items[0].session_metadata["agent_name"] == "agent-a"
 
 
 @pytest.mark.asyncio
@@ -1858,6 +2051,69 @@ async def test_update_title_succeeds_for_owned_run(db: AsyncSession, user: User,
 
     assert response.id == run.id
     assert response.title == "New title"
+
+
+@pytest.mark.asyncio
+async def test_update_run_succeeds_for_current_user_shared_virtual_namespace(
+    db: AsyncSession, user: User, public_flow: Flow
+) -> None:
+    virtual_flow_id = compute_virtual_flow_id(user.id, public_flow.id)
+    run = await _create_run(
+        db,
+        flow_id=virtual_flow_id,
+        created_by=user.id,
+        title="Old shared title",
+        metadata_json={"sourceFlowId": str(public_flow.id)},
+    )
+
+    response = await WorkspaceRunService.update_run(db, user, run.id, WorkspaceRunUpdate(title="New shared title"))
+
+    await db.refresh(run)
+    assert response.id == run.id
+    assert response.title == "New shared title"
+    assert run.flow_id == virtual_flow_id
+    assert run.created_by == user.id
+    assert run.metadata_json == {"sourceFlowId": str(public_flow.id)}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "metadata_json",
+    [
+        {},
+        {"source_flow_id": "not-a-uuid"},
+        {"source_flow_id": str(uuid4())},
+        {"source_flow_id": str(uuid4()), "sourceFlowId": str(uuid4())},
+    ],
+)
+async def test_update_run_rejects_malformed_shared_metadata_with_404(
+    db: AsyncSession, user: User, public_flow: Flow, metadata_json: dict[str, str]
+) -> None:
+    run = await _create_run(
+        db,
+        flow_id=compute_virtual_flow_id(user.id, public_flow.id),
+        created_by=user.id,
+        title="Malformed shared run",
+        metadata_json=metadata_json,
+    )
+
+    await _assert_not_found(WorkspaceRunService.update_run(db, user, run.id, WorkspaceRunUpdate(title="No leak")))
+
+
+@pytest.mark.asyncio
+async def test_update_run_rejects_shared_virtual_namespace_mismatch_with_404(
+    db: AsyncSession, user: User, foreign_user: User, public_flow: Flow
+) -> None:
+    wrong_virtual_flow_id = compute_virtual_flow_id(foreign_user.id, public_flow.id)
+    run = await _create_run(
+        db,
+        flow_id=wrong_virtual_flow_id,
+        created_by=user.id,
+        title="Wrong virtual namespace",
+        metadata_json={"source_flow_id": str(public_flow.id)},
+    )
+
+    await _assert_not_found(WorkspaceRunService.update_run(db, user, run.id, WorkspaceRunUpdate(title="No leak")))
 
 
 @pytest.mark.asyncio
@@ -3159,22 +3415,20 @@ async def test_list_evidence_scopes_filters_by_current_user_and_tenant_permissio
     db: AsyncSession, user: User, foreign_user: User, flow: Flow
 ) -> None:
     object.__setattr__(user, "tenant_id", "tenant-allowed")
-    db.add(
-        WorkspaceEvidenceScope(
-            flow_id=flow.id,
-            user_id=user.id,
-            tenant_id="tenant-allowed",
-            scope="allowed-user-scope",
-        )
+    allowed_user_scope = WorkspaceEvidenceScope(
+        flow_id=flow.id,
+        user_id=user.id,
+        tenant_id="tenant-allowed",
+        scope="allowed-user-scope",
     )
-    db.add(
-        WorkspaceEvidenceScope(
-            flow_id=flow.id,
-            user_id=None,
-            tenant_id="tenant-allowed",
-            scope="allowed-shared-scope",
-        )
+    allowed_shared_scope = WorkspaceEvidenceScope(
+        flow_id=flow.id,
+        user_id=None,
+        tenant_id="tenant-allowed",
+        scope="allowed-shared-scope",
     )
+    db.add(allowed_user_scope)
+    db.add(allowed_shared_scope)
     db.add(
         WorkspaceEvidenceScope(
             flow_id=flow.id,
@@ -3216,11 +3470,19 @@ async def test_list_evidence_scopes_filters_by_current_user_and_tenant_permissio
     scopes = await WorkspaceRunService.list_evidence_scopes(db, user, flow.id, tenant_id="tenant-allowed")
     denied_scopes = await WorkspaceRunService.list_evidence_scopes(db, user, flow.id, tenant_id="tenant-denied")
 
-    assert [(item.scope, item.tenant_id, item.run_count) for item in scopes.items] == [
-        ("allowed-shared-scope", "tenant-allowed", 0),
-        ("allowed-user-scope", "tenant-allowed", 0),
-        ("run-scope", "tenant-allowed", 1),
+    assert [(item.scope, item.id, item.tenant_id, item.run_count, item.disabled) for item in scopes.items] == [
+        ("allowed-shared-scope", allowed_shared_scope.id, "tenant-allowed", 0, False),
+        ("allowed-user-scope", allowed_user_scope.id, "tenant-allowed", 0, False),
+        ("run-scope", None, "tenant-allowed", 1, True),
     ]
+    selectable_items = [item for item in scopes.items if not item.disabled]
+    selectable_scope_ids = [item.id for item in selectable_items]
+    assert selectable_scope_ids == [allowed_shared_scope.id, allowed_user_scope.id]
+    assert all(isinstance(scope_id, UUID) for scope_id in selectable_scope_ids)
+    assert all(item.scope for item in selectable_items)
+    assert scopes.items[-1].disabled_reason == (
+        "This evidence scope cannot be selected because it has no persisted UUID id."
+    )
     assert denied_scopes.items == []
 
 
@@ -3252,9 +3514,9 @@ async def test_list_evidence_scopes_can_list_owned_scopes_without_flow_filter(
 
     scopes = await WorkspaceRunService.list_evidence_scopes(db, user, tenant_id="tenant-allowed")
 
-    assert [(item.scope, item.tenant_id, item.run_count) for item in scopes.items] == [
-        ("first-scope", "tenant-allowed", 1),
-        ("second-scope", "tenant-allowed", 1),
+    assert [(item.scope, item.id, item.tenant_id, item.run_count, item.disabled) for item in scopes.items] == [
+        ("first-scope", None, "tenant-allowed", 1, True),
+        ("second-scope", None, "tenant-allowed", 1, True),
     ]
 
 
@@ -3322,6 +3584,47 @@ async def test_list_run_messages_filters_by_run_flow_and_session_and_maps_actor(
     assert response.items[0].sender == "User"
     assert response.items[0].sender_name == "Ada"
     assert response.next_cursor is None
+
+
+@pytest.mark.asyncio
+async def test_list_run_messages_uses_causal_order_with_same_second_timestamp_precision(
+    db: AsyncSession, user: User, flow: Flow
+) -> None:
+    run = await _create_run(db, flow_id=flow.id, created_by=user.id, title="Causal order", session_id="causal")
+    base_time = datetime(2026, 6, 10, 20, 49, 46, tzinfo=timezone.utc)
+    assistant_message = await _create_message(
+        db,
+        flow_id=flow.id,
+        session_id="causal",
+        text="Q3 revenue improved because renewals recovered.",
+        timestamp=base_time,
+        sender="assistant",
+        sender_name="assistant",
+    )
+    user_message = await _create_message(
+        db,
+        flow_id=flow.id,
+        session_id="causal",
+        text="What changed in Q3 revenue?",
+        timestamp=base_time + timedelta(microseconds=403297),
+        sender="User",
+        sender_name="User",
+        session_metadata={"workspace_run_id": str(run.id), "user_id": str(user.id)},
+    )
+    next_user_message = await _create_message(
+        db,
+        flow_id=flow.id,
+        session_id="causal",
+        text="What about churn?",
+        timestamp=base_time + timedelta(seconds=1),
+        sender="User",
+        sender_name="User",
+        session_metadata={"workspace_run_id": str(run.id), "user_id": str(user.id)},
+    )
+
+    response = await WorkspaceRunService.list_run_messages(db, user, run.id)
+
+    assert [item.id for item in response.items] == [user_message.id, assistant_message.id, next_user_message.id]
 
 
 @pytest.mark.asyncio
@@ -3508,6 +3811,68 @@ async def test_stream_run_events_redacts_sensitive_payloads(db: AsyncSession, us
     assert event_payload["items"][0]["password"] == "[REDACTED]"  # noqa: S105
 
 
+@pytest.mark.parametrize(
+    ("payload", "expected"),
+    [
+        ({"delta": "hello"}, "hello"),
+        ({"chunk": " world"}, " world"),
+        ({"token": "!"}, "!"),
+        ({"text": "answer"}, "answer"),
+        ({"content": "renderable"}, "renderable"),
+        ({"message": "assistant text"}, "assistant text"),
+        ("bare string", None),
+        ({"delta": {"text": "nested control text"}}, None),
+        ({"content": [{"text": "tool payload text"}]}, None),
+        ({"message": {"text": "agent step text"}}, None),
+        ({"delta": ""}, None),
+    ],
+)
+def test_extract_text_delta_only_accepts_direct_natural_language_fields(payload: object, expected: str | None) -> None:
+    assert WorkspaceRunService._extract_text_delta(payload) == expected
+
+
+@pytest.mark.asyncio
+async def test_add_message_agent_steps_without_persisted_message_emits_trace_event_only(
+    db: AsyncSession, user: User, flow: Flow
+) -> None:
+    run = await _create_run(
+        db,
+        flow_id=flow.id,
+        created_by=user.id,
+        title="Agent steps stream",
+        status=WorkspaceRunStatus.RUNNING,
+        session_id="agent-steps-session",
+    )
+    payload = {
+        "id": str(uuid4()),
+        "message": {"type": "agent_steps", "steps": [{"tool": "search", "status": "started"}]},
+        "content": [{"type": "tool_call", "name": "search"}],
+        "properties": {"source": "agent_steps"},
+        "rawToolInput": {"api_key": "sk-test", "query": "private query"},
+    }
+
+    envelopes = [
+        envelope async for envelope in WorkspaceRunService._build_message_envelopes_from_add_message(db, run, payload)
+    ]
+    persisted_events = (
+        await db.exec(
+            select(WorkspaceRunEvent).where(WorkspaceRunEvent.run_id == run.id).order_by(WorkspaceRunEvent.sequence)
+        )
+    ).all()
+    persisted_messages = (
+        await db.exec(
+            select(MessageTable).where(MessageTable.flow_id == flow.id).where(MessageTable.session_id == run.session_id)
+        )
+    ).all()
+
+    assert [envelope["event"] for envelope in envelopes] == ["trace.event.created"]
+    assert persisted_messages == []
+    assert [event.event_type for event in persisted_events] == ["trace.event.created"]
+    raw_event = persisted_events[0].payload_json["raw_event"]
+    assert raw_event["message"] == payload["message"]
+    assert raw_event["rawToolInput"] == "[REDACTED]"
+
+
 def test_redact_workspace_event_payload_masks_sensitive_keys_recursively() -> None:
     payload = {
         "safe": "value",
@@ -3687,3 +4052,19 @@ async def test_resolve_approval_hides_foreign_approval(
     await _assert_not_found(
         WorkspaceRunService.resolve_approval(db, user, approval.id, WorkspaceApprovalRequestResolve(action="approve"))
     )
+
+
+def test_workspace_attachment_filename_sanitization_removes_path_segments() -> None:
+    from langflow.services.workspace.attachments import sanitize_workspace_attachment_filename
+
+    assert sanitize_workspace_attachment_filename("../evil.txt", b"payload") == "evil.txt"
+    assert sanitize_workspace_attachment_filename(r"C:\\temp\\safe.txt", b"payload") == "safe.txt"
+
+
+def test_workspace_attachment_filename_sanitization_uses_hash_fallback() -> None:
+    from hashlib import sha256
+
+    from langflow.services.workspace.attachments import sanitize_workspace_attachment_filename
+
+    content = b"payload"
+    assert sanitize_workspace_attachment_filename("..", content) == sha256(content).hexdigest()
