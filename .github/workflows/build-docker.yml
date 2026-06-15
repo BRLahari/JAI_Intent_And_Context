@@ -28,11 +28,16 @@ on:
         type: boolean
         default: true
         description: "Upload the exported tar.zst file to a GitHub Release."
+      upload_workflow_artifact:
+        required: false
+        type: boolean
+        default: false
+        description: "Upload the exported tar.zst file as a workflow artifact. Keep false to avoid GitHub Actions artifact quota usage."
       create_latest_alias:
         required: false
         type: boolean
-        default: true
-        description: "Also upload a fixed-name alias asset for stable latest-download links."
+        default: false
+        description: "Also create a fixed-name alias asset. This duplicates the Docker archive, so keep false unless a stable asset name is required."
       no_export:
         required: false
         type: boolean
@@ -56,8 +61,8 @@ on:
       cache_enabled:
         required: false
         type: boolean
-        default: true
-        description: "Use GitHub Actions cache for Docker BuildKit layers."
+        default: false
+        description: "Use GitHub Actions cache for Docker BuildKit layers. Keep false when storage quota is constrained."
       zstd_level:
         required: false
         type: string
@@ -108,11 +113,16 @@ on:
         required: false
         type: boolean
         default: true
-      create_latest_alias:
-        description: "Also upload a fixed-name alias asset for stable latest-download links."
+      upload_workflow_artifact:
+        description: "Upload the exported tar.zst file as a workflow artifact. Keep false to avoid GitHub Actions artifact quota usage."
         required: false
         type: boolean
-        default: true
+        default: false
+      create_latest_alias:
+        description: "Also create a fixed-name alias asset. This duplicates the Docker archive, so keep false unless a stable asset name is required."
+        required: false
+        type: boolean
+        default: false
       no_export:
         description: "If true, skip docker save | zstd export."
         required: false
@@ -137,10 +147,10 @@ on:
         type: string
         default: latest
       cache_enabled:
-        description: "Use GitHub Actions cache for Docker BuildKit layers."
+        description: "Use GitHub Actions cache for Docker BuildKit layers. Keep false when storage quota is constrained."
         required: false
         type: boolean
-        default: true
+        default: false
       zstd_level:
         description: "zstd compression level. Use 1 for faster output, 3 for balanced."
         required: false
@@ -299,11 +309,13 @@ jobs:
 
           image_full_name="${{ inputs.image_name }}:${{ inputs.image_tag }}"
           release_tag="package-${{ inputs.release_type }}-${version}"
+          cache_scope="docker-${{ inputs.release_type }}-${{ inputs.arch }}"
 
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "dockerfile=$dockerfile" >> "$GITHUB_OUTPUT"
           echo "image_full_name=$image_full_name" >> "$GITHUB_OUTPUT"
           echo "release_tag=$release_tag" >> "$GITHUB_OUTPUT"
+          echo "cache_scope=$cache_scope" >> "$GITHUB_OUTPUT"
 
           echo "Resolved version: $version"
           echo "Resolved dockerfile: $dockerfile"
@@ -349,7 +361,7 @@ jobs:
             --load
           )
 
-          if [[ "${{ inputs.cache_enabled }}" != "true" ]]; then
+          if [[ "${{ inputs.cache_enabled }}" == "true" ]]; then
             build_args+=(--cache-from "type=gha,scope=${CACHE_SCOPE}")
             build_args+=(--cache-to "type=gha,mode=max,scope=${CACHE_SCOPE},ignore-error=true")
           fi
@@ -408,14 +420,21 @@ jobs:
             echo "Alias creation disabled."
           fi
 
+          echo "Exported dist contents:"
+          du -h dist/*
+
       - name: Upload workflow artifact
-        if: ${{ inputs.no_export == false }}
+        if: ${{ inputs.no_export == false && inputs.upload_workflow_artifact == true }}
         uses: actions/upload-artifact@v4
         with:
           name: docker-image-${{ inputs.release_type }}-${{ steps.meta.outputs.version }}-${{ inputs.arch }}
-          path: dist/*
+          path: |
+            ${{ steps.export.outputs.archive_file }}
+            ${{ steps.export.outputs.archive_file }}.sha256
           if-no-files-found: error
-          retention-days: 3
+          retention-days: 1
+          compression-level: 0
+          overwrite: true
 
       - name: Create or update Release
         if: ${{ inputs.no_export == false && inputs.upload_release_asset == true }}
