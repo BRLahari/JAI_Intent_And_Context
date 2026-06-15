@@ -105,11 +105,36 @@ const DEFAULT_APPLICATIONS = [
   "Dynamics",
 ];
 
+const getNonEmptyString = (value: unknown): string | undefined =>
+  typeof value === "string" && value ? value : undefined;
+
+const getMicrosoftConnectionSlotValue = (value: unknown): string => {
+  const stringValue = getNonEmptyString(value);
+  if (stringValue) {
+    return stringValue;
+  }
+
+  if (!value || typeof value !== "object") {
+    return "default";
+  }
+
+  const connectionValue = value as {
+    value?: unknown;
+    connection_slot?: unknown;
+  };
+
+  return (
+    getNonEmptyString(connectionValue.value) ??
+    getNonEmptyString(connectionValue.connection_slot) ??
+    "default"
+  );
+};
+
 export const MicrosoftGraphConnectionComponent = ({
   value,
   handleOnNewValue,
 }: InputProps<string, object>) => {
-  const connectionSlot = typeof value === "string" && value ? value : "default";
+  const connectionSlot = getMicrosoftConnectionSlotValue(value);
   const flowId = getMicrosoftFlowIdFromLocation();
   const slotQuery = useGetMicrosoftConnectionSlot({ connectionSlot, flowId });
   const authorize = usePostMicrosoftAuthorize({ connectionSlot, flowId });
