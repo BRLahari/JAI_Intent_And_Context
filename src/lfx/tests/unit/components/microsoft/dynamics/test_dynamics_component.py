@@ -33,6 +33,14 @@ def _component(operation: str) -> Dynamics365Operation:
     return component
 
 
+def test_schema_exposes_connection_visibility() -> None:
+    inputs = {input_.name: input_ for input_ in Dynamics365Operation.inputs}
+
+    assert inputs["microsoft_connection"].advanced is False
+    assert inputs["connection_slot"].value == "default"
+    assert inputs["connection_slot"].advanced is True
+
+
 @pytest.mark.asyncio
 async def test_dynamics_component_read_preserves_standard_envelope() -> None:
     result = await _component("dynamics.get_account_summary").run_operation()

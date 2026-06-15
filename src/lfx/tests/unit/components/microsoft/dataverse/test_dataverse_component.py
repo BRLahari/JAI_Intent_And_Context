@@ -4,6 +4,14 @@ import pytest
 from lfx.components.microsoft.dataverse import DataverseOperation
 
 
+def test_schema_exposes_connection_visibility() -> None:
+    inputs = {input_.name: input_ for input_ in DataverseOperation.inputs}
+
+    assert inputs["microsoft_connection"].advanced is False
+    assert inputs["connection_slot"].value == "default"
+    assert inputs["connection_slot"].advanced is True
+
+
 @pytest.mark.asyncio
 async def test_dataverse_component_uses_connector_client_and_preserves_envelope() -> None:
     component = DataverseOperation()

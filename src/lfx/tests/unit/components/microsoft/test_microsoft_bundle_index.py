@@ -145,8 +145,9 @@ def test_microsoft_stage_4b_components_render_from_sidebar_metadata_without_unde
         component = microsoft_components[component_name]
         template = component["template"]
         assert {output["display_name"] for output in component["outputs"]} == {"JSON"}, component_name
-        assert template["microsoft_connection"]["advanced"] is True, component_name
+        assert template["microsoft_connection"]["advanced"] is False, component_name
         assert template["connection_slot"]["value"] == "default", component_name
+        assert template["connection_slot"]["advanced"] is True, component_name
         assert template["params"]["value"] == {}, component_name
         assert template["body"]["value"] == {}, component_name
         assert template["confirmation"]["value"] == {}, component_name

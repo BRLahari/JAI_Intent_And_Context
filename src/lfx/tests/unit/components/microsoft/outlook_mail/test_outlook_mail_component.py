@@ -43,6 +43,8 @@ def test_schema_exposes_outlook_operations_and_connection_slot() -> None:
     assert OutlookMailComponent.name == "MicrosoftOutlookMail"
     assert next(item for item in OutlookMailComponent.inputs if item.name == "operation").options == OPERATIONS
     assert next(item for item in OutlookMailComponent.inputs if item.name == "connection_slot").value == "default"
+    assert next(item for item in OutlookMailComponent.inputs if item.name == "microsoft_connection").advanced is False
+    assert next(item for item in OutlookMailComponent.inputs if item.name == "connection_slot").advanced is True
 
 
 @pytest.mark.asyncio

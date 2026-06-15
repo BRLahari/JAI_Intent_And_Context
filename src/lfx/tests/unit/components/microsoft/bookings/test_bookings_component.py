@@ -28,6 +28,14 @@ def _component(operation: str) -> MicrosoftBookingsOperation:
     return component
 
 
+def test_schema_exposes_connection_visibility() -> None:
+    inputs = {input_.name: input_ for input_ in MicrosoftBookingsOperation.inputs}
+
+    assert inputs["microsoft_connection"].advanced is False
+    assert inputs["connection_slot"].value == "default"
+    assert inputs["connection_slot"].advanced is True
+
+
 @pytest.mark.asyncio
 async def test_bookings_component_preserves_envelope() -> None:
     result = await _component("bookings.list_businesses").run_operation()
