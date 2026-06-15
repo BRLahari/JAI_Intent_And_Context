@@ -41,8 +41,8 @@ class MicrosoftBookingsOperation(Component):
     metadata = {"keywords": ["microsoft", "bookings", "appointments", "calendar"]}
 
     inputs = [
-        DataInput(name="microsoft_connection", display_name="Microsoft Connection", advanced=True),
-        StrInput(name="connection_slot", display_name="Connection Slot", value=_DEFAULT_SLOT),
+        DataInput(name="microsoft_connection", display_name="Microsoft Connection", advanced=False),
+        StrInput(name="connection_slot", display_name="Connection Slot", value=_DEFAULT_SLOT, advanced=True),
         StrInput(name="connection_id", display_name="Connection ID", advanced=True),
         StrInput(name="internal_user_id", display_name="Internal User ID", value="mock-user", advanced=True),
         DropdownInput(

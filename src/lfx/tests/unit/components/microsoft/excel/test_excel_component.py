@@ -38,6 +38,8 @@ def test_schema_exposes_excel_operations_and_connection_slot() -> None:
     assert ExcelComponent.name == "MicrosoftExcel"
     assert next(item for item in ExcelComponent.inputs if item.name == "operation").options == OPERATIONS
     assert next(item for item in ExcelComponent.inputs if item.name == "connection_slot").value == "default"
+    assert next(item for item in ExcelComponent.inputs if item.name == "microsoft_connection").advanced is False
+    assert next(item for item in ExcelComponent.inputs if item.name == "connection_slot").advanced is True
 
 
 @pytest.mark.asyncio

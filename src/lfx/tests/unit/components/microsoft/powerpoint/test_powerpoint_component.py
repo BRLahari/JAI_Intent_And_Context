@@ -90,6 +90,8 @@ def test_schema_exposes_powerpoint_operations_and_connection_slot() -> None:
     assert PowerPointComponent.name == "MicrosoftPowerPoint"
     assert next(item for item in PowerPointComponent.inputs if item.name == "operation").options == OPERATIONS
     assert next(item for item in PowerPointComponent.inputs if item.name == "connection_slot").value == "default"
+    assert next(item for item in PowerPointComponent.inputs if item.name == "microsoft_connection").advanced is False
+    assert next(item for item in PowerPointComponent.inputs if item.name == "connection_slot").advanced is True
 
 
 def test_component_operations_match_registry() -> None:

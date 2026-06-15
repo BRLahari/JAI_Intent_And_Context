@@ -38,6 +38,8 @@ def test_schema_exposes_planner_operations_and_connection_slot() -> None:
     assert PlannerComponent.name == "MicrosoftPlanner"
     assert next(item for item in PlannerComponent.inputs if item.name == "operation").options == OPERATIONS
     assert next(item for item in PlannerComponent.inputs if item.name == "connection_slot").value == "default"
+    assert next(item for item in PlannerComponent.inputs if item.name == "microsoft_connection").advanced is False
+    assert next(item for item in PlannerComponent.inputs if item.name == "connection_slot").advanced is True
 
 
 @pytest.mark.asyncio

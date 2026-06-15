@@ -44,13 +44,14 @@ class OutlookCalendarComponent(Component):
             name="microsoft_connection",
             display_name="Microsoft Connection",
             info="Optional Graph Connection object. Flow JSON should store only a slot alias.",
-            advanced=True,
+            advanced=False,
         ),
         StrInput(
             name="connection_slot",
             display_name="Connection Slot",
             value=_DEFAULT_SLOT,
             info="Non-secret Microsoft connection slot or alias to resolve for this flow.",
+            advanced=True,
         ),
         DropdownInput(
             name="operation",

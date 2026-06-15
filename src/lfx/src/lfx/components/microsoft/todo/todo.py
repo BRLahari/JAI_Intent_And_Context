@@ -39,8 +39,8 @@ class ToDoComponent(Component):
     documentation = "docs/docs/Components/microsoft-connector-service.md"
 
     inputs = [
-        DataInput(name="microsoft_connection", display_name="Microsoft Connection", advanced=True),
-        StrInput(name="connection_slot", display_name="Connection Slot", value=_DEFAULT_SLOT),
+        DataInput(name="microsoft_connection", display_name="Microsoft Connection", advanced=False),
+        StrInput(name="connection_slot", display_name="Connection Slot", value=_DEFAULT_SLOT, advanced=True),
         DropdownInput(name="operation", display_name="Operation", options=_OPERATIONS, value=_OPERATIONS[0]),
         DictInput(name="params", display_name="Query Parameters", value={}, advanced=True),
         DictInput(name="body", display_name="Body", value={}),

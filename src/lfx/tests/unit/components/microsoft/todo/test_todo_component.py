@@ -37,6 +37,8 @@ def test_schema_exposes_todo_operations_and_connection_slot() -> None:
     assert ToDoComponent.name == "MicrosoftToDo"
     assert next(item for item in ToDoComponent.inputs if item.name == "operation").options == OPERATIONS
     assert next(item for item in ToDoComponent.inputs if item.name == "connection_slot").value == "default"
+    assert next(item for item in ToDoComponent.inputs if item.name == "microsoft_connection").advanced is False
+    assert next(item for item in ToDoComponent.inputs if item.name == "connection_slot").advanced is True
 
 
 @pytest.mark.asyncio

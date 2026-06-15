@@ -40,8 +40,8 @@ class MicrosoftPowerBIOperation(Component):
     metadata = {"keywords": ["microsoft", "powerbi", "analytics", "dataset", "report"]}
 
     inputs = [
-        DataInput(name="microsoft_connection", display_name="Microsoft Connection", advanced=True),
-        StrInput(name="connection_slot", display_name="Connection Slot", value=_DEFAULT_SLOT),
+        DataInput(name="microsoft_connection", display_name="Microsoft Connection", advanced=False),
+        StrInput(name="connection_slot", display_name="Connection Slot", value=_DEFAULT_SLOT, advanced=True),
         DropdownInput(
             name="operation", display_name="Operation", options=_OPERATION_OPTIONS, value=_OPERATION_OPTIONS[0]
         ),

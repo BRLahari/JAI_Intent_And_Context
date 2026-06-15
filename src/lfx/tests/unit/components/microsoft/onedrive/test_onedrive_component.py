@@ -39,6 +39,8 @@ def test_schema_exposes_onedrive_operations_and_connection_slot() -> None:
     assert OneDriveComponent.name == "MicrosoftOneDrive"
     assert next(item for item in OneDriveComponent.inputs if item.name == "operation").options == OPERATIONS
     assert next(item for item in OneDriveComponent.inputs if item.name == "connection_slot").value == "default"
+    assert next(item for item in OneDriveComponent.inputs if item.name == "microsoft_connection").advanced is False
+    assert next(item for item in OneDriveComponent.inputs if item.name == "connection_slot").advanced is True
 
 
 @pytest.mark.asyncio

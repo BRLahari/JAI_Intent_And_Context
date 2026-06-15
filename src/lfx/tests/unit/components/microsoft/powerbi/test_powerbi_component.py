@@ -74,8 +74,9 @@ def test_powerbi_source_component_uses_excel_style_connection_pattern() -> None:
     inputs = {input_.name: input_ for input_ in MicrosoftPowerBIOperation.inputs}
 
     assert isinstance(inputs["microsoft_connection"], DataInput)
-    assert inputs["microsoft_connection"].advanced is True
+    assert inputs["microsoft_connection"].advanced is False
     assert inputs["connection_slot"].value == "default"
+    assert inputs["connection_slot"].advanced is True
     assert inputs["operation"].value == "powerbi.list_workspaces"
     assert isinstance(inputs["params"], DictInput)
     assert isinstance(inputs["body"], DictInput)
