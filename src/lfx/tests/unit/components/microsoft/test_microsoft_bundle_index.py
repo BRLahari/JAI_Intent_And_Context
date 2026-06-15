@@ -168,8 +168,10 @@ def test_microsoft_graph_connection_index_metadata_matches_source_contract() -> 
     microsoft_graph_connection = _microsoft_components()[GRAPH_CONNECTION_COMPONENT]
     connection_slot = microsoft_graph_connection["template"]["connection_slot"]
 
-    assert microsoft_graph_connection["metadata"]["module"].endswith(
-        "graph_connection.connector_service_info.MicrosoftGraphConnection"
-    )
+    metadata = microsoft_graph_connection["metadata"]
+
+    assert metadata["module"].endswith("graph_connection.connector_service_info.MicrosoftGraphConnection")
+    assert metadata["frontend_renderer"] == "microsoft_graph_connection"
+    assert metadata["connection_kind"] == "microsoft_graph"
     assert connection_slot["type"] == "connect"
     assert connection_slot["name"] == "connection_slot"

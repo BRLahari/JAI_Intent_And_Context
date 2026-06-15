@@ -30,7 +30,11 @@ class MicrosoftGraphConnection(Component):
     icon = "Microsoft"
     description = "Connect Microsoft Graph for this flow without storing tokens in flow JSON."
     documentation = "docs/docs/Components/microsoft-connector-service.md"
-    metadata = {"keywords": ["microsoft", "graph", "connection", "oauth"]}
+    metadata = {
+        "keywords": ["microsoft", "graph", "connection", "oauth"],
+        "frontend_renderer": "microsoft_graph_connection",
+        "connection_kind": "microsoft_graph",
+    }
 
     inputs = [
         ConnectionInput(
