@@ -1,7 +1,7 @@
 """Add workspace approval resolution fields
 
 Revision ID: c7a8e91f4b2d
-Revises: b4f2d8c9a1e7, d306e5c17c41
+Revises: b4f2d8c9a1e7, b4c2f8e9a1d3
 Create Date: 2026-06-02 00:00:00.000000
 
 Phase: EXPAND
@@ -16,7 +16,7 @@ from langflow.utils import migration
 
 # revision identifiers, used by Alembic.
 revision: str = "c7a8e91f4b2d"
-down_revision: str | Sequence[str] | None = ("b4f2d8c9a1e7", "d306e5c17c41")
+down_revision: str | Sequence[str] | None = ("b4f2d8c9a1e7", "b4c2f8e9a1d3")
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
