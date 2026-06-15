@@ -57,6 +57,10 @@ COPY ./src/lfx/README.md /app/src/lfx/README.md
 COPY ./src/lfx/pyproject.toml /app/src/lfx/pyproject.toml
 COPY ./src/sdk/README.md /app/src/sdk/README.md
 COPY ./src/sdk/pyproject.toml /app/src/sdk/pyproject.toml
+# Workspace members must exist before the first uv sync resolves local
+# workspace distributions declared in pyproject.toml / uv.lock.
+COPY ./src/bundles /app/src/bundles
+COPY ./src/langflow-stepflow /app/src/langflow-stepflow
 # RBAC is force-included by langflow-base's wheel build, so it must
 # exist before the first uv sync builds langflow-base.
 COPY ./src/rbac/__init__.py /app/src/rbac/__init__.py
@@ -65,12 +69,21 @@ COPY ./src/rbac/backend /app/src/rbac/backend
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --frozen --no-install-project --no-editable --extra postgresql --no-group dev
 
+# Install frontend dependencies from package metadata before copying the full
+# frontend source. The production build invokes vite from devDependencies, so
+# dev dependencies must be installed in the builder image.
+COPY ./src/frontend/package.json ./src/frontend/package-lock.json /tmp/src/frontend/
+WORKDIR /tmp/src/frontend
+RUN --mount=type=cache,target=/root/.npm \
+    npm ci --include=dev
+
+WORKDIR /app
 COPY ./src /app/src
 
 # Frontend is built from /tmp/src/frontend, but routes/query adapters import
 # the RBAC frontend package through ../../rbac/frontend.
-COPY src/frontend /tmp/src/frontend
-COPY src/rbac/frontend /tmp/src/rbac/frontend
+COPY ./src/frontend /tmp/src/frontend
+COPY ./src/rbac/frontend /tmp/src/rbac/frontend
 
 WORKDIR /tmp/src/frontend
 RUN --mount=type=cache,target=/root/.npm \
