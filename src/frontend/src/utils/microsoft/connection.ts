@@ -101,9 +101,46 @@ export const isMicrosoftMissingPermissionResponse = (
   response.error?.code === "MISSING_PERMISSION" &&
   response.metadata?.reconsent_required === true;
 
-export const assignMicrosoftAuthorizationUrl = (authorizationUrl: string) => {
-  window.location.assign(authorizationUrl);
+export type MicrosoftAuthorizationWindow = Window | null;
+
+export const openMicrosoftAuthorizationPlaceholder =
+  (): MicrosoftAuthorizationWindow => {
+    const popup = window.open("", "_blank");
+    if (!popup) return null;
+
+    try {
+      popup.document.title = "Connecting Microsoft";
+      popup.document.body.innerHTML =
+        "<p style='font-family: sans-serif'>Redirecting to Microsoft sign-in...</p>";
+      popup.opener = null;
+    } catch {
+      // Ignore document write failures.
+    }
+
+    return popup;
+  };
+
+export const navigateMicrosoftAuthorizationWindow = (
+  authorizationUrl: string,
+  popup?: MicrosoftAuthorizationWindow,
+): void => {
+  if (popup && !popup.closed) {
+    try {
+      popup.location.href = authorizationUrl;
+      return;
+    } catch {
+      // Fall through to opening a new tab or current-tab navigation.
+    }
+  }
+
+  const opened = window.open(authorizationUrl, "_blank", "noopener,noreferrer");
+  if (!opened) {
+    window.location.assign(authorizationUrl);
+  }
 };
+
+export const assignMicrosoftAuthorizationUrl =
+  navigateMicrosoftAuthorizationWindow;
 
 export const buildMicrosoftReturnPath = (): string =>
   `${window.location.pathname}${window.location.search}${window.location.hash}`;
