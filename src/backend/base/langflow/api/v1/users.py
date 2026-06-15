@@ -159,6 +159,21 @@ async def delete_user(
     if not user_db:
         raise HTTPException(status_code=404, detail="User not found")
 
+    try:
+        from rbac.backend.services.user_delete import deactivate_user_for_rbac_delete
+    except ImportError:
+        deactivate_user_for_rbac_delete = None
+
+    if deactivate_user_for_rbac_delete is not None:
+        handled = await deactivate_user_for_rbac_delete(
+            session,
+            target_user=user_db,
+            actor_user=current_user,
+        )
+        if handled:
+            await session.flush()
+            return {"detail": "User deactivated because RBAC history exists"}
+
     # IMPORTANT:
     # This endpoint intentionally performs a DB-cascade delete only and does
     # not issue provider-side teardown across all user deployments.

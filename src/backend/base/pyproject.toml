@@ -139,6 +139,10 @@ dev = [
 [tool.hatch.build.targets.wheel]
 packages = ["langflow"]
 
+[tool.hatch.build.targets.wheel.force-include]
+"../../rbac/__init__.py" = "rbac/__init__.py"
+"../../rbac/backend" = "rbac/backend"
+
 
 [tool.pytest.ini_options]
 minversion = "6.0"

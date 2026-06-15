@@ -34,6 +34,7 @@ from langflow.api.v2 import files_router as files_router_v2
 from langflow.api.v2 import mcp_router as mcp_router_v2
 from langflow.api.v2 import registration_router as registration_router_v2
 from langflow.api.v2 import workflow_router as workflow_router_v2
+from rbac.backend.api.groups import router as rbac_groups_router
 
 router_v1 = APIRouter(
     prefix="/v1",
@@ -78,6 +79,7 @@ router_v1.include_router(microsoft_router)
 router_v1.include_router(openai_responses_router)
 router_v1.include_router(models_router)
 router_v1.include_router(model_options_router)
+router_v1.include_router(rbac_groups_router)
 include_deployment_router(router_v1)
 
 

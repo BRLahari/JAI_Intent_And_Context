@@ -1,8 +1,6 @@
 # syntax=docker/dockerfile:1
 # Keep this syntax directive! It's used to enable Docker BuildKit
 
-ARG NODE_VERSION=22.14.0
-
 ################################
 # BUILDER-BASE
 # Used to build deps + create our virtual environment
@@ -12,8 +10,6 @@ ARG NODE_VERSION=22.14.0
 # 2. do not add --platform=$BUILDPLATFORM because the pydantic binaries must be resolved for the final architecture
 # Use a Python image with uv pre-installed
 FROM ghcr.io/astral-sh/uv:python3.14-trixie-slim AS builder
-
-ARG NODE_VERSION
 
 # Install the project into `/app`
 WORKDIR /app
@@ -28,22 +24,22 @@ ENV UV_LINK_MODE=copy
 ENV RUSTFLAGS='--cfg reqwest_unstable'
 
 RUN apt-get update \
+    && apt-get upgrade -y \
     && apt-get install --no-install-recommends -y \
     # deps for building python deps
     build-essential \
-    ca-certificates \
-    curl \
-    gcc \
     git \
-    xz-utils \
+    # gcc
+    gcc \
+    curl \
    && ARCH=$(dpkg --print-architecture) \
     && if [ "$ARCH" = "amd64" ]; then NODE_ARCH="x64"; \
        elif [ "$ARCH" = "arm64" ]; then NODE_ARCH="arm64"; \
        else NODE_ARCH="$ARCH"; fi \
+    && NODE_VERSION="22.14.0" \
     && curl -fsSL "https://nodejs.org/dist/v${NODE_VERSION}/node-v${NODE_VERSION}-linux-${NODE_ARCH}.tar.xz" \
     | tar -xJ -C /usr/local --strip-components=1 \
-    && node --version \
-    && npm --version \
+    && npm install -g npm@latest \
     && apt-get clean \
     && rm -rf /var/lib/apt/lists/*
 
@@ -57,35 +53,33 @@ COPY ./src/lfx/README.md /app/src/lfx/README.md
 COPY ./src/lfx/pyproject.toml /app/src/lfx/pyproject.toml
 COPY ./src/sdk/README.md /app/src/sdk/README.md
 COPY ./src/sdk/pyproject.toml /app/src/sdk/pyproject.toml
+# RBAC is force-included by langflow-base's wheel build, so it must
+# exist before the first uv sync builds langflow-base.
+COPY ./src/rbac/__init__.py /app/src/rbac/__init__.py
+COPY ./src/rbac/backend /app/src/rbac/backend
 
 RUN --mount=type=cache,target=/root/.cache/uv \
+    RUSTFLAGS='--cfg reqwest_unstable' \
     uv sync --frozen --no-install-project --no-editable --extra postgresql --no-group dev
 
-# Install frontend dependencies from package metadata before copying frontend source.
-COPY ./src/frontend/package.json ./src/frontend/package-lock.json /tmp/src/frontend/
+COPY ./src /app/src
+
+# Frontend is built from /tmp/src/frontend, but routes/query adapters import
+# the RBAC frontend package through ../../rbac/frontend.
+COPY src/frontend /tmp/src/frontend
+COPY src/rbac/frontend /tmp/src/rbac/frontend
+
 WORKDIR /tmp/src/frontend
 RUN --mount=type=cache,target=/root/.npm \
-    npm ci
-
-# Copy Python source without copying frontend source into /app/src. This avoids
-# invalidating Python-source layers when only frontend files change.
-WORKDIR /app
-COPY ./src/backend /app/src/backend
-COPY ./src/lfx /app/src/lfx
-COPY ./src/sdk /app/src/sdk
-
-# Build frontend assets and place them where the backend package expects them.
-COPY ./src/frontend /tmp/src/frontend
-WORKDIR /tmp/src/frontend
-RUN --mount=type=cache,target=/root/.npm \
-    ESBUILD_BINARY_PATH="" NODE_OPTIONS="--max-old-space-size=4096" JOBS=1 npm run build \
-    && rm -rf /app/src/backend/langflow/frontend \
-    && mkdir -p /app/src/backend/langflow \
+    npm ci \
+    && ESBUILD_BINARY_PATH="" NODE_OPTIONS="--max-old-space-size=4096" JOBS=1 npm run build \
     && cp -r build /app/src/backend/langflow/frontend \
     && rm -rf /tmp/src/frontend
 
 WORKDIR /app
+
 RUN --mount=type=cache,target=/root/.cache/uv \
+    RUSTFLAGS='--cfg reqwest_unstable' \
     uv sync --frozen --no-editable --extra postgresql --no-group dev
 
 ################################
@@ -94,30 +88,28 @@ RUN --mount=type=cache,target=/root/.cache/uv \
 ################################
 FROM python:3.14-slim-trixie AS runtime
 
+
 RUN apt-get update \
-    && apt-get install --no-install-recommends -y \
-        ca-certificates \
-        curl \
-        git \
-        gnupg \
-        libpq5 \
-        xz-utils \
+    && apt-get upgrade -y \
+    && apt-get install --no-install-recommends -y curl git libpq5 gnupg xz-utils \
     && apt-get clean \
     && rm -rf /var/lib/apt/lists/*
-
 COPY --from=builder /usr/local/bin/uv /usr/local/bin/uv
 COPY --from=builder /usr/local/bin/uvx /usr/local/bin/uvx
-
-# Reuse the fixed Node.js/npm version installed in the builder image instead of
-# resolving latest-v22.x dynamically during runtime image construction.
-COPY --from=builder /usr/local/bin/node /usr/local/bin/node
-COPY --from=builder /usr/local/bin/npm /usr/local/bin/npm
-COPY --from=builder /usr/local/bin/npx /usr/local/bin/npx
-COPY --from=builder /usr/local/lib/node_modules /usr/local/lib/node_modules
-
+RUN ARCH=$(dpkg --print-architecture) \
+    && if [ "$ARCH" = "amd64" ]; then NODE_ARCH="x64"; \
+       elif [ "$ARCH" = "arm64" ]; then NODE_ARCH="arm64"; \
+       else NODE_ARCH="$ARCH"; fi \
+    && NODE_VERSION=$(curl -fsSL https://nodejs.org/dist/latest-v22.x/ \
+                    | sed -nE "s/.*node-v([0-9]+\.[0-9]+\.[0-9]+)-linux-${NODE_ARCH}\.tar\.xz.*/\1/p" \
+                    | head -1) \
+    && if [ -z "$NODE_VERSION" ]; then echo "ERROR: Could not determine Node.js version" && exit 1; fi \
+    && curl -fsSL "https://nodejs.org/dist/v${NODE_VERSION}/node-v${NODE_VERSION}-linux-${NODE_ARCH}.tar.xz" \
+    | tar -xJ -C /usr/local --strip-components=1 \
+    && npm install -g npm@latest
 RUN useradd user -u 1000 -g 0 --no-create-home --home-dir /app/data
 
-COPY --from=builder --chown=1000:0 /app/.venv /app/.venv
+COPY --from=builder --chown=1000 /app/.venv /app/.venv
 ENV PATH="/app/.venv/bin:$PATH"
 
 # Pre-create LANGFLOW_CONFIG_DIR (the default location used by the docker_example
@@ -127,15 +119,13 @@ ENV PATH="/app/.venv/bin:$PATH"
 # write secret_key, profile_pictures, etc. Without this, the volume is created
 # as root:root and Langflow crashes during startup with PermissionError on
 # /app/langflow/secret_key. See https://github.com/langflow-ai/langflow/issues/10437
-RUN mkdir -p /app/langflow /app/data \
-    && chown -R 1000:0 /app/langflow /app/data \
-    && chmod -R g+rwX /app/langflow /app/data
+RUN mkdir -p /app/langflow && chown -R 1000:0 /app/langflow && chmod -R g+rwX /app/langflow
 
-LABEL org.opencontainers.image.title=JAI
-LABEL org.opencontainers.image.authors=['JAI']
+LABEL org.opencontainers.image.title=langflow
+LABEL org.opencontainers.image.authors=['Langflow']
 LABEL org.opencontainers.image.licenses=MIT
-LABEL org.opencontainers.image.url=https://github.com/Srujan-DiagonalMatrix/JAI
-LABEL org.opencontainers.image.source=https://github.com/Srujan-DiagonalMatrix/JAI
+LABEL org.opencontainers.image.url=https://github.com/langflow-ai/langflow
+LABEL org.opencontainers.image.source=https://github.com/langflow-ai/langflow
 
 USER user
 WORKDIR /app

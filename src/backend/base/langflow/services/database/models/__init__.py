@@ -1,3 +1,14 @@
+from rbac.backend.models import (
+    FlowDistribution,
+    FlowDistributionTarget,
+    RbacAuditLog,
+    Role,
+    UserGroup,
+    UserGroupMembership,
+    UserGroupPermission,
+    WorkflowGroupAssignment,
+)
+
 from .api_key import ApiKey
 from .auth import SSOConfig, SSOUserProfile
 from .deployment import Deployment
@@ -39,6 +50,8 @@ __all__ = [
     "DeploymentProviderAccount",
     "File",
     "Flow",
+    "FlowDistribution",
+    "FlowDistributionTarget",
     "FlowVersion",
     "FlowVersionDeploymentAttachment",
     "Folder",
@@ -48,13 +61,19 @@ __all__ = [
     "MicrosoftConfirmation",
     "MicrosoftConnection",
     "MicrosoftTokenRecord",
+    "RbacAuditLog",
+    "Role",
     "SSOConfig",
     "SSOUserProfile",
     "SpanTable",
     "TraceTable",
     "TransactionTable",
     "User",
+    "UserGroup",
+    "UserGroupMembership",
+    "UserGroupPermission",
     "Variable",
+    "WorkflowGroupAssignment",
     "WorkspaceApprovalRequest",
     "WorkspaceEvidenceSource",
     "WorkspaceGuardrailCheck",
