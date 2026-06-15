@@ -32,6 +32,7 @@ depends_on: str | Sequence[str] | None = None
 _REPAIR_MODULES: tuple[str, ...] = (
     "langflow.alembic.versions.f6b3ce6845d4_add_expires_at_to_api_key_table",
     "langflow.alembic.versions.7c8d9e0f1a2b_authz_foundations",
+    "langflow.alembic.versions.c35e9db03a66_make_api_key_expires_at_timezone_aware",
     "langflow.alembic.versions.mb00a1b2c3d4_add_memory_base_schema",
     "langflow.alembic.versions.kb1a2b3c4d5e_add_knowledge_base_schema",
     "langflow.alembic.versions.mb01b2c3d4e5_add_preprocessing_output",
@@ -94,7 +95,9 @@ def _constraint_names(conn: sa.Connection, table_name: str) -> set[str]:
 
 def _run_original_idempotent_repairs() -> None:
     for module_name in _REPAIR_MODULES:
-        importlib.import_module(module_name).upgrade()
+        module = importlib.import_module(module_name)
+        module.op = op
+        module.upgrade()
 
 
 def _table_is_empty(conn: sa.Connection, table_name: str) -> bool:
@@ -112,9 +115,11 @@ def _repair_missing_columns(conn: sa.Connection, metadata: sa.MetaData, table_na
                     continue
                 column_copy = column.copy()
                 if not is_empty and not column_copy.nullable and column_copy.server_default is None:
-                    # Preserve existing rows on drifted production databases;
-                    # follow-up model-level validation still applies to new writes.
-                    column_copy.nullable = True
+                    msg = (
+                        f"Cannot automatically add non-nullable column {table_name}.{column.name} to a populated "
+                        "legacy table without a safe default; clean/backfill this data before rerunning repair."
+                    )
+                    raise RuntimeError(msg)
                 batch_op.add_column(column_copy)
 
 
@@ -151,17 +156,25 @@ def _repair_missing_constraints(conn: sa.Connection, metadata: sa.MetaData, tabl
                     continue
                 if isinstance(constraint, sa.ForeignKeyConstraint):
                     referred = constraint.elements[0].column.table.name
+                    kwargs = {"ondelete": constraint.ondelete}
+                    if conn.dialect.name == "postgresql":
+                        # Avoid validating legacy rows while installing the FK. Operators can
+                        # validate later after cleaning any pre-existing orphan rows.
+                        kwargs["postgresql_not_valid"] = True
                     batch_op.create_foreign_key(
                         constraint.name,
                         referred,
                         [element.parent.name for element in constraint.elements],
                         [element.column.name for element in constraint.elements],
-                        ondelete=constraint.ondelete,
+                        **kwargs,
                     )
                 elif isinstance(constraint, sa.UniqueConstraint):
+                    # PostgreSQL has no NOT VALID mode for UNIQUE constraints; duplicate legacy rows
+                    # must be cleaned before this strict repair can succeed.
                     batch_op.create_unique_constraint(constraint.name, [column.name for column in constraint.columns])
                 elif isinstance(constraint, sa.CheckConstraint):
-                    batch_op.create_check_constraint(constraint.name, constraint.sqltext)
+                    kwargs = {"postgresql_not_valid": True} if conn.dialect.name == "postgresql" else {}
+                    batch_op.create_check_constraint(constraint.name, constraint.sqltext, **kwargs)
 
 
 def upgrade() -> None:
