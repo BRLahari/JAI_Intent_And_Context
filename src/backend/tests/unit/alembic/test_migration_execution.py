@@ -18,6 +18,7 @@ from sqlalchemy import create_engine, text
 _WORKSPACE_ROOT = Path(__file__).resolve().parents[5]
 _SCRIPT_LOCATION = _WORKSPACE_ROOT / "src/backend/base/langflow/alembic"
 _RBAC_REVISION = "b8c7d6e5f4a3"
+_PROJECT_HEAD_REVISION = "c9d8e7f6a5b4"
 _RBAC_TABLES = {
     "role",
     "user_group",
@@ -362,13 +363,12 @@ def _filter_diffs(diffs: list, db_url: str) -> list:
     return filtered_diffs
 
 
-def test_project_migration_graph_has_single_rbac_head() -> None:
+def test_project_migration_graph_has_single_project_head() -> None:
     """The project intentionally keeps one Alembic project head.
 
-    RBAC V1 is the current project head, so clean ``upgrade head`` runs the
-    workspace/microsoft migration line first and then applies the RBAC tables.
-    If another migration lands on a parallel branch, it must be merged before
-    shipping so fresh databases do not require branch-specific upgrade targets.
+    The current project head is an empty merge revision that joins the RBAC V1
+    and Microsoft connection slot branches, so clean ``upgrade head`` runs both
+    feature lines without requiring branch-specific upgrade targets.
     """
     from alembic.script import ScriptDirectory
 
@@ -376,7 +376,7 @@ def test_project_migration_graph_has_single_rbac_head() -> None:
     alembic_cfg.set_main_option("script_location", str(_SCRIPT_LOCATION))
     script = ScriptDirectory.from_config(alembic_cfg)
 
-    assert script.get_heads() == [_RBAC_REVISION]
+    assert script.get_heads() == [_PROJECT_HEAD_REVISION]
 
 
 def test_clean_database_upgrade_through_rbac_revision_creates_tables_and_seed_roles(db_url) -> None:
