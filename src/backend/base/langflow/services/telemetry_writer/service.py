@@ -38,9 +38,9 @@ from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
 from lfx.log.logger import logger
-from sqlalchemy import delete, select
+from sqlalchemy import delete
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker, create_async_engine
-from sqlmodel import col
+from sqlmodel import col, select
 from sqlmodel.ext.asyncio.session import AsyncSession as SQLModelAsyncSession
 
 from langflow.services.base import Service
@@ -826,14 +826,12 @@ class TelemetryWriterService(Service):
 
                 for flow_id in vb_flows:
                     vertex_ids = (
-                        (
-                            await session.exec(
-                                select(VertexBuildTable.id).where(VertexBuildTable.flow_id == flow_id).distinct()
-                            )
+                        await session.exec(
+                            select(VertexBuildTable.id)
+                            .where(VertexBuildTable.flow_id == flow_id)
+                            .distinct()
                         )
-                        .scalars()
-                        .all()
-                    )
+                    ).all()
                     for vertex_id in vertex_ids:
                         keep_vertex_subq = (
                             select(VertexBuildTable.build_id)
