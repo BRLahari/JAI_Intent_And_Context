@@ -103,3 +103,90 @@ def test_repair_migration_executes_against_sqlite_legacy_schema_drift():
         assert "ix_casbin_rule_ptype" in _indexes(inspector, "casbin_rule")
         assert "ix_memory_base_user_id" in _indexes(inspector, "memory_base")
         assert "ix_knowledge_base_user_id" in _indexes(inspector, "knowledge_base")
+
+
+def test_constraint_candidate_names_include_wrapped_check_name():
+    constraint = sa.CheckConstraint(
+        "permission_level IN ('read', 'write', 'execute', 'admin')",
+        name="ck_authz_share_permission_enum",
+    )
+
+    assert _REPAIR._constraint_candidate_names("authz_share", constraint) == {
+        "ck_authz_share_permission_enum",
+        "ck_authz_share_ck_authz_share_permission_enum",
+    }
+
+
+def test_constraint_candidate_names_include_convention_names_for_unnamed_constraints():
+    metadata = sa.MetaData()
+    sa.Table("user", metadata, sa.Column("id", sa.Integer, primary_key=True))
+    table = sa.Table(
+        "authz_share",
+        metadata,
+        sa.Column("id", sa.Integer, primary_key=True),
+        sa.Column("user_id", sa.Integer),
+        sa.Column("resource_id", sa.String()),
+        sa.ForeignKeyConstraint(["user_id"], ["user.id"]),
+        sa.UniqueConstraint("resource_id"),
+    )
+
+    foreign_key = next(
+        constraint for constraint in table.constraints if isinstance(constraint, sa.ForeignKeyConstraint)
+    )
+    unique = next(constraint for constraint in table.constraints if isinstance(constraint, sa.UniqueConstraint))
+
+    assert _REPAIR._constraint_candidate_names("authz_share", foreign_key) == {"fk_authz_share_user_id_user"}
+    assert _REPAIR._constraint_candidate_names("authz_share", unique) == {"uq_authz_share_resource_id"}
+
+
+def test_repair_missing_constraints_skips_existing_wrapped_check_name(monkeypatch):
+    metadata = sa.MetaData()
+    sa.Table(
+        "authz_share",
+        metadata,
+        sa.Column("permission_level", sa.String(), nullable=False),
+        sa.CheckConstraint(
+            "permission_level IN ('read', 'write', 'execute', 'admin')",
+            name="ck_authz_share_permission_enum",
+        ),
+    )
+    created_constraints: list[str] = []
+
+    class _Dialect:
+        name = "postgresql"
+
+    class _Connection:
+        dialect = _Dialect()
+
+    class _BatchOp:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, traceback):
+            return False
+
+        def create_check_constraint(self, name, _condition, **_kwargs):
+            created_constraints.append(name)
+
+        def create_foreign_key(self, name, *_args, **_kwargs):
+            created_constraints.append(name)
+
+        def create_unique_constraint(self, name, *_args, **_kwargs):
+            created_constraints.append(name)
+
+    class _Operations:
+        def batch_alter_table(self, _table_name, schema=None):
+            _ = schema
+            return _BatchOp()
+
+    monkeypatch.setattr(_REPAIR.migration, "table_exists", lambda _table_name, _conn: True)
+    monkeypatch.setattr(
+        _REPAIR,
+        "_constraint_names",
+        lambda _conn, _table_name: {"ck_authz_share_ck_authz_share_permission_enum"},
+    )
+    monkeypatch.setattr(_REPAIR, "op", _Operations())
+
+    _REPAIR._repair_missing_constraints(_Connection(), metadata, ["authz_share"])
+
+    assert created_constraints == []
