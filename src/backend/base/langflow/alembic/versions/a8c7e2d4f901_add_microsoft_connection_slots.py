@@ -1,7 +1,7 @@
 """Add Microsoft connection slot bindings
 
 Revision ID: a8c7e2d4f901
-Revises: 9f2a1b6c3d4e
+Revises: 9f2a1b6c3d4e, b7c4d8e9f012
 Create Date: 2026-06-13 00:00:00.000000
 
 Phase: EXPAND
@@ -14,7 +14,7 @@ from alembic import op
 from sqlmodel.sql.sqltypes import AutoString
 
 revision: str = "a8c7e2d4f901"
-down_revision: str | Sequence[str] | None = "9f2a1b6c3d4e"
+down_revision: str | Sequence[str] | None = ("9f2a1b6c3d4e", "b7c4d8e9f012")
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
