@@ -22,19 +22,24 @@ interface UseChatFileUploadParams {
   currentFlowId: string;
   setFiles: Dispatch<SetStateAction<FilePreviewType[]>>;
   playgroundPage?: boolean;
+  uploadEnabled?: boolean;
+  disabledReason?: string;
 }
 
 export const useChatFileUpload = ({
   currentFlowId,
   setFiles,
   playgroundPage = false,
+  uploadEnabled = true,
+  disabledReason,
 }: UseChatFileUploadParams) => {
   const { t } = useTranslation();
   const { mutate } = usePostUploadFile();
   const setErrorData = useAlertStore((state) => state.setErrorData);
   const { validateFileSize } = useFileSizeValidator();
 
-  const isUploadEnabled = !playgroundPage || ENABLE_FILES_ON_PLAYGROUND;
+  const isUploadEnabled =
+    (!playgroundPage || ENABLE_FILES_ON_PLAYGROUND) && uploadEnabled;
 
   const uploadFile = useCallback(
     (file: File) => {
@@ -104,7 +109,7 @@ export const useChatFileUpload = ({
         },
       );
     },
-    [currentFlowId, isUploadEnabled, mutate, setErrorData, setFiles],
+    [currentFlowId, isUploadEnabled, mutate, setErrorData, setFiles, t],
   );
 
   const handleFiles = useCallback(
@@ -174,5 +179,5 @@ export const useChatFileUpload = ({
     [handleFiles, isUploadEnabled, setErrorData, uploadFile, validateFileSize],
   );
 
-  return { handleFiles, handleFileChange };
+  return { handleFiles, handleFileChange, isUploadEnabled, disabledReason };
 };

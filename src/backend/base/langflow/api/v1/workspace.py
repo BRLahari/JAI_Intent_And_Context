@@ -442,6 +442,17 @@ async def send_workspace_run_message(
     return await WorkspaceRunService.send_run_message(session, current_user, run_id, payload)
 
 
+@router.post("/runs/{run_id}/messages/stream")
+async def stream_workspace_run_message(
+    session: DbSession,
+    current_user: CurrentActiveUser,
+    run_id: UUID,
+    payload: WorkspaceRunMessageCreate,
+) -> EventSourceResponse:
+    """Execute a workspace run message and stream workspace SSE envelopes."""
+    return await WorkspaceRunService.stream_run_message_response(session, current_user, run_id, payload)
+
+
 async def _attach_workspace_run_upload(
     *,
     session: DbSession,

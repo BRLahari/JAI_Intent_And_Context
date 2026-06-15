@@ -1,5 +1,4 @@
 import type { UseQueryResult } from "@tanstack/react-query";
-import type { WorkspaceTab } from "@/pages/AgentWorkspacePage/types";
 import type { useQueryFunctionType } from "@/types/api";
 import { api } from "../../api";
 import { getURL } from "../../helpers/constants";
@@ -33,7 +32,6 @@ export interface WorkspaceRunGuardrailsResponse {
 
 interface WorkspaceRunGuardrailsParams {
   runId?: string;
-  activeTab?: WorkspaceTab;
 }
 
 export const useGetWorkspaceRunGuardrails: useQueryFunctionType<
@@ -57,10 +55,7 @@ export const useGetWorkspaceRunGuardrails: useQueryFunctionType<
       {
         refetchOnWindowFocus: false,
         ...options,
-        enabled:
-          !!params.runId &&
-          params.activeTab === "guardrails" &&
-          (options?.enabled ?? true),
+        enabled: !!params.runId && (options?.enabled ?? true),
       },
     );
 

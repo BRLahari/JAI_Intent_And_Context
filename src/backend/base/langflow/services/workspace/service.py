@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import json
 from collections import Counter
@@ -9,7 +10,8 @@ from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any, Protocol
 from uuid import UUID, uuid4
 
-from fastapi import HTTPException, UploadFile, status
+from fastapi import BackgroundTasks, HTTPException, UploadFile, status
+from lfx.schema.schema import InputValueRequest
 from sqlalchemy import delete, func, or_
 from sqlmodel import col, select
 from sse_starlette.sse import EventSourceResponse
@@ -32,6 +34,7 @@ from langflow.services.database.models.workspace import (
     WorkspaceRunStage,
     WorkspaceToolChoice,
 )
+from langflow.services.deps import get_queue_service
 from langflow.services.workspace.attachments import WorkspaceAttachmentStorageAdapter
 from langflow.services.workspace.schemas import (
     WorkspaceApprovalRequestListResponse,
@@ -115,6 +118,7 @@ _MINUTES_PER_HOUR = 60
 _HOURS_PER_DAY = 24
 _DEFAULT_MESSAGE_LIST_LIMIT = 50
 _DEFAULT_EVENT_LIST_LIMIT = 100
+_WORKSPACE_PROMPT_ECHO_DEDUP_SECONDS = 5
 _MAX_WORKSPACE_LIST_LIMIT = 100
 _DEFAULT_WORKSPACE_SESSION_ID = "default-session"
 _DEFAULT_WORKSPACE_SESSION_TITLE = "Default Session"
@@ -125,6 +129,19 @@ _P95_METRIC_NAMES = {"p95", "p95_ms", "latency_p95", "latency_p95_ms"}
 _TOKEN_METRIC_NAMES = {"tokens", "token_count", "total_tokens"}
 _COST_METRIC_NAMES = {"cost", "cost_usd", "total_cost"}
 _EVENT_COUNT_METRIC_NAMES = {"events", "event_count", "total_events"}
+_TEXT_DELTA_KEYS = ("delta", "chunk", "token", "text", "content", "message")
+_NON_CONVERSATION_MESSAGE_MARKERS = {
+    "agent steps",
+    "agent_steps",
+    "tool",
+    "tool use",
+    "tool_use",
+    "tools",
+    "status",
+    "trace",
+    "traces",
+    "debug",
+}
 _TOPBAR_METRIC_NAMES = _P95_METRIC_NAMES | _TOKEN_METRIC_NAMES | _COST_METRIC_NAMES | _EVENT_COUNT_METRIC_NAMES
 _ATTENTION_EVENT_LEVELS = {"warning", "error", "attention"}
 _RESUMABLE_RUN_STATUSES = {WorkspaceRunStatus.PENDING, WorkspaceRunStatus.BLOCKED}
@@ -501,6 +518,12 @@ def map_transactions_to_workspace_events(events: list[WorkspaceRunEvent]) -> lis
     ]
 
 
+async def _start_workspace_flow_build(**kwargs: Any) -> str:
+    from langflow.api.build import start_flow_build
+
+    return await start_flow_build(**kwargs)
+
+
 def _workspace_sse_payload(envelope: dict[str, Any]) -> dict[str, str]:
     redacted_envelope = redact_workspace_event_payload(envelope)
     return {
@@ -514,6 +537,54 @@ def _utc_isoformat(value: datetime | None = None) -> str:
     if timestamp.tzinfo is None:
         timestamp = timestamp.replace(tzinfo=timezone.utc)
     return timestamp.astimezone(timezone.utc).isoformat()
+
+
+def _normalized_workspace_message_text(value: str | None) -> str:
+    """Return a stable comparison key for workspace prompt de-duplication."""
+    return " ".join((value or "").split())
+
+
+def _message_workspace_run_id(message: MessageTable) -> str | None:
+    metadata = message.session_metadata if isinstance(message.session_metadata, dict) else {}
+    value = metadata.get("workspace_run_id")
+    return str(value) if value is not None else None
+
+
+def _workspace_message_timestamp_bucket(message: MessageTable) -> datetime:
+    timestamp = WorkspaceRunService._normalize_datetime(message.timestamp)
+    return timestamp.replace(microsecond=0)
+
+
+def _workspace_message_role_priority(message: MessageTable) -> int:
+    actor = WorkspaceRunService._derive_message_actor(message.sender, message.sender_name)
+    if actor == "user":
+        return 0
+    if actor == "assistant":
+        return 1
+    if actor == "tool":
+        return 2
+    return 3
+
+
+def _order_workspace_transcript_messages(messages: list[MessageTable]) -> list[MessageTable]:
+    """Return causal transcript order while keeping timestamp ordering across distinct seconds."""
+    return [
+        message
+        for _, message in sorted(
+            enumerate(messages),
+            key=lambda indexed_message: (
+                _workspace_message_timestamp_bucket(indexed_message[1]),
+                indexed_message[1].session_id,
+                _workspace_message_role_priority(indexed_message[1]),
+                indexed_message[0],
+            ),
+        )
+    ]
+
+
+def _is_workspace_hidden_message(message: MessageTable) -> bool:
+    metadata = message.session_metadata if isinstance(message.session_metadata, dict) else {}
+    return metadata.get("workspace_hidden") is True
 
 
 class WorkspaceRunService:
@@ -568,21 +639,21 @@ class WorkspaceRunService:
 
     @staticmethod
     async def _verify_shared_run_access(session: AsyncSession, current_user: User, run_id: UUID) -> WorkspaceRun:
-        """Return a shared-workspace run only when it belongs to the current user namespace."""
-        run = (
-            await session.exec(
-                select(WorkspaceRun).where(WorkspaceRun.id == run_id).where(WorkspaceRun.created_by == current_user.id)
-            )
-        ).first()
+        """Return a shared-workspace run only when it belongs to the current user namespace.
+
+        Shared workspace runs are persisted under a server-derived virtual flow
+        ID. Authorization must derive that namespace from the authenticated user
+        and the server-written source-flow metadata instead of accepting any
+        client-provided flow, tenant, or virtual namespace identifiers.
+        """
+        run = (await session.exec(select(WorkspaceRun).where(WorkspaceRun.id == run_id))).first()
         if run is None:
             raise _run_not_found()
 
-        source_flow_id = WorkspaceRunService._metadata_uuid(run.metadata_json, "source_flow_id", "sourceFlowId")
-        if source_flow_id is None:
-            raise _run_not_found()
+        source_flow_id = WorkspaceRunService._shared_source_flow_id_from_metadata(run.metadata_json)
         await WorkspaceRunService._verify_public_source_flow(session, source_flow_id)
         virtual_flow_id = WorkspaceRunService._shared_workspace_flow_id(current_user, source_flow_id)
-        if run.flow_id != virtual_flow_id:
+        if run.flow_id != virtual_flow_id or run.created_by != current_user.id:
             raise _run_not_found()
         return run
 
@@ -844,9 +915,7 @@ class WorkspaceRunService:
         safe_updates = {key: update_data[key] for key in ("scope_locked", "pinned") if key in update_data}
         metadata = update_data.get("metadata")
         if isinstance(metadata, dict):
-            safe_updates.update(
-                {key: metadata[key] for key in ("scope_locked", "scopeLocked", "pinned") if key in metadata}
-            )
+            safe_updates.update({key: metadata[key] for key in ("scope_locked", "pinned") if key in metadata})
         return safe_updates
 
     @staticmethod
@@ -2416,6 +2485,7 @@ class WorkspaceRunService:
         effective_tenant_id = tenant_id if tenant_id is not None else server_tenant_id
 
         scope_counts: dict[tuple[str, str | None], int] = {}
+        persisted_scope_ids: dict[tuple[str, str | None], UUID] = {}
         persisted_stmt = select(WorkspaceEvidenceScope).join(Flow, WorkspaceEvidenceScope.flow_id == Flow.id)
         if flow_id is not None:
             persisted_stmt = persisted_stmt.where(WorkspaceEvidenceScope.flow_id == flow_id)
@@ -2429,7 +2499,9 @@ class WorkspaceRunService:
         persisted_scopes = (await session.exec(persisted_stmt.order_by(WorkspaceEvidenceScope.scope))).all()
         for scope in persisted_scopes:
             if scope.scope:
-                scope_counts.setdefault((scope.scope, scope.tenant_id), 0)
+                key = (scope.scope, scope.tenant_id)
+                scope_counts.setdefault(key, 0)
+                persisted_scope_ids.setdefault(key, scope.id)
 
         run_stmt = select(WorkspaceRun.scope, WorkspaceRun.tenant_id, func.count(WorkspaceRun.id)).join(
             Flow, WorkspaceRun.flow_id == Flow.id
@@ -2449,7 +2521,18 @@ class WorkspaceRunService:
 
         return WorkspaceEvidenceScopeListResponse(
             items=[
-                WorkspaceEvidenceScopeRead(scope=scope, tenant_id=row_tenant_id, run_count=count)
+                WorkspaceEvidenceScopeRead(
+                    scope=scope,
+                    id=persisted_scope_ids.get((scope, row_tenant_id)),
+                    tenant_id=row_tenant_id,
+                    run_count=count,
+                    disabled=(scope, row_tenant_id) not in persisted_scope_ids,
+                    disabled_reason=(
+                        None
+                        if (scope, row_tenant_id) in persisted_scope_ids
+                        else "This evidence scope cannot be selected because it has no persisted UUID id."
+                    ),
+                )
                 for (scope, row_tenant_id), count in sorted(scope_counts.items())
             ]
         )
@@ -2534,17 +2617,120 @@ class WorkspaceRunService:
                 )
             )
 
-        messages = (
-            await session.exec(
-                stmt.order_by(col(MessageTable.timestamp).asc(), col(MessageTable.id).asc()).limit(page_limit + 1)
-            )
-        ).all()
-        page = list(messages[:page_limit])
-        next_cursor = _encode_message_cursor(page[-1]) if len(messages) > page_limit and page else None
+        page = await WorkspaceRunService._fetch_deduped_workspace_message_page(
+            session=session,
+            run=run,
+            base_stmt=stmt,
+            page_limit=page_limit,
+        )
+        next_cursor = _encode_message_cursor(page[page_limit - 1]) if len(page) > page_limit else None
+        ordered_page = _order_workspace_transcript_messages(page[:page_limit])
         return WorkspaceRunMessageListResponse(
-            items=[WorkspaceRunService._build_message_read(message) for message in page],
+            items=[WorkspaceRunService._build_message_read(message) for message in ordered_page],
             next_cursor=next_cursor,
         )
+
+    @staticmethod
+    async def _fetch_deduped_workspace_message_page(
+        *,
+        session: AsyncSession,
+        run: WorkspaceRun,
+        base_stmt: Any,
+        page_limit: int,
+    ) -> list[MessageTable]:
+        """Fetch a message page while hiding legacy workspace prompt echoes before mapping.
+
+        Workspace streams persist the user prompt before running the graph. Older
+        runtimes can also persist an identical ChatInput user row without the
+        trusted workspace_run_id metadata. Fetch in bounded chunks and de-dup
+        before applying the public page size so callers do not receive short
+        pages solely because a hidden legacy echo was present.
+        """
+        page: list[MessageTable] = []
+        raw_cursor: MessageTable | None = None
+        batch_limit = min(max(page_limit * 2, page_limit + 1), _MAX_WORKSPACE_LIST_LIMIT + 1)
+
+        while len(page) <= page_limit:
+            stmt = base_stmt
+            if raw_cursor is not None:
+                stmt = stmt.where(
+                    or_(
+                        MessageTable.timestamp > raw_cursor.timestamp,
+                        (MessageTable.timestamp == raw_cursor.timestamp) & (col(MessageTable.id) > raw_cursor.id),
+                    )
+                )
+            batch = (
+                await session.exec(
+                    stmt.order_by(col(MessageTable.timestamp).asc(), col(MessageTable.id).asc()).limit(batch_limit)
+                )
+            ).all()
+            if not batch:
+                break
+            raw_cursor = batch[-1]
+            for message in batch:
+                WorkspaceRunService._append_workspace_message_if_visible(page, run, message)
+                if len(page) > page_limit:
+                    break
+            if len(batch) < batch_limit:
+                break
+        return page
+
+    @staticmethod
+    def _append_workspace_message_if_visible(
+        page: list[MessageTable], run: WorkspaceRun, message: MessageTable
+    ) -> None:
+        """Append a message unless it is a legacy duplicate of this workspace run prompt."""
+        if _is_workspace_hidden_message(message):
+            return
+        actor = WorkspaceRunService._derive_message_actor(message.sender, message.sender_name)
+        if actor != "user":
+            page.append(message)
+            return
+
+        message_workspace_run_id = _message_workspace_run_id(message)
+        message_text = _normalized_workspace_message_text(message.text)
+        for index, existing in enumerate(page):
+            if not WorkspaceRunService._is_workspace_prompt_duplicate_pair(
+                run=run,
+                first=existing,
+                second=message,
+                first_run_id=_message_workspace_run_id(existing),
+                second_run_id=message_workspace_run_id,
+                first_text=_normalized_workspace_message_text(existing.text),
+                second_text=message_text,
+            ):
+                continue
+            existing_run_id = _message_workspace_run_id(existing)
+            if existing_run_id == str(run.id) and message_workspace_run_id != str(run.id):
+                return
+            if message_workspace_run_id == str(run.id) and existing_run_id != str(run.id):
+                page[index] = message
+                return
+        page.append(message)
+
+    @staticmethod
+    def _is_workspace_prompt_duplicate_pair(
+        *,
+        run: WorkspaceRun,
+        first: MessageTable,
+        second: MessageTable,
+        first_run_id: str | None,
+        second_run_id: str | None,
+        first_text: str,
+        second_text: str,
+    ) -> bool:
+        if first.session_id != second.session_id or first_text != second_text or not first_text:
+            return False
+        if WorkspaceRunService._derive_message_actor(first.sender, first.sender_name) != "user":
+            return False
+        if WorkspaceRunService._derive_message_actor(second.sender, second.sender_name) != "user":
+            return False
+        run_id = str(run.id)
+        if {first_run_id, second_run_id} != {run_id, None}:
+            return False
+        first_timestamp = WorkspaceRunService._normalize_datetime(first.timestamp)
+        second_timestamp = WorkspaceRunService._normalize_datetime(second.timestamp)
+        return abs((second_timestamp - first_timestamp).total_seconds()) < _WORKSPACE_PROMPT_ECHO_DEDUP_SECONDS
 
     @staticmethod
     async def _next_event_sequence(session: AsyncSession, run_id: UUID) -> int:
@@ -3388,6 +3574,677 @@ class WorkspaceRunService:
         return response
 
     @staticmethod
+    async def stream_run_message_response(
+        session: AsyncSession,
+        current_user: User,
+        run_id: UUID,
+        payload: WorkspaceRunMessageCreate,
+    ) -> EventSourceResponse:
+        """Return an SSE response that executes a workspace run message through the playground pipeline."""
+        run = await WorkspaceRunService.verify_accessible_run_access(
+            session, current_user, run_id, require_run_ownership=True
+        )
+        if not run.session_id:
+            run.session_id = WorkspaceRunService._make_session_id(run.id)
+            session.add(run)
+            await session.commit()
+            await session.refresh(run)
+        return EventSourceResponse(
+            WorkspaceRunService.stream_run_message(
+                session=session,
+                current_user=current_user,
+                run=run,
+                payload=payload,
+            ),
+            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        )
+
+    @staticmethod
+    async def stream_run_message(
+        *,
+        session: AsyncSession,
+        current_user: User,
+        run: WorkspaceRun,
+        payload: WorkspaceRunMessageCreate,
+    ) -> AsyncIterator[dict[str, str]]:
+        """Persist the user message, execute the flow, and map build events to workspace SSE envelopes."""
+        message = WorkspaceRunService._build_workspace_message(
+            current_user=current_user,
+            run=run,
+            text=payload.text,
+            files=payload.files,
+            evidence_scope_id=payload.evidence_scope_id,
+            agent_name=payload.agent_name,
+        )
+        previous_status = run.status
+        now = datetime.now(timezone.utc)
+        run.status = WorkspaceRunStatus.RUNNING
+        run.updated_at = now
+        if run.started_at is None:
+            run.started_at = now
+        session.add(message)
+        session.add(run)
+        await session.flush()
+        status_event = await WorkspaceRunService._append_run_status_event(
+            session,
+            run=run,
+            previous_status=previous_status,
+            status=WorkspaceRunStatus.RUNNING,
+        )
+        message_event = WorkspaceRunEvent(
+            run_id=run.id,
+            sequence=await WorkspaceRunService._next_event_sequence(session, run.id),
+            event_type="message.created",
+            actor="user",
+            summary=f"User message accepted ({len(payload.text)} chars, {len(payload.files)} files)",
+            payload_json=WorkspaceRunService._build_message_created_event_payload(
+                message=message,
+                run=run,
+                payload=payload,
+            ),
+        )
+        session.add(message_event)
+        await session.commit()
+        await session.refresh(run)
+        await session.refresh(message)
+        await session.refresh(status_event)
+        await session.refresh(message_event)
+
+        emitted_message_ids: set[UUID] = {message.id}
+
+        yield _workspace_sse_payload(WorkspaceRunService._build_run_event_stream_envelope(status_event))
+        yield _workspace_sse_payload(
+            WorkspaceRunService._build_message_stream_envelope("message.created", run, message)
+        )
+
+        queue_service = get_queue_service()
+        execution_flow_id, persistence_flow_id = WorkspaceRunService._workspace_run_flow_ids(run)
+        job_id = await _start_workspace_flow_build(
+            flow_id=persistence_flow_id,
+            background_tasks=BackgroundTasks(),
+            inputs=InputValueRequest(input_value=payload.text, session=run.session_id, type="chat"),
+            data=None,
+            files=payload.files or None,
+            stop_component_id=None,
+            start_component_id=None,
+            log_builds=True,
+            current_user=current_user,
+            queue_service=queue_service,
+            flow_name=None,
+            source_flow_id=execution_flow_id if execution_flow_id != persistence_flow_id else None,
+        )
+        _, queue_event_manager, event_task, _ = queue_service.get_queue_data(job_id)
+        completed = False
+        failed = False
+        try:
+            async for envelope in WorkspaceRunService._workspace_envelopes_from_build_queue(
+                session=session,
+                run=run,
+                queue_service=queue_service,
+                job_id=job_id,
+                prompt_text=payload.text,
+                emitted_message_ids=emitted_message_ids,
+            ):
+                if envelope["event"] == "workspace.error":
+                    failed = True
+                if envelope["event"] == "run.status.updated":
+                    envelope_payload = envelope.get("payload", {})
+                    status_payload = envelope_payload.get("payload", envelope_payload)
+                    status_value = status_payload.get("status") if isinstance(status_payload, dict) else None
+                    completed = completed or status_value == WorkspaceRunStatus.COMPLETED.value
+                    failed = failed or status_value == WorkspaceRunStatus.FAILED.value
+                yield _workspace_sse_payload(envelope)
+        except asyncio.CancelledError:
+            if event_task is not None:
+                event_task.cancel()
+            queue_event_manager.on_end(data={})
+            await WorkspaceRunService._mark_run_failed(
+                session,
+                run,
+                summary="Workspace run message stream aborted",
+                error_payload={"error": "Stream aborted"},
+            )
+            raise
+        except Exception as exc:  # noqa: BLE001
+            failed = True
+            error_event = await WorkspaceRunService._mark_run_failed(
+                session,
+                run,
+                summary="Workspace run message stream failed",
+                error_payload={"error": str(exc)},
+            )
+            yield _workspace_sse_payload(WorkspaceRunService._build_workspace_error_envelope(run, {"error": str(exc)}))
+            yield _workspace_sse_payload(WorkspaceRunService._build_run_event_stream_envelope(error_event))
+        finally:
+            if event_task is not None and not event_task.done():
+                event_task.cancel()
+
+        if not failed and not completed:
+            completion_event = await WorkspaceRunService._mark_run_completed(session, run)
+            yield _workspace_sse_payload(WorkspaceRunService._build_run_event_stream_envelope(completion_event))
+
+    @staticmethod
+    def _workspace_run_flow_ids(run: WorkspaceRun) -> tuple[UUID, UUID]:
+        """Return the execution and persistence flow IDs for a workspace run."""
+        metadata = run.metadata_json or {}
+        source_flow_id = metadata.get("source_flow_id") or metadata.get("sourceFlowId")
+        if not source_flow_id:
+            return run.flow_id, run.flow_id
+        try:
+            execution_flow_id = UUID(str(source_flow_id))
+        except ValueError:
+            execution_flow_id = run.flow_id
+        return execution_flow_id, run.flow_id
+
+    @staticmethod
+    async def _workspace_envelopes_from_build_queue(
+        *,
+        session: AsyncSession,
+        run: WorkspaceRun,
+        queue_service: Any,
+        job_id: str,
+        prompt_text: str | None = None,
+        emitted_message_ids: set[UUID] | None = None,
+    ) -> AsyncIterator[dict[str, Any]]:
+        """Map raw build queue events into workspace stream envelopes."""
+        emitted_message_ids = emitted_message_ids if emitted_message_ids is not None else set()
+        main_queue, _, event_task, _ = queue_service.get_queue_data(job_id)
+        while True:
+            _event_id, value, _put_time = await main_queue.get()
+            if value is None:
+                break
+            try:
+                raw_event = json.loads(value.decode("utf-8"))
+            except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+                yield WorkspaceRunService._build_workspace_error_envelope(
+                    run, {"error": f"Invalid build event: {exc!s}"}
+                )
+                continue
+            event_type = raw_event.get("event")
+            raw_data = raw_event.get("data")
+            data = raw_data if isinstance(raw_data, dict) else {}
+            if event_type == "token":
+                envelope = WorkspaceRunService._build_message_delta_envelope(run, raw_data)
+                if envelope is not None:
+                    yield envelope
+            elif event_type == "add_message":
+                if WorkspaceRunService._is_duplicate_prompt_build_message(data, prompt_text):
+                    await WorkspaceRunService._delete_duplicate_prompt_build_message(session, run, data, prompt_text)
+                    continue
+                async for envelope in WorkspaceRunService._build_message_envelopes_from_add_message(
+                    session, run, data, prompt_text=prompt_text, emitted_message_ids=emitted_message_ids
+                ):
+                    yield envelope
+            elif event_type == "remove_message":
+                yield WorkspaceRunService._build_message_removed_envelope(run, data)
+            elif event_type == "error":
+                error_event = await WorkspaceRunService._mark_run_failed(
+                    session,
+                    run,
+                    summary="Workspace run message build failed",
+                    error_payload=data,
+                )
+                yield WorkspaceRunService._build_workspace_error_envelope(run, data)
+                yield WorkspaceRunService._build_run_event_stream_envelope(error_event)
+            elif event_type in {"end", "build_end"}:
+                completion_event = await WorkspaceRunService._mark_run_completed(session, run)
+                yield WorkspaceRunService._build_run_event_stream_envelope(completion_event)
+                break
+            if event_task is not None and event_task.done() and main_queue.empty():
+                break
+
+    @staticmethod
+    def _is_user_build_message(data: dict[str, Any]) -> bool:
+        """Return whether build event metadata identifies the message as user-authored."""
+        user_like_actors = {"user", "human", "you"}
+        for key in ("sender", "sender_name", "senderName", "actor"):
+            value = data.get(key)
+            if isinstance(value, str) and value.strip().lower() in user_like_actors:
+                return True
+        return False
+
+    @staticmethod
+    def _is_duplicate_prompt_build_message(data: dict[str, Any], prompt_text: str | None) -> bool:
+        """Return whether an add_message build event repeats the already-persisted user prompt."""
+        if prompt_text is None or not WorkspaceRunService._is_user_build_message(data):
+            return False
+        text = data.get("text")
+        return isinstance(text, str) and (
+            _normalized_workspace_message_text(text) == _normalized_workspace_message_text(prompt_text)
+        )
+
+    @staticmethod
+    async def _delete_duplicate_prompt_build_message(
+        session: AsyncSession, run: WorkspaceRun, data: dict[str, Any], prompt_text: str | None
+    ) -> None:
+        """Remove an unstamped runtime echo of the workspace prompt when the runtime persisted one."""
+        if prompt_text is None:
+            return
+
+        message = await WorkspaceRunService._find_duplicate_prompt_build_message(session, run, data, prompt_text)
+        if message is None:
+            return
+        await session.delete(message)
+        await session.commit()
+
+    @staticmethod
+    async def _find_duplicate_prompt_build_message(
+        session: AsyncSession, run: WorkspaceRun, data: dict[str, Any], prompt_text: str
+    ) -> MessageTable | None:
+        message_id = data.get("id") or data.get("message_id") or data.get("messageId")
+        if message_id:
+            try:
+                message = await session.get(MessageTable, UUID(str(message_id)))
+            except ValueError:
+                message = None
+            if message is not None and WorkspaceRunService._is_unstamped_prompt_echo(message, prompt_text):
+                return message
+
+        execution_flow_id, persistence_flow_id = WorkspaceRunService._workspace_run_flow_ids(run)
+        candidate_flow_ids = [persistence_flow_id]
+        if execution_flow_id != persistence_flow_id:
+            candidate_flow_ids.append(execution_flow_id)
+
+        for flow_id in candidate_flow_ids:
+            stmt = (
+                select(MessageTable)
+                .where(MessageTable.flow_id == flow_id)
+                .where(MessageTable.session_id == run.session_id)
+                .order_by(col(MessageTable.timestamp).desc(), col(MessageTable.id).desc())
+                .limit(10)
+            )
+            for message in (await session.exec(stmt)).all():
+                if WorkspaceRunService._is_unstamped_prompt_echo(message, prompt_text):
+                    return message
+        return None
+
+    @staticmethod
+    def _is_unstamped_prompt_echo(message: MessageTable, prompt_text: str | None) -> bool:
+        if prompt_text is None:
+            return False
+        if _message_workspace_run_id(message) is not None:
+            return False
+        if WorkspaceRunService._derive_message_actor(message.sender, message.sender_name) != "user":
+            return False
+        return _normalized_workspace_message_text(message.text) == _normalized_workspace_message_text(prompt_text)
+
+    @staticmethod
+    async def _build_message_envelopes_from_add_message(
+        session: AsyncSession,
+        run: WorkspaceRun,
+        data: dict[str, Any],
+        *,
+        prompt_text: str | None = None,
+        emitted_message_ids: set[UUID] | None = None,
+    ) -> AsyncIterator[dict[str, Any]]:
+        emitted_message_ids = emitted_message_ids if emitted_message_ids is not None else set()
+        build_message_id = WorkspaceRunService._message_id_from_build_data(data)
+        if build_message_id is not None and build_message_id in emitted_message_ids:
+            return
+
+        message = await WorkspaceRunService._message_from_build_event(session, run, data, prompt_text=prompt_text)
+        if message is None:
+            envelope = WorkspaceRunService._build_message_created_envelope_from_build_data(run, data)
+            if envelope is not None:
+                if build_message_id is not None:
+                    emitted_message_ids.add(build_message_id)
+                yield envelope
+                return
+            if build_message_id is not None:
+                emitted_message_ids.add(build_message_id)
+            raw_event = await WorkspaceRunService._append_raw_build_trace_event(
+                session,
+                run,
+                source_event="add_message",
+                payload=data,
+                summary="Build add_message event captured without renderable chat text",
+            )
+            yield WorkspaceRunService._build_run_event_stream_envelope(raw_event)
+            return
+        if message.id in emitted_message_ids:
+            return
+        if WorkspaceRunService._is_non_conversation_assistant_message(message):
+            emitted_message_ids.add(message.id)
+            raw_event = await WorkspaceRunService._append_raw_build_trace_event(
+                session,
+                run,
+                source_event="add_message",
+                payload=WorkspaceRunService._trace_payload_from_message(message, data),
+                summary="Build add_message event captured as a non-conversation assistant event",
+            )
+            await session.delete(message)
+            await session.commit()
+            yield WorkspaceRunService._build_run_event_stream_envelope(raw_event)
+            return
+        emitted_message_ids.add(message.id)
+        yield WorkspaceRunService._build_message_stream_envelope("message.created", run, message)
+        actor = WorkspaceRunService._derive_message_actor(message.sender, message.sender_name)
+        properties = data.get("properties") if isinstance(data.get("properties"), dict) else {}
+        if actor == "assistant" and properties.get("state") in {None, "complete", "completed"}:
+            yield WorkspaceRunService._build_message_stream_envelope("message.completed", run, message)
+
+    @staticmethod
+    def _message_id_from_build_data(data: dict[str, Any]) -> UUID | None:
+        message_id = data.get("id") or data.get("message_id") or data.get("messageId")
+        if not message_id:
+            return None
+        try:
+            return UUID(str(message_id))
+        except ValueError:
+            return None
+
+    @staticmethod
+    def _is_non_conversation_assistant_message(message: MessageTable) -> bool:
+        """Return whether an assistant message only carries runtime trace/status metadata."""
+        if WorkspaceRunService._derive_message_actor(message.sender, message.sender_name) != "assistant":
+            return False
+        if isinstance(message.text, str) and message.text.strip():
+            return False
+        return WorkspaceRunService._has_non_conversation_marker(message.category, message.content_blocks)
+
+    @staticmethod
+    def _has_non_conversation_marker(category: Any, content_blocks: Any) -> bool:
+        normalized_category = WorkspaceRunService._normalize_non_conversation_marker(category)
+        if normalized_category in _NON_CONVERSATION_MESSAGE_MARKERS:
+            return True
+
+        if not isinstance(content_blocks, list):
+            return False
+        for block in content_blocks:
+            title = block.get("title") if isinstance(block, dict) else getattr(block, "title", None)
+            if WorkspaceRunService._normalize_non_conversation_marker(title) in _NON_CONVERSATION_MESSAGE_MARKERS:
+                return True
+            contents = block.get("contents") if isinstance(block, dict) else getattr(block, "contents", None)
+            if WorkspaceRunService._content_list_has_non_conversation_marker(contents):
+                return True
+        return False
+
+    @staticmethod
+    def _content_list_has_non_conversation_marker(contents: Any) -> bool:
+        if not isinstance(contents, list):
+            return False
+        for content in contents:
+            content_type = content.get("type") if isinstance(content, dict) else getattr(content, "type", None)
+            if (
+                WorkspaceRunService._normalize_non_conversation_marker(content_type)
+                in _NON_CONVERSATION_MESSAGE_MARKERS
+            ):
+                return True
+            header = content.get("header") if isinstance(content, dict) else getattr(content, "header", None)
+            if not isinstance(header, dict):
+                continue
+            if (
+                WorkspaceRunService._normalize_non_conversation_marker(header.get("title"))
+                in _NON_CONVERSATION_MESSAGE_MARKERS
+            ):
+                return True
+        return False
+
+    @staticmethod
+    def _normalize_non_conversation_marker(value: Any) -> str:
+        if not isinstance(value, str):
+            return ""
+        return " ".join(value.replace("_", " ").replace("-", " ").strip().lower().split())
+
+    @staticmethod
+    def _trace_payload_from_message(message: MessageTable, data: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "build_event": data,
+            "message": WorkspaceRunService._build_message_read(message).model_dump(mode="json", by_alias=True),
+        }
+
+    @staticmethod
+    async def _message_from_build_event(
+        session: AsyncSession,
+        run: WorkspaceRun,
+        data: dict[str, Any],
+        *,
+        prompt_text: str | None = None,
+    ) -> MessageTable | None:
+        message_id = data.get("id") or data.get("message_id") or data.get("messageId")
+        if message_id:
+            try:
+                message = await session.get(MessageTable, UUID(str(message_id)))
+            except ValueError:
+                message = None
+            if message is not None:
+                return await WorkspaceRunService._message_in_workspace_run_namespace(
+                    session, run, message, prompt_text=prompt_text
+                )
+        text = data.get("text")
+        if not isinstance(text, str):
+            text = WorkspaceRunService._extract_text_delta(data)
+        if not isinstance(text, str):
+            return None
+        sender = data.get("sender")
+        sender_name = data.get("sender_name") or data.get("senderName")
+        stmt = (
+            select(MessageTable)
+            .where(MessageTable.flow_id == run.flow_id)
+            .where(MessageTable.session_id == run.session_id)
+            .order_by(col(MessageTable.timestamp).desc(), col(MessageTable.id).desc())
+            .limit(10)
+        )
+        for message in (await session.exec(stmt)).all():
+            if WorkspaceRunService._message_matches_build_event(message, text, sender, sender_name):
+                return message
+
+        execution_flow_id, persistence_flow_id = WorkspaceRunService._workspace_run_flow_ids(run)
+        if execution_flow_id == persistence_flow_id:
+            return None
+        source_stmt = (
+            select(MessageTable)
+            .where(MessageTable.flow_id == execution_flow_id)
+            .order_by(col(MessageTable.timestamp).desc(), col(MessageTable.id).desc())
+            .limit(10)
+        )
+        for message in (await session.exec(source_stmt)).all():
+            if WorkspaceRunService._message_matches_build_event(message, text, sender, sender_name):
+                return await WorkspaceRunService._message_in_workspace_run_namespace(
+                    session, run, message, prompt_text=prompt_text
+                )
+        return None
+
+    @staticmethod
+    def _message_matches_build_event(message: MessageTable, text: Any, sender: Any, sender_name: Any) -> bool:
+        if not isinstance(text, str) or message.text != text:
+            return False
+        if isinstance(sender, str) and message.sender != sender:
+            return False
+        return not (isinstance(sender_name, str) and message.sender_name != sender_name)
+
+    @staticmethod
+    async def _message_in_workspace_run_namespace(
+        session: AsyncSession, run: WorkspaceRun, message: MessageTable, *, prompt_text: str | None = None
+    ) -> MessageTable | None:
+        if WorkspaceRunService._is_unstamped_prompt_echo(message, prompt_text):
+            await session.delete(message)
+            await session.commit()
+            return None
+
+        if message.flow_id == run.flow_id and message.session_id == run.session_id:
+            return message
+
+        execution_flow_id, persistence_flow_id = WorkspaceRunService._workspace_run_flow_ids(run)
+        if execution_flow_id == persistence_flow_id or message.flow_id != execution_flow_id:
+            return None
+
+        message.flow_id = persistence_flow_id
+        message.session_id = run.session_id
+        session_metadata = dict(message.session_metadata or {})
+        session_metadata["workspace_run_id"] = str(run.id)
+        message.session_metadata = session_metadata
+        session.add(message)
+        await session.commit()
+        await session.refresh(message)
+        return message
+
+    @staticmethod
+    async def _append_run_status_event(
+        session: AsyncSession,
+        *,
+        run: WorkspaceRun,
+        previous_status: WorkspaceRunStatus,
+        status: WorkspaceRunStatus,
+        summary: str | None = None,
+        payload: dict[str, Any] | None = None,
+    ) -> WorkspaceRunEvent:
+        event = WorkspaceRunEvent(
+            run_id=run.id,
+            sequence=await WorkspaceRunService._next_event_sequence(session, run.id),
+            event_type="run.status.updated",
+            actor="system",
+            summary=summary or f"Run status changed from {previous_status.value} to {status.value}",
+            payload_json=redact_workspace_event_payload(
+                {"previous_status": previous_status.value, "status": status.value, **(payload or {})}
+            ),
+        )
+        session.add(event)
+        return event
+
+    @staticmethod
+    async def _mark_run_completed(session: AsyncSession, run: WorkspaceRun) -> WorkspaceRunEvent:
+        previous_status = run.status
+        run.status = WorkspaceRunStatus.COMPLETED
+        run.updated_at = datetime.now(timezone.utc)
+        run.completed_at = run.updated_at
+        session.add(run)
+        event = await WorkspaceRunService._append_run_status_event(
+            session,
+            run=run,
+            previous_status=previous_status,
+            status=WorkspaceRunStatus.COMPLETED,
+        )
+        await session.commit()
+        await session.refresh(run)
+        await session.refresh(event)
+        return event
+
+    @staticmethod
+    async def _mark_run_failed(
+        session: AsyncSession,
+        run: WorkspaceRun,
+        *,
+        summary: str,
+        error_payload: dict[str, Any],
+    ) -> WorkspaceRunEvent:
+        previous_status = run.status
+        run.status = WorkspaceRunStatus.FAILED
+        run.updated_at = datetime.now(timezone.utc)
+        run.failed_at = run.updated_at
+        session.add(run)
+        event = await WorkspaceRunService._append_run_status_event(
+            session,
+            run=run,
+            previous_status=previous_status,
+            status=WorkspaceRunStatus.FAILED,
+            summary=summary,
+            payload={"error": error_payload},
+        )
+        await session.commit()
+        await session.refresh(run)
+        await session.refresh(event)
+        return event
+
+    @staticmethod
+    def _build_message_stream_envelope(event: str, run: WorkspaceRun, message: MessageTable) -> dict[str, Any]:
+        return {
+            "event": event,
+            "run_id": str(run.id),
+            "timestamp": _utc_isoformat(message.timestamp),
+            "payload": WorkspaceRunService._build_message_read(message).model_dump(mode="json", by_alias=True),
+        }
+
+    @staticmethod
+    def _build_message_created_envelope_from_build_data(
+        run: WorkspaceRun, data: dict[str, Any]
+    ) -> dict[str, Any] | None:
+        text = WorkspaceRunService._extract_text_delta(data)
+        if text is None:
+            return None
+        payload = WorkspaceRunService._sanitize_public_metadata(redact_workspace_event_payload(data))
+        if isinstance(payload, dict):
+            payload["text"] = text
+        else:
+            payload = {"text": text}
+        return {
+            "event": "message.created",
+            "run_id": str(run.id),
+            "timestamp": _utc_isoformat(),
+            "payload": payload,
+        }
+
+    @staticmethod
+    def _extract_text_delta(value: Any) -> str | None:
+        if not isinstance(value, dict):
+            return None
+        for key in _TEXT_DELTA_KEYS:
+            field_value = value.get(key)
+            if isinstance(field_value, str) and field_value:
+                return field_value
+        return None
+
+    @staticmethod
+    async def _append_raw_build_trace_event(
+        session: AsyncSession,
+        run: WorkspaceRun,
+        *,
+        source_event: str,
+        payload: dict[str, Any],
+        summary: str,
+    ) -> WorkspaceRunEvent:
+        event = WorkspaceRunEvent(
+            run_id=run.id,
+            sequence=await WorkspaceRunService._next_event_sequence(session, run.id),
+            event_type="trace.event.created",
+            actor="system",
+            summary=summary,
+            payload_json=redact_workspace_event_payload(
+                {"level": "debug", "source_event": source_event, "raw_event": payload}
+            ),
+        )
+        session.add(event)
+        await session.commit()
+        await session.refresh(event)
+        return event
+
+    @staticmethod
+    def _build_message_delta_envelope(run: WorkspaceRun, data: Any) -> dict[str, Any] | None:
+        delta = WorkspaceRunService._extract_text_delta(data)
+        if delta is None:
+            return None
+        data_dict = data if isinstance(data, dict) else {}
+        return {
+            "event": "message.delta",
+            "run_id": str(run.id),
+            "timestamp": _utc_isoformat(),
+            "payload": {
+                "delta": delta,
+                "message_id": str(
+                    data_dict.get("id") or data_dict.get("message_id") or data_dict.get("messageId") or ""
+                ),
+            },
+        }
+
+    @staticmethod
+    def _build_message_removed_envelope(run: WorkspaceRun, data: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "event": "message.removed",
+            "run_id": str(run.id),
+            "timestamp": _utc_isoformat(),
+            "payload": WorkspaceRunService._sanitize_public_metadata(redact_workspace_event_payload(data)),
+        }
+
+    @staticmethod
+    def _build_workspace_error_envelope(run: WorkspaceRun, data: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "event": "workspace.error",
+            "run_id": str(run.id),
+            "timestamp": _utc_isoformat(),
+            "payload": WorkspaceRunService._sanitize_public_metadata(redact_workspace_event_payload(data)),
+        }
+
+    @staticmethod
     async def attach_run_file(
         session: AsyncSession,
         current_user: User,
@@ -3617,6 +4474,39 @@ class WorkspaceRunService:
                 except ValueError:
                     return None
         return None
+
+    @staticmethod
+    def _shared_source_flow_id_from_metadata(metadata: dict[str, Any] | None) -> UUID:
+        """Return the source flow UUID only from well-formed shared-run metadata.
+
+        The service writes ``source_flow_id`` for shared workspace runs, while
+        older/front-end shapes may use ``sourceFlowId``. Treat missing, invalid,
+        or conflicting values as not found so malformed or forged shared-run
+        rows do not leak existence through PATCH/read authorization.
+        """
+        if not metadata:
+            raise _run_not_found()
+
+        parsed_source_flow_ids: list[UUID] = []
+        for key in ("source_flow_id", "sourceFlowId"):
+            if key not in metadata:
+                continue
+            value = metadata[key]
+            if isinstance(value, UUID):
+                parsed_source_flow_ids.append(value)
+                continue
+            if isinstance(value, str):
+                try:
+                    parsed_source_flow_ids.append(UUID(value))
+                except ValueError as exc:
+                    raise _run_not_found() from exc
+                continue
+            raise _run_not_found()
+
+        has_conflicting_ids = any(source_id != parsed_source_flow_ids[0] for source_id in parsed_source_flow_ids)
+        if not parsed_source_flow_ids or has_conflicting_ids:
+            raise _run_not_found()
+        return parsed_source_flow_ids[0]
 
     @staticmethod
     def _metadata_dict(metadata: dict[str, Any] | None, *keys: str) -> dict[str, Any]:

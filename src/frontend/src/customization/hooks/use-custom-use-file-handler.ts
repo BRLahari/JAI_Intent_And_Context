@@ -3,8 +3,15 @@ import { useFileHandler } from "@/modals/IOModal/components/chatView/chatInput/h
 export const customUseFileHandler = (
   currentFlowId: string,
   playgroundPage = false,
+  uploadEnabled = true,
+  disabledReason?: string,
 ) => {
-  return useFileHandler(currentFlowId, playgroundPage);
+  return useFileHandler(
+    currentFlowId,
+    playgroundPage,
+    uploadEnabled,
+    disabledReason,
+  );
 };
 
 export default customUseFileHandler;

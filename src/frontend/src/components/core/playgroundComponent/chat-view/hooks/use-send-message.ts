@@ -12,9 +12,13 @@ import {
 
 interface UseSendMessageProps {
   sessionId?: string;
+  supportsFileUpload?: boolean;
 }
 
-export const useSendMessage = ({ sessionId }: UseSendMessageProps = {}) => {
+export const useSendMessage = ({
+  sessionId,
+  supportsFileUpload = true,
+}: UseSendMessageProps = {}) => {
   const buildFlow = useFlowStore((state) => state.buildFlow);
   const chatInputId = useFlowStore(
     useShallow(
@@ -44,7 +48,7 @@ export const useSendMessage = ({ sessionId }: UseSendMessageProps = {}) => {
         sender: "User",
         sender_name: "User",
         timestamp: new Date().toISOString(),
-        files: files ?? [],
+        files: supportsFileUpload ? (files ?? []) : [],
         edit: false,
         background_color: "",
         text_color: "",
@@ -53,7 +57,7 @@ export const useSendMessage = ({ sessionId }: UseSendMessageProps = {}) => {
       await buildFlow({
         input_value: inputValue,
         startNodeId: chatInputId,
-        files: files,
+        files: supportsFileUpload ? files : [],
         silent: true,
         session: actualSession,
         eventDelivery: eventDeliveryConfig,
@@ -76,6 +80,7 @@ export const useSendMessage = ({ sessionId }: UseSendMessageProps = {}) => {
       currentFlowId,
       eventDeliveryConfig,
       flowId,
+      supportsFileUpload,
     ],
   );
 

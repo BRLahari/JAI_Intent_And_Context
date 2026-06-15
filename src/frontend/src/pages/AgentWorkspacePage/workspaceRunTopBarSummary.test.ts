@@ -1,5 +1,5 @@
 import type { WorkspaceRunTopBarResponse } from "@/controllers/API/queries/workspace";
-import { MOCK_AGENT_WORKSPACE_RUN } from "./__fixtures__/agentWorkspaceRunFixtures";
+import { TEST_AGENT_WORKSPACE_RUN } from "./__fixtures__/agentWorkspaceRunFixtures";
 import { mergeWorkspaceRunTopBarSummary } from "./workspaceRunTopBarSummary";
 
 const buildTopBarSummary = (
@@ -60,15 +60,15 @@ const buildTopBarSummary = (
 describe("mergeWorkspaceRunTopBarSummary", () => {
   it("updates only TopBar-safe summary fields and keeps full detail references", () => {
     const existingRun = {
-      ...MOCK_AGENT_WORKSPACE_RUN,
-      trace: { ...MOCK_AGENT_WORKSPACE_RUN.trace },
-      evidence: { ...MOCK_AGENT_WORKSPACE_RUN.evidence },
-      memoryLedger: [...MOCK_AGENT_WORKSPACE_RUN.memoryLedger],
-      events: [...MOCK_AGENT_WORKSPACE_RUN.events],
-      traceEvents: [...MOCK_AGENT_WORKSPACE_RUN.traceEvents],
-      evidenceSources: [...MOCK_AGENT_WORKSPACE_RUN.evidenceSources],
-      guardrailChecks: [...MOCK_AGENT_WORKSPACE_RUN.guardrailChecks],
-      opsEvalMetrics: [...MOCK_AGENT_WORKSPACE_RUN.opsEvalMetrics],
+      ...TEST_AGENT_WORKSPACE_RUN,
+      trace: { ...TEST_AGENT_WORKSPACE_RUN.trace },
+      evidence: { ...TEST_AGENT_WORKSPACE_RUN.evidence },
+      memoryLedger: [...TEST_AGENT_WORKSPACE_RUN.memoryLedger],
+      events: [...TEST_AGENT_WORKSPACE_RUN.events],
+      traceEvents: [...TEST_AGENT_WORKSPACE_RUN.traceEvents],
+      evidenceSources: [...TEST_AGENT_WORKSPACE_RUN.evidenceSources],
+      guardrailChecks: [...TEST_AGENT_WORKSPACE_RUN.guardrailChecks],
+      opsEvalMetrics: [...TEST_AGENT_WORKSPACE_RUN.opsEvalMetrics],
     };
     const summary = buildTopBarSummary();
 
@@ -132,10 +132,10 @@ describe("mergeWorkspaceRunTopBarSummary", () => {
 
   it("uses TopBar summary scope lock as the backend metadata-derived value", () => {
     const existingRun = {
-      ...MOCK_AGENT_WORKSPACE_RUN,
+      ...TEST_AGENT_WORKSPACE_RUN,
       scope: "finance_ro",
       display: {
-        ...MOCK_AGENT_WORKSPACE_RUN.display,
+        ...TEST_AGENT_WORKSPACE_RUN.display,
         scopeChipText: "finance_ro",
         scopeLocked: true,
       },
@@ -169,12 +169,12 @@ describe("mergeWorkspaceRunTopBarSummary", () => {
     });
 
     const mergedRun = mergeWorkspaceRunTopBarSummary(
-      MOCK_AGENT_WORKSPACE_RUN,
+      TEST_AGENT_WORKSPACE_RUN,
       summary,
     );
 
-    expect(mergedRun.currentStep).toBe(MOCK_AGENT_WORKSPACE_RUN.currentStep);
-    expect(mergedRun.totalSteps).toBe(MOCK_AGENT_WORKSPACE_RUN.totalSteps);
-    expect(mergedRun.metrics).toEqual(MOCK_AGENT_WORKSPACE_RUN.metrics);
+    expect(mergedRun.currentStep).toBe(TEST_AGENT_WORKSPACE_RUN.currentStep);
+    expect(mergedRun.totalSteps).toBe(TEST_AGENT_WORKSPACE_RUN.totalSteps);
+    expect(mergedRun.metrics).toEqual(TEST_AGENT_WORKSPACE_RUN.metrics);
   });
 });

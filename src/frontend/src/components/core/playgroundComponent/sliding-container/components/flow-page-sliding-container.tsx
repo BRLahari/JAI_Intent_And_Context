@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { StickToBottom, useStickToBottom } from "use-stick-to-bottom";
 import { SafariScrollFix } from "@/components/common/safari-scroll-fix";
 import { ChatHeader } from "@/components/core/playgroundComponent/chat-view/chat-header/components/chat-header";
@@ -10,15 +10,14 @@ import { useSimpleSidebar } from "@/components/ui/simple-sidebar";
 import useFlowStore from "@/stores/flowStore";
 import { useUtilityStore } from "@/stores/utilityStore";
 import type { FilePreviewType } from "@/types/components";
+import { workflowSupportsFileUpload } from "@/utils/workflow-file-upload";
 import { ChatInput } from "../../chat-view/chat-input";
 import useDragAndDrop from "../../chat-view/chat-input/hooks/use-drag-and-drop";
 import { Messages } from "../../chat-view/chat-messages";
 import { useChatHistory } from "../../chat-view/chat-messages/hooks/use-chat-history";
 import { useSessionManager } from "../../hooks/use-session-manager";
 
-import {
-  PLAYGROUND_BACKGROUNDS
-} from "@/constants/playground-backgrounds";
+import { PLAYGROUND_BACKGROUNDS } from "@/constants/playground-backgrounds";
 
 type FlowPageSlidingContainerContentProps = {
   isFullscreen: boolean;
@@ -54,7 +53,15 @@ export function FlowPageSlidingContainerContent({
   const [files, setFiles] = useState<FilePreviewType[]>([]);
   const [isDragging, setIsDragging] = useState(false);
 
-  const { sendMessage } = useSendMessage({ sessionId: activeSessionId });
+  const supportsFileUpload = useMemo(
+    () => workflowSupportsFileUpload(nodes, inputs),
+    [nodes, inputs],
+  );
+
+  const { sendMessage } = useSendMessage({
+    sessionId: activeSessionId,
+    supportsFileUpload,
+  });
   const inputTypes = inputs.map((obj) => obj.type);
   const noInput = !inputTypes.includes("ChatInput");
 
@@ -91,6 +98,7 @@ export function FlowPageSlidingContainerContent({
   const { dragOver, dragEnter, dragLeave } = useDragAndDrop(
     setIsDragging,
     true,
+    supportsFileUpload,
   );
 
   const onDrop = (e: React.DragEvent<HTMLDivElement>) => {
@@ -221,6 +229,7 @@ export function FlowPageSlidingContainerContent({
                   setFiles={setFiles}
                   isDragging={isDragging}
                   sendMessage={sendMessage}
+                  supportsFileUpload={supportsFileUpload}
                 />
               </div>
             </div>

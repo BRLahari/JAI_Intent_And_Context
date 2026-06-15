@@ -5,6 +5,7 @@ import {
   type KeyboardEvent,
   type SetStateAction,
   useEffect,
+  useId,
   useMemo,
   useRef,
   useState,
@@ -20,8 +21,9 @@ export type WorkspacePromptFileChip = {
   name: string;
   size?: number;
   type?: string;
-  status: "pending" | "uploaded";
+  status: "pending" | "uploading" | "uploaded" | "failed";
   file?: File;
+  error?: string;
 };
 
 export type WorkspacePromptSubmitPayload = {
@@ -35,6 +37,7 @@ export type WorkspacePromptComposerState = {
   prompt: string;
   pendingFiles: WorkspacePromptFileChip[];
   selectedEvidenceScopeId: string;
+  selectedEvidenceScopeLabel: string;
   selectedAgentName: string;
 };
 
@@ -42,6 +45,7 @@ export type WorkspacePromptComposerActions = {
   setPrompt: Dispatch<SetStateAction<string>>;
   setPendingFiles: Dispatch<SetStateAction<WorkspacePromptFileChip[]>>;
   setSelectedEvidenceScopeId: Dispatch<SetStateAction<string>>;
+  setSelectedEvidenceScopeLabel: Dispatch<SetStateAction<string>>;
   setSelectedAgentName: Dispatch<SetStateAction<string>>;
 };
 
@@ -81,6 +85,8 @@ export type WorkspacePromptInputProps = {
   setPendingFiles?: Dispatch<SetStateAction<WorkspacePromptFileChip[]>>;
   selectedEvidenceScopeId?: string;
   setSelectedEvidenceScopeId?: Dispatch<SetStateAction<string>>;
+  selectedEvidenceScopeLabel?: string;
+  setSelectedEvidenceScopeLabel?: Dispatch<SetStateAction<string>>;
   selectedAgentName?: string;
   setSelectedAgentName?: Dispatch<SetStateAction<string>>;
 };
@@ -113,10 +119,13 @@ export function WorkspacePromptInput({
   setPendingFiles: setControlledPendingFiles,
   selectedEvidenceScopeId: controlledSelectedEvidenceScopeId,
   setSelectedEvidenceScopeId: setControlledSelectedEvidenceScopeId,
+  selectedEvidenceScopeLabel: controlledSelectedEvidenceScopeLabel,
+  setSelectedEvidenceScopeLabel: setControlledSelectedEvidenceScopeLabel,
   selectedAgentName: controlledSelectedAgentName,
   setSelectedAgentName: setControlledSelectedAgentName,
 }: WorkspacePromptInputProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const generatedFileInputId = useId();
   const {
     mutate: uploadWorkspaceRunAttachment,
     isPending: isAttachmentMutationPending = false,
@@ -131,10 +140,7 @@ export function WorkspacePromptInput({
     const runEvidenceScope = run?.evidence?.warehouse;
     return (
       evidenceScopeLabelProp ??
-      (runEvidenceScope && runEvidenceScope !== "—"
-        ? runEvidenceScope
-        : null) ??
-      "finance_curated"
+      (isUuidEvidenceScopeId(runEvidenceScope) ? runEvidenceScope : "")
     );
   }, [evidenceScopeLabelProp, run?.evidence?.warehouse]);
   const defaultAgentName = useMemo(
@@ -142,6 +148,8 @@ export function WorkspacePromptInput({
     [agentName, run?.agentName],
   );
   const [localSelectedEvidenceScopeId, setLocalSelectedEvidenceScopeId] =
+    useState(defaultEvidenceScopeId);
+  const [localSelectedEvidenceScopeLabel, setLocalSelectedEvidenceScopeLabel] =
     useState(defaultEvidenceScopeId);
   const [localSelectedAgentName, setLocalSelectedAgentName] =
     useState(defaultAgentName);
@@ -162,6 +170,14 @@ export function WorkspacePromptInput({
     setControlledSelectedEvidenceScopeId ??
     composer?.setSelectedEvidenceScopeId ??
     setLocalSelectedEvidenceScopeId;
+  const selectedEvidenceScopeLabel =
+    controlledSelectedEvidenceScopeLabel ??
+    composer?.selectedEvidenceScopeLabel ??
+    localSelectedEvidenceScopeLabel;
+  const setSelectedEvidenceScopeLabel =
+    setControlledSelectedEvidenceScopeLabel ??
+    composer?.setSelectedEvidenceScopeLabel ??
+    setLocalSelectedEvidenceScopeLabel;
   const selectedAgentName =
     controlledSelectedAgentName ??
     composer?.selectedAgentName ??
@@ -173,9 +189,15 @@ export function WorkspacePromptInput({
   const [isEvidenceScopePopoverOpen, setIsEvidenceScopePopoverOpen] =
     useState(false);
   const [isAgentPopoverOpen, setIsAgentPopoverOpen] = useState(false);
-  const { data: evidenceScopesData, isLoading: isLoadingEvidenceScopes } =
-    useGetWorkspaceEvidenceScopes({ flowId, tenantId });
+  const {
+    data: evidenceScopesData,
+    error: evidenceScopesError,
+    isError: isEvidenceScopesError,
+    isLoading: isLoadingEvidenceScopes,
+    refetch: refetchEvidenceScopes,
+  } = useGetWorkspaceEvidenceScopes({ flowId, tenantId });
   const resolvedRunId = runIdProp ?? run?.id;
+  const fileInputId = `workspace-attachment-input-${generatedFileInputId.replace(/:/g, "")}`;
   const trimmedPrompt = prompt.trim();
   const isPromptEmpty = trimmedPrompt.length === 0;
   const hasPersistedRunId = Boolean(run?.id);
@@ -211,21 +233,47 @@ export function WorkspacePromptInput({
     [onAttachmentUploadInFlightChange],
   );
 
-  const evidenceScopes = useMemo(() => {
-    const scopes = evidenceScopesData?.items ?? [];
-    if (scopes.some((item) => item.scope === selectedEvidenceScopeId)) {
-      return scopes;
-    }
-
-    return [
-      {
-        scope: selectedEvidenceScopeId,
-        tenantId: tenantId ?? null,
-        runCount: 0,
-      },
-      ...scopes,
-    ];
-  }, [evidenceScopesData?.items, selectedEvidenceScopeId, tenantId]);
+  const evidenceScopeOptions = useMemo(
+    () =>
+      (evidenceScopesData?.items ?? []).map((scope) => {
+        const hasUuidId = isUuidEvidenceScopeId(scope.id);
+        const id =
+          hasUuidId && typeof scope.id === "string"
+            ? scope.id
+            : `${scope.scope}-${scope.tenantId ?? "global"}`;
+        const label = scope.label ?? scope.scope;
+        const disabledReason =
+          scope.disabledReason ??
+          scope.reason ??
+          (!hasUuidId
+            ? "This evidence scope cannot be selected because the server did not return a UUID id."
+            : undefined);
+        return {
+          ...scope,
+          id,
+          label,
+          disabled: scope.disabled ?? !hasUuidId,
+          disabledReason,
+        };
+      }),
+    [evidenceScopesData?.items],
+  );
+  const selectableEvidenceScopeOptions = useMemo(
+    () => evidenceScopeOptions.filter((scope) => !scope.disabled),
+    [evidenceScopeOptions],
+  );
+  const selectedEvidenceScopeOption = useMemo(
+    () =>
+      selectableEvidenceScopeOptions.find(
+        (scope) => scope.id === selectedEvidenceScopeId,
+      ),
+    [selectableEvidenceScopeOptions, selectedEvidenceScopeId],
+  );
+  const isSelectedEvidenceScopeSendable =
+    Boolean(selectedEvidenceScopeOption) &&
+    isUuidEvidenceScopeId(selectedEvidenceScopeId);
+  const visibleEvidenceScopeLabel =
+    selectedEvidenceScopeLabel || selectedEvidenceScopeId || "Select scope";
 
   const availableAgentOptions = useMemo(
     () =>
@@ -250,8 +298,41 @@ export function WorkspacePromptInput({
   const hasSelectableAgentOptions = availableAgentOptions.length > 0;
 
   useEffect(() => {
-    setSelectedEvidenceScopeId(defaultEvidenceScopeId);
-  }, [defaultEvidenceScopeId, setSelectedEvidenceScopeId]);
+    if (isLoadingEvidenceScopes) {
+      return;
+    }
+
+    if (isEvidenceScopesError) {
+      setSelectedEvidenceScopeId("");
+      setSelectedEvidenceScopeLabel("Select scope");
+      return;
+    }
+
+    if (!evidenceScopesData) {
+      return;
+    }
+
+    if (selectedEvidenceScopeOption) {
+      const nextLabel = selectedEvidenceScopeOption.label;
+      setSelectedEvidenceScopeLabel((currentLabel) =>
+        currentLabel === nextLabel ? currentLabel : nextLabel,
+      );
+      return;
+    }
+
+    if (selectedEvidenceScopeId) {
+      setSelectedEvidenceScopeId("");
+      setSelectedEvidenceScopeLabel("Select scope");
+    }
+  }, [
+    evidenceScopesData,
+    isEvidenceScopesError,
+    isLoadingEvidenceScopes,
+    selectedEvidenceScopeId,
+    selectedEvidenceScopeOption,
+    setSelectedEvidenceScopeId,
+    setSelectedEvidenceScopeLabel,
+  ]);
 
   useEffect(() => {
     setSelectedAgentName(defaultAgentName);
@@ -265,12 +346,16 @@ export function WorkspacePromptInput({
       return;
     }
 
-    const evidenceScopeId = isUuidEvidenceScopeId(selectedEvidenceScopeId)
+    const evidenceScopeId = isSelectedEvidenceScopeSendable
       ? selectedEvidenceScopeId
       : undefined;
     const payload: WorkspacePromptSubmitPayload = {
       text: prompt,
-      files: pendingFiles.map((file) => file.id),
+      files: pendingFiles
+        .filter(
+          (file) => file.status === "uploaded" || file.status === "pending",
+        )
+        .map((file) => file.id),
       // Follow-up workspace messages preserve the selected composer context in
       // the backend message payload.
       ...(evidenceScopeId ? { evidenceScopeId } : {}),
@@ -308,16 +393,116 @@ export function WorkspacePromptInput({
     handleSubmit();
   };
 
+  const sanitizeAttachmentFilename = (filename: string | undefined) => {
+    const safeFilename = (filename ?? "")
+      .split(/[\\/]/)
+      .pop()
+      ?.replace(/[\u0000-\u001f\u007f]/g, "")
+      .trim();
+
+    return safeFilename || "attachment";
+  };
+
+  const getSafeUploadError = (error: unknown) => {
+    if (error instanceof Error && error.message.trim()) {
+      return error.message
+        .replace(/[\r\n]+/g, " ")
+        .replace(/(?:[A-Za-z]:)?[\\/][^\s]+/g, "[path]")
+        .slice(0, 180);
+    }
+
+    return "Upload failed. Please try again.";
+  };
+
+  const uploadAttachmentFile = (
+    file: File,
+    chipId: string,
+    currentRunId: string,
+  ) => {
+    const evidenceScopeId = isSelectedEvidenceScopeSendable
+      ? selectedEvidenceScopeId
+      : undefined;
+
+    setUploadInFlightCount((currentCount) => currentCount + 1);
+    setPendingFiles((currentFiles) => {
+      const pendingChip = {
+        id: chipId,
+        name: sanitizeAttachmentFilename(file.name),
+        size: file.size,
+        type: file.type,
+        status: "uploading" as const,
+        file,
+      };
+      const existingChipIndex = currentFiles.findIndex(
+        (currentFile) => currentFile.id === chipId,
+      );
+
+      if (existingChipIndex === -1) {
+        return [...currentFiles, pendingChip];
+      }
+
+      return currentFiles.map((currentFile) =>
+        currentFile.id === chipId ? pendingChip : currentFile,
+      );
+    });
+
+    uploadWorkspaceRunAttachment(
+      {
+        runId: currentRunId,
+        file,
+        purpose,
+        ...(evidenceScopeId ? { evidenceScopeId } : {}),
+      },
+      {
+        onSuccess: (attachment) => {
+          setPendingFiles((currentFiles) =>
+            currentFiles.map((currentFile) =>
+              currentFile.id === chipId
+                ? {
+                    id: attachment.id,
+                    name: sanitizeAttachmentFilename(
+                      attachment.filename || file.name || attachment.id,
+                    ),
+                    size: attachment.sizeBytes,
+                    type: attachment.mimeType ?? file.type,
+                    status: "uploaded" as const,
+                  }
+                : currentFile,
+            ),
+          );
+        },
+        onError: (error) => {
+          setPendingFiles((currentFiles) =>
+            currentFiles.map((currentFile) =>
+              currentFile.id === chipId
+                ? {
+                    ...currentFile,
+                    name: sanitizeAttachmentFilename(file.name),
+                    size: file.size,
+                    type: file.type,
+                    status: "failed" as const,
+                    file,
+                    error: getSafeUploadError(error),
+                  }
+                : currentFile,
+            ),
+          );
+        },
+        onSettled: () => {
+          setUploadInFlightCount((currentCount) =>
+            Math.max(0, currentCount - 1),
+          );
+        },
+      },
+    );
+  };
+
   const handleAttachClick = () => {
     if (!resolvedRunId) {
       return;
     }
 
-    if (onAttach) {
-      onAttach();
-    }
-
-    fileInputRef.current?.click();
+    onAttach?.();
   };
 
   const handleFileInputChange = (event: ChangeEvent<HTMLInputElement>) => {
@@ -329,41 +514,11 @@ export function WorkspacePromptInput({
       return;
     }
 
-    setUploadInFlightCount(
-      (currentCount) => currentCount + selectedFiles.length,
-    );
-
     for (const file of selectedFiles) {
-      const evidenceScopeId = isUuidEvidenceScopeId(selectedEvidenceScopeId)
-        ? selectedEvidenceScopeId
-        : undefined;
-
-      uploadWorkspaceRunAttachment(
-        {
-          runId: currentRunId,
-          file,
-          purpose,
-          ...(evidenceScopeId ? { evidenceScopeId } : {}),
-        },
-        {
-          onSuccess: (attachment) => {
-            setPendingFiles((currentFiles) => [
-              ...currentFiles,
-              {
-                id: attachment.id,
-                name: attachment.filename || file.name || attachment.id,
-                size: attachment.sizeBytes,
-                type: attachment.mimeType ?? file.type,
-                status: "uploaded" as const,
-              },
-            ]);
-          },
-          onSettled: () => {
-            setUploadInFlightCount((currentCount) =>
-              Math.max(0, currentCount - 1),
-            );
-          },
-        },
+      uploadAttachmentFile(
+        file,
+        `pending-${globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${file.name}`}`,
+        currentRunId,
       );
     }
 
@@ -376,6 +531,14 @@ export function WorkspacePromptInput({
     );
   };
 
+  const handleRetryPendingFile = (fileChip: WorkspacePromptFileChip) => {
+    if (!resolvedRunId || !fileChip.file) {
+      return;
+    }
+
+    uploadAttachmentFile(fileChip.file, fileChip.id, resolvedRunId);
+  };
+
   const handleSelectEvidenceScopeClick = () => {
     setIsEvidenceScopePopoverOpen((isOpen) => !isOpen);
 
@@ -384,9 +547,30 @@ export function WorkspacePromptInput({
     }
   };
 
-  const handleSelectEvidenceScope = (scope: string) => {
-    setSelectedEvidenceScopeId(scope);
+  const handleSelectEvidenceScope = (scopeId: string) => {
+    const selectedScope = selectableEvidenceScopeOptions.find(
+      (scope) => scope.id === scopeId,
+    );
+
+    if (!selectedScope) {
+      return;
+    }
+
+    setSelectedEvidenceScopeId(selectedScope.id);
+    setSelectedEvidenceScopeLabel(selectedScope.label);
     setIsEvidenceScopePopoverOpen(false);
+  };
+
+  const handleEvidenceScopeOptionKeyDown = (
+    event: KeyboardEvent<HTMLButtonElement>,
+    scopeId: string,
+  ) => {
+    if (event.key !== "Enter" && event.key !== " ") {
+      return;
+    }
+
+    event.preventDefault();
+    handleSelectEvidenceScope(scopeId);
   };
 
   const handleSelectAgentClick = () => {
@@ -413,15 +597,15 @@ export function WorkspacePromptInput({
 
   return (
     <div
-      className="h-full border-t px-4 py-2"
+      className="h-full min-h-0 min-w-0 overflow-hidden border-t px-3 py-2 sm:px-4"
       style={{ borderColor: theme.panelBorder }}
     >
       <div
-        className="mx-auto h-full w-full max-w-[760px]"
+        className="mx-auto h-full min-h-0 w-full min-w-0 max-w-[760px]"
         data-testid="workspace-composer-centered-wrapper"
       >
         <form
-          className="flex h-full min-h-0 flex-col rounded-[10px] border px-3 py-2"
+          className="flex h-full min-h-0 min-w-0 flex-col rounded-[10px] border px-3 py-2"
           style={{
             borderColor: theme.panelBorder,
             backgroundColor: theme.surface,
@@ -431,7 +615,7 @@ export function WorkspacePromptInput({
           <textarea
             aria-label="Continue run prompt"
             data-testid="workspace-prompt-input"
-            className="min-h-0 flex-1 w-full resize-none bg-transparent text-sm leading-[1.35] outline-none"
+            className="min-h-0 w-full min-w-0 flex-1 resize-none bg-transparent text-sm leading-[1.35] outline-none"
             style={{ color: theme.textPrimary }}
             placeholder="Ask the agent, refine the analysis, or paste a URL…"
             value={prompt}
@@ -439,35 +623,63 @@ export function WorkspacePromptInput({
             onKeyDown={handleKeyboardSubmit}
           />
           <div
-            className="mt-auto flex items-center justify-between gap-2 text-xs"
+            className="mt-auto flex min-w-0 items-center justify-between gap-2 text-xs"
             style={{ color: theme.textTertiary }}
           >
             <div className="flex min-w-0 flex-1 gap-2 overflow-x-auto pb-1">
               <input
                 ref={fileInputRef}
-                className="hidden"
-                data-testid="workspace-prompt-file-input"
+                aria-describedby={
+                  !resolvedRunId ? "workspace-attach-help" : undefined
+                }
+                className="sr-only"
+                data-testid="workspace-attachment-input"
+                disabled={isAttachDisabled}
+                id={fileInputId}
                 multiple
                 type="file"
                 onChange={handleFileInputChange}
               />
-              <button
+              <label
+                aria-disabled={isAttachDisabled}
                 className="rounded-[8px] border px-3 py-1.5 text-[12px] disabled:cursor-not-allowed disabled:opacity-60"
+                data-testid="workspace-attachment-label"
+                htmlFor={fileInputId}
+                role="button"
                 style={{
                   borderColor: theme.panelBorder,
                   backgroundColor: theme.surfaceMuted,
                   color: theme.textSecondary,
+                  cursor: isAttachDisabled ? "not-allowed" : "pointer",
+                  opacity: isAttachDisabled ? 0.6 : 1,
                 }}
-                aria-describedby={
-                  !resolvedRunId ? "workspace-attach-help" : undefined
-                }
-                disabled={isAttachDisabled}
+                tabIndex={isAttachDisabled ? -1 : 0}
                 title={attachButtonTitle}
-                type="button"
-                onClick={handleAttachClick}
+                onClick={(event) => {
+                  event.preventDefault();
+                  if (isAttachDisabled) {
+                    return;
+                  }
+
+                  handleAttachClick();
+                  fileInputRef.current?.click();
+                }}
+                onKeyDown={(event) => {
+                  if (event.key !== "Enter" && event.key !== " ") {
+                    return;
+                  }
+
+                  event.preventDefault();
+                  if (isAttachDisabled) {
+                    return;
+                  }
+
+                  handleAttachClick();
+                  fileInputRef.current?.click();
+                }}
               >
                 📎 Attach
-              </button>
+              </label>
               {!resolvedRunId ? (
                 <span id="workspace-attach-help" className="sr-only">
                   {attachUnavailableTitle}
@@ -486,7 +698,7 @@ export function WorkspacePromptInput({
                   type="button"
                   onClick={handleSelectEvidenceScopeClick}
                 >
-                  ⊞ {selectedEvidenceScopeId}
+                  ⊞ {visibleEvidenceScopeLabel}
                 </button>
                 {isEvidenceScopePopoverOpen ? (
                   <div
@@ -504,28 +716,100 @@ export function WorkspacePromptInput({
                         Loading scopes…
                       </div>
                     ) : null}
-                    {evidenceScopes.map((scope) => (
-                      <button
-                        key={`${scope.scope}-${scope.tenantId ?? "global"}`}
-                        aria-selected={scope.scope === selectedEvidenceScopeId}
-                        className="flex w-full items-center justify-between gap-3 rounded-[8px] px-3 py-2 text-left text-[12px]"
-                        role="option"
-                        style={{
-                          backgroundColor:
-                            scope.scope === selectedEvidenceScopeId
-                              ? theme.surfaceMuted
-                              : "transparent",
-                          color: theme.textSecondary,
-                        }}
-                        type="button"
-                        onClick={() => handleSelectEvidenceScope(scope.scope)}
+                    {isEvidenceScopesError ? (
+                      <div
+                        className="space-y-2 px-3 py-2 text-[12px]"
+                        role="alert"
                       >
-                        <span className="font-medium">{scope.scope}</span>
-                        <span style={{ color: theme.textTertiary }}>
-                          {scope.runCount} runs
-                        </span>
-                      </button>
-                    ))}
+                        <div style={{ color: theme.error }}>
+                          {evidenceScopesError?.message ||
+                            "Unable to load evidence scopes."}
+                        </div>
+                        <button
+                          className="rounded-[6px] border px-2 py-1 text-[12px]"
+                          style={{
+                            borderColor: theme.panelBorder,
+                            color: theme.textSecondary,
+                          }}
+                          type="button"
+                          onClick={() => void refetchEvidenceScopes()}
+                        >
+                          Retry
+                        </button>
+                      </div>
+                    ) : null}
+                    {!isLoadingEvidenceScopes &&
+                    !isEvidenceScopesError &&
+                    evidenceScopeOptions.length === 0 ? (
+                      <div className="px-3 py-2 text-[12px]">
+                        No evidence scopes available.
+                      </div>
+                    ) : null}
+                    {!isLoadingEvidenceScopes &&
+                    !isEvidenceScopesError &&
+                    evidenceScopeOptions.length > 0 &&
+                    selectableEvidenceScopeOptions.length === 0 ? (
+                      <div className="px-3 py-2 text-[12px]">
+                        No selectable evidence scopes available. Persisted
+                        UUID-backed scopes are required.
+                      </div>
+                    ) : null}
+                    {evidenceScopeOptions.map((scope) => {
+                      const isDisabled = scope.disabled;
+                      const optionDescriptionId = scope.disabledReason
+                        ? `workspace-evidence-scope-${scope.id}-reason`
+                        : undefined;
+
+                      return (
+                        <button
+                          key={`${scope.id}-${scope.tenantId ?? "global"}`}
+                          aria-describedby={optionDescriptionId}
+                          aria-disabled={isDisabled}
+                          aria-selected={scope.id === selectedEvidenceScopeId}
+                          disabled={isDisabled}
+                          className="flex w-full items-start justify-between gap-3 rounded-[8px] px-3 py-2 text-left text-[12px]"
+                          role="option"
+                          style={{
+                            backgroundColor:
+                              scope.id === selectedEvidenceScopeId
+                                ? theme.surfaceMuted
+                                : "transparent",
+                            color: isDisabled
+                              ? theme.textTertiary
+                              : theme.textSecondary,
+                            cursor: isDisabled ? "not-allowed" : "pointer",
+                            opacity: isDisabled ? 0.6 : 1,
+                          }}
+                          title={scope.disabledReason}
+                          type="button"
+                          onClick={() => handleSelectEvidenceScope(scope.id)}
+                          onKeyDown={(event) =>
+                            handleEvidenceScopeOptionKeyDown(event, scope.id)
+                          }
+                        >
+                          <span className="min-w-0">
+                            <span className="block truncate font-medium">
+                              {scope.label}
+                            </span>
+                            {scope.disabledReason ? (
+                              <span
+                                id={optionDescriptionId}
+                                className="block text-[11px]"
+                                style={{ color: theme.textTertiary }}
+                              >
+                                {scope.disabledReason}
+                              </span>
+                            ) : null}
+                          </span>
+                          <span
+                            className="shrink-0"
+                            style={{ color: theme.textTertiary }}
+                          >
+                            {scope.runCount} runs
+                          </span>
+                        </button>
+                      );
+                    })}
                   </div>
                 ) : null}
               </div>
@@ -582,23 +866,42 @@ export function WorkspacePromptInput({
                 ) : null}
               </div>
               {pendingFiles.map((file) => (
-                <button
+                <span
                   key={file.id}
-                  aria-label={`Remove ${file.name}`}
-                  className="rounded-[8px] border px-2 py-1 text-[12px]"
+                  className="inline-flex items-center gap-1 rounded-[8px] border px-2 py-1 text-[12px]"
+                  data-testid="workspace-attachment-chip"
                   style={{
                     borderColor: theme.panelBorder,
                     backgroundColor: theme.surfaceMuted,
                     color: theme.textSecondary,
                   }}
-                  type="button"
-                  onClick={() => handleRemovePendingFile(file.id)}
                 >
-                  📄 {file.name} ×
-                </button>
+                  <button
+                    aria-label={`Remove ${file.name}`}
+                    className="text-left"
+                    type="button"
+                    onClick={() => handleRemovePendingFile(file.id)}
+                  >
+                    📄 {file.name} {file.status === "uploading" ? "…" : "×"}
+                  </button>
+                  {file.status === "failed" ? (
+                    <>
+                      <span role="alert" style={{ color: theme.error }}>
+                        {file.error ?? "Upload failed. Please try again."}
+                      </span>
+                      <button
+                        className="underline"
+                        type="button"
+                        onClick={() => handleRetryPendingFile(file)}
+                      >
+                        Retry
+                      </button>
+                    </>
+                  ) : null}
+                </span>
               ))}
             </div>
-            <div className="flex shrink-0 items-center gap-3">
+            <div className="flex shrink-0 items-center gap-2 sm:gap-3">
               <span>⌘↵ to send</span>
               {shouldShowStopPrompt ? (
                 <button

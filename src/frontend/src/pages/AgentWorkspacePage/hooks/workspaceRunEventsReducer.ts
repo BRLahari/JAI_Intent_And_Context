@@ -15,6 +15,9 @@ export const WORKSPACE_RUN_EVENT_TYPES = [
   "run.status.updated",
   "run.stage.updated",
   "message.created",
+  "message.delta",
+  "message.completed",
+  "workspace.error",
   "session.promoted",
   "session.renamed",
   "session.deleted",
@@ -60,6 +63,7 @@ export type WorkspaceRunEventsReduction = {
   traceEvent?: TraceEvent;
   shouldRemoveSession?: boolean;
   shouldArchiveSession?: boolean;
+  // Refetch flags only drive query refetch/invalidation and must not own layout state.
   shouldRefetchRunDetail?: boolean;
   shouldRefetchTopBar?: boolean;
   shouldRefetchMessages?: boolean;
@@ -68,6 +72,7 @@ export type WorkspaceRunEventsReduction = {
   shouldRefetchGuardrails?: boolean;
   shouldRefetchMemory?: boolean;
   shouldRefetchOps?: boolean;
+  shouldRefetchEvents?: boolean;
   shouldRefetchSharedSessions?: boolean;
 };
 
@@ -285,6 +290,37 @@ const getCompleteMessage = (
   };
 };
 
+const getDeltaMessage = (
+  payload: Record<string, unknown>,
+  runId?: string,
+): WorkspaceRunMessageRead | undefined => {
+  const delta = asString(payload.delta ?? payload.text ?? payload.chunk);
+
+  if (delta === undefined || !runId) {
+    return undefined;
+  }
+
+  return {
+    id:
+      asString(payload.messageId ?? payload.message_id ?? payload.id) ??
+      `streaming-assistant-${runId}`,
+    flowId: null,
+    sessionId: asString(payload.sessionId ?? payload.session_id) ?? runId,
+    timestamp: asString(payload.timestamp) ?? new Date().toISOString(),
+    actor: "assistant",
+    sender: "assistant",
+    senderName:
+      asString(payload.senderName ?? payload.sender_name) ?? "assistant",
+    text: delta,
+    files: [],
+    error: false,
+    edit: false,
+    category: "message",
+    contentBlocks: [],
+    sessionMetadata: { streamState: "delta" },
+  };
+};
+
 const getCompleteSession = (
   payload: Record<string, unknown>,
 ): WorkspaceSidebarSessionItem | undefined => {
@@ -338,6 +374,16 @@ export const reduceWorkspaceRunEvent = (
   currentRunId?: string,
 ): WorkspaceRunEventsReduction => {
   const parsed = parseJsonObject(rawEvent.data);
+
+  if (parsed.malformed) {
+    return {
+      known: false,
+      malformed: true,
+      isCurrentRun: false,
+      payload: {},
+    };
+  }
+
   const envelope = parsed.value;
   const type =
     getCanonicalEventType(
@@ -387,13 +433,21 @@ export const reduceWorkspaceRunEvent = (
         shouldRefetchRunDetail: !!runId,
         shouldRefetchTopBar: !!runId,
       };
-    case "message.created": {
+    case "message.created":
+    case "message.completed": {
       const message = getCompleteMessage(payload);
       return {
         ...base,
         message,
         shouldRefetchMessages: !!runId,
         shouldRefetchTopBar: !!runId && message?.error === true,
+      };
+    }
+    case "message.delta": {
+      const message = getDeltaMessage(payload, runId);
+      return {
+        ...base,
+        message,
       };
     }
     case "trace.event.created":
@@ -417,9 +471,15 @@ export const reduceWorkspaceRunEvent = (
         ...base,
         shouldRefetchRunDetail: !!runId,
         shouldRefetchTopBar: !!runId,
+        shouldRefetchEvents: !!runId,
       };
     case "memory.entry.created":
-      return { ...base, shouldRefetchMemory: !!runId };
+      return {
+        ...base,
+        shouldRefetchMemory: !!runId,
+        shouldRefetchEvents: !!runId,
+        // Memory entries update the memory ledger and raw event feed, not summary/attention state.
+      };
     case "ops.metric.updated":
       return {
         ...base,

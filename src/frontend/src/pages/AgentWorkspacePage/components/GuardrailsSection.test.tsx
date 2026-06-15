@@ -1,0 +1,188 @@
+import { fireEvent, render, screen } from "@testing-library/react";
+
+import type { WorkspaceRunGuardrailsResponse } from "@/controllers/API/queries/workspace";
+import { normalizeGuardrailsSection } from "../normalizeGuardrailsSection";
+import { workspaceLightTheme } from "../theme";
+import type { NormalizedGuardrails } from "../types";
+import { GuardrailsSection } from "./GuardrailsSection";
+
+const buildGuardrails = (
+  overrides: Partial<NormalizedGuardrails> = {},
+): NormalizedGuardrails => ({
+  summary: { passed: 2, total: 4, status: "warning" },
+  checks: [
+    {
+      id: "check-pass",
+      name: "Passed policy",
+      status: "pass",
+      detail: "Policy passed",
+    },
+    {
+      id: "check-warn",
+      name: "Warn policy",
+      status: "warn",
+      detail: "Policy warned",
+    },
+    {
+      id: "check-warning",
+      name: "Warning policy",
+      status: "warning",
+      detail: "Policy warning",
+    },
+    {
+      id: "check-failed",
+      name: "Failed policy",
+      status: "failed",
+      detail: "Policy failed",
+    },
+  ],
+  events: [
+    {
+      id: "event-api-1",
+      timestamp: "2026-06-08T12:00:00Z",
+      status: "warning",
+      message: "API guardrail feed item",
+      checkId: "check-warning",
+    },
+  ],
+  ...overrides,
+});
+
+describe("GuardrailsSection", () => {
+  it("renders summary, checks, and events from normalized API data", () => {
+    render(
+      <GuardrailsSection
+        section={{ data: buildGuardrails(), isLoading: false }}
+        theme={workspaceLightTheme}
+      />,
+    );
+
+    expect(screen.getByText("2/4")).toBeInTheDocument();
+    expect(screen.getByText("warning")).toBeInTheDocument();
+    expect(screen.getByText("Passed policy")).toBeInTheDocument();
+    expect(screen.getByText("Warn policy")).toBeInTheDocument();
+    expect(screen.getByText("Warning policy")).toBeInTheDocument();
+    expect(screen.getByText("Failed policy")).toBeInTheDocument();
+    expect(screen.getByText("API guardrail feed item")).toBeInTheDocument();
+    expect(screen.getByText("check-warning")).toBeInTheDocument();
+  });
+
+  it("renders derived 3/3 summary when the API summary is absent", () => {
+    const apiData: WorkspaceRunGuardrailsResponse = {
+      summary: {},
+      checks: [
+        {
+          id: "check-1",
+          name: "Prompt injection",
+          status: "pass",
+          detail: "Safe prompt",
+        },
+        {
+          id: "check-2",
+          name: "Grounding",
+          status: "pass",
+          detail: "Grounded response",
+        },
+        {
+          id: "check-3",
+          name: "Data policy",
+          status: "pass",
+          detail: "No sensitive data exposed",
+        },
+      ],
+      events: [],
+    };
+
+    render(
+      <GuardrailsSection
+        section={{
+          data: normalizeGuardrailsSection({ apiData }),
+          isLoading: false,
+        }}
+        theme={workspaceLightTheme}
+      />,
+    );
+
+    expect(screen.getByText("3/3")).toBeInTheDocument();
+    expect(screen.queryByText("0/3")).not.toBeInTheDocument();
+  });
+
+  it("renders pass, warn, warning, and failed status pills", () => {
+    render(
+      <GuardrailsSection
+        section={{ data: buildGuardrails(), isLoading: false }}
+        theme={workspaceLightTheme}
+      />,
+    );
+
+    expect(screen.getAllByText("pass")).toHaveLength(1);
+    expect(screen.getAllByText("warn")).toHaveLength(3);
+    expect(screen.getAllByText("fail")).toHaveLength(1);
+  });
+
+  it("renders loading, error retry, empty, and local-shell states", () => {
+    const onRetry = jest.fn();
+    const { rerender } = render(
+      <GuardrailsSection
+        section={{ isLoading: true }}
+        theme={workspaceLightTheme}
+      />,
+    );
+
+    expect(
+      screen.getByTestId("guardrails-section-loading"),
+    ).toHaveAccessibleName("Loading guardrails");
+
+    rerender(
+      <GuardrailsSection
+        section={{ isLoading: false, error: "Guardrails unavailable", onRetry }}
+        theme={workspaceLightTheme}
+      />,
+    );
+
+    expect(screen.getByTestId("guardrails-section-error")).toHaveTextContent(
+      "Guardrails unavailable",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(onRetry).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <GuardrailsSection
+        section={{
+          data: buildGuardrails({ checks: [], events: [] }),
+          isLoading: false,
+        }}
+        theme={workspaceLightTheme}
+      />,
+    );
+
+    expect(screen.getByTestId("guardrails-section-empty")).toHaveTextContent(
+      "No guardrail checks or events yet",
+    );
+
+    rerender(
+      <GuardrailsSection
+        section={{ isLoading: false }}
+        theme={workspaceLightTheme}
+      />,
+    );
+
+    expect(
+      screen.getByTestId("guardrails-section-local-shell"),
+    ).toHaveTextContent("Run data will appear after first execution.");
+  });
+
+  it("does not render the former static GUARDRAIL_EVENT_FEED copy", () => {
+    render(
+      <GuardrailsSection
+        section={{ data: buildGuardrails(), isLoading: false }}
+        theme={workspaceLightTheme}
+      />,
+    );
+
+    expect(
+      screen.queryByText("schema.chart_spec → missing `unit`"),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByText("dlp.scan output → ok")).not.toBeInTheDocument();
+  });
+});

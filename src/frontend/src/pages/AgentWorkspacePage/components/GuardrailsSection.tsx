@@ -1,5 +1,10 @@
-import { GUARDRAIL_EVENT_FEED } from "../constants";
-import type { AgentWorkspaceRun } from "../types";
+import type {
+  AgentWorkspaceRun,
+  GuardrailCheck,
+  GuardrailEvent,
+  InspectorQuerySection,
+  NormalizedGuardrails,
+} from "../types";
 import type { WorkspaceTheme } from "../theme";
 
 const pillByStatus = {
@@ -9,67 +14,386 @@ const pillByStatus = {
   failed: { text: "fail", dot: "✕" },
 } as const;
 
-function StatusPill({ status, theme }: { status: "pass" | "warn" | "warning" | "failed"; theme: WorkspaceTheme }) {
+function StatusPill({
+  status,
+  theme,
+}: {
+  status: "pass" | "warn" | "warning" | "failed";
+  theme: WorkspaceTheme;
+}) {
   const isWarn = status === "warn" || status === "warning";
   const isFailed = status === "failed";
   const color = isFailed ? theme.error : isWarn ? theme.warning : theme.success;
-  return <span className="rounded-full border px-2 py-0.5 text-[10px] font-semibold uppercase" style={{ borderColor: color, color }}>{pillByStatus[status].text}</span>;
+  return (
+    <span
+      className="rounded-full border px-2 py-0.5 text-[10px] font-semibold uppercase"
+      style={{ borderColor: color, color }}
+    >
+      {pillByStatus[status].text}
+    </span>
+  );
 }
 
-export function GuardrailsSection({ run, theme }: { run: AgentWorkspaceRun; theme: WorkspaceTheme }) {
+function GuardrailsStateCard({
+  title,
+  message,
+  theme,
+  testId,
+  tone = "default",
+  onRetry,
+}: {
+  title: string;
+  message: string;
+  theme: WorkspaceTheme;
+  testId: string;
+  tone?: "default" | "error";
+  onRetry?: () => void;
+}) {
+  const titleColor = tone === "error" ? theme.error : theme.textTertiary;
+  const borderColor =
+    tone === "error" ? theme.surfaceErrorBorder : theme.panelBorder;
+
+  return (
+    <section
+      className="rounded-lg border p-4 text-xs"
+      data-testid={testId}
+      style={{
+        backgroundColor: theme.surface,
+        borderColor,
+        boxShadow: theme.shadowSoft,
+      }}
+    >
+      <p
+        className="text-[11px] font-semibold uppercase tracking-[0.12em]"
+        style={{ color: titleColor }}
+      >
+        {title}
+      </p>
+      <p className="mt-2 text-sm" style={{ color: theme.textSecondary }}>
+        {message}
+      </p>
+      {onRetry ? (
+        <button
+          type="button"
+          className="mt-3 rounded-md px-3 py-1.5 text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-offset-2"
+          style={{
+            backgroundColor: theme.primaryStrong,
+            color: theme.pageBg,
+            outlineColor: theme.primaryStrong,
+          }}
+          onClick={onRetry}
+        >
+          Retry
+        </button>
+      ) : null}
+    </section>
+  );
+}
+
+function GuardrailsSkeleton({ theme }: { theme: WorkspaceTheme }) {
+  return (
+    <section
+      className="space-y-2 rounded-lg border p-4"
+      data-testid="guardrails-section-loading"
+      style={{
+        backgroundColor: theme.surface,
+        borderColor: theme.panelBorder,
+        boxShadow: theme.shadowSoft,
+      }}
+      aria-label="Loading guardrails"
+    >
+      <div
+        className="h-3 w-28 animate-pulse rounded-full"
+        style={{ backgroundColor: theme.surfaceMuted }}
+      />
+      <div
+        className="h-8 w-20 animate-pulse rounded-md"
+        style={{ backgroundColor: theme.surfaceMuted }}
+      />
+      <div
+        className="h-3 w-full animate-pulse rounded-full"
+        style={{ backgroundColor: theme.surfaceMuted }}
+      />
+      <div
+        className="h-3 w-2/3 animate-pulse rounded-full"
+        style={{ backgroundColor: theme.surfaceMuted }}
+      />
+    </section>
+  );
+}
+
+function getErrorMessage(error: Error | string | null | undefined) {
+  if (typeof error === "string") {
+    return error;
+  }
+
+  return error?.message || "Unable to load guardrails.";
+}
+
+function normalizeFallbackGuardrails(
+  fallbackRun?: AgentWorkspaceRun,
+): NormalizedGuardrails | undefined {
+  if (!fallbackRun) {
+    return undefined;
+  }
+
+  return {
+    summary: fallbackRun.guardrails,
+    checks: fallbackRun.guardrailChecks,
+    events: fallbackRun.guardrailEvents,
+  };
+}
+
+function hasGuardrailData({ checks, events }: NormalizedGuardrails) {
+  return checks.length > 0 || events.length > 0;
+}
+
+function renderCheckRow({
+  check,
+  index,
+  checks,
+  theme,
+}: {
+  check: GuardrailCheck;
+  index: number;
+  checks: GuardrailCheck[];
+  theme: WorkspaceTheme;
+}) {
+  const isWarn = check.status === "warn" || check.status === "warning";
+  const isFailed = check.status === "failed";
+  const iconColor = isFailed
+    ? theme.error
+    : isWarn
+      ? theme.warning
+      : theme.success;
+  const icon = isFailed ? "✕" : isWarn ? "▲" : "✓";
+
+  return (
+    <div key={check.id}>
+      <div className="flex items-start justify-between gap-2 py-2">
+        <div className="flex min-w-0 gap-2">
+          <span className="mt-0.5 text-[11px]" style={{ color: iconColor }}>
+            {icon}
+          </span>
+          <div className="min-w-0">
+            <p className="text-[12px]" style={{ color: theme.textPrimary }}>
+              {check.name}
+            </p>
+            <p className="text-[11px]" style={{ color: theme.textTertiary }}>
+              {check.detail}
+            </p>
+          </div>
+        </div>
+        <StatusPill status={check.status} theme={theme} />
+      </div>
+      {index < checks.length - 1 ? (
+        <div className="h-px" style={{ backgroundColor: theme.panelBorder }} />
+      ) : null}
+    </div>
+  );
+}
+
+function renderEventRow({
+  event,
+  index,
+  events,
+  theme,
+}: {
+  event: GuardrailEvent;
+  index: number;
+  events: GuardrailEvent[];
+  theme: WorkspaceTheme;
+}) {
+  return (
+    <div key={event.id}>
+      <div className="grid grid-cols-[64px_1fr] gap-2 py-1.5">
+        <span className="text-[11px]" style={{ color: theme.textTertiary }}>
+          {event.timestamp}
+        </span>
+        <div className="min-w-0">
+          <span className="text-[12px]" style={{ color: theme.textPrimary }}>
+            {event.message}
+          </span>
+          <div className="mt-0.5 flex items-center gap-2 text-[10px]">
+            <span style={{ color: theme.textTertiary }}>{event.checkId}</span>
+            <StatusPill status={event.status} theme={theme} />
+          </div>
+        </div>
+      </div>
+      {index < events.length - 1 ? (
+        <div className="h-px" style={{ backgroundColor: theme.panelBorder }} />
+      ) : null}
+    </div>
+  );
+}
+
+export function GuardrailsSection({
+  section,
+  theme,
+  fallbackRun,
+}: {
+  section: InspectorQuerySection<NormalizedGuardrails>;
+  theme: WorkspaceTheme;
+  fallbackRun?: AgentWorkspaceRun;
+}) {
+  if (section.isLoading) {
+    return <GuardrailsSkeleton theme={theme} />;
+  }
+
+  if (section.error) {
+    return (
+      <GuardrailsStateCard
+        title="Guardrails"
+        message={getErrorMessage(section.error)}
+        theme={theme}
+        testId="guardrails-section-error"
+        tone="error"
+        onRetry={section.onRetry}
+      />
+    );
+  }
+
+  const guardrails = section.data ?? normalizeFallbackGuardrails(fallbackRun);
+
+  if (!guardrails) {
+    return (
+      <GuardrailsStateCard
+        title="Local shell"
+        message="Run data will appear after first execution."
+        theme={theme}
+        testId="guardrails-section-local-shell"
+      />
+    );
+  }
+
+  if (!hasGuardrailData(guardrails)) {
+    return (
+      <GuardrailsStateCard
+        title="Guardrails"
+        message="No guardrail checks or events yet"
+        theme={theme}
+        testId="guardrails-section-empty"
+      />
+    );
+  }
+
+  const { summary, checks, events } = guardrails;
+  const statusColor =
+    summary.status === "failed"
+      ? theme.error
+      : summary.status === "warning"
+        ? theme.warning
+        : theme.success;
+  const statusBorder =
+    summary.status === "failed"
+      ? theme.surfaceErrorBorder
+      : summary.status === "warning"
+        ? theme.warningBorder
+        : theme.successBorder;
+
   return (
     <section className="space-y-3 text-xs">
-      <article className="rounded-lg border p-4" style={{ borderColor: theme.successBorder, backgroundColor: theme.surface, boxShadow: theme.shadowSoft }}>
+      <article
+        className="rounded-lg border p-4"
+        style={{
+          borderColor: statusBorder,
+          backgroundColor: theme.surface,
+          boxShadow: theme.shadowSoft,
+        }}
+      >
         <div className="flex items-start justify-between gap-3">
           <div>
-            <h3 className="text-[14px] font-semibold" style={{ color: theme.textPrimary }}>Prompt Security Center</h3>
-            <p className="mt-2 text-2xl font-semibold" style={{ color: theme.success }}>12/12</p>
-            <p className="text-[11px]" style={{ color: theme.textTertiary }}>checks passing in last 5m</p>
+            <h3
+              className="text-[14px] font-semibold"
+              style={{ color: theme.textPrimary }}
+            >
+              Prompt Security Center
+            </h3>
+            <p
+              className="mt-2 text-2xl font-semibold"
+              style={{ color: statusColor }}
+            >
+              {summary.passed}/{summary.total}
+            </p>
+            <p className="text-[11px]" style={{ color: theme.textTertiary }}>
+              checks passing
+            </p>
           </div>
           <div className="text-right">
-            <span className="inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px]" style={{ borderColor: theme.successBorder, color: theme.success }}><span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: theme.success }} />healthy</span>
-            <p className="mt-1 text-[11px]" style={{ color: theme.textTertiary }}>last scan 14:22:09</p>
+            <span
+              className="inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px]"
+              style={{ borderColor: statusBorder, color: statusColor }}
+            >
+              <span
+                className="h-1.5 w-1.5 rounded-full"
+                style={{ backgroundColor: statusColor }}
+              />
+              {summary.status}
+            </span>
           </div>
         </div>
       </article>
 
-      <article className="rounded-lg border p-4" style={{ borderColor: theme.panelBorder, backgroundColor: theme.surface, boxShadow: theme.shadowSoft }}>
-        <h4 className="text-[13px] font-semibold" style={{ color: theme.textPrimary }}>Pre-action checks</h4>
-        <div className="mt-2 h-px" style={{ backgroundColor: theme.panelBorder }} />
-        {run.guardrailChecks.map((check, index) => {
-          const isWarn = check.status === "warn" || check.status === "warning";
-          return (
-            <div key={check.id}>
-              <div className="flex items-start justify-between gap-2 py-2">
-                <div className="flex min-w-0 gap-2">
-                  <span className="mt-0.5 text-[11px]" style={{ color: isWarn ? theme.warning : theme.success }}>{isWarn ? "▲" : "✓"}</span>
-                  <div className="min-w-0">
-                    <p className="text-[12px]" style={{ color: theme.textPrimary }}>{check.name}</p>
-                    <p className="text-[11px]" style={{ color: theme.textTertiary }}>{check.detail}</p>
-                  </div>
-                </div>
-                <StatusPill status={check.status} theme={theme} />
-              </div>
-              {index < run.guardrailChecks.length - 1 ? <div className="h-px" style={{ backgroundColor: theme.panelBorder }} /> : null}
-            </div>
-          );
-        })}
+      <article
+        className="rounded-lg border p-4"
+        style={{
+          borderColor: theme.panelBorder,
+          backgroundColor: theme.surface,
+          boxShadow: theme.shadowSoft,
+        }}
+      >
+        <h4
+          className="text-[13px] font-semibold"
+          style={{ color: theme.textPrimary }}
+        >
+          Pre-action checks
+        </h4>
+        <div
+          className="mt-2 h-px"
+          style={{ backgroundColor: theme.panelBorder }}
+        />
+        {checks.length > 0 ? (
+          checks.map((check, index) =>
+            renderCheckRow({ check, index, checks, theme }),
+          )
+        ) : (
+          <p className="py-3 text-[12px]" style={{ color: theme.textTertiary }}>
+            No guardrail checks recorded.
+          </p>
+        )}
       </article>
 
-      <article className="rounded-lg border p-4" style={{ borderColor: theme.panelBorder, backgroundColor: theme.surface, boxShadow: theme.shadowSoft }}>
+      <article
+        className="rounded-lg border p-4"
+        style={{
+          borderColor: theme.panelBorder,
+          backgroundColor: theme.surface,
+          boxShadow: theme.shadowSoft,
+        }}
+      >
         <div className="mb-2 flex items-center justify-between">
-          <h4 className="text-[13px] font-semibold" style={{ color: theme.textPrimary }}>Guardrail event feed</h4>
-          <span className="text-[11px] uppercase" style={{ color: theme.textTertiary }}>live</span>
+          <h4
+            className="text-[13px] font-semibold"
+            style={{ color: theme.textPrimary }}
+          >
+            Guardrail event feed
+          </h4>
+          <span
+            className="text-[11px] uppercase"
+            style={{ color: theme.textTertiary }}
+          >
+            live
+          </span>
         </div>
-        {GUARDRAIL_EVENT_FEED.map((event, index) => (
-          <div key={event.id}>
-            <div className="grid grid-cols-[64px_1fr] gap-2 py-1.5">
-              <span className="text-[11px]" style={{ color: theme.textTertiary }}>{event.timestamp}</span>
-              <span className="min-w-0 text-[12px]" style={{ color: theme.textPrimary }}>{event.message}</span>
-            </div>
-            {index < GUARDRAIL_EVENT_FEED.length - 1 ? <div className="h-px" style={{ backgroundColor: theme.panelBorder }} /> : null}
-          </div>
-        ))}
+        {events.length > 0 ? (
+          events.map((event, index) =>
+            renderEventRow({ event, index, events, theme }),
+          )
+        ) : (
+          <p className="py-3 text-[12px]" style={{ color: theme.textTertiary }}>
+            No guardrail events recorded.
+          </p>
+        )}
       </article>
     </section>
   );

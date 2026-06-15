@@ -7,7 +7,7 @@ import {
 } from "@testing-library/react";
 
 import type { WorkspaceRunMessageRead } from "@/controllers/API/queries/workspace/use-get-run-messages";
-import { MOCK_AGENT_WORKSPACE_RUN } from "../__fixtures__/agentWorkspaceRunFixtures";
+import { TEST_AGENT_WORKSPACE_RUN } from "../__fixtures__/agentWorkspaceRunFixtures";
 import { ConversationThread } from "../components/ConversationThread";
 import { StepListCard } from "../components/StepListCard";
 import { ToolChoiceCard } from "../components/ToolChoiceCard";
@@ -55,11 +55,34 @@ const createMessage = (
   ...overrides,
 });
 
+const getEvidenceScopeTrigger = () => {
+  const trigger = screen
+    .getAllByRole("button")
+    .find((button) => button.textContent?.includes("⊞"));
+
+  if (!trigger) {
+    throw new Error("Evidence scope trigger not found");
+  }
+
+  return trigger;
+};
+
+const getExpectedLocalTimestamp = (timestamp: string) => {
+  const parsedTimestamp = new Date(timestamp);
+  const pad = (value: number) => String(value).padStart(2, "0");
+
+  return `${parsedTimestamp.getFullYear()}-${pad(
+    parsedTimestamp.getMonth() + 1,
+  )}-${pad(parsedTimestamp.getDate())} ${pad(parsedTimestamp.getHours())}:${pad(
+    parsedTimestamp.getMinutes(),
+  )}:${pad(parsedTimestamp.getSeconds())}`;
+};
+
 describe("ConversationThread", () => {
   it("renders user messages from message hook data", () => {
     render(
       <ConversationThread
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         theme={workspaceDarkTheme}
         messages={[
           createMessage({
@@ -72,8 +95,9 @@ describe("ConversationThread", () => {
       />,
     );
 
-    expect(screen.getByText("Workspace user")).toBeInTheDocument();
-    expect(screen.getByText("Break down Q3 revenue.")).toBeInTheDocument();
+    expect(screen.getByText("User")).toBeInTheDocument();
+    expect(screen.queryByText("Workspace user")).not.toBeInTheDocument();
+    expect(screen.getAllByText("Break down Q3 revenue.")).toHaveLength(1);
     expect(screen.getByText("message")).toBeInTheDocument();
     expect(screen.getByText("PM")).toBeInTheDocument();
     expect(screen.getAllByTestId("workspace-message")).toHaveLength(1);
@@ -82,7 +106,7 @@ describe("ConversationThread", () => {
   it("renders assistant messages from message hook data", () => {
     render(
       <ConversationThread
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         theme={workspaceDarkTheme}
         messages={[
           createMessage({
@@ -104,10 +128,159 @@ describe("ConversationThread", () => {
     expect(screen.getByText("AI")).toBeInTheDocument();
   });
 
-  it("renders tool messages from message hook data", () => {
+  it("renders conversation messages in the provided API order", () => {
     render(
       <ConversationThread
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
+        theme={workspaceDarkTheme}
+        messages={[
+          createMessage({
+            id: "user-message",
+            actor: "user",
+            sender: "user",
+            senderName: "You",
+            timestamp: "2026-06-10T20:49:46.403297Z",
+            text: "What changed in Q3 revenue?",
+          }),
+          createMessage({
+            id: "assistant-message",
+            actor: "assistant",
+            sender: "assistant",
+            senderName: "Revenue assistant",
+            timestamp: "2026-06-10T20:49:46Z",
+            text: "Q3 revenue increased because renewals improved.",
+          }),
+        ]}
+      />,
+    );
+
+    expect(
+      screen
+        .getAllByTestId("workspace-message")
+        .map((message) => message.textContent),
+    ).toEqual([
+      expect.stringContaining("What changed in Q3 revenue?"),
+      expect.stringContaining(
+        "Q3 revenue increased because renewals improved.",
+      ),
+    ]);
+  });
+
+  it("keeps a same-second user prompt before the assistant response despite timestamp precision differences", () => {
+    render(
+      <ConversationThread
+        run={TEST_AGENT_WORKSPACE_RUN}
+        theme={workspaceDarkTheme}
+        messages={[
+          createMessage({
+            id: "same-turn-user",
+            actor: "user",
+            sender: "user",
+            senderName: "You",
+            timestamp: "2026-06-10T20:49:46.403297Z",
+            text: "Explain the churn variance.",
+          }),
+          createMessage({
+            id: "same-turn-assistant",
+            actor: "assistant",
+            sender: "assistant",
+            senderName: "Revenue assistant",
+            timestamp: "2026-06-10T20:49:46Z",
+            text: "Churn variance came from enterprise downgrades.",
+          }),
+        ]}
+      />,
+    );
+
+    const renderedMessages = screen
+      .getAllByTestId("workspace-message")
+      .map((message) => message.textContent ?? "");
+
+    expect(renderedMessages[0]).toContain("Explain the churn variance.");
+    expect(renderedMessages[1]).toContain(
+      "Churn variance came from enterprise downgrades.",
+    );
+  });
+
+  it("renders a streaming assistant badge and waiting state before the first token", () => {
+    render(
+      <ConversationThread
+        run={TEST_AGENT_WORKSPACE_RUN}
+        theme={workspaceDarkTheme}
+        messages={[
+          createMessage({
+            id: "streaming-assistant-message",
+            actor: "assistant",
+            sender: "assistant",
+            senderName: "Revenue assistant",
+            timestamp: "2026-01-03T12:04:00Z",
+            text: "",
+            streaming: true,
+          }),
+        ]}
+      />,
+    );
+
+    expect(screen.getByText("Streaming…")).toBeInTheDocument();
+    expect(
+      screen.getByTestId("workspace-message-streaming"),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Waiting for response…")).toBeInTheDocument();
+    expect(
+      screen.getByTestId("workspace-message-streaming-waiting"),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("No message content.")).not.toBeInTheDocument();
+  });
+
+  it("updates one streaming assistant bubble across multiple token deltas", () => {
+    const baseStreamingMessage = createMessage({
+      id: "streaming-assistant-message",
+      actor: "assistant",
+      sender: "assistant",
+      senderName: "Revenue assistant",
+      timestamp: "2026-01-03T12:04:00Z",
+      text: "",
+      streaming: true,
+      clientOnly: true,
+    });
+
+    const { rerender } = render(
+      <ConversationThread
+        run={TEST_AGENT_WORKSPACE_RUN}
+        theme={workspaceDarkTheme}
+        messages={[baseStreamingMessage]}
+      />,
+    );
+
+    rerender(
+      <ConversationThread
+        run={TEST_AGENT_WORKSPACE_RUN}
+        theme={workspaceDarkTheme}
+        messages={[{ ...baseStreamingMessage, text: "Hello" }]}
+      />,
+    );
+
+    expect(screen.getAllByTestId("workspace-message")).toHaveLength(1);
+    expect(screen.getByText("Hello")).toBeInTheDocument();
+
+    rerender(
+      <ConversationThread
+        run={TEST_AGENT_WORKSPACE_RUN}
+        theme={workspaceDarkTheme}
+        messages={[{ ...baseStreamingMessage, text: "Hello world" }]}
+      />,
+    );
+
+    expect(screen.getAllByTestId("workspace-message")).toHaveLength(1);
+    expect(screen.getByText("Hello world")).toBeInTheDocument();
+    expect(screen.queryByText("Hello")).not.toBeInTheDocument();
+    expect(screen.getByText("Streaming…")).toBeInTheDocument();
+  });
+
+  it("omits tool messages from the central conversation", () => {
+    render(
+      <ConversationThread
+        run={{ ...TEST_AGENT_WORKSPACE_RUN, plan: [], toolChoices: [] }}
         theme={workspaceDarkTheme}
         messages={[
           createMessage({
@@ -123,16 +296,95 @@ describe("ConversationThread", () => {
       />,
     );
 
-    expect(screen.getByText("snowflake.run_sql")).toBeInTheDocument();
-    expect(screen.getByText("Returned 42 rows.")).toBeInTheDocument();
-    expect(screen.getByText("tool")).toBeInTheDocument();
-    expect(screen.getByText("TL")).toBeInTheDocument();
+    expect(screen.queryByText("snowflake.run_sql")).not.toBeInTheDocument();
+    expect(screen.queryByText("Returned 42 rows.")).not.toBeInTheDocument();
+    expect(screen.queryByText("tool")).not.toBeInTheDocument();
+    expect(screen.queryByText("TL")).not.toBeInTheDocument();
+    expect(screen.getByText("No messages yet")).toBeInTheDocument();
+  });
+
+  it("filters Agent Steps JSON and tool/debug payloads from central conversation text", () => {
+    render(
+      <ConversationThread
+        run={{ ...TEST_AGENT_WORKSPACE_RUN, plan: [], toolChoices: [] }}
+        theme={workspaceDarkTheme}
+        messages={[
+          createMessage({
+            id: "user-message",
+            actor: "user",
+            sender: "user",
+            senderName: "You",
+            timestamp: "2026-01-03T12:03:00Z",
+            text: "Please summarize revenue risk.",
+          }),
+          createMessage({
+            id: "agent-steps-json",
+            actor: "assistant",
+            sender: "assistant",
+            senderName: "Revenue assistant",
+            timestamp: "2026-01-03T12:04:00Z",
+            text: '{"title":"Agent Steps","contents":[{"tool":"search","status":"completed"}]}',
+          }),
+          createMessage({
+            id: "tool-json",
+            actor: "tool",
+            sender: "tool",
+            senderName: "snowflake.run_sql",
+            timestamp: "2026-01-03T12:05:00Z",
+            text: '{"tool":"snowflake.run_sql","data":{"rows":42}}',
+            category: "tool",
+          }),
+          createMessage({
+            id: "debug-payload",
+            actor: "assistant",
+            sender: "debug",
+            senderName: "debug",
+            timestamp: "2026-01-03T12:06:00Z",
+            text: "Trace payload should not be central conversation copy",
+            category: "debug",
+          }),
+          createMessage({
+            id: "debug-event-json",
+            actor: "assistant",
+            sender: "assistant",
+            senderName: "Revenue assistant",
+            timestamp: "2026-01-03T12:06:30Z",
+            text: '{"event":"debug","payload":{"trace":"control event"}}',
+          }),
+          createMessage({
+            id: "assistant-message",
+            actor: "assistant",
+            sender: "assistant",
+            senderName: "Revenue assistant",
+            timestamp: "2026-01-03T12:07:00Z",
+            text: "Revenue risk is concentrated in enterprise renewals.",
+            category: "answer",
+          }),
+        ]}
+      />,
+    );
+
+    const conversation = screen.getByTestId("conversation-centered-column");
+
+    expect(conversation).toHaveTextContent("Please summarize revenue risk.");
+    expect(conversation).toHaveTextContent(
+      "Revenue risk is concentrated in enterprise renewals.",
+    );
+    expect(conversation).not.toHaveTextContent("{");
+    expect(conversation).not.toHaveTextContent("}");
+    expect(conversation).not.toHaveTextContent("Agent Steps");
+    expect(conversation).not.toHaveTextContent("contents");
+    expect(conversation).not.toHaveTextContent("event");
+    expect(conversation).not.toHaveTextContent("control event");
+    expect(conversation).not.toHaveTextContent("snowflake.run_sql");
+    expect(conversation).not.toHaveTextContent("Trace payload");
+    expect(screen.getAllByTestId("workspace-message")).toHaveLength(2);
   });
 
   it("renders error messages with error styling labels", () => {
     render(
       <ConversationThread
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         theme={workspaceDarkTheme}
         messages={[
           createMessage({
@@ -159,7 +411,7 @@ describe("ConversationThread", () => {
   it("renders attached file chips for messages", () => {
     render(
       <ConversationThread
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         theme={workspaceDarkTheme}
         messages={[
           createMessage({
@@ -179,7 +431,7 @@ describe("ConversationThread", () => {
   it("renders contentBlocks fallback text when message text is empty", () => {
     render(
       <ConversationThread
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         theme={workspaceDarkTheme}
         messages={[
           createMessage({
@@ -189,33 +441,120 @@ describe("ConversationThread", () => {
             senderName: "Revenue assistant",
             text: "",
             contentBlocks: [
-              { summary: "Content block summary fallback" },
-              { output: "Content block output fallback" },
+              { type: "markdown", text: "Content block text fallback" },
+              { type: "plain_text", content: "Content block content fallback" },
             ],
           }),
         ]}
       />,
     );
 
+    expect(screen.getByText("Content block text fallback")).toBeInTheDocument();
     expect(
-      screen.getByText("Content block summary fallback"),
+      screen.getByText("Content block content fallback"),
     ).toBeInTheDocument();
+  });
+
+  it("omits messages that only contain non-text content blocks", () => {
+    render(
+      <ConversationThread
+        run={{ ...TEST_AGENT_WORKSPACE_RUN, plan: [], toolChoices: [] }}
+        theme={workspaceDarkTheme}
+        messages={[
+          createMessage({
+            id: "non-text-block-message",
+            actor: "assistant",
+            sender: "assistant",
+            senderName: "Revenue assistant",
+            text: "",
+            contentBlocks: [
+              { type: "image", url: "https://example.com/chart.png" },
+              { type: "tool", output: "Do not render tool output" },
+              { type: "status", text: "Do not render status text" },
+              { type: "debug", message: "Do not render debug message" },
+              { type: "trace", content: "Do not render trace content" },
+              { type: "json", value: { nested: "Do not stringify" } },
+            ],
+          }),
+        ]}
+      />,
+    );
+
+    expect(screen.queryByTestId("workspace-message")).not.toBeInTheDocument();
     expect(
-      screen.getByText("Content block output fallback"),
-    ).toBeInTheDocument();
+      screen.queryByText("Do not render tool output"),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByText("Do not render status text"),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByText(/Do not stringify/)).not.toBeInTheDocument();
+    expect(screen.getByText("No messages yet")).toBeInTheDocument();
+  });
+
+  it("does not stringify text-like blocks without an explicit text block type", () => {
+    render(
+      <ConversationThread
+        run={{ ...TEST_AGENT_WORKSPACE_RUN, plan: [], toolChoices: [] }}
+        theme={workspaceDarkTheme}
+        messages={[
+          createMessage({
+            id: "missing-type-content-block-message",
+            text: "",
+            contentBlocks: [
+              { summary: "Do not render summary fallback" },
+              { output: "Do not render output fallback" },
+              { result: { nested: "Do not stringify result" } },
+            ],
+          }),
+        ]}
+      />,
+    );
+
+    expect(screen.queryByTestId("workspace-message")).not.toBeInTheDocument();
+    expect(
+      screen.queryByText("Do not render summary fallback"),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByText("Do not render output fallback"),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByText(/Do not stringify result/),
+    ).not.toBeInTheDocument();
+    expect(screen.getByText("No messages yet")).toBeInTheDocument();
+  });
+
+  it("ignores non-string fields in explicit text content blocks", () => {
+    render(
+      <ConversationThread
+        run={{ ...TEST_AGENT_WORKSPACE_RUN, plan: [], toolChoices: [] }}
+        theme={workspaceDarkTheme}
+        messages={[
+          createMessage({
+            id: "numeric-text-block-message",
+            text: "",
+            contentBlocks: [{ type: "text", text: 42, content: false }],
+          }),
+        ]}
+      />,
+    );
+
+    expect(screen.queryByTestId("workspace-message")).not.toBeInTheDocument();
+    expect(screen.queryByText("42")).not.toBeInTheDocument();
+    expect(screen.queryByText("false")).not.toBeInTheDocument();
+    expect(screen.getByText("No messages yet")).toBeInTheDocument();
   });
 
   it("uses run.plan and run.toolChoices as the empty-message fallback", () => {
     render(
       <ConversationThread
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         theme={workspaceDarkTheme}
         messages={[]}
       />,
     );
 
     expect(
-      screen.getByText("Tool choice — why Snowflake SQL"),
+      screen.getByText("Tool choice — snowflake.run_sql"),
     ).toBeInTheDocument();
     expect(screen.getByText("Selected: snowflake.run_sql")).toBeInTheDocument();
     expect(screen.queryByText("No messages yet")).not.toBeInTheDocument();
@@ -224,7 +563,7 @@ describe("ConversationThread", () => {
   it("renders the empty state when there are no messages and no planning fallback", () => {
     render(
       <ConversationThread
-        run={{ ...MOCK_AGENT_WORKSPACE_RUN, plan: [], toolChoices: [] }}
+        run={{ ...TEST_AGENT_WORKSPACE_RUN, plan: [], toolChoices: [] }}
         theme={workspaceDarkTheme}
         messages={[]}
       />,
@@ -236,7 +575,7 @@ describe("ConversationThread", () => {
   it("renders the loading state while messages are loading", () => {
     render(
       <ConversationThread
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         theme={workspaceDarkTheme}
         messages={[]}
         isLoadingMessages
@@ -256,7 +595,7 @@ describe("ConversationThread", () => {
 
     render(
       <ConversationThread
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         theme={workspaceDarkTheme}
         messages={[]}
         messagesError={new Error("Network unavailable")}
@@ -270,22 +609,22 @@ describe("ConversationThread", () => {
     ).toBeInTheDocument();
     expect(screen.getByText("Network unavailable")).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: /retry/i }));
+    fireEvent.click(screen.getByRole("button", { name: /^retry$/i }));
 
     expect(retry).toHaveBeenCalledTimes(1);
   });
 
-  it("orders message hook data chronologically before rendering", () => {
+  it("does not reorder message hook data before rendering", () => {
     render(
       <ConversationThread
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         theme={workspaceDarkTheme}
         messages={[
           createMessage({
             id: "assistant-message",
             actor: "assistant",
             sender: "assistant",
-            senderName: MOCK_AGENT_WORKSPACE_RUN.agentName,
+            senderName: TEST_AGENT_WORKSPACE_RUN.agentName,
             timestamp: "2026-01-03T12:04:00Z",
             text: "Here is the answer.",
             category: "answer",
@@ -300,11 +639,94 @@ describe("ConversationThread", () => {
     );
 
     const messages = screen.getAllByTestId("workspace-message");
-    expect(messages[0]).toHaveTextContent("Break down Q3 revenue.");
-    expect(messages[1]).toHaveTextContent("Here is the answer.");
+    expect(messages[0]).toHaveTextContent("Here is the answer.");
+    expect(messages[1]).toHaveTextContent("Break down Q3 revenue.");
     expect(
       screen.getByTestId("conversation-centered-column"),
     ).toBeInTheDocument();
+  });
+
+  it("formats ISO timestamps with fractional seconds in local time", () => {
+    const timestamp = "2026-06-08T07:39:15.954663Z";
+
+    render(
+      <ConversationThread
+        run={TEST_AGENT_WORKSPACE_RUN}
+        theme={workspaceDarkTheme}
+        messages={[createMessage({ id: "fractional-timestamp", timestamp })]}
+      />,
+    );
+
+    expect(
+      screen.getByText(getExpectedLocalTimestamp(timestamp)),
+    ).toBeInTheDocument();
+  });
+
+  it("formats ISO timestamps without fractional seconds in local time", () => {
+    const timestamp = "2026-06-08T07:39:15Z";
+
+    render(
+      <ConversationThread
+        run={TEST_AGENT_WORKSPACE_RUN}
+        theme={workspaceDarkTheme}
+        messages={[createMessage({ id: "whole-second-timestamp", timestamp })]}
+      />,
+    );
+
+    expect(
+      screen.getByText(getExpectedLocalTimestamp(timestamp)),
+    ).toBeInTheDocument();
+  });
+
+  it("falls back to invalid timestamp strings", () => {
+    render(
+      <ConversationThread
+        run={TEST_AGENT_WORKSPACE_RUN}
+        theme={workspaceDarkTheme}
+        messages={[
+          createMessage({
+            id: "invalid-timestamp",
+            timestamp: "not a timestamp",
+          }),
+        ]}
+      />,
+    );
+
+    expect(screen.getByText("not a timestamp")).toBeInTheDocument();
+  });
+
+  it("preserves structurally invalid date strings instead of normalizing them", () => {
+    render(
+      <ConversationThread
+        run={TEST_AGENT_WORKSPACE_RUN}
+        theme={workspaceDarkTheme}
+        messages={[
+          createMessage({
+            id: "invalid-calendar-timestamp",
+            timestamp: "2026-02-30T12:00:00Z",
+          }),
+        ]}
+      />,
+    );
+
+    expect(screen.getByText("2026-02-30T12:00:00Z")).toBeInTheDocument();
+  });
+
+  it("does not render raw fractional ISO timestamps", () => {
+    const timestamp = "2026-06-08T07:39:15.954663";
+
+    render(
+      <ConversationThread
+        run={TEST_AGENT_WORKSPACE_RUN}
+        theme={workspaceDarkTheme}
+        messages={[
+          createMessage({ id: "raw-fractional-timestamp", timestamp }),
+        ]}
+      />,
+    );
+
+    expect(screen.queryByText(timestamp)).not.toBeInTheDocument();
+    expect(screen.getByText("2026-06-08 07:39:15")).toBeInTheDocument();
   });
 });
 
@@ -338,7 +760,7 @@ describe("ToolChoiceCard", () => {
   it("renders non-compact horizontal grid layout with selected summary and scores", () => {
     render(
       <ToolChoiceCard
-        toolChoices={MOCK_AGENT_WORKSPACE_RUN.toolChoices}
+        toolChoices={TEST_AGENT_WORKSPACE_RUN.toolChoices}
         theme={workspaceDarkTheme}
         compact={false}
       />,
@@ -352,7 +774,7 @@ describe("ToolChoiceCard", () => {
   it("renders compact vertical layout", () => {
     render(
       <ToolChoiceCard
-        toolChoices={MOCK_AGENT_WORKSPACE_RUN.toolChoices}
+        toolChoices={TEST_AGENT_WORKSPACE_RUN.toolChoices}
         theme={workspaceDarkTheme}
         compact
       />,
@@ -390,7 +812,7 @@ describe("WorkspacePromptInput", () => {
 
     render(
       <WorkspacePromptInput
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         theme={workspaceDarkTheme}
         onSubmitPrompt={onSubmitPrompt}
       />,
@@ -415,7 +837,7 @@ describe("WorkspacePromptInput", () => {
     const onSubmitPrompt = jest.fn();
     const { rerender } = render(
       <WorkspacePromptInput
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         theme={workspaceDarkTheme}
         isLoading
         onSubmitPrompt={onSubmitPrompt}
@@ -432,7 +854,7 @@ describe("WorkspacePromptInput", () => {
 
     rerender(
       <WorkspacePromptInput
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         theme={workspaceDarkTheme}
         isSubmittingPrompt
         onSubmitPrompt={onSubmitPrompt}
@@ -450,7 +872,7 @@ describe("WorkspacePromptInput", () => {
 
     rerender(
       <WorkspacePromptInput
-        run={{ ...MOCK_AGENT_WORKSPACE_RUN, id: "" }}
+        run={{ ...TEST_AGENT_WORKSPACE_RUN, id: "" }}
         runId="temporary-local-run-id"
         theme={workspaceDarkTheme}
         onSubmitPrompt={onSubmitPrompt}
@@ -476,7 +898,7 @@ describe("WorkspacePromptInput", () => {
     const { rerender } = render(
       <WorkspacePromptInput
         isPromptCancellable
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         theme={workspaceDarkTheme}
         onStopPrompt={onStopPrompt}
         onSubmitPrompt={onSubmitPrompt}
@@ -496,7 +918,7 @@ describe("WorkspacePromptInput", () => {
     rerender(
       <WorkspacePromptInput
         isStopLoading
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         theme={workspaceDarkTheme}
         onStopPrompt={onStopPrompt}
         onSubmitPrompt={onSubmitPrompt}
@@ -516,7 +938,7 @@ describe("WorkspacePromptInput", () => {
     const { rerender } = render(
       <WorkspacePromptInput
         isPromptCancellable
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         theme={workspaceDarkTheme}
         onStopPrompt={sharedStopPrompt}
         onSubmitPrompt={onSubmitPrompt}
@@ -528,7 +950,7 @@ describe("WorkspacePromptInput", () => {
     rerender(
       <WorkspacePromptInput
         isPromptCancellable
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         theme={workspaceDarkTheme}
         onStopPrompt={sharedStopPrompt}
         onSubmitPrompt={onSubmitPrompt}
@@ -548,7 +970,7 @@ describe("WorkspacePromptInput", () => {
     render(
       <WorkspacePromptInput
         isPromptCancellable
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         theme={workspaceDarkTheme}
         onStopPrompt={onStopPrompt}
         onSubmitPrompt={onSubmitPrompt}
@@ -559,7 +981,7 @@ describe("WorkspacePromptInput", () => {
       "Continue run prompt",
     ) as HTMLTextAreaElement;
     const fileInput = screen.getByTestId(
-      "workspace-prompt-file-input",
+      "workspace-attachment-input",
     ) as HTMLInputElement;
     const attachedFile = new File(["q3"], "stop-preserved.csv", {
       type: "text/csv",
@@ -594,7 +1016,7 @@ describe("WorkspacePromptInput", () => {
 
     render(
       <WorkspacePromptInput
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         theme={workspaceDarkTheme}
         onSubmitPrompt={onSubmitPrompt}
       />,
@@ -607,7 +1029,7 @@ describe("WorkspacePromptInput", () => {
     fireEvent.change(textarea, { target: { value: "Send with upload" } });
     expect(sendButton).not.toBeDisabled();
 
-    fireEvent.change(screen.getByTestId("workspace-prompt-file-input"), {
+    fireEvent.change(screen.getByTestId("workspace-attachment-input"), {
       target: { files: [attachedFile] },
     });
 
@@ -630,7 +1052,7 @@ describe("WorkspacePromptInput", () => {
 
     render(
       <WorkspacePromptInput
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         theme={workspaceDarkTheme}
         onSubmitPrompt={onSubmitPrompt}
         onAttach={onAttach}
@@ -655,7 +1077,7 @@ describe("WorkspacePromptInput", () => {
     expect(onSubmitPrompt).toHaveBeenCalledTimes(2);
 
     fireEvent.click(screen.getByRole("button", { name: /attach/i }));
-    fireEvent.click(screen.getByRole("button", { name: /finance_curated/i }));
+    fireEvent.click(getEvidenceScopeTrigger());
     fireEvent.click(screen.getByRole("button", { name: /finance_sql_agent/i }));
     fireEvent.click(screen.getByRole("button", { name: /send/i }));
 
@@ -673,14 +1095,14 @@ describe("WorkspacePromptInput", () => {
     render(
       <WorkspacePromptInput
         purpose="evidence"
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         theme={workspaceDarkTheme}
         onAttach={onAttach}
       />,
     );
 
     const fileInput = screen.getByTestId(
-      "workspace-prompt-file-input",
+      "workspace-attachment-input",
     ) as HTMLInputElement;
     const fileInputClick = jest.spyOn(fileInput, "click");
     const attachedFile = new File(["q3"], "q3.csv", { type: "text/csv" });
@@ -690,9 +1112,14 @@ describe("WorkspacePromptInput", () => {
 
     expect(onAttach).toHaveBeenCalledTimes(1);
     expect(fileInputClick).toHaveBeenCalledTimes(1);
+    expect(fileInput).toHaveAttribute("type", "file");
+    expect(screen.getByTestId("workspace-attachment-label")).toHaveAttribute(
+      "for",
+      fileInput.id,
+    );
     expect(mockUploadWorkspaceRunAttachment).toHaveBeenCalledWith(
       {
-        runId: MOCK_AGENT_WORKSPACE_RUN.id,
+        runId: TEST_AGENT_WORKSPACE_RUN.id,
         file: attachedFile,
         purpose: "evidence",
       },
@@ -706,7 +1133,12 @@ describe("WorkspacePromptInput", () => {
       data: {
         items: [
           { scope: "finance_curated", tenantId: "tenant-1", runCount: 2 },
-          { scope: "legal_review", tenantId: "tenant-1", runCount: 1 },
+          {
+            id: WORKSPACE_UUID_SCOPE_ID,
+            scope: "legal_review",
+            tenantId: "tenant-1",
+            runCount: 1,
+          },
         ],
       },
       isLoading: false,
@@ -716,7 +1148,7 @@ describe("WorkspacePromptInput", () => {
       <WorkspacePromptInput
         flowId="flow-1"
         tenantId="tenant-1"
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         theme={workspaceDarkTheme}
         onSubmitPrompt={onSubmitPrompt}
       />,
@@ -727,7 +1159,7 @@ describe("WorkspacePromptInput", () => {
       tenantId: "tenant-1",
     });
 
-    fireEvent.click(screen.getByRole("button", { name: /finance_curated/i }));
+    fireEvent.click(getEvidenceScopeTrigger());
     expect(
       screen.getByTestId("workspace-evidence-scope-popover"),
     ).toBeInTheDocument();
@@ -746,10 +1178,8 @@ describe("WorkspacePromptInput", () => {
     expect(onSubmitPrompt).toHaveBeenCalledWith(
       expect.objectContaining({
         text: "Use legal docs",
+        evidenceScopeId: WORKSPACE_UUID_SCOPE_ID,
       }),
-    );
-    expect(onSubmitPrompt.mock.calls[0][0]).not.toHaveProperty(
-      "evidenceScopeId",
     );
   });
 
@@ -759,7 +1189,12 @@ describe("WorkspacePromptInput", () => {
       data: {
         items: [
           { scope: "finance_curated", tenantId: "tenant-1", runCount: 2 },
-          { scope: WORKSPACE_UUID_SCOPE_ID, tenantId: "tenant-1", runCount: 1 },
+          {
+            id: WORKSPACE_UUID_SCOPE_ID,
+            scope: WORKSPACE_UUID_SCOPE_ID,
+            tenantId: "tenant-1",
+            runCount: 1,
+          },
         ],
       },
       isLoading: false,
@@ -769,13 +1204,13 @@ describe("WorkspacePromptInput", () => {
       <WorkspacePromptInput
         flowId="flow-1"
         tenantId="tenant-1"
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         theme={workspaceDarkTheme}
         onSubmitPrompt={onSubmitPrompt}
       />,
     );
 
-    fireEvent.click(screen.getByRole("button", { name: /finance_curated/i }));
+    fireEvent.click(getEvidenceScopeTrigger());
     fireEvent.click(
       screen.getByRole("option", { name: new RegExp(WORKSPACE_UUID_SCOPE_ID) }),
     );
@@ -798,7 +1233,12 @@ describe("WorkspacePromptInput", () => {
       data: {
         items: [
           { scope: "finance_curated", tenantId: "tenant-1", runCount: 2 },
-          { scope: WORKSPACE_UUID_SCOPE_ID, tenantId: "tenant-1", runCount: 1 },
+          {
+            id: WORKSPACE_UUID_SCOPE_ID,
+            scope: WORKSPACE_UUID_SCOPE_ID,
+            tenantId: "tenant-1",
+            runCount: 1,
+          },
         ],
       },
       isLoading: false,
@@ -807,12 +1247,12 @@ describe("WorkspacePromptInput", () => {
     render(
       <WorkspacePromptInput
         purpose="evidence"
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         theme={workspaceDarkTheme}
       />,
     );
 
-    fireEvent.click(screen.getByRole("button", { name: /finance_curated/i }));
+    fireEvent.click(getEvidenceScopeTrigger());
     fireEvent.click(
       screen.getByRole("option", { name: new RegExp(WORKSPACE_UUID_SCOPE_ID) }),
     );
@@ -820,13 +1260,13 @@ describe("WorkspacePromptInput", () => {
     const attachedFile = new File(["uuid"], "uuid-scope.csv", {
       type: "text/csv",
     });
-    fireEvent.change(screen.getByTestId("workspace-prompt-file-input"), {
+    fireEvent.change(screen.getByTestId("workspace-attachment-input"), {
       target: { files: [attachedFile] },
     });
 
     expect(mockUploadWorkspaceRunAttachment).toHaveBeenCalledWith(
       {
-        runId: MOCK_AGENT_WORKSPACE_RUN.id,
+        runId: TEST_AGENT_WORKSPACE_RUN.id,
         file: attachedFile,
         purpose: "evidence",
         evidenceScopeId: WORKSPACE_UUID_SCOPE_ID,
@@ -847,7 +1287,7 @@ describe("WorkspacePromptInput", () => {
           "  legal_agent  ",
           "",
         ]}
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         theme={workspaceDarkTheme}
         onSubmitPrompt={onSubmitPrompt}
       />,
@@ -890,7 +1330,7 @@ describe("WorkspacePromptInput", () => {
 
     render(
       <WorkspacePromptInput
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         theme={workspaceDarkTheme}
         onSelectAgent={onSelectAgent}
       />,
@@ -910,7 +1350,12 @@ describe("WorkspacePromptInput", () => {
       data: {
         items: [
           { scope: "finance_curated", tenantId: "tenant-1", runCount: 2 },
-          { scope: "legal_review", tenantId: "tenant-1", runCount: 1 },
+          {
+            id: WORKSPACE_UUID_SCOPE_ID,
+            scope: "legal_review",
+            tenantId: "tenant-1",
+            runCount: 1,
+          },
         ],
       },
       isLoading: false,
@@ -919,7 +1364,7 @@ describe("WorkspacePromptInput", () => {
     render(
       <WorkspacePromptInput
         availableAgents={["finance_sql_agent", "ops_agent"]}
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         theme={workspaceDarkTheme}
         onSubmitPrompt={onSubmitPrompt}
       />,
@@ -929,7 +1374,7 @@ describe("WorkspacePromptInput", () => {
       "Continue run prompt",
     ) as HTMLTextAreaElement;
     const fileInput = screen.getByTestId(
-      "workspace-prompt-file-input",
+      "workspace-attachment-input",
     ) as HTMLInputElement;
     const attachedFile = new File(["q3"], "q3.csv", { type: "text/csv" });
 
@@ -937,7 +1382,7 @@ describe("WorkspacePromptInput", () => {
     fireEvent.change(fileInput, { target: { files: [attachedFile] } });
     expect(await screen.findByText(/q3.csv/)).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: /finance_curated/i }));
+    fireEvent.click(getEvidenceScopeTrigger());
     fireEvent.click(screen.getByRole("option", { name: /legal_review/i }));
     fireEvent.click(screen.getByRole("button", { name: /finance_sql_agent/i }));
     fireEvent.click(screen.getByRole("option", { name: "ops_agent" }));
@@ -948,6 +1393,7 @@ describe("WorkspacePromptInput", () => {
       expect(onSubmitPrompt).toHaveBeenCalledWith({
         text: "Check Q3 deltas",
         files: ["uploaded-q3.csv"],
+        evidenceScopeId: WORKSPACE_UUID_SCOPE_ID,
         agentName: "ops_agent",
       });
     });
@@ -958,7 +1404,7 @@ describe("WorkspacePromptInput", () => {
 
     render(
       <WorkspacePromptInput
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         theme={workspaceDarkTheme}
         onSubmitPrompt={onSubmitPrompt}
       />,
@@ -968,7 +1414,7 @@ describe("WorkspacePromptInput", () => {
       "Continue run prompt",
     ) as HTMLTextAreaElement;
     const fileInput = screen.getByTestId(
-      "workspace-prompt-file-input",
+      "workspace-attachment-input",
     ) as HTMLInputElement;
     const attachedFile = new File(["q3"], "q3.csv", { type: "text/csv" });
 
@@ -996,14 +1442,14 @@ describe("WorkspacePromptInput", () => {
       <WorkspacePromptInput
         evidenceScopeLabel="scope-1"
         purpose="evidence"
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         theme={workspaceDarkTheme}
         onSubmitPrompt={onSubmitPrompt}
       />,
     );
 
     const fileInput = screen.getByTestId(
-      "workspace-prompt-file-input",
+      "workspace-attachment-input",
     ) as HTMLInputElement;
     const attachedFile = new File(["pdf"], "receipt.pdf", {
       type: "application/pdf",
@@ -1013,7 +1459,7 @@ describe("WorkspacePromptInput", () => {
 
     expect(mockUploadWorkspaceRunAttachment).toHaveBeenCalledWith(
       {
-        runId: MOCK_AGENT_WORKSPACE_RUN.id,
+        runId: TEST_AGENT_WORKSPACE_RUN.id,
         file: attachedFile,
         purpose: "evidence",
       },
@@ -1047,13 +1493,14 @@ describe("WorkspacePromptInput", () => {
 
     const attachButton = screen.getByRole("button", { name: /attach/i });
     const fileInput = screen.getByTestId(
-      "workspace-prompt-file-input",
+      "workspace-attachment-input",
     ) as HTMLInputElement;
     const attachedFile = new File(["q3"], "missing-run.csv", {
       type: "text/csv",
     });
 
-    expect(attachButton).toBeDisabled();
+    expect(attachButton).toHaveAttribute("aria-disabled", "true");
+    expect(fileInput).toBeDisabled();
     expect(attachButton).toHaveAttribute(
       "title",
       "Attachments are enabled after this session has a persisted workspace run.",
@@ -1082,13 +1529,14 @@ describe("WorkspacePromptInput", () => {
 
     const attachButton = screen.getByRole("button", { name: /attach/i });
     const fileInput = screen.getByTestId(
-      "workspace-prompt-file-input",
+      "workspace-attachment-input",
     ) as HTMLInputElement;
     const attachedFile = new File(["q3"], "explicit-run.csv", {
       type: "text/csv",
     });
 
-    expect(attachButton).not.toBeDisabled();
+    expect(attachButton).toHaveAttribute("aria-disabled", "false");
+    expect(fileInput).not.toBeDisabled();
 
     fireEvent.change(fileInput, { target: { files: [attachedFile] } });
 
@@ -1102,6 +1550,82 @@ describe("WorkspacePromptInput", () => {
     expect(screen.getByText(/explicit-run.csv/)).toBeInTheDocument();
   });
 
+  it("renders safe attachment filenames and never renders absolute server paths", () => {
+    mockUploadWorkspaceRunAttachment.mockImplementation((_payload, options) => {
+      options?.onSuccess?.({
+        id: "attachment-safe",
+        filename: "/var/langflow/uploads/../safe-report.txt",
+        mimeType: "text/plain",
+        sizeBytes: 4,
+        createdAt: "2026-01-03T12:00:00Z",
+        uri: "/var/langflow/uploads/safe-report.txt",
+      });
+      options?.onSettled?.();
+    });
+
+    render(
+      <WorkspacePromptInput
+        run={TEST_AGENT_WORKSPACE_RUN}
+        theme={workspaceDarkTheme}
+      />,
+    );
+
+    fireEvent.change(screen.getByTestId("workspace-attachment-input"), {
+      target: {
+        files: [
+          new File(["safe"], "../safe-report.txt", { type: "text/plain" }),
+        ],
+      },
+    });
+
+    expect(screen.getByText(/safe-report.txt/)).toBeInTheDocument();
+    expect(screen.queryByText(/var\/langflow/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/\.\./)).not.toBeInTheDocument();
+  });
+
+  it("shows a retryable upload error without duplicating the chip", () => {
+    mockUploadWorkspaceRunAttachment.mockImplementationOnce(
+      (_payload, options) => {
+        options?.onError?.(new Error("Upload failed on backend /tmp/private"));
+        options?.onSettled?.();
+      },
+    );
+
+    render(
+      <WorkspacePromptInput
+        run={TEST_AGENT_WORKSPACE_RUN}
+        theme={workspaceDarkTheme}
+      />,
+    );
+
+    const failedFile = new File(["retry"], "retry.txt", { type: "text/plain" });
+    fireEvent.change(screen.getByTestId("workspace-attachment-input"), {
+      target: { files: [failedFile] },
+    });
+
+    expect(screen.getByRole("alert")).toHaveTextContent("Upload failed");
+    expect(screen.getAllByTestId("workspace-attachment-chip")).toHaveLength(1);
+
+    mockUploadWorkspaceRunAttachment.mockImplementationOnce(
+      (_payload, options) => {
+        options?.onSuccess?.({
+          id: "attachment-retry",
+          filename: "retry.txt",
+          mimeType: "text/plain",
+          sizeBytes: 5,
+          createdAt: "2026-01-03T12:00:00Z",
+        });
+        options?.onSettled?.();
+      },
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /^retry$/i }));
+
+    expect(mockUploadWorkspaceRunAttachment).toHaveBeenCalledTimes(2);
+    expect(screen.getAllByTestId("workspace-attachment-chip")).toHaveLength(1);
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
   it("preserves prompt and pending files when submit returns false or throws", async () => {
     const onSubmitPrompt = jest
       .fn()
@@ -1110,7 +1634,7 @@ describe("WorkspacePromptInput", () => {
 
     render(
       <WorkspacePromptInput
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         theme={workspaceDarkTheme}
         onSubmitPrompt={onSubmitPrompt}
       />,
@@ -1120,7 +1644,7 @@ describe("WorkspacePromptInput", () => {
       "Continue run prompt",
     ) as HTMLTextAreaElement;
     const fileInput = screen.getByTestId(
-      "workspace-prompt-file-input",
+      "workspace-attachment-input",
     ) as HTMLInputElement;
     const attachedFile = new File(["q3"], "retry.csv", {
       type: "text/csv",

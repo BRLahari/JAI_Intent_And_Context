@@ -474,8 +474,11 @@ class WorkspaceRunEvidenceResponse(WorkspaceEvidenceResponse):
 
 class WorkspaceEvidenceScopeRead(WorkspaceReadSchema):
     scope: str
+    id: uuid.UUID | None = None
     tenant_id: str | None = None
     run_count: int = 0
+    disabled: bool = False
+    disabled_reason: str | None = None
 
 
 class WorkspaceEvidenceScopeListResponse(WorkspaceReadSchema):
@@ -605,11 +608,18 @@ class WorkspaceRunBranchCreate(WorkspaceWriteSchema):
     initial_message: str | None = Field(default=None, max_length=10_000)
 
 
+class WorkspaceRunSafeMetadata(WorkspaceWriteSchema):
+    """Safe display metadata clients may update on a workspace run."""
+
+    scope_locked: bool | None = None
+    pinned: bool | None = None
+
+
 class WorkspaceRunUpdate(WorkspaceWriteSchema):
     title: str | None = Field(default=None, min_length=1, max_length=255)
     scope_locked: bool | None = None
     pinned: bool | None = None
-    metadata: dict[str, Any] | None = None
+    metadata: WorkspaceRunSafeMetadata | None = None
 
 
 class WorkspaceRunCancelRequest(WorkspaceWriteSchema):

@@ -28,6 +28,8 @@ interface InputWrapperProps {
   setShowAudioInput: (value: boolean) => void;
   currentFlowId: string;
   playgroundPage: boolean;
+  uploadEnabled: boolean;
+  uploadDisabledReason?: string;
 }
 
 const InputWrapper: React.FC<InputWrapperProps> = ({
@@ -45,6 +47,8 @@ const InputWrapper: React.FC<InputWrapperProps> = ({
   handleButtonClick,
   setShowAudioInput,
   playgroundPage,
+  uploadEnabled,
+  uploadDisabledReason,
 }) => {
   const { t } = useTranslation();
   const classNameFilePreview = `flex w-full items-center gap-2 py-2 overflow-auto`;
@@ -136,6 +140,8 @@ const InputWrapper: React.FC<InputWrapperProps> = ({
                 fileInputRef={fileInputRef}
                 handleFileChange={handleFileChange}
                 handleButtonClick={handleButtonClick}
+                disabled={isBuilding || !uploadEnabled}
+                disabledReason={isBuilding ? undefined : uploadDisabledReason}
               />
             )}
           </div>

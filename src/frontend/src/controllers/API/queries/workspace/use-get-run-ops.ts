@@ -1,5 +1,4 @@
 import type { UseQueryResult } from "@tanstack/react-query";
-import type { WorkspaceTab } from "@/pages/AgentWorkspacePage/types";
 import type { useQueryFunctionType } from "@/types/api";
 import { api } from "../../api";
 import { getURL } from "../../helpers/constants";
@@ -9,10 +8,22 @@ export interface WorkspaceOpsMetricRead {
   id: string;
   runId?: string;
   name: string;
-  value: number;
+  value: number | string;
   unit: string | null;
   status: string | null;
   recordedAt: string;
+}
+
+export interface WorkspaceRunOpsSummary {
+  retry_count?: number;
+  retryCount?: number;
+  spike_count?: number;
+  spikeCount?: number;
+  event_count?: number;
+  eventCount?: number;
+  budget_used_label?: string;
+  budgetUsedLabel?: string;
+  [key: string]: unknown;
 }
 
 export interface WorkspaceOpsEvalMetric {
@@ -43,6 +54,7 @@ export interface WorkspaceRegressionWatch {
 }
 
 export interface WorkspaceRunOpsResponse {
+  summary?: WorkspaceRunOpsSummary | null;
   items: WorkspaceOpsMetricRead[];
   opsEvalMetrics: WorkspaceOpsEvalMetric[];
   opsSignals: WorkspaceOpsSignal[];
@@ -53,7 +65,6 @@ export interface WorkspaceRunOpsResponse {
 
 interface WorkspaceRunOpsParams {
   runId?: string;
-  activeTab?: WorkspaceTab;
 }
 
 export const useGetWorkspaceRunOps: useQueryFunctionType<
@@ -75,10 +86,7 @@ export const useGetWorkspaceRunOps: useQueryFunctionType<
     {
       refetchOnWindowFocus: false,
       ...options,
-      enabled:
-        !!params.runId &&
-        params.activeTab === "ops" &&
-        (options?.enabled ?? true),
+      enabled: !!params.runId && (options?.enabled ?? true),
     },
   );
 

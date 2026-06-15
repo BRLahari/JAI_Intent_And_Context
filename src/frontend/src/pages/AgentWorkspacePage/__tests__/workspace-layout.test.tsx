@@ -1,20 +1,123 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 
 import type { WorkspaceRunMessageRead } from "@/controllers/API/queries/workspace/use-get-run-messages";
-import { MOCK_AGENT_WORKSPACE_RUN } from "../__fixtures__/agentWorkspaceRunFixtures";
+import { TEST_AGENT_WORKSPACE_RUN } from "../__fixtures__/agentWorkspaceRunFixtures";
 import { RunHeader } from "../components/RunHeader";
 import { RunInspectorPanel } from "../components/RunInspectorPanel";
 import { RunMainPanel } from "../components/RunMainPanel";
 import { WorkspaceTopBar } from "../components/WorkspaceTopBar";
-import { WORKSPACE_TAB_LABELS } from "../constants";
 import {
   applyWorkspaceRunEventReduction,
   reduceWorkspaceRunEvent,
 } from "../hooks/workspaceRunEventsReducer";
 import { workspaceDarkTheme } from "../theme";
-import type { AgentWorkspaceRun, WorkspaceTab } from "../types";
+import type {
+  AgentWorkspaceRun,
+  InspectorSectionMap,
+  TraceTab,
+  WorkspaceTab,
+} from "../types";
+
+function buildInspectorSections(): InspectorSectionMap {
+  return {
+    overview: {
+      data: TEST_AGENT_WORKSPACE_RUN,
+      isLoading: false,
+    },
+    guardrails: {
+      data: {
+        summary: TEST_AGENT_WORKSPACE_RUN.guardrails,
+        checks: TEST_AGENT_WORKSPACE_RUN.guardrailChecks,
+        events: TEST_AGENT_WORKSPACE_RUN.guardrailEvents,
+      },
+      isLoading: false,
+    },
+    evidence: {
+      data: {
+        summaryCards: [
+          {
+            id: "sources",
+            label: "Sources",
+            value: String(TEST_AGENT_WORKSPACE_RUN.evidenceSources.length),
+          },
+        ],
+        sourceRows: TEST_AGENT_WORKSPACE_RUN.evidenceSources.map((source) => ({
+          id: source.id,
+          name: source.name,
+          typeLabel: source.type,
+          freshnessLabel: source.freshness,
+          confidenceLabel: `${Math.round(source.confidence * 100)}%`,
+          detail: `${source.type} · fresh ${source.freshness} · conf ${Math.round(source.confidence * 100)}%`,
+          confidence: source.confidence,
+          freshnessScore: source.freshnessScore,
+          metadata: source.metadata,
+        })),
+        confidenceLabel: "95%",
+        freshnessLabel: TEST_AGENT_WORKSPACE_RUN.evidence.freshness,
+        freshnessItems: TEST_AGENT_WORKSPACE_RUN.evidenceSources.map(
+          (source) => ({
+            id: `${source.id}-freshness`,
+            label: source.name,
+            valueLabel: source.freshness,
+            freshnessScore: source.freshnessScore,
+          }),
+        ),
+      },
+      isLoading: false,
+    },
+    trace: {
+      data: {
+        trace: TEST_AGENT_WORKSPACE_RUN.trace,
+        traceEvents: TEST_AGENT_WORKSPACE_RUN.traceEvents,
+        retryGroups: TEST_AGENT_WORKSPACE_RUN.trace.retryGroups,
+        latencySamples: TEST_AGENT_WORKSPACE_RUN.latencySamples,
+        metrics: TEST_AGENT_WORKSPACE_RUN.metrics,
+      },
+      isLoading: false,
+    },
+    memory: {
+      data: {
+        items: TEST_AGENT_WORKSPACE_RUN.memoryLedger.map((row) => ({
+          ...row,
+          displayKey: row.key,
+          displayValue: row.value || "—",
+          displayText: row.value ? `${row.key} = ${row.value}` : row.key,
+          canRollback: row.rollbackAllowed === true,
+        })),
+        safetySummary: [],
+      },
+      isLoading: false,
+    },
+    ops: {
+      data: {
+        evalMetrics: TEST_AGENT_WORKSPACE_RUN.opsEvalMetrics,
+        latencySamples: TEST_AGENT_WORKSPACE_RUN.latencySamples,
+        signals: [],
+        regressionWatch: {
+          openCount: 0,
+          label: "open regressions",
+          trendPoints: [],
+        },
+        summary: {
+          retryCount: TEST_AGENT_WORKSPACE_RUN.metrics.retryCount,
+          spikeCount: TEST_AGENT_WORKSPACE_RUN.metrics.spikeCount,
+          eventCount: TEST_AGENT_WORKSPACE_RUN.metrics.eventCount,
+          budgetUsedLabel: TEST_AGENT_WORKSPACE_RUN.metrics.budgetUsedLabel,
+        },
+        computedAt: null,
+      },
+      isLoading: false,
+    },
+  };
+}
 
 const mockUploadWorkspaceRunAttachment = jest.fn();
 const mockUseGetWorkspaceEvidenceScopes = jest.fn();
@@ -36,16 +139,14 @@ jest.mock(
   }),
 );
 
-const MAIN_PANEL_CONTENT_BY_TAB: Record<
-  Exclude<WorkspaceTab, "overview">,
-  RegExp
-> = {
-  guardrails: /prompt security center/i,
-  evidence: /provenance summary/i,
-  trace: /trace · stage timeline/i,
-  memory: /memory ledger/i,
-  ops: /eval health/i,
-};
+const WORKSPACE_TAB_NAMES = [
+  "Overview",
+  "Guardrails",
+  "Evidence",
+  "Trace",
+  "Memory",
+  "Ops",
+] as const;
 
 const INSPECTOR_CONTENT_BY_TAB: Record<WorkspaceTab, RegExp> = {
   overview: /current run/i,
@@ -82,7 +183,7 @@ const RUN_MESSAGES: WorkspaceRunMessageRead[] = [
     timestamp: "2026-01-03T12:04:00Z",
     actor: "assistant",
     sender: "assistant",
-    senderName: MOCK_AGENT_WORKSPACE_RUN.agentName,
+    senderName: TEST_AGENT_WORKSPACE_RUN.agentName,
     text: "Q3 revenue increased 8.4% overall versus Q2, led by Enterprise and Mid-Market growth.",
     files: [],
     error: false,
@@ -99,7 +200,7 @@ function StreamingRunMainPanelHarness() {
     Record<string, AgentWorkspaceRun>
   >({
     [runId]: {
-      ...MOCK_AGENT_WORKSPACE_RUN,
+      ...TEST_AGENT_WORKSPACE_RUN,
       id: runId,
       traceEvents: [],
     },
@@ -150,23 +251,33 @@ function StreamingRunMainPanelHarness() {
 
 function SynchronizedWorkspaceHarness() {
   const [activeTab, setActiveTab] = useState<WorkspaceTab>("overview");
+  const [traceConsoleTab, setTraceConsoleTab] = useState<TraceTab>("timeline");
+  const [traceCollapsed, setTraceCollapsed] = useState(false);
+  const [traceHeight, setTraceHeight] = useState(260);
 
   return (
     <div>
       <section aria-label="Main panel">
         <RunMainPanel
-          activeTab={activeTab}
-          onTabChange={setActiveTab}
-          run={MOCK_AGENT_WORKSPACE_RUN}
+          run={TEST_AGENT_WORKSPACE_RUN}
           theme={workspaceDarkTheme}
           messages={RUN_MESSAGES}
+          traceConsoleTab={traceConsoleTab}
+          onTraceConsoleTabChange={setTraceConsoleTab}
+          traceCollapsed={traceCollapsed}
+          onTraceCollapsedChange={setTraceCollapsed}
+          traceHeight={traceHeight}
+          onTraceHeightChange={setTraceHeight}
         />
       </section>
       <section aria-label="Inspector panel">
         <RunInspectorPanel
           activeTab={activeTab}
           onTabChange={setActiveTab}
-          run={MOCK_AGENT_WORKSPACE_RUN}
+          run={TEST_AGENT_WORKSPACE_RUN}
+          sessionState="persisted-run"
+          sections={buildInspectorSections()}
+          tabDots={{}}
           theme={workspaceDarkTheme}
         />
       </section>
@@ -187,7 +298,7 @@ describe("Agent workspace header and tabs", () => {
   it("WorkspaceTopBar renders run context, stage chips, and new action labels without legacy props", () => {
     render(
       <WorkspaceTopBar
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         theme={workspaceDarkTheme}
         onRun={jest.fn()}
         onStop={jest.fn()}
@@ -227,10 +338,10 @@ describe("Agent workspace header and tabs", () => {
 
   it("RunHeader is compact and keeps key controls", () => {
     render(
-      <RunHeader run={MOCK_AGENT_WORKSPACE_RUN} theme={workspaceDarkTheme} />,
+      <RunHeader run={TEST_AGENT_WORKSPACE_RUN} theme={workspaceDarkTheme} />,
     );
     expect(
-      screen.getByRole("heading", { name: MOCK_AGENT_WORKSPACE_RUN.title }),
+      screen.getByRole("heading", { name: TEST_AGENT_WORKSPACE_RUN.title }),
     ).toBeInTheDocument();
     expect(
       screen.getByRole("button", { name: "Branch workspace run" }),
@@ -246,7 +357,7 @@ describe("Agent workspace header and tabs", () => {
   it("RunHeader disables all run actions while another action is pending", () => {
     render(
       <RunHeader
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         theme={workspaceDarkTheme}
         isExportingRun
       />,
@@ -267,7 +378,7 @@ describe("Agent workspace header and tabs", () => {
     render(
       <RunMainPanel
         actionsDisabled
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         theme={workspaceDarkTheme}
         messages={RUN_MESSAGES}
       />,
@@ -284,18 +395,19 @@ describe("Agent workspace header and tabs", () => {
     ).toBeDisabled();
   });
 
-  it("RunMainPanel renders workspace tabs and overview content from dedicated props", () => {
+  it("RunMainPanel renders persisted run conversation without center workspace tabs", () => {
     render(
       <RunMainPanel
-        activeTab="overview"
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         theme={workspaceDarkTheme}
         messages={RUN_MESSAGES}
       />,
     );
 
-    for (const tabLabel of Object.values(WORKSPACE_TAB_LABELS)) {
-      expect(screen.getByRole("tab", { name: tabLabel })).toBeInTheDocument();
+    for (const tabLabel of WORKSPACE_TAB_NAMES) {
+      expect(
+        screen.queryByRole("tab", { name: tabLabel }),
+      ).not.toBeInTheDocument();
     }
 
     expect(screen.getByText(CONVERSATION_USER_PROMPT)).toBeInTheDocument();
@@ -311,7 +423,7 @@ describe("Agent workspace header and tabs", () => {
       <RunMainPanel
         agentName="Revenue agent"
         onSubmitPrompt={onSubmitPrompt}
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         theme={workspaceDarkTheme}
         messages={RUN_MESSAGES}
       />,
@@ -332,59 +444,41 @@ describe("Agent workspace header and tabs", () => {
     );
   });
 
-  it.each([
-    ["guardrails", MAIN_PANEL_CONTENT_BY_TAB.guardrails],
-    ["evidence", MAIN_PANEL_CONTENT_BY_TAB.evidence],
-    ["trace", MAIN_PANEL_CONTENT_BY_TAB.trace],
-    ["memory", MAIN_PANEL_CONTENT_BY_TAB.memory],
-    ["ops", MAIN_PANEL_CONTENT_BY_TAB.ops],
-  ] satisfies [Exclude<WorkspaceTab, "overview">, RegExp][])(
-    "RunMainPanel renders %s panel content instead of the overview conversation",
-    (activeTab, panelContent) => {
+  it.each(["guardrails", "evidence", "trace", "memory", "ops"] as const)(
+    "RunMainPanel keeps conversation content rendered when activeTab is %s",
+    (activeTab) => {
       render(
         <RunMainPanel
-          activeTab={activeTab}
-          run={MOCK_AGENT_WORKSPACE_RUN}
+          run={TEST_AGENT_WORKSPACE_RUN}
           theme={workspaceDarkTheme}
           messages={RUN_MESSAGES}
         />,
       );
 
-      expect(screen.getByText(panelContent)).toBeInTheDocument();
+      expect(screen.getByText(CONVERSATION_USER_PROMPT)).toBeInTheDocument();
+      expect(screen.getByText(CONVERSATION_RESULT_SUMMARY)).toBeInTheDocument();
       expect(
-        screen.queryByText(CONVERSATION_USER_PROMPT),
-      ).not.toBeInTheDocument();
-      expect(
-        screen.queryByText(CONVERSATION_RESULT_SUMMARY),
+        screen.queryByTestId(`main-${activeTab}-panel`),
       ).not.toBeInTheDocument();
     },
   );
 
-  it("renders main trace tab and bottom trace console as separate UI surfaces", () => {
+  it("renders conversation thread and bottom trace console as separate UI surfaces", () => {
     render(
       <RunMainPanel
-        activeTab="trace"
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        run={TEST_AGENT_WORKSPACE_RUN}
         theme={workspaceDarkTheme}
         messages={RUN_MESSAGES}
-        traceData={{
-          summary: "Main trace panel summary",
-          lanes: [{ id: "main-trace-lane", label: "Main trace lane" }],
-          rawEventCount: 1,
-        }}
       />,
     );
 
-    const mainTracePanel = screen.getByTestId("main-trace-panel");
+    const runDetail = screen.getByTestId("workspace-run-detail");
     const traceConsoleBar = screen.getByTestId("trace-console-bar");
 
-    expect(mainTracePanel).toBeInTheDocument();
+    expect(screen.queryByTestId("main-trace-panel")).not.toBeInTheDocument();
     expect(traceConsoleBar).toBeInTheDocument();
-    expect(traceConsoleBar).not.toContainElement(mainTracePanel);
-    expect(mainTracePanel).not.toContainElement(traceConsoleBar);
-    expect(
-      within(mainTracePanel).getByText("Main trace lane"),
-    ).toBeInTheDocument();
+    expect(runDetail).toContainElement(traceConsoleBar);
+    expect(screen.getByText(CONVERSATION_USER_PROMPT)).toBeInTheDocument();
     expect(
       within(traceConsoleBar).getByText("Trace Console"),
     ).toBeInTheDocument();
@@ -393,10 +487,112 @@ describe("Agent workspace header and tabs", () => {
     ).not.toBeInTheDocument();
   });
 
+  it("renders overview loading and error states from parent-owned section state", () => {
+    const onRetry = jest.fn();
+    const { rerender } = render(
+      <RunInspectorPanel
+        activeTab="overview"
+        onTabChange={jest.fn()}
+        run={TEST_AGENT_WORKSPACE_RUN}
+        sessionState="persisted-run"
+        sections={{
+          ...buildInspectorSections(),
+          overview: {
+            isLoading: true,
+          },
+        }}
+        tabDots={{}}
+        theme={workspaceDarkTheme}
+      />,
+    );
+
+    const loadingSection = screen.getByTestId("inspector-section-loading");
+    expect(loadingSection).toBeInTheDocument();
+    expect(within(loadingSection).getByText("Overview")).toBeInTheDocument();
+    expect(screen.queryByText(/current run/i)).not.toBeInTheDocument();
+
+    rerender(
+      <RunInspectorPanel
+        activeTab="overview"
+        onTabChange={jest.fn()}
+        run={TEST_AGENT_WORKSPACE_RUN}
+        sessionState="persisted-run"
+        sections={{
+          ...buildInspectorSections(),
+          overview: {
+            isLoading: false,
+            error: new Error("Run detail failed"),
+            onRetry,
+          },
+        }}
+        tabDots={{}}
+        theme={workspaceDarkTheme}
+      />,
+    );
+
+    expect(screen.getByTestId("inspector-section-error")).toBeInTheDocument();
+    expect(screen.getByText("Run detail failed")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(onRetry).toHaveBeenCalledTimes(1);
+  });
+
+  it("renders the local-shell overview copy without run-scoped overview actions", () => {
+    const onResolveApproval = jest.fn();
+    const runWithApproval: AgentWorkspaceRun = {
+      ...TEST_AGENT_WORKSPACE_RUN,
+      approval: {
+        ...TEST_AGENT_WORKSPACE_RUN.approval,
+        id: "approval-local-shell",
+        pendingCount: 1,
+        title: "Approval required before execution",
+      },
+    };
+
+    render(
+      <RunInspectorPanel
+        activeTab="overview"
+        onTabChange={jest.fn()}
+        run={runWithApproval}
+        sessionState="local-shell"
+        sections={{
+          ...buildInspectorSections(),
+          overview: {
+            data: runWithApproval,
+            isLoading: false,
+          },
+        }}
+        tabDots={{}}
+        theme={workspaceDarkTheme}
+        actions={{
+          approval: {
+            onResolve: onResolveApproval,
+          },
+        }}
+      />,
+    );
+
+    expect(screen.getByText("Local shell")).toBeInTheDocument();
+    expect(
+      screen.getByText("Run data will appear after first execution."),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/current run/i)).not.toBeInTheDocument();
+    expect(screen.queryByText("Blocked / unresolved")).not.toBeInTheDocument();
+    expect(screen.queryByText(/Tool choice/i)).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Approve" }),
+    ).not.toBeInTheDocument();
+    expect(onResolveApproval).not.toHaveBeenCalled();
+  });
+
   it("Inspector panel tabs remain unchanged", () => {
     render(
       <RunInspectorPanel
-        run={MOCK_AGENT_WORKSPACE_RUN}
+        activeTab="overview"
+        onTabChange={jest.fn()}
+        run={TEST_AGENT_WORKSPACE_RUN}
+        sessionState="persisted-run"
+        sections={buildInspectorSections()}
+        tabDots={{}}
         theme={workspaceDarkTheme}
       />,
     );
@@ -404,7 +600,61 @@ describe("Agent workspace header and tabs", () => {
     expect(screen.getByRole("tab", { name: "Guardrails" })).toBeInTheDocument();
   });
 
-  it("keeps MainPanel and InspectorPanel tab state synchronized", async () => {
+  it("renders normalized inspector states for no session and local shells", () => {
+    const { rerender } = render(
+      <RunInspectorPanel
+        activeTab="guardrails"
+        onTabChange={jest.fn()}
+        sessionState="none"
+        sections={buildInspectorSections()}
+        tabDots={{}}
+        theme={workspaceDarkTheme}
+      />,
+    );
+
+    expect(screen.getByText("No session selected")).toBeInTheDocument();
+    expect(
+      screen.queryByText(INSPECTOR_CONTENT_BY_TAB.guardrails),
+    ).not.toBeInTheDocument();
+
+    rerender(
+      <RunInspectorPanel
+        activeTab="evidence"
+        onTabChange={jest.fn()}
+        run={TEST_AGENT_WORKSPACE_RUN}
+        sessionState="local-shell"
+        sections={buildInspectorSections()}
+        tabDots={{}}
+        theme={workspaceDarkTheme}
+      />,
+    );
+
+    expect(
+      screen.getByText("Run data will appear after first execution."),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText(INSPECTOR_CONTENT_BY_TAB.evidence),
+    ).not.toBeInTheDocument();
+
+    rerender(
+      <RunInspectorPanel
+        activeTab="memory"
+        onTabChange={jest.fn()}
+        run={TEST_AGENT_WORKSPACE_RUN}
+        sessionState="local-shell"
+        sections={buildInspectorSections()}
+        tabDots={{}}
+        theme={workspaceDarkTheme}
+      />,
+    );
+
+    expect(
+      screen.getByText("Run data will appear after first execution."),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Memory ledger")).not.toBeInTheDocument();
+  });
+
+  it("keeps inspector tabs while MainPanel has no center tab controls", async () => {
     const user = userEvent.setup();
     render(<SynchronizedWorkspaceHarness />);
 
@@ -415,10 +665,15 @@ describe("Agent workspace header and tabs", () => {
     const main = within(mainPanel);
     const inspector = within(inspectorPanel);
 
-    expect(main.getByRole("tab", { name: "Overview" })).toHaveAttribute(
-      "aria-selected",
-      "true",
-    );
+    for (const tabLabel of WORKSPACE_TAB_NAMES) {
+      expect(
+        main.queryByRole("tab", { name: tabLabel }),
+      ).not.toBeInTheDocument();
+      expect(
+        inspector.getByRole("tab", { name: tabLabel }),
+      ).toBeInTheDocument();
+    }
+
     expect(inspector.getByRole("tab", { name: "Overview" })).toHaveAttribute(
       "aria-selected",
       "true",
@@ -428,41 +683,215 @@ describe("Agent workspace header and tabs", () => {
       inspector.getByText(INSPECTOR_CONTENT_BY_TAB.overview),
     ).toBeInTheDocument();
 
-    await user.click(main.getByRole("tab", { name: "Guardrails" }));
-
-    expect(main.getByRole("tab", { name: "Guardrails" })).toHaveAttribute(
-      "aria-selected",
-      "true",
-    );
-    expect(inspector.getByRole("tab", { name: "Guardrails" })).toHaveAttribute(
-      "aria-selected",
-      "true",
-    );
-    expect(
-      main.getByText(MAIN_PANEL_CONTENT_BY_TAB.guardrails),
-    ).toBeInTheDocument();
-    expect(
-      inspector.getByText(INSPECTOR_CONTENT_BY_TAB.guardrails),
-    ).toBeInTheDocument();
-    expect(main.queryByText(CONVERSATION_USER_PROMPT)).not.toBeInTheDocument();
-
     await user.click(inspector.getByRole("tab", { name: "Evidence" }));
 
-    expect(main.getByRole("tab", { name: "Evidence" })).toHaveAttribute(
+    expect(inspector.getByRole("tab", { name: "Evidence" })).toHaveAttribute(
       "aria-selected",
       "true",
     );
+    expect(main.getByText(CONVERSATION_USER_PROMPT)).toBeInTheDocument();
+    expect(
+      inspector.getByText(INSPECTOR_CONTENT_BY_TAB.evidence),
+    ).toBeInTheDocument();
+    expect(main.queryByTestId("main-evidence-panel")).not.toBeInTheDocument();
+  });
+
+  it("clicking a bottom console tab only changes bottom console content", async () => {
+    const user = userEvent.setup();
+    render(<SynchronizedWorkspaceHarness />);
+
+    const mainPanel = screen.getByRole("region", { name: "Main panel" });
+    const inspectorPanel = screen.getByRole("region", {
+      name: "Inspector panel",
+    });
+    const traceConsoleBar = screen.getByTestId("trace-console-bar");
+    const main = within(mainPanel);
+    const inspector = within(inspectorPanel);
+    const consoleBar = within(traceConsoleBar);
+
+    expect(
+      main.queryByRole("tab", { name: "Overview" }),
+    ).not.toBeInTheDocument();
+    expect(inspector.getByRole("tab", { name: "Overview" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    expect(consoleBar.getByText("planner_agent")).toBeInTheDocument();
+
+    await user.click(
+      consoleBar.getByRole("button", { name: "Open Raw events tab" }),
+    );
+
+    expect(
+      consoleBar.getByText("Execution plan finalized"),
+    ).toBeInTheDocument();
+    expect(consoleBar.queryByText("planner_agent")).not.toBeInTheDocument();
+    expect(
+      main.queryByRole("tab", { name: "Overview" }),
+    ).not.toBeInTheDocument();
+    expect(main.getByText(CONVERSATION_USER_PROMPT)).toBeInTheDocument();
+    expect(inspector.getByRole("tab", { name: "Overview" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+  });
+
+  it("clicking a bottom console tab does not change the inspector active tab", async () => {
+    const user = userEvent.setup();
+    render(<SynchronizedWorkspaceHarness />);
+
+    const inspectorPanel = screen.getByRole("region", {
+      name: "Inspector panel",
+    });
+    const traceConsoleBar = screen.getByTestId("trace-console-bar");
+    const inspector = within(inspectorPanel);
+    const consoleBar = within(traceConsoleBar);
+
+    await user.click(inspector.getByRole("tab", { name: "Evidence" }));
+    expect(inspector.getByRole("tab", { name: "Evidence" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+
+    await user.click(
+      consoleBar.getByRole("button", { name: "Open Guardrails tab" }),
+    );
+
+    expect(consoleBar.getByText("Prompt injection scan")).toBeInTheDocument();
     expect(inspector.getByRole("tab", { name: "Evidence" })).toHaveAttribute(
       "aria-selected",
       "true",
     );
     expect(
-      main.getByText(MAIN_PANEL_CONTENT_BY_TAB.evidence),
-    ).toBeInTheDocument();
-    expect(
       inspector.getByText(INSPECTOR_CONTENT_BY_TAB.evidence),
     ).toBeInTheDocument();
-    expect(main.queryByText(CONVERSATION_USER_PROMPT)).not.toBeInTheDocument();
+  });
+
+  it("clicking the bottom Guardrails tab does not change the main Overview tab", async () => {
+    const user = userEvent.setup();
+    render(<SynchronizedWorkspaceHarness />);
+
+    const mainPanel = screen.getByRole("region", { name: "Main panel" });
+    const traceConsoleBar = screen.getByTestId("trace-console-bar");
+    const main = within(mainPanel);
+    const consoleBar = within(traceConsoleBar);
+
+    expect(
+      main.queryByRole("tab", { name: "Overview" }),
+    ).not.toBeInTheDocument();
+    expect(main.getByText(CONVERSATION_USER_PROMPT)).toBeInTheDocument();
+
+    await user.click(
+      consoleBar.getByRole("button", { name: "Open Guardrails tab" }),
+    );
+
+    expect(consoleBar.getByText("Policy: warehouse_scope")).toBeInTheDocument();
+    expect(
+      main.queryByRole("tab", { name: "Overview" }),
+    ).not.toBeInTheDocument();
+    expect(main.getByText(CONVERSATION_USER_PROMPT)).toBeInTheDocument();
+    expect(main.queryByTestId("main-guardrails-panel")).not.toBeInTheDocument();
+  });
+
+  it("bottom Guardrails console content stays separate from MainPanel conversation", async () => {
+    const user = userEvent.setup();
+    render(<SynchronizedWorkspaceHarness />);
+
+    const mainPanel = screen.getByRole("region", { name: "Main panel" });
+    const traceConsoleBar = screen.getByTestId("trace-console-bar");
+    const main = within(mainPanel);
+    const consoleBar = within(traceConsoleBar);
+
+    expect(
+      main.queryByRole("tab", { name: "Guardrails" }),
+    ).not.toBeInTheDocument();
+    expect(main.getByText(CONVERSATION_USER_PROMPT)).toBeInTheDocument();
+    expect(main.queryByTestId("main-guardrails-panel")).not.toBeInTheDocument();
+    expect(
+      consoleBar.queryByTestId("trace-guardrails-loading"),
+    ).not.toBeInTheDocument();
+    expect(
+      consoleBar.queryByText("Policy: warehouse_scope"),
+    ).not.toBeInTheDocument();
+
+    await user.click(
+      consoleBar.getByRole("button", { name: "Open Guardrails tab" }),
+    );
+
+    expect(
+      main.queryByRole("tab", { name: "Guardrails" }),
+    ).not.toBeInTheDocument();
+    expect(main.getByText(CONVERSATION_USER_PROMPT)).toBeInTheDocument();
+    expect(main.queryByTestId("main-guardrails-panel")).not.toBeInTheDocument();
+    expect(consoleBar.getByText("Policy: warehouse_scope")).toBeInTheDocument();
+  });
+
+  it("keeps the trace console collapsed after switching bottom console tabs", async () => {
+    const user = userEvent.setup();
+    render(<SynchronizedWorkspaceHarness />);
+
+    const traceConsoleBar = screen.getByTestId("trace-console-bar");
+    const consoleBar = within(traceConsoleBar);
+
+    await user.click(
+      consoleBar.getByRole("button", { name: "Collapse trace console" }),
+    );
+    expect(
+      consoleBar.getByRole("button", { name: "Expand trace console" }),
+    ).toBeInTheDocument();
+    expect(traceConsoleBar.parentElement).toHaveStyle({ height: "56px" });
+
+    await user.click(
+      consoleBar.getByRole("button", { name: "Open Raw events tab" }),
+    );
+
+    expect(
+      consoleBar.getByRole("button", { name: "Expand trace console" }),
+    ).toBeInTheDocument();
+    expect(traceConsoleBar.parentElement).toHaveStyle({ height: "56px" });
+    expect(
+      consoleBar.queryByText("Execution plan finalized"),
+    ).not.toBeInTheDocument();
+
+    await user.click(
+      consoleBar.getByRole("button", { name: "Expand trace console" }),
+    );
+    expect(
+      consoleBar.getByText("Execution plan finalized"),
+    ).toBeInTheDocument();
+  });
+
+  it("updates trace height while expanded and hides the resize handle when collapsed", async () => {
+    const user = userEvent.setup();
+    render(<SynchronizedWorkspaceHarness />);
+
+    const traceConsoleBar = screen.getByTestId("trace-console-bar");
+    const resizeHandle = screen.getByRole("separator", {
+      name: "Resize trace console",
+    });
+
+    fireEvent(
+      resizeHandle,
+      new MouseEvent("pointerdown", { bubbles: true, clientY: 300 }),
+    );
+    fireEvent(
+      document,
+      new MouseEvent("pointermove", { bubbles: true, clientY: 250 }),
+    );
+    fireEvent(document, new MouseEvent("pointerup", { bubbles: true }));
+
+    expect(traceConsoleBar.parentElement).toHaveStyle({ height: "310px" });
+
+    await user.click(
+      within(traceConsoleBar).getByRole("button", {
+        name: "Collapse trace console",
+      }),
+    );
+
+    expect(traceConsoleBar.parentElement).toHaveStyle({ height: "56px" });
+    expect(
+      screen.queryByRole("separator", { name: "Resize trace console" }),
+    ).not.toBeInTheDocument();
   });
 
   it("preserves trace console collapsed state and resized height across streamed run updates", async () => {
@@ -515,9 +944,9 @@ describe("Agent workspace header and tabs", () => {
     render(<RunMainPanel theme={workspaceDarkTheme} />);
 
     expect(
-      screen.queryByRole("heading", { name: MOCK_AGENT_WORKSPACE_RUN.title }),
+      screen.queryByRole("heading", { name: TEST_AGENT_WORKSPACE_RUN.title }),
     ).not.toBeInTheDocument();
-    for (const tabLabel of Object.values(WORKSPACE_TAB_LABELS)) {
+    for (const tabLabel of WORKSPACE_TAB_NAMES) {
       expect(
         screen.queryByRole("tab", { name: tabLabel }),
       ).not.toBeInTheDocument();

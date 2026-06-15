@@ -7,9 +7,8 @@ export function ApprovalCard({
   run: AgentWorkspaceRun;
   onAction?: (action: ApprovalAction, approvalId: string) => void;
 }) {
-  // TODO: implement the product/backend approval action contract for review, approve,
-  // and deny mutations, including endpoint path, request payload, and resolved
-  // approval response shape.
+  // The RunInspectorPanel overview uses the server-backed /approvals/{id}/resolve
+  // contract; keep this legacy card action-only so callers own API resolution.
   return (
     <section className="rounded-[14px] border border-amber-300/30 bg-amber-400/10 p-3">
       <h2 className="mb-1 text-sm font-medium text-amber-200">

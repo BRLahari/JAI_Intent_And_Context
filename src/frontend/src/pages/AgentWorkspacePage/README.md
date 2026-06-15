@@ -29,24 +29,59 @@ associate the visitor with a real authenticated identity.
   `TODAY`.
 - **First prompt promotes only when shared persistence is available.** When the
   authenticated shared session list succeeds, the first prompt from a local shell
-  promotes that shell through the shared workspace run creation path. The
-  backend run id is bound to the existing local shell; the stable sidebar
-  `sessionId` is preserved. The shell's `runId` is optional and absent until
-  first prompt promotion succeeds; promotion changes `isLocalShell` from `true`
-  to `false` and attaches the returned `runId` and status for subsequent
-  session operations.
+  promotes that shell through the shared workspace run creation path. Shared run
+  creation receives only `sourceFlowId`, `sessionId`, and `title`; it must not
+  receive the prompt text, files, evidence scope, or agent name. The backend run
+  id is bound to the existing local shell; the stable sidebar `sessionId` is
+  preserved. The shell's `runId` is optional and absent until first prompt
+  promotion succeeds; promotion changes `isLocalShell` from `true` to `false`
+  and attaches the returned `runId` and status for subsequent session
+  operations.
+- **Evidence Scope uses backend UUID authority.** The composer loads options from
+  `GET /api/v1/workspace/evidence-scopes` and treats each option's UUID `id` as
+  the only selected value that may become `evidenceScopeId`. The composer starts
+  empty when there is no selectable UUID-backed scope and never defaults to a
+  textual scope such as `finance_curated`. Test and development fixtures should
+  seed at least one UUID-backed option for happy paths. Scope rows without a
+  UUID `id` stay visible but disabled with a `disabledReason` as
+  unavailable/context-only options so users cannot select a textual scope that
+  would be dropped from the payload. First prompt shared-run creation still
+  sends only `sourceFlowId`,
+  `sessionId`, and `title`; the selected UUID evidence scope is sent only when
+  the prompt is posted to `/messages/stream`.
+- **Refresh restores the last accessible run selection.** The page stores the
+  selected session id and selected run id per source flow in browser storage
+  using keys such as `agent-workspace:selected-session:{sourceFlowId}` and
+  `agent-workspace:selected-run:{sourceFlowId}`. After shared sessions are
+  fetched and mapped on reload, it restores the last selected persisted run when
+  that session/run is still present and accessible. If the stored session or run
+  no longer exists, or run detail returns a not-found/unauthorized response, the
+  page clears the stale run selection and falls back to Default Session.
 - **Authenticated sessions persist through shared workspace APIs.** Persisted
   session lists and session details come from the shared workspace session APIs
-  when the backend can resolve a real authenticated user identity. Sidebar
-  search and status filters are sent to the shared session list as `q` and
-  `status` query params in this mode, so the server-returned sessions are the
-  source of truth. The sidebar only falls back to local filtering when shared
-  persistence is unavailable and the workspace remains ephemeral.
+  when the backend can resolve a real authenticated user identity. In shared
+  persistence mode, the sidebar list request goes to
+  `/api/v1/workspace/shared/flows/{source_flow_id}/sessions` and sends the
+  current search text, status filter, page size, and page cursor as `q`,
+  `status`, `limit`, and `cursor` query params. The server-returned sessions
+  are the source of truth; the sidebar only falls back to local filtering when
+  shared persistence is unavailable and the workspace remains ephemeral. That
+  local-only fallback must still apply the same frontend search and status
+  predicates instead of showing every local shell unfiltered.
+- **Sidebar search and status filter reset pagination.** Any `q` or `status`
+  change, or a source flow change, clears the current cursor and drops cached
+  persisted pages before the next shared list request. This prevents stale
+  unfiltered persisted sessions from surviving under a more specific search or
+  status filter.
 - **Shared sessions page explicitly.** The shared session list stores the latest
   server `nextCursor` and shows a compact Load more action instead of infinite
-  scroll. Cursor pages append only new persisted session ids, reset when
-  `q`/`status`/source flow changes, keep Default Session first, and preserve any
-  local New run shells while additional persisted sessions load.
+  scroll. Cursor pages append only new persisted session ids, keep Default
+  Session first, and preserve any local New run shells during refreshes and
+  while additional persisted sessions load.
+- **Empty search is explicit.** When a non-empty search has no matching local or
+  server-returned sessions, the list shows the empty-search state. It must not
+  fall back to stale unfiltered shared-session pages or otherwise render
+  sessions that do not match the active `q`/`status` predicates.
 - **Sidebar session states are additive to the local shell.** The sidebar shows
   compact loading, retry, empty-search, and local-only notes inside the list
   region, but it does not use those notices as a replacement for a provided
@@ -59,6 +94,10 @@ associate the visitor with a real authenticated identity.
   global keydown listener. The page-owned shortcut intentionally does not steal
   focus from inputs, textareas, selects, or contenteditable regions so prompt
   drafting and other text editing keep their native keyboard behavior.
+- **Rename is keyboard-testable.** Session rename uses the focused
+  `data-testid="workspace-session-rename-input"` textbox and supports direct
+  keyboard input without browser clipboard access. `Enter` saves the draft
+  through the parent rename handler and `Escape` cancels the draft.
 - **Public and `AUTO_LOGIN` visitors stay ephemeral.** Visitors without a real
   authenticated identity, including public fallback and `AUTO_LOGIN` fallback
   flows, remain local-only. When the shared session list is identity-gated with
@@ -75,9 +114,33 @@ associate the visitor with a real authenticated identity.
 - **Prompt execution has one shared entry point.** The bottom composer owns the
   editable prompt context through the page-level prompt composer state, and both
   composer Send and TopBar Run call the same shared submission path. Local shells
-  are promoted with the shared create-run endpoint, persisted runs send follow-up
-  messages to the run message endpoint, and successful submissions clear prompt
-  text plus pending file chips while failed submissions preserve them for retry.
+  are promoted with the shared create-run endpoint, but
+  `POST /api/v1/workspace/runs/{run_id}/messages/stream` is the only
+  first-prompt persistence and execution entry point. Persisted runs send
+  follow-up messages to the same run message endpoint. The composer may render a
+  temporary client-only user message for immediate feedback, but the persisted
+  server message from `/messages/stream` replaces that optimistic copy. The same
+  user prompt is deduped by session/user/text (`sessionId`, user actor, and
+  text) so refreshes or message refetches must not render both the optimistic
+  prompt and the persisted server copy. Successful submissions clear prompt text plus pending file chips
+  while failed submissions preserve them for retry.
+- **Attachments are run-scoped after persistence.** The Attach control is enabled
+  only when the selected session has a persisted `runId`. Its visible label is
+  wired to the file input with `htmlFor`/`id`, and the file input uses
+  `data-testid="workspace-attachment-input"` for browser tests. Local shells keep
+  Attach disabled and never call `POST /api/v1/workspace/runs/{run_id}/attachments`.
+  Persisted uploads send multipart `file`, optional `purpose`, and optional
+  `evidence_scope_id`, render only safe metadata (`id`, safe filename, MIME type,
+  byte size, created time), sanitize path-like filenames before displaying chips,
+  and keep failed uploads as one retryable chip instead of duplicating entries.
+- **Center conversation renders only user-safe transcript text.** `RunMainPanel`
+  renders user-authored text, assistant natural-language text, and safe error
+  text that is already suitable for user display. Agent Steps JSON, tool/status
+  or debug payloads, trace payloads, raw build events, and non-text content
+  blocks are diagnostics, not chat bubbles. If those raw events are safe to
+  expose, keep them in `TraceConsoleBar` / TraceConsole or Raw Events surfaces
+  only; streaming reducers may use them for invalidation and status updates but
+  must not promote them into the center conversation thread.
 - **Stop uses a two-layer cancellation model.** Composer Stop and TopBar Stop
   share the same cancellation path. The first layer aborts the active frontend
   create/message HTTP request with `AbortSignal`. If no request is in flight, the
@@ -88,6 +151,16 @@ associate the visitor with a real authenticated identity.
   mutation refreshes selected run detail plus the shared session list and
   invalidates run-scoped message, trace, guardrail, and ops caches so persisted
   state remains authoritative even if the SSE event arrives late.
+
+## Inspector contract
+
+- Active Inspector tabs, including Overview, render only API-backed normalized data, loading, error, explicit empty state, or local-shell/no-run copy. They must not render fixed demo data or local diagnostic constants as active tab content. Lazy inspector retries are page-owned refetch handlers passed down through section state; child components must not start their own run-scoped queries.
+- Trace data comes from `/workspace/runs/{run_id}/trace/summary` and `/workspace/runs/{run_id}/trace`. Trace rendering priority is `summary.timeline` first, then `detail.rawEvents` as fallback, then the empty state.
+- Missing Trace handoff data and missing or empty `retryGroups` render their empty states.
+- Overview must not render fixed demo cards such as Snowflake unless those cards are returned by the API and present in normalized Overview data.
+- Local-shell non-Overview tabs do not issue run-scoped API calls; they render local-shell/no-run copy until a persisted `runId` exists.
+- `computeInspectorTabDots` is the single source for Inspector warning dots. It uses normalized section data plus endpoint/action errors for Guardrails, Evidence, Trace, Memory, and Ops, and suppresses dots for no selected session or local-shell sessions.
+- Conversation message timestamps render in browser-local `YYYY-MM-DD HH:mm:ss`; invalid or structurally impossible timestamp strings remain unchanged.
 
 ## TopBar action contract
 
@@ -126,3 +199,39 @@ work when their backend and UX contracts are ready:
 2. Approval workflows for human-in-the-loop actions.
 3. Attachment upload, preview, retention, and provenance handling.
 4. Follow-up continuation against an active or completed promoted session.
+
+## Final regression pass — 2026-06-10
+
+This README was updated during the final regression pass only; no new Agent Workspace UI capability was introduced.
+
+### Covered regression items
+
+1. First user message deduplication is owned by the page-level prompt path and message reconciliation: optimistic first prompts are replaced by persisted `/messages/stream` messages rather than rendered twice.
+2. Streaming diagnostic JSON is excluded from the center transcript; only renderable text/markdown/plaintext blocks are displayed as conversation body text.
+3. `RunMainPanel` does not render Overview / Guardrails / Evidence / Trace / Memory / Ops tabs; those tabs remain Inspector-owned.
+4. Local shells do not enable run-scoped detail/message/trace/guardrails/evidence/memory/ops queries and cannot upload attachments before a `runId` exists.
+5. First prompt promotion order is create shared run without `initialMessage`, bind returned `runId`, then stream the prompt once.
+6. Persisted runs/messages are refetched through workspace queries and restored after refresh.
+7. Inspector sections consume API-backed normalized data or explicit loading/error/empty/local-shell states; active content must not use mock fixtures.
+8. TraceConsole tab, collapse, and height state are independent from Inspector state.
+9. Export JSON/Markdown uses the run export endpoint; redaction is backend-owned and must be verified in exported memory/evidence/trace payloads.
+10. Attachments are uploaded only for persisted runs; filenames and error messages are sanitized before display.
+11. Evidence scope selection sends only a backend-returned UUID `id` in prompt and attachment payloads; no-UUID options are disabled and first-prompt create-run payloads omit evidence scope context.
+12. Scope Lock is disabled without a persisted run and handles mutation rollback/error state on persisted runs.
+13. Sidebar search/filter is wired to shared-session query params and local fallback filtering.
+14. 1024×768 layout remains supported by the flex/resizable shell.
+15. Conversation timestamps render browser-local `YYYY-MM-DD HH:mm:ss`.
+16. Markdown-like text, including `javascript:` URLs, is rendered as text and not executed.
+17. Random workspace URLs use the generic unavailable fallback.
+18. The automated unit regression run did not surface unhandled AgentWorkspacePage AxiosError or blocking JavaScript errors; manual browser validation should still confirm the console stays clean.
+
+### Commands run
+
+- `cd src/frontend && npm run test -- src/pages/AgentWorkspacePage` ✅ passed: 28 suites, 635 tests.
+- `cd src/frontend && npm run test -- src/controllers/API/queries/workspace` ✅ passed: 4 suites, 59 tests.
+- `cd src/frontend && npm run lint` ⚠️ failed with existing unrelated repository-wide Biome diagnostics outside AgentWorkspacePage.
+- `cd src/frontend && npm run type-check` ⚠️ failed with existing unrelated repository-wide TypeScript diagnostics outside AgentWorkspacePage.
+- `cd src/frontend && npm run build` ✅ passed with existing build warnings.
+- `cd src/backend/base && pytest langflow/tests/services/workspace -q` ❌ failed before collection in ambient Python because backend dependencies were unavailable.
+- `cd src/backend/base && pytest langflow/tests/api/v1/test_workspace.py -q` ❌ failed before collection in ambient Python because the backend package was unavailable.
+- `cd src/backend/base && uv run pytest ...` ⚠️ was attempted for both backend targets but could not complete because PyPI dependency fetches were blocked by tunnel/connect failures.

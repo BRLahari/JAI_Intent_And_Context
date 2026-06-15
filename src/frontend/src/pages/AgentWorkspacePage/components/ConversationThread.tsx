@@ -16,25 +16,51 @@ type ConversationThreadProps = {
 
 type MessageRole = "user" | "assistant" | "tool" | "unknown";
 
-const TEXT_LIKE_BLOCK_FIELDS = [
+const RENDERABLE_CONVERSATION_BLOCK_TYPES = new Set([
+  "markdown",
+  "plain text",
+  "plaintext",
   "text",
-  "content",
-  "message",
-  "summary",
-  "value",
-  "output",
-  "result",
+]);
+
+const NON_RENDERABLE_MESSAGE_CATEGORIES = new Set([
+  "tool",
+  "status",
+  "debug",
+  "trace",
+]);
+
+const NON_RENDERABLE_MESSAGE_ROLES = new Set([
+  "tool",
+  "status",
+  "debug",
+  "trace",
+]);
+
+const CONTROL_PAYLOAD_KEYS = [
+  "title",
+  "contents",
+  "tool",
+  "trace",
+  "payload",
+  "event",
+  "data",
+  "steps",
+  "status",
+  "properties",
 ] as const;
 
+const CONVERSATION_TEXT_BLOCK_FIELDS = ["text", "content", "message"] as const;
+
 const roleLabels: Record<MessageRole, string> = {
-  user: "You",
+  user: "User",
   assistant: "Assistant",
   tool: "Tool",
   unknown: "Message",
 };
 
 function normalizeRole(message: WorkspaceRunMessageRead): MessageRole {
-  const roleCandidates = [message.actor, message.sender]
+  const roleCandidates = [message.actor, message.sender, message.senderName]
     .filter(Boolean)
     .map((role) => role?.toLowerCase() ?? "");
 
@@ -85,6 +111,10 @@ function getMessageDisplayName(
   role: MessageRole,
   run: AgentWorkspaceRun,
 ) {
+  if (role === "user") {
+    return roleLabels.user;
+  }
+
   if (message.senderName) {
     return message.senderName;
   }
@@ -96,42 +126,177 @@ function getMessageDisplayName(
   return roleLabels[role];
 }
 
-function getBlockText(block: Record<string, unknown>) {
-  for (const field of TEXT_LIKE_BLOCK_FIELDS) {
-    const value = block[field];
+function normalizeConversationBlockType(blockType: string) {
+  return blockType
+    .trim()
+    .toLowerCase()
+    .replace(/[\s_-]+/g, " ");
+}
 
-    if (typeof value === "string" && value.trim()) {
-      return value;
-    }
+function normalizeConversationControlValue(value?: string | null) {
+  return (
+    value
+      ?.trim()
+      .replace(/[\s_-]+/g, " ")
+      .toLowerCase() ?? ""
+  );
+}
 
-    if (typeof value === "number" || typeof value === "boolean") {
-      return String(value);
-    }
+function isJsonObjectOrArrayString(value: string) {
+  try {
+    const parsedValue = JSON.parse(value);
+
+    return typeof parsedValue === "object" && parsedValue !== null;
+  } catch {
+    return false;
+  }
+}
+
+function isJsonLikeString(value: string) {
+  return (
+    (value.startsWith("{") && value.includes("}")) ||
+    (value.startsWith("[") && value.includes("]"))
+  );
+}
+
+function hasControlPayloadKey(value: string) {
+  return CONTROL_PAYLOAD_KEYS.some((key) =>
+    new RegExp(`(?:["']?${key}["']?\\s*:)`, "i").test(value),
+  );
+}
+
+function getSafeConversationText(value: string) {
+  const trimmedValue = value.trim();
+
+  if (!trimmedValue) {
+    return undefined;
   }
 
-  return JSON.stringify(block, null, 2);
+  if (isJsonObjectOrArrayString(trimmedValue)) {
+    return undefined;
+  }
+
+  if (isJsonLikeString(trimmedValue) && hasControlPayloadKey(trimmedValue)) {
+    return undefined;
+  }
+
+  return value;
+}
+
+function hasNonRenderableCategory(message: WorkspaceRunMessageRead) {
+  return NON_RENDERABLE_MESSAGE_CATEGORIES.has(
+    normalizeConversationControlValue(message.category),
+  );
+}
+
+function hasNonRenderableRole(message: WorkspaceRunMessageRead) {
+  return [message.actor, message.sender, message.senderName].some((role) =>
+    NON_RENDERABLE_MESSAGE_ROLES.has(normalizeConversationControlValue(role)),
+  );
+}
+
+function isRenderableConversationBlock(block: Record<string, unknown>) {
+  const blockType = block.type;
+
+  return (
+    typeof blockType === "string" &&
+    RENDERABLE_CONVERSATION_BLOCK_TYPES.has(
+      normalizeConversationBlockType(blockType),
+    )
+  );
+}
+
+function getConversationBlockText(block: Record<string, unknown>) {
+  if (!isRenderableConversationBlock(block)) {
+    return [];
+  }
+
+  return CONVERSATION_TEXT_BLOCK_FIELDS.map((field) => {
+    const value = block[field];
+
+    return typeof value === "string"
+      ? getSafeConversationText(value)
+      : undefined;
+  }).filter((value): value is string => value !== undefined);
 }
 
 function getMessageBody(message: WorkspaceRunMessageRead) {
-  if (message.text.trim()) {
-    return [message.text];
+  const text = getSafeConversationText(message.text);
+
+  if (text) {
+    return [text];
   }
 
-  return message.contentBlocks.map(getBlockText).filter(Boolean);
+  return message.contentBlocks.flatMap(getConversationBlockText);
 }
 
-function compareMessagesChronologically(
-  left: WorkspaceRunMessageRead,
-  right: WorkspaceRunMessageRead,
-) {
-  const leftTime = Date.parse(left.timestamp);
-  const rightTime = Date.parse(right.timestamp);
-
-  if (Number.isNaN(leftTime) || Number.isNaN(rightTime)) {
-    return left.timestamp.localeCompare(right.timestamp);
+function isRenderableConversationMessage(message: WorkspaceRunMessageRead) {
+  if (message.streaming === true && !message.text.trim()) {
+    return true;
   }
 
-  return leftTime - rightTime;
+  if (hasNonRenderableCategory(message) || hasNonRenderableRole(message)) {
+    return false;
+  }
+
+  return getMessageBody(message).length > 0;
+}
+
+function isStructurallyInvalidTimestamp(timestamp: string) {
+  const match = timestamp.match(
+    /^(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{2}):(\d{2}):(\d{2})(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?)?$/,
+  );
+
+  if (!match) {
+    return false;
+  }
+
+  const [, year, month, day, hour = "00", minute = "00", second = "00"] = match;
+  const yearValue = Number(year);
+  const monthValue = Number(month);
+  const dayValue = Number(day);
+  const hourValue = Number(hour);
+  const minuteValue = Number(minute);
+  const secondValue = Number(second);
+  const daysInMonth = new Date(yearValue, monthValue, 0).getDate();
+
+  return (
+    monthValue < 1 ||
+    monthValue > 12 ||
+    dayValue < 1 ||
+    dayValue > daysInMonth ||
+    hourValue > 23 ||
+    minuteValue > 59 ||
+    secondValue > 59
+  );
+}
+
+function formatLocalMessageTimestamp(timestamp?: string | null) {
+  if (!timestamp) {
+    return "—";
+  }
+
+  if (isStructurallyInvalidTimestamp(timestamp)) {
+    return timestamp;
+  }
+
+  const normalized = timestamp.replace(
+    /^(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}:\d{2})$/,
+    "$1T$2",
+  );
+  const parsedTimestamp = new Date(normalized);
+
+  if (Number.isNaN(parsedTimestamp.getTime())) {
+    return timestamp;
+  }
+
+  const pad = (value: number) => String(value).padStart(2, "0");
+
+  return `${parsedTimestamp.getFullYear()}-${pad(
+    parsedTimestamp.getMonth() + 1,
+  )}-${pad(parsedTimestamp.getDate())} ${pad(parsedTimestamp.getHours())}:${pad(
+    parsedTimestamp.getMinutes(),
+  )}:${pad(parsedTimestamp.getSeconds())}`;
 }
 
 function MessageAvatar({
@@ -178,6 +343,9 @@ function MessageArticle({
 }) {
   const role = normalizeRole(message);
   const body = getMessageBody(message);
+  const isStreaming = message.streaming === true;
+  const showStreamingWaitingState =
+    isStreaming && role === "assistant" && body.length === 0;
 
   return (
     <article className="flex items-start gap-3" data-testid="workspace-message">
@@ -211,7 +379,27 @@ function MessageArticle({
               Error
             </span>
           ) : null}
-          <span style={{ color: theme.textTertiary }}>{message.timestamp}</span>
+          {isStreaming ? (
+            <span
+              className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] uppercase tracking-[0.08em]"
+              data-testid="workspace-message-streaming"
+              style={{
+                backgroundColor: theme.surfaceBlue,
+                border: `1px solid ${theme.surfaceBlueBorder}`,
+                color: theme.primaryStrong,
+              }}
+            >
+              <span
+                aria-hidden="true"
+                className="h-1.5 w-1.5 animate-pulse rounded-full"
+                style={{ backgroundColor: theme.primaryStrong }}
+              />
+              Streaming…
+            </span>
+          ) : null}
+          <span style={{ color: theme.textTertiary }}>
+            {formatLocalMessageTimestamp(message.timestamp)}
+          </span>
         </div>
         <div
           className={`mt-1 space-y-2 rounded-lg ${message.error ? "border p-3" : ""}`}
@@ -234,6 +422,19 @@ function MessageArticle({
                 {text}
               </p>
             ))
+          ) : showStreamingWaitingState ? (
+            <p
+              className="inline-flex items-center gap-2 text-sm italic"
+              data-testid="workspace-message-streaming-waiting"
+              style={{ color: theme.textTertiary }}
+            >
+              <span
+                aria-hidden="true"
+                className="h-1.5 w-1.5 animate-pulse rounded-full"
+                style={{ backgroundColor: theme.textTertiary }}
+              />
+              Waiting for response…
+            </p>
           ) : (
             <p className="text-sm italic" style={{ color: theme.textTertiary }}>
               No message content.
@@ -336,8 +537,8 @@ export function ConversationThread({
   messagesError = null,
   onRetryMessages,
 }: ConversationThreadProps) {
-  const chronologicalMessages = [...messages].sort(
-    compareMessagesChronologically,
+  const chronologicalMessages = messages.filter(
+    isRenderableConversationMessage,
   );
   const hasPlanningFallback = run.plan.length > 0 || run.toolChoices.length > 0;
 
