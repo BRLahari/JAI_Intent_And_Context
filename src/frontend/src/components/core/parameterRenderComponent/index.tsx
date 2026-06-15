@@ -1,5 +1,7 @@
+import { useTranslation } from "react-i18next";
 import type { handleOnNewValueType } from "@/CustomNodes/hooks/use-handle-new-value";
 import CodeAreaComponent from "@/components/core/parameterRenderComponent/components/codeAreaComponent";
+import DBProviderInputComponent from "@/components/core/parameterRenderComponent/components/dbProviderInputComponent";
 import ModelInputComponent from "@/components/core/parameterRenderComponent/components/modelInputComponent";
 import SliderComponent from "@/components/core/parameterRenderComponent/components/sliderComponent";
 import TableNodeComponent from "@/components/core/parameterRenderComponent/components/TableNodeComponent";
@@ -17,7 +19,7 @@ import FloatComponent from "./components/floatComponent";
 import InputListComponent from "./components/inputListComponent";
 import IntComponent from "./components/intComponent";
 import KeypairListComponent from "./components/keypairListComponent";
-import McpComponent from "./components/mcpComponent";
+import McpComponent, { type McpServerValue } from "./components/mcpComponent";
 import MicrosoftGraphConnectionComponent from "./components/microsoftGraphConnectionComponent";
 import MultiselectComponent from "./components/multiselectComponent";
 import MustachePromptAreaComponent from "./components/mustachePromptComponent";
@@ -128,7 +130,7 @@ export function ParameterRenderComponent({
   isToolMode?: boolean;
   nodeInformationMetadata?: NodeInfoType;
 }) {
-  // no-op
+  const { t } = useTranslation();
   const id = (
     templateData.type +
     "_" +
@@ -297,7 +299,7 @@ export function ParameterRenderComponent({
         return (
           <TableNodeComponent
             {...baseInputProps}
-            description={templateData.info || "Add or edit data"}
+            description={templateData.info || t("paramRender.addOrEditData")}
             columns={
               templateData?.table_schema?.columns ?? templateData?.table_schema
             }
@@ -312,7 +314,7 @@ export function ParameterRenderComponent({
         return (
           <ToolsComponent
             {...baseInputProps}
-            description={templateData.info || "Add or edit data"}
+            description={templateData.info || t("paramRender.addOrEditData")}
             title={nodeClass?.display_name ?? "Tools"}
             icon={nodeClass?.icon ?? ""}
             template={nodeClass?.template}
@@ -403,7 +405,7 @@ export function ParameterRenderComponent({
             id={`mcp_${id}`}
             editNode={editNode}
             disabled={disabled}
-            value={templateValue}
+            value={templateValue as McpServerValue}
           />
         );
       case "model":
@@ -413,6 +415,13 @@ export function ParameterRenderComponent({
             options={templateData?.options || []}
             placeholder={templateData?.placeholder}
             externalOptions={templateData?.external_options}
+          />
+        );
+      case "knowledge_backend":
+        return (
+          <DBProviderInputComponent
+            {...baseInputProps}
+            id={`dbprovider_${id}`}
           />
         );
       default:

@@ -1,10 +1,8 @@
+import { useTranslation } from "react-i18next";
 import ForwardedIconComponent from "@/components/common/genericIconComponent";
 import ShadTooltip from "@/components/common/shadTooltipComponent";
-import {
-  CHAT_UPLOAD_ATTACHMENT_ACCEPT,
-  CHAT_UPLOAD_ATTACHMENT_TOOLTIP,
-} from "@/constants/file-upload-constants";
 import { Button } from "@/components/ui/button";
+import { CHAT_UPLOAD_ATTACHMENT_ACCEPT } from "@/constants/file-upload-constants";
 
 interface UploadFileButtonProps {
   fileInputRef: React.RefObject<HTMLInputElement | null>;
@@ -23,6 +21,8 @@ const UploadFileButton = ({
   disabled = false,
   disabledReason,
 }: UploadFileButtonProps) => {
+  const { t } = useTranslation();
+
   const isDisabled = disabled || isBuilding;
   const handleClick = (e: React.MouseEvent<HTMLButtonElement>) => {
     e.stopPropagation();
@@ -37,7 +37,7 @@ const UploadFileButton = ({
     <ShadTooltip
       styleClasses="z-50"
       side="right"
-      content={disabledReason ?? CHAT_UPLOAD_ATTACHMENT_TOOLTIP}
+      content={disabledReason ?? t("chat.attachFileTooltip")}
     >
       <div>
         <input

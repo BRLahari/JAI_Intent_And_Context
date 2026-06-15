@@ -16,7 +16,7 @@ on:
       ref:
         required: false
         type: string
-        default: dx_dev
+        default: main-stage
         description: "Ref to check out (branch, tag, or commit)."
       push_to_registry:
         required: false
@@ -46,13 +46,23 @@ on:
       image_name:
         required: false
         type: string
-        default: langflow-custom
+        default: jai
         description: "Final local image name."
       image_tag:
         required: false
         type: string
         default: latest
         description: "Final local image tag."
+      cache_enabled:
+        required: false
+        type: boolean
+        default: true
+        description: "Use GitHub Actions cache for Docker BuildKit layers."
+      zstd_level:
+        required: false
+        type: string
+        default: "3"
+        description: "zstd compression level for exported docker save archive. Use 1 for faster output, 3 for balanced."
   
     outputs:
         release_tag:
@@ -86,7 +96,7 @@ on:
       ref:
         required: false
         type: string
-        default: dx_dev
+        default: main-stage
         description: "Ref to check out (branch, tag, or commit)."
       push_to_registry:
         description: "Compatibility input only. This workflow does not push images."
@@ -120,18 +130,34 @@ on:
         description: "Final local image name."
         required: false
         type: string
-        default: langflow-custom
+        default: jai
       image_tag:
         description: "Final local image tag."
         required: false
         type: string
         default: latest
+      cache_enabled:
+        description: "Use GitHub Actions cache for Docker BuildKit layers."
+        required: false
+        type: boolean
+        default: true
+      zstd_level:
+        description: "zstd compression level. Use 1 for faster output, 3 for balanced."
+        required: false
+        type: choice
+        options:
+          - "1"
+          - "3"
+          - "6"
+        default: "3"
 
 permissions:
   contents: write
+  actions: read
 
 env:
-  PYTHON_VERSION: "3.13"
+  PYTHON_VERSION: "3.14"
+  DOCKER_BUILDKIT: "1"
 
 jobs:
   determine-base-version:
@@ -145,7 +171,11 @@ jobs:
         uses: actions/checkout@v4
         with:
           ref: ${{ inputs.ref }}
-
+          fetch-depth: 1
+      
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v5
+        
       - name: Determine version
         id: version
         shell: bash
@@ -170,6 +200,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           ref: ${{ inputs.ref }}
+          fetch-depth: 1
 
       - name: Determine version
         id: version
@@ -206,6 +237,28 @@ jobs:
         uses: actions/checkout@v4
         with:
           ref: ${{ inputs.ref }}
+          fetch-depth: 1
+
+      - name: Free disk space
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          echo "Before cleanup:"
+          df -h
+          docker system df || true
+
+          sudo rm -rf /usr/share/dotnet
+          sudo rm -rf /usr/local/lib/android
+          sudo rm -rf /opt/ghc
+          sudo rm -rf /opt/hostedtoolcache/CodeQL
+          sudo rm -rf "$AGENT_TOOLSDIRECTORY"
+
+          docker system prune -af || true
+          docker builder prune -af || true
+
+          echo "After cleanup:"
+          df -h
+          docker system df || true
 
       - name: Resolve build metadata
         id: meta
@@ -262,6 +315,7 @@ jobs:
         run: |
           set -Eeuo pipefail
           test -f "${{ steps.meta.outputs.dockerfile }}"
+          test -f ".dockerignore" || echo "[WARN] .dockerignore not found. Build context may be larger than necessary."
 
       - name: Set up QEMU
         if: ${{ inputs.arch == 'arm64' }}
@@ -270,47 +324,13 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
 
-      - name: Set up Node.js
-        if: ${{ inputs.release_type == 'main' || inputs.release_type == 'main-frontend' || inputs.release_type == 'main-all' }}
-        uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: src/frontend/package-lock.json
-
       - name: Install zstd
         if: ${{ inputs.no_export == false }}
         shell: bash
         run: |
           set -Eeuo pipefail
           sudo apt-get update
-          sudo apt-get install -y zstd
-
-      - name: Build frontend
-        if: ${{ inputs.release_type == 'main' || inputs.release_type == 'main-frontend' || inputs.release_type == 'main-all' }}
-        working-directory: ./src/frontend
-        shell: bash
-        run: |
-          set -Eeuo pipefail
-          npm ci
-          npm run build
-
-      - name: Remove existing Docker image if present
-        shell: bash
-        run: |
-          set -Eeuo pipefail
-          if docker image inspect "${{ steps.meta.outputs.image_full_name }}" >/dev/null 2>&1; then
-            docker rmi -f "${{ steps.meta.outputs.image_full_name }}"
-          fi
-
-      - name: Docker cleanup before build
-        shell: bash
-        run: |
-          set -Eeuo pipefail
-          docker system df || true
-          docker buildx du || true
-          docker system prune -af --volumes || true
-          docker buildx prune -af || true
+          sudo apt-get install --no-install-recommends -y zstd
 
       - name: Build Docker image
         shell: bash
@@ -320,13 +340,21 @@ jobs:
           PLATFORM="linux/${{ inputs.arch }}"
           IMAGE="${{ steps.meta.outputs.image_full_name }}"
           DOCKERFILE="${{ steps.meta.outputs.dockerfile }}"
+          CACHE_SCOPE="${{ steps.meta.outputs.cache_scope }}"
 
-          docker buildx build \
-            --platform "$PLATFORM" \
-            --file "$DOCKERFILE" \
-            --tag "$IMAGE" \
-            --load \
-            .
+          build_args=(
+            --platform "$PLATFORM"
+            --file "$DOCKERFILE"
+            --tag "$IMAGE"
+            --load
+          )
+
+          if [[ "${{ inputs.cache_enabled }}" != "true" ]]; then
+            build_args+=(--cache-from "type=gha,scope=${CACHE_SCOPE}")
+            build_args+=(--cache-to "type=gha,mode=max,scope=${CACHE_SCOPE},ignore-error=true")
+          fi
+
+          docker buildx build "${build_args[@]}" .
 
       - name: Inspect Docker image
         shell: bash
@@ -341,41 +369,53 @@ jobs:
         run: |
           set -Eeuo pipefail
 
+          mkdir -p dist
+
           VERSION="${{ steps.meta.outputs.version }}"
           IMAGE_NAME="${{ inputs.image_name }}"
           IMAGE_TAG="${{ inputs.image_tag }}"
           ARCH="${{ inputs.arch }}"
           RELEASE_TYPE="${{ inputs.release_type }}"
           IMAGE="${{ steps.meta.outputs.image_full_name }}"
+          ZSTD_LEVEL="${{ inputs.zstd_level }}"
+
+          if [[ ! "$ZSTD_LEVEL" =~ ^(1|3|6)$ ]]; then
+            echo "Invalid zstd_level: $ZSTD_LEVEL. Expected one of: 1, 3, 6." >&2
+            exit 1
+          fi
 
           TIMESTAMP=$(date -u +"%Y%m%d_%H%M%S")
 
-          ARCHIVE_FILE="${IMAGE_NAME}_${IMAGE_TAG}_${RELEASE_TYPE}_${VERSION}_${ARCH}_${TIMESTAMP}.tar.zst"
-          ALIAS_FILE="${IMAGE_NAME}_${IMAGE_TAG}_${RELEASE_TYPE}_${ARCH}.tar.zst"
+          ARCHIVE_FILE="dist/${IMAGE_NAME}_${IMAGE_TAG}_${RELEASE_TYPE}_${VERSION}_${ARCH}_${TIMESTAMP}.tar.zst"
+          ALIAS_FILE=""
 
-          docker save "$IMAGE" | zstd -T0 -o "$ARCHIVE_FILE"
-          cp "$ARCHIVE_FILE" "$ALIAS_FILE"
-
+          docker save "$IMAGE" | zstd -T0 "-${ZSTD_LEVEL}" -o "$ARCHIVE_FILE"
           sha256sum "$ARCHIVE_FILE" > "${ARCHIVE_FILE}.sha256"
-          sha256sum "$ALIAS_FILE" > "${ALIAS_FILE}.sha256"
+
+          if [[ "${{ inputs.create_latest_alias }}" == "true" ]]; then
+            ALIAS_FILE="dist/${IMAGE_NAME}_${IMAGE_TAG}_${RELEASE_TYPE}_${ARCH}.tar.zst"
+            cp "$ARCHIVE_FILE" "$ALIAS_FILE"
+            sha256sum "$ALIAS_FILE" > "${ALIAS_FILE}.sha256"
+          fi
 
           echo "archive_file=$ARCHIVE_FILE" >> "$GITHUB_OUTPUT"
           echo "alias_file=$ALIAS_FILE" >> "$GITHUB_OUTPUT"
 
           echo "Created archive: $ARCHIVE_FILE"
-          echo "Created alias:   $ALIAS_FILE"
+          if [[ -n "$ALIAS_FILE" ]]; then
+            echo "Created alias:   $ALIAS_FILE"
+          else
+            echo "Alias creation disabled."
+          fi
 
       - name: Upload workflow artifact
         if: ${{ inputs.no_export == false }}
         uses: actions/upload-artifact@v4
         with:
           name: docker-image-${{ inputs.release_type }}-${{ steps.meta.outputs.version }}-${{ inputs.arch }}
-          path: |
-            ${{ steps.export.outputs.archive_file }}
-            ${{ steps.export.outputs.archive_file }}.sha256
-            ${{ steps.export.outputs.alias_file }}
-            ${{ steps.export.outputs.alias_file }}.sha256
-          retention-days: 14
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 3
 
       - name: Create or update Release
         if: ${{ inputs.no_export == false && inputs.upload_release_asset == true }}
@@ -385,11 +425,7 @@ jobs:
           name: Docker Package ${{ inputs.release_type }} ${{ steps.meta.outputs.version }}
           prerelease: ${{ inputs.pre_release }}
           generate_release_notes: true
-          files: |
-            ${{ steps.export.outputs.archive_file }}
-            ${{ steps.export.outputs.archive_file }}.sha256
-            ${{ steps.export.outputs.alias_file }}
-            ${{ steps.export.outputs.alias_file }}.sha256
+          files: dist/*
 
       - name: Print download URLs
         if: ${{ inputs.no_export == false }}
@@ -401,27 +437,53 @@ jobs:
           RELEASE_TAG="${{ steps.meta.outputs.release_tag }}"
           ARCHIVE_FILE="${{ steps.export.outputs.archive_file }}"
           ALIAS_FILE="${{ steps.export.outputs.alias_file }}"
+          ARCHIVE_BASENAME="$(basename "$ARCHIVE_FILE")"
+          LOAD_ASSET_NAME="$ARCHIVE_BASENAME"
 
           echo "Release page:"
           echo "https://github.com/${REPO}/releases/tag/${RELEASE_TAG}"
 
           echo ""
           echo "Direct archive download:"
-          echo "https://github.com/${REPO}/releases/download/${RELEASE_TAG}/${ARCHIVE_FILE}"
+          echo "https://github.com/${REPO}/releases/download/${RELEASE_TAG}/${ARCHIVE_BASENAME}"
 
-          echo ""
-          echo "Stable alias download:"
-          echo "https://github.com/${REPO}/releases/download/${RELEASE_TAG}/${ALIAS_FILE}"
+          cat >> "$GITHUB_STEP_SUMMARY" <<EOF
+          ## Docker package download links
 
-          {
-            echo "## Docker package download links"
+          - Release page: https://github.com/${REPO}/releases/tag/${RELEASE_TAG}
+          - Direct archive: https://github.com/${REPO}/releases/download/${RELEASE_TAG}/${ARCHIVE_BASENAME}
+          EOF
+
+          if [[ -n "$ALIAS_FILE" ]]; then
+            ALIAS_BASENAME="$(basename "$ALIAS_FILE")"
+            LOAD_ASSET_NAME="$ALIAS_BASENAME"
+
             echo ""
-            echo "- Release page: https://github.com/${REPO}/releases/tag/${RELEASE_TAG}"
-            echo "- Direct archive: https://github.com/${REPO}/releases/download/${RELEASE_TAG}/${ARCHIVE_FILE}"
-            echo "- Stable alias: https://github.com/${REPO}/releases/download/${RELEASE_TAG}/${ALIAS_FILE}"
-            echo ""
-            echo "Load command:"
-            echo '```bash'
-            echo "zstd -d -c ${ALIAS_FILE} | docker load"
-            echo '```'
-          } >> "$GITHUB_STEP_SUMMARY"
+            echo "Stable alias download:"
+            echo "https://github.com/${REPO}/releases/download/${RELEASE_TAG}/${ALIAS_BASENAME}"
+
+            cat >> "$GITHUB_STEP_SUMMARY" <<EOF
+          - Stable alias: https://github.com/${REPO}/releases/download/${RELEASE_TAG}/${ALIAS_BASENAME}
+          EOF
+          fi
+
+          cat >> "$GITHUB_STEP_SUMMARY" <<EOF
+
+          ### Install prerequisites on the target Ubuntu host
+          ~~~bash
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y zstd gh
+          gh auth status || gh auth login
+          ~~~
+
+          ### Download, decompress, and load the Docker image
+          ~~~bash
+          REPO="${REPO}"
+          RELEASE_TAG="${RELEASE_TAG}"
+          ASSET_NAME="${LOAD_ASSET_NAME}"
+          export ASSET_NAME
+          ASSET_ID="\$(gh api "repos/\${REPO}/releases/tags/\${RELEASE_TAG}" --jq '.assets[] | select(.name == env.ASSET_NAME) | .id')"
+          test -n "\${ASSET_ID}" || { echo "Release asset not found: \${ASSET_NAME}" >&2; exit 1; }
+          gh api "repos/\${REPO}/releases/assets/\${ASSET_ID}" -H "Accept: application/octet-stream" | zstd -dc | docker load
+          ~~~
+          EOF

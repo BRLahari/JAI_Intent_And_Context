@@ -62,7 +62,7 @@ const UploadFileButton = ({
           aria-label={disabledReason ?? CHAT_UPLOAD_ATTACHMENT_TOOLTIP}
           unstyled
         >
-          <ForwardedIconComponent name="File" />
+          <ForwardedIconComponent className="h-[18px] w-[18px]" name="File" />
         </Button>
       </div>
     </ShadTooltip>

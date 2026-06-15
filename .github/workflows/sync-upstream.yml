@@ -1,0 +1,68 @@
+name: Sync upstream langflow
+
+on:
+  schedule:
+    # Performed every Wednesday and Saturday at 03:00 UTC
+    - cron: "0 3 * * 3,6"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  sync-upstream:
+    runs-on: ubuntu-latest
+
+    env:
+      OWNER_REPO: Srujan-DiagonalMatrix/JAI
+      UPSTREAM_REPO: langflow-ai/langflow
+      UPSTREAM_BRANCH: main
+      SYNC_BRANCH: upstream-sync
+
+    steps:          
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+          token: ${{ secrets.SYNC_MAIN_PAT }}
+          persist-credentials: false
+
+      - name: Configure Git
+        run: |
+          git config user.name "smbb1234"
+          git config user.email "peter_926@live.cn"
+
+      - name: Configure remotes
+        run: |
+          git remote set-url origin https://x-access-token:${{ secrets.SYNC_MAIN_PAT }}@github.com/${OWNER_REPO}.git
+
+          if git remote | grep -q "^upstream$"; then
+            git remote set-url upstream https://github.com/${UPSTREAM_REPO}.git
+          else
+            git remote add upstream https://github.com/${UPSTREAM_REPO}.git
+          fi
+
+      - name: Fetch latest refs
+        run: |
+          git fetch origin
+          git fetch upstream ${UPSTREAM_BRANCH}
+
+      - name: Reset sync branch to upstream
+        run: |
+          git checkout -B ${SYNC_BRANCH} upstream/${UPSTREAM_BRANCH}
+      
+      - name: Verify refs
+        run: |
+          echo "Local sync branch:"
+          git rev-parse ${SYNC_BRANCH}
+
+          echo "upstream/${UPSTREAM_BRANCH}:"
+          git rev-parse upstream/${UPSTREAM_BRANCH}
+
+          echo "origin/${SYNC_BRANCH}, if exists:"
+          git rev-parse origin/${SYNC_BRANCH} || true
+
+      - name: Push sync branch
+        run: |
+          git push --force-with-lease origin ${SYNC_BRANCH}
