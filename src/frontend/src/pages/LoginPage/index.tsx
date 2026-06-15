@@ -2,6 +2,8 @@ import * as Form from "@radix-ui/react-form";
 import { useQueryClient } from "@tanstack/react-query";
 import { useContext, useState } from "react";
 import { useTranslation } from "react-i18next";
+import LangflowLogo from "@/assets/LangflowLogo.svg?react";
+import ShadTooltip from "@/components/common/shadTooltipComponent";
 import { useLoginUser } from "@/controllers/API/queries/auth";
 import { useSanitizeRedirectUrl } from "@/hooks/use-sanitize-redirect-url";
 import { LoginAuthPanel } from "./components/LoginAuthPanel";
