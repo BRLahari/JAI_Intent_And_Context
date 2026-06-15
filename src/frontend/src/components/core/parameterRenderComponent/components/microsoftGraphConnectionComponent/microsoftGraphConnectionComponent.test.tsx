@@ -1,5 +1,6 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import type { ReactNode } from "react";
+import * as microsoftConnectionUtils from "@/utils/microsoft/connection";
 import MicrosoftGraphConnectionComponent from ".";
 
 const mutateAuthorize = jest.fn();
@@ -21,6 +22,10 @@ let deleteState: { isPending: boolean; isError: boolean } = {
   isPending: false,
   isError: false,
 };
+const assignMicrosoftAuthorizationUrlSpy = jest.spyOn(
+  microsoftConnectionUtils,
+  "assignMicrosoftAuthorizationUrl",
+);
 
 jest.mock("@/controllers/API/queries/microsoft", () => ({
   useDeleteMicrosoftConnectionSlot: jest.fn(() => ({
@@ -67,12 +72,16 @@ describe("MicrosoftGraphConnectionComponent", () => {
     authorizeState = { isPending: false, isError: false };
     reconsentState = { isPending: false, isError: false };
     deleteState = { isPending: false, isError: false };
+    assignMicrosoftAuthorizationUrlSpy.mockImplementation(jest.fn());
     window.history.pushState({}, "", "/flow/flow-1?x=1#canvas");
   });
 
   it("shows Not connected when slot is missing", () => {
     renderComponent();
 
+    expect(
+      screen.getByTestId("microsoft-graph-connection"),
+    ).toBeInTheDocument();
     expect(screen.getByText("Not connected")).toBeInTheDocument();
     expect(
       screen.getByRole("button", { name: "Connect Microsoft" }),
@@ -170,6 +179,9 @@ describe("MicrosoftGraphConnectionComponent", () => {
       );
       expect(eventListener).toHaveBeenCalledWith(
         expect.objectContaining({ detail: { authorizationUrl } }),
+      );
+      expect(assignMicrosoftAuthorizationUrlSpy).toHaveBeenCalledWith(
+        authorizationUrl,
       );
       window.removeEventListener(
         "langflow:microsoft-authorization",
@@ -298,10 +310,24 @@ describe("MicrosoftGraphConnectionComponent", () => {
       },
     };
 
-    renderComponent(handleOnNewValue);
+    const secretValues = [
+      "root-secret-token",
+      "secret-refresh",
+      "encrypted-secret",
+      "client-secret",
+      "secret-key",
+      "oauth-code",
+      "oauth-authorization-code",
+      "Bearer token-value",
+      "nested-secret-token",
+    ];
+
+    const { container } = renderComponent(handleOnNewValue);
 
     const emittedPayload = handleOnNewValue.mock.calls.at(-1)?.[0];
-    expect(screen.queryByText(/secret-/)).not.toBeInTheDocument();
+    for (const secretValue of secretValues) {
+      expect(container).not.toHaveTextContent(secretValue);
+    }
     expect(emittedPayload.value).toBe("default");
     expect(emittedPayload.connection).toEqual({
       connection_slot: "default",

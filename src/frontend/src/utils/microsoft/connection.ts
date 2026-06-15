@@ -101,6 +101,10 @@ export const isMicrosoftMissingPermissionResponse = (
   response.error?.code === "MISSING_PERMISSION" &&
   response.metadata?.reconsent_required === true;
 
+export const assignMicrosoftAuthorizationUrl = (authorizationUrl: string) => {
+  window.location.assign(authorizationUrl);
+};
+
 export const buildMicrosoftReturnPath = (): string =>
   `${window.location.pathname}${window.location.search}${window.location.hash}`;
 
