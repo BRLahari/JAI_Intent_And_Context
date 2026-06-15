@@ -54,10 +54,16 @@ jest.mock("@/components/ui/button", () => ({
   }) => <button {...props}>{loading ? "Connecting" : children}</button>,
 }));
 
-const renderComponent = (handleOnNewValue = jest.fn()) =>
+const renderComponent = ({
+  handleOnNewValue = jest.fn(),
+  value = "default",
+}: {
+  handleOnNewValue?: jest.Mock;
+  value?: unknown;
+} = {}) =>
   render(
     <MicrosoftGraphConnectionComponent
-      value="default"
+      value={value as string}
       handleOnNewValue={handleOnNewValue}
       id="microsoft_connection_slot"
       editNode={true}
@@ -86,6 +92,44 @@ describe("MicrosoftGraphConnectionComponent", () => {
     expect(
       screen.getByRole("button", { name: "Connect Microsoft" }),
     ).toBeInTheDocument();
+  });
+
+  it.each([
+    ["string slot value", "default"],
+    [
+      "submitted payload value with missing connection",
+      { value: "default", connection: { status: "missing" } },
+    ],
+    ["legacy connection slot value", { connection_slot: "default" }],
+  ])("renders and emits a safe payload for %s", (_label, value) => {
+    const handleOnNewValue = jest.fn();
+    slotData = {
+      ok: true,
+      status: "active",
+      connection_id: "connection-1",
+      email: "user@example.com",
+      authorized_applications: ["outlook_mail"],
+      access_token: "root-secret-token",
+      refresh_token: "secret-refresh",
+      encrypted_refresh_token: "encrypted-secret",
+      client_secret: "client-secret",
+      connector_api_key: "secret-key",
+      data: {
+        connected: true,
+        access_token: "nested-secret-token",
+      },
+    };
+
+    expect(() => renderComponent({ handleOnNewValue, value })).not.toThrow();
+
+    expect(
+      screen.getByTestId("microsoft-graph-connection"),
+    ).toBeInTheDocument();
+    const emittedPayload = handleOnNewValue.mock.calls.at(-1)?.[0];
+    expect(emittedPayload.value).toBe("default");
+    expect(JSON.stringify(emittedPayload)).not.toMatch(
+      /access_token|refresh_token|encrypted_refresh_token|client_secret|connector_api_key|root-secret-token|secret-refresh|encrypted-secret|client-secret|secret-key|nested-secret-token/,
+    );
   });
 
   it("shows flat active response email as connected", () => {
@@ -322,7 +366,7 @@ describe("MicrosoftGraphConnectionComponent", () => {
       "nested-secret-token",
     ];
 
-    const { container } = renderComponent(handleOnNewValue);
+    const { container } = renderComponent({ handleOnNewValue });
 
     const emittedPayload = handleOnNewValue.mock.calls.at(-1)?.[0];
     for (const secretValue of secretValues) {
@@ -348,7 +392,7 @@ describe("MicrosoftGraphConnectionComponent", () => {
     const handleOnNewValue = jest.fn();
     slotData = { ok: true, status: "missing" };
 
-    renderComponent(handleOnNewValue);
+    renderComponent({ handleOnNewValue });
 
     expect(handleOnNewValue.mock.calls.at(-1)?.[0]).toEqual({
       value: "default",
@@ -365,7 +409,7 @@ describe("MicrosoftGraphConnectionComponent", () => {
     const handleOnNewValue = jest.fn();
     slotData = undefined;
 
-    const { rerender } = renderComponent(handleOnNewValue);
+    const { rerender } = renderComponent({ handleOnNewValue });
 
     expect(handleOnNewValue).toHaveBeenCalledTimes(1);
     expect(handleOnNewValue).toHaveBeenLastCalledWith(
