@@ -1,11 +1,11 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import type { ReactNode } from "react";
-import * as microsoftConnectionUtils from "@/utils/microsoft/connection";
 import MicrosoftGraphConnectionComponent from ".";
 
 const mutateAuthorize = jest.fn();
 const mutateReconsent = jest.fn();
 const mutateDelete = jest.fn();
+const refetchSlot = jest.fn();
 let slotData: Record<string, unknown> | undefined = {
   ok: true,
   data: { connected: false },
@@ -22,17 +22,15 @@ let deleteState: { isPending: boolean; isError: boolean } = {
   isPending: false,
   isError: false,
 };
-const assignMicrosoftAuthorizationUrlSpy = jest.spyOn(
-  microsoftConnectionUtils,
-  "assignMicrosoftAuthorizationUrl",
-);
-
 jest.mock("@/controllers/API/queries/microsoft", () => ({
   useDeleteMicrosoftConnectionSlot: jest.fn(() => ({
     ...deleteState,
     mutate: mutateDelete,
   })),
-  useGetMicrosoftConnectionSlot: jest.fn(() => ({ data: slotData })),
+  useGetMicrosoftConnectionSlot: jest.fn(() => ({
+    data: slotData,
+    refetch: refetchSlot,
+  })),
   usePostMicrosoftAuthorize: jest.fn(() => ({
     ...authorizeState,
     mutate: mutateAuthorize,
@@ -78,7 +76,8 @@ describe("MicrosoftGraphConnectionComponent", () => {
     authorizeState = { isPending: false, isError: false };
     reconsentState = { isPending: false, isError: false };
     deleteState = { isPending: false, isError: false };
-    assignMicrosoftAuthorizationUrlSpy.mockImplementation(jest.fn());
+    refetchSlot.mockResolvedValue({ data: slotData });
+    jest.spyOn(window, "open").mockReturnValue(null);
     window.history.pushState({}, "", "/flow/flow-1?x=1#canvas");
   });
 
@@ -195,12 +194,33 @@ describe("MicrosoftGraphConnectionComponent", () => {
     ).toBeInTheDocument();
   });
 
+  it("opens a blank authorization tab synchronously before authorize resolves", () => {
+    mutateAuthorize.mockImplementation(jest.fn());
+
+    renderComponent();
+    fireEvent.click(screen.getByRole("button", { name: "Connect Microsoft" }));
+
+    expect(window.open).toHaveBeenCalledWith("", "_blank");
+    expect(mutateAuthorize).toHaveBeenCalledWith(
+      { flow_id: "flow-1", return_url: "/flow/flow-1?x=1#canvas" },
+      expect.any(Object),
+    );
+  });
+
   it.each([
     ["root", { authorization_url: "/oauth/start" }],
     ["nested", { data: { authorization_url: "/oauth/nested" } }],
   ])(
-    "calls authorize endpoint and follows %s authorization URL with canvas return path",
+    "calls authorize endpoint and navigates opened tab for %s authorization URL with canvas return path",
     (_shape, response) => {
+      const popup = {
+        closed: false,
+        close: jest.fn(),
+        document: { title: "", body: { innerHTML: "" } },
+        location: { href: "" },
+        opener: {},
+      } as unknown as Window;
+      jest.mocked(window.open).mockReturnValue(popup);
       const eventListener = jest.fn();
       window.addEventListener(
         "langflow:microsoft-authorization",
@@ -224,9 +244,14 @@ describe("MicrosoftGraphConnectionComponent", () => {
       expect(eventListener).toHaveBeenCalledWith(
         expect.objectContaining({ detail: { authorizationUrl } }),
       );
-      expect(assignMicrosoftAuthorizationUrlSpy).toHaveBeenCalledWith(
+      expect(popup.location.href).toBe(authorizationUrl);
+      expect(window.open).toHaveBeenCalledWith("", "_blank");
+      expect(window.open).not.toHaveBeenCalledWith(
         authorizationUrl,
+        "_blank",
+        "noopener,noreferrer",
       );
+      expect(refetchSlot).toHaveBeenCalled();
       window.removeEventListener(
         "langflow:microsoft-authorization",
         eventListener,
@@ -234,7 +259,38 @@ describe("MicrosoftGraphConnectionComponent", () => {
     },
   );
 
-  it("stops loading and renders a stable message when authorize returns no authorization URL", () => {
+  it("falls back to opening the authorization URL when the placeholder tab is blocked", () => {
+    jest
+      .mocked(window.open)
+      .mockReturnValueOnce(null)
+      .mockReturnValueOnce({} as Window);
+    mutateAuthorize.mockImplementation((_payload, callbacks) =>
+      callbacks.onSuccess({
+        authorization_url: "https://login.microsoftonline.com/oauth",
+      }),
+    );
+
+    renderComponent();
+    fireEvent.click(screen.getByRole("button", { name: "Connect Microsoft" }));
+
+    expect(window.open).toHaveBeenNthCalledWith(1, "", "_blank");
+    expect(window.open).toHaveBeenNthCalledWith(
+      2,
+      "https://login.microsoftonline.com/oauth",
+      "_blank",
+      "noopener,noreferrer",
+    );
+  });
+
+  it("stops loading, closes the placeholder, and renders a stable message when authorize returns no authorization URL", () => {
+    const popup = {
+      closed: false,
+      close: jest.fn(),
+      document: { title: "", body: { innerHTML: "" } },
+      location: { href: "" },
+      opener: {},
+    } as unknown as Window;
+    jest.mocked(window.open).mockReturnValue(popup);
     mutateAuthorize.mockImplementation((_payload, callbacks) =>
       callbacks.onSuccess({ ok: true, status: "active" }),
     );
@@ -250,9 +306,18 @@ describe("MicrosoftGraphConnectionComponent", () => {
     expect(
       screen.getByRole("button", { name: "Connect Microsoft" }),
     ).toBeInTheDocument();
+    expect(popup.close).toHaveBeenCalled();
   });
 
-  it("surfaces missing live OAuth client configuration without rendering secrets", () => {
+  it("closes the placeholder and surfaces missing live OAuth client configuration without rendering secrets", () => {
+    const popup = {
+      closed: false,
+      close: jest.fn(),
+      document: { title: "", body: { innerHTML: "" } },
+      location: { href: "" },
+      opener: {},
+    } as unknown as Window;
+    jest.mocked(window.open).mockReturnValue(popup);
     mutateAuthorize.mockImplementation((_payload, callbacks) =>
       callbacks.onError({
         response: {
@@ -273,6 +338,7 @@ describe("MicrosoftGraphConnectionComponent", () => {
       ),
     ).toBeInTheDocument();
     expect(screen.queryByText(/secret-value/)).not.toBeInTheDocument();
+    expect(popup.close).toHaveBeenCalled();
   });
 
   it("uses reconsent for refresh and reconnect when active", () => {
@@ -555,6 +621,46 @@ describe("MicrosoftGraphConnectionComponent", () => {
     );
 
     expect(handleOnNewValue).not.toHaveBeenCalled();
+  });
+
+  it("polls the slot while authorization is in progress and stops after the slot connects", () => {
+    jest.useFakeTimers();
+    const popup = {
+      closed: false,
+      close: jest.fn(),
+      document: { title: "", body: { innerHTML: "" } },
+      location: { href: "" },
+      opener: {},
+    } as unknown as Window;
+    jest.mocked(window.open).mockReturnValue(popup);
+    mutateAuthorize.mockImplementation((_payload, callbacks) =>
+      callbacks.onSuccess({ authorization_url: "/oauth/start" }),
+    );
+
+    const { rerender } = renderComponent();
+    fireEvent.click(screen.getByRole("button", { name: "Connect Microsoft" }));
+
+    const initialRefetchCount = refetchSlot.mock.calls.length;
+    jest.advanceTimersByTime(2000);
+    expect(refetchSlot.mock.calls.length).toBeGreaterThan(initialRefetchCount);
+
+    slotData = {
+      ok: true,
+      data: { connected: true, email: "user@example.com" },
+    };
+    rerender(
+      <MicrosoftGraphConnectionComponent
+        value="default"
+        handleOnNewValue={jest.fn()}
+        id="microsoft_connection_slot"
+        editNode={true}
+        disabled={false}
+      />,
+    );
+    const connectedRefetchCount = refetchSlot.mock.calls.length;
+    jest.advanceTimersByTime(2000);
+    expect(refetchSlot.mock.calls.length).toBe(connectedRefetchCount);
+    jest.useRealTimers();
   });
 
   it("shows Not connected for shared-flow users without slot bindings", () => {

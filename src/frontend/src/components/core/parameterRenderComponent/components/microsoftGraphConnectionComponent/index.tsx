@@ -8,8 +8,10 @@ import {
   usePostMicrosoftReconsent,
 } from "@/controllers/API/queries/microsoft";
 import {
-  assignMicrosoftAuthorizationUrl,
   buildMicrosoftReturnPath,
+  type MicrosoftAuthorizationWindow,
+  navigateMicrosoftAuthorizationWindow,
+  openMicrosoftAuthorizationPlaceholder,
   getMicrosoftAuthorizationUrl,
   getMicrosoftAuthorizedApplications,
   getMicrosoftConnectionEmail,
@@ -175,6 +177,9 @@ export const MicrosoftGraphConnectionComponent = ({
     ? applications
     : DEFAULT_APPLICATIONS;
   const [authorizeMessage, setAuthorizeMessage] = useState("");
+  const [authorizationInProgress, setAuthorizationInProgress] = useState(false);
+  const authorizationStartedAtRef = useRef<number | null>(null);
+  const authorizationWindowRef = useRef<MicrosoftAuthorizationWindow>(null);
   const handleOnNewValueRef = useRef(handleOnNewValue);
   const safeConnection = useMemo(
     () => buildSafeMicrosoftConnection(safeStatus, connectionSlot, connected),
@@ -234,19 +239,49 @@ export const MicrosoftGraphConnectionComponent = ({
     connected,
   ]);
 
+  const closeAuthorizationWindow = () => {
+    const popup = authorizationWindowRef.current;
+    authorizationWindowRef.current = null;
+
+    if (popup && !popup.closed) {
+      try {
+        popup.close();
+      } catch {
+        // Ignore close failures.
+      }
+    }
+  };
+
+  const startSlotRefresh = () => {
+    authorizationStartedAtRef.current = Date.now();
+    setAuthorizationInProgress(true);
+    slotQuery.refetch?.();
+  };
+
+  const stopSlotRefresh = () => {
+    authorizationStartedAtRef.current = null;
+    setAuthorizationInProgress(false);
+  };
+
   const setAuthorizationResult = (response: MicrosoftAuthorizeResponse) => {
     const authorizationUrl = getMicrosoftAuthorizationUrl(response);
-    // OAuth must return to the same canvas path, so navigate the current browsing context.
     if (authorizationUrl) {
       window.dispatchEvent(
         new CustomEvent("langflow:microsoft-authorization", {
           detail: { authorizationUrl },
         }),
       );
-      assignMicrosoftAuthorizationUrl(authorizationUrl);
+      navigateMicrosoftAuthorizationWindow(
+        authorizationUrl,
+        authorizationWindowRef.current,
+      );
+      authorizationWindowRef.current = null;
+      startSlotRefresh();
       return;
     }
 
+    closeAuthorizationWindow();
+    stopSlotRefresh();
     setAuthorizeMessage(
       response.error?.message ||
         (response.ok === false
@@ -289,6 +324,55 @@ export const MicrosoftGraphConnectionComponent = ({
 
   const payload = { flow_id: flowId, return_url: buildMicrosoftReturnPath() };
 
+  const beginAuthorization = (
+    mutation: typeof authorize | typeof reconsent,
+  ) => {
+    setAuthorizeMessage("");
+    authorizationWindowRef.current = openMicrosoftAuthorizationPlaceholder();
+    mutation.mutate(payload, {
+      onSuccess: setAuthorizationResult,
+      onError: (error) => {
+        closeAuthorizationWindow();
+        stopSlotRefresh();
+        setAuthorizeMessage(getErrorMessage(error));
+      },
+    });
+  };
+
+  useEffect(() => {
+    if (!authorizationInProgress) return;
+
+    const interval = window.setInterval(() => {
+      if (
+        authorizationStartedAtRef.current &&
+        Date.now() - authorizationStartedAtRef.current > 120_000
+      ) {
+        stopSlotRefresh();
+        return;
+      }
+
+      slotQuery.refetch?.();
+    }, 2000);
+
+    return () => window.clearInterval(interval);
+  }, [authorizationInProgress, slotQuery.refetch]);
+
+  useEffect(() => {
+    if (connected) stopSlotRefresh();
+  }, [connected]);
+
+  useEffect(() => {
+    const handler = () => {
+      if (document.visibilityState === "visible") slotQuery.refetch?.();
+    };
+    document.addEventListener("visibilitychange", handler);
+    window.addEventListener("focus", handler);
+    return () => {
+      document.removeEventListener("visibilitychange", handler);
+      window.removeEventListener("focus", handler);
+    };
+  }, [slotQuery.refetch]);
+
   return (
     <div
       className="flex w-full flex-col gap-2 rounded-md border border-border p-3"
@@ -308,16 +392,7 @@ export const MicrosoftGraphConnectionComponent = ({
             authorize.isPending || reconsent.isPending || disconnect.isPending
           }
           onClick={() => {
-            if (connected)
-              reconsent.mutate(payload, {
-                onSuccess: setAuthorizationResult,
-                onError: (error) => setAuthorizeMessage(getErrorMessage(error)),
-              });
-            else
-              authorize.mutate(payload, {
-                onSuccess: setAuthorizationResult,
-                onError: (error) => setAuthorizeMessage(getErrorMessage(error)),
-              });
+            beginAuthorization(connected ? reconsent : authorize);
           }}
         >
           {buttonLabel}
@@ -327,20 +402,18 @@ export const MicrosoftGraphConnectionComponent = ({
             <Button
               size="xs"
               variant="outline"
-              onClick={() =>
-                reconsent.mutate(payload, {
-                  onSuccess: setAuthorizationResult,
-                  onError: (error) =>
-                    setAuthorizeMessage(getErrorMessage(error)),
-                })
-              }
+              onClick={() => beginAuthorization(reconsent)}
             >
               Reconnect Microsoft
             </Button>
             <Button
               size="xs"
               variant="outline"
-              onClick={() => disconnect.mutate(undefined)}
+              onClick={() => {
+                closeAuthorizationWindow();
+                stopSlotRefresh();
+                disconnect.mutate(undefined);
+              }}
             >
               Disconnect
             </Button>
