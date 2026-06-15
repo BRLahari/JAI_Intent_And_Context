@@ -121,6 +121,22 @@ def test_microsoft_app_outputs_use_json_display_name() -> None:
         assert {output["display_name"] for output in outputs} == {"JSON"}, component_name
 
 
+def test_microsoft_app_connection_fields_match_sidebar_contract() -> None:
+    microsoft_components = _microsoft_components()
+
+    for component_name in MICROSOFT_APP_COMPONENTS:
+        template = microsoft_components[component_name]["template"]
+        microsoft_connection = template["microsoft_connection"]
+        connection_slot = template["connection_slot"]
+
+        assert microsoft_connection["display_name"] == "Microsoft Connection", component_name
+        assert microsoft_connection["advanced"] is False, component_name
+        assert microsoft_connection["show"] is True, component_name
+        assert {"Data", "JSON"} & set(microsoft_connection["input_types"]), component_name
+        assert connection_slot["advanced"] is True, component_name
+        assert connection_slot["value"] == "default", component_name
+
+
 def test_microsoft_embedded_code_no_longer_uses_response_output_display_name() -> None:
     microsoft_components = _microsoft_components()
 
@@ -167,12 +183,15 @@ def test_microsoft_stage_4b_legacy_connector_fields_are_not_visible() -> None:
 
 def test_microsoft_graph_connection_index_metadata_matches_source_contract() -> None:
     microsoft_graph_connection = _microsoft_components()[GRAPH_CONNECTION_COMPONENT]
-    connection_slot = microsoft_graph_connection["template"]["connection_slot"]
+    template = microsoft_graph_connection["template"]
+    connection_slot = template["connection_slot"]
 
     metadata = microsoft_graph_connection["metadata"]
 
+    assert "microsoft_connection" not in template
     assert metadata["module"].endswith("graph_connection.connector_service_info.MicrosoftGraphConnection")
     assert metadata["frontend_renderer"] == "microsoft_graph_connection"
     assert metadata["connection_kind"] == "microsoft_graph"
     assert connection_slot["type"] == "connect"
     assert connection_slot["name"] == "connection_slot"
+    assert connection_slot["advanced"] is False
