@@ -93,6 +93,27 @@ def _constraint_names(conn: sa.Connection, table_name: str) -> set[str]:
     return names
 
 
+def _constraint_candidate_names(table_name: str, constraint: sa.Constraint) -> set[str]:
+    names: set[str] = set()
+    if constraint.name:
+        names.add(constraint.name)
+
+    if isinstance(constraint, sa.CheckConstraint):
+        if constraint.name:
+            names.add(f"ck_{table_name}_{constraint.name}")
+    elif isinstance(constraint, sa.ForeignKeyConstraint):
+        local_column = next((element.parent.name for element in constraint.elements), None)
+        referred_table = next((element.column.table.name for element in constraint.elements), None)
+        if local_column and referred_table:
+            names.add(f"fk_{table_name}_{local_column}_{referred_table}")
+    elif isinstance(constraint, sa.UniqueConstraint):
+        first_column = next((column.name for column in constraint.columns), None)
+        if first_column:
+            names.add(f"uq_{table_name}_{first_column}")
+
+    return names
+
+
 def _run_original_idempotent_repairs() -> None:
     for module_name in _REPAIR_MODULES:
         module = importlib.import_module(module_name)
@@ -152,7 +173,10 @@ def _repair_missing_constraints(conn: sa.Connection, metadata: sa.MetaData, tabl
         table = metadata.tables[table_name]
         with op.batch_alter_table(table_name, schema=None) as batch_op:
             for constraint in table.constraints:
-                if not constraint.name or constraint.name in existing:
+                candidate_names = _constraint_candidate_names(table_name, constraint)
+                if candidate_names & existing:
+                    continue
+                if not constraint.name:
                     continue
                 if isinstance(constraint, sa.ForeignKeyConstraint):
                     referred = constraint.elements[0].column.table.name
