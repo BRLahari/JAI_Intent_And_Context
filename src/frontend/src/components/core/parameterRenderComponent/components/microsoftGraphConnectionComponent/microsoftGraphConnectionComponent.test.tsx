@@ -394,6 +394,100 @@ describe("MicrosoftGraphConnectionComponent", () => {
     expect(handleOnNewValue).toHaveBeenCalledTimes(1);
   });
 
+  it("deduplicates identical payload emissions across new handlers and uses latest handler for slot changes", () => {
+    const consoleErrorSpy = jest
+      .spyOn(console, "error")
+      .mockImplementation(jest.fn());
+    slotData = { ok: true, status: "missing" };
+    const handlers = [jest.fn(), jest.fn(), jest.fn(), jest.fn()];
+
+    const createElement = (handleOnNewValue: jest.Mock) => (
+      <MicrosoftGraphConnectionComponent
+        value="default"
+        handleOnNewValue={handleOnNewValue}
+        id="microsoft_connection_slot"
+        editNode={true}
+        disabled={false}
+      />
+    );
+
+    const { rerender } = render(createElement(handlers[0]));
+
+    expect(handlers[0]).toHaveBeenCalledTimes(1);
+    expect(handlers[0]).toHaveBeenLastCalledWith(
+      {
+        value: "default",
+        connection: {
+          connection_slot: "default",
+          status: "missing",
+          connection_id: null,
+          authorized_applications: [],
+        },
+      },
+      { skipSnapshot: true },
+    );
+
+    rerender(createElement(handlers[1]));
+    rerender(createElement(handlers[2]));
+
+    expect(
+      handlers.reduce(
+        (callCount, handler) => callCount + handler.mock.calls.length,
+        0,
+      ),
+    ).toBe(1);
+
+    slotData = {
+      ok: true,
+      status: "active",
+      connection_id: "connection-1",
+      tenant_id: "tenant-1",
+      email: "user@example.com",
+      granted_scopes: ["User.Read"],
+      authorized_applications: ["outlook_mail"],
+      expires_at: "2026-01-01T00:00:00Z",
+      access_token: "secret-token",
+    };
+
+    rerender(createElement(handlers[3]));
+
+    expect(handlers[3]).toHaveBeenCalledTimes(1);
+    expect(handlers[3]).toHaveBeenLastCalledWith(
+      {
+        value: "default",
+        connection: {
+          connection_slot: "default",
+          connection_id: "connection-1",
+          tenant_id: "tenant-1",
+          status: "active",
+          email: "user@example.com",
+          granted_scopes: ["User.Read"],
+          authorized_applications: ["outlook_mail"],
+          expires_at: "2026-01-01T00:00:00Z",
+        },
+      },
+      { skipSnapshot: true },
+    );
+    expect(
+      handlers.reduce(
+        (callCount, handler) => callCount + handler.mock.calls.length,
+        0,
+      ),
+    ).toBe(2);
+    expect(JSON.stringify(handlers[3].mock.calls.at(-1)?.[0])).not.toContain(
+      "secret-token",
+    );
+    expect(
+      consoleErrorSpy.mock.calls.some((call) =>
+        call.some((item) =>
+          String(item).match(/maximum update depth|not wrapped in act/i),
+        ),
+      ),
+    ).toBe(false);
+
+    consoleErrorSpy.mockRestore();
+  });
+
   it("does not emit again when the serialized payload is already the current value", () => {
     const handleOnNewValue = jest.fn();
     slotData = undefined;
