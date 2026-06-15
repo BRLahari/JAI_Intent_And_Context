@@ -25,8 +25,6 @@ def test_graph_connection_sanitizes_api_payload_to_allowed_fields_only() -> None
         "granted_scopes": ["User.Read"],
         "authorized_applications": ["Outlook"],
         "expires_at": "2026-01-01T00:00:00Z",
-        "authorization_url": "https://login.example.test",
-        "error": None,
         "access_token": "secret-token",
         "refresh_token": "secret-refresh",
         "connector_api_key": "secret-key",
@@ -41,8 +39,6 @@ def test_graph_connection_sanitizes_api_payload_to_allowed_fields_only() -> None
         "granted_scopes": ["User.Read"],
         "authorized_applications": ["Outlook"],
         "expires_at": "2026-01-01T00:00:00Z",
-        "authorization_url": "https://login.example.test",
-        "error": None,
     }
 
 
