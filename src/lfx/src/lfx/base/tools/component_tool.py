@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-import asyncio
+import inspect
 import re
 from copy import deepcopy
 from typing import TYPE_CHECKING
@@ -84,7 +84,7 @@ def _patch_send_message_decorator(component, func):
         finally:
             component.send_message = original_send_message
 
-    return async_wrapper if asyncio.iscoroutinefunction(func) else sync_wrapper
+    return async_wrapper if inspect.iscoroutinefunction(func) else sync_wrapper
 
 
 def _build_output_function(
@@ -356,7 +356,7 @@ class ComponentToolkit:
             name = _derive_tool_name(self.component, f"{output.method}".strip("."), eligible_outputs)
             formatted_name = _format_tool_name(name)
             event_manager = self.component.get_event_manager()
-            if asyncio.iscoroutinefunction(output_method):
+            if inspect.iscoroutinefunction(output_method):
                 tools.append(
                     StructuredTool(
                         name=formatted_name,
