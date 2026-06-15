@@ -14,8 +14,8 @@ import {
   getMicrosoftAuthorizedApplications,
   getMicrosoftConnectionEmail,
   getMicrosoftFlowIdFromLocation,
-  sanitizeMicrosoftConnectionObject,
   isMicrosoftConnectionConnected,
+  sanitizeMicrosoftConnectionObject,
 } from "@/utils/microsoft/connection";
 import type { InputProps } from "../../types";
 
@@ -46,6 +46,25 @@ const pickFirstDefined = (...values: unknown[]): unknown =>
 
 const asArray = (value: unknown): unknown[] =>
   Array.isArray(value) ? value : [];
+
+const serializeMicrosoftConnectionPayload = (payload: unknown): string =>
+  JSON.stringify(payload);
+
+const getSerializedMicrosoftConnectionPayload = (value: unknown): string => {
+  if (!value || typeof value !== "object") {
+    return "";
+  }
+
+  const submittedValue = value as { connection?: unknown; value?: unknown };
+  if (!("connection" in submittedValue) || !("value" in submittedValue)) {
+    return "";
+  }
+
+  return serializeMicrosoftConnectionPayload({
+    value: submittedValue.value,
+    connection: submittedValue.connection,
+  });
+};
 
 const buildSafeMicrosoftConnection = (
   status: ReturnType<typeof sanitizeMicrosoftConnectionObject>,
@@ -166,23 +185,32 @@ export const MicrosoftGraphConnectionComponent = ({
     [connectionSlot, safeConnection],
   );
   const submittedPayloadKey = useMemo(
-    () => JSON.stringify(submittedPayload),
+    () => serializeMicrosoftConnectionPayload(submittedPayload),
     [submittedPayload],
   );
-  const lastSubmittedPayloadKeyRef = useRef<string>("");
+  const currentValuePayloadKey = useMemo(
+    () => getSerializedMicrosoftConnectionPayload(value),
+    [value],
+  );
+  const lastSubmittedPayloadKeyRef = useRef<string>(currentValuePayloadKey);
 
   useEffect(() => {
     handleOnNewValueRef.current = handleOnNewValue;
   }, [handleOnNewValue]);
 
   useEffect(() => {
+    if (submittedPayloadKey === currentValuePayloadKey) {
+      lastSubmittedPayloadKeyRef.current = submittedPayloadKey;
+      return;
+    }
+
     if (submittedPayloadKey === lastSubmittedPayloadKeyRef.current) {
       return;
     }
 
     lastSubmittedPayloadKeyRef.current = submittedPayloadKey;
     handleOnNewValueRef.current(submittedPayload, { skipSnapshot: true });
-  }, [submittedPayload, submittedPayloadKey]);
+  }, [currentValuePayloadKey, submittedPayload, submittedPayloadKey]);
 
   const buttonLabel = useMemo(() => {
     if (authorize.isPending || reconsent.isPending || disconnect.isPending)
