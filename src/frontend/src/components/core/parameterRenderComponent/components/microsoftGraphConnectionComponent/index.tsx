@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import {
   type MicrosoftAuthorizeResponse,
@@ -131,20 +131,33 @@ export const MicrosoftGraphConnectionComponent = ({
     ? applications
     : DEFAULT_APPLICATIONS;
   const [authorizeMessage, setAuthorizeMessage] = useState("");
+  const handleOnNewValueRef = useRef(handleOnNewValue);
+  const safeConnection = useMemo(
+    () => buildSafeMicrosoftConnection(safeStatus, connectionSlot, connected),
+    [safeStatus, connectionSlot, connected],
+  );
+  const submittedPayload = useMemo(
+    () => ({ value: connectionSlot, connection: safeConnection }),
+    [connectionSlot, safeConnection],
+  );
+  const submittedPayloadKey = useMemo(
+    () => JSON.stringify(submittedPayload),
+    [submittedPayload],
+  );
+  const lastSubmittedPayloadKeyRef = useRef<string>("");
 
   useEffect(() => {
-    handleOnNewValue(
-      {
-        value: connectionSlot,
-        connection: buildSafeMicrosoftConnection(
-          safeStatus,
-          connectionSlot,
-          connected,
-        ),
-      },
-      { skipSnapshot: true },
-    );
-  }, [connectionSlot, connected, handleOnNewValue, safeStatus]);
+    handleOnNewValueRef.current = handleOnNewValue;
+  }, [handleOnNewValue]);
+
+  useEffect(() => {
+    if (submittedPayloadKey === lastSubmittedPayloadKeyRef.current) {
+      return;
+    }
+
+    lastSubmittedPayloadKeyRef.current = submittedPayloadKey;
+    handleOnNewValueRef.current(submittedPayload, { skipSnapshot: true });
+  }, [submittedPayload, submittedPayloadKey]);
 
   const buttonLabel = useMemo(() => {
     if (authorize.isPending || reconsent.isPending || disconnect.isPending)
