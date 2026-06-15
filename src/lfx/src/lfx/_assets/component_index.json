@@ -90529,7 +90529,8 @@
           "icon": "Microsoft",
           "legacy": false,
           "metadata": {
-            "code_hash": "e2fc087a678c",
+            "code_hash": "4c9c81509050",
+            "connection_kind": "microsoft_graph",
             "dependencies": {
               "dependencies": [
                 {
@@ -90539,6 +90540,7 @@
               ],
               "total_dependencies": 1
             },
+            "frontend_renderer": "microsoft_graph_connection",
             "keywords": [
               "microsoft",
               "graph",
@@ -90584,7 +90586,7 @@
               "show": true,
               "title_case": false,
               "type": "code",
-              "value": "\"\"\"Microsoft Graph connection component and bundle metadata.\"\"\"\n\nfrom __future__ import annotations\n\nfrom typing import Any\n\nfrom lfx.custom import Component\nfrom lfx.inputs.inputs import ConnectionInput\nfrom lfx.io import Output\nfrom lfx.schema import Data\n\n_DEFAULT_SLOT = \"default\"\n_ALLOWED_CONNECTION_FIELDS = {\n    \"connection_slot\",\n    \"connection_id\",\n    \"tenant_id\",\n    \"status\",\n    \"email\",\n    \"granted_scopes\",\n    \"authorized_applications\",\n    \"expires_at\",\n    \"authorization_url\",\n    \"error\",\n}\n\n\nclass MicrosoftGraphConnection(Component):\n    display_name = \"Microsoft Graph Connection\"\n    name = \"MicrosoftGraphConnection\"\n    icon = \"Microsoft\"\n    description = \"Connect Microsoft Graph for this flow without storing tokens in flow JSON.\"\n    documentation = \"docs/docs/Components/microsoft-connector-service.md\"\n    metadata = {\"keywords\": [\"microsoft\", \"graph\", \"connection\", \"oauth\"]}\n\n    inputs = [\n        ConnectionInput(\n            name=\"connection_slot\",\n            display_name=\"Microsoft Connection\",\n            value=_DEFAULT_SLOT,\n            options=[{\"name\": _DEFAULT_SLOT, \"icon\": \"Microsoft\", \"link\": \"\"}],\n            helper_text=\"Connection slot/alias only; tokens stay in connector storage.\",\n            button_metadata={\"variant\": \"primary\", \"icon\": \"Microsoft\"},\n        )\n    ]\n    outputs = [Output(display_name=\"JSON\", name=\"data\", method=\"build_connection\")]\n\n    def build_connection(self) -> Data:\n        \"\"\"Return the safe connection contract stored with the flow.\"\"\"\n        data = Data(data={\"connection_slot\": self.connection_slot or _DEFAULT_SLOT})\n        self.status = data\n        return data\n\n    @staticmethod\n    def sanitize_connection_payload(payload: dict[str, Any]) -> dict[str, Any]:\n        \"\"\"Keep only frontend-safe Microsoft connection response fields.\"\"\"\n        return {key: value for key, value in payload.items() if key in _ALLOWED_CONNECTION_FIELDS}\n\n\nclass MicrosoftConnectorServiceInfo(Component):\n    display_name = \"Microsoft Connector Service\"\n    name = \"MicrosoftConnectorServiceInfo\"\n    icon = \"Microsoft\"\n    description = \"Static Microsoft Bundle metadata. Use Microsoft Graph Connection for flow connections.\"\n    documentation = \"docs/docs/Components/microsoft-connector-service.md\"\n    hidden = True\n    internal = True\n    legacy = True\n    replacement = [\"MicrosoftGraphConnection\"]\n\n    inputs = []\n    outputs = [Output(display_name=\"Bundle Info\", name=\"data\", method=\"build_info\")]\n\n    def build_info(self) -> Data:\n        \"\"\"Return static Microsoft bundle information without connector runtime state.\"\"\"\n        bundle_info = {\n            \"bundle\": \"Microsoft\",\n            \"category\": \"microsoft\",\n            \"connector_service\": \"Microsoft Graph Connector Service\",\n            \"route_base\": \"/api/v1/microsoft\",\n            \"status\": \"metadata\",\n            \"connection_component\": \"MicrosoftGraphConnection\",\n            \"applications\": [\n                \"outlook_mail\",\n                \"calendar\",\n                \"sharepoint\",\n                \"teams\",\n                \"excel\",\n                \"todo\",\n                \"onedrive\",\n                \"planner\",\n                \"onenote\",\n                \"bookings\",\n                \"powerpoint\",\n                \"powerbi\",\n                \"fabric\",\n                \"dataverse\",\n                \"dynamics\",\n            ],\n            \"rules\": [\n                \"Application components must live under src/lfx/src/lfx/components/microsoft/<application>/\",\n                \"Application components must use MicrosoftConnectorClient\",\n                \"Application components must not handle OAuth, tokens, or direct Microsoft API calls\",\n            ],\n        }\n        data = Data(data=bundle_info)\n        self.status = data\n        return data\n"
+              "value": "\"\"\"Microsoft Graph connection component and bundle metadata.\"\"\"\n\nfrom __future__ import annotations\n\nfrom typing import Any\n\nfrom lfx.custom import Component\nfrom lfx.inputs.inputs import ConnectionInput\nfrom lfx.io import Output\nfrom lfx.schema import Data\n\n_DEFAULT_SLOT = \"default\"\n_ALLOWED_CONNECTION_FIELDS = {\n    \"connection_slot\",\n    \"connection_id\",\n    \"tenant_id\",\n    \"status\",\n    \"email\",\n    \"granted_scopes\",\n    \"authorized_applications\",\n    \"expires_at\",\n    \"authorization_url\",\n    \"error\",\n}\n\n\nclass MicrosoftGraphConnection(Component):\n    display_name = \"Microsoft Graph Connection\"\n    name = \"MicrosoftGraphConnection\"\n    icon = \"Microsoft\"\n    description = \"Connect Microsoft Graph for this flow without storing tokens in flow JSON.\"\n    documentation = \"docs/docs/Components/microsoft-connector-service.md\"\n    metadata = {\n        \"keywords\": [\"microsoft\", \"graph\", \"connection\", \"oauth\"],\n        \"frontend_renderer\": \"microsoft_graph_connection\",\n        \"connection_kind\": \"microsoft_graph\",\n    }\n\n    inputs = [\n        ConnectionInput(\n            name=\"connection_slot\",\n            display_name=\"Microsoft Connection\",\n            value=_DEFAULT_SLOT,\n            options=[{\"name\": _DEFAULT_SLOT, \"icon\": \"Microsoft\", \"link\": \"\"}],\n            helper_text=\"Connection slot/alias only; tokens stay in connector storage.\",\n            button_metadata={\"variant\": \"primary\", \"icon\": \"Microsoft\"},\n        )\n    ]\n    outputs = [Output(display_name=\"JSON\", name=\"data\", method=\"build_connection\")]\n\n    def build_connection(self) -> Data:\n        \"\"\"Return the safe connection contract stored with the flow.\"\"\"\n        data = Data(data={\"connection_slot\": self.connection_slot or _DEFAULT_SLOT})\n        self.status = data\n        return data\n\n    @staticmethod\n    def sanitize_connection_payload(payload: dict[str, Any]) -> dict[str, Any]:\n        \"\"\"Keep only frontend-safe Microsoft connection response fields.\"\"\"\n        return {key: value for key, value in payload.items() if key in _ALLOWED_CONNECTION_FIELDS}\n\n\nclass MicrosoftConnectorServiceInfo(Component):\n    display_name = \"Microsoft Connector Service\"\n    name = \"MicrosoftConnectorServiceInfo\"\n    icon = \"Microsoft\"\n    description = \"Static Microsoft Bundle metadata. Use Microsoft Graph Connection for flow connections.\"\n    documentation = \"docs/docs/Components/microsoft-connector-service.md\"\n    hidden = True\n    internal = True\n    legacy = True\n    replacement = [\"MicrosoftGraphConnection\"]\n\n    inputs = []\n    outputs = [Output(display_name=\"Bundle Info\", name=\"data\", method=\"build_info\")]\n\n    def build_info(self) -> Data:\n        \"\"\"Return static Microsoft bundle information without connector runtime state.\"\"\"\n        bundle_info = {\n            \"bundle\": \"Microsoft\",\n            \"category\": \"microsoft\",\n            \"connector_service\": \"Microsoft Graph Connector Service\",\n            \"route_base\": \"/api/v1/microsoft\",\n            \"status\": \"metadata\",\n            \"connection_component\": \"MicrosoftGraphConnection\",\n            \"applications\": [\n                \"outlook_mail\",\n                \"calendar\",\n                \"sharepoint\",\n                \"teams\",\n                \"excel\",\n                \"todo\",\n                \"onedrive\",\n                \"planner\",\n                \"onenote\",\n                \"bookings\",\n                \"powerpoint\",\n                \"powerbi\",\n                \"fabric\",\n                \"dataverse\",\n                \"dynamics\",\n            ],\n            \"rules\": [\n                \"Application components must live under src/lfx/src/lfx/components/microsoft/<application>/\",\n                \"Application components must use MicrosoftConnectorClient\",\n                \"Application components must not handle OAuth, tokens, or direct Microsoft API calls\",\n            ],\n        }\n        data = Data(data=bundle_info)\n        self.status = data\n        return data\n"
             },
             "connection_slot": {
               "_input_type": "ConnectionInput",
@@ -91485,7 +91487,7 @@
         },
         "MicrosoftPowerBIOperation": {
           "base_classes": [
-            "Data"
+            "JSON"
           ],
           "beta": false,
           "conditional_paths": [],
@@ -91506,7 +91508,7 @@
           "icon": "MicrosoftPowerBI",
           "legacy": false,
           "metadata": {
-            "code_hash": "manual-powerbi-current-source",
+            "code_hash": "28a1a6d90940",
             "dependencies": {
               "dependencies": [
                 {
@@ -91535,10 +91537,10 @@
               "group_outputs": false,
               "method": "run_operation",
               "name": "data",
-              "selected": "Data",
+              "selected": "JSON",
               "tool_mode": true,
               "types": [
-                "Data"
+                "JSON"
               ],
               "value": "__UNDEFINED__"
             }
@@ -91546,6 +91548,85 @@
           "pinned": false,
           "template": {
             "_type": "Component",
+            "body": {
+              "_input_type": "DictInput",
+              "advanced": false,
+              "display_name": "Body",
+              "dynamic": false,
+              "info": "",
+              "list": false,
+              "list_add_label": "Add More",
+              "name": "body",
+              "override_skip": false,
+              "placeholder": "",
+              "required": false,
+              "show": true,
+              "title_case": false,
+              "tool_mode": false,
+              "trace_as_input": true,
+              "track_in_telemetry": false,
+              "type": "dict",
+              "value": {}
+            },
+            "code": {
+              "advanced": true,
+              "dynamic": true,
+              "fileTypes": [],
+              "file_path": "",
+              "info": "",
+              "list": false,
+              "load_from_db": false,
+              "multiline": true,
+              "name": "code",
+              "password": false,
+              "placeholder": "",
+              "required": true,
+              "show": true,
+              "title_case": false,
+              "type": "code",
+              "value": "\"\"\"Power BI component backed by the Microsoft Connector Service.\"\"\"\n\nfrom __future__ import annotations\n\nfrom typing import Any\n\nfrom lfx.components.microsoft._shared.sanitization import sanitize_secret_fields\nfrom lfx.components.microsoft.connector_client import build_connector_client\nfrom lfx.custom import Component\nfrom lfx.io import DataInput, DictInput, DropdownInput, Output, StrInput\nfrom lfx.schema import Data\n\n_DEFAULT_SLOT = \"default\"\n_OPERATION_OPTIONS = [\n    \"powerbi.list_workspaces\",\n    \"powerbi.list_reports\",\n    \"powerbi.list_datasets\",\n    \"powerbi.query_dataset\",\n    \"powerbi.refresh_dataset\",\n    \"powerbi.get_report_metadata\",\n]\n\n\ndef _as_dict(value: Any) -> dict[str, Any]:\n    if value is None:\n        return {}\n    if isinstance(value, Data):\n        return dict(value.data or {})\n    if hasattr(value, \"data\") and isinstance(value.data, dict):\n        return dict(value.data)\n    return dict(value) if isinstance(value, dict) else {}\n\n\nclass MicrosoftPowerBIOperation(Component):\n    display_name = \"Microsoft Power BI\"\n    name = \"MicrosoftPowerBIOperation\"\n    icon = \"MicrosoftPowerBI\"\n    description = \"Run approved Power BI operations through the Microsoft Connector Service.\"\n    documentation = \"docs/docs/Components/microsoft-connector-service.md\"\n    metadata = {\"keywords\": [\"microsoft\", \"powerbi\", \"analytics\", \"dataset\", \"report\"]}\n\n    inputs = [\n        DataInput(name=\"microsoft_connection\", display_name=\"Microsoft Connection\", advanced=True),\n        StrInput(name=\"connection_slot\", display_name=\"Connection Slot\", value=_DEFAULT_SLOT),\n        DropdownInput(\n            name=\"operation\", display_name=\"Operation\", options=_OPERATION_OPTIONS, value=_OPERATION_OPTIONS[0]\n        ),\n        DictInput(name=\"params\", display_name=\"Query Parameters\", value={}, advanced=True),\n        DictInput(name=\"body\", display_name=\"Body\", value={}),\n        DictInput(name=\"confirmation\", display_name=\"Confirmation\", value={}, advanced=True),\n    ]\n    outputs = [Output(display_name=\"JSON\", name=\"data\", method=\"run_operation\")]\n\n    async def run_operation(self) -> Data:\n        client = getattr(self, \"_microsoft_client\", None) or self._client()\n        response = await client.raw_invoke(\n            operation=self.operation,\n            params=sanitize_secret_fields(_as_dict(self.params)),\n            body=sanitize_secret_fields(_as_dict(self.body)),\n            confirmation=sanitize_secret_fields(_as_dict(self.confirmation)) or None,\n        )\n        data = Data(data=sanitize_secret_fields(response.model_dump(mode=\"json\")))\n        self.status = data\n        return data\n\n    def _client(self):\n        connection = _as_dict(getattr(self, \"microsoft_connection\", None))\n        slot = str(getattr(self, \"connection_slot\", None) or _DEFAULT_SLOT)\n        return build_connector_client(connection=connection, connection_slot=slot)\n\n\n__all__ = [\"MicrosoftPowerBIOperation\"]\n"
+            },
+            "confirmation": {
+              "_input_type": "DictInput",
+              "advanced": true,
+              "display_name": "Confirmation",
+              "dynamic": false,
+              "info": "",
+              "list": false,
+              "list_add_label": "Add More",
+              "name": "confirmation",
+              "override_skip": false,
+              "placeholder": "",
+              "required": false,
+              "show": true,
+              "title_case": false,
+              "tool_mode": false,
+              "trace_as_input": true,
+              "track_in_telemetry": false,
+              "type": "dict",
+              "value": {}
+            },
+            "connection_slot": {
+              "_input_type": "StrInput",
+              "advanced": false,
+              "display_name": "Connection Slot",
+              "dynamic": false,
+              "info": "",
+              "list": false,
+              "list_add_label": "Add More",
+              "load_from_db": false,
+              "name": "connection_slot",
+              "override_skip": false,
+              "placeholder": "",
+              "required": false,
+              "show": true,
+              "title_case": false,
+              "tool_mode": false,
+              "trace_as_metadata": true,
+              "track_in_telemetry": false,
+              "type": "str",
+              "value": "default"
+            },
             "microsoft_connection": {
               "_input_type": "JSONInput",
               "advanced": true,
@@ -91570,27 +91651,6 @@
               "track_in_telemetry": false,
               "type": "other",
               "value": ""
-            },
-            "connection_slot": {
-              "_input_type": "StrInput",
-              "advanced": false,
-              "display_name": "Connection Slot",
-              "dynamic": false,
-              "info": "",
-              "list": false,
-              "list_add_label": "Add More",
-              "load_from_db": false,
-              "name": "connection_slot",
-              "override_skip": false,
-              "placeholder": "",
-              "required": false,
-              "show": true,
-              "title_case": false,
-              "tool_mode": false,
-              "trace_as_metadata": true,
-              "track_in_telemetry": false,
-              "type": "str",
-              "value": "default"
             },
             "operation": {
               "_input_type": "DropdownInput",
@@ -91642,64 +91702,6 @@
               "track_in_telemetry": false,
               "type": "dict",
               "value": {}
-            },
-            "body": {
-              "_input_type": "DictInput",
-              "advanced": false,
-              "display_name": "Body",
-              "dynamic": false,
-              "info": "",
-              "list": false,
-              "list_add_label": "Add More",
-              "name": "body",
-              "override_skip": false,
-              "placeholder": "",
-              "required": false,
-              "show": true,
-              "title_case": false,
-              "tool_mode": false,
-              "trace_as_input": true,
-              "track_in_telemetry": false,
-              "type": "dict",
-              "value": {}
-            },
-            "confirmation": {
-              "_input_type": "DictInput",
-              "advanced": true,
-              "display_name": "Confirmation",
-              "dynamic": false,
-              "info": "",
-              "list": false,
-              "list_add_label": "Add More",
-              "name": "confirmation",
-              "override_skip": false,
-              "placeholder": "",
-              "required": false,
-              "show": true,
-              "title_case": false,
-              "tool_mode": false,
-              "trace_as_input": true,
-              "track_in_telemetry": false,
-              "type": "dict",
-              "value": {}
-            },
-            "code": {
-              "advanced": true,
-              "dynamic": true,
-              "fileTypes": [],
-              "file_path": "",
-              "info": "",
-              "list": false,
-              "load_from_db": false,
-              "multiline": true,
-              "name": "code",
-              "password": false,
-              "placeholder": "",
-              "required": true,
-              "show": true,
-              "title_case": false,
-              "type": "code",
-              "value": "\"\"\"Power BI component backed by the Microsoft Connector Service.\"\"\"\n\nfrom __future__ import annotations\n\nfrom typing import Any\n\nfrom lfx.components.microsoft._shared.sanitization import sanitize_secret_fields\nfrom lfx.components.microsoft.connector_client import build_connector_client\nfrom lfx.custom import Component\nfrom lfx.io import DataInput, DictInput, DropdownInput, Output, StrInput\nfrom lfx.schema import Data\n\n_DEFAULT_SLOT = \"default\"\n_OPERATION_OPTIONS = [\n    \"powerbi.list_workspaces\",\n    \"powerbi.list_reports\",\n    \"powerbi.list_datasets\",\n    \"powerbi.query_dataset\",\n    \"powerbi.refresh_dataset\",\n    \"powerbi.get_report_metadata\",\n]\n\n\ndef _as_dict(value: Any) -> dict[str, Any]:\n    if value is None:\n        return {}\n    if isinstance(value, Data):\n        return dict(value.data or {})\n    if hasattr(value, \"data\") and isinstance(value.data, dict):\n        return dict(value.data)\n    return dict(value) if isinstance(value, dict) else {}\n\n\nclass MicrosoftPowerBIOperation(Component):\n    display_name = \"Microsoft Power BI\"\n    name = \"MicrosoftPowerBIOperation\"\n    icon = \"MicrosoftPowerBI\"\n    description = \"Run approved Power BI operations through the Microsoft Connector Service.\"\n    documentation = \"docs/docs/Components/microsoft-connector-service.md\"\n    metadata = {\"keywords\": [\"microsoft\", \"powerbi\", \"analytics\", \"dataset\", \"report\"]}\n\n    inputs = [\n        DataInput(name=\"microsoft_connection\", display_name=\"Microsoft Connection\", advanced=True),\n        StrInput(name=\"connection_slot\", display_name=\"Connection Slot\", value=_DEFAULT_SLOT),\n        DropdownInput(\n            name=\"operation\", display_name=\"Operation\", options=_OPERATION_OPTIONS, value=_OPERATION_OPTIONS[0]\n        ),\n        DictInput(name=\"params\", display_name=\"Query Parameters\", value={}, advanced=True),\n        DictInput(name=\"body\", display_name=\"Body\", value={}),\n        DictInput(name=\"confirmation\", display_name=\"Confirmation\", value={}, advanced=True),\n    ]\n    outputs = [Output(display_name=\"JSON\", name=\"data\", method=\"run_operation\")]\n\n    async def run_operation(self) -> Data:\n        client = getattr(self, \"_microsoft_client\", None) or self._client()\n        response = await client.raw_invoke(\n            operation=self.operation,\n            params=sanitize_secret_fields(_as_dict(self.params)),\n            body=sanitize_secret_fields(_as_dict(self.body)),\n            confirmation=sanitize_secret_fields(_as_dict(self.confirmation)) or None,\n        )\n        data = Data(data=sanitize_secret_fields(response.model_dump(mode=\"json\")))\n        self.status = data\n        return data\n\n    def _client(self):\n        connection = _as_dict(getattr(self, \"microsoft_connection\", None))\n        slot = str(getattr(self, \"connection_slot\", None) or _DEFAULT_SLOT)\n        return build_connector_client(connection=connection, connection_slot=slot)\n\n\n__all__ = [\"MicrosoftPowerBIOperation\"]\n"
             }
           },
           "tool_mode": false
@@ -121612,6 +121614,6 @@
     "num_components": 367,
     "num_modules": 96
   },
-  "sha256": "b45f4fd15126560c0686f6fb5eab93cbb292f578004f3c6c15d5cae172f875eb",
+  "sha256": "c89e1211f43e20adeb330e46cfb753f0ab1497ddc5c8f3e41e980deceafee90c",
   "version": "0.4.6"
 }

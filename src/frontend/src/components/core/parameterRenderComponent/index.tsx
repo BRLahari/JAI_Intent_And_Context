@@ -6,7 +6,6 @@ import TableNodeComponent from "@/components/core/parameterRenderComponent/compo
 import TabComponent from "@/components/core/parameterRenderComponent/components/tabComponent";
 import { TEXT_FIELD_TYPES } from "@/constants/constants";
 import CustomConnectionComponent from "@/customization/components/custom-connectionComponent";
-import MicrosoftGraphConnectionComponent from "./components/microsoftGraphConnectionComponent";
 import CustomInputFileComponent from "@/customization/components/custom-input-file";
 import CustomLinkComponent from "@/customization/components/custom-linkComponent";
 import { ENABLE_INSPECTION_PANEL } from "@/customization/feature-flags";
@@ -19,6 +18,7 @@ import InputListComponent from "./components/inputListComponent";
 import IntComponent from "./components/intComponent";
 import KeypairListComponent from "./components/keypairListComponent";
 import McpComponent from "./components/mcpComponent";
+import MicrosoftGraphConnectionComponent from "./components/microsoftGraphConnectionComponent";
 import MultiselectComponent from "./components/multiselectComponent";
 import MustachePromptAreaComponent from "./components/mustachePromptComponent";
 import PromptAreaComponent from "./components/promptComponent";
@@ -44,6 +44,15 @@ type MicrosoftGraphConnectionCandidate = {
 const MICROSOFT_GRAPH_CONNECTION_MODULE =
   "lfx.components.microsoft.graph_connection.connector_service_info.MicrosoftGraphConnection";
 
+const hasMicrosoftGraphConnectionMetadata = (
+  metadata?: MicrosoftGraphConnectionCandidate["metadata"],
+): boolean => {
+  return (
+    metadata?.frontend_renderer === "microsoft_graph_connection" ||
+    metadata?.connection_kind === "microsoft_graph"
+  );
+};
+
 const isMicrosoftGraphConnectionCandidate = (
   candidate?: MicrosoftGraphConnectionCandidate,
 ): boolean => {
@@ -62,8 +71,7 @@ const isMicrosoftGraphConnectionCandidate = (
     (typeof moduleName === "string" &&
       (moduleName.includes(".MicrosoftGraphConnection") ||
         moduleName === MICROSOFT_GRAPH_CONNECTION_MODULE)) ||
-    metadata?.frontend_renderer === "microsoft_graph_connection" ||
-    metadata?.connection_kind === "microsoft_graph"
+    hasMicrosoftGraphConnectionMetadata(metadata)
   );
 };
 
