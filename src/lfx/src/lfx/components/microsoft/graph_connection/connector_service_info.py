@@ -19,8 +19,6 @@ _ALLOWED_CONNECTION_FIELDS = {
     "granted_scopes",
     "authorized_applications",
     "expires_at",
-    "authorization_url",
-    "error",
 }
 
 
@@ -50,7 +48,11 @@ class MicrosoftGraphConnection(Component):
 
     def build_connection(self) -> Data:
         """Return the safe connection contract stored with the flow."""
-        data = Data(data={"connection_slot": self.connection_slot or _DEFAULT_SLOT})
+        connection_data = {"connection_slot": self.connection_slot or _DEFAULT_SLOT}
+        connection_id = str(getattr(self, "connection_id", "") or "").strip()
+        if connection_id and connection_id != _DEFAULT_SLOT:
+            connection_data["connection_id"] = connection_id
+        data = Data(data=connection_data)
         self.status = data
         return data
 
