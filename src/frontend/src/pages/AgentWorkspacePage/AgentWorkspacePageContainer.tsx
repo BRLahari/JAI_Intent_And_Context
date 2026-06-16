@@ -1211,7 +1211,7 @@ export function AgentWorkspacePageContainer() {
   );
 
   const promptExecution = useWorkspacePromptExecution({
-    sourceFlowId: id,
+    sourceFlowId,
     selectedSession,
     selectedRunId,
     selectedWorkspaceRun,
@@ -1254,7 +1254,9 @@ export function AgentWorkspacePageContainer() {
     },
     isSubmittingPrompt: isSubmittingWorkspacePrompt,
     canSubmitPrompt:
-      Boolean(id) && Boolean(selectedSession) && !isWorkspaceRunDetailLoading,
+      Boolean(sourceFlowId) &&
+      Boolean(selectedSession) &&
+      !isWorkspaceRunDetailLoading,
     isAttachmentUploadInFlight,
     shouldBlockSubmit: shouldBlockSharedPromptSubmit,
     onSubmitPrompt: handleSubmitPrompt,

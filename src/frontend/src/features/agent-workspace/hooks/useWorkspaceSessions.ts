@@ -785,9 +785,20 @@ export function useWorkspaceSessions({
         timeLabel: "now",
         isLocalShell: true,
       };
-      syncWorkspaceSessions((currentSessions) =>
-        orderWorkspaceSessionsWithDefaultFirst([...currentSessions, session]),
-      );
+      syncWorkspaceSessions((currentSessions) => {
+        const defaultSessionIndex = currentSessions.findIndex(
+          isDefaultWorkspaceSession,
+        );
+        if (defaultSessionIndex === -1) {
+          return [session, ...currentSessions];
+        }
+
+        return [
+          ...currentSessions.slice(0, defaultSessionIndex + 1),
+          session,
+          ...currentSessions.slice(defaultSessionIndex + 1),
+        ];
+      });
       selectWorkspaceSessionAndRun(session.id, undefined);
       return session;
     },

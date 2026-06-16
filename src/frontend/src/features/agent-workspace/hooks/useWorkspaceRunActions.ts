@@ -405,6 +405,7 @@ export function useWorkspaceRunActions({
       inspectorSessionState,
       queryClient,
       reconcilePersistedSharedSessions,
+      refetchConsoleWorkspaceRunEvents,
       refetchWorkspaceRunDetail,
       refetchWorkspaceRunTopBar,
       resolveWorkspaceApproval,
@@ -456,7 +457,9 @@ export function useWorkspaceRunActions({
       }
     },
     [
+      consoleRawEventsEnabled,
       queryClient,
+      refetchConsoleWorkspaceRunEvents,
       refetchWorkspaceRunDetail,
       rollbackWorkspaceRunMemory,
       selectedRunId,
