@@ -4,7 +4,7 @@ JAI Agent Workspace for `/workspace/:id/`.
 
 ## Current frontend scope
 
-`AgentWorkspacePage` currently targets public/shared flow URLs only. It fetches the flow with `public: true`, renders only when `flow.access_type === "PUBLIC"`, and navigates away for private, missing, non-public, or non-workspace-capable flows.
+`AgentWorkspacePage` currently targets public/shared flow URLs only. `useAgentWorkspaceInitialization` owns route flow initialization: it fetches the flow with `public: true`, preserves the selected-flow store and document-title side effects, requires `flow.access_type === "PUBLIC"`, and navigates away for private, missing, non-public, or flows without both workspace input and output nodes.
 
 The backend has owner/private workspace routes for owned flow ids, but this page is not wired to the owner/private session list/create/rename/delete hooks yet. Future private workspace support should add separate frontend routing and explicitly use the owner/private hooks instead of overloading this shared/public page.
 

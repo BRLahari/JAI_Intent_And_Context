@@ -12,7 +12,6 @@ import { useParams } from "react-router-dom";
 import { v4 as uuid } from "uuid";
 import AlertDisplayArea from "@/alerts/displayArea";
 import { useGetConfig } from "@/controllers/API/queries/config/use-get-config";
-import { useGetFlow } from "@/controllers/API/queries/flows/use-get-flow";
 import {
   useDeleteSharedWorkspaceSession,
   useGetSharedWorkspaceSessions,
@@ -65,6 +64,7 @@ import {
   mapSharedWorkspaceSession,
   orderWorkspaceSessionsWithDefaultFirst,
 } from "@/features/agent-workspace/utils/workspaceSessionMappers";
+import { useAgentWorkspaceInitialization } from "@/features/agent-workspace/hooks/useAgentWorkspaceInitialization";
 import { isWorkspaceRunCancellable } from "@/features/agent-workspace/utils/workspaceRunStatus";
 import type {
   RunActionError,
@@ -80,10 +80,8 @@ import type {
 } from "@/features/agent-workspace/contracts/workspaceUiTypes";
 import useAlertStore from "@/stores/alertStore";
 import { useDarkStore } from "@/stores/darkStore";
-import useFlowsManagerStore from "@/stores/flowsManagerStore";
 import { useUtilityStore } from "@/stores/utilityStore";
 import { isUuidEvidenceScopeId } from "@/utils/evidenceScope";
-import { getInputsAndOutputs } from "@/utils/storeUtils";
 import { type CookieOptions, getCookie, setCookie } from "@/utils/utils";
 import { ResizeHandle } from "./components/ResizeHandle";
 import type { WorkspaceRunExportFormat } from "./components/RunHeader";
@@ -1384,7 +1382,15 @@ export default function AgentWorkspacePage() {
   const { id } = useParams();
   const navigate = useCustomNavigate();
   const queryClient = useQueryClient();
-  const { mutateAsync: getFlow } = useGetFlow();
+  const {
+    flow: initializedFlow,
+    flowName,
+    agentName: initializedAgentName,
+    sourceFlowId,
+    isInitializationLoading,
+    initializationError,
+    isInvalidWorkspace,
+  } = useAgentWorkspaceInitialization(id);
   const {
     mutateAsync: createSharedWorkspaceRun,
     isPending: isCreatingSharedWorkspaceRun = false,
@@ -1427,7 +1433,7 @@ export default function AgentWorkspacePage() {
     () => mapRunFilterToWorkspaceStatuses(sidebarFilter),
     [sidebarFilter],
   );
-  const sharedSessionsSourceFlowId = id ?? "";
+  const sharedSessionsSourceFlowId = sourceFlowId;
   const sharedSessionsSearchQuery = debouncedSidebarSearchQuery.trim();
   const activeSharedSessionsQueryKey = useMemo(
     () =>
@@ -1457,7 +1463,6 @@ export default function AgentWorkspacePage() {
     },
     { enabled: false, retry: false },
   );
-  const setCurrentFlow = useFlowsManagerStore((state) => state.setCurrentFlow);
   const setClientId = useUtilityStore((state) => state.setClientId);
   const setErrorData = useAlertStore((state) => state.setErrorData);
   const setSuccessData = useAlertStore((state) => state.setSuccessData);
@@ -2832,83 +2837,78 @@ export default function AgentWorkspacePage() {
     selectedRunIdRef.current = undefined;
     setSelectedSessionId(undefined);
     setSelectedRunId(undefined);
+    setSharedPersistenceMode("unknown");
 
-    const initializeWorkspace = async () => {
+    if (isInitializationLoading) {
       setIsLoading(true);
-      setSharedPersistenceMode("unknown");
+      return () => {
+        mounted = false;
+      };
+    }
+
+    if (initializationError || isInvalidWorkspace || !initializedFlow) {
+      setIsLoading(false);
+      navigate("/");
+      return () => {
+        mounted = false;
+      };
+    }
+
+    workspaceAgentNameRef.current = initializedAgentName;
+    const defaultSession = createDefaultWorkspaceSession(flowName);
+    selectedSessionIdRef.current = defaultSession.id;
+    selectedRunIdRef.current = defaultSession.runId;
+    setSelectedSessionId(defaultSession.id);
+    setSelectedRunId(defaultSession.runId);
+    setWorkspaceSessions([defaultSession]);
+    setIsLoading(false);
+
+    const loadSharedWorkspaceSessions = async () => {
       try {
-        if (!id) return navigate("/");
-        // AgentWorkspacePage is intentionally scoped to public/shared flow URLs.
-        // Owner/private workspace routes exist in the backend, but this page does
-        // not use their session list/create/rename/delete hooks.
-        const flow = await getFlow({ id, public: true });
-        if (!flow) return navigate("/");
-        const { inputs, outputs } = getInputsAndOutputs(flow.data?.nodes || []);
-        if (
-          flow.access_type !== "PUBLIC" ||
-          (inputs.length === 0 && outputs.length === 0)
-        )
-          return navigate("/");
+        const sharedSessionsResult = await getSharedWorkspaceSessions();
+        const persistedSharedSessions =
+          sharedSessionsResult.data?.items.map(mapSharedWorkspaceSession) ?? [];
+
         if (mounted && requestRef.current === requestId) {
-          setCurrentFlow(flow);
-          workspaceAgentNameRef.current = flow.name;
-          document.title = `${flow.name} · Agent Workspace`;
-
-          syncWorkspaceSessions((currentSessions) => {
-            if (currentSessions.length > 0) {
-              return currentSessions;
-            }
-
-            const defaultSession = createDefaultWorkspaceSession(flow.name);
-            selectedSessionIdRef.current = defaultSession.id;
-            selectedRunIdRef.current = defaultSession.runId;
-            setSelectedSessionId(defaultSession.id);
-            setSelectedRunId(defaultSession.runId);
-            return [defaultSession];
+          setSharedPersistenceMode("available");
+          setPersistedWorkspaceSessions(persistedSharedSessions);
+          setNextCursor(sharedSessionsResult.data?.nextCursor ?? null);
+          reconcilePersistedSharedSessions(persistedSharedSessions, {
+            restoreStoredSelection: true,
           });
-          setIsLoading(false);
-
-          try {
-            const sharedSessionsResult = await getSharedWorkspaceSessions();
-            const persistedSharedSessions =
-              sharedSessionsResult.data?.items.map(mapSharedWorkspaceSession) ??
-              [];
-
-            if (mounted && requestRef.current === requestId) {
-              setSharedPersistenceMode("available");
-              setPersistedWorkspaceSessions(persistedSharedSessions);
-              setNextCursor(sharedSessionsResult.data?.nextCursor ?? null);
-              reconcilePersistedSharedSessions(persistedSharedSessions, {
-                restoreStoredSelection: true,
-              });
-            }
-          } catch (error) {
-            // Shared session persistence requires a real authenticated identity.
-            // Public visitors gated by unauthenticated/AUTO_LOGIN fallback keep
-            // this workspace on local ephemeral shells instead of falling back
-            // to owner/private workspace APIs for a public shared source flow.
-            if (mounted && requestRef.current === requestId) {
-              setSharedPersistenceMode(
-                isSharedWorkspaceIdentityGateError(error)
-                  ? "unavailable"
-                  : "available",
-              );
-            }
-          }
         }
-      } catch {
-        navigate("/");
-      } finally {
-        if (mounted && requestRef.current === requestId) setIsLoading(false);
+      } catch (error) {
+        // Shared session persistence requires a real authenticated identity.
+        // Public visitors gated by unauthenticated/AUTO_LOGIN fallback keep
+        // this workspace on local ephemeral shells instead of falling back
+        // to owner/private workspace APIs for a public shared source flow.
+        if (mounted && requestRef.current === requestId) {
+          setSharedPersistenceMode(
+            isSharedWorkspaceIdentityGateError(error)
+              ? "unavailable"
+              : "available",
+          );
+        }
       }
     };
-    initializeWorkspace();
+
+    void loadSharedWorkspaceSessions();
+
     return () => {
       mounted = false;
     };
-    // We intentionally key initialization by URL id...
+    // We intentionally key shared-session initialization by the completed
+    // public/shared flow initialization for the current URL id.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [id]);
+  }, [
+    initializedFlow,
+    initializedAgentName,
+    flowName,
+    isInitializationLoading,
+    initializationError,
+    isInvalidWorkspace,
+    navigate,
+  ]);
 
   useEffect(() => {
     const clientId = getCookie("client_id");
