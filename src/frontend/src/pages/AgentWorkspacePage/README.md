@@ -17,6 +17,8 @@ Pure Agent Workspace session and run-status helpers live under `src/features/age
 
 Session state orchestration is centralized in `src/features/agent-workspace/hooks/useWorkspaceSessions.ts`. The hook owns selected session state, local shell sessions, shared-session loading/pagination, local-only fallback after shared identity gates, optimistic session rename/delete rollback, and sidebar-ready session grouping. Keep endpoint usage in the existing workspace API hooks; the page should consume this hook instead of reimplementing shared-session persistence logic.
 
+Run selection and run-scoped query orchestration are centralized in `src/features/agent-workspace/hooks/useWorkspaceRunSelection.ts`. The hook derives the effective selected run from the selected sidebar session, classifies none/default/local-shell/persisted-run states, and owns the existing run detail, topbar, message, and console event query enablement rules. Keep prompt execution and mutation/cache invalidation behavior outside this hook so local-shell promotion and `/messages/stream` execution remain page/prompt-execution responsibilities.
+
 ## Current session contract
 
 The workspace is session-first. A visitor always has a visible session target before
