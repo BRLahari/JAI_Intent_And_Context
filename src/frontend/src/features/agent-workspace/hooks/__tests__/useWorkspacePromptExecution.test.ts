@@ -1,5 +1,5 @@
 import { act, renderHook } from "@testing-library/react";
-import type { AgentWorkspaceRun } from "@/pages/AgentWorkspacePage/types";
+import type { AgentWorkspaceRun } from "@/features/agent-workspace/contracts/agentWorkspaceRun";
 import { useWorkspacePromptExecution } from "../useWorkspacePromptExecution";
 
 const createSharedWorkspaceRun = jest.fn();

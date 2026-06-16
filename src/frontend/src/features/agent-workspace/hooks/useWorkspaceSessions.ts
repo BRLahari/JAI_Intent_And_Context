@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { v4 as uuid } from "uuid";
 import type { WorkspaceRunStatus } from "@/controllers/API/queries/workspace";
 import {
   useDeleteSharedWorkspaceSession,
@@ -777,7 +778,7 @@ export function useWorkspaceSessions({
   const createLocalSession = useCallback(
     (title = "New Run") => {
       const session: WorkspaceSidebarSessionItem = {
-        id: `local-workspace-session-${crypto.randomUUID()}`,
+        id: `local-workspace-session-${uuid()}`,
         title,
         agentName: workspaceAgentNameRef.current,
         status: "PENDING",

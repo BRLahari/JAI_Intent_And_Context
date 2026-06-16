@@ -6,24 +6,11 @@ import { v4 as uuid } from "uuid";
 import AlertDisplayArea from "@/alerts/displayArea";
 import { useGetConfig } from "@/controllers/API/queries/config/use-get-config";
 import {
-  useGetWorkspaceRunExport,
-  useGetWorkspaceRunMemoryExport,
-  usePatchWorkspaceRun,
-  usePostWorkspaceApprovalResolve,
-  usePostWorkspaceRunBranch,
-  usePostWorkspaceRunMemoryRollback,
-  type WorkspaceEvidenceSourceItem,
-  type WorkspaceRunDetail,
   type WorkspaceRunMessageListResponse,
   type WorkspaceRunSummary,
-  type WorkspaceToolChoiceRead,
-  type WorkspaceTraceRawEvent,
-  type WorkspaceTraceRetryGroup,
 } from "@/controllers/API/queries/workspace";
 import { useCustomNavigate } from "@/customization/hooks/use-custom-navigate";
 import type {
-  RunActionError,
-  RunPatchAction,
   WorkspaceSessionGroup,
   WorkspaceSidebarSessionItem,
 } from "@/features/agent-workspace/contracts/workspaceUiTypes";
@@ -31,8 +18,16 @@ import { useAgentWorkspaceInitialization } from "@/features/agent-workspace/hook
 import { useWorkspaceInspectorData } from "@/features/agent-workspace/hooks/useWorkspaceInspectorData";
 import { useWorkspacePanelLayout } from "@/features/agent-workspace/hooks/useWorkspacePanelLayout";
 import { useWorkspacePromptExecution } from "@/features/agent-workspace/hooks/useWorkspacePromptExecution";
+import { useWorkspaceRunCache } from "@/features/agent-workspace/hooks/useWorkspaceRunCache";
 import { useWorkspaceRunSelection } from "@/features/agent-workspace/hooks/useWorkspaceRunSelection";
+import { useWorkspaceRunActions } from "@/features/agent-workspace/hooks/useWorkspaceRunActions";
 import { useWorkspaceSessions } from "@/features/agent-workspace/hooks/useWorkspaceSessions";
+import {
+  asRunStatus,
+  buildWorkspaceRunShell,
+  getWorkspaceRunDetailUiSignature,
+  mapWorkspaceRunDetail,
+} from "@/features/agent-workspace/normalizers/workspaceRunDetailMapper";
 import { useWorkspaceTraceConsoleData } from "@/features/agent-workspace/hooks/useWorkspaceTraceConsoleData";
 import {
   applyWorkspaceSessionSearchAndFilter,
@@ -49,11 +44,11 @@ import { useUtilityStore } from "@/stores/utilityStore";
 import { isUuidEvidenceScopeId } from "@/utils/evidenceScope";
 import { type CookieOptions, getCookie, setCookie } from "@/utils/utils";
 import { ResizeHandle } from "./components/ResizeHandle";
-import type { WorkspaceRunExportFormat } from "./components/RunHeader";
 import { RunInspectorPanel } from "./components/RunInspectorPanel";
 import { RunMainPanel } from "./components/RunMainPanel";
 import { RunSidebar } from "./components/RunSidebar";
 import { WorkspaceTopBar } from "./components/WorkspaceTopBar";
+import { WorkspaceRunMenuDialog } from "./components/WorkspaceRunMenuDialog";
 import {
   DEFAULT_TRACE_HEIGHT,
   MAX_TRACE_HEIGHT,
@@ -72,12 +67,7 @@ import {
   reduceWorkspaceRunEvent,
 } from "./hooks/workspaceRunEventsReducer";
 import { workspaceDarkTheme, workspaceLightTheme } from "./theme";
-import type {
-  AgentWorkspaceRun,
-  ApprovalAction,
-  ToolChoice,
-  TraceRetryGroup,
-} from "./types";
+import type { AgentWorkspaceRun } from "./types";
 import { mergeWorkspaceRunTopBarSummary } from "./workspaceRunTopBarSummary";
 
 const isMacLikePlatform = () =>
@@ -123,6 +113,8 @@ const getErrorStringProperty = (error: unknown, property: "code" | "name") =>
   typeof error[property] === "string"
     ? error[property]
     : undefined;
+
+const asError = (error: unknown) => (error instanceof Error ? error : null);
 
 const isRequestCancellationError = (error: unknown) => {
   if (axios.isCancel(error)) {
@@ -171,645 +163,6 @@ const formatWorkspaceRunTimeLabel = (timestamp?: string) => {
   });
 };
 
-const getWorkspaceRunContentDispositionFilename = (header?: string) => {
-  if (!header) {
-    return undefined;
-  }
-
-  const utf8FilenameMatch = header.match(/filename\*=UTF-8''([^;]+)/i);
-  if (utf8FilenameMatch?.[1]) {
-    return decodeURIComponent(utf8FilenameMatch[1].replaceAll('"', ""));
-  }
-
-  const filenameMatch = header.match(/filename="?([^";]+)"?/i);
-  return filenameMatch?.[1];
-};
-
-const getWorkspaceRunExportFilename = (
-  runId: string,
-  format: "json" | "markdown",
-  headers: Record<string, unknown>,
-) => {
-  const contentDisposition =
-    typeof headers["content-disposition"] === "string"
-      ? headers["content-disposition"]
-      : typeof headers["Content-Disposition"] === "string"
-        ? headers["Content-Disposition"]
-        : undefined;
-  const headerFilename =
-    getWorkspaceRunContentDispositionFilename(contentDisposition);
-
-  if (headerFilename) {
-    return headerFilename;
-  }
-
-  const contentType =
-    typeof headers["content-type"] === "string"
-      ? headers["content-type"]
-      : typeof headers["Content-Type"] === "string"
-        ? headers["Content-Type"]
-        : "";
-  const extension =
-    format === "markdown" || contentType.includes("markdown") ? "md" : "json";
-
-  return `workspace-run-${runId}.${extension}`;
-};
-
-const RESTRICTED_EXPORT_PREVIEW_PATTERN =
-  /(secret|password|token|api[_-]?key|credential|private\s+prompt|hidden\s+reasoning|raw(?:[_-]?|\s+)tool(?:[_-]?|\s+)(?:input|output))/i;
-
-const getSafeWorkspaceRunExportErrorMessage = (error: unknown) => {
-  const message = error instanceof Error ? error.message : "Try again.";
-
-  return RESTRICTED_EXPORT_PREVIEW_PATTERN.test(message)
-    ? "The export request failed. Sensitive error details were hidden."
-    : message;
-};
-
-const readWorkspaceRunExportPreviewText = async (blob: Blob) => {
-  try {
-    return await blob.text();
-  } catch {
-    return "";
-  }
-};
-
-const buildWorkspaceRunExportPreviewSummary = async (
-  blob: Blob,
-  format: WorkspaceRunExportFormat,
-  rawText?: string,
-) => {
-  const text = rawText ?? (await readWorkspaceRunExportPreviewText(blob));
-  const sizeLabel = `${blob.size} bytes`;
-  const restrictedMarkerDetected = RESTRICTED_EXPORT_PREVIEW_PATTERN.test(text);
-  const parts = [`${format.toUpperCase()} download prepared`, sizeLabel];
-
-  if (format === "json" && text) {
-    try {
-      const parsed = JSON.parse(text) as Record<string, unknown>;
-      const safeSectionCount = Object.keys(parsed).filter(
-        (key) => !RESTRICTED_EXPORT_PREVIEW_PATTERN.test(key),
-      ).length;
-      parts.push(`${safeSectionCount} safe sections`);
-    } catch {
-      parts.push("response received");
-    }
-  } else if (format === "markdown") {
-    parts.push("response received");
-  }
-
-  parts.push(
-    restrictedMarkerDetected
-      ? "restricted preview content hidden"
-      : "restricted preview markers not shown",
-  );
-
-  return parts.join(" · ");
-};
-
-const asRecord = (value: unknown): Record<string, unknown> =>
-  typeof value === "object" && value !== null
-    ? (value as Record<string, unknown>)
-    : {};
-
-const asString = (value: unknown, fallback = "—") =>
-  typeof value === "string" && value.trim() ? value : fallback;
-
-const asDisplayString = (value: unknown) =>
-  typeof value === "string" && value.trim() ? value : undefined;
-
-const hasDisplayString = (...values: unknown[]) =>
-  values.some((value) => asDisplayString(value) !== undefined);
-
-const isPresent = <T,>(value: T | null | undefined): value is T =>
-  value !== null && value !== undefined;
-
-const asNumber = (value: unknown, fallback = 0) =>
-  typeof value === "number" && Number.isFinite(value) ? value : fallback;
-
-const asRunStatus = (value: unknown): AgentWorkspaceRun["status"] => {
-  if (
-    value === "RUNNING" ||
-    value === "PENDING" ||
-    value === "COMPLETED" ||
-    value === "FAILED" ||
-    value === "BLOCKED"
-  ) {
-    return value;
-  }
-  return "PENDING";
-};
-
-const asStepStatus = (value: unknown) => {
-  if (
-    value === "DONE" ||
-    value === "ACTIVE" ||
-    value === "PENDING" ||
-    value === "BLOCKED"
-  ) {
-    return value;
-  }
-  return "PENDING";
-};
-
-const formatRunTimestamp = (timestamp?: string | null) => {
-  if (!timestamp) return "—";
-  const date = new Date(timestamp);
-  if (Number.isNaN(date.getTime())) return timestamp;
-  return date.toLocaleTimeString([], {
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-  });
-};
-
-const asError = (error: unknown) => (error instanceof Error ? error : null);
-
-const asEvidenceSourceType = (
-  value: unknown,
-): AgentWorkspaceRun["evidenceSources"][number]["type"] => {
-  if (
-    value === "query" ||
-    value === "document" ||
-    value === "api" ||
-    value === "table"
-  ) {
-    return value;
-  }
-  return "unknown";
-};
-
-const asTraceEventLevel = (
-  value: unknown,
-): AgentWorkspaceRun["traceEvents"][number]["level"] => {
-  if (value === "warning" || value === "error") {
-    return value;
-  }
-  return "info";
-};
-
-const mapWorkspaceEvidenceSourceToRunSource = (
-  source: WorkspaceEvidenceSourceItem,
-  index: number,
-): AgentWorkspaceRun["evidenceSources"][number] => {
-  // Original names for redacted sources must not be surfaced in UI strings.
-  const displayName = source.nameRedacted
-    ? "Redacted source"
-    : asString(source.name, "Evidence source");
-
-  return {
-    id: asString(source.id, `evidence-source-${index}`),
-    name: displayName,
-    type: asEvidenceSourceType(source.sourceType),
-    freshness: asString(source.freshness, "—"),
-    confidence: asNumber(source.confidence, 0),
-    freshnessScore: asNumber(source.metadata?.freshnessScore, 0),
-    metadata: source.metadata,
-  };
-};
-
-const mapWorkspaceTraceEvent = (
-  event: WorkspaceTraceRawEvent,
-  index: number,
-): AgentWorkspaceRun["traceEvents"][number] | null => {
-  const laneId =
-    asDisplayString(event.laneId ?? event.lane ?? event.title) ?? "";
-  const message =
-    asDisplayString(event.message ?? event.summary ?? event.title) ?? "";
-
-  if (!hasDisplayString(laneId, message)) {
-    return null;
-  }
-
-  return {
-    id: asString(event.id, `trace-event-${index}`),
-    timestamp: asDisplayString(event.timestamp ?? event.time) ?? "",
-    laneId,
-    level: asTraceEventLevel(event.level ?? event.severity),
-    message,
-    payload: event.payload,
-  };
-};
-
-const mapWorkspaceToolChoice = (
-  choice: WorkspaceToolChoiceRead,
-  index: number,
-): ToolChoice | null => {
-  const name = asString(choice.name, "").trim();
-
-  if (!name) {
-    return null;
-  }
-
-  return {
-    id: asString(choice.id, `tool-choice-${index}`),
-    name,
-    reason: asString(choice.reason, "No tool rationale provided."),
-    score: asNumber(choice.score, 0),
-    selected: choice.selected === true,
-  };
-};
-
-// Backend may return either `count` or `events`; frontend normalizes these into a display count.
-const mapWorkspaceTraceRetryGroups = (
-  groups: WorkspaceTraceRetryGroup[] = [],
-): TraceRetryGroup[] =>
-  groups.map((group, index) => ({
-    id: asString(group.id, `retry-group-${index}`),
-    label: asString(group.label ?? group.reason, `Retry group ${index + 1}`),
-    reason: group.reason ? asString(group.reason) : undefined,
-    count: asNumber(group.count, group.events?.length ?? 0),
-    eventCount: group.events?.length,
-  }));
-
-const buildWorkspaceRunShell = (
-  runId: string,
-  selectedSession?: WorkspaceSidebarSessionItem,
-): AgentWorkspaceRun => ({
-  id: runId,
-  title: selectedSession?.title ?? "Workspace run",
-  runDisplayId: runId,
-  agentName: selectedSession?.agentName ?? "agent",
-  agentPath: selectedSession?.agentName ?? "agent",
-  environment: "—",
-  scope: "—",
-  tenant: "—",
-  startedAt: "—",
-  initiatedBy: "—",
-  status: selectedSession?.status ?? "PENDING",
-  currentStep: 0,
-  totalSteps: 0,
-  stages: [],
-  plan: [],
-  toolChoices: [],
-  metrics: {
-    p95Ms: 0,
-    tokenCount: 0,
-    costUsd: 0,
-    eventCount: 0,
-    retryCount: 0,
-    spikeCount: 0,
-    budgetUsedLabel: "—",
-  },
-  approval: {
-    id: "approval-none",
-    pendingCount: 0,
-    title: "No approvals pending",
-    description: "This run has no approval requests.",
-    recommendedAction: "review",
-  },
-  uncertainty: { level: "low", confidence: 0, reasons: [] },
-  evidence: {
-    warehouse: "—",
-    source: "—",
-    freshness: "—",
-    rowsScanned: "—",
-    queryHash: "—",
-  },
-  guardrails: { passed: 0, total: 0, status: "pass" },
-  trace: {
-    activeTab: "timeline",
-    tabs: ["timeline", "raw", "guardrails", "retries"],
-    axisLabels: [],
-    lanes: [],
-    segments: [],
-  },
-  events: [],
-  guardrailChecks: [],
-  guardrailEvents: [],
-  evidenceSources: [],
-  traceEvents: [],
-  memoryLedger: [],
-  opsEvalMetrics: [],
-  latencySamples: [],
-});
-
-const PENDING_APPROVAL_STATUSES = new Set([
-  "pending",
-  "blocked",
-  "awaiting_review",
-  "awaiting review",
-]);
-
-const asPendingApprovalCount = (value: unknown) =>
-  typeof value === "number" && Number.isFinite(value) && value >= 0
-    ? value
-    : undefined;
-
-const isPendingApprovalRequest = (request: Record<string, unknown>) =>
-  [request.status, request.state, request.decision].some((value) => {
-    if (typeof value !== "string") {
-      return false;
-    }
-
-    return PENDING_APPROVAL_STATUSES.has(value.trim().toLowerCase());
-  });
-
-const getApprovalPendingCount = (
-  detail: Partial<WorkspaceRunDetail>,
-  approvalRecord: Record<string, unknown>,
-  fallbackCount: number,
-) => {
-  const explicitPendingCount = asPendingApprovalCount(
-    approvalRecord.pendingCount,
-  );
-  if (explicitPendingCount !== undefined) {
-    return explicitPendingCount;
-  }
-
-  if (Array.isArray(detail.approvalRequests)) {
-    return detail.approvalRequests
-      .map(asRecord)
-      .filter(isPendingApprovalRequest).length;
-  }
-
-  const approvalsText = detail.display?.approvalsText;
-  if (typeof approvalsText === "string") {
-    const leadingCount = approvalsText.trim().match(/^(\d+)\b/);
-    if (leadingCount?.[1]) {
-      return Number(leadingCount[1]);
-    }
-  }
-
-  return fallbackCount;
-};
-
-const mapWorkspaceRunDetail = (
-  detail: WorkspaceRunSummary | WorkspaceRunDetail,
-  selectedSession?: WorkspaceSidebarSessionItem,
-): AgentWorkspaceRun => {
-  const richDetail = detail as Partial<WorkspaceRunDetail>;
-  const shell = buildWorkspaceRunShell(detail.id, selectedSession);
-  const approval = asRecord(richDetail.approval);
-  const uncertainty = asRecord(richDetail.uncertainty);
-  const evidence = asRecord(richDetail.evidence);
-  const guardrails = asRecord(richDetail.guardrails);
-  const trace = asRecord(richDetail.trace);
-  const metricsByName = new Map(
-    (richDetail.metrics ?? []).map((metric) => [metric.name, metric.value]),
-  );
-  const traceRetryGroups = Array.isArray(trace.retryGroups)
-    ? mapWorkspaceTraceRetryGroups(
-        trace.retryGroups as WorkspaceTraceRetryGroup[],
-      )
-    : shell.trace.retryGroups;
-
-  const notificationAttentionCount =
-    detail.display?.notificationAttentionCount ??
-    detail.display?.unreadNotificationsCount;
-
-  return {
-    ...shell,
-    title: detail.title ?? shell.title,
-    runDisplayId: detail.runDisplayId ?? detail.id,
-    agentName:
-      detail.agentName ?? selectedSession?.agentName ?? shell.agentName,
-    agentPath: detail.agentPath ?? detail.agentName ?? shell.agentPath,
-    environment: detail.environment ?? shell.environment,
-    scope: detail.scope ?? shell.scope,
-    tenant: detail.tenant ?? detail.tenantId ?? shell.tenant,
-    display: detail.display
-      ? {
-          ...detail.display,
-          notificationAttentionCount,
-          pinned:
-            richDetail.metadataJson?.pinned === true ||
-            richDetail.metadataJson?.pinned === "true",
-          scopeLocked:
-            detail.display.scopeLocked ??
-            (richDetail.metadataJson?.scopeLocked === true ||
-              richDetail.metadataJson?.scope_locked === true),
-        }
-      : undefined,
-    startedAt: formatRunTimestamp(richDetail.startedAt ?? detail.createdAt),
-    updatedAt:
-      detail.updatedAt ?? richDetail.startedAt ?? detail.createdAt ?? undefined,
-    initiatedBy:
-      detail.initiatedBy ?? richDetail.createdBy ?? shell.initiatedBy,
-    status: asRunStatus(detail.status),
-    currentStep: richDetail.currentStep ?? shell.currentStep,
-    totalSteps:
-      richDetail.totalSteps ?? richDetail.stages?.length ?? shell.totalSteps,
-    stages: (richDetail.stages ?? []).map((stage) => ({
-      id: stage.id,
-      label: stage.label,
-      status: asStepStatus(stage.status),
-    })),
-    plan: (richDetail.plan ?? []).map((step) => ({
-      id: step.id,
-      index: step.index,
-      label: step.label,
-      status: asStepStatus(step.status),
-    })),
-    toolChoices: (richDetail.toolChoices ?? [])
-      .map(mapWorkspaceToolChoice)
-      .filter((choice): choice is ToolChoice => choice !== null),
-    metrics: {
-      p95Ms: asNumber(
-        metricsByName.get("p95_ms") ?? metricsByName.get("p95Ms"),
-        shell.metrics.p95Ms,
-      ),
-      tokenCount: asNumber(
-        metricsByName.get("token_count") ?? metricsByName.get("tokenCount"),
-        shell.metrics.tokenCount,
-      ),
-      costUsd: asNumber(
-        metricsByName.get("cost_usd") ?? metricsByName.get("costUsd"),
-        shell.metrics.costUsd,
-      ),
-      eventCount: asNumber(
-        metricsByName.get("event_count") ??
-          metricsByName.get("eventCount") ??
-          richDetail.events?.length,
-        shell.metrics.eventCount,
-      ),
-      retryCount: asNumber(
-        metricsByName.get("retry_count") ?? metricsByName.get("retryCount"),
-        shell.metrics.retryCount,
-      ),
-      spikeCount: asNumber(
-        metricsByName.get("spike_count") ?? metricsByName.get("spikeCount"),
-        shell.metrics.spikeCount,
-      ),
-      budgetUsedLabel: asString(
-        metricsByName.get("budget_used_label") ??
-          metricsByName.get("budgetUsedLabel"),
-        shell.metrics.budgetUsedLabel,
-      ),
-    },
-    approval: {
-      id: asString(approval.id, shell.approval.id),
-      pendingCount: getApprovalPendingCount(
-        richDetail,
-        approval,
-        shell.approval.pendingCount,
-      ),
-      title: asString(approval.title, shell.approval.title),
-      description: asString(approval.description, shell.approval.description),
-      recommendedAction:
-        approval.recommendedAction === "approve" ||
-        approval.recommendedAction === "deny"
-          ? approval.recommendedAction
-          : "review",
-    },
-    uncertainty: {
-      level:
-        uncertainty.level === "medium" || uncertainty.level === "high"
-          ? uncertainty.level
-          : "low",
-      confidence: asNumber(
-        uncertainty.confidence,
-        shell.uncertainty.confidence,
-      ),
-      reasons: Array.isArray(uncertainty.reasons)
-        ? uncertainty.reasons.map(String)
-        : shell.uncertainty.reasons,
-    },
-    evidence: {
-      warehouse: asString(evidence.warehouse, shell.evidence.warehouse),
-      source: asString(evidence.source, shell.evidence.source),
-      freshness: asString(evidence.freshness, shell.evidence.freshness),
-      rowsScanned: asString(evidence.rowsScanned, shell.evidence.rowsScanned),
-      queryHash: asString(evidence.queryHash, shell.evidence.queryHash),
-    },
-    guardrails: {
-      passed: asNumber(guardrails.passed, shell.guardrails.passed),
-      total: asNumber(guardrails.total, shell.guardrails.total),
-      status:
-        guardrails.status === "warning" || guardrails.status === "failed"
-          ? guardrails.status
-          : "pass",
-    },
-    trace: {
-      ...shell.trace,
-      ...trace,
-      activeTab: "timeline",
-      tabs: ["timeline", "raw", "guardrails", "retries"],
-      retryGroups: traceRetryGroups,
-    },
-    events: (richDetail.events ?? []).map((event) => ({
-      id: event.id,
-      timestamp: formatWorkspaceRunTimeLabel(event.timestamp),
-      actor:
-        event.actor === "assistant" || event.actor === "tool"
-          ? event.actor
-          : "user",
-      summary:
-        event.summary ?? event.message ?? event.eventType ?? "Workspace event",
-    })),
-    guardrailChecks: (richDetail.guardrailChecks ?? []).map((check, index) => ({
-      id: asString(check.id, `guardrail-check-${index}`),
-      name: asString(check.name, "Guardrail check"),
-      status:
-        check.status === "warn" ||
-        check.status === "warning" ||
-        check.status === "failed"
-          ? check.status
-          : "pass",
-      detail: asString(check.detail, "—"),
-    })),
-    guardrailEvents: (richDetail.guardrailEvents ?? []).map((event, index) => ({
-      id: asString(event.id, `guardrail-event-${index}`),
-      timestamp: asString(event.createdAt ?? event.timestamp, "—"),
-      checkId: asString(event.checkId, "—"),
-      status:
-        event.status === "warning" || event.status === "failed"
-          ? event.status
-          : "pass",
-      message: asString(event.message, "Guardrail event"),
-    })),
-    evidenceSources: (richDetail.evidenceSources ?? []).map(
-      mapWorkspaceEvidenceSourceToRunSource,
-    ),
-    traceEvents: (richDetail.traceEvents ?? [])
-      .map(mapWorkspaceTraceEvent)
-      .filter(isPresent),
-    memoryLedger: (richDetail.memoryLedger ?? []).map((item) => ({
-      id: asString(item.id, `memory-${uuid()}`),
-      scope:
-        item.scope === "tenant" || item.scope === "session"
-          ? item.scope
-          : "user",
-      key: asString(item.key, "—"),
-      value: asString(item.value, "—"),
-      redactedValue: item.redactedValue,
-      metadata: asRecord(item).metadata as Record<string, unknown> | undefined,
-      reason: asString(item.reason, "—"),
-      expiry: asString(item.expiry ?? item.expiresAt, "—"),
-      expiresAt: item.expiresAt,
-      rollbackAllowed: item.rollbackAllowed,
-      traceEventId: item.traceEventId,
-    })),
-    opsEvalMetrics: (richDetail.opsEvalMetrics ?? []).map((metric) => ({
-      id: asString(metric.id, `ops-${uuid()}`),
-      name: asString(metric.name, "metric"),
-      score: asNumber(metric.score, 0),
-      threshold: asNumber(metric.threshold, 0),
-      status:
-        metric.status === "warning" || metric.status === "failed"
-          ? metric.status
-          : "pass",
-    })),
-    latencySamples: (richDetail.latencySamples ?? []).map((sample) => ({
-      timestamp: asString(sample.timestamp, "—"),
-      p50Ms: asNumber(sample.p50Ms, 0),
-      p95Ms: asNumber(sample.p95Ms, 0),
-    })),
-  };
-};
-
-const getWorkspaceRunDetailUiSignature = (run: AgentWorkspaceRun) =>
-  JSON.stringify({
-    title: run.title,
-    status: run.status,
-    agentName: run.agentName,
-    agentPath: run.agentPath,
-    runDisplayId: run.runDisplayId,
-    environment: run.environment,
-    scope: run.scope,
-    tenant: run.tenant,
-    startedAt: run.startedAt,
-    updatedAt: run.updatedAt,
-    initiatedBy: run.initiatedBy,
-    currentStep: run.currentStep,
-    totalSteps: run.totalSteps,
-    display: {
-      topBarTitle: run.display?.topBarTitle,
-      statusText: run.display?.statusText,
-      environmentChipText: run.display?.environmentChipText,
-      scopeChipText: run.display?.scopeChipText,
-      scopeLocked: run.display?.scopeLocked,
-      tenantChipText: run.display?.tenantChipText,
-      progressLetters: run.display?.progressLetters,
-      metricsText: run.display?.metricsText,
-      approvalsText: run.display?.approvalsText,
-      notificationAttentionCount:
-        run.display?.notificationAttentionCount ??
-        run.display?.unreadNotificationsCount,
-      runHeaderChipValues: run.display?.runHeaderChipValues,
-    },
-    stages: run.stages.map(({ id, label, status }) => ({ id, label, status })),
-    metrics: run.metrics,
-    approval: run.approval,
-    uncertainty: run.uncertainty,
-    evidence: run.evidence,
-    guardrails: run.guardrails,
-    toolChoices: run.toolChoices.map(
-      ({ id, name, reason, score, selected }) => ({
-        id,
-        name,
-        reason,
-        score,
-        selected,
-      }),
-    ),
-    guardrailChecks: run.guardrailChecks,
-    evidenceSources: run.evidenceSources,
-    traceEvents: run.traceEvents,
-    memoryLedger: run.memoryLedger,
-    opsEvalMetrics: run.opsEvalMetrics,
-  });
-
 export function AgentWorkspacePageContainer() {
   useGetConfig({});
   const { id } = useParams();
@@ -823,56 +176,18 @@ export function AgentWorkspacePageContainer() {
     initializationError,
     isInvalidWorkspace,
   } = useAgentWorkspaceInitialization(id);
-  const { mutateAsync: branchWorkspaceRun, isPending: isBranchingRun } =
-    usePostWorkspaceRunBranch();
-  const { mutateAsync: exportWorkspaceRun, isPending: isExportingRun } =
-    useGetWorkspaceRunExport();
-  const {
-    mutateAsync: rollbackWorkspaceRunMemory,
-    isPending: isRollingBackMemory,
-  } = usePostWorkspaceRunMemoryRollback();
-  const {
-    mutateAsync: resolveWorkspaceApproval,
-    isPending: isResolvingApproval,
-  } = usePostWorkspaceApprovalResolve();
-  const {
-    mutateAsync: exportWorkspaceRunMemory,
-    isPending: isExportingMemory,
-  } = useGetWorkspaceRunMemoryExport();
-  const { mutateAsync: patchWorkspaceRun, isPending: isUpdatingRun } =
-    usePatchWorkspaceRun();
   const setClientId = useUtilityStore((state) => state.setClientId);
   const setErrorData = useAlertStore((state) => state.setErrorData);
   const setSuccessData = useAlertStore((state) => state.setSuccessData);
   const [isLoading, setIsLoading] = useState(true);
   const isDark = useDarkStore((state) => state.dark);
   const theme = isDark ? workspaceDarkTheme : workspaceLightTheme;
-  const [runActionError, setRunActionError] = useState<RunActionError | null>(
-    null,
-  );
   const [isCreatingLocalRun, setIsCreatingLocalRun] = useState(false);
   const [isAttachmentUploadInFlight, setIsAttachmentUploadInFlight] =
     useState(false);
-  const [isRunMenuOpen, setIsRunMenuOpen] = useState(false);
-  const [draftTitle, setDraftTitle] = useState("");
-  const runMenuTitleInputRef = useRef<HTMLInputElement | null>(null);
-  const [draftPinned, setDraftPinned] = useState(false);
-  const [draftScopeLocked, setDraftScopeLocked] = useState(false);
   const [workspaceRunsById, setWorkspaceRunsById] = useState<
     Record<string, AgentWorkspaceRun>
   >({});
-  const [memoryActionError, setMemoryActionError] = useState<
-    Error | string | null
-  >(null);
-  const [rollingBackMemoryEntryId, setRollingBackMemoryEntryId] = useState<
-    string | null
-  >(null);
-  const [approvalActionError, setApprovalActionError] = useState<
-    Error | string | null
-  >(null);
-  const [resolvingApprovalAction, setResolvingApprovalAction] =
-    useState<ApprovalAction | null>(null);
-  const workspaceRunsByIdRef = useRef(workspaceRunsById);
   const {
     closeInspectorDrawer,
     closeSidebarDrawer,
@@ -895,6 +210,7 @@ export function AgentWorkspacePageContainer() {
     storageKey: STORAGE_KEYS.traceHeight,
   });
   const {
+    createLocalSession,
     fallbackToDefaultWorkspaceSession,
     getSharedWorkspaceSessions,
     hasActiveSharedSessionSearchOrFilter,
@@ -942,7 +258,6 @@ export function AgentWorkspacePageContainer() {
   const searchInputRef = useRef<HTMLInputElement>(null);
   const createRunGuardRef = useRef(false);
   const createRunGuardTimeoutRef = useRef<number | undefined>(undefined);
-  const isUpdatingRunRef = useRef(isUpdatingRun);
   const consoleEventsRefetchRef = useRef(() => undefined);
   const inspectorQueryRefetchRef = useRef({
     guardrails: () => undefined,
@@ -978,10 +293,10 @@ export function AgentWorkspacePageContainer() {
     fallbackSelectedRunId: selectedRunId,
     workspaceRunsById,
   });
-  useEffect(() => {
-    isUpdatingRunRef.current = isUpdatingRun;
-  }, [isUpdatingRun]);
-
+  const { selectedSessionRef, workspaceRunsByIdRef } = useWorkspaceRunCache({
+    selectedSession,
+    workspaceRunsById,
+  });
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
       const isMacPlatform = isMacLikePlatform();
@@ -1011,14 +326,6 @@ export function AgentWorkspacePageContainer() {
       window.removeEventListener("keydown", handleKeyDown);
     };
   }, []);
-
-  const selectedSessionRef = useRef<WorkspaceSidebarSessionItem | undefined>(
-    undefined,
-  );
-
-  useEffect(() => {
-    selectedSessionRef.current = selectedSession;
-  }, [selectedSession]);
 
   const applyWorkspaceConversationStreamEventToCache = useCallback(
     (runId: string, event: Parameters<typeof reduceWorkspaceRunEvent>[0]) => {
@@ -1298,9 +605,110 @@ export function AgentWorkspacePageContainer() {
     { streamUrl: "events" },
   );
 
-  useEffect(() => {
-    workspaceRunsByIdRef.current = workspaceRunsById;
-  }, [workspaceRunsById]);
+  const selectedWorkspaceRun: AgentWorkspaceRun | undefined = selectedRunId
+    ? workspaceRunsById[selectedRunId]
+    : undefined;
+  const workspaceRunShell = buildWorkspaceRunShell(
+    selectedRunId ?? "workspace-run-shell",
+    selectedSession,
+  );
+  const workspaceRunForChrome = selectedWorkspaceRun ?? workspaceRunShell;
+  const {
+    traceConsoleRun,
+    traceConsoleTab,
+    setTraceConsoleTab,
+    traceCollapsed,
+    setTraceCollapsed,
+    runEventsQuery: {
+      isLoading: isConsoleWorkspaceRunEventsLoading,
+      isFetching: isConsoleWorkspaceRunEventsFetching,
+      error: consoleWorkspaceRunEventsError,
+      refetch: refetchConsoleWorkspaceRunEvents,
+    },
+    consoleTraceEnabled,
+    consoleRawEventsEnabled,
+    guardrailsQuery: {
+      isLoading: isConsoleWorkspaceRunGuardrailsLoading,
+      isFetching: isConsoleWorkspaceRunGuardrailsFetching,
+      error: consoleWorkspaceRunGuardrailsError,
+      refetch: refetchConsoleWorkspaceRunGuardrails,
+    },
+  } = useWorkspaceTraceConsoleData({
+    selectedRunId,
+    selectedRunScopedQueryId,
+    selectedSession,
+    selectedWorkspaceRun,
+    workspaceRunForChrome,
+  });
+
+  const selectedPersistedRunSession = selectedRunId
+    ? workspaceSessions.find(
+        (session) => session.runId === selectedRunId && !session.isLocalShell,
+      )
+    : undefined;
+  const actionInspectorSessionState = !selectedSession
+    ? "none"
+    : selectedRunId && !isLocalShellWorkspaceSession(selectedSession)
+      ? "persisted-run"
+      : "local-shell";
+  const {
+    approvalActionError,
+    draftPinned,
+    draftScopeLocked,
+    draftTitle,
+    handleBranchRun,
+    handleExportMemoryLedger,
+    handleExportRun,
+    handleOpenRunMenu,
+    handleResolveApproval,
+    handleRollbackMemoryRow,
+    handleSaveRunMenu,
+    handleTogglePinnedRun,
+    handleToggleScopeLockRun,
+    isBranchingRun,
+    isExportingMemory,
+    isExportingRun,
+    isResolvingApproval,
+    isRollingBackMemory,
+    isRunMenuOpen,
+    isUpdatingRun,
+    isUpdatingRunRef,
+    memoryActionError,
+    patchSelectedRun,
+    resolvingApprovalAction,
+    rollingBackMemoryEntryId,
+    runActionError,
+    runMenuTitleInputRef,
+    setDraftTitle,
+    setIsRunMenuOpen,
+    setRunActionError,
+  } = useWorkspaceRunActions({
+    selectedRunId,
+    selectedSession,
+    selectedWorkspaceRun,
+    selectedPersistedRunSession,
+    inspectorSessionState: actionInspectorSessionState,
+    consoleRawEventsEnabled,
+    workspaceRunsById,
+    workspaceSessions,
+    persistedWorkspaceSessions,
+    selectedSessionId,
+    setWorkspaceRunsById,
+    setWorkspaceSessions,
+    setPersistedWorkspaceSessions,
+    syncWorkspaceSessions,
+    selectWorkspaceSessionAndRun,
+    getSharedWorkspaceSessions,
+    setNextCursor,
+    reconcilePersistedSharedSessions,
+    refetchWorkspaceRunDetail,
+    refetchWorkspaceRunMessages,
+    refetchWorkspaceRunTopBar,
+    refetchConsoleWorkspaceRunEvents,
+    inspectorQueryRefetchRef,
+    setErrorData,
+    setSuccessData,
+  });
 
   useEffect(() => {
     if (!selectedRunId || !workspaceRunDetailError) {
@@ -1450,14 +858,6 @@ export function AgentWorkspacePageContainer() {
     });
   }, [syncWorkspaceSessions, workspaceRunTopBarSummary]);
 
-  const selectedWorkspaceRun: AgentWorkspaceRun | undefined = selectedRunId
-    ? workspaceRunsById[selectedRunId]
-    : undefined;
-  const workspaceRunShell = buildWorkspaceRunShell(
-    selectedRunId ?? "workspace-run-shell",
-    selectedSession,
-  );
-  const workspaceRunForChrome = selectedWorkspaceRun ?? workspaceRunShell;
   const {
     activeTab,
     actionState: inspectorActionState,
@@ -1501,33 +901,7 @@ export function AgentWorkspacePageContainer() {
     Boolean(selectedRunId) &&
     !isLocalShellWorkspaceSession(selectedSession) &&
     activeTab === "trace";
-  const {
-    traceConsoleRun,
-    traceConsoleTab,
-    setTraceConsoleTab,
-    traceCollapsed,
-    setTraceCollapsed,
-    runEventsQuery: {
-      isLoading: isConsoleWorkspaceRunEventsLoading,
-      isFetching: isConsoleWorkspaceRunEventsFetching,
-      error: consoleWorkspaceRunEventsError,
-      refetch: refetchConsoleWorkspaceRunEvents,
-    },
-    consoleTraceEnabled,
-    consoleRawEventsEnabled,
-    guardrailsQuery: {
-      isLoading: isConsoleWorkspaceRunGuardrailsLoading,
-      isFetching: isConsoleWorkspaceRunGuardrailsFetching,
-      error: consoleWorkspaceRunGuardrailsError,
-      refetch: refetchConsoleWorkspaceRunGuardrails,
-    },
-  } = useWorkspaceTraceConsoleData({
-    selectedRunId,
-    selectedRunScopedQueryId,
-    selectedSession,
-    selectedWorkspaceRun,
-    workspaceRunForChrome,
-  });
+
 
   useEffect(() => {
     consoleEventsRefetchRef.current = () =>
@@ -1894,615 +1268,21 @@ export function AgentWorkspacePageContainer() {
 
     createRunGuardRef.current = true;
     setIsCreatingLocalRun(true);
-
-    const session: WorkspaceSidebarSessionItem = {
-      id: `local-workspace-session-${uuid()}`,
-      title: "New run",
-      agentName: selectedSession?.agentName ?? "agent",
-      timeLabel: "now",
-      status: "PENDING",
-      isLocalShell: true,
-    };
-
-    selectWorkspaceSessionAndRun(session.id, undefined);
-    // Workspace sessions are created locally first and bound to workspace_run on first execution.
-    syncWorkspaceSessions((currentSessions) => {
-      const defaultIndex = currentSessions.findIndex(isDefaultWorkspaceSession);
-      if (defaultIndex === -1) {
-        return [session, ...currentSessions];
-      }
-
-      return [
-        ...currentSessions.slice(0, defaultIndex + 1),
-        session,
-        ...currentSessions.slice(defaultIndex + 1),
-      ];
-    });
+    createLocalSession("New run");
 
     createRunGuardTimeoutRef.current = window.setTimeout(() => {
       createRunGuardRef.current = false;
       setIsCreatingLocalRun(false);
       createRunGuardTimeoutRef.current = undefined;
     }, 0);
-  }, [
-    selectWorkspaceSessionAndRun,
-    selectedSession?.agentName,
-    syncWorkspaceSessions,
-  ]);
+  }, [createLocalSession]);
 
-  const selectedPersistedRunSession = selectedRunId
-    ? workspaceSessions.find(
-        (session) => session.runId === selectedRunId && !session.isLocalShell,
-      )
-    : undefined;
   const hasPatchableSelectedRun =
     !isLocalShellWorkspaceSession(selectedSession) &&
     !!selectedSession?.runId &&
     !!selectedRunId &&
     !!selectedWorkspaceRun &&
     !isUpdatingRun;
-
-  const handleBranchRun = useCallback(async () => {
-    if (!selectedRunId || !selectedPersistedRunSession) {
-      return;
-    }
-
-    try {
-      const childRun = await branchWorkspaceRun({
-        runId: selectedRunId,
-        title: `Branch of ${selectedPersistedRunSession.title}`,
-        copyEvidenceScope: true,
-        copyMemoryScope: true,
-        copyToolChoices: true,
-      });
-      const childSession: WorkspaceSidebarSessionItem = {
-        id: childRun.sessionId ?? childRun.id,
-        title: childRun.title,
-        agentName:
-          childRun.agentName ??
-          selectedWorkspaceRun?.agentName ??
-          selectedPersistedRunSession.agentName,
-        timeLabel: formatWorkspaceRunTimeLabel(
-          childRun.updatedAt ?? childRun.createdAt ?? undefined,
-        ),
-        status: asRunStatus(childRun.status),
-        runId: childRun.id,
-        isLocalShell: false,
-        isDefault: false,
-      };
-
-      const upsertChildSession = (
-        sessions: WorkspaceSidebarSessionItem[],
-      ): WorkspaceSidebarSessionItem[] => {
-        const existingIndex = sessions.findIndex(
-          (session) => session.id === childSession.id,
-        );
-        if (existingIndex === -1) {
-          return orderWorkspaceSessionsWithDefaultFirst([
-            childSession,
-            ...sessions,
-          ]);
-        }
-
-        return sessions.map((session, index) =>
-          index === existingIndex ? { ...session, ...childSession } : session,
-        );
-      };
-
-      syncWorkspaceSessions(upsertChildSession);
-      setPersistedWorkspaceSessions(upsertChildSession);
-      setWorkspaceRunsById((currentRuns) => ({
-        ...currentRuns,
-        [childRun.id]: mapWorkspaceRunDetail(childRun, childSession),
-      }));
-      selectWorkspaceSessionAndRun(childSession.id, childRun.id);
-
-      void getSharedWorkspaceSessions()
-        .then((sharedSessionsResult) => {
-          const refreshedSessions =
-            sharedSessionsResult.data?.items.map(mapSharedWorkspaceSession) ??
-            [];
-          setPersistedWorkspaceSessions(refreshedSessions);
-          setNextCursor(sharedSessionsResult.data?.nextCursor ?? null);
-          reconcilePersistedSharedSessions(refreshedSessions);
-        })
-        .catch(() => undefined);
-      void refetchWorkspaceRunDetail();
-      void refetchWorkspaceRunMessages();
-    } catch (error) {
-      setErrorData({
-        title: "Unable to branch run",
-        list: [error instanceof Error ? error.message : "Try again."],
-      });
-    }
-  }, [
-    branchWorkspaceRun,
-    getSharedWorkspaceSessions,
-    reconcilePersistedSharedSessions,
-    refetchWorkspaceRunDetail,
-    refetchWorkspaceRunMessages,
-    selectWorkspaceSessionAndRun,
-    selectedPersistedRunSession,
-    selectedRunId,
-    selectedWorkspaceRun?.agentName,
-    setErrorData,
-    syncWorkspaceSessions,
-  ]);
-
-  const handleExportRun = useCallback(
-    async (format: WorkspaceRunExportFormat = "json") => {
-      if (!selectedRunId || !selectedPersistedRunSession) {
-        throw new Error(
-          "Export is available after this session has a persisted workspace run.",
-        );
-      }
-
-      try {
-        const response = await exportWorkspaceRun({
-          runId: selectedRunId,
-          format,
-        });
-        const headers = response.headers as Record<string, unknown>;
-        const filename = getWorkspaceRunExportFilename(
-          selectedRunId,
-          format,
-          headers,
-        );
-        const blob =
-          response.data instanceof Blob
-            ? response.data
-            : new Blob([response.data], {
-                type:
-                  format === "markdown" ? "text/markdown" : "application/json",
-              });
-        const previewSummary = await buildWorkspaceRunExportPreviewSummary(
-          blob,
-          format,
-          typeof response.data === "string" ? response.data : undefined,
-        );
-        const objectUrl = URL.createObjectURL(blob);
-        const link = document.createElement("a");
-        link.href = objectUrl;
-        link.download = filename;
-        link.style.display = "none";
-        document.body.appendChild(link);
-        link.click();
-        link.remove();
-        URL.revokeObjectURL(objectUrl);
-        setSuccessData({ title: "Export completed" });
-        return { previewSummary };
-      } catch (error) {
-        const safeMessage = getSafeWorkspaceRunExportErrorMessage(error);
-        setErrorData({
-          title: "Export failed",
-          list: [safeMessage],
-        });
-        throw new Error(safeMessage);
-      }
-    },
-    [
-      exportWorkspaceRun,
-      selectedPersistedRunSession,
-      selectedRunId,
-      setErrorData,
-      setSuccessData,
-    ],
-  );
-
-  const handleResolveApproval = useCallback(
-    async (approvalId: string, action: ApprovalAction) => {
-      if (inspectorSessionState !== "persisted-run" || !selectedRunId) {
-        return;
-      }
-
-      setApprovalActionError(null);
-      setResolvingApprovalAction(action);
-
-      try {
-        await resolveWorkspaceApproval({ approvalId, action });
-
-        await Promise.allSettled([
-          queryClient.invalidateQueries({
-            queryKey: ["useGetWorkspaceRunDetail", selectedRunId],
-          }),
-          queryClient.invalidateQueries({
-            queryKey: ["useGetWorkspaceRunTopBar", selectedRunId],
-          }),
-          queryClient.invalidateQueries({
-            queryKey: ["useGetWorkspaceRunEvents", selectedRunId],
-          }),
-          queryClient.refetchQueries({
-            queryKey: ["useGetWorkspaceRunEvents", selectedRunId],
-          }),
-          queryClient.invalidateQueries({
-            queryKey: ["useGetSharedWorkspaceSessions"],
-          }),
-          refetchWorkspaceRunDetail(),
-          refetchWorkspaceRunTopBar(),
-          consoleRawEventsEnabled
-            ? refetchConsoleWorkspaceRunEvents()
-            : Promise.resolve(),
-          getSharedWorkspaceSessions().then((sharedSessionsResult) => {
-            const refreshedSessions =
-              sharedSessionsResult.data?.items.map(mapSharedWorkspaceSession) ??
-              [];
-            setPersistedWorkspaceSessions(refreshedSessions);
-            setNextCursor(sharedSessionsResult.data?.nextCursor ?? null);
-            reconcilePersistedSharedSessions(refreshedSessions);
-          }),
-        ]);
-      } catch (error) {
-        setApprovalActionError(
-          error instanceof Error ? error : "Unable to resolve approval.",
-        );
-      } finally {
-        setResolvingApprovalAction(null);
-      }
-    },
-    [
-      consoleRawEventsEnabled,
-      getSharedWorkspaceSessions,
-      inspectorSessionState,
-      queryClient,
-      reconcilePersistedSharedSessions,
-      refetchWorkspaceRunDetail,
-      refetchWorkspaceRunTopBar,
-      resolveWorkspaceApproval,
-      selectedRunId,
-    ],
-  );
-
-  const handleRollbackMemoryRow = useCallback(
-    async (
-      rowId: string,
-      reason = "User requested rollback from inspector",
-    ) => {
-      if (isLocalShellWorkspaceSession(selectedSession) || !selectedRunId) {
-        return;
-      }
-
-      setMemoryActionError(null);
-      setRollingBackMemoryEntryId(rowId);
-
-      try {
-        await rollbackWorkspaceRunMemory({
-          runId: selectedRunId,
-          memoryEntryId: rowId,
-          reason,
-        });
-
-        await Promise.all([
-          queryClient.invalidateQueries({
-            queryKey: ["useGetWorkspaceRunMemory", selectedRunId],
-          }),
-          queryClient.invalidateQueries({
-            queryKey: ["useGetWorkspaceRunDetail", selectedRunId],
-          }),
-          queryClient.invalidateQueries({
-            queryKey: ["useGetWorkspaceRunEvents", selectedRunId],
-          }),
-          inspectorQueryRefetchRef.current.memory(),
-          refetchWorkspaceRunDetail(),
-          consoleRawEventsEnabled
-            ? refetchConsoleWorkspaceRunEvents()
-            : Promise.resolve(),
-        ]);
-      } catch (error) {
-        setMemoryActionError(
-          error instanceof Error ? error : "Unable to rollback memory row.",
-        );
-      } finally {
-        setRollingBackMemoryEntryId(null);
-      }
-    },
-    [
-      queryClient,
-      refetchWorkspaceRunDetail,
-      rollbackWorkspaceRunMemory,
-      selectedRunId,
-      selectedSession?.isLocalShell,
-    ],
-  );
-
-  const handleExportMemoryLedger = useCallback(async () => {
-    if (isLocalShellWorkspaceSession(selectedSession) || !selectedRunId) {
-      return;
-    }
-
-    setMemoryActionError(null);
-
-    try {
-      const response = await exportWorkspaceRunMemory({
-        runId: selectedRunId,
-        format: "json",
-      });
-      const blob =
-        response.data instanceof Blob
-          ? response.data
-          : new Blob([response.data], { type: "application/json" });
-      const objectUrl = URL.createObjectURL(blob);
-      const link = document.createElement("a");
-      link.href = objectUrl;
-      link.download = `workspace-run-${selectedRunId}-memory.json`;
-      link.style.display = "none";
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
-      URL.revokeObjectURL(objectUrl);
-    } catch (error) {
-      setMemoryActionError(
-        error instanceof Error ? error : "Unable to export memory ledger.",
-      );
-    }
-  }, [exportWorkspaceRunMemory, selectedRunId, selectedSession?.isLocalShell]);
-
-  useEffect(() => {
-    if (!isRunMenuOpen) {
-      return;
-    }
-
-    const animationFrameId = requestAnimationFrame(() => {
-      const titleInput = runMenuTitleInputRef.current;
-
-      if (!titleInput) {
-        return;
-      }
-
-      titleInput.focus();
-      titleInput.select();
-    });
-
-    return () => cancelAnimationFrame(animationFrameId);
-  }, [isRunMenuOpen]);
-
-  const handleOpenRunMenu = useCallback(() => {
-    if (!selectedRunId || !selectedWorkspaceRun) {
-      return;
-    }
-
-    if (!selectedPersistedRunSession) {
-      return;
-    }
-
-    setDraftTitle(selectedWorkspaceRun.title);
-    setDraftPinned(selectedWorkspaceRun.display?.pinned === true);
-    setDraftScopeLocked(selectedWorkspaceRun.display?.scopeLocked === true);
-    setIsRunMenuOpen(true);
-  }, [selectedPersistedRunSession, selectedRunId, selectedWorkspaceRun]);
-
-  const patchSelectedRun = useCallback(
-    async (payload: {
-      title: string;
-      pinned: boolean;
-      scopeLocked: boolean;
-      action?: RunPatchAction;
-    }) => {
-      if (
-        isLocalShellWorkspaceSession(selectedSession) ||
-        !selectedSession?.runId ||
-        !selectedRunId ||
-        !selectedWorkspaceRun ||
-        !selectedPersistedRunSession ||
-        isUpdatingRun ||
-        isUpdatingRunRef.current
-      ) {
-        return false;
-      }
-
-      const previousWorkspaceRunsById = workspaceRunsById;
-      const previousWorkspaceSessions = workspaceSessions;
-      const previousPersistedWorkspaceSessions = persistedWorkspaceSessions;
-      const previousSelectedSessionId = selectedSessionId;
-      const previousSelectedRunId = selectedRunId;
-      const previousDraftTitle = draftTitle;
-      const previousDraftPinned = draftPinned;
-      const previousDraftScopeLocked = draftScopeLocked;
-      const optimisticTitle = payload.title.trim();
-      const optimisticStatus = selectedWorkspaceRun.status;
-
-      if (!optimisticTitle) {
-        return false;
-      }
-
-      setRunActionError(null);
-
-      const updateRunSession = (
-        session: WorkspaceSidebarSessionItem,
-      ): WorkspaceSidebarSessionItem =>
-        session.runId === selectedRunId
-          ? {
-              ...session,
-              title: optimisticTitle,
-              status: optimisticStatus,
-            }
-          : session;
-
-      setWorkspaceRunsById((currentRuns) => {
-        const previousRun = currentRuns[selectedRunId] ?? selectedWorkspaceRun;
-
-        return {
-          ...currentRuns,
-          [selectedRunId]: {
-            ...previousRun,
-            title: optimisticTitle,
-            display: {
-              ...previousRun.display,
-              pinned: payload.pinned,
-              scopeLocked: payload.scopeLocked,
-            },
-          },
-        };
-      });
-      setWorkspaceSessions((currentSessions) =>
-        currentSessions.map(updateRunSession),
-      );
-      setPersistedWorkspaceSessions((currentSessions) =>
-        currentSessions.map(updateRunSession),
-      );
-      setDraftTitle(optimisticTitle);
-      setDraftPinned(payload.pinned);
-      setDraftScopeLocked(payload.scopeLocked);
-
-      isUpdatingRunRef.current = true;
-
-      try {
-        const response = await patchWorkspaceRun({
-          runId: selectedRunId,
-          title: optimisticTitle,
-          pinned: payload.pinned,
-          scopeLocked: payload.scopeLocked,
-        });
-        const responseSession: WorkspaceSidebarSessionItem = {
-          ...selectedPersistedRunSession,
-          title: response.title ?? optimisticTitle,
-          status: asRunStatus(response.status ?? optimisticStatus),
-          timeLabel: formatWorkspaceRunTimeLabel(
-            response.updatedAt ?? response.createdAt ?? undefined,
-          ),
-        };
-        const mappedResponseRun = mapWorkspaceRunDetail(
-          response,
-          responseSession,
-        );
-        const mergedResponseRun: AgentWorkspaceRun = {
-          ...mappedResponseRun,
-          title: responseSession.title,
-          display: {
-            ...mappedResponseRun.display,
-            pinned: mappedResponseRun.display?.pinned ?? payload.pinned,
-            scopeLocked:
-              mappedResponseRun.display?.scopeLocked ?? payload.scopeLocked,
-          },
-        };
-
-        setWorkspaceRunsById((currentRuns) => ({
-          ...currentRuns,
-          [response.id]: {
-            ...(currentRuns[response.id] ?? selectedWorkspaceRun),
-            ...mergedResponseRun,
-          },
-        }));
-        const mergeResponseSession = (
-          session: WorkspaceSidebarSessionItem,
-        ): WorkspaceSidebarSessionItem =>
-          session.runId === response.id
-            ? { ...session, ...responseSession }
-            : session;
-        setWorkspaceSessions((currentSessions) =>
-          currentSessions.map(mergeResponseSession),
-        );
-        setPersistedWorkspaceSessions((currentSessions) =>
-          currentSessions.map(mergeResponseSession),
-        );
-        setDraftTitle(responseSession.title);
-        setDraftPinned(mergedResponseRun.display?.pinned === true);
-        setDraftScopeLocked(mergedResponseRun.display?.scopeLocked === true);
-
-        await Promise.allSettled([
-          refetchWorkspaceRunDetail(),
-          getSharedWorkspaceSessions().then((sharedSessionsResult) => {
-            const refreshedSessions =
-              sharedSessionsResult.data?.items.map(mapSharedWorkspaceSession) ??
-              [];
-            setPersistedWorkspaceSessions(refreshedSessions);
-            setNextCursor(sharedSessionsResult.data?.nextCursor ?? null);
-            reconcilePersistedSharedSessions(refreshedSessions);
-          }),
-        ]);
-
-        return true;
-      } catch (error) {
-        setWorkspaceRunsById(previousWorkspaceRunsById);
-        setWorkspaceSessions(previousWorkspaceSessions);
-        setPersistedWorkspaceSessions(previousPersistedWorkspaceSessions);
-        selectWorkspaceSessionAndRun(
-          previousSelectedSessionId,
-          previousSelectedRunId,
-        );
-        setDraftTitle(previousDraftTitle);
-        setDraftPinned(previousDraftPinned);
-        setDraftScopeLocked(previousDraftScopeLocked);
-
-        const title =
-          payload.action === "scope-lock"
-            ? "Scope lock update failed"
-            : "Unable to update run";
-        const message = error instanceof Error ? error.message : "Try again.";
-        setRunActionError({ title, message });
-        setErrorData({
-          title,
-          list: [message],
-        });
-        return false;
-      } finally {
-        isUpdatingRunRef.current = false;
-      }
-    },
-    [
-      getSharedWorkspaceSessions,
-      isUpdatingRun,
-      patchWorkspaceRun,
-      reconcilePersistedSharedSessions,
-      refetchWorkspaceRunDetail,
-      selectWorkspaceSessionAndRun,
-      selectedPersistedRunSession,
-      selectedRunId,
-      draftPinned,
-      draftScopeLocked,
-      draftTitle,
-      selectedSession?.isLocalShell,
-      selectedSession?.runId,
-      selectedSessionId,
-      selectedWorkspaceRun,
-      setErrorData,
-      persistedWorkspaceSessions,
-      workspaceRunsById,
-      workspaceSessions,
-    ],
-  );
-
-  const handleSaveRunMenu = useCallback(async () => {
-    const didUpdate = await patchSelectedRun({
-      title: draftTitle.trim(),
-      pinned: draftPinned,
-      scopeLocked: draftScopeLocked,
-      action: "save",
-    });
-
-    if (didUpdate) {
-      setIsRunMenuOpen(false);
-    }
-  }, [draftPinned, draftScopeLocked, draftTitle, patchSelectedRun]);
-
-  const handleTogglePinnedRun = useCallback(async () => {
-    const nextPinned = !draftPinned;
-    setDraftPinned(nextPinned);
-    const didUpdate = await patchSelectedRun({
-      title: draftTitle,
-      pinned: nextPinned,
-      scopeLocked: draftScopeLocked,
-      action: "pin",
-    });
-
-    if (!didUpdate) {
-      setDraftPinned(!nextPinned);
-    }
-  }, [draftPinned, draftScopeLocked, draftTitle, patchSelectedRun]);
-
-  const handleToggleScopeLockRun = useCallback(async () => {
-    const nextScopeLocked = !draftScopeLocked;
-    setDraftScopeLocked(nextScopeLocked);
-    const didUpdate = await patchSelectedRun({
-      title: draftTitle,
-      pinned: draftPinned,
-      scopeLocked: nextScopeLocked,
-      action: "scope-lock",
-    });
-
-    if (!didUpdate) {
-      setDraftScopeLocked(!nextScopeLocked);
-    }
-  }, [draftPinned, draftScopeLocked, draftTitle, patchSelectedRun]);
 
   const isTopBarRefreshLoading =
     isWorkspaceRunTopBarLoading ||
@@ -2968,119 +1748,19 @@ export function AgentWorkspacePageContainer() {
         </div>
       ) : null}
       {isRunMenuOpen && selectedRunId && selectedPersistedRunSession ? (
-        <div
-          className="fixed inset-0 z-[998] flex items-center justify-center bg-black/40 px-4"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="workspace-run-menu-title"
-          onClick={(event) => {
-            if (event.target === event.currentTarget) {
-              setIsRunMenuOpen(false);
-            }
-          }}
-        >
-          <div
-            className="w-full max-w-[360px] rounded-xl border p-4 shadow-xl"
-            style={{
-              backgroundColor: theme.surface,
-              borderColor: theme.panelBorder,
-              color: theme.textPrimary,
-            }}
-          >
-            <div className="flex items-center justify-between gap-3">
-              <h2
-                id="workspace-run-menu-title"
-                className="text-sm font-semibold"
-              >
-                Run actions
-              </h2>
-              <button
-                className="rounded-md px-2 py-1 text-xs"
-                style={{ color: theme.textSecondary }}
-                type="button"
-                onClick={() => setIsRunMenuOpen(false)}
-              >
-                Close
-              </button>
-            </div>
-            <label
-              className="mt-4 block text-xs font-medium"
-              style={{ color: theme.textSecondary }}
-              htmlFor="workspace-run-menu-title-input"
-            >
-              Rename run
-            </label>
-            <div className="mt-2 flex gap-2">
-              <input
-                id="workspace-run-menu-title-input"
-                data-testid="workspace-run-menu-title-input"
-                ref={runMenuTitleInputRef}
-                className="min-w-0 flex-1 rounded-md border px-3 py-2 text-sm outline-none"
-                style={{
-                  backgroundColor: theme.pageBg,
-                  borderColor: theme.panelBorder,
-                  color: theme.textPrimary,
-                }}
-                value={draftTitle}
-                onChange={(event) => setDraftTitle(event.target.value)}
-                onKeyDown={(event) => {
-                  if (event.key === "Enter") {
-                    event.preventDefault();
-                    void handleSaveRunMenu();
-                    return;
-                  }
-
-                  if (event.key === "Escape") {
-                    event.preventDefault();
-                    setIsRunMenuOpen(false);
-                  }
-                }}
-              />
-              <button
-                data-testid="workspace-run-menu-save"
-                className="rounded-md border px-3 py-2 text-xs font-medium"
-                style={{
-                  borderColor: theme.panelBorder,
-                  color: theme.textSecondary,
-                  backgroundColor: theme.surfaceMuted,
-                }}
-                type="button"
-                disabled={isUpdatingRun || !draftTitle.trim()}
-                onClick={() => void handleSaveRunMenu()}
-              >
-                Save
-              </button>
-            </div>
-            <div className="mt-4 grid gap-2">
-              <button
-                className="rounded-md border px-3 py-2 text-left text-sm"
-                style={{
-                  borderColor: theme.panelBorder,
-                  color: theme.textSecondary,
-                  backgroundColor: theme.pageBg,
-                }}
-                type="button"
-                disabled={isUpdatingRun}
-                onClick={() => void handleTogglePinnedRun()}
-              >
-                {draftPinned ? "Unpin run" : "Pin run"}
-              </button>
-              <button
-                className="rounded-md border px-3 py-2 text-left text-sm"
-                style={{
-                  borderColor: theme.panelBorder,
-                  color: theme.textSecondary,
-                  backgroundColor: theme.pageBg,
-                }}
-                type="button"
-                disabled={isUpdatingRun}
-                onClick={() => void handleToggleScopeLockRun()}
-              >
-                {draftScopeLocked ? "Unlock scope" : "Lock scope"}
-              </button>
-            </div>
-          </div>
-        </div>
+        <WorkspaceRunMenuDialog
+          theme={theme}
+          titleInputRef={runMenuTitleInputRef}
+          draftTitle={draftTitle}
+          draftPinned={draftPinned}
+          draftScopeLocked={draftScopeLocked}
+          isUpdatingRun={isUpdatingRun}
+          onDraftTitleChange={setDraftTitle}
+          onClose={() => setIsRunMenuOpen(false)}
+          onSave={() => void handleSaveRunMenu()}
+          onTogglePinned={() => void handleTogglePinnedRun()}
+          onToggleScopeLock={() => void handleToggleScopeLockRun()}
+        />
       ) : null}
       <div className="fixed bottom-4 left-4 z-[999]">
         <AlertDisplayArea />

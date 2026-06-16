@@ -6,6 +6,10 @@ const mockRenameSharedWorkspaceSession = jest.fn();
 const mockDeleteSharedWorkspaceSession = jest.fn();
 const refetchQueue: jest.Mock[] = [];
 
+jest.mock("uuid", () => ({
+  v4: () => "local-uuid",
+}));
+
 jest.mock("@/controllers/API/queries/workspace", () => ({
   useGetSharedWorkspaceSessions: (...args: unknown[]) =>
     mockUseGetSharedWorkspaceSessions(...args),

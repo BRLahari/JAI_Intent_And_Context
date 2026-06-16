@@ -1,5 +1,6 @@
 import {
   act,
+  cleanup,
   fireEvent,
   render,
   screen,
@@ -20,9 +21,7 @@ const mockGetFlow = jest.fn();
 const mockCreateOwnerPrivateWorkspaceRun = jest.fn();
 const mockCreateSharedWorkspaceRun = jest.fn();
 const mockSendWorkspaceRunMessage = jest.fn();
-const mockStreamWorkspaceRunMessage = jest.fn((payload) =>
-  mockSendWorkspaceRunMessage(payload),
-);
+const mockStreamWorkspaceRunMessage = jest.fn();
 const mockCancelWorkspaceRun = jest.fn();
 let mockIsCreatingSharedWorkspaceRun = false;
 let mockIsSendingWorkspaceRunMessage = false;
@@ -88,6 +87,7 @@ const mockQueryClient = {
 
 const mockGetInputsAndOutputs = jest.fn();
 let capturedAnchorDownloads: string[] = [];
+const originalDocumentTitle = document.title;
 
 type MockEventSourceListener = (event: MessageEvent) => void;
 
@@ -151,9 +151,20 @@ class MockEventSource {
   }
 }
 
-const installMockEventSource = () => {
+const resetMockEventSource = () => {
+  for (const instance of MockEventSource.instances) {
+    instance.close();
+    instance.listeners.clear();
+    instance.onopen = null;
+    instance.onmessage = null;
+    instance.onerror = null;
+  }
   MockEventSource.instances = [];
   MockEventSource.constructedUrls = [];
+};
+
+const installMockEventSource = () => {
+  resetMockEventSource();
 
   Object.defineProperty(globalThis, "EventSource", {
     configurable: true,
@@ -998,407 +1009,439 @@ const expectOnlyWorkspaceStreamRefetches = (refetchMocks: jest.Mock[]) => {
   }
 };
 
-describe("AgentWorkspacePage", () => {
-  beforeEach(() => {
-    jest.clearAllMocks();
-    window.localStorage.clear();
-    mockQueryClient.setQueriesData.mockImplementation(() => undefined);
-    mockQueryClient.invalidateQueries.mockResolvedValue(undefined);
-    mockQueryClient.refetchQueries.mockResolvedValue(undefined);
-    installMockEventSource();
-    mockSharedWorkspaceSessionsQueryState = {};
-    mockIsCreatingSharedWorkspaceRun = false;
-    mockIsSendingWorkspaceRunMessage = false;
-    mockIsCancelingWorkspaceRun = false;
-    mockIsUpdatingRun = false;
-    mockDeselectSessionOnSidebarRender = false;
-    mockRouteParams = { id: "flow-1" };
-    capturedAnchorDownloads = [];
-    mockGetCookie.mockReturnValue("existing-client-id");
-    mockGetFlow.mockResolvedValue(publicFlow);
-    mockUseGetWorkspaceEvidenceScopes.mockReturnValue({
-      data: { items: [] },
-      isLoading: false,
-    });
-    mockUploadWorkspaceRunAttachment.mockImplementation((payload, options) => {
-      options?.onSuccess?.({
-        id: `uploaded-${payload.file.name}`,
-        filename: payload.file.name,
-        mimeType: payload.file.type,
-        sizeBytes: payload.file.size,
-        createdAt: "2026-01-03T12:00:00Z",
-      });
-      options?.onSettled?.();
-    });
-    mockCreateOwnerPrivateWorkspaceRun.mockImplementation(() => {
-      throw new Error(
-        "AgentWorkspacePage must not use owner/private workspace run creation.",
-      );
-    });
-    mockCreateSharedWorkspaceRun.mockResolvedValue({
-      id: "run-created-1",
-      sessionId: "default-session",
-      status: "RUNNING",
-      title: "Default Session",
-    });
-    mockCancelWorkspaceRun.mockResolvedValue({
-      status: "FAILED",
-      run: {
-        id: "run-created-1",
-        status: "FAILED",
-        title: "Default Session",
-      },
-    });
-    mockSendWorkspaceRunMessage.mockResolvedValue({
-      id: "message-1",
-      sessionId: "default-session",
-      timestamp: "2026-01-03T12:03:00Z",
-      actor: "user",
-      sender: "User",
-      senderName: "User",
-      text: "Follow-up prompt",
-      files: [],
-      error: false,
-      edit: false,
-      category: "message",
-      contentBlocks: [],
-      executionMetadata: {
-        runId: "run-created-1",
-        runStatus: "RUNNING",
-      },
-    });
-    mockRenameSharedWorkspaceSession.mockResolvedValue({});
-    mockDeleteSharedWorkspaceSession.mockResolvedValue(undefined);
-    mockBranchWorkspaceRun.mockResolvedValue(
-      buildWorkspaceRunDetail({ id: "run-branched-1" }),
-    );
-    mockExportWorkspaceRun.mockResolvedValue({
-      data: JSON.stringify({ id: "run-created-1" }),
-      headers: {},
-    });
-    mockRollbackWorkspaceRunMemory.mockResolvedValue({
-      id: "memory-row-api",
-      rolledBack: true,
-    });
-    mockExportWorkspaceRunMemory.mockResolvedValue({
-      data: new Blob([JSON.stringify({ items: [] })], {
-        type: "application/json",
-      }),
-      headers: {},
-    });
-    mockPatchWorkspaceRun.mockResolvedValue(buildWorkspaceRunDetail());
-    mockResolveWorkspaceApproval.mockResolvedValue({
-      id: "approval-pending-1",
-      runId: "run-persisted-1",
-      title: "Approval resolved",
-      status: "APPROVED",
-      recommendedAction: "approve",
+const setupDefaultMocks = () => {
+  mockStreamWorkspaceRunMessage.mockImplementation((payload) =>
+    mockSendWorkspaceRunMessage(payload),
+  );
+  mockUsePostCreateOwnerPrivateWorkspaceRun.mockImplementation(() => ({
+    mutateAsync: mockCreateOwnerPrivateWorkspaceRun,
+  }));
+  mockUsePostCreateSharedWorkspaceRun.mockImplementation(() => ({
+    mutateAsync: mockCreateSharedWorkspaceRun,
+    isPending: mockIsCreatingSharedWorkspaceRun,
+  }));
+  mockUseGetSharedWorkspaceSessions.mockImplementation(() => ({
+    refetch: mockGetSharedWorkspaceSessions,
+    isFetching: false,
+    error: null,
+    ...mockSharedWorkspaceSessionsQueryState,
+  }));
+  mockQueryClient.setQueriesData.mockImplementation(() => undefined);
+  mockQueryClient.invalidateQueries.mockResolvedValue(undefined);
+  mockQueryClient.refetchQueries.mockResolvedValue(undefined);
+  mockSharedWorkspaceSessionsQueryState = {};
+  mockIsCreatingSharedWorkspaceRun = false;
+  mockIsSendingWorkspaceRunMessage = false;
+  mockIsCancelingWorkspaceRun = false;
+  mockIsUpdatingRun = false;
+  mockDeselectSessionOnSidebarRender = false;
+  mockRouteParams = { id: "flow-1" };
+  capturedAnchorDownloads = [];
+  mockGetCookie.mockReturnValue("existing-client-id");
+  mockGetFlow.mockResolvedValue(publicFlow);
+  mockUseGetWorkspaceEvidenceScopes.mockReturnValue({
+    data: { items: [] },
+    isLoading: false,
+  });
+  mockUploadWorkspaceRunAttachment.mockImplementation((payload, options) => {
+    options?.onSuccess?.({
+      id: `uploaded-${payload.file.name}`,
+      filename: payload.file.name,
+      mimeType: payload.file.type,
+      sizeBytes: payload.file.size,
       createdAt: "2026-01-03T12:00:00Z",
-      resolvedAt: "2026-01-03T12:05:00Z",
     });
-    mockGetSharedWorkspaceSessions.mockResolvedValue({
-      data: { items: [], nextCursor: null },
-    });
-    mockRefetchWorkspaceRunDetail.mockResolvedValue({ data: undefined });
-    mockRefetchWorkspaceRunTopBar.mockResolvedValue({ data: undefined });
-    mockRefetchWorkspaceRunMessages.mockResolvedValue({
-      data: { items: [], nextCursor: null },
-    });
-    mockRefetchWorkspaceRunEvents.mockResolvedValue({
-      data: { items: [], nextCursor: null },
-    });
-    const defaultRunDetailsById = new Map<
-      string,
-      ReturnType<typeof buildWorkspaceRunDetail>
-    >();
-    mockUseGetWorkspaceRunDetail.mockImplementation(
-      (params: { runId?: string }, options?: { enabled?: boolean }) => {
-        if (!params.runId || options?.enabled === false) {
-          return {
-            data: undefined,
-            isLoading: false,
-            refetch: mockRefetchWorkspaceRunDetail,
-          };
-        }
-
-        if (!defaultRunDetailsById.has(params.runId)) {
-          defaultRunDetailsById.set(
-            params.runId,
-            buildWorkspaceRunDetail({
-              id: params.runId,
-              ...getDefaultWorkspaceRunDetailOverrides(params.runId),
-            }),
-          );
-        }
-
+    options?.onSettled?.();
+  });
+  mockCreateOwnerPrivateWorkspaceRun.mockImplementation(() => {
+    throw new Error(
+      "AgentWorkspacePage must not use owner/private workspace run creation.",
+    );
+  });
+  mockCreateSharedWorkspaceRun.mockResolvedValue({
+    id: "run-created-1",
+    sessionId: "default-session",
+    status: "RUNNING",
+    title: "Default Session",
+  });
+  mockCancelWorkspaceRun.mockResolvedValue({
+    status: "FAILED",
+    run: {
+      id: "run-created-1",
+      status: "FAILED",
+      title: "Default Session",
+    },
+  });
+  mockSendWorkspaceRunMessage.mockResolvedValue({
+    id: "message-1",
+    sessionId: "default-session",
+    timestamp: "2026-01-03T12:03:00Z",
+    actor: "user",
+    sender: "User",
+    senderName: "User",
+    text: "Follow-up prompt",
+    files: [],
+    error: false,
+    edit: false,
+    category: "message",
+    contentBlocks: [],
+    executionMetadata: {
+      runId: "run-created-1",
+      runStatus: "RUNNING",
+    },
+  });
+  mockRenameSharedWorkspaceSession.mockResolvedValue({});
+  mockDeleteSharedWorkspaceSession.mockResolvedValue(undefined);
+  mockBranchWorkspaceRun.mockResolvedValue(
+    buildWorkspaceRunDetail({ id: "run-branched-1" }),
+  );
+  mockExportWorkspaceRun.mockResolvedValue({
+    data: JSON.stringify({ id: "run-created-1" }),
+    headers: {},
+  });
+  mockRollbackWorkspaceRunMemory.mockResolvedValue({
+    id: "memory-row-api",
+    rolledBack: true,
+  });
+  mockExportWorkspaceRunMemory.mockResolvedValue({
+    data: new Blob([JSON.stringify({ items: [] })], {
+      type: "application/json",
+    }),
+    headers: {},
+  });
+  mockPatchWorkspaceRun.mockResolvedValue(buildWorkspaceRunDetail());
+  mockResolveWorkspaceApproval.mockResolvedValue({
+    id: "approval-pending-1",
+    runId: "run-persisted-1",
+    title: "Approval resolved",
+    status: "APPROVED",
+    recommendedAction: "approve",
+    createdAt: "2026-01-03T12:00:00Z",
+    resolvedAt: "2026-01-03T12:05:00Z",
+  });
+  mockGetSharedWorkspaceSessions.mockResolvedValue({
+    data: { items: [], nextCursor: null },
+  });
+  mockRefetchWorkspaceRunDetail.mockResolvedValue({ data: undefined });
+  mockRefetchWorkspaceRunTopBar.mockResolvedValue({ data: undefined });
+  mockRefetchWorkspaceRunMessages.mockResolvedValue({
+    data: { items: [], nextCursor: null },
+  });
+  mockRefetchWorkspaceRunEvents.mockResolvedValue({
+    data: { items: [], nextCursor: null },
+  });
+  const defaultRunDetailsById = new Map<
+    string,
+    ReturnType<typeof buildWorkspaceRunDetail>
+  >();
+  mockUseGetWorkspaceRunDetail.mockImplementation(
+    (params: { runId?: string }, options?: { enabled?: boolean }) => {
+      if (!params.runId || options?.enabled === false) {
         return {
-          data: defaultRunDetailsById.get(params.runId),
+          data: undefined,
           isLoading: false,
           refetch: mockRefetchWorkspaceRunDetail,
         };
-      },
-    );
-    mockUseGetWorkspaceRunTopBar.mockImplementation(
-      (params: { runId?: string }, options?: { enabled?: boolean }) => ({
-        data: undefined,
+      }
+
+      if (!defaultRunDetailsById.has(params.runId)) {
+        defaultRunDetailsById.set(
+          params.runId,
+          buildWorkspaceRunDetail({
+            id: params.runId,
+            ...getDefaultWorkspaceRunDetailOverrides(params.runId),
+          }),
+        );
+      }
+
+      return {
+        data: defaultRunDetailsById.get(params.runId),
         isLoading: false,
-        isFetching: false,
-        refetch: mockRefetchWorkspaceRunTopBar,
-      }),
-    );
-    mockUseGetWorkspaceRunMessages.mockImplementation(
-      (params: { runId?: string }, options?: { enabled?: boolean }) => ({
-        data:
-          params.runId && options?.enabled !== false
-            ? { items: [], nextCursor: null }
-            : undefined,
-        isLoading: false,
-        error: null,
-        refetch: mockRefetchWorkspaceRunMessages,
-      }),
-    );
-    mockUseGetWorkspaceRunGuardrails.mockImplementation(
-      (params: { runId?: string }, options?: { enabled?: boolean }) =>
-        buildPanelQueryResult(
-          params,
-          options,
-          {
-            summary: { passed: 2, total: 2, status: "pass" },
-            checks: [
-              {
-                id: "guardrails-check-api",
-                name: "Guardrails API check",
-                status: "pass",
-                detail: "Guardrails API detail",
-              },
-            ],
-            events: [
-              {
-                id: "guardrails-event-api",
-                status: "pass",
-                message: "Guardrails API event",
-                createdAt: "12:04",
-              },
-            ],
-          },
-          mockRefetchWorkspaceRunGuardrails,
-        ),
-    );
-    mockUseGetWorkspaceRunEvidence.mockImplementation(
-      (
-        params: { runId?: string; activeTab?: string },
-        options?: { enabled?: boolean },
-      ) =>
-        buildPanelQueryResult(
-          params,
-          options,
-          {
-            summary: {
-              warehouse: "api warehouse",
-              source: "api source",
-              freshness: "fresh",
-              rowsScanned: "42",
-              queryHash: "hash-api",
+        refetch: mockRefetchWorkspaceRunDetail,
+      };
+    },
+  );
+  mockUseGetWorkspaceRunTopBar.mockImplementation(
+    (params: { runId?: string }, options?: { enabled?: boolean }) => ({
+      data: undefined,
+      isLoading: false,
+      isFetching: false,
+      refetch: mockRefetchWorkspaceRunTopBar,
+    }),
+  );
+  mockUseGetWorkspaceRunMessages.mockImplementation(
+    (params: { runId?: string }, options?: { enabled?: boolean }) => ({
+      data:
+        params.runId && options?.enabled !== false
+          ? { items: [], nextCursor: null }
+          : undefined,
+      isLoading: false,
+      error: null,
+      refetch: mockRefetchWorkspaceRunMessages,
+    }),
+  );
+  mockUseGetWorkspaceRunGuardrails.mockImplementation(
+    (params: { runId?: string }, options?: { enabled?: boolean }) =>
+      buildPanelQueryResult(
+        params,
+        options,
+        {
+          summary: { passed: 2, total: 2, status: "pass" },
+          checks: [
+            {
+              id: "guardrails-check-api",
+              name: "Guardrails API check",
+              status: "pass",
+              detail: "Guardrails API detail",
             },
-            sources: [],
-            evidenceSources: [
-              {
-                id: "evidence-source-api",
-                name: "Evidence API source",
-                nameRedacted: false,
-                sourceType: "warehouse",
-                confidence: 0.91,
-                freshness: "4m",
-                metadata: {},
-                createdAt: "2026-01-03T12:04:00Z",
-              },
-            ],
-            confidence: 0.91,
-            freshness: "4m",
-          },
-          mockRefetchWorkspaceRunEvidence,
-        ),
-    );
-    mockUseGetWorkspaceRunEvents.mockImplementation(
-      (
-        params: { runId?: string; limit?: number },
-        options?: { enabled?: boolean },
-      ) =>
-        buildPanelQueryResult(
-          params,
-          options,
-          { items: [], nextCursor: null },
-          mockRefetchWorkspaceRunEvents,
-        ),
-    );
-    mockUseGetWorkspaceRunTraceSummary.mockImplementation(
-      (params: { runId?: string }, options?: { enabled?: boolean }) =>
-        buildPanelQueryResult(
-          params,
-          options,
-          {
-            timeline: [
-              {
-                id: "trace-summary-api",
-                time: "12:04",
-                title: "Trace API summary",
-                detail: "Trace API detail",
-                tone: "green",
-              },
-            ],
-          },
-          mockRefetchWorkspaceRunTraceSummary,
-        ),
-    );
-    mockUseGetWorkspaceRunTrace.mockImplementation(
-      (params: { runId?: string }, options?: { enabled?: boolean }) =>
-        buildPanelQueryResult(
-          params,
-          options,
-          {
-            lanes: [{ id: "trace-lane-api", label: "Trace API lane" }],
-            segments: [
-              {
-                id: "trace-segment-api",
-                left: 1,
-                top: 1,
-                width: 10,
-                height: 8,
-                tone: "blue",
-              },
-            ],
-            rawEvents: [
-              {
-                id: "trace-raw-api",
-                timestamp: "12:04",
-                title: "Trace API raw event",
-                message: "Trace API raw detail",
-                level: "info",
-              },
-            ],
-            retryGroups: [
-              {
-                id: "trace-retry-api",
-                label: "Trace API retry group",
-                reason: "Trace API retry reason",
-                count: 2,
-                events: [
-                  { id: "retry-event-api-1", message: "retry event 1" },
-                  { id: "retry-event-api-2", message: "retry event 2" },
-                ],
-              },
-            ],
-          },
-          mockRefetchWorkspaceRunTrace,
-        ),
-    );
-    mockUseGetWorkspaceRunMemory.mockImplementation(
-      (
-        params: { runId?: string; activeTab?: string },
-        options?: { enabled?: boolean },
-      ) =>
-        buildPanelQueryResult(
-          params,
-          options,
-          {
-            items: [
-              {
-                id: "memory-row-api",
-                scope: "session",
-                operation: "set",
-                key: "memory_api_key",
-                value: "memory api value",
-                redactedValue: null,
-                reason: "memory api reason",
-                expiry: "2026-02-01",
-                rollbackAllowed: true,
-                createdAt: "2026-01-03T12:04:00Z",
-                traceEventId: null,
-              },
-            ],
-          },
-          mockRefetchWorkspaceRunMemory,
-        ),
-    );
-    mockUseGetWorkspaceRunOps.mockImplementation(
-      (params: { runId?: string }, options?: { enabled?: boolean }) =>
-        buildPanelQueryResult(
-          params,
-          options,
-          {
-            items: [
-              {
-                id: "ops-metric-api",
-                name: "latency",
-                value: 320,
-                unit: "ms",
-                status: "pass",
-                recordedAt: "12:04",
-              },
-              {
-                id: "ops-retry-count-api",
-                name: "retry_count",
-                value: 7,
-                unit: null,
-                status: "warning",
-                recordedAt: "12:04",
-              },
-              {
-                id: "ops-spike-count-api",
-                name: "spikeCount",
-                value: 5,
-                unit: null,
-                status: "warning",
-                recordedAt: "12:04",
-              },
-              {
-                id: "ops-event-count-api",
-                name: "event_count",
-                value: 42,
-                unit: null,
-                status: "pass",
-                recordedAt: "12:04",
-              },
-              {
-                id: "ops-budget-label-api",
-                name: "budgetUsedLabel",
-                value: "$0.700 / $1.000",
-                unit: null,
-                status: "warning",
-                recordedAt: "12:04",
-              },
-            ],
-            opsEvalMetrics: [
-              {
-                id: "ops-eval-api",
-                name: "Ops API eval",
-                score: 0.94,
-                threshold: 0.9,
-                status: "pass",
-              },
-            ],
-            opsSignals: [
-              {
-                id: "ops-signal-api",
-                label: "Ops API signal",
-                value: "healthy",
-              },
-            ],
-            latencySamples: [{ timestamp: "12:04", p50Ms: 180, p95Ms: 320 }],
-            regressionWatch: {
-              openCount: 0,
-              label: "Ops API regression watch",
-              trendPoints: [],
+          ],
+          events: [
+            {
+              id: "guardrails-event-api",
+              status: "pass",
+              message: "Guardrails API event",
+              createdAt: "12:04",
             },
-            computedAt: "2026-01-03T12:04:00Z",
+          ],
+        },
+        mockRefetchWorkspaceRunGuardrails,
+      ),
+  );
+  mockUseGetWorkspaceRunEvidence.mockImplementation(
+    (
+      params: { runId?: string; activeTab?: string },
+      options?: { enabled?: boolean },
+    ) =>
+      buildPanelQueryResult(
+        params,
+        options,
+        {
+          summary: {
+            warehouse: "api warehouse",
+            source: "api source",
+            freshness: "fresh",
+            rowsScanned: "42",
+            queryHash: "hash-api",
           },
-          mockRefetchWorkspaceRunOps,
-        ),
-    );
-    mockGetInputsAndOutputs.mockReturnValue({
-      inputs: [{ id: "in-1" }],
-      outputs: [{ id: "out-1" }],
-    });
+          sources: [],
+          evidenceSources: [
+            {
+              id: "evidence-source-api",
+              name: "Evidence API source",
+              nameRedacted: false,
+              sourceType: "warehouse",
+              confidence: 0.91,
+              freshness: "4m",
+              metadata: {},
+              createdAt: "2026-01-03T12:04:00Z",
+            },
+          ],
+          confidence: 0.91,
+          freshness: "4m",
+        },
+        mockRefetchWorkspaceRunEvidence,
+      ),
+  );
+  mockUseGetWorkspaceRunEvents.mockImplementation(
+    (
+      params: { runId?: string; limit?: number },
+      options?: { enabled?: boolean },
+    ) =>
+      buildPanelQueryResult(
+        params,
+        options,
+        { items: [], nextCursor: null },
+        mockRefetchWorkspaceRunEvents,
+      ),
+  );
+  mockUseGetWorkspaceRunTraceSummary.mockImplementation(
+    (params: { runId?: string }, options?: { enabled?: boolean }) =>
+      buildPanelQueryResult(
+        params,
+        options,
+        {
+          timeline: [
+            {
+              id: "trace-summary-api",
+              time: "12:04",
+              title: "Trace API summary",
+              detail: "Trace API detail",
+              tone: "green",
+            },
+          ],
+        },
+        mockRefetchWorkspaceRunTraceSummary,
+      ),
+  );
+  mockUseGetWorkspaceRunTrace.mockImplementation(
+    (params: { runId?: string }, options?: { enabled?: boolean }) =>
+      buildPanelQueryResult(
+        params,
+        options,
+        {
+          lanes: [{ id: "trace-lane-api", label: "Trace API lane" }],
+          segments: [
+            {
+              id: "trace-segment-api",
+              left: 1,
+              top: 1,
+              width: 10,
+              height: 8,
+              tone: "blue",
+            },
+          ],
+          rawEvents: [
+            {
+              id: "trace-raw-api",
+              timestamp: "12:04",
+              title: "Trace API raw event",
+              message: "Trace API raw detail",
+              level: "info",
+            },
+          ],
+          retryGroups: [
+            {
+              id: "trace-retry-api",
+              label: "Trace API retry group",
+              reason: "Trace API retry reason",
+              count: 2,
+              events: [
+                { id: "retry-event-api-1", message: "retry event 1" },
+                { id: "retry-event-api-2", message: "retry event 2" },
+              ],
+            },
+          ],
+        },
+        mockRefetchWorkspaceRunTrace,
+      ),
+  );
+  mockUseGetWorkspaceRunMemory.mockImplementation(
+    (
+      params: { runId?: string; activeTab?: string },
+      options?: { enabled?: boolean },
+    ) =>
+      buildPanelQueryResult(
+        params,
+        options,
+        {
+          items: [
+            {
+              id: "memory-row-api",
+              scope: "session",
+              operation: "set",
+              key: "memory_api_key",
+              value: "memory api value",
+              redactedValue: null,
+              reason: "memory api reason",
+              expiry: "2026-02-01",
+              rollbackAllowed: true,
+              createdAt: "2026-01-03T12:04:00Z",
+              traceEventId: null,
+            },
+          ],
+        },
+        mockRefetchWorkspaceRunMemory,
+      ),
+  );
+  mockUseGetWorkspaceRunOps.mockImplementation(
+    (params: { runId?: string }, options?: { enabled?: boolean }) =>
+      buildPanelQueryResult(
+        params,
+        options,
+        {
+          items: [
+            {
+              id: "ops-metric-api",
+              name: "latency",
+              value: 320,
+              unit: "ms",
+              status: "pass",
+              recordedAt: "12:04",
+            },
+            {
+              id: "ops-retry-count-api",
+              name: "retry_count",
+              value: 7,
+              unit: null,
+              status: "warning",
+              recordedAt: "12:04",
+            },
+            {
+              id: "ops-spike-count-api",
+              name: "spikeCount",
+              value: 5,
+              unit: null,
+              status: "warning",
+              recordedAt: "12:04",
+            },
+            {
+              id: "ops-event-count-api",
+              name: "event_count",
+              value: 42,
+              unit: null,
+              status: "pass",
+              recordedAt: "12:04",
+            },
+            {
+              id: "ops-budget-label-api",
+              name: "budgetUsedLabel",
+              value: "$0.700 / $1.000",
+              unit: null,
+              status: "warning",
+              recordedAt: "12:04",
+            },
+          ],
+          opsEvalMetrics: [
+            {
+              id: "ops-eval-api",
+              name: "Ops API eval",
+              score: 0.94,
+              threshold: 0.9,
+              status: "pass",
+            },
+          ],
+          opsSignals: [
+            {
+              id: "ops-signal-api",
+              label: "Ops API signal",
+              value: "healthy",
+            },
+          ],
+          latencySamples: [{ timestamp: "12:04", p50Ms: 180, p95Ms: 320 }],
+          regressionWatch: {
+            openCount: 0,
+            label: "Ops API regression watch",
+            trendPoints: [],
+          },
+          computedAt: "2026-01-03T12:04:00Z",
+        },
+        mockRefetchWorkspaceRunOps,
+      ),
+  );
+  mockGetInputsAndOutputs.mockReturnValue({
+    inputs: [{ id: "in-1" }],
+    outputs: [{ id: "out-1" }],
+  });
+};
+
+describe("AgentWorkspacePage", () => {
+  beforeEach(() => {
+    jest.resetAllMocks();
+    window.localStorage.clear();
+    window.sessionStorage.clear();
+    document.title = originalDocumentTitle;
+    installMockEventSource();
+    setupDefaultMocks();
+  });
+
+  afterEach(() => {
+    cleanup();
+    resetMockEventSource();
+    window.localStorage.clear();
+    window.sessionStorage.clear();
+    document.title = originalDocumentTitle;
+    jest.useRealTimers();
+    jest.restoreAllMocks();
   });
 
   it("selecting a run writes the selected session and run to source-flow storage", async () => {
@@ -2178,7 +2221,7 @@ describe("AgentWorkspacePage", () => {
         refetch: mockRefetchWorkspaceRunMessages,
       }),
     );
-    mockQueryClient.setQueriesData.mockImplementation((_filters, updater) => {
+  mockQueryClient.setQueriesData.mockImplementation((_filters, updater) => {
       messageQueryData = updater(messageQueryData) ?? messageQueryData;
     });
     const streamedMessage = buildWorkspaceRunMessage({
@@ -2265,7 +2308,7 @@ describe("AgentWorkspacePage", () => {
         refetch: mockRefetchWorkspaceRunMessages,
       }),
     );
-    mockQueryClient.setQueriesData.mockImplementation((_filters, updater) => {
+  mockQueryClient.setQueriesData.mockImplementation((_filters, updater) => {
       messageQueryData = updater(messageQueryData) ?? messageQueryData;
     });
     mockSendWorkspaceRunMessage.mockImplementationOnce(async (payload) => {
@@ -8408,7 +8451,7 @@ describe("AgentWorkspacePage", () => {
         refetch: mockRefetchWorkspaceRunMessages,
       }),
     );
-    mockQueryClient.setQueriesData.mockImplementation((_filters, updater) => {
+  mockQueryClient.setQueriesData.mockImplementation((_filters, updater) => {
       messageQueryData = updater(messageQueryData) ?? messageQueryData;
     });
     mockRefetchWorkspaceRunMessages.mockImplementationOnce(async () => {
@@ -8575,7 +8618,7 @@ describe("AgentWorkspacePage", () => {
         refetch: mockRefetchWorkspaceRunMessages,
       }),
     );
-    mockQueryClient.setQueriesData.mockImplementation((_filters, updater) => {
+  mockQueryClient.setQueriesData.mockImplementation((_filters, updater) => {
       messageQueryData = updater(messageQueryData) ?? messageQueryData;
     });
     mockSendWorkspaceRunMessage.mockImplementationOnce(async (payload) => {
@@ -9407,7 +9450,7 @@ describe("AgentWorkspacePage", () => {
       | undefined;
     let setQueriesDataCalls = 0;
     let stoppedStreamingMessage: WorkspaceRunMessageRead | undefined;
-    mockQueryClient.setQueriesData.mockImplementation((_query, updater) => {
+  mockQueryClient.setQueriesData.mockImplementation((_query, updater) => {
       setQueriesDataCalls += 1;
       if (typeof updater === "function") {
         const updatedMessages = updater({

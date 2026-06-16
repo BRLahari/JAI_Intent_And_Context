@@ -13,7 +13,7 @@ import {
 import type {
   AgentWorkspaceRun,
   TraceRetryGroup,
-} from "@/pages/AgentWorkspacePage/types";
+} from "@/features/agent-workspace/contracts/agentWorkspaceRun";
 import type {
   TraceTab,
   WorkspaceSidebarSessionItem,

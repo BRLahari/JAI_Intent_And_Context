@@ -13,7 +13,7 @@ import type {
   WorkspaceSidebarSessionItem,
 } from "@/features/agent-workspace/contracts/workspaceUiTypes";
 import { isWorkspaceRunCancellable } from "@/features/agent-workspace/utils/workspaceRunStatus";
-import type { AgentWorkspaceRun } from "@/pages/AgentWorkspacePage/types";
+import type { AgentWorkspaceRun } from "@/features/agent-workspace/contracts/agentWorkspaceRun";
 
 const SHARED_PERSISTENCE_SIGN_IN_REQUIRED_MESSAGE =
   "Sign in required to persist Agent Workspace runs.";

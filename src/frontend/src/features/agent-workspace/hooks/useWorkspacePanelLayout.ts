@@ -14,11 +14,11 @@ import {
   MIN_INSPECTOR_WIDTH,
   MIN_SIDEBAR_WIDTH,
   STORAGE_KEYS,
-} from "@/pages/AgentWorkspacePage/constants";
+} from "@/features/agent-workspace/layout/constants";
 import {
   clampResizableValue,
   useResizablePanel,
-} from "@/pages/AgentWorkspacePage/hooks/useResizablePanel";
+} from "@/features/agent-workspace/layout/hooks/useResizablePanel";
 
 export type WorkspacePanelResizeSide = "left" | "right";
 
