@@ -14,6 +14,9 @@ Shared Agent Workspace UI contracts live under `src/features/agent-workspace/con
 
 Pure Agent Workspace session and run-status helpers live under `src/features/agent-workspace/utils/`. `workspaceSessionMappers.ts` owns backend shared-session-to-sidebar mapping, local-shell/default-session predicates, filter-to-status conversion, selected-run derivation, and delete fallback selection. `workspaceRunStatus.ts` owns run lifecycle label fallback and cancellability checks. Keep these utilities React-free so page refactors can move orchestration without changing API hooks, route access semantics, or rendered output.
 
+
+Session state orchestration is centralized in `src/features/agent-workspace/hooks/useWorkspaceSessions.ts`. The hook owns selected session state, local shell sessions, shared-session loading/pagination, local-only fallback after shared identity gates, optimistic session rename/delete rollback, and sidebar-ready session grouping. Keep endpoint usage in the existing workspace API hooks; the page should consume this hook instead of reimplementing shared-session persistence logic.
+
 ## Current session contract
 
 The workspace is session-first. A visitor always has a visible session target before
