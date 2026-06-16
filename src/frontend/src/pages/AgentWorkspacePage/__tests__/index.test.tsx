@@ -1845,7 +1845,9 @@ describe("AgentWorkspacePage", () => {
     );
     expect(mockUsePostCreateSharedWorkspaceRun).toHaveBeenCalled();
     expect(mockUsePostCreateOwnerPrivateWorkspaceRun).not.toHaveBeenCalled();
-    expect(mockGetSharedWorkspaceSessions).toHaveBeenCalled();
+    await waitFor(() => {
+      expect(mockGetSharedWorkspaceSessions).toHaveBeenCalled();
+    });
 
     await waitFor(() => {
       expect(
@@ -7971,9 +7973,9 @@ describe("AgentWorkspacePage", () => {
         }),
       );
     });
-    expect(mockCreateSharedWorkspaceRun.mock.invocationCallOrder[0]).toBeLessThan(
-      mockStreamWorkspaceRunMessage.mock.invocationCallOrder[0],
-    );
+    expect(
+      mockCreateSharedWorkspaceRun.mock.invocationCallOrder[0],
+    ).toBeLessThan(mockStreamWorkspaceRunMessage.mock.invocationCallOrder[0]);
     await waitFor(() => {
       expect(newRunSession).toHaveAttribute("data-run-id", "run-new-initial");
     });
@@ -10422,6 +10424,63 @@ describe("AgentWorkspacePage", () => {
   it("redirects to home when flow has no inputs and outputs", async () => {
     mockGetFlow.mockResolvedValue({ ...publicFlow, data: { nodes: [] } });
     mockGetInputsAndOutputs.mockReturnValue({ inputs: [], outputs: [] });
+
+    render(<AgentWorkspacePage />);
+
+    await waitFor(() => {
+      expect(mockNavigate).toHaveBeenCalledWith("/");
+    });
+  });
+
+  it("redirects to home when the public flow is missing an input node", async () => {
+    mockGetInputsAndOutputs.mockReturnValue({
+      inputs: [],
+      outputs: [{ id: "out-1" }],
+    });
+
+    render(<AgentWorkspacePage />);
+
+    await waitFor(() => {
+      expect(mockNavigate).toHaveBeenCalledWith("/");
+    });
+  });
+
+  it("redirects to home when the public flow is missing an output node", async () => {
+    mockGetInputsAndOutputs.mockReturnValue({
+      inputs: [{ id: "in-1" }],
+      outputs: [],
+    });
+
+    render(<AgentWorkspacePage />);
+
+    await waitFor(() => {
+      expect(mockNavigate).toHaveBeenCalledWith("/");
+    });
+  });
+
+  it("keeps the initialization loading state until the public flow request resolves", async () => {
+    const deferredFlow = createDeferred<typeof publicFlow>();
+    mockGetFlow.mockReturnValue(deferredFlow.promise);
+
+    render(<AgentWorkspacePage />);
+
+    expect(screen.getByText("Loading workspace...")).toBeInTheDocument();
+    expect(mockNavigate).not.toHaveBeenCalled();
+
+    await act(async () => {
+      deferredFlow.resolve(publicFlow);
+    });
+
+    await waitFor(() => {
+      expect(
+        screen.queryByText("Loading workspace..."),
+      ).not.toBeInTheDocument();
+    });
+    expect(mockNavigate).not.toHaveBeenCalled();
+  });
+
+  it("redirects to home when public flow initialization fails", async () => {
+    mockGetFlow.mockRejectedValue(new Error("Unable to load public flow"));
 
     render(<AgentWorkspacePage />);
 
