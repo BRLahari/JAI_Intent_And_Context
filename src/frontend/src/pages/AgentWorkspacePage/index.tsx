@@ -52,6 +52,18 @@ import {
   type WorkspaceTraceSummaryTimelineItem,
 } from "@/controllers/API/queries/workspace";
 import { useCustomNavigate } from "@/customization/hooks/use-custom-navigate";
+import type {
+  RunActionError,
+  RunFilter,
+  RunPatchAction,
+  SharedPersistenceMode,
+  StoredWorkspaceSelection,
+  TraceTab,
+  WorkspacePromptSubmitSource,
+  WorkspaceSessionGroup,
+  WorkspaceSidebarSessionItem,
+  WorkspaceTab,
+} from "@/features/agent-workspace/contracts/workspaceUiTypes";
 import useAlertStore from "@/stores/alertStore";
 import { useDarkStore } from "@/stores/darkStore";
 import useFlowsManagerStore from "@/stores/flowsManagerStore";
@@ -108,14 +120,9 @@ import type {
   NormalizedTraceDetail,
   NormalizedTraceRawEvent,
   NormalizedTraceSummary,
-  RunFilter,
   ToolChoice,
   TraceRetryGroup,
-  TraceTab,
   TraceTimelineItem,
-  WorkspaceSessionGroup,
-  WorkspaceSidebarSessionItem,
-  WorkspaceTab,
 } from "./types";
 import { mergeWorkspaceRunTopBarSummary } from "./workspaceRunTopBarSummary";
 
@@ -123,15 +130,6 @@ const DEFAULT_WORKSPACE_SESSION_ID = "default-session";
 const SHARED_PERSISTENCE_SIGN_IN_REQUIRED_MESSAGE =
   "Sign in required to persist Agent Workspace runs.";
 const SHARED_WORKSPACE_SESSIONS_LIMIT = 50;
-
-type SharedPersistenceMode = "unknown" | "available" | "unavailable";
-type WorkspacePromptSubmitSource = "composer" | "topbar";
-type RunPatchAction = "save" | "pin" | "scope-lock";
-type RunActionError = { title: string; message: string };
-type StoredWorkspaceSelection = {
-  selectedSessionId?: string;
-  selectedRunId?: string;
-};
 
 const CANCELLABLE_WORKSPACE_RUN_STATUSES: WorkspaceRunStatus[] = [
   "PENDING",
