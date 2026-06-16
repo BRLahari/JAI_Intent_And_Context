@@ -1,7 +1,6 @@
 import { useMemo } from "react";
 import {
   useGetWorkspaceRunDetail,
-  useGetWorkspaceRunEvents,
   useGetWorkspaceRunMessages,
   useGetWorkspaceRunTopBar,
 } from "@/controllers/API/queries/workspace";
@@ -23,14 +22,12 @@ export type UseWorkspaceRunSelectionParams = {
   selectedSession?: WorkspaceSidebarSessionItem | null;
   fallbackSelectedRunId?: string;
   workspaceRunsById: Record<string, AgentWorkspaceRun>;
-  consoleRawEventsEnabled?: boolean;
 };
 
 export const useWorkspaceRunSelection = ({
   selectedSession,
   fallbackSelectedRunId,
   workspaceRunsById,
-  consoleRawEventsEnabled = false,
 }: UseWorkspaceRunSelectionParams) => {
   const selectedRunId = getSelectedRunIdFromWorkspaceSession(
     selectedSession,
@@ -64,14 +61,6 @@ export const useWorkspaceRunSelection = ({
     { runId: selectedRunScopedQueryId, limit: 50, order_by: "timestamp" },
     { enabled: isPersistedRunSelected, retry: false },
   );
-  const runEventsQuery = useGetWorkspaceRunEvents(
-    { runId: selectedRunScopedQueryId, limit: 100 },
-    {
-      enabled: isPersistedRunSelected && consoleRawEventsEnabled,
-      retry: false,
-    },
-  );
-
   const selectedRun = selectedRunId
     ? workspaceRunsById[selectedRunId]
     : undefined;
@@ -98,18 +87,13 @@ export const useWorkspaceRunSelection = ({
       runDetailQuery,
       runTopBarQuery,
       runMessagesQuery,
-      runEventsQuery,
       isRunSelectionLoading:
         runDetailQuery.isLoading ||
         runTopBarQuery.isLoading ||
-        runMessagesQuery.isLoading ||
-        runEventsQuery.isLoading,
+        runMessagesQuery.isLoading,
       isRunSelectionFetching:
-        runTopBarQuery.isFetching ||
-        runMessagesQuery.isFetching ||
-        runEventsQuery.isFetching,
-      runSelectionError:
-        runDetailQuery.error ?? runMessagesQuery.error ?? runEventsQuery.error,
+        runTopBarQuery.isFetching || runMessagesQuery.isFetching,
+      runSelectionError: runDetailQuery.error ?? runMessagesQuery.error,
     }),
     [
       selectedRunId,
@@ -122,7 +106,6 @@ export const useWorkspaceRunSelection = ({
       runDetailQuery,
       runTopBarQuery,
       runMessagesQuery,
-      runEventsQuery,
     ],
   );
 };
