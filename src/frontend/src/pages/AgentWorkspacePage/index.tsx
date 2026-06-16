@@ -13,10 +13,8 @@ import { v4 as uuid } from "uuid";
 import AlertDisplayArea from "@/alerts/displayArea";
 import { useGetConfig } from "@/controllers/API/queries/config/use-get-config";
 import {
-  useGetWorkspaceRunEvidence,
   useGetWorkspaceRunExport,
   useGetWorkspaceRunGuardrails,
-  useGetWorkspaceRunMemory,
   useGetWorkspaceRunMemoryExport,
   useGetWorkspaceRunOps,
   useGetWorkspaceRunTrace,
@@ -32,11 +30,8 @@ import {
   type WorkspaceRunSummary,
   type WorkspaceToolChoiceRead,
   type WorkspaceTraceRawEvent,
-  type WorkspaceTraceResponse,
   type WorkspaceTraceRetryGroup,
   type WorkspaceTraceSegment,
-  type WorkspaceTraceSummaryResponse,
-  type WorkspaceTraceSummaryTimelineItem,
 } from "@/controllers/API/queries/workspace";
 import { useCustomNavigate } from "@/customization/hooks/use-custom-navigate";
 import type {
@@ -45,12 +40,12 @@ import type {
   TraceTab,
   WorkspaceSessionGroup,
   WorkspaceSidebarSessionItem,
-  WorkspaceTab,
 } from "@/features/agent-workspace/contracts/workspaceUiTypes";
 import { useAgentWorkspaceInitialization } from "@/features/agent-workspace/hooks/useAgentWorkspaceInitialization";
-import { useWorkspaceSessions } from "@/features/agent-workspace/hooks/useWorkspaceSessions";
+import { useWorkspaceInspectorData } from "@/features/agent-workspace/hooks/useWorkspaceInspectorData";
 import { useWorkspacePromptExecution } from "@/features/agent-workspace/hooks/useWorkspacePromptExecution";
 import { useWorkspaceRunSelection } from "@/features/agent-workspace/hooks/useWorkspaceRunSelection";
+import { useWorkspaceSessions } from "@/features/agent-workspace/hooks/useWorkspaceSessions";
 import {
   applyWorkspaceSessionSearchAndFilter,
   DEFAULT_WORKSPACE_SESSION_ID,
@@ -97,30 +92,15 @@ import {
   applyWorkspaceRunEventReduction,
   reduceWorkspaceRunEvent,
 } from "./hooks/workspaceRunEventsReducer";
-import type { InspectorActionState } from "./inspectorTabDots";
-import { computeInspectorTabDots } from "./inspectorTabDots";
-import { normalizeEvidenceSection } from "./normalizeEvidenceSection";
-import { normalizeGuardrailsSection } from "./normalizeGuardrailsSection";
-import { normalizeMemorySection } from "./normalizeMemorySection";
-import { normalizeOpsSection } from "./normalizeOpsSection";
 import { workspaceDarkTheme, workspaceLightTheme } from "./theme";
 import type {
   AgentWorkspaceRun,
   ApprovalAction,
-  InspectorSectionMap,
-  InspectorSessionState,
-  KeyValueItem,
-  NormalizedTraceDetail,
-  NormalizedTraceRawEvent,
-  NormalizedTraceSummary,
   ToolChoice,
   TraceRetryGroup,
-  TraceTimelineItem,
 } from "./types";
 import { mergeWorkspaceRunTopBarSummary } from "./workspaceRunTopBarSummary";
 
-const SHARED_PERSISTENCE_SIGN_IN_REQUIRED_MESSAGE =
-  "Sign in required to persist Agent Workspace runs.";
 const isMacLikePlatform = () =>
   typeof navigator !== "undefined" &&
   /Mac|iPhone|iPad|iPod/i.test(navigator.platform);
@@ -432,82 +412,6 @@ const mapWorkspaceEvidenceSourceToRunSource = (
   };
 };
 
-const asTraceTimelineTone = ({
-  level,
-  status,
-  tone,
-}: Pick<
-  WorkspaceTraceSummaryTimelineItem,
-  "level" | "status" | "tone"
->): TraceTimelineItem["tone"] => {
-  const normalizedLevel = level?.toLowerCase();
-  const normalizedStatus = status?.toLowerCase();
-
-  if (normalizedLevel === "error" || normalizedLevel === "warning") {
-    return "amber";
-  }
-
-  if (normalizedStatus === "success" || normalizedStatus === "completed") {
-    return "green";
-  }
-
-  if (tone === "green" || tone === "blue" || tone === "amber") {
-    return tone;
-  }
-  return "blue";
-};
-
-const formatTraceHandoffLabel = (key: string) =>
-  key
-    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
-    .replace(/[_.-]+/g, " ")
-    .replace(/\b\w/g, (letter) => letter.toUpperCase());
-
-const mapWorkspaceTraceSummaryTimelineItem = (
-  item: WorkspaceTraceSummaryTimelineItem,
-  index: number,
-): TraceTimelineItem | null => {
-  const time =
-    asDisplayString(
-      item.time ?? item.timestamp ?? item.createdAt ?? item.created_at,
-    ) ?? "";
-  const title =
-    asDisplayString(
-      item.title ?? item.eventType ?? item.event_type ?? item.actor,
-    ) ?? "";
-  const detail =
-    asDisplayString(
-      item.detail ?? item.message ?? item.summary ?? item.status,
-    ) ?? "";
-
-  if (!hasDisplayString(time, title, detail)) {
-    return null;
-  }
-
-  return {
-    id: asString(item.id, `trace-summary-${index}`),
-    tone: asTraceTimelineTone(item),
-    time,
-    title,
-    detail,
-  };
-};
-
-const mapWorkspaceTraceHandoffRows = (
-  handoff?: Record<string, unknown> | null,
-): KeyValueItem[] =>
-  Object.entries(handoff ?? {}).map(([key, value]) => ({
-    id: `trace-handoff-${key}`,
-    label: formatTraceHandoffLabel(key),
-    value: asString(value, "—"),
-    tone:
-      value === true ||
-      String(value).toLowerCase() === "verified" ||
-      String(value).toLowerCase() === "pass"
-        ? "success"
-        : undefined,
-  }));
-
 const mapWorkspaceTraceEvent = (
   event: WorkspaceTraceRawEvent,
   index: number,
@@ -580,110 +484,6 @@ const sumTraceRetryGroupDisplayCounts = (retryGroups?: TraceRetryGroup[]) => {
   }
 
   return retryGroups.reduce((sum, group) => sum + asNumber(group.count), 0);
-};
-
-const mapTraceEventToTimelineItem = (
-  event: NormalizedTraceRawEvent,
-  index: number,
-): TraceTimelineItem => ({
-  id: asString(event.id, `trace-raw-timeline-${index}`),
-  tone: event.level === "error" || event.level === "warning" ? "amber" : "blue",
-  time: asDisplayString(event.timestamp) ?? "",
-  title: asDisplayString(event.laneId) ?? "",
-  detail: asDisplayString(event.message) ?? "",
-});
-
-const normalizeTraceInspector = ({
-  detail,
-  fallbackLatencySamples,
-  fallbackMetrics,
-  fallbackTrace,
-  summary,
-}: {
-  summary?: Partial<WorkspaceTraceSummaryResponse> | null;
-  detail?: Partial<WorkspaceTraceResponse> | null;
-  fallbackTrace: AgentWorkspaceRun["trace"];
-  fallbackLatencySamples: AgentWorkspaceRun["latencySamples"];
-  fallbackMetrics: AgentWorkspaceRun["metrics"];
-}): {
-  summary: NormalizedTraceSummary;
-  detail: NormalizedTraceDetail;
-  sectionData: {
-    summary: NormalizedTraceSummary;
-    detail: NormalizedTraceDetail;
-    trace: AgentWorkspaceRun["trace"];
-    traceEvents: NormalizedTraceRawEvent[];
-    retryGroups: TraceRetryGroup[];
-    latencySamples: AgentWorkspaceRun["latencySamples"];
-    metrics: AgentWorkspaceRun["metrics"];
-  };
-} => {
-  const summaryTimeline = (summary?.timeline ?? [])
-    .map(mapWorkspaceTraceSummaryTimelineItem)
-    .filter(isPresent);
-  const detailRawEvents = (detail?.rawEvents ?? [])
-    .map(mapWorkspaceTraceEvent)
-    .filter(isPresent);
-  const timeline = summaryTimeline.length
-    ? summaryTimeline
-    : detailRawEvents.map(mapTraceEventToTimelineItem);
-  const retryGroups = mapWorkspaceTraceRetryGroups(detail?.retryGroups ?? []);
-  const detailLanes = (detail?.lanes ?? []).map((lane, index) => ({
-    id: asString(lane.id, `trace-lane-${index}`),
-    label: asString(lane.label, "Trace"),
-  }));
-  const detailSegments = (detail?.segments ?? []).map(
-    (segment: WorkspaceTraceSegment, index) => ({
-      id: asString(segment.id, `trace-segment-${index}`),
-      left: asNumber(segment.left),
-      top: asNumber(segment.top),
-      width: asNumber(segment.width),
-      height: asNumber(segment.height),
-      tone: asTraceSegmentTone(segment.tone),
-    }),
-  );
-  const sectionRetryGroups = detail ? retryGroups : [];
-  const traceEvents = detailRawEvents;
-  const normalizedSummary = {
-    timeline,
-    handoffRows: mapWorkspaceTraceHandoffRows(summary?.handoff),
-    replayAvailable: summary?.replayAvailable,
-  };
-  const normalizedDetail = {
-    rawEvents: detailRawEvents,
-    warningEvents: detailRawEvents.filter((event) =>
-      ["warning", "error"].includes(event.level),
-    ),
-    retryGroups,
-    lanes: detailLanes,
-    segments: detailSegments,
-  };
-
-  return {
-    summary: normalizedSummary,
-    detail: normalizedDetail,
-    sectionData: {
-      summary: normalizedSummary,
-      detail: normalizedDetail,
-      trace: detail
-        ? {
-            ...fallbackTrace,
-            axisLabels: timeline.map((item) => item.time).filter(Boolean),
-            lanes: detailLanes,
-            segments: detailSegments,
-            retryGroups: sectionRetryGroups,
-          }
-        : {
-            ...fallbackTrace,
-            axisLabels: timeline.map((item) => item.time).filter(Boolean),
-            retryGroups: sectionRetryGroups,
-          },
-      traceEvents,
-      retryGroups: sectionRetryGroups,
-      latencySamples: fallbackLatencySamples,
-      metrics: fallbackMetrics,
-    },
-  };
 };
 
 const getOpsSummaryMetricValue = (
@@ -1202,7 +1002,6 @@ export default function AgentWorkspacePage() {
   const [isLoading, setIsLoading] = useState(true);
   const isDark = useDarkStore((state) => state.dark);
   const theme = isDark ? workspaceDarkTheme : workspaceLightTheme;
-  const [activeTab, setActiveTab] = useState<WorkspaceTab>("overview");
   const [traceConsoleTab, setTraceConsoleTab] = useState<TraceTab>("timeline");
   const [traceCollapsed, setTraceCollapsed] = useState(false);
   const [runActionError, setRunActionError] = useState<RunActionError | null>(
@@ -1297,33 +1096,21 @@ export default function AgentWorkspacePage() {
     setErrorData,
     onSessionSelected: () => setIsSidebarDrawerOpen(false),
   });
-  const isSelectedRunScopedQueryEnabled =
-    Boolean(selectedRunId) && !isLocalShellWorkspaceSession(selectedSession);
-  const inspectorSessionState: InspectorSessionState = !selectedSession
-    ? "none"
-    : isSelectedRunScopedQueryEnabled
-      ? "persisted-run"
-      : "local-shell";
-  const isPersistedRunSelected = isSelectedRunScopedQueryEnabled;
-  const inspectorEvidenceEnabled =
-    isPersistedRunSelected && activeTab === "evidence";
-  const inspectorMemoryEnabled =
-    isPersistedRunSelected && activeTab === "memory";
   const searchInputRef = useRef<HTMLInputElement>(null);
   const dragCleanupRef = useRef<(() => void) | null>(null);
   const createRunGuardRef = useRef(false);
   const createRunGuardTimeoutRef = useRef<number | undefined>(undefined);
   const isUpdatingRunRef = useRef(isUpdatingRun);
-  const lastInspectorTraceDataRef = useRef<{
-    runId?: string;
-    summary?: Partial<WorkspaceTraceSummaryResponse> | null;
-    detail?: Partial<WorkspaceTraceResponse> | null;
-  }>({});
-  const mainTraceEnabled = isPersistedRunSelected && activeTab === "trace";
-  const mainGuardrailsEnabled =
-    isPersistedRunSelected && activeTab === "guardrails";
-  const runScopedOpsAvailable = isPersistedRunSelected;
-  const mainOpsEnabled = runScopedOpsAvailable && activeTab === "ops";
+  const inspectorQueryRefetchRef = useRef({
+    guardrails: () => undefined,
+    evidence: () => undefined,
+    trace: () => undefined,
+    traceSummary: () => undefined,
+    memory: () => undefined,
+    ops: () => undefined,
+  });
+  const isPersistedRunSelected =
+    Boolean(selectedRunId) && !isLocalShellWorkspaceSession(selectedSession);
   const consoleTraceEnabled =
     isPersistedRunSelected &&
     !traceCollapsed &&
@@ -1370,66 +1157,6 @@ export default function AgentWorkspacePage() {
     workspaceRunsById,
     consoleRawEventsEnabled,
   });
-  const {
-    data: workspaceRunGuardrails,
-    isLoading: isWorkspaceRunGuardrailsLoading,
-    isFetching: isWorkspaceRunGuardrailsFetching,
-    error: workspaceRunGuardrailsError,
-    refetch: refetchWorkspaceRunGuardrails,
-  } = useGetWorkspaceRunGuardrails(
-    { runId: selectedRunScopedQueryId },
-    { enabled: mainGuardrailsEnabled, retry: false },
-  );
-  const {
-    data: workspaceRunEvidence,
-    isLoading: isWorkspaceRunEvidenceLoading,
-    isFetching: isWorkspaceRunEvidenceFetching,
-    error: workspaceRunEvidenceError,
-    refetch: refetchWorkspaceRunEvidence,
-  } = useGetWorkspaceRunEvidence(
-    { runId: selectedRunScopedQueryId },
-    { enabled: inspectorEvidenceEnabled, retry: false },
-  );
-  const {
-    data: workspaceRunTraceSummary,
-    isLoading: isWorkspaceRunTraceSummaryLoading,
-    isFetching: isWorkspaceRunTraceSummaryFetching,
-    error: workspaceRunTraceSummaryError,
-    refetch: refetchWorkspaceRunTraceSummary,
-  } = useGetWorkspaceRunTraceSummary(
-    { runId: selectedRunScopedQueryId },
-    { enabled: mainTraceEnabled, retry: false },
-  );
-  const {
-    data: workspaceRunTrace,
-    isLoading: isWorkspaceRunTraceLoading,
-    isFetching: isWorkspaceRunTraceFetching,
-    error: workspaceRunTraceError,
-    refetch: refetchWorkspaceRunTrace,
-  } = useGetWorkspaceRunTrace(
-    { runId: selectedRunScopedQueryId },
-    { enabled: mainTraceEnabled, retry: false },
-  );
-  const {
-    data: workspaceRunMemory,
-    isLoading: isWorkspaceRunMemoryLoading,
-    isFetching: isWorkspaceRunMemoryFetching,
-    error: workspaceRunMemoryError,
-    refetch: refetchWorkspaceRunMemory,
-  } = useGetWorkspaceRunMemory(
-    { runId: selectedRunScopedQueryId },
-    { enabled: inspectorMemoryEnabled, retry: false },
-  );
-  const {
-    data: workspaceRunOps,
-    isLoading: isWorkspaceRunOpsLoading,
-    isFetching: isWorkspaceRunOpsFetching,
-    error: workspaceRunOpsError,
-    refetch: refetchWorkspaceRunOps,
-  } = useGetWorkspaceRunOps(
-    { runId: selectedRunScopedQueryId },
-    { enabled: mainOpsEnabled, retry: false },
-  );
   const { data: consoleWorkspaceRunTraceSummary } =
     useGetWorkspaceRunTraceSummary(
       { runId: selectedRunScopedQueryId },
@@ -1439,28 +1166,6 @@ export default function AgentWorkspacePage() {
     { runId: selectedRunScopedQueryId },
     { enabled: consoleTraceEnabled, retry: false },
   );
-  useEffect(() => {
-    if (!selectedRunId) {
-      lastInspectorTraceDataRef.current = {};
-      return;
-    }
-
-    if (workspaceRunTraceSummary || workspaceRunTrace) {
-      lastInspectorTraceDataRef.current = {
-        runId: selectedRunId,
-        summary:
-          workspaceRunTraceSummary ??
-          (lastInspectorTraceDataRef.current.runId === selectedRunId
-            ? lastInspectorTraceDataRef.current.summary
-            : undefined),
-        detail:
-          workspaceRunTrace ??
-          (lastInspectorTraceDataRef.current.runId === selectedRunId
-            ? lastInspectorTraceDataRef.current.detail
-            : undefined),
-      };
-    }
-  }, [selectedRunId, workspaceRunTrace, workspaceRunTraceSummary]);
   const lastConsoleWorkspaceRunTraceRef = useRef<{
     runId?: string;
     trace?: typeof consoleWorkspaceRunTrace;
@@ -1744,7 +1449,7 @@ export default function AgentWorkspacePage() {
             queryKey: ["useGetWorkspaceRunTrace", eventRunId],
           });
           if (eventRunId === currentSelectedRunId) {
-            void refetchWorkspaceRunTrace();
+            void inspectorQueryRefetchRef.current.trace();
           }
         }
 
@@ -1753,7 +1458,7 @@ export default function AgentWorkspacePage() {
             queryKey: ["useGetWorkspaceRunTraceSummary", eventRunId],
           });
           if (eventRunId === currentSelectedRunId) {
-            void refetchWorkspaceRunTraceSummary();
+            void inspectorQueryRefetchRef.current.traceSummary();
           }
         }
 
@@ -1762,7 +1467,7 @@ export default function AgentWorkspacePage() {
             queryKey: ["useGetWorkspaceRunGuardrails", eventRunId],
           });
           if (eventRunId === currentSelectedRunId) {
-            void refetchWorkspaceRunGuardrails();
+            void inspectorQueryRefetchRef.current.guardrails();
           }
         }
 
@@ -1771,7 +1476,7 @@ export default function AgentWorkspacePage() {
             queryKey: ["useGetWorkspaceRunMemory", eventRunId],
           });
           if (eventRunId === currentSelectedRunId) {
-            void refetchWorkspaceRunMemory();
+            void inspectorQueryRefetchRef.current.memory();
           }
         }
 
@@ -1780,7 +1485,7 @@ export default function AgentWorkspacePage() {
             queryKey: ["useGetWorkspaceRunOps", eventRunId],
           });
           if (eventRunId === currentSelectedRunId) {
-            void refetchWorkspaceRunOps();
+            void inspectorQueryRefetchRef.current.ops();
           }
         }
       }
@@ -1792,12 +1497,7 @@ export default function AgentWorkspacePage() {
       refetchConsoleWorkspaceRunEvents,
       refetchWorkspaceRunDetail,
       refetchWorkspaceRunTopBar,
-      refetchWorkspaceRunGuardrails,
-      refetchWorkspaceRunMemory,
       refetchWorkspaceRunMessages,
-      refetchWorkspaceRunOps,
-      refetchWorkspaceRunTrace,
-      refetchWorkspaceRunTraceSummary,
       refreshSharedWorkspaceSessionsFromStream,
       selectedSession,
       syncWorkspaceSessions,
@@ -1974,6 +1674,46 @@ export default function AgentWorkspacePage() {
     selectedSession,
   );
   const workspaceRunForChrome = selectedWorkspaceRun ?? workspaceRunShell;
+  const {
+    activeTab,
+    actionState: inspectorActionState,
+    inspectorSessionState,
+    isActiveTabRefreshLoading: isInspectorActiveTabRefreshLoading,
+    openInspectorTab: handleInspectorTabChange,
+    refetchActiveTab: refetchActiveInspectorTab,
+    sections: inspectorSections,
+    setActiveTab,
+    tabDots: inspectorTabDots,
+    queries: inspectorQueries,
+  } = useWorkspaceInspectorData({
+    selectedRunId,
+    selectedRunScopedQueryId,
+    selectedSession,
+    selectedWorkspaceRun,
+    workspaceRunForChrome,
+    isWorkspaceRunDetailLoading,
+    workspaceRunDetailError,
+    refetchWorkspaceRunDetail,
+    approvalActionError,
+    isResolvingApproval,
+    resolvingApprovalAction,
+    memoryActionError,
+    isRollingBackMemory,
+    rollingBackMemoryEntryId,
+    isExportingMemory,
+    onInspectorTabOpened: () => setIsInspectorDrawerOpen(true),
+  });
+  useEffect(() => {
+    inspectorQueryRefetchRef.current = {
+      guardrails: () => void inspectorQueries.guardrails.refetch(),
+      evidence: () => void inspectorQueries.evidence.refetch(),
+      trace: () => void inspectorQueries.trace.refetch(),
+      traceSummary: () => void inspectorQueries.traceSummary.refetch(),
+      memory: () => void inspectorQueries.memory.refetch(),
+      ops: () => void inspectorQueries.ops.refetch(),
+    };
+  }, [inspectorQueries]);
+  const mainTraceEnabled = isPersistedRunSelected && activeTab === "trace";
   const traceConsoleRun = useMemo<AgentWorkspaceRun>(() => {
     const baseTraceConsoleRun = selectedWorkspaceRun ?? workspaceRunForChrome;
     const consoleWorkspaceRunEventRows =
@@ -2112,53 +1852,6 @@ export default function AgentWorkspacePage() {
     workspaceRunForChrome,
   ]);
 
-  // Guardrails keeps an explicit run-detail fallback while the dedicated
-  // /guardrails response is absent so persisted legacy runs remain inspectable
-  // without letting section components own query or fallback decisions.
-  const normalizedGuardrailsSectionData = normalizeGuardrailsSection({
-    apiData: workspaceRunGuardrails,
-    fallbackRun: workspaceRunForChrome,
-  });
-  const normalizedEvidenceSectionData =
-    normalizeEvidenceSection(workspaceRunEvidence);
-  const cachedInspectorTraceData =
-    lastInspectorTraceDataRef.current.runId === selectedRunId
-      ? lastInspectorTraceDataRef.current
-      : {};
-  const inspectorTraceSummaryData =
-    workspaceRunTraceSummary ?? cachedInspectorTraceData.summary;
-  const inspectorTraceDetailData =
-    workspaceRunTrace ?? cachedInspectorTraceData.detail;
-  const hasInspectorTraceSummaryData =
-    inspectorTraceSummaryData !== undefined &&
-    inspectorTraceSummaryData !== null;
-  const hasInspectorTraceDetailData =
-    inspectorTraceDetailData !== undefined && inspectorTraceDetailData !== null;
-  const normalizedTraceInspector = normalizeTraceInspector({
-    summary: inspectorTraceSummaryData,
-    detail: inspectorTraceDetailData,
-    fallbackTrace: selectedWorkspaceRun?.trace ?? workspaceRunForChrome.trace,
-    fallbackLatencySamples:
-      selectedWorkspaceRun?.latencySamples ??
-      workspaceRunForChrome.latencySamples,
-    fallbackMetrics:
-      selectedWorkspaceRun?.metrics ?? workspaceRunForChrome.metrics,
-  });
-  const normalizedTraceSummarySectionData = hasInspectorTraceSummaryData
-    ? normalizedTraceInspector.summary
-    : undefined;
-  const normalizedTraceDetailSectionData = hasInspectorTraceDetailData
-    ? normalizedTraceInspector.detail
-    : undefined;
-  const normalizedTraceSectionData =
-    hasInspectorTraceSummaryData || hasInspectorTraceDetailData
-      ? normalizedTraceInspector.sectionData
-      : undefined;
-  const normalizedMemorySectionData =
-    normalizeMemorySection(workspaceRunMemory);
-  const normalizedOpsSectionData = workspaceRunOps
-    ? normalizeOpsSection(workspaceRunOps)
-    : undefined;
   const reconciledWorkspaceRunMessages = useMemo(
     () =>
       workspaceRunMessages
@@ -2882,7 +2575,7 @@ export default function AgentWorkspacePage() {
           queryClient.invalidateQueries({
             queryKey: ["useGetWorkspaceRunEvents", selectedRunId],
           }),
-          refetchWorkspaceRunMemory(),
+          inspectorQueryRefetchRef.current.memory(),
           refetchWorkspaceRunDetail(),
           consoleRawEventsEnabled
             ? refetchConsoleWorkspaceRunEvents()
@@ -2901,7 +2594,6 @@ export default function AgentWorkspacePage() {
       queryClient,
       refetchConsoleWorkspaceRunEvents,
       refetchWorkspaceRunDetail,
-      refetchWorkspaceRunMemory,
       rollbackWorkspaceRunMemory,
       selectedRunId,
       selectedSession?.isLocalShell,
@@ -3208,69 +2900,12 @@ export default function AgentWorkspacePage() {
     }
   }, [draftPinned, draftScopeLocked, draftTitle, patchSelectedRun]);
 
-  const isTopBarRefreshLoading = useMemo(() => {
-    const isBaseRefreshLoading =
-      isWorkspaceRunTopBarLoading ||
-      isWorkspaceRunTopBarFetching ||
-      isWorkspaceRunMessagesLoading ||
-      isWorkspaceRunMessagesFetching;
-
-    switch (activeTab) {
-      case "trace":
-        return (
-          isBaseRefreshLoading ||
-          isWorkspaceRunTraceSummaryLoading ||
-          isWorkspaceRunTraceSummaryFetching ||
-          isWorkspaceRunTraceLoading ||
-          isWorkspaceRunTraceFetching
-        );
-      case "guardrails":
-        return (
-          isBaseRefreshLoading ||
-          isWorkspaceRunGuardrailsLoading ||
-          isWorkspaceRunGuardrailsFetching
-        );
-      case "evidence":
-        return (
-          isBaseRefreshLoading ||
-          isWorkspaceRunEvidenceLoading ||
-          isWorkspaceRunEvidenceFetching
-        );
-      case "memory":
-        return (
-          isBaseRefreshLoading ||
-          isWorkspaceRunMemoryLoading ||
-          isWorkspaceRunMemoryFetching
-        );
-      case "ops":
-        return (
-          isBaseRefreshLoading ||
-          isWorkspaceRunOpsLoading ||
-          isWorkspaceRunOpsFetching
-        );
-      case "overview":
-      default:
-        return isBaseRefreshLoading;
-    }
-  }, [
-    activeTab,
-    isWorkspaceRunTopBarFetching,
-    isWorkspaceRunTopBarLoading,
-    isWorkspaceRunEvidenceFetching,
-    isWorkspaceRunEvidenceLoading,
-    isWorkspaceRunGuardrailsFetching,
-    isWorkspaceRunGuardrailsLoading,
-    isWorkspaceRunMemoryFetching,
-    isWorkspaceRunMemoryLoading,
-    isWorkspaceRunMessagesFetching,
-    isWorkspaceRunMessagesLoading,
-    isWorkspaceRunOpsFetching,
-    isWorkspaceRunOpsLoading,
-    isWorkspaceRunTraceFetching,
-    isWorkspaceRunTraceLoading,
-    isWorkspaceRunTraceSummaryFetching,
-    isWorkspaceRunTraceSummaryLoading,
-  ]);
+  const isTopBarRefreshLoading =
+    isWorkspaceRunTopBarLoading ||
+    isWorkspaceRunTopBarFetching ||
+    isWorkspaceRunMessagesLoading ||
+    isWorkspaceRunMessagesFetching ||
+    isInspectorActiveTabRefreshLoading;
   const isTopBarRefreshDisabled = !selectedRunId || isTopBarRefreshLoading;
 
   const handleTopBarRefresh = useCallback(() => {
@@ -3280,38 +2915,12 @@ export default function AgentWorkspacePage() {
 
     void refetchWorkspaceRunTopBar();
     void refetchWorkspaceRunMessages();
-
-    switch (activeTab) {
-      case "trace":
-        void refetchWorkspaceRunTraceSummary();
-        void refetchWorkspaceRunTrace();
-        break;
-      case "guardrails":
-        void refetchWorkspaceRunGuardrails();
-        break;
-      case "evidence":
-        void refetchWorkspaceRunEvidence();
-        break;
-      case "memory":
-        void refetchWorkspaceRunMemory();
-        break;
-      case "ops":
-        void refetchWorkspaceRunOps();
-        break;
-      case "overview":
-        break;
-    }
+    refetchActiveInspectorTab();
   }, [
-    activeTab,
     isTopBarRefreshLoading,
-    refetchWorkspaceRunTopBar,
-    refetchWorkspaceRunEvidence,
-    refetchWorkspaceRunGuardrails,
-    refetchWorkspaceRunMemory,
+    refetchActiveInspectorTab,
     refetchWorkspaceRunMessages,
-    refetchWorkspaceRunOps,
-    refetchWorkspaceRunTrace,
-    refetchWorkspaceRunTraceSummary,
+    refetchWorkspaceRunTopBar,
     selectedRunId,
   ]);
 
@@ -3379,102 +2988,6 @@ export default function AgentWorkspacePage() {
   const isTopBarNotificationsDisabled =
     isLocalShellWorkspaceSession(selectedSession) || !selectedRunId;
 
-  const inspectorSections: InspectorSectionMap = {
-    overview: {
-      data: workspaceRunForChrome,
-      isLoading:
-        inspectorSessionState === "persisted-run" &&
-        isWorkspaceRunDetailLoading,
-      error: workspaceRunDetailError,
-      onRetry: () => void refetchWorkspaceRunDetail(),
-    },
-    guardrails: {
-      data: normalizedGuardrailsSectionData,
-      isLoading: mainGuardrailsEnabled && isWorkspaceRunGuardrailsLoading,
-      isFetching: isWorkspaceRunGuardrailsFetching,
-      error: asError(workspaceRunGuardrailsError),
-      onRetry: () => void refetchWorkspaceRunGuardrails(),
-    },
-    evidence: {
-      data: normalizedEvidenceSectionData,
-      isLoading: inspectorEvidenceEnabled && isWorkspaceRunEvidenceLoading,
-      isFetching: isWorkspaceRunEvidenceFetching,
-      error: asError(workspaceRunEvidenceError),
-      onRetry: () => void refetchWorkspaceRunEvidence(),
-    },
-    trace: {
-      data: normalizedTraceSectionData,
-      isLoading:
-        mainTraceEnabled &&
-        (isWorkspaceRunTraceLoading || isWorkspaceRunTraceSummaryLoading),
-      isFetching:
-        isWorkspaceRunTraceFetching || isWorkspaceRunTraceSummaryFetching,
-      error: asError(workspaceRunTraceError ?? workspaceRunTraceSummaryError),
-      onRetry: () => {
-        void refetchWorkspaceRunTraceSummary();
-        void refetchWorkspaceRunTrace();
-      },
-    },
-    traceSummary: {
-      data: normalizedTraceSummarySectionData,
-      isLoading: mainTraceEnabled && isWorkspaceRunTraceSummaryLoading,
-      isFetching: isWorkspaceRunTraceSummaryFetching,
-      error: asError(workspaceRunTraceSummaryError),
-      onRetry: () => void refetchWorkspaceRunTraceSummary(),
-    },
-    traceDetail: {
-      data: normalizedTraceDetailSectionData,
-      isLoading: mainTraceEnabled && isWorkspaceRunTraceLoading,
-      isFetching: isWorkspaceRunTraceFetching,
-      error: asError(workspaceRunTraceError),
-      onRetry: () => void refetchWorkspaceRunTrace(),
-    },
-    memory: {
-      data: normalizedMemorySectionData,
-      isLoading: inspectorMemoryEnabled && isWorkspaceRunMemoryLoading,
-      isFetching: isWorkspaceRunMemoryFetching,
-      error: asError(workspaceRunMemoryError),
-      onRetry: () => void refetchWorkspaceRunMemory(),
-    },
-    ops: {
-      data: runScopedOpsAvailable ? normalizedOpsSectionData : undefined,
-      isLoading: mainOpsEnabled ? isWorkspaceRunOpsLoading : false,
-      isFetching: mainOpsEnabled && isWorkspaceRunOpsFetching,
-      error: runScopedOpsAvailable ? asError(workspaceRunOpsError) : null,
-      onRetry: runScopedOpsAvailable
-        ? () => void refetchWorkspaceRunOps()
-        : undefined,
-    },
-  };
-
-  const inspectorActionState: InspectorActionState = {
-    sessionState: inspectorSessionState,
-    approval: {
-      ...(isResolvingApproval && resolvingApprovalAction
-        ? { [resolvingApprovalAction]: true }
-        : {}),
-      error: approvalActionError,
-    },
-    memory: {
-      isRollingBack: isRollingBackMemory,
-      rollingBackMemoryEntryId,
-      isExporting: isExportingMemory,
-      error: memoryActionError,
-    },
-    trace: {
-      sessionState: inspectorSessionState,
-    },
-  };
-
-  const inspectorTabDots = computeInspectorTabDots(
-    workspaceRunForChrome,
-    inspectorSections,
-    inspectorActionState,
-  );
-  const handleInspectorTabChange = useCallback((tab: WorkspaceTab) => {
-    setActiveTab(tab);
-    setIsInspectorDrawerOpen(true);
-  }, []);
   const sidebarWorkspaceSessions = useMemo(
     () =>
       sharedPersistenceMode === "available"

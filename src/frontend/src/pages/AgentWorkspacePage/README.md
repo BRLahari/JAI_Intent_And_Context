@@ -247,3 +247,7 @@ This README was updated during the final regression pass only; no new Agent Work
 - `cd src/backend/base && pytest langflow/tests/services/workspace -q` ❌ failed before collection in ambient Python because backend dependencies were unavailable.
 - `cd src/backend/base && pytest langflow/tests/api/v1/test_workspace.py -q` ❌ failed before collection in ambient Python because the backend package was unavailable.
 - `cd src/backend/base && uv run pytest ...` ⚠️ was attempted for both backend targets but could not complete because PyPI dependency fetches were blocked by tunnel/connect failures.
+
+## Inspector data orchestration
+
+Right-side `RunInspectorPanel` data orchestration is owned by `src/features/agent-workspace/hooks/useWorkspaceInspectorData.ts`. The hook keeps the inspector active tab, run-scoped query enablement, normalized section data, retry handlers, action state, and tab-dot derivation together while preserving lazy fetches by active tab. Bottom `TraceConsoleBar` state remains separate in `AgentWorkspacePage` so console tab/collapse behavior does not change inspector query behavior.
