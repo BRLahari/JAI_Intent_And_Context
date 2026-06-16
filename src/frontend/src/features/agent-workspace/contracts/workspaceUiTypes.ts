@@ -51,6 +51,13 @@ export type TraceTab = "timeline" | "raw" | "guardrails" | "retries";
 
 export type SharedPersistenceMode = "unknown" | "available" | "unavailable";
 
+export type WorkspacePromptSubmitPayload = {
+  text: string;
+  files: string[];
+  evidenceScopeId?: string;
+  agentName: string;
+};
+
 export type WorkspacePromptSubmitSource = "composer" | "topbar";
 
 export type RunPatchAction = "save" | "pin" | "scope-lock";

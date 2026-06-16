@@ -1,3 +1,4 @@
+import type { WorkspacePromptSubmitPayload } from "@/features/agent-workspace/contracts/workspaceUiTypes";
 import {
   type PointerEvent as ReactPointerEvent,
   useCallback,
@@ -23,7 +24,6 @@ import { TraceConsoleBar } from "./TraceConsoleBar";
 import {
   type WorkspacePromptComposer,
   WorkspacePromptInput,
-  type WorkspacePromptSubmitPayload,
 } from "./WorkspacePromptInput";
 
 type RunMainPanelProps = {

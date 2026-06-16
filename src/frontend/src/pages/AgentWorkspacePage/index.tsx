@@ -22,12 +22,9 @@ import {
   useGetWorkspaceRunTrace,
   useGetWorkspaceRunTraceSummary,
   usePatchWorkspaceRun,
-  usePostCreateSharedWorkspaceRun,
   usePostWorkspaceApprovalResolve,
   usePostWorkspaceRunBranch,
-  usePostWorkspaceRunCancel,
   usePostWorkspaceRunMemoryRollback,
-  usePostWorkspaceRunMessageStream,
   type WorkspaceEvidenceSourceItem,
   type WorkspaceRunDetail,
   type WorkspaceRunEventItem,
@@ -46,15 +43,14 @@ import type {
   RunActionError,
   RunPatchAction,
   TraceTab,
-  WorkspacePromptSubmitSource,
   WorkspaceSessionGroup,
   WorkspaceSidebarSessionItem,
   WorkspaceTab,
 } from "@/features/agent-workspace/contracts/workspaceUiTypes";
 import { useAgentWorkspaceInitialization } from "@/features/agent-workspace/hooks/useAgentWorkspaceInitialization";
 import { useWorkspaceSessions } from "@/features/agent-workspace/hooks/useWorkspaceSessions";
+import { useWorkspacePromptExecution } from "@/features/agent-workspace/hooks/useWorkspacePromptExecution";
 import { useWorkspaceRunSelection } from "@/features/agent-workspace/hooks/useWorkspaceRunSelection";
-import { isWorkspaceRunCancellable } from "@/features/agent-workspace/utils/workspaceRunStatus";
 import {
   applyWorkspaceSessionSearchAndFilter,
   DEFAULT_WORKSPACE_SESSION_ID,
@@ -74,7 +70,6 @@ import type { WorkspaceRunExportFormat } from "./components/RunHeader";
 import { RunInspectorPanel } from "./components/RunInspectorPanel";
 import { RunMainPanel } from "./components/RunMainPanel";
 import { RunSidebar } from "./components/RunSidebar";
-import type { WorkspacePromptSubmitPayload } from "./components/WorkspacePromptInput";
 import { WorkspaceTopBar } from "./components/WorkspaceTopBar";
 import {
   DEFAULT_INSPECTOR_WIDTH,
@@ -1183,20 +1178,8 @@ export default function AgentWorkspacePage() {
     initializationError,
     isInvalidWorkspace,
   } = useAgentWorkspaceInitialization(id);
-  const {
-    mutateAsync: createSharedWorkspaceRun,
-    isPending: isCreatingSharedWorkspaceRun = false,
-  } = usePostCreateSharedWorkspaceRun();
-  const {
-    mutateAsync: streamWorkspaceRunMessage,
-    isPending: isStreamingWorkspaceRunMessage = false,
-  } = usePostWorkspaceRunMessageStream();
   const { mutateAsync: branchWorkspaceRun, isPending: isBranchingRun } =
     usePostWorkspaceRunBranch();
-  const {
-    mutateAsync: cancelWorkspaceRun,
-    isPending: isCancelingWorkspaceRun = false,
-  } = usePostWorkspaceRunCancel();
   const { mutateAsync: exportWorkspaceRun, isPending: isExportingRun } =
     useGetWorkspaceRunExport();
   const {
@@ -2365,23 +2348,6 @@ export default function AgentWorkspacePage() {
     return isUuidEvidenceScopeId(runEvidenceScope) ? runEvidenceScope : "";
   }, [selectedWorkspaceRun?.evidence.warehouse]);
   const selectedEvidenceScopeLabelForPrompt = selectedEvidenceScopeIdForPrompt;
-  const isSubmittingWorkspacePrompt =
-    isStreamingWorkspaceRunMessage || isCreatingSharedWorkspaceRun;
-  const canCancelPersistedRunYet =
-    !!selectedRunId &&
-    !!selectedWorkspaceRun &&
-    isWorkspaceRunCancellable(selectedWorkspaceRun.status);
-  const activePromptAbortControllerRef = useRef<AbortController | null>(null);
-  const isStoppingPromptRef = useRef(false);
-  const isStoppingRunRef = useRef(false);
-  const [isPromptCancellable, setIsPromptCancellable] = useState(false);
-  const [isStoppingPrompt, setIsStoppingPrompt] = useState(false);
-  const [isStoppingRun, setIsStoppingRun] = useState(false);
-  const isCancelingRun = isStoppingRun || isCancelingWorkspaceRun;
-  const isStopLoading = isStoppingPrompt || isCancelingRun;
-  const canStopPrompt =
-    (isPromptCancellable || canCancelPersistedRunYet) && !isStopLoading;
-  const isStopDisabled = !canStopPrompt;
 
   const refreshAbortedPromptRunData = useCallback(
     async (runId: string) => {
@@ -2417,211 +2383,6 @@ export default function AgentWorkspacePage() {
       refetchWorkspaceRunTopBar,
     ],
   );
-
-  const executeSharedPromptExecution = useCallback(
-    async (
-      payload: WorkspacePromptSubmitPayload,
-      abortController: AbortController,
-    ) => {
-      const trimmedPrompt = payload.text.trim();
-      if (!trimmedPrompt || !id || !selectedSession) {
-        return false;
-      }
-
-      const getActivePromptSignal = () =>
-        activePromptAbortControllerRef.current?.signal ??
-        abortController.signal;
-      const buildGuardedStreamEventHandler =
-        (signal: AbortSignal) =>
-        (event: Parameters<typeof handleWorkspaceRunStreamEvent>[0]) => {
-          if (signal.aborted || isStoppingPromptRef.current) {
-            return;
-          }
-
-          handleWorkspaceRunStreamEvent(event);
-        };
-      const handlePromptStreamAbort = async (runId: string) => {
-        markWorkspaceRunStreamingMessagesStopped(runId);
-        await refreshAbortedPromptRunData(runId);
-      };
-      const isIntentionalPromptStop = (error: unknown) =>
-        isStoppingPromptRef.current ||
-        getActivePromptSignal().aborted ||
-        isRequestCancellationError(error);
-
-      if (selectedSession.runId) {
-        const promptSignal = getActivePromptSignal();
-        try {
-          await streamWorkspaceRunMessage({
-            runId: selectedSession.runId,
-            text: trimmedPrompt,
-            files: payload.files,
-            ...(payload.evidenceScopeId
-              ? { evidenceScopeId: payload.evidenceScopeId }
-              : {}),
-            agentName: payload.agentName,
-            signal: promptSignal,
-            onEvent: buildGuardedStreamEventHandler(promptSignal),
-            refetchTraceOnSuccess: mainTraceEnabled || consoleTraceEnabled,
-          });
-          selectWorkspaceSessionAndRun(
-            selectedSession.id,
-            selectedSession.runId,
-          );
-          return true;
-        } catch (error) {
-          if (isIntentionalPromptStop(error)) {
-            await handlePromptStreamAbort(selectedSession.runId);
-          } else {
-            setErrorData({
-              title: "Unable to send workspace message",
-              list: [error instanceof Error ? error.message : "Try again."],
-            });
-          }
-          return false;
-        }
-      }
-
-      const promotingSession = selectedSession;
-      if (sharedPersistenceMode === "unavailable") {
-        setErrorData({
-          title: "Unable to start workspace run",
-          list: [SHARED_PERSISTENCE_SIGN_IN_REQUIRED_MESSAGE],
-        });
-        return false;
-      }
-
-      if (pendingPromotionSessionIdsRef.current.has(promotingSession.id)) {
-        return false;
-      }
-
-      pendingPromotionSessionIdsRef.current.add(promotingSession.id);
-      try {
-        const response = await createSharedWorkspaceRun({
-          sourceFlowId: id,
-          sessionId: promotingSession.id,
-          title: promotingSession.title,
-          signal: getActivePromptSignal(),
-        });
-
-        // Local UI shells are intentionally ephemeral: they become persisted
-        // workspace_run sessions only on the first execution/message promotion.
-        syncWorkspaceSessions((currentSessions) =>
-          currentSessions.map((session) =>
-            session.id === promotingSession.id
-              ? {
-                  ...session,
-                  runId: response.id,
-                  status: response.status,
-                  isLocalShell: false,
-                  timeLabel: formatWorkspaceRunTimeLabel(
-                    response.updatedAt ?? response.createdAt,
-                  ),
-                }
-              : session,
-          ),
-        );
-        selectWorkspaceSessionAndRun(promotingSession.id, response.id);
-
-        try {
-          const promptSignal = getActivePromptSignal();
-          await streamWorkspaceRunMessage({
-            runId: response.id,
-            text: trimmedPrompt,
-            files: payload.files,
-            ...(payload.evidenceScopeId
-              ? { evidenceScopeId: payload.evidenceScopeId }
-              : {}),
-            agentName: payload.agentName,
-            signal: promptSignal,
-            onEvent: buildGuardedStreamEventHandler(promptSignal),
-            refetchTraceOnSuccess: mainTraceEnabled || consoleTraceEnabled,
-          });
-        } catch (error) {
-          if (isIntentionalPromptStop(error)) {
-            await handlePromptStreamAbort(response.id);
-          } else {
-            setErrorData({
-              title: "Unable to send workspace message",
-              list: [error instanceof Error ? error.message : "Try again."],
-            });
-          }
-          return false;
-        }
-
-        return true;
-      } catch (error) {
-        if (isIntentionalPromptStop(error)) {
-          return false;
-        }
-
-        syncWorkspaceSessions((currentSessions) =>
-          currentSessions.map((session) =>
-            session.id === promotingSession.id
-              ? {
-                  ...session,
-                  runId: undefined,
-                  isLocalShell: true,
-                }
-              : session,
-          ),
-        );
-        selectWorkspaceSessionAndRun(promotingSession.id, undefined);
-        setErrorData({
-          title: "Unable to start workspace run",
-          list: [error instanceof Error ? error.message : "Try again."],
-        });
-        return false;
-      } finally {
-        pendingPromotionSessionIdsRef.current.delete(promotingSession.id);
-      }
-    },
-    [
-      createSharedWorkspaceRun,
-      streamWorkspaceRunMessage,
-      handleWorkspaceRunStreamEvent,
-      mainTraceEnabled,
-      consoleTraceEnabled,
-      id,
-      markWorkspaceRunStreamingMessagesStopped,
-      refreshAbortedPromptRunData,
-      selectWorkspaceSessionAndRun,
-      selectedSession,
-      setErrorData,
-      sharedPersistenceMode,
-      syncWorkspaceSessions,
-    ],
-  );
-
-  const handleSubmitPrompt = useCallback(
-    async (
-      payload: WorkspacePromptSubmitPayload,
-      _source: WorkspacePromptSubmitSource,
-    ) => {
-      const abortController = new AbortController();
-      const promptSessionId = selectedSession?.id;
-      activePromptAbortControllerRef.current = abortController;
-      isStoppingPromptRef.current = false;
-      setIsStoppingPrompt(false);
-      setIsPromptCancellable(true);
-
-      try {
-        return await executeSharedPromptExecution(payload, abortController);
-      } finally {
-        if (activePromptAbortControllerRef.current === abortController) {
-          if (promptSessionId) {
-            pendingPromotionSessionIdsRef.current.delete(promptSessionId);
-          }
-          activePromptAbortControllerRef.current = null;
-          isStoppingPromptRef.current = false;
-          setIsStoppingPrompt(false);
-          setIsPromptCancellable(false);
-        }
-      }
-    },
-    [executeSharedPromptExecution, selectedSession?.id],
-  );
-
   const refreshSelectedRunAndSharedSessions = useCallback(async () => {
     await Promise.allSettled([
       selectedRunId ? refetchWorkspaceRunDetail() : Promise.resolve(),
@@ -2640,134 +2401,167 @@ export default function AgentWorkspacePage() {
     selectedRunId,
   ]);
 
-  // Stop first aborts an active create/message HTTP request with AbortSignal. If
-  // none is in flight, a selected persisted PENDING/RUNNING/BLOCKED run receives
-  // POST /workspace/runs/{runId}/cancel. This soft cancel stores FAILED with
-  // cancellation metadata because the workspace status enum has no CANCELLED;
-  // the cancel mutation then refreshes run/sidebar state and run-scoped caches.
-  const stopPrompt = useCallback(() => {
-    if (
-      isStoppingPromptRef.current ||
-      isStoppingRunRef.current ||
-      isCancelingWorkspaceRun
-    ) {
-      return;
-    }
-
-    const activePromptAbortController = activePromptAbortControllerRef.current;
-    if (
-      activePromptAbortController &&
-      !activePromptAbortController.signal.aborted
-    ) {
-      isStoppingPromptRef.current = true;
-      setIsStoppingPrompt(true);
-      activePromptAbortController.abort();
-      return;
-    }
-
-    if (
-      !selectedRunId ||
-      !selectedWorkspaceRun ||
-      !isWorkspaceRunCancellable(selectedWorkspaceRun.status) ||
-      isCancelingWorkspaceRun
-    ) {
-      return;
-    }
-
-    isStoppingRunRef.current = true;
-    setIsStoppingRun(true);
-
-    void cancelWorkspaceRun({ runId: selectedRunId })
-      .then(async (response) => {
-        const responseRun = response.run;
-        const nextStatus = asRunStatus(responseRun?.status ?? response.status);
-        const selectedRunStatus =
-          response.status === "FAILED" ? "FAILED" : nextStatus;
-
-        if (responseRun) {
-          const mappedResponseRun = mapWorkspaceRunDetail(
-            {
-              ...responseRun,
-              status:
-                responseRun.id === selectedRunId
-                  ? selectedRunStatus
-                  : nextStatus,
-            },
-            selectedSessionRef.current,
-          );
-
-          setWorkspaceRunsById((currentRuns) => ({
-            ...currentRuns,
-            [responseRun.id]: {
-              ...(currentRuns[responseRun.id] ?? selectedWorkspaceRun),
-              ...mappedResponseRun,
-            },
-          }));
-        }
-
-        if (response.status === "FAILED") {
-          setWorkspaceRunsById((currentRuns) => {
-            const previousRun =
-              currentRuns[selectedRunId] ?? selectedWorkspaceRun;
-            return {
-              ...currentRuns,
-              [selectedRunId]: {
-                ...previousRun,
-                status: "FAILED",
-              },
-            };
-          });
-        }
-
-        const markSelectedRunSessionFailed = (
-          session: WorkspaceSidebarSessionItem,
-        ): WorkspaceSidebarSessionItem =>
-          session.runId === selectedRunId
+  const handlePromoteLocalSessionForPrompt = useCallback(
+    (
+      promotingSession: WorkspaceSidebarSessionItem,
+      response: {
+        id: string;
+        status: AgentWorkspaceRun["status"];
+        updatedAt?: string;
+        createdAt?: string;
+      },
+    ) => {
+      // Local UI shells are intentionally ephemeral: they become persisted
+      // workspace_run sessions only on the first execution/message promotion.
+      syncWorkspaceSessions((currentSessions) =>
+        currentSessions.map((session) =>
+          session.id === promotingSession.id
             ? {
                 ...session,
-                status: "FAILED",
+                runId: response.id,
+                status: response.status,
+                isLocalShell: false,
                 timeLabel: formatWorkspaceRunTimeLabel(
-                  responseRun?.updatedAt ?? undefined,
+                  response.updatedAt ?? response.createdAt,
                 ),
               }
-            : session;
+            : session,
+        ),
+      );
+    },
+    [syncWorkspaceSessions],
+  );
 
-        setWorkspaceSessions((currentSessions) =>
-          currentSessions.map(markSelectedRunSessionFailed),
+  const handleResetLocalSessionPromptPromotion = useCallback(
+    (promotingSession: WorkspaceSidebarSessionItem) => {
+      syncWorkspaceSessions((currentSessions) =>
+        currentSessions.map((session) =>
+          session.id === promotingSession.id
+            ? {
+                ...session,
+                runId: undefined,
+                isLocalShell: true,
+              }
+            : session,
+        ),
+      );
+    },
+    [syncWorkspaceSessions],
+  );
+
+  const handleCancelPromptRunSuccess = useCallback(
+    async (response: { status: string; run?: WorkspaceRunSummary | null }) => {
+      const responseRun = response.run;
+      const nextStatus = asRunStatus(responseRun?.status ?? response.status);
+      const selectedRunStatus =
+        response.status === "FAILED" ? "FAILED" : nextStatus;
+
+      if (responseRun) {
+        const mappedResponseRun = mapWorkspaceRunDetail(
+          {
+            ...responseRun,
+            status:
+              responseRun.id === selectedRunId ? selectedRunStatus : nextStatus,
+          },
+          selectedSessionRef.current,
         );
-        setPersistedWorkspaceSessions((currentSessions) =>
-          currentSessions.map(markSelectedRunSessionFailed),
-        );
 
-        await refreshSelectedRunAndSharedSessions();
-      })
-      .catch((error) => {
-        void refreshSelectedRunAndSharedSessions().finally(() => {
-          if (getErrorStatus(error) === 409) {
-            setErrorData({
-              title: "Run already finished.",
-            });
-            return;
-          }
+        setWorkspaceRunsById((currentRuns) => ({
+          ...currentRuns,
+          [responseRun.id]: {
+            ...(currentRuns[responseRun.id] ?? selectedWorkspaceRun),
+            ...mappedResponseRun,
+          },
+        }));
+      }
 
-          setErrorData({
-            title: "Unable to stop run",
-            list: [error instanceof Error ? error.message : "Try again."],
-          });
+      if (response.status === "FAILED" && selectedRunId) {
+        setWorkspaceRunsById((currentRuns) => {
+          const previousRun =
+            currentRuns[selectedRunId] ?? selectedWorkspaceRun;
+          return {
+            ...currentRuns,
+            [selectedRunId]: {
+              ...previousRun,
+              status: "FAILED",
+            },
+          };
         });
-      })
-      .finally(() => {
-        isStoppingRunRef.current = false;
-        setIsStoppingRun(false);
+      }
+
+      const markSelectedRunSessionFailed = (
+        session: WorkspaceSidebarSessionItem,
+      ): WorkspaceSidebarSessionItem =>
+        session.runId === selectedRunId
+          ? {
+              ...session,
+              status: "FAILED",
+              timeLabel: formatWorkspaceRunTimeLabel(
+                responseRun?.updatedAt ?? undefined,
+              ),
+            }
+          : session;
+
+      setWorkspaceSessions((currentSessions) =>
+        currentSessions.map(markSelectedRunSessionFailed),
+      );
+      setPersistedWorkspaceSessions((currentSessions) =>
+        currentSessions.map(markSelectedRunSessionFailed),
+      );
+
+      await refreshSelectedRunAndSharedSessions();
+    },
+    [
+      refreshSelectedRunAndSharedSessions,
+      selectedRunId,
+      selectedWorkspaceRun,
+      setPersistedWorkspaceSessions,
+      setWorkspaceSessions,
+    ],
+  );
+
+  const handleCancelPromptRunError = useCallback(
+    async (error: unknown) => {
+      await refreshSelectedRunAndSharedSessions();
+      if (getErrorStatus(error) === 409) {
+        setErrorData({ title: "Run already finished." });
+        return;
+      }
+
+      setErrorData({
+        title: "Unable to stop run",
+        list: [error instanceof Error ? error.message : "Try again."],
       });
-  }, [
-    cancelWorkspaceRun,
-    isCancelingWorkspaceRun,
-    refreshSelectedRunAndSharedSessions,
+    },
+    [refreshSelectedRunAndSharedSessions, setErrorData],
+  );
+
+  const promptExecution = useWorkspacePromptExecution({
+    sourceFlowId: id,
+    selectedSession,
     selectedRunId,
     selectedWorkspaceRun,
-    setErrorData,
-  ]);
+    sharedPersistenceMode,
+    mainTraceEnabled,
+    consoleTraceEnabled,
+    pendingPromotionSessionIdsRef,
+    onStreamEvent: handleWorkspaceRunStreamEvent,
+    onMarkRunStreamingMessagesStopped: markWorkspaceRunStreamingMessagesStopped,
+    onRefreshAbortedRunData: refreshAbortedPromptRunData,
+    onPromoteLocalSession: handlePromoteLocalSessionForPrompt,
+    onResetLocalSessionPromotion: handleResetLocalSessionPromptPromotion,
+    onSelectSessionRun: selectWorkspaceSessionAndRun,
+    onCancelRunSuccess: handleCancelPromptRunSuccess,
+    onCancelRunError: handleCancelPromptRunError,
+    onError: setErrorData,
+    isRequestCancellationError,
+  });
+  const isSubmittingWorkspacePrompt = promptExecution.isSending;
+  const canStopPrompt = promptExecution.isPromptCancellable;
+  const isStopDisabled = promptExecution.isStopDisabled;
+  const isStopLoading = promptExecution.isStopping;
+  const stopPrompt = promptExecution.stopRun;
+  const handleSubmitPrompt = promptExecution.submitPrompt;
 
   const shouldBlockSharedPromptSubmit = useCallback(() => {
     if (!selectedSession?.isLocalShell) {

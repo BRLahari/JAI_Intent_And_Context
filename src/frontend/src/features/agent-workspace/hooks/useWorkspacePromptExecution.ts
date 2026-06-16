@@ -1,0 +1,304 @@
+import { useCallback, useRef, useState, type MutableRefObject } from "react";
+import {
+  usePostCreateSharedWorkspaceRun,
+  usePostWorkspaceRunCancel,
+  usePostWorkspaceRunMessageStream,
+  type WorkspaceCreateRunResponse,
+  type WorkspaceRunCancelResponse,
+  type WorkspaceRunMessageStreamEvent,
+} from "@/controllers/API/queries/workspace";
+import type {
+  SharedPersistenceMode,
+  WorkspacePromptSubmitPayload,
+  WorkspaceSidebarSessionItem,
+} from "@/features/agent-workspace/contracts/workspaceUiTypes";
+import { isWorkspaceRunCancellable } from "@/features/agent-workspace/utils/workspaceRunStatus";
+import type { AgentWorkspaceRun } from "@/pages/AgentWorkspacePage/types";
+
+const SHARED_PERSISTENCE_SIGN_IN_REQUIRED_MESSAGE =
+  "Sign in required to persist Agent Workspace runs.";
+
+type MaybePromise<T> = T | Promise<T>;
+
+type WorkspacePromptExecutionOptions = {
+  sourceFlowId?: string;
+  selectedSession?: WorkspaceSidebarSessionItem;
+  selectedRunId?: string;
+  selectedWorkspaceRun?: AgentWorkspaceRun;
+  sharedPersistenceMode: SharedPersistenceMode;
+  mainTraceEnabled: boolean;
+  consoleTraceEnabled: boolean;
+  pendingPromotionSessionIdsRef: MutableRefObject<Set<string>>;
+  onStreamEvent: (event: WorkspaceRunMessageStreamEvent) => void;
+  onMarkRunStreamingMessagesStopped: (runId: string) => void;
+  onRefreshAbortedRunData: (runId: string) => Promise<void>;
+  onPromoteLocalSession: (
+    session: WorkspaceSidebarSessionItem,
+    run: WorkspaceCreateRunResponse,
+  ) => void;
+  onResetLocalSessionPromotion: (session: WorkspaceSidebarSessionItem) => void;
+  onSelectSessionRun: (sessionId: string, runId?: string) => void;
+  onCancelRunSuccess: (
+    response: WorkspaceRunCancelResponse,
+  ) => MaybePromise<void>;
+  onCancelRunError: (error: unknown) => MaybePromise<void>;
+  onError: (error: { title: string; list?: string[] }) => void;
+  isRequestCancellationError: (error: unknown) => boolean;
+};
+
+export const useWorkspacePromptExecution = ({
+  sourceFlowId,
+  selectedSession,
+  selectedRunId,
+  selectedWorkspaceRun,
+  sharedPersistenceMode,
+  mainTraceEnabled,
+  consoleTraceEnabled,
+  pendingPromotionSessionIdsRef,
+  onStreamEvent,
+  onMarkRunStreamingMessagesStopped,
+  onRefreshAbortedRunData,
+  onPromoteLocalSession,
+  onResetLocalSessionPromotion,
+  onSelectSessionRun,
+  onCancelRunSuccess,
+  onCancelRunError,
+  onError,
+  isRequestCancellationError,
+}: WorkspacePromptExecutionOptions) => {
+  const {
+    mutateAsync: createSharedWorkspaceRun,
+    isPending: isCreatingSharedWorkspaceRun = false,
+  } = usePostCreateSharedWorkspaceRun();
+  const {
+    mutateAsync: streamWorkspaceRunMessage,
+    isPending: isStreamingWorkspaceRunMessage = false,
+  } = usePostWorkspaceRunMessageStream();
+  const {
+    mutateAsync: cancelWorkspaceRun,
+    isPending: isCancelingWorkspaceRun = false,
+  } = usePostWorkspaceRunCancel();
+  const activePromptAbortControllerRef = useRef<AbortController | null>(null);
+  const isStoppingPromptRef = useRef(false);
+  const isStoppingRunRef = useRef(false);
+  const [isPromptCancellable, setIsPromptCancellable] = useState(false);
+  const [isStoppingPrompt, setIsStoppingPrompt] = useState(false);
+  const [isStoppingRun, setIsStoppingRun] = useState(false);
+
+  const isSending =
+    isStreamingWorkspaceRunMessage || isCreatingSharedWorkspaceRun;
+  const isCancelingRun = isStoppingRun || isCancelingWorkspaceRun;
+  const isStopping = isStoppingPrompt || isCancelingRun;
+  const canCancelPersistedRun =
+    !!selectedRunId &&
+    !!selectedWorkspaceRun &&
+    isWorkspaceRunCancellable(selectedWorkspaceRun.status);
+  const canStopPrompt =
+    (isPromptCancellable || canCancelPersistedRun) && !isStopping;
+
+  const streamPromptForRun = useCallback(
+    async (
+      runId: string,
+      payload: WorkspacePromptSubmitPayload,
+      signal: AbortSignal,
+    ) => {
+      await streamWorkspaceRunMessage({
+        runId,
+        text: payload.text.trim(),
+        files: payload.files,
+        ...(payload.evidenceScopeId
+          ? { evidenceScopeId: payload.evidenceScopeId }
+          : {}),
+        agentName: payload.agentName,
+        signal,
+        onEvent: (event) => {
+          if (signal.aborted || isStoppingPromptRef.current) return;
+          onStreamEvent(event);
+        },
+        refetchTraceOnSuccess: mainTraceEnabled || consoleTraceEnabled,
+      });
+    },
+    [
+      consoleTraceEnabled,
+      mainTraceEnabled,
+      onStreamEvent,
+      streamWorkspaceRunMessage,
+    ],
+  );
+
+  const handlePromptStreamAbort = useCallback(
+    async (runId: string) => {
+      onMarkRunStreamingMessagesStopped(runId);
+      await onRefreshAbortedRunData(runId);
+    },
+    [onMarkRunStreamingMessagesStopped, onRefreshAbortedRunData],
+  );
+
+  const submitPrompt = useCallback(
+    async (payload: WorkspacePromptSubmitPayload) => {
+      const trimmedPrompt = payload.text.trim();
+      if (!trimmedPrompt || !sourceFlowId || !selectedSession) return false;
+
+      const abortController = new AbortController();
+      activePromptAbortControllerRef.current = abortController;
+      isStoppingPromptRef.current = false;
+      setIsStoppingPrompt(false);
+      setIsPromptCancellable(true);
+      const getSignal = () =>
+        activePromptAbortControllerRef.current?.signal ??
+        abortController.signal;
+      const isIntentionalStop = (error: unknown) =>
+        isStoppingPromptRef.current ||
+        getSignal().aborted ||
+        isRequestCancellationError(error);
+
+      try {
+        if (selectedSession.runId) {
+          const signal = getSignal();
+          try {
+            await streamPromptForRun(selectedSession.runId, payload, signal);
+            onSelectSessionRun(selectedSession.id, selectedSession.runId);
+            return true;
+          } catch (error) {
+            if (isIntentionalStop(error)) {
+              await handlePromptStreamAbort(selectedSession.runId);
+            } else {
+              onError({
+                title: "Unable to send workspace message",
+                list: [error instanceof Error ? error.message : "Try again."],
+              });
+            }
+            return false;
+          }
+        }
+
+        if (sharedPersistenceMode === "unavailable") {
+          onError({
+            title: "Unable to start workspace run",
+            list: [SHARED_PERSISTENCE_SIGN_IN_REQUIRED_MESSAGE],
+          });
+          return false;
+        }
+
+        if (pendingPromotionSessionIdsRef.current.has(selectedSession.id))
+          return false;
+
+        pendingPromotionSessionIdsRef.current.add(selectedSession.id);
+        try {
+          const response = await createSharedWorkspaceRun({
+            sourceFlowId,
+            sessionId: selectedSession.id,
+            title: selectedSession.title,
+            signal: getSignal(),
+          });
+          onPromoteLocalSession(selectedSession, response);
+          onSelectSessionRun(selectedSession.id, response.id);
+
+          try {
+            await streamPromptForRun(response.id, payload, getSignal());
+          } catch (error) {
+            if (isIntentionalStop(error)) {
+              await handlePromptStreamAbort(response.id);
+            } else {
+              onError({
+                title: "Unable to send workspace message",
+                list: [error instanceof Error ? error.message : "Try again."],
+              });
+            }
+            return false;
+          }
+
+          return true;
+        } catch (error) {
+          if (!isIntentionalStop(error)) {
+            onResetLocalSessionPromotion(selectedSession);
+            onSelectSessionRun(selectedSession.id, undefined);
+            onError({
+              title: "Unable to start workspace run",
+              list: [error instanceof Error ? error.message : "Try again."],
+            });
+          }
+          return false;
+        } finally {
+          pendingPromotionSessionIdsRef.current.delete(selectedSession.id);
+        }
+      } finally {
+        if (activePromptAbortControllerRef.current === abortController) {
+          pendingPromotionSessionIdsRef.current.delete(selectedSession.id);
+          activePromptAbortControllerRef.current = null;
+          isStoppingPromptRef.current = false;
+          setIsStoppingPrompt(false);
+          setIsPromptCancellable(false);
+        }
+      }
+    },
+    [
+      createSharedWorkspaceRun,
+      handlePromptStreamAbort,
+      isRequestCancellationError,
+      onError,
+      onPromoteLocalSession,
+      onResetLocalSessionPromotion,
+      onSelectSessionRun,
+      pendingPromotionSessionIdsRef,
+      selectedSession,
+      sharedPersistenceMode,
+      sourceFlowId,
+      streamPromptForRun,
+    ],
+  );
+
+  const stopRun = useCallback(() => {
+    if (
+      isStoppingPromptRef.current ||
+      isStoppingRunRef.current ||
+      isCancelingWorkspaceRun
+    )
+      return;
+
+    const activePromptAbortController = activePromptAbortControllerRef.current;
+    if (
+      activePromptAbortController &&
+      !activePromptAbortController.signal.aborted
+    ) {
+      isStoppingPromptRef.current = true;
+      setIsStoppingPrompt(true);
+      activePromptAbortController.abort();
+      return;
+    }
+
+    if (
+      !selectedRunId ||
+      !selectedWorkspaceRun ||
+      !isWorkspaceRunCancellable(selectedWorkspaceRun.status)
+    )
+      return;
+
+    isStoppingRunRef.current = true;
+    setIsStoppingRun(true);
+    void cancelWorkspaceRun({ runId: selectedRunId })
+      .then((response) => onCancelRunSuccess(response))
+      .catch((error) => void onCancelRunError(error))
+      .finally(() => {
+        isStoppingRunRef.current = false;
+        setIsStoppingRun(false);
+      });
+  }, [
+    cancelWorkspaceRun,
+    isCancelingWorkspaceRun,
+    onCancelRunError,
+    onCancelRunSuccess,
+    selectedRunId,
+    selectedWorkspaceRun,
+  ]);
+
+  return {
+    isSending,
+    isStopping,
+    activePromptRequest: activePromptAbortControllerRef.current,
+    isPromptCancellable: canStopPrompt,
+    isStopDisabled: !canStopPrompt,
+    submitPrompt,
+    stopRun,
+  };
+};

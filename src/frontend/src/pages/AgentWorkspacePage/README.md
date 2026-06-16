@@ -122,9 +122,10 @@ associate the visitor with a real authenticated identity.
   backend session state through the shared workspace backend APIs before the UI
   returns to the fresh Default Session.
 
-- **Prompt execution has one shared entry point.** The bottom composer owns the
-  editable prompt context through the page-level prompt composer state, and both
-  composer Send and TopBar Run call the same shared submission path. Local shells
+- **Prompt execution has one shared entry point.** `useWorkspacePromptExecution` owns
+  run promotion, stream submission, abort, and persisted-run cancellation, while
+  the bottom composer owns editable prompt context. Both composer Send and
+  TopBar Run call the hook-backed shared submission path. Local shells
   are promoted with the shared create-run endpoint, but
   `POST /api/v1/workspace/runs/{run_id}/messages/stream` is the only
   first-prompt persistence and execution entry point. Persisted runs send

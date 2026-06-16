@@ -1,3 +1,4 @@
+import type { WorkspacePromptSubmitPayload } from "@/features/agent-workspace/contracts/workspaceUiTypes";
 import {
   type Dispatch,
   type SetStateAction,
@@ -11,7 +12,6 @@ import { isUuidEvidenceScopeId } from "@/utils/evidenceScope";
 import type {
   WorkspacePromptComposer,
   WorkspacePromptFileChip,
-  WorkspacePromptSubmitPayload,
 } from "../components/WorkspacePromptInput";
 
 type UseWorkspacePromptComposerDefaults = {
