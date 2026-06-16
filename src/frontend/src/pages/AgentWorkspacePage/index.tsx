@@ -1,13 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
 import axios from "axios";
-import {
-  type PointerEvent as ReactPointerEvent,
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useParams } from "react-router-dom";
 import { v4 as uuid } from "uuid";
 import AlertDisplayArea from "@/alerts/displayArea";
@@ -36,6 +29,7 @@ import type {
 } from "@/features/agent-workspace/contracts/workspaceUiTypes";
 import { useAgentWorkspaceInitialization } from "@/features/agent-workspace/hooks/useAgentWorkspaceInitialization";
 import { useWorkspaceInspectorData } from "@/features/agent-workspace/hooks/useWorkspaceInspectorData";
+import { useWorkspacePanelLayout } from "@/features/agent-workspace/hooks/useWorkspacePanelLayout";
 import { useWorkspacePromptExecution } from "@/features/agent-workspace/hooks/useWorkspacePromptExecution";
 import { useWorkspaceRunSelection } from "@/features/agent-workspace/hooks/useWorkspaceRunSelection";
 import { useWorkspaceSessions } from "@/features/agent-workspace/hooks/useWorkspaceSessions";
@@ -61,21 +55,12 @@ import { RunMainPanel } from "./components/RunMainPanel";
 import { RunSidebar } from "./components/RunSidebar";
 import { WorkspaceTopBar } from "./components/WorkspaceTopBar";
 import {
-  DEFAULT_INSPECTOR_WIDTH,
-  DEFAULT_SIDEBAR_WIDTH,
   DEFAULT_TRACE_HEIGHT,
-  MAX_INSPECTOR_WIDTH,
-  MAX_SIDEBAR_WIDTH,
   MAX_TRACE_HEIGHT,
-  MIN_INSPECTOR_WIDTH,
-  MIN_SIDEBAR_WIDTH,
   MIN_TRACE_HEIGHT,
   STORAGE_KEYS,
 } from "./constants";
-import {
-  clampResizableValue,
-  useResizablePanel,
-} from "./hooks/useResizablePanel";
+import { useResizablePanel } from "./hooks/useResizablePanel";
 import { useWorkspacePromptComposer } from "./hooks/useWorkspacePromptComposer";
 import { useWorkspaceRunEventsStream } from "./hooks/useWorkspaceRunEventsStream";
 import {
@@ -888,27 +873,27 @@ export default function AgentWorkspacePage() {
   const [resolvingApprovalAction, setResolvingApprovalAction] =
     useState<ApprovalAction | null>(null);
   const workspaceRunsByIdRef = useRef(workspaceRunsById);
-  const { value: sidebarWidth, setValue: setSidebarWidth } = useResizablePanel({
-    defaultValue: DEFAULT_SIDEBAR_WIDTH,
-    min: MIN_SIDEBAR_WIDTH,
-    max: MAX_SIDEBAR_WIDTH,
-    storageKey: STORAGE_KEYS.sidebarWidth,
-  });
-  const { value: inspectorWidth, setValue: setInspectorWidth } =
-    useResizablePanel({
-      defaultValue: DEFAULT_INSPECTOR_WIDTH,
-      min: MIN_INSPECTOR_WIDTH,
-      max: MAX_INSPECTOR_WIDTH,
-      storageKey: STORAGE_KEYS.inspectorWidth,
-    });
+  const {
+    closeInspectorDrawer,
+    closeSidebarDrawer,
+    inspectorDrawerPanelProps,
+    inspectorPanelProps,
+    inspectorResizeHandleProps,
+    isInspectorDrawerOpen,
+    isSidebarDrawerOpen,
+    mainColumnProps,
+    openInspectorDrawer,
+    openSidebarDrawer,
+    sidebarDrawerPanelProps,
+    sidebarPanelProps,
+    sidebarResizeHandleProps,
+  } = useWorkspacePanelLayout();
   const { value: traceHeight, setValue: setTraceHeight } = useResizablePanel({
     defaultValue: DEFAULT_TRACE_HEIGHT,
     min: MIN_TRACE_HEIGHT,
     max: MAX_TRACE_HEIGHT,
     storageKey: STORAGE_KEYS.traceHeight,
   });
-  const [isSidebarDrawerOpen, setIsSidebarDrawerOpen] = useState(false);
-  const [isInspectorDrawerOpen, setIsInspectorDrawerOpen] = useState(false);
   const {
     fallbackToDefaultWorkspaceSession,
     getSharedWorkspaceSessions,
@@ -952,10 +937,9 @@ export default function AgentWorkspacePage() {
     onInvalidWorkspace: () => navigate("/"),
     onLoadingChange: setIsLoading,
     setErrorData,
-    onSessionSelected: () => setIsSidebarDrawerOpen(false),
+    onSessionSelected: closeSidebarDrawer,
   });
   const searchInputRef = useRef<HTMLInputElement>(null);
-  const dragCleanupRef = useRef<(() => void) | null>(null);
   const createRunGuardRef = useRef(false);
   const createRunGuardTimeoutRef = useRef<number | undefined>(undefined);
   const isUpdatingRunRef = useRef(isUpdatingRun);
@@ -1130,7 +1114,12 @@ export default function AgentWorkspacePage() {
         );
       }
     },
-    [selectWorkspaceSessionAndRun, workspaceSessions],
+    [
+      closeSidebarDrawer,
+      selectWorkspaceSessionAndRun,
+      selectedSessionIdRef,
+      workspaceSessions,
+    ],
   );
 
   const handleWorkspaceRunStreamEvent = useCallback(
@@ -1498,7 +1487,7 @@ export default function AgentWorkspacePage() {
     isRollingBackMemory,
     rollingBackMemoryEntryId,
     isExportingMemory,
-    onInspectorTabOpened: () => setIsInspectorDrawerOpen(true),
+    onInspectorTabOpened: openInspectorDrawer,
   });
   useEffect(() => {
     inspectorQueryRefetchRef.current = {
@@ -1595,92 +1584,11 @@ export default function AgentWorkspacePage() {
 
   useEffect(
     () => () => {
-      dragCleanupRef.current?.();
       if (createRunGuardTimeoutRef.current !== undefined) {
         window.clearTimeout(createRunGuardTimeoutRef.current);
       }
     },
     [],
-  );
-
-  const startSidebarResize = useCallback(
-    (event: ReactPointerEvent<HTMLDivElement>) => {
-      dragCleanupRef.current?.();
-      event.preventDefault();
-
-      const startX = event.clientX;
-      const startWidth = sidebarWidth;
-      const previousCursor = document.body.style.cursor;
-      const previousUserSelect = document.body.style.userSelect;
-
-      document.body.style.cursor = "col-resize";
-      document.body.style.userSelect = "none";
-
-      const handlePointerMove = (moveEvent: PointerEvent) => {
-        setSidebarWidth(
-          clampResizableValue(
-            startWidth + moveEvent.clientX - startX,
-            MIN_SIDEBAR_WIDTH,
-            MAX_SIDEBAR_WIDTH,
-          ),
-        );
-      };
-
-      const stopResize = () => {
-        document.removeEventListener("pointermove", handlePointerMove);
-        document.removeEventListener("pointerup", stopResize);
-        document.removeEventListener("pointercancel", stopResize);
-        document.body.style.cursor = previousCursor;
-        document.body.style.userSelect = previousUserSelect;
-        dragCleanupRef.current = null;
-      };
-
-      document.addEventListener("pointermove", handlePointerMove);
-      document.addEventListener("pointerup", stopResize);
-      document.addEventListener("pointercancel", stopResize);
-      dragCleanupRef.current = stopResize;
-    },
-    [setSidebarWidth, sidebarWidth],
-  );
-
-  const startInspectorResize = useCallback(
-    (event: ReactPointerEvent<HTMLDivElement>) => {
-      dragCleanupRef.current?.();
-      event.preventDefault();
-
-      const startX = event.clientX;
-      const startWidth = inspectorWidth;
-      const previousCursor = document.body.style.cursor;
-      const previousUserSelect = document.body.style.userSelect;
-
-      document.body.style.cursor = "col-resize";
-      document.body.style.userSelect = "none";
-
-      const handlePointerMove = (moveEvent: PointerEvent) => {
-        setInspectorWidth(
-          clampResizableValue(
-            startWidth - (moveEvent.clientX - startX),
-            MIN_INSPECTOR_WIDTH,
-            MAX_INSPECTOR_WIDTH,
-          ),
-        );
-      };
-
-      const stopResize = () => {
-        document.removeEventListener("pointermove", handlePointerMove);
-        document.removeEventListener("pointerup", stopResize);
-        document.removeEventListener("pointercancel", stopResize);
-        document.body.style.cursor = previousCursor;
-        document.body.style.userSelect = previousUserSelect;
-        dragCleanupRef.current = null;
-      };
-
-      document.addEventListener("pointermove", handlePointerMove);
-      document.addEventListener("pointerup", stopResize);
-      document.addEventListener("pointercancel", stopResize);
-      dragCleanupRef.current = stopResize;
-    },
-    [inspectorWidth, setInspectorWidth],
   );
 
   useEffect(() => {
@@ -1705,9 +1613,14 @@ export default function AgentWorkspacePage() {
         runSession?.id ?? selectedSessionIdRef.current,
         runId,
       );
-      setIsSidebarDrawerOpen(false);
+      closeSidebarDrawer();
     },
-    [selectWorkspaceSessionAndRun, workspaceSessions],
+    [
+      closeSidebarDrawer,
+      selectWorkspaceSessionAndRun,
+      selectedSessionIdRef,
+      workspaceSessions,
+    ],
   );
 
   const availableAgentNames = useMemo(
@@ -2750,7 +2663,7 @@ export default function AgentWorkspacePage() {
           <RunSidebar
             run={workspaceRunForChrome}
             theme={theme}
-            width={sidebarWidth}
+            width={sidebarPanelProps.width}
             sessionGroups={renderedWorkspaceSessionGroups}
             isLoadingSessions={isSidebarSessionsLoading}
             sessionsError={sharedSessionsErrorMessage}
@@ -2777,14 +2690,11 @@ export default function AgentWorkspacePage() {
         <ResizeHandle
           ariaLabel="Resize left sidebar"
           className="agent-workspace-sidebar-resize"
-          onResizeStart={startSidebarResize}
+          onResizeStart={sidebarResizeHandleProps.onResizeStart}
           orientation="vertical"
           theme={theme}
         />
-        <div
-          className="flex min-h-0 min-w-0 flex-1 flex-col"
-          data-testid="agent-workspace-right-column"
-        >
+        <div {...mainColumnProps}>
           <div
             className="flex min-w-0 shrink-0 items-center gap-2 overflow-x-auto border-b px-3 py-2 lg:flex xl:hidden"
             data-testid="workspace-responsive-access-row"
@@ -2799,7 +2709,7 @@ export default function AgentWorkspacePage() {
               data-testid="workspace-sidebar-toggle"
               style={{ borderColor: theme.panelBorder }}
               type="button"
-              onClick={() => setIsSidebarDrawerOpen(true)}
+              onClick={openSidebarDrawer}
             >
               Open runs
             </button>
@@ -2808,7 +2718,7 @@ export default function AgentWorkspacePage() {
               data-testid="workspace-inspector-toggle"
               style={{ borderColor: theme.panelBorder }}
               type="button"
-              onClick={() => setIsInspectorDrawerOpen(true)}
+              onClick={openInspectorDrawer}
             >
               Open inspector
             </button>
@@ -2912,7 +2822,7 @@ export default function AgentWorkspacePage() {
             <ResizeHandle
               ariaLabel="Resize inspector panel"
               className="agent-workspace-inspector-resize"
-              onResizeStart={startInspectorResize}
+              onResizeStart={inspectorResizeHandleProps.onResizeStart}
               orientation="vertical"
               theme={theme}
             />
@@ -2925,7 +2835,7 @@ export default function AgentWorkspacePage() {
                 theme={theme}
                 activeTab={activeTab}
                 onTabChange={setActiveTab}
-                width={inspectorWidth}
+                width={inspectorPanelProps.width}
                 actions={{
                   approval: {
                     onResolve: handleResolveApproval,
@@ -2950,7 +2860,7 @@ export default function AgentWorkspacePage() {
           aria-label="Workspace runs drawer"
           onClick={(event) => {
             if (event.target === event.currentTarget) {
-              setIsSidebarDrawerOpen(false);
+              closeSidebarDrawer();
             }
           }}
         >
@@ -2968,7 +2878,7 @@ export default function AgentWorkspacePage() {
                 className="rounded-md border px-2 py-1"
                 style={{ borderColor: theme.panelBorder }}
                 type="button"
-                onClick={() => setIsSidebarDrawerOpen(false)}
+                onClick={closeSidebarDrawer}
               >
                 Close
               </button>
@@ -2976,7 +2886,7 @@ export default function AgentWorkspacePage() {
             <RunSidebar
               run={workspaceRunForChrome}
               theme={theme}
-              width={Math.min(sidebarWidth, 360)}
+              width={sidebarDrawerPanelProps.width}
               sessionGroups={renderedWorkspaceSessionGroups}
               isLoadingSessions={isSidebarSessionsLoading}
               sessionsError={sharedSessionsErrorMessage}
@@ -3013,7 +2923,7 @@ export default function AgentWorkspacePage() {
           aria-label="Workspace inspector drawer"
           onClick={(event) => {
             if (event.target === event.currentTarget) {
-              setIsInspectorDrawerOpen(false);
+              closeInspectorDrawer();
             }
           }}
         >
@@ -3031,7 +2941,7 @@ export default function AgentWorkspacePage() {
                 className="rounded-md border px-2 py-1"
                 style={{ borderColor: theme.panelBorder }}
                 type="button"
-                onClick={() => setIsInspectorDrawerOpen(false)}
+                onClick={closeInspectorDrawer}
               >
                 Close
               </button>
@@ -3044,7 +2954,7 @@ export default function AgentWorkspacePage() {
               theme={theme}
               activeTab={activeTab}
               onTabChange={handleInspectorTabChange}
-              width={Math.min(inspectorWidth, 420)}
+              width={inspectorDrawerPanelProps.width}
               actions={{
                 approval: {
                   onResolve: handleResolveApproval,

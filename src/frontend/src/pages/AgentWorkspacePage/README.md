@@ -19,6 +19,8 @@ Session state orchestration is centralized in `src/features/agent-workspace/hook
 
 Run selection and run-scoped query orchestration are centralized in `src/features/agent-workspace/hooks/useWorkspaceRunSelection.ts`. The hook derives the effective selected run from the selected sidebar session, classifies none/default/local-shell/persisted-run states, and owns the existing run detail, topbar, message, and console event query enablement rules. Keep prompt execution and mutation/cache invalidation behavior outside this hook so local-shell promotion and `/messages/stream` execution remain page/prompt-execution responsibilities.
 
+Panel layout orchestration is centralized in `src/features/agent-workspace/hooks/useWorkspacePanelLayout.ts`. The hook owns the persisted sidebar and inspector widths, desktop resize-handle pointer state, and responsive drawer open/close state while preserving the existing localStorage keys, breakpoint classes, and drawer width caps used by `AgentWorkspacePage`.
+
 ## Current session contract
 
 The workspace is session-first. A visitor always has a visible session target before
