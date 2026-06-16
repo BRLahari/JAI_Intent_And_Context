@@ -9,6 +9,10 @@ import {
 } from "react";
 import { JaiLogo } from "@/components/jai/JaiLogo";
 import CustomAccountMenu from "@/customization/components/custom-AccountMenu";
+import {
+  orderWorkspaceSessionsWithDefaultFirst,
+  shouldIncludeWorkspaceSessionByFilter,
+} from "@/features/agent-workspace/utils/workspaceSessionMappers";
 import { DEFAULT_SIDEBAR_WIDTH } from "../constants";
 import type { WorkspaceTheme } from "../theme";
 import type {
@@ -20,6 +24,28 @@ import type {
   WorkspaceSessionGroup,
   WorkspaceSidebarSessionItem,
 } from "../types";
+
+const FILTERS: { label: string; value: RunFilter }[] = [
+  { label: "All", value: "all" },
+  { label: "Active", value: "active" },
+  { label: "Pending", value: "pending" },
+  { label: "Failed", value: "failed" },
+];
+
+const statusColor = (status: RunStatus, theme: WorkspaceTheme) => {
+  switch (status) {
+    case "RUNNING":
+      return theme.primaryStrong;
+    case "PENDING":
+    case "BLOCKED":
+      return theme.warning;
+    case "FAILED":
+      return theme.error;
+    case "COMPLETED":
+    default:
+      return theme.success;
+  }
+};
 
 type RunSidebarProps = {
   run: AgentWorkspaceRun;
@@ -47,78 +73,6 @@ type RunSidebarProps = {
   onFilterChange?: (filter: RunFilter) => void;
   width?: number;
   searchInputRef?: Ref<HTMLInputElement>;
-};
-
-const DEFAULT_WORKSPACE_SESSION_ID = "default-session";
-
-const FILTERS: { label: string; value: RunFilter }[] = [
-  { label: "All", value: "all" },
-  { label: "Active", value: "active" },
-  { label: "Pending", value: "pending" },
-  { label: "Failed", value: "failed" },
-];
-
-const statusColor = (status: RunStatus, theme: WorkspaceTheme) => {
-  switch (status) {
-    case "RUNNING":
-      return theme.primaryStrong;
-    case "PENDING":
-    case "BLOCKED":
-      return theme.warning;
-    case "FAILED":
-      return theme.error;
-    case "COMPLETED":
-    default:
-      return theme.success;
-  }
-};
-
-const hasPersistedWorkspaceRunId = (session: WorkspaceSidebarSessionItem) =>
-  typeof session.runId === "string" && session.runId.trim().length > 0;
-
-const shouldIncludeRunByFilter = (status: RunStatus, filter: RunFilter) => {
-  if (filter === "all") {
-    return true;
-  }
-  if (filter === "active") {
-    return status === "RUNNING";
-  }
-  if (filter === "pending") {
-    return status === "PENDING" || status === "BLOCKED";
-  }
-  return status === "FAILED";
-};
-
-const shouldIncludeSessionByFilter = (
-  session: WorkspaceSidebarSessionItem,
-  filter: RunFilter,
-) => {
-  if (filter === "all") {
-    return true;
-  }
-
-  if (session.isLocalShell || !hasPersistedWorkspaceRunId(session)) {
-    return false;
-  }
-
-  return shouldIncludeRunByFilter(session.status, filter);
-};
-
-const isDefaultWorkspaceSession = (session: WorkspaceSidebarSessionItem) =>
-  session.isDefault || session.id === DEFAULT_WORKSPACE_SESSION_ID;
-
-const orderSessionsWithDefaultFirst = (
-  sessions: WorkspaceSidebarSessionItem[],
-) => {
-  const defaultSession = sessions.find(isDefaultWorkspaceSession);
-  if (!defaultSession) {
-    return sessions;
-  }
-
-  return [
-    defaultSession,
-    ...sessions.filter((session) => session.id !== defaultSession.id),
-  ];
 };
 
 const DEFAULT_SELECTED_ID = "q3-revenue-analysis";
@@ -197,14 +151,17 @@ export function RunSidebar({
             item.title.toLowerCase().includes(normalizedQuery) ||
             item.agentName.toLowerCase().includes(normalizedQuery);
 
-          const filterMatch = shouldIncludeSessionByFilter(item, activeFilter);
+          const filterMatch = shouldIncludeWorkspaceSessionByFilter(
+            item,
+            activeFilter,
+          );
 
           return filterMatch && queryMatch;
         });
 
         return {
           ...group,
-          sessions: orderSessionsWithDefaultFirst(sessions),
+          sessions: orderWorkspaceSessionsWithDefaultFirst(sessions),
         };
       })
       .filter((group) => group.sessions.length > 0);

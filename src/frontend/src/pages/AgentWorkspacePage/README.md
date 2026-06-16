@@ -12,6 +12,8 @@ The backend has owner/private workspace routes for owned flow ids, but this page
 
 Shared Agent Workspace UI contracts live under `src/features/agent-workspace/contracts/` so page orchestration, hooks, and presentational children can reference the same behavior-preserving type definitions without changing workspace endpoint contracts. `workspaceUiTypes.ts` owns domain UI types such as sidebar session models, local-shell markers, run filters, inspector tabs, trace console tabs, persisted selection state, and run action metadata. `workspaceRunEvents.ts` owns stream event envelopes, canonical event names, reducer outputs, and discriminated stream-event shapes while preserving unknown event payload handling for backend/SSE schema compatibility.
 
+Pure Agent Workspace session and run-status helpers live under `src/features/agent-workspace/utils/`. `workspaceSessionMappers.ts` owns backend shared-session-to-sidebar mapping, local-shell/default-session predicates, filter-to-status conversion, selected-run derivation, and delete fallback selection. `workspaceRunStatus.ts` owns run lifecycle label fallback and cancellability checks. Keep these utilities React-free so page refactors can move orchestration without changing API hooks, route access semantics, or rendered output.
+
 ## Current session contract
 
 The workspace is session-first. A visitor always has a visible session target before

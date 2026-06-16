@@ -42,7 +42,6 @@ import {
   type WorkspaceRunMessageListResponse,
   type WorkspaceRunStatus,
   type WorkspaceRunSummary,
-  type WorkspaceSessionListItem,
   type WorkspaceToolChoiceRead,
   type WorkspaceTraceRawEvent,
   type WorkspaceTraceResponse,
@@ -52,6 +51,21 @@ import {
   type WorkspaceTraceSummaryTimelineItem,
 } from "@/controllers/API/queries/workspace";
 import { useCustomNavigate } from "@/customization/hooks/use-custom-navigate";
+import {
+  applyWorkspaceSessionSearchAndFilter,
+  buildInitialWorkspaceSessions,
+  createDefaultWorkspaceSession,
+  DEFAULT_WORKSPACE_SESSION_ID,
+  getDefaultWorkspaceSession,
+  getFallbackWorkspaceSessionAfterDelete,
+  getSelectedRunIdFromWorkspaceSession,
+  isDefaultWorkspaceSession,
+  isLocalShellWorkspaceSession,
+  mapRunFilterToWorkspaceStatuses,
+  mapSharedWorkspaceSession,
+  orderWorkspaceSessionsWithDefaultFirst,
+} from "@/features/agent-workspace/utils/workspaceSessionMappers";
+import { isWorkspaceRunCancellable } from "@/features/agent-workspace/utils/workspaceRunStatus";
 import type {
   RunActionError,
   RunFilter,
@@ -126,16 +140,9 @@ import type {
 } from "./types";
 import { mergeWorkspaceRunTopBarSummary } from "./workspaceRunTopBarSummary";
 
-const DEFAULT_WORKSPACE_SESSION_ID = "default-session";
 const SHARED_PERSISTENCE_SIGN_IN_REQUIRED_MESSAGE =
   "Sign in required to persist Agent Workspace runs.";
 const SHARED_WORKSPACE_SESSIONS_LIMIT = 50;
-
-const CANCELLABLE_WORKSPACE_RUN_STATUSES: WorkspaceRunStatus[] = [
-  "PENDING",
-  "RUNNING",
-  "BLOCKED",
-];
 
 const isMacLikePlatform = () =>
   typeof navigator !== "undefined" &&
@@ -161,9 +168,6 @@ const isUnsafeShortcutTarget = (target: EventTarget | null) => {
 
   return false;
 };
-
-const isDefaultWorkspaceSession = (session: WorkspaceSidebarSessionItem) =>
-  session.isDefault || session.id === DEFAULT_WORKSPACE_SESSION_ID;
 
 const getErrorStatus = (error: unknown) =>
   typeof error === "object" &&
@@ -217,22 +221,6 @@ const buildWorkspaceSessionGroups = (
     sessions,
   },
 ];
-
-const mapRunFilterToWorkspaceStatuses = (
-  filter: RunFilter,
-): WorkspaceRunStatus[] | undefined => {
-  switch (filter) {
-    case "active":
-      return ["RUNNING"];
-    case "pending":
-      return ["PENDING", "BLOCKED"];
-    case "failed":
-      return ["FAILED"];
-    case "all":
-    default:
-      return undefined;
-  }
-};
 
 const getSharedWorkspaceSessionsQueryKey = ({
   sourceFlowId,
@@ -315,9 +303,6 @@ const clearStoredWorkspaceSelection = (sourceFlowId: string) => {
   storage.removeItem(getSelectedWorkspaceSessionStorageKey(sourceFlowId));
   storage.removeItem(getSelectedWorkspaceRunStorageKey(sourceFlowId));
 };
-
-const getDefaultWorkspaceSession = (sessions: WorkspaceSidebarSessionItem[]) =>
-  sessions.find(isDefaultWorkspaceSession);
 
 const resolveStoredWorkspaceSelection = (
   sourceFlowId: string,
@@ -494,114 +479,6 @@ const buildWorkspaceRunExportPreviewSummary = async (
   );
 
   return parts.join(" · ");
-};
-
-const createDefaultSession = (
-  agentName: string,
-): WorkspaceSidebarSessionItem => ({
-  id: DEFAULT_WORKSPACE_SESSION_ID,
-  title: "Default Session",
-  agentName,
-  timeLabel: "now",
-  status: "PENDING",
-  isLocalShell: true,
-  isDefault: true,
-});
-
-const mapSharedWorkspaceSession = (
-  session: WorkspaceSessionListItem,
-): WorkspaceSidebarSessionItem => ({
-  id: session.id,
-  title: session.title,
-  agentName: session.agentName,
-  timeLabel: session.timeLabel,
-  status: session.status ?? "PENDING",
-  runId: session.runId ?? undefined,
-  isLocalShell: false,
-  isDefault: session.isDefault,
-});
-
-const orderWorkspaceSessionsWithDefaultFirst = (
-  sessions: WorkspaceSidebarSessionItem[],
-): WorkspaceSidebarSessionItem[] => {
-  const defaultSession = sessions.find(isDefaultWorkspaceSession);
-  if (!defaultSession) {
-    return sessions;
-  }
-
-  return [
-    defaultSession,
-    ...sessions.filter((session) => session.id !== defaultSession.id),
-  ];
-};
-
-const buildInitialWorkspaceSessions = (
-  persistedSharedSessions: WorkspaceSidebarSessionItem[],
-  agentName: string,
-  { includeDefaultSession = true }: { includeDefaultSession?: boolean } = {},
-): WorkspaceSidebarSessionItem[] => {
-  if (persistedSharedSessions.length === 0) {
-    return includeDefaultSession ? [createDefaultSession(agentName)] : [];
-  }
-
-  const hasBackendDefaultSession = persistedSharedSessions.some(
-    (session) => session.isDefault,
-  );
-  const sessions =
-    includeDefaultSession && !hasBackendDefaultSession
-      ? [createDefaultSession(agentName), ...persistedSharedSessions]
-      : persistedSharedSessions;
-
-  return orderWorkspaceSessionsWithDefaultFirst(sessions);
-};
-
-const hasPersistedWorkspaceRunId = (session: WorkspaceSidebarSessionItem) =>
-  typeof session.runId === "string" && session.runId.trim().length > 0;
-
-const shouldIncludeWorkspaceSessionByFilter = (
-  session: WorkspaceSidebarSessionItem,
-  filter: RunFilter,
-) => {
-  if (filter === "all") {
-    return true;
-  }
-
-  if (session.isLocalShell || !hasPersistedWorkspaceRunId(session)) {
-    return false;
-  }
-
-  switch (filter) {
-    case "active":
-      return session.status === "RUNNING";
-    case "pending":
-      return session.status === "PENDING" || session.status === "BLOCKED";
-    case "failed":
-      return session.status === "FAILED";
-    default:
-      return false;
-  }
-};
-
-const applyWorkspaceSessionSearchAndFilter = (
-  sessions: WorkspaceSidebarSessionItem[],
-  searchQuery: string,
-  filter: RunFilter,
-): WorkspaceSidebarSessionItem[] => {
-  const normalizedQuery = searchQuery.trim().toLowerCase();
-  const hasQuery = normalizedQuery.length > 0;
-
-  return orderWorkspaceSessionsWithDefaultFirst(
-    sessions.filter((session) => {
-      const queryMatch =
-        !hasQuery ||
-        session.title.toLowerCase().includes(normalizedQuery) ||
-        session.agentName.toLowerCase().includes(normalizedQuery);
-
-      return (
-        queryMatch && shouldIncludeWorkspaceSessionByFilter(session, filter)
-      );
-    }),
-  );
 };
 
 const reconcileWorkspaceSessionsWithSharedSessions = (
@@ -1674,7 +1551,7 @@ export default function AgentWorkspacePage() {
     (session) => session.id === selectedSessionId,
   );
   const isSelectedRunScopedQueryEnabled =
-    Boolean(selectedRunId) && selectedSession?.isLocalShell !== true;
+    Boolean(selectedRunId) && !isLocalShellWorkspaceSession(selectedSession);
   const selectedRunScopedQueryId = isSelectedRunScopedQueryEnabled
     ? selectedRunId
     : undefined;
@@ -2982,7 +2859,7 @@ export default function AgentWorkspacePage() {
               return currentSessions;
             }
 
-            const defaultSession = createDefaultSession(flow.name);
+            const defaultSession = createDefaultWorkspaceSession(flow.name);
             selectedSessionIdRef.current = defaultSession.id;
             selectedRunIdRef.current = defaultSession.runId;
             setSelectedSessionId(defaultSession.id);
@@ -3204,7 +3081,14 @@ export default function AgentWorkspacePage() {
       const isDefaultSession = isDefaultWorkspaceSession(sessionToDelete);
 
       const resetSelectedSession = () => {
-        selectWorkspaceSessionAndRun(DEFAULT_WORKSPACE_SESSION_ID, undefined);
+        const fallbackSession = getFallbackWorkspaceSessionAfterDelete(
+          workspaceSessions,
+          sessionId,
+        );
+        selectWorkspaceSessionAndRun(
+          fallbackSession.sessionId,
+          fallbackSession.runId,
+        );
       };
 
       if (isDefaultSession) {
@@ -3284,7 +3168,10 @@ export default function AgentWorkspacePage() {
     [selectedWorkspaceRun?.agentName, workspaceSessions],
   );
 
-  const selectedRunIdForPrompt = selectedSession?.runId ?? selectedRunId;
+  const selectedRunIdForPrompt = getSelectedRunIdFromWorkspaceSession(
+    selectedSession,
+    selectedRunId,
+  );
   const selectedAgentNameForPrompt =
     selectedWorkspaceRun?.agentName ?? selectedSession?.agentName;
   const selectedEvidenceScopeIdForPrompt = useMemo(() => {
@@ -3297,7 +3184,7 @@ export default function AgentWorkspacePage() {
   const canCancelPersistedRunYet =
     !!selectedRunId &&
     !!selectedWorkspaceRun &&
-    CANCELLABLE_WORKSPACE_RUN_STATUSES.includes(selectedWorkspaceRun.status);
+    isWorkspaceRunCancellable(selectedWorkspaceRun.status);
   const activePromptAbortControllerRef = useRef<AbortController | null>(null);
   const isStoppingPromptRef = useRef(false);
   const isStoppingRunRef = useRef(false);
@@ -3595,9 +3482,7 @@ export default function AgentWorkspacePage() {
     if (
       !selectedRunId ||
       !selectedWorkspaceRun ||
-      !CANCELLABLE_WORKSPACE_RUN_STATUSES.includes(
-        selectedWorkspaceRun.status,
-      ) ||
+      !isWorkspaceRunCancellable(selectedWorkspaceRun.status) ||
       isCancelingWorkspaceRun
     ) {
       return;
@@ -3771,7 +3656,7 @@ export default function AgentWorkspacePage() {
       )
     : undefined;
   const hasPatchableSelectedRun =
-    selectedSession?.isLocalShell !== true &&
+    !isLocalShellWorkspaceSession(selectedSession) &&
     !!selectedSession?.runId &&
     !!selectedRunId &&
     !!selectedWorkspaceRun &&
@@ -3993,7 +3878,7 @@ export default function AgentWorkspacePage() {
       rowId: string,
       reason = "User requested rollback from inspector",
     ) => {
-      if (selectedSession?.isLocalShell === true || !selectedRunId) {
+      if (isLocalShellWorkspaceSession(selectedSession) || !selectedRunId) {
         return;
       }
 
@@ -4044,7 +3929,7 @@ export default function AgentWorkspacePage() {
   );
 
   const handleExportMemoryLedger = useCallback(async () => {
-    if (selectedSession?.isLocalShell === true || !selectedRunId) {
+    if (isLocalShellWorkspaceSession(selectedSession) || !selectedRunId) {
       return;
     }
 
@@ -4117,7 +4002,7 @@ export default function AgentWorkspacePage() {
       action?: RunPatchAction;
     }) => {
       if (
-        selectedSession?.isLocalShell === true ||
+        isLocalShellWorkspaceSession(selectedSession) ||
         !selectedSession?.runId ||
         !selectedRunId ||
         !selectedWorkspaceRun ||
@@ -4510,9 +4395,9 @@ export default function AgentWorkspacePage() {
   const isTopBarScopeLockDisabled =
     !hasPatchableSelectedRun || !selectedPersistedRunSession;
   const isTopBarApprovalsDisabled =
-    selectedSession?.isLocalShell === true || !selectedRunId;
+    isLocalShellWorkspaceSession(selectedSession) || !selectedRunId;
   const isTopBarNotificationsDisabled =
-    selectedSession?.isLocalShell === true || !selectedRunId;
+    isLocalShellWorkspaceSession(selectedSession) || !selectedRunId;
 
   const inspectorSections: InspectorSectionMap = {
     overview: {
