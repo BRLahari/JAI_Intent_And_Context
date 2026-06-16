@@ -499,6 +499,7 @@ class WorkspaceRunMessageRead(WorkspaceReadSchema):
     edit: bool = False
     category: str = "message"
     content_blocks: list[dict[str, Any]] = Field(default_factory=list)
+    properties: dict[str, Any] = Field(default_factory=dict)
     session_metadata: dict[str, Any] | None = None
 
     @model_validator(mode="after")

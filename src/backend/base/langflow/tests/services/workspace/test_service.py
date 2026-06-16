@@ -200,6 +200,7 @@ async def _create_message(
     sender: str = "User",
     sender_name: str = "User",
     timestamp: datetime | None = None,
+    properties: dict | None = None,
     session_metadata: dict | None = None,
 ) -> MessageTable:
     message = MessageTable(
@@ -210,6 +211,7 @@ async def _create_message(
         sender_name=sender_name,
         timestamp=timestamp or datetime.now(timezone.utc),
         files=[],
+        properties=properties or {},
         content_blocks=[],
         category="message",
         session_metadata=session_metadata,
@@ -699,11 +701,76 @@ async def test_list_shared_sessions_uses_public_source_virtual_namespace(
 
     response = await WorkspaceRunService.list_shared_sessions(db, user, public_flow.id)
 
-    assert [(item.id, item.run_id, item.title) for item in response.items] == [
-        ("default-session", None, "Default Session"),
-        ("message-only-shared", None, "message-only-shared"),
-        ("visible-shared-session", visible.id, "Visible shared session"),
+    assert [(item.id, item.run_id, item.title, item.is_default) for item in response.items] == [
+        (str(virtual_flow_id), None, "Default Session", True),
+        ("message-only-shared", None, "message-only-shared", False),
+        ("visible-shared-session", visible.id, "Visible shared session", False),
     ]
+
+
+@pytest.mark.asyncio
+async def test_create_shared_run_uses_virtual_flow_id_as_default_session_id(
+    db: AsyncSession, user: User, public_flow: Flow
+) -> None:
+    virtual_flow_id = uuid5(NAMESPACE_DNS, f"{user.id}_{public_flow.id}")
+
+    response = await WorkspaceRunService.create_shared_run(
+        db,
+        user,
+        public_flow.id,
+        WorkspaceRunCreate(title="Shared default run", initial_message="Hello", session_id="default-session"),
+    )
+
+    run = await db.get(WorkspaceRun, response.id)
+    message = (
+        await db.exec(
+            select(MessageTable)
+            .where(MessageTable.flow_id == virtual_flow_id)
+            .where(MessageTable.session_id == str(virtual_flow_id))
+        )
+    ).first()
+    sessions = await WorkspaceRunService.list_shared_sessions(db, user, public_flow.id)
+
+    assert response.session_id == str(virtual_flow_id)
+    assert run is not None
+    assert run.session_id == str(virtual_flow_id)
+    assert message is not None
+    assert message.session_id == str(virtual_flow_id)
+    assert [(item.id, item.title, item.run_id, item.is_default) for item in sessions.items] == [
+        (str(virtual_flow_id), "Default Session", response.id, True)
+    ]
+
+
+@pytest.mark.asyncio
+async def test_rename_shared_default_session_updates_display_title_only(
+    db: AsyncSession, user: User, public_flow: Flow
+) -> None:
+    virtual_flow_id = uuid5(NAMESPACE_DNS, f"{user.id}_{public_flow.id}")
+    created = await WorkspaceRunService.create_shared_run(
+        db,
+        user,
+        public_flow.id,
+        WorkspaceRunCreate(title="Shared default run", initial_message="Hello", session_id="default-session"),
+    )
+
+    renamed = await WorkspaceRunService.rename_shared_session(
+        db, user, public_flow.id, str(virtual_flow_id), WorkspaceSessionRenameRequest(title="Renamed display")
+    )
+    messages = (
+        await db.exec(
+            select(MessageTable)
+            .where(MessageTable.flow_id == virtual_flow_id)
+            .where(MessageTable.session_id == str(virtual_flow_id))
+        )
+    ).all()
+    run = await db.get(WorkspaceRun, created.id)
+
+    assert renamed.id == str(virtual_flow_id)
+    assert renamed.title == "Renamed display"
+    assert run is not None
+    assert run.session_id == str(virtual_flow_id)
+    assert messages
+    assert {message.session_id for message in messages} == {str(virtual_flow_id)}
 
 
 @pytest.mark.asyncio
@@ -1310,6 +1377,24 @@ async def test_rename_run_backed_session_updates_primary_run_title_and_preserves
     assert primary.metadata_json["display_title"] == "Renamed session"
     assert older.title == "Older title"
     assert older.session_id == session_id
+
+
+@pytest.mark.asyncio
+async def test_workspace_message_read_includes_properties(db: AsyncSession, user: User, flow: Flow) -> None:
+    run = await _create_run(db, flow_id=flow.id, created_by=user.id, title="Props", session_id="props-session")
+    message = await _create_message(
+        db,
+        flow_id=flow.id,
+        session_id="props-session",
+        text="With properties",
+        properties={"state": "complete", "source": "chat"},
+        session_metadata={"user_id": str(user.id), "workspace_run_id": str(run.id)},
+    )
+
+    response = await WorkspaceRunService.list_run_messages(db, user, run.id)
+
+    assert response.items[0].id == message.id
+    assert response.items[0].properties == {"state": "complete", "source": "chat"}
 
 
 @pytest.mark.asyncio

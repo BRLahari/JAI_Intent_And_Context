@@ -554,7 +554,7 @@ async def test_list_shared_workspace_sessions_status_filter_keeps_default_and_hi
     assert response.status_code == 200
     payload = response.json()
     assert [(item["id"], item["title"], item["status"], item["isDefault"]) for item in payload["items"]] == [
-        ("default-session", "Default Session", None, True),
+        (str(virtual_flow_id), "Default Session", None, True),
         ("running-shared-session", "Running shared session", "RUNNING", False),
     ]
     assert payload["nextCursor"] is None
