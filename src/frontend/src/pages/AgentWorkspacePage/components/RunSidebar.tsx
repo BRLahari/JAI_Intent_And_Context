@@ -47,6 +47,26 @@ const statusColor = (status: RunStatus, theme: WorkspaceTheme) => {
   }
 };
 
+const shouldIncludeRunByFilter = (
+  status: RunStatus,
+  filter: RunFilter,
+): boolean => {
+  if (filter === "all") {
+    return true;
+  }
+
+  switch (filter) {
+    case "active":
+      return status === "RUNNING";
+    case "pending":
+      return status === "PENDING" || status === "BLOCKED";
+    case "failed":
+      return status === "FAILED";
+    default:
+      return false;
+  }
+};
+
 type RunSidebarProps = {
   run: AgentWorkspaceRun;
   theme: WorkspaceTheme;
