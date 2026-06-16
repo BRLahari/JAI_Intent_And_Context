@@ -1829,6 +1829,7 @@ describe("AgentWorkspacePage", () => {
     expect(screen.getByText("Loading workspace...")).toBeInTheDocument();
 
     await waitFor(() => {
+      expect(mockGetFlow).toHaveBeenCalledWith({ id: "flow-1", public: true });
       expect(mockSetCurrentFlow).toHaveBeenCalledWith(publicFlow);
     });
 
@@ -7959,6 +7960,21 @@ describe("AgentWorkspacePage", () => {
       );
     });
     await waitFor(() => {
+      expect(mockStreamWorkspaceRunMessage).toHaveBeenCalledWith(
+        expect.objectContaining({
+          runId: "run-new-initial",
+          text: "Start from New run",
+          files: [],
+          agentName: "Public Flow",
+          signal: expect.any(AbortSignal),
+          onEvent: expect.any(Function),
+        }),
+      );
+    });
+    expect(mockCreateSharedWorkspaceRun.mock.invocationCallOrder[0]).toBeLessThan(
+      mockStreamWorkspaceRunMessage.mock.invocationCallOrder[0],
+    );
+    await waitFor(() => {
       expect(newRunSession).toHaveAttribute("data-run-id", "run-new-initial");
     });
 
@@ -9108,13 +9124,14 @@ describe("AgentWorkspacePage", () => {
     fireEvent.click(screen.getByRole("button", { name: /send/i }));
 
     await waitFor(() => {
-      expect(mockSendWorkspaceRunMessage).toHaveBeenCalledWith(
+      expect(mockStreamWorkspaceRunMessage).toHaveBeenCalledWith(
         expect.objectContaining({
           runId: "run-persisted-1",
           text: "Persisted follow-up prompt",
           files: [],
           agentName: "api_detail_agent",
           signal: expect.any(AbortSignal),
+          onEvent: expect.any(Function),
         }),
       );
     });
