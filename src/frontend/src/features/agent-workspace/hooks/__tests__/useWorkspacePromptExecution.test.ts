@@ -166,6 +166,30 @@ describe("useWorkspacePromptExecution", () => {
     );
   });
 
+  it("returns success, forwards stream events, and clears the active request", async () => {
+    const event = { event: "message.delta", data: { text: "ok" } };
+    streamWorkspaceRunMessage.mockImplementationOnce(async ({ onEvent }) => {
+      onEvent(event);
+      return { runId: "run-1" };
+    });
+    const options = makeOptions();
+    const { result } = renderHook(() => useWorkspacePromptExecution(options));
+
+    let didSubmit = false;
+    await act(async () => {
+      didSubmit = await result.current.submitPrompt({
+        text: "run",
+        files: [],
+        agentName: "agent",
+      });
+    });
+
+    expect(didSubmit).toBe(true);
+    expect(options.onStreamEvent).toHaveBeenCalledWith(event);
+    expect(result.current.activePromptRequest).toBeNull();
+    expect(result.current.isStopDisabled).toBe(false);
+  });
+
   it("reports stream errors through the existing error path", async () => {
     streamWorkspaceRunMessage.mockRejectedValueOnce(new Error("stream failed"));
     const options = makeOptions();

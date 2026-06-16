@@ -273,3 +273,15 @@ After the Agent Workspace hook/container extractions, reference cleanup is inten
 - Keep shared workspace APIs, local-shell session mappers, inspector data hooks, and trace-console hooks because they are still referenced across the route, component tests, API hook tests, and Playwright shared-session coverage.
 - Remove only UI modules with no production consumers after whole-frontend reference checks. The obsolete main diagnostic panel experiment, standalone `WorkspaceTabs`, older `UncertaintyCard`, and unused legacy `ApprovalCard` were removed; current behavior keeps conversation surfaces in `RunMainPanel`, diagnostic surfaces in `TraceConsoleBar`, approval actions in the current inspector sections, and uncertainty details in `UncertaintySection` through `RunInspectorPanel`.
 - Do not remove backend workspace API hooks from frontend cleanup unless ripgrep and compiler evidence prove they are unused outside Agent Workspace, shared API hook tests, Flow Builder, Playground, RBAC, and Microsoft connector paths.
+
+## Hook Boundary Test Matrix
+
+The Agent Workspace hook-boundary regression matrix is covered by colocated Jest tests:
+
+- `src/features/agent-workspace/hooks/useAgentWorkspaceInitialization.test.ts` covers public-flow initialization, invalid workspace boundaries, loading state, and API failures.
+- `src/features/agent-workspace/hooks/useWorkspaceSessions.test.tsx` covers default/local sessions, shared sessions, selection persistence, rename success/rollback, delete fallback, pagination, and local-only mode.
+- `src/features/agent-workspace/hooks/useWorkspaceRunSelection.test.ts` covers no selection, local shells, persisted runs, and run-scoped query enablement.
+- `src/features/agent-workspace/hooks/__tests__/useWorkspacePromptExecution.test.ts` covers direct streaming, local-shell promotion, create/stream failures, stream event forwarding, abort, cancel, and payload forwarding.
+- `src/features/agent-workspace/hooks/useWorkspaceInspectorData.test.ts` and `useWorkspaceTraceConsoleData.test.ts` cover lazy inspector/trace queries, local-shell query suppression, tab-dot compatibility, and independent inspector/console trace state.
+- `src/pages/AgentWorkspacePage/__tests__/index.test.tsx` remains the integration safety net for route layout, New Run promotion, shared TopBar/composer execution paths, Stop semantics, and local-only persistence messaging.
+- `src/pages/AgentWorkspacePage/__tests__/production-static-mock-dependencies.test.ts` includes static route/import regressions for Agent Workspace, RBAC groups, Microsoft Graph Connection, Flow Builder, and Playground imports.
