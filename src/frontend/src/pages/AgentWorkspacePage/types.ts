@@ -1,54 +1,17 @@
-export type RunStatus =
-  | "RUNNING"
-  | "PENDING"
-  | "COMPLETED"
-  | "FAILED"
-  | "BLOCKED";
-
-export type RunFilter = "all" | "active" | "pending" | "failed";
-
-export type RunListItem = {
-  id: string;
-  title: string;
-  agentName: string;
-  status: RunStatus;
-  timeLabel: string;
-};
-
-export type WorkspaceSessionGroupLabel = "PINNED" | "TODAY" | "EARLIER";
-
-export type WorkspaceSidebarSessionItem = {
-  id: string;
-  title: string;
-  agentName: string;
-  timeLabel: string;
-  status: RunStatus;
-  runId?: string;
-  isLocalShell?: boolean;
-  isDefault?: boolean;
-};
-
-export type WorkspaceSessionGroup = {
-  label: WorkspaceSessionGroupLabel;
-  sessions: WorkspaceSidebarSessionItem[];
-};
-
-export type RunGroup = {
-  label: WorkspaceSessionGroupLabel;
-  runs: RunListItem[];
-};
+export type {
+  LocalShellSessionMarker,
+  RunFilter,
+  RunGroup,
+  RunListItem,
+  RunStatus,
+  TraceTab,
+  WorkspaceSessionGroup,
+  WorkspaceSessionGroupLabel,
+  WorkspaceSidebarSessionItem,
+  WorkspaceTab,
+} from "@/features/agent-workspace/contracts/workspaceUiTypes";
 
 export type StepStatus = "DONE" | "ACTIVE" | "PENDING" | "BLOCKED";
-
-export type WorkspaceTab =
-  | "overview"
-  | "guardrails"
-  | "evidence"
-  | "trace"
-  | "memory"
-  | "ops";
-
-export type TraceTab = "timeline" | "raw" | "guardrails" | "retries";
 
 export type ApprovalAction = "review" | "approve" | "deny";
 

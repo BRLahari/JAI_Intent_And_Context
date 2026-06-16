@@ -1,77 +1,13 @@
 import type {
-  WorkspaceRunMessageListResponse,
   WorkspaceRunMessageRead,
   WorkspaceRunStatus,
 } from "@/controllers/API/queries/workspace";
-
-export type WorkspaceConversationStreamEventType =
-  | "message.created"
-  | "message.delta"
-  | "message.completed"
-  | "workspace.error"
-  | "run.status.updated";
-
-export type WorkspaceConversationStreamEnvelope = {
-  event?: WorkspaceConversationStreamEventType | string;
-  type?: WorkspaceConversationStreamEventType | string;
-  eventType?: WorkspaceConversationStreamEventType | string;
-  run_id?: string;
-  runId?: string;
-  timestamp?: string;
-  payload?: unknown;
-  data?: unknown;
-};
-
-export type WorkspaceConversationStreamEvent = {
-  type: WorkspaceConversationStreamEventType | string;
-  data?: string;
-  lastEventId?: string;
-};
-
-export type WorkspaceConversationStreamReduction = {
-  type?: WorkspaceConversationStreamEventType;
-  known: boolean;
-  malformed: boolean;
-  ignored?: boolean;
-  runId?: string;
-  status?: WorkspaceRunStatus;
-  error?: string;
-  messages?: WorkspaceRunMessageListResponse;
-};
-
-type NormalizedWorkspaceConversationStreamEvent =
-  | {
-      kind: "message.delta";
-      known: true;
-      malformed: false;
-      runId?: string;
-      messageId: string;
-      delta: string;
-      payload: Record<string, unknown>;
-    }
-  | {
-      kind: "message.created" | "message.completed";
-      known: true;
-      malformed: false;
-      runId?: string;
-      message: WorkspaceRunMessageRead;
-      payload: Record<string, unknown>;
-    }
-  | {
-      kind: "workspace.error";
-      known: true;
-      malformed: false;
-      runId?: string;
-      error: string;
-      payload: Record<string, unknown>;
-    }
-  | {
-      kind: "ignored";
-      known: boolean;
-      malformed: boolean;
-      runId?: string;
-      type?: WorkspaceConversationStreamEventType;
-    };
+import type {
+  NormalizedWorkspaceConversationStreamEvent,
+  WorkspaceConversationStreamEvent,
+  WorkspaceConversationStreamEventType,
+  WorkspaceConversationStreamReduction,
+} from "@/features/agent-workspace/contracts/workspaceRunEvents";
 
 const STREAM_EVENT_TYPES = new Set<string>([
   "message.created",

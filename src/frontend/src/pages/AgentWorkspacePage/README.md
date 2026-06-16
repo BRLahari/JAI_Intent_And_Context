@@ -8,6 +8,10 @@ JAI Agent Workspace for `/workspace/:id/`.
 
 The backend has owner/private workspace routes for owned flow ids, but this page is not wired to the owner/private session list/create/rename/delete hooks yet. Future private workspace support should add separate frontend routing and explicitly use the owner/private hooks instead of overloading this shared/public page.
 
+## Workspace contracts
+
+Shared Agent Workspace UI contracts live under `src/features/agent-workspace/contracts/` so page orchestration, hooks, and presentational children can reference the same behavior-preserving type definitions without changing workspace endpoint contracts. `workspaceUiTypes.ts` owns domain UI types such as sidebar session models, local-shell markers, run filters, inspector tabs, trace console tabs, persisted selection state, and run action metadata. `workspaceRunEvents.ts` owns stream event envelopes, canonical event names, reducer outputs, and discriminated stream-event shapes while preserving unknown event payload handling for backend/SSE schema compatibility.
+
 ## Current session contract
 
 The workspace is session-first. A visitor always has a visible session target before

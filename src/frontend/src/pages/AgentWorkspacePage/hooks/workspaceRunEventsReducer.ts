@@ -1,80 +1,18 @@
+export type {
+  WorkspaceRunEventEnvelope,
+  WorkspaceRunEventsReduction,
+  WorkspaceRunEventType,
+  WorkspaceRunStreamEvent,
+} from "@/features/agent-workspace/contracts/workspaceRunEvents";
+export { WORKSPACE_RUN_EVENT_TYPES } from "@/features/agent-workspace/contracts/workspaceRunEvents";
+
+import type { WorkspaceRunMessageRead } from "@/controllers/API/queries/workspace";
 import type {
-  WorkspaceRunMessageRead,
-  WorkspaceRunStatus,
-} from "@/controllers/API/queries/workspace";
-import type {
-  AgentWorkspaceRun,
-  TraceEvent,
-  WorkspaceSidebarSessionItem,
-} from "../types";
-
-export const WORKSPACE_RUN_EVENT_TYPES = [
-  "run.created",
-  "run.branched",
-  "run.branch.created",
-  "run.status.updated",
-  "run.stage.updated",
-  "message.created",
-  "message.delta",
-  "message.completed",
-  "workspace.error",
-  "session.promoted",
-  "session.renamed",
-  "session.deleted",
-  "session.archived",
-  "trace.event.created",
-  "guardrail.check.updated",
-  "approval.created",
-  "approval.resolved",
-  "memory.entry.created",
-  "ops.metric.updated",
-  "run.completed",
-  "run.failed",
-] as const;
-
-export type WorkspaceRunEventType = (typeof WORKSPACE_RUN_EVENT_TYPES)[number];
-
-export type WorkspaceRunStreamEvent = {
-  type: string;
-  data?: string;
-  lastEventId?: string;
-};
-
-export type WorkspaceRunEventEnvelope = {
-  type?: string;
-  event?: string;
-  eventType?: string;
-  runId?: string;
-  run_id?: string;
-  payload?: unknown;
-  data?: unknown;
-};
-
-export type WorkspaceRunEventsReduction = {
-  type?: WorkspaceRunEventType;
-  known: boolean;
-  malformed: boolean;
-  runId?: string;
-  isCurrentRun: boolean;
-  payload: Record<string, unknown>;
-  status?: WorkspaceRunStatus;
-  message?: WorkspaceRunMessageRead;
-  session?: WorkspaceSidebarSessionItem;
-  traceEvent?: TraceEvent;
-  shouldRemoveSession?: boolean;
-  shouldArchiveSession?: boolean;
-  // Refetch flags only drive query refetch/invalidation and must not own layout state.
-  shouldRefetchRunDetail?: boolean;
-  shouldRefetchTopBar?: boolean;
-  shouldRefetchMessages?: boolean;
-  shouldRefetchTrace?: boolean;
-  shouldRefetchTraceSummary?: boolean;
-  shouldRefetchGuardrails?: boolean;
-  shouldRefetchMemory?: boolean;
-  shouldRefetchOps?: boolean;
-  shouldRefetchEvents?: boolean;
-  shouldRefetchSharedSessions?: boolean;
-};
+  WorkspaceRunEventsReduction,
+  WorkspaceRunEventType,
+} from "@/features/agent-workspace/contracts/workspaceRunEvents";
+import { WORKSPACE_RUN_EVENT_TYPES } from "@/features/agent-workspace/contracts/workspaceRunEvents";
+import type { AgentWorkspaceRun, TraceEvent } from "../types";
 
 export const applyWorkspaceRunEventReduction = (
   currentRuns: Record<string, AgentWorkspaceRun>,
