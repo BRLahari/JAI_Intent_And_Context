@@ -4,7 +4,7 @@ import {
   useGetWorkspaceRunMessages,
   useGetWorkspaceRunTopBar,
 } from "@/controllers/API/queries/workspace";
-import type { AgentWorkspaceRun } from "@/pages/AgentWorkspacePage/types";
+import type { AgentWorkspaceRun } from "@/features/agent-workspace/contracts/agentWorkspaceRun";
 import type { WorkspaceSidebarSessionItem } from "../contracts/workspaceUiTypes";
 import {
   getSelectedRunIdFromWorkspaceSession,

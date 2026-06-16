@@ -6,7 +6,7 @@ import type {
 import type {
   AgentWorkspaceRun,
   TraceEvent,
-} from "@/pages/AgentWorkspacePage/types";
+} from "@/features/agent-workspace/contracts/agentWorkspaceRun";
 import type { WorkspaceSidebarSessionItem } from "./workspaceUiTypes";
 
 export const WORKSPACE_RUN_EVENT_TYPES = [

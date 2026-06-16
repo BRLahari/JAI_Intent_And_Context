@@ -6,6 +6,10 @@ const mockRenameSharedWorkspaceSession = jest.fn();
 const mockDeleteSharedWorkspaceSession = jest.fn();
 const refetchQueue: jest.Mock[] = [];
 
+jest.mock("uuid", () => ({
+  v4: () => "local-uuid",
+}));
+
 jest.mock("@/controllers/API/queries/workspace", () => ({
   useGetSharedWorkspaceSessions: (...args: unknown[]) =>
     mockUseGetSharedWorkspaceSessions(...args),
@@ -174,9 +178,17 @@ describe("useWorkspaceSessions", () => {
     ).toBe("Renamed session");
   });
 
-  it("creates and selects a local shell for a new run", async () => {
+  it("creates, selects, and orders a local shell immediately after the default session", async () => {
     queueRefetch(
-      jest.fn().mockResolvedValue({ data: { items: [], nextCursor: null } }),
+      jest.fn().mockResolvedValue({
+        data: {
+          items: [
+            sharedSession("session-1", "Existing persisted session"),
+            sharedSession("session-2", "Another persisted session"),
+          ],
+          nextCursor: null,
+        },
+      }),
     );
     const { hook } = renderSessionsHook();
     await waitFor(() =>
@@ -184,13 +196,20 @@ describe("useWorkspaceSessions", () => {
     );
 
     act(() => {
-      hook.result.current.createLocalSession();
+      hook.result.current.createLocalSession("New run");
     });
 
     expect(hook.result.current.selectedSessionId).toBe(
       "local-workspace-session-local-uuid",
     );
     expect(hook.result.current.selectedSession?.isLocalShell).toBe(true);
+    expect(hook.result.current.workspaceSessions.map((session) => session.title))
+      .toEqual([
+        "Default Session",
+        "New run",
+        "Existing persisted session",
+        "Another persisted session",
+      ]);
   });
 
   it("optimistically renames and rolls back after rename failure", async () => {

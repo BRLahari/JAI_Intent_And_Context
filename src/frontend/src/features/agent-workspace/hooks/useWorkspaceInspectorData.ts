@@ -18,12 +18,12 @@ import type {
   WorkspaceTab,
 } from "@/features/agent-workspace/contracts/workspaceUiTypes";
 import { isLocalShellWorkspaceSession } from "@/features/agent-workspace/utils/workspaceSessionMappers";
-import type { InspectorActionState } from "@/pages/AgentWorkspacePage/inspectorTabDots";
-import { computeInspectorTabDots } from "@/pages/AgentWorkspacePage/inspectorTabDots";
-import { normalizeEvidenceSection } from "@/pages/AgentWorkspacePage/normalizeEvidenceSection";
-import { normalizeGuardrailsSection } from "@/pages/AgentWorkspacePage/normalizeGuardrailsSection";
-import { normalizeMemorySection } from "@/pages/AgentWorkspacePage/normalizeMemorySection";
-import { normalizeOpsSection } from "@/pages/AgentWorkspacePage/normalizeOpsSection";
+import type { InspectorActionState } from "@/features/agent-workspace/inspector/inspectorTabDots";
+import { computeInspectorTabDots } from "@/features/agent-workspace/inspector/inspectorTabDots";
+import { normalizeEvidenceSection } from "@/features/agent-workspace/normalizers/normalizeEvidenceSection";
+import { normalizeGuardrailsSection } from "@/features/agent-workspace/normalizers/normalizeGuardrailsSection";
+import { normalizeMemorySection } from "@/features/agent-workspace/normalizers/normalizeMemorySection";
+import { normalizeOpsSection } from "@/features/agent-workspace/normalizers/normalizeOpsSection";
 import type {
   AgentWorkspaceRun,
   ApprovalAction,
@@ -35,7 +35,7 @@ import type {
   NormalizedTraceSummary,
   TraceRetryGroup,
   TraceTimelineItem,
-} from "@/pages/AgentWorkspacePage/types";
+} from "@/features/agent-workspace/contracts/agentWorkspaceRun";
 
 const asError = (error: unknown) => (error instanceof Error ? error : null);
 const asNumber = (value: unknown, fallback = 0) =>

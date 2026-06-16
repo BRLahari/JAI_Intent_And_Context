@@ -52,10 +52,10 @@ The backend has owner/private workspace routes for owned flow ids, but this page
 
 - `useAgentWorkspaceInitialization` owns route-flow loading, public/shared validation, selected-flow store side effects, document title, and invalid-workspace signaling.
 - `useWorkspaceSessions` owns selected session state, persisted shared-session pages, local shells, local-only identity-gated fallback, search/status filtering, pagination, and optimistic rename/delete rollback.
-- `useWorkspaceRunSelection` derives selected-run state from the selected sidebar session and owns run detail, topbar, message, and console event query enablement.
+- `useWorkspaceRunSelection` derives selected-run state from the selected sidebar session and owns run detail, topbar, and message query enablement.
 - `useWorkspacePromptExecution` owns local-shell promotion, `/messages/stream` submission, duplicate in-flight promotion guards, frontend aborts, and persisted soft-cancel dispatch.
 - `useWorkspaceInspectorData` owns Inspector tab state, Inspector-only run-scoped queries, normalized section data, retry handlers, and tab warning dots.
-- `useWorkspaceTraceConsoleData` owns bottom TraceConsole tab/collapse state, console-only lazy queries, and the console display model.
+- `useWorkspaceTraceConsoleData` owns bottom TraceConsole tab/collapse state, TraceConsole query enablement, console-only lazy queries, and the console display model.
 - `useWorkspacePanelLayout` owns persisted desktop panel widths, resize handles, and responsive drawer state.
 - `useWorkspacePromptComposer` owns editable prompt text, pending file chips, selected evidence scope/agent, and success/failure reset semantics.
 
@@ -103,7 +103,7 @@ Pure Agent Workspace session and run-status helpers live under `src/features/age
 
 Session state orchestration is centralized in `src/features/agent-workspace/hooks/useWorkspaceSessions.ts`. The hook owns selected session state, local shell sessions, shared-session loading/pagination, local-only fallback after shared identity gates, optimistic session rename/delete rollback, and sidebar-ready session grouping. Keep endpoint usage in the existing workspace API hooks; the page should consume this hook instead of reimplementing shared-session persistence logic.
 
-Run selection and run-scoped query orchestration are centralized in `src/features/agent-workspace/hooks/useWorkspaceRunSelection.ts`. The hook derives the effective selected run from the selected sidebar session, classifies none/default/local-shell/persisted-run states, and owns the existing run detail, topbar, message, and console event query enablement rules. Keep prompt execution and mutation/cache invalidation behavior outside this hook so local-shell promotion and `/messages/stream` execution remain page/prompt-execution responsibilities.
+Run selection and run-scoped query orchestration are centralized in `src/features/agent-workspace/hooks/useWorkspaceRunSelection.ts`. The hook derives the effective selected run from the selected sidebar session, classifies none/default/local-shell/persisted-run states, and owns the existing run detail, topbar, and message query enablement rules. TraceConsole event/trace query enablement belongs to `src/features/agent-workspace/hooks/useWorkspaceTraceConsoleData.ts`. Keep prompt execution and mutation/cache invalidation behavior outside these hooks so local-shell promotion and `/messages/stream` execution remain page/prompt-execution responsibilities.
 
 Panel layout orchestration is centralized in `src/features/agent-workspace/hooks/useWorkspacePanelLayout.ts`. The hook owns the persisted sidebar and inspector widths, desktop resize-handle pointer state, and responsive drawer open/close state while preserving the existing localStorage keys, breakpoint classes, and drawer width caps used by `AgentWorkspacePage`.
 
@@ -335,7 +335,7 @@ This README was updated during the final regression pass only; no new Agent Work
 
 ## Inspector data orchestration
 
-Right-side `RunInspectorPanel` data orchestration is owned by `src/features/agent-workspace/hooks/useWorkspaceInspectorData.ts`. The hook keeps the inspector active tab, run-scoped query enablement, normalized section data, retry handlers, action state, and tab-dot derivation together while preserving lazy fetches by active tab. Bottom `TraceConsoleBar` state remains separate in `AgentWorkspacePage` so console tab/collapse behavior does not change inspector query behavior.
+Right-side `RunInspectorPanel` data orchestration is owned by `src/features/agent-workspace/hooks/useWorkspaceInspectorData.ts`. The hook keeps the inspector active tab, inspector run-scoped query enablement, normalized section data, retry handlers, action state, and tab-dot derivation together while preserving lazy fetches by active tab. Bottom `TraceConsoleBar` state and TraceConsole query enablement remain separate in `src/features/agent-workspace/hooks/useWorkspaceTraceConsoleData.ts` so console tab/collapse behavior does not change inspector query behavior.
 
 ## Context reference cleanup — 2026-06-16
 

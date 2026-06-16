@@ -91,6 +91,17 @@ describe("Agent workspace production static mock dependencies", () => {
 });
 
 describe("Agent workspace route/import regressions", () => {
+  it("keeps feature-owned agent workspace modules independent from page internals", () => {
+    const featureRoot = join(PAGE_ROOT, "../../features/agent-workspace");
+    const offenders = listProductionModulePaths(featureRoot)
+      .filter((path) =>
+        readProductionModule(path).includes("@/pages/AgentWorkspacePage"),
+      )
+      .map((path) => relative(featureRoot, path));
+
+    expect(offenders).toEqual([]);
+  });
+
   it("keeps route-level imports for Agent Workspace, RBAC groups, Flow Builder, and Playground", () => {
     const routesSource = readFileSync(
       join(PAGE_ROOT, "../../routes.tsx"),
