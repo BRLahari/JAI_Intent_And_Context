@@ -13,16 +13,12 @@ import { v4 as uuid } from "uuid";
 import AlertDisplayArea from "@/alerts/displayArea";
 import { useGetConfig } from "@/controllers/API/queries/config/use-get-config";
 import {
-  useGetWorkspaceRunDetail,
-  useGetWorkspaceRunEvents,
   useGetWorkspaceRunEvidence,
   useGetWorkspaceRunExport,
   useGetWorkspaceRunGuardrails,
   useGetWorkspaceRunMemory,
   useGetWorkspaceRunMemoryExport,
-  useGetWorkspaceRunMessages,
   useGetWorkspaceRunOps,
-  useGetWorkspaceRunTopBar,
   useGetWorkspaceRunTrace,
   useGetWorkspaceRunTraceSummary,
   usePatchWorkspaceRun,
@@ -57,6 +53,7 @@ import type {
 } from "@/features/agent-workspace/contracts/workspaceUiTypes";
 import { useAgentWorkspaceInitialization } from "@/features/agent-workspace/hooks/useAgentWorkspaceInitialization";
 import { useWorkspaceSessions } from "@/features/agent-workspace/hooks/useWorkspaceSessions";
+import { useWorkspaceRunSelection } from "@/features/agent-workspace/hooks/useWorkspaceRunSelection";
 import { isWorkspaceRunCancellable } from "@/features/agent-workspace/utils/workspaceRunStatus";
 import {
   applyWorkspaceSessionSearchAndFilter,
@@ -1319,9 +1316,6 @@ export default function AgentWorkspacePage() {
   });
   const isSelectedRunScopedQueryEnabled =
     Boolean(selectedRunId) && !isLocalShellWorkspaceSession(selectedSession);
-  const selectedRunScopedQueryId = isSelectedRunScopedQueryEnabled
-    ? selectedRunId
-    : undefined;
   const inspectorSessionState: InspectorSessionState = !selectedSession
     ? "none"
     : isSelectedRunScopedQueryEnabled
@@ -1342,34 +1336,6 @@ export default function AgentWorkspacePage() {
     summary?: Partial<WorkspaceTraceSummaryResponse> | null;
     detail?: Partial<WorkspaceTraceResponse> | null;
   }>({});
-  const {
-    data: workspaceRunDetail,
-    isLoading: isWorkspaceRunDetailLoading,
-    error: workspaceRunDetailError,
-    refetch: refetchWorkspaceRunDetail,
-  } = useGetWorkspaceRunDetail(
-    { runId: selectedRunScopedQueryId },
-    { enabled: isPersistedRunSelected, retry: false },
-  );
-  const {
-    data: workspaceRunTopBarSummary,
-    isLoading: isWorkspaceRunTopBarLoading,
-    isFetching: isWorkspaceRunTopBarFetching,
-    refetch: refetchWorkspaceRunTopBar,
-  } = useGetWorkspaceRunTopBar(
-    { runId: selectedRunScopedQueryId },
-    { enabled: isPersistedRunSelected, retry: false },
-  );
-  const {
-    data: workspaceRunMessages,
-    isLoading: isWorkspaceRunMessagesLoading,
-    isFetching: isWorkspaceRunMessagesFetching,
-    error: workspaceRunMessagesError,
-    refetch: refetchWorkspaceRunMessages,
-  } = useGetWorkspaceRunMessages(
-    { runId: selectedRunScopedQueryId, limit: 50, order_by: "timestamp" },
-    { enabled: isPersistedRunSelected, retry: false },
-  );
   const mainTraceEnabled = isPersistedRunSelected && activeTab === "trace";
   const mainGuardrailsEnabled =
     isPersistedRunSelected && activeTab === "guardrails";
@@ -1387,6 +1353,40 @@ export default function AgentWorkspacePage() {
     traceConsoleTab === "guardrails";
   const consoleOpsEnabled =
     isPersistedRunSelected && !traceCollapsed && traceConsoleTab === "retries";
+  const {
+    selectedRunScopedQueryId,
+    runDetailQuery: {
+      data: workspaceRunDetail,
+      isLoading: isWorkspaceRunDetailLoading,
+      error: workspaceRunDetailError,
+      refetch: refetchWorkspaceRunDetail,
+    },
+    runTopBarQuery: {
+      data: workspaceRunTopBarSummary,
+      isLoading: isWorkspaceRunTopBarLoading,
+      isFetching: isWorkspaceRunTopBarFetching,
+      refetch: refetchWorkspaceRunTopBar,
+    },
+    runMessagesQuery: {
+      data: workspaceRunMessages,
+      isLoading: isWorkspaceRunMessagesLoading,
+      isFetching: isWorkspaceRunMessagesFetching,
+      error: workspaceRunMessagesError,
+      refetch: refetchWorkspaceRunMessages,
+    },
+    runEventsQuery: {
+      data: consoleWorkspaceRunEvents,
+      isLoading: isConsoleWorkspaceRunEventsLoading,
+      isFetching: isConsoleWorkspaceRunEventsFetching,
+      error: consoleWorkspaceRunEventsError,
+      refetch: refetchConsoleWorkspaceRunEvents,
+    },
+  } = useWorkspaceRunSelection({
+    selectedSession,
+    fallbackSelectedRunId: selectedRunId,
+    workspaceRunsById,
+    consoleRawEventsEnabled,
+  });
   const {
     data: workspaceRunGuardrails,
     isLoading: isWorkspaceRunGuardrailsLoading,
@@ -1478,16 +1478,6 @@ export default function AgentWorkspacePage() {
       };
     }
   }, [selectedRunId, workspaceRunTrace, workspaceRunTraceSummary]);
-  const {
-    data: consoleWorkspaceRunEvents,
-    isLoading: isConsoleWorkspaceRunEventsLoading,
-    isFetching: isConsoleWorkspaceRunEventsFetching,
-    error: consoleWorkspaceRunEventsError,
-    refetch: refetchConsoleWorkspaceRunEvents,
-  } = useGetWorkspaceRunEvents(
-    { runId: selectedRunScopedQueryId, limit: 100 },
-    { enabled: consoleRawEventsEnabled, retry: false },
-  );
   const lastConsoleWorkspaceRunTraceRef = useRef<{
     runId?: string;
     trace?: typeof consoleWorkspaceRunTrace;
