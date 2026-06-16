@@ -8,6 +8,7 @@ Workspace reads and writes do not disclose foreign resources:
 
 - Owner/private workspace routes use the real owned `flow_id` in the URL and require that flow to belong to the current active user. Existing owner/private behavior is unchanged.
 - Shared/public workspace routes use the public source flow identifier as `source_flow_id` in the URL. The server verifies that source flow is public, then derives the current user's virtual workspace persistence flow id from `current_user.id + source_flow_id`.
+- Shared/public conversation sessions use that derived virtual flow id as the stable default session id. The default row still displays `Default Session` until the user renames it; renames update only display metadata and do not rewrite `MessageTable.session_id` or `WorkspaceRun.session_id`.
 - The client must never send, store, replay, or authorize with the virtual workspace flow id. It may receive sanitized provenance metadata for display, but the authoritative storage id is always derived server-side.
 - Shared sessions, shared runs, and shared message rows are isolated by the pair `current_user.id + source_flow_id`; two authenticated users opening the same public flow receive different virtual workspace namespaces.
 - Anonymous and AUTO_LOGIN fallback users are explicitly gated for shared persistence. They may keep local-only/ephemeral UI state, but they must not list, create, rename, or delete server-side shared workspace sessions or runs until a real authenticated identity is present.
@@ -52,7 +53,7 @@ Notification display counts in run detail and TopBar summaries are `notification
 | `GET` | `/api/v1/workspace` | Schema-hidden authenticated router registration check. |
 | `GET` | `/api/v1/workspace/flows/{flow_id}/runs` | List runs for an owned flow using the real owned `flow_id`. |
 | `GET` | `/api/v1/workspace/flows/{flow_id}/sessions` | List sessions for an owned flow by adapting existing run and message records. |
-| `GET` | `/api/v1/workspace/shared/flows/{source_flow_id}/sessions` | List sessions for a public shared source flow in the caller's server-derived virtual namespace. |
+| `GET` | `/api/v1/workspace/shared/flows/{source_flow_id}/sessions` | List sessions for a public shared source flow in the caller's server-derived virtual namespace. The returned items follow the conversation session shape: `id`, `title`, `hasMessages`, `runId`, `status`, `agentName`, `updatedAt`, `timeLabel`, and `isDefault`; the default shared `id` is the server-derived virtual flow id. |
 | `PATCH` | `/api/v1/workspace/flows/{flow_id}/sessions/{session_id}` | Rename a session display title for an owned flow without changing the stable session id. |
 | `PATCH` | `/api/v1/workspace/shared/flows/{source_flow_id}/sessions/{session_id}` | Rename a session display title for a public shared source flow in the caller's virtual namespace. |
 | `DELETE` | `/api/v1/workspace/flows/{flow_id}/sessions/{session_id}` | Delete message-only session state or archive run-backed session state for an owned flow. |
@@ -69,7 +70,7 @@ Notification display counts in run detail and TopBar summaries are `notification
 | `GET` | `/api/v1/workspace/runs/{run_id}/memory/export` | Export the sanitized memory ledger for an accessible run. |
 | `POST` | `/api/v1/workspace/runs/{run_id}/memory/{memory_entry_id}/rollback` | Append a memory rollback ledger entry for an accessible run. |
 | `GET` | `/api/v1/workspace/runs/{run_id}/ops` | Return persisted and frontend-mapped ops metrics for an accessible run. |
-| `GET` | `/api/v1/workspace/runs/{run_id}/messages` | List messages from an accessible run's reused `MessageTable` session. |
+| `GET` | `/api/v1/workspace/runs/{run_id}/messages` | List messages from an accessible run's reused `MessageTable` session, including sanitized `properties` for conversation-first rendering. |
 | `POST` | `/api/v1/workspace/runs/{run_id}/messages` | Persist a user message in an accessible run's reused `MessageTable` session. |
 | `POST` | `/api/v1/workspace/runs/{run_id}/messages/stream` | Persist a user message, execute the workspace run through the playground pipeline, and stream conversation SSE envelopes. |
 | `GET` | `/api/v1/workspace/runs/{run_id}/approvals` | List approval requests for an accessible run. |

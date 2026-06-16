@@ -751,11 +751,16 @@ class WorkspaceRunService:
     def _build_session_list_item(run: WorkspaceRun) -> WorkspaceSessionListItem:
         """Build a session row from a stable session ID and mutable run display title."""
         updated_at = run.updated_at or run.created_at
+        metadata_title = WorkspaceRunService._metadata_optional_text(run.metadata_json, "display_title", "displayTitle")
+        is_shared_default = bool(
+            run.session_id and run.session_id == str(run.flow_id) and (run.metadata_json or {}).get("source_flow_id")
+        )
+        title = (
+            metadata_title or (_DEFAULT_WORKSPACE_SESSION_TITLE if is_shared_default else run.title) or "Untitled run"
+        )
         return WorkspaceSessionListItem(
             id=run.session_id or WorkspaceRunService._make_session_id(run.id),
-            title=WorkspaceRunService._metadata_optional_text(run.metadata_json, "display_title", "displayTitle")
-            or run.title
-            or "Untitled run",
+            title=title,
             agent_name=WorkspaceRunService._metadata_text(run.metadata_json, "agent_name", "agentName"),
             status=run.status,
             time_label=WorkspaceRunService._format_time_label(updated_at, run.started_at),
@@ -764,10 +769,10 @@ class WorkspaceRunService:
         )
 
     @staticmethod
-    def _build_default_session_list_item() -> WorkspaceSessionListItem:
+    def _build_default_session_list_item(session_id: str = _DEFAULT_WORKSPACE_SESSION_ID) -> WorkspaceSessionListItem:
         """Return the stable frontend default session row without requiring a database record."""
         return WorkspaceSessionListItem(
-            id=_DEFAULT_WORKSPACE_SESSION_ID,
+            id=session_id,
             title=_DEFAULT_WORKSPACE_SESSION_TITLE,
             has_messages=False,
             run_id=None,
@@ -1091,6 +1096,7 @@ class WorkspaceRunService:
         status: str | None = None,
         limit: int = 20,
         cursor: str | None = None,
+        default_session_id: str = _DEFAULT_WORKSPACE_SESSION_ID,
     ) -> WorkspaceSessionListResponse:
         """Return cursor-paginated workspace sessions scoped to the supplied storage flow ID.
 
@@ -1098,7 +1104,7 @@ class WorkspaceRunService:
         ``(updated_at or datetime.min, session_id)`` instead of a database row id
         because default and message-only sessions may not have WorkspaceRun rows.
         """
-        default_item = WorkspaceRunService._build_default_session_list_item()
+        default_item = WorkspaceRunService._build_default_session_list_item(default_session_id)
         statuses = WorkspaceRunService._parse_status_filter(status)
         include_default = not cursor and WorkspaceRunService._session_item_matches_query(default_item, q)
 
@@ -1171,6 +1177,10 @@ class WorkspaceRunService:
                 updated_at=latest_message_at,
                 time_label=WorkspaceRunService._format_time_label(latest_message_at),
             )
+
+        if default_session_id in items_by_session:
+            items_by_session[default_session_id].is_default = True
+            include_default = False
 
         session_items = [
             item
@@ -1252,6 +1262,7 @@ class WorkspaceRunService:
             status=status,
             limit=limit,
             cursor=cursor,
+            default_session_id=str(virtual_flow_id),
         )
 
     @staticmethod
@@ -1533,8 +1544,11 @@ class WorkspaceRunService:
         virtual_flow_id = await WorkspaceRunService._shared_workspace_flow_id_for_source(
             session, current_user, source_flow_id
         )
+        shared_payload = payload
+        if payload.session_id is None or WorkspaceRunService._is_default_session_id(payload.session_id):
+            shared_payload = payload.model_copy(update={"session_id": str(virtual_flow_id)})
         return await WorkspaceRunService._create_run_for_flow(
-            session, current_user, virtual_flow_id, payload, source_flow_id=source_flow_id
+            session, current_user, virtual_flow_id, shared_payload, source_flow_id=source_flow_id
         )
 
     @staticmethod
@@ -2564,6 +2578,7 @@ class WorkspaceRunService:
             category=message.category,
             timestamp=message.timestamp,
             content_blocks=WorkspaceRunService._sanitize_public_metadata(message.content_blocks or []),
+            properties=WorkspaceRunService._sanitize_public_metadata(message.properties or {}),
             session_metadata=WorkspaceRunService._sanitize_public_metadata(message.session_metadata),
         )
 
