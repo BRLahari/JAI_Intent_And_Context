@@ -91,3 +91,27 @@ Implemented contracts:
 - AUTO_LOGIN callers without an explicit bearer token, auth cookie, or API key remain blocked from shared persistence. Anonymous/client-id-only continuity stays local and must not create shared rows.
 
 No migration is required for this step because display titles are stored in existing `WorkspaceRun.metadata_json.display_title` and `MessageTable.session_metadata.display_title` compatibility fields.
+
+## Step 2 status: shared ConversationTimeline renderer
+
+The shared conversation feature now includes page-agnostic timeline presentation components under `src/frontend/src/features/conversation/components`:
+
+- `ConversationTimeline.tsx` renders normalized `ConversationMessage[]`, owns loading/error/empty states, preserves the `conversation-centered-column` and `workspace-message` test IDs, and accepts minimal `theme`/className props for Agent Workspace-compatible styling without importing page internals.
+- `ConversationMessage.tsx` renders each message article with avatar initials derived from `resolveConversationDisplayName`, sanitized markdown text, compatible `ContentBlockDisplay` blocks, streaming placeholders, and file chips.
+- `ConversationMessageHeader.tsx` resolves user/assistant display names, shows category/error/streaming badges, timestamp text, and shared `MessageMetadata` for `properties.usage` plus `properties.build_duration`/`duration`.
+- `ConversationFileList.tsx` renders file chips using `file.name`, which is already normalized from the original display filename or `basename(file.filePath)`. `attachmentId` remains audit/display metadata and is never displayed as a fallback filename.
+- `ConversationEmptyState.tsx` provides reusable empty/loading/error states with the existing workspace loading/error test IDs.
+
+The renderer intentionally is not wired into `RunMainPanel` yet. Page-local `ConversationThread` remains a transitional consumer until the Agent Workspace adapter step can preserve planning/tool-choice fallback behavior.
+
+### Step 2 reference classification
+
+- `ConversationThread`: transitional. The old page-local component is still the active Agent Workspace renderer while `ConversationTimeline` gains isolated coverage.
+- `RunMainPanel`: needed/transitional. It continues to compose the current page-local conversation and composer; no imports were changed in this step.
+- `WorkspacePromptInput`: needed/transitional. It remains page-local because workspace uploads/evidence scopes are outside the shared conversation renderer boundary.
+- `useGetWorkspaceRunMessages`: needed. Existing workspace message queries remain the data source for persisted runs.
+- `useWorkspaceRunSelection`: needed. Run/session selection remains in the Agent Workspace feature hooks.
+- `default-session`: needed. Default session id/display semantics are unchanged.
+- `attachmentId`: needed. New renderer tests verify attachment ids are not displayed as filenames.
+- `WorkspaceRunAttachment`: needed. Attachment API contracts remain unchanged.
+- `@/pages/AgentWorkspacePage` under `src/frontend/src/features`: boundary check. The new conversation components do not import page internals.

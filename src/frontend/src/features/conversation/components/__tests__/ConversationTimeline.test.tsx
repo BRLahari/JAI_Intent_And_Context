@@ -1,0 +1,260 @@
+import { render, screen } from "@testing-library/react";
+import type { ConversationMessage } from "../../contracts/conversationTypes";
+import { ConversationTimeline } from "../ConversationTimeline";
+
+jest.mock("@/components/core/sanitizedMarkdown", () => ({
+  SanitizedMarkdown: ({ chatMessage }: { chatMessage: string }) => {
+    if (chatMessage.includes("| A | B |")) {
+      return (
+        <table>
+          <thead>
+            <tr>
+              <th>A</th>
+              <th>B</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>1</td>
+              <td>2</td>
+            </tr>
+          </tbody>
+        </table>
+      );
+    }
+
+    if (chatMessage.startsWith("```")) {
+      return (
+        <pre>
+          <code>{chatMessage.replace(/```\w*\n?|```/g, "")}</code>
+        </pre>
+      );
+    }
+
+    return <div>{chatMessage}</div>;
+  },
+}));
+
+jest.mock("@/components/core/chatComponents/ContentBlockDisplay", () => ({
+  ContentBlockDisplay: ({
+    contentBlocks,
+  }: {
+    contentBlocks: Array<{ contents?: Array<{ name?: string }> }>;
+  }) => (
+    <div data-testid="content-block-display">
+      {contentBlocks
+        .flatMap((block) => block.contents ?? [])
+        .map((content) => (
+          <span key={content.name}>{content.name}</span>
+        ))}
+    </div>
+  ),
+}));
+jest.mock("@/components/common/genericIconComponent", () => ({
+  ForwardedIconComponent: ({ name }: { name: string }) => (
+    <span data-testid={`icon-${name}`} />
+  ),
+}));
+
+jest.mock("@/components/common/shadTooltipComponent", () => ({
+  __esModule: true,
+  default: ({
+    children,
+    content,
+  }: {
+    children: React.ReactNode;
+    content: React.ReactNode;
+  }) => (
+    <span>
+      <span data-testid="tooltip-content">{content}</span>
+      {children}
+    </span>
+  ),
+}));
+
+jest.mock(
+  "@/components/core/playgroundComponent/chat-view/chat-messages/utils/format",
+  () => ({
+    formatSeconds: (ms: number) => `${(ms / 1000).toFixed(1)}s`,
+    formatTime: (ms: number) => `${(ms / 1000).toFixed(1)}s`,
+    formatToolTitle: (title: string) => title,
+  }),
+);
+
+jest.mock("@/utils/format-token-count", () => ({
+  formatTokenCount: (count: number | null | undefined) =>
+    count?.toString() ?? null,
+}));
+
+const createMessage = (
+  overrides: Partial<ConversationMessage> = {},
+): ConversationMessage => ({
+  id: "message-1",
+  sessionId: "session-1",
+  role: "assistant",
+  senderName: "Assistant",
+  text: "Hello",
+  files: [],
+  contentBlocks: [],
+  timestamp: "2026-06-16T12:00:00Z",
+  ...overrides,
+});
+
+describe("ConversationTimeline", () => {
+  it("renders markdown tables as tables", () => {
+    render(
+      <ConversationTimeline
+        messages={[createMessage({ text: "| A | B |\n| - | - |\n| 1 | 2 |" })]}
+      />,
+    );
+
+    expect(screen.getByRole("table")).toBeInTheDocument();
+    expect(screen.getAllByText("A").length).toBeGreaterThan(0);
+  });
+
+  it("renders fenced code through the markdown renderer", () => {
+    render(
+      <ConversationTimeline
+        messages={[createMessage({ text: "```ts\nconst answer = 42;\n```" })]}
+      />,
+    );
+
+    expect(screen.getByText(/const answer = 42/)).toBeInTheDocument();
+  });
+
+  it("renders original filenames and never uses attachmentId as the filename", () => {
+    render(
+      <ConversationTimeline
+        messages={[
+          createMessage({
+            files: [
+              {
+                attachmentId: "attachment-secret-id",
+                filePath: "/tmp/generated.csv",
+                name: "Quarterly report.csv",
+              },
+            ],
+          }),
+        ]}
+      />,
+    );
+
+    expect(screen.getByText("Quarterly report.csv")).toBeInTheDocument();
+    expect(screen.queryByText("attachment-secret-id")).not.toBeInTheDocument();
+  });
+
+  it("renders user sender names", () => {
+    render(
+      <ConversationTimeline
+        messages={[
+          createMessage({ role: "user", senderName: "Taylor", text: "Hi" }),
+        ]}
+      />,
+    );
+
+    expect(screen.getByText("Taylor")).toBeInTheDocument();
+  });
+
+  it('falls back generic assistant "Machine" sender to the run agent name', () => {
+    render(
+      <ConversationTimeline
+        messages={[createMessage({ senderName: "Machine" })]}
+        runAgentName="Research Agent"
+      />,
+    );
+
+    expect(screen.getByText("Research Agent")).toBeInTheDocument();
+    expect(screen.queryByText("Machine")).not.toBeInTheDocument();
+  });
+
+  it("renders metadata duration and usage when available", () => {
+    render(
+      <ConversationTimeline
+        messages={[
+          createMessage({
+            properties: {
+              build_duration: 2500,
+              usage: { total_tokens: 37, input_tokens: 20, output_tokens: 17 },
+            },
+          }),
+        ]}
+      />,
+    );
+
+    expect(screen.getByTestId("chat-message-token-usage")).toHaveTextContent(
+      "37",
+    );
+    expect(screen.getAllByText("2.5s").length).toBeGreaterThan(0);
+  });
+
+  it("filters tool debug and trace payloads from the main timeline", () => {
+    render(
+      <ConversationTimeline
+        messages={[
+          createMessage({ id: "tool", category: "tool", text: "Tool payload" }),
+          createMessage({
+            id: "debug",
+            senderName: "debug",
+            text: "Debug payload",
+          }),
+          createMessage({ id: "trace", role: "tool", text: "Trace payload" }),
+          createMessage({
+            id: "safe",
+            role: "user",
+            senderName: "User",
+            text: "Visible",
+          }),
+        ]}
+      />,
+    );
+
+    expect(screen.getByText("Visible")).toBeInTheDocument();
+    expect(screen.queryByText("Tool payload")).not.toBeInTheDocument();
+    expect(screen.queryByText("Debug payload")).not.toBeInTheDocument();
+    expect(screen.queryByText("Trace payload")).not.toBeInTheDocument();
+  });
+
+  it("renders a streaming assistant placeholder", () => {
+    render(
+      <ConversationTimeline
+        messages={[createMessage({ streaming: true, text: "   " })]}
+      />,
+    );
+
+    expect(
+      screen.getByTestId("workspace-message-streaming"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByTestId("workspace-message-streaming-waiting"),
+    ).toHaveTextContent("Waiting for response…");
+  });
+
+  it("renders compatible content blocks with ContentBlockDisplay", () => {
+    render(
+      <ConversationTimeline
+        messages={[
+          createMessage({
+            text: "Content block host",
+            contentBlocks: [
+              {
+                title: "Tools",
+                allow_markdown: true,
+                component: "agent",
+                contents: [
+                  {
+                    type: "tool_use",
+                    name: "search_tool",
+                    tool_input: { query: "Langflow" },
+                    duration: 1000,
+                  },
+                ],
+              },
+            ],
+          }),
+        ]}
+      />,
+    );
+
+    expect(screen.getByText("search_tool")).toBeInTheDocument();
+  });
+});
