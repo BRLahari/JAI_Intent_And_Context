@@ -12,6 +12,7 @@ import {
 } from "react";
 import { useGetWorkspaceEvidenceScopes } from "@/controllers/API/queries/workspace/use-get-evidence-scopes";
 import { usePostWorkspaceRunAttachment } from "@/controllers/API/queries/workspace/use-post-run-attachment";
+import type { WorkspacePromptSubmitPayload } from "@/features/agent-workspace/contracts/workspaceUiTypes";
 import { isUuidEvidenceScopeId } from "@/utils/evidenceScope";
 import type { WorkspaceTheme } from "../theme";
 import type { AgentWorkspaceRun } from "../types";
@@ -24,13 +25,6 @@ export type WorkspacePromptFileChip = {
   status: "pending" | "uploading" | "uploaded" | "failed";
   file?: File;
   error?: string;
-};
-
-export type WorkspacePromptSubmitPayload = {
-  text: string;
-  files: string[];
-  evidenceScopeId?: string;
-  agentName: string;
 };
 
 export type WorkspacePromptComposerState = {
@@ -397,6 +391,7 @@ export function WorkspacePromptInput({
     const safeFilename = (filename ?? "")
       .split(/[\\/]/)
       .pop()
+      // biome-ignore lint/suspicious/noControlCharactersInRegex: file names may include ASCII control characters from drag/drop metadata.
       ?.replace(/[\u0000-\u001f\u007f]/g, "")
       .trim();
 
@@ -506,7 +501,7 @@ export function WorkspacePromptInput({
   };
 
   const handleFileInputChange = (event: ChangeEvent<HTMLInputElement>) => {
-    const selectedFiles = Array.from(event.target.files ?? []);
+    const selectedFiles = Array.from<File>(event.target.files ?? []);
     const currentRunId = resolvedRunId;
 
     if (selectedFiles.length === 0 || !currentRunId) {
