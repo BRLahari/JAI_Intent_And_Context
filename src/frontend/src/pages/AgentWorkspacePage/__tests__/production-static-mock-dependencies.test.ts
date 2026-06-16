@@ -1,6 +1,5 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
-import * as mainPanels from "../components/main-panels";
 import { RunInspectorPanel } from "../components/RunInspectorPanel";
 import { RunMainPanel } from "../components/RunMainPanel";
 
@@ -73,11 +72,6 @@ describe("Agent workspace production static mock dependencies", () => {
   it("imports the production inspector and main panel modules without fixture constants", () => {
     expect(RunInspectorPanel).toBeDefined();
     expect(RunMainPanel).toBeDefined();
-    expect(mainPanels.MainEvidencePanel).toBeDefined();
-    expect(mainPanels.MainGuardrailsPanel).toBeDefined();
-    expect(mainPanels.MainMemoryPanel).toBeDefined();
-    expect(mainPanels.MainOpsPanel).toBeDefined();
-    expect(mainPanels.MainTracePanel).toBeDefined();
 
     const productionSource =
       PRODUCTION_MODULES.map(readProductionModule).join("\n");

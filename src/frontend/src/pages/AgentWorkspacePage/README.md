@@ -264,3 +264,12 @@ This README was updated during the final regression pass only; no new Agent Work
 ## Inspector data orchestration
 
 Right-side `RunInspectorPanel` data orchestration is owned by `src/features/agent-workspace/hooks/useWorkspaceInspectorData.ts`. The hook keeps the inspector active tab, run-scoped query enablement, normalized section data, retry handlers, action state, and tab-dot derivation together while preserving lazy fetches by active tab. Bottom `TraceConsoleBar` state remains separate in `AgentWorkspacePage` so console tab/collapse behavior does not change inspector query behavior.
+
+## Context reference cleanup — 2026-06-16
+
+After the Agent Workspace hook/container extractions, reference cleanup is intentionally compiler- and ripgrep-driven:
+
+- Keep `AgentWorkspacePage/index.tsx` as the stable route module that delegates to `AgentWorkspacePageContainer`.
+- Keep shared workspace APIs, local-shell session mappers, inspector data hooks, and trace-console hooks because they are still referenced across the route, component tests, API hook tests, and Playwright shared-session coverage.
+- Remove only UI modules with no production consumers after whole-frontend reference checks. The obsolete main diagnostic panel experiment, standalone `WorkspaceTabs`, older `UncertaintyCard`, and unused legacy `ApprovalCard` were removed; current behavior keeps conversation surfaces in `RunMainPanel`, diagnostic surfaces in `TraceConsoleBar`, approval actions in the current inspector sections, and uncertainty details in `UncertaintySection` through `RunInspectorPanel`.
+- Do not remove backend workspace API hooks from frontend cleanup unless ripgrep and compiler evidence prove they are unused outside Agent Workspace, shared API hook tests, Flow Builder, Playground, RBAC, and Microsoft connector paths.
