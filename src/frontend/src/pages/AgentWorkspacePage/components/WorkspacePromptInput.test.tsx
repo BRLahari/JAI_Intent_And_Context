@@ -523,7 +523,7 @@ describe("WorkspacePromptInput", () => {
     expect(fileInput).toBeDisabled();
     expect(attachButton).toHaveAttribute(
       "title",
-      "Attachments are enabled after this session has a persisted workspace run.",
+      "Attachments are enabled when this workspace has a persisted run or shared source flow.",
     );
 
     rerender(

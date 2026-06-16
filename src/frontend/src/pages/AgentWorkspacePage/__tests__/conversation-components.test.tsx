@@ -797,6 +797,8 @@ describe("WorkspacePromptInput", () => {
         mimeType: payload.file.type,
         sizeBytes: payload.file.size,
         createdAt: "2026-01-03T12:00:00Z",
+        uri: `flow/${payload.file.name}`,
+        filePath: `flow/${payload.file.name}`,
       });
       options?.onSettled?.();
     });
@@ -1010,6 +1012,8 @@ describe("WorkspacePromptInput", () => {
         mimeType: payload.file.type,
         sizeBytes: payload.file.size,
         createdAt: "2026-01-03T12:00:00Z",
+        uri: `flow/${payload.file.name}`,
+        filePath: `flow/${payload.file.name}`,
       });
       settleUpload = () => options?.onSettled?.();
     });
@@ -1392,7 +1396,7 @@ describe("WorkspacePromptInput", () => {
     await waitFor(() => {
       expect(onSubmitPrompt).toHaveBeenCalledWith({
         text: "Check Q3 deltas",
-        files: ["uploaded-q3.csv"],
+        files: ["flow/q3.csv"],
         evidenceScopeId: WORKSPACE_UUID_SCOPE_ID,
         agentName: "ops_agent",
       });
@@ -1430,7 +1434,7 @@ describe("WorkspacePromptInput", () => {
     expect(onSubmitPrompt).toHaveBeenCalledWith(
       expect.objectContaining({
         text: "Check Q3 deltas",
-        files: ["uploaded-q3.csv"],
+        files: ["flow/q3.csv"],
       }),
     );
   });
@@ -1503,11 +1507,11 @@ describe("WorkspacePromptInput", () => {
     expect(fileInput).toBeDisabled();
     expect(attachButton).toHaveAttribute(
       "title",
-      "Attachments are enabled after this session has a persisted workspace run.",
+      "Attachments are enabled when this workspace has a persisted run or shared source flow.",
     );
     expect(
       screen.getByText(
-        "Attachments are enabled after this session has a persisted workspace run.",
+        "Attachments are enabled when this workspace has a persisted run or shared source flow.",
       ),
     ).toBeInTheDocument();
 
@@ -1558,7 +1562,8 @@ describe("WorkspacePromptInput", () => {
         mimeType: "text/plain",
         sizeBytes: 4,
         createdAt: "2026-01-03T12:00:00Z",
-        uri: "/var/langflow/uploads/safe-report.txt",
+        uri: "flow/safe-report.txt",
+        filePath: "flow/safe-report.txt",
       });
       options?.onSettled?.();
     });
@@ -1614,6 +1619,8 @@ describe("WorkspacePromptInput", () => {
           mimeType: "text/plain",
           sizeBytes: 5,
           createdAt: "2026-01-03T12:00:00Z",
+          uri: "flow/retry.txt",
+          filePath: "flow/retry.txt",
         });
         options?.onSettled?.();
       },

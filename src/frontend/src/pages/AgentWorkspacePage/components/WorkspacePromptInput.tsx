@@ -19,6 +19,8 @@ import type { AgentWorkspaceRun } from "../types";
 
 export type WorkspacePromptFileChip = {
   id: string;
+  attachmentId?: string;
+  filePath?: string;
   name: string;
   size?: number;
   type?: string;
@@ -195,6 +197,7 @@ export function WorkspacePromptInput({
   const trimmedPrompt = prompt.trim();
   const isPromptEmpty = trimmedPrompt.length === 0;
   const hasPersistedRunId = Boolean(run?.id);
+  const hasUploadTarget = Boolean(resolvedRunId || flowId);
   const canCreateInitialPersistedRun = allowInitialRunCreation && !run?.id;
   const isUploadInFlight =
     isAttachmentMutationPending || uploadInFlightCount > 0;
@@ -209,9 +212,9 @@ export function WorkspacePromptInput({
     isSubmitInFlight ||
     isUploadInFlight ||
     (!hasPersistedRunId && !canCreateInitialPersistedRun);
-  const isAttachDisabled = !resolvedRunId;
+  const isAttachDisabled = !hasUploadTarget;
   const attachUnavailableTitle =
-    "Attachments are enabled after this session has a persisted workspace run.";
+    "Attachments are enabled when this workspace has a persisted run or shared source flow.";
   const attachButtonTitle = isAttachDisabled
     ? attachUnavailableTitle
     : "Attach files to this workspace run";
@@ -349,7 +352,8 @@ export function WorkspacePromptInput({
         .filter(
           (file) => file.status === "uploaded" || file.status === "pending",
         )
-        .map((file) => file.id),
+        // Runtime /messages/stream expects storage paths, not workspace attachment audit IDs.
+        .map((file) => file.filePath ?? file.id),
       // Follow-up workspace messages preserve the selected composer context in
       // the backend message payload.
       ...(evidenceScopeId ? { evidenceScopeId } : {}),
@@ -412,7 +416,8 @@ export function WorkspacePromptInput({
   const uploadAttachmentFile = (
     file: File,
     chipId: string,
-    currentRunId: string,
+    currentRunId: string | undefined,
+    currentSourceFlowId: string | null | undefined,
   ) => {
     const evidenceScopeId = isSelectedEvidenceScopeSendable
       ? selectedEvidenceScopeId
@@ -443,7 +448,9 @@ export function WorkspacePromptInput({
 
     uploadWorkspaceRunAttachment(
       {
-        runId: currentRunId,
+        ...(currentRunId
+          ? { runId: currentRunId }
+          : { sourceFlowId: currentSourceFlowId ?? undefined }),
         file,
         purpose,
         ...(evidenceScopeId ? { evidenceScopeId } : {}),
@@ -454,9 +461,11 @@ export function WorkspacePromptInput({
             currentFiles.map((currentFile) =>
               currentFile.id === chipId
                 ? {
-                    id: attachment.id,
+                    id: attachment.filePath,
+                    attachmentId: attachment.id,
+                    filePath: attachment.filePath,
                     name: sanitizeAttachmentFilename(
-                      attachment.filename || file.name || attachment.id,
+                      attachment.filename || file.name,
                     ),
                     size: attachment.sizeBytes,
                     type: attachment.mimeType ?? file.type,
@@ -493,7 +502,7 @@ export function WorkspacePromptInput({
   };
 
   const handleAttachClick = () => {
-    if (!resolvedRunId) {
+    if (isAttachDisabled) {
       return;
     }
 
@@ -503,8 +512,9 @@ export function WorkspacePromptInput({
   const handleFileInputChange = (event: ChangeEvent<HTMLInputElement>) => {
     const selectedFiles = Array.from<File>(event.target.files ?? []);
     const currentRunId = resolvedRunId;
+    const currentSourceFlowId = flowId;
 
-    if (selectedFiles.length === 0 || !currentRunId) {
+    if (selectedFiles.length === 0 || (!currentRunId && !currentSourceFlowId)) {
       event.target.value = "";
       return;
     }
@@ -514,6 +524,7 @@ export function WorkspacePromptInput({
         file,
         `pending-${globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${file.name}`}`,
         currentRunId,
+        currentSourceFlowId,
       );
     }
 
@@ -527,11 +538,11 @@ export function WorkspacePromptInput({
   };
 
   const handleRetryPendingFile = (fileChip: WorkspacePromptFileChip) => {
-    if (!resolvedRunId || !fileChip.file) {
+    if ((!resolvedRunId && !flowId) || !fileChip.file) {
       return;
     }
 
-    uploadAttachmentFile(fileChip.file, fileChip.id, resolvedRunId);
+    uploadAttachmentFile(fileChip.file, fileChip.id, resolvedRunId, flowId);
   };
 
   const handleSelectEvidenceScopeClick = () => {

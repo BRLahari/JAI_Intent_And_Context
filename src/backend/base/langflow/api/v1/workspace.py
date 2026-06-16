@@ -569,6 +569,28 @@ async def list_workspace_evidence_scopes(
     return await WorkspaceRunService.list_evidence_scopes(session, current_user, flow_id, tenant_id)
 
 
+@router.post("/shared/flows/{source_flow_id}/attachments", response_model=WorkspaceRunAttachmentRead)  # noqa: FAST001
+async def attach_shared_workspace_attachment(
+    request: Request,
+    session: DbSession,
+    current_user: CurrentActiveUser,
+    source_flow_id: UUID,
+    upload_file: Annotated[UploadFile, File(alias="file")],
+    purpose: Annotated[str | None, Form(max_length=255)] = None,
+    evidence_scope_id: Annotated[UUID | None, Form()] = None,
+) -> WorkspaceRunAttachmentRead:
+    """Upload a file into the authenticated user's shared-workspace namespace before a run exists."""
+    _require_shared_workspace_identity(request)
+    return await WorkspaceRunService.attach_shared_flow_file(
+        session=session,
+        current_user=current_user,
+        source_flow_id=source_flow_id,
+        upload_file=upload_file,
+        purpose=purpose,
+        evidence_scope_id=evidence_scope_id,
+    )
+
+
 @router.post("/runs/{run_id}/attachments", response_model=WorkspaceRunAttachmentRead)  # noqa: FAST001
 async def attach_workspace_run_attachment(
     session: DbSession,
