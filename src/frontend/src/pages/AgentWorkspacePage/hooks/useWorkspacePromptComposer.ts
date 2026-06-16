@@ -1,4 +1,3 @@
-import type { WorkspacePromptSubmitPayload } from "@/features/agent-workspace/contracts/workspaceUiTypes";
 import {
   type Dispatch,
   type SetStateAction,
@@ -8,6 +7,7 @@ import {
   useRef,
   useState,
 } from "react";
+import type { WorkspacePromptSubmitPayload } from "@/features/agent-workspace/contracts/workspaceUiTypes";
 import { isUuidEvidenceScopeId } from "@/utils/evidenceScope";
 import type {
   WorkspacePromptComposer,
@@ -113,7 +113,7 @@ export const useWorkspacePromptComposer = ({
         const didSubmit = await onSubmitPrompt(
           {
             text: prompt,
-            files: pendingFiles.map((file) => file.id),
+            files: pendingFiles.map((file) => file.filePath ?? file.id),
             ...(evidenceScopeId ? { evidenceScopeId } : {}),
             agentName: selectedAgentName,
           },
