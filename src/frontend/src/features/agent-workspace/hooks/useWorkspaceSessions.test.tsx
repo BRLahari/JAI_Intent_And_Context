@@ -67,6 +67,7 @@ describe("useWorkspaceSessions", () => {
   beforeEach(() => {
     jest.clearAllMocks();
     refetchQueue.length = 0;
+    window.localStorage.clear();
     mockUseGetSharedWorkspaceSessions.mockImplementation(() => ({
       refetch:
         refetchQueue.shift() ??
@@ -116,6 +117,61 @@ describe("useWorkspaceSessions", () => {
     );
     expect(hook.result.current.nextCursor).toBe("cursor-2");
     expect(hook.result.current.sharedPersistenceMode).toBe("available");
+  });
+
+  it("switches the selected session and persists the selected run", async () => {
+    queueRefetch(
+      jest.fn().mockResolvedValue({
+        data: { items: [sharedSession("session-1")], nextCursor: null },
+      }),
+    );
+    const { hook, onSessionSelected } = renderSessionsHook();
+    await waitFor(() =>
+      expect(
+        hook.result.current.workspaceSessions.some((s) => s.id === "session-1"),
+      ).toBe(true),
+    );
+
+    act(() => hook.result.current.selectSession("session-1"));
+
+    expect(hook.result.current.selectedSessionId).toBe("session-1");
+    expect(hook.result.current.selectedRunId).toBe("run-session-1");
+    expect(onSessionSelected).toHaveBeenCalledTimes(1);
+    expect(
+      window.localStorage.getItem("agent-workspace:selected-session:flow-1"),
+    ).toBe("session-1");
+    expect(
+      window.localStorage.getItem("agent-workspace:selected-run:flow-1"),
+    ).toBe("run-session-1");
+  });
+
+  it("keeps an optimistic rename after a successful shared rename", async () => {
+    queueRefetch(
+      jest.fn().mockResolvedValue({
+        data: { items: [sharedSession("session-1")], nextCursor: null },
+      }),
+    );
+    mockRenameSharedWorkspaceSession.mockResolvedValue(undefined);
+    const { hook } = renderSessionsHook();
+    await waitFor(() =>
+      expect(
+        hook.result.current.workspaceSessions.some((s) => s.id === "session-1"),
+      ).toBe(true),
+    );
+
+    await act(async () => {
+      await hook.result.current.renameSession("session-1", "Renamed session");
+    });
+
+    expect(mockRenameSharedWorkspaceSession).toHaveBeenCalledWith({
+      sourceFlowId: "flow-1",
+      sessionId: "session-1",
+      title: "Renamed session",
+    });
+    expect(
+      hook.result.current.workspaceSessions.find((s) => s.id === "session-1")
+        ?.title,
+    ).toBe("Renamed session");
   });
 
   it("creates and selects a local shell for a new run", async () => {

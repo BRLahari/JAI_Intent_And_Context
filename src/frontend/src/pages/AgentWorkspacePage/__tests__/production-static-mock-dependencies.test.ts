@@ -89,3 +89,49 @@ describe("Agent workspace production static mock dependencies", () => {
     expect(offenders).toEqual([]);
   });
 });
+
+describe("Agent workspace route/import regressions", () => {
+  it("keeps route-level imports for Agent Workspace, RBAC groups, Flow Builder, and Playground", () => {
+    const routesSource = readFileSync(
+      join(PAGE_ROOT, "../../routes.tsx"),
+      "utf8",
+    );
+
+    expect(routesSource).toContain(
+      'const GroupPage = lazy(() => import("./pages/GroupPage"));',
+    );
+    expect(routesSource).toContain('import FlowPage from "./pages/FlowPage";');
+    expect(routesSource).toContain(
+      'const PlaygroundPage = lazy(() => import("./pages/Playground"));',
+    );
+    expect(routesSource).toContain(
+      'const AgentWorkspacePage = lazy(() => import("./pages/AgentWorkspacePage"));',
+    );
+    expect(routesSource).toContain('path="/workspace/:id/"');
+    expect(routesSource).toContain('path="/playground/:id/"');
+  });
+
+  it("keeps Microsoft Graph Connection exported from the parameter renderer", () => {
+    const microsoftGraphConnectionSource = readFileSync(
+      join(
+        PAGE_ROOT,
+        "../../components/core/parameterRenderComponent/components/microsoftGraphConnectionComponent/index.tsx",
+      ),
+      "utf8",
+    );
+    const parameterRendererSource = readFileSync(
+      join(
+        PAGE_ROOT,
+        "../../components/core/parameterRenderComponent/index.tsx",
+      ),
+      "utf8",
+    );
+
+    expect(microsoftGraphConnectionSource).toContain(
+      "export const MicrosoftGraphConnectionComponent",
+    );
+    expect(parameterRendererSource).toContain(
+      "./components/microsoftGraphConnectionComponent",
+    );
+  });
+});
