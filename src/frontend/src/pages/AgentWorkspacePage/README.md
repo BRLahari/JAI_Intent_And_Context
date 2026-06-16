@@ -153,6 +153,13 @@ associate the visitor with a real authenticated identity.
   expose, keep them in `TraceConsoleBar` / TraceConsole or Raw Events surfaces
   only; streaming reducers may use them for invalidation and status updates but
   must not promote them into the center conversation thread.
+- **Bottom trace console data is hook-owned and separate from Inspector data.**
+  `useWorkspaceTraceConsoleData` owns the bottom `TraceConsoleBar` active tab,
+  collapsed state, lazy timeline/raw events/guardrails/retries queries, and the
+  console-specific display model. Keep its query enablement tied to persisted
+  runs, expanded console state, and active console tab. Inspector trace queries
+  remain owned by `useWorkspaceInspectorData` so opening, collapsing, or changing
+  bottom console tabs cannot accidentally couple Inspector UI state.
 - **Stop uses a two-layer cancellation model.** Composer Stop and TopBar Stop
   share the same cancellation path. The first layer aborts the active frontend
   create/message HTTP request with `AbortSignal`. If no request is in flight, the

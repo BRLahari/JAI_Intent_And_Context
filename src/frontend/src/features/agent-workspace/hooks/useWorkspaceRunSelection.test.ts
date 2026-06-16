@@ -1,7 +1,6 @@
 import { renderHook } from "@testing-library/react";
 import {
   useGetWorkspaceRunDetail,
-  useGetWorkspaceRunEvents,
   useGetWorkspaceRunMessages,
   useGetWorkspaceRunTopBar,
 } from "@/controllers/API/queries/workspace";
@@ -11,13 +10,11 @@ import { useWorkspaceRunSelection } from "./useWorkspaceRunSelection";
 
 jest.mock("@/controllers/API/queries/workspace", () => ({
   useGetWorkspaceRunDetail: jest.fn(),
-  useGetWorkspaceRunEvents: jest.fn(),
   useGetWorkspaceRunMessages: jest.fn(),
   useGetWorkspaceRunTopBar: jest.fn(),
 }));
 
 const mockUseGetWorkspaceRunDetail = jest.mocked(useGetWorkspaceRunDetail);
-const mockUseGetWorkspaceRunEvents = jest.mocked(useGetWorkspaceRunEvents);
 const mockUseGetWorkspaceRunMessages = jest.mocked(useGetWorkspaceRunMessages);
 const mockUseGetWorkspaceRunTopBar = jest.mocked(useGetWorkspaceRunTopBar);
 
@@ -79,7 +76,6 @@ describe("useWorkspaceRunSelection", () => {
     mockUseGetWorkspaceRunDetail.mockReturnValue(queryResult());
     mockUseGetWorkspaceRunTopBar.mockReturnValue(queryResult());
     mockUseGetWorkspaceRunMessages.mockReturnValue(queryResult());
-    mockUseGetWorkspaceRunEvents.mockReturnValue(queryResult());
   });
 
   it("handles no selected run with run-scoped queries disabled", () => {
@@ -119,25 +115,10 @@ describe("useWorkspaceRunSelection", () => {
     );
   });
 
-  it("detects non-default local shell sessions and keeps queries disabled", () => {
-    const { result } = renderSelection({
-      selectedSession: localSession(),
-      fallbackSelectedRunId: "local-run-id",
-    });
-
-    expect(result.current.selectedSessionKind).toBe("local-shell");
-    expect(result.current.selectedRunScopedQueryId).toBeUndefined();
-    expect(mockUseGetWorkspaceRunEvents).toHaveBeenCalledWith(
-      { runId: undefined, limit: 100 },
-      { enabled: false, retry: false },
-    );
-  });
-
   it("enables run queries when a persisted run id exists", () => {
     const { result } = renderSelection({
       selectedSession: persistedSession(),
       workspaceRunsById: { "run-1": selectedRun },
-      consoleRawEventsEnabled: true,
     });
 
     expect(result.current.selectedRunId).toBe("run-1");
@@ -147,19 +128,6 @@ describe("useWorkspaceRunSelection", () => {
     expect(mockUseGetWorkspaceRunDetail).toHaveBeenCalledWith(
       { runId: "run-1" },
       { enabled: true, retry: false },
-    );
-    expect(mockUseGetWorkspaceRunEvents).toHaveBeenCalledWith(
-      { runId: "run-1", limit: 100 },
-      { enabled: true, retry: false },
-    );
-  });
-
-  it("keeps the events query disabled until the console raw-events panel needs it", () => {
-    renderSelection({ selectedSession: persistedSession() });
-
-    expect(mockUseGetWorkspaceRunEvents).toHaveBeenCalledWith(
-      { runId: "run-1", limit: 100 },
-      { enabled: false, retry: false },
     );
   });
 
