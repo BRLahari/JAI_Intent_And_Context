@@ -2586,12 +2586,15 @@ class WorkspaceRunService:
     def _build_attachment_read(attachment: WorkspaceRunAttachment) -> WorkspaceRunAttachmentRead:
         metadata = attachment.metadata_json or {}
         size_bytes = metadata.get("size_bytes")
+        file_path = attachment.uri or ""
         return WorkspaceRunAttachmentRead(
             id=attachment.id,
             filename=attachment.name,
             mime_type=attachment.content_type,
             size_bytes=int(size_bytes) if isinstance(size_bytes, int | float | str) else 0,
             created_at=attachment.created_at,
+            uri=file_path,
+            file_path=file_path,
         )
 
     @staticmethod
@@ -4315,6 +4318,53 @@ class WorkspaceRunService:
         await session.commit()
         await session.refresh(attachment)
         return WorkspaceRunService._build_attachment_read(attachment)
+
+    @staticmethod
+    async def attach_shared_flow_file(
+        session: AsyncSession,
+        current_user: User,
+        source_flow_id: UUID,
+        upload_file: UploadFile,
+        purpose: str | None,
+        evidence_scope_id: UUID | None,
+    ) -> WorkspaceRunAttachmentRead:
+        """Persist an uploaded shared-workspace file without creating a run audit row."""
+        virtual_flow_id = await WorkspaceRunService._shared_workspace_flow_id_for_source(
+            session, current_user, source_flow_id
+        )
+        from langflow.services.deps import get_settings_service, get_storage_service
+
+        settings_service = get_settings_service()
+        max_file_size_upload = settings_service.settings.max_file_size_upload
+        if upload_file.size is not None and upload_file.size > max_file_size_upload * 1024 * 1024:
+            raise HTTPException(
+                status_code=413,
+                detail=f"File size is larger than the maximum file size {max_file_size_upload}MB.",
+            )
+
+        file_content = await upload_file.read()
+        if len(file_content) > max_file_size_upload * 1024 * 1024:
+            raise HTTPException(
+                status_code=413,
+                detail=f"File size is larger than the maximum file size {max_file_size_upload}MB.",
+            )
+
+        storage_result = await WorkspaceAttachmentStorageAdapter(get_storage_service()).save_attachment(
+            flow_id=virtual_flow_id,
+            filename=upload_file.filename,
+            content=file_content,
+        )
+        safe_filename = storage_result.metadata["original_filename"]
+        now = datetime.now(timezone.utc)
+        return WorkspaceRunAttachmentRead(
+            id=uuid4(),
+            filename=safe_filename,
+            mime_type=upload_file.content_type,
+            size_bytes=len(file_content),
+            created_at=now,
+            uri=storage_result.uri,
+            file_path=storage_result.uri,
+        )
 
     @staticmethod
     async def stream_run_events_response(

@@ -1925,3 +1925,7 @@ This pass did not add UI features. It revalidated the existing Agent Workspace f
 - `cd src/frontend && npm run lint` ⚠️ failed before AgentWorkspacePage-specific diagnostics with existing repository-wide Biome diagnostics outside this pass, including `src/CustomNodes/GenericNode/components/NodeDescription/index.tsx:194 lint/a11y/noStaticElementInteractions`, Playwright `noConsole`, GenericNode test `noExplicitAny`, and ListSelection unused/`any` diagnostics. No AgentWorkspacePage-related lint failure was observed in the emitted diagnostics.
 - `cd src/frontend && npm run type-check` ⚠️ failed with existing repository-wide TypeScript diagnostics outside this pass, including GenericNode `TS2739` fixture shape errors, `NodeDialogComponent` missing `showParameter`/`inspectionPanel`, `NodeInputField` missing `inspectionPanel`, and dropdown test prop-shape errors. No AgentWorkspacePage-related type-check failure was observed in the emitted diagnostics.
 - `cd src/frontend && npm run build` ✅ passed with existing Vite/Tailwind chunk-size and mixed-screen-unit warnings.
+
+## Workspace attachment chips — 2026-06-16
+
+Pending file chips keep separate fields for `attachmentId`, `filePath`, original display `name`, MIME type, and byte size. The UI displays only the sanitized original filename. Prompt submission uses `filePath` for runtime `files[]`; attachment IDs are retained only for audit/display correlation and must never be shown as filenames or sent as runtime file references.

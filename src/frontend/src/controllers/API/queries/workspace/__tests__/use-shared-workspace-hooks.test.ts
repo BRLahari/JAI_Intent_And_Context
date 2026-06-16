@@ -1379,8 +1379,9 @@ describe("shared workspace hooks", () => {
       mimeType: "text/plain",
       sizeBytes: 5,
       createdAt: "2026-01-03T12:00:00Z",
+      uri: "/srv/langflow/private/notes.txt",
+      filePath: "/srv/langflow/private/notes.txt",
     });
-    expect(result).not.toHaveProperty("uri");
     expect(result).not.toHaveProperty("serverPath");
   });
 

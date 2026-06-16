@@ -641,7 +641,7 @@ const uploadComposerFile = async (fileName = "workspace-evidence.csv") => {
     target: { files: [file] },
   });
   await screen.findByText(new RegExp(fileName));
-  return `uploaded-${fileName}`;
+  return `flow/${fileName}`;
 };
 
 const selectEvidenceScope = async (scopeId: string) => {
@@ -1050,6 +1050,8 @@ const setupDefaultMocks = () => {
       mimeType: payload.file.type,
       sizeBytes: payload.file.size,
       createdAt: "2026-01-03T12:00:00Z",
+      uri: `flow/${payload.file.name}`,
+      filePath: `flow/${payload.file.name}`,
     });
     options?.onSettled?.();
   });
@@ -2221,7 +2223,7 @@ describe("AgentWorkspacePage", () => {
         refetch: mockRefetchWorkspaceRunMessages,
       }),
     );
-  mockQueryClient.setQueriesData.mockImplementation((_filters, updater) => {
+    mockQueryClient.setQueriesData.mockImplementation((_filters, updater) => {
       messageQueryData = updater(messageQueryData) ?? messageQueryData;
     });
     const streamedMessage = buildWorkspaceRunMessage({
@@ -2308,7 +2310,7 @@ describe("AgentWorkspacePage", () => {
         refetch: mockRefetchWorkspaceRunMessages,
       }),
     );
-  mockQueryClient.setQueriesData.mockImplementation((_filters, updater) => {
+    mockQueryClient.setQueriesData.mockImplementation((_filters, updater) => {
       messageQueryData = updater(messageQueryData) ?? messageQueryData;
     });
     mockSendWorkspaceRunMessage.mockImplementationOnce(async (payload) => {
@@ -8451,7 +8453,7 @@ describe("AgentWorkspacePage", () => {
         refetch: mockRefetchWorkspaceRunMessages,
       }),
     );
-  mockQueryClient.setQueriesData.mockImplementation((_filters, updater) => {
+    mockQueryClient.setQueriesData.mockImplementation((_filters, updater) => {
       messageQueryData = updater(messageQueryData) ?? messageQueryData;
     });
     mockRefetchWorkspaceRunMessages.mockImplementationOnce(async () => {
@@ -8618,7 +8620,7 @@ describe("AgentWorkspacePage", () => {
         refetch: mockRefetchWorkspaceRunMessages,
       }),
     );
-  mockQueryClient.setQueriesData.mockImplementation((_filters, updater) => {
+    mockQueryClient.setQueriesData.mockImplementation((_filters, updater) => {
       messageQueryData = updater(messageQueryData) ?? messageQueryData;
     });
     mockSendWorkspaceRunMessage.mockImplementationOnce(async (payload) => {
@@ -9049,7 +9051,7 @@ describe("AgentWorkspacePage", () => {
         expect.objectContaining({
           runId: "run-created-1",
           text: "Follow-up prompt",
-          files: ["uploaded-follow-up.csv"],
+          files: ["flow/follow-up.csv"],
           agentName: "api_detail_agent",
           signal: expect.any(AbortSignal),
         }),
@@ -9450,7 +9452,7 @@ describe("AgentWorkspacePage", () => {
       | undefined;
     let setQueriesDataCalls = 0;
     let stoppedStreamingMessage: WorkspaceRunMessageRead | undefined;
-  mockQueryClient.setQueriesData.mockImplementation((_query, updater) => {
+    mockQueryClient.setQueriesData.mockImplementation((_query, updater) => {
       setQueriesDataCalls += 1;
       if (typeof updater === "function") {
         const updatedMessages = updater({

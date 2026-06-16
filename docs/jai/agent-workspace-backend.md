@@ -1171,3 +1171,9 @@ This pass did not add backend API behavior. It revalidated that the documented A
 ### Release note
 
 Frontend targeted tests and build pass, but backend regression tests could not execute in this container because dependencies are not installed and `uv` dependency fetches are blocked. Release status is therefore **Conditionally ready** only after the two backend pytest commands pass in a fully provisioned environment.
+
+## Workspace attachment runtime contract — 2026-06-16
+
+Workspace attachment upload responses now distinguish audit/display metadata from runtime file references. `WorkspaceRunAttachmentRead` includes both `uri` and `filePath`; clients must pass `filePath` or `uri` to `/messages/stream` `files[]`, never the attachment audit `id`.
+
+Run-scoped uploads continue to create a `workspace_run_attachment` audit row and preserve max-file-size validation. Shared pre-run uploads use `POST /api/v1/workspace/shared/flows/{source_flow_id}/attachments`, verify the public source flow, store bytes in the authenticated user's derived shared workspace namespace, and return a runtime path without creating a run attachment row.

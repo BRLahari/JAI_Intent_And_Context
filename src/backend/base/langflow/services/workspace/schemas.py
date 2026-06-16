@@ -536,6 +536,8 @@ class WorkspaceRunAttachmentRead(WorkspaceReadSchema):
     mime_type: str | None = None
     size_bytes: int
     created_at: datetime.datetime
+    uri: str
+    file_path: str
 
 
 class WorkspaceRunStreamEvent(WorkspaceReadSchema):
