@@ -49,6 +49,8 @@ const parseWorkspaceStreamEvent = (
   }
 
   if (!trimmedEvent.includes(":") || trimmedEvent.startsWith("{")) {
+    // Accept legacy JSON/newline-delimited chunks as default message events so
+    // older SSE producers remain compatible with the normalized stream reducer.
     return { type: "message", data: trimmedEvent };
   }
 

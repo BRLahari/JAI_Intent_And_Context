@@ -183,6 +183,8 @@ export const useWorkspacePromptExecution = ({
         if (pendingPromotionSessionIdsRef.current.has(selectedSession.id))
           return false;
 
+        // Local shells become persisted only after the first prompt, and the
+        // create-run call intentionally carries no prompt/files/scope payload.
         pendingPromotionSessionIdsRef.current.add(selectedSession.id);
         try {
           const response = await createSharedWorkspaceRun({
@@ -274,6 +276,9 @@ export const useWorkspacePromptExecution = ({
     )
       return;
 
+    // The backend currently records cancellation as a failed run with
+    // cancellation metadata; keep this as a soft cancel until a CANCELLED
+    // lifecycle status exists in the workspace API contract.
     isStoppingRunRef.current = true;
     setIsStoppingRun(true);
     void cancelWorkspaceRun({ runId: selectedRunId })
