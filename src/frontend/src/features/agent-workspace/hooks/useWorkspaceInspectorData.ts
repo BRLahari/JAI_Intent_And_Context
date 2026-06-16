@@ -343,6 +343,8 @@ export const useWorkspaceInspectorData = ({
     detail?: Partial<WorkspaceTraceResponse> | null;
   }>({});
 
+  // Inspector owns its run-scoped query set separately from the bottom
+  // TraceConsole so tab/collapse state in one surface cannot trigger the other.
   const guardrailsQuery = useGetWorkspaceRunGuardrails(
     { runId: selectedRunScopedQueryId },
     { enabled: mainGuardrailsEnabled, retry: false },

@@ -1290,10 +1290,8 @@ export function AgentWorkspacePageContainer() {
     ],
   );
 
-  // TODO: resolve the run event stream schema drift before treating the docs
-  // as the final stream contract: docs/jai/agent-workspace-ui-layout.md lists
-  // session lifecycle reducer events but its SSE envelope omits session.renamed,
-  // session.deleted, and session.archived from the supported event names.
+  // Keep accepting canonical and legacy run-event names because deployed SSE
+  // producers may lag the frontend reducer's session lifecycle event coverage.
   const workspaceRunStreamState = useWorkspaceRunEventsStream(
     selectedRunScopedQueryId,
     { onCanonicalEvent: handleWorkspaceRunStreamEvent },
@@ -2545,8 +2543,8 @@ export function AgentWorkspacePageContainer() {
       return;
     }
 
-    // TODO(workspace-notifications): replace the trace fallback with a
-    // dedicated notifications/events drawer once that UI contract exists.
+    // Notifications currently surface through Inspector Trace because there is
+    // no separate per-user notifications drawer/read-state contract yet.
     setActiveTab("trace");
   }, [selectedRunId]);
 

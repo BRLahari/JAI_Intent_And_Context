@@ -68,6 +68,8 @@ const router = createBrowserRouter(
         }
       />
     </Route>,
+    // Agent Workspace is the public/shared route boundary; keep owner/private
+    // workspace semantics on separate routes/hooks.
     <Route path="/workspace/:id/">
       <Route
         path=""

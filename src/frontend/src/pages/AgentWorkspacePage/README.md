@@ -12,6 +12,88 @@ The backend has owner/private workspace routes for owned flow ids, but this page
 
 `src/pages/AgentWorkspacePage/index.tsx` is intentionally kept as the route-level composition entry point. It delegates the existing Agent Workspace wiring to `AgentWorkspacePageContainer` so future behavior-preserving hook extractions can keep route registration stable while reducing the implementation module in reviewable steps. The container preserves the same public/shared route access checks, local-shell promotion flow, stream handling, and cache invalidation contracts described below.
 
+
+## Architecture overview
+
+### Route ownership and access boundary
+
+`/workspace/:id/` is owned by `AgentWorkspacePage` and remains a public/shared workspace route. `routes.tsx` mounts it under `ContextWrapper` and `PlaygroundAuthGate`; `useAgentWorkspaceInitialization` then fetches the route id with `public: true`, requires a `PUBLIC` flow with both workspace input and output nodes, and redirects invalid/private/missing flows away. Do not change this route to owner/private workspace semantics or call owner/private session APIs from this page.
+
+### High-level component tree
+
+```text
+/workspace/:id/
+└── ContextWrapper
+    └── PlaygroundAuthGate
+        └── AgentWorkspacePage
+            └── AgentWorkspacePageContainer
+                ├── RunSidebar
+                ├── WorkspaceTopBar
+                ├── RunMainPanel
+                │   ├── RunHeader
+                │   ├── ConversationThread
+                │   ├── WorkspacePromptInput
+                │   └── TraceConsoleBar
+                │       ├── TraceConsoleHeader
+                │       ├── TraceTimeline
+                │       ├── TraceRawEvents
+                │       ├── TraceGuardrailsView
+                │       └── TraceRetriesView
+                └── RunInspectorPanel
+                    ├── InspectorTabs
+                    ├── CurrentRunSection / BlockedSection
+                    ├── EvidenceSection / GuardrailsSection
+                    ├── TraceSummarySection
+                    ├── MemorySection / OpsSection
+                    └── UncertaintySection / ToolChoiceCard
+```
+
+### Hook responsibilities
+
+- `useAgentWorkspaceInitialization` owns route-flow loading, public/shared validation, selected-flow store side effects, document title, and invalid-workspace signaling.
+- `useWorkspaceSessions` owns selected session state, persisted shared-session pages, local shells, local-only identity-gated fallback, search/status filtering, pagination, and optimistic rename/delete rollback.
+- `useWorkspaceRunSelection` derives selected-run state from the selected sidebar session and owns run detail, topbar, message, and console event query enablement.
+- `useWorkspacePromptExecution` owns local-shell promotion, `/messages/stream` submission, duplicate in-flight promotion guards, frontend aborts, and persisted soft-cancel dispatch.
+- `useWorkspaceInspectorData` owns Inspector tab state, Inspector-only run-scoped queries, normalized section data, retry handlers, and tab warning dots.
+- `useWorkspaceTraceConsoleData` owns bottom TraceConsole tab/collapse state, console-only lazy queries, and the console display model.
+- `useWorkspacePanelLayout` owns persisted desktop panel widths, resize handles, and responsive drawer state.
+- `useWorkspacePromptComposer` owns editable prompt text, pending file chips, selected evidence scope/agent, and success/failure reset semantics.
+
+### Local shell to persisted run promotion
+
+Default Session and New Run rows start as local shells. They provide an immediate selected target without creating backend state. On the first successful prompt, `useWorkspacePromptExecution` calls the shared create-run endpoint with only `sourceFlowId`, `sessionId`, and `title`; prompt text, files, selected evidence scope, and agent name are sent afterward to the run message stream endpoint. The returned run id is attached to the existing local shell so the stable sidebar session id is preserved. If shared persistence is identity-gated or unavailable, the shell stays local and the prompt remains retryable.
+
+### Prompt streaming flow
+
+After a run id exists, prompt execution posts to `POST /api/v1/workspace/runs/{run_id}/messages/stream`. The stream parser accepts standard SSE fields (`event`, `data`, `id`) and legacy JSON/newline chunks, then passes normalized events to the conversation/run-event reducers. Optimistic user messages may render immediately, but persisted server messages replace/dedupe them by session/user/text so the same first prompt is not shown twice. Raw diagnostics from stream events are used for status/cache updates and trace surfaces, not promoted into the center transcript.
+
+### Stop and cancel behavior
+
+Stop is intentionally two-layered. If a create-run or message-stream request is active, Stop aborts the frontend `AbortSignal` and refreshes the affected run data when needed. If no frontend request is in flight and the selected persisted run is cancellable (`PENDING`, `RUNNING`, or `BLOCKED`), Stop calls the workspace cancel endpoint. The current API has no `CANCELLED` lifecycle status, so soft cancel is represented as `FAILED` with cancellation metadata until the backend contract changes.
+
+### Inspector vs TraceConsole data separation
+
+Inspector data and bottom TraceConsole data are separate even when they hit related trace/guardrail/ops endpoints. `useWorkspaceInspectorData` enables queries based on the active Inspector tab and feeds normalized section state into `RunInspectorPanel`. `useWorkspaceTraceConsoleData` enables queries based on bottom console expansion and active console tab. Keep the surfaces independent so opening/collapsing TraceConsole cannot change Inspector fetch behavior, tab dots, or normalized section state.
+
+### Test strategy
+
+- Page-level Jest tests cover route initialization, public/shared access semantics, local shell persistence, prompt promotion, streaming reconciliation, stop/cancel, and cache refresh behavior.
+- Hook tests under `src/features/agent-workspace/hooks` cover extracted session, run-selection, prompt-execution, panel-layout, Inspector, and TraceConsole orchestration.
+- Component tests cover `RunSidebar`, `WorkspacePromptInput`, `RunMainPanel`, `WorkspaceTopBar`, Inspector tabs/sections, and TraceConsole/Inspector separation.
+- Reducer/normalizer tests cover stream event compatibility, tab dots, evidence/guardrails/memory/ops normalization, topbar summary mapping, and run-status helpers.
+- Workspace API hook tests cover shared-session/create-run/patch/cancel hook contracts; Playwright coverage exercises session-first shared workspace flows.
+
+### Known API contract assumptions
+
+- Public/shared route flow initialization uses `useGetFlow({ public: true })`; owner/private workspace support must be a separate route/hook contract.
+- Shared session list requests use `/api/v1/workspace/shared/flows/{source_flow_id}/sessions` with `q`, `status`, `limit`, and `cursor`.
+- Shared run creation sends only `sourceFlowId`, `sessionId`, and `title`.
+- Prompt execution uses `/api/v1/workspace/runs/{run_id}/messages/stream` after run persistence.
+- Run attachments require a persisted `runId`; local shells must never upload.
+- Evidence scope selection sends only UUID-backed `evidenceScopeId` values.
+- SSE producers may emit standard SSE blocks or legacy JSON/newline chunks; unknown event names must remain non-fatal.
+- Cancel currently returns failed/cancellation metadata rather than a `CANCELLED` status.
+
 ## Workspace contracts
 
 Shared Agent Workspace UI contracts live under `src/features/agent-workspace/contracts/` so page orchestration, hooks, and presentational children can reference the same behavior-preserving type definitions without changing workspace endpoint contracts. `workspaceUiTypes.ts` owns domain UI types such as sidebar session models, local-shell markers, run filters, inspector tabs, trace console tabs, persisted selection state, and run action metadata. `workspaceRunEvents.ts` owns stream event envelopes, canonical event names, reducer outputs, and discriminated stream-event shapes while preserving unknown event payload handling for backend/SSE schema compatibility.
@@ -214,16 +296,6 @@ selected workspace item has the run state needed by that action.
   there is no per-user read-state model. A standalone notifications summary API is
   optional and only needed for a dedicated bell list or drawer. Until a dedicated
   notifications/events panel exists, clicking the action switches to Trace.
-
-## Deferred integration work
-
-The current contract intentionally leaves several production behaviors as follow-up
-work when their backend and UX contracts are ready:
-
-1. Live run streaming for token/status/event updates.
-2. Approval workflows for human-in-the-loop actions.
-3. Attachment upload, preview, retention, and provenance handling.
-4. Follow-up continuation against an active or completed promoted session.
 
 ## Final regression pass — 2026-06-10
 
