@@ -12,6 +12,43 @@ import type { WorkspaceRunMessageResponse } from "@/controllers/API/queries/work
 import { TEST_SNOWFLAKE_TOOL_CARD } from "../__fixtures__/diagnosticFixtures";
 import AgentWorkspacePage from "../index";
 
+jest.mock("@/components/core/sanitizedMarkdown", () => ({
+  SanitizedMarkdown: ({ chatMessage }: { chatMessage: string }) => (
+    <div>{chatMessage}</div>
+  ),
+}));
+
+jest.mock("@/components/core/chatComponents/ContentBlockDisplay", () => ({
+  ContentBlockDisplay: ({ contentBlocks }: { contentBlocks: unknown[] }) => (
+    <div data-testid="content-block-display">{contentBlocks.length}</div>
+  ),
+}));
+
+jest.mock("@/features/conversation/hooks/useConversationMessages", () => ({
+  useConversationMessages: ({
+    selectedSessionId,
+  }: {
+    selectedSessionId?: string;
+  }) => ({
+    messages: [],
+    data: [],
+    isLoading: false,
+    isFetching: false,
+    error: null,
+    refetch: jest.fn(),
+    selectedSessionId,
+    identity: {
+      virtualFlowId: "virtual-client-id_flow-1",
+      defaultSessionId: "virtual-client-id_flow-1",
+      defaultSessionTitle: "Default Session",
+      sourceFlowId: "flow-1",
+      identityKey: "client-id",
+      identityMode: "client",
+      isAuthenticatedUser: false,
+    },
+  }),
+}));
+
 const mockNavigate = jest.fn();
 const mockSetCurrentFlow = jest.fn();
 const mockSetClientId = jest.fn();
@@ -210,9 +247,15 @@ jest.mock("react-router-dom", () => ({
   useParams: () => mockRouteParams,
 }));
 
-jest.mock("uuid", () => ({
-  v4: () => "generated-client-id",
-}));
+jest.mock("uuid", () => {
+  const v5 = () => "default-session";
+  v5.DNS = "dns-namespace";
+
+  return {
+    v4: () => "generated-client-id",
+    v5,
+  };
+});
 
 jest.mock("../components/RunSidebar", () => {
   const React = jest.requireActual("react");
@@ -405,6 +448,8 @@ jest.mock("@/utils/storeUtils", () => ({
 }));
 
 jest.mock("@/utils/utils", () => ({
+  cn: (...classes: Array<string | false | null | undefined>) =>
+    classes.filter(Boolean).join(" "),
   getCookie: (...args: unknown[]) => mockGetCookie(...args),
   setCookie: (...args: unknown[]) => mockSetCookie(...args),
 }));

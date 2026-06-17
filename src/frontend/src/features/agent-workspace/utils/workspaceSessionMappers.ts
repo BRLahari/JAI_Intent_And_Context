@@ -12,8 +12,9 @@ export const DEFAULT_WORKSPACE_SESSION_ID = "default-session";
 
 export const createDefaultWorkspaceSession = (
   agentName: string,
+  sessionId = DEFAULT_WORKSPACE_SESSION_ID,
 ): WorkspaceSidebarSessionItem => ({
-  id: DEFAULT_WORKSPACE_SESSION_ID,
+  id: sessionId,
   title: "Default Session",
   agentName,
   timeLabel: "now",
@@ -70,11 +71,14 @@ export const orderWorkspaceSessionsWithDefaultFirst = (
 export const buildInitialWorkspaceSessions = (
   persistedSharedSessions: WorkspaceSidebarSessionItem[],
   agentName: string,
-  { includeDefaultSession = true }: { includeDefaultSession?: boolean } = {},
+  {
+    includeDefaultSession = true,
+    defaultSessionId = DEFAULT_WORKSPACE_SESSION_ID,
+  }: { includeDefaultSession?: boolean; defaultSessionId?: string } = {},
 ): WorkspaceSidebarSessionItem[] => {
   if (persistedSharedSessions.length === 0) {
     return includeDefaultSession
-      ? [createDefaultWorkspaceSession(agentName)]
+      ? [createDefaultWorkspaceSession(agentName, defaultSessionId)]
       : [];
   }
 
@@ -83,7 +87,10 @@ export const buildInitialWorkspaceSessions = (
   );
   const sessions =
     includeDefaultSession && !hasBackendDefaultSession
-      ? [createDefaultWorkspaceSession(agentName), ...persistedSharedSessions]
+      ? [
+          createDefaultWorkspaceSession(agentName, defaultSessionId),
+          ...persistedSharedSessions,
+        ]
       : persistedSharedSessions;
 
   return orderWorkspaceSessionsWithDefaultFirst(sessions);
@@ -146,12 +153,13 @@ export const getDefaultWorkspaceSession = (
 export const getFallbackWorkspaceSessionAfterDelete = (
   sessions: WorkspaceSidebarSessionItem[],
   deletedSessionId: string,
+  defaultSessionId = DEFAULT_WORKSPACE_SESSION_ID,
 ): { sessionId: string; runId?: string } => {
   const deletedSession = sessions.find(
     (session) => session.id === deletedSessionId,
   );
   if (deletedSession && isDefaultWorkspaceSession(deletedSession)) {
-    return { sessionId: DEFAULT_WORKSPACE_SESSION_ID };
+    return { sessionId: defaultSessionId };
   }
 
   const remainingSessions = sessions.filter(
@@ -160,7 +168,7 @@ export const getFallbackWorkspaceSessionAfterDelete = (
   const defaultSession = getDefaultWorkspaceSession(remainingSessions);
 
   return {
-    sessionId: defaultSession?.id ?? DEFAULT_WORKSPACE_SESSION_ID,
+    sessionId: defaultSession?.id ?? defaultSessionId,
     runId: defaultSession?.runId,
   };
 };
