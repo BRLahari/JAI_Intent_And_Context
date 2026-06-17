@@ -24,6 +24,7 @@ type WorkspacePromptExecutionOptions = {
   selectedRunId?: string;
   selectedWorkspaceRun?: AgentWorkspaceRun;
   selectedConversationSessionId?: string;
+  selectedConversationVirtualFlowId?: string;
   sharedPersistenceMode: SharedPersistenceMode;
   mainTraceEnabled: boolean;
   consoleTraceEnabled: boolean;
@@ -51,6 +52,7 @@ export const useWorkspacePromptExecution = ({
   selectedRunId,
   selectedWorkspaceRun,
   selectedConversationSessionId,
+  selectedConversationVirtualFlowId,
   sharedPersistenceMode,
   mainTraceEnabled,
   consoleTraceEnabled,
@@ -175,7 +177,8 @@ export const useWorkspacePromptExecution = ({
         if (sharedPersistenceMode === "unavailable") {
           const sessionId = selectedConversationSessionId ?? selectedSession.id;
           const now = new Date().toISOString();
-          clientConversationStore.appendOrUpdateMessage(sourceFlowId, {
+          const virtualFlowId = selectedConversationVirtualFlowId ?? sessionId;
+          clientConversationStore.appendOrUpdateMessage(virtualFlowId, {
             id: `client-user-${globalThis.crypto?.randomUUID?.() ?? Date.now()}`,
             sessionId,
             timestamp: now,
@@ -184,7 +187,7 @@ export const useWorkspacePromptExecution = ({
             files: payload.files,
             clientOnly: true,
           });
-          clientConversationStore.appendOrUpdateMessage(sourceFlowId, {
+          clientConversationStore.appendOrUpdateMessage(virtualFlowId, {
             id: `client-assistant-${globalThis.crypto?.randomUUID?.() ?? Date.now()}`,
             sessionId,
             timestamp: now,
@@ -261,6 +264,7 @@ export const useWorkspacePromptExecution = ({
       onSelectSessionRun,
       pendingPromotionSessionIdsRef,
       selectedConversationSessionId,
+      selectedConversationVirtualFlowId,
       selectedSession,
       sharedPersistenceMode,
       sourceFlowId,

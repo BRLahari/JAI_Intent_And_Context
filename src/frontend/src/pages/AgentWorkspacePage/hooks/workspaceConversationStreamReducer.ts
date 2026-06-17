@@ -13,6 +13,7 @@ const STREAM_EVENT_TYPES = new Set<string>([
   "message.created",
   "message.delta",
   "message.completed",
+  "message.removed",
   "workspace.error",
   "run.status.updated",
 ]);
@@ -746,6 +747,23 @@ export const normalizeWorkspaceStreamEnvelope = (
     };
   }
 
+  if (type === "message.removed") {
+    const messageId = getMessageId(payload, runId);
+
+    if (!messageId) {
+      return { kind: "ignored", known: false, malformed: false, runId, type };
+    }
+
+    return {
+      kind: "message.removed",
+      known: true,
+      malformed: false,
+      runId,
+      messageId,
+      payload,
+    };
+  }
+
   if (type === "message.created" || type === "message.completed") {
     const message = getCompleteMessage(payload);
 
@@ -1039,6 +1057,16 @@ export const reduceWorkspaceConversationStreamEvent = (
           currentMessages,
           normalizedEvent.message,
         ),
+      };
+    case "message.removed":
+      return {
+        ...base,
+        messages: {
+          ...currentMessages,
+          items: currentMessages.items.filter(
+            (message) => message.id !== normalizedEvent.messageId,
+          ),
+        },
       };
     case "workspace.error":
       return {
