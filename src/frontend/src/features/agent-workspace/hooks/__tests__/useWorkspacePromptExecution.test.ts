@@ -1,5 +1,6 @@
 import { act, renderHook } from "@testing-library/react";
 import type { AgentWorkspaceRun } from "@/features/agent-workspace/contracts/agentWorkspaceRun";
+import { clientConversationStore } from "@/features/conversation/storage/clientConversationStore";
 import { useWorkspacePromptExecution } from "../useWorkspacePromptExecution";
 
 const createSharedWorkspaceRun = jest.fn();
@@ -137,6 +138,47 @@ describe("useWorkspacePromptExecution", () => {
     );
     expect(streamWorkspaceRunMessage).toHaveBeenCalledWith(
       expect.objectContaining({ runId: "created-run" }),
+    );
+  });
+
+  it("stores no-run anonymous prompts locally without creating a shared run", async () => {
+    window.localStorage.clear();
+    const options = makeOptions({
+      sourceFlowId: "anonymous-virtual-flow",
+      selectedSession: { ...localSession, id: "anonymous-session" },
+      selectedConversationSessionId: "anonymous-session",
+      selectedRunId: undefined,
+      selectedWorkspaceRun: undefined,
+      sharedPersistenceMode: "unavailable",
+    });
+    const { result } = renderHook(() => useWorkspacePromptExecution(options));
+
+    let didSubmit = false;
+    await act(async () => {
+      didSubmit = await result.current.submitPrompt({
+        text: "anonymous run",
+        files: ["flow/uploaded.txt"],
+        agentName: "agent",
+      });
+    });
+
+    expect(didSubmit).toBe(true);
+    expect(createSharedWorkspaceRun).not.toHaveBeenCalled();
+    expect(streamWorkspaceRunMessage).not.toHaveBeenCalled();
+    expect(
+      clientConversationStore.getMessages(
+        "anonymous-virtual-flow",
+        "anonymous-session",
+      ),
+    ).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          role: "user",
+          text: "anonymous run",
+          files: ["flow/uploaded.txt"],
+        }),
+        expect.objectContaining({ role: "assistant", streaming: true }),
+      ]),
     );
   });
 

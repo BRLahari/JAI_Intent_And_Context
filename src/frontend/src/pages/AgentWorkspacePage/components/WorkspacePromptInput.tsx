@@ -22,8 +22,8 @@ export type WorkspacePromptFileChip = {
   attachmentId?: string;
   filePath?: string;
   name: string;
-  size?: number;
-  type?: string;
+  sizeBytes: number;
+  mimeType?: string;
   status: "pending" | "uploading" | "uploaded" | "failed";
   file?: File;
   error?: string;
@@ -211,7 +211,7 @@ export function WorkspacePromptInput({
     isComposerLoading ||
     isSubmitInFlight ||
     isUploadInFlight ||
-    (!hasPersistedRunId && !canCreateInitialPersistedRun);
+    (!hasPersistedRunId && !canCreateInitialPersistedRun && !flowId);
   const isAttachDisabled = !hasUploadTarget;
   const attachUnavailableTitle =
     "Attachments are enabled when this workspace has a persisted run or shared source flow.";
@@ -353,7 +353,10 @@ export function WorkspacePromptInput({
           (file) => file.status === "uploaded" || file.status === "pending",
         )
         // Runtime /messages/stream expects storage paths, not workspace attachment audit IDs.
-        .map((file) => file.filePath ?? file.id),
+        .map(
+          (file) => file.filePath ?? (file.attachmentId ? undefined : file.id),
+        )
+        .filter((filePath): filePath is string => Boolean(filePath)),
       // Follow-up workspace messages preserve the selected composer context in
       // the backend message payload.
       ...(evidenceScopeId ? { evidenceScopeId } : {}),
@@ -428,8 +431,8 @@ export function WorkspacePromptInput({
       const pendingChip = {
         id: chipId,
         name: sanitizeAttachmentFilename(file.name),
-        size: file.size,
-        type: file.type,
+        sizeBytes: file.size,
+        mimeType: file.type,
         status: "uploading" as const,
         file,
       };
@@ -461,14 +464,14 @@ export function WorkspacePromptInput({
             currentFiles.map((currentFile) =>
               currentFile.id === chipId
                 ? {
-                    id: attachment.filePath,
+                    id: chipId,
                     attachmentId: attachment.id,
-                    filePath: attachment.filePath,
+                    filePath: attachment.filePath ?? attachment.uri,
                     name: sanitizeAttachmentFilename(
                       attachment.filename || file.name,
                     ),
-                    size: attachment.sizeBytes,
-                    type: attachment.mimeType ?? file.type,
+                    sizeBytes: attachment.sizeBytes,
+                    mimeType: attachment.mimeType ?? file.type,
                     status: "uploaded" as const,
                   }
                 : currentFile,
@@ -482,8 +485,8 @@ export function WorkspacePromptInput({
                 ? {
                     ...currentFile,
                     name: sanitizeAttachmentFilename(file.name),
-                    size: file.size,
-                    type: file.type,
+                    sizeBytes: file.size,
+                    mimeType: file.type,
                     status: "failed" as const,
                     file,
                     error: getSafeUploadError(error),

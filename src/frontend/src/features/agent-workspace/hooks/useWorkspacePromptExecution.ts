@@ -14,9 +14,7 @@ import type {
 } from "@/features/agent-workspace/contracts/workspaceUiTypes";
 import { isWorkspaceRunCancellable } from "@/features/agent-workspace/utils/workspaceRunStatus";
 import type { AgentWorkspaceRun } from "@/features/agent-workspace/contracts/agentWorkspaceRun";
-
-const SHARED_PERSISTENCE_SIGN_IN_REQUIRED_MESSAGE =
-  "Sign in required to persist Agent Workspace runs.";
+import { clientConversationStore } from "@/features/conversation/storage/clientConversationStore";
 
 type MaybePromise<T> = T | Promise<T>;
 
@@ -25,6 +23,7 @@ type WorkspacePromptExecutionOptions = {
   selectedSession?: WorkspaceSidebarSessionItem;
   selectedRunId?: string;
   selectedWorkspaceRun?: AgentWorkspaceRun;
+  selectedConversationSessionId?: string;
   sharedPersistenceMode: SharedPersistenceMode;
   mainTraceEnabled: boolean;
   consoleTraceEnabled: boolean;
@@ -51,6 +50,7 @@ export const useWorkspacePromptExecution = ({
   selectedSession,
   selectedRunId,
   selectedWorkspaceRun,
+  selectedConversationSessionId,
   sharedPersistenceMode,
   mainTraceEnabled,
   consoleTraceEnabled,
@@ -173,11 +173,28 @@ export const useWorkspacePromptExecution = ({
         }
 
         if (sharedPersistenceMode === "unavailable") {
-          onError({
-            title: "Unable to start workspace run",
-            list: [SHARED_PERSISTENCE_SIGN_IN_REQUIRED_MESSAGE],
+          const sessionId = selectedConversationSessionId ?? selectedSession.id;
+          const now = new Date().toISOString();
+          clientConversationStore.appendOrUpdateMessage(sourceFlowId, {
+            id: `client-user-${globalThis.crypto?.randomUUID?.() ?? Date.now()}`,
+            sessionId,
+            timestamp: now,
+            role: "user",
+            text: trimmedPrompt,
+            files: payload.files,
+            clientOnly: true,
           });
-          return false;
+          clientConversationStore.appendOrUpdateMessage(sourceFlowId, {
+            id: `client-assistant-${globalThis.crypto?.randomUUID?.() ?? Date.now()}`,
+            sessionId,
+            timestamp: now,
+            role: "assistant",
+            text: "",
+            files: [],
+            streaming: true,
+            clientOnly: true,
+          });
+          return true;
         }
 
         if (pendingPromotionSessionIdsRef.current.has(selectedSession.id))
@@ -189,7 +206,7 @@ export const useWorkspacePromptExecution = ({
         try {
           const response = await createSharedWorkspaceRun({
             sourceFlowId,
-            sessionId: selectedSession.id,
+            sessionId: selectedConversationSessionId ?? selectedSession.id,
             title: selectedSession.title,
             signal: getSignal(),
           });
@@ -243,6 +260,7 @@ export const useWorkspacePromptExecution = ({
       onResetLocalSessionPromotion,
       onSelectSessionRun,
       pendingPromotionSessionIdsRef,
+      selectedConversationSessionId,
       selectedSession,
       sharedPersistenceMode,
       sourceFlowId,
