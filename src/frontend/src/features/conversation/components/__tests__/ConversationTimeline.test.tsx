@@ -4,19 +4,22 @@ import { ConversationTimeline } from "../ConversationTimeline";
 
 jest.mock("@/components/core/sanitizedMarkdown", () => ({
   SanitizedMarkdown: ({ chatMessage }: { chatMessage: string }) => {
-    if (chatMessage.includes("| A | B |")) {
+    if (
+      chatMessage.includes("| A | B |") ||
+      chatMessage.includes("| status | data |")
+    ) {
       return (
         <table>
           <thead>
             <tr>
-              <th>A</th>
-              <th>B</th>
+              <th>{chatMessage.includes("status") ? "status" : "A"}</th>
+              <th>{chatMessage.includes("data") ? "data" : "B"}</th>
             </tr>
           </thead>
           <tbody>
             <tr>
-              <td>1</td>
-              <td>2</td>
+              <td>{chatMessage.includes("status") ? "ok" : "1"}</td>
+              <td>{chatMessage.includes("data") ? "payload" : "2"}</td>
             </tr>
           </tbody>
         </table>
@@ -120,6 +123,51 @@ describe("ConversationTimeline", () => {
     );
 
     expect(screen.getByText(/const answer = 42/)).toBeInTheDocument();
+  });
+
+  it("renders JSON inside fenced code blocks", () => {
+    render(
+      <ConversationTimeline
+        messages={[
+          createMessage({ text: '```json\n{"status":"ok","data":[1]}\n```' }),
+        ]}
+      />,
+    );
+
+    expect(screen.getByText(/"status":"ok"/)).toBeInTheDocument();
+    expect(screen.getByText(/"data":\[1\]/)).toBeInTheDocument();
+  });
+
+  it('renders markdown tables with "status" and "data" columns', () => {
+    render(
+      <ConversationTimeline
+        messages={[
+          createMessage({
+            text: "| status | data |\n| - | - |\n| ok | payload |",
+          }),
+        ]}
+      />,
+    );
+
+    expect(screen.getByRole("table")).toBeInTheDocument();
+    expect(screen.getByText("status")).toBeInTheDocument();
+    expect(screen.getByText("data")).toBeInTheDocument();
+  });
+
+  it("renders normal assistant text that mentions JSON and control words", () => {
+    render(
+      <ConversationTimeline
+        messages={[
+          createMessage({
+            text: "This answer mentions JSON, status, data, trace, and debug as plain text.",
+          }),
+        ]}
+      />,
+    );
+
+    expect(
+      screen.getByText(/mentions JSON, status, data, trace, and debug/),
+    ).toBeInTheDocument();
   });
 
   it("renders original filenames and never uses attachmentId as the filename", () => {

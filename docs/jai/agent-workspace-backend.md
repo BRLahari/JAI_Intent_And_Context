@@ -1187,3 +1187,11 @@ The frontend main panel now renders shared conversation messages through feature
 ## Step 12 validation note
 
 No backend/API files changed during the final Workspace Main Panel conversation validation pass, so backend workspace service/API tests were not rerun for this frontend-only update. The frontend-side validation still confirms the runtime attachment boundary: uploaded attachment ids remain audit/display metadata, while runtime prompt `files[]` values are derived from `filePath`/`uri` rather than `attachmentId`.
+
+## Review hardening coverage — 2026-06-17
+
+The review hardening pass reclassified backend contracts against existing tests. Shared default sessions use the server-derived virtual flow id and title `Default Session`; shared rename writes display-title metadata while preserving stable `MessageTable.session_id` and `WorkspaceRun.session_id`; shared message/session APIs preserve flow/user isolation and reject AUTO_LOGIN fallback persistence without explicit identity; attachment APIs return runtime `uri`/`filePath` values while treating `WorkspaceRunAttachment.id` as audit/display metadata. Existing focused service/API tests cover these contracts, so this pass did not change backend production behavior.
+
+## Review follow-up hardening — 2026-06-17
+
+Workspace session run-overlay selection is now covered by service tests for active `RUNNING`/`BLOCKED` preference, latest `updated_at`, and latest `created_at` fallback. Backend validation commands were attempted exactly as requested but failed during collection in this container because the ambient Python path/dependencies are not provisioned (`langflow`/`sqlmodel` unavailable), and `uv run` could not fetch missing packages due the PyPI tunnel failure.

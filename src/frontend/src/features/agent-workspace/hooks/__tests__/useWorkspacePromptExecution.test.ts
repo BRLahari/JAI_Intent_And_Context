@@ -144,9 +144,10 @@ describe("useWorkspacePromptExecution", () => {
   it("stores no-run anonymous prompts locally without creating a shared run", async () => {
     window.localStorage.clear();
     const options = makeOptions({
-      sourceFlowId: "anonymous-virtual-flow",
+      sourceFlowId: "source-flow-id",
       selectedSession: { ...localSession, id: "anonymous-session" },
       selectedConversationSessionId: "anonymous-session",
+      selectedConversationVirtualFlowId: "anonymous-virtual-flow",
       selectedRunId: undefined,
       selectedWorkspaceRun: undefined,
       sharedPersistenceMode: "unavailable",

@@ -168,3 +168,65 @@ Validation results on this pass:
 - `npm run test -- --runInBand` still fails existing suites including Agent Workspace index tests, uuid mock shape in `useWorkspaceSessions`, hoisted mock initialization failures, missing QueryClient provider coverage, and an undefined playground upload tooltip constant.
 
 Backend tests were not run in this pass because no backend/API files were changed.
+
+## Review hardening test plan — 2026-06-17
+
+Required search pass classification before adding hardening tests:
+
+- `useConversationIdentity|virtualFlowId|default-session`: `useConversationIdentity` derives `virtualFlowId` with uuid v5 from the authenticated user id or anonymous client id plus canonical source flow id, and exposes the default session id as that virtual id. `default-session` remains present only in local-shell/legacy compatibility tests and backend normalization paths; shared persisted defaults normalize to the virtual flow id.
+- `ClientConversationStore|sessionStorage|localStorage|BroadcastChannel`: anonymous/AUTO_LOGIN sync is isolated in `features/conversation/storage`, persists per-virtual-flow records in `localStorage`, migrates compatible legacy `sessionStorage[virtualFlowId]` arrays, and notifies via `BroadcastChannel` plus `storage` event fallback.
+- `display_title|displayTitle|renameSession|new_session_id|newSessionId`: rename paths now use display-title metadata. Frontend session-title hooks prefer `displayTitle` while keeping selected/query session ids stable; backend shared rename writes `display_title` metadata and preserves `MessageTable.session_id` and `WorkspaceRun.session_id`.
+- `attachmentId|filePath|uri|files:`: conversation file normalization treats `filePath`/`uri` as runtime input paths and keeps `attachmentId` as audit/display metadata only. Workspace upload tests cover composer/top-bar file path mapping, while static tests guard against attachment ids being promoted into runtime `files[]`.
+- `@/pages/AgentWorkspacePage` under `src/frontend/src/features`: production feature code has no page imports. The only intentional matches are static architecture tests that contain the forbidden string to enforce the boundary.
+- `useGetWorkspaceRunMessages|/workspace/runs/.*/messages`: run-message query hooks and endpoints remain for run-scoped fallback/export/debug and inspector overlay behavior. `RunMainPanel` uses conversation-scoped messages as the primary timeline source instead of importing run-message queries directly.
+
+Additional hardening tests added in this pass:
+
+- `useConversationIdentity.test.ts` now verifies canonical source-flow identity does not inherit a stale route id when callers provide the canonical source id.
+- `useClientConversationStore.test.tsx` covers `useSyncExternalStore` snapshot stability and anonymous Playground/Workspace cross-surface reads and writes through `ClientConversationStore`.
+- `conversationArchitecture.test.ts` now checks both conversation and agent-workspace feature boundaries, `RunMainPanel` primary timeline architecture, and runtime-file mapping boundaries.
+- `normalizeConversationFiles.test.ts` now adds explicit legacy string/path/URI normalization and attachment-id-only regression coverage for runtime `files[]`.
+
+Backend shared-session, display-title rename, shared message isolation, AUTO_LOGIN, and upload/file-path contracts already have focused coverage in `langflow/tests/services/workspace/test_service.py` and `langflow/tests/api/v1/test_workspace.py`; no backend production code changes were needed for this hardening pass.
+
+Validation in this hardening pass:
+
+- `npm run test -- src/features/conversation --runInBand` passed with 11 suites / 61 tests.
+- `npm run test -- src/features/agent-workspace --runInBand` still fails in pre-existing suites: anonymous no-run prompt execution local-store expectations and the existing uuid mock shape issue in `useWorkspaceSessions.test.tsx` where the mocked `uuid.v5` lacks `DNS`.
+- `npm run type-check` still fails repository-wide with broad pre-existing frontend type errors. After fixing this pass's `useClientConversationStore.ts` optional-property snapshot typing, remaining reported errors are outside the new hardening files.
+- `npm run lint` still fails repository-wide with pre-existing Biome diagnostics in unrelated frontend files (for example `CustomNodes/GenericNode` and `tests/utils`).
+
+No backend tests were skipped because this pass did not touch backend implementation or backend test files; backend shared-session and upload/file-path contracts are covered by existing focused workspace service/API tests.
+
+## Review follow-up hardening pass — 2026-06-17
+
+Fixes from the previous hardening pass:
+
+- `src/features/agent-workspace/hooks/__tests__/useWorkspacePromptExecution.test.ts` now passes the anonymous `selectedConversationVirtualFlowId` explicitly and verifies that no-run anonymous prompts are written to `ClientConversationStore` under the expected virtual flow id plus selected session id.
+- `src/features/agent-workspace/hooks/useWorkspaceSessions.test.tsx` now mocks `uuid.v5` with the real callable shape and `v5.DNS`, and updates Default Session expectations to the virtual-flow session id exposed by `useConversationIdentity`.
+
+Additional tests added in this pass:
+
+- `ConversationTimeline.test.tsx`: JSON fenced code blocks render; markdown tables with `status`/`data` columns render; normal assistant prose that mentions JSON/debug/trace/control words remains visible while raw tool/debug/trace payloads stay filtered by existing coverage.
+- `workspaceConversationStreamReducer.test.ts`: `message.created` upserts by id, `message.removed` deletes the matching cached message, and `workspace.error` replaces raw debug/trace JSON with safe user-visible error text.
+- `langflow/tests/services/workspace/test_service.py`: session run-overlay selection now covers active `RUNNING`/`BLOCKED` preference, latest `updated_at` selection when no run is active, and latest `created_at` fallback when `updated_at` is missing.
+
+Existing backend tests covering the requested shared contracts:
+
+- Shared default virtualFlowId/default title: `test_list_shared_sessions_uses_public_source_virtual_namespace`, `test_create_shared_run_uses_virtual_flow_id_as_default_session_id`.
+- Display-title rename with stable session ids: `test_rename_shared_default_session_updates_display_title_only`, `test_rename_run_backed_session_updates_primary_run_title_and_preserves_session_id`.
+- Message properties: `test_workspace_message_read_includes_properties`.
+- AUTO_LOGIN shared persistence gate: `test_shared_workspace_sessions_reject_auto_login_without_real_identity`, `test_shared_workspace_sessions_allow_auto_login_with_explicit_identity`.
+- Upload/runtime file path and sanitization: `test_workspace_attachment_filename_sanitization_removes_path_segments`, `test_workspace_attachment_filename_sanitization_uses_hash_fallback`, plus the workspace API upload/filePath tests in `langflow/tests/api/v1/test_workspace.py`.
+
+Validation results for this pass:
+
+- `npm run test -- src/features/conversation --runInBand` passed with 11 suites / 64 tests.
+- `npm run test -- src/features/agent-workspace --runInBand` passed with 9 suites / 53 tests after updating the two failing related tests.
+- `npm run test -- src/pages/AgentWorkspacePage/hooks/workspaceConversationStreamReducer.test.ts --runInBand` passed with 48 tests.
+- `npm run test -- src/pages/AgentWorkspacePage/__tests__/index.test.tsx --runInBand` still fails 19 tests around integration stream invalidation/message visibility and React `act(...)` warnings; these failures were present before this follow-up and remain outside the focused feature/reducer fixes.
+- `npx @biomejs/biome check src/features/conversation/components/__tests__/ConversationTimeline.test.tsx src/features/agent-workspace/hooks/__tests__/useWorkspacePromptExecution.test.ts src/features/agent-workspace/hooks/useWorkspaceSessions.test.tsx src/pages/AgentWorkspacePage/hooks/workspaceConversationStreamReducer.test.ts` passed for changed frontend test files.
+- `npx @biomejs/biome check src/features/conversation src/features/agent-workspace src/pages/AgentWorkspacePage` still fails with existing formatting/import-order diagnostics in broader Agent Workspace files outside this pass.
+- `npm run type-check` still fails repository-wide with existing frontend errors; after removing the prior `useClientConversationStore.ts` local errors, remaining diagnostics are outside the files changed in this pass.
+- `npm run lint` still fails repository-wide with existing Biome lint diagnostics in unrelated frontend files such as `CustomNodes/GenericNode` and Playwright test utilities.
+- `pytest langflow/tests/services/workspace/test_service.py -q` and `pytest langflow/tests/api/v1/test_workspace.py -q` both fail during collection in the ambient Python environment with `ModuleNotFoundError: No module named 'langflow'`. Retrying with `PYTHONPATH=.` reaches package imports but fails on missing `sqlmodel`. Retrying with `uv run` cannot fetch missing dependencies because the PyPI tunnel fails. These are environment/dependency failures, not introduced assertion failures.

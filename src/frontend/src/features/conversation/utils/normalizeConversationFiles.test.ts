@@ -45,4 +45,37 @@ describe("normalizeConversationFiles", () => {
       ]),
     ).toEqual([]);
   });
+  it("normalizes legacy string/path/uri values to display names and runtime file paths only", () => {
+    expect(
+      normalizeConversationFiles([
+        "file:///tmp/no-run/report final.csv",
+        {
+          uri: "s3://workspace/uploads/original-name.pdf",
+          filename: "original-name.pdf",
+          id: "attachment-row-id",
+        },
+      ]),
+    ).toEqual([
+      {
+        filePath: "file:///tmp/no-run/report final.csv",
+        name: "report final.csv",
+      },
+      {
+        attachmentId: "attachment-row-id",
+        filePath: "s3://workspace/uploads/original-name.pdf",
+        name: "original-name.pdf",
+      },
+    ]);
+  });
+
+  it("does not promote attachment-id-only metadata into runtime files[]", () => {
+    const normalized = normalizeConversationFiles([
+      { attachmentId: "attachment-row-id", name: "display-only.pdf" },
+    ]);
+
+    expect(normalized).toEqual([]);
+    expect(normalized).not.toContainEqual(
+      expect.objectContaining({ filePath: "attachment-row-id" }),
+    );
+  });
 });

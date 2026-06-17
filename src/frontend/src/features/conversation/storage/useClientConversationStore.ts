@@ -11,13 +11,24 @@ export function useClientConversationStore(virtualFlowId: string) {
     [virtualFlowId],
   );
 
-  const getSnapshot = useCallback(
-    () =>
-      virtualFlowId
-        ? JSON.stringify(clientConversationStore.getSessions(virtualFlowId))
-        : "[]",
-    [virtualFlowId],
-  );
+  const getSnapshot = useCallback(() => {
+    if (!virtualFlowId) {
+      return "[]";
+    }
+
+    return JSON.stringify(
+      clientConversationStore.getSessions(virtualFlowId).map((session) => {
+        const snapshotSession: Record<string, unknown> = {
+          id: session.id,
+          title: session.title,
+          isDefault: session.isDefault,
+          messageCount: session.messageCount,
+        };
+
+        return snapshotSession;
+      }),
+    );
+  }, [virtualFlowId]);
 
   useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 

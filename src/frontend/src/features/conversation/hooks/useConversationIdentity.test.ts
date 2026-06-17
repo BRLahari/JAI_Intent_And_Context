@@ -49,6 +49,32 @@ describe("useConversationIdentity", () => {
     expect(result.current.identityMode).toBe("client");
   });
 
+  it("keeps the canonical sourceFlowId in the identity instead of a stale route id", () => {
+    const routeFlowId = "stale-route-flow";
+    const canonicalSourceFlowId = SOURCE_FLOW_ID;
+
+    const routeIdentity = computeConversationIdentity({
+      sourceFlowId: routeFlowId,
+      clientId: CLIENT_ID,
+      isAuthenticated: false,
+      autoLogin: true,
+    });
+    const canonicalIdentity = computeConversationIdentity({
+      sourceFlowId: canonicalSourceFlowId,
+      clientId: CLIENT_ID,
+      isAuthenticated: false,
+      autoLogin: true,
+    });
+
+    expect(canonicalIdentity.sourceFlowId).toBe(canonicalSourceFlowId);
+    expect(canonicalIdentity.virtualFlowId).toBe(
+      uuidv5(`${CLIENT_ID}_${canonicalSourceFlowId}`, uuidv5.DNS),
+    );
+    expect(canonicalIdentity.virtualFlowId).not.toBe(
+      routeIdentity.virtualFlowId,
+    );
+  });
+
   it("uses the virtualFlowId as default session id with display title only", () => {
     const identity = computeConversationIdentity({
       sourceFlowId: SOURCE_FLOW_ID,

@@ -5,10 +5,18 @@ const mockUseGetSharedWorkspaceSessions = jest.fn();
 const mockRenameSharedWorkspaceSession = jest.fn();
 const mockDeleteSharedWorkspaceSession = jest.fn();
 const refetchQueue: jest.Mock[] = [];
+const DEFAULT_VIRTUAL_SESSION_ID = "virtual-_flow-1";
 
-jest.mock("uuid", () => ({
-  v4: () => "local-uuid",
-}));
+jest.mock("uuid", () => {
+  const v5 = Object.assign((value: string) => `virtual-${value}`, {
+    DNS: "dns-namespace",
+  });
+
+  return {
+    v4: () => "local-uuid",
+    v5,
+  };
+});
 
 jest.mock("@/controllers/API/queries/workspace", () => ({
   useGetSharedWorkspaceSessions: (...args: unknown[]) =>
@@ -93,10 +101,12 @@ describe("useWorkspaceSessions", () => {
     const { hook, onLoadingChange } = renderSessionsHook();
 
     await waitFor(() =>
-      expect(hook.result.current.selectedSessionId).toBe("default-session"),
+      expect(hook.result.current.selectedSessionId).toBe(
+        DEFAULT_VIRTUAL_SESSION_ID,
+      ),
     );
     expect(hook.result.current.workspaceSessions[0]).toMatchObject({
-      id: "default-session",
+      id: DEFAULT_VIRTUAL_SESSION_ID,
       title: "Default Session",
       isLocalShell: true,
     });
@@ -192,7 +202,9 @@ describe("useWorkspaceSessions", () => {
     );
     const { hook } = renderSessionsHook();
     await waitFor(() =>
-      expect(hook.result.current.selectedSessionId).toBe("default-session"),
+      expect(hook.result.current.selectedSessionId).toBe(
+        DEFAULT_VIRTUAL_SESSION_ID,
+      ),
     );
 
     act(() => {
@@ -203,13 +215,14 @@ describe("useWorkspaceSessions", () => {
       "local-workspace-session-local-uuid",
     );
     expect(hook.result.current.selectedSession?.isLocalShell).toBe(true);
-    expect(hook.result.current.workspaceSessions.map((session) => session.title))
-      .toEqual([
-        "Default Session",
-        "New run",
-        "Existing persisted session",
-        "Another persisted session",
-      ]);
+    expect(
+      hook.result.current.workspaceSessions.map((session) => session.title),
+    ).toEqual([
+      "Default Session",
+      "New run",
+      "Existing persisted session",
+      "Another persisted session",
+    ]);
   });
 
   it("optimistically renames and rolls back after rename failure", async () => {
@@ -258,7 +271,9 @@ describe("useWorkspaceSessions", () => {
       await hook.result.current.deleteSession("session-1");
     });
 
-    expect(hook.result.current.selectedSessionId).toBe("default-session");
+    expect(hook.result.current.selectedSessionId).toBe(
+      DEFAULT_VIRTUAL_SESSION_ID,
+    );
     expect(
       hook.result.current.workspaceSessions.some((s) => s.id === "session-1"),
     ).toBe(false);

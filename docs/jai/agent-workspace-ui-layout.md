@@ -1937,3 +1937,11 @@ Conversation sidebars and Playground session controls must treat the session id 
 ## Step 12 validation note
 
 The main panel validation keeps the page-level `RunMainPanel` as layout-only composition while the conversation timeline, timestamp display formatting, sender display-name resolution, and file-chip rendering live in `features/conversation`. `WorkspaceConversationThread` remains the Agent Workspace adapter over the shared timeline. Required conversation component coverage passes, and the production build succeeds; the broader Agent Workspace page suite still has stream/cache failures documented in the conversation sync plan.
+
+## Review hardening coverage — 2026-06-17
+
+Added frontend coverage for the UI-facing conversation sync boundaries: canonical conversation identity/default title, anonymous ClientConversationStore cross-surface sync, stable display-title/session-id behavior, runtime file path normalization, and static feature/page import boundaries. `RunMainPanel` remains a page layout shell; hardening tests assert it does not use run-message queries as the primary conversation timeline source.
+
+## Review follow-up hardening — 2026-06-17
+
+Follow-up tests now verify markdown/code rendering for JSON fenced blocks and `status`/`data` tables, keep normal assistant prose visible when it merely mentions control/debug words, and confirm stream reducer removal/error handling for the conversation-first timeline. The related Agent Workspace hook tests now pass with virtual-flow Default Session expectations and the real `uuid.v5.DNS` mock shape.

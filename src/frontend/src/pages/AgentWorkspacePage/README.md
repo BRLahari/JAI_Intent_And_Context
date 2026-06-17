@@ -366,3 +366,11 @@ The main panel now consumes the feature-owned `WorkspaceConversationThread` adap
 ## Step 12 validation note
 
 The page continues to own route and layout orchestration only. Conversation normalization, timestamp display formatting, message articles, empty/loading/error states, and sender display-name behavior are handled by `src/features/conversation`, and the Agent Workspace-specific adapter remains `src/features/agent-workspace/components/WorkspaceConversationThread`. The old page-local conversation renderer and smart composer implementation remain removed. Final validation found the shared conversation tests and production build passing, while the broader page integration suite still has stream/cache assertions to address before declaring the full Step 12 checklist complete.
+
+## Conversation sync hardening coverage — 2026-06-17
+
+Review hardening tests now cover canonical `virtualFlowId` identity, Default Session display-title semantics, anonymous ClientConversationStore Workspace/Playground synchronization, runtime `filePath`/`uri` file submission boundaries, markdown/control-payload filtering, sender display-name fallbacks, stream reducer cache alignment, and static feature/page import boundaries. The Workspace page remains responsible for layout and run overlay composition only; shared conversation state lives in `src/features/conversation`, and Agent Workspace-specific adapters live in `src/features/agent-workspace`.
+
+## Review follow-up hardening — 2026-06-17
+
+The related Agent Workspace focused tests now pass after aligning anonymous no-run prompts with `ClientConversationStore` virtual-flow/session ids and fixing the `uuid.v5.DNS` mock shape. Additional reducer and markdown tests cover message upsert/removal, safe workspace error text, JSON fenced code, `status`/`data` markdown tables, and normal prose that mentions control/debug terms. The large page integration suite still has existing stream invalidation/message visibility and React `act(...)` failures documented in the conversation sync plan.

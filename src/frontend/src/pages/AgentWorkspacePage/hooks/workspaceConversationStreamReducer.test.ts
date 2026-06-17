@@ -102,6 +102,32 @@ describe("workspaceConversationStreamReducer", () => {
       type: "message.delta",
     });
   });
+  it("message.created upserts normalized conversation messages by id", () => {
+    const currentMessages = buildMessageList([
+      buildMessage({ id: "message-1", text: "Old text" }),
+    ]);
+    const replacement = buildMessage({
+      id: "message-1",
+      actor: "assistant",
+      sessionId: "session-1",
+      text: "Updated text",
+      files: ["runtime/file.txt"],
+    });
+
+    const reduction = reduceWorkspaceConversationStreamEvent(
+      currentMessages,
+      buildEvent("message.created", { message: replacement }),
+    );
+
+    expect(reduction.messages?.items).toHaveLength(1);
+    expect(reduction.messages?.items[0]).toMatchObject({
+      id: "message-1",
+      sessionId: "session-1",
+      text: "Updated text",
+      files: ["runtime/file.txt"],
+    });
+  });
+
   it("appends new message.created entries and deduplicates repeats by message id", () => {
     const currentMessages = buildMessageList([
       buildMessage({ id: "message-1", text: "Existing" }),
@@ -837,6 +863,43 @@ describe("workspaceConversationStreamReducer", () => {
       "assistant-message-1",
       "assistant-message-2",
     ]);
+  });
+
+  it("message.removed deletes the matching message from the conversation cache", () => {
+    const currentMessages = buildMessageList([
+      buildMessage({ id: "message-1", text: "Keep" }),
+      buildMessage({ id: "message-2", text: "Remove" }),
+    ]);
+
+    const reduction = reduceWorkspaceConversationStreamEvent(
+      currentMessages,
+      buildEvent("message.removed", { message_id: "message-2" }),
+    );
+
+    expect(reduction.messages?.items.map((message) => message.id)).toEqual([
+      "message-1",
+    ]);
+  });
+
+  it("workspace.error does not render raw debug payloads as assistant text", () => {
+    const reduction = reduceWorkspaceConversationStreamEvent(
+      buildMessageList(),
+      buildEvent("workspace.error", {
+        id: "workspace-error-debug",
+        session_id: "session-1",
+        error: '{"debug":true,"trace":"internal","data":{"secret":"x"}}',
+      }),
+    );
+
+    expect(reduction.messages?.items).toHaveLength(1);
+    expect(reduction.messages?.items[0]).toMatchObject({
+      id: "workspace-error-debug",
+      actor: "assistant",
+      error: true,
+      text: "Workspace run stream failed.",
+    });
+    expect(reduction.messages?.items[0]?.text).not.toContain("debug");
+    expect(reduction.messages?.items[0]?.text).not.toContain("secret");
   });
 
   it("workspace.error renders only safe user-visible error text", () => {
