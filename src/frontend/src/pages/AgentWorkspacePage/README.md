@@ -362,3 +362,7 @@ The Agent Workspace hook-boundary regression matrix is covered by colocated Jest
 ## Conversation-first cleanup
 
 The main panel now consumes the feature-owned `WorkspaceConversationThread` adapter and the shared `features/conversation` timeline primitives. The old page-local `ConversationThread` renderer and page-local `WorkspacePromptInput` implementation were removed; tests import the feature-owned modules directly. The page may import feature modules, but `src/features/*` must not import `pages/AgentWorkspacePage`. Runtime prompt files continue to use `filePath`/`uri` values only; `attachmentId` remains audit/display metadata.
+
+## Step 12 validation note
+
+The page continues to own route and layout orchestration only. Conversation normalization, timestamp display formatting, message articles, empty/loading/error states, and sender display-name behavior are handled by `src/features/conversation`, and the Agent Workspace-specific adapter remains `src/features/agent-workspace/components/WorkspaceConversationThread`. The old page-local conversation renderer and smart composer implementation remain removed. Final validation found the shared conversation tests and production build passing, while the broader page integration suite still has stream/cache assertions to address before declaring the full Step 12 checklist complete.

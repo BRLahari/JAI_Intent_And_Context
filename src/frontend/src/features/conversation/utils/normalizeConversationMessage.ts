@@ -288,9 +288,7 @@ export function normalizeConversationMessage(
   const id = readString(message, ["id"]) ?? sessionId ?? "message";
   const flowId = readString(message, ["flow_id", "flowId"]);
   const runId = readString(message, ["run_id", "runId"]);
-  const timestamp = formatConversationTimestamp(
-    readString(message, ["timestamp"]),
-  );
+  const timestamp = readString(message, ["timestamp"]);
   const category = readString(message, ["category"]);
   const properties = readRecord(message.properties);
   const sessionMetadata =
