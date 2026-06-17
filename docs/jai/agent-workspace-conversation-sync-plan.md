@@ -115,3 +115,13 @@ The renderer intentionally is not wired into `RunMainPanel` yet. Page-local `Con
 - `attachmentId`: needed. New renderer tests verify attachment ids are not displayed as filenames.
 - `WorkspaceRunAttachment`: needed. Attachment API contracts remain unchanged.
 - `@/pages/AgentWorkspacePage` under `src/frontend/src/features`: boundary check. The new conversation components do not import page internals.
+
+## Step 10 status: stable session id and display-title rename/delete semantics
+
+Session rename/delete compatibility now uses the same stable-id contract across Agent Workspace, shared conversation state, and Shareable Playground compatibility paths:
+
+- The default session actual id is the virtual flow id for shared/authenticated and anonymous/AUTO_LOGIN conversation surfaces; its display title is `Default Session`.
+- Rename updates display-title metadata only. It must not rewrite `MessageTable.session_id`, `WorkspaceRun.session_id`, client-store `message.sessionId`, or Playground message `session_id`.
+- Existing old renamed sessions keep their current session id as the stable id. If no display title metadata exists, the client fallback title is the session id itself.
+- Delete clears visible message/title state for the requested stable session id. Backend workspace delete archives linked `WorkspaceRun` rows and deletes user-owned messages; client delete removes the local message bucket and title metadata. Deleting/clearing the default session leaves the synthetic default row available.
+- Playground compatibility rename calls now pass display-title query metadata to backend monitor routes and keep React Query message caches under the original stable session id.

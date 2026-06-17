@@ -80,6 +80,23 @@ describe("ClientConversationStore", () => {
     );
   });
 
+  it("uses the stable session id as the fallback title for old renamed sessions", () => {
+    const store = createStore();
+
+    store.appendOrUpdateMessage("virtual-flow-1", {
+      id: "message-1",
+      sessionId: "legacy-renamed-session",
+      text: "Hello",
+    });
+
+    expect(store.getSessions("virtual-flow-1")).toContainEqual(
+      expect.objectContaining({
+        id: "legacy-renamed-session",
+        title: "legacy-renamed-session",
+      }),
+    );
+  });
+
   it("renames only the display title and keeps the session id stable", () => {
     const store = createStore();
 
@@ -119,12 +136,18 @@ describe("ClientConversationStore", () => {
     let now = 10_000;
     const store = createStore(() => now);
 
-    store.appendOrUpdateMessage("virtual-flow-1", { id: "message-1", text: "Hi" });
+    store.appendOrUpdateMessage("virtual-flow-1", {
+      id: "message-1",
+      text: "Hi",
+    });
     now = 11_001;
 
     expect(store.getMessages("virtual-flow-1", "virtual-flow-1")).toEqual([]);
     expect(store.getSessions("virtual-flow-1")).toEqual([
-      expect.objectContaining({ id: "virtual-flow-1", title: "Default Session" }),
+      expect.objectContaining({
+        id: "virtual-flow-1",
+        title: "Default Session",
+      }),
     ]);
   });
 
@@ -149,7 +172,10 @@ describe("ClientConversationStore", () => {
     const callback = jest.fn();
 
     const unsubscribe = store.subscribe("virtual-flow-1", callback);
-    store.appendOrUpdateMessage("virtual-flow-1", { id: "message-1", text: "Hi" });
+    store.appendOrUpdateMessage("virtual-flow-1", {
+      id: "message-1",
+      text: "Hi",
+    });
 
     expect(callback).toHaveBeenCalledTimes(1);
     unsubscribe();
