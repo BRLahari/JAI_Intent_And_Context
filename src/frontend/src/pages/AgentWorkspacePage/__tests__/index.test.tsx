@@ -37,18 +37,22 @@ jest.mock("@/features/conversation/hooks/useConversationMessages", () => ({
       mockGetConversationSnapshot,
       mockGetConversationSnapshot,
     );
-    const messages = mockConversationMessages;
+    const messages = selectedSessionId
+      ? mockConversationMessages.filter(
+          (message) => message.sessionId === selectedSessionId,
+        )
+      : mockConversationMessages;
     return {
       messages,
       data: messages,
       isLoading: false,
       isFetching: false,
-      error: null,
+      error: mockConversationMessagesError,
       refetch: jest.fn(),
       selectedSessionId,
       identity: {
-        virtualFlowId: "virtual-client-id_flow-1",
-        defaultSessionId: "virtual-client-id_flow-1",
+        virtualFlowId: "default-session",
+        defaultSessionId: "default-session",
         defaultSessionTitle: "Default Session",
         sourceFlowId: "flow-1",
         identityKey: "client-id",
@@ -60,6 +64,7 @@ jest.mock("@/features/conversation/hooks/useConversationMessages", () => ({
 }));
 
 const mockConversationMessages: ConversationMessage[] = [];
+let mockConversationMessagesError: Error | null = null;
 let mockConversationMessagesVersion = 0;
 const mockConversationMessageListeners = new Set<() => void>();
 const mockSubscribeConversationMessages = (listener: () => void) => {
@@ -72,6 +77,65 @@ const mockEmitConversationMessages = () => {
   for (const listener of mockConversationMessageListeners) {
     listener();
   }
+};
+
+const setMockConversationMessages = (messages: ConversationMessage[]) => {
+  mockConversationMessages.length = 0;
+  mockConversationMessages.push(...messages);
+  act(() => {
+    mockEmitConversationMessages();
+  });
+};
+
+const isConversationQueryKey = (
+  filters: { queryKey?: unknown[] } | undefined,
+) => filters?.queryKey?.[0] === "useConversationMessages";
+
+const applyMockConversationQueryUpdate = (
+  filters: { queryKey?: unknown[] } | undefined,
+  updater: unknown,
+) => {
+  if (!isConversationQueryKey(filters)) {
+    return { handled: false, value: undefined };
+  }
+
+  const sessionId =
+    typeof filters?.queryKey?.[2] === "string"
+      ? filters.queryKey[2]
+      : undefined;
+  const currentMessages = sessionId
+    ? mockConversationMessages.filter(
+        (message) => message.sessionId === sessionId,
+      )
+    : [...mockConversationMessages];
+  const nextMessages =
+    typeof updater === "function"
+      ? (
+          updater as (
+            messages: ConversationMessage[],
+          ) => ConversationMessage[] | undefined
+        )(currentMessages)
+      : updater;
+
+  if (nextMessages === undefined) {
+    return { handled: true, value: undefined };
+  }
+
+  if (Array.isArray(nextMessages)) {
+    if (sessionId) {
+      const otherSessionMessages = mockConversationMessages.filter(
+        (message) => message.sessionId !== sessionId,
+      );
+      mockConversationMessages.length = 0;
+      mockConversationMessages.push(...otherSessionMessages, ...nextMessages);
+    } else {
+      mockConversationMessages.length = 0;
+      mockConversationMessages.push(...nextMessages);
+    }
+    mockEmitConversationMessages();
+  }
+
+  return { handled: true, value: nextMessages };
 };
 
 const mockNavigate = jest.fn();
@@ -1103,20 +1167,13 @@ const setupDefaultMocks = () => {
     ...mockSharedWorkspaceSessionsQueryState,
   }));
   mockConversationMessages.length = 0;
+  mockConversationMessagesError = null;
   mockQueryClient.setQueriesData.mockImplementation((filters, updater) => {
-    if (filters?.queryKey?.[0] !== "useConversationMessages") {
-      return undefined;
-    }
-    const nextMessages =
-      typeof updater === "function"
-        ? updater([...mockConversationMessages])
-        : updater;
-    mockConversationMessages.length = 0;
-    if (Array.isArray(nextMessages)) {
-      mockConversationMessages.push(...nextMessages);
-    }
-    mockEmitConversationMessages();
-    return nextMessages;
+    const conversationUpdate = applyMockConversationQueryUpdate(
+      filters,
+      updater,
+    );
+    return conversationUpdate.handled ? conversationUpdate.value : undefined;
   });
   mockQueryClient.invalidateQueries.mockResolvedValue(undefined);
   mockQueryClient.refetchQueries.mockResolvedValue(undefined);
@@ -1831,6 +1888,14 @@ describe("AgentWorkspacePage", () => {
     mockPatchWorkspaceRun.mockReturnValueOnce(patchDeferred.promise);
 
     try {
+      setMockConversationMessages([
+        buildWorkspaceRunMessage({
+          id: "message-persisted-conversation",
+          sessionId: "persisted-1",
+          text: "Persisted conversation content",
+        }) as ConversationMessage,
+      ]);
+
       await setupPersistedWorkspaceSession();
 
       fireEvent.click(
@@ -2263,6 +2328,14 @@ describe("AgentWorkspacePage", () => {
   );
 
   it("handles canonical envelopes delivered through the default SSE message event", async () => {
+    setMockConversationMessages([
+      buildWorkspaceRunMessage({
+        id: "cached-message-after-cancel",
+        sessionId: "default-session",
+        text: "Cached message survives cancellation",
+      }) as ConversationMessage,
+    ]);
+
     render(<AgentWorkspacePage />);
 
     await bindDefaultSessionToWorkspaceRun();
@@ -2314,8 +2387,14 @@ describe("AgentWorkspacePage", () => {
         refetch: mockRefetchWorkspaceRunMessages,
       }),
     );
-    mockQueryClient.setQueriesData.mockImplementation((_filters, updater) => {
+    mockQueryClient.setQueriesData.mockImplementation((filters, updater) => {
+      const conversationUpdate = applyMockConversationQueryUpdate(
+        filters,
+        updater,
+      );
+      if (conversationUpdate.handled) return conversationUpdate.value;
       messageQueryData = updater(messageQueryData) ?? messageQueryData;
+      return messageQueryData;
     });
     const streamedMessage = buildWorkspaceRunMessage({
       id: "message-streamed-1",
@@ -2401,8 +2480,14 @@ describe("AgentWorkspacePage", () => {
         refetch: mockRefetchWorkspaceRunMessages,
       }),
     );
-    mockQueryClient.setQueriesData.mockImplementation((_filters, updater) => {
+    mockQueryClient.setQueriesData.mockImplementation((filters, updater) => {
+      const conversationUpdate = applyMockConversationQueryUpdate(
+        filters,
+        updater,
+      );
+      if (conversationUpdate.handled) return conversationUpdate.value;
       messageQueryData = updater(messageQueryData) ?? messageQueryData;
+      return messageQueryData;
     });
     mockSendWorkspaceRunMessage.mockImplementationOnce(async (payload) => {
       payload.onEvent?.({
@@ -2413,7 +2498,7 @@ describe("AgentWorkspacePage", () => {
           payload: {
             message: buildWorkspaceRunMessage({
               id: "persisted-user-message-1",
-              sessionId: "run-persisted-1",
+              sessionId: "persisted-1",
               text: "Stream persisted prompt",
               actor: "user",
               sender: "User",
@@ -2430,7 +2515,7 @@ describe("AgentWorkspacePage", () => {
           payload: {
             message: buildWorkspaceRunMessage({
               id: "persisted-user-message-1",
-              sessionId: "run-persisted-1",
+              sessionId: "persisted-1",
               text: "Stream persisted prompt",
               actor: "user",
               sender: "User",
@@ -2446,7 +2531,7 @@ describe("AgentWorkspacePage", () => {
           runId: "run-persisted-1",
           payload: {
             messageId: "persisted-assistant-message-1",
-            sessionId: "run-persisted-1",
+            sessionId: "persisted-1",
             delta: "First",
           },
         }),
@@ -2459,7 +2544,7 @@ describe("AgentWorkspacePage", () => {
           runId: "run-persisted-1",
           payload: {
             messageId: "persisted-assistant-message-1",
-            sessionId: "run-persisted-1",
+            sessionId: "persisted-1",
             delta: " second",
           },
         }),
@@ -2472,7 +2557,7 @@ describe("AgentWorkspacePage", () => {
           payload: {
             message: buildWorkspaceRunMessage({
               id: "persisted-assistant-message-1",
-              sessionId: "run-persisted-1",
+              sessionId: "persisted-1",
               text: "Completed assistant response",
               actor: "assistant",
               sender: "assistant",
@@ -2600,6 +2685,13 @@ describe("AgentWorkspacePage", () => {
     render(<AgentWorkspacePage />);
 
     await bindDefaultSessionToWorkspaceRun();
+    setMockConversationMessages([
+      buildWorkspaceRunMessage({
+        id: "cached-message-after-cancel",
+        sessionId: "default-session",
+        text: "Cached message survives cancellation",
+      }) as ConversationMessage,
+    ]);
 
     expect(
       screen.getByText("Cached message survives cancellation"),
@@ -2625,6 +2717,8 @@ describe("AgentWorkspacePage", () => {
         refetch: mockRefetchWorkspaceRunMessages,
       }),
     );
+
+    mockConversationMessagesError = new Error("Network unavailable");
 
     render(<AgentWorkspacePage />);
 
@@ -2722,7 +2816,10 @@ describe("AgentWorkspacePage", () => {
 
       expectWorkspaceStreamInvalidations(queryKeyNames);
       expectOnlyWorkspaceStreamRefetches(refetchMocks);
-      expect(mockQueryClient.setQueriesData).not.toHaveBeenCalled();
+      expect(mockQueryClient.setQueriesData).toHaveBeenCalledWith(
+        { queryKey: ["useGetWorkspaceRunMessages", expect.any(String)] },
+        expect.any(Function),
+      );
     },
   );
 
@@ -2826,6 +2923,14 @@ describe("AgentWorkspacePage", () => {
         }),
       );
 
+      setMockConversationMessages([
+        buildWorkspaceRunMessage({
+          id: "message-persisted-conversation",
+          sessionId: "persisted-1",
+          text: "Persisted conversation content",
+        }) as ConversationMessage,
+      ]);
+
       await setupPersistedWorkspaceSession();
 
       const mainPanel = screen.getByTestId("workspace-run-detail");
@@ -2876,7 +2981,10 @@ describe("AgentWorkspacePage", () => {
         mockRefetchWorkspaceRunTraceSummary,
         mockRefetchWorkspaceRunTopBar,
       ]);
-      expect(mockQueryClient.setQueriesData).not.toHaveBeenCalled();
+      expect(mockQueryClient.setQueriesData).toHaveBeenCalledWith(
+        { queryKey: ["useGetWorkspaceRunMessages", expect.any(String)] },
+        expect.any(Function),
+      );
       expectInspectorTabSelected(getInspectorPanel(), "Trace");
       expect(getInspectorPanel().style.width).toBe(preservedInspectorWidth);
       expectMainConversationPrimary(mainPanel);
@@ -3058,7 +3166,10 @@ describe("AgentWorkspacePage", () => {
       });
       expect(mockRefetchWorkspaceRunOps).toHaveBeenCalled();
       expect(mockRefetchWorkspaceRunTopBar).toHaveBeenCalled();
-      expect(mockQueryClient.setQueriesData).not.toHaveBeenCalled();
+      expect(mockQueryClient.setQueriesData).toHaveBeenCalledWith(
+        { queryKey: ["useGetWorkspaceRunMessages", expect.any(String)] },
+        expect.any(Function),
+      );
     });
   });
 
@@ -4641,6 +4752,14 @@ describe("AgentWorkspacePage", () => {
       mockRollbackWorkspaceRunMemory.mockReturnValueOnce(
         rollbackDeferred.promise,
       );
+
+      setMockConversationMessages([
+        buildWorkspaceRunMessage({
+          id: "message-persisted-conversation",
+          sessionId: "persisted-1",
+          text: "Persisted conversation content",
+        }) as ConversationMessage,
+      ]);
 
       await setupPersistedWorkspaceSession();
       const inspectorPanel = getInspectorPanel();
@@ -8115,6 +8234,13 @@ describe("AgentWorkspacePage", () => {
     await waitFor(() => {
       expect(newRunSession).toHaveAttribute("data-run-id", "run-new-initial");
     });
+    setMockConversationMessages([
+      buildWorkspaceRunMessage({
+        id: "new-run-initial-message",
+        sessionId: "local-workspace-session-generated-client-id",
+        text: "Start from New run",
+      }) as ConversationMessage,
+    ]);
 
     expect(screen.getByText("Start from New run")).toBeInTheDocument();
     expect(
@@ -8194,6 +8320,13 @@ describe("AgentWorkspacePage", () => {
     await waitFor(() => {
       expect(newRunSession).toHaveAttribute("data-run-id", "run-new-switch");
     });
+    setMockConversationMessages([
+      buildWorkspaceRunMessage({
+        id: "new-switch-message",
+        sessionId: "local-workspace-session-generated-client-id",
+        text: "Switching should keep this message",
+      }) as ConversationMessage,
+    ]);
     expect(
       screen.getByText("Switching should keep this message"),
     ).toBeInTheDocument();
@@ -8202,6 +8335,8 @@ describe("AgentWorkspacePage", () => {
     ).not.toBeInTheDocument();
     expect(screen.queryByText("canceled")).not.toBeInTheDocument();
 
+    mockConversationMessagesError = new Error("Network unavailable");
+    setMockConversationMessages([]);
     fireEvent.click(getSessionButton("Default Session"));
 
     expect(
@@ -8316,6 +8451,13 @@ describe("AgentWorkspacePage", () => {
     expect(
       await screen.findByRole("heading", { name: "Returned run detail title" }),
     ).toBeInTheDocument();
+    setMockConversationMessages([
+      buildWorkspaceRunMessage({
+        id: "promoted-message-1",
+        sessionId: "default-session",
+        text: "Returned message from messages hook",
+      }) as ConversationMessage,
+    ]);
     expect(
       screen.getByText("Returned message from messages hook"),
     ).toBeInTheDocument();
@@ -8544,8 +8686,14 @@ describe("AgentWorkspacePage", () => {
         refetch: mockRefetchWorkspaceRunMessages,
       }),
     );
-    mockQueryClient.setQueriesData.mockImplementation((_filters, updater) => {
+    mockQueryClient.setQueriesData.mockImplementation((filters, updater) => {
+      const conversationUpdate = applyMockConversationQueryUpdate(
+        filters,
+        updater,
+      );
+      if (conversationUpdate.handled) return conversationUpdate.value;
       messageQueryData = updater(messageQueryData) ?? messageQueryData;
+      return messageQueryData;
     });
     mockRefetchWorkspaceRunMessages.mockImplementationOnce(async () => {
       messageQueryData = { items: [persistedUserMessage], nextCursor: null };
@@ -8711,8 +8859,14 @@ describe("AgentWorkspacePage", () => {
         refetch: mockRefetchWorkspaceRunMessages,
       }),
     );
-    mockQueryClient.setQueriesData.mockImplementation((_filters, updater) => {
+    mockQueryClient.setQueriesData.mockImplementation((filters, updater) => {
+      const conversationUpdate = applyMockConversationQueryUpdate(
+        filters,
+        updater,
+      );
+      if (conversationUpdate.handled) return conversationUpdate.value;
       messageQueryData = updater(messageQueryData) ?? messageQueryData;
+      return messageQueryData;
     });
     mockSendWorkspaceRunMessage.mockImplementationOnce(async (payload) => {
       payload.onEvent?.({
@@ -9156,6 +9310,13 @@ describe("AgentWorkspacePage", () => {
     expect(
       screen.queryByTestId("empty-workspace-session"),
     ).not.toBeInTheDocument();
+    setMockConversationMessages([
+      buildWorkspaceRunMessage({
+        id: "bound-hook-message",
+        sessionId: "default-session",
+        text: "Existing bound message from messages hook",
+      }) as ConversationMessage,
+    ]);
     expect(
       screen.getByText("Existing bound message from messages hook"),
     ).toBeInTheDocument();
@@ -9277,6 +9438,13 @@ describe("AgentWorkspacePage", () => {
     expect(mockCreateOwnerPrivateWorkspaceRun).not.toHaveBeenCalled();
     expect(persistedSession).toHaveAttribute("data-run-id", "run-persisted-1");
     expect(mockRefetchWorkspaceRunMessages).not.toHaveBeenCalled();
+    setMockConversationMessages([
+      buildWorkspaceRunMessage({
+        id: "message-persisted-1",
+        sessionId: "persisted-session",
+        text: "Persisted follow-up prompt",
+      }) as ConversationMessage,
+    ]);
     view.rerender(<AgentWorkspacePage />);
     expect(screen.getByText("Persisted follow-up prompt")).toBeInTheDocument();
     expect(
@@ -9543,7 +9711,12 @@ describe("AgentWorkspacePage", () => {
       | undefined;
     let setQueriesDataCalls = 0;
     let stoppedStreamingMessage: WorkspaceRunMessageRead | undefined;
-    mockQueryClient.setQueriesData.mockImplementation((_query, updater) => {
+    mockQueryClient.setQueriesData.mockImplementation((filters, updater) => {
+      const conversationUpdate = applyMockConversationQueryUpdate(
+        filters,
+        updater,
+      );
+      if (conversationUpdate.handled) return conversationUpdate.value;
       setQueriesDataCalls += 1;
       if (typeof updater === "function") {
         const updatedMessages = updater({

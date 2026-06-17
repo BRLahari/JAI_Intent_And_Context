@@ -1205,3 +1205,7 @@ WorkspaceRun session overlay selection is explicitly ordered as active `RUNNING`
 No backend files changed in branch `codex/workspace-conversation-sync-ui-dev` (base local ui-dev-equivalent head `152a8236`). The recent trace enum persistence files, including Alembic versions and trace model/tests/query files, were intentionally left untouched. Backend workspace tests were not run because this pass changed only frontend conversation synchronization and documentation.
 
 Frontend authenticated conversation fetching now sends both `source_flow_id` and `session_id` to the shared messages endpoint while retaining frontend filtering as a safety guard. Anonymous/AUTO_LOGIN no-run execution is documented as a temporary frontend limitation: without a public-build adapter in this pass, the client stores a completed unavailable assistant message rather than opening a WorkspaceRun or leaving a never-ending streaming placeholder.
+
+## Conversation sync blocker follow-up — 2026-06-17
+
+No backend implementation changed. Frontend session-exact fetching and cache behavior were validated with the AgentWorkspacePage integration suite passing locally. The no-run anonymous/AUTO_LOGIN path remains frontend-local and does not call shared create-run APIs; it stores a completed unavailable assistant message until a public-build adapter is implemented. Upload-button files and trace enum/migration/model/query files were preserved untouched.

@@ -34,6 +34,51 @@ describe("useClientConversationStore", () => {
     consoleError.mockRestore();
   });
 
+  it("does not write localStorage from getSnapshot while legacy sessionStorage exists", () => {
+    window.sessionStorage.setItem(
+      VIRTUAL_FLOW_ID,
+      JSON.stringify([{ id: "legacy-message", text: "Legacy" }]),
+    );
+    const setItemSpy = jest.spyOn(window.localStorage.__proto__, "setItem");
+
+    renderHook(() => useClientConversationStore(VIRTUAL_FLOW_ID));
+
+    expect(setItemSpy).not.toHaveBeenCalledWith(
+      `langflow:conversation:flow:${VIRTUAL_FLOW_ID}`,
+      expect.any(String),
+    );
+    setItemSpy.mockRestore();
+  });
+
+  it("migrates legacy sessionStorage on first explicit store read", () => {
+    window.sessionStorage.setItem(
+      VIRTUAL_FLOW_ID,
+      JSON.stringify([{ id: "legacy-message", text: "Legacy" }]),
+    );
+
+    const { result } = renderHook(() =>
+      useClientConversationStore(VIRTUAL_FLOW_ID),
+    );
+
+    let messages: ReturnType<typeof result.current.getMessages> = [];
+    act(() => {
+      messages = result.current.getMessages();
+    });
+
+    expect(messages).toEqual([
+      expect.objectContaining({
+        id: "legacy-message",
+        text: "Legacy",
+        sessionId: VIRTUAL_FLOW_ID,
+      }),
+    ]);
+    expect(
+      window.localStorage.getItem(
+        `langflow:conversation:flow:${VIRTUAL_FLOW_ID}`,
+      ),
+    ).toContain("legacy-message");
+  });
+
   it("shares anonymous Playground-style writes with Workspace reads by virtualFlowId", () => {
     clientConversationStore.setMessages(VIRTUAL_FLOW_ID, [
       {
@@ -109,11 +154,6 @@ describe("useClientConversationStore", () => {
         streaming: true,
         sessionId: VIRTUAL_FLOW_ID,
       });
-      window.dispatchEvent(
-        new StorageEvent("storage", {
-          key: `langflow:conversation:flow:${VIRTUAL_FLOW_ID}`,
-        }),
-      );
     });
 
     expect(result.current.getMessages()[0]).toEqual(
@@ -128,11 +168,6 @@ describe("useClientConversationStore", () => {
         streaming: false,
         sessionId: VIRTUAL_FLOW_ID,
       });
-      window.dispatchEvent(
-        new StorageEvent("storage", {
-          key: `langflow:conversation:flow:${VIRTUAL_FLOW_ID}`,
-        }),
-      );
     });
 
     expect(result.current.getMessages()).toHaveLength(1);
@@ -155,11 +190,6 @@ describe("useClientConversationStore", () => {
       });
       result.current.setSessionTitle(VIRTUAL_FLOW_ID, "Renamed session");
       result.current.removeMessage("message-to-remove");
-      window.dispatchEvent(
-        new StorageEvent("storage", {
-          key: `langflow:conversation:flow:${VIRTUAL_FLOW_ID}`,
-        }),
-      );
     });
 
     expect(result.current.getMessages()).toEqual([]);

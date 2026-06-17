@@ -14,6 +14,14 @@ type StoredSession = {
   updatedAt?: string;
 };
 
+export type ClientConversationSessionSnapshot = {
+  id: string;
+  title: string;
+  isDefault: boolean;
+  messageCount: number;
+  revision: number;
+};
+
 type StoredConversationRecord = {
   version: number;
   virtualFlowId: string;
@@ -42,6 +50,7 @@ type ClientConversationStoreOptions = {
 type ConversationStoreEvent = {
   type: "conversation:update";
   virtualFlowId: string;
+  originId?: string;
 };
 
 export type ConversationStoreCallback = () => void;
@@ -116,6 +125,11 @@ const isCompatibleLegacyMessage = (
     Array.isArray((value as { contentBlocks?: unknown }).contentBlocks));
 
 export class ClientConversationStore {
+  private readonly originId = `client-conversation-store-${Math.random()}`;
+  private readonly localListeners = new Map<
+    string,
+    Set<ConversationStoreCallback>
+  >();
   private readonly storage?: Storage;
   private readonly sessionStorage?: Storage;
   private readonly ttlMs: number;
@@ -169,6 +183,42 @@ export class ClientConversationStore {
 
   getRevision(virtualFlowId: string): number {
     return this.readRecord(virtualFlowId).revision ?? 0;
+  }
+
+  peekRevision(virtualFlowId: string): number {
+    return this.peekRecord(virtualFlowId)?.revision ?? 0;
+  }
+
+  peekSessionSnapshot(
+    virtualFlowId: string,
+  ): ClientConversationSessionSnapshot[] {
+    const record = this.peekRecord(virtualFlowId);
+    const revision = record?.revision ?? 0;
+
+    if (!record || this.isExpired(record)) {
+      return [this.createDefaultSessionSnapshot(virtualFlowId, revision)];
+    }
+
+    const sessionIds = new Set([
+      virtualFlowId,
+      ...Object.keys(record.sessions ?? {}),
+      ...Object.keys(record.messagesBySession ?? {}),
+    ]);
+
+    return Array.from(sessionIds).map((sessionId) => {
+      const session = record.sessions?.[sessionId] ?? {};
+      const messages = record.messagesBySession?.[sessionId] ?? [];
+
+      return {
+        id: sessionId,
+        title:
+          session.title?.trim() ||
+          (sessionId === virtualFlowId ? DEFAULT_SESSION_TITLE : sessionId),
+        isDefault: sessionId === virtualFlowId,
+        messageCount: messages.length,
+        revision,
+      };
+    });
   }
 
   setMessages(virtualFlowId: string, messages: ConversationMessage[]) {
@@ -291,11 +341,18 @@ export class ClientConversationStore {
   }
 
   subscribe(virtualFlowId: string, callback: ConversationStoreCallback) {
+    const listeners = this.localListeners.get(virtualFlowId) ?? new Set();
+    listeners.add(callback);
+    this.localListeners.set(virtualFlowId, listeners);
+
     const broadcastChannel = this.broadcastChannelFactory?.(
       `${STORAGE_PREFIX}:${virtualFlowId}`,
     );
     const handleBroadcast = (event: MessageEvent<ConversationStoreEvent>) => {
-      if (event.data?.virtualFlowId === virtualFlowId) {
+      if (
+        event.data?.virtualFlowId === virtualFlowId &&
+        event.data.originId !== this.originId
+      ) {
         callback();
       }
     };
@@ -314,6 +371,11 @@ export class ClientConversationStore {
     this.windowRef?.addEventListener("storage", handleStorage);
 
     return () => {
+      const currentListeners = this.localListeners.get(virtualFlowId);
+      currentListeners?.delete(callback);
+      if (currentListeners?.size === 0) {
+        this.localListeners.delete(virtualFlowId);
+      }
       broadcastChannel?.removeEventListener(
         "message",
         handleBroadcast as EventListener,
@@ -338,6 +400,10 @@ export class ClientConversationStore {
     return record;
   }
 
+  private peekRecord(virtualFlowId: string) {
+    return this.readStoredRecord(virtualFlowId);
+  }
+
   private readStoredRecord(virtualFlowId: string) {
     if (!isBrowserStorageAvailable(this.storage)) {
       return undefined;
@@ -346,6 +412,19 @@ export class ClientConversationStore {
     return safeJsonParse<StoredConversationRecord>(
       this.storage.getItem(getRecordKey(virtualFlowId)),
     );
+  }
+
+  private createDefaultSessionSnapshot(
+    virtualFlowId: string,
+    revision: number,
+  ): ClientConversationSessionSnapshot {
+    return {
+      id: virtualFlowId,
+      title: DEFAULT_SESSION_TITLE,
+      isDefault: true,
+      messageCount: 0,
+      revision,
+    };
   }
 
   private createRecord(virtualFlowId: string): StoredConversationRecord {
@@ -378,6 +457,7 @@ export class ClientConversationStore {
       this.storage.setItem(getRecordKey(record.virtualFlowId), value);
     }
 
+    this.notifyLocalListeners(record.virtualFlowId);
     this.broadcast(record.virtualFlowId);
   }
 
@@ -433,11 +513,21 @@ export class ClientConversationStore {
     return messages.at(-1)?.timestamp ?? null;
   }
 
+  private notifyLocalListeners(virtualFlowId: string) {
+    for (const listener of this.localListeners.get(virtualFlowId) ?? []) {
+      listener();
+    }
+  }
+
   private broadcast(virtualFlowId: string) {
     const channel = this.broadcastChannelFactory?.(
       `${STORAGE_PREFIX}:${virtualFlowId}`,
     );
-    channel?.postMessage({ type: "conversation:update", virtualFlowId });
+    channel?.postMessage({
+      type: "conversation:update",
+      virtualFlowId,
+      originId: this.originId,
+    });
     channel?.close();
   }
 }

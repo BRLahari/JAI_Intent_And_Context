@@ -16,20 +16,8 @@ export function useClientConversationStore(virtualFlowId: string) {
       return "[]";
     }
 
-    const revision = clientConversationStore.getRevision(virtualFlowId);
-
     return JSON.stringify(
-      clientConversationStore.getSessions(virtualFlowId).map((session) => {
-        const snapshotSession: Record<string, unknown> = {
-          id: session.id,
-          title: session.title,
-          isDefault: session.isDefault,
-          messageCount: session.messageCount,
-          revision,
-        };
-
-        return snapshotSession;
-      }),
+      clientConversationStore.peekSessionSnapshot(virtualFlowId),
     );
   }, [virtualFlowId]);
 
