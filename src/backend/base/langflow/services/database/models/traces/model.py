@@ -14,35 +14,26 @@ from langflow.serialization.serialization import serialize
 
 
 def _enum_values(enum_cls: type[Enum]) -> list[str]:
-    """Return the enum's string values so SQLAlchemy serializes them instead of the enum NAMEs.
-
-    The trace/span PostgreSQL enums (``spanstatus``, ``spantype``, ``spankind``) are defined
-    in migration ``3478f0bd6ccb`` using the enum *values*. Without this callable, SQLAlchemy
-    sends the enum *names* (e.g. ``"OK"`` instead of ``"ok"``) on insert, which PostgreSQL
-    rejects with ``invalid input value for enum spanstatus: "OK"``.
-    """
+    """Return the enum's string values for DB enums whose labels match values."""
     return [member.value for member in enum_cls]
 
 
-class _LegacyCaseEnum(sa_types.TypeDecorator):
-    """SQLAlchemy column type that normalises legacy uppercase enum names on read.
+def _enum_names(enum_cls: type[Enum]) -> list[str]:
+    """Return enum member names for DB enums that persist Python enum names."""
+    return [member.name for member in enum_cls]
 
-    Before ``values_callable=_enum_values`` was added, SQLAlchemy stored enum
-    *names* (e.g. ``'OK'``) rather than enum *values* (e.g. ``'ok'``).
-    The result_processor introduced by that fix validates the raw DB string
-    against the values list, so old rows with uppercase names raise
-    ``LookupError``.
 
-    This decorator intercepts the raw DB string and tries a case-insensitive
-    match against both enum values and enum names so old and new rows both
-    round-trip cleanly.
+class _NamePersistedCaseCompatibleEnum(sa_types.TypeDecorator):
+    """Persist enum member names while accepting legacy name/value casing on read and write.
 
-    ``result_processor`` is overridden so the impl (``SQLEnum``) processor
-    does not run first. A plain :class:`TypeDecorator` runs the impl's
-    ``result_processor`` *before* ``process_result_value``, and the
-    impl's processor raises ``LookupError`` on legacy uppercase strings
-    before our normalisation gets a chance to run. See
-    https://github.com/langflow-ai/langflow/issues/13318.
+    ``spanstatus`` and ``spantype`` must store the Python enum member names
+    (``OK``, ``ERROR``, ``CHAIN``) to match existing PostgreSQL enum labels.
+    Older development databases and rows may still contain lowercase enum
+    values (``ok``, ``error``, ``chain``), so this decorator normalises both
+    names and values case-insensitively.
+
+    ``result_processor`` intentionally bypasses ``SQLEnum``'s strict processor
+    so legacy lowercase rows do not raise before our normalisation runs.
     """
 
     impl = SQLEnum
@@ -50,9 +41,9 @@ class _LegacyCaseEnum(sa_types.TypeDecorator):
 
     def __init__(self, enum_cls: type[Enum], *, name: str) -> None:
         self._enum_cls = enum_cls
-        self._by_value: dict[str, Enum] = {m.value: m for m in enum_cls}
-        self._by_name: dict[str, Enum] = {m.name: m for m in enum_cls}
-        super().__init__(enum_cls, name=name, values_callable=_enum_values)
+        self._by_value: dict[str, Enum] = {str(m.value).lower(): m for m in enum_cls}
+        self._by_name: dict[str, Enum] = {m.name.lower(): m for m in enum_cls}
+        super().__init__(enum_cls, name=name, values_callable=_enum_names)
 
     def result_processor(self, dialect, _coltype):
         """Skip the impl's strict ``result_processor`` so legacy rows can be normalised.
@@ -60,8 +51,8 @@ class _LegacyCaseEnum(sa_types.TypeDecorator):
         The default ``TypeDecorator.result_processor`` chains
         ``impl.result_processor`` → ``process_result_value``. The impl is
         ``SQLEnum`` whose processor calls ``_object_value_for_elem`` and raises
-        ``LookupError`` on any string not in the lowercase values list. Pre-v1.9.2
-        rows persist the enum *names* (e.g. ``'OK'``) which fail that check
+        ``LookupError`` on any string not in its configured labels. Legacy rows
+        may contain lowercase enum values (e.g. ``'ok'``), which fail that check
         before ``process_result_value`` can normalise them. We bypass the impl
         here and run only our own normalisation against the raw DB value.
         """
@@ -71,19 +62,31 @@ class _LegacyCaseEnum(sa_types.TypeDecorator):
 
         return process
 
-    def process_result_value(self, value: str | None, _dialect) -> Enum | None:
-        if value is None:
-            return None
+    def _coerce_member(self, value: Enum | str) -> Enum:
         if isinstance(value, self._enum_cls):
             return value
-        member = self._by_value.get(value) or self._by_name.get(value)
-        if member is None:
-            lower = value.lower()
-            member = self._by_value.get(lower) or self._by_name.get(lower)
+        if not isinstance(value, str):
+            msg = f"{value!r} is not a valid {self._enum_cls.__name__} value"
+            raise LookupError(msg)
+        normalized = value.lower()
+        member = self._by_value.get(normalized) or self._by_name.get(normalized)
         if member is None:
             msg = f"{value!r} is not a valid {self._enum_cls.__name__} value"
             raise LookupError(msg)
         return member
+
+    def process_bind_param(self, value: Enum | str | None, _dialect) -> str | None:
+        if value is None:
+            return None
+        return self._coerce_member(value).name
+
+    def process_result_value(self, value: str | None, _dialect) -> Enum | None:
+        if value is None:
+            return None
+        return self._coerce_member(value)
+
+
+_LegacyCaseEnum = _NamePersistedCaseCompatibleEnum
 
 
 class SpanKind(str, Enum):
@@ -138,7 +141,7 @@ class TraceBase(SQLModel):
     status: SpanStatus = Field(
         default=SpanStatus.UNSET,
         sa_column=Column(
-            _LegacyCaseEnum(SpanStatus, name="spanstatus"),
+            _NamePersistedCaseCompatibleEnum(SpanStatus, name="spanstatus"),
             nullable=False,
         ),
         description="Overall trace status",
@@ -288,7 +291,7 @@ class SpanBase(SQLModel):
     span_type: SpanType = Field(
         default=SpanType.CHAIN,
         sa_column=Column(
-            _LegacyCaseEnum(SpanType, name="spantype"),
+            _NamePersistedCaseCompatibleEnum(SpanType, name="spantype"),
             nullable=False,
         ),
         description="Type of operation",
@@ -296,7 +299,7 @@ class SpanBase(SQLModel):
     status: SpanStatus = Field(
         default=SpanStatus.UNSET,
         sa_column=Column(
-            _LegacyCaseEnum(SpanStatus, name="spanstatus"),
+            _NamePersistedCaseCompatibleEnum(SpanStatus, name="spanstatus"),
             nullable=False,
         ),
         description="Execution status",

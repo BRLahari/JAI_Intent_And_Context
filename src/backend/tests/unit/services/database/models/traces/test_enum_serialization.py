@@ -1,13 +1,9 @@
 """Regression tests for PostgreSQL enum serialization on the trace/span tables.
 
-The PostgreSQL enums ``spanstatus``, ``spantype`` and ``spankind`` (created in
-migration ``3478f0bd6ccb``) are defined with the enum *values* as labels.  If
-SQLAlchemy falls back to its default behaviour of serialising the enum *name*,
-inserts fail with e.g. ``invalid input value for enum spanstatus: "OK"``.
-
-These tests pin the fix to issue #12817 by asserting the SQLAlchemy ``Enum``
-columns on ``TraceTable`` / ``SpanTable`` advertise the enum values (not names)
-and keep the PG enum type names aligned with the migration.
+The trace/span PostgreSQL enums ``spanstatus`` and ``spantype`` are persisted
+with Python enum member names (uppercase) while API enums keep lowercase values.
+These tests assert that SQLAlchemy binds uppercase names and still decodes legacy
+lowercase rows.
 """
 
 from __future__ import annotations
@@ -23,6 +19,7 @@ from langflow.services.database.models.traces.model import (
     TraceSummaryRead,
     TraceTable,
     _LegacyCaseEnum,
+    _NamePersistedCaseCompatibleEnum,
 )
 from sqlalchemy import Enum as SQLEnum
 from sqlalchemy import text
@@ -45,9 +42,9 @@ def _column_enum(table, column_name: str) -> SQLEnum:
 
 
 class TestTraceStatusEnumColumn:
-    def test_uses_lowercase_enum_values_not_names(self):
+    def test_uses_uppercase_enum_names_not_values(self):
         enum_type = _column_enum(TraceTable, "status")
-        assert enum_type.enums == ["unset", "ok", "error"]
+        assert enum_type.enums == ["UNSET", "OK", "ERROR"]
 
     def test_pg_type_name_matches_migration(self):
         enum_type = _column_enum(TraceTable, "status")
@@ -56,12 +53,12 @@ class TestTraceStatusEnumColumn:
     @pytest.mark.parametrize(
         ("member", "expected"),
         [
-            (SpanStatus.UNSET, "unset"),
-            (SpanStatus.OK, "ok"),
-            (SpanStatus.ERROR, "error"),
+            (SpanStatus.UNSET, "UNSET"),
+            (SpanStatus.OK, "OK"),
+            (SpanStatus.ERROR, "ERROR"),
         ],
     )
-    def test_bind_processor_emits_enum_value(self, member, expected):
+    def test_bind_processor_emits_enum_name(self, member, expected):
         enum_type = _column_enum(TraceTable, "status")
         dialect = postgresql.dialect()
         bind_processor = enum_type.bind_processor(dialect)
@@ -73,9 +70,9 @@ class TestTraceStatusEnumColumn:
 
 
 class TestSpanStatusEnumColumn:
-    def test_uses_lowercase_enum_values_not_names(self):
+    def test_uses_uppercase_enum_names_not_values(self):
         enum_type = _column_enum(SpanTable, "status")
-        assert enum_type.enums == ["unset", "ok", "error"]
+        assert enum_type.enums == ["UNSET", "OK", "ERROR"]
 
     def test_shares_pg_type_name_with_trace_status(self):
         # Both columns must point at the same PG enum type created by the migration.
@@ -83,28 +80,28 @@ class TestSpanStatusEnumColumn:
 
 
 class TestSpanTypeEnumColumn:
-    def test_uses_lowercase_enum_values_not_names(self):
+    def test_uses_uppercase_enum_names_not_values(self):
         enum_type = _column_enum(SpanTable, "span_type")
         assert enum_type.enums == [
-            "chain",
-            "llm",
-            "tool",
-            "retriever",
-            "embedding",
-            "parser",
-            "agent",
+            "CHAIN",
+            "LLM",
+            "TOOL",
+            "RETRIEVER",
+            "EMBEDDING",
+            "PARSER",
+            "AGENT",
         ]
 
     def test_pg_type_name_matches_migration(self):
         assert _column_enum(SpanTable, "span_type").name == "spantype"
 
     @pytest.mark.parametrize("member", list(SpanType))
-    def test_bind_processor_emits_enum_value(self, member):
+    def test_bind_processor_emits_enum_name(self, member):
         enum_type = _column_enum(SpanTable, "span_type")
         dialect = postgresql.dialect()
         bind_processor = enum_type.bind_processor(dialect)
         bound = bind_processor(member) if bind_processor else member
-        assert bound == member.value
+        assert bound == member.name
 
 
 class TestSpanKindEnumColumn:
@@ -122,7 +119,7 @@ class TestSpanKindEnumColumn:
         assert _column_enum(SpanTable, "span_kind").name == "spankind"
 
     @pytest.mark.parametrize("member", list(SpanKind))
-    def test_bind_processor_emits_enum_value(self, member):
+    def test_bind_processor_emits_enum_name(self, member):
         enum_type = _column_enum(SpanTable, "span_kind")
         dialect = postgresql.dialect()
         bind_processor = enum_type.bind_processor(dialect)
@@ -131,16 +128,16 @@ class TestSpanKindEnumColumn:
 
 
 class TestLegacyCaseEnumColumns:
-    """The three columns with lowercase-value / uppercase-name enums must use _LegacyCaseEnum."""
+    """The name-persisted columns must use the case-compatible decorator."""
 
     def test_trace_status_column_is_legacy_case_enum(self):
-        assert isinstance(TraceTable.__table__.c["status"].type, _LegacyCaseEnum)
+        assert isinstance(TraceTable.__table__.c["status"].type, _NamePersistedCaseCompatibleEnum)
 
     def test_span_status_column_is_legacy_case_enum(self):
-        assert isinstance(SpanTable.__table__.c["status"].type, _LegacyCaseEnum)
+        assert isinstance(SpanTable.__table__.c["status"].type, _NamePersistedCaseCompatibleEnum)
 
     def test_span_type_column_is_legacy_case_enum(self):
-        assert isinstance(SpanTable.__table__.c["span_type"].type, _LegacyCaseEnum)
+        assert isinstance(SpanTable.__table__.c["span_type"].type, _NamePersistedCaseCompatibleEnum)
 
     def test_span_kind_column_is_plain_sqlenum(self):
         # SpanKind values are already uppercase so no legacy normalisation needed.
@@ -148,12 +145,11 @@ class TestLegacyCaseEnumColumns:
 
 
 class TestLegacyCaseEnumResultProcessor:
-    """Regression: process_result_value handles both legacy uppercase names and new lowercase values.
+    """Regression: process_result_value handles both uppercase names and legacy lowercase values.
 
-    Before values_callable=_enum_values was added, SQLAlchemy stored enum *names*
-    ('OK', 'ERROR') rather than *values* ('ok', 'error'). After the fix the
-    result_processor validates against the lowercase list, raising LookupError on
-    old rows. _LegacyCaseEnum normalises the raw DB string so both forms work.
+    The DB now stores enum *names* ('OK', 'ERROR'), but some development DBs
+    and rows may still contain enum *values* ('ok', 'error'). The decorator
+    normalises the raw DB string so both forms work.
     """
 
     @pytest.mark.parametrize(
@@ -168,7 +164,7 @@ class TestLegacyCaseEnumResultProcessor:
         ],
     )
     def test_span_status_accepts_legacy_and_current_values(self, raw, expected):
-        decoder = _LegacyCaseEnum(SpanStatus, name="spanstatus")
+        decoder = _NamePersistedCaseCompatibleEnum(SpanStatus, name="spanstatus")
         assert decoder.process_result_value(raw, None) is expected
 
     @pytest.mark.parametrize(
@@ -181,21 +177,39 @@ class TestLegacyCaseEnumResultProcessor:
         ],
     )
     def test_span_type_accepts_legacy_and_current_values(self, raw, expected):
-        decoder = _LegacyCaseEnum(SpanType, name="spantype")
+        decoder = _NamePersistedCaseCompatibleEnum(SpanType, name="spantype")
         assert decoder.process_result_value(raw, None) is expected
 
     def test_returns_none_for_none(self):
-        decoder = _LegacyCaseEnum(SpanStatus, name="spanstatus")
+        decoder = _NamePersistedCaseCompatibleEnum(SpanStatus, name="spanstatus")
         assert decoder.process_result_value(None, None) is None
 
     def test_returns_member_unchanged(self):
-        decoder = _LegacyCaseEnum(SpanStatus, name="spanstatus")
+        decoder = _NamePersistedCaseCompatibleEnum(SpanStatus, name="spanstatus")
         assert decoder.process_result_value(SpanStatus.OK, None) is SpanStatus.OK
 
     def test_raises_lookup_error_for_unknown_value(self):
-        decoder = _LegacyCaseEnum(SpanStatus, name="spanstatus")
+        decoder = _NamePersistedCaseCompatibleEnum(SpanStatus, name="spanstatus")
         with pytest.raises(LookupError):
             decoder.process_result_value("bogus", None)
+
+    @pytest.mark.parametrize(
+        ("raw", "expected"),
+        [
+            (SpanStatus.OK, "OK"),
+            ("ok", "OK"),
+            ("OK", "OK"),
+            ("Ok", "OK"),
+            (SpanType.CHAIN, "CHAIN"),
+            ("chain", "CHAIN"),
+            ("CHAIN", "CHAIN"),
+        ],
+    )
+    def test_bind_param_emits_enum_name(self, raw, expected):
+        enum_cls = SpanType if expected == "CHAIN" else SpanStatus
+        type_name = "spantype" if expected == "CHAIN" else "spanstatus"
+        encoder = _NamePersistedCaseCompatibleEnum(enum_cls, name=type_name)
+        assert encoder.process_bind_param(raw, None) == expected
 
 
 @pytest.fixture(name="traces_db_engine")
@@ -218,19 +232,9 @@ async def _traces_db_engine():
 class TestLegacyUppercaseRowsRoundTripThroughOrm:
     """End-to-end regression for https://github.com/langflow-ai/langflow/issues/13318.
 
-    Before ``values_callable=_enum_values`` shipped in v1.9.2, the trace/span
-    enum columns persisted the enum *names* (``"OK"``, ``"ERROR"``, ``"CHAIN"``).
-    After that fix, SQLAlchemy's ``Enum.result_processor()`` validates the raw
-    DB string against the lowercase values list and raises ``LookupError`` on
-    any pre-v1.9.2 row. ``_LegacyCaseEnum`` normalises legacy strings in
-    ``process_result_value``, but a ``TypeDecorator`` runs the impl's
-    ``result_processor`` *before* ``process_result_value``, so the impl's
-    ``LookupError`` fires first and the normalisation never runs.
-
     These tests seed rows via the ORM (so UUID/datetime columns get encoded
-    correctly), then UPDATE the enum columns to legacy uppercase strings via
-    raw SQL to mimic pre-v1.9.2 data shape, and finally re-read through the
-    ORM to assert the SELECT decodes them cleanly.
+    correctly), then UPDATE the enum columns to legacy casing via raw SQL and
+    finally re-read through the ORM to assert SELECT decodes them cleanly.
     """
 
     async def _seed_flow(self, session: AsyncSession):
