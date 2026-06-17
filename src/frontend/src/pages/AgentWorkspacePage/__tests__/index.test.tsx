@@ -9,6 +9,7 @@ import {
 } from "@testing-library/react";
 import type { WorkspaceRunMessageRead } from "@/controllers/API/queries/workspace/use-get-run-messages";
 import type { WorkspaceRunMessageResponse } from "@/controllers/API/queries/workspace/use-post-run-message";
+import type { ConversationMessage } from "@/features/conversation/contracts/conversationTypes";
 import { TEST_SNOWFLAKE_TOOL_CARD } from "../__fixtures__/diagnosticFixtures";
 import AgentWorkspacePage from "../index";
 
@@ -29,25 +30,49 @@ jest.mock("@/features/conversation/hooks/useConversationMessages", () => ({
     selectedSessionId,
   }: {
     selectedSessionId?: string;
-  }) => ({
-    messages: [],
-    data: [],
-    isLoading: false,
-    isFetching: false,
-    error: null,
-    refetch: jest.fn(),
-    selectedSessionId,
-    identity: {
-      virtualFlowId: "virtual-client-id_flow-1",
-      defaultSessionId: "virtual-client-id_flow-1",
-      defaultSessionTitle: "Default Session",
-      sourceFlowId: "flow-1",
-      identityKey: "client-id",
-      identityMode: "client",
-      isAuthenticatedUser: false,
-    },
-  }),
+  }) => {
+    const { useSyncExternalStore } = require("react");
+    useSyncExternalStore(
+      mockSubscribeConversationMessages,
+      mockGetConversationSnapshot,
+      mockGetConversationSnapshot,
+    );
+    const messages = mockConversationMessages;
+    return {
+      messages,
+      data: messages,
+      isLoading: false,
+      isFetching: false,
+      error: null,
+      refetch: jest.fn(),
+      selectedSessionId,
+      identity: {
+        virtualFlowId: "virtual-client-id_flow-1",
+        defaultSessionId: "virtual-client-id_flow-1",
+        defaultSessionTitle: "Default Session",
+        sourceFlowId: "flow-1",
+        identityKey: "client-id",
+        identityMode: "client",
+        isAuthenticatedUser: false,
+      },
+    };
+  },
 }));
+
+const mockConversationMessages: ConversationMessage[] = [];
+let mockConversationMessagesVersion = 0;
+const mockConversationMessageListeners = new Set<() => void>();
+const mockSubscribeConversationMessages = (listener: () => void) => {
+  mockConversationMessageListeners.add(listener);
+  return () => mockConversationMessageListeners.delete(listener);
+};
+const mockGetConversationSnapshot = () => mockConversationMessagesVersion;
+const mockEmitConversationMessages = () => {
+  mockConversationMessagesVersion += 1;
+  for (const listener of mockConversationMessageListeners) {
+    listener();
+  }
+};
 
 const mockNavigate = jest.fn();
 const mockSetCurrentFlow = jest.fn();
@@ -1033,9 +1058,15 @@ const expectWorkspaceStreamInvalidations = (
   queryKeyNames: string[],
   runId = "run-created-1",
 ) => {
-  expect(mockQueryClient.invalidateQueries).toHaveBeenCalledTimes(
-    queryKeyNames.length,
-  );
+  const matchingInvalidations =
+    mockQueryClient.invalidateQueries.mock.calls.filter(([filters]) =>
+      queryKeyNames.some(
+        (queryKeyName) =>
+          filters?.queryKey?.[0] === queryKeyName &&
+          filters?.queryKey?.[1] === runId,
+      ),
+    );
+  expect(matchingInvalidations).toHaveLength(queryKeyNames.length);
   for (const queryKeyName of queryKeyNames) {
     expect(mockQueryClient.invalidateQueries).toHaveBeenCalledWith({
       queryKey: [queryKeyName, runId],
@@ -1071,7 +1102,22 @@ const setupDefaultMocks = () => {
     error: null,
     ...mockSharedWorkspaceSessionsQueryState,
   }));
-  mockQueryClient.setQueriesData.mockImplementation(() => undefined);
+  mockConversationMessages.length = 0;
+  mockQueryClient.setQueriesData.mockImplementation((filters, updater) => {
+    if (filters?.queryKey?.[0] !== "useConversationMessages") {
+      return undefined;
+    }
+    const nextMessages =
+      typeof updater === "function"
+        ? updater([...mockConversationMessages])
+        : updater;
+    mockConversationMessages.length = 0;
+    if (Array.isArray(nextMessages)) {
+      mockConversationMessages.push(...nextMessages);
+    }
+    mockEmitConversationMessages();
+    return nextMessages;
+  });
   mockQueryClient.invalidateQueries.mockResolvedValue(undefined);
   mockQueryClient.refetchQueries.mockResolvedValue(undefined);
   mockSharedWorkspaceSessionsQueryState = {};

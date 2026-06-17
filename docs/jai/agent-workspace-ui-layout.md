@@ -1945,3 +1945,7 @@ Added frontend coverage for the UI-facing conversation sync boundaries: canonica
 ## Review follow-up hardening — 2026-06-17
 
 Follow-up tests now verify markdown/code rendering for JSON fenced blocks and `status`/`data` tables, keep normal assistant prose visible when it merely mentions control/debug words, and confirm stream reducer removal/error handling for the conversation-first timeline. The related Agent Workspace hook tests now pass with virtual-flow Default Session expectations and the real `uuid.v5.DNS` mock shape.
+
+## 2026-06-17 validation note
+
+The Main Panel remains conversation-first: stream events should update the shared conversation message cache while WorkspaceRun detail/topbar/events remain overlay caches. Local validation still shows the AgentWorkspacePage integration test harness has 19 visibility/`act(...)` failures around these mocked cache updates, so the page suite is not locally green yet.

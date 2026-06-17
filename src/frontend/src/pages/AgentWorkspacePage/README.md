@@ -374,3 +374,9 @@ Review hardening tests now cover canonical `virtualFlowId` identity, Default Ses
 ## Review follow-up hardening — 2026-06-17
 
 The related Agent Workspace focused tests now pass after aligning anonymous no-run prompts with `ClientConversationStore` virtual-flow/session ids and fixing the `uuid.v5.DNS` mock shape. Additional reducer and markdown tests cover message upsert/removal, safe workspace error text, JSON fenced code, `status`/`data` markdown tables, and normal prose that mentions control/debug terms. The large page integration suite still has existing stream invalidation/message visibility and React `act(...)` failures documented in the conversation sync plan.
+
+## 2026-06-17 hardening status
+
+- Conversation-first Main Panel behavior is the intended source of truth; WorkspaceRun messages are overlay/cache compatibility only.
+- The page integration suite was re-run and still has 19 failures around stream invalidation/message visibility and React `act(...)` warnings. These are documented as remaining validation blockers, not product-feature work.
+- Focused stream reducer, agent-workspace, conversation storage, ConversationTimeline, architecture tests, and scoped Biome for changed production/test files were run locally.

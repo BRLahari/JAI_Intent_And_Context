@@ -1195,3 +1195,7 @@ The review hardening pass reclassified backend contracts against existing tests.
 ## Review follow-up hardening — 2026-06-17
 
 Workspace session run-overlay selection is now covered by service tests for active `RUNNING`/`BLOCKED` preference, latest `updated_at`, and latest `created_at` fallback. Backend validation commands were attempted exactly as requested but failed during collection in this container because the ambient Python path/dependencies are not provisioned (`langflow`/`sqlmodel` unavailable), and `uv run` could not fetch missing packages due the PyPI tunnel failure.
+
+## 2026-06-17 backend overlay validation note
+
+WorkspaceRun session overlay selection is explicitly ordered as active `RUNNING`/`BLOCKED` first, then newest `updated_at`/`created_at`, then run id for deterministic ties. This selection only chooses overlay title/status/run id and must not mutate conversation `session_id` scope. Local backend runtime validation is environment-blocked by missing dependencies / PyPI tunnel failure; CI or a prepared local env must run the workspace service and API tests before merge.
