@@ -31,8 +31,8 @@ The backend has owner/private workspace routes for owned flow ids, but this page
                 ├── WorkspaceTopBar
                 ├── RunMainPanel
                 │   ├── RunHeader
-                │   ├── ConversationThread
-                │   ├── WorkspacePromptInput
+                │   ├── WorkspaceConversationThread (feature-owned)
+                │   ├── WorkspacePromptInput (feature-owned)
                 │   └── TraceConsoleBar
                 │       ├── TraceConsoleHeader
                 │       ├── TraceTimeline
@@ -79,7 +79,7 @@ Inspector data and bottom TraceConsole data are separate even when they hit rela
 
 - Page-level Jest tests cover route initialization, public/shared access semantics, local shell persistence, prompt promotion, streaming reconciliation, stop/cancel, and cache refresh behavior.
 - Hook tests under `src/features/agent-workspace/hooks` cover extracted session, run-selection, prompt-execution, panel-layout, Inspector, and TraceConsole orchestration.
-- Component tests cover `RunSidebar`, `WorkspacePromptInput`, `RunMainPanel`, `WorkspaceTopBar`, Inspector tabs/sections, and TraceConsole/Inspector separation.
+- Component tests cover `RunSidebar`, feature-owned `WorkspacePromptInput`, `RunMainPanel`, `WorkspaceTopBar`, Inspector tabs/sections, and TraceConsole/Inspector separation.
 - Reducer/normalizer tests cover stream event compatibility, tab dots, evidence/guardrails/memory/ops normalization, topbar summary mapping, and run-status helpers.
 - Workspace API hook tests cover shared-session/create-run/patch/cancel hook contracts; Playwright coverage exercises session-first shared workspace flows.
 
@@ -357,3 +357,8 @@ The Agent Workspace hook-boundary regression matrix is covered by colocated Jest
 - `src/features/agent-workspace/hooks/useWorkspaceInspectorData.test.ts` and `useWorkspaceTraceConsoleData.test.ts` cover lazy inspector/trace queries, local-shell query suppression, tab-dot compatibility, and independent inspector/console trace state.
 - `src/pages/AgentWorkspacePage/__tests__/index.test.tsx` remains the integration safety net for route layout, New Run promotion, shared TopBar/composer execution paths, Stop semantics, and local-only persistence messaging.
 - `src/pages/AgentWorkspacePage/__tests__/production-static-mock-dependencies.test.ts` includes static route/import regressions for Agent Workspace, RBAC groups, Microsoft Graph Connection, Flow Builder, and Playground imports.
+
+
+## Conversation-first cleanup
+
+The main panel now consumes the feature-owned `WorkspaceConversationThread` adapter and the shared `features/conversation` timeline primitives. The old page-local `ConversationThread` renderer and page-local `WorkspacePromptInput` implementation were removed; tests import the feature-owned modules directly. The page may import feature modules, but `src/features/*` must not import `pages/AgentWorkspacePage`. Runtime prompt files continue to use `filePath`/`uri` values only; `attachmentId` remains audit/display metadata.

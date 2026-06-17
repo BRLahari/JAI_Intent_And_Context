@@ -538,7 +538,7 @@ Validate the full loading/error/retry/empty/success matrix for each server-backe
 ## Phase 4: Conversation Column + Composer + Result Card
 
 ### Main conversation column strategy
-- `ConversationThread` keeps the outer scroll contract (`flex-1 min-h-0 overflow-y-auto`).
+- `WorkspaceConversationThread` keeps the outer scroll contract (`flex-1 min-h-0 overflow-y-auto`).
 - Added an inner centered wrapper with `w-full max-w-[760px] mx-auto` semantics (`self-center`) to keep message width readable on wide screens.
 - Added `data-testid="conversation-centered-column"` for stable layout assertions in tests.
 
@@ -562,7 +562,7 @@ Validate the full loading/error/retry/empty/success matrix for each server-backe
   - `tool-choice-layout-compact`
 
 ### Conversation transcript data strategy
-- `ConversationThread` is driven by `GET /api/v1/workspace/runs/{run_id}/messages`.
+- `WorkspaceConversationThread` is driven by `GET /api/v1/workspace/runs/{run_id}/messages`.
 - `WorkspaceRunMessageListResponse.items` is the chat timeline source of truth.
 - Event-derived updates may remain optimistic/transient until the messages query refetches.
 - `run.events` are for audit/trace/debug, not the primary chat transcript.
@@ -576,7 +576,7 @@ Validate the full loading/error/retry/empty/success matrix for each server-backe
 
 ### Prompt composer submit contract
 
-`WorkspacePromptInput` submits a structured composer payload to the page controller:
+Feature-owned `WorkspacePromptInput` submits a structured composer payload to the page controller:
 
 ```ts
 type WorkspacePromptSubmitPayload = {
@@ -590,7 +590,7 @@ type WorkspacePromptSubmitPayload = {
 Follow-up messages for an existing run send this structured payload to `POST /api/v1/workspace/runs/{runId}/messages`. The follow-up body includes:
 
 - `text` — trimmed composer text.
-- `files` — uploaded attachment ids or file references selected in the composer. Internally, the composer keeps richer pending-file chip metadata for display/removal, but the structured submit payload exposes only the ids/references that the run-message API accepts.
+- `files` — runtime `filePath`/`uri` references selected in the composer. Internally, the composer keeps richer pending-file chip metadata for display/removal; `attachmentId` stays audit/display-only and is never submitted as a runtime file.
 - `evidenceScopeId` — the selected evidence scope, when one is selected.
 - `agentName` — the selected agent name, when one is selected.
 
@@ -625,11 +625,11 @@ The create-run request intentionally omits `initialMessage`, `files`, `evidenceS
 
 ### Vertical layout stability (`RunMainPanel`)
 - Prompt container and trace console heights are now explicitly `shrink-0` to preserve bottom visibility.
-- `ConversationThread` remains the scrollable area in the `min-h-0` flex column chain.
+- `WorkspaceConversationThread` remains the scrollable area in the `min-h-0` flex column chain.
 
 ### Tests added
 - Added `src/frontend/src/pages/AgentWorkspacePage/__tests__/conversation-components.test.tsx` covering:
-  - ConversationThread core message rendering, planning/context fallback cards, centered wrapper,
+  - WorkspaceConversationThread core message rendering, planning/context fallback cards, centered wrapper,
   - StepListCard status markers and long labels,
   - ToolChoiceCard compact/non-compact layout modes + selected summary/score rendering,
   - WorkspacePromptInput controls, typing, shortcut submit, callbacks, centered wrapper.
@@ -779,7 +779,7 @@ Result: failed, exit status `2`. This is a repository-wide failure outside the c
 - `AgentWorkspacePage`
   - `RunSidebar` (left, full height)
   - right column (`WorkspaceTopBar` + content row)
-    - `RunMainPanel` (`RunHeader` + `ConversationThread` + `WorkspacePromptInput` + `TraceConsoleBar`)
+    - `RunMainPanel` (`RunHeader` + feature-owned `WorkspaceConversationThread` + feature-owned `WorkspacePromptInput` + `TraceConsoleBar`)
     - `RunInspectorPanel` (`InspectorTabs` + synchronized tab content)
 
 ### Final layout rules

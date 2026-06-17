@@ -1,4 +1,3 @@
-import type { WorkspacePromptSubmitPayload } from "@/features/agent-workspace/contracts/workspaceUiTypes";
 import {
   type PointerEvent as ReactPointerEvent,
   useCallback,
@@ -7,9 +6,13 @@ import {
   useState,
 } from "react";
 import type { WorkspaceRunMessageRead } from "@/controllers/API/queries/workspace";
-import { ConversationTimeline } from "@/features/conversation/components/ConversationTimeline";
+import { WorkspaceConversationThread } from "@/features/agent-workspace/components/WorkspaceConversationThread";
+import {
+  type WorkspacePromptComposer,
+  WorkspacePromptInput,
+} from "@/features/agent-workspace/components/WorkspacePromptInput";
+import type { WorkspacePromptSubmitPayload } from "@/features/agent-workspace/contracts/workspaceUiTypes";
 import type { ConversationMessage } from "@/features/conversation/contracts/conversationTypes";
-import { normalizeConversationMessages } from "@/features/conversation/utils/normalizeConversationMessage";
 import {
   COLLAPSED_TRACE_HEIGHT,
   DEFAULT_TRACE_HEIGHT,
@@ -20,15 +23,11 @@ import {
 import { clampResizableValue } from "../hooks/useResizablePanel";
 import type { WorkspaceTheme } from "../theme";
 import type { AgentWorkspaceRun, TraceTab } from "../types";
-import { StepListCard } from "./StepListCard";
-import { ToolChoiceCard } from "./ToolChoiceCard";
 import { ResizeHandle } from "./ResizeHandle";
 import { RunHeader, type WorkspaceRunExportFormat } from "./RunHeader";
+import { StepListCard } from "./StepListCard";
+import { ToolChoiceCard } from "./ToolChoiceCard";
 import { TraceConsoleBar } from "./TraceConsoleBar";
-import {
-  type WorkspacePromptComposer,
-  WorkspacePromptInput,
-} from "./WorkspacePromptInput";
 
 type RunMainPanelProps = {
   run?: AgentWorkspaceRun;
@@ -76,13 +75,6 @@ type RunMainPanelProps = {
   traceHeight?: number;
   onTraceHeightChange?: (height: number) => void;
 };
-
-const toConversationTimelineMessages = (
-  messages: (ConversationMessage | WorkspaceRunMessageRead)[],
-): ConversationMessage[] =>
-  normalizeConversationMessages(
-    messages as unknown as Record<string, unknown>[],
-  );
 
 const getMaxTraceHeight = () => {
   if (typeof window === "undefined") {
@@ -210,8 +202,6 @@ export function RunMainPanel({
   const consoleHeight = resolvedTraceCollapsed
     ? COLLAPSED_TRACE_HEIGHT
     : clampResizableValue(traceHeight, MIN_TRACE_HEIGHT, getMaxTraceHeight());
-  const timelineMessages = toConversationTimelineMessages(messages ?? []);
-
   if (!run) {
     return (
       <main
@@ -285,16 +275,14 @@ export function RunMainPanel({
         exportDisabledReason="Export is available after this session has a persisted workspace run."
       />
       <section className="flex min-h-0 flex-1 flex-col overflow-y-auto px-4 py-4">
-        <ConversationTimeline
-          messages={timelineMessages}
-          isLoading={isLoadingMessages}
-          error={messagesError}
-          onRetry={onRetryMessages}
-          currentUserName="User"
-          runAgentName={run.agentName}
-          emptyTitle="No messages yet"
-          emptyDescription="Send a prompt to start this workspace conversation."
-          fallback={
+        <WorkspaceConversationThread
+          run={run}
+          theme={theme}
+          messages={(messages as WorkspaceRunMessageRead[]) ?? []}
+          isLoadingMessages={isLoadingMessages}
+          messagesError={messagesError}
+          onRetryMessages={onRetryMessages}
+          planningFallback={
             run.plan.length > 0 || run.toolChoices.length > 0 ? (
               <article className="flex items-start gap-3">
                 <div

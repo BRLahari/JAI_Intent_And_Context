@@ -7,11 +7,11 @@ import {
 } from "@testing-library/react";
 
 import type { WorkspaceRunMessageRead } from "@/controllers/API/queries/workspace/use-get-run-messages";
+import { WorkspaceConversationThread as ConversationThread } from "@/features/agent-workspace/components/WorkspaceConversationThread";
+import { WorkspacePromptInput } from "@/features/agent-workspace/components/WorkspacePromptInput";
 import { TEST_AGENT_WORKSPACE_RUN } from "../__fixtures__/agentWorkspaceRunFixtures";
-import { ConversationThread } from "../components/ConversationThread";
 import { StepListCard } from "../components/StepListCard";
 import { ToolChoiceCard } from "../components/ToolChoiceCard";
-import { WorkspacePromptInput } from "../components/WorkspacePromptInput";
 import { workspaceDarkTheme } from "../theme";
 
 const mockUploadWorkspaceRunAttachment = jest.fn();

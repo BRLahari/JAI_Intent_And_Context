@@ -19,9 +19,9 @@ The conversation sync work now has an independent feature module at `src/fronten
 
 ### Reference classification from required search
 
-- `ConversationThread`: needed/transitional. Page-local rendering remains in place until the shared presentational components are introduced in a later step.
+- `ConversationThread`: dead old architecture removed. The active renderer is feature-owned `WorkspaceConversationThread`, composed from shared conversation primitives.
 - `RunMainPanel`: needed/transitional. It remains the page layout component and will be reduced after the conversation adapter exists.
-- `WorkspacePromptInput`: needed/transitional. It remains workspace-specific because evidence-scope discovery and attachment uploads are not shared conversation concerns.
+- `WorkspacePromptInput`: needed and feature-owned under `features/agent-workspace/components`; it remains workspace-specific because evidence-scope discovery and attachment uploads are not shared conversation concerns.
 - `useGetWorkspaceRunMessages`: needed. Existing workspace query hooks remain the run-message API source until the shared conversation source of truth is wired.
 - `useWorkspaceRunSelection`: needed. Current selection logic continues to own persisted run/session query composition.
 - `default-session`: needed. Existing default session behavior remains unchanged for this extraction-only step.
@@ -97,18 +97,18 @@ No migration is required for this step because display titles are stored in exis
 The shared conversation feature now includes page-agnostic timeline presentation components under `src/frontend/src/features/conversation/components`:
 
 - `ConversationTimeline.tsx` renders normalized `ConversationMessage[]`, owns loading/error/empty states, preserves the `conversation-centered-column` and `workspace-message` test IDs, and accepts minimal `theme`/className props for Agent Workspace-compatible styling without importing page internals.
-- `ConversationMessage.tsx` renders each message article with avatar initials derived from `resolveConversationDisplayName`, sanitized markdown text, compatible `ContentBlockDisplay` blocks, streaming placeholders, and file chips.
-- `ConversationMessageHeader.tsx` resolves user/assistant display names, shows category/error/streaming badges, timestamp text, and shared `MessageMetadata` for `properties.usage` plus `properties.build_duration`/`duration`.
+- `ConversationMessage.tsx` renders each message article with role-aware avatar labels, safe text/table bodies, compatible content-block labels, streaming placeholders, and file chips.
+- `ConversationMessageHeader.tsx` resolves user/assistant display names and shows category/error/streaming badges, normalized timestamp text, AM/PM marker, and shared `MessageMetadata` for `properties.usage` plus `properties.build_duration`/`duration`.
 - `ConversationFileList.tsx` renders file chips using `file.name`, which is already normalized from the original display filename or `basename(file.filePath)`. `attachmentId` remains audit/display metadata and is never displayed as a fallback filename.
 - `ConversationEmptyState.tsx` provides reusable empty/loading/error states with the existing workspace loading/error test IDs.
 
-The renderer intentionally is not wired into `RunMainPanel` yet. Page-local `ConversationThread` remains a transitional consumer until the Agent Workspace adapter step can preserve planning/tool-choice fallback behavior.
+The renderer is now wired into `RunMainPanel` through `features/agent-workspace/components/WorkspaceConversationThread`. The page-local `ConversationThread` duplicate was removed.
 
 ### Step 2 reference classification
 
-- `ConversationThread`: transitional. The old page-local component is still the active Agent Workspace renderer while `ConversationTimeline` gains isolated coverage.
-- `RunMainPanel`: needed/transitional. It continues to compose the current page-local conversation and composer; no imports were changed in this step.
-- `WorkspacePromptInput`: needed/transitional. It remains page-local because workspace uploads/evidence scopes are outside the shared conversation renderer boundary.
+- `ConversationThread`: removed. `WorkspaceConversationThread` is the Agent Workspace adapter over `ConversationTimeline`.
+- `RunMainPanel`: still needed. It now composes feature-owned conversation and prompt components while retaining page-level layout, header, fallback, and trace-console wiring.
+- `WorkspacePromptInput`: moved to `features/agent-workspace/components` because workspace uploads/evidence scopes are outside the shared conversation renderer boundary.
 - `useGetWorkspaceRunMessages`: needed. Existing workspace message queries remain the data source for persisted runs.
 - `useWorkspaceRunSelection`: needed. Run/session selection remains in the Agent Workspace feature hooks.
 - `default-session`: needed. Default session id/display semantics are unchanged.
@@ -125,3 +125,18 @@ Session rename/delete compatibility now uses the same stable-id contract across 
 - Existing old renamed sessions keep their current session id as the stable id. If no display title metadata exists, the client fallback title is the session id itself.
 - Delete clears visible message/title state for the requested stable session id. Backend workspace delete archives linked `WorkspaceRun` rows and deletes user-owned messages; client delete removes the local message bucket and title metadata. Deleting/clearing the default session leaves the synthetic default row available.
 - Playground compatibility rename calls now pass display-title query metadata to backend monitor routes and keep React Query message caches under the original stable session id.
+
+
+## Step 11 cleanup status
+
+Reference classification after the cleanup:
+
+- `WorkspaceConversationThread`: still needed; feature-owned Agent Workspace adapter over shared conversation primitives.
+- `WorkspacePromptInput`: still needed; feature-owned smart composer for workspace evidence scopes and attachment uploads.
+- `useGetWorkspaceRunMessages` and `/workspace/runs/{runId}/messages`: still needed for persisted run fallback/export/debug/tests.
+- `default-session`: still needed as compatibility test/service coverage, while virtual-flow default session semantics are documented separately.
+- `WorkspaceRunMessageRead`: still needed at API boundaries and stream reducers; not used as a page-local renderer contract.
+- `attachmentId`: still needed as audit/display metadata only; runtime `files[]` uses `filePath`/`uri`.
+- `@/pages/AgentWorkspacePage` imports from `src/features/*`: dead/forbidden; static architecture tests guard against them.
+
+The page-level duplicate conversation renderer and page-local smart composer implementation were removed after imports moved to feature-owned modules.
