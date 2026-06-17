@@ -1168,6 +1168,8 @@ const setupDefaultMocks = () => {
   }));
   mockConversationMessages.length = 0;
   mockConversationMessagesError = null;
+  mockConversationMessagesVersion = 0;
+  mockConversationMessageListeners.clear();
   mockQueryClient.setQueriesData.mockImplementation((filters, updater) => {
     const conversationUpdate = applyMockConversationQueryUpdate(
       filters,
@@ -1586,6 +1588,7 @@ describe("AgentWorkspacePage", () => {
 
   afterEach(() => {
     cleanup();
+    mockConversationMessageListeners.clear();
     resetMockEventSource();
     window.localStorage.clear();
     window.sessionStorage.clear();
