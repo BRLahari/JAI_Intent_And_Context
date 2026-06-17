@@ -29,7 +29,10 @@ export function useConversationMessages({
       const response = await api.get<unknown[]>(
         `${getURL("MESSAGES")}/shared`,
         {
-          params: { source_flow_id: sourceFlowId },
+          params: {
+            source_flow_id: sourceFlowId,
+            ...(sessionId ? { session_id: sessionId } : {}),
+          },
         },
       );
       return normalizeConversationMessages(

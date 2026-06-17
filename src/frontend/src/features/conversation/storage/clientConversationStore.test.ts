@@ -167,6 +167,52 @@ describe("ClientConversationStore", () => {
     ]);
   });
 
+  it("increments revision for same-count message updates and metadata mutations", () => {
+    const store = createStore();
+
+    expect(store.getRevision("virtual-flow-1")).toBe(0);
+    store.appendOrUpdateMessage("virtual-flow-1", {
+      id: "message-1",
+      text: "draft",
+      streaming: true,
+    });
+    expect(store.getRevision("virtual-flow-1")).toBe(1);
+
+    store.appendOrUpdateMessage("virtual-flow-1", {
+      id: "message-1",
+      text: "draft plus delta",
+      streaming: true,
+    });
+    expect(store.getRevision("virtual-flow-1")).toBe(2);
+
+    store.appendOrUpdateMessage("virtual-flow-1", {
+      id: "message-1",
+      text: "final",
+      streaming: false,
+    });
+    expect(store.getRevision("virtual-flow-1")).toBe(3);
+
+    store.setSessionTitle("virtual-flow-1", "virtual-flow-1", "Renamed");
+    expect(store.getRevision("virtual-flow-1")).toBe(4);
+
+    store.removeMessage("virtual-flow-1", "message-1");
+    expect(store.getRevision("virtual-flow-1")).toBe(5);
+  });
+
+  it("does not increment revision for no-op remove, delete, or rename", () => {
+    const store = createStore();
+
+    store.removeMessage("virtual-flow-1", "missing");
+    store.deleteSession("virtual-flow-1", "missing");
+    store.setSessionTitle(
+      "virtual-flow-1",
+      "virtual-flow-1",
+      "Default Session",
+    );
+
+    expect(store.getRevision("virtual-flow-1")).toBe(0);
+  });
+
   it("notifies subscribers through BroadcastChannel", () => {
     const store = createStore();
     const callback = jest.fn();

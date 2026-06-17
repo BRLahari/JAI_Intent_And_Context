@@ -380,3 +380,13 @@ The related Agent Workspace focused tests now pass after aligning anonymous no-r
 - Conversation-first Main Panel behavior is the intended source of truth; WorkspaceRun messages are overlay/cache compatibility only.
 - The page integration suite was re-run and still has 19 failures around stream invalidation/message visibility and React `act(...)` warnings. These are documented as remaining validation blockers, not product-feature work.
 - Focused stream reducer, agent-workspace, conversation storage, ConversationTimeline, architecture tests, and scoped Biome for changed production/test files were run locally.
+
+## Conversation sync fix pass — 2026-06-17
+
+This branch is `codex/workspace-conversation-sync-ui-dev`, created from local ui-dev-equivalent head `152a8236`. The page remains conversation-first: stream-created/completed/delta messages update `useConversationMessages` cache entries by exact `[sourceFlowId, sessionId]`, while run detail/topbar/messages/event queries remain overlay caches. If a remove event omits a session id, the page invalidates the source-flow conversation prefix instead of mutating every session cache.
+
+The pass did not edit the Playground upload-button files and the focused upload-button test passes, preserving the recent disabled tooltip/title/aria-label and click-guard behavior. Trace enum persistence files were not touched. Added/fixed tests cover ClientConversationStore revision snapshots, authenticated `session_id` query scoping, and anonymous no-run unavailable-message behavior. Remaining risk: the large AgentWorkspacePage integration suite still needs a reliable green run in CI/local after prior stream-cache harness instability.
+
+## Conversation sync blocker follow-up — 2026-06-17
+
+The page integration test harness now models production session filtering for `useConversationMessages` and preserves messages when React Query updaters return `undefined`. The page suite passes locally with 221 tests. Client conversation snapshots are read through side-effect-free peeks, and same-tab local-store writes notify React subscribers through in-process listeners while keeping BroadcastChannel/storage support for cross-tab updates. Anonymous no-run submissions continue to show the completed unavailable assistant message (`streaming=false`, `error=true`) as a temporary limitation.

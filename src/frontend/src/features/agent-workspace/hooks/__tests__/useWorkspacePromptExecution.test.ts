@@ -141,7 +141,7 @@ describe("useWorkspacePromptExecution", () => {
     );
   });
 
-  it("stores no-run anonymous prompts locally without creating a shared run", async () => {
+  it("stores no-run anonymous prompts and a completed unavailable assistant message locally without creating a shared run", async () => {
     window.localStorage.clear();
     const options = makeOptions({
       sourceFlowId: "source-flow-id",
@@ -178,7 +178,14 @@ describe("useWorkspacePromptExecution", () => {
           text: "anonymous run",
           files: ["flow/uploaded.txt"],
         }),
-        expect.objectContaining({ role: "assistant", streaming: true }),
+        expect.objectContaining({
+          role: "assistant",
+          streaming: false,
+          error: true,
+          text: expect.stringContaining(
+            "Public workspace execution is unavailable",
+          ),
+        }),
       ]),
     );
   });

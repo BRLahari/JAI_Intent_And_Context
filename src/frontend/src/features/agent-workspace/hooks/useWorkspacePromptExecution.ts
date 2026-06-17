@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState, type MutableRefObject } from "react";
+import { type MutableRefObject, useCallback, useRef, useState } from "react";
 import {
   usePostCreateSharedWorkspaceRun,
   usePostWorkspaceRunCancel,
@@ -7,13 +7,13 @@ import {
   type WorkspaceRunCancelResponse,
   type WorkspaceRunMessageStreamEvent,
 } from "@/controllers/API/queries/workspace";
+import type { AgentWorkspaceRun } from "@/features/agent-workspace/contracts/agentWorkspaceRun";
 import type {
   SharedPersistenceMode,
   WorkspacePromptSubmitPayload,
   WorkspaceSidebarSessionItem,
 } from "@/features/agent-workspace/contracts/workspaceUiTypes";
 import { isWorkspaceRunCancellable } from "@/features/agent-workspace/utils/workspaceRunStatus";
-import type { AgentWorkspaceRun } from "@/features/agent-workspace/contracts/agentWorkspaceRun";
 import { clientConversationStore } from "@/features/conversation/storage/clientConversationStore";
 
 type MaybePromise<T> = T | Promise<T>;
@@ -192,9 +192,10 @@ export const useWorkspacePromptExecution = ({
             sessionId,
             timestamp: now,
             role: "assistant",
-            text: "",
+            text: "Public workspace execution is unavailable in this local session. Please sign in or use a shared workspace run to receive a live response.",
             files: [],
-            streaming: true,
+            streaming: false,
+            error: true,
             clientOnly: true,
           });
           return true;
