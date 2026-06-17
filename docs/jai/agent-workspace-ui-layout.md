@@ -1949,3 +1949,9 @@ Follow-up tests now verify markdown/code rendering for JSON fenced blocks and `s
 ## 2026-06-17 validation note
 
 The Main Panel remains conversation-first: stream events should update the shared conversation message cache while WorkspaceRun detail/topbar/events remain overlay caches. Local validation still shows the AgentWorkspacePage integration test harness has 19 visibility/`act(...)` failures around these mocked cache updates, so the page suite is not locally green yet.
+
+## Workspace conversation sync fix pass — 2026-06-17
+
+Branch `codex/workspace-conversation-sync-ui-dev` is based on local ui-dev-equivalent head `152a8236`. This pass keeps the Main Panel conversation-first: WorkspaceRun data remains overlay state, while stream events update the shared conversation cache by exact stable session id. The upload-button files were not changed and the focused upload-button test passes, preserving the recent tooltip/title/aria-label and disabled click-guard behavior. Trace enum/migration/query files were not touched.
+
+UI-facing behavior changes are limited to synchronization correctness: anonymous/AUTO_LOGIN no-run submissions now render a completed assistant unavailable message instead of an empty streaming bubble, and ClientConversationStore snapshots react to same-count text replacements through a revision counter rather than timestamp churn. Focused conversation and agent-workspace tests pass; the large AgentWorkspacePage integration suite still requires a reliable green run before final merge confidence.

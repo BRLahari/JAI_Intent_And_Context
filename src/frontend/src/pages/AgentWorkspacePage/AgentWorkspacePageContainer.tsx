@@ -18,21 +18,17 @@ import { useAgentWorkspaceInitialization } from "@/features/agent-workspace/hook
 import { useWorkspaceInspectorData } from "@/features/agent-workspace/hooks/useWorkspaceInspectorData";
 import { useWorkspacePanelLayout } from "@/features/agent-workspace/hooks/useWorkspacePanelLayout";
 import { useWorkspacePromptExecution } from "@/features/agent-workspace/hooks/useWorkspacePromptExecution";
+import { useWorkspaceRunActions } from "@/features/agent-workspace/hooks/useWorkspaceRunActions";
 import { useWorkspaceRunCache } from "@/features/agent-workspace/hooks/useWorkspaceRunCache";
 import { useWorkspaceRunSelection } from "@/features/agent-workspace/hooks/useWorkspaceRunSelection";
-import { useWorkspaceRunActions } from "@/features/agent-workspace/hooks/useWorkspaceRunActions";
 import { useWorkspaceSessions } from "@/features/agent-workspace/hooks/useWorkspaceSessions";
+import { useWorkspaceTraceConsoleData } from "@/features/agent-workspace/hooks/useWorkspaceTraceConsoleData";
 import {
   asRunStatus,
   buildWorkspaceRunShell,
   getWorkspaceRunDetailUiSignature,
   mapWorkspaceRunDetail,
 } from "@/features/agent-workspace/normalizers/workspaceRunDetailMapper";
-import { useWorkspaceTraceConsoleData } from "@/features/agent-workspace/hooks/useWorkspaceTraceConsoleData";
-import type { ConversationMessage } from "@/features/conversation/contracts/conversationTypes";
-import { useConversationMessages } from "@/features/conversation/hooks/useConversationMessages";
-import { normalizeConversationMessage } from "@/features/conversation/utils/normalizeConversationMessage";
-import { clientConversationStore } from "@/features/conversation/storage/clientConversationStore";
 import {
   applyWorkspaceSessionSearchAndFilter,
   DEFAULT_WORKSPACE_SESSION_ID,
@@ -42,6 +38,10 @@ import {
   mapSharedWorkspaceSession,
   orderWorkspaceSessionsWithDefaultFirst,
 } from "@/features/agent-workspace/utils/workspaceSessionMappers";
+import type { ConversationMessage } from "@/features/conversation/contracts/conversationTypes";
+import { useConversationMessages } from "@/features/conversation/hooks/useConversationMessages";
+import { clientConversationStore } from "@/features/conversation/storage/clientConversationStore";
+import { normalizeConversationMessage } from "@/features/conversation/utils/normalizeConversationMessage";
 import useAlertStore from "@/stores/alertStore";
 import { useDarkStore } from "@/stores/darkStore";
 import { useUtilityStore } from "@/stores/utilityStore";
@@ -51,8 +51,8 @@ import { ResizeHandle } from "./components/ResizeHandle";
 import { RunInspectorPanel } from "./components/RunInspectorPanel";
 import { RunMainPanel } from "./components/RunMainPanel";
 import { RunSidebar } from "./components/RunSidebar";
-import { WorkspaceTopBar } from "./components/WorkspaceTopBar";
 import { WorkspaceRunMenuDialog } from "./components/WorkspaceRunMenuDialog";
+import { WorkspaceTopBar } from "./components/WorkspaceTopBar";
 import {
   DEFAULT_TRACE_HEIGHT,
   MAX_TRACE_HEIGHT,
@@ -63,8 +63,8 @@ import { useResizablePanel } from "./hooks/useResizablePanel";
 import { useWorkspacePromptComposer } from "./hooks/useWorkspacePromptComposer";
 import { useWorkspaceRunEventsStream } from "./hooks/useWorkspaceRunEventsStream";
 import {
-  reconcileClientOnlyUserPromptMessages,
   normalizeWorkspaceStreamEnvelope,
+  reconcileClientOnlyUserPromptMessages,
   reduceWorkspaceConversationStreamEvent,
 } from "./hooks/workspaceConversationStreamReducer";
 import {
@@ -417,7 +417,10 @@ export function AgentWorkspacePageContainer() {
       );
       let streamStatus = metadataReduction.status;
       let streamError = metadataReduction.error;
-      const conversationQueryKey = ["useConversationMessages", sourceFlowId];
+      const getConversationQueryKey = (sessionId?: string) =>
+        sessionId
+          ? ["useConversationMessages", sourceFlowId, sessionId]
+          : ["useConversationMessages", sourceFlowId];
       const identity = conversationMessagesQuery.identity;
 
       if (
@@ -429,7 +432,7 @@ export function AgentWorkspacePageContainer() {
         );
 
         queryClient.setQueriesData<ConversationMessage[]>(
-          { queryKey: conversationQueryKey },
+          { queryKey: getConversationQueryKey(message.sessionId) },
           (currentMessages) =>
             upsertConversationMessage(currentMessages, message),
         );
@@ -464,7 +467,7 @@ export function AgentWorkspacePageContainer() {
         });
 
         queryClient.setQueriesData<ConversationMessage[]>(
-          { queryKey: conversationQueryKey },
+          { queryKey: getConversationQueryKey(partialMessage.sessionId) },
           (currentMessages) =>
             applyConversationDelta(
               currentMessages,
@@ -488,13 +491,26 @@ export function AgentWorkspacePageContainer() {
           );
         }
       } else if (normalizedEvent.kind === "message.removed") {
-        queryClient.setQueriesData<ConversationMessage[]>(
-          { queryKey: conversationQueryKey },
-          (currentMessages) =>
-            currentMessages?.filter(
-              (message) => message.id !== normalizedEvent.messageId,
-            ) ?? currentMessages,
-        );
+        const removedSessionId =
+          typeof normalizedEvent.payload.sessionId === "string"
+            ? normalizedEvent.payload.sessionId
+            : typeof normalizedEvent.payload.session_id === "string"
+              ? normalizedEvent.payload.session_id
+              : undefined;
+
+        if (removedSessionId) {
+          queryClient.setQueriesData<ConversationMessage[]>(
+            { queryKey: getConversationQueryKey(removedSessionId) },
+            (currentMessages) =>
+              currentMessages?.filter(
+                (message) => message.id !== normalizedEvent.messageId,
+              ) ?? currentMessages,
+          );
+        } else {
+          void queryClient.invalidateQueries({
+            queryKey: getConversationQueryKey(),
+          });
+        }
 
         if (!identity.isAuthenticatedUser) {
           clientConversationStore.removeMessage(

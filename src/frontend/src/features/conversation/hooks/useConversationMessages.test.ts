@@ -80,7 +80,7 @@ describe("useConversationMessages", () => {
     ]);
   });
 
-  it("calls the shared messages endpoint with sourceFlowId for authenticated users", () => {
+  it("calls the shared messages endpoint with sourceFlowId and sessionId for authenticated users", () => {
     setupAuthenticated();
     mockQuery.mockImplementation((_key, queryFn) => {
       void queryFn();
@@ -88,10 +88,67 @@ describe("useConversationMessages", () => {
     });
     jest.mocked(api.get).mockResolvedValue({ data: [] });
 
-    renderHook(() => useConversationMessages({ sourceFlowId: SOURCE_FLOW_ID }));
+    renderHook(() =>
+      useConversationMessages({
+        sourceFlowId: SOURCE_FLOW_ID,
+        selectedSessionId: "session-a",
+      }),
+    );
 
     expect(api.get).toHaveBeenCalledWith(expect.stringContaining("/shared"), {
-      params: { source_flow_id: SOURCE_FLOW_ID },
+      params: { source_flow_id: SOURCE_FLOW_ID, session_id: "session-a" },
     });
+  });
+
+  it("filters authenticated data by stable session id", () => {
+    setupAuthenticated();
+    mockQuery.mockReturnValue({
+      data: [
+        { id: "message-a", sessionId: "session-a", text: "A" },
+        { id: "message-b", sessionId: "session-b", text: "B" },
+      ],
+      isLoading: false,
+      isFetching: false,
+      error: null,
+    });
+
+    const { result } = renderHook(() =>
+      useConversationMessages({
+        sourceFlowId: SOURCE_FLOW_ID,
+        selectedSessionId: "session-a",
+      }),
+    );
+
+    expect(result.current.messages).toEqual([
+      expect.objectContaining({ id: "message-a", sessionId: "session-a" }),
+    ]);
+  });
+
+  it("uses distinct query keys for authenticated session A/B queries", () => {
+    setupAuthenticated();
+
+    renderHook(() =>
+      useConversationMessages({
+        sourceFlowId: SOURCE_FLOW_ID,
+        selectedSessionId: "session-a",
+      }),
+    );
+    renderHook(() =>
+      useConversationMessages({
+        sourceFlowId: SOURCE_FLOW_ID,
+        selectedSessionId: "session-b",
+      }),
+    );
+
+    expect(mockQuery).toHaveBeenCalledWith(
+      ["useConversationMessages", SOURCE_FLOW_ID, "session-a"],
+      expect.any(Function),
+      expect.any(Object),
+    );
+    expect(mockQuery).toHaveBeenCalledWith(
+      ["useConversationMessages", SOURCE_FLOW_ID, "session-b"],
+      expect.any(Function),
+      expect.any(Object),
+    );
   });
 });

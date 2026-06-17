@@ -19,6 +19,7 @@ type StoredConversationRecord = {
   virtualFlowId: string;
   createdAt: number;
   updatedAt: number;
+  revision: number;
   expiresAt?: number;
   sessions: Record<string, StoredSession>;
   messagesBySession: Record<string, ConversationMessage[]>;
@@ -166,6 +167,10 @@ export class ClientConversationStore {
     return [...(record.messagesBySession[sessionId] ?? [])];
   }
 
+  getRevision(virtualFlowId: string): number {
+    return this.readRecord(virtualFlowId).revision ?? 0;
+  }
+
   setMessages(virtualFlowId: string, messages: ConversationMessage[]) {
     const record = this.readRecord(virtualFlowId);
     const messagesBySession = messages.reduce<
@@ -194,6 +199,7 @@ export class ClientConversationStore {
       this.ensureSession(record, sessionId);
     }
 
+    this.incrementRevision(record);
     this.writeRecord(record);
   }
 
@@ -214,38 +220,56 @@ export class ClientConversationStore {
 
     record.messagesBySession[sessionId] = messages;
     this.ensureSession(record, sessionId);
+    this.incrementRevision(record);
     this.writeRecord(record);
   }
 
   removeMessage(virtualFlowId: string, messageId: string) {
     const record = this.readRecord(virtualFlowId);
+    let didRemove = false;
 
     for (const [sessionId, messages] of Object.entries(
       record.messagesBySession,
     )) {
-      record.messagesBySession[sessionId] = messages.filter(
+      const filteredMessages = messages.filter(
         (message) => message.id !== messageId,
       );
+      didRemove ||= filteredMessages.length !== messages.length;
+      record.messagesBySession[sessionId] = filteredMessages;
     }
 
-    this.writeRecord(record);
+    if (didRemove) {
+      this.incrementRevision(record);
+      this.writeRecord(record);
+    }
   }
 
   setSessionTitle(virtualFlowId: string, sessionId: string, title: string) {
     const record = this.readRecord(virtualFlowId);
     this.ensureSession(record, sessionId);
+    if (record.sessions[sessionId]?.title === title) {
+      return;
+    }
+
     record.sessions[sessionId] = {
       ...record.sessions[sessionId],
       title,
     };
+    this.incrementRevision(record);
     this.writeRecord(record);
   }
 
   deleteSession(virtualFlowId: string, sessionId: string) {
     const record = this.readRecord(virtualFlowId);
+    const hadSession =
+      sessionId in record.messagesBySession || sessionId in record.sessions;
     delete record.messagesBySession[sessionId];
     delete record.sessions[sessionId];
-    this.writeRecord(record);
+
+    if (hadSession) {
+      this.incrementRevision(record);
+      this.writeRecord(record);
+    }
   }
 
   getSelectedSession(sourceFlowId: string) {
@@ -332,6 +356,7 @@ export class ClientConversationStore {
       virtualFlowId,
       createdAt: now,
       updatedAt: now,
+      revision: 0,
       expiresAt: now + this.ttlMs,
       sessions: {
         [virtualFlowId]: {
@@ -344,6 +369,7 @@ export class ClientConversationStore {
   }
 
   private writeRecord(record: StoredConversationRecord) {
+    record.revision ??= 0;
     record.updatedAt = this.now();
     record.expiresAt = record.updatedAt + this.ttlMs;
 
@@ -365,6 +391,10 @@ export class ClientConversationStore {
       updatedAt: new Date(this.now()).toISOString(),
       ...record.sessions[sessionId],
     };
+  }
+
+  private incrementRevision(record: StoredConversationRecord) {
+    record.revision = (record.revision ?? 0) + 1;
   }
 
   private isExpired(record: StoredConversationRecord) {
@@ -395,6 +425,7 @@ export class ClientConversationStore {
       (message) => normalizeMessage(record.virtualFlowId, message),
     );
     this.ensureSession(record, record.virtualFlowId);
+    this.incrementRevision(record);
     this.writeRecord(record);
   }
 

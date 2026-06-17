@@ -240,3 +240,16 @@ Validation results for this pass:
 - Backend overlay selection validation remains environment-blocked and merge-risk-bearing locally: `pytest langflow/tests/services/workspace/test_service.py -q` cannot import `langflow`; `PYTHONPATH=. pytest langflow/tests/services/workspace/test_service.py -q` cannot import `sqlmodel`; `uv run pytest langflow/tests/services/workspace/test_service.py -q` cannot fetch `pre-commit` from PyPI due tunnel failure.
 - Scoped Biome including changed production files passed after formatting: `npx @biomejs/biome check src/features/conversation/storage/useClientConversationStore.ts ... src/pages/AgentWorkspacePage/__tests__/index.test.tsx`.
 - Remaining risk: backend runtime validation must be run in CI/prepared env; AgentWorkspacePage integration remains not green locally.
+
+## Workspace conversation sync fix pass — 2026-06-17
+
+- Current work is on branch `codex/workspace-conversation-sync-ui-dev`, created from the current local ui-dev-equivalent head `152a8236`.
+- Preserved the recent Playground upload-button fix: the upload button production file and its test were not edited, and the focused upload-button test still passes.
+- Preserved the trace enum persistence fix: no backend trace model, Alembic migration, trace test, or frontend trace query files were touched.
+- ClientConversationStore records now carry a monotonic `revision`. Real message/session mutations increment it, and `useClientConversationStore` includes it in the stable snapshot without timestamp churn so same-count streaming/completion replacements notify subscribers.
+- Authenticated conversation queries keep the session-specific query key and now pass `session_id` with `source_flow_id`; frontend session filtering remains as a safety guard.
+- Agent Workspace stream cache writes are now session-exact for created/completed/delta events. `message.removed` mutates only an exact session cache when the event supplies a session id; otherwise it invalidates conservatively by source-flow prefix.
+- Anonymous/AUTO_LOGIN no-run submit no longer leaves an indefinite empty streaming assistant bubble. Until a public-build adapter is added, it writes the user prompt plus a completed assistant error/status message explaining local public workspace execution is unavailable.
+- Tests added/fixed in this pass cover ClientConversationStore revision changes for append/update/streaming-style update/remove/rename/no-op reads, authenticated `session_id` query params and A/B query keys, and anonymous no-run unavailable-message behavior.
+- AgentWorkspacePage integration status: the suite was re-run locally and still fails 19 tests (202 pass) around mocked conversation message visibility and React `act(...)` warnings. Focused reducer, conversation, agent-workspace, upload-button, and scoped Biome checks passed.
+- Remaining risks: page integration cross-session mock coverage still needs a reliable green local/CI run; a public-build adapter would be needed to produce live anonymous no-run responses instead of the temporary unavailable assistant message.
