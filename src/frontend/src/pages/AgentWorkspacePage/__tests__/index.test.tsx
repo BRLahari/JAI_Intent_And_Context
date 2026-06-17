@@ -7928,7 +7928,7 @@ describe("AgentWorkspacePage", () => {
     expect(mockNavigate).not.toHaveBeenCalled();
   });
 
-  it("does not promote local shells after shared persistence is identity-gated", async () => {
+  it("submits no-run anonymous sessions without creating shared workspace runs", async () => {
     mockGetSharedWorkspaceSessions.mockRejectedValueOnce({
       response: { status: 403 },
     });
@@ -7946,17 +7946,17 @@ describe("AgentWorkspacePage", () => {
     fireEvent.click(screen.getByRole("button", { name: /send/i }));
 
     await waitFor(() => {
-      expect(mockSetErrorData).toHaveBeenCalledWith({
-        title: "Unable to start workspace run",
-        list: ["Sign in required to persist Agent Workspace runs."],
-      });
+      expect(textarea.value).toBe("");
     });
 
+    expect(mockSetErrorData).not.toHaveBeenCalledWith({
+      title: "Unable to start workspace run",
+      list: ["Sign in required to persist Agent Workspace runs."],
+    });
     expect(mockCreateSharedWorkspaceRun).not.toHaveBeenCalled();
     expect(mockCreateOwnerPrivateWorkspaceRun).not.toHaveBeenCalled();
     expect(defaultSession).toHaveAttribute("aria-current", "true");
     expect(defaultSession).not.toHaveAttribute("data-run-id");
-    expect(textarea.value).toBe("Start shared workspace");
   });
 
   it("initializes a local Default Session without bound run data", async () => {
