@@ -1,3 +1,4 @@
+import { SanitizedMarkdown } from "@/components/core/sanitizedMarkdown";
 import { cn } from "@/utils/utils";
 import type { ConversationMessage as ConversationMessageType } from "../contracts/conversationTypes";
 import { getConversationMessageBody } from "../utils/normalizeConversationMessage";
@@ -33,65 +34,6 @@ const getAvatarInitials = (
     .join("");
 
   return initials || "?";
-};
-
-const isMarkdownTable = (text: string) =>
-  text
-    .trim()
-    .split("\n")
-    .some((line) =>
-      /^\s*\|?\s*:?-{1,}:?\s*(\|\s*:?-{1,}:?\s*)+\|?\s*$/.test(line),
-    );
-
-const parseMarkdownTableRows = (text: string) =>
-  text
-    .trim()
-    .split("\n")
-    .filter((line) => line.includes("|"))
-    .filter(
-      (line) => !/^\s*\|?\s*:?-{1,}:?\s*(\|\s*:?-{1,}:?\s*)+\|?\s*$/.test(line),
-    )
-    .map((line) =>
-      line
-        .trim()
-        .replace(/^\|/, "")
-        .replace(/\|$/, "")
-        .split("|")
-        .map((cell) => cell.trim()),
-    );
-
-const renderMessageBody = (text: string, key: string) => {
-  if (isMarkdownTable(text)) {
-    const rows = parseMarkdownTableRows(text);
-    const [header = [], ...bodyRows] = rows;
-
-    return (
-      <table className="text-sm" key={key}>
-        <thead>
-          <tr>
-            {header.map((cell) => (
-              <th key={`${key}-h-${cell}`}>{cell}</th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>
-          {bodyRows.map((row, rowIndex) => (
-            <tr key={`${key}-r-${rowIndex}`}>
-              {row.map((cell, cellIndex) => (
-                <td key={`${key}-r-${rowIndex}-c-${cellIndex}`}>{cell}</td>
-              ))}
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    );
-  }
-
-  return (
-    <p className="break-words text-sm" key={key}>
-      {text}
-    </p>
-  );
 };
 
 const getContentBlockLabels = (block: Record<string, unknown>) => {
@@ -165,9 +107,15 @@ export function ConversationMessage({
             </p>
           ))}
           {body.length ? (
-            body.map((text, index) =>
-              renderMessageBody(text, `${message.id}-body-${index}`),
-            )
+            body.map((text, index) => (
+              <SanitizedMarkdown
+                chatMessage={text}
+                className="break-words"
+                emptyMessage=""
+                isEmpty={false}
+                key={`${message.id}-body-${index}`}
+              />
+            ))
           ) : showStreamingWaitingState ? (
             <p
               className="inline-flex items-center gap-2 text-sm italic text-muted-foreground"
