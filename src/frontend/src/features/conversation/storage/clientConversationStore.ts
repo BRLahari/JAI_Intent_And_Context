@@ -29,7 +29,12 @@ type ClientConversationStoreOptions = {
   sessionStorage?: Storage;
   ttlMs?: number;
   now?: () => number;
-  broadcastChannelFactory?: (name: string) => Pick<BroadcastChannel, "postMessage" | "close" | "addEventListener" | "removeEventListener">;
+  broadcastChannelFactory?: (
+    name: string,
+  ) => Pick<
+    BroadcastChannel,
+    "postMessage" | "close" | "addEventListener" | "removeEventListener"
+  >;
   windowRef?: Pick<Window, "addEventListener" | "removeEventListener">;
 };
 
@@ -60,7 +65,9 @@ const getDefaultBroadcastChannelFactory = () => {
   return (name: string) => new BroadcastChannel(name);
 };
 
-export function safeJsonParse<T>(value: string | null | undefined): T | undefined {
+export function safeJsonParse<T>(
+  value: string | null | undefined,
+): T | undefined {
   if (!value) {
     return undefined;
   }
@@ -93,10 +100,14 @@ const normalizeMessage = (
   ...message,
   sessionId: message.sessionId || virtualFlowId,
   files: Array.isArray(message.files) ? message.files : [],
-  contentBlocks: Array.isArray(message.contentBlocks) ? message.contentBlocks : [],
+  contentBlocks: Array.isArray(message.contentBlocks)
+    ? message.contentBlocks
+    : [],
 });
 
-const isCompatibleLegacyMessage = (value: unknown): value is ConversationMessage =>
+const isCompatibleLegacyMessage = (
+  value: unknown,
+): value is ConversationMessage =>
   typeof value === "object" &&
   value !== null &&
   typeof (value as { id?: unknown }).id === "string" &&
@@ -137,15 +148,19 @@ export class ClientConversationStore {
         id: sessionId,
         title:
           session.title?.trim() ||
-          (sessionId === virtualFlowId ? DEFAULT_SESSION_TITLE : "Untitled Session"),
+          (sessionId === virtualFlowId ? DEFAULT_SESSION_TITLE : sessionId),
         isDefault: sessionId === virtualFlowId,
         messageCount: messages.length,
-        updatedAt: session.updatedAt ?? this.getLatestMessageTimestamp(messages),
+        updatedAt:
+          session.updatedAt ?? this.getLatestMessageTimestamp(messages),
       };
     });
   }
 
-  getMessages(virtualFlowId: string, sessionId = virtualFlowId): ConversationMessage[] {
+  getMessages(
+    virtualFlowId: string,
+    sessionId = virtualFlowId,
+  ): ConversationMessage[] {
     const record = this.readRecord(virtualFlowId);
 
     return [...(record.messagesBySession[sessionId] ?? [])];
@@ -153,27 +168,28 @@ export class ClientConversationStore {
 
   setMessages(virtualFlowId: string, messages: ConversationMessage[]) {
     const record = this.readRecord(virtualFlowId);
-    const messagesBySession = messages.reduce<Record<string, ConversationMessage[]>>(
-      (accumulator, message) => {
-        const normalizedMessage = normalizeMessage(virtualFlowId, message);
-        const sessionId = normalizedMessage.sessionId || virtualFlowId;
+    const messagesBySession = messages.reduce<
+      Record<string, ConversationMessage[]>
+    >((accumulator, message) => {
+      const normalizedMessage = normalizeMessage(virtualFlowId, message);
+      const sessionId = normalizedMessage.sessionId || virtualFlowId;
 
-        accumulator[sessionId] = [
-          ...(accumulator[sessionId] ?? []),
-          normalizedMessage,
-        ];
+      accumulator[sessionId] = [
+        ...(accumulator[sessionId] ?? []),
+        normalizedMessage,
+      ];
 
-        return accumulator;
-      },
-      {},
-    );
+      return accumulator;
+    }, {});
 
     if (!Object.keys(messagesBySession).length) {
       record.messagesBySession[virtualFlowId] = [];
       this.ensureSession(record, virtualFlowId);
     }
 
-    for (const [sessionId, sessionMessages] of Object.entries(messagesBySession)) {
+    for (const [sessionId, sessionMessages] of Object.entries(
+      messagesBySession,
+    )) {
       record.messagesBySession[sessionId] = sessionMessages;
       this.ensureSession(record, sessionId);
     }
@@ -186,7 +202,9 @@ export class ClientConversationStore {
     const normalizedMessage = normalizeMessage(virtualFlowId, message);
     const sessionId = normalizedMessage.sessionId || virtualFlowId;
     const messages = record.messagesBySession[sessionId] ?? [];
-    const existingIndex = messages.findIndex((item) => item.id === normalizedMessage.id);
+    const existingIndex = messages.findIndex(
+      (item) => item.id === normalizedMessage.id,
+    );
 
     if (existingIndex >= 0) {
       messages[existingIndex] = normalizedMessage;
@@ -202,7 +220,9 @@ export class ClientConversationStore {
   removeMessage(virtualFlowId: string, messageId: string) {
     const record = this.readRecord(virtualFlowId);
 
-    for (const [sessionId, messages] of Object.entries(record.messagesBySession)) {
+    for (const [sessionId, messages] of Object.entries(
+      record.messagesBySession,
+    )) {
       record.messagesBySession[sessionId] = messages.filter(
         (message) => message.id !== messageId,
       );
@@ -233,7 +253,9 @@ export class ClientConversationStore {
       return undefined;
     }
 
-    return this.storage.getItem(getSelectedSessionKey(sourceFlowId)) ?? undefined;
+    return (
+      this.storage.getItem(getSelectedSessionKey(sourceFlowId)) ?? undefined
+    );
   }
 
   setSelectedSession(sourceFlowId: string, sessionId: string) {
@@ -261,18 +283,25 @@ export class ClientConversationStore {
       }
     };
 
-    broadcastChannel?.addEventListener("message", handleBroadcast as EventListener);
+    broadcastChannel?.addEventListener(
+      "message",
+      handleBroadcast as EventListener,
+    );
     this.windowRef?.addEventListener("storage", handleStorage);
 
     return () => {
-      broadcastChannel?.removeEventListener("message", handleBroadcast as EventListener);
+      broadcastChannel?.removeEventListener(
+        "message",
+        handleBroadcast as EventListener,
+      );
       broadcastChannel?.close();
       this.windowRef?.removeEventListener("storage", handleStorage);
     };
   }
 
   private readRecord(virtualFlowId: string): StoredConversationRecord {
-    const record = this.readStoredRecord(virtualFlowId) ?? this.createRecord(virtualFlowId);
+    const record =
+      this.readStoredRecord(virtualFlowId) ?? this.createRecord(virtualFlowId);
 
     if (this.isExpired(record)) {
       this.storage?.removeItem(getRecordKey(virtualFlowId));
@@ -330,14 +359,18 @@ export class ClientConversationStore {
     record.sessions[sessionId] = {
       title:
         record.sessions[sessionId]?.title ||
-        (sessionId === record.virtualFlowId ? DEFAULT_SESSION_TITLE : "Untitled Session"),
+        (sessionId === record.virtualFlowId
+          ? DEFAULT_SESSION_TITLE
+          : sessionId),
       updatedAt: new Date(this.now()).toISOString(),
       ...record.sessions[sessionId],
     };
   }
 
   private isExpired(record: StoredConversationRecord) {
-    return typeof record.expiresAt === "number" && record.expiresAt <= this.now();
+    return (
+      typeof record.expiresAt === "number" && record.expiresAt <= this.now()
+    );
   }
 
   private migrateLegacySessionMessages(record: StoredConversationRecord) {
@@ -351,12 +384,15 @@ export class ClientConversationStore {
     const legacyValue = this.sessionStorage.getItem(record.virtualFlowId);
     const legacyMessages = safeJsonParse<unknown>(legacyValue);
 
-    if (!Array.isArray(legacyMessages) || !legacyMessages.every(isCompatibleLegacyMessage)) {
+    if (
+      !Array.isArray(legacyMessages) ||
+      !legacyMessages.every(isCompatibleLegacyMessage)
+    ) {
       return;
     }
 
-    record.messagesBySession[record.virtualFlowId] = legacyMessages.map((message) =>
-      normalizeMessage(record.virtualFlowId, message),
+    record.messagesBySession[record.virtualFlowId] = legacyMessages.map(
+      (message) => normalizeMessage(record.virtualFlowId, message),
     );
     this.ensureSession(record, record.virtualFlowId);
     this.writeRecord(record);
@@ -367,7 +403,9 @@ export class ClientConversationStore {
   }
 
   private broadcast(virtualFlowId: string) {
-    const channel = this.broadcastChannelFactory?.(`${STORAGE_PREFIX}:${virtualFlowId}`);
+    const channel = this.broadcastChannelFactory?.(
+      `${STORAGE_PREFIX}:${virtualFlowId}`,
+    );
     channel?.postMessage({ type: "conversation:update", virtualFlowId });
     channel?.close();
   }

@@ -3,7 +3,6 @@ import { useGetFlowId } from "@/modals/IOModal/hooks/useGetFlowId";
 import { isAuthenticatedPlayground } from "@/modals/IOModal/helpers/playground-auth";
 import useFlowStore from "@/stores/flowStore";
 import useFlowsManagerStore from "@/stores/flowsManagerStore";
-import { useMessagesStore } from "@/stores/messagesStore";
 import { usePlaygroundStore } from "@/stores/playgroundStore";
 import type { useMutationFunctionType } from "@/types/api";
 import type { Message } from "@/types/messages";
@@ -39,99 +38,77 @@ export const useUpdateSessionName: useMutationFunctionType<
           null,
           {
             params: {
-              new_session_id: data.new_session_id,
+              display_title: data.new_session_id,
               source_flow_id: sourceFlowId,
             },
           },
         );
 
         if (result.data && flowId) {
-          const newCacheKey = [
-            "useGetMessagesQuery",
-            { id: flowId, session_id: data.new_session_id },
-          ];
-          queryClient.setQueryData(newCacheKey, result.data);
-
-          const oldCacheKey = [
+          const stableCacheKey = [
             "useGetMessagesQuery",
             { id: flowId, session_id: data.old_session_id },
           ];
-          queryClient.removeQueries({ queryKey: oldCacheKey });
+          queryClient.setQueryData(stableCacheKey, result.data);
         }
 
         return result.data;
       }
 
-      // Anonymous/auto-login: rename in sessionStorage (original behavior)
+      // Anonymous/auto-login: keep the stable session_id and store the display title only.
       const messages = JSON.parse(sessionStorage.getItem(flowId) || "[]");
-      const messagesWithNewSessionId = messages.map((message: Message) => {
-        if (message.session_id === data.old_session_id) {
-          message.session_id = data.new_session_id;
-        }
-        return message;
-      });
-      sessionStorage.setItem(flowId, JSON.stringify(messagesWithNewSessionId));
-      // Update the messages store to reflect the new session_id
-      useMessagesStore
-        .getState()
-        .renameSession(data.old_session_id, data.new_session_id);
+      const messagesWithDisplayTitle = messages.map((message: Message) =>
+        message.session_id === data.old_session_id
+          ? {
+              ...message,
+              session_metadata: {
+                ...((
+                  message as Message & {
+                    session_metadata?: Record<string, unknown>;
+                  }
+                ).session_metadata ?? {}),
+                display_title: data.new_session_id,
+              },
+            }
+          : message,
+      );
+      sessionStorage.setItem(flowId, JSON.stringify(messagesWithDisplayTitle));
 
-      // CRITICAL: Move messages from old cache key to new cache key
-      const oldCacheKey = [
+      const stableCacheKey = [
         "useGetMessagesQuery",
         { id: flowId, session_id: data.old_session_id },
       ];
-      const newCacheKey = [
-        "useGetMessagesQuery",
-        { id: flowId, session_id: data.new_session_id },
-      ];
-
-      const oldCacheData = queryClient.getQueryData<Message[]>(oldCacheKey);
-      // Get fresh messages from sessionStorage (source of truth after rename)
-      const freshMessages = JSON.parse(sessionStorage.getItem(flowId) || "[]");
-      const messagesForNewSession = freshMessages.filter(
-        (msg: Message) => msg.session_id === data.new_session_id,
+      queryClient.setQueryData(
+        stableCacheKey,
+        messagesWithDisplayTitle.filter(
+          (msg: Message) => msg.session_id === data.old_session_id,
+        ),
       );
-
-      // Set the new cache with fresh messages from sessionStorage
-      queryClient.setQueryData(newCacheKey, messagesForNewSession);
-
-      // Remove the old cache key
-      if (oldCacheData && oldCacheData.length > 0) {
-        queryClient.removeQueries({ queryKey: oldCacheKey });
-      }
 
       queryClient.invalidateQueries({
         queryKey: ["useGetSessionsFromFlowQuery"],
       });
 
       return {
-        data: messagesWithNewSessionId,
+        data: messagesWithDisplayTitle,
       };
     } else {
       const result = await api.patch(
         `${getURL("MESSAGES")}/session/${data.old_session_id}`,
         null,
         {
-          params: { new_session_id: data.new_session_id },
+          params: { display_title: data.new_session_id },
         },
       );
 
       // Update React Query cache with the renamed messages
       if (result.data && flowId) {
-        const newCacheKey = [
-          "useGetMessagesQuery",
-          { id: flowId, session_id: data.new_session_id },
-        ];
-
-        queryClient.setQueryData(newCacheKey, result.data);
-
-        // Remove old cache key
-        const oldCacheKey = [
+        const stableCacheKey = [
           "useGetMessagesQuery",
           { id: flowId, session_id: data.old_session_id },
         ];
-        queryClient.removeQueries({ queryKey: oldCacheKey });
+
+        queryClient.setQueryData(stableCacheKey, result.data);
       }
 
       return result.data;

@@ -1929,3 +1929,7 @@ This pass did not add UI features. It revalidated the existing Agent Workspace f
 ## Workspace attachment chips — 2026-06-16
 
 Pending file chips keep separate fields for `attachmentId`, `filePath`, original display `name`, MIME type, and byte size. The UI displays only the sanitized original filename. Prompt submission uses `filePath` for runtime `files[]`; attachment IDs are retained only for audit/display correlation and must never be shown as filenames or sent as runtime file references.
+
+## Step 10 session title behavior
+
+Conversation sidebars and Playground session controls must treat the session id as a stable routing/query key and the title as display-only metadata. Renaming a session updates the title shown to the user but keeps selection, message queries, and run overlays keyed by the original session id. If an older session has no display title metadata, the UI falls back to displaying the stable session id. The synthetic default session remains present after delete/clear, with id equal to the virtual flow id and title `Default Session`.
