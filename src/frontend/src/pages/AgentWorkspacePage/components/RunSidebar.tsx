@@ -136,6 +136,7 @@ export function RunSidebar({
   const [renamingSessionId, setRenamingSessionId] = useState<string>();
   const [draftSessionTitle, setDraftSessionTitle] = useState("");
   const renameInputRef = useRef<HTMLInputElement | null>(null);
+  const selectedRenameSessionIdRef = useRef<string | undefined>();
   const setSearchInputRef = useCallback(
     (element: HTMLInputElement | null) => {
       if (typeof searchInputRef === "function") {
@@ -228,11 +229,14 @@ export function RunSidebar({
     input.focus();
 
     const frameId = requestAnimationFrame(() => {
-      input.select();
+      if (selectedRenameSessionIdRef.current !== renamingSessionId) {
+        input.select();
+        selectedRenameSessionIdRef.current = renamingSessionId;
+      }
     });
 
     return () => cancelAnimationFrame(frameId);
-  }, [renamingSessionId, draftSessionTitle]);
+  }, [renamingSessionId]);
 
   const filteredGroups = useMemo(() => {
     const normalizedQuery = query.trim().toLowerCase();
@@ -281,6 +285,7 @@ export function RunSidebar({
   };
 
   const cancelRenameSession = () => {
+    selectedRenameSessionIdRef.current = undefined;
     setRenamingSessionId(undefined);
     setDraftSessionTitle("");
   };
