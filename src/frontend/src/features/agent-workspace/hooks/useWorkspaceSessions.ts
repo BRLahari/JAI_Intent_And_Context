@@ -23,6 +23,7 @@ import {
   mapSharedWorkspaceSession,
   orderWorkspaceSessionsWithDefaultFirst,
 } from "@/features/agent-workspace/utils/workspaceSessionMappers";
+import { useConversationIdentity } from "@/features/conversation/hooks/useConversationIdentity";
 
 const SHARED_PERSISTENCE_SIGN_IN_REQUIRED_MESSAGE =
   "Sign in required to persist Agent Workspace runs.";
@@ -206,9 +207,11 @@ const reconcileWorkspaceSessionsWithSharedSessions = (
   {
     includeDefaultSession = true,
     selectedSessionIdToPreserve,
+    defaultSessionId,
   }: {
     includeDefaultSession?: boolean;
     selectedSessionIdToPreserve?: string;
+    defaultSessionId?: string;
   } = {},
 ): WorkspaceSidebarSessionItem[] => {
   const persistedSessionIds = new Set(
@@ -217,7 +220,7 @@ const reconcileWorkspaceSessionsWithSharedSessions = (
   const sourceOfTruthSessions = buildInitialWorkspaceSessions(
     persistedSharedSessions,
     agentName,
-    { includeDefaultSession },
+    { includeDefaultSession, defaultSessionId },
   );
   const sourceOfTruthSessionIds = new Set(
     sourceOfTruthSessions.map((session) => session.id),
@@ -264,6 +267,8 @@ export function useWorkspaceSessions({
   setErrorData,
   onSessionSelected,
 }: UseWorkspaceSessionsParams) {
+  const conversationIdentity = useConversationIdentity(sourceFlowId ?? "");
+  const defaultConversationSessionId = conversationIdentity.defaultSessionId;
   const [sidebarSearchQuery, setSidebarSearchQuery] = useState("");
   const [sidebarFilter, setSidebarFilter] = useState<RunFilter>("all");
   const [debouncedSidebarSearchQuery, setDebouncedSidebarSearchQuery] =
@@ -403,9 +408,12 @@ export function useWorkspaceSessions({
       }
 
       const defaultSession = getDefaultWorkspaceSession(sessions);
-      selectWorkspaceSessionAndRun(defaultSession?.id, defaultSession?.runId);
+      selectWorkspaceSessionAndRun(
+        defaultSession?.id ?? defaultConversationSessionId,
+        defaultSession?.runId,
+      );
     },
-    [sourceFlowId, selectWorkspaceSessionAndRun],
+    [sourceFlowId, selectWorkspaceSessionAndRun, defaultConversationSessionId],
   );
 
   const reconcilePersistedSharedSessions = useCallback(
@@ -428,6 +436,7 @@ export function useWorkspaceSessions({
           {
             includeDefaultSession,
             selectedSessionIdToPreserve: selectedSessionIdRef.current,
+            defaultSessionId: defaultConversationSessionId,
           },
         );
         if (restoreStoredSelection && sourceFlowId) {
@@ -506,6 +515,7 @@ export function useWorkspaceSessions({
       fallbackToDefaultWorkspaceSession,
       sourceFlowId,
       selectWorkspaceSessionAndRun,
+      defaultConversationSessionId,
     ],
   );
 
@@ -596,7 +606,10 @@ export function useWorkspaceSessions({
     }
 
     workspaceAgentNameRef.current = agentName;
-    const defaultSession = createDefaultWorkspaceSession(agentName);
+    const defaultSession = createDefaultWorkspaceSession(
+      agentName,
+      defaultConversationSessionId,
+    );
     selectedSessionIdRef.current = defaultSession.id;
     selectedRunIdRef.current = defaultSession.runId;
     setSelectedSessionId(defaultSession.id);
@@ -643,6 +656,7 @@ export function useWorkspaceSessions({
     isInitializationLoading,
     isInvalidWorkspace,
     sourceFlowId,
+    defaultConversationSessionId,
   ]);
 
   useEffect(() => {
@@ -877,6 +891,7 @@ export function useWorkspaceSessions({
         const fallbackSession = getFallbackWorkspaceSessionAfterDelete(
           workspaceSessions,
           sessionId,
+          defaultConversationSessionId,
         );
         selectWorkspaceSessionAndRun(
           fallbackSession.sessionId,

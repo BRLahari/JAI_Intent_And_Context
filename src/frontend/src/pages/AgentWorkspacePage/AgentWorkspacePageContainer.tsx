@@ -29,6 +29,7 @@ import {
   mapWorkspaceRunDetail,
 } from "@/features/agent-workspace/normalizers/workspaceRunDetailMapper";
 import { useWorkspaceTraceConsoleData } from "@/features/agent-workspace/hooks/useWorkspaceTraceConsoleData";
+import { useConversationMessages } from "@/features/conversation/hooks/useConversationMessages";
 import {
   applyWorkspaceSessionSearchAndFilter,
   DEFAULT_WORKSPACE_SESSION_ID,
@@ -293,6 +294,14 @@ export function AgentWorkspacePageContainer() {
     fallbackSelectedRunId: selectedRunId,
     workspaceRunsById,
   });
+  const selectedConversationSessionId = selectedSessionId;
+  const selectedWorkspaceRunId = selectedRunId;
+  const conversationMessagesQuery = useConversationMessages({
+    sourceFlowId: sourceFlowId ?? "",
+    selectedSessionId: selectedConversationSessionId,
+    enabled: Boolean(sourceFlowId),
+  });
+
   const { selectedSessionRef, workspaceRunsByIdRef } = useWorkspaceRunCache({
     selectedSession,
     workspaceRunsById,
@@ -524,6 +533,9 @@ export function AgentWorkspacePageContainer() {
           queryClient.invalidateQueries({
             queryKey: ["useGetWorkspaceRunMessages", eventRunId],
           });
+          queryClient.invalidateQueries({
+            queryKey: ["useConversationMessages", sourceFlowId],
+          });
           if (eventRunId === currentSelectedRunId) {
             void refetchWorkspaceRunMessages();
           }
@@ -605,9 +617,10 @@ export function AgentWorkspacePageContainer() {
     { streamUrl: "events" },
   );
 
-  const selectedWorkspaceRun: AgentWorkspaceRun | undefined = selectedRunId
-    ? workspaceRunsById[selectedRunId]
-    : undefined;
+  const selectedWorkspaceRun: AgentWorkspaceRun | undefined =
+    selectedWorkspaceRunId
+      ? workspaceRunsById[selectedWorkspaceRunId]
+      : undefined;
   const workspaceRunShell = buildWorkspaceRunShell(
     selectedRunId ?? "workspace-run-shell",
     selectedSession,
@@ -902,7 +915,6 @@ export function AgentWorkspacePageContainer() {
     !isLocalShellWorkspaceSession(selectedSession) &&
     activeTab === "trace";
 
-
   useEffect(() => {
     consoleEventsRefetchRef.current = () =>
       void refetchConsoleWorkspaceRunEvents();
@@ -945,12 +957,12 @@ export function AgentWorkspacePageContainer() {
 
   const mainPanelData = {
     messages: {
-      data: reconciledWorkspaceRunMessages?.items ?? [],
-      loading: !!selectedRunId && isWorkspaceRunMessagesLoading,
-      error: isRequestCancellationError(workspaceRunMessagesError)
+      data: conversationMessagesQuery.messages,
+      loading: conversationMessagesQuery.isLoading,
+      error: isRequestCancellationError(conversationMessagesQuery.error)
         ? null
-        : asError(workspaceRunMessagesError),
-      retry: () => void refetchWorkspaceRunMessages(),
+        : asError(conversationMessagesQuery.error),
+      retry: () => void conversationMessagesQuery.refetch(),
     },
   };
 
@@ -1026,6 +1038,9 @@ export function AgentWorkspacePageContainer() {
     async (runId: string) => {
       queryClient.invalidateQueries({
         queryKey: ["useGetWorkspaceRunMessages", runId],
+      });
+      queryClient.invalidateQueries({
+        queryKey: ["useConversationMessages", sourceFlowId],
       });
       queryClient.invalidateQueries({
         queryKey: ["useGetWorkspaceRunDetail", runId],
