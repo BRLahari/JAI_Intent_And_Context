@@ -1959,3 +1959,9 @@ UI-facing behavior changes are limited to synchronization correctness: anonymous
 ## Conversation sync blocker follow-up — 2026-06-17
 
 The AgentWorkspacePage integration suite now passes locally (221 tests) after aligning the test harness with conversation-first behavior. Same-tab anonymous conversation updates no longer depend on browser `storage` events or BroadcastChannel loopback; the client store has local per-flow listeners and side-effect-free session snapshot peeks. Anonymous/AUTO_LOGIN no-run execution is still a documented temporary unavailable-message path, not a public-build adapter. Upload-button and trace enum persistence files were preserved untouched.
+
+## Conversation spacing, typography, and unresolved route behavior — 2026-06-17
+
+- Conversation spacing and markdown typography are intentionally tuned for a readable chat transcript: message bodies use comfortable vertical rhythm, markdown paragraphs/lists/tables/code blocks stay visually grouped inside the centered conversation column, and fenced-code/table content renders as safe React text/markdown output rather than injected HTML.
+- File chips and upload metadata remain visually subordinate to message text. Chips use sanitized display names and compact metadata so upload evidence does not crowd the main transcript or leak runtime file paths.
+- Invalid route behavior is not product-confirmed as a final UX decision. Until product confirms otherwise, random/private/malformed workspace URLs continue to use the generic shared-flow unavailable fallback so the UI does not leak owner/private flow existence or switch this public/shared route to owner/private workspace semantics.

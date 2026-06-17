@@ -390,3 +390,9 @@ The pass did not edit the Playground upload-button files and the focused upload-
 ## Conversation sync blocker follow-up — 2026-06-17
 
 The page integration test harness now models production session filtering for `useConversationMessages` and preserves messages when React Query updaters return `undefined`. The page suite passes locally with 221 tests. Client conversation snapshots are read through side-effect-free peeks, and same-tab local-store writes notify React subscribers through in-process listeners while keeping BroadcastChannel/storage support for cross-tab updates. Anonymous no-run submissions continue to show the completed unavailable assistant message (`streaming=false`, `error=true`) as a temporary limitation.
+
+## Conversation sync behavior update — 2026-06-17
+
+- **Session rename stability.** Session rename is display-title-only. The visible title changes, but the stable session id remains the routing/query/cache key for sidebar selection, conversation messages, run overlays, and Playground compatibility. Renaming must not rewrite `MessageTable.session_id`, `WorkspaceRun.session_id`, or frontend conversation query keys.
+- **Composer clears on stream start.** Successful submission now clears prompt text and pending file chips when the stream starts, not after the full stream completes. This makes the composer immediately ready for the next prompt while the conversation timeline and run overlay continue reconciling streamed/persisted messages. Failed submissions before stream start keep the draft text and pending chips retryable.
+- **Remaining risks.** Invalid route behavior is still unresolved pending product confirmation; local unbound session persistence remains limited to client storage and may be cleared by TTL/browser storage eviction; anonymous public-build execution still uses the temporary unavailable assistant message because no anonymous public-build adapter has been added.
