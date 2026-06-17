@@ -18,6 +18,7 @@ export const WORKSPACE_RUN_EVENT_TYPES = [
   "message.created",
   "message.delta",
   "message.completed",
+  "message.removed",
   "workspace.error",
   "session.promoted",
   "session.renamed",
@@ -81,6 +82,7 @@ export type WorkspaceConversationStreamEventType =
   | "message.created"
   | "message.delta"
   | "message.completed"
+  | "message.removed"
   | "workspace.error"
   | "run.status.updated";
 
@@ -128,6 +130,14 @@ export type NormalizedWorkspaceConversationStreamEvent =
       malformed: false;
       runId?: string;
       message: WorkspaceRunMessageRead;
+      payload: Record<string, unknown>;
+    }
+  | {
+      kind: "message.removed";
+      known: true;
+      malformed: false;
+      runId?: string;
+      messageId: string;
       payload: Record<string, unknown>;
     }
   | {

@@ -29,7 +29,10 @@ import {
   mapWorkspaceRunDetail,
 } from "@/features/agent-workspace/normalizers/workspaceRunDetailMapper";
 import { useWorkspaceTraceConsoleData } from "@/features/agent-workspace/hooks/useWorkspaceTraceConsoleData";
+import type { ConversationMessage } from "@/features/conversation/contracts/conversationTypes";
 import { useConversationMessages } from "@/features/conversation/hooks/useConversationMessages";
+import { normalizeConversationMessage } from "@/features/conversation/utils/normalizeConversationMessage";
+import { clientConversationStore } from "@/features/conversation/storage/clientConversationStore";
 import {
   applyWorkspaceSessionSearchAndFilter,
   DEFAULT_WORKSPACE_SESSION_ID,
@@ -61,6 +64,7 @@ import { useWorkspacePromptComposer } from "./hooks/useWorkspacePromptComposer";
 import { useWorkspaceRunEventsStream } from "./hooks/useWorkspaceRunEventsStream";
 import {
   reconcileClientOnlyUserPromptMessages,
+  normalizeWorkspaceStreamEnvelope,
   reduceWorkspaceConversationStreamEvent,
 } from "./hooks/workspaceConversationStreamReducer";
 import {
@@ -162,6 +166,75 @@ const formatWorkspaceRunTimeLabel = (timestamp?: string) => {
     hour: "2-digit",
     minute: "2-digit",
   });
+};
+
+const normalizeStreamConversationMessage = (
+  message: Parameters<typeof normalizeConversationMessage>[0],
+) => normalizeConversationMessage(message) as ConversationMessage;
+
+const isSameConversationPromptText = (first: string, second: string) =>
+  first.trim().replace(/\s+/g, " ") === second.trim().replace(/\s+/g, " ");
+
+const upsertConversationMessage = (
+  messages: ConversationMessage[] | undefined,
+  message: ConversationMessage,
+) => {
+  if (messages !== undefined && !Array.isArray(messages)) {
+    return messages;
+  }
+
+  const currentMessages = messages ?? [];
+  const existingIndex = currentMessages.findIndex(
+    (item) => item.id === message.id,
+  );
+
+  if (existingIndex >= 0) {
+    return currentMessages.map((item, index) =>
+      index === existingIndex ? { ...item, ...message } : item,
+    );
+  }
+
+  if (message.role === "user") {
+    const duplicatePromptIndex = currentMessages.findIndex(
+      (item) =>
+        item.role === "user" &&
+        item.sessionId === message.sessionId &&
+        isSameConversationPromptText(item.text, message.text),
+    );
+
+    if (duplicatePromptIndex >= 0) {
+      return currentMessages.map((item, index) =>
+        index === duplicatePromptIndex ? { ...item, ...message } : item,
+      );
+    }
+  }
+
+  return [...currentMessages, message];
+};
+
+const applyConversationDelta = (
+  messages: ConversationMessage[] | undefined,
+  message: ConversationMessage,
+  delta: string,
+) => {
+  if (messages !== undefined && !Array.isArray(messages)) {
+    return messages;
+  }
+
+  const currentMessages = messages ?? [];
+  const existingIndex = currentMessages.findIndex(
+    (item) => item.id === message.id,
+  );
+
+  if (existingIndex === -1) {
+    return [...currentMessages, message];
+  }
+
+  return currentMessages.map((item, index) =>
+    index === existingIndex
+      ? { ...item, text: `${item.text}${delta}`, streaming: true }
+      : item,
+  );
 };
 
 export function AgentWorkspacePageContainer() {
@@ -286,7 +359,6 @@ export function AgentWorkspacePageContainer() {
       data: workspaceRunMessages,
       isLoading: isWorkspaceRunMessagesLoading,
       isFetching: isWorkspaceRunMessagesFetching,
-      error: workspaceRunMessagesError,
       refetch: refetchWorkspaceRunMessages,
     },
   } = useWorkspaceRunSelection({
@@ -338,20 +410,102 @@ export function AgentWorkspacePageContainer() {
 
   const applyWorkspaceConversationStreamEventToCache = useCallback(
     (runId: string, event: Parameters<typeof reduceWorkspaceRunEvent>[0]) => {
+      const normalizedEvent = normalizeWorkspaceStreamEnvelope(event);
       const metadataReduction = reduceWorkspaceConversationStreamEvent(
         undefined,
         event,
       );
       let streamStatus = metadataReduction.status;
       let streamError = metadataReduction.error;
+      const conversationQueryKey = ["useConversationMessages", sourceFlowId];
+      const identity = conversationMessagesQuery.identity;
 
       if (
-        metadataReduction.type !== "message.created" &&
-        metadataReduction.type !== "message.delta" &&
-        metadataReduction.type !== "message.completed" &&
-        metadataReduction.type !== "workspace.error"
+        normalizedEvent.kind === "message.created" ||
+        normalizedEvent.kind === "message.completed"
       ) {
-        return { status: streamStatus, error: streamError };
+        const message = normalizeStreamConversationMessage(
+          normalizedEvent.message,
+        );
+
+        queryClient.setQueriesData<ConversationMessage[]>(
+          { queryKey: conversationQueryKey },
+          (currentMessages) =>
+            upsertConversationMessage(currentMessages, message),
+        );
+
+        if (!identity.isAuthenticatedUser) {
+          clientConversationStore.appendOrUpdateMessage(
+            identity.virtualFlowId,
+            message,
+          );
+        }
+      } else if (normalizedEvent.kind === "message.delta") {
+        const partialMessage = normalizeStreamConversationMessage({
+          id: normalizedEvent.messageId,
+          sessionId:
+            typeof normalizedEvent.payload.sessionId === "string"
+              ? normalizedEvent.payload.sessionId
+              : typeof normalizedEvent.payload.session_id === "string"
+                ? normalizedEvent.payload.session_id
+                : (selectedSessionIdRef.current ?? runId),
+          timestamp:
+            typeof normalizedEvent.payload.timestamp === "string"
+              ? normalizedEvent.payload.timestamp
+              : new Date().toISOString(),
+          actor: "assistant",
+          sender: "assistant",
+          senderName: "assistant",
+          text: normalizedEvent.delta,
+          files: [],
+          contentBlocks: [],
+          streaming: true,
+          clientOnly: true,
+        });
+
+        queryClient.setQueriesData<ConversationMessage[]>(
+          { queryKey: conversationQueryKey },
+          (currentMessages) =>
+            applyConversationDelta(
+              currentMessages,
+              partialMessage,
+              normalizedEvent.delta,
+            ),
+        );
+
+        if (!identity.isAuthenticatedUser) {
+          const existingMessages = clientConversationStore.getMessages(
+            identity.virtualFlowId,
+            partialMessage.sessionId,
+          ) as ConversationMessage[];
+          clientConversationStore.setMessages(
+            identity.virtualFlowId,
+            applyConversationDelta(
+              existingMessages,
+              partialMessage,
+              normalizedEvent.delta,
+            ),
+          );
+        }
+      } else if (normalizedEvent.kind === "message.removed") {
+        queryClient.setQueriesData<ConversationMessage[]>(
+          { queryKey: conversationQueryKey },
+          (currentMessages) =>
+            currentMessages?.filter(
+              (message) => message.id !== normalizedEvent.messageId,
+            ) ?? currentMessages,
+        );
+
+        if (!identity.isAuthenticatedUser) {
+          clientConversationStore.removeMessage(
+            identity.virtualFlowId,
+            normalizedEvent.messageId,
+          );
+        }
+      } else if (normalizedEvent.kind === "workspace.error") {
+        streamError = normalizedEvent.error;
+      } else if (normalizedEvent.kind === "ignored") {
+        streamStatus = metadataReduction.status;
       }
 
       queryClient.setQueriesData<WorkspaceRunMessageListResponse>(
@@ -369,7 +523,12 @@ export function AgentWorkspacePageContainer() {
 
       return { status: streamStatus, error: streamError };
     },
-    [queryClient],
+    [
+      conversationMessagesQuery.identity,
+      queryClient,
+      selectedSessionIdRef,
+      sourceFlowId,
+    ],
   );
 
   const markWorkspaceRunStreamingMessagesStopped = useCallback(
@@ -1230,6 +1389,9 @@ export function AgentWorkspacePageContainer() {
     selectedSession,
     selectedRunId,
     selectedWorkspaceRun,
+    selectedConversationSessionId,
+    selectedConversationVirtualFlowId:
+      conversationMessagesQuery.identity.virtualFlowId,
     sharedPersistenceMode,
     mainTraceEnabled,
     consoleTraceEnabled,
