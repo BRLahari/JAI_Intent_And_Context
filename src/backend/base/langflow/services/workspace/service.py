@@ -806,6 +806,8 @@ class WorkspaceRunService:
 
     @staticmethod
     def _session_primary_run_sort_key(run: WorkspaceRun) -> tuple[int, datetime, str]:
+        # Overlay priority is explicit: active RUNNING/BLOCKED runs win over terminal runs,
+        # then newest update/create timestamp, then run id for deterministic ties.
         is_active = run.status in {WorkspaceRunStatus.RUNNING, WorkspaceRunStatus.BLOCKED}
         return (
             1 if is_active else 0,
