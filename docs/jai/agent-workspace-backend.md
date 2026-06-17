@@ -1178,3 +1178,8 @@ Frontend targeted tests and build pass, but backend regression tests could not e
 Workspace attachment upload responses now distinguish audit/display metadata from runtime file references. `WorkspaceRunAttachmentRead` includes both `uri` and `filePath`; clients must pass `filePath` or `uri` to `/messages/stream` `files[]`, never the attachment audit `id`.
 
 Run-scoped uploads continue to create a `workspace_run_attachment` audit row and preserve max-file-size validation. Shared pre-run uploads use `POST /api/v1/workspace/shared/flows/{source_flow_id}/attachments`, verify the public source flow, store bytes in the authenticated user's derived shared workspace namespace, and return a runtime path without creating a run attachment row.
+
+
+## Conversation cleanup boundary
+
+The frontend main panel now renders shared conversation messages through feature-owned conversation primitives. Backend run-message APIs remain available for persisted run message fallback/export/debug/test use. Attachment upload responses continue to expose `id` for audit/display correlation and `filePath`/`uri` for runtime execution; clients must only send `filePath` or `uri` values in runtime `files[]`.

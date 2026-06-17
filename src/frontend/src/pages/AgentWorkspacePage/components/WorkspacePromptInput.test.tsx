@@ -5,12 +5,11 @@ import {
   type SetStateAction,
   useState,
 } from "react";
-
-import { workspaceLightTheme } from "../theme";
 import {
   type WorkspacePromptFileChip,
   WorkspacePromptInput,
-} from "./WorkspacePromptInput";
+} from "@/features/agent-workspace/components/WorkspacePromptInput";
+import { workspaceLightTheme } from "../theme";
 
 const mockUploadWorkspaceRunAttachment = jest.fn();
 const mockUseGetWorkspaceEvidenceScopes = jest.fn();

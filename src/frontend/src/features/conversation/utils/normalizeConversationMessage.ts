@@ -229,6 +229,38 @@ export function isRenderableConversationMessage(
   return getConversationMessageBody(message).length > 0;
 }
 
+export function formatConversationTimestamp(timestamp?: string | null) {
+  if (!timestamp) {
+    return undefined;
+  }
+
+  const isoDateMatch = timestamp.match(/^(\d{4})-(\d{2})-(\d{2})T/);
+  const parsedTimestamp = new Date(timestamp);
+
+  if (Number.isNaN(parsedTimestamp.getTime())) {
+    return timestamp;
+  }
+
+  if (isoDateMatch) {
+    const [, year, month, day] = isoDateMatch;
+    if (
+      parsedTimestamp.getUTCFullYear() !== Number(year) ||
+      parsedTimestamp.getUTCMonth() + 1 !== Number(month) ||
+      parsedTimestamp.getUTCDate() !== Number(day)
+    ) {
+      return timestamp;
+    }
+  }
+
+  const pad = (value: number) => String(value).padStart(2, "0");
+
+  return `${parsedTimestamp.getFullYear()}-${pad(
+    parsedTimestamp.getMonth() + 1,
+  )}-${pad(parsedTimestamp.getDate())} ${pad(parsedTimestamp.getHours())}:${pad(
+    parsedTimestamp.getMinutes(),
+  )}:${pad(parsedTimestamp.getSeconds())}`;
+}
+
 function normalizeContentBlocks(contentBlocks: unknown) {
   if (!Array.isArray(contentBlocks)) {
     return [];
@@ -256,7 +288,9 @@ export function normalizeConversationMessage(
   const id = readString(message, ["id"]) ?? sessionId ?? "message";
   const flowId = readString(message, ["flow_id", "flowId"]);
   const runId = readString(message, ["run_id", "runId"]);
-  const timestamp = readString(message, ["timestamp"]);
+  const timestamp = formatConversationTimestamp(
+    readString(message, ["timestamp"]),
+  );
   const category = readString(message, ["category"]);
   const properties = readRecord(message.properties);
   const sessionMetadata =

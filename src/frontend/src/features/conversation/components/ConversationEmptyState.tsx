@@ -4,6 +4,7 @@ export type ConversationEmptyStateProps = {
   state?: "empty" | "loading" | "error";
   className?: string;
   onRetry?: () => void;
+  errorMessage?: string;
 };
 
 const DEFAULT_COPY = {
@@ -13,11 +14,11 @@ const DEFAULT_COPY = {
   },
   loading: {
     title: "Loading conversation",
-    description: "Fetching the latest messages…",
+    description: "Loading conversation messages…",
   },
   error: {
     title: "Conversation unavailable",
-    description: "We could not load messages for this conversation.",
+    description: "Could not load conversation messages.",
   },
 };
 
@@ -27,6 +28,7 @@ export function ConversationEmptyState({
   state = "empty",
   className,
   onRetry,
+  errorMessage,
 }: ConversationEmptyStateProps) {
   const copy = DEFAULT_COPY[state];
 
@@ -50,6 +52,9 @@ export function ConversationEmptyState({
       <p className="mt-2 text-sm text-muted-foreground">
         {description ?? copy.description}
       </p>
+      {errorMessage ? (
+        <p className="mt-2 text-sm text-muted-foreground">{errorMessage}</p>
+      ) : null}
       {onRetry ? (
         <button
           className="mt-4 rounded-md border border-border px-3 py-1.5 text-sm font-medium text-foreground hover:bg-muted"

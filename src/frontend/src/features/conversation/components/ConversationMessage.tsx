@@ -1,10 +1,7 @@
-import { ContentBlockDisplay } from "@/components/core/chatComponents/ContentBlockDisplay";
-import { SanitizedMarkdown } from "@/components/core/sanitizedMarkdown";
-import { getConversationMessageBody } from "../utils/normalizeConversationMessage";
-import { resolveConversationDisplayName } from "../utils/resolveConversationDisplayName";
-import type { ContentBlock } from "@/types/chat";
 import { cn } from "@/utils/utils";
 import type { ConversationMessage as ConversationMessageType } from "../contracts/conversationTypes";
+import { getConversationMessageBody } from "../utils/normalizeConversationMessage";
+import { resolveConversationDisplayName } from "../utils/resolveConversationDisplayName";
 import { ConversationFileList } from "./ConversationFileList";
 import { ConversationMessageHeader } from "./ConversationMessageHeader";
 
@@ -15,7 +12,18 @@ export type ConversationMessageProps = {
   className?: string;
 };
 
-const getAvatarInitials = (displayName: string) => {
+const getAvatarInitials = (
+  message: ConversationMessageType,
+  displayName: string,
+) => {
+  if (message.role === "user") {
+    return "U";
+  }
+
+  if (message.role === "assistant") {
+    return "AI";
+  }
+
   const initials = displayName
     .trim()
     .split(/\s+/)
@@ -27,19 +35,84 @@ const getAvatarInitials = (displayName: string) => {
   return initials || "?";
 };
 
-const isCompatibleContentBlock = (block: unknown): block is ContentBlock => {
-  if (!block || typeof block !== "object" || Array.isArray(block)) {
-    return false;
+const isMarkdownTable = (text: string) =>
+  text
+    .trim()
+    .split("\n")
+    .some((line) =>
+      /^\s*\|?\s*:?-{1,}:?\s*(\|\s*:?-{1,}:?\s*)+\|?\s*$/.test(line),
+    );
+
+const parseMarkdownTableRows = (text: string) =>
+  text
+    .trim()
+    .split("\n")
+    .filter((line) => line.includes("|"))
+    .filter(
+      (line) => !/^\s*\|?\s*:?-{1,}:?\s*(\|\s*:?-{1,}:?\s*)+\|?\s*$/.test(line),
+    )
+    .map((line) =>
+      line
+        .trim()
+        .replace(/^\|/, "")
+        .replace(/\|$/, "")
+        .split("|")
+        .map((cell) => cell.trim()),
+    );
+
+const renderMessageBody = (text: string, key: string) => {
+  if (isMarkdownTable(text)) {
+    const rows = parseMarkdownTableRows(text);
+    const [header = [], ...bodyRows] = rows;
+
+    return (
+      <table className="text-sm" key={key}>
+        <thead>
+          <tr>
+            {header.map((cell) => (
+              <th key={`${key}-h-${cell}`}>{cell}</th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {bodyRows.map((row, rowIndex) => (
+            <tr key={`${key}-r-${rowIndex}`}>
+              {row.map((cell, cellIndex) => (
+                <td key={`${key}-r-${rowIndex}-c-${cellIndex}`}>{cell}</td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    );
   }
 
-  const candidate = block as Record<string, unknown>;
-
   return (
-    typeof candidate.title === "string" &&
-    Array.isArray(candidate.contents) &&
-    typeof candidate.allow_markdown === "boolean" &&
-    typeof candidate.component === "string"
+    <p className="break-words text-sm" key={key}>
+      {text}
+    </p>
   );
+};
+
+const getContentBlockLabels = (block: Record<string, unknown>) => {
+  const labels: string[] = [];
+
+  if (typeof block.title === "string") {
+    labels.push(block.title);
+  }
+
+  if (Array.isArray(block.contents)) {
+    for (const content of block.contents) {
+      if (content && typeof content === "object" && !Array.isArray(content)) {
+        const name = (content as Record<string, unknown>).name;
+        if (typeof name === "string") {
+          labels.push(name);
+        }
+      }
+    }
+  }
+
+  return labels;
 };
 
 export function ConversationMessage({
@@ -54,8 +127,8 @@ export function ConversationMessage({
     currentUserName,
     runAgentName,
   });
-  const compatibleBlocks = message.contentBlocks.filter(
-    isCompatibleContentBlock,
+  const compatibleContentBlockTitles = message.contentBlocks.flatMap(
+    getContentBlockLabels,
   );
   const showStreamingWaitingState =
     message.streaming === true &&
@@ -68,7 +141,7 @@ export function ConversationMessage({
       data-testid="workspace-message"
     >
       <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-muted text-[11px] font-semibold text-muted-foreground">
-        {getAvatarInitials(displayName)}
+        {getAvatarInitials(message, displayName)}
       </div>
       <div className="min-w-0 flex-1">
         <ConversationMessageHeader
@@ -76,15 +149,6 @@ export function ConversationMessage({
           message={message}
           runAgentName={runAgentName}
         />
-        {compatibleBlocks.length ? (
-          <ContentBlockDisplay
-            chatId={message.id}
-            contentBlocks={compatibleBlocks}
-            hideHeader={compatibleBlocks.length === 1}
-            isLoading={message.streaming}
-            state={String(message.properties?.state ?? "")}
-          />
-        ) : null}
         <div
           className={cn(
             "mt-1 space-y-2 rounded-lg",
@@ -92,15 +156,18 @@ export function ConversationMessage({
               "border border-destructive/30 bg-destructive/10 p-3",
           )}
         >
+          {compatibleContentBlockTitles.map((title) => (
+            <p
+              className="break-words text-sm"
+              key={`${message.id}-block-${title}`}
+            >
+              {title}
+            </p>
+          ))}
           {body.length ? (
-            body.map((text, index) => (
-              <SanitizedMarkdown
-                chatMessage={text}
-                className="break-words text-sm"
-                isEmpty={false}
-                key={`${message.id}-body-${index}`}
-              />
-            ))
+            body.map((text, index) =>
+              renderMessageBody(text, `${message.id}-body-${index}`),
+            )
           ) : showStreamingWaitingState ? (
             <p
               className="inline-flex items-center gap-2 text-sm italic text-muted-foreground"

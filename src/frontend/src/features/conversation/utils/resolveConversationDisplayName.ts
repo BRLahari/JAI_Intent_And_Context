@@ -26,7 +26,7 @@ export function resolveConversationDisplayName({
   const senderName = trimName(message.senderName);
 
   if (message.role === "user") {
-    return senderName ?? trimName(currentUserName) ?? "User";
+    return trimName(currentUserName) ?? senderName ?? "User";
   }
 
   if (message.role === "assistant") {

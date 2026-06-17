@@ -12,10 +12,26 @@ import {
 } from "react";
 import { useGetWorkspaceEvidenceScopes } from "@/controllers/API/queries/workspace/use-get-evidence-scopes";
 import { usePostWorkspaceRunAttachment } from "@/controllers/API/queries/workspace/use-post-run-attachment";
+import type { AgentWorkspaceRun } from "@/features/agent-workspace/contracts/agentWorkspaceRun";
 import type { WorkspacePromptSubmitPayload } from "@/features/agent-workspace/contracts/workspaceUiTypes";
 import { isUuidEvidenceScopeId } from "@/utils/evidenceScope";
-import type { WorkspaceTheme } from "../theme";
-import type { AgentWorkspaceRun } from "../types";
+
+type WorkspacePromptTheme = {
+  inputBg: string;
+  panelBorder: string;
+  surface: string;
+  surfaceBase: string;
+  surfaceMuted: string;
+  textPrimary: string;
+  textSecondary: string;
+  textTertiary: string;
+  textMuted: string;
+  primary: string;
+  primaryStrong: string;
+  error: string;
+  pillBg: string;
+  pillBorder: string;
+};
 
 export type WorkspacePromptFileChip = {
   id: string;
@@ -52,7 +68,7 @@ export type WorkspacePromptComposer = WorkspacePromptComposerState &
 // evidence scope discovery and run attachment uploads so each parent only
 // supplies run context plus the final prompt-submission callback.
 export type WorkspacePromptInputProps = {
-  theme: WorkspaceTheme;
+  theme: WorkspacePromptTheme;
   run?: AgentWorkspaceRun;
   runId?: string;
   agentName?: string;

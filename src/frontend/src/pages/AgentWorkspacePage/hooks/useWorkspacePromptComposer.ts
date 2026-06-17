@@ -7,12 +7,12 @@ import {
   useRef,
   useState,
 } from "react";
-import type { WorkspacePromptSubmitPayload } from "@/features/agent-workspace/contracts/workspaceUiTypes";
-import { isUuidEvidenceScopeId } from "@/utils/evidenceScope";
 import type {
   WorkspacePromptComposer,
   WorkspacePromptFileChip,
-} from "../components/WorkspacePromptInput";
+} from "@/features/agent-workspace/components/WorkspacePromptInput";
+import type { WorkspacePromptSubmitPayload } from "@/features/agent-workspace/contracts/workspaceUiTypes";
+import { isUuidEvidenceScopeId } from "@/utils/evidenceScope";
 
 type UseWorkspacePromptComposerDefaults = {
   evidenceScopeId: string;

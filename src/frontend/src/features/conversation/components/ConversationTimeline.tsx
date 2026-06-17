@@ -1,6 +1,6 @@
+import { cn } from "@/utils/utils";
 import type { ConversationMessage } from "../contracts/conversationTypes";
 import { isRenderableConversationMessage } from "../utils/normalizeConversationMessage";
-import { cn } from "@/utils/utils";
 import { ConversationEmptyState } from "./ConversationEmptyState";
 import { ConversationMessage as ConversationMessageArticle } from "./ConversationMessage";
 
@@ -44,7 +44,13 @@ export function ConversationTimeline({
   }
 
   if (error) {
-    return <ConversationEmptyState onRetry={onRetry} state="error" />;
+    return (
+      <ConversationEmptyState
+        errorMessage={error.message}
+        onRetry={onRetry}
+        state="error"
+      />
+    );
   }
 
   if (!renderableMessages.length) {

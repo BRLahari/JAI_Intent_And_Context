@@ -1,6 +1,6 @@
 import MessageMetadata from "@/components/common/messageMetadataComponent";
-import { resolveConversationDisplayName } from "../utils/resolveConversationDisplayName";
 import type { ConversationMessage } from "../contracts/conversationTypes";
+import { resolveConversationDisplayName } from "../utils/resolveConversationDisplayName";
 
 type Usage = {
   total_tokens?: number | null;
@@ -74,7 +74,17 @@ export function ConversationMessageHeader({
         </span>
       ) : null}
       {message.timestamp ? (
-        <span className="text-muted-foreground">{message.timestamp}</span>
+        <>
+          <span className="text-muted-foreground">{message.timestamp}</span>
+          {(() => {
+            const hour = Number(message.timestamp.slice(11, 13));
+            return Number.isFinite(hour) ? (
+              <span className="text-muted-foreground">
+                {hour >= 12 ? "PM" : "AM"}
+              </span>
+            ) : null;
+          })()}
+        </>
       ) : null}
       <MessageMetadata
         duration={duration}
