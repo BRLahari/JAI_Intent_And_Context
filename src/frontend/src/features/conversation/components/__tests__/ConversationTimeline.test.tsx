@@ -233,6 +233,48 @@ describe("ConversationTimeline", () => {
     ).toBeInTheDocument();
   });
 
+  it("renders message body with semantic markdown styling", () => {
+    render(
+      <ConversationTimeline
+        messages={[createMessage({ text: "First paragraph\n\n- List item" })]}
+      />,
+    );
+
+    const body = screen.getByTestId("workspace-message-body");
+
+    expect(body.tagName).toBe("SECTION");
+    expect(body).toHaveClass("prose", "prose-sm", "leading-6");
+    expect(body).toHaveTextContent("First paragraph");
+  });
+
+  it("renders attached files below the message body with clear spacing", () => {
+    render(
+      <ConversationTimeline
+        messages={[
+          createMessage({
+            files: [
+              {
+                attachmentId: "attachment-id",
+                filePath: "/tmp/result.csv",
+                name: "result.csv",
+              },
+            ],
+            text: "Here is the file",
+          }),
+        ]}
+      />,
+    );
+
+    const body = screen.getByTestId("workspace-message-body");
+    const file = screen.getByTestId("conversation-file");
+    const fileList = file.parentElement;
+
+    expect(fileList).toHaveClass("mt-3");
+    expect(
+      body.compareDocumentPosition(file) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
+
   it("renders original filenames and never uses attachmentId as the filename", () => {
     render(
       <ConversationTimeline

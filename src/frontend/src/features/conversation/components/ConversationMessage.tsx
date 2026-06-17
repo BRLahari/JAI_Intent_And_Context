@@ -93,43 +93,52 @@ export function ConversationMessage({
         />
         <div
           className={cn(
-            "mt-1 space-y-2 rounded-lg",
+            "mt-2 rounded-lg",
             message.error &&
               "border border-destructive/30 bg-destructive/10 p-3",
           )}
         >
-          {compatibleContentBlockTitles.map((title) => (
-            <p
-              className="break-words text-sm"
-              key={`${message.id}-block-${title}`}
-            >
-              {title}
-            </p>
-          ))}
-          {body.length ? (
-            body.map((text, index) => (
-              <SanitizedMarkdown
-                chatMessage={text}
-                className="break-words"
-                emptyMessage=""
-                isEmpty={false}
-                key={`${message.id}-body-${index}`}
-              />
-            ))
-          ) : showStreamingWaitingState ? (
-            <p
-              className="inline-flex items-center gap-2 text-sm italic text-muted-foreground"
-              data-testid="workspace-message-streaming-waiting"
-            >
-              <span
-                aria-hidden="true"
-                className="h-1.5 w-1.5 animate-pulse rounded-full bg-muted-foreground"
-              />
-              Waiting for response…
-            </p>
-          ) : null}
+          <section
+            className="prose prose-sm max-w-none break-words leading-6 text-foreground dark:prose-invert prose-p:my-2 prose-ul:my-2 prose-ol:my-2 prose-li:my-1 prose-table:my-3 prose-table:text-sm prose-th:border prose-th:border-border prose-th:px-2 prose-th:py-1 prose-td:border prose-td:border-border prose-td:px-2 prose-td:py-1 prose-pre:my-3 prose-pre:overflow-x-auto prose-code:break-words [&_table]:block [&_table]:overflow-x-auto"
+            data-testid="workspace-message-body"
+          >
+            {compatibleContentBlockTitles.map((title) => (
+              <p
+                className="break-words text-sm"
+                key={`${message.id}-block-${title}`}
+              >
+                {title}
+              </p>
+            ))}
+            {body.length ? (
+              body.map((text, index) => (
+                <SanitizedMarkdown
+                  chatMessage={text}
+                  className="break-words"
+                  emptyMessage=""
+                  isEmpty={false}
+                  key={`${message.id}-body-${index}`}
+                />
+              ))
+            ) : showStreamingWaitingState ? (
+              <p
+                className="inline-flex items-center gap-2 text-sm italic text-muted-foreground"
+                data-testid="workspace-message-streaming-waiting"
+              >
+                <span
+                  aria-hidden="true"
+                  className="h-1.5 w-1.5 animate-pulse rounded-full bg-muted-foreground"
+                />
+                Waiting for response…
+              </p>
+            ) : null}
+          </section>
         </div>
-        <ConversationFileList files={message.files} messageId={message.id} />
+        <ConversationFileList
+          className="mt-3 flex flex-wrap gap-2"
+          files={message.files}
+          messageId={message.id}
+        />
       </div>
     </article>
   );

@@ -76,7 +76,7 @@ export function ConversationTimeline({
     <div className={cn("h-full overflow-y-auto", theme?.className, className)}>
       <div
         className={cn(
-          "mx-auto flex w-full max-w-3xl flex-col gap-4 px-6 py-8",
+          "mx-auto flex w-full max-w-3xl flex-col gap-6 px-6 py-8",
           theme?.centeredColumnClassName,
         )}
         data-testid="conversation-centered-column"
