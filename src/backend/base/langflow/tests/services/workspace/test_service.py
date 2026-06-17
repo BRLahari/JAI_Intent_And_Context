@@ -47,7 +47,7 @@ from pydantic import ValidationError
 from sqlalchemy import event
 from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.pool import StaticPool
-from sqlmodel import SQLModel, select
+from sqlmodel import SQLModel, select, update
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 if TYPE_CHECKING:
@@ -1245,6 +1245,101 @@ async def test_list_sessions_keeps_latest_run_per_session_and_merges_messages(
 
     assert [(item.id, item.title, item.has_messages, item.run_id, item.status) for item in response.items] == [
         ("shared-session", "Latest run", True, latest.id, WorkspaceRunStatus.COMPLETED)
+    ]
+
+
+@pytest.mark.asyncio
+async def test_list_sessions_prefers_active_run_overlay_for_session(db: AsyncSession, user: User, flow: Flow) -> None:
+    await _create_run(
+        db,
+        flow_id=flow.id,
+        created_by=user.id,
+        title="Newer completed",
+        status=WorkspaceRunStatus.COMPLETED,
+        session_id="overlay-session",
+        created_at=datetime(2024, 1, 3, tzinfo=timezone.utc),
+    )
+    active = await _create_run(
+        db,
+        flow_id=flow.id,
+        created_by=user.id,
+        title="Older active",
+        status=WorkspaceRunStatus.BLOCKED,
+        session_id="overlay-session",
+        created_at=datetime(2024, 1, 2, tzinfo=timezone.utc),
+    )
+
+    response = await WorkspaceRunService.list_sessions(db, user, flow.id, q="overlay")
+
+    assert [(item.id, item.title, item.run_id, item.status) for item in response.items] == [
+        ("overlay-session", "Older active", active.id, WorkspaceRunStatus.BLOCKED)
+    ]
+
+
+@pytest.mark.asyncio
+async def test_list_sessions_uses_latest_updated_at_when_no_active_run(
+    db: AsyncSession, user: User, flow: Flow
+) -> None:
+    older = await _create_run(
+        db,
+        flow_id=flow.id,
+        created_by=user.id,
+        title="Older created but updated",
+        status=WorkspaceRunStatus.COMPLETED,
+        session_id="updated-overlay-session",
+        created_at=datetime(2024, 1, 1, tzinfo=timezone.utc),
+    )
+    await _create_run(
+        db,
+        flow_id=flow.id,
+        created_by=user.id,
+        title="Newer created",
+        status=WorkspaceRunStatus.FAILED,
+        session_id="updated-overlay-session",
+        created_at=datetime(2024, 1, 2, tzinfo=timezone.utc),
+    )
+    older.updated_at = datetime(2024, 1, 4, tzinfo=timezone.utc)
+    db.add(older)
+    await db.commit()
+
+    response = await WorkspaceRunService.list_sessions(db, user, flow.id, q="updated-overlay")
+
+    assert [(item.id, item.title, item.run_id, item.status) for item in response.items] == [
+        ("updated-overlay-session", "Older created but updated", older.id, WorkspaceRunStatus.COMPLETED)
+    ]
+
+
+@pytest.mark.asyncio
+async def test_list_sessions_falls_back_to_latest_created_at_when_updated_at_missing(
+    db: AsyncSession, user: User, flow: Flow
+) -> None:
+    await _create_run(
+        db,
+        flow_id=flow.id,
+        created_by=user.id,
+        title="Older created",
+        status=WorkspaceRunStatus.COMPLETED,
+        session_id="created-overlay-session",
+        created_at=datetime(2024, 1, 1, tzinfo=timezone.utc),
+    )
+    newer = await _create_run(
+        db,
+        flow_id=flow.id,
+        created_by=user.id,
+        title="Newer created",
+        status=WorkspaceRunStatus.FAILED,
+        session_id="created-overlay-session",
+        created_at=datetime(2024, 1, 3, tzinfo=timezone.utc),
+    )
+    await db.exec(
+        update(WorkspaceRun).where(WorkspaceRun.session_id == "created-overlay-session").values(updated_at=None)
+    )
+    await db.commit()
+
+    response = await WorkspaceRunService.list_sessions(db, user, flow.id, q="created-overlay")
+
+    assert [(item.id, item.title, item.run_id, item.status) for item in response.items] == [
+        ("created-overlay-session", "Newer created", newer.id, WorkspaceRunStatus.FAILED)
     ]
 
 

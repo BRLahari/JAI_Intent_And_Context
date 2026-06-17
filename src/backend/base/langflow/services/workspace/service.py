@@ -805,11 +805,20 @@ class WorkspaceRunService:
         return WorkspaceRunService._metadata_is_archived(run.metadata_json)
 
     @staticmethod
+    def _session_primary_run_sort_key(run: WorkspaceRun) -> tuple[int, datetime, str]:
+        is_active = run.status in {WorkspaceRunStatus.RUNNING, WorkspaceRunStatus.BLOCKED}
+        return (
+            1 if is_active else 0,
+            WorkspaceRunService._normalize_datetime(run.updated_at or run.created_at),
+            str(run.id),
+        )
+
+    @staticmethod
     def _primary_run_for_session(runs: list[WorkspaceRun]) -> WorkspaceRun | None:
-        """Choose the primary run using the same stable ordering as list_sessions."""
+        """Choose the run overlay for a conversation session without changing conversation scope."""
         return max(
             runs,
-            key=lambda run: (WorkspaceRunService._normalize_datetime(run.updated_at or run.created_at), str(run.id)),
+            key=WorkspaceRunService._session_primary_run_sort_key,
             default=None,
         )
 
@@ -1127,13 +1136,9 @@ class WorkspaceRunService:
                 archived_session_ids.add(run.session_id)
                 continue
             existing = latest_runs_by_session.get(run.session_id)
-            run_updated_at = WorkspaceRunService._normalize_datetime(run.updated_at or run.created_at)
-            existing_updated_at = (
-                WorkspaceRunService._normalize_datetime(existing.updated_at or existing.created_at)
-                if existing
-                else None
-            )
-            if existing is None or (run_updated_at, str(run.id)) > (existing_updated_at, str(existing.id)):
+            if existing is None or WorkspaceRunService._session_primary_run_sort_key(
+                run
+            ) > WorkspaceRunService._session_primary_run_sort_key(existing):
                 latest_runs_by_session[run.session_id] = run
 
         items_by_session = {
