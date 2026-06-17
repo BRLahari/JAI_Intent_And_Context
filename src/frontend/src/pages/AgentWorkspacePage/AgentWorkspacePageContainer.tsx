@@ -9,7 +9,6 @@ import {
   type WorkspaceRunMessageListResponse,
   type WorkspaceRunSummary,
 } from "@/controllers/API/queries/workspace";
-import { useCustomNavigate } from "@/customization/hooks/use-custom-navigate";
 import type {
   WorkspaceSessionGroup,
   WorkspaceSidebarSessionItem,
@@ -143,6 +142,11 @@ const isRequestCancellationError = (error: unknown) => {
   );
 };
 
+const getInvalidWorkspaceMessage = (status?: number) =>
+  status === 404
+    ? "This public workspace was not found. Check the link or ask the owner to share it again."
+    : "This workspace is unavailable or is not configured for Agent Workspace.";
+
 const buildWorkspaceSessionGroups = (
   sessions: WorkspaceSidebarSessionItem[],
 ): WorkspaceSessionGroup[] => [
@@ -240,7 +244,6 @@ const applyConversationDelta = (
 export function AgentWorkspacePageContainer() {
   useGetConfig({});
   const { id } = useParams();
-  const navigate = useCustomNavigate();
   const queryClient = useQueryClient();
   const {
     flow: initializedFlow,
@@ -277,6 +280,12 @@ export function AgentWorkspacePageContainer() {
     sidebarPanelProps,
     sidebarResizeHandleProps,
   } = useWorkspacePanelLayout();
+  const handleInvalidWorkspace = useCallback(() => {
+    setErrorData({
+      title: "Workspace unavailable",
+      list: [getInvalidWorkspaceMessage(getErrorStatus(initializationError))],
+    });
+  }, [initializationError, setErrorData]);
   const { value: traceHeight, setValue: setTraceHeight } = useResizablePanel({
     defaultValue: DEFAULT_TRACE_HEIGHT,
     min: MIN_TRACE_HEIGHT,
@@ -324,7 +333,7 @@ export function AgentWorkspacePageContainer() {
     initializationError,
     isInvalidWorkspace,
     hasInitializedFlow: Boolean(initializedFlow),
-    onInvalidWorkspace: () => navigate("/"),
+    onInvalidWorkspace: handleInvalidWorkspace,
     onLoadingChange: setIsLoading,
     setErrorData,
     onSessionSelected: closeSidebarDrawer,
@@ -1609,6 +1618,9 @@ export function AgentWorkspacePageContainer() {
     !sharedSessionsErrorMessage &&
     !hasVisibleSharedSessionSearchResult &&
     !hasVisibleLocalSearchShell;
+  const invalidWorkspaceMessage = getInvalidWorkspaceMessage(
+    getErrorStatus(initializationError),
+  );
 
   if (isLoading) {
     return (
@@ -1632,33 +1644,55 @@ export function AgentWorkspacePageContainer() {
         className="flex h-full min-h-0 w-full min-w-0"
         data-testid="agent-workspace-layout-row"
       >
-        <div className="agent-workspace-sidebar-desktop min-h-0 shrink-0">
-          <RunSidebar
-            run={workspaceRunForChrome}
-            theme={theme}
-            width={sidebarPanelProps.width}
-            sessionGroups={renderedWorkspaceSessionGroups}
-            isLoadingSessions={isSidebarSessionsLoading}
-            sessionsError={sharedSessionsErrorMessage}
-            onRetrySessions={() => void getSharedWorkspaceSessions()}
-            isLocalOnly={sharedPersistenceMode === "unavailable"}
-            hasMoreSessions={!!nextCursor}
-            isLoadingMoreSessions={isLoadingMoreSessions}
-            onLoadMoreSessions={handleLoadMoreSessions}
-            selectedSessionId={selectedSessionId}
-            selectedRunId={selectedRunId}
-            onSelectSession={handleSelectSession}
-            onSelectRun={handleSelectRun}
-            onRenameSession={handleRenameSession}
-            onDeleteSession={handleDeleteSession}
-            onCreateRun={handleCreateRun}
-            isCreatingRun={isCreatingLocalRun}
-            forceNoMatchingSessions={shouldShowEmptySharedSessionSearchState}
-            useExternalSessionFiltering={sharedPersistenceMode === "available"}
-            onSearchChange={setSidebarSearchQuery}
-            onFilterChange={setSidebarFilter}
-            searchInputRef={searchInputRef}
-          />
+        <div
+          className="agent-workspace-sidebar-desktop min-h-0 shrink-0"
+          data-testid={
+            isInvalidWorkspace ? "invalid-workspace-sidebar" : undefined
+          }
+        >
+          {isInvalidWorkspace ? (
+            <div
+              className="flex h-full flex-col items-center justify-center gap-2 border-r px-6 text-center"
+              style={{
+                backgroundColor: theme.panelBg,
+                borderColor: theme.panelBorder,
+                color: theme.textSecondary,
+                width: sidebarPanelProps.width,
+              }}
+            >
+              <div className="text-sm font-semibold">Workspace not found</div>
+              <div className="text-xs">{invalidWorkspaceMessage}</div>
+            </div>
+          ) : (
+            <RunSidebar
+              run={workspaceRunForChrome}
+              theme={theme}
+              width={sidebarPanelProps.width}
+              sessionGroups={renderedWorkspaceSessionGroups}
+              isLoadingSessions={isSidebarSessionsLoading}
+              sessionsError={sharedSessionsErrorMessage}
+              onRetrySessions={() => void getSharedWorkspaceSessions()}
+              isLocalOnly={sharedPersistenceMode === "unavailable"}
+              hasMoreSessions={!!nextCursor}
+              isLoadingMoreSessions={isLoadingMoreSessions}
+              onLoadMoreSessions={handleLoadMoreSessions}
+              selectedSessionId={selectedSessionId}
+              selectedRunId={selectedRunId}
+              onSelectSession={handleSelectSession}
+              onSelectRun={handleSelectRun}
+              onRenameSession={handleRenameSession}
+              onDeleteSession={handleDeleteSession}
+              onCreateRun={handleCreateRun}
+              isCreatingRun={isCreatingLocalRun}
+              forceNoMatchingSessions={shouldShowEmptySharedSessionSearchState}
+              useExternalSessionFiltering={
+                sharedPersistenceMode === "available"
+              }
+              onSearchChange={setSidebarSearchQuery}
+              onFilterChange={setSidebarFilter}
+              searchInputRef={searchInputRef}
+            />
+          )}
         </div>
         <ResizeHandle
           ariaLabel="Resize left sidebar"
@@ -1696,30 +1730,32 @@ export function AgentWorkspacePageContainer() {
               Open inspector
             </button>
           </div>
-          <WorkspaceTopBar
-            run={workspaceRunForChrome}
-            theme={theme}
-            onRun={handleRunPromptFromTopBar}
-            onStop={stopPrompt}
-            onRefresh={handleTopBarRefresh}
-            isRefreshDisabled={isTopBarRefreshDisabled}
-            isRefreshing={isTopBarRefreshLoading}
-            onToggleLock={handleTopBarToggleScopeLock}
-            isScopeLockDisabled={isTopBarScopeLockDisabled}
-            isScopeLockUpdating={isUpdatingRun}
-            onOpenApprovals={handleTopBarOpenApprovals}
-            isApprovalsDisabled={isTopBarApprovalsDisabled}
-            onOpenNotifications={handleTopBarOpenNotifications}
-            isNotificationsDisabled={isTopBarNotificationsDisabled}
-            approvalPendingCount={workspaceRunForChrome.approval.pendingCount}
-            notificationAttentionCount={
-              workspaceRunForChrome.display?.notificationAttentionCount
-            }
-            isRunningPrompt={isSubmittingWorkspacePrompt}
-            isRunDisabled={!canSubmitPrompt}
-            isStopDisabled={isStopDisabled}
-            isStopLoading={isStopLoading}
-          />
+          {isInvalidWorkspace ? null : (
+            <WorkspaceTopBar
+              run={workspaceRunForChrome}
+              theme={theme}
+              onRun={handleRunPromptFromTopBar}
+              onStop={stopPrompt}
+              onRefresh={handleTopBarRefresh}
+              isRefreshDisabled={isTopBarRefreshDisabled}
+              isRefreshing={isTopBarRefreshLoading}
+              onToggleLock={handleTopBarToggleScopeLock}
+              isScopeLockDisabled={isTopBarScopeLockDisabled}
+              isScopeLockUpdating={isUpdatingRun}
+              onOpenApprovals={handleTopBarOpenApprovals}
+              isApprovalsDisabled={isTopBarApprovalsDisabled}
+              onOpenNotifications={handleTopBarOpenNotifications}
+              isNotificationsDisabled={isTopBarNotificationsDisabled}
+              approvalPendingCount={workspaceRunForChrome.approval.pendingCount}
+              notificationAttentionCount={
+                workspaceRunForChrome.display?.notificationAttentionCount
+              }
+              isRunningPrompt={isSubmittingWorkspacePrompt}
+              isRunDisabled={!canSubmitPrompt}
+              isStopDisabled={isStopDisabled}
+              isStopLoading={isStopLoading}
+            />
+          )}
           {runActionError ? (
             <div
               role="alert"
@@ -1738,60 +1774,78 @@ export function AgentWorkspacePageContainer() {
             className="flex min-h-0 min-w-0 flex-1"
             data-testid="agent-workspace-content-row"
           >
-            <RunMainPanel
-              run={selectedWorkspaceRun}
-              traceConsoleRun={traceConsoleRun}
-              flowId={id}
-              runId={selectedRunIdForPrompt}
-              agentName={selectedAgentNameForPrompt}
-              availableAgents={availableAgentNames}
-              isLoadingRun={!!selectedRunId && isWorkspaceRunDetailLoading}
-              messages={mainPanelData.messages.data}
-              isLoadingMessages={mainPanelData.messages.loading}
-              messagesError={mainPanelData.messages.error}
-              onRetryMessages={mainPanelData.messages.retry}
-              bottomRawEventsLoading={
-                isConsoleWorkspaceRunEventsLoading ||
-                isConsoleWorkspaceRunEventsFetching
-              }
-              bottomRawEventsError={asError(consoleWorkspaceRunEventsError)}
-              onRetryBottomRawEvents={() =>
-                void refetchConsoleWorkspaceRunEvents()
-              }
-              bottomGuardrailsLoading={
-                isConsoleWorkspaceRunGuardrailsLoading ||
-                isConsoleWorkspaceRunGuardrailsFetching
-              }
-              bottomGuardrailsError={asError(
-                consoleWorkspaceRunGuardrailsError,
-              )}
-              onRetryBottomGuardrails={() =>
-                void refetchConsoleWorkspaceRunGuardrails()
-              }
-              theme={theme}
-              emptySessionTitle={selectedSession?.title}
-              emptySessionAgentName={selectedSession?.agentName}
-              traceConsoleTab={traceConsoleTab}
-              onTraceConsoleTabChange={setTraceConsoleTab}
-              traceCollapsed={traceCollapsed}
-              onTraceCollapsedChange={setTraceCollapsed}
-              traceHeight={traceHeight}
-              onTraceHeightChange={setTraceHeight}
-              isSubmittingPrompt={isSubmittingWorkspacePrompt}
-              isPromptCancellable={canStopPrompt}
-              isStopLoading={isStopLoading}
-              onSubmitPrompt={() => submitPrompt("composer")}
-              onStopPrompt={stopPrompt}
-              onAttachmentUploadInFlightChange={setIsAttachmentUploadInFlight}
-              promptComposer={promptComposer}
-              onBranchRun={handleBranchRun}
-              onExportRun={handleExportRun}
-              onOpenRunMenu={handleOpenRunMenu}
-              isBranchingRun={isBranchingRun}
-              isExportingRun={isExportingRun}
-              isUpdatingRun={isUpdatingRun}
-              actionsDisabled={isWorkspaceRunDetailLoading}
-            />
+            {isInvalidWorkspace ? (
+              <div
+                className="flex min-h-0 min-w-0 flex-1 items-center justify-center px-6"
+                data-testid="invalid-workspace-main"
+                role="status"
+              >
+                <div className="max-w-md text-center">
+                  <h1 className="text-xl font-semibold">Workspace not found</h1>
+                  <p
+                    className="mt-2 text-sm"
+                    style={{ color: theme.textSecondary }}
+                  >
+                    {invalidWorkspaceMessage}
+                  </p>
+                </div>
+              </div>
+            ) : (
+              <RunMainPanel
+                run={selectedWorkspaceRun}
+                traceConsoleRun={traceConsoleRun}
+                flowId={id}
+                runId={selectedRunIdForPrompt}
+                agentName={selectedAgentNameForPrompt}
+                availableAgents={availableAgentNames}
+                isLoadingRun={!!selectedRunId && isWorkspaceRunDetailLoading}
+                messages={mainPanelData.messages.data}
+                isLoadingMessages={mainPanelData.messages.loading}
+                messagesError={mainPanelData.messages.error}
+                onRetryMessages={mainPanelData.messages.retry}
+                bottomRawEventsLoading={
+                  isConsoleWorkspaceRunEventsLoading ||
+                  isConsoleWorkspaceRunEventsFetching
+                }
+                bottomRawEventsError={asError(consoleWorkspaceRunEventsError)}
+                onRetryBottomRawEvents={() =>
+                  void refetchConsoleWorkspaceRunEvents()
+                }
+                bottomGuardrailsLoading={
+                  isConsoleWorkspaceRunGuardrailsLoading ||
+                  isConsoleWorkspaceRunGuardrailsFetching
+                }
+                bottomGuardrailsError={asError(
+                  consoleWorkspaceRunGuardrailsError,
+                )}
+                onRetryBottomGuardrails={() =>
+                  void refetchConsoleWorkspaceRunGuardrails()
+                }
+                theme={theme}
+                emptySessionTitle={selectedSession?.title}
+                emptySessionAgentName={selectedSession?.agentName}
+                traceConsoleTab={traceConsoleTab}
+                onTraceConsoleTabChange={setTraceConsoleTab}
+                traceCollapsed={traceCollapsed}
+                onTraceCollapsedChange={setTraceCollapsed}
+                traceHeight={traceHeight}
+                onTraceHeightChange={setTraceHeight}
+                isSubmittingPrompt={isSubmittingWorkspacePrompt}
+                isPromptCancellable={canStopPrompt}
+                isStopLoading={isStopLoading}
+                onSubmitPrompt={() => submitPrompt("composer")}
+                onStopPrompt={stopPrompt}
+                onAttachmentUploadInFlightChange={setIsAttachmentUploadInFlight}
+                promptComposer={promptComposer}
+                onBranchRun={handleBranchRun}
+                onExportRun={handleExportRun}
+                onOpenRunMenu={handleOpenRunMenu}
+                isBranchingRun={isBranchingRun}
+                isExportingRun={isExportingRun}
+                isUpdatingRun={isUpdatingRun}
+                actionsDisabled={isWorkspaceRunDetailLoading}
+              />
+            )}
             <ResizeHandle
               ariaLabel="Resize inspector panel"
               className="agent-workspace-inspector-resize"
