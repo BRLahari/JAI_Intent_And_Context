@@ -4,37 +4,50 @@ import { ConversationTimeline } from "../ConversationTimeline";
 
 jest.mock("@/components/core/sanitizedMarkdown", () => ({
   SanitizedMarkdown: ({ chatMessage }: { chatMessage: string }) => {
-    if (
+    const hasTable =
       chatMessage.includes("| A | B |") ||
-      chatMessage.includes("| status | data |")
-    ) {
-      return (
-        <table>
-          <thead>
-            <tr>
-              <th>{chatMessage.includes("status") ? "status" : "A"}</th>
-              <th>{chatMessage.includes("data") ? "data" : "B"}</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr>
-              <td>{chatMessage.includes("status") ? "ok" : "1"}</td>
-              <td>{chatMessage.includes("data") ? "payload" : "2"}</td>
-            </tr>
-          </tbody>
-        </table>
-      );
-    }
+      chatMessage.includes("| status | data |") ||
+      chatMessage.includes("| Step | Result |");
+    const codeMatch = chatMessage.match(/```\w*\n?([\s\S]*?)```/);
 
-    if (chatMessage.startsWith("```")) {
-      return (
-        <pre>
-          <code>{chatMessage.replace(/```\w*\n?|```/g, "")}</code>
-        </pre>
-      );
-    }
-
-    return <div>{chatMessage}</div>;
+    return (
+      <div>
+        {hasTable && (
+          <table>
+            <thead>
+              <tr>
+                <th>
+                  {chatMessage.includes("Step")
+                    ? "Step"
+                    : chatMessage.includes("status")
+                      ? "status"
+                      : "A"}
+                </th>
+                <th>
+                  {chatMessage.includes("Result")
+                    ? "Result"
+                    : chatMessage.includes("data")
+                      ? "data"
+                      : "B"}
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>{chatMessage.includes("status") ? "ok" : "1"}</td>
+                <td>{chatMessage.includes("data") ? "payload" : "2"}</td>
+              </tr>
+            </tbody>
+          </table>
+        )}
+        {codeMatch && (
+          <pre>
+            <code>{codeMatch[1]}</code>
+          </pre>
+        )}
+        {!hasTable && !codeMatch && <div>{chatMessage}</div>}
+      </div>
+    );
   },
 }));
 
@@ -115,6 +128,24 @@ describe("ConversationTimeline", () => {
     expect(screen.getAllByText("A").length).toBeGreaterThan(0);
   });
 
+  it("renders an assistant markdown table followed by fenced JSON as table and code", () => {
+    render(
+      <ConversationTimeline
+        messages={[
+          createMessage({
+            text: '| Step | Result |\n| - | - |\n| 1 | Completed |Completed```json\n{"status":"ok","data":[1]}\n```',
+          }),
+        ]}
+      />,
+    );
+
+    expect(screen.getByRole("table")).toBeInTheDocument();
+    expect(screen.getByText("Step")).toBeInTheDocument();
+    expect(
+      screen.getByText(/"status":"ok"/).closest("pre"),
+    ).toBeInTheDocument();
+  });
+
   it("renders fenced code through the markdown renderer", () => {
     render(
       <ConversationTimeline
@@ -152,6 +183,38 @@ describe("ConversationTimeline", () => {
     expect(screen.getByRole("table")).toBeInTheDocument();
     expect(screen.getByText("status")).toBeInTheDocument();
     expect(screen.getByText("data")).toBeInTheDocument();
+  });
+
+  it("filters raw Agent Steps control payloads", () => {
+    render(
+      <ConversationTimeline
+        messages={[
+          createMessage({
+            id: "agent-steps",
+            text: '{"title":"Agent Steps","contents":[{"tool":"search","status":"completed"}]}',
+          }),
+        ]}
+      />,
+    );
+
+    expect(screen.queryByTestId("workspace-message")).not.toBeInTheDocument();
+    expect(screen.queryByText("Agent Steps")).not.toBeInTheDocument();
+  });
+
+  it("keeps normal prose mentioning debug trace and data visible", () => {
+    render(
+      <ConversationTimeline
+        messages={[
+          createMessage({
+            text: "The debug notes mention trace context and data quality, but this is normal prose.",
+          }),
+        ]}
+      />,
+    );
+
+    expect(
+      screen.getByText(/debug notes mention trace context and data quality/),
+    ).toBeInTheDocument();
   });
 
   it("renders normal assistant text that mentions JSON and control words", () => {

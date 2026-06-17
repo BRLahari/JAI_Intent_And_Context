@@ -78,6 +78,10 @@ const normalizeControlValue = (value?: string | null) =>
 
 const exactRoleToken = (value?: string | null) => normalizeControlValue(value);
 
+export function normalizeRenderableMarkdownWhitespace(value: string) {
+  return value.replace(/([^\n])(```[a-zA-Z0-9_-]+)/g, "$1\n\n$2");
+}
+
 export function normalizeConversationRole(
   messageOrRole: LegacyConversationMessage | string | null | undefined,
 ): ConversationRole {
@@ -147,6 +151,10 @@ export function getSafeConversationText(value?: string | null) {
 
   if (!trimmedValue) {
     return undefined;
+  }
+
+  if (trimmedValue.includes("```")) {
+    return normalizeRenderableMarkdownWhitespace(value ?? trimmedValue);
   }
 
   if (isJsonObjectOrArrayString(trimmedValue)) {
