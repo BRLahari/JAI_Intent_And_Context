@@ -1,7 +1,7 @@
 """Normalize trace enum labels to Python enum names
 
 Revision ID: c8f1a2b3d4e5
-Revises: b7c4d8e9f012
+Revises: d1e2f3a4b5c6
 Create Date: 2026-06-17 00:00:00.000000
 
 Phase: EXPAND
@@ -15,7 +15,7 @@ from langflow.utils import migration
 
 # revision identifiers, used by Alembic.
 revision: str = "c8f1a2b3d4e5"  # pragma: allowlist secret
-down_revision: str | None = "b7c4d8e9f012"  # pragma: allowlist secret
+down_revision: str | None = "d1e2f3a4b5c6"  # pragma: allowlist secret
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

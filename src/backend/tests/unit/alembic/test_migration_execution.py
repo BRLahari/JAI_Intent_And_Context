@@ -18,7 +18,7 @@ from sqlalchemy import create_engine, inspect, text
 _WORKSPACE_ROOT = Path(__file__).resolve().parents[5]
 _SCRIPT_LOCATION = _WORKSPACE_ROOT / "src/backend/base/langflow/alembic"
 _RBAC_REVISION = "b8c7d6e5f4a3"
-_PROJECT_HEAD_REVISION = "c9d8e7f6a5b4"
+_PROJECT_HEAD_REVISION = "c8f1a2b3d4e5"
 _RBAC_TABLES = {
     "role",
     "user_group",
@@ -366,9 +366,9 @@ def _filter_diffs(diffs: list, db_url: str) -> list:
 def test_project_migration_graph_has_single_project_head() -> None:
     """The project intentionally keeps one Alembic project head.
 
-    The current project head is an empty merge revision that joins the RBAC V1
-    and Microsoft connection slot branches, so clean ``upgrade head`` runs both
-    feature lines without requiring branch-specific upgrade targets.
+    The current project head is the trace enum normalization migration. It is
+    linearly chained after the legacy main-stage schema repair migration, so
+    clean ``upgrade head`` has a single project target.
     """
     from alembic.script import ScriptDirectory
 
