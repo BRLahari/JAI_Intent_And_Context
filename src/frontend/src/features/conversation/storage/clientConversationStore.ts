@@ -2,6 +2,7 @@ import type {
   ConversationMessage,
   ConversationSessionItem,
 } from "@/features/conversation/contracts/conversationMessage";
+import { normalizeConversationFiles } from "@/features/conversation/utils/normalizeConversationFiles";
 
 const STORAGE_PREFIX = "langflow:conversation";
 const SELECTED_SESSION_PREFIX = `${STORAGE_PREFIX}:selected`;
@@ -109,7 +110,7 @@ const normalizeMessage = (
 ): ConversationMessage => ({
   ...message,
   sessionId: message.sessionId || virtualFlowId,
-  files: Array.isArray(message.files) ? message.files : [],
+  files: normalizeConversationFiles(message.files),
   contentBlocks: Array.isArray(message.contentBlocks)
     ? message.contentBlocks
     : [],
