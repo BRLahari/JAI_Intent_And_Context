@@ -13,7 +13,11 @@ import {
 import { useGetWorkspaceEvidenceScopes } from "@/controllers/API/queries/workspace/use-get-evidence-scopes";
 import { usePostWorkspaceRunAttachment } from "@/controllers/API/queries/workspace/use-post-run-attachment";
 import type { AgentWorkspaceRun } from "@/features/agent-workspace/contracts/agentWorkspaceRun";
-import type { WorkspacePromptSubmitPayload } from "@/features/agent-workspace/contracts/workspaceUiTypes";
+import type {
+  WorkspacePromptSubmitPayload,
+  WorkspacePromptSubmitResult,
+} from "@/features/agent-workspace/contracts/workspaceUiTypes";
+import { normalizeConversationFiles } from "@/features/conversation/utils/normalizeConversationFiles";
 import { isUuidEvidenceScopeId } from "@/utils/evidenceScope";
 
 type WorkspacePromptTheme = {
@@ -79,7 +83,7 @@ export type WorkspacePromptInputProps = {
   tenantId?: string | null;
   onSubmitPrompt?: (
     payload: WorkspacePromptSubmitPayload,
-  ) => boolean | Promise<boolean>;
+  ) => WorkspacePromptSubmitResult | Promise<WorkspacePromptSubmitResult>;
   onAttach?: () => void;
   onSelectEvidenceScope?: () => void;
   onSelectAgent?: () => void;
@@ -352,6 +356,9 @@ export function WorkspacePromptInput({
     setIsAgentPopoverOpen(false);
   }, [defaultAgentName, setSelectedAgentName]);
 
+  const isAcceptedSubmitResult = (result: WorkspacePromptSubmitResult) =>
+    typeof result === "boolean" ? result : result.accepted;
+
   const handleSubmit = async (event?: FormEvent) => {
     event?.preventDefault();
 
@@ -362,17 +369,25 @@ export function WorkspacePromptInput({
     const evidenceScopeId = isSelectedEvidenceScopeSendable
       ? selectedEvidenceScopeId
       : undefined;
+    const submittableFiles = pendingFiles.filter(
+      (file) => file.status === "uploaded" || file.status === "pending",
+    );
     const payload: WorkspacePromptSubmitPayload = {
       text: prompt,
-      files: pendingFiles
-        .filter(
-          (file) => file.status === "uploaded" || file.status === "pending",
-        )
-        // Runtime /messages/stream expects storage paths, not workspace attachment audit IDs.
+      files: submittableFiles
+        // Runtime /messages/stream expects storage paths/URIs, not workspace attachment audit IDs.
         .map(
           (file) => file.filePath ?? (file.attachmentId ? undefined : file.id),
         )
         .filter((filePath): filePath is string => Boolean(filePath)),
+      fileRefs: normalizeConversationFiles(
+        submittableFiles.map((file) => ({
+          filePath: file.filePath ?? (file.attachmentId ? undefined : file.id),
+          name: file.name,
+          mimeType: file.mimeType,
+          sizeBytes: file.sizeBytes,
+        })),
+      ),
       // Follow-up workspace messages preserve the selected composer context in
       // the backend message payload.
       ...(evidenceScopeId ? { evidenceScopeId } : {}),
@@ -381,8 +396,8 @@ export function WorkspacePromptInput({
 
     if (onSubmitPrompt) {
       try {
-        const shouldClearComposer = await onSubmitPrompt(payload);
-        if (shouldClearComposer) {
+        const submitResult = await onSubmitPrompt(payload);
+        if (isAcceptedSubmitResult(submitResult)) {
           setPrompt("");
           setPendingFiles([]);
         }

@@ -15,6 +15,7 @@ import type {
 } from "@/features/agent-workspace/contracts/workspaceUiTypes";
 import { isWorkspaceRunCancellable } from "@/features/agent-workspace/utils/workspaceRunStatus";
 import { clientConversationStore } from "@/features/conversation/storage/clientConversationStore";
+import { normalizeConversationFiles } from "@/features/conversation/utils/normalizeConversationFiles";
 
 type MaybePromise<T> = T | Promise<T>;
 
@@ -97,6 +98,27 @@ export const useWorkspacePromptExecution = ({
     isWorkspaceRunCancellable(selectedWorkspaceRun.status);
   const canStopPrompt =
     (isPromptCancellable || canCancelPersistedRun) && !isStopping;
+  const getDisplayFiles = (payload: WorkspacePromptSubmitPayload) =>
+    normalizeConversationFiles(payload.fileRefs ?? payload.files);
+
+  const appendOptimisticUserMessage = (
+    virtualFlowId: string,
+    sessionId: string,
+    runId: string | undefined,
+    payload: WorkspacePromptSubmitPayload,
+    timestamp = new Date().toISOString(),
+  ) => {
+    clientConversationStore.appendOrUpdateMessage(virtualFlowId, {
+      id: `client-user-${globalThis.crypto?.randomUUID?.() ?? Date.now()}`,
+      sessionId,
+      timestamp,
+      role: "user",
+      text: payload.text.trim(),
+      files: getDisplayFiles(payload),
+      ...(runId ? { runId } : {}),
+      clientOnly: true,
+    });
+  };
 
   const streamPromptForRun = useCallback(
     async (
@@ -157,6 +179,14 @@ export const useWorkspacePromptExecution = ({
       try {
         if (selectedSession.runId) {
           const signal = getSignal();
+          appendOptimisticUserMessage(
+            selectedConversationVirtualFlowId ??
+              selectedConversationSessionId ??
+              selectedSession.id,
+            selectedConversationSessionId ?? selectedSession.id,
+            selectedSession.runId,
+            payload,
+          );
           try {
             await streamPromptForRun(selectedSession.runId, payload, signal);
             onSelectSessionRun(selectedSession.id, selectedSession.runId);
@@ -184,7 +214,7 @@ export const useWorkspacePromptExecution = ({
             timestamp: now,
             role: "user",
             text: trimmedPrompt,
-            files: payload.files,
+            files: getDisplayFiles(payload),
             clientOnly: true,
           });
           clientConversationStore.appendOrUpdateMessage(virtualFlowId, {
@@ -216,6 +246,14 @@ export const useWorkspacePromptExecution = ({
           });
           onPromoteLocalSession(selectedSession, response);
           onSelectSessionRun(selectedSession.id, response.id);
+          appendOptimisticUserMessage(
+            selectedConversationVirtualFlowId ??
+              selectedConversationSessionId ??
+              selectedSession.id,
+            selectedConversationSessionId ?? selectedSession.id,
+            response.id,
+            payload,
+          );
 
           try {
             await streamPromptForRun(response.id, payload, getSignal());

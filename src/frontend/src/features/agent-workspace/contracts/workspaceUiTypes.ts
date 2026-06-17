@@ -1,4 +1,5 @@
 import type { WorkspaceRunStatus } from "@/controllers/API/queries/workspace";
+import type { ConversationFile } from "@/features/conversation/contracts/conversationTypes";
 
 export type RunStatus = WorkspaceRunStatus;
 
@@ -53,10 +54,19 @@ export type SharedPersistenceMode = "unknown" | "available" | "unavailable";
 
 export type WorkspacePromptSubmitPayload = {
   text: string;
+  /** Runtime file references sent to the workspace execution API. */
   files: string[];
+  /** Display metadata for optimistic/local conversation chips. */
+  fileRefs?: ConversationFile[];
   evidenceScopeId?: string;
   agentName: string;
 };
+
+export type WorkspacePromptSubmitResult =
+  | boolean
+  | {
+      accepted: boolean;
+    };
 
 export type WorkspacePromptSubmitSource = "composer" | "topbar";
 

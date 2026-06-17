@@ -79,3 +79,9 @@ describe("normalizeConversationFiles", () => {
     );
   });
 });
+
+it("uses the basename for persisted string file paths", () => {
+  expect(normalizeConversationFiles(["flow/path/my-file.txt"])).toEqual([
+    { filePath: "flow/path/my-file.txt", name: "my-file.txt" },
+  ]);
+});

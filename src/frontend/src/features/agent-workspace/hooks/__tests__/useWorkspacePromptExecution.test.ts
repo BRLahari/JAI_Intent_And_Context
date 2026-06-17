@@ -108,6 +108,46 @@ describe("useWorkspacePromptExecution", () => {
     );
   });
 
+  it("adds an optimistic persisted user message with display file refs before streaming", async () => {
+    window.localStorage.clear();
+    const options = makeOptions({
+      selectedConversationSessionId: "session-1",
+      selectedConversationVirtualFlowId: "virtual-flow-1",
+    });
+    const { result } = renderHook(() => useWorkspacePromptExecution(options));
+
+    await act(async () => {
+      await result.current.submitPrompt({
+        text: " show file ",
+        files: ["flow/generated-storage-name.txt"],
+        fileRefs: [
+          {
+            filePath: "flow/generated-storage-name.txt",
+            name: "Original Name.txt",
+          },
+        ],
+        agentName: "agent",
+      });
+    });
+
+    expect(
+      clientConversationStore.getMessages("virtual-flow-1", "session-1"),
+    ).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          role: "user",
+          text: "show file",
+          files: [
+            expect.objectContaining({
+              filePath: "flow/generated-storage-name.txt",
+              name: "Original Name.txt",
+            }),
+          ],
+        }),
+      ]),
+    );
+  });
+
   it("creates then streams for a local shell", async () => {
     const options = makeOptions({
       selectedSession: localSession,
@@ -176,7 +216,12 @@ describe("useWorkspacePromptExecution", () => {
         expect.objectContaining({
           role: "user",
           text: "anonymous run",
-          files: ["flow/uploaded.txt"],
+          files: [
+            expect.objectContaining({
+              filePath: "flow/uploaded.txt",
+              name: "uploaded.txt",
+            }),
+          ],
         }),
         expect.objectContaining({
           role: "assistant",
