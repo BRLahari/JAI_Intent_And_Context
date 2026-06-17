@@ -10721,30 +10721,37 @@ describe("AgentWorkspacePage", () => {
     );
   });
 
-  it("redirects to home for a PRIVATE flow instead of using owner/private workspace mode", async () => {
+  it("shows invalid workspace for a PRIVATE flow instead of using owner/private workspace mode", async () => {
     mockGetFlow.mockResolvedValue({ ...publicFlow, access_type: "PRIVATE" });
 
     render(<AgentWorkspacePage />);
 
-    await waitFor(() => {
-      expect(mockNavigate).toHaveBeenCalledWith("/");
-    });
+    expect(
+      await screen.findByTestId("invalid-workspace-main"),
+    ).toHaveTextContent("Workspace not found");
+    expect(screen.getByTestId("invalid-workspace-sidebar")).toHaveTextContent(
+      "Workspace not found",
+    );
+    expect(mockNavigate).not.toHaveBeenCalledWith("/");
+    expect(mockNavigate).not.toHaveBeenCalledWith("/flows");
     expect(mockUsePostCreateOwnerPrivateWorkspaceRun).not.toHaveBeenCalled();
     expect(mockCreateOwnerPrivateWorkspaceRun).not.toHaveBeenCalled();
   });
 
-  it("redirects to home when flow has no inputs and outputs", async () => {
+  it("shows invalid workspace when flow has no inputs and outputs", async () => {
     mockGetFlow.mockResolvedValue({ ...publicFlow, data: { nodes: [] } });
     mockGetInputsAndOutputs.mockReturnValue({ inputs: [], outputs: [] });
 
     render(<AgentWorkspacePage />);
 
-    await waitFor(() => {
-      expect(mockNavigate).toHaveBeenCalledWith("/");
-    });
+    expect(
+      await screen.findByTestId("invalid-workspace-main"),
+    ).toBeInTheDocument();
+    expect(mockNavigate).not.toHaveBeenCalledWith("/");
+    expect(mockNavigate).not.toHaveBeenCalledWith("/flows");
   });
 
-  it("redirects to home when the public flow is missing an input node", async () => {
+  it("shows invalid workspace when the public flow is missing an input node", async () => {
     mockGetInputsAndOutputs.mockReturnValue({
       inputs: [],
       outputs: [{ id: "out-1" }],
@@ -10752,12 +10759,14 @@ describe("AgentWorkspacePage", () => {
 
     render(<AgentWorkspacePage />);
 
-    await waitFor(() => {
-      expect(mockNavigate).toHaveBeenCalledWith("/");
-    });
+    expect(
+      await screen.findByTestId("invalid-workspace-main"),
+    ).toBeInTheDocument();
+    expect(mockNavigate).not.toHaveBeenCalledWith("/");
+    expect(mockNavigate).not.toHaveBeenCalledWith("/flows");
   });
 
-  it("redirects to home when the public flow is missing an output node", async () => {
+  it("shows invalid workspace when the public flow is missing an output node", async () => {
     mockGetInputsAndOutputs.mockReturnValue({
       inputs: [{ id: "in-1" }],
       outputs: [],
@@ -10765,9 +10774,11 @@ describe("AgentWorkspacePage", () => {
 
     render(<AgentWorkspacePage />);
 
-    await waitFor(() => {
-      expect(mockNavigate).toHaveBeenCalledWith("/");
-    });
+    expect(
+      await screen.findByTestId("invalid-workspace-main"),
+    ).toBeInTheDocument();
+    expect(mockNavigate).not.toHaveBeenCalledWith("/");
+    expect(mockNavigate).not.toHaveBeenCalledWith("/flows");
   });
 
   it("keeps the initialization loading state until the public flow request resolves", async () => {
@@ -10791,14 +10802,22 @@ describe("AgentWorkspacePage", () => {
     expect(mockNavigate).not.toHaveBeenCalled();
   });
 
-  it("redirects to home when public flow initialization fails", async () => {
-    mockGetFlow.mockRejectedValue(new Error("Unable to load public flow"));
+  it("treats public_flow 404 as an expected invalid workspace without crashing or redirecting", async () => {
+    mockGetFlow.mockRejectedValue({
+      response: { status: 404 },
+      message: "public_flow not found",
+    });
 
     render(<AgentWorkspacePage />);
 
-    await waitFor(() => {
-      expect(mockNavigate).toHaveBeenCalledWith("/");
-    });
+    expect(
+      await screen.findByTestId("invalid-workspace-main"),
+    ).toHaveTextContent("This public workspace was not found");
+    expect(screen.getByTestId("invalid-workspace-sidebar")).toHaveTextContent(
+      "Workspace not found",
+    );
+    expect(mockNavigate).not.toHaveBeenCalledWith("/");
+    expect(mockNavigate).not.toHaveBeenCalledWith("/flows");
   });
 
   it("creates client_id cookie when missing", async () => {
