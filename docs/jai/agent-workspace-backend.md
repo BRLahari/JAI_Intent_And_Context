@@ -1183,3 +1183,7 @@ Run-scoped uploads continue to create a `workspace_run_attachment` audit row and
 ## Conversation cleanup boundary
 
 The frontend main panel now renders shared conversation messages through feature-owned conversation primitives. Backend run-message APIs remain available for persisted run message fallback/export/debug/test use. Attachment upload responses continue to expose `id` for audit/display correlation and `filePath`/`uri` for runtime execution; clients must only send `filePath` or `uri` values in runtime `files[]`.
+
+## Step 12 validation note
+
+No backend/API files changed during the final Workspace Main Panel conversation validation pass, so backend workspace service/API tests were not rerun for this frontend-only update. The frontend-side validation still confirms the runtime attachment boundary: uploaded attachment ids remain audit/display metadata, while runtime prompt `files[]` values are derived from `filePath`/`uri` rather than `attachmentId`.

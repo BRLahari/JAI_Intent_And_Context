@@ -1933,3 +1933,7 @@ Pending file chips keep separate fields for `attachmentId`, `filePath`, original
 ## Step 10 session title behavior
 
 Conversation sidebars and Playground session controls must treat the session id as a stable routing/query key and the title as display-only metadata. Renaming a session updates the title shown to the user but keeps selection, message queries, and run overlays keyed by the original session id. If an older session has no display title metadata, the UI falls back to displaying the stable session id. The synthetic default session remains present after delete/clear, with id equal to the virtual flow id and title `Default Session`.
+
+## Step 12 validation note
+
+The main panel validation keeps the page-level `RunMainPanel` as layout-only composition while the conversation timeline, timestamp display formatting, sender display-name resolution, and file-chip rendering live in `features/conversation`. `WorkspaceConversationThread` remains the Agent Workspace adapter over the shared timeline. Required conversation component coverage passes, and the production build succeeds; the broader Agent Workspace page suite still has stream/cache failures documented in the conversation sync plan.

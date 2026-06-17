@@ -1,6 +1,7 @@
 import type { ConversationMessage } from "../contracts/conversationTypes";
 
 const GENERIC_ASSISTANT_NAMES = new Set(["machine", "ai", "assistant", "bot"]);
+const GENERIC_USER_NAMES = new Set(["human", "user", "workspace user", "you"]);
 
 const trimName = (name?: string | null) => {
   const trimmedName = name?.trim();
@@ -12,6 +13,12 @@ export function isGenericAssistantName(name?: string | null) {
   const normalizedName = trimName(name)?.toLowerCase();
 
   return normalizedName ? GENERIC_ASSISTANT_NAMES.has(normalizedName) : false;
+}
+
+function isGenericUserName(name?: string | null) {
+  const normalizedName = trimName(name)?.toLowerCase();
+
+  return normalizedName ? GENERIC_USER_NAMES.has(normalizedName) : false;
 }
 
 export function resolveConversationDisplayName({
@@ -26,6 +33,10 @@ export function resolveConversationDisplayName({
   const senderName = trimName(message.senderName);
 
   if (message.role === "user") {
+    if (senderName && !isGenericUserName(senderName)) {
+      return senderName;
+    }
+
     return trimName(currentUserName) ?? senderName ?? "User";
   }
 

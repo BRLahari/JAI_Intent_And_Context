@@ -1,5 +1,6 @@
 import MessageMetadata from "@/components/common/messageMetadataComponent";
 import type { ConversationMessage } from "../contracts/conversationTypes";
+import { formatConversationTimestamp } from "../utils/normalizeConversationMessage";
 import { resolveConversationDisplayName } from "../utils/resolveConversationDisplayName";
 
 type Usage = {
@@ -47,6 +48,7 @@ export function ConversationMessageHeader({
     readNumber(message.properties?.build_duration) ??
     readNumber(message.properties?.duration);
   const usage = readUsage(message.properties?.usage);
+  const displayTimestamp = formatConversationTimestamp(message.timestamp);
 
   return (
     <div className="flex flex-wrap items-center gap-2 text-xs">
@@ -73,11 +75,11 @@ export function ConversationMessageHeader({
           Streaming…
         </span>
       ) : null}
-      {message.timestamp ? (
+      {displayTimestamp ? (
         <>
-          <span className="text-muted-foreground">{message.timestamp}</span>
+          <span className="text-muted-foreground">{displayTimestamp}</span>
           {(() => {
-            const hour = Number(message.timestamp.slice(11, 13));
+            const hour = Number(displayTimestamp.slice(11, 13));
             return Number.isFinite(hour) ? (
               <span className="text-muted-foreground">
                 {hour >= 12 ? "PM" : "AM"}

@@ -140,3 +140,31 @@ Reference classification after the cleanup:
 - `@/pages/AgentWorkspacePage` imports from `src/features/*`: dead/forbidden; static architecture tests guard against them.
 
 The page-level duplicate conversation renderer and page-local smart composer implementation were removed after imports moved to feature-owned modules.
+
+## Step 12 validation status
+
+Final validation was run after the conversation sync extraction. The shared conversation feature tests pass after keeping normalized message timestamps as source values and formatting timestamps only at render time. The validation also confirms the shared header uses generic sender fallback rules so workspace user labels display as the current user while meaningful user names remain available for other surfaces.
+
+Reference classification from the required `rg` pass remains:
+
+- `ConversationThread`: needed only as the feature-owned `WorkspaceConversationThread`/shared timeline replacement and in tests/docs; the old page-local implementation is removed.
+- `RunMainPanel`: still needed as page-level layout composition for header, conversation adapter, prompt input, and trace console.
+- `WorkspacePromptInput`: still needed as an Agent Workspace-specific smart composer because it owns evidence scopes and workspace attachment upload behavior.
+- `useGetWorkspaceRunMessages`: still needed at the workspace run-selection boundary and API tests; it is not imported by `RunMainPanel` as the primary timeline source.
+- `useWorkspaceRunSelection`: still needed for session/run overlay selection and persisted-run query enablement.
+- `default-session`: still present in backend/frontend compatibility tests and constants; new default-session semantics are virtual-flow-id based for real shared conversation state.
+- `attachmentId`: still present as display/audit metadata only; runtime prompt `files[]` continues to use `filePath`/`uri` values.
+- `WorkspaceRunAttachment`: still needed at attachment API/query boundaries.
+- `@/pages/AgentWorkspacePage` under `src/features/*`: production feature imports pass when test files are excluded; `features/conversation/hooks/conversationArchitecture.test.ts` intentionally contains the string to enforce the boundary.
+
+Validation results on this pass:
+
+- `npm run test -- src/features/conversation --runInBand` passed.
+- `npm run test -- src/pages/AgentWorkspacePage/__tests__/conversation-components.test.tsx --runInBand` passed.
+- `npm run build` passed with existing Vite chunk-size warnings.
+- `npm run type-check` failed on pre-existing broad frontend type errors outside this extraction area.
+- `npm run lint` failed on existing repository-wide Biome diagnostics outside this extraction area.
+- `npm run test -- src/pages/AgentWorkspacePage/__tests__/index.test.tsx --runInBand` still fails 19 tests around stream invalidation/message visibility and React `act(...)` warnings.
+- `npm run test -- --runInBand` still fails existing suites including Agent Workspace index tests, uuid mock shape in `useWorkspaceSessions`, hoisted mock initialization failures, missing QueryClient provider coverage, and an undefined playground upload tooltip constant.
+
+Backend tests were not run in this pass because no backend/API files were changed.
