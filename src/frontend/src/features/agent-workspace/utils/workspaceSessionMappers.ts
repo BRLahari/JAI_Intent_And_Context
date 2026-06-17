@@ -32,6 +32,7 @@ export const mapSharedWorkspaceSession = (
   timeLabel: session.timeLabel,
   status: getWorkspaceSessionStatusLabel(session.status),
   runId: session.runId ?? undefined,
+  updatedAt: session.updatedAt ?? null,
   isLocalShell: false,
   isDefault: session.isDefault,
 });

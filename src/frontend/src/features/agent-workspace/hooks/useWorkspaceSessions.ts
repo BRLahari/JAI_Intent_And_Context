@@ -199,6 +199,42 @@ const getErrorStatus = (error: unknown) =>
 export const isSharedWorkspaceIdentityGateError = (error: unknown) =>
   getErrorStatus(error) === 401 || getErrorStatus(error) === 403;
 
+export const areWorkspaceSidebarSessionsShallowEqual = (
+  previousSessions: WorkspaceSidebarSessionItem[],
+  nextSessions: WorkspaceSidebarSessionItem[],
+): boolean => {
+  if (previousSessions === nextSessions) {
+    return true;
+  }
+
+  if (previousSessions.length !== nextSessions.length) {
+    return false;
+  }
+
+  return previousSessions.every((previousSession, index) => {
+    const nextSession = nextSessions[index];
+
+    return (
+      previousSession.id === nextSession.id &&
+      previousSession.runId === nextSession.runId &&
+      previousSession.title === nextSession.title &&
+      previousSession.agentName === nextSession.agentName &&
+      previousSession.status === nextSession.status &&
+      previousSession.timeLabel === nextSession.timeLabel &&
+      previousSession.updatedAt === nextSession.updatedAt &&
+      previousSession.isDefault === nextSession.isDefault
+    );
+  });
+};
+
+const preserveWorkspaceSessionsReferenceIfEqual = (
+  previousSessions: WorkspaceSidebarSessionItem[],
+  nextSessions: WorkspaceSidebarSessionItem[],
+): WorkspaceSidebarSessionItem[] =>
+  areWorkspaceSidebarSessionsShallowEqual(previousSessions, nextSessions)
+    ? previousSessions
+    : nextSessions;
+
 const reconcileWorkspaceSessionsWithSharedSessions = (
   currentSessions: WorkspaceSidebarSessionItem[],
   persistedSharedSessions: WorkspaceSidebarSessionItem[],
@@ -379,7 +415,12 @@ export function useWorkspaceSessions({
         sessions: WorkspaceSidebarSessionItem[],
       ) => WorkspaceSidebarSessionItem[],
     ) => {
-      setWorkspaceSessions((currentSessions) => updater(currentSessions));
+      setWorkspaceSessions((currentSessions) =>
+        preserveWorkspaceSessionsReferenceIfEqual(
+          currentSessions,
+          updater(currentSessions),
+        ),
+      );
     },
     [],
   );
@@ -447,7 +488,10 @@ export function useWorkspaceSessions({
             currentSelectedSession &&
             !isDefaultWorkspaceSession(currentSelectedSession)
           ) {
-            return reconciledSessions;
+            return preserveWorkspaceSessionsReferenceIfEqual(
+              currentSessions,
+              reconciledSessions,
+            );
           }
 
           const storedWorkspaceSelection =
@@ -464,7 +508,10 @@ export function useWorkspaceSessions({
               storedSelection.session?.id,
               storedSelection.runId,
             );
-            return reconciledSessions;
+            return preserveWorkspaceSessionsReferenceIfEqual(
+              currentSessions,
+              reconciledSessions,
+            );
           }
 
           const defaultSession = getDefaultWorkspaceSession(reconciledSessions);
@@ -476,7 +523,10 @@ export function useWorkspaceSessions({
               defaultSession.id,
               defaultSession.runId,
             );
-            return reconciledSessions;
+            return preserveWorkspaceSessionsReferenceIfEqual(
+              currentSessions,
+              reconciledSessions,
+            );
           }
         }
 
@@ -508,7 +558,10 @@ export function useWorkspaceSessions({
           }
         }
 
-        return reconciledSessions;
+        return preserveWorkspaceSessionsReferenceIfEqual(
+          currentSessions,
+          reconciledSessions,
+        );
       });
     },
     [

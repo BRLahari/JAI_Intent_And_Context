@@ -306,6 +306,60 @@ describe("useWorkspaceSessions", () => {
     expect(pagedRefetch).toHaveBeenCalledTimes(2);
   });
 
+  it("preserves the workspace sessions reference when sync computes identical sidebar data", async () => {
+    queueRefetch(
+      jest.fn().mockResolvedValue({
+        data: { items: [sharedSession("session-1")], nextCursor: null },
+      }),
+    );
+    const { hook } = renderSessionsHook();
+    await waitFor(() =>
+      expect(
+        hook.result.current.workspaceSessions.some((s) => s.id === "session-1"),
+      ).toBe(true),
+    );
+    const previousSessions = hook.result.current.workspaceSessions;
+
+    act(() => {
+      hook.result.current.syncWorkspaceSessions((currentSessions) =>
+        currentSessions.map((session) => ({ ...session })),
+      );
+    });
+
+    expect(hook.result.current.workspaceSessions).toBe(previousSessions);
+  });
+
+  it("updates the workspace sessions reference when sync computes changed sidebar data", async () => {
+    queueRefetch(
+      jest.fn().mockResolvedValue({
+        data: { items: [sharedSession("session-1")], nextCursor: null },
+      }),
+    );
+    const { hook } = renderSessionsHook();
+    await waitFor(() =>
+      expect(
+        hook.result.current.workspaceSessions.some((s) => s.id === "session-1"),
+      ).toBe(true),
+    );
+    const previousSessions = hook.result.current.workspaceSessions;
+
+    act(() => {
+      hook.result.current.syncWorkspaceSessions((currentSessions) =>
+        currentSessions.map((session) =>
+          session.id === "session-1"
+            ? { ...session, title: "Changed session" }
+            : session,
+        ),
+      );
+    });
+
+    expect(hook.result.current.workspaceSessions).not.toBe(previousSessions);
+    expect(
+      hook.result.current.workspaceSessions.find((s) => s.id === "session-1")
+        ?.title,
+    ).toBe("Changed session");
+  });
+
   it("switches to local-only mode after an identity-gated session load", async () => {
     queueRefetch(jest.fn().mockRejectedValue({ response: { status: 401 } }));
 
