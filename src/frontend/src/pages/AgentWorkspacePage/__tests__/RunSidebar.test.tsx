@@ -1,4 +1,10 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import React from "react";
 import {
   TEST_AGENT_WORKSPACE_RUN,
@@ -834,6 +840,262 @@ describe("RunSidebar", () => {
     }
   });
 
+  it("calls select once after rename starts", () => {
+    const originalRequestAnimationFrame = window.requestAnimationFrame;
+    const originalCancelAnimationFrame = window.cancelAnimationFrame;
+    const selectSpy = jest.spyOn(HTMLInputElement.prototype, "select");
+
+    window.requestAnimationFrame = (callback: FrameRequestCallback) => {
+      callback(0);
+      return 1;
+    };
+    window.cancelAnimationFrame = jest.fn();
+
+    try {
+      render(
+        <RunSidebar
+          run={TEST_AGENT_WORKSPACE_RUN}
+          theme={workspaceLightTheme}
+          sessionGroups={[
+            {
+              label: "TODAY",
+              sessions: [
+                {
+                  id: "local-session-1",
+                  title: "Local shell",
+                  agentName: "finance_agent",
+                  status: "PENDING",
+                  timeLabel: "now",
+                  isLocalShell: true,
+                },
+              ],
+            },
+          ]}
+          selectedSessionId="local-session-1"
+          onRenameSession={jest.fn()}
+        />,
+      );
+
+      fireEvent.click(
+        screen.getByRole("button", { name: "Rename session Local shell" }),
+      );
+
+      expect(selectSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      selectSpy.mockRestore();
+      window.requestAnimationFrame = originalRequestAnimationFrame;
+      window.cancelAnimationFrame = originalCancelAnimationFrame;
+    }
+  });
+
+  it("does not select all text again when typing multiple characters", () => {
+    const originalRequestAnimationFrame = window.requestAnimationFrame;
+    const originalCancelAnimationFrame = window.cancelAnimationFrame;
+    const selectSpy = jest.spyOn(HTMLInputElement.prototype, "select");
+
+    window.requestAnimationFrame = (callback: FrameRequestCallback) => {
+      callback(0);
+      return 1;
+    };
+    window.cancelAnimationFrame = jest.fn();
+
+    try {
+      render(
+        <RunSidebar
+          run={TEST_AGENT_WORKSPACE_RUN}
+          theme={workspaceLightTheme}
+          sessionGroups={[
+            {
+              label: "TODAY",
+              sessions: [
+                {
+                  id: "local-session-1",
+                  title: "Local shell",
+                  agentName: "finance_agent",
+                  status: "PENDING",
+                  timeLabel: "now",
+                  isLocalShell: true,
+                },
+              ],
+            },
+          ]}
+          selectedSessionId="local-session-1"
+          onRenameSession={jest.fn()}
+        />,
+      );
+
+      fireEvent.click(
+        screen.getByRole("button", { name: "Rename session Local shell" }),
+      );
+
+      const input = screen.getByTestId(
+        "workspace-session-rename-input",
+      ) as HTMLInputElement;
+
+      fireEvent.change(input, { target: { value: "Local shell a" } });
+      input.setSelectionRange(input.value.length, input.value.length);
+      fireEvent.change(input, { target: { value: "Local shell ab" } });
+
+      expect(selectSpy).toHaveBeenCalledTimes(1);
+      expect(input.selectionStart).toBe(input.value.length);
+      expect(input.selectionEnd).toBe(input.value.length);
+    } finally {
+      selectSpy.mockRestore();
+      window.requestAnimationFrame = originalRequestAnimationFrame;
+      window.cancelAnimationFrame = originalCancelAnimationFrame;
+    }
+  });
+
+  it("preserves draft text when session groups refresh while editing", () => {
+    const { rerender } = render(
+      <RunSidebar
+        run={TEST_AGENT_WORKSPACE_RUN}
+        theme={workspaceLightTheme}
+        sessionGroups={[
+          {
+            label: "TODAY",
+            sessions: [
+              {
+                id: "local-session-1",
+                title: "Local shell",
+                agentName: "finance_agent",
+                status: "PENDING",
+                timeLabel: "now",
+                isLocalShell: true,
+              },
+            ],
+          },
+        ]}
+        selectedSessionId="local-session-1"
+        onRenameSession={jest.fn()}
+      />,
+    );
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "Rename session Local shell" }),
+    );
+    fireEvent.change(screen.getByTestId("workspace-session-rename-input"), {
+      target: { value: "Local draft title" },
+    });
+
+    rerender(
+      <RunSidebar
+        run={TEST_AGENT_WORKSPACE_RUN}
+        theme={workspaceLightTheme}
+        sessionGroups={[
+          {
+            label: "TODAY",
+            sessions: [
+              {
+                id: "local-session-1",
+                title: "Server refreshed title",
+                agentName: "finance_agent",
+                status: "PENDING",
+                timeLabel: "now",
+                isLocalShell: true,
+              },
+            ],
+          },
+        ]}
+        selectedSessionId="local-session-1"
+        onRenameSession={jest.fn()}
+      />,
+    );
+
+    expect(screen.getByTestId("workspace-session-rename-input")).toHaveValue(
+      "Local draft title",
+    );
+    expect(
+      screen.queryByText("Server refreshed title"),
+    ).not.toBeInTheDocument();
+  });
+
+  it("saves the trimmed draft title for the renamed session", async () => {
+    const onRenameSession = jest.fn();
+
+    render(
+      <RunSidebar
+        run={TEST_AGENT_WORKSPACE_RUN}
+        theme={workspaceLightTheme}
+        sessionGroups={[
+          {
+            label: "TODAY",
+            sessions: [
+              {
+                id: "local-session-1",
+                title: "Local shell",
+                agentName: "finance_agent",
+                status: "PENDING",
+                timeLabel: "now",
+                isLocalShell: true,
+              },
+            ],
+          },
+        ]}
+        selectedSessionId="local-session-1"
+        onRenameSession={onRenameSession}
+      />,
+    );
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "Rename session Local shell" }),
+    );
+    fireEvent.change(screen.getByTestId("workspace-session-rename-input"), {
+      target: { value: "  Trimmed title  " },
+    });
+    fireEvent.click(
+      screen.getByRole("button", { name: "Save session Local shell" }),
+    );
+
+    expect(onRenameSession).toHaveBeenCalledWith(
+      "local-session-1",
+      "Trimmed title",
+    );
+    await waitFor(() =>
+      expect(screen.queryByTestId("workspace-session-rename-input")).toBeNull(),
+    );
+  });
+
+  it("restores the previous rendered title when rename is cancelled", () => {
+    render(
+      <RunSidebar
+        run={TEST_AGENT_WORKSPACE_RUN}
+        theme={workspaceLightTheme}
+        sessionGroups={[
+          {
+            label: "TODAY",
+            sessions: [
+              {
+                id: "local-session-1",
+                title: "Local shell",
+                agentName: "finance_agent",
+                status: "PENDING",
+                timeLabel: "now",
+                isLocalShell: true,
+              },
+            ],
+          },
+        ]}
+        selectedSessionId="local-session-1"
+        onRenameSession={jest.fn()}
+      />,
+    );
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "Rename session Local shell" }),
+    );
+    fireEvent.change(screen.getByTestId("workspace-session-rename-input"), {
+      target: { value: "Discarded draft" },
+    });
+    fireEvent.click(
+      screen.getByRole("button", { name: "Cancel rename session Local shell" }),
+    );
+
+    expect(screen.getByText("Local shell")).toBeInTheDocument();
+    expect(screen.queryByText("Discarded draft")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("workspace-session-rename-input")).toBeNull();
+  });
+
   it("autofocuses the rename input and saves keyboard edits with Enter", async () => {
     const onRenameSession = jest.fn();
 
@@ -874,6 +1136,9 @@ describe("RunSidebar", () => {
     expect(onRenameSession).toHaveBeenCalledWith(
       "local-session-1",
       "Typed title",
+    );
+    await waitFor(() =>
+      expect(screen.queryByTestId("workspace-session-rename-input")).toBeNull(),
     );
   });
 
