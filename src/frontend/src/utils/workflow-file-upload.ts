@@ -120,10 +120,14 @@ export const workflowSupportsFileUpload = (
   nodes: AllNodeType[],
   inputs: WorkflowInput[],
 ): boolean => {
+  if (inputs.length === 0) {
+    return false;
+  }
+
   const inputIds = new Set(inputs.map((input) => input.id).filter(Boolean));
 
   return nodes.some((node) => {
-    if (inputIds.size > 0 && !inputIds.has(node.id)) {
+    if (!inputIds.has(node.id)) {
       return false;
     }
 
