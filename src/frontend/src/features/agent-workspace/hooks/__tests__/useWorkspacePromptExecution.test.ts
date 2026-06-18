@@ -71,6 +71,7 @@ describe("useWorkspacePromptExecution", () => {
     jest.clearAllMocks();
     createSharedWorkspaceRun.mockResolvedValue({
       id: "created-run",
+      sessionId: "persisted-session",
       status: "PENDING",
       createdAt: "2026-06-16T00:00:00Z",
     });
@@ -172,9 +173,18 @@ describe("useWorkspacePromptExecution", () => {
         signal: expect.any(AbortSignal),
       }),
     );
-    expect(options.onPromoteLocalSession).toHaveBeenCalledWith(
-      localSession,
-      expect.objectContaining({ id: "created-run" }),
+    expect(options.onPromoteLocalSession).toHaveBeenCalledWith({
+      previousSession: localSession,
+      previousSessionId: "local-session",
+      canonicalSessionId: "persisted-session",
+      run: expect.objectContaining({
+        id: "created-run",
+        sessionId: "persisted-session",
+      }),
+    });
+    expect(options.onSelectSessionRun).toHaveBeenCalledWith(
+      "persisted-session",
+      "created-run",
     );
     expect(streamWorkspaceRunMessage).toHaveBeenCalledWith(
       expect.objectContaining({ runId: "created-run" }),
