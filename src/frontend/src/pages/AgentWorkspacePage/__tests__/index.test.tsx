@@ -2075,10 +2075,6 @@ describe("AgentWorkspacePage", () => {
     expect(mockUsePostCreateSharedWorkspaceRun).toHaveBeenCalled();
     expect(mockUsePostCreateOwnerPrivateWorkspaceRun).not.toHaveBeenCalled();
     await waitFor(() => {
-      expect(mockGetSharedWorkspaceSessions).toHaveBeenCalled();
-    });
-
-    await waitFor(() => {
       expect(
         screen.queryByText("Loading workspace..."),
       ).not.toBeInTheDocument();
@@ -8234,6 +8230,29 @@ describe("AgentWorkspacePage", () => {
     expect(mockConversationHookSelectedSessionIds).toContain(
       "persisted-session-from-api",
     );
+    await waitFor(() => {
+      expect(mockGetSharedWorkspaceSessions).toHaveBeenCalled();
+    });
+    expect(mockQueryClient.invalidateQueries).toHaveBeenCalledWith({
+      queryKey: [
+        "useConversationMessages",
+        "flow-1",
+        "persisted-session-from-api",
+      ],
+    });
+    expect(mockQueryClient.invalidateQueries).not.toHaveBeenCalledWith({
+      queryKey: [
+        "useConversationMessages",
+        "flow-1",
+        "local-workspace-session-generated-client-id",
+      ],
+    });
+    expect(mockQueryClient.invalidateQueries).toHaveBeenCalledWith({
+      queryKey: ["useGetWorkspaceRunDetail", "run-canonical-session"],
+    });
+    expect(mockQueryClient.invalidateQueries).toHaveBeenCalledWith({
+      queryKey: ["useGetWorkspaceRunTopBar", "run-canonical-session"],
+    });
 
     unmount();
     jest.clearAllMocks();

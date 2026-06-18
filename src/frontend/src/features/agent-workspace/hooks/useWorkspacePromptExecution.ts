@@ -33,6 +33,10 @@ type WorkspacePromptExecutionOptions = {
   onStreamEvent: (event: WorkspaceRunMessageStreamEvent) => void;
   onMarkRunStreamingMessagesStopped: (runId: string) => void;
   onRefreshAbortedRunData: (runId: string) => Promise<void>;
+  onPromptStreamComplete?: (completion: {
+    canonicalSessionId: string;
+    runId: string;
+  }) => MaybePromise<void>;
   onPromoteLocalSession: (promotion: {
     previousSession: WorkspaceSidebarSessionItem;
     previousSessionId: string;
@@ -63,6 +67,7 @@ export const useWorkspacePromptExecution = ({
   onStreamEvent,
   onMarkRunStreamingMessagesStopped,
   onRefreshAbortedRunData,
+  onPromptStreamComplete,
   onPromoteLocalSession,
   onResetLocalSessionPromotion,
   onSelectSessionRun,
@@ -192,6 +197,11 @@ export const useWorkspacePromptExecution = ({
           try {
             await streamPromptForRun(selectedSession.runId, payload, signal);
             onSelectSessionRun(selectedSession.id, selectedSession.runId);
+            await onPromptStreamComplete?.({
+              canonicalSessionId:
+                selectedConversationSessionId ?? selectedSession.id,
+              runId: selectedSession.runId,
+            });
             return true;
           } catch (error) {
             if (isIntentionalStop(error)) {
@@ -263,6 +273,10 @@ export const useWorkspacePromptExecution = ({
 
           try {
             await streamPromptForRun(response.id, payload, getSignal());
+            await onPromptStreamComplete?.({
+              canonicalSessionId,
+              runId: response.id,
+            });
           } catch (error) {
             if (isIntentionalStop(error)) {
               await handlePromptStreamAbort(response.id);
@@ -304,6 +318,7 @@ export const useWorkspacePromptExecution = ({
       handlePromptStreamAbort,
       isRequestCancellationError,
       onError,
+      onPromptStreamComplete,
       onPromoteLocalSession,
       onResetLocalSessionPromotion,
       onSelectSessionRun,

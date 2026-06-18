@@ -1316,23 +1316,81 @@ export function AgentWorkspacePageContainer() {
       refetchWorkspaceRunTopBar,
     ],
   );
+  const refreshSharedWorkspaceSessions = useCallback(
+    async (options?: { preserveRunIdIfMissing?: string }) => {
+      const sharedSessionsResult = await getSharedWorkspaceSessions();
+      const refreshedSessions =
+        sharedSessionsResult.data?.items.map(mapSharedWorkspaceSession) ?? [];
+
+      if (
+        options?.preserveRunIdIfMissing &&
+        !refreshedSessions.some(
+          (session) => session.runId === options.preserveRunIdIfMissing,
+        )
+      ) {
+        return;
+      }
+
+      setPersistedWorkspaceSessions(refreshedSessions);
+      setNextCursor(sharedSessionsResult.data?.nextCursor ?? null);
+      reconcilePersistedSharedSessions(refreshedSessions);
+    },
+    [
+      getSharedWorkspaceSessions,
+      reconcilePersistedSharedSessions,
+      setNextCursor,
+      setPersistedWorkspaceSessions,
+    ],
+  );
+
   const refreshSelectedRunAndSharedSessions = useCallback(async () => {
     await Promise.allSettled([
       selectedRunId ? refetchWorkspaceRunDetail() : Promise.resolve(),
-      getSharedWorkspaceSessions().then((sharedSessionsResult) => {
-        const refreshedSessions =
-          sharedSessionsResult.data?.items.map(mapSharedWorkspaceSession) ?? [];
-        setPersistedWorkspaceSessions(refreshedSessions);
-        setNextCursor(sharedSessionsResult.data?.nextCursor ?? null);
-        reconcilePersistedSharedSessions(refreshedSessions);
-      }),
+      refreshSharedWorkspaceSessions(),
     ]);
   }, [
-    getSharedWorkspaceSessions,
-    reconcilePersistedSharedSessions,
     refetchWorkspaceRunDetail,
+    refreshSharedWorkspaceSessions,
     selectedRunId,
   ]);
+
+  const refreshCompletedPromptStreamData = useCallback(
+    async ({
+      canonicalSessionId,
+      runId,
+    }: {
+      canonicalSessionId: string;
+      runId: string;
+    }) => {
+      queryClient.invalidateQueries({
+        queryKey: ["useConversationMessages", sourceFlowId, canonicalSessionId],
+      });
+      queryClient.invalidateQueries({
+        queryKey: ["useGetWorkspaceRunDetail", runId],
+      });
+      queryClient.invalidateQueries({
+        queryKey: ["useGetWorkspaceRunTopBar", runId],
+      });
+
+      await Promise.allSettled([
+        refreshSharedWorkspaceSessions({ preserveRunIdIfMissing: runId }),
+        runId === selectedRunIdRef.current
+          ? refetchWorkspaceRunDetail()
+          : Promise.resolve(),
+        runId === selectedRunIdRef.current
+          ? refetchWorkspaceRunTopBar()
+          : Promise.resolve(),
+      ]);
+    },
+    [
+      queryClient,
+      refetchWorkspaceRunDetail,
+      refetchWorkspaceRunTopBar,
+      refreshSharedWorkspaceSessions,
+      selectedRunIdRef,
+      sourceFlowId,
+    ],
+  );
 
   const handlePromoteLocalSessionForPrompt = useCallback(
     ({
@@ -1492,6 +1550,7 @@ export function AgentWorkspacePageContainer() {
     onStreamEvent: handleWorkspaceRunStreamEvent,
     onMarkRunStreamingMessagesStopped: markWorkspaceRunStreamingMessagesStopped,
     onRefreshAbortedRunData: refreshAbortedPromptRunData,
+    onPromptStreamComplete: refreshCompletedPromptStreamData,
     onPromoteLocalSession: handlePromoteLocalSessionForPrompt,
     onResetLocalSessionPromotion: handleResetLocalSessionPromptPromotion,
     onSelectSessionRun: selectWorkspaceSessionAndRun,
