@@ -31,6 +31,7 @@ jest.mock("@/features/conversation/hooks/useConversationMessages", () => ({
   }: {
     selectedSessionId?: string;
   }) => {
+    mockConversationHookSelectedSessionIds.push(selectedSessionId);
     const { useSyncExternalStore } = require("react");
     useSyncExternalStore(
       mockSubscribeConversationMessages,
@@ -66,6 +67,7 @@ jest.mock("@/features/conversation/hooks/useConversationMessages", () => ({
 const mockConversationMessages: ConversationMessage[] = [];
 let mockConversationMessagesError: Error | null = null;
 let mockConversationMessagesVersion = 0;
+const mockConversationHookSelectedSessionIds: Array<string | undefined> = [];
 const mockConversationMessageListeners = new Set<() => void>();
 const mockSubscribeConversationMessages = (listener: () => void) => {
   mockConversationMessageListeners.add(listener);
@@ -1169,6 +1171,7 @@ const setupDefaultMocks = () => {
   mockConversationMessages.length = 0;
   mockConversationMessagesError = null;
   mockConversationMessagesVersion = 0;
+  mockConversationHookSelectedSessionIds.length = 0;
   mockConversationMessageListeners.clear();
   mockQueryClient.setQueriesData.mockImplementation((filters, updater) => {
     const conversationUpdate = applyMockConversationQueryUpdate(
@@ -8160,6 +8163,84 @@ describe("AgentWorkspacePage", () => {
     expect(
       screen.getByRole("heading", { name: "New run" }),
     ).toBeInTheDocument();
+  });
+
+  it("promotes a local shell using the canonical response session id across reload", async () => {
+    mockCreateSharedWorkspaceRun.mockResolvedValueOnce({
+      id: "run-canonical-session",
+      sessionId: "persisted-session-from-api",
+      status: "RUNNING",
+      title: "New run",
+    });
+    mockUseGetWorkspaceRunMessages.mockImplementation(
+      (params: { runId?: string }, options?: { enabled?: boolean }) => ({
+        data:
+          params.runId === "run-canonical-session" && options?.enabled !== false
+            ? { items: [], nextCursor: null }
+            : undefined,
+        isLoading: false,
+        error: null,
+        refetch: mockRefetchWorkspaceRunMessages,
+      }),
+    );
+
+    const { unmount } = render(<AgentWorkspacePage />);
+
+    await findSessionButton("Default Session");
+    fireEvent.click(screen.getByRole("button", { name: "Create new run" }));
+    await findSessionButton("New run");
+
+    fireEvent.change(
+      screen.getByRole("textbox", { name: "Continue run prompt" }),
+      { target: { value: "Start canonical session" } },
+    );
+    fireEvent.click(screen.getByRole("button", { name: /send/i }));
+
+    await waitFor(() => {
+      expect(getSessionButton("New run")).toHaveAttribute(
+        "data-run-id",
+        "run-canonical-session",
+      );
+    });
+    expect(getSessionButton("New run")).toHaveAttribute("aria-current", "true");
+    expect(window.localStorage.getItem(getSelectedSessionStorageKey())).toBe(
+      "persisted-session-from-api",
+    );
+    expect(window.localStorage.getItem(getSelectedRunStorageKey())).toBe(
+      "run-canonical-session",
+    );
+    expect(mockConversationHookSelectedSessionIds).toContain(
+      "persisted-session-from-api",
+    );
+
+    unmount();
+    jest.clearAllMocks();
+    mockConversationHookSelectedSessionIds.length = 0;
+    mockGetSharedWorkspaceSessions.mockResolvedValue(
+      buildSharedSessionsResponse([
+        buildSharedSession("persisted-session-from-api", "New run", {
+          runId: "run-canonical-session",
+        }),
+      ]),
+    );
+
+    render(<AgentWorkspacePage />);
+
+    await waitFor(() => {
+      expect(getSessionButton("New run")).toHaveAttribute(
+        "aria-current",
+        "true",
+      );
+    });
+    await waitFor(() => {
+      expect(mockUseGetWorkspaceRunMessages).toHaveBeenCalledWith(
+        { runId: "run-canonical-session", limit: 50, order_by: "timestamp" },
+        { enabled: true, retry: false },
+      );
+    });
+    expect(mockConversationHookSelectedSessionIds).toContain(
+      "persisted-session-from-api",
+    );
   });
 
   it("promotes a local New run first prompt and renders the persisted user message", async () => {

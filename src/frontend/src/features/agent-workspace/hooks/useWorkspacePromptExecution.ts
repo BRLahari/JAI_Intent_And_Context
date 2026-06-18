@@ -33,10 +33,12 @@ type WorkspacePromptExecutionOptions = {
   onStreamEvent: (event: WorkspaceRunMessageStreamEvent) => void;
   onMarkRunStreamingMessagesStopped: (runId: string) => void;
   onRefreshAbortedRunData: (runId: string) => Promise<void>;
-  onPromoteLocalSession: (
-    session: WorkspaceSidebarSessionItem,
-    run: WorkspaceCreateRunResponse,
-  ) => void;
+  onPromoteLocalSession: (promotion: {
+    previousSession: WorkspaceSidebarSessionItem;
+    previousSessionId: string;
+    canonicalSessionId: string;
+    run: WorkspaceCreateRunResponse;
+  }) => void;
   onResetLocalSessionPromotion: (session: WorkspaceSidebarSessionItem) => void;
   onSelectSessionRun: (sessionId: string, runId?: string) => void;
   onCancelRunSuccess: (
@@ -244,13 +246,17 @@ export const useWorkspacePromptExecution = ({
             title: selectedSession.title,
             signal: getSignal(),
           });
-          onPromoteLocalSession(selectedSession, response);
-          onSelectSessionRun(selectedSession.id, response.id);
+          const canonicalSessionId = response.sessionId || selectedSession.id;
+          onPromoteLocalSession({
+            previousSession: selectedSession,
+            previousSessionId: selectedSession.id,
+            canonicalSessionId,
+            run: response,
+          });
+          onSelectSessionRun(canonicalSessionId, response.id);
           appendOptimisticUserMessage(
-            selectedConversationVirtualFlowId ??
-              selectedConversationSessionId ??
-              selectedSession.id,
-            selectedConversationSessionId ?? selectedSession.id,
+            selectedConversationVirtualFlowId ?? canonicalSessionId,
+            canonicalSessionId,
             response.id,
             payload,
           );

@@ -1275,22 +1275,30 @@ export function AgentWorkspacePageContainer() {
   ]);
 
   const handlePromoteLocalSessionForPrompt = useCallback(
-    (
-      promotingSession: WorkspaceSidebarSessionItem,
-      response: {
+    ({
+      previousSessionId,
+      canonicalSessionId,
+      run: response,
+    }: {
+      previousSession: WorkspaceSidebarSessionItem;
+      previousSessionId: string;
+      canonicalSessionId: string;
+      run: {
         id: string;
+        sessionId?: string;
         status: AgentWorkspaceRun["status"];
         updatedAt?: string;
         createdAt?: string;
-      },
-    ) => {
+      };
+    }) => {
       // Local UI shells are intentionally ephemeral: they become persisted
       // workspace_run sessions only on the first execution/message promotion.
       syncWorkspaceSessions((currentSessions) =>
         currentSessions.map((session) =>
-          session.id === promotingSession.id
+          session.id === previousSessionId
             ? {
                 ...session,
+                id: canonicalSessionId,
                 runId: response.id,
                 status: response.status,
                 isLocalShell: false,
