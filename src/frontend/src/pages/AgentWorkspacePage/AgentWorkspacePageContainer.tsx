@@ -439,6 +439,62 @@ export function AgentWorkspacePageContainer() {
         const message = normalizeStreamConversationMessage(
           normalizedEvent.message,
         );
+        const previousSelectedSessionId = selectedSessionIdRef.current;
+        const selectedSessionSnapshot = selectedSessionRef.current;
+        const shouldMigrateSelectedSessionId =
+          !!message.sessionId &&
+          !!previousSelectedSessionId &&
+          message.sessionId !== previousSelectedSessionId &&
+          (isLocalShellWorkspaceSession(selectedSessionSnapshot) ||
+            (selectedSessionSnapshot?.runId === runId &&
+              selectedRunIdRef.current === runId));
+
+        if (shouldMigrateSelectedSessionId) {
+          const previousConversationQueryKey = getConversationQueryKey(
+            previousSelectedSessionId,
+          );
+          const canonicalConversationQueryKey = getConversationQueryKey(
+            message.sessionId,
+          );
+          const previousMessages = queryClient.getQueryData<
+            ConversationMessage[]
+          >(previousConversationQueryKey);
+
+          if (previousMessages) {
+            queryClient.setQueryData<ConversationMessage[]>(
+              canonicalConversationQueryKey,
+              (currentMessages) => {
+                const migratedMessages = previousMessages.map((item) => ({
+                  ...item,
+                  sessionId: message.sessionId,
+                }));
+                return migratedMessages.reduce(
+                  (messages, migratedMessage) =>
+                    upsertConversationMessage(messages, migratedMessage) ??
+                    messages,
+                  currentMessages ?? [],
+                );
+              },
+            );
+          }
+
+          queryClient.invalidateQueries({
+            queryKey: previousConversationQueryKey,
+          });
+          syncWorkspaceSessions((currentSessions) =>
+            currentSessions.map((session) =>
+              session.id === previousSelectedSessionId
+                ? {
+                    ...session,
+                    id: message.sessionId,
+                    runId: session.runId ?? runId,
+                    isLocalShell: false,
+                  }
+                : session,
+            ),
+          );
+          selectWorkspaceSessionAndRun(message.sessionId, runId);
+        }
 
         queryClient.setQueriesData<ConversationMessage[]>(
           { queryKey: getConversationQueryKey(message.sessionId) },
@@ -551,8 +607,12 @@ export function AgentWorkspacePageContainer() {
     [
       conversationMessagesQuery.identity,
       queryClient,
+      selectWorkspaceSessionAndRun,
+      selectedRunIdRef,
       selectedSessionIdRef,
+      selectedSessionRef,
       sourceFlowId,
+      syncWorkspaceSessions,
     ],
   );
 

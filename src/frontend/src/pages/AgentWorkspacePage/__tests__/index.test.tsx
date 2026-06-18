@@ -93,6 +93,19 @@ const isConversationQueryKey = (
   filters: { queryKey?: unknown[] } | undefined,
 ) => filters?.queryKey?.[0] === "useConversationMessages";
 
+const getMockConversationQueryData = (queryKey: unknown[]) => {
+  if (queryKey[0] !== "useConversationMessages") {
+    return undefined;
+  }
+
+  const sessionId = typeof queryKey[2] === "string" ? queryKey[2] : undefined;
+  return sessionId
+    ? mockConversationMessages.filter(
+        (message) => message.sessionId === sessionId,
+      )
+    : [...mockConversationMessages];
+};
+
 const applyMockConversationQueryUpdate = (
   filters: { queryKey?: unknown[] } | undefined,
   updater: unknown,
@@ -208,9 +221,11 @@ const mockUseGetSharedWorkspaceSessions: jest.Mock = jest.fn(() => ({
 const mockGetCookie = jest.fn();
 const mockSetCookie = jest.fn();
 const mockQueryClient = {
+  getQueryData: jest.fn(),
   invalidateQueries: jest.fn(),
   refetchQueries: jest.fn(),
   setQueriesData: jest.fn(),
+  setQueryData: jest.fn(),
 };
 
 const mockGetInputsAndOutputs = jest.fn();
@@ -1173,6 +1188,13 @@ const setupDefaultMocks = () => {
   mockConversationMessagesVersion = 0;
   mockConversationHookSelectedSessionIds.length = 0;
   mockConversationMessageListeners.clear();
+  mockQueryClient.getQueryData.mockImplementation((queryKey) =>
+    getMockConversationQueryData(queryKey),
+  );
+  mockQueryClient.setQueryData.mockImplementation(
+    (queryKey, updater) =>
+      applyMockConversationQueryUpdate({ queryKey }, updater).value,
+  );
   mockQueryClient.setQueriesData.mockImplementation((filters, updater) => {
     const conversationUpdate = applyMockConversationQueryUpdate(
       filters,
@@ -8240,6 +8262,91 @@ describe("AgentWorkspacePage", () => {
     });
     expect(mockConversationHookSelectedSessionIds).toContain(
       "persisted-session-from-api",
+    );
+  });
+
+  it("migrates a selected local shell to the canonical streamed message session id", async () => {
+    const localShellSessionId = "local-workspace-session-generated-client-id";
+    mockCreateSharedWorkspaceRun.mockResolvedValueOnce({
+      id: "run-stream-canonical-session",
+      sessionId: localShellSessionId,
+      status: "RUNNING",
+      title: "New run",
+    });
+    setMockConversationMessages([
+      buildWorkspaceRunMessage({
+        id: "optimistic-local-prompt",
+        sessionId: localShellSessionId,
+        text: "Optimistic local prompt",
+      }) as ConversationMessage,
+    ]);
+
+    render(<AgentWorkspacePage />);
+
+    await findSessionButton("Default Session");
+    fireEvent.click(screen.getByRole("button", { name: "Create new run" }));
+    await findSessionButton("New run");
+
+    fireEvent.change(
+      screen.getByRole("textbox", { name: "Continue run prompt" }),
+      { target: { value: "Start stream canonical session" } },
+    );
+    fireEvent.click(screen.getByRole("button", { name: /send/i }));
+
+    await waitFor(() => {
+      expect(getSessionButton("New run")).toHaveAttribute(
+        "data-run-id",
+        "run-stream-canonical-session",
+      );
+    });
+    const source = await getActiveMockEventSource();
+
+    await emitWorkspaceStreamEvent(source, "message.created", {
+      runId: "run-stream-canonical-session",
+      message: buildWorkspaceRunMessage({
+        id: "streamed-canonical-message",
+        sessionId: "canonical-stream-session",
+        text: "Canonical streamed answer",
+        actor: "assistant",
+        sender: "assistant",
+        senderName: "assistant",
+      }),
+    });
+
+    await waitFor(() => {
+      expect(window.localStorage.getItem(getSelectedSessionStorageKey())).toBe(
+        "canonical-stream-session",
+      );
+    });
+    expect(window.localStorage.getItem(getSelectedRunStorageKey())).toBe(
+      "run-stream-canonical-session",
+    );
+    expect(getSessionButton("New run")).toHaveAttribute(
+      "data-run-id",
+      "run-stream-canonical-session",
+    );
+    expect(getSessionButton("New run")).toHaveAttribute("aria-current", "true");
+    expect(mockConversationHookSelectedSessionIds).toContain(
+      "canonical-stream-session",
+    );
+    expect(mockQueryClient.invalidateQueries).toHaveBeenCalledWith({
+      queryKey: ["useConversationMessages", "flow-1", localShellSessionId],
+    });
+    expect(mockQueryClient.setQueryData).toHaveBeenCalledWith(
+      ["useConversationMessages", "flow-1", "canonical-stream-session"],
+      expect.any(Function),
+    );
+    expect(mockConversationMessages).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          id: "optimistic-local-prompt",
+          sessionId: "canonical-stream-session",
+        }),
+        expect.objectContaining({
+          id: "streamed-canonical-message",
+          sessionId: "canonical-stream-session",
+        }),
+      ]),
     );
   });
 
