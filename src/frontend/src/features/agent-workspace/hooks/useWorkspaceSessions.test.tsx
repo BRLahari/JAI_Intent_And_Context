@@ -234,6 +234,40 @@ describe("useWorkspaceSessions", () => {
     ]);
   });
 
+  it("generates unique default local session titles without using titles as ids", async () => {
+    queueRefetch(
+      jest.fn().mockResolvedValue({ data: { items: [], nextCursor: null } }),
+    );
+    const { hook } = renderSessionsHook();
+    await waitFor(() =>
+      expect(hook.result.current.selectedSessionId).toBe(
+        DEFAULT_VIRTUAL_SESSION_ID,
+      ),
+    );
+
+    act(() => {
+      hook.result.current.createLocalSession();
+      hook.result.current.createLocalSession();
+      hook.result.current.createLocalSession();
+    });
+
+    expect(
+      hook.result.current.workspaceSessions.map((session) => session.title),
+    ).toEqual(["Default Session", "New run 3", "New run 2", "New run"]);
+    expect(
+      hook.result.current.workspaceSessions
+        .map((session) => session.title)
+        .sort(),
+    ).toEqual(["Default Session", "New run", "New run 2", "New run 3"].sort());
+    expect(
+      hook.result.current.workspaceSessions
+        .filter((session) => session.isLocalShell && !session.isDefault)
+        .every((session) =>
+          session.id.startsWith("local-workspace-session-local-uuid"),
+        ),
+    ).toBe(true);
+  });
+
   it("optimistically renames and rolls back after rename failure", async () => {
     queueRefetch(
       jest.fn().mockResolvedValue({
