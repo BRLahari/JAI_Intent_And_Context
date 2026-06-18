@@ -284,6 +284,24 @@ const reconcileWorkspaceSessionsWithSharedSessions = (
   ]);
 };
 
+const getNextDefaultWorkspaceSessionTitle = (
+  sessions: WorkspaceSidebarSessionItem[],
+) => {
+  const defaultTitlePattern = /^New run(?: (\d+))?$/;
+  const highestDefaultRunNumber = sessions.reduce((highest, session) => {
+    const match = defaultTitlePattern.exec(session.title);
+    if (!match) {
+      return highest;
+    }
+
+    const runNumber = match[1] ? Number(match[1]) : 1;
+    return Number.isFinite(runNumber) ? Math.max(highest, runNumber) : highest;
+  }, 0);
+
+  const nextRunNumber = highestDefaultRunNumber + 1;
+  return nextRunNumber === 1 ? "New run" : `New run ${nextRunNumber}`;
+};
+
 type UseWorkspaceSessionsParams = {
   sourceFlowId?: string;
   agentName: string;
@@ -870,33 +888,41 @@ export function useWorkspaceSessions({
   );
 
   const createLocalSession = useCallback(
-    (title = "New Run") => {
-      const session: WorkspaceSidebarSessionItem = {
-        id: `local-workspace-session-${uuid()}`,
-        title,
+    (title?: string) => {
+      const sessionId = `local-workspace-session-${uuid()}`;
+      const fallbackTitle =
+        title ?? getNextDefaultWorkspaceSessionTitle(workspaceSessions);
+      let createdSession: WorkspaceSidebarSessionItem = {
+        id: sessionId,
+        title: fallbackTitle,
         agentName: workspaceAgentNameRef.current,
         status: "PENDING",
         timeLabel: "now",
         isLocalShell: true,
       };
+
       syncWorkspaceSessions((currentSessions) => {
+        createdSession = {
+          ...createdSession,
+          title: title ?? getNextDefaultWorkspaceSessionTitle(currentSessions),
+        };
         const defaultSessionIndex = currentSessions.findIndex(
           isDefaultWorkspaceSession,
         );
         if (defaultSessionIndex === -1) {
-          return [session, ...currentSessions];
+          return [createdSession, ...currentSessions];
         }
 
         return [
           ...currentSessions.slice(0, defaultSessionIndex + 1),
-          session,
+          createdSession,
           ...currentSessions.slice(defaultSessionIndex + 1),
         ];
       });
-      selectWorkspaceSessionAndRun(session.id, undefined);
-      return session;
+      selectWorkspaceSessionAndRun(createdSession.id, undefined);
+      return createdSession;
     },
-    [selectWorkspaceSessionAndRun, syncWorkspaceSessions],
+    [selectWorkspaceSessionAndRun, syncWorkspaceSessions, workspaceSessions],
   );
 
   const renameSession = useCallback(

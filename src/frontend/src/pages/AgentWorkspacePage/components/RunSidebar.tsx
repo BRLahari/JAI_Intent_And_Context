@@ -101,6 +101,9 @@ const isMacLikePlatform = () =>
   typeof navigator !== "undefined" &&
   /Mac|iPhone|iPad|iPod/i.test(navigator.platform);
 
+const getSessionRowDiscriminator = (item: WorkspaceSidebarSessionItem) =>
+  (item.runId ?? item.id).slice(-8).toUpperCase();
+
 export function RunSidebar({
   run,
   theme,
@@ -502,6 +505,7 @@ export function RunSidebar({
                   {group.sessions.map((item) => {
                     const selected = selectedSessionId === item.id;
                     const isRenaming = renamingSessionId === item.id;
+                    const shortId = getSessionRowDiscriminator(item);
                     // Default Session is a stable reset target, so it can be cleared but not renamed.
                     const canRename = !item.isDefault;
 
@@ -509,6 +513,7 @@ export function RunSidebar({
                       <li key={item.id}>
                         <div
                           className="flex w-full items-start gap-1 rounded-[8px] border px-2 py-2"
+                          data-session-id={item.id}
                           style={{
                             backgroundColor: selected
                               ? theme.activePanelBg
@@ -532,6 +537,7 @@ export function RunSidebar({
                               <span className="min-w-0 flex-1">
                                 <input
                                   aria-label={`Session title for ${item.title}`}
+                                  data-session-id={item.id}
                                   data-testid="workspace-session-rename-input"
                                   className="block h-6 w-full rounded border bg-transparent px-1 text-[13px] font-semibold outline-none"
                                   onChange={(event) =>
@@ -568,6 +574,7 @@ export function RunSidebar({
                               className="flex min-w-0 flex-1 items-start gap-2 text-left"
                               aria-current={selected ? "true" : undefined}
                               data-run-id={item.runId}
+                              data-session-id={item.id}
                               data-testid="workspace-session-item"
                               onClick={() => selectSession(item)}
                               type="button"
@@ -601,8 +608,9 @@ export function RunSidebar({
                             {isRenaming ? (
                               <>
                                 <button
-                                  aria-label={`Save session ${item.title}`}
+                                  aria-label={`Save session ${item.title} ${shortId}`}
                                   className="h-6 w-6 rounded text-[12px]"
+                                  data-session-id={item.id}
                                   onClick={() => void submitRenameSession(item)}
                                   style={{ color: theme.textSecondary }}
                                   type="button"
@@ -610,8 +618,9 @@ export function RunSidebar({
                                   ✓
                                 </button>
                                 <button
-                                  aria-label={`Cancel rename session ${item.title}`}
+                                  aria-label={`Cancel rename session ${item.title} ${shortId}`}
                                   className="h-6 w-6 rounded text-[12px]"
+                                  data-session-id={item.id}
                                   onClick={cancelRenameSession}
                                   style={{ color: theme.textSecondary }}
                                   type="button"
@@ -623,8 +632,9 @@ export function RunSidebar({
                               <>
                                 {canRename ? (
                                   <button
-                                    aria-label={`Rename session ${item.title}`}
+                                    aria-label={`Rename session ${item.title} ${shortId}`}
                                     className="h-6 w-6 rounded text-[12px]"
+                                    data-session-id={item.id}
                                     onClick={() => startRenameSession(item)}
                                     style={{ color: theme.textSecondary }}
                                     type="button"
@@ -633,8 +643,9 @@ export function RunSidebar({
                                   </button>
                                 ) : null}
                                 <button
-                                  aria-label={`Delete session ${item.title}`}
+                                  aria-label={`Delete session ${item.title} ${shortId}`}
                                   className="h-6 w-6 rounded text-[12px]"
+                                  data-session-id={item.id}
                                   onClick={() => deleteSession(item)}
                                   style={{ color: theme.textSecondary }}
                                   type="button"
