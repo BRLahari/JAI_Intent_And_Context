@@ -75,6 +75,15 @@ const sharedSession = (id: string, title = "Shared Session") => ({
   isDefault: false,
 });
 
+const sharedSessionWithRunId = (
+  id: string,
+  runId: string,
+  title = "Shared Session",
+) => ({
+  ...sharedSession(id, title),
+  runId,
+});
+
 describe("useWorkspaceSessions", () => {
   beforeEach(() => {
     jest.clearAllMocks();
@@ -358,6 +367,205 @@ describe("useWorkspaceSessions", () => {
       hook.result.current.workspaceSessions.find((s) => s.id === "session-1")
         ?.title,
     ).toBe("Changed session");
+  });
+
+  it("selects the persisted backend session when a promoted local shell receives a different id", async () => {
+    queueRefetch(
+      jest.fn().mockResolvedValue({ data: { items: [], nextCursor: null } }),
+    );
+    const { hook } = renderSessionsHook();
+    await waitFor(() =>
+      expect(hook.result.current.selectedSessionId).toBe(
+        DEFAULT_VIRTUAL_SESSION_ID,
+      ),
+    );
+
+    act(() => {
+      hook.result.current.createLocalSession("New run");
+    });
+    const localSessionId = hook.result.current.selectedSessionId;
+
+    act(() => {
+      hook.result.current.syncWorkspaceSessions((currentSessions) =>
+        currentSessions.map((session) =>
+          session.id === localSessionId
+            ? { ...session, runId: "run-promoted", isLocalShell: false }
+            : session,
+        ),
+      );
+      hook.result.current.selectWorkspaceSessionAndRun(
+        localSessionId,
+        "run-promoted",
+      );
+    });
+
+    act(() => {
+      hook.result.current.reconcilePersistedSharedSessions([
+        {
+          ...sharedSessionWithRunId(
+            "backend-session",
+            "run-promoted",
+            "Persisted run",
+          ),
+          isLocalShell: false,
+        },
+      ]);
+    });
+
+    expect(hook.result.current.selectedSessionId).toBe("backend-session");
+    expect(hook.result.current.selectedRunId).toBe("run-promoted");
+    expect(
+      hook.result.current.workspaceSessions.some(
+        (session) => session.id === localSessionId,
+      ),
+    ).toBe(false);
+  });
+
+  it("uses the persisted session when a refetch returns the promoted run", async () => {
+    const refetch = jest
+      .fn()
+      .mockResolvedValueOnce({ data: { items: [], nextCursor: null } })
+      .mockResolvedValueOnce({
+        data: {
+          items: [
+            sharedSessionWithRunId(
+              "persisted-session",
+              "run-refetched",
+              "Refetched run",
+            ),
+          ],
+          nextCursor: null,
+        },
+      });
+    mockUseGetSharedWorkspaceSessions.mockImplementation(() => ({
+      refetch,
+      isFetching: false,
+      error: null,
+    }));
+    const { hook } = renderSessionsHook();
+    await waitFor(() =>
+      expect(hook.result.current.sharedPersistenceMode).toBe("available"),
+    );
+
+    act(() => {
+      hook.result.current.createLocalSession("New run");
+    });
+    const localSessionId = hook.result.current.selectedSessionId;
+    act(() => {
+      hook.result.current.syncWorkspaceSessions((currentSessions) =>
+        currentSessions.map((session) =>
+          session.id === localSessionId
+            ? { ...session, runId: "run-refetched", isLocalShell: false }
+            : session,
+        ),
+      );
+      hook.result.current.selectWorkspaceSessionAndRun(
+        localSessionId,
+        "run-refetched",
+      );
+    });
+
+    await act(async () => {
+      hook.result.current.refreshSharedWorkspaceSessionsFromStream();
+    });
+
+    await waitFor(() =>
+      expect(hook.result.current.selectedSessionId).toBe("persisted-session"),
+    );
+    expect(
+      hook.result.current.workspaceSessions.some(
+        (session) => session.id === localSessionId,
+      ),
+    ).toBe(false);
+  });
+
+  it("removes an old empty local shell once the backend persists the matching session id", async () => {
+    queueRefetch(
+      jest.fn().mockResolvedValue({ data: { items: [], nextCursor: null } }),
+    );
+    const { hook } = renderSessionsHook();
+    await waitFor(() =>
+      expect(hook.result.current.selectedSessionId).toBe(
+        DEFAULT_VIRTUAL_SESSION_ID,
+      ),
+    );
+
+    act(() => {
+      hook.result.current.createLocalSession("New run");
+    });
+    const localSessionId = hook.result.current.selectedSessionId;
+    act(() => {
+      hook.result.current.pendingPromotionSessionIdsRef.current.add(
+        localSessionId!,
+      );
+      hook.result.current.reconcilePersistedSharedSessions([
+        {
+          ...sharedSessionWithRunId(localSessionId!, "run-local", "New run"),
+          isLocalShell: false,
+        },
+      ]);
+    });
+
+    expect(
+      hook.result.current.workspaceSessions.filter(
+        (session) => session.id === localSessionId,
+      ),
+    ).toHaveLength(1);
+    expect(
+      hook.result.current.workspaceSessions.find(
+        (session) => session.id === localSessionId,
+      )?.isLocalShell,
+    ).toBe(false);
+  });
+
+  it("does not leave a duplicate New run row after a promoted shell is persisted by run id", async () => {
+    queueRefetch(
+      jest.fn().mockResolvedValue({ data: { items: [], nextCursor: null } }),
+    );
+    const { hook } = renderSessionsHook();
+    await waitFor(() =>
+      expect(hook.result.current.selectedSessionId).toBe(
+        DEFAULT_VIRTUAL_SESSION_ID,
+      ),
+    );
+
+    act(() => {
+      hook.result.current.createLocalSession("New run");
+    });
+    const localSessionId = hook.result.current.selectedSessionId;
+    act(() => {
+      hook.result.current.pendingPromotionSessionIdsRef.current.add(
+        localSessionId!,
+      );
+      hook.result.current.syncWorkspaceSessions((currentSessions) =>
+        currentSessions.map((session) =>
+          session.id === localSessionId
+            ? { ...session, runId: "run-no-duplicate" }
+            : session,
+        ),
+      );
+      hook.result.current.reconcilePersistedSharedSessions([
+        {
+          ...sharedSessionWithRunId(
+            "persisted-no-duplicate",
+            "run-no-duplicate",
+            "New run",
+          ),
+          isLocalShell: false,
+        },
+      ]);
+    });
+
+    expect(
+      hook.result.current.workspaceSessions.filter(
+        (session) => session.title === "New run",
+      ),
+    ).toHaveLength(1);
+    expect(
+      hook.result.current.workspaceSessions.some(
+        (session) => session.id === localSessionId,
+      ),
+    ).toBe(false);
   });
 
   it("switches to local-only mode after an identity-gated session load", async () => {
