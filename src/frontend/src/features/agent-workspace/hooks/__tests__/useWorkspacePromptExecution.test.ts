@@ -149,6 +149,29 @@ describe("useWorkspacePromptExecution", () => {
     );
   });
 
+  it("calls the stream completion callback with the canonical session id and run id", async () => {
+    const options = makeOptions({
+      selectedSession: localSession,
+      selectedRunId: undefined,
+      selectedWorkspaceRun: undefined,
+      onPromptStreamComplete: jest.fn().mockResolvedValue(undefined),
+    });
+    const { result } = renderHook(() => useWorkspacePromptExecution(options));
+
+    await act(async () => {
+      await result.current.submitPrompt({
+        text: "run",
+        files: [],
+        agentName: "agent",
+      });
+    });
+
+    expect(options.onPromptStreamComplete).toHaveBeenCalledWith({
+      canonicalSessionId: "persisted-session",
+      runId: "created-run",
+    });
+  });
+
   it("creates then streams for a local shell", async () => {
     const options = makeOptions({
       selectedSession: localSession,
