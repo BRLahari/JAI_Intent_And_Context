@@ -253,6 +253,11 @@ const reconcileWorkspaceSessionsWithSharedSessions = (
   const persistedSessionIds = new Set(
     persistedSharedSessions.map((session) => session.id),
   );
+  const persistedRunIds = new Set(
+    persistedSharedSessions
+      .map((session) => session.runId)
+      .filter((runId): runId is string => Boolean(runId)),
+  );
   const sourceOfTruthSessions = buildInitialWorkspaceSessions(
     persistedSharedSessions,
     agentName,
@@ -269,6 +274,7 @@ const reconcileWorkspaceSessionsWithSharedSessions = (
         (includeDefaultSession &&
           session.id === selectedSessionIdToPreserve)) &&
       !persistedSessionIds.has(session.id) &&
+      (!session.runId || !persistedRunIds.has(session.runId)) &&
       !sourceOfTruthSessionIds.has(session.id),
   );
 
@@ -539,6 +545,27 @@ export function useWorkspaceSessions({
           const currentSelectedSession = currentSessions.find(
             (session) => session.id === selectedId,
           );
+
+          if (!selectedSessionStillExists) {
+            const promotedPersistedSession = reconciledSessions.find(
+              (session) =>
+                session.runId &&
+                (session.runId === selectedRunIdRef.current ||
+                  session.runId === currentSelectedSession?.runId),
+            );
+
+            if (promotedPersistedSession) {
+              selectWorkspaceSessionAndRun(
+                promotedPersistedSession.id,
+                promotedPersistedSession.runId,
+              );
+              return preserveWorkspaceSessionsReferenceIfEqual(
+                currentSessions,
+                reconciledSessions,
+              );
+            }
+          }
+
           const shouldResetSelectedSession =
             !selectedSessionStillExists &&
             !selectedId.startsWith("local-workspace-session-") &&
