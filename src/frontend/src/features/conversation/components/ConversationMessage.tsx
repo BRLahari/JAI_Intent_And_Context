@@ -58,6 +58,13 @@ const normalizeToolContentBlock = (
   };
 };
 
+const STRUCTURAL_BLOCK_TITLES = new Set(["agent steps"]);
+
+const isStructuralBlockTitle = (value: unknown) =>
+  typeof value === "string" &&
+  STRUCTURAL_BLOCK_TITLES.has(
+    value.trim().toLowerCase().replace(/[\s_-]+/g, " "),
+  );
 
 const RENDERABLE_LEGACY_BLOCK_TYPES = new Set([
   "markdown",
@@ -93,6 +100,12 @@ const getFallbackBlockText = (message: ConversationMessageType) =>
     }
 
     if (isRenderableLegacyTextBlock(block)) {
+      return [];
+    }
+
+    const isStructuralBlock = isStructuralBlockTitle(block.title);
+
+    if (isStructuralBlock) {
       return [];
     }
 
@@ -173,7 +186,7 @@ export function ConversationMessage({
 
   return (
     <article
-      className={cn("flex items-start gap-3", className)}
+      className={cn("group relative flex items-start gap-3", className)}
       data-testid="workspace-message"
     >
       <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-muted text-[11px] font-semibold text-muted-foreground">
@@ -186,6 +199,15 @@ export function ConversationMessage({
             message={message}
             runAgentName={runAgentName}
           />
+        </div>
+        <div
+          className={cn(
+            "absolute right-0 top-0 z-10",
+            "opacity-0 transition-opacity",
+            "group-hover:opacity-100 group-focus-within:opacity-100 focus-within:opacity-100",
+          )}
+          data-testid="conversation-message-actions"
+        >
           <ConversationMessageActions message={message} />
         </div>
         <div

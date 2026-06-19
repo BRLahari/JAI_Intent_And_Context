@@ -7,6 +7,16 @@ type ConversationMessageActionsProps = {
   message: ConversationMessage;
 };
 
+const STRUCTURAL_BLOCK_TITLES = new Set(["agent steps"]);
+
+const normalizeBlockTitle = (value: unknown) =>
+  typeof value === "string"
+    ? value.trim().toLowerCase().replace(/[\s_-]+/g, " ")
+    : "";
+
+const isStructuralBlockTitle = (value: unknown) =>
+  STRUCTURAL_BLOCK_TITLES.has(normalizeBlockTitle(value));
+
 const stringifyContentValue = (value: unknown): string | undefined => {
   if (typeof value === "string") {
     return value;
@@ -26,8 +36,13 @@ const stringifyContentValue = (value: unknown): string | undefined => {
 const summarizeContentBlocks = (message: ConversationMessage) =>
   message.contentBlocks.flatMap((block) => {
     const summaries: string[] = [];
+    const isStructuralBlock = isStructuralBlockTitle(block.title);
 
-    if (typeof block.title === "string" && block.title.trim()) {
+    if (
+      !isStructuralBlock &&
+      typeof block.title === "string" &&
+      block.title.trim()
+    ) {
       summaries.push(block.title);
     }
 
@@ -40,19 +55,29 @@ const summarizeContentBlocks = (message: ConversationMessage) =>
         const record = content as Record<string, unknown>;
         const type = typeof record.type === "string" ? record.type : undefined;
         const name = typeof record.name === "string" ? record.name : undefined;
+        const isToolUse = type === "tool_use";
+
+        if (isStructuralBlock && !isToolUse) {
+          continue;
+        }
+
         const label = [type, name].filter(Boolean).join(": ");
         if (label) {
           summaries.push(label);
         }
 
-        for (const key of [
-          "text",
-          "content",
-          "message",
-          "tool_input",
-          "output",
-          "error",
-        ]) {
+        const summaryKeys = isStructuralBlock
+          ? ["tool_input", "output"]
+          : [
+              "text",
+              "content",
+              "message",
+              "tool_input",
+              "output",
+              "error",
+            ];
+
+        for (const key of summaryKeys) {
           const summary = stringifyContentValue(record[key]);
           if (summary?.trim()) {
             summaries.push(`${key}: ${summary}`);

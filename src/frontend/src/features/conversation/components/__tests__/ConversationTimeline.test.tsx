@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ConversationMessage } from "../../contracts/conversationTypes";
 import { ConversationTimeline } from "../ConversationTimeline";
 
@@ -388,7 +388,7 @@ describe("ConversationTimeline", () => {
     ).toHaveTextContent("Waiting for response…");
   });
 
-  it("renders copy actions for user and assistant messages", async () => {
+  it("renders hover-only copy actions for user and assistant messages", async () => {
     const writeText = jest.fn().mockResolvedValue(undefined);
     Object.assign(navigator, { clipboard: { writeText } });
 
@@ -405,12 +405,119 @@ describe("ConversationTimeline", () => {
       />,
     );
 
+    const messages = screen.getAllByTestId("workspace-message");
+    expect(messages[0]).toHaveClass("group", "relative");
+
+    const actionWrappers = screen.getAllByTestId("conversation-message-actions");
+    expect(actionWrappers[0]).not.toHaveClass("invisible");
+    expect(actionWrappers[0]).toHaveClass(
+      "opacity-0",
+      "group-hover:opacity-100",
+      "group-focus-within:opacity-100",
+      "focus-within:opacity-100",
+    );
+
     const copyButtons = screen.getAllByTestId("conversation-message-copy");
     expect(copyButtons).toHaveLength(2);
+    expect(copyButtons[0]).not.toBeDisabled();
 
     fireEvent.click(copyButtons[0]);
 
     await waitFor(() => expect(writeText).toHaveBeenCalledWith("User copy"));
+  });
+
+  it("does not copy hidden structural Agent Steps text", async () => {
+    const writeText = jest.fn().mockResolvedValue(undefined);
+    Object.assign(navigator, { clipboard: { writeText } });
+
+    render(
+      <ConversationTimeline
+        messages={[
+          createMessage({
+            id: "assistant-message",
+            role: "assistant",
+            text: "Final answer",
+            contentBlocks: [
+              {
+                title: "Agent Steps",
+                contents: [{ type: "text", text: "File 'secret.md' contents:" }],
+              },
+            ],
+          }),
+        ]}
+      />,
+    );
+
+    fireEvent.click(screen.getByTestId("conversation-message-copy"));
+
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith("Final answer"));
+  });
+
+  it("copies visible tool summaries without hidden structural Agent Steps text", async () => {
+    const writeText = jest.fn().mockResolvedValue(undefined);
+    Object.assign(navigator, { clipboard: { writeText } });
+
+    render(
+      <ConversationTimeline
+        messages={[
+          createMessage({
+            id: "assistant-message",
+            role: "assistant",
+            text: "",
+            contentBlocks: [
+              {
+                title: "Agent Steps",
+                contents: [
+                  {
+                    type: "tool_use",
+                    name: "PERFORM_SEARCH",
+                    tool_input: {},
+                    duration: 123,
+                  },
+                  {
+                    type: "text",
+                    text: "Hidden internal file content",
+                  },
+                ],
+              },
+            ],
+          }),
+        ]}
+      />,
+    );
+
+    fireEvent.click(screen.getByTestId("conversation-message-copy"));
+
+    await waitFor(() => {
+      const copied = writeText.mock.calls.at(-1)?.[0] ?? "";
+      expect(copied).toContain("PERFORM_SEARCH");
+      expect(copied).not.toContain("Agent Steps");
+      expect(copied).not.toContain("Hidden internal file content");
+    });
+  });
+
+  it("copies legacy markdown content blocks", async () => {
+    const writeText = jest.fn().mockResolvedValue(undefined);
+    Object.assign(navigator, { clipboard: { writeText } });
+
+    render(
+      <ConversationTimeline
+        messages={[
+          createMessage({
+            id: "assistant-message",
+            role: "assistant",
+            text: "",
+            contentBlocks: [{ type: "markdown", text: "Legacy markdown text" }],
+          }),
+        ]}
+      />,
+    );
+
+    fireEvent.click(screen.getByTestId("conversation-message-copy"));
+
+    await waitFor(() =>
+      expect(writeText).toHaveBeenCalledWith("Legacy markdown text"),
+    );
   });
 
   it("renders legacy markdown content blocks as fallback text", () => {
@@ -432,24 +539,105 @@ describe("ConversationTimeline", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("renders agent-steps-like blocks without contents as fallback text", () => {
+  it("hides structural Agent Steps text and internal file content", () => {
     render(
       <ConversationTimeline
         messages={[
           createMessage({
-            text: "",
+            text: "Final answer",
             contentBlocks: [
-              { title: "Agent Steps", steps: [{ name: "search" }] },
+              {
+                title: "Agent Steps",
+                contents: [{ type: "text", text: "File 'uploaded.md' contents:" }],
+              },
             ],
           }),
         ]}
       />,
     );
 
-    expect(screen.getByText("Agent Steps")).toBeInTheDocument();
+    expect(screen.getByText("Final answer")).toBeInTheDocument();
+    expect(screen.queryByText("Agent Steps")).not.toBeInTheDocument();
     expect(
-      screen.queryByTestId("content-block-display"),
+      screen.queryByText("File 'uploaded.md' contents:"),
     ).not.toBeInTheDocument();
+    expect(screen.queryByText("Content block 1")).not.toBeInTheDocument();
+  });
+
+  it("renders Agent Steps tool_use blocks without title fallback", () => {
+    render(
+      <ConversationTimeline
+        messages={[
+          createMessage({
+            text: "",
+            contentBlocks: [
+              {
+                title: "Agent Steps",
+                contents: [
+                  {
+                    type: "tool_use",
+                    name: "PERFORM_SEARCH",
+                    tool_input: {},
+                    duration: 123,
+                  },
+                ],
+              },
+            ],
+          }),
+        ]}
+      />,
+    );
+
+    expect(screen.getByTestId("content-block-display")).toBeInTheDocument();
+    expect(screen.getByText("PERFORM_SEARCH")).toBeInTheDocument();
+    expect(screen.queryByText("Agent Steps")).not.toBeInTheDocument();
+  });
+
+  it("renders uploaded files on the user message instead of assistant Agent Steps", () => {
+    render(
+      <ConversationTimeline
+        messages={[
+          createMessage({
+            id: "user-message",
+            role: "user",
+            senderName: "test1",
+            text: "分析文件",
+            files: [
+              {
+                filePath: "workspace-run-6954.md",
+                name: "workspace-run-6954.md",
+                mimeType: "text/markdown",
+              },
+            ],
+          }),
+          createMessage({
+            id: "assistant-message",
+            role: "assistant",
+            text: "下面是分析结果",
+            contentBlocks: [
+              {
+                title: "Agent Steps",
+                contents: [
+                  {
+                    type: "text",
+                    text: "File 'workspace-run-6954.md' contents:",
+                  },
+                ],
+              },
+            ],
+          }),
+        ]}
+      />,
+    );
+
+    const messages = screen.getAllByTestId("workspace-message");
+
+    expect(within(messages[0]).getByText("workspace-run-6954.md")).toBeInTheDocument();
+    expect(within(messages[1]).queryByText("workspace-run-6954.md")).not.toBeInTheDocument();
+    expect(
+      screen.queryByText("File 'workspace-run-6954.md' contents:"),
+    ).not.toBeInTheDocument();
+    expect(screen.getByText("下面是分析结果")).toBeInTheDocument();
   });
 
   it("renders valid tool_use content blocks with ContentBlockDisplay", () => {

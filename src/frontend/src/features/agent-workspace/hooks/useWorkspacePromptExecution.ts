@@ -14,6 +14,7 @@ import type {
   WorkspaceSidebarSessionItem,
 } from "@/features/agent-workspace/contracts/workspaceUiTypes";
 import { isWorkspaceRunCancellable } from "@/features/agent-workspace/utils/workspaceRunStatus";
+import type { ConversationMessage } from "@/features/conversation/contracts/conversationTypes";
 import { clientConversationStore } from "@/features/conversation/storage/clientConversationStore";
 import { normalizeConversationFiles } from "@/features/conversation/utils/normalizeConversationFiles";
 
@@ -37,6 +38,12 @@ type WorkspacePromptExecutionOptions = {
     canonicalSessionId: string;
     runId: string;
   }) => MaybePromise<void>;
+  onOptimisticUserMessage?: (args: {
+    virtualFlowId: string;
+    sessionId: string;
+    runId?: string;
+    message: ConversationMessage;
+  }) => void;
   onPromoteLocalSession: (promotion: {
     previousSession: WorkspaceSidebarSessionItem;
     previousSessionId: string;
@@ -68,6 +75,7 @@ export const useWorkspacePromptExecution = ({
   onMarkRunStreamingMessagesStopped,
   onRefreshAbortedRunData,
   onPromptStreamComplete,
+  onOptimisticUserMessage,
   onPromoteLocalSession,
   onResetLocalSessionPromotion,
   onSelectSessionRun,
@@ -115,16 +123,21 @@ export const useWorkspacePromptExecution = ({
     payload: WorkspacePromptSubmitPayload,
     timestamp = new Date().toISOString(),
   ) => {
-    clientConversationStore.appendOrUpdateMessage(virtualFlowId, {
+    const message = {
       id: `client-user-${globalThis.crypto?.randomUUID?.() ?? Date.now()}`,
       sessionId,
       timestamp,
-      role: "user",
+      role: "user" as const,
+      senderName: "User",
       text: payload.text.trim(),
       files: getDisplayFiles(payload),
+      contentBlocks: [],
       ...(runId ? { runId } : {}),
       clientOnly: true,
-    });
+    } satisfies ConversationMessage & { clientOnly: true };
+
+    clientConversationStore.appendOrUpdateMessage(virtualFlowId, message);
+    onOptimisticUserMessage?.({ virtualFlowId, sessionId, runId, message });
   };
 
   const streamPromptForRun = useCallback(
@@ -220,15 +233,13 @@ export const useWorkspacePromptExecution = ({
           const sessionId = selectedConversationSessionId ?? selectedSession.id;
           const now = new Date().toISOString();
           const virtualFlowId = selectedConversationVirtualFlowId ?? sessionId;
-          clientConversationStore.appendOrUpdateMessage(virtualFlowId, {
-            id: `client-user-${globalThis.crypto?.randomUUID?.() ?? Date.now()}`,
+          appendOptimisticUserMessage(
+            virtualFlowId,
             sessionId,
-            timestamp: now,
-            role: "user",
-            text: trimmedPrompt,
-            files: getDisplayFiles(payload),
-            clientOnly: true,
-          });
+            undefined,
+            payload,
+            now,
+          );
           clientConversationStore.appendOrUpdateMessage(virtualFlowId, {
             id: `client-assistant-${globalThis.crypto?.randomUUID?.() ?? Date.now()}`,
             sessionId,
@@ -318,6 +329,7 @@ export const useWorkspacePromptExecution = ({
       handlePromptStreamAbort,
       isRequestCancellationError,
       onError,
+      onOptimisticUserMessage,
       onPromptStreamComplete,
       onPromoteLocalSession,
       onResetLocalSessionPromotion,
