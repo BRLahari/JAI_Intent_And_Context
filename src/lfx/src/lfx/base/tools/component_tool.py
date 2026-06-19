@@ -9,6 +9,7 @@ import pandas as pd
 from langchain_core.tools import BaseTool, ToolException
 from langchain_core.tools.structured import StructuredTool
 
+from lfx.base.flow_processing.utils import add_usage
 from lfx.base.tools.constants import TOOL_OUTPUT_NAME
 from lfx.log.logger import logger
 from lfx.schema.data import Data
@@ -27,6 +28,7 @@ if TYPE_CHECKING:
     from lfx.schema.dotdict import dotdict
 
 TOOL_TYPES_SET = {"Tool", "BaseTool", "StructuredTool"}
+TOKEN_USAGE_COLLECTOR_ATTR = "_token_usage_collector"  # noqa: S105
 
 
 def _get_input_type(input_: InputTypes):
@@ -87,6 +89,30 @@ def _patch_send_message_decorator(component, func):
     return async_wrapper if inspect.iscoroutinefunction(func) else sync_wrapper
 
 
+def _accumulate_tool_token_usage(component: Component, comp: Component) -> None:
+    child_usage = getattr(comp, "_token_usage", None)
+    if child_usage is None:
+        return
+    accumulate_tool_token_usage = getattr(component, "accumulate_tool_token_usage", None)
+    if callable(accumulate_tool_token_usage):
+        accumulate_tool_token_usage(child_usage)
+        return
+    current_usage = getattr(component, "_accumulated_tool_token_usage", None)
+    component._accumulated_tool_token_usage = add_usage(current_usage, child_usage)  # noqa: SLF001
+
+
+def _get_token_usage_collector(component: Component):
+    get_usage = getattr(component, "get_accumulated_token_usage", None)
+    return component if callable(get_usage) else None
+
+
+def _attach_token_usage_collector(tool: BaseTool, component: Component) -> BaseTool:
+    collector = _get_token_usage_collector(component)
+    if collector is not None:
+        object.__setattr__(tool, TOKEN_USAGE_COLLECTOR_ATTR, collector)
+    return tool
+
+
 def _build_output_function(
     component: Component,
     output_method: Callable,
@@ -117,6 +143,7 @@ def _build_output_function(
             comp.set_current_output(output_name)
             comp.set(**kwargs)
             result = local_method()
+            _accumulate_tool_token_usage(component, comp)
         except Exception as e:
             logger.error(
                 "Component %s failed during tool mode execution: %s",
@@ -173,6 +200,7 @@ def _build_output_async_function(
             comp.set_current_output(output_name)
             comp.set(**kwargs)
             result = await local_method()
+            _accumulate_tool_token_usage(component, comp)
         except Exception as e:
             logger.error(
                 "Component %s failed during tool mode execution: %s",
@@ -356,40 +384,35 @@ class ComponentToolkit:
             name = _derive_tool_name(self.component, f"{output.method}".strip("."), eligible_outputs)
             formatted_name = _format_tool_name(name)
             event_manager = self.component.get_event_manager()
+            tool_metadata = {
+                "display_name": formatted_name,
+                "display_description": build_description(self.component, output),
+            }
             if inspect.iscoroutinefunction(output_method):
-                tools.append(
-                    StructuredTool(
-                        name=formatted_name,
-                        description=build_description(self.component, output),
-                        coroutine=_build_output_async_function(
-                            self.component, output_method, event_manager, TOOL_OUTPUT_NAME
-                        ),
-                        args_schema=args_schema,
-                        handle_tool_error=True,
-                        callbacks=callbacks,
-                        tags=[formatted_name],
-                        metadata={
-                            "display_name": formatted_name,
-                            "display_description": build_description(self.component, output),
-                        },
-                    )
+                tool = StructuredTool(
+                    name=formatted_name,
+                    description=build_description(self.component, output),
+                    coroutine=_build_output_async_function(
+                        self.component, output_method, event_manager, TOOL_OUTPUT_NAME
+                    ),
+                    args_schema=args_schema,
+                    handle_tool_error=True,
+                    callbacks=callbacks,
+                    tags=[formatted_name],
+                    metadata=tool_metadata,
                 )
             else:
-                tools.append(
-                    StructuredTool(
-                        name=formatted_name,
-                        description=build_description(self.component, output),
-                        func=_build_output_function(self.component, output_method, event_manager, TOOL_OUTPUT_NAME),
-                        args_schema=args_schema,
-                        handle_tool_error=True,
-                        callbacks=callbacks,
-                        tags=[formatted_name],
-                        metadata={
-                            "display_name": formatted_name,
-                            "display_description": build_description(self.component, output),
-                        },
-                    )
+                tool = StructuredTool(
+                    name=formatted_name,
+                    description=build_description(self.component, output),
+                    func=_build_output_function(self.component, output_method, event_manager, TOOL_OUTPUT_NAME),
+                    args_schema=args_schema,
+                    handle_tool_error=True,
+                    callbacks=callbacks,
+                    tags=[formatted_name],
+                    metadata=tool_metadata,
                 )
+            tools.append(_attach_token_usage_collector(tool, self.component))
         if len(tools) == 1 and (tool_name or tool_description):
             tool = tools[0]
             tool.name = _format_tool_name(str(tool_name)) or tool.name

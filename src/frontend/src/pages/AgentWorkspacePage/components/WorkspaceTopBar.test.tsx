@@ -61,7 +61,8 @@ describe("WorkspaceTopBar", () => {
       "aria-current",
       "step",
     );
-    expect(within(front).getByText("Summary TopBar title")).toBeInTheDocument();
+    expect(within(front).queryByText("Summary TopBar title")).not.toBeInTheDocument();
+    expect(within(front).queryByText(summaryMergedRun.title)).not.toBeInTheDocument();
     [
       "step 6/9",
       "00:01:42",
@@ -83,6 +84,78 @@ describe("WorkspaceTopBar", () => {
     });
     expect(within(notificationsButton).getByText("7")).toBeInTheDocument();
   });
+
+  it("uses session token usage before run metrics", () => {
+    const run = {
+      ...TEST_AGENT_WORKSPACE_RUN,
+      display: {
+        ...TEST_AGENT_WORKSPACE_RUN.display,
+        metricsText: {
+          ...TEST_AGENT_WORKSPACE_RUN.display?.metricsText,
+          tokens: "tok 9,876",
+        },
+      },
+    };
+
+    render(
+      <WorkspaceTopBar
+        run={run}
+        theme={workspaceLightTheme}
+        sessionTokenUsage={{
+          inputTokens: 400,
+          outputTokens: 1100,
+          totalTokens: 1500,
+          messageCount: 2,
+          hasUsage: true,
+        }}
+      />,
+    );
+
+    const front = screen.getByLabelText("Top bar run context");
+    expect(within(front).getByText("tok 1.5K")).toBeInTheDocument();
+    expect(within(front).queryByText("tok 9,876")).not.toBeInTheDocument();
+  });
+
+  it("falls back to run display token metrics when session usage is absent", () => {
+    render(
+      <WorkspaceTopBar
+        run={TEST_AGENT_WORKSPACE_RUN}
+        theme={workspaceLightTheme}
+        sessionTokenUsage={{
+          inputTokens: 0,
+          outputTokens: 0,
+          totalTokens: 0,
+          messageCount: 0,
+          hasUsage: false,
+        }}
+      />,
+    );
+
+    expect(
+      within(screen.getByLabelText("Top bar run context")).getByText("tok 1.2k"),
+    ).toBeInTheDocument();
+  });
+
+  it("shows an em dash when no token usage or run token metrics are available", () => {
+    const run = {
+      ...TEST_AGENT_WORKSPACE_RUN,
+      metrics: { ...TEST_AGENT_WORKSPACE_RUN.metrics, tokenCount: 0 },
+      display: {
+        ...TEST_AGENT_WORKSPACE_RUN.display,
+        metricsText: {
+          ...TEST_AGENT_WORKSPACE_RUN.display?.metricsText,
+          tokens: undefined,
+        },
+      },
+    };
+
+    render(<WorkspaceTopBar run={run} theme={workspaceLightTheme} />);
+
+    expect(
+      within(screen.getByLabelText("Top bar run context")).getByText("—"),
+    ).toBeInTheDocument();
+  });
+
   it("uses one front scroll container and preserves icons/dividers", () => {
     render(
       <WorkspaceTopBar

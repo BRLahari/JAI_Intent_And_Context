@@ -1,3 +1,5 @@
+import type { ConversationTokenUsageSummary } from "@/features/conversation/utils/conversationTokenUsage";
+import { formatTokenCount } from "@/utils/format-token-count";
 import type { WorkspaceTheme } from "../theme";
 import type { AgentWorkspaceRun, RunStage, StepStatus } from "../types";
 import {
@@ -21,6 +23,7 @@ type WorkspaceTopBarProps = {
   isRunDisabled?: boolean;
   isStopDisabled?: boolean;
   isStopLoading?: boolean;
+  sessionTokenUsage?: ConversationTokenUsageSummary;
   isRunningPrompt?: boolean;
   approvalPendingCount?: number;
   notificationAttentionCount?: number;
@@ -62,6 +65,22 @@ function getStageStatus(stages: RunStage[], candidates: string[]): StepStatus {
     "PENDING"
   );
 }
+function resolveTokenMetricText(
+  run: AgentWorkspaceRun,
+  sessionTokenUsage?: ConversationTokenUsageSummary,
+): string {
+  if (sessionTokenUsage?.hasUsage && sessionTokenUsage.totalTokens > 0) {
+    return `tok ${formatTokenCount(sessionTokenUsage.totalTokens)}`;
+  }
+  if (run.display?.metricsText?.tokens) {
+    return run.display.metricsText.tokens;
+  }
+  if (run.metrics.tokenCount > 0) {
+    return `tok ${formatTokenCount(run.metrics.tokenCount)}`;
+  }
+  return "—";
+}
+
 function getStageTone(theme: WorkspaceTheme, status: StepStatus) {
   if (status === "DONE")
     return {
@@ -96,6 +115,7 @@ export function WorkspaceTopBar({
   isRunDisabled = false,
   isStopDisabled = false,
   isStopLoading = false,
+  sessionTokenUsage,
   isRunningPrompt = false,
   approvalPendingCount,
   notificationAttentionCount,
@@ -186,12 +206,6 @@ export function WorkspaceTopBar({
           <StatusDot color={theme.primaryStrong} />
           {run.display?.statusText ?? run.status}
         </TopBarPill>
-        <span
-          className="shrink-0 whitespace-nowrap text-[11px] font-medium"
-          style={{ color: theme.textPrimary }}
-        >
-          {run.display?.topBarTitle ?? run.title}
-        </span>
         {normalizedStages.map(({ label, status }) => (
           <TopBarPill
             key={label}
@@ -233,7 +247,7 @@ export function WorkspaceTopBar({
           theme={theme}
           className="h-5 shrink-0 whitespace-nowrap rounded px-1.5 text-[10px]"
         >
-          {run.display?.metricsText?.tokens ?? `tok ${run.metrics.tokenCount}`}
+          {resolveTokenMetricText(run, sessionTokenUsage)}
         </TopBarPill>
         <TopBarPill
           theme={theme}

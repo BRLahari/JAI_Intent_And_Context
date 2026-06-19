@@ -178,6 +178,7 @@ class Component(CustomComponent):
         self._components: list[Component] = []
         self._event_manager: EventManager | None = None
         self._token_usage: Usage | None = None
+        self._accumulated_tool_token_usage: Usage | None = None
         self._state_model = None
         self._telemetry_input_values: dict[str, Any] | None = None
 
@@ -221,6 +222,36 @@ class Component(CustomComponent):
         # Final setup
         self._set_output_types(list(self._outputs_map.values()))
         self.set_class_code()
+
+    def get_accumulated_token_usage(self) -> Usage | None:
+        return self._accumulated_tool_token_usage
+
+    def reset_accumulated_token_usage(self) -> None:
+        self._accumulated_tool_token_usage = None
+
+    def _usage_total_contribution(self, usage: Usage | None) -> int:
+        if usage is None:
+            return 0
+        if usage.total_tokens is not None:
+            return usage.total_tokens
+        return (usage.input_tokens or 0) + (usage.output_tokens or 0)
+
+    def accumulate_tool_token_usage(self, usage: Usage | None) -> None:
+        if usage is None:
+            return
+        if self._accumulated_tool_token_usage is None:
+            self._accumulated_tool_token_usage = usage
+            return
+        input_tokens = (self._accumulated_tool_token_usage.input_tokens or 0) + (usage.input_tokens or 0)
+        output_tokens = (self._accumulated_tool_token_usage.output_tokens or 0) + (usage.output_tokens or 0)
+        existing_total = self._usage_total_contribution(self._accumulated_tool_token_usage)
+        total_tokens = existing_total + self._usage_total_contribution(usage)
+        self._accumulated_tool_token_usage = Usage(
+            input_tokens=input_tokens,
+            output_tokens=output_tokens,
+            total_tokens=total_tokens,
+        )
+
 
     @classmethod
     def get_base_inputs(cls):
@@ -667,7 +698,7 @@ class Component(CustomComponent):
                 telemetry_values[input_.name] = serialize(input_.value)
 
         # Cache for later O(1) retrieval
-        self._telemetry_input_values = telemetry_values if telemetry_values else None
+        self._telemetry_input_values = telemetry_values or None
 
     def _should_track_input(self, input_obj: InputTypes) -> bool:
         """Check if input should be tracked in telemetry."""
@@ -682,7 +713,7 @@ class Component(CustomComponent):
     def get_telemetry_input_values(self) -> dict[str, Any] | None:
         """Get cached telemetry input values. O(1) lookup, no iteration."""
         # Return all values including descriptive strings and None
-        return self._telemetry_input_values if self._telemetry_input_values else None
+        return self._telemetry_input_values or None
 
     def validate(self, params: dict) -> None:
         """Validates the component parameters.

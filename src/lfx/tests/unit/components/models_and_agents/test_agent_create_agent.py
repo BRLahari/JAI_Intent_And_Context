@@ -449,8 +449,10 @@ async def test_should_attach_token_usage_handler_and_set_usage_on_result_propert
     Without this, billing/observability that reads `result.properties.usage` breaks.
     """
     from lfx.schema.message import Message as _Msg
+    from lfx.schema.properties import Usage
 
     fake_usage = {"input_tokens": 12, "output_tokens": 34, "total_tokens": 46}
+    expected_usage = Usage(input_tokens=12, output_tokens=34, total_tokens=46)
     handler_instance = MagicMock()
     handler_instance.get_usage.return_value = fake_usage
     captured_callbacks: list = []
@@ -480,8 +482,9 @@ async def test_should_attach_token_usage_handler_and_set_usage_on_result_propert
         result = await component.run_agent(fake_graph)
 
     assert handler_instance in captured_callbacks
-    assert result.properties.usage == fake_usage
-    assert getattr(component, "_token_usage", None) == fake_usage
+    assert result.properties.usage == expected_usage
+    assert getattr(component, "_token_usage", None) == expected_usage
+    assert not getattr(result.properties, "usage_includes_tool_usage", False)
 
 
 @pytest.mark.asyncio
@@ -492,7 +495,10 @@ async def test_should_update_stored_message_and_send_event_when_token_usage_and_
     is True). Skipping this branch means the stored Message in the DB never gets the usage
     field — observability sees an empty `usage` even when tokens were consumed.
     """
+    from lfx.schema.properties import Usage
+
     fake_usage = {"input_tokens": 5, "output_tokens": 7, "total_tokens": 12}
+    expected_usage = Usage(input_tokens=5, output_tokens=7, total_tokens=12)
     handler_instance = MagicMock()
     handler_instance.get_usage.return_value = fake_usage
 
@@ -529,6 +535,7 @@ async def test_should_update_stored_message_and_send_event_when_token_usage_and_
 
     update_stored.assert_awaited_once_with(initial_result)
     send_event.assert_awaited_once_with(stored_result)
+    assert initial_result.properties.usage == expected_usage
     assert result is stored_result
 
 
@@ -539,7 +546,10 @@ async def test_should_skip_db_round_trip_when_result_has_no_id() -> None:
     `_should_skip_message=True` happens when AgentComponent isn't wired to a Chat Output;
     calling `_update_stored_message` on an unstored message would create a phantom row.
     """
+    from lfx.schema.properties import Usage
+
     fake_usage = {"input_tokens": 1, "output_tokens": 2, "total_tokens": 3}
+    expected_usage = Usage(input_tokens=1, output_tokens=2, total_tokens=3)
     handler_instance = MagicMock()
     handler_instance.get_usage.return_value = fake_usage
 
@@ -574,8 +584,87 @@ async def test_should_skip_db_round_trip_when_result_has_no_id() -> None:
     update_stored.assert_not_awaited()
     send_event.assert_not_awaited()
     # Usage is still set on the in-memory result even when not persisted.
-    assert unstored_result.properties.usage == fake_usage
+    assert unstored_result.properties.usage == expected_usage
     assert result is unstored_result
+
+
+@pytest.mark.asyncio
+async def test_default_agent_run_agent_resets_tool_collectors_before_execution_and_merges_usage() -> None:
+    from lfx.schema.message import Message as _Msg
+    from lfx.schema.properties import Usage
+
+    call_order = []
+    collector_usage = {"value": Usage(input_tokens=99, output_tokens=99, total_tokens=198)}
+
+    def _reset_collector():
+        call_order.append("reset")
+        collector_usage["value"] = None
+
+    collector = SimpleNamespace(
+        reset_accumulated_token_usage=_reset_collector,
+        get_accumulated_token_usage=lambda: collector_usage["value"],
+    )
+    handler_instance = MagicMock()
+    handler_instance.get_usage.return_value = Usage(input_tokens=10, output_tokens=5, total_tokens=15)
+
+    async def _process_after_tool_call(*_args, **_kwargs):
+        call_order.append("process")
+        assert collector_usage["value"] is None
+        collector_usage["value"] = Usage(input_tokens=3, output_tokens=4, total_tokens=7)
+        return _Msg(text="done")
+
+    fake_graph = MagicMock(spec=CompiledStateGraph)
+    fake_graph.astream_events = lambda *_args, **_kwargs: _empty_event_stream()
+    tool = SimpleNamespace(metadata={})
+    object.__setattr__(tool, "_token_usage_collector", collector)
+    component = _build_component()
+    component.tools = [tool]
+
+    with (
+        patch.object(type(component), "_get_shared_callbacks", return_value=[]),
+        patch("lfx.components.models_and_agents.agent.TokenUsageCallbackHandler", return_value=handler_instance),
+        patch("lfx.components.models_and_agents.agent.process_agent_events", side_effect=_process_after_tool_call),
+    ):
+        result = await component.run_agent(fake_graph)
+
+    assert call_order == ["reset", "process"]
+    assert result.properties.usage == Usage(input_tokens=13, output_tokens=9, total_tokens=22)
+    assert result.properties.usage_includes_tool_usage is True
+
+
+@pytest.mark.asyncio
+async def test_default_agent_run_agent_includes_tool_only_usage() -> None:
+    from lfx.schema.message import Message as _Msg
+    from lfx.schema.properties import Usage
+
+    collector_usage = {"value": None}
+    collector = SimpleNamespace(
+        reset_accumulated_token_usage=lambda: collector_usage.update(value=None),
+        get_accumulated_token_usage=lambda: collector_usage["value"],
+    )
+    handler_instance = MagicMock()
+    handler_instance.get_usage.return_value = None
+
+    async def _process_after_tool_call(*_args, **_kwargs):
+        collector_usage["value"] = Usage(input_tokens=3, output_tokens=4, total_tokens=7)
+        return _Msg(text="done")
+
+    fake_graph = MagicMock(spec=CompiledStateGraph)
+    fake_graph.astream_events = lambda *_args, **_kwargs: _empty_event_stream()
+    tool = SimpleNamespace(metadata={})
+    object.__setattr__(tool, "_token_usage_collector", collector)
+    component = _build_component()
+    component.tools = [tool]
+
+    with (
+        patch.object(type(component), "_get_shared_callbacks", return_value=[]),
+        patch("lfx.components.models_and_agents.agent.TokenUsageCallbackHandler", return_value=handler_instance),
+        patch("lfx.components.models_and_agents.agent.process_agent_events", side_effect=_process_after_tool_call),
+    ):
+        result = await component.run_agent(fake_graph)
+
+    assert result.properties.usage == Usage(input_tokens=3, output_tokens=4, total_tokens=7)
+    assert result.properties.usage_includes_tool_usage is True
 
 
 @pytest.mark.asyncio

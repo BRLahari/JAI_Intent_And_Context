@@ -1,6 +1,6 @@
 from typing import Any
 
-from lfx.base.flow_processing.utils import build_data_from_result_data
+from lfx.base.flow_processing.utils import accumulate_token_usage_from_run_outputs, build_data_from_result_data
 from lfx.custom.custom_component.component import Component
 from lfx.graph.graph.base import Graph
 from lfx.graph.vertex.base import Vertex
@@ -103,6 +103,7 @@ class SubFlowComponent(Component):
             flow_name=flow_name,
             output_type="all",
         )
+        self._token_usage = accumulate_token_usage_from_run_outputs(run_outputs)
         data: list[Data] = []
         if not run_outputs:
             return data

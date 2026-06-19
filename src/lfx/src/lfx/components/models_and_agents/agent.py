@@ -34,6 +34,7 @@ from lfx.base.agents.events import ExceptionWithMessageError, process_agent_even
 from lfx.base.agents.token_callback import TokenUsageCallbackHandler
 from lfx.base.agents.utils import get_chat_output_sender_name
 from lfx.base.constants import STREAM_INFO_TEXT
+from lfx.base.flow_processing.utils import add_usage, normalize_usage
 from lfx.base.models.unified_models import (
     get_language_model_options,
     get_llm,
@@ -608,6 +609,7 @@ class AgentComponent(ToolCallingAgentComponent):
 
         agent_message = self._build_initial_agent_message()
         token_usage_handler = TokenUsageCallbackHandler()
+        self._reset_tools_accumulated_token_usage()
 
         # Stream tokens to the event manager when running inside the Langflow runtime.
         # This is what powers the live-typing view in the chat UI.
@@ -655,10 +657,14 @@ class AgentComponent(ToolCallingAgentComponent):
             logger.error(f"ExceptionWithMessageError: {e}")
             raise
 
-        usage_data = token_usage_handler.get_usage()
+        agent_llm_usage = normalize_usage(token_usage_handler.get_usage())
+        tool_usage = self._get_tools_accumulated_token_usage()
+        usage_data = add_usage(agent_llm_usage, tool_usage)
         if usage_data:
             self._token_usage = usage_data
             result.properties.usage = usage_data
+            if tool_usage:
+                result.properties.usage_includes_tool_usage = True
             # Only round-trip the DB when the message was stored (Chat Output wired).
             # `_should_skip_message=True` leaves `result.get_id()` empty; persisting
             # then would create a phantom row.

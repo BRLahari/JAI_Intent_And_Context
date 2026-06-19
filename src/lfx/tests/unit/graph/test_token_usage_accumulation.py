@@ -3,7 +3,8 @@
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
-from lfx.graph.schema import ResultData
+from lfx.base.flow_processing.utils import accumulate_token_usage_from_run_outputs, add_usage
+from lfx.graph.schema import ResultData, RunOutputs
 from lfx.graph.vertex.base import Vertex
 from lfx.schema.properties import Usage
 
@@ -237,3 +238,68 @@ class TestExtractTokenUsage:
         result = Vertex._extract_token_usage(vertex)
 
         assert result is None
+
+
+def test_add_usage_sums_input_output_and_total_tokens():
+    result = add_usage(
+        Usage(input_tokens=10, output_tokens=5, total_tokens=20),
+        Usage(input_tokens=3, output_tokens=7, total_tokens=15),
+    )
+
+    assert result is not None
+    assert result.input_tokens == 13
+    assert result.output_tokens == 12
+    assert result.total_tokens == 35
+
+
+def test_accumulate_token_usage_from_multiple_run_outputs():
+    result = accumulate_token_usage_from_run_outputs(
+        [
+            RunOutputs(
+                outputs=[
+                    ResultData(token_usage=Usage(input_tokens=10, output_tokens=5, total_tokens=15)),
+                    ResultData(token_usage=Usage(input_tokens=3, output_tokens=7, total_tokens=10)),
+                ]
+            ),
+            RunOutputs(outputs=[ResultData(token_usage=Usage(input_tokens=1, output_tokens=2, total_tokens=3))]),
+        ]
+    )
+
+    assert result is not None
+    assert result.input_tokens == 14
+    assert result.output_tokens == 14
+    assert result.total_tokens == 28
+
+
+def test_add_usage_preserves_right_total_only_when_left_none():
+    result = add_usage(None, Usage(input_tokens=None, output_tokens=None, total_tokens=42))
+
+    assert result == Usage(input_tokens=0, output_tokens=0, total_tokens=42)
+
+
+def test_add_usage_preserves_left_total_only_when_right_none():
+    result = add_usage(Usage(input_tokens=None, output_tokens=None, total_tokens=42), None)
+
+    assert result == Usage(input_tokens=0, output_tokens=0, total_tokens=42)
+
+
+def test_add_usage_preserves_one_sided_explicit_total_when_other_side_has_input_output():
+    result = add_usage(
+        Usage(input_tokens=None, output_tokens=None, total_tokens=42),
+        Usage(input_tokens=3, output_tokens=4, total_tokens=None),
+    )
+    reverse_result = add_usage(
+        Usage(input_tokens=1, output_tokens=2, total_tokens=None),
+        Usage(input_tokens=None, output_tokens=None, total_tokens=42),
+    )
+
+    assert result == Usage(input_tokens=3, output_tokens=4, total_tokens=49)
+    assert reverse_result == Usage(input_tokens=1, output_tokens=2, total_tokens=45)
+
+
+def test_accumulate_token_usage_from_run_outputs_preserves_total_only_usage():
+    result = accumulate_token_usage_from_run_outputs(
+        RunOutputs(outputs=[ResultData(token_usage=Usage(input_tokens=None, output_tokens=None, total_tokens=42))])
+    )
+
+    assert result == Usage(input_tokens=0, output_tokens=0, total_tokens=42)
