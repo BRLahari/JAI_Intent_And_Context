@@ -35,8 +35,10 @@ export const AccountMenu = ({
   const navigate = useCustomNavigate();
   const { mutate: mutationLogout } = useLogout();
   const hideLogoutButton = useUtilityStore((state) => state.hideLogoutButton);
-  const { data: canAccessGroupPage } = useCanAccessGroupPage();
-  const canShowGroupPage = Boolean(canAccessGroupPage);
+  const canAccessGroupPageQuery = useCanAccessGroupPage() as {
+    data?: unknown;
+  };
+  const canShowGroupPage = Boolean(canAccessGroupPageQuery.data);
 
   const { isAdmin, autoLogin, username } = useAuthStore((state) => ({
     isAdmin: state.isAdmin,
@@ -62,10 +64,13 @@ export const AccountMenu = ({
   return (
     <HeaderMenu>
       <HeaderMenuToggle
-        className={triggerClassName}
+        className={cn(triggerClassName, showUsername && "w-auto justify-start")}
         contentClassName={
-          showUsername ? "h-auto w-auto min-w-10 gap-1 px-1" : undefined
+          showUsername
+            ? "h-auto w-auto min-w-0 justify-start gap-1 px-1"
+            : undefined
         }
+        fullWidth={!showUsername}
       >
         <div className="flex min-w-0 items-center gap-2">
           <div

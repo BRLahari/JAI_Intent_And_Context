@@ -299,6 +299,17 @@ const reconcileWorkspaceSessionsWithSharedSessions = (
   ]);
 };
 
+export const normalizeClearedDefaultWorkspaceSession = (
+  session: WorkspaceSidebarSessionItem,
+): WorkspaceSidebarSessionItem => ({
+  ...session,
+  runId: undefined,
+  status: "PENDING",
+  timeLabel: "now",
+  hasMessages: false,
+  isLocalShell: true,
+});
+
 const getNextDefaultWorkspaceSessionTitle = (
   sessions: WorkspaceSidebarSessionItem[],
 ) => {
@@ -1008,6 +1019,7 @@ export function useWorkspaceSessions({
       if (!sessionToDelete) return;
 
       const rollbackSessions = workspaceSessions;
+      const rollbackPersistedWorkspaceSessions = persistedWorkspaceSessions;
       const rollbackSelectedSessionId = selectedSessionId;
       const rollbackSelectedRunId = selectedRunId;
       const isDefaultSession = isDefaultWorkspaceSession(sessionToDelete);
@@ -1028,12 +1040,14 @@ export function useWorkspaceSessions({
         syncWorkspaceSessions((currentSessions) =>
           currentSessions.map((session) =>
             isDefaultWorkspaceSession(session)
-              ? {
-                  ...session,
-                  runId: undefined,
-                  status: "PENDING",
-                  timeLabel: "now",
-                }
+              ? normalizeClearedDefaultWorkspaceSession(session)
+              : session,
+          ),
+        );
+        setPersistedWorkspaceSessions((currentSessions) =>
+          currentSessions.map((session) =>
+            isDefaultWorkspaceSession(session)
+              ? normalizeClearedDefaultWorkspaceSession(session)
               : session,
           ),
         );
@@ -1063,6 +1077,7 @@ export function useWorkspaceSessions({
         });
       } catch (error) {
         setWorkspaceSessions(rollbackSessions);
+        setPersistedWorkspaceSessions(rollbackPersistedWorkspaceSessions);
         selectWorkspaceSessionAndRun(
           rollbackSelectedSessionId,
           rollbackSelectedRunId,
@@ -1076,6 +1091,7 @@ export function useWorkspaceSessions({
     [
       deleteSharedWorkspaceSession,
       selectedRunId,
+      persistedWorkspaceSessions,
       selectedSessionId,
       selectWorkspaceSessionAndRun,
       setErrorData,
