@@ -1,4 +1,5 @@
 import type { UseQueryResult } from "@tanstack/react-query";
+import type { ConversationFile } from "@/features/conversation/contracts/conversationTypes";
 import type { useQueryFunctionType } from "@/types/api";
 import { api } from "../../api";
 import { getURL } from "../../helpers/constants";
@@ -13,11 +14,12 @@ export interface WorkspaceRunMessageRead {
   sender: string;
   senderName: string;
   text: string;
-  files: string[];
+  files: Array<string | ConversationFile | Record<string, unknown>>;
   error: boolean;
   edit: boolean;
   category: string;
   contentBlocks: Array<Record<string, unknown>>;
+  properties?: Record<string, unknown> | null;
   sessionMetadata?: Record<string, unknown> | null;
   streaming?: boolean;
   streamStopped?: boolean;

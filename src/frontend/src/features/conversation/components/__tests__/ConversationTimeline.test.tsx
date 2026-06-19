@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { ConversationMessage } from "../../contracts/conversationTypes";
 import { ConversationTimeline } from "../ConversationTimeline";
 
@@ -320,7 +320,7 @@ describe("ConversationTimeline", () => {
     expect(screen.queryByText("Machine")).not.toBeInTheDocument();
   });
 
-  it("renders metadata duration and usage when available", () => {
+  it("does not render message-level metadata duration and usage", () => {
     render(
       <ConversationTimeline
         messages={[
@@ -334,10 +334,8 @@ describe("ConversationTimeline", () => {
       />,
     );
 
-    expect(screen.getByTestId("chat-message-token-usage")).toHaveTextContent(
-      "37",
-    );
-    expect(screen.getAllByText("2.5s").length).toBeGreaterThan(0);
+    expect(screen.queryByTestId("chat-message-token-usage")).not.toBeInTheDocument();
+    expect(screen.queryByText("2.5s")).not.toBeInTheDocument();
   });
 
   it("filters tool debug and trace payloads from the main timeline", () => {
@@ -380,6 +378,27 @@ describe("ConversationTimeline", () => {
     expect(
       screen.getByTestId("workspace-message-streaming-waiting"),
     ).toHaveTextContent("Waiting for response…");
+  });
+
+  it("renders copy actions for user and assistant messages", async () => {
+    const writeText = jest.fn().mockResolvedValue(undefined);
+    Object.assign(navigator, { clipboard: { writeText } });
+
+    render(
+      <ConversationTimeline
+        messages={[
+          createMessage({ id: "user-message", role: "user", text: "User copy" }),
+          createMessage({ id: "assistant-message", text: "Assistant copy" }),
+        ]}
+      />,
+    );
+
+    const copyButtons = screen.getAllByTestId("conversation-message-copy");
+    expect(copyButtons).toHaveLength(2);
+
+    fireEvent.click(copyButtons[0]);
+
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith("User copy"));
   });
 
   it("renders compatible content blocks with ContentBlockDisplay", () => {

@@ -23,6 +23,7 @@ type WorkspaceConversationThreadProps = {
   messagesError?: Error | null;
   onRetryMessages?: () => void;
   planningFallback?: React.ReactNode;
+  agentName?: string | null;
 };
 
 const buildDefaultPlanningFallback = (run: AgentWorkspaceRun) => {
@@ -54,6 +55,7 @@ export function WorkspaceConversationThread({
   messagesError = null,
   onRetryMessages,
   planningFallback,
+  agentName,
 }: WorkspaceConversationThreadProps) {
   return (
     <ConversationTimeline
@@ -64,7 +66,7 @@ export function WorkspaceConversationThread({
       error={messagesError}
       onRetry={onRetryMessages}
       currentUserName="User"
-      runAgentName={run.agentName}
+      runAgentName={run.agentName || agentName}
       emptyTitle="No messages yet"
       emptyDescription="Send a prompt to start this workspace conversation."
       fallback={planningFallback ?? buildDefaultPlanningFallback(run)}

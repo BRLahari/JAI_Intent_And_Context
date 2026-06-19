@@ -1,3 +1,7 @@
+import type { ContentBlock } from "@/types/chat";
+
+export type ConversationContentBlock = ContentBlock | Record<string, unknown>;
+
 export type ConversationRole =
   | "user"
   | "assistant"
@@ -22,7 +26,7 @@ export type ConversationMessage = {
   senderName: string;
   text: string;
   files: ConversationFile[];
-  contentBlocks: Record<string, unknown>[];
+  contentBlocks: ConversationContentBlock[];
   timestamp?: string;
   error?: boolean;
   edit?: boolean;

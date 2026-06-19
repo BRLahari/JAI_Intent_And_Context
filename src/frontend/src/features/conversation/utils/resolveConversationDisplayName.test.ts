@@ -40,7 +40,7 @@ describe("resolveConversationDisplayName", () => {
     ).toBe("Research Agent");
   });
 
-  it("replaces generic assistant names with the run agent name", () => {
+  it("replaces generic and placeholder assistant names with run agent name or AI", () => {
     expect(isGenericAssistantName("assistant")).toBe(true);
     expect(
       resolveConversationDisplayName({
@@ -48,6 +48,12 @@ describe("resolveConversationDisplayName", () => {
         runAgentName: "Workspace Agent",
       }),
     ).toBe("Workspace Agent");
+    expect(
+      resolveConversationDisplayName({
+        message: message({ role: "assistant", senderName: "-" }),
+        runAgentName: "-",
+      }),
+    ).toBe("AI");
   });
 
   it("falls back tool and unknown display names", () => {

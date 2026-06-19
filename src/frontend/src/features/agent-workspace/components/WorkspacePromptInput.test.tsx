@@ -65,6 +65,28 @@ const renderPromptInput = ({
   );
 
 describe("WorkspacePromptInput", () => {
+
+  it("uses Entry hint and Send ↑ label", () => {
+    renderPromptInput();
+
+    expect(screen.getByText("Entry")).toBeInTheDocument();
+    expect(screen.getByTestId("workspace-prompt-send")).toHaveTextContent("Send ↑");
+  });
+
+  it("submits on Enter but not Shift+Enter or composing Enter", async () => {
+    const onSubmitPrompt = jest.fn(() => true);
+    renderPromptInput({ onSubmitPrompt });
+
+    const textarea = screen.getByTestId("workspace-prompt-input");
+
+    fireEvent.keyDown(textarea, { key: "Enter", shiftKey: true });
+    fireEvent.keyDown(textarea, { key: "Enter", nativeEvent: { isComposing: true } });
+    expect(onSubmitPrompt).not.toHaveBeenCalled();
+
+    fireEvent.keyDown(textarea, { key: "Enter" });
+
+    await waitFor(() => expect(onSubmitPrompt).toHaveBeenCalled());
+  });
   it("shows the original uploaded filename before send", () => {
     renderPromptInput({
       pendingFiles: [

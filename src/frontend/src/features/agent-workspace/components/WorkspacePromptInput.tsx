@@ -372,6 +372,15 @@ export function WorkspacePromptInput({
     const submittableFiles = pendingFiles.filter(
       (file) => file.status === "uploaded" || file.status === "pending",
     );
+    const fileRefs = normalizeConversationFiles(
+      submittableFiles.map((file) => ({
+        attachmentId: file.attachmentId,
+        filePath: file.filePath ?? (file.attachmentId ? undefined : file.id),
+        name: file.name,
+        mimeType: file.mimeType,
+        sizeBytes: file.sizeBytes,
+      })),
+    );
     const payload: WorkspacePromptSubmitPayload = {
       text: prompt,
       files: submittableFiles
@@ -380,14 +389,7 @@ export function WorkspacePromptInput({
           (file) => file.filePath ?? (file.attachmentId ? undefined : file.id),
         )
         .filter((filePath): filePath is string => Boolean(filePath)),
-      fileRefs: normalizeConversationFiles(
-        submittableFiles.map((file) => ({
-          filePath: file.filePath ?? (file.attachmentId ? undefined : file.id),
-          name: file.name,
-          mimeType: file.mimeType,
-          sizeBytes: file.sizeBytes,
-        })),
-      ),
+      ...(fileRefs.length > 0 ? { fileRefs } : {}),
       // Follow-up workspace messages preserve the selected composer context in
       // the backend message payload.
       ...(evidenceScopeId ? { evidenceScopeId } : {}),
@@ -416,8 +418,11 @@ export function WorkspacePromptInput({
       return;
     }
 
-    const isShortcutPressed = event.metaKey || event.ctrlKey;
-    if (!isShortcutPressed) {
+    if (event.nativeEvent.isComposing) {
+      return;
+    }
+
+    if (event.shiftKey) {
       return;
     }
 
@@ -942,7 +947,7 @@ export function WorkspacePromptInput({
               ))}
             </div>
             <div className="flex shrink-0 items-center gap-2 sm:gap-3">
-              <span>⌘↵ to send</span>
+              <span>Entry</span>
               {shouldShowStopPrompt ? (
                 <button
                   className="rounded px-3 py-1.5 text-[12px] disabled:cursor-not-allowed disabled:opacity-60"
@@ -968,7 +973,7 @@ export function WorkspacePromptInput({
                 style={{ backgroundColor: theme.primary, color: theme.surface }}
                 type="submit"
               >
-                ↗ Send
+                Send ↑
               </button>
             </div>
           </div>

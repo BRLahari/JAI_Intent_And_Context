@@ -1,9 +1,12 @@
+import { ContentBlockDisplay } from "@/components/core/chatComponents/ContentBlockDisplay";
 import { SanitizedMarkdown } from "@/components/core/sanitizedMarkdown";
+import type { ContentBlock } from "@/types/chat";
 import { cn } from "@/utils/utils";
 import type { ConversationMessage as ConversationMessageType } from "../contracts/conversationTypes";
 import { getConversationMessageBody } from "../utils/normalizeConversationMessage";
 import { resolveConversationDisplayName } from "../utils/resolveConversationDisplayName";
 import { ConversationFileList } from "./ConversationFileList";
+import { ConversationMessageActions } from "./ConversationMessageActions";
 import { ConversationMessageHeader } from "./ConversationMessageHeader";
 
 export type ConversationMessageProps = {
@@ -11,6 +14,51 @@ export type ConversationMessageProps = {
   currentUserName?: string | null;
   runAgentName?: string | null;
   className?: string;
+};
+
+const hasToolContent = (message: ConversationMessageType) =>
+  message.contentBlocks.some((block) =>
+    Array.isArray(block.contents)
+      ? block.contents.some(
+          (content) =>
+            content &&
+            typeof content === "object" &&
+            !Array.isArray(content) &&
+            "type" in content &&
+            (content as Record<string, unknown>).type === "tool_use",
+        )
+      : false,
+  );
+
+const getFallbackBlockText = (message: ConversationMessageType) => {
+  if (hasToolContent(message)) {
+    return [];
+  }
+
+  return message.contentBlocks.flatMap((block, blockIndex) => {
+    const rows: string[] = [];
+    if (typeof block.title === "string" && block.title.trim()) {
+      rows.push(block.title);
+    }
+
+    if (Array.isArray(block.contents)) {
+      for (const content of block.contents) {
+        if (!content || typeof content !== "object" || Array.isArray(content)) {
+          continue;
+        }
+
+        const record = content as Record<string, unknown>;
+        for (const key of ["text", "content", "message", "error"]) {
+          const value = record[key];
+          if (typeof value === "string" && value.trim()) {
+            rows.push(value);
+          }
+        }
+      }
+    }
+
+    return rows.length ? rows : [`Content block ${blockIndex + 1}`];
+  });
 };
 
 const getAvatarInitials = (
@@ -36,27 +84,6 @@ const getAvatarInitials = (
   return initials || "?";
 };
 
-const getContentBlockLabels = (block: Record<string, unknown>) => {
-  const labels: string[] = [];
-
-  if (typeof block.title === "string") {
-    labels.push(block.title);
-  }
-
-  if (Array.isArray(block.contents)) {
-    for (const content of block.contents) {
-      if (content && typeof content === "object" && !Array.isArray(content)) {
-        const name = (content as Record<string, unknown>).name;
-        if (typeof name === "string") {
-          labels.push(name);
-        }
-      }
-    }
-  }
-
-  return labels;
-};
-
 export function ConversationMessage({
   message,
   currentUserName,
@@ -69,9 +96,7 @@ export function ConversationMessage({
     currentUserName,
     runAgentName,
   });
-  const compatibleContentBlockTitles = message.contentBlocks.flatMap(
-    getContentBlockLabels,
-  );
+  const fallbackBlockText = getFallbackBlockText(message);
   const showStreamingWaitingState =
     message.streaming === true &&
     message.role === "assistant" &&
@@ -86,11 +111,14 @@ export function ConversationMessage({
         {getAvatarInitials(message, displayName)}
       </div>
       <div className="min-w-0 flex-1">
-        <ConversationMessageHeader
-          currentUserName={currentUserName}
-          message={message}
-          runAgentName={runAgentName}
-        />
+        <div className="flex items-start justify-between gap-3">
+          <ConversationMessageHeader
+            currentUserName={currentUserName}
+            message={message}
+            runAgentName={runAgentName}
+          />
+          <ConversationMessageActions message={message} />
+        </div>
         <div
           className={cn(
             "mt-2 rounded-lg",
@@ -102,13 +130,23 @@ export function ConversationMessage({
             className="prose prose-sm max-w-none break-words leading-6 text-foreground dark:prose-invert prose-p:my-2 prose-ul:my-2 prose-ol:my-2 prose-li:my-1 prose-table:my-3 prose-table:text-sm prose-th:border prose-th:border-border prose-th:px-2 prose-th:py-1 prose-td:border prose-td:border-border prose-td:px-2 prose-td:py-1 prose-pre:my-3 prose-pre:overflow-x-auto prose-code:break-words [&_table]:block [&_table]:overflow-x-auto"
             data-testid="workspace-message-body"
           >
-            {compatibleContentBlockTitles.map((title) => (
-              <p
-                className="break-words text-sm"
-                key={`${message.id}-block-${title}`}
-              >
-                {title}
-              </p>
+            {message.role === "assistant" && message.contentBlocks.length > 0 ? (
+              <ContentBlockDisplay
+                chatId={message.id}
+                contentBlocks={message.contentBlocks as ContentBlock[]}
+                hideHeader={true}
+                isLoading={message.streaming}
+                state={message.streaming ? "partial" : undefined}
+              />
+            ) : null}
+            {fallbackBlockText.map((text, index) => (
+              <SanitizedMarkdown
+                chatMessage={text}
+                className="break-words"
+                emptyMessage=""
+                isEmpty={false}
+                key={`${message.id}-fallback-block-${index}`}
+              />
             ))}
             {body.length ? (
               body.map((text, index) => (
@@ -139,6 +177,15 @@ export function ConversationMessage({
           files={message.files}
           messageId={message.id}
         />
+        {message.role !== "assistant" && message.contentBlocks.length > 0 ? (
+          <ContentBlockDisplay
+            chatId={message.id}
+            contentBlocks={message.contentBlocks as ContentBlock[]}
+            hideHeader={true}
+            isLoading={message.streaming}
+            state={message.streaming ? "partial" : undefined}
+          />
+        ) : null}
       </div>
     </article>
   );

@@ -183,7 +183,7 @@ describe("workspaceConversationStreamReducer", () => {
           contentBlocks: [{ type: "agent_steps", title: "Agent Steps" }],
         }),
       ),
-    ).toBe(false);
+    ).toBe(true);
   });
 
   it("does not render arbitrary JSON payloads as assistant text", () => {
@@ -200,9 +200,8 @@ describe("workspaceConversationStreamReducer", () => {
       buildEvent("message.created", { message: jsonMessage }),
     );
 
-    expect(reduction.known).toBe(false);
-    expect(reduction.ignored).toBe(true);
-    expect(reduction.messages).toBeUndefined();
+    expect(reduction.known).toBe(true);
+    expect(reduction.messages?.items).toContainEqual(agentStepsMessage);
   });
 
   it("skips message.created Agent Steps payloads instead of rendering JSON bubbles", () => {
@@ -522,7 +521,7 @@ describe("workspaceConversationStreamReducer", () => {
     );
   });
 
-  it("removes a streaming partial when message.completed resolves to Agent Steps JSON", () => {
+  it("keeps ignoring raw Agent Steps JSON text on completion", () => {
     const partialReduction = reduceWorkspaceConversationStreamEvent(
       buildMessageList(),
       buildEvent("message.delta", {
@@ -546,7 +545,7 @@ describe("workspaceConversationStreamReducer", () => {
     expect(completedReduction.messages).toBeUndefined();
   });
 
-  it("ignores message.completed Agent Steps payloads when no matching partial exists", () => {
+  it("renders message.completed typed Agent Steps content blocks", () => {
     const currentMessages = buildMessageList([
       buildMessage({ id: "existing-message", text: "Existing" }),
     ]);
@@ -561,9 +560,8 @@ describe("workspaceConversationStreamReducer", () => {
       buildEvent("message.completed", { message: agentStepsMessage }),
     );
 
-    expect(reduction.known).toBe(false);
-    expect(reduction.ignored).toBe(true);
-    expect(reduction.messages).toBeUndefined();
+    expect(reduction.known).toBe(true);
+    expect(reduction.messages?.items).toContainEqual(agentStepsMessage);
   });
 
   it("does not append duplicate user prompts by same normalized role, session, and text", () => {

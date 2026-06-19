@@ -1,4 +1,5 @@
 import type {
+  ConversationContentBlock,
   ConversationMessage,
   ConversationRole,
 } from "../contracts/conversationTypes";
@@ -215,10 +216,27 @@ export function getConversationMessageBody(
 export function isRenderableConversationMessage(
   message: Pick<
     ConversationMessage,
-    "category" | "contentBlocks" | "role" | "senderName" | "streaming" | "text"
+    | "category"
+    | "contentBlocks"
+    | "error"
+    | "files"
+    | "role"
+    | "senderName"
+    | "streaming"
+    | "text"
   >,
 ) {
-  if (message.streaming === true && !message.text.trim()) {
+  const hasContentBlocks = (message.contentBlocks?.length ?? 0) > 0;
+
+  if (hasContentBlocks) {
+    return true;
+  }
+
+  if (message.streaming === true || message.error === true) {
+    return true;
+  }
+
+  if ((message.files?.length ?? 0) > 0) {
     return true;
   }
 
@@ -269,13 +287,15 @@ export function formatConversationTimestamp(timestamp?: string | null) {
   )}:${pad(parsedTimestamp.getSeconds())}`;
 }
 
-function normalizeContentBlocks(contentBlocks: unknown) {
+export function normalizeContentBlocks(
+  contentBlocks: unknown,
+): ConversationContentBlock[] {
   if (!Array.isArray(contentBlocks)) {
     return [];
   }
 
   return contentBlocks.filter(
-    (block): block is Record<string, unknown> =>
+    (block): block is ConversationContentBlock =>
       Boolean(block) && typeof block === "object" && !Array.isArray(block),
   );
 }
