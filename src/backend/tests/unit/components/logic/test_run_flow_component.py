@@ -345,6 +345,151 @@ class TestRunFlowComponentUpdateBuildConfig:
             assert len(result["flow_name_selected"]["options_metadata"]) == 2
 
     @pytest.mark.asyncio
+    async def test_update_build_config_refresh_uses_frontend_node_flow_id_from_build_config(self):
+        """Regression test for refresh context provided only through build_config."""
+        component = RunFlowComponent()
+        component._user_id = str(uuid4())
+
+        current_flow_id = str(uuid4())
+        folder_id = str(uuid4())
+        target_flow_id = str(uuid4())
+        simple_flow_id = str(uuid4())
+        updated_at = "2024-01-01T00:00:00Z"
+
+        build_config = dotdict(
+            {
+                "_frontend_node_flow_id": {"value": current_flow_id},
+                "_frontend_node_folder_id": {"value": folder_id},
+                "is_refresh": True,
+                "flow_name_selected": {"options": [], "options_metadata": []},
+                "flow_id_selected": {},
+                "session_id": {},
+                "cache_flow": {},
+            }
+        )
+
+        mock_flows = [
+            Data(data={"name": "Sequential Tasks Agents", "id": target_flow_id, "updated_at": updated_at}),
+            Data(data={"name": "Simple Agent", "id": simple_flow_id, "updated_at": updated_at}),
+        ]
+
+        with patch(
+            "lfx.custom.custom_component.custom_component.list_flows_by_flow_folder",
+            new_callable=AsyncMock,
+        ) as mock_list:
+            mock_list.return_value = mock_flows
+
+            result = await component.update_build_config(
+                build_config=build_config,
+                field_value=None,
+                field_name="flow_name_selected",
+            )
+
+        mock_list.assert_awaited_once_with(
+            user_id=str(component.user_id),
+            flow_id=current_flow_id,
+        )
+        assert result["flow_name_selected"]["options"] == ["Sequential Tasks Agents", "Simple Agent"]
+        assert result["flow_name_selected"]["options_metadata"] == [
+            {"id": target_flow_id, "updated_at": updated_at},
+            {"id": simple_flow_id, "updated_at": updated_at},
+        ]
+
+    @pytest.mark.asyncio
+    async def test_update_build_config_refresh_falls_back_to_frontend_node_folder_id_when_flow_id_missing(self):
+        """Refresh should use folder id when build config has no flow id context."""
+        component = RunFlowComponent()
+        component._user_id = str(uuid4())
+
+        folder_id = str(uuid4())
+        target_flow_id = str(uuid4())
+        simple_flow_id = str(uuid4())
+        updated_at = "2024-01-01T00:00:00Z"
+
+        build_config = dotdict(
+            {
+                "_frontend_node_folder_id": {"value": folder_id},
+                "is_refresh": True,
+                "flow_name_selected": {"options": [], "options_metadata": []},
+                "flow_id_selected": {},
+                "session_id": {},
+                "cache_flow": {},
+            }
+        )
+
+        mock_flows = [
+            Data(data={"name": "Sequential Tasks Agents", "id": target_flow_id, "updated_at": updated_at}),
+            Data(data={"name": "Simple Agent", "id": simple_flow_id, "updated_at": updated_at}),
+        ]
+
+        with patch(
+            "lfx.custom.custom_component.custom_component.list_flows_by_folder_id",
+            new_callable=AsyncMock,
+        ) as mock_list:
+            mock_list.return_value = mock_flows
+
+            result = await component.update_build_config(
+                build_config=build_config,
+                field_value=None,
+                field_name="flow_name_selected",
+            )
+
+        mock_list.assert_awaited_once_with(
+            user_id=str(component.user_id),
+            folder_id=folder_id,
+        )
+        assert result["flow_name_selected"]["options"] == ["Sequential Tasks Agents", "Simple Agent"]
+        assert result["flow_name_selected"]["options_metadata"] == [
+            {"id": target_flow_id, "updated_at": updated_at},
+            {"id": simple_flow_id, "updated_at": updated_at},
+        ]
+
+    @pytest.mark.asyncio
+    async def test_update_build_config_refresh_prefers_frontend_node_flow_id_over_folder_id(self):
+        """Refresh should keep same-folder-by-current-flow behavior when both contexts exist."""
+        component = RunFlowComponent()
+        component._user_id = str(uuid4())
+
+        current_flow_id = str(uuid4())
+        folder_id = str(uuid4())
+
+        build_config = dotdict(
+            {
+                "_frontend_node_flow_id": {"value": current_flow_id},
+                "_frontend_node_folder_id": {"value": folder_id},
+                "is_refresh": True,
+                "flow_name_selected": {"options": [], "options_metadata": []},
+                "flow_id_selected": {},
+                "session_id": {},
+                "cache_flow": {},
+            }
+        )
+
+        with (
+            patch(
+                "lfx.custom.custom_component.custom_component.list_flows_by_flow_folder",
+                new_callable=AsyncMock,
+            ) as mock_flow_list,
+            patch(
+                "lfx.custom.custom_component.custom_component.list_flows_by_folder_id",
+                new_callable=AsyncMock,
+            ) as mock_folder_list,
+        ):
+            mock_flow_list.return_value = []
+
+            await component.update_build_config(
+                build_config=build_config,
+                field_value=None,
+                field_name="flow_name_selected",
+            )
+
+        mock_flow_list.assert_awaited_once_with(
+            user_id=str(component.user_id),
+            flow_id=current_flow_id,
+        )
+        mock_folder_list.assert_not_awaited()
+
+    @pytest.mark.asyncio
     async def test_update_build_config_updates_graph_on_flow_selection(self):
         """Test that update_build_config updates graph when flow is selected."""
         component = RunFlowComponent()
