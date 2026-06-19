@@ -12,6 +12,7 @@ import type {
   WorkspacePromptFileChip,
 } from "@/features/agent-workspace/components/WorkspacePromptInput";
 import type { WorkspacePromptSubmitPayload } from "@/features/agent-workspace/contracts/workspaceUiTypes";
+import { normalizeConversationFiles } from "@/features/conversation/utils/normalizeConversationFiles";
 import { isUuidEvidenceScopeId } from "@/utils/evidenceScope";
 
 type UseWorkspacePromptComposerDefaults = {
@@ -109,11 +110,24 @@ export const useWorkspacePromptComposer = ({
       const evidenceScopeId = isUuidEvidenceScopeId(selectedEvidenceScopeId)
         ? selectedEvidenceScopeId
         : undefined;
+      const fileRefs = normalizeConversationFiles(
+        pendingFiles.map((file) => ({
+          attachmentId: file.attachmentId,
+          filePath: file.filePath ?? (file.attachmentId ? undefined : file.id),
+          name: file.name,
+          mimeType: file.mimeType,
+          sizeBytes: file.sizeBytes,
+        })),
+      );
+
       try {
         const didSubmit = await onSubmitPrompt(
           {
             text: prompt,
-            files: pendingFiles.map((file) => file.filePath ?? file.id),
+            files: pendingFiles
+              .map((file) => file.filePath ?? file.id)
+              .filter((filePath): filePath is string => Boolean(filePath)),
+            ...(fileRefs.length > 0 ? { fileRefs } : {}),
             ...(evidenceScopeId ? { evidenceScopeId } : {}),
             agentName: selectedAgentName,
           },

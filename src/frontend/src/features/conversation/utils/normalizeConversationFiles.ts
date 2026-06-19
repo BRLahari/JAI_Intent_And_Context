@@ -69,7 +69,7 @@ export function normalizeConversationFile(
     "mime_type",
     "contentType",
     "content_type",
-  ]);
+  ]) ?? readString(record, ["type"]);
   const sizeBytes = readNumber(record, ["sizeBytes", "size_bytes", "size"]);
 
   return {

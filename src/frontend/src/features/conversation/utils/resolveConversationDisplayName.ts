@@ -1,12 +1,19 @@
 import type { ConversationMessage } from "../contracts/conversationTypes";
 
+const PLACEHOLDER_NAMES = new Set(["-", "—", "–", "unknown", "null", "undefined"]);
 const GENERIC_ASSISTANT_NAMES = new Set(["machine", "ai", "assistant", "bot"]);
 const GENERIC_USER_NAMES = new Set(["human", "user", "workspace user", "you"]);
 
 const trimName = (name?: string | null) => {
   const trimmedName = name?.trim();
 
-  return trimmedName ? trimmedName : undefined;
+  if (!trimmedName) {
+    return undefined;
+  }
+
+  return PLACEHOLDER_NAMES.has(trimmedName.toLowerCase())
+    ? undefined
+    : trimmedName;
 };
 
 export function isGenericAssistantName(name?: string | null) {
@@ -45,7 +52,7 @@ export function resolveConversationDisplayName({
       return senderName;
     }
 
-    return trimName(runAgentName) ?? senderName ?? "Assistant";
+    return trimName(runAgentName) ?? "AI";
   }
 
   if (message.role === "tool") {

@@ -1,38 +1,12 @@
-import MessageMetadata from "@/components/common/messageMetadataComponent";
 import type { ConversationMessage } from "../contracts/conversationTypes";
 import { formatConversationTimestamp } from "../utils/normalizeConversationMessage";
 import { resolveConversationDisplayName } from "../utils/resolveConversationDisplayName";
-
-type Usage = {
-  total_tokens?: number | null;
-  input_tokens?: number | null;
-  output_tokens?: number | null;
-};
 
 export type ConversationMessageHeaderProps = {
   message: ConversationMessage;
   currentUserName?: string | null;
   runAgentName?: string | null;
 };
-
-function readNumber(value: unknown) {
-  return typeof value === "number" && Number.isFinite(value)
-    ? value
-    : undefined;
-}
-
-function readUsage(value: unknown): Usage | undefined {
-  if (!value || typeof value !== "object" || Array.isArray(value)) {
-    return undefined;
-  }
-
-  const usage = value as Usage;
-  return usage.total_tokens != null ||
-    usage.input_tokens != null ||
-    usage.output_tokens != null
-    ? usage
-    : undefined;
-}
 
 export function ConversationMessageHeader({
   message,
@@ -44,10 +18,6 @@ export function ConversationMessageHeader({
     currentUserName,
     runAgentName,
   });
-  const duration =
-    readNumber(message.properties?.build_duration) ??
-    readNumber(message.properties?.duration);
-  const usage = readUsage(message.properties?.usage);
   const displayTimestamp = formatConversationTimestamp(message.timestamp);
 
   return (
@@ -88,12 +58,6 @@ export function ConversationMessageHeader({
           })()}
         </>
       ) : null}
-      <MessageMetadata
-        duration={duration}
-        usage={usage}
-        timestamp={message.timestamp}
-        subtle
-      />
     </div>
   );
 }

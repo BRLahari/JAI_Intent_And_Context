@@ -282,6 +282,7 @@ export function RunMainPanel({
           isLoadingMessages={isLoadingMessages}
           messagesError={messagesError}
           onRetryMessages={onRetryMessages}
+          agentName={agentName}
           planningFallback={
             run.plan.length > 0 || run.toolChoices.length > 0 ? (
               <article className="flex items-start gap-3">

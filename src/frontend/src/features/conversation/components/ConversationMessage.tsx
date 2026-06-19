@@ -1,9 +1,12 @@
+import { ContentBlockDisplay } from "@/components/core/chatComponents/ContentBlockDisplay";
 import { SanitizedMarkdown } from "@/components/core/sanitizedMarkdown";
+import type { ContentBlock } from "@/types/chat";
 import { cn } from "@/utils/utils";
 import type { ConversationMessage as ConversationMessageType } from "../contracts/conversationTypes";
 import { getConversationMessageBody } from "../utils/normalizeConversationMessage";
 import { resolveConversationDisplayName } from "../utils/resolveConversationDisplayName";
 import { ConversationFileList } from "./ConversationFileList";
+import { ConversationMessageActions } from "./ConversationMessageActions";
 import { ConversationMessageHeader } from "./ConversationMessageHeader";
 
 export type ConversationMessageProps = {
@@ -12,6 +15,119 @@ export type ConversationMessageProps = {
   runAgentName?: string | null;
   className?: string;
 };
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  Boolean(value) && typeof value === "object" && !Array.isArray(value);
+
+const readTextValue = (record: Record<string, unknown>, key: string) => {
+  const value = record[key];
+
+  if (typeof value === "string" && value.trim()) {
+    return value;
+  }
+
+  return undefined;
+};
+
+const normalizeToolContentBlock = (
+  block: ConversationMessageType["contentBlocks"][number],
+): ContentBlock | undefined => {
+  if (!isRecord(block) || !Array.isArray(block.contents)) {
+    return undefined;
+  }
+
+  const contents = block.contents
+    .filter(isRecord)
+    .filter((content) => content.type === "tool_use")
+    .map((content) => ({
+      ...content,
+      tool_input: isRecord(content.tool_input) ? content.tool_input : {},
+    }));
+
+  if (contents.length === 0) {
+    return undefined;
+  }
+
+  return {
+    title: readTextValue(block, "title") ?? "Agent Steps",
+    component: readTextValue(block, "component") ?? "agent",
+    allow_markdown:
+      typeof block.allow_markdown === "boolean" ? block.allow_markdown : true,
+    contents: contents as ContentBlock["contents"],
+    ...(Array.isArray(block.media_url) ? { media_url: block.media_url } : {}),
+  };
+};
+
+
+const RENDERABLE_LEGACY_BLOCK_TYPES = new Set([
+  "markdown",
+  "plain text",
+  "plaintext",
+  "text",
+]);
+
+const normalizeBlockType = (value: unknown) =>
+  typeof value === "string"
+    ? value.trim().toLowerCase().replace(/[\s_-]+/g, " ")
+    : undefined;
+
+const isRenderableLegacyTextBlock = (block: Record<string, unknown>) => {
+  const blockType = normalizeBlockType(block.type);
+
+  return blockType ? RENDERABLE_LEGACY_BLOCK_TYPES.has(blockType) : false;
+};
+
+const getToolContentBlocks = (message: ConversationMessageType) =>
+  message.contentBlocks
+    .map(normalizeToolContentBlock)
+    .filter((block): block is ContentBlock => block !== undefined);
+
+const getFallbackBlockText = (message: ConversationMessageType) =>
+  message.contentBlocks.flatMap((block, blockIndex) => {
+    if (!isRecord(block)) {
+      return [];
+    }
+
+    if (normalizeToolContentBlock(block)) {
+      return [];
+    }
+
+    if (isRenderableLegacyTextBlock(block)) {
+      return [];
+    }
+
+    const rows = [readTextValue(block, "title")].filter(
+      (value): value is string => value !== undefined,
+    );
+
+    rows.push(
+      ...[
+        readTextValue(block, "text"),
+        readTextValue(block, "content"),
+        readTextValue(block, "message"),
+        readTextValue(block, "error"),
+      ].filter((value): value is string => value !== undefined),
+    );
+
+    if (Array.isArray(block.contents)) {
+      for (const content of block.contents) {
+        if (!isRecord(content) || content.type === "tool_use") {
+          continue;
+        }
+
+        rows.push(
+          ...[
+            readTextValue(content, "text"),
+            readTextValue(content, "content"),
+            readTextValue(content, "message"),
+            readTextValue(content, "error"),
+          ].filter((value): value is string => value !== undefined),
+        );
+      }
+    }
+
+    return rows.length ? rows : [`Content block ${blockIndex + 1}`];
+  });
 
 const getAvatarInitials = (
   message: ConversationMessageType,
@@ -36,27 +152,6 @@ const getAvatarInitials = (
   return initials || "?";
 };
 
-const getContentBlockLabels = (block: Record<string, unknown>) => {
-  const labels: string[] = [];
-
-  if (typeof block.title === "string") {
-    labels.push(block.title);
-  }
-
-  if (Array.isArray(block.contents)) {
-    for (const content of block.contents) {
-      if (content && typeof content === "object" && !Array.isArray(content)) {
-        const name = (content as Record<string, unknown>).name;
-        if (typeof name === "string") {
-          labels.push(name);
-        }
-      }
-    }
-  }
-
-  return labels;
-};
-
 export function ConversationMessage({
   message,
   currentUserName,
@@ -69,9 +164,8 @@ export function ConversationMessage({
     currentUserName,
     runAgentName,
   });
-  const compatibleContentBlockTitles = message.contentBlocks.flatMap(
-    getContentBlockLabels,
-  );
+  const toolContentBlocks = getToolContentBlocks(message);
+  const fallbackBlockText = getFallbackBlockText(message);
   const showStreamingWaitingState =
     message.streaming === true &&
     message.role === "assistant" &&
@@ -86,11 +180,14 @@ export function ConversationMessage({
         {getAvatarInitials(message, displayName)}
       </div>
       <div className="min-w-0 flex-1">
-        <ConversationMessageHeader
-          currentUserName={currentUserName}
-          message={message}
-          runAgentName={runAgentName}
-        />
+        <div className="flex items-start justify-between gap-3">
+          <ConversationMessageHeader
+            currentUserName={currentUserName}
+            message={message}
+            runAgentName={runAgentName}
+          />
+          <ConversationMessageActions message={message} />
+        </div>
         <div
           className={cn(
             "mt-2 rounded-lg",
@@ -102,13 +199,23 @@ export function ConversationMessage({
             className="prose prose-sm max-w-none break-words leading-6 text-foreground dark:prose-invert prose-p:my-2 prose-ul:my-2 prose-ol:my-2 prose-li:my-1 prose-table:my-3 prose-table:text-sm prose-th:border prose-th:border-border prose-th:px-2 prose-th:py-1 prose-td:border prose-td:border-border prose-td:px-2 prose-td:py-1 prose-pre:my-3 prose-pre:overflow-x-auto prose-code:break-words [&_table]:block [&_table]:overflow-x-auto"
             data-testid="workspace-message-body"
           >
-            {compatibleContentBlockTitles.map((title) => (
-              <p
-                className="break-words text-sm"
-                key={`${message.id}-block-${title}`}
-              >
-                {title}
-              </p>
+            {message.role === "assistant" && toolContentBlocks.length > 0 ? (
+              <ContentBlockDisplay
+                chatId={message.id}
+                contentBlocks={toolContentBlocks}
+                hideHeader={true}
+                isLoading={message.streaming}
+                state={message.streaming ? "partial" : undefined}
+              />
+            ) : null}
+            {fallbackBlockText.map((text, index) => (
+              <SanitizedMarkdown
+                chatMessage={text}
+                className="break-words"
+                emptyMessage=""
+                isEmpty={false}
+                key={`${message.id}-fallback-block-${index}`}
+              />
             ))}
             {body.length ? (
               body.map((text, index) => (
@@ -139,6 +246,15 @@ export function ConversationMessage({
           files={message.files}
           messageId={message.id}
         />
+        {message.role !== "assistant" && toolContentBlocks.length > 0 ? (
+          <ContentBlockDisplay
+            chatId={message.id}
+            contentBlocks={toolContentBlocks}
+            hideHeader={true}
+            isLoading={message.streaming}
+            state={message.streaming ? "partial" : undefined}
+          />
+        ) : null}
       </div>
     </article>
   );
