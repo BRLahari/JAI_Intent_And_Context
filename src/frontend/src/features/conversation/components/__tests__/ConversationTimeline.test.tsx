@@ -426,6 +426,7 @@ describe("ConversationTimeline", () => {
     );
 
     expect(screen.getByText("Legacy markdown text")).toBeInTheDocument();
+    expect(screen.queryByText("Content block 1")).not.toBeInTheDocument();
     expect(
       screen.queryByTestId("content-block-display"),
     ).not.toBeInTheDocument();
@@ -507,5 +508,6 @@ describe("ConversationTimeline", () => {
     expect(screen.getByTestId("content-block-display")).toBeInTheDocument();
     expect(screen.getByText("PERFORM_SEARCH")).toBeInTheDocument();
     expect(screen.getByText("Legacy markdown text")).toBeInTheDocument();
+    expect(screen.queryByText("Content block 1")).not.toBeInTheDocument();
   });
 });

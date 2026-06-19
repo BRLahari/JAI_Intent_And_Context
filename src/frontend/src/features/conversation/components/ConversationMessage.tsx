@@ -92,20 +92,22 @@ const getFallbackBlockText = (message: ConversationMessageType) =>
       return [];
     }
 
+    if (isRenderableLegacyTextBlock(block)) {
+      return [];
+    }
+
     const rows = [readTextValue(block, "title")].filter(
       (value): value is string => value !== undefined,
     );
 
-    if (!isRenderableLegacyTextBlock(block)) {
-      rows.push(
-        ...[
-          readTextValue(block, "text"),
-          readTextValue(block, "content"),
-          readTextValue(block, "message"),
-          readTextValue(block, "error"),
-        ].filter((value): value is string => value !== undefined),
-      );
-    }
+    rows.push(
+      ...[
+        readTextValue(block, "text"),
+        readTextValue(block, "content"),
+        readTextValue(block, "message"),
+        readTextValue(block, "error"),
+      ].filter((value): value is string => value !== undefined),
+    );
 
     if (Array.isArray(block.contents)) {
       for (const content of block.contents) {
