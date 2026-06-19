@@ -104,6 +104,12 @@ const isMacLikePlatform = () =>
 const getSessionRowDiscriminator = (item: WorkspaceSidebarSessionItem) =>
   (item.runId ?? item.id).slice(-8).toUpperCase();
 
+const isMissingAgentName = (value?: string) =>
+  !value || value.trim() === "—" || value.trim() === "--";
+
+const formatSessionMeta = (agentName: string | undefined, timeLabel: string) =>
+  isMissingAgentName(agentName) ? timeLabel : `${agentName} · ${timeLabel}`;
+
 export function RunSidebar({
   run,
   theme,
@@ -157,7 +163,7 @@ export function RunSidebar({
   const currentSelectedRunId = selectedRunId ?? internalSelectedRunId;
   const usesSessionGroups = sessionGroups !== undefined;
   const groups = runGroups ?? [];
-  const shortcutHint = isMacLikePlatform() ? "⌘K" : "Ctrl K";
+  const shortcutHint = isMacLikePlatform() ? "⌘K" : "Ctrl+K";
 
   const filteredSessionGroups = useMemo(() => {
     if (useExternalSessionFiltering) {
@@ -397,7 +403,7 @@ export function RunSidebar({
             value={query}
           />
           <span
-            className="ml-2 rounded border px-1.5 py-0.5 text-[10px]"
+            className="ml-2 shrink-0 whitespace-nowrap rounded border px-1.5 py-0.5 text-[10px]"
             style={{ color: theme.textMuted, borderColor: theme.panelBorder }}
           >
             {shortcutHint}
@@ -506,13 +512,15 @@ export function RunSidebar({
                     const selected = selectedSessionId === item.id;
                     const isRenaming = renamingSessionId === item.id;
                     const shortId = getSessionRowDiscriminator(item);
-                    // Default Session is a stable reset target, so it can be cleared but not renamed.
-                    const canRename = !item.isDefault;
+                    const canRename = true;
+                    const deleteSessionLabel = item.isDefault
+                      ? `Clear default session ${shortId}`
+                      : `Delete session ${item.title} ${shortId}`;
 
                     return (
                       <li key={item.id}>
                         <div
-                          className="flex w-full items-start gap-1 rounded-[8px] border px-2 py-2"
+                          className="group flex w-full items-start gap-1 rounded-[8px] border px-2 py-2"
                           data-session-id={item.id}
                           style={{
                             backgroundColor: selected
@@ -565,7 +573,10 @@ export function RunSidebar({
                                   className="block truncate text-[11px]"
                                   style={{ color: theme.textSecondary }}
                                 >
-                                  {item.agentName} · {item.timeLabel}
+                                  {formatSessionMeta(
+                                    item.agentName,
+                                    item.timeLabel,
+                                  )}
                                 </span>
                               </span>
                             </div>
@@ -599,12 +610,21 @@ export function RunSidebar({
                                   className="block truncate text-[11px]"
                                   style={{ color: theme.textSecondary }}
                                 >
-                                  {item.agentName} · {item.timeLabel}
+                                  {formatSessionMeta(
+                                    item.agentName,
+                                    item.timeLabel,
+                                  )}
                                 </span>
                               </span>
                             </button>
                           )}
-                          <span className="flex shrink-0 items-center gap-1">
+                          <span
+                            className={`flex shrink-0 items-center gap-1 transition-opacity ${
+                              selected || isRenaming
+                                ? "opacity-100"
+                                : "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100"
+                            }`}
+                          >
                             {isRenaming ? (
                               <>
                                 <button
@@ -643,11 +663,16 @@ export function RunSidebar({
                                   </button>
                                 ) : null}
                                 <button
-                                  aria-label={`Delete session ${item.title} ${shortId}`}
+                                  aria-label={deleteSessionLabel}
                                   className="h-6 w-6 rounded text-[12px]"
                                   data-session-id={item.id}
                                   onClick={() => deleteSession(item)}
                                   style={{ color: theme.textSecondary }}
+                                  title={
+                                    item.isDefault
+                                      ? "Clear default session"
+                                      : `Delete session ${item.title}`
+                                  }
                                   type="button"
                                 >
                                   ×
@@ -761,7 +786,7 @@ export function RunSidebar({
                             className="block truncate text-[11px]"
                             style={{ color: theme.textSecondary }}
                           >
-                            {item.agentName} · {item.timeLabel}
+                            {formatSessionMeta(item.agentName, item.timeLabel)}
                           </span>
                         </span>
                       </button>
@@ -774,10 +799,10 @@ export function RunSidebar({
         )}
       </div>
       <div
-        className="flex h-[56px] items-center justify-end border-t px-4"
+        className="flex h-[56px] items-center justify-start border-t px-4"
         style={{ borderColor: theme.panelBorder }}
       >
-        <CustomAccountMenu />
+        <CustomAccountMenu menuPosition="left" showUsername />
       </div>
     </aside>
   );

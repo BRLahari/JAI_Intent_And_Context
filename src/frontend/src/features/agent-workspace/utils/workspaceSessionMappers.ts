@@ -35,6 +35,7 @@ export const mapSharedWorkspaceSession = (
   updatedAt: session.updatedAt ?? null,
   isLocalShell: false,
   isDefault: session.isDefault,
+  hasMessages: session.hasMessages,
 });
 
 export const isDefaultWorkspaceSession = (

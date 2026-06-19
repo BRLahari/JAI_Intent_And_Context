@@ -222,7 +222,8 @@ export const areWorkspaceSidebarSessionsShallowEqual = (
       previousSession.status === nextSession.status &&
       previousSession.timeLabel === nextSession.timeLabel &&
       previousSession.updatedAt === nextSession.updatedAt &&
-      previousSession.isDefault === nextSession.isDefault
+      previousSession.isDefault === nextSession.isDefault &&
+      previousSession.hasMessages === nextSession.hasMessages
     );
   });
 };
@@ -258,11 +259,25 @@ const reconcileWorkspaceSessionsWithSharedSessions = (
       .map((session) => session.runId)
       .filter((runId): runId is string => Boolean(runId)),
   );
+  const currentDefaultSession = currentSessions.find(isDefaultWorkspaceSession);
   const sourceOfTruthSessions = buildInitialWorkspaceSessions(
     persistedSharedSessions,
     agentName,
     { includeDefaultSession, defaultSessionId },
-  );
+  ).map((session) => {
+    if (
+      currentDefaultSession &&
+      isDefaultWorkspaceSession(session) &&
+      currentDefaultSession.title !== "Default Session" &&
+      session.title === "Default Session" &&
+      !session.runId &&
+      !session.hasMessages
+    ) {
+      return { ...session, title: currentDefaultSession.title };
+    }
+
+    return session;
+  });
   const sourceOfTruthSessionIds = new Set(
     sourceOfTruthSessions.map((session) => session.id),
   );
@@ -933,8 +948,7 @@ export function useWorkspaceSessions({
       const previousSession = workspaceSessions.find(
         (session) => session.id === sessionId,
       );
-      if (!previousSession || isDefaultWorkspaceSession(previousSession))
-        return;
+      if (!previousSession) return;
 
       const rollbackTitle = previousSession.title;
 
@@ -944,7 +958,12 @@ export function useWorkspaceSessions({
         ),
       );
 
-      if (previousSession.isLocalShell) {
+      if (
+        previousSession.isLocalShell ||
+        (isDefaultWorkspaceSession(previousSession) &&
+          !previousSession.runId &&
+          !previousSession.hasMessages)
+      ) {
         return;
       }
 

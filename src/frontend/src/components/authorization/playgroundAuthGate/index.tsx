@@ -5,6 +5,7 @@ import {
   useGetAuthSession,
   useGetAutoLogin,
 } from "@/controllers/API/queries/auth";
+import { useGetVersionQuery } from "@/controllers/API/queries/version";
 import useAuthStore from "@/stores/authStore";
 import type { Users } from "@/types/api";
 import { LoadingPage } from "@/pages/LoadingPage";
@@ -26,6 +27,9 @@ export function PlaygroundAuthGate({
   const { data: sessionData, isFetched: isSessionFetched } =
     useGetAuthSession();
   const { isFetched: isAutoLoginFetched } = useGetAutoLogin();
+
+  const canLoadVersion = isAutoLoginFetched || isAuthenticated;
+  useGetVersionQuery({ enabled: canLoadVersion });
 
   useEffect(() => {
     if (!isSessionFetched) return;
