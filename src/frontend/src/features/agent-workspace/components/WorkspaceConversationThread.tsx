@@ -26,6 +26,25 @@ type WorkspaceConversationThreadProps = {
   agentName?: string | null;
 };
 
+const PLACEHOLDER_AGENT_NAMES = new Set([
+  "-",
+  "—",
+  "–",
+  "unknown",
+  "null",
+  "undefined",
+]);
+
+const getValidAgentName = (name?: string | null) => {
+  const trimmedName = name?.trim();
+
+  if (!trimmedName || PLACEHOLDER_AGENT_NAMES.has(trimmedName.toLowerCase())) {
+    return undefined;
+  }
+
+  return trimmedName;
+};
+
 const buildDefaultPlanningFallback = (run: AgentWorkspaceRun) => {
   if (!run.plan.length && !run.toolChoices.length) {
     return undefined;
@@ -66,7 +85,9 @@ export function WorkspaceConversationThread({
       error={messagesError}
       onRetry={onRetryMessages}
       currentUserName="User"
-      runAgentName={run.agentName || agentName}
+      runAgentName={
+        getValidAgentName(agentName) ?? getValidAgentName(run.agentName)
+      }
       emptyTitle="No messages yet"
       emptyDescription="Send a prompt to start this workspace conversation."
       fallback={planningFallback ?? buildDefaultPlanningFallback(run)}

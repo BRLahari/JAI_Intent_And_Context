@@ -200,8 +200,9 @@ describe("workspaceConversationStreamReducer", () => {
       buildEvent("message.created", { message: jsonMessage }),
     );
 
-    expect(reduction.known).toBe(true);
-    expect(reduction.messages?.items).toContainEqual(agentStepsMessage);
+    expect(reduction.known).toBe(false);
+    expect(reduction.ignored).toBe(true);
+    expect(reduction.messages).toBeUndefined();
   });
 
   it("skips message.created Agent Steps payloads instead of rendering JSON bubbles", () => {

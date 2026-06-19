@@ -56,15 +56,23 @@ jest.mock("@/components/core/chatComponents/ContentBlockDisplay", () => ({
     contentBlocks,
   }: {
     contentBlocks: Array<{ contents?: Array<{ name?: string }> }>;
-  }) => (
-    <div data-testid="content-block-display">
-      {contentBlocks
-        .flatMap((block) => block.contents ?? [])
-        .map((content) => (
-          <span key={content.name}>{content.name}</span>
-        ))}
-    </div>
-  ),
+  }) => {
+    for (const block of contentBlocks) {
+      if (!Array.isArray(block.contents)) {
+        throw new Error("ContentBlockDisplay requires array contents");
+      }
+    }
+
+    return (
+      <div data-testid="content-block-display">
+        {contentBlocks
+          .flatMap((block) => block.contents ?? [])
+          .map((content) => (
+            <span key={content.name}>{content.name}</span>
+          ))}
+      </div>
+    );
+  },
 }));
 jest.mock("@/components/common/genericIconComponent", () => ({
   ForwardedIconComponent: ({ name }: { name: string }) => (
@@ -387,7 +395,11 @@ describe("ConversationTimeline", () => {
     render(
       <ConversationTimeline
         messages={[
-          createMessage({ id: "user-message", role: "user", text: "User copy" }),
+          createMessage({
+            id: "user-message",
+            role: "user",
+            text: "User copy",
+          }),
           createMessage({ id: "assistant-message", text: "Assistant copy" }),
         ]}
       />,
@@ -401,7 +413,45 @@ describe("ConversationTimeline", () => {
     await waitFor(() => expect(writeText).toHaveBeenCalledWith("User copy"));
   });
 
-  it("renders compatible content blocks with ContentBlockDisplay", () => {
+  it("renders legacy markdown content blocks as fallback text", () => {
+    render(
+      <ConversationTimeline
+        messages={[
+          createMessage({
+            text: "",
+            contentBlocks: [{ type: "markdown", text: "Legacy markdown text" }],
+          }),
+        ]}
+      />,
+    );
+
+    expect(screen.getByText("Legacy markdown text")).toBeInTheDocument();
+    expect(
+      screen.queryByTestId("content-block-display"),
+    ).not.toBeInTheDocument();
+  });
+
+  it("renders agent-steps-like blocks without contents as fallback text", () => {
+    render(
+      <ConversationTimeline
+        messages={[
+          createMessage({
+            text: "",
+            contentBlocks: [
+              { title: "Agent Steps", steps: [{ name: "search" }] },
+            ],
+          }),
+        ]}
+      />,
+    );
+
+    expect(screen.getByText("Agent Steps")).toBeInTheDocument();
+    expect(
+      screen.queryByTestId("content-block-display"),
+    ).not.toBeInTheDocument();
+  });
+
+  it("renders valid tool_use content blocks with ContentBlockDisplay", () => {
     render(
       <ConversationTimeline
         messages={[
@@ -427,6 +477,35 @@ describe("ConversationTimeline", () => {
       />,
     );
 
+    expect(screen.getByTestId("content-block-display")).toBeInTheDocument();
     expect(screen.getByText("search_tool")).toBeInTheDocument();
+  });
+
+  it("renders mixed tool_use and legacy markdown blocks", () => {
+    render(
+      <ConversationTimeline
+        messages={[
+          createMessage({
+            text: "",
+            contentBlocks: [
+              {
+                contents: [
+                  {
+                    type: "tool_use",
+                    name: "PERFORM_SEARCH",
+                    duration: 3162,
+                  },
+                ],
+              },
+              { type: "markdown", text: "Legacy markdown text" },
+            ],
+          }),
+        ]}
+      />,
+    );
+
+    expect(screen.getByTestId("content-block-display")).toBeInTheDocument();
+    expect(screen.getByText("PERFORM_SEARCH")).toBeInTheDocument();
+    expect(screen.getByText("Legacy markdown text")).toBeInTheDocument();
   });
 });

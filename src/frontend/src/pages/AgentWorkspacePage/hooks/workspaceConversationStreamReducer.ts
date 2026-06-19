@@ -130,20 +130,17 @@ const getCompleteMessage = (
     category: asString(message.category) ?? "message",
     contentBlocks:
       asRecordArray(message.contentBlocks ?? message.content_blocks) ?? [],
-    properties:
-      Object.keys(asRecord(message.properties)).length > 0
-        ? asRecord(message.properties)
-        : null,
-    sessionMetadata:
-      Object.keys(
-        asRecord(
-          message.sessionMetadata ?? message.session_metadata,
-        ),
-      ).length > 0
-        ? asRecord(
+    ...(Object.keys(asRecord(message.properties)).length > 0
+      ? { properties: asRecord(message.properties) }
+      : {}),
+    ...(Object.keys(asRecord(message.sessionMetadata ?? message.session_metadata))
+      .length > 0
+      ? {
+          sessionMetadata: asRecord(
             message.sessionMetadata ?? message.session_metadata,
-          )
-        : null,
+          ),
+        }
+      : { sessionMetadata: null }),
   };
 };
 
