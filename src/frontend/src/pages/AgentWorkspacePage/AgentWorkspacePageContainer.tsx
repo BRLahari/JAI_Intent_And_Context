@@ -51,6 +51,7 @@ import { RunInspectorPanel } from "./components/RunInspectorPanel";
 import { RunMainPanel } from "./components/RunMainPanel";
 import { RunSidebar } from "./components/RunSidebar";
 import { WorkspaceRunMenuDialog } from "./components/WorkspaceRunMenuDialog";
+import { upsertConversationMessage } from "./utils/workspaceConversationCache";
 import { WorkspaceTopBar } from "./components/WorkspaceTopBar";
 import {
   DEFAULT_TRACE_HEIGHT,
@@ -175,46 +176,6 @@ const formatWorkspaceRunTimeLabel = (timestamp?: string) => {
 const normalizeStreamConversationMessage = (
   message: Parameters<typeof normalizeConversationMessage>[0],
 ) => normalizeConversationMessage(message) as ConversationMessage;
-
-const isSameConversationPromptText = (first: string, second: string) =>
-  first.trim().replace(/\s+/g, " ") === second.trim().replace(/\s+/g, " ");
-
-const upsertConversationMessage = (
-  messages: ConversationMessage[] | undefined,
-  message: ConversationMessage,
-) => {
-  if (messages !== undefined && !Array.isArray(messages)) {
-    return messages;
-  }
-
-  const currentMessages = messages ?? [];
-  const existingIndex = currentMessages.findIndex(
-    (item) => item.id === message.id,
-  );
-
-  if (existingIndex >= 0) {
-    return currentMessages.map((item, index) =>
-      index === existingIndex ? { ...item, ...message } : item,
-    );
-  }
-
-  if (message.role === "user") {
-    const duplicatePromptIndex = currentMessages.findIndex(
-      (item) =>
-        item.role === "user" &&
-        item.sessionId === message.sessionId &&
-        isSameConversationPromptText(item.text, message.text),
-    );
-
-    if (duplicatePromptIndex >= 0) {
-      return currentMessages.map((item, index) =>
-        index === duplicatePromptIndex ? { ...item, ...message } : item,
-      );
-    }
-  }
-
-  return [...currentMessages, message];
-};
 
 const applyConversationDelta = (
   messages: ConversationMessage[] | undefined,
@@ -1552,6 +1513,12 @@ export function AgentWorkspacePageContainer() {
     onMarkRunStreamingMessagesStopped: markWorkspaceRunStreamingMessagesStopped,
     onRefreshAbortedRunData: refreshAbortedPromptRunData,
     onPromptStreamComplete: refreshCompletedPromptStreamData,
+    onOptimisticUserMessage: ({ message, sessionId }) => {
+      queryClient.setQueriesData<ConversationMessage[]>(
+        { queryKey: ["useConversationMessages", sourceFlowId, sessionId] },
+        (currentMessages) => upsertConversationMessage(currentMessages, message),
+      );
+    },
     onPromoteLocalSession: handlePromoteLocalSessionForPrompt,
     onResetLocalSessionPromotion: handleResetLocalSessionPromptPromotion,
     onSelectSessionRun: selectWorkspaceSessionAndRun,
