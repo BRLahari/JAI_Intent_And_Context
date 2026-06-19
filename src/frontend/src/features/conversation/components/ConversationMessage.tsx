@@ -201,7 +201,11 @@ export function ConversationMessage({
           />
         </div>
         <div
-          className="invisible absolute right-0 top-0 z-10 group-hover:visible group-focus-within:visible"
+          className={cn(
+            "absolute right-0 top-0 z-10",
+            "opacity-0 transition-opacity",
+            "group-hover:opacity-100 group-focus-within:opacity-100 focus-within:opacity-100",
+          )}
           data-testid="conversation-message-actions"
         >
           <ConversationMessageActions message={message} />

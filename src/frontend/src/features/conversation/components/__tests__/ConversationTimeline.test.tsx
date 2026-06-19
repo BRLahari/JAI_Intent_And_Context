@@ -409,18 +409,115 @@ describe("ConversationTimeline", () => {
     expect(messages[0]).toHaveClass("group", "relative");
 
     const actionWrappers = screen.getAllByTestId("conversation-message-actions");
+    expect(actionWrappers[0]).not.toHaveClass("invisible");
     expect(actionWrappers[0]).toHaveClass(
-      "invisible",
-      "group-hover:visible",
-      "group-focus-within:visible",
+      "opacity-0",
+      "group-hover:opacity-100",
+      "group-focus-within:opacity-100",
+      "focus-within:opacity-100",
     );
 
     const copyButtons = screen.getAllByTestId("conversation-message-copy");
     expect(copyButtons).toHaveLength(2);
+    expect(copyButtons[0]).not.toBeDisabled();
 
     fireEvent.click(copyButtons[0]);
 
     await waitFor(() => expect(writeText).toHaveBeenCalledWith("User copy"));
+  });
+
+  it("does not copy hidden structural Agent Steps text", async () => {
+    const writeText = jest.fn().mockResolvedValue(undefined);
+    Object.assign(navigator, { clipboard: { writeText } });
+
+    render(
+      <ConversationTimeline
+        messages={[
+          createMessage({
+            id: "assistant-message",
+            role: "assistant",
+            text: "Final answer",
+            contentBlocks: [
+              {
+                title: "Agent Steps",
+                contents: [{ type: "text", text: "File 'secret.md' contents:" }],
+              },
+            ],
+          }),
+        ]}
+      />,
+    );
+
+    fireEvent.click(screen.getByTestId("conversation-message-copy"));
+
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith("Final answer"));
+  });
+
+  it("copies visible tool summaries without hidden structural Agent Steps text", async () => {
+    const writeText = jest.fn().mockResolvedValue(undefined);
+    Object.assign(navigator, { clipboard: { writeText } });
+
+    render(
+      <ConversationTimeline
+        messages={[
+          createMessage({
+            id: "assistant-message",
+            role: "assistant",
+            text: "",
+            contentBlocks: [
+              {
+                title: "Agent Steps",
+                contents: [
+                  {
+                    type: "tool_use",
+                    name: "PERFORM_SEARCH",
+                    tool_input: {},
+                    duration: 123,
+                  },
+                  {
+                    type: "text",
+                    text: "Hidden internal file content",
+                  },
+                ],
+              },
+            ],
+          }),
+        ]}
+      />,
+    );
+
+    fireEvent.click(screen.getByTestId("conversation-message-copy"));
+
+    await waitFor(() => {
+      const copied = writeText.mock.calls.at(-1)?.[0] ?? "";
+      expect(copied).toContain("PERFORM_SEARCH");
+      expect(copied).not.toContain("Agent Steps");
+      expect(copied).not.toContain("Hidden internal file content");
+    });
+  });
+
+  it("copies legacy markdown content blocks", async () => {
+    const writeText = jest.fn().mockResolvedValue(undefined);
+    Object.assign(navigator, { clipboard: { writeText } });
+
+    render(
+      <ConversationTimeline
+        messages={[
+          createMessage({
+            id: "assistant-message",
+            role: "assistant",
+            text: "",
+            contentBlocks: [{ type: "markdown", text: "Legacy markdown text" }],
+          }),
+        ]}
+      />,
+    );
+
+    fireEvent.click(screen.getByTestId("conversation-message-copy"));
+
+    await waitFor(() =>
+      expect(writeText).toHaveBeenCalledWith("Legacy markdown text"),
+    );
   });
 
   it("renders legacy markdown content blocks as fallback text", () => {
