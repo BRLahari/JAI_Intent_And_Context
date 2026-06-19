@@ -5,6 +5,7 @@ from typing import TYPE_CHECKING, Any
 
 from langflow.helpers.flow import get_flow_by_id_or_name
 
+from lfx.base.flow_processing.utils import accumulate_token_usage_from_run_outputs
 from lfx.base.tools.constants import TOOL_OUTPUT_NAME
 from lfx.custom.custom_component.component import Component, get_component_toolkit
 from lfx.field_typing import Tool
@@ -543,6 +544,7 @@ class RunFlowBaseComponent(Component):
                 output_type=output_type,
                 graph=graph,
             )
+            self._token_usage = accumulate_token_usage_from_run_outputs(result)
 
         except Exception:  # noqa: BLE001
             msg = f"Error running flow: {self.flow_name_selected}"
@@ -747,6 +749,8 @@ class RunFlowBaseComponent(Component):
     def _pre_run_setup(self) -> None:  # Note: overrides the base pre_run_setup method
         """Reset the last run's outputs upon new flow execution."""
         self._last_run_outputs = None
+        self._token_usage = None
+        self.reset_accumulated_token_usage()
         self._cached_flow_updated_at = self._get_selected_flow_updated_at()
         if self._cached_flow_updated_at:
             self._attributes["flow_name_selected_updated_at"] = self._cached_flow_updated_at

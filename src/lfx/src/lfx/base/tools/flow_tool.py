@@ -3,9 +3,15 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 
 from langchain_core.tools import BaseTool, ToolException
+from pydantic import PrivateAttr
 from typing_extensions import override
 
-from lfx.base.flow_processing.utils import build_data_from_result_data, format_flow_output_data
+from lfx.base.flow_processing.utils import (
+    accumulate_token_usage_from_run_outputs,
+    add_usage,
+    build_data_from_result_data,
+    format_flow_output_data,
+)
 from lfx.helpers import build_schema_from_inputs, get_arg_names, get_flow_inputs, run_flow
 from lfx.log.logger import logger
 from lfx.utils.async_helpers import run_until_complete
@@ -27,6 +33,19 @@ class FlowTool(BaseTool):
     session_id: str | None = None
     inputs: list[Vertex] = []
     get_final_results_only: bool = True
+    _accumulated_token_usage: Any = PrivateAttr(default=None)
+
+    def _accumulate_run_outputs_token_usage(self, run_outputs: Any) -> None:
+        self._accumulated_token_usage = add_usage(
+            self._accumulated_token_usage,
+            accumulate_token_usage_from_run_outputs(run_outputs),
+        )
+
+    def get_accumulated_token_usage(self):
+        return self._accumulated_token_usage
+
+    def reset_accumulated_token_usage(self) -> None:
+        self._accumulated_token_usage = None
 
     @property
     def args(self) -> dict:
@@ -68,6 +87,7 @@ class FlowTool(BaseTool):
                 session_id=self.session_id,
             )
         )
+        self._accumulate_run_outputs_token_usage(run_outputs)
         if not run_outputs:
             return "No output"
         run_output = run_outputs[0]
@@ -120,6 +140,7 @@ class FlowTool(BaseTool):
             session_id=self.session_id,
             graph=self.graph,
         )
+        self._accumulate_run_outputs_token_usage(run_outputs)
         if not run_outputs:
             return "No output"
         run_output = run_outputs[0]

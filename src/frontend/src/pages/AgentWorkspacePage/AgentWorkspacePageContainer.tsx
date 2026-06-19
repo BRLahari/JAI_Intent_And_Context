@@ -41,6 +41,7 @@ import type { ConversationMessage } from "@/features/conversation/contracts/conv
 import { useConversationMessages } from "@/features/conversation/hooks/useConversationMessages";
 import { clientConversationStore } from "@/features/conversation/storage/clientConversationStore";
 import { normalizeConversationMessage } from "@/features/conversation/utils/normalizeConversationMessage";
+import { summarizeConversationTokenUsage } from "@/features/conversation/utils/conversationTokenUsage";
 import useAlertStore from "@/stores/alertStore";
 import { useDarkStore } from "@/stores/darkStore";
 import { useUtilityStore } from "@/stores/utilityStore";
@@ -382,6 +383,14 @@ export function AgentWorkspacePageContainer() {
     selectedSessionId: selectedConversationSessionId,
     enabled: Boolean(sourceFlowId),
   });
+  const selectedSessionTokenUsage = useMemo(
+    () =>
+      summarizeConversationTokenUsage(
+        conversationMessagesQuery.messages,
+        selectedConversationSessionId,
+      ),
+    [conversationMessagesQuery.messages, selectedConversationSessionId],
+  );
 
   const { selectedSessionRef, workspaceRunsByIdRef } = useWorkspaceRunCache({
     selectedSession,
@@ -1881,6 +1890,7 @@ export function AgentWorkspacePageContainer() {
               isRunDisabled={!canSubmitPrompt}
               isStopDisabled={isStopDisabled}
               isStopLoading={isStopLoading}
+              sessionTokenUsage={selectedSessionTokenUsage}
             />
           )}
           {runActionError ? (
