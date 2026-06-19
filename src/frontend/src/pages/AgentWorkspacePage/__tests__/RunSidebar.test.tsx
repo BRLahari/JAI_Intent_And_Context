@@ -45,7 +45,11 @@ const mockNavigatorPlatform = (platform: string) => {
 jest.mock("@/customization/components/custom-AccountMenu", () => {
   const React = require("react");
 
-  function MockCustomAccountMenu() {
+  function MockCustomAccountMenu({
+    showUsername = false,
+  }: {
+    showUsername?: boolean;
+  }) {
     const [open, setOpen] = React.useState(false);
 
     return (
@@ -56,6 +60,7 @@ jest.mock("@/customization/components/custom-AccountMenu", () => {
           type="button"
         >
           <span data-testid="user-profile-settings">Profile</span>
+          {showUsername ? <span>workspace-user</span> : null}
         </button>
         {open ? (
           <button data-testid="menu_settings_button" type="button">
@@ -125,7 +130,7 @@ describe("RunSidebar", () => {
       );
 
       expect(screen.getByText("⌘K")).toBeInTheDocument();
-      expect(screen.queryByText("Ctrl K")).not.toBeInTheDocument();
+      expect(screen.queryByText("Ctrl+K")).not.toBeInTheDocument();
     } finally {
       restorePlatform();
     }
@@ -142,11 +147,100 @@ describe("RunSidebar", () => {
         />,
       );
 
-      expect(screen.getByText("Ctrl K")).toBeInTheDocument();
+      const shortcutBadge = screen.getByText("Ctrl+K");
+      expect(shortcutBadge).toBeInTheDocument();
+      expect(shortcutBadge).toHaveClass("whitespace-nowrap", "shrink-0");
       expect(screen.queryByText("⌘K")).not.toBeInTheDocument();
     } finally {
       restorePlatform();
     }
+  });
+
+  it("passes showUsername mode to the sidebar account menu", () => {
+    render(
+      <RunSidebar run={TEST_AGENT_WORKSPACE_RUN} theme={workspaceLightTheme} />,
+    );
+
+    expect(screen.getByText("workspace-user")).toBeInTheDocument();
+  });
+
+  it("exposes rename and clear actions for Default Session", async () => {
+    const onRenameSession = jest.fn();
+    const onDeleteSession = jest.fn();
+
+    render(
+      <RunSidebar
+        run={TEST_AGENT_WORKSPACE_RUN}
+        theme={workspaceLightTheme}
+        sessionGroups={[
+          {
+            label: "TODAY",
+            sessions: [
+              {
+                id: "default-session",
+                title: "Default Session",
+                agentName: "finance_agent",
+                status: "PENDING",
+                timeLabel: "now",
+                isDefault: true,
+                isLocalShell: true,
+              },
+            ],
+          },
+        ]}
+        selectedSessionId="default-session"
+        onRenameSession={onRenameSession}
+        onDeleteSession={onDeleteSession}
+      />,
+    );
+
+    fireEvent.click(
+      screen.getByRole("button", { name: /Rename session Default Session / }),
+    );
+    fireEvent.change(screen.getByTestId("workspace-session-rename-input"), {
+      target: { value: "Renamed default" },
+    });
+    fireEvent.click(
+      screen.getByRole("button", { name: /Save session Default Session / }),
+    );
+
+    await waitFor(() =>
+      expect(onRenameSession).toHaveBeenCalledWith(
+        "default-session",
+        "Renamed default",
+      ),
+    );
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: /Clear default session / }),
+    );
+    expect(onDeleteSession).toHaveBeenCalledWith("default-session");
+  });
+
+  it("omits missing agent names from session metadata", () => {
+    render(
+      <RunSidebar
+        run={TEST_AGENT_WORKSPACE_RUN}
+        theme={workspaceLightTheme}
+        sessionGroups={[
+          {
+            label: "TODAY",
+            sessions: [
+              {
+                id: "session-missing-agent",
+                title: "Untitled agent",
+                agentName: "—",
+                status: "PENDING",
+                timeLabel: "9h",
+              },
+            ],
+          },
+        ]}
+      />,
+    );
+
+    expect(screen.getByText("9h")).toBeInTheDocument();
+    expect(screen.queryByText("— · 9h")).not.toBeInTheDocument();
   });
 
   it("forwards searchInputRef to the actual search input", () => {
@@ -1250,7 +1344,7 @@ describe("RunSidebar", () => {
     expect(screen.queryByTestId("workspace-session-rename-input")).toBeNull();
   });
 
-  it("does not expose rename for the default session", () => {
+  it("exposes rename and clear for the default session", () => {
     render(
       <RunSidebar
         run={TEST_AGENT_WORKSPACE_RUN}
@@ -1276,10 +1370,10 @@ describe("RunSidebar", () => {
     );
 
     expect(
-      screen.queryByRole("button", { name: /Rename session Default Session / }),
-    ).not.toBeInTheDocument();
+      screen.getByRole("button", { name: /Rename session Default Session / }),
+    ).toBeInTheDocument();
     expect(
-      screen.getByRole("button", { name: /Delete session Default Session / }),
+      screen.getByRole("button", { name: /Clear default session / }),
     ).toBeInTheDocument();
   });
 

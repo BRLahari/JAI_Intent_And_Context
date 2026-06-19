@@ -222,7 +222,8 @@ export const areWorkspaceSidebarSessionsShallowEqual = (
       previousSession.status === nextSession.status &&
       previousSession.timeLabel === nextSession.timeLabel &&
       previousSession.updatedAt === nextSession.updatedAt &&
-      previousSession.isDefault === nextSession.isDefault
+      previousSession.isDefault === nextSession.isDefault &&
+      previousSession.hasMessages === nextSession.hasMessages
     );
   });
 };
@@ -258,11 +259,25 @@ const reconcileWorkspaceSessionsWithSharedSessions = (
       .map((session) => session.runId)
       .filter((runId): runId is string => Boolean(runId)),
   );
+  const currentDefaultSession = currentSessions.find(isDefaultWorkspaceSession);
   const sourceOfTruthSessions = buildInitialWorkspaceSessions(
     persistedSharedSessions,
     agentName,
     { includeDefaultSession, defaultSessionId },
-  );
+  ).map((session) => {
+    if (
+      currentDefaultSession &&
+      isDefaultWorkspaceSession(session) &&
+      currentDefaultSession.title !== "Default Session" &&
+      session.title === "Default Session" &&
+      !session.runId &&
+      !session.hasMessages
+    ) {
+      return { ...session, title: currentDefaultSession.title };
+    }
+
+    return session;
+  });
   const sourceOfTruthSessionIds = new Set(
     sourceOfTruthSessions.map((session) => session.id),
   );
@@ -283,6 +298,17 @@ const reconcileWorkspaceSessionsWithSharedSessions = (
     ...preservedLocalShells,
   ]);
 };
+
+export const normalizeClearedDefaultWorkspaceSession = (
+  session: WorkspaceSidebarSessionItem,
+): WorkspaceSidebarSessionItem => ({
+  ...session,
+  runId: undefined,
+  status: "PENDING",
+  timeLabel: "now",
+  hasMessages: false,
+  isLocalShell: true,
+});
 
 const getNextDefaultWorkspaceSessionTitle = (
   sessions: WorkspaceSidebarSessionItem[],
@@ -933,8 +959,7 @@ export function useWorkspaceSessions({
       const previousSession = workspaceSessions.find(
         (session) => session.id === sessionId,
       );
-      if (!previousSession || isDefaultWorkspaceSession(previousSession))
-        return;
+      if (!previousSession) return;
 
       const rollbackTitle = previousSession.title;
 
@@ -944,7 +969,12 @@ export function useWorkspaceSessions({
         ),
       );
 
-      if (previousSession.isLocalShell) {
+      if (
+        previousSession.isLocalShell ||
+        (isDefaultWorkspaceSession(previousSession) &&
+          !previousSession.runId &&
+          !previousSession.hasMessages)
+      ) {
         return;
       }
 
@@ -989,6 +1019,7 @@ export function useWorkspaceSessions({
       if (!sessionToDelete) return;
 
       const rollbackSessions = workspaceSessions;
+      const rollbackPersistedWorkspaceSessions = persistedWorkspaceSessions;
       const rollbackSelectedSessionId = selectedSessionId;
       const rollbackSelectedRunId = selectedRunId;
       const isDefaultSession = isDefaultWorkspaceSession(sessionToDelete);
@@ -1009,12 +1040,14 @@ export function useWorkspaceSessions({
         syncWorkspaceSessions((currentSessions) =>
           currentSessions.map((session) =>
             isDefaultWorkspaceSession(session)
-              ? {
-                  ...session,
-                  runId: undefined,
-                  status: "PENDING",
-                  timeLabel: "now",
-                }
+              ? normalizeClearedDefaultWorkspaceSession(session)
+              : session,
+          ),
+        );
+        setPersistedWorkspaceSessions((currentSessions) =>
+          currentSessions.map((session) =>
+            isDefaultWorkspaceSession(session)
+              ? normalizeClearedDefaultWorkspaceSession(session)
               : session,
           ),
         );
@@ -1044,6 +1077,7 @@ export function useWorkspaceSessions({
         });
       } catch (error) {
         setWorkspaceSessions(rollbackSessions);
+        setPersistedWorkspaceSessions(rollbackPersistedWorkspaceSessions);
         selectWorkspaceSessionAndRun(
           rollbackSelectedSessionId,
           rollbackSelectedRunId,
@@ -1057,6 +1091,7 @@ export function useWorkspaceSessions({
     [
       deleteSharedWorkspaceSession,
       selectedRunId,
+      persistedWorkspaceSessions,
       selectedSessionId,
       selectWorkspaceSessionAndRun,
       setErrorData,

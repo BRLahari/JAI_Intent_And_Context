@@ -29,6 +29,7 @@ export type WorkspaceSidebarSessionItem = LocalShellSessionMarker & {
   runId?: string;
   updatedAt?: string | null;
   isDefault?: boolean;
+  hasMessages?: boolean;
 };
 
 export type WorkspaceSessionGroup = {

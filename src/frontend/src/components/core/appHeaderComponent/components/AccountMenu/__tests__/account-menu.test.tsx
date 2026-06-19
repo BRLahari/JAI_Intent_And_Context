@@ -3,6 +3,14 @@ import type { ReactNode } from "react";
 import { useUtilityStore } from "@/stores/utilityStore";
 import { AccountMenu } from "../index";
 
+const mockAuthState = {
+  isAdmin: false,
+  autoLogin: false,
+  userData: { username: "workspace-user" },
+};
+
+const mockDarkState = { version: "1.0.0", latestVersion: "1.0.0" };
+
 jest.mock("react-icons/fa", () => ({
   FaDiscord: () => <span data-testid="discord-icon" />,
   FaGithub: () => <span data-testid="github-icon" />,
@@ -16,6 +24,10 @@ jest.mock("@/components/common/genericIconComponent", () => ({
 
 jest.mock("@/controllers/API/queries/auth", () => ({
   useLogout: () => ({ mutate: jest.fn() }),
+}));
+
+jest.mock("@/controllers/API/queries/rbac", () => ({
+  useCanAccessGroupPage: () => ({ data: false }),
 }));
 
 jest.mock("@/customization/components/custom-profile-icon", () => ({
@@ -32,22 +44,24 @@ jest.mock("@/customization/feature-flags", () => ({
 
 jest.mock("@/stores/authStore", () => ({
   __esModule: true,
-  default: (
-    selector: (state: { isAdmin: boolean; autoLogin: boolean }) => unknown,
-  ) => selector({ isAdmin: false, autoLogin: false }),
+  default: (selector: (state: typeof mockAuthState) => unknown) =>
+    selector(mockAuthState),
 }));
 
 jest.mock("@/stores/darkStore", () => ({
-  useDarkStore: (
-    selector: (state: { version: string; latestVersion: string }) => unknown,
-  ) => selector({ version: "1.0.0", latestVersion: "1.0.0" }),
+  useDarkStore: (selector: (state: typeof mockDarkState) => unknown) =>
+    selector(mockDarkState),
 }));
 
 jest.mock("../../HeaderMenu/index", () => ({
   HeaderMenu: ({ children }: { children: ReactNode }) => <div>{children}</div>,
-  HeaderMenuToggle: ({ children }: { children: ReactNode }) => (
-    <div>{children}</div>
-  ),
+  HeaderMenuToggle: ({
+    children,
+    fullWidth = true,
+  }: {
+    children: ReactNode;
+    fullWidth?: boolean;
+  }) => <div data-full-width={String(fullWidth)}>{children}</div>,
   HeaderMenuItems: ({ children }: { children: ReactNode }) => (
     <div>{children}</div>
   ),
@@ -70,6 +84,11 @@ jest.mock("../../ThemeButtons/index", () => ({
 
 describe("AccountMenu", () => {
   beforeEach(() => {
+    mockAuthState.isAdmin = false;
+    mockAuthState.autoLogin = false;
+    mockAuthState.userData = { username: "workspace-user" };
+    mockDarkState.version = "1.0.0";
+    mockDarkState.latestVersion = "1.0.0";
     act(() => {
       useUtilityStore.setState({ hideLogoutButton: false });
     });
@@ -97,5 +116,32 @@ describe("AccountMenu", () => {
     expect(
       screen.queryByRole("button", { name: /logout/i }),
     ).not.toBeInTheDocument();
+  });
+
+  it("hides username in default AppHeader mode", () => {
+    render(<AccountMenu />);
+
+    expect(screen.queryByText("workspace-user")).not.toBeInTheDocument();
+    expect(screen.getByTestId("custom-profile-icon")).toBeInTheDocument();
+  });
+
+  it("renders username and disables full-width trigger in showUsername mode", () => {
+    render(<AccountMenu showUsername />);
+
+    expect(screen.getByText("workspace-user")).toBeInTheDocument();
+    expect(
+      screen.getByText("workspace-user").closest("[data-full-width]"),
+    ).toHaveAttribute("data-full-width", "false");
+  });
+
+  it("renders a dash without latest/update text when version is missing", () => {
+    mockDarkState.version = "";
+    mockDarkState.latestVersion = "1.0.0";
+
+    render(<AccountMenu />);
+
+    expect(screen.getByText("—")).toBeInTheDocument();
+    expect(screen.queryByText(/update available/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/latest/i)).not.toBeInTheDocument();
   });
 });

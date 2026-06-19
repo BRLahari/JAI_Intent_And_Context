@@ -322,6 +322,66 @@ describe("useWorkspaceSessions", () => {
     ).toBe(false);
   });
 
+  it("treats a cleared persisted default session as local when renaming", async () => {
+    queueRefetch(
+      jest.fn().mockResolvedValue({
+        data: {
+          items: [
+            {
+              ...sharedSession("default-session", "Default Session"),
+              isDefault: true,
+              hasMessages: true,
+              isLocalShell: false,
+            },
+          ],
+          nextCursor: null,
+        },
+      }),
+    );
+    mockDeleteSharedWorkspaceSession.mockResolvedValue(undefined);
+    const { hook } = renderSessionsHook();
+
+    await waitFor(() =>
+      expect(
+        hook.result.current.workspaceSessions.find(
+          (session) => session.id === "default-session",
+        )?.hasMessages,
+      ).toBe(true),
+    );
+
+    await act(async () => {
+      await hook.result.current.deleteSession("default-session");
+    });
+
+    const clearedDefault = hook.result.current.workspaceSessions.find(
+      (session) => session.id === "default-session",
+    );
+    expect(clearedDefault).toMatchObject({
+      title: "Default Session",
+      runId: undefined,
+      status: "PENDING",
+      timeLabel: "now",
+      hasMessages: false,
+      isLocalShell: true,
+    });
+
+    mockRenameSharedWorkspaceSession.mockClear();
+
+    await act(async () => {
+      await hook.result.current.renameSession(
+        "default-session",
+        "Renamed default",
+      );
+    });
+
+    expect(mockRenameSharedWorkspaceSession).not.toHaveBeenCalled();
+    expect(
+      hook.result.current.workspaceSessions.find(
+        (session) => session.id === "default-session",
+      )?.title,
+    ).toBe("Renamed default");
+  });
+
   it("loads additional shared session pages", async () => {
     const pagedRefetch = jest
       .fn()

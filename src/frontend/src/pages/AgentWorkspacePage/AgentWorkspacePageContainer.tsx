@@ -395,7 +395,7 @@ export function AgentWorkspacePageContainer() {
         : event.ctrlKey;
 
       if (
-        event.key.toLowerCase() !== "k" ||
+        (event.key.toLowerCase() !== "k" && event.code !== "KeyK") ||
         !hasPreferredModifier ||
         event.altKey ||
         event.shiftKey ||
@@ -407,13 +407,14 @@ export function AgentWorkspacePageContainer() {
       // Keep the parent-owned sidebar shortcut local to safe page chrome
       // so text-editing controls keep their native browser and typing behavior.
       event.preventDefault();
+      event.stopPropagation();
       searchInputRef.current?.focus();
     };
 
-    window.addEventListener("keydown", handleKeyDown);
+    document.addEventListener("keydown", handleKeyDown, { capture: true });
 
     return () => {
-      window.removeEventListener("keydown", handleKeyDown);
+      document.removeEventListener("keydown", handleKeyDown, { capture: true });
     };
   }, []);
 
@@ -1599,7 +1600,7 @@ export function AgentWorkspacePageContainer() {
 
     createRunGuardRef.current = true;
     setIsCreatingLocalRun(true);
-    createLocalSession("New run");
+    createLocalSession();
 
     createRunGuardTimeoutRef.current = window.setTimeout(() => {
       createRunGuardRef.current = false;
