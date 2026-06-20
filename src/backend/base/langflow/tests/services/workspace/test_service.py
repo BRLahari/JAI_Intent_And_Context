@@ -3928,6 +3928,54 @@ async def test_stream_run_events_starts_with_run_created_and_normalizes_existing
 
 
 @pytest.mark.asyncio
+async def test_stream_run_events_replays_session_renamed_as_reducer_compatible_event(
+    db: AsyncSession, user: User, flow: Flow
+) -> None:
+    run = await _create_run(
+        db,
+        flow_id=flow.id,
+        created_by=user.id,
+        title="Old run title",
+        status=WorkspaceRunStatus.RUNNING,
+    )
+    renamed_event = WorkspaceRunEvent(
+        run_id=run.id,
+        sequence=1,
+        event_type="session.renamed",
+        actor="assistant",
+        summary="Session title generated",
+        payload_json={
+            "session": {
+                "id": run.session_id,
+                "title": "Generated Session Title",
+                "runId": str(run.id),
+            },
+            "source": "ai",
+            "model": {"provider": "openai", "name": "gpt-test"},
+        },
+    )
+    db.add(renamed_event)
+    await db.commit()
+
+    generator = WorkspaceRunService.stream_run_events(session=db, run=run)
+    await anext(generator)
+    session_renamed = await anext(generator)
+    payload = json.loads(session_renamed["data"])
+
+    assert session_renamed["event"] == "session.renamed"
+    assert payload["event"] == "session.renamed"
+    assert payload["run_id"] == str(run.id)
+    assert payload["payload"]["session"]["id"] == run.session_id
+    assert payload["payload"]["session"]["title"] == "Generated Session Title"
+    assert payload["payload"]["session"]["runId"] == str(run.id)
+    assert payload["payload"]["session"]["status"] == WorkspaceRunStatus.RUNNING.value
+    assert payload["payload"]["session"]["timeLabel"]
+    assert payload["payload"]["source"] == "ai"
+    assert payload["payload"]["model"] == {"provider": "openai", "name": "gpt-test"}
+    assert "payload" not in payload["payload"].get("payload", {})
+
+
+@pytest.mark.asyncio
 async def test_stream_run_events_response_verifies_ownership_before_returning_response(
     db: AsyncSession, user: User, foreign_user: User, flow: Flow
 ) -> None:

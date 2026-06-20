@@ -4589,7 +4589,12 @@ class WorkspaceRunService:
             )
         ).all()
         for event in events:
-            yield _workspace_sse_payload(WorkspaceRunService._build_run_event_stream_envelope(event))
+            normalized_event = _normalize_workspace_stream_event_name(event.event_type)
+            if normalized_event == "session.renamed":
+                envelope = WorkspaceRunService._build_session_renamed_stream_envelope(run, event)
+            else:
+                envelope = WorkspaceRunService._build_run_event_stream_envelope(event)
+            yield _workspace_sse_payload(envelope)
 
     @staticmethod
     def _build_run_created_stream_envelope(run: WorkspaceRun) -> dict[str, Any]:
