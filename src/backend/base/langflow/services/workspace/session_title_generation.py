@@ -203,7 +203,9 @@ class WorkspaceSessionTitleGenerationService:
                 "session": {
                     "id": locked_run.session_id,
                     "title": title,
-                    "agentName": cls._metadata_text(locked_run.metadata_json, "agent_name", "agentName"),
+                    "agentName": cls._session_agent_name(
+                        locked_run.metadata_json, first_user_message.session_metadata
+                    ),
                     "timeLabel": "—",
                     "runId": str(locked_run.id),
                     "isDefault": cls._is_default_session(locked_run),
@@ -229,6 +231,15 @@ class WorkspaceSessionTitleGenerationService:
             if isinstance(value, str) and value.strip():
                 return value.strip()
         return default
+
+    @classmethod
+    def _session_agent_name(
+        cls, run_metadata: dict[str, Any] | None, message_metadata: dict[str, Any] | None
+    ) -> str:
+        run_agent_name = cls._metadata_text(run_metadata, "agent_name", "agentName", default="")
+        if run_agent_name:
+            return run_agent_name
+        return cls._metadata_text(message_metadata, "agent_name", "agentName")
 
     @staticmethod
     def _is_default_session(run: WorkspaceRun) -> bool:

@@ -140,6 +140,24 @@ async def test_api_workspace_message_without_run_id_generates_title(
     assert run.title == "Metadata Linked Prompt"
 
 
+async def test_generated_title_event_uses_prompt_agent_name_from_message_metadata(
+    async_session: AsyncSession, current_user: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _patch_model(monkeypatch, "Launch Campaign")
+    run = _run(current_user)
+    message = _message(run)
+    message.session_metadata = {"workspace_run_id": str(run.id), "agent_name": "Prompt Agent"}
+    await _persist(async_session, current_user, run, message)
+
+    result = await WorkspaceSessionTitleGenerationService.generate_for_first_user_message(
+        session=async_session, current_user=current_user, run=run, first_user_message=message, request=_request()
+    )
+
+    assert result.status == "updated"
+    assert result.event is not None
+    assert result.event.payload_json["session"]["agentName"] == "Prompt Agent"
+
+
 async def test_not_first_user_message_skips(
     async_session: AsyncSession, current_user: User, monkeypatch: pytest.MonkeyPatch
 ) -> None:
