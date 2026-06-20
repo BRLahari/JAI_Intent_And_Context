@@ -10,8 +10,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { useGetEnabledModels } from "@/controllers/API/queries/models/use-get-enabled-models";
-import { useGetModelProviders } from "@/controllers/API/queries/models/use-get-model-providers";
+import { useAvailableLanguageModels } from "@/features/agent-workspace/model-selection/useAvailableLanguageModels";
 import { useGetWorkspaceEvidenceScopes } from "@/controllers/API/queries/workspace/use-get-evidence-scopes";
 import { usePostWorkspaceRunAttachment } from "@/controllers/API/queries/workspace/use-post-run-attachment";
 import type { AgentWorkspaceRun } from "@/features/agent-workspace/contracts/agentWorkspaceRun";
@@ -136,51 +135,30 @@ type WorkspaceAiRenameModelSelectorProps = {
   onAvailabilityChange: (isAvailable: boolean) => void;
 };
 
+const aiRenameModelKey = (model: WorkspacePromptAiRenameModel) =>
+  `${model.provider}::${model.name}`;
+
 function WorkspaceAiRenameModelSelector({
   aiRenameModel,
   setAiRenameModel,
   theme,
   onAvailabilityChange,
 }: WorkspaceAiRenameModelSelectorProps) {
-  const {
-    data: modelProvidersData,
-    isError: isModelProvidersError,
-    isLoading: isLoadingModelProviders,
-  } = useGetModelProviders(undefined, { enabled: true });
-  const {
-    data: enabledModelsData,
-    isError: isEnabledModelsError,
-    isLoading: isLoadingEnabledModels,
-  } = useGetEnabledModels({ enabled: true });
-
-  const aiRenameModelOptions = useMemo(
-    () =>
-      (modelProvidersData ?? []).flatMap((provider) =>
-        provider.models.map((model) => ({
-          provider: provider.provider,
-          name: model.model_name,
-          available:
-            Boolean(provider.is_enabled) &&
-            Boolean(
-              enabledModelsData?.enabled_models?.[provider.provider]?.[
-                model.model_name
-              ],
-            ),
-        })),
-      ),
-    [enabledModelsData?.enabled_models, modelProvidersData],
-  );
+  const { options, isLoading, isError } = useAvailableLanguageModels({
+    selectedModel: aiRenameModel,
+  });
   const selectedAiRenameModelOption = useMemo(
     () =>
-      aiRenameModelOptions.find(
-        (model) =>
-          model.provider === aiRenameModel?.provider &&
-          model.name === aiRenameModel.name,
-      ),
-    [aiRenameModel?.name, aiRenameModel?.provider, aiRenameModelOptions],
+      aiRenameModel
+        ? options.find(
+            (model) =>
+              aiRenameModelKey(model) === aiRenameModelKey(aiRenameModel),
+          )
+        : undefined,
+    [aiRenameModel, options],
   );
   const isAiRenameModelAvailable = Boolean(
-    aiRenameModel && selectedAiRenameModelOption?.available,
+    selectedAiRenameModelOption?.available,
   );
 
   useEffect(() => {
@@ -188,14 +166,13 @@ function WorkspaceAiRenameModelSelector({
     return () => onAvailabilityChange(false);
   }, [isAiRenameModelAvailable, onAvailabilityChange]);
 
-  const aiRenameWarning =
-    isModelProvidersError || isEnabledModelsError
-      ? "AI rename is unavailable right now; sending will continue without it."
-      : aiRenameModel && !isAiRenameModelAvailable
-        ? "Selected model is unavailable; sending will continue without AI rename."
-        : !aiRenameModel && !isLoadingModelProviders && !isLoadingEnabledModels
-          ? "Select an available model to generate a session title."
-          : undefined;
+  const aiRenameWarning = isError
+    ? "AI rename is unavailable right now; sending will continue without it."
+    : aiRenameModel && !isAiRenameModelAvailable
+      ? "Selected model is unavailable; sending will continue without AI rename."
+      : !aiRenameModel && !isLoading
+        ? "Select an available model to generate a session title."
+        : undefined;
 
   return (
     <div className="flex shrink-0 items-center gap-2">
@@ -208,26 +185,26 @@ function WorkspaceAiRenameModelSelector({
           backgroundColor: theme.surfaceMuted,
           color: theme.textSecondary,
         }}
-        value={
-          aiRenameModel
-            ? `${aiRenameModel.provider}::${aiRenameModel.name}`
-            : ""
-        }
+        value={aiRenameModel ? aiRenameModelKey(aiRenameModel) : ""}
         onChange={(event) => {
-          const [provider, name] = event.target.value.split("::");
-          setAiRenameModel(provider && name ? { provider, name } : undefined);
+          const selectedModel = options.find(
+            (model) => aiRenameModelKey(model) === event.target.value,
+          );
+          setAiRenameModel(
+            selectedModel
+              ? { provider: selectedModel.provider, name: selectedModel.name }
+              : undefined,
+          );
         }}
       >
         <option value="">
-          {isLoadingModelProviders || isLoadingEnabledModels
-            ? "Loading models…"
-            : "Select model"}
+          {isLoading ? "Loading models…" : "Select model"}
         </option>
-        {aiRenameModelOptions.map((model) => (
+        {options.map((model) => (
           <option
-            key={`${model.provider}::${model.name}`}
+            key={aiRenameModelKey(model)}
             disabled={!model.available}
-            value={`${model.provider}::${model.name}`}
+            value={aiRenameModelKey(model)}
           >
             {model.provider} / {model.name}
             {model.available ? "" : " (unavailable)"}

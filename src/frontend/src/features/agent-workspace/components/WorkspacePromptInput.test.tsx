@@ -83,14 +83,24 @@ describe("WorkspacePromptInput", () => {
         {
           provider: "OpenAI",
           is_enabled: true,
-          models: [{ model_name: "gpt-4.1", metadata: {} }],
+          models: [
+            { model_name: "gpt-4.1", metadata: { model_type: "llm" } },
+            {
+              model_name: "text-embedding-3-small",
+              metadata: { model_type: "embeddings" },
+            },
+          ],
         },
       ],
       isError: false,
       isLoading: false,
     });
     mockUseGetEnabledModels.mockReturnValue({
-      data: { enabled_models: { OpenAI: { "gpt-4.1": true } } },
+      data: {
+        enabled_models: {
+          OpenAI: { "gpt-4.1": true, "text-embedding-3-small": true },
+        },
+      },
       isError: false,
       isLoading: false,
     });
@@ -209,6 +219,17 @@ describe("WorkspacePromptInput", () => {
     expect(
       screen.getByTestId("workspace-ai-rename-model-select"),
     ).toBeInTheDocument();
+  });
+
+  it("filters embedding models out of AI rename choices", () => {
+    renderPromptInput();
+
+    fireEvent.click(screen.getByTestId("workspace-ai-rename-toggle"));
+
+    expect(screen.getByText("OpenAI / gpt-4.1")).toBeInTheDocument();
+    expect(
+      screen.queryByText(/text-embedding-3-small/),
+    ).not.toBeInTheDocument();
   });
 
   it("keeps send enabled and omits AI rename payload without an available model", async () => {
