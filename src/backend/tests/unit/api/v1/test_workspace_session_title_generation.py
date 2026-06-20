@@ -1,3 +1,4 @@
+import json
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from uuid import uuid4
@@ -322,18 +323,18 @@ async def test_send_run_message_schedules_session_title_generation_payload(
     assert scheduled["request"] == payload.session_display_title_generation
 
 
-async def test_stream_run_message_schedules_session_title_generation_payload(
+async def test_stream_run_message_attempts_session_title_generation_payload(
     async_session: AsyncSession, current_user: User, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     run = _run(current_user)
     flow = _flow(current_user, run.flow_id)
     await _persist(async_session, current_user, flow, run)
-    scheduled: dict[str, object] = {}
+    attempted: dict[str, object] = {}
 
-    def fake_schedule(**kwargs):
-        scheduled.update(kwargs)
+    async def fake_generate(**kwargs):
+        attempted.update(kwargs)
 
-    monkeypatch.setattr(WorkspaceRunService, "_schedule_session_title_generation", staticmethod(fake_schedule))
+    monkeypatch.setattr(WorkspaceRunService, "_generate_session_title_event", staticmethod(fake_generate))
 
     payload = WorkspaceRunMessageCreate(text="Plan a launch", session_display_title_generation=_request())
     stream = WorkspaceRunService.stream_run_message(
@@ -343,9 +344,38 @@ async def test_stream_run_message_schedules_session_title_generation_payload(
     await stream.aclose()
 
     assert first_envelope["event"] == "run.status.updated"
-    assert scheduled["current_user"] == current_user
-    assert scheduled["run_id"] == run.id
-    assert scheduled["request"] == payload.session_display_title_generation
+    assert attempted["current_user"] == current_user
+    assert attempted["run"] == run
+    assert attempted["request"] == payload.session_display_title_generation
+
+
+async def test_stream_title_generation_event_payload_is_frontend_parseable(
+    async_session: AsyncSession, current_user: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _patch_model(monkeypatch, "Launch Campaign")
+    run = _run(current_user)
+    run.metadata_json = {"agentName": "Revenue agent"}
+    flow = _flow(current_user, run.flow_id)
+    await _persist(async_session, current_user, flow, run)
+
+    payload = WorkspaceRunMessageCreate(text="Plan a launch", session_display_title_generation=_request())
+    stream = WorkspaceRunService.stream_run_message(
+        session=async_session, current_user=current_user, run=run, payload=payload
+    )
+    assert (await anext(stream))["event"] == "run.status.updated"
+    assert (await anext(stream))["event"] == "message.created"
+    rename_envelope = await anext(stream)
+    await stream.aclose()
+
+    assert rename_envelope["event"] == "session.renamed"
+    data = json.loads(rename_envelope["data"])
+    payload_json = data["payload"]["payload"]
+    assert payload_json["source"] == "ai"
+    assert payload_json["model"] == {"provider": "OpenAI", "name": "gpt-test"}
+    assert payload_json["session"]["id"] == run.session_id
+    assert payload_json["session"]["title"] == "Launch Campaign"
+    assert payload_json["session"]["agentName"] == "Revenue agent"
+    assert payload_json["session"]["timeLabel"] == "—"
 
 
 def test_generated_title_is_sanitized() -> None:

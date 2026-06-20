@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Any, Protocol
 from uuid import UUID, uuid4
 
 from fastapi import BackgroundTasks, HTTPException, UploadFile, status
+from lfx.log.logger import logger
 from lfx.schema.schema import InputValueRequest
 from sqlalchemy import delete, func, or_
 from sqlmodel import col, select
@@ -3561,6 +3562,40 @@ class WorkspaceRunService:
         title_generation_task.add_done_callback(lambda task: task.exception() if not task.cancelled() else None)
 
     @staticmethod
+    async def _generate_session_title_event(
+        *,
+        session: AsyncSession,
+        current_user: User,
+        run: WorkspaceRun,
+        message: MessageTable,
+        request: WorkspaceSessionDisplayTitleGenerationRequest | None,
+    ) -> WorkspaceRunEvent | None:
+        """Best-effort AI session-title generation for stream sends.
+
+        Title generation must never fail the prompt stream; skipped/failed generation
+        simply means no extra session.renamed event is emitted.
+        """
+        if not request or not request.enabled:
+            return None
+        try:
+            result = await WorkspaceSessionTitleGenerationService.generate_for_first_user_message(
+                session=session,
+                current_user=current_user,
+                run=run,
+                first_user_message=message,
+                request=request,
+            )
+        except Exception as exc:  # noqa: BLE001
+            await logger.awarning(
+                f"Workspace session title generation skipped during stream for run_id={run.id}, "
+                f"message_id={message.id}: {exc!s}"
+            )
+            return None
+        if result.status != "updated" or result.event is None:
+            return None
+        return result.event
+
+    @staticmethod
     async def send_run_message(
         session: AsyncSession,
         current_user: User,
@@ -3715,10 +3750,11 @@ class WorkspaceRunService:
         await session.refresh(message)
         await session.refresh(status_event)
         await session.refresh(message_event)
-        WorkspaceRunService._schedule_session_title_generation(
+        title_event = await WorkspaceRunService._generate_session_title_event(
+            session=session,
             current_user=current_user,
-            run_id=run.id,
-            message_id=message.id,
+            run=run,
+            message=message,
             request=payload.session_display_title_generation,
         )
 
@@ -3728,6 +3764,8 @@ class WorkspaceRunService:
         yield _workspace_sse_payload(
             WorkspaceRunService._build_message_stream_envelope("message.created", run, message)
         )
+        if title_event is not None:
+            yield _workspace_sse_payload(WorkspaceRunService._build_run_event_stream_envelope(title_event))
 
         queue_service = get_queue_service()
         execution_flow_id, persistence_flow_id = WorkspaceRunService._workspace_run_flow_ids(run)
