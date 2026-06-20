@@ -120,7 +120,7 @@ class WorkspaceSessionTitleGenerationService:
             return WorkspaceSessionTitleGenerationResult(status="skipped", reason="disabled")
         if not request.provider or not request.name:
             return WorkspaceSessionTitleGenerationResult(status="skipped", reason="missing_model")
-        if metadata.get("display_title_source") == "manual":
+        if cls._has_manual_display_title(metadata):
             return WorkspaceSessionTitleGenerationResult(status="skipped", reason="manual_title_exists")
         if metadata.get("display_title_generation_message_id") or metadata.get("display_title_generation_attempted_at"):
             return WorkspaceSessionTitleGenerationResult(status="skipped", reason="already_attempted")
@@ -174,7 +174,7 @@ class WorkspaceSessionTitleGenerationService:
 
         await session.refresh(run)
         metadata = run.metadata_json or {}
-        if metadata.get("display_title_source") == "manual":
+        if cls._has_manual_display_title(metadata):
             return WorkspaceSessionTitleGenerationResult(status="skipped", reason="manual_title_exists")
         if metadata.get("display_title_generation_message_id") or metadata.get("display_title_generation_attempted_at"):
             return WorkspaceSessionTitleGenerationResult(status="skipped", reason="already_attempted")
@@ -204,8 +204,9 @@ class WorkspaceSessionTitleGenerationService:
         await session.refresh(run)
         return WorkspaceSessionTitleGenerationResult(status="updated", title=title)
 
-    @staticmethod
+    @classmethod
     async def _record_attempt(
+        cls,
         *,
         session: AsyncSession,
         run: WorkspaceRun,
@@ -216,7 +217,7 @@ class WorkspaceSessionTitleGenerationService:
     ) -> None:
         await session.refresh(run)
         metadata = run.metadata_json or {}
-        if metadata.get("display_title_source") == "manual" or metadata.get("display_title_generation_attempted_at"):
+        if cls._has_manual_display_title(metadata) or metadata.get("display_title_generation_attempted_at"):
             return
         run.metadata_json = {
             **metadata,
@@ -228,10 +229,49 @@ class WorkspaceSessionTitleGenerationService:
         await session.commit()
 
     @staticmethod
-    def _find_available_model(*, current_user: User, provider: str, name: str) -> dict[str, Any] | None:
+    def _has_manual_display_title(metadata: dict[str, Any]) -> bool:
+        display_title = metadata.get("display_title") or metadata.get("displayTitle")
+        source = metadata.get("display_title_source") or metadata.get("displayTitleSource")
+        return bool(display_title) and source != "ai"
+
+    @staticmethod
+    def _normalize_model_identity(value: Any) -> str:
+        return re.sub(r"[^a-z0-9]", "", str(value or "").casefold())
+
+    @classmethod
+    def _provider_candidates(cls, option: dict[str, Any]) -> set[str]:
+        candidates = {option.get("provider"), option.get("category")}
+        provider_id = option.get("provider_id") or option.get("providerId")
+        if provider_id is None:
+            provider = option.get("provider")
+            if isinstance(provider, str):
+                provider_id = provider.replace(" ", "_").casefold()
+        candidates.add(provider_id)
+        metadata = option.get("metadata")
+        if isinstance(metadata, dict):
+            candidates.update(
+                {
+                    metadata.get("provider"),
+                    metadata.get("provider_id"),
+                    metadata.get("providerId"),
+                    metadata.get("category"),
+                }
+            )
+        return {cls._normalize_model_identity(candidate) for candidate in candidates if candidate}
+
+    @classmethod
+    def _find_available_model(cls, *, current_user: User, provider: str, name: str) -> dict[str, Any] | None:
+        normalized_provider = cls._normalize_model_identity(provider)
+        normalized_name = cls._normalize_model_identity(name)
         options = get_language_model_options(user_id=current_user.id)
         return next(
-            (option for option in options if option.get("provider") == provider and option.get("name") == name), None
+            (
+                option
+                for option in options
+                if normalized_provider in cls._provider_candidates(option)
+                and cls._normalize_model_identity(option.get("name")) == normalized_name
+            ),
+            None,
         )
 
     @staticmethod

@@ -3,10 +3,16 @@ from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
+from langflow.services.database.models.flow.model import Flow
 from langflow.services.database.models.message.model import MessageTable
 from langflow.services.database.models.user.model import User
 from langflow.services.database.models.workspace import WorkspaceRun, WorkspaceRunEvent
-from langflow.services.workspace.schemas import WorkspaceRunStatus, WorkspaceSessionDisplayTitleGenerationRequest
+from langflow.services.workspace.schemas import (
+    WorkspaceRunMessageCreate,
+    WorkspaceRunStatus,
+    WorkspaceSessionDisplayTitleGenerationRequest,
+)
+from langflow.services.workspace.service import WorkspaceRunService
 from langflow.services.workspace.session_title_generation import WorkspaceSessionTitleGenerationService
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
@@ -23,6 +29,10 @@ async def _persist(session: AsyncSession, *records):
     await session.commit()
     for record in records:
         await session.refresh(record)
+
+
+def _flow(user: User, flow_id) -> Flow:
+    return Flow(id=flow_id, name="workspace-title-flow", data={"nodes": [], "edges": []}, user_id=user.id)
 
 
 def _run(user: User) -> WorkspaceRun:
@@ -196,6 +206,94 @@ async def test_idempotency_does_not_generate_twice(
     assert second_result.status == "skipped"
     assert second_result.reason == "already_attempted"
     assert fake_llm.calls == 1
+
+
+async def test_provider_id_matches_display_name_model_options(
+    async_session: AsyncSession, current_user: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _patch_model(monkeypatch, "Provider ID Title")
+    run = _run(current_user)
+    message = _message(run)
+    await _persist(async_session, current_user, run, message)
+
+    request = WorkspaceSessionDisplayTitleGenerationRequest(enabled=True, provider="openai", name="gpt-test")
+    result = await WorkspaceSessionTitleGenerationService.generate_for_first_user_message(
+        session=async_session, current_user=current_user, run=run, first_user_message=message, request=request
+    )
+
+    assert result.status == "updated"
+    assert result.title == "Provider ID Title"
+
+
+async def test_existing_display_title_without_source_is_treated_as_manual(
+    async_session: AsyncSession, current_user: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake_llm = _patch_model(monkeypatch, "AI Replacement")
+    run = _run(current_user)
+    run.title = "Manual Title"
+    run.metadata_json = {"display_title": "Manual Title"}
+    message = _message(run)
+    await _persist(async_session, current_user, run, message)
+
+    result = await WorkspaceSessionTitleGenerationService.generate_for_first_user_message(
+        session=async_session, current_user=current_user, run=run, first_user_message=message, request=_request()
+    )
+
+    assert result.status == "skipped"
+    assert result.reason == "manual_title_exists"
+    assert fake_llm.calls == 0
+    await async_session.refresh(run)
+    assert run.title == "Manual Title"
+    assert run.metadata_json == {"display_title": "Manual Title"}
+
+
+async def test_send_run_message_schedules_session_title_generation_payload(
+    async_session: AsyncSession, current_user: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run = _run(current_user)
+    flow = _flow(current_user, run.flow_id)
+    await _persist(async_session, current_user, flow, run)
+    scheduled: dict[str, object] = {}
+
+    def fake_schedule(**kwargs):
+        scheduled.update(kwargs)
+
+    monkeypatch.setattr(WorkspaceRunService, "_schedule_session_title_generation", staticmethod(fake_schedule))
+
+    payload = WorkspaceRunMessageCreate(text="Plan a launch", session_display_title_generation=_request())
+    response = await WorkspaceRunService.send_run_message(async_session, current_user, run.id, payload)
+
+    assert response.text == "Plan a launch"
+    assert scheduled["current_user"] == current_user
+    assert scheduled["run_id"] == run.id
+    assert scheduled["message_id"] == response.id
+    assert scheduled["request"] == payload.session_display_title_generation
+
+
+async def test_stream_run_message_schedules_session_title_generation_payload(
+    async_session: AsyncSession, current_user: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run = _run(current_user)
+    flow = _flow(current_user, run.flow_id)
+    await _persist(async_session, current_user, flow, run)
+    scheduled: dict[str, object] = {}
+
+    def fake_schedule(**kwargs):
+        scheduled.update(kwargs)
+
+    monkeypatch.setattr(WorkspaceRunService, "_schedule_session_title_generation", staticmethod(fake_schedule))
+
+    payload = WorkspaceRunMessageCreate(text="Plan a launch", session_display_title_generation=_request())
+    stream = WorkspaceRunService.stream_run_message(
+        session=async_session, current_user=current_user, run=run, payload=payload
+    )
+    first_envelope = await anext(stream)
+    await stream.aclose()
+
+    assert first_envelope["event"] == "run.status.updated"
+    assert scheduled["current_user"] == current_user
+    assert scheduled["run_id"] == run.id
+    assert scheduled["request"] == payload.session_display_title_generation
 
 
 def test_generated_title_is_sanitized() -> None:
