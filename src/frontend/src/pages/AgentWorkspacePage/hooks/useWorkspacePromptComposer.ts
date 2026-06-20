@@ -76,6 +76,7 @@ export const useWorkspacePromptComposer = ({
   const [aiRenameModel, setAiRenameModel] = useState<
     { provider: string; name: string } | undefined
   >(undefined);
+  const [aiRenameModelAvailable, setAiRenameModelAvailable] = useState(false);
   const isSubmitGuardActiveRef = useRef(false);
 
   const clearComposerAfterSuccess = useCallback(() => {
@@ -134,6 +135,17 @@ export const useWorkspacePromptComposer = ({
             ...(fileRefs.length > 0 ? { fileRefs } : {}),
             ...(evidenceScopeId ? { evidenceScopeId } : {}),
             agentName: selectedAgentName,
+            ...(aiRenameSessionEnabled &&
+            aiRenameModelAvailable &&
+            aiRenameModel
+              ? {
+                  sessionDisplayTitleGeneration: {
+                    enabled: true,
+                    provider: aiRenameModel.provider,
+                    name: aiRenameModel.name,
+                  },
+                }
+              : {}),
           },
           source,
         );
@@ -150,6 +162,9 @@ export const useWorkspacePromptComposer = ({
       }
     },
     [
+      aiRenameModel,
+      aiRenameModelAvailable,
+      aiRenameSessionEnabled,
       canSubmitPromptContext,
       clearComposerAfterSuccess,
       isAttachmentUploadInFlight,
@@ -182,6 +197,8 @@ export const useWorkspacePromptComposer = ({
       setAiRenameSessionEnabled,
       aiRenameModel,
       setAiRenameModel,
+      aiRenameModelAvailable,
+      setAiRenameModelAvailable,
       isSubmittingPrompt,
       submitPrompt,
       canSubmitPrompt,
@@ -189,6 +206,9 @@ export const useWorkspacePromptComposer = ({
       preserveComposerAfterFailure,
     }),
     [
+      aiRenameModel,
+      aiRenameModelAvailable,
+      aiRenameSessionEnabled,
       canSubmitPrompt,
       clearComposerAfterSuccess,
       isSubmittingPrompt,

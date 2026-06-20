@@ -61,6 +61,7 @@ export type WorkspacePromptComposerState = {
   selectedAgentName: string;
   aiRenameSessionEnabled: boolean;
   aiRenameModel?: WorkspacePromptAiRenameModel;
+  aiRenameModelAvailable: boolean;
 };
 
 export type WorkspacePromptComposerActions = {
@@ -73,6 +74,7 @@ export type WorkspacePromptComposerActions = {
   setAiRenameModel: Dispatch<
     SetStateAction<WorkspacePromptAiRenameModel | undefined>
   >;
+  setAiRenameModelAvailable: Dispatch<SetStateAction<boolean>>;
 };
 
 export type WorkspacePromptComposer = WorkspacePromptComposerState &
@@ -121,6 +123,8 @@ export type WorkspacePromptInputProps = {
   setAiRenameModel?: Dispatch<
     SetStateAction<WorkspacePromptAiRenameModel | undefined>
   >;
+  aiRenameModelAvailable?: boolean;
+  setAiRenameModelAvailable?: Dispatch<SetStateAction<boolean>>;
 };
 
 type WorkspaceAiRenameModelSelectorProps = {
@@ -279,6 +283,8 @@ export function WorkspacePromptInput({
   setAiRenameSessionEnabled: setControlledAiRenameSessionEnabled,
   aiRenameModel: controlledAiRenameModel,
   setAiRenameModel: setControlledAiRenameModel,
+  aiRenameModelAvailable: controlledAiRenameModelAvailable,
+  setAiRenameModelAvailable: setControlledAiRenameModelAvailable,
 }: WorkspacePromptInputProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const generatedFileInputId = useId();
@@ -296,7 +302,7 @@ export function WorkspacePromptInput({
   const [localAiRenameModel, setLocalAiRenameModel] = useState<
     WorkspacePromptAiRenameModel | undefined
   >(undefined);
-  const [isAiRenameModelAvailable, setIsAiRenameModelAvailable] =
+  const [localAiRenameModelAvailable, setLocalAiRenameModelAvailable] =
     useState(false);
 
   const defaultEvidenceScopeId = useMemo(() => {
@@ -363,6 +369,14 @@ export function WorkspacePromptInput({
     setControlledAiRenameModel ??
     composer?.setAiRenameModel ??
     setLocalAiRenameModel;
+  const isAiRenameModelAvailable =
+    controlledAiRenameModelAvailable ??
+    composer?.aiRenameModelAvailable ??
+    localAiRenameModelAvailable;
+  const setAiRenameModelAvailable =
+    setControlledAiRenameModelAvailable ??
+    composer?.setAiRenameModelAvailable ??
+    setLocalAiRenameModelAvailable;
   const [isEvidenceScopePopoverOpen, setIsEvidenceScopePopoverOpen] =
     useState(false);
   const [isAgentPopoverOpen, setIsAgentPopoverOpen] = useState(false);
@@ -1107,7 +1121,7 @@ export function WorkspacePromptInput({
                   aiRenameModel={aiRenameModel}
                   setAiRenameModel={setAiRenameModel}
                   theme={theme}
-                  onAvailabilityChange={setIsAiRenameModelAvailable}
+                  onAvailabilityChange={setAiRenameModelAvailable}
                 />
               ) : null}
               {pendingFiles.map((file) => (
