@@ -3363,6 +3363,41 @@ describe("AgentWorkspacePage", () => {
     });
   });
 
+  it("preserves existing session status when a minimal rename payload omits status", async () => {
+    render(<AgentWorkspacePage />);
+
+    await bindDefaultSessionToWorkspaceRun();
+    const source = await getActiveMockEventSource();
+
+    await emitWorkspaceStreamEvent(source, "session.promoted", {
+      session: {
+        id: "stream-session",
+        title: "Streamed Session",
+        agentName: "Stream agent",
+        timeLabel: "now",
+        runId: "run-created-1",
+        status: "RUNNING",
+      },
+    });
+
+    expect(
+      (await findSessionButton("Streamed Session")).querySelector("span"),
+    ).toHaveStyle({ backgroundColor: "#2e6bf0" });
+
+    await emitWorkspaceStreamEvent(source, "session.renamed", {
+      session: {
+        id: "stream-session",
+        title: "Renamed Session",
+        run_id: "run-created-1",
+      },
+    });
+
+    expect(querySessionButton("Streamed Session")).toBeUndefined();
+    expect(
+      (await findSessionButton("Renamed Session")).querySelector("span"),
+    ).toHaveStyle({ backgroundColor: "#2e6bf0" });
+  });
+
   it("ignores unknown event names and malformed JSON without clearing existing UI state", async () => {
     render(<AgentWorkspacePage />);
 

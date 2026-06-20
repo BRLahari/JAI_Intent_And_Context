@@ -286,6 +286,8 @@ const getCompleteSession = (
   const title = asString(session.title ?? payload.title);
   const agentName = asString(session.agentName ?? session.agent_name);
   const timeLabel = asString(session.timeLabel ?? session.time_label);
+  const isDefault =
+    asBoolean(session.isDefault) ?? asBoolean(session.is_default);
 
   if (!id || !title) {
     return undefined;
@@ -299,8 +301,13 @@ const getCompleteSession = (
     status: asWorkspaceRunStatus(session.status) ?? "PENDING",
     runId: asString(session.runId ?? session.run_id),
     isLocalShell: false,
-    isDefault: session.isDefault === true || session.is_default === true,
+    isDefault,
   };
+};
+
+const hasCompleteSessionStatus = (payload: Record<string, unknown>) => {
+  const session = asRecord(payload.session ?? payload);
+  return asWorkspaceRunStatus(session.status) !== undefined;
 };
 
 const getTraceEvent = (
@@ -453,6 +460,7 @@ export const reduceWorkspaceRunEvent = (
       return {
         ...base,
         session: getCompleteSession(payload),
+        sessionHasStatus: hasCompleteSessionStatus(payload),
         shouldRefetchSharedSessions: true,
         shouldRefetchRunDetail: !!runId,
         shouldRefetchTopBar: !!runId,

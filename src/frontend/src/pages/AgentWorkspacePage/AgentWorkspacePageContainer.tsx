@@ -616,7 +616,11 @@ export function AgentWorkspacePageContainer() {
   );
 
   const reconcileWorkspaceSessionFromStream = useCallback(
-    (session: WorkspaceSidebarSessionItem, mode: "upsert" | "remove") => {
+    (
+      session: WorkspaceSidebarSessionItem,
+      mode: "upsert" | "remove",
+      { preserveExistingStatus = false } = {},
+    ) => {
       const reconcile = (sessions: WorkspaceSidebarSessionItem[]) => {
         if (mode === "remove") {
           return sessions.filter((item) => item.id !== session.id);
@@ -634,7 +638,7 @@ export function AgentWorkspacePageContainer() {
                 ...item,
                 title: session.title,
                 runId: session.runId ?? item.runId,
-                status: session.status ?? item.status,
+                status: preserveExistingStatus ? item.status : session.status,
                 isDefault: session.isDefault ?? item.isDefault,
                 isLocalShell: false,
               }
@@ -733,6 +737,11 @@ export function AgentWorkspacePageContainer() {
           reduction.shouldRemoveSession || reduction.shouldArchiveSession
             ? "remove"
             : "upsert",
+          {
+            preserveExistingStatus:
+              reduction.type === "session.renamed" &&
+              reduction.sessionHasStatus !== true,
+          },
         );
       }
 

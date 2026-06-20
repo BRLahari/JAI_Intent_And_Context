@@ -288,6 +288,7 @@ describe("workspaceRunEventsReducer", () => {
                 agentName: "Agent",
                 timeLabel: "Now",
                 runId: "run-1",
+                status: "RUNNING",
               },
             },
           }),
@@ -302,6 +303,9 @@ describe("workspaceRunEventsReducer", () => {
         ...expectedLifecycleFlags,
       ]);
       const lifecycleFlags = expectedLifecycleFlags as readonly string[];
+      if (eventType === "session.renamed") {
+        expect(reduction.sessionHasStatus).toBe(true);
+      }
       expect(reduction.shouldRemoveSession).toBe(
         lifecycleFlags.includes("shouldRemoveSession") ? true : undefined,
       );
@@ -372,6 +376,7 @@ describe("workspaceRunEventsReducer", () => {
     expect(reduction.shouldRefetchSharedSessions).toBe(true);
     expect(reduction.shouldRefetchRunDetail).toBe(true);
     expect(reduction.shouldRefetchTopBar).toBe(true);
+    expect(reduction.sessionHasStatus).toBe(false);
   });
 
   it("marks error messages for TopBar summary refetch because they affect attention counts", () => {

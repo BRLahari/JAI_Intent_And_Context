@@ -62,6 +62,7 @@ export type WorkspaceRunEventsReduction = {
   status?: WorkspaceRunStatus;
   message?: WorkspaceRunMessageRead;
   session?: WorkspaceSidebarSessionItem;
+  sessionHasStatus?: boolean;
   traceEvent?: TraceEvent;
   shouldRemoveSession?: boolean;
   shouldArchiveSession?: boolean;
