@@ -359,6 +359,42 @@ describe("workspaceRunEventsReducer", () => {
     ).toBe("Generated Title");
   });
 
+  it("handles live session.renamed events and requests title cache sync", () => {
+    const reduction = reduceWorkspaceRunEvent(
+      {
+        type: "session.renamed",
+        data: JSON.stringify({
+          event: "session.renamed",
+          run_id: "run-1",
+          payload: {
+            session: {
+              id: "session-1",
+              title: "Generated title",
+              agentName: "agent",
+              timeLabel: "now",
+              runId: "run-1",
+              status: "RUNNING",
+            },
+            source: "ai",
+          },
+        }),
+      },
+      "run-1",
+    );
+
+    expect(reduction.session).toMatchObject({
+      id: "session-1",
+      title: "Generated title",
+      agentName: "agent",
+      timeLabel: "now",
+      runId: "run-1",
+      status: "RUNNING",
+    });
+    expect(reduction.shouldRefetchSharedSessions).toBe(true);
+    expect(reduction.shouldRefetchRunDetail).toBe(true);
+    expect(reduction.shouldRefetchTopBar).toBe(true);
+  });
+
   it("parses persisted session.renamed envelopes with nested payload.session", () => {
     const reduction = reduceWorkspaceRunEvent(
       {

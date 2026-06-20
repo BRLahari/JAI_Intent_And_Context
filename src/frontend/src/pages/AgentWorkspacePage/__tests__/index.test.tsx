@@ -1676,6 +1676,55 @@ describe("AgentWorkspacePage", () => {
     );
   });
 
+  it("syncs session.renamed titles across sidebar, run header, overview, and query caches", async () => {
+    setupSharedRunSelectionSessions();
+
+    render(<AgentWorkspacePage />);
+
+    await findSessionButton("Persisted run A");
+    fireEvent.click(await findSessionButton("Persisted run B"));
+    await screen.findByTestId("workspace-run-detail");
+    await waitFor(() => {
+      expect(getSessionButton("Persisted run B")).toHaveAttribute(
+        "aria-current",
+        "true",
+      );
+    });
+    expect(screen.getAllByText("Persisted run B").length).toBeGreaterThan(1);
+
+    const source = await getActiveMockEventSource();
+    mockQueryClient.invalidateQueries.mockClear();
+
+    await emitWorkspaceStreamEvent(source, "session.renamed", {
+      session: {
+        id: "persisted-b",
+        title: "Generated title",
+        agentName: "Revenue agent",
+        timeLabel: "now",
+        runId: "run-persisted-b",
+        status: "RUNNING",
+      },
+      source: "ai",
+    });
+
+    await waitFor(() => {
+      expect(querySessionButton("Persisted run B")).toBeUndefined();
+      expect(getSessionButton("Generated title")).toBeInTheDocument();
+      expect(
+        screen.getAllByText("Generated title").length,
+      ).toBeGreaterThanOrEqual(3);
+    });
+    expect(mockQueryClient.invalidateQueries).toHaveBeenCalledWith({
+      queryKey: ["useGetSharedWorkspaceSessions"],
+    });
+    expect(mockQueryClient.invalidateQueries).toHaveBeenCalledWith({
+      queryKey: ["useGetWorkspaceRunDetail", "run-persisted-b"],
+    });
+    expect(mockQueryClient.invalidateQueries).toHaveBeenCalledWith({
+      queryKey: ["useGetWorkspaceRunTopBar", "run-persisted-b"],
+    });
+  });
+
   it("reload restores the selected run and messages query uses the restored runId", async () => {
     setupSharedRunSelectionSessions();
     window.localStorage.setItem(getSelectedSessionStorageKey(), "persisted-b");
