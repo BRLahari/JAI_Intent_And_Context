@@ -628,7 +628,17 @@ export function AgentWorkspacePageContainer() {
         }
 
         return sessions.map((item) =>
-          item.id === session.id ? { ...item, ...session } : item,
+          item.id === session.id
+            ? {
+                ...session,
+                ...item,
+                title: session.title,
+                runId: session.runId ?? item.runId,
+                status: session.status ?? item.status,
+                isDefault: session.isDefault ?? item.isDefault,
+                isLocalShell: false,
+              }
+            : item,
         );
       };
 
@@ -667,7 +677,10 @@ export function AgentWorkspacePageContainer() {
         return;
       }
 
-      if (eventRunId && (reduction.status || reduction.traceEvent)) {
+      if (
+        eventRunId &&
+        (reduction.status || reduction.traceEvent || reduction.session?.title)
+      ) {
         setWorkspaceRunsById((currentRuns) =>
           applyWorkspaceRunEventReduction(currentRuns, reduction, (runId) =>
             buildWorkspaceRunShell(runId, selectedSession),
@@ -721,8 +734,16 @@ export function AgentWorkspacePageContainer() {
             ? "remove"
             : "upsert",
         );
-      } else if (reduction.shouldRefetchSharedSessions) {
-        refreshSharedWorkspaceSessionsFromStream();
+      }
+
+      if (reduction.shouldRefetchSharedSessions) {
+        queryClient.invalidateQueries({
+          queryKey: ["useGetSharedWorkspaceSessions"],
+        });
+
+        if (!reduction.session) {
+          refreshSharedWorkspaceSessionsFromStream();
+        }
       }
 
       if (eventRunId) {
@@ -1525,7 +1546,8 @@ export function AgentWorkspacePageContainer() {
     onOptimisticUserMessage: ({ message, sessionId }) => {
       queryClient.setQueriesData<ConversationMessage[]>(
         { queryKey: ["useConversationMessages", sourceFlowId, sessionId] },
-        (currentMessages) => upsertConversationMessage(currentMessages, message),
+        (currentMessages) =>
+          upsertConversationMessage(currentMessages, message),
       );
     },
     onPromoteLocalSession: handlePromoteLocalSessionForPrompt,

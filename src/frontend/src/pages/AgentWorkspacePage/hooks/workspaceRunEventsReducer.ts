@@ -21,7 +21,10 @@ export const applyWorkspaceRunEventReduction = (
 ): Record<string, AgentWorkspaceRun> => {
   const { runId } = reduction;
 
-  if (!runId || (!reduction.status && !reduction.traceEvent)) {
+  if (
+    !runId ||
+    (!reduction.status && !reduction.traceEvent && !reduction.session?.title)
+  ) {
     return currentRuns;
   }
 
@@ -44,6 +47,15 @@ export const applyWorkspaceRunEventReduction = (
 
     if (run && run.status !== reduction.status) {
       nextRun = { ...run, status: reduction.status };
+      didChange = true;
+    }
+  }
+
+  if (reduction.session?.title) {
+    const run = getNextRun();
+
+    if (run && run.title !== reduction.session.title) {
+      nextRun = { ...run, title: reduction.session.title };
       didChange = true;
     }
   }
@@ -136,11 +148,18 @@ const getPayloadRecord = (envelope: Record<string, unknown>) => {
 const getRunId = (
   payload: Record<string, unknown>,
   envelope: Record<string, unknown>,
-) =>
-  asString(payload.runId) ??
-  asString(payload.run_id) ??
-  asString(envelope.runId) ??
-  asString(envelope.run_id);
+) => {
+  const session = asRecord(payload.session);
+
+  return (
+    asString(payload.runId) ??
+    asString(payload.run_id) ??
+    asString(session.runId) ??
+    asString(session.run_id) ??
+    asString(envelope.runId) ??
+    asString(envelope.run_id)
+  );
+};
 
 const getBranchRunId = (
   payload: Record<string, unknown>,
@@ -264,19 +283,19 @@ const getCompleteSession = (
 ): WorkspaceSidebarSessionItem | undefined => {
   const session = asRecord(payload.session ?? payload);
   const id = asString(session.id ?? session.sessionId ?? session.session_id);
-  const title = asString(session.title);
+  const title = asString(session.title ?? payload.title);
   const agentName = asString(session.agentName ?? session.agent_name);
   const timeLabel = asString(session.timeLabel ?? session.time_label);
 
-  if (!id || !title || !agentName || !timeLabel) {
+  if (!id || !title) {
     return undefined;
   }
 
   return {
     id,
     title,
-    agentName,
-    timeLabel,
+    agentName: agentName ?? "Agent",
+    timeLabel: timeLabel ?? "now",
     status: asWorkspaceRunStatus(session.status) ?? "PENDING",
     runId: asString(session.runId ?? session.run_id),
     isLocalShell: false,
@@ -425,11 +444,18 @@ export const reduceWorkspaceRunEvent = (
         shouldRefetchTopBar: !!runId,
       };
     case "session.promoted":
+      return {
+        ...base,
+        session: getCompleteSession(payload),
+        shouldRefetchSharedSessions: true,
+      };
     case "session.renamed":
       return {
         ...base,
         session: getCompleteSession(payload),
         shouldRefetchSharedSessions: true,
+        shouldRefetchRunDetail: !!runId,
+        shouldRefetchTopBar: !!runId,
       };
     case "session.deleted":
       return {

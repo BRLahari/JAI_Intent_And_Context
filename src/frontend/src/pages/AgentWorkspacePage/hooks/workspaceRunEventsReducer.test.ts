@@ -270,7 +270,7 @@ describe("workspaceRunEventsReducer", () => {
 
   it.each([
     ["session.promoted", []],
-    ["session.renamed", []],
+    ["session.renamed", ["shouldRefetchRunDetail", "shouldRefetchTopBar"]],
     ["session.deleted", ["shouldRemoveSession"]],
     ["session.archived", ["shouldArchiveSession"]],
   ] as const)(
@@ -297,7 +297,10 @@ describe("workspaceRunEventsReducer", () => {
 
       expect(reduction.known).toBe(true);
       expect(reduction.session?.id).toBe("session-1");
-      expectRefetchFlags(reduction, ["shouldRefetchSharedSessions"]);
+      expectRefetchFlags(reduction, [
+        "shouldRefetchSharedSessions",
+        ...expectedLifecycleFlags,
+      ]);
       const lifecycleFlags = expectedLifecycleFlags as readonly string[];
       expect(reduction.shouldRemoveSession).toBe(
         lifecycleFlags.includes("shouldRemoveSession") ? true : undefined,
@@ -307,6 +310,69 @@ describe("workspaceRunEventsReducer", () => {
       );
     },
   );
+
+  it("parses minimal session.renamed payload aliases and patches run titles", () => {
+    const reduction = reduceWorkspaceRunEvent(
+      {
+        type: "session.renamed",
+        data: JSON.stringify({
+          payload: {
+            session: {
+              id: "session-1",
+              title: "Generated Title",
+              agent_name: "Agent",
+              run_id: "run-1",
+              is_default: true,
+            },
+          },
+        }),
+      },
+      "run-1",
+    );
+
+    expect(reduction.runId).toBe("run-1");
+    expect(reduction.session).toMatchObject({
+      id: "session-1",
+      title: "Generated Title",
+      agentName: "Agent",
+      runId: "run-1",
+      isDefault: true,
+    });
+    expect(reduction.shouldRefetchRunDetail).toBe(true);
+    expect(reduction.shouldRefetchTopBar).toBe(true);
+
+    const currentRun = {
+      ...TEST_AGENT_WORKSPACE_RUN,
+      id: "run-1",
+      title: "Old Title",
+    };
+
+    expect(
+      applyWorkspaceRunEventReduction(
+        { [currentRun.id]: currentRun },
+        reduction,
+      )[currentRun.id].title,
+    ).toBe("Generated Title");
+  });
+
+  it("falls back to shared session refetch for malformed session.renamed payloads", () => {
+    const reduction = reduceWorkspaceRunEvent(
+      {
+        type: "session.renamed",
+        data: JSON.stringify({
+          runId: "run-1",
+          payload: { title: "Missing session id" },
+        }),
+      },
+      "run-1",
+    );
+
+    expect(reduction.known).toBe(true);
+    expect(reduction.session).toBeUndefined();
+    expect(reduction.shouldRefetchSharedSessions).toBe(true);
+    expect(reduction.shouldRefetchRunDetail).toBe(true);
+    expect(reduction.shouldRefetchTopBar).toBe(true);
+  });
 
   it("marks error messages for TopBar summary refetch because they affect attention counts", () => {
     const reduction = reduceWorkspaceRunEvent(
