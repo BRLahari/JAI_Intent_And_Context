@@ -4879,3 +4879,94 @@ async def test_session_title_generation_default_session_event_payload_marks_defa
 
     assert result.status == "updated"
     assert result.event.payload_json["session"]["isDefault"] is True
+
+
+class _CapturingTitleLLM:
+    def __init__(self, title: str = "File Analysis") -> None:
+        self.title = title
+        self.messages: list[object] = []
+
+    async def ainvoke(self, messages: list[object]) -> str:
+        self.messages = messages
+        return self.title
+
+
+async def test_session_title_generation_prompt_includes_safe_attachment_basenames() -> None:
+    from langflow.services.workspace.session_title_generation import WorkspaceSessionTitleGenerationService
+
+    llm = _CapturingTitleLLM()
+
+    title = await WorkspaceSessionTitleGenerationService._invoke_llm(
+        llm,
+        "帮我看看这个文件",
+        files=[
+            "/tmp/uploads/sales_q2.xlsx",
+            {"filename": "customer_feedback.csv", "mime_type": "text/csv"},
+        ],
+    )
+
+    assert title == "File Analysis"
+    human_prompt = llm.messages[1].content
+    assert "User message:" in human_prompt
+    assert "Attachments (2):" in human_prompt
+    assert "sales_q2.xlsx" in human_prompt
+    assert "customer_feedback.csv (text/csv)" in human_prompt
+    assert "/tmp/uploads" not in human_prompt
+
+
+async def test_session_title_generation_prompt_sanitizes_path_like_attachment_names() -> None:
+    from langflow.services.workspace.session_title_generation import WorkspaceSessionTitleGenerationService
+
+    llm = _CapturingTitleLLM()
+
+    await WorkspaceSessionTitleGenerationService._invoke_llm(
+        llm,
+        "帮我看看这个文件",
+        files=["../secret/sales_q2.xlsx", r"C:\\Users\\me\\customer_feedback.csv"],
+    )
+
+    human_prompt = llm.messages[1].content
+    assert "sales_q2.xlsx" in human_prompt
+    assert "customer_feedback.csv" in human_prompt
+    assert "../secret" not in human_prompt
+    assert "C:\\Users" not in human_prompt
+
+
+async def test_session_title_generation_prompt_does_not_include_file_content_or_storage_urls() -> None:
+    from langflow.services.workspace.session_title_generation import WorkspaceSessionTitleGenerationService
+
+    llm = _CapturingTitleLLM()
+
+    await WorkspaceSessionTitleGenerationService._invoke_llm(
+        llm,
+        "summarize this",
+        files=[
+            "https://storage.example/signed/report-raw.pdf?token=secret-token",
+            {
+                "filename": "/storage/private/report.pdf",
+                "mimeType": "application/pdf",
+                "content": "TOP SECRET FILE BODY",
+                "url": "https://storage.example/signed?token=secret-token",
+                "path": "/storage/private/report.pdf",
+            },
+        ],
+    )
+
+    human_prompt = llm.messages[1].content
+    assert "report-raw.pdf" in human_prompt
+    assert "report.pdf (application/pdf)" in human_prompt
+    assert "TOP SECRET FILE BODY" not in human_prompt
+    assert "secret-token" not in human_prompt
+    assert "/storage/private" not in human_prompt
+    assert "storage.example" not in human_prompt
+
+
+async def test_session_title_generation_prompt_without_files_keeps_existing_user_text_behavior() -> None:
+    from langflow.services.workspace.session_title_generation import WorkspaceSessionTitleGenerationService
+
+    llm = _CapturingTitleLLM("Launch Plan")
+
+    title = await WorkspaceSessionTitleGenerationService._invoke_llm(llm, "Help me plan a launch")
+
+    assert title == "Launch Plan"
+    assert llm.messages[1].content == "Help me plan a launch"

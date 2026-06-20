@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import os
 import re
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any, Literal
+from urllib.parse import urlparse
 
 from langchain_core.messages import HumanMessage, SystemMessage
 from lfx.base.models.unified_models import get_language_model_options, get_llm
@@ -36,6 +38,8 @@ TitleGenerationReason = Literal[
 ]
 
 _MAX_GENERATED_TITLE_LENGTH = 60
+_MAX_ATTACHMENT_FILENAME_LENGTH = 120
+_MAX_TITLE_PROMPT_ATTACHMENTS = 10
 _DEFAULT_TITLE_PLACEHOLDERS = {"default session", "untitled run", "new run"}
 _TITLE_SYSTEM_PROMPT = """Generate a concise title for this chat session based on the user's first message.
 
@@ -147,7 +151,7 @@ class WorkspaceSessionTitleGenerationService:
         now = datetime.now(timezone.utc)
         now_iso = now.isoformat()
         try:
-            raw_title = await cls._invoke_llm(llm, first_user_message.text)
+            raw_title = await cls._invoke_llm(llm, first_user_message.text, files=first_user_message.files)
         except Exception as exc:  # noqa: BLE001
             await cls._record_attempt(
                 session=session,
@@ -391,9 +395,12 @@ class WorkspaceSessionTitleGenerationService:
         max_sequence = (await session.exec(statement)).one()
         return int(max_sequence or 0) + 1
 
-    @staticmethod
-    async def _invoke_llm(llm: Any, user_text: str) -> str:
-        messages = [SystemMessage(content=_TITLE_SYSTEM_PROMPT), HumanMessage(content=user_text)]
+    @classmethod
+    async def _invoke_llm(cls, llm: Any, user_text: str, files: list[Any] | None = None) -> str:
+        messages = [
+            SystemMessage(content=_TITLE_SYSTEM_PROMPT),
+            HumanMessage(content=cls._build_human_prompt(user_text, files)),
+        ]
         if hasattr(llm, "ainvoke"):
             response = await llm.ainvoke(messages)
         else:
@@ -402,6 +409,70 @@ class WorkspaceSessionTitleGenerationService:
         if isinstance(content, list):
             content = " ".join(str(item.get("text", item)) if isinstance(item, dict) else str(item) for item in content)
         return str(content)
+
+    @classmethod
+    def _build_human_prompt(cls, user_text: str, files: list[Any] | None = None) -> str:
+        safe_attachments = cls._safe_attachment_metadata(files)
+        if not safe_attachments:
+            return user_text
+        attachment_lines = [f"- {attachment}" for attachment in safe_attachments]
+        return "\n".join(
+            ["User message:", user_text, "", f"Attachments ({len(safe_attachments)}):", *attachment_lines]
+        )
+
+    @classmethod
+    def _safe_attachment_metadata(cls, files: list[Any] | None = None) -> list[str]:
+        if not files:
+            return []
+        safe_files: list[str] = []
+        for file_item in files[:_MAX_TITLE_PROMPT_ATTACHMENTS]:
+            filename, mime_type = cls._attachment_filename_and_mime(file_item)
+            safe_filename = cls._sanitize_attachment_filename(filename)
+            if not safe_filename:
+                continue
+            safe_files.append(f"{safe_filename} ({mime_type})" if mime_type else safe_filename)
+        return safe_files
+
+    @staticmethod
+    def _attachment_filename_and_mime(file_item: Any) -> tuple[str | None, str | None]:
+        if isinstance(file_item, str):
+            return file_item, None
+        if isinstance(file_item, dict):
+            filename = (
+                file_item.get("filename")
+                or file_item.get("file_name")
+                or file_item.get("name")
+                or file_item.get("basename")
+            )
+            mime_type = file_item.get("mime_type") or file_item.get("mimeType") or file_item.get("content_type")
+            return (str(filename) if filename else None, str(mime_type) if mime_type else None)
+        filename = (
+            getattr(file_item, "filename", None)
+            or getattr(file_item, "file_name", None)
+            or getattr(file_item, "name", None)
+            or getattr(file_item, "basename", None)
+        )
+        mime_type = (
+            getattr(file_item, "mime_type", None)
+            or getattr(file_item, "mimeType", None)
+            or getattr(file_item, "content_type", None)
+        )
+        return (str(filename) if filename else None, str(mime_type) if mime_type else None)
+
+    @staticmethod
+    def _sanitize_attachment_filename(filename: str | None) -> str | None:
+        if not filename:
+            return None
+        normalized = str(filename).replace("\\", "/")
+        parsed = urlparse(normalized)
+        if parsed.scheme and parsed.netloc:
+            normalized = parsed.path
+        basename = os.path.basename(normalized).split("?", 1)[0].split("#", 1)[0]
+        basename = "".join(char for char in basename if char.isprintable() and char not in {"\x7f"})
+        basename = basename.strip().strip(".")
+        if not basename:
+            return None
+        return basename[:_MAX_ATTACHMENT_FILENAME_LENGTH].rstrip() or None
 
     @staticmethod
     def sanitize_title(raw_title: str | None) -> str | None:
