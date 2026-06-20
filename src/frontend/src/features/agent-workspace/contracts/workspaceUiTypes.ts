@@ -54,6 +54,12 @@ export type TraceTab = "timeline" | "raw" | "guardrails" | "retries";
 
 export type SharedPersistenceMode = "unknown" | "available" | "unavailable";
 
+export type WorkspacePromptAiRenameGeneration = {
+  enabled: boolean;
+  provider?: string;
+  name?: string;
+};
+
 export type WorkspacePromptSubmitPayload = {
   text: string;
   /** Runtime file references sent to the workspace execution API. */
@@ -62,6 +68,7 @@ export type WorkspacePromptSubmitPayload = {
   fileRefs?: ConversationFile[];
   evidenceScopeId?: string;
   agentName: string;
+  sessionDisplayTitleGeneration?: WorkspacePromptAiRenameGeneration;
 };
 
 export type WorkspacePromptSubmitResult =

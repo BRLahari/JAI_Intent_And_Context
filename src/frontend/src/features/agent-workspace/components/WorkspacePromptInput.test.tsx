@@ -4,6 +4,18 @@ import {
   WorkspacePromptInput,
 } from "./WorkspacePromptInput";
 
+const mockUseGetModelProviders = jest.fn();
+const mockUseGetEnabledModels = jest.fn();
+
+jest.mock("@/controllers/API/queries/models/use-get-model-providers", () => ({
+  useGetModelProviders: (...args: unknown[]) =>
+    mockUseGetModelProviders(...args),
+}));
+
+jest.mock("@/controllers/API/queries/models/use-get-enabled-models", () => ({
+  useGetEnabledModels: (...args: unknown[]) => mockUseGetEnabledModels(...args),
+}));
+
 jest.mock(
   "@/controllers/API/queries/workspace/use-get-evidence-scopes",
   () => ({
@@ -65,12 +77,42 @@ const renderPromptInput = ({
   );
 
 describe("WorkspacePromptInput", () => {
+  beforeEach(() => {
+    mockUseGetModelProviders.mockReturnValue({
+      data: [
+        {
+          provider: "OpenAI",
+          is_enabled: true,
+          models: [
+            { model_name: "gpt-4.1", metadata: { model_type: "llm" } },
+            {
+              model_name: "text-embedding-3-small",
+              metadata: { model_type: "embeddings" },
+            },
+          ],
+        },
+      ],
+      isError: false,
+      isLoading: false,
+    });
+    mockUseGetEnabledModels.mockReturnValue({
+      data: {
+        enabled_models: {
+          OpenAI: { "gpt-4.1": true, "text-embedding-3-small": true },
+        },
+      },
+      isError: false,
+      isLoading: false,
+    });
+  });
 
   it("uses Entry hint and Send ↑ label", () => {
     renderPromptInput();
 
     expect(screen.getByText("Entry")).toBeInTheDocument();
-    expect(screen.getByTestId("workspace-prompt-send")).toHaveTextContent("Send ↑");
+    expect(screen.getByTestId("workspace-prompt-send")).toHaveTextContent(
+      "Send ↑",
+    );
   });
 
   it("submits on Enter but not Shift+Enter or composing Enter", async () => {
@@ -80,7 +122,10 @@ describe("WorkspacePromptInput", () => {
     const textarea = screen.getByTestId("workspace-prompt-input");
 
     fireEvent.keyDown(textarea, { key: "Enter", shiftKey: true });
-    fireEvent.keyDown(textarea, { key: "Enter", nativeEvent: { isComposing: true } });
+    fireEvent.keyDown(textarea, {
+      key: "Enter",
+      isComposing: true,
+    });
     expect(onSubmitPrompt).not.toHaveBeenCalled();
 
     fireEvent.keyDown(textarea, { key: "Enter" });
@@ -159,6 +204,89 @@ describe("WorkspacePromptInput", () => {
     );
     expect(onSubmitPrompt.mock.calls[0][0].fileRefs).not.toContainEqual(
       expect.objectContaining({ name: "ignored-name.pdf" }),
+    );
+  });
+
+  it("shows AI rename model selector only when toggle is enabled", () => {
+    renderPromptInput();
+
+    expect(
+      screen.queryByTestId("workspace-ai-rename-model-select"),
+    ).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId("workspace-ai-rename-toggle"));
+
+    expect(
+      screen.getByTestId("workspace-ai-rename-model-select"),
+    ).toBeInTheDocument();
+  });
+
+  it("filters embedding models out of AI rename choices", () => {
+    renderPromptInput();
+
+    fireEvent.click(screen.getByTestId("workspace-ai-rename-toggle"));
+
+    expect(screen.getByText("OpenAI / gpt-4.1")).toBeInTheDocument();
+    expect(
+      screen.queryByText(/text-embedding-3-small/),
+    ).not.toBeInTheDocument();
+  });
+
+  it("keeps send enabled and omits AI rename payload without an available model", async () => {
+    const onSubmitPrompt = jest.fn(() => true);
+    mockUseGetEnabledModels.mockReturnValue({
+      data: { enabled_models: { OpenAI: { "gpt-4.1": false } } },
+      isError: false,
+      isLoading: false,
+    });
+    renderPromptInput({ onSubmitPrompt });
+
+    fireEvent.click(screen.getByTestId("workspace-ai-rename-toggle"));
+
+    expect(screen.getByTestId("workspace-prompt-send")).not.toBeDisabled();
+    expect(screen.getByTestId("workspace-ai-rename-warning")).toHaveTextContent(
+      "Select an available model",
+    );
+
+    fireEvent.click(screen.getByTestId("workspace-prompt-send"));
+
+    await waitFor(() => expect(onSubmitPrompt).toHaveBeenCalled());
+    expect(onSubmitPrompt.mock.calls[0][0]).not.toHaveProperty(
+      "sessionDisplayTitleGeneration",
+    );
+  });
+
+  it("includes AI rename payload when enabled and an available model is selected", async () => {
+    const onSubmitPrompt = jest.fn(() => true);
+    renderPromptInput({ onSubmitPrompt });
+
+    fireEvent.click(screen.getByTestId("workspace-ai-rename-toggle"));
+    fireEvent.change(screen.getByTestId("workspace-ai-rename-model-select"), {
+      target: { value: "OpenAI::gpt-4.1" },
+    });
+    fireEvent.click(screen.getByTestId("workspace-prompt-send"));
+
+    await waitFor(() => expect(onSubmitPrompt).toHaveBeenCalled());
+    expect(onSubmitPrompt).toHaveBeenCalledWith(
+      expect.objectContaining({
+        sessionDisplayTitleGeneration: {
+          enabled: true,
+          provider: "OpenAI",
+          name: "gpt-4.1",
+        },
+      }),
+    );
+  });
+
+  it("omits AI rename payload when disabled", async () => {
+    const onSubmitPrompt = jest.fn(() => true);
+    renderPromptInput({ onSubmitPrompt });
+
+    fireEvent.click(screen.getByTestId("workspace-prompt-send"));
+
+    await waitFor(() => expect(onSubmitPrompt).toHaveBeenCalled());
+    expect(onSubmitPrompt.mock.calls[0][0]).not.toHaveProperty(
+      "sessionDisplayTitleGeneration",
     );
   });
 
