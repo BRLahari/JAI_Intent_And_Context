@@ -3596,6 +3596,57 @@ class WorkspaceRunService:
         return result.event
 
     @staticmethod
+    def _start_session_title_generation_event_task(
+        *,
+        current_user: User,
+        run_id: UUID,
+        message_id: UUID,
+        request: WorkspaceSessionDisplayTitleGenerationRequest | None,
+    ) -> asyncio.Future[WorkspaceRunEvent | None] | None:
+        """Start title generation in a separate DB session so streaming can continue immediately."""
+        if not request or not request.enabled:
+            return None
+
+        async def generate_title_event() -> WorkspaceRunEvent | None:
+            async with session_scope() as title_session:
+                run = await title_session.get(WorkspaceRun, run_id)
+                message = await title_session.get(MessageTable, message_id)
+                if run is None or message is None:
+                    return None
+                return await WorkspaceRunService._generate_session_title_event(
+                    session=title_session,
+                    current_user=current_user,
+                    run=run,
+                    message=message,
+                    request=request,
+                )
+
+        title_generation_task = asyncio.create_task(generate_title_event())
+        title_generation_task.add_done_callback(lambda task: task.exception() if not task.cancelled() else None)
+        return title_generation_task
+
+    @staticmethod
+    async def _completed_session_title_generation_event(
+        task: asyncio.Future[WorkspaceRunEvent | None],
+    ) -> WorkspaceRunEvent | None:
+        """Return a completed title event without letting task failures affect streaming."""
+        try:
+            return task.result()
+        except Exception as exc:  # noqa: BLE001
+            await logger.awarning(f"Workspace session title generation task failed: {exc!s}")
+            return None
+
+    @staticmethod
+    def _build_session_renamed_stream_envelope(run: WorkspaceRun, event: WorkspaceRunEvent) -> dict[str, Any]:
+        """Build reducer-compatible session.renamed stream payload from the persisted event."""
+        return {
+            "event": "session.renamed",
+            "run_id": str(event.run_id or run.id),
+            "timestamp": _utc_isoformat(event.created_at),
+            "payload": event.payload_json or {},
+        }
+
+    @staticmethod
     async def send_run_message(
         session: AsyncSession,
         current_user: User,
@@ -3750,13 +3801,13 @@ class WorkspaceRunService:
         await session.refresh(message)
         await session.refresh(status_event)
         await session.refresh(message_event)
-        title_event = await WorkspaceRunService._generate_session_title_event(
-            session=session,
+        title_event_task = WorkspaceRunService._start_session_title_generation_event_task(
             current_user=current_user,
-            run=run,
-            message=message,
+            run_id=run.id,
+            message_id=message.id,
             request=payload.session_display_title_generation,
         )
+        title_event_emitted = False
 
         emitted_message_ids: set[UUID] = {message.id}
 
@@ -3764,8 +3815,13 @@ class WorkspaceRunService:
         yield _workspace_sse_payload(
             WorkspaceRunService._build_message_stream_envelope("message.created", run, message)
         )
-        if title_event is not None:
-            yield _workspace_sse_payload(WorkspaceRunService._build_run_event_stream_envelope(title_event))
+        if title_event_task is not None and title_event_task.done():
+            title_event = await WorkspaceRunService._completed_session_title_generation_event(title_event_task)
+            title_event_emitted = True
+            if title_event is not None:
+                yield _workspace_sse_payload(
+                    WorkspaceRunService._build_session_renamed_stream_envelope(run, title_event)
+                )
 
         queue_service = get_queue_service()
         execution_flow_id, persistence_flow_id = WorkspaceRunService._workspace_run_flow_ids(run)
@@ -3804,6 +3860,13 @@ class WorkspaceRunService:
                     completed = completed or status_value == WorkspaceRunStatus.COMPLETED.value
                     failed = failed or status_value == WorkspaceRunStatus.FAILED.value
                 yield _workspace_sse_payload(envelope)
+                if not title_event_emitted and title_event_task is not None and title_event_task.done():
+                    title_event = await WorkspaceRunService._completed_session_title_generation_event(title_event_task)
+                    title_event_emitted = True
+                    if title_event is not None:
+                        yield _workspace_sse_payload(
+                            WorkspaceRunService._build_session_renamed_stream_envelope(run, title_event)
+                        )
         except asyncio.CancelledError:
             if event_task is not None:
                 event_task.cancel()
@@ -3828,6 +3891,13 @@ class WorkspaceRunService:
         finally:
             if event_task is not None and not event_task.done():
                 event_task.cancel()
+
+        if not title_event_emitted and title_event_task is not None and title_event_task.done():
+            title_event = await WorkspaceRunService._completed_session_title_generation_event(title_event_task)
+            if title_event is not None:
+                yield _workspace_sse_payload(
+                    WorkspaceRunService._build_session_renamed_stream_envelope(run, title_event)
+                )
 
         if not failed and not completed:
             completion_event = await WorkspaceRunService._mark_run_completed(session, run)

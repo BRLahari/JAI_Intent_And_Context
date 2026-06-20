@@ -1,3 +1,4 @@
+import asyncio
 import json
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
@@ -331,10 +332,10 @@ async def test_stream_run_message_attempts_session_title_generation_payload(
     await _persist(async_session, current_user, flow, run)
     attempted: dict[str, object] = {}
 
-    async def fake_generate(**kwargs):
+    def fake_start(**kwargs):
         attempted.update(kwargs)
 
-    monkeypatch.setattr(WorkspaceRunService, "_generate_session_title_event", staticmethod(fake_generate))
+    monkeypatch.setattr(WorkspaceRunService, "_start_session_title_generation_event_task", staticmethod(fake_start))
 
     payload = WorkspaceRunMessageCreate(text="Plan a launch", session_display_title_generation=_request())
     stream = WorkspaceRunService.stream_run_message(
@@ -345,18 +346,42 @@ async def test_stream_run_message_attempts_session_title_generation_payload(
 
     assert first_envelope["event"] == "run.status.updated"
     assert attempted["current_user"] == current_user
-    assert attempted["run"] == run
+    assert attempted["run_id"] == run.id
     assert attempted["request"] == payload.session_display_title_generation
 
 
 async def test_stream_title_generation_event_payload_is_frontend_parseable(
     async_session: AsyncSession, current_user: User, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    _patch_model(monkeypatch, "Launch Campaign")
     run = _run(current_user)
-    run.metadata_json = {"agentName": "Revenue agent"}
     flow = _flow(current_user, run.flow_id)
     await _persist(async_session, current_user, flow, run)
+    title_event = WorkspaceRunEvent(
+        run_id=run.id,
+        sequence=3,
+        event_type="session.renamed",
+        actor="system",
+        summary="Workspace session title generated",
+        payload_json={
+            "session": {
+                "id": run.session_id,
+                "title": "Launch Campaign",
+                "agentName": "Revenue agent",
+                "timeLabel": "—",
+                "runId": str(run.id),
+            },
+            "source": "ai",
+            "model": {"provider": "OpenAI", "name": "gpt-test"},
+        },
+    )
+    completed_title_task: asyncio.Future[WorkspaceRunEvent | None] = asyncio.Future()
+    completed_title_task.set_result(title_event)
+
+    monkeypatch.setattr(
+        WorkspaceRunService,
+        "_start_session_title_generation_event_task",
+        staticmethod(lambda **_kwargs: completed_title_task),
+    )
 
     payload = WorkspaceRunMessageCreate(text="Plan a launch", session_display_title_generation=_request())
     stream = WorkspaceRunService.stream_run_message(
@@ -369,7 +394,7 @@ async def test_stream_title_generation_event_payload_is_frontend_parseable(
 
     assert rename_envelope["event"] == "session.renamed"
     data = json.loads(rename_envelope["data"])
-    payload_json = data["payload"]["payload"]
+    payload_json = data["payload"]
     assert payload_json["source"] == "ai"
     assert payload_json["model"] == {"provider": "OpenAI", "name": "gpt-test"}
     assert payload_json["session"]["id"] == run.session_id
