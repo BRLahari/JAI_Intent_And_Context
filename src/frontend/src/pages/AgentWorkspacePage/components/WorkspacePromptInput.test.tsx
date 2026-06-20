@@ -569,6 +569,12 @@ describe("WorkspacePromptInput", () => {
       expect(onSubmitPrompt).toHaveBeenCalledWith({
         text: "Controlled prompt with file",
         files: ["uploaded-file-1"],
+        fileRefs: [
+          {
+            filePath: "uploaded-file-1",
+            name: "evidence.csv",
+          },
+        ],
         agentName: "api_detail_agent",
       });
     });

@@ -1,4 +1,5 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import type { ComponentProps } from "react";
 import {
   type WorkspacePromptFileChip,
   WorkspacePromptInput,
@@ -59,9 +60,11 @@ const theme = {
 const renderPromptInput = ({
   pendingFiles = [],
   onSubmitPrompt = jest.fn(() => true),
+  props = {},
 }: {
   pendingFiles?: WorkspacePromptFileChip[];
   onSubmitPrompt?: jest.Mock;
+  props?: Partial<ComponentProps<typeof WorkspacePromptInput>>;
 } = {}) =>
   render(
     <WorkspacePromptInput
@@ -73,6 +76,7 @@ const renderPromptInput = ({
       pendingFiles={pendingFiles}
       setPendingFiles={jest.fn()}
       onSubmitPrompt={onSubmitPrompt}
+      {...props}
     />,
   );
 
@@ -92,8 +96,11 @@ describe("WorkspacePromptInput", () => {
           ],
         },
       ],
+      error: null,
       isError: false,
       isLoading: false,
+      isFetching: false,
+      refetch: jest.fn(),
     });
     mockUseGetEnabledModels.mockReturnValue({
       data: {
@@ -101,8 +108,11 @@ describe("WorkspacePromptInput", () => {
           OpenAI: { "gpt-4.1": true, "text-embedding-3-small": true },
         },
       },
+      error: null,
       isError: false,
       isLoading: false,
+      isFetching: false,
+      refetch: jest.fn(),
     });
   });
 
@@ -236,8 +246,11 @@ describe("WorkspacePromptInput", () => {
     const onSubmitPrompt = jest.fn(() => true);
     mockUseGetEnabledModels.mockReturnValue({
       data: { enabled_models: { OpenAI: { "gpt-4.1": false } } },
+      error: null,
       isError: false,
       isLoading: false,
+      isFetching: false,
+      refetch: jest.fn(),
     });
     renderPromptInput({ onSubmitPrompt });
 
@@ -254,6 +267,57 @@ describe("WorkspacePromptInput", () => {
     expect(onSubmitPrompt.mock.calls[0][0]).not.toHaveProperty(
       "sessionDisplayTitleGeneration",
     );
+  });
+
+  it("shows retry UI and refetches model queries when model loading fails", () => {
+    const providersRefetch = jest.fn();
+    const enabledModelsRefetch = jest.fn();
+    mockUseGetModelProviders.mockReturnValue({
+      data: undefined,
+      error: new Error("providers failed"),
+      isError: true,
+      isLoading: false,
+      isFetching: false,
+      refetch: providersRefetch,
+    });
+    mockUseGetEnabledModels.mockReturnValue({
+      data: undefined,
+      error: new Error("enabled failed"),
+      isError: true,
+      isLoading: false,
+      isFetching: false,
+      refetch: enabledModelsRefetch,
+    });
+    renderPromptInput();
+
+    fireEvent.click(screen.getByTestId("workspace-ai-rename-toggle"));
+
+    expect(screen.getByTestId("workspace-ai-rename-warning")).toHaveTextContent(
+      "AI rename is unavailable right now",
+    );
+    expect(screen.getByTestId("workspace-prompt-send")).not.toBeDisabled();
+
+    fireEvent.click(screen.getByTestId("workspace-ai-rename-retry"));
+
+    expect(providersRefetch).toHaveBeenCalled();
+    expect(enabledModelsRefetch).toHaveBeenCalled();
+  });
+
+  it("selecting an available model immediately updates availability state", () => {
+    const setAiRenameModelAvailable = jest.fn();
+    renderPromptInput({
+      props: {
+        aiRenameSessionEnabled: true,
+        setAiRenameSessionEnabled: jest.fn(),
+        setAiRenameModelAvailable,
+      },
+    });
+
+    fireEvent.change(screen.getByTestId("workspace-ai-rename-model-select"), {
+      target: { value: "OpenAI::gpt-4.1" },
+    });
+
+    expect(setAiRenameModelAvailable).toHaveBeenCalledWith(true);
   });
 
   it("includes AI rename payload when enabled and an available model is selected", async () => {
@@ -275,6 +339,36 @@ describe("WorkspacePromptInput", () => {
           name: "gpt-4.1",
         },
       }),
+    );
+  });
+
+  it("shows an unavailable selected model warning and omits AI rename payload", async () => {
+    const onSubmitPrompt = jest.fn(() => true);
+    renderPromptInput({
+      onSubmitPrompt,
+      props: {
+        aiRenameSessionEnabled: true,
+        setAiRenameSessionEnabled: jest.fn(),
+        aiRenameModel: { provider: "OpenAI", name: "legacy-model" },
+        setAiRenameModel: jest.fn(),
+        aiRenameModelAvailable: false,
+        setAiRenameModelAvailable: jest.fn(),
+      },
+    });
+
+    expect(
+      screen.getByText("OpenAI / legacy-model (unavailable)"),
+    ).toBeInTheDocument();
+    expect(screen.getByTestId("workspace-ai-rename-warning")).toHaveTextContent(
+      "Selected model is unavailable",
+    );
+    expect(screen.getByTestId("workspace-prompt-send")).not.toBeDisabled();
+
+    fireEvent.click(screen.getByTestId("workspace-prompt-send"));
+
+    await waitFor(() => expect(onSubmitPrompt).toHaveBeenCalled());
+    expect(onSubmitPrompt.mock.calls[0][0]).not.toHaveProperty(
+      "sessionDisplayTitleGeneration",
     );
   });
 
