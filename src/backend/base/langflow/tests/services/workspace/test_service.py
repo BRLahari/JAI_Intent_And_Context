@@ -3935,7 +3935,7 @@ async def test_stream_run_events_replays_session_renamed_as_reducer_compatible_e
         db,
         flow_id=flow.id,
         created_by=user.id,
-        title="Old run title",
+        title="Generated Session Title",
         status=WorkspaceRunStatus.RUNNING,
     )
     renamed_event = WorkspaceRunEvent(
@@ -3973,6 +3973,89 @@ async def test_stream_run_events_replays_session_renamed_as_reducer_compatible_e
     assert payload["payload"]["source"] == "ai"
     assert payload["payload"]["model"] == {"provider": "openai", "name": "gpt-test"}
     assert "payload" not in payload["payload"].get("payload", {})
+
+
+@pytest.mark.asyncio
+async def test_stream_run_events_skips_stale_ai_session_renamed_after_manual_title(
+    db: AsyncSession, user: User, flow: Flow
+) -> None:
+    run = await _create_run(
+        db,
+        flow_id=flow.id,
+        created_by=user.id,
+        title="Manual Session Title",
+        status=WorkspaceRunStatus.RUNNING,
+    )
+    run.metadata_json = {
+        "display_title": "Manual Session Title",
+        "display_title_source": "manual",
+    }
+    stale_renamed_event = WorkspaceRunEvent(
+        run_id=run.id,
+        sequence=1,
+        event_type="session.renamed",
+        actor="assistant",
+        summary="Session title generated",
+        payload_json={
+            "session": {
+                "id": run.session_id,
+                "title": "Generated Session Title",
+                "runId": str(run.id),
+            },
+            "source": "ai",
+        },
+    )
+    db.add(run)
+    db.add(stale_renamed_event)
+    await db.commit()
+    await db.refresh(run)
+
+    generator = WorkspaceRunService.stream_run_events(session=db, run=run)
+    run_created = json.loads((await anext(generator))["data"])
+
+    assert run_created["payload"]["title"] == "Manual Session Title"
+    with pytest.raises(StopAsyncIteration):
+        await anext(generator)
+
+
+@pytest.mark.asyncio
+async def test_stream_run_events_skips_ai_session_renamed_when_manual_source_is_current(
+    db: AsyncSession, user: User, flow: Flow
+) -> None:
+    run = await _create_run(
+        db,
+        flow_id=flow.id,
+        created_by=user.id,
+        title="Same Visible Title",
+        status=WorkspaceRunStatus.RUNNING,
+    )
+    run.metadata_json = {
+        "display_title": "Same Visible Title",
+        "display_title_source": "manual",
+    }
+    stale_ai_event = WorkspaceRunEvent(
+        run_id=run.id,
+        sequence=1,
+        event_type="session.renamed",
+        payload_json={
+            "session": {
+                "id": run.session_id,
+                "title": "Same Visible Title",
+                "runId": str(run.id),
+            },
+            "source": "ai",
+        },
+    )
+    db.add(run)
+    db.add(stale_ai_event)
+    await db.commit()
+    await db.refresh(run)
+
+    generator = WorkspaceRunService.stream_run_events(session=db, run=run)
+    await anext(generator)
+
+    with pytest.raises(StopAsyncIteration):
+        await anext(generator)
 
 
 @pytest.mark.asyncio

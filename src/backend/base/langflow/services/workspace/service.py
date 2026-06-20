@@ -3658,6 +3658,27 @@ class WorkspaceRunService:
         return await WorkspaceRunService._completed_session_title_generation_event(task)
 
     @staticmethod
+    def _should_replay_session_renamed_event(run: WorkspaceRun, event: WorkspaceRunEvent) -> bool:
+        """Return whether a persisted session rename event still reflects the current run title."""
+        payload = event.payload_json or {}
+        session_payload = payload.get("session")
+        event_title = None
+        if isinstance(session_payload, dict):
+            event_title = session_payload.get("title")
+        if event_title is None:
+            event_title = payload.get("title")
+
+        if not isinstance(event_title, str) or not event_title.strip():
+            return False
+        if event_title != run.title:
+            return False
+
+        metadata = run.metadata_json or {}
+        current_source = metadata.get("display_title_source")
+        event_source = payload.get("source") or payload.get("display_title_source")
+        return not (current_source == "manual" and event_source == "ai")
+
+    @staticmethod
     def _build_session_renamed_stream_envelope(run: WorkspaceRun, event: WorkspaceRunEvent) -> dict[str, Any]:
         """Build reducer-compatible session.renamed stream payload from the persisted event."""
         payload = dict(event.payload_json or {})
@@ -4591,6 +4612,8 @@ class WorkspaceRunService:
         for event in events:
             normalized_event = _normalize_workspace_stream_event_name(event.event_type)
             if normalized_event == "session.renamed":
+                if not WorkspaceRunService._should_replay_session_renamed_event(run, event):
+                    continue
                 envelope = WorkspaceRunService._build_session_renamed_stream_envelope(run, event)
             else:
                 envelope = WorkspaceRunService._build_run_event_stream_envelope(event)
