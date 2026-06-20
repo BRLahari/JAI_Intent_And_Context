@@ -40,6 +40,7 @@ type WorkspaceTopBarProps = {
   isNotificationsDisabled?: boolean;
 };
 const NOOP = () => {};
+const TOKEN_METRIC_LABEL = "token";
 const STAGE_LABEL_ORDER = [
   "Plan",
   "Retrieve",
@@ -65,18 +66,27 @@ function getStageStatus(stages: RunStage[], candidates: string[]): StepStatus {
     "PENDING"
   );
 }
+function formatTokenMetricText(count: number | null | undefined): string {
+  const formatted = formatTokenCount(count);
+  return formatted ? `${TOKEN_METRIC_LABEL} ${formatted}` : "—";
+}
+
+function normalizeTokenMetricText(text: string): string {
+  return text.replace(/^tok(?=\s)/i, TOKEN_METRIC_LABEL);
+}
+
 function resolveTokenMetricText(
   run: AgentWorkspaceRun,
   sessionTokenUsage?: ConversationTokenUsageSummary,
 ): string {
   if (sessionTokenUsage?.hasUsage && sessionTokenUsage.totalTokens > 0) {
-    return `tok ${formatTokenCount(sessionTokenUsage.totalTokens)}`;
+    return formatTokenMetricText(sessionTokenUsage.totalTokens);
   }
   if (run.display?.metricsText?.tokens) {
-    return run.display.metricsText.tokens;
+    return normalizeTokenMetricText(run.display.metricsText.tokens);
   }
   if (run.metrics.tokenCount > 0) {
-    return `tok ${formatTokenCount(run.metrics.tokenCount)}`;
+    return formatTokenMetricText(run.metrics.tokenCount);
   }
   return "—";
 }

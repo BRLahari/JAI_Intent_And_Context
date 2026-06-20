@@ -2250,7 +2250,7 @@ describe("AgentWorkspacePage", () => {
                   elapsed: "00:09:09",
                   events: "∞ 999",
                   p95: "p95 999ms",
-                  tokens: "tok 999",
+                  tokens: "token 999",
                   cost: "$ 9.99",
                 },
                 approvalSummary: { pendingCount: 9 },

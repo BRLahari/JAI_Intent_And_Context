@@ -20,7 +20,7 @@ describe("WorkspaceTopBar", () => {
           elapsed: "00:01:42",
           events: "∞ 1,024",
           p95: "p95 815ms",
-          tokens: "tok 9,876",
+          tokens: "token 9,876",
           cost: "$ 12.34",
         },
         notificationAttentionCount: 7,
@@ -61,14 +61,18 @@ describe("WorkspaceTopBar", () => {
       "aria-current",
       "step",
     );
-    expect(within(front).queryByText("Summary TopBar title")).not.toBeInTheDocument();
-    expect(within(front).queryByText(summaryMergedRun.title)).not.toBeInTheDocument();
+    expect(
+      within(front).queryByText("Summary TopBar title"),
+    ).not.toBeInTheDocument();
+    expect(
+      within(front).queryByText(summaryMergedRun.title),
+    ).not.toBeInTheDocument();
     [
       "step 6/9",
       "00:01:42",
       "∞ 1,024",
       "p95 815ms",
-      "tok 9,876",
+      "token 9,876",
       "$ 12.34",
     ].forEach((metricText) => {
       expect(within(front).getByText(metricText)).toBeInTheDocument();
@@ -92,7 +96,7 @@ describe("WorkspaceTopBar", () => {
         ...TEST_AGENT_WORKSPACE_RUN.display,
         metricsText: {
           ...TEST_AGENT_WORKSPACE_RUN.display?.metricsText,
-          tokens: "tok 9,876",
+          tokens: "token 9,876",
         },
       },
     };
@@ -112,8 +116,8 @@ describe("WorkspaceTopBar", () => {
     );
 
     const front = screen.getByLabelText("Top bar run context");
-    expect(within(front).getByText("tok 1.5K")).toBeInTheDocument();
-    expect(within(front).queryByText("tok 9,876")).not.toBeInTheDocument();
+    expect(within(front).getByText("token 1.5K")).toBeInTheDocument();
+    expect(within(front).queryByText("token 9,876")).not.toBeInTheDocument();
   });
 
   it("falls back to run display token metrics when session usage is absent", () => {
@@ -132,7 +136,9 @@ describe("WorkspaceTopBar", () => {
     );
 
     expect(
-      within(screen.getByLabelText("Top bar run context")).getByText("tok 1.2k"),
+      within(screen.getByLabelText("Top bar run context")).getByText(
+        "token 1.2k",
+      ),
     ).toBeInTheDocument();
   });
 
