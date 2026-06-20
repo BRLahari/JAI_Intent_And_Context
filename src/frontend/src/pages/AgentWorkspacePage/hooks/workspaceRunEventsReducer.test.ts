@@ -359,6 +359,75 @@ describe("workspaceRunEventsReducer", () => {
     ).toBe("Generated Title");
   });
 
+  it("parses persisted session.renamed envelopes with nested payload.session", () => {
+    const reduction = reduceWorkspaceRunEvent(
+      {
+        type: "session.renamed",
+        data: JSON.stringify({
+          event: "session.renamed",
+          run_id: "run-1",
+          payload: {
+            id: "event-1",
+            event_type: "session.renamed",
+            payload: {
+              session: {
+                id: "session-1",
+                title: "Replayed Generated Title",
+                runId: "run-1",
+                status: "RUNNING",
+                timeLabel: "now",
+              },
+              source: "ai",
+              model: { provider: "openai", name: "gpt-test" },
+            },
+          },
+        }),
+      },
+      "run-1",
+    );
+
+    expect(reduction.runId).toBe("run-1");
+    expect(reduction.session).toMatchObject({
+      id: "session-1",
+      title: "Replayed Generated Title",
+      runId: "run-1",
+      status: "RUNNING",
+      timeLabel: "now",
+    });
+    expect(reduction.sessionHasStatus).toBe(true);
+    expect(reduction.shouldRefetchSharedSessions).toBe(true);
+    expect(reduction.shouldRefetchRunDetail).toBe(true);
+    expect(reduction.shouldRefetchTopBar).toBe(true);
+  });
+
+  it("parses persisted session.renamed envelopes with nested payload title", () => {
+    const reduction = reduceWorkspaceRunEvent(
+      {
+        type: "session.renamed",
+        data: JSON.stringify({
+          event: "session.renamed",
+          run_id: "run-1",
+          payload: {
+            payload: {
+              id: "session-1",
+              title: "Nested Title",
+              run_id: "run-1",
+            },
+          },
+        }),
+      },
+      "run-1",
+    );
+
+    expect(reduction.runId).toBe("run-1");
+    expect(reduction.session).toMatchObject({
+      id: "session-1",
+      title: "Nested Title",
+      runId: "run-1",
+    });
+    expect(reduction.shouldRefetchSharedSessions).toBe(true);
+  });
+
   it("falls back to shared session refetch for malformed session.renamed payloads", () => {
     const reduction = reduceWorkspaceRunEvent(
       {

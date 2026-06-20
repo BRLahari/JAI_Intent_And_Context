@@ -149,11 +149,18 @@ const getRunId = (
   payload: Record<string, unknown>,
   envelope: Record<string, unknown>,
 ) => {
-  const session = asRecord(payload.session);
+  const nestedPayload = asRecord(payload.payload);
+  const session = asRecord(
+    payload.session ??
+      nestedPayload.session ??
+      (Object.keys(nestedPayload).length > 0 ? nestedPayload : payload),
+  );
 
   return (
     asString(payload.runId) ??
     asString(payload.run_id) ??
+    asString(nestedPayload.runId) ??
+    asString(nestedPayload.run_id) ??
     asString(session.runId) ??
     asString(session.run_id) ??
     asString(envelope.runId) ??
@@ -281,9 +288,14 @@ const getDeltaMessage = (
 const getCompleteSession = (
   payload: Record<string, unknown>,
 ): WorkspaceSidebarSessionItem | undefined => {
-  const session = asRecord(payload.session ?? payload);
+  const nestedPayload = asRecord(payload.payload);
+  const session = asRecord(
+    payload.session ??
+      nestedPayload.session ??
+      (Object.keys(nestedPayload).length > 0 ? nestedPayload : payload),
+  );
   const id = asString(session.id ?? session.sessionId ?? session.session_id);
-  const title = asString(session.title ?? payload.title);
+  const title = asString(session.title ?? payload.title ?? nestedPayload.title);
   const agentName = asString(session.agentName ?? session.agent_name);
   const timeLabel = asString(session.timeLabel ?? session.time_label);
   const isDefault =
@@ -306,7 +318,12 @@ const getCompleteSession = (
 };
 
 const hasCompleteSessionStatus = (payload: Record<string, unknown>) => {
-  const session = asRecord(payload.session ?? payload);
+  const nestedPayload = asRecord(payload.payload);
+  const session = asRecord(
+    payload.session ??
+      nestedPayload.session ??
+      (Object.keys(nestedPayload).length > 0 ? nestedPayload : payload),
+  );
   return asWorkspaceRunStatus(session.status) !== undefined;
 };
 
