@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 from datetime import datetime, timedelta, timezone
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 from uuid import NAMESPACE_DNS, UUID, uuid4, uuid5
 
 import pytest
@@ -4556,9 +4556,7 @@ async def test_session_title_generation_workspace_run_id_mismatch_does_not_make_
     assert not await WorkspaceSessionTitleGenerationService._is_first_user_message(db, run, message, user)
 
 
-async def test_session_title_generation_ignores_later_user_messages(
-    db: AsyncSession, user: User, flow: Flow
-) -> None:
+async def test_session_title_generation_ignores_later_user_messages(db: AsyncSession, user: User, flow: Flow) -> None:
     from langflow.services.workspace.session_title_generation import WorkspaceSessionTitleGenerationService
 
     run = await _create_run(
@@ -4580,3 +4578,304 @@ async def test_session_title_generation_ignores_later_user_messages(
     )
 
     assert await WorkspaceSessionTitleGenerationService._is_first_user_message(db, run, message, user)
+
+
+def test_workspace_run_message_create_accepts_session_display_title_generation() -> None:
+    payload = {
+        "text": "hello",
+        "sessionDisplayTitleGeneration": {"enabled": True, "provider": "OpenAI", "name": "gpt-4o-mini"},
+    }
+
+    message = WorkspaceRunMessageCreate.model_validate(payload)
+
+    assert message.text == "hello"
+    assert message.session_display_title_generation == WorkspaceSessionDisplayTitleGenerationRequest(
+        enabled=True, provider="OpenAI", name="gpt-4o-mini"
+    )
+
+
+def test_workspace_run_message_create_rejects_unknown_fields() -> None:
+    with pytest.raises(ValidationError):
+        WorkspaceRunMessageCreate.model_validate({"text": "hello", "displayName": "Wrong"})
+
+
+def test_workspace_run_message_create_allows_missing_title_generation_provider_and_name() -> None:
+    message = WorkspaceRunMessageCreate.model_validate(
+        {"text": "hello", "sessionDisplayTitleGeneration": {"enabled": True}}
+    )
+
+    assert message.session_display_title_generation == WorkspaceSessionDisplayTitleGenerationRequest(enabled=True)
+
+
+class _FakeTitleLLM:
+    def __init__(self, title: str):
+        self.title = title
+
+    async def ainvoke(self, _messages: list[object]) -> str:
+        return self.title
+
+
+def _patch_title_generation_model(
+    monkeypatch: pytest.MonkeyPatch, *, provider: str = "OpenAI", name: str = "gpt-4o-mini", title: str = "Launch Plan"
+) -> None:
+    monkeypatch.setattr(
+        "langflow.services.workspace.session_title_generation.get_language_model_options",
+        lambda **_: [{"provider": provider, "name": name}],
+    )
+    monkeypatch.setattr(
+        "langflow.services.workspace.session_title_generation.get_llm",
+        lambda **_: _FakeTitleLLM(title),
+    )
+
+
+async def _generate_title_for_message(
+    db: AsyncSession,
+    user: User,
+    run: WorkspaceRun,
+    message: MessageTable,
+    request: WorkspaceSessionDisplayTitleGenerationRequest | None,
+) -> Any:
+    from langflow.services.workspace.session_title_generation import WorkspaceSessionTitleGenerationService
+
+    return await WorkspaceSessionTitleGenerationService.generate_for_first_user_message(
+        session=db,
+        current_user=user,
+        run=run,
+        first_user_message=message,
+        request=request,
+    )
+
+
+async def test_session_title_generation_success_updates_run_metadata_and_appends_rename_event(
+    db: AsyncSession, user: User, flow: Flow, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _patch_title_generation_model(monkeypatch, title='"**Launch Plan!**"')
+    run = await _create_run(db, flow_id=flow.id, created_by=user.id, title="Default Session", session_id="ai-title")
+    message = await _create_message(db, flow_id=flow.id, session_id=run.session_id, text="Help me plan a launch")
+
+    result = await _generate_title_for_message(
+        db,
+        user,
+        run,
+        message,
+        WorkspaceSessionDisplayTitleGenerationRequest(enabled=True, provider="OpenAI", name="gpt-4o-mini"),
+    )
+
+    assert result.status == "updated"
+    assert result.title == "Launch Plan"
+    await db.refresh(run)
+    assert run.title == "Launch Plan"
+    assert run.metadata_json["display_title"] == "Launch Plan"
+    assert run.metadata_json["display_title_source"] == "ai"
+    assert run.metadata_json["display_title_model"] == {"provider": "OpenAI", "name": "gpt-4o-mini"}
+    assert run.metadata_json["display_title_generated_at"]
+    assert run.metadata_json["display_title_generation_attempted_at"]
+    assert run.metadata_json["display_title_generation_message_id"] == str(message.id)
+    event = (await db.exec(select(WorkspaceRunEvent).where(WorkspaceRunEvent.run_id == run.id))).one()
+    assert event.event_type == "session.renamed"
+    assert event.payload_json["session"]["title"] == "Launch Plan"
+    assert event.payload_json["source"] == "ai"
+    assert event.payload_json["model"] == {"provider": "OpenAI", "name": "gpt-4o-mini"}
+
+
+@pytest.mark.parametrize(
+    ("request", "metadata_json", "expected_reason"),
+    [
+        (None, None, "disabled"),
+        (
+            WorkspaceSessionDisplayTitleGenerationRequest(enabled=False, provider="OpenAI", name="gpt-4o-mini"),
+            None,
+            "disabled",
+        ),
+        (WorkspaceSessionDisplayTitleGenerationRequest(enabled=True), None, "missing_model"),
+        (
+            WorkspaceSessionDisplayTitleGenerationRequest(enabled=True, provider="OpenAI", name="gpt-4o-mini"),
+            {"display_title": "Custom", "display_title_source": "manual"},
+            "manual_title_exists",
+        ),
+        (
+            WorkspaceSessionDisplayTitleGenerationRequest(enabled=True, provider="OpenAI", name="gpt-4o-mini"),
+            {"display_title_generation_attempted_at": "2026-01-01T00:00:00+00:00"},
+            "already_attempted",
+        ),
+    ],
+)
+async def test_session_title_generation_skips_disabled_missing_manual_and_already_attempted(
+    db: AsyncSession,
+    user: User,
+    flow: Flow,
+    monkeypatch: pytest.MonkeyPatch,
+    request: WorkspaceSessionDisplayTitleGenerationRequest | None,
+    metadata_json: dict | None,
+    expected_reason: str,
+) -> None:
+    _patch_title_generation_model(monkeypatch)
+    run = await _create_run(
+        db,
+        flow_id=flow.id,
+        created_by=user.id,
+        title="Default Session",
+        session_id=f"skip-{expected_reason}",
+        metadata_json=metadata_json,
+    )
+    message = await _create_message(db, flow_id=flow.id, session_id=run.session_id, text="Hello")
+
+    result = await _generate_title_for_message(db, user, run, message, request)
+
+    assert result.status == "skipped"
+    assert result.reason == expected_reason
+    await db.refresh(run)
+    assert run.title == "Default Session"
+
+
+async def test_session_title_generation_skips_unavailable_model(
+    db: AsyncSession, user: User, flow: Flow, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        "langflow.services.workspace.session_title_generation.get_language_model_options", lambda **_: []
+    )
+    run = await _create_run(db, flow_id=flow.id, created_by=user.id, title="Default Session")
+    message = await _create_message(db, flow_id=flow.id, session_id=run.session_id, text="Hello")
+
+    result = await _generate_title_for_message(
+        db,
+        user,
+        run,
+        message,
+        WorkspaceSessionDisplayTitleGenerationRequest(enabled=True, provider="OpenAI", name="gpt-4o-mini"),
+    )
+
+    assert result.status == "skipped"
+    assert result.reason == "model_unavailable"
+
+
+async def test_session_title_generation_skips_when_prior_user_message_exists(
+    db: AsyncSession, user: User, flow: Flow, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _patch_title_generation_model(monkeypatch)
+    run = await _create_run(db, flow_id=flow.id, created_by=user.id, title="Default Session")
+    await _create_message(
+        db,
+        flow_id=flow.id,
+        session_id=run.session_id,
+        text="First",
+        timestamp=datetime.now(timezone.utc) - timedelta(minutes=1),
+    )
+    message = await _create_message(db, flow_id=flow.id, session_id=run.session_id, text="Second")
+
+    result = await _generate_title_for_message(
+        db,
+        user,
+        run,
+        message,
+        WorkspaceSessionDisplayTitleGenerationRequest(enabled=True, provider="OpenAI", name="gpt-4o-mini"),
+    )
+
+    assert result.status == "skipped"
+    assert result.reason == "not_first_user_message"
+
+
+@pytest.mark.parametrize(
+    "unsafe_title",
+    [
+        "admin@example.com",
+        "+1 (415) 555-1212",
+        "sk-abcdefghijklmnopqrstuvwxyz",
+        "token=abc123",
+        "abc123def456ghi789jkl012mno345",
+        "",
+    ],
+)
+async def test_session_title_generation_rejects_unsafe_or_empty_output(
+    db: AsyncSession, user: User, flow: Flow, monkeypatch: pytest.MonkeyPatch, unsafe_title: str
+) -> None:
+    _patch_title_generation_model(monkeypatch, title=unsafe_title)
+    run = await _create_run(
+        db, flow_id=flow.id, created_by=user.id, title="Default Session", session_id=f"unsafe-{uuid4()}"
+    )
+    message = await _create_message(db, flow_id=flow.id, session_id=run.session_id, text="Hello")
+
+    result = await _generate_title_for_message(
+        db,
+        user,
+        run,
+        message,
+        WorkspaceSessionDisplayTitleGenerationRequest(enabled=True, provider="OpenAI", name="gpt-4o-mini"),
+    )
+
+    assert result.status == "skipped"
+    assert result.reason == "unsafe_output"
+    await db.refresh(run)
+    assert run.title == "Default Session"
+    assert run.metadata_json["display_title_generation_message_id"] == str(message.id)
+
+
+def test_session_title_generation_sanitizes_markdown_quotes_punctuation_and_length() -> None:
+    from langflow.services.workspace.session_title_generation import WorkspaceSessionTitleGenerationService
+
+    assert WorkspaceSessionTitleGenerationService.sanitize_title(' "**Launch Plan!!!**" ') == "Launch Plan"
+    long_title = "This title is intentionally much longer than sixty characters so it should be trimmed safely"
+    sanitized = WorkspaceSessionTitleGenerationService.sanitize_title(long_title)
+    assert sanitized == "This title is intentionally much longer than sixty characters so"
+    assert len(sanitized) == 60
+
+
+async def test_session_title_generation_manual_override_before_write_prevents_ai_overwrite(
+    db: AsyncSession, user: User, flow: Flow, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from langflow.services.workspace.session_title_generation import WorkspaceSessionTitleGenerationService
+
+    _patch_title_generation_model(monkeypatch, title="AI Title")
+    run = await _create_run(db, flow_id=flow.id, created_by=user.id, title="Default Session", session_id="manual-race")
+    message = await _create_message(db, flow_id=flow.id, session_id=run.session_id, text="Hello")
+    original_get_run_for_update = WorkspaceSessionTitleGenerationService._get_run_for_update
+
+    async def _manual_before_lock(session: AsyncSession, run_id: Any) -> WorkspaceRun:
+        locked_run = await original_get_run_for_update(session, run_id)
+        locked_run.title = "Manual Title"
+        locked_run.metadata_json = {"display_title": "Manual Title", "display_title_source": "manual"}
+        session.add(locked_run)
+        await session.commit()
+        return locked_run
+
+    monkeypatch.setattr(WorkspaceSessionTitleGenerationService, "_get_run_for_update", _manual_before_lock)
+
+    result = await _generate_title_for_message(
+        db,
+        user,
+        run,
+        message,
+        WorkspaceSessionDisplayTitleGenerationRequest(enabled=True, provider="OpenAI", name="gpt-4o-mini"),
+    )
+
+    assert result.status == "skipped"
+    assert result.reason == "manual_title_exists"
+    await db.refresh(run)
+    assert run.title == "Manual Title"
+    assert run.metadata_json["display_title_source"] == "manual"
+
+
+async def test_session_title_generation_default_session_event_payload_marks_default(
+    db: AsyncSession, user: User, flow: Flow, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _patch_title_generation_model(monkeypatch, title="Default Flow Chat")
+    run = await _create_run(
+        db,
+        flow_id=flow.id,
+        created_by=user.id,
+        title="Default Session",
+        session_id=str(flow.id),
+        metadata_json={"source_flow_id": str(flow.id)},
+    )
+    message = await _create_message(db, flow_id=flow.id, session_id=run.session_id, text="Hello")
+
+    result = await _generate_title_for_message(
+        db,
+        user,
+        run,
+        message,
+        WorkspaceSessionDisplayTitleGenerationRequest(enabled=True, provider="OpenAI", name="gpt-4o-mini"),
+    )
+
+    assert result.status == "updated"
+    assert result.event.payload_json["session"]["isDefault"] is True
