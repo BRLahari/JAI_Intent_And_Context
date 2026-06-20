@@ -567,8 +567,24 @@ type WorkspaceRunMessageCreate = {
   files?: string[];
   evidenceScopeId?: string | null;
   agentName?: string | null;
+  sessionDisplayTitleGeneration?: {
+    enabled: boolean;
+    provider?: string | null;
+    name?: string | null;
+  } | null;
 };
 ```
+
+
+### AI session title generation
+
+The optional Agent Workspace AI session rename feature is carried on the message body as `sessionDisplayTitleGeneration` (backend field `session_display_title_generation`). The schema remains strict: this explicit field is accepted, while unknown payload keys continue to be rejected. The public session/run API field remains `title`; no `display_name` or `displayName` API field is introduced. Existing display metadata continues to use `display_title` / `displayTitle`.
+
+When enabled with a valid available language model, the backend attempts title generation only for the first persisted user message in the run/session. This attempt is best-effort and must never block, fail, or roll back the main prompt send when the feature is disabled, no model is selected, the model is unavailable, model loading is stale, generation is slow, or generation fails. Title generation uses a normal LLM model selection and does not require the Agent component's `tool_calling=True` behavior.
+
+A successful generated title updates `WorkspaceRun.title` and `WorkspaceRun.metadata_json.display_title`, then emits the existing `session.renamed` stream event so sidebar, main header, and inspector consumers can reuse the same reducer path as manual rename. The run metadata records AI provenance with `display_title_source: "ai"`, `display_title_model: { provider, name }`, `display_title_generated_at`, `display_title_generation_attempted_at`, and `display_title_generation_message_id`. Manual rename remains authoritative: when a session has been manually renamed, AI generation must not overwrite that title. Default Session promotion keeps the same stable session identity/session id; after promotion to a persisted backend run, the generated title may rename its display title only.
+
+Requirement source: Confluence page "Agent Workspace AI Session Title Generation Requirement" (https://diagonalmatrix.atlassian.net/wiki/spaces/~607b3988852e71006cc090a3/pages/348454915/Agent+Workspace+AI+Session+Title+Generation+Requirement).
 
 The endpoint first verifies generic run access, ensures the run has a stable `session_id` (creating `workspace-{run_id}` when needed), persists the user's prompt as a normal `MessageTable` row in the workspace run namespace, moves the run to `RUNNING`, writes the matching workspace events, and then starts the flow build through the playground pipeline with `InputValueRequest(input_value=text, session=run.session_id, type="chat")`. Shared/public runs execute the public source flow but persist messages back into the server-derived virtual workspace flow namespace.
 
