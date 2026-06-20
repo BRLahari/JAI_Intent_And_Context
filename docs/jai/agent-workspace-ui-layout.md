@@ -69,6 +69,16 @@ Owner/private backend workspace routes exist and continue to use real owned flow
 - If promotion fails after shared persistence is available, the local shell stays selected with no `runId`, the prompt remains retryable, and the UI shows an error without creating a replacement session.
 - This keeps sidebar navigation responsive while preserving a stable session id once backend schema support is available.
 
+## Agent Workspace AI session rename composer contract
+
+The prompt composer exposes an optional **AI rename session** toggle. When disabled, no title-generation payload is sent. When enabled, the composer shows a workspace-owned language model selector that follows the Agent model-input availability pattern (provider/model loading, enabled-model state, stale or unavailable selection warnings, and non-blocking load/error UX) without importing or depending on the canvas/node-specific `ModelInputComponent`. The selector is for normal LLM title generation and must not require `tool_calling=True`.
+
+On send, the prompt request may include `sessionDisplayTitleGeneration: { enabled, provider, name }` only when AI rename is enabled and the selected model is currently available. Missing, stale, or unavailable model state must leave the main send button usable and simply omit the AI rename payload. The payload preserves the existing public API contract: session and run display text continue to use `title`, while display metadata remains `display_title` / `displayTitle`; no `display_name` or `displayName` API field is added.
+
+Generated and manual title updates both flow through the existing `session.renamed` stream reducer path. The reducer/cache synchronization must update the sidebar session title, persisted run main-panel header, and right inspector Overview consistently. Manual rename always wins over AI rename, and Default Session first-send promotion preserves the stable session identity while allowing the display title to change after the run is persisted.
+
+Requirement source: Confluence page "Agent Workspace AI Session Title Generation Requirement" (https://diagonalmatrix.atlassian.net/wiki/spaces/~607b3988852e71006cc090a3/pages/348454915/Agent+Workspace+AI+Session+Title+Generation+Requirement).
+
 ## Shared/public workspace route identity
 
 The current `AgentWorkspacePage` UI uses shared/public workspace identity only. The backend distinguishes owner/private workspace identity from shared/public workspace identity:
