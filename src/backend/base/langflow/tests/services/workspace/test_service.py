@@ -35,6 +35,7 @@ from langflow.services.workspace.schemas import (
     WorkspaceRunMessageCreate,
     WorkspaceRunStatus,
     WorkspaceRunUpdate,
+    WorkspaceSessionDisplayTitleGenerationRequest,
     WorkspaceSessionRenameRequest,
     WorkspaceStageStatus,
 )
@@ -4248,3 +4249,177 @@ def test_workspace_attachment_filename_sanitization_uses_hash_fallback() -> None
 
     content = b"payload"
     assert sanitize_workspace_attachment_filename("..", content) == sha256(content).hexdigest()
+
+
+async def test_session_title_generation_updates_first_user_message(
+    db: AsyncSession, user: User, flow: Flow, monkeypatch
+) -> None:
+    from langflow.services.workspace.session_title_generation import WorkspaceSessionTitleGenerationService
+
+    run = await _create_run(
+        db, flow_id=flow.id, created_by=user.id, title="Default Session", session_id="title-session"
+    )
+    message = await _create_message(db, flow_id=flow.id, session_id=run.session_id, text="Help me plan a launch")
+
+    monkeypatch.setattr(
+        WorkspaceSessionTitleGenerationService, "_find_available_model", lambda **_: {"name": "test-model"}
+    )
+
+    async def _fake_invoke(_llm, _text):
+        return "Launch Plan"
+
+    monkeypatch.setattr(WorkspaceSessionTitleGenerationService, "_invoke_llm", _fake_invoke)
+    monkeypatch.setattr("langflow.services.workspace.session_title_generation.get_llm", lambda **_: object())
+
+    result = await WorkspaceSessionTitleGenerationService.generate_for_first_user_message(
+        session=db,
+        current_user=user,
+        run=run,
+        first_user_message=message,
+        request=WorkspaceSessionDisplayTitleGenerationRequest(enabled=True, provider="test", name="test-model"),
+    )
+
+    assert result.status == "updated"
+    assert result.title == "Launch Plan"
+    await db.refresh(run)
+    assert run.session_id == "title-session"
+    assert run.title == "Launch Plan"
+    assert run.metadata_json["display_title_source"] == "ai"
+    assert run.metadata_json["display_title_generation_message_id"] == str(message.id)
+
+
+async def test_session_title_generation_skips_second_session_user_message_without_workspace_run_id(
+    db: AsyncSession, user: User, flow: Flow
+) -> None:
+    from langflow.services.workspace.session_title_generation import WorkspaceSessionTitleGenerationService
+
+    run = await _create_run(
+        db, flow_id=flow.id, created_by=user.id, title="Default Session", session_id="title-session"
+    )
+    await _create_message(
+        db,
+        flow_id=flow.id,
+        session_id=run.session_id,
+        text="Earlier prompt",
+        timestamp=datetime.now(timezone.utc) - timedelta(minutes=1),
+        session_metadata={"user_id": str(user.id)},
+    )
+    message = await _create_message(
+        db,
+        flow_id=flow.id,
+        session_id=run.session_id,
+        text="Later prompt",
+        session_metadata={"workspace_run_id": str(run.id), "user_id": str(user.id)},
+    )
+
+    assert not await WorkspaceSessionTitleGenerationService._is_first_user_message(db, run, message, user)
+
+
+@pytest.mark.parametrize(("sender", "sender_name"), [("user", "Someone"), ("Assistant", "Human")])
+async def test_session_title_generation_counts_user_actor_aliases_as_prior_user_messages(
+    db: AsyncSession, user: User, flow: Flow, sender: str, sender_name: str
+) -> None:
+    from langflow.services.workspace.session_title_generation import WorkspaceSessionTitleGenerationService
+
+    run = await _create_run(
+        db, flow_id=flow.id, created_by=user.id, title="Default Session", session_id="alias-session"
+    )
+    await _create_message(
+        db,
+        flow_id=flow.id,
+        session_id=run.session_id,
+        text="Earlier prompt",
+        sender=sender,
+        sender_name=sender_name,
+        timestamp=datetime.now(timezone.utc) - timedelta(minutes=1),
+    )
+    message = await _create_message(db, flow_id=flow.id, session_id=run.session_id, text="Later prompt")
+
+    assert not await WorkspaceSessionTitleGenerationService._is_first_user_message(db, run, message, user)
+
+
+async def test_session_title_generation_ignores_prior_assistant_and_tool_messages(
+    db: AsyncSession, user: User, flow: Flow
+) -> None:
+    from langflow.services.workspace.session_title_generation import WorkspaceSessionTitleGenerationService
+
+    run = await _create_run(
+        db, flow_id=flow.id, created_by=user.id, title="Default Session", session_id="assistant-session"
+    )
+    earlier = datetime.now(timezone.utc) - timedelta(minutes=1)
+    await _create_message(
+        db,
+        flow_id=flow.id,
+        session_id=run.session_id,
+        text="Assistant",
+        sender="Machine",
+        sender_name="Assistant",
+        timestamp=earlier,
+    )
+    await _create_message(
+        db,
+        flow_id=flow.id,
+        session_id=run.session_id,
+        text="Tool",
+        sender="Tool",
+        sender_name="Tool",
+        timestamp=earlier,
+    )
+    message = await _create_message(db, flow_id=flow.id, session_id=run.session_id, text="First user prompt")
+
+    assert await WorkspaceSessionTitleGenerationService._is_first_user_message(db, run, message, user)
+
+
+async def test_session_title_generation_ignores_prior_message_for_different_explicit_user(
+    db: AsyncSession, user: User, foreign_user: User, flow: Flow
+) -> None:
+    from langflow.services.workspace.session_title_generation import WorkspaceSessionTitleGenerationService
+
+    run = await _create_run(
+        db, flow_id=flow.id, created_by=user.id, title="Default Session", session_id="shared-session"
+    )
+    await _create_message(
+        db,
+        flow_id=flow.id,
+        session_id=run.session_id,
+        text="Foreign user's prompt",
+        timestamp=datetime.now(timezone.utc) - timedelta(minutes=1),
+        session_metadata={"user_id": str(foreign_user.id)},
+    )
+    message = await _create_message(
+        db,
+        flow_id=flow.id,
+        session_id=run.session_id,
+        text="Current user's first prompt",
+        session_metadata={"user_id": str(user.id)},
+    )
+
+    assert await WorkspaceSessionTitleGenerationService._is_first_user_message(db, run, message, user)
+
+
+async def test_session_title_generation_workspace_run_id_mismatch_does_not_make_session_new(
+    db: AsyncSession, user: User, flow: Flow
+) -> None:
+    from langflow.services.workspace.session_title_generation import WorkspaceSessionTitleGenerationService
+
+    old_run = await _create_run(db, flow_id=flow.id, created_by=user.id, title="Old", session_id="continued-session")
+    run = await _create_run(
+        db, flow_id=flow.id, created_by=user.id, title="Default Session", session_id="continued-session"
+    )
+    await _create_message(
+        db,
+        flow_id=flow.id,
+        session_id=run.session_id,
+        text="Earlier prompt from old run",
+        timestamp=datetime.now(timezone.utc) - timedelta(minutes=1),
+        session_metadata={"workspace_run_id": str(old_run.id), "user_id": str(user.id)},
+    )
+    message = await _create_message(
+        db,
+        flow_id=flow.id,
+        session_id=run.session_id,
+        text="Later prompt in new run",
+        session_metadata={"workspace_run_id": str(run.id), "user_id": str(user.id)},
+    )
+
+    assert not await WorkspaceSessionTitleGenerationService._is_first_user_message(db, run, message, user)

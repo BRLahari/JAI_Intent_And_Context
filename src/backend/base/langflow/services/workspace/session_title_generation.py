@@ -125,7 +125,7 @@ class WorkspaceSessionTitleGenerationService:
             return WorkspaceSessionTitleGenerationResult(status="skipped", reason="manual_title_exists")
         if metadata.get("display_title_generation_message_id") or metadata.get("display_title_generation_attempted_at"):
             return WorkspaceSessionTitleGenerationResult(status="skipped", reason="already_attempted")
-        if not await cls._is_first_user_message(session, run, first_user_message):
+        if not await cls._is_first_user_message(session, run, first_user_message, current_user):
             return WorkspaceSessionTitleGenerationResult(status="skipped", reason="not_first_user_message")
 
         selected_model = cls._find_available_model(
@@ -324,30 +324,58 @@ class WorkspaceSessionTitleGenerationService:
         )
 
     @classmethod
-    async def _is_first_user_message(cls, session: AsyncSession, run: WorkspaceRun, message: MessageTable) -> bool:
-        if not cls._message_belongs_to_run(run, message) or message.sender != "User":
+    async def _is_first_user_message(
+        cls, session: AsyncSession, run: WorkspaceRun, message: MessageTable, current_user: User
+    ) -> bool:
+        if message.session_id != run.session_id or message.flow_id != run.flow_id:
             return False
+        if not cls._is_user_authored_message(message):
+            return False
+        if not cls._message_belongs_to_current_user(message, current_user):
+            return False
+
         statement = (
             select(MessageTable)
             .where(
                 MessageTable.flow_id == run.flow_id,
                 MessageTable.session_id == run.session_id,
-                MessageTable.sender == "User",
-                MessageTable.timestamp < message.timestamp,
             )
             .order_by(MessageTable.timestamp, MessageTable.id)
         )
-        previous_messages = (await session.exec(statement)).all()
-        return not any(cls._message_belongs_to_run(run, candidate) for candidate in previous_messages)
+        session_messages = (await session.exec(statement)).all()
+        return not any(
+            candidate.id != message.id
+            and cls._is_message_before(candidate, message)
+            and cls._is_user_authored_message(candidate)
+            and cls._message_belongs_to_current_user(candidate, current_user)
+            for candidate in session_messages
+        )
 
     @staticmethod
-    def _message_belongs_to_run(run: WorkspaceRun, message: MessageTable) -> bool:
-        if message.session_id != run.session_id or message.flow_id != run.flow_id:
-            return False
-        if message.run_id == run.id:
+    def _is_user_authored_message(message: MessageTable) -> bool:
+        user_actor_names = {"user", "human", "you"}
+        for value in (message.sender, message.sender_name):
+            if isinstance(value, str) and value.strip().casefold() in user_actor_names:
+                return True
+        return False
+
+    @staticmethod
+    def _message_belongs_to_current_user(message: MessageTable, current_user: User) -> bool:
+        metadata = message.session_metadata
+        if not isinstance(metadata, dict):
             return True
-        metadata = message.session_metadata if isinstance(message.session_metadata, dict) else {}
-        return str(metadata.get("workspace_run_id") or "") == str(run.id)
+        explicit_user_id = metadata.get("user_id") or metadata.get("userId")
+        if explicit_user_id in (None, ""):
+            return True
+        return str(explicit_user_id) == str(current_user.id)
+
+    @staticmethod
+    def _is_message_before(candidate: MessageTable, current: MessageTable) -> bool:
+        candidate_timestamp = candidate.timestamp
+        current_timestamp = current.timestamp
+        if candidate_timestamp != current_timestamp:
+            return candidate_timestamp < current_timestamp
+        return str(candidate.id) < str(current.id)
 
     @staticmethod
     async def _next_event_sequence(session: AsyncSession, run_id) -> int:
