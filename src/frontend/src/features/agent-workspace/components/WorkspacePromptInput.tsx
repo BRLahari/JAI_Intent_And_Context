@@ -10,7 +10,6 @@ import {
   useRef,
   useState,
 } from "react";
-import { useAvailableLanguageModels } from "@/features/agent-workspace/model-selection/useAvailableLanguageModels";
 import { useGetWorkspaceEvidenceScopes } from "@/controllers/API/queries/workspace/use-get-evidence-scopes";
 import { usePostWorkspaceRunAttachment } from "@/controllers/API/queries/workspace/use-post-run-attachment";
 import type { AgentWorkspaceRun } from "@/features/agent-workspace/contracts/agentWorkspaceRun";
@@ -18,6 +17,7 @@ import type {
   WorkspacePromptSubmitPayload,
   WorkspacePromptSubmitResult,
 } from "@/features/agent-workspace/contracts/workspaceUiTypes";
+import { useAvailableLanguageModels } from "@/features/agent-workspace/model-selection/useAvailableLanguageModels";
 import { normalizeConversationFiles } from "@/features/conversation/utils/normalizeConversationFiles";
 import { isUuidEvidenceScopeId } from "@/utils/evidenceScope";
 
@@ -144,7 +144,7 @@ function WorkspaceAiRenameModelSelector({
   theme,
   onAvailabilityChange,
 }: WorkspaceAiRenameModelSelectorProps) {
-  const { options, isLoading, isError } = useAvailableLanguageModels({
+  const { options, isLoading, isError, retry } = useAvailableLanguageModels({
     selectedModel: aiRenameModel,
   });
   const selectedAiRenameModelOption = useMemo(
@@ -195,6 +195,7 @@ function WorkspaceAiRenameModelSelector({
               ? { provider: selectedModel.provider, name: selectedModel.name }
               : undefined,
           );
+          onAvailabilityChange(Boolean(selectedModel?.available));
         }}
       >
         <option value="">
@@ -219,6 +220,20 @@ function WorkspaceAiRenameModelSelector({
         >
           {aiRenameWarning}
         </span>
+      ) : null}
+      {isError ? (
+        <button
+          className="rounded-[8px] border px-2 py-1 text-[12px]"
+          data-testid="workspace-ai-rename-retry"
+          style={{
+            borderColor: theme.panelBorder,
+            color: theme.textSecondary,
+          }}
+          type="button"
+          onClick={retry}
+        >
+          Retry models
+        </button>
       ) : null}
     </div>
   );
