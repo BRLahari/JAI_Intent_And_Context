@@ -616,7 +616,11 @@ export function AgentWorkspacePageContainer() {
   );
 
   const reconcileWorkspaceSessionFromStream = useCallback(
-    (session: WorkspaceSidebarSessionItem, mode: "upsert" | "remove") => {
+    (
+      session: WorkspaceSidebarSessionItem,
+      mode: "upsert" | "remove",
+      { preserveExistingStatus = false } = {},
+    ) => {
       const reconcile = (sessions: WorkspaceSidebarSessionItem[]) => {
         if (mode === "remove") {
           return sessions.filter((item) => item.id !== session.id);
@@ -628,7 +632,17 @@ export function AgentWorkspacePageContainer() {
         }
 
         return sessions.map((item) =>
-          item.id === session.id ? { ...item, ...session } : item,
+          item.id === session.id
+            ? {
+                ...session,
+                ...item,
+                title: session.title,
+                runId: session.runId ?? item.runId,
+                status: preserveExistingStatus ? item.status : session.status,
+                isDefault: session.isDefault ?? item.isDefault,
+                isLocalShell: false,
+              }
+            : item,
         );
       };
 
@@ -658,7 +672,9 @@ export function AgentWorkspacePageContainer() {
       const currentSelectedRunId = selectedRunIdRef.current;
       const reduction = reduceWorkspaceRunEvent(event, currentSelectedRunId);
       const eventRunId = reduction.runId;
+      const isSessionLifecycleEvent = reduction.type?.startsWith("session.");
       const isStaleRunEvent =
+        !isSessionLifecycleEvent &&
         !!eventRunId &&
         !!currentSelectedRunId &&
         eventRunId !== currentSelectedRunId;
@@ -667,7 +683,10 @@ export function AgentWorkspacePageContainer() {
         return;
       }
 
-      if (eventRunId && (reduction.status || reduction.traceEvent)) {
+      if (
+        eventRunId &&
+        (reduction.status || reduction.traceEvent || reduction.session?.title)
+      ) {
         setWorkspaceRunsById((currentRuns) =>
           applyWorkspaceRunEventReduction(currentRuns, reduction, (runId) =>
             buildWorkspaceRunShell(runId, selectedSession),
@@ -720,9 +739,22 @@ export function AgentWorkspacePageContainer() {
           reduction.shouldRemoveSession || reduction.shouldArchiveSession
             ? "remove"
             : "upsert",
+          {
+            preserveExistingStatus:
+              reduction.type === "session.renamed" &&
+              reduction.sessionHasStatus !== true,
+          },
         );
-      } else if (reduction.shouldRefetchSharedSessions) {
-        refreshSharedWorkspaceSessionsFromStream();
+      }
+
+      if (reduction.shouldRefetchSharedSessions) {
+        queryClient.invalidateQueries({
+          queryKey: ["useGetSharedWorkspaceSessions"],
+        });
+
+        if (!reduction.session || hasActiveSharedSessionSearchOrFilter) {
+          refreshSharedWorkspaceSessionsFromStream();
+        }
       }
 
       if (eventRunId) {
@@ -814,6 +846,7 @@ export function AgentWorkspacePageContainer() {
     [
       applyWorkspaceConversationStreamEventToCache,
       queryClient,
+      hasActiveSharedSessionSearchOrFilter,
       reconcileWorkspaceSessionFromStream,
       refetchWorkspaceRunDetail,
       refetchWorkspaceRunTopBar,
@@ -1525,7 +1558,8 @@ export function AgentWorkspacePageContainer() {
     onOptimisticUserMessage: ({ message, sessionId }) => {
       queryClient.setQueriesData<ConversationMessage[]>(
         { queryKey: ["useConversationMessages", sourceFlowId, sessionId] },
-        (currentMessages) => upsertConversationMessage(currentMessages, message),
+        (currentMessages) =>
+          upsertConversationMessage(currentMessages, message),
       );
     },
     onPromoteLocalSession: handlePromoteLocalSessionForPrompt,

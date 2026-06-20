@@ -1644,6 +1644,38 @@ describe("AgentWorkspacePage", () => {
     );
   });
 
+  it("applies session rename events for non-selected sidebar sessions", async () => {
+    setupSharedRunSelectionSessions();
+
+    render(<AgentWorkspacePage />);
+
+    await findSessionButton("Persisted run A");
+    fireEvent.click(await findSessionButton("Persisted run B"));
+
+    await waitFor(() => {
+      expect(getSessionButton("Persisted run B")).toHaveAttribute(
+        "aria-current",
+        "true",
+      );
+    });
+    const source = await getActiveMockEventSource();
+
+    await emitWorkspaceStreamEvent(source, "session.renamed", {
+      session: {
+        id: "persisted-a",
+        title: "Renamed run A",
+        run_id: "run-persisted-a",
+      },
+    });
+
+    expect(querySessionButton("Persisted run A")).toBeUndefined();
+    expect(await findSessionButton("Renamed run A")).toBeInTheDocument();
+    expect(getSessionButton("Persisted run B")).toHaveAttribute(
+      "aria-current",
+      "true",
+    );
+  });
+
   it("reload restores the selected run and messages query uses the restored runId", async () => {
     setupSharedRunSelectionSessions();
     window.localStorage.setItem(getSelectedSessionStorageKey(), "persisted-b");
@@ -3361,6 +3393,41 @@ describe("AgentWorkspacePage", () => {
     await waitFor(() => {
       expect(mockGetSharedWorkspaceSessions).toHaveBeenCalled();
     });
+  });
+
+  it("preserves existing session status when a minimal rename payload omits status", async () => {
+    render(<AgentWorkspacePage />);
+
+    await bindDefaultSessionToWorkspaceRun();
+    const source = await getActiveMockEventSource();
+
+    await emitWorkspaceStreamEvent(source, "session.promoted", {
+      session: {
+        id: "stream-session",
+        title: "Streamed Session",
+        agentName: "Stream agent",
+        timeLabel: "now",
+        runId: "run-created-1",
+        status: "RUNNING",
+      },
+    });
+
+    expect(
+      (await findSessionButton("Streamed Session")).querySelector("span"),
+    ).toHaveStyle({ backgroundColor: "#2e6bf0" });
+
+    await emitWorkspaceStreamEvent(source, "session.renamed", {
+      session: {
+        id: "stream-session",
+        title: "Renamed Session",
+        run_id: "run-created-1",
+      },
+    });
+
+    expect(querySessionButton("Streamed Session")).toBeUndefined();
+    expect(
+      (await findSessionButton("Renamed Session")).querySelector("span"),
+    ).toHaveStyle({ backgroundColor: "#2e6bf0" });
   });
 
   it("ignores unknown event names and malformed JSON without clearing existing UI state", async () => {
@@ -7539,6 +7606,65 @@ describe("AgentWorkspacePage", () => {
         { enabled: false, retry: false },
       );
     });
+  });
+
+  it("refetches filtered shared sessions after a parsed session rename event", async () => {
+    mockGetSharedWorkspaceSessions.mockResolvedValue(
+      buildSharedSessionsResponse([
+        buildSharedSession("persisted-running", "Running persisted session", {
+          runId: "run-persisted-running",
+          status: "RUNNING",
+        }),
+      ]),
+    );
+
+    render(<AgentWorkspacePage />);
+
+    await findSessionButton("Running persisted session");
+    await bindDefaultSessionToWorkspaceRun();
+    const source = await getActiveMockEventSource();
+
+    mockGetSharedWorkspaceSessions.mockClear();
+    mockUseGetSharedWorkspaceSessions.mockClear();
+    mockGetSharedWorkspaceSessions.mockResolvedValueOnce(
+      buildSharedSessionsResponse([
+        buildSharedSession("persisted-running", "Running persisted session", {
+          runId: "run-persisted-running",
+          status: "RUNNING",
+        }),
+      ]),
+    );
+
+    fireEvent.click(screen.getByRole("tab", { name: "Active" }));
+
+    await waitFor(() => {
+      expect(mockGetSharedWorkspaceSessions).toHaveBeenCalled();
+    });
+
+    mockGetSharedWorkspaceSessions.mockClear();
+    mockUseGetSharedWorkspaceSessions.mockClear();
+    mockGetSharedWorkspaceSessions.mockResolvedValueOnce(
+      buildSharedSessionsResponse([]),
+    );
+
+    await emitWorkspaceStreamEvent(source, "session.renamed", {
+      session: {
+        id: "persisted-running",
+        title: "Renamed persisted session",
+        run_id: "run-persisted-running",
+      },
+    });
+
+    await waitFor(() => {
+      expect(mockGetSharedWorkspaceSessions).toHaveBeenCalled();
+    });
+    expect(querySessionButton("Renamed persisted session")).toBeUndefined();
+    expect(querySessionButton("Running persisted session")).toBeUndefined();
+    expect(
+      await screen.findByText(
+        "No sessions match the current search or filter.",
+      ),
+    ).toBeInTheDocument();
   });
 
   it("resets cursor-page sessions and omits cursor when sidebar search changes", async () => {
