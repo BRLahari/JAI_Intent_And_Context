@@ -646,11 +646,20 @@ class WorkspaceMemoryRollbackRequest(WorkspaceWriteSchema):
     reason: str = Field(min_length=1, max_length=10_000)
 
 
+class WorkspaceSessionDisplayTitleGenerationRequest(WorkspaceWriteSchema):
+    """Optional AI session-title generation settings for a workspace message send."""
+
+    enabled: bool = False
+    provider: str | None = Field(default=None, max_length=255)
+    name: str | None = Field(default=None, max_length=255)
+
+
 class WorkspaceRunMessageCreate(WorkspaceWriteSchema):
     text: str = Field(min_length=1, max_length=10_000)
     files: list[str] = Field(default_factory=list, max_length=20)
     evidence_scope_id: uuid.UUID | None = None
     agent_name: str | None = Field(default=None, max_length=255)
+    session_display_title_generation: WorkspaceSessionDisplayTitleGenerationRequest | None = None
 
 
 class WorkspaceRunPlanStep(WorkspaceReadSchema):
