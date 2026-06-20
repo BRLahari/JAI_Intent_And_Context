@@ -197,6 +197,79 @@ def test_workspace_run_message_create_accepts_optional_metadata_aliases_and_defa
     assert payload.agent_name == "finance_sql_agent"
 
 
+def test_workspace_run_message_create_accepts_session_display_title_generation_alias():
+    payload = WorkspaceRunMessageCreate.model_validate(
+        {
+            "text": "Investigate this",
+            "sessionDisplayTitleGeneration": {
+                "enabled": True,
+                "provider": "openai",
+                "name": "gpt-4.1-mini",
+            },
+        }
+    )
+
+    assert payload.session_display_title_generation is not None
+    assert payload.session_display_title_generation.enabled is True
+    assert payload.session_display_title_generation.provider == "openai"
+    assert payload.session_display_title_generation.name == "gpt-4.1-mini"
+
+
+def test_workspace_run_message_create_allows_missing_title_generation_provider_and_name():
+    payload = WorkspaceRunMessageCreate.model_validate(
+        {
+            "text": "Investigate this",
+            "sessionDisplayTitleGeneration": {
+                "enabled": True,
+            },
+        }
+    )
+
+    assert payload.session_display_title_generation is not None
+    assert payload.session_display_title_generation.enabled is True
+    assert payload.session_display_title_generation.provider is None
+    assert payload.session_display_title_generation.name is None
+
+
+def test_workspace_run_message_create_validates_title_generation_model_fields():
+    payload = WorkspaceRunMessageCreate.model_validate(
+        {
+            "text": "Investigate this",
+            "sessionDisplayTitleGeneration": {
+                "enabled": True,
+                "provider": "  ",
+                "name": "  gpt-4.1-mini  ",
+            },
+        }
+    )
+
+    assert payload.session_display_title_generation is not None
+    assert payload.session_display_title_generation.provider == ""
+    assert payload.session_display_title_generation.name == "gpt-4.1-mini"
+
+    with pytest.raises(ValidationError):
+        WorkspaceRunMessageCreate.model_validate(
+            {
+                "text": "Investigate this",
+                "sessionDisplayTitleGeneration": {
+                    "enabled": True,
+                    "provider": "p" * 256,
+                },
+            }
+        )
+
+    with pytest.raises(ValidationError):
+        WorkspaceRunMessageCreate.model_validate(
+            {
+                "text": "Investigate this",
+                "sessionDisplayTitleGeneration": {
+                    "enabled": True,
+                    "name": "n" * 256,
+                },
+            }
+        )
+
+
 def test_workspace_run_message_create_response_matches_read_payload_shape():
     response = WorkspaceRunMessageCreateResponse(
         id=uuid4(),
