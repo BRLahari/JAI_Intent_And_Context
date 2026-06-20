@@ -154,6 +154,12 @@ export const useWorkspacePromptExecution = ({
           ? { evidenceScopeId: payload.evidenceScopeId }
           : {}),
         agentName: payload.agentName,
+        ...(payload.sessionDisplayTitleGeneration
+          ? {
+              sessionDisplayTitleGeneration:
+                payload.sessionDisplayTitleGeneration,
+            }
+          : {}),
         signal,
         onEvent: (event) => {
           if (signal.aborted || isStoppingPromptRef.current) return;

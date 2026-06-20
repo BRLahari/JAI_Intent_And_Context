@@ -10,6 +10,8 @@ import {
   useRef,
   useState,
 } from "react";
+import { useGetEnabledModels } from "@/controllers/API/queries/models/use-get-enabled-models";
+import { useGetModelProviders } from "@/controllers/API/queries/models/use-get-model-providers";
 import { useGetWorkspaceEvidenceScopes } from "@/controllers/API/queries/workspace/use-get-evidence-scopes";
 import { usePostWorkspaceRunAttachment } from "@/controllers/API/queries/workspace/use-post-run-attachment";
 import type { AgentWorkspaceRun } from "@/features/agent-workspace/contracts/agentWorkspaceRun";
@@ -49,12 +51,16 @@ export type WorkspacePromptFileChip = {
   error?: string;
 };
 
+export type WorkspacePromptAiRenameModel = { provider: string; name: string };
+
 export type WorkspacePromptComposerState = {
   prompt: string;
   pendingFiles: WorkspacePromptFileChip[];
   selectedEvidenceScopeId: string;
   selectedEvidenceScopeLabel: string;
   selectedAgentName: string;
+  aiRenameSessionEnabled: boolean;
+  aiRenameModel?: WorkspacePromptAiRenameModel;
 };
 
 export type WorkspacePromptComposerActions = {
@@ -63,6 +69,10 @@ export type WorkspacePromptComposerActions = {
   setSelectedEvidenceScopeId: Dispatch<SetStateAction<string>>;
   setSelectedEvidenceScopeLabel: Dispatch<SetStateAction<string>>;
   setSelectedAgentName: Dispatch<SetStateAction<string>>;
+  setAiRenameSessionEnabled: Dispatch<SetStateAction<boolean>>;
+  setAiRenameModel: Dispatch<
+    SetStateAction<WorkspacePromptAiRenameModel | undefined>
+  >;
 };
 
 export type WorkspacePromptComposer = WorkspacePromptComposerState &
@@ -105,7 +115,133 @@ export type WorkspacePromptInputProps = {
   setSelectedEvidenceScopeLabel?: Dispatch<SetStateAction<string>>;
   selectedAgentName?: string;
   setSelectedAgentName?: Dispatch<SetStateAction<string>>;
+  aiRenameSessionEnabled?: boolean;
+  setAiRenameSessionEnabled?: Dispatch<SetStateAction<boolean>>;
+  aiRenameModel?: WorkspacePromptAiRenameModel;
+  setAiRenameModel?: Dispatch<
+    SetStateAction<WorkspacePromptAiRenameModel | undefined>
+  >;
 };
+
+type WorkspaceAiRenameModelSelectorProps = {
+  aiRenameModel?: WorkspacePromptAiRenameModel;
+  setAiRenameModel: Dispatch<
+    SetStateAction<WorkspacePromptAiRenameModel | undefined>
+  >;
+  theme: WorkspacePromptTheme;
+  onAvailabilityChange: (isAvailable: boolean) => void;
+};
+
+function WorkspaceAiRenameModelSelector({
+  aiRenameModel,
+  setAiRenameModel,
+  theme,
+  onAvailabilityChange,
+}: WorkspaceAiRenameModelSelectorProps) {
+  const {
+    data: modelProvidersData,
+    isError: isModelProvidersError,
+    isLoading: isLoadingModelProviders,
+  } = useGetModelProviders(undefined, { enabled: true });
+  const {
+    data: enabledModelsData,
+    isError: isEnabledModelsError,
+    isLoading: isLoadingEnabledModels,
+  } = useGetEnabledModels({ enabled: true });
+
+  const aiRenameModelOptions = useMemo(
+    () =>
+      (modelProvidersData ?? []).flatMap((provider) =>
+        provider.models.map((model) => ({
+          provider: provider.provider,
+          name: model.model_name,
+          available:
+            Boolean(provider.is_enabled) &&
+            Boolean(
+              enabledModelsData?.enabled_models?.[provider.provider]?.[
+                model.model_name
+              ],
+            ),
+        })),
+      ),
+    [enabledModelsData?.enabled_models, modelProvidersData],
+  );
+  const selectedAiRenameModelOption = useMemo(
+    () =>
+      aiRenameModelOptions.find(
+        (model) =>
+          model.provider === aiRenameModel?.provider &&
+          model.name === aiRenameModel.name,
+      ),
+    [aiRenameModel?.name, aiRenameModel?.provider, aiRenameModelOptions],
+  );
+  const isAiRenameModelAvailable = Boolean(
+    aiRenameModel && selectedAiRenameModelOption?.available,
+  );
+
+  useEffect(() => {
+    onAvailabilityChange(isAiRenameModelAvailable);
+    return () => onAvailabilityChange(false);
+  }, [isAiRenameModelAvailable, onAvailabilityChange]);
+
+  const aiRenameWarning =
+    isModelProvidersError || isEnabledModelsError
+      ? "AI rename is unavailable right now; sending will continue without it."
+      : aiRenameModel && !isAiRenameModelAvailable
+        ? "Selected model is unavailable; sending will continue without AI rename."
+        : !aiRenameModel && !isLoadingModelProviders && !isLoadingEnabledModels
+          ? "Select an available model to generate a session title."
+          : undefined;
+
+  return (
+    <div className="flex shrink-0 items-center gap-2">
+      <select
+        aria-label="AI rename model"
+        className="rounded-[8px] border px-3 py-1.5 text-[12px]"
+        data-testid="workspace-ai-rename-model-select"
+        style={{
+          borderColor: theme.panelBorder,
+          backgroundColor: theme.surfaceMuted,
+          color: theme.textSecondary,
+        }}
+        value={
+          aiRenameModel
+            ? `${aiRenameModel.provider}::${aiRenameModel.name}`
+            : ""
+        }
+        onChange={(event) => {
+          const [provider, name] = event.target.value.split("::");
+          setAiRenameModel(provider && name ? { provider, name } : undefined);
+        }}
+      >
+        <option value="">
+          {isLoadingModelProviders || isLoadingEnabledModels
+            ? "Loading models…"
+            : "Select model"}
+        </option>
+        {aiRenameModelOptions.map((model) => (
+          <option
+            key={`${model.provider}::${model.name}`}
+            disabled={!model.available}
+            value={`${model.provider}::${model.name}`}
+          >
+            {model.provider} / {model.name}
+            {model.available ? "" : " (unavailable)"}
+          </option>
+        ))}
+      </select>
+      {aiRenameWarning ? (
+        <span
+          data-testid="workspace-ai-rename-warning"
+          role="status"
+          style={{ color: theme.textTertiary }}
+        >
+          {aiRenameWarning}
+        </span>
+      ) : null}
+    </div>
+  );
+}
 
 export function WorkspacePromptInput({
   theme,
@@ -139,6 +275,10 @@ export function WorkspacePromptInput({
   setSelectedEvidenceScopeLabel: setControlledSelectedEvidenceScopeLabel,
   selectedAgentName: controlledSelectedAgentName,
   setSelectedAgentName: setControlledSelectedAgentName,
+  aiRenameSessionEnabled: controlledAiRenameSessionEnabled,
+  setAiRenameSessionEnabled: setControlledAiRenameSessionEnabled,
+  aiRenameModel: controlledAiRenameModel,
+  setAiRenameModel: setControlledAiRenameModel,
 }: WorkspacePromptInputProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const generatedFileInputId = useId();
@@ -151,6 +291,13 @@ export function WorkspacePromptInput({
     WorkspacePromptFileChip[]
   >([]);
   const [uploadInFlightCount, setUploadInFlightCount] = useState(0);
+  const [localAiRenameSessionEnabled, setLocalAiRenameSessionEnabled] =
+    useState(false);
+  const [localAiRenameModel, setLocalAiRenameModel] = useState<
+    WorkspacePromptAiRenameModel | undefined
+  >(undefined);
+  const [isAiRenameModelAvailable, setIsAiRenameModelAvailable] =
+    useState(false);
 
   const defaultEvidenceScopeId = useMemo(() => {
     const runEvidenceScope = run?.evidence?.warehouse;
@@ -202,6 +349,20 @@ export function WorkspacePromptInput({
     setControlledSelectedAgentName ??
     composer?.setSelectedAgentName ??
     setLocalSelectedAgentName;
+  const aiRenameSessionEnabled =
+    controlledAiRenameSessionEnabled ??
+    composer?.aiRenameSessionEnabled ??
+    localAiRenameSessionEnabled;
+  const setAiRenameSessionEnabled =
+    setControlledAiRenameSessionEnabled ??
+    composer?.setAiRenameSessionEnabled ??
+    setLocalAiRenameSessionEnabled;
+  const aiRenameModel =
+    controlledAiRenameModel ?? composer?.aiRenameModel ?? localAiRenameModel;
+  const setAiRenameModel =
+    setControlledAiRenameModel ??
+    composer?.setAiRenameModel ??
+    setLocalAiRenameModel;
   const [isEvidenceScopePopoverOpen, setIsEvidenceScopePopoverOpen] =
     useState(false);
   const [isAgentPopoverOpen, setIsAgentPopoverOpen] = useState(false);
@@ -291,6 +452,8 @@ export function WorkspacePromptInput({
     isUuidEvidenceScopeId(selectedEvidenceScopeId);
   const visibleEvidenceScopeLabel =
     selectedEvidenceScopeLabel || selectedEvidenceScopeId || "Select scope";
+  const shouldIncludeAiRenameGeneration =
+    aiRenameSessionEnabled && isAiRenameModelAvailable && aiRenameModel;
 
   const availableAgentOptions = useMemo(
     () =>
@@ -394,6 +557,15 @@ export function WorkspacePromptInput({
       // the backend message payload.
       ...(evidenceScopeId ? { evidenceScopeId } : {}),
       agentName: selectedAgentName,
+      ...(shouldIncludeAiRenameGeneration
+        ? {
+            sessionDisplayTitleGeneration: {
+              enabled: true,
+              provider: aiRenameModel.provider,
+              name: aiRenameModel.name,
+            },
+          }
+        : {}),
     };
 
     if (onSubmitPrompt) {
@@ -910,6 +1082,34 @@ export function WorkspacePromptInput({
                   </div>
                 ) : null}
               </div>
+
+              <label
+                className="flex shrink-0 items-center gap-2 rounded-[8px] border px-3 py-1.5 text-[12px]"
+                style={{
+                  borderColor: theme.panelBorder,
+                  backgroundColor: theme.surfaceMuted,
+                  color: theme.textSecondary,
+                }}
+              >
+                <input
+                  aria-label="AI rename session"
+                  checked={aiRenameSessionEnabled}
+                  data-testid="workspace-ai-rename-toggle"
+                  type="checkbox"
+                  onChange={(event) =>
+                    setAiRenameSessionEnabled(event.target.checked)
+                  }
+                />
+                AI rename session
+              </label>
+              {aiRenameSessionEnabled ? (
+                <WorkspaceAiRenameModelSelector
+                  aiRenameModel={aiRenameModel}
+                  setAiRenameModel={setAiRenameModel}
+                  theme={theme}
+                  onAvailabilityChange={setIsAiRenameModelAvailable}
+                />
+              ) : null}
               {pendingFiles.map((file) => (
                 <span
                   key={file.id}

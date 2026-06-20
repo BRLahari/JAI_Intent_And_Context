@@ -72,6 +72,10 @@ export const useWorkspacePromptComposer = ({
   const [selectedAgentName, setSelectedAgentName] = useSyncedComposerValue(
     defaults.agentName,
   );
+  const [aiRenameSessionEnabled, setAiRenameSessionEnabled] = useState(false);
+  const [aiRenameModel, setAiRenameModel] = useState<
+    { provider: string; name: string } | undefined
+  >(undefined);
   const isSubmitGuardActiveRef = useRef(false);
 
   const clearComposerAfterSuccess = useCallback(() => {
@@ -174,6 +178,10 @@ export const useWorkspacePromptComposer = ({
       setSelectedEvidenceScopeLabel,
       selectedAgentName,
       setSelectedAgentName,
+      aiRenameSessionEnabled,
+      setAiRenameSessionEnabled,
+      aiRenameModel,
+      setAiRenameModel,
       isSubmittingPrompt,
       submitPrompt,
       canSubmitPrompt,
