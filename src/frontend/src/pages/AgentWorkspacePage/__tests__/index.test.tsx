@@ -1644,6 +1644,38 @@ describe("AgentWorkspacePage", () => {
     );
   });
 
+  it("applies session rename events for non-selected sidebar sessions", async () => {
+    setupSharedRunSelectionSessions();
+
+    render(<AgentWorkspacePage />);
+
+    await findSessionButton("Persisted run A");
+    fireEvent.click(await findSessionButton("Persisted run B"));
+
+    await waitFor(() => {
+      expect(getSessionButton("Persisted run B")).toHaveAttribute(
+        "aria-current",
+        "true",
+      );
+    });
+    const source = await getActiveMockEventSource();
+
+    await emitWorkspaceStreamEvent(source, "session.renamed", {
+      session: {
+        id: "persisted-a",
+        title: "Renamed run A",
+        run_id: "run-persisted-a",
+      },
+    });
+
+    expect(querySessionButton("Persisted run A")).toBeUndefined();
+    expect(await findSessionButton("Renamed run A")).toBeInTheDocument();
+    expect(getSessionButton("Persisted run B")).toHaveAttribute(
+      "aria-current",
+      "true",
+    );
+  });
+
   it("reload restores the selected run and messages query uses the restored runId", async () => {
     setupSharedRunSelectionSessions();
     window.localStorage.setItem(getSelectedSessionStorageKey(), "persisted-b");

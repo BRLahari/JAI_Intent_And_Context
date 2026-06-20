@@ -672,7 +672,9 @@ export function AgentWorkspacePageContainer() {
       const currentSelectedRunId = selectedRunIdRef.current;
       const reduction = reduceWorkspaceRunEvent(event, currentSelectedRunId);
       const eventRunId = reduction.runId;
+      const isSessionLifecycleEvent = reduction.type?.startsWith("session.");
       const isStaleRunEvent =
+        !isSessionLifecycleEvent &&
         !!eventRunId &&
         !!currentSelectedRunId &&
         eventRunId !== currentSelectedRunId;
