@@ -4816,7 +4816,7 @@ def test_session_title_generation_sanitizes_markdown_quotes_punctuation_and_leng
     assert WorkspaceSessionTitleGenerationService.sanitize_title(' "**Launch Plan!!!**" ') == "Launch Plan"
     long_title = "This title is intentionally much longer than sixty characters so it should be trimmed safely"
     sanitized = WorkspaceSessionTitleGenerationService.sanitize_title(long_title)
-    assert sanitized == "This title is intentionally much longer than sixty characters so"
+    assert sanitized == long_title[:60].rstrip()
     assert len(sanitized) == 60
 
 
