@@ -4396,7 +4396,7 @@ async def test_session_title_generation_updates_first_user_message(
         WorkspaceSessionTitleGenerationService, "_find_available_model", lambda **_: {"name": "test-model"}
     )
 
-    async def _fake_invoke(_llm, _text):
+    async def _fake_invoke(_llm, _text, **_kwargs):
         return "Launch Plan"
 
     monkeypatch.setattr(WorkspaceSessionTitleGenerationService, "_invoke_llm", _fake_invoke)
@@ -4959,6 +4959,33 @@ async def test_session_title_generation_prompt_does_not_include_file_content_or_
     assert "secret-token" not in human_prompt
     assert "/storage/private" not in human_prompt
     assert "storage.example" not in human_prompt
+
+
+async def test_session_title_generation_prompt_redacts_sensitive_attachment_metadata() -> None:
+    from langflow.services.workspace.session_title_generation import WorkspaceSessionTitleGenerationService
+
+    llm = _CapturingTitleLLM()
+
+    await WorkspaceSessionTitleGenerationService._invoke_llm(
+        llm,
+        "summarize this",
+        files=[
+            "sk-abcdefghijklmnopqrstuvwxyz.csv",
+            "customer-admin@example.com-feedback.txt",
+            {
+                "filename": "report.pdf",
+                "mime_type": "application/pdf; token=super-secret-token",
+            },
+        ],
+    )
+
+    human_prompt = llm.messages[1].content
+    assert "[REDACTED].csv" in human_prompt
+    assert "customer-[REDACTED]-feedback.txt" in human_prompt
+    assert "application/pdf; [REDACTED]" in human_prompt
+    assert "sk-abcdefghijklmnopqrstuvwxyz" not in human_prompt
+    assert "admin@example.com" not in human_prompt
+    assert "super-secret-token" not in human_prompt
 
 
 async def test_session_title_generation_prompt_without_files_keeps_existing_user_text_behavior() -> None:

@@ -57,6 +57,10 @@ _EMAIL_RE = re.compile(r"\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b", re.IGNORECA
 _PHONE_RE = re.compile(r"(?:\+?\d[\d\s().-]{7,}\d)")
 _LONG_ID_RE = re.compile(r"\b(?:[A-Za-z0-9_-]{24,}|[0-9a-f]{8}-[0-9a-f-]{27,})\b", re.IGNORECASE)
 _SECRET_RE = re.compile(r"\b(?:sk-[A-Za-z0-9_-]{12,}|(?:api[_-]?key|token|secret|password)\s*[:=])", re.IGNORECASE)
+_SECRET_METADATA_RE = re.compile(
+    r"\b(?:sk-[A-Za-z0-9_.-]{12,}|(?:api[_-]?key|token|secret|password)\s*[:=]\s*[^;\s,)]+)",
+    re.IGNORECASE,
+)
 _MARKDOWN_MARKERS_RE = re.compile(r"[`*_#>~]+")
 _TRAILING_PUNCTUATION_RE = re.compile(r"[\s\u3002.!\uff01?\uff1f,\uff0c;\uff1b:\uff1a\u3001]+$")
 
@@ -430,7 +434,8 @@ class WorkspaceSessionTitleGenerationService:
             safe_filename = cls._sanitize_attachment_filename(filename)
             if not safe_filename:
                 continue
-            safe_files.append(f"{safe_filename} ({mime_type})" if mime_type else safe_filename)
+            safe_mime_type = cls._sanitize_attachment_mime_type(mime_type)
+            safe_files.append(f"{safe_filename} ({safe_mime_type})" if safe_mime_type else safe_filename)
         return safe_files
 
     @staticmethod
@@ -459,8 +464,24 @@ class WorkspaceSessionTitleGenerationService:
         )
         return (str(filename) if filename else None, str(mime_type) if mime_type else None)
 
+    @classmethod
+    def _sanitize_attachment_mime_type(cls, mime_type: str | None) -> str | None:
+        if not mime_type:
+            return None
+        sanitized = "".join(char for char in str(mime_type) if char.isprintable() and char not in {"\x7f"})
+        sanitized = cls._redact_sensitive_metadata(sanitized).strip()
+        return sanitized[:_MAX_ATTACHMENT_FILENAME_LENGTH].rstrip() or None
+
     @staticmethod
-    def _sanitize_attachment_filename(filename: str | None) -> str | None:
+    def _redact_sensitive_metadata(value: str) -> str:
+        redacted = _SECRET_METADATA_RE.sub("[REDACTED]", value)
+        redacted = _EMAIL_RE.sub("[REDACTED]", redacted)
+        redacted = _PHONE_RE.sub("[REDACTED]", redacted)
+        redacted = _LONG_ID_RE.sub("[REDACTED]", redacted)
+        return redacted
+
+    @classmethod
+    def _sanitize_attachment_filename(cls, filename: str | None) -> str | None:
         if not filename:
             return None
         normalized = str(filename).replace("\\", "/")
@@ -469,6 +490,7 @@ class WorkspaceSessionTitleGenerationService:
             normalized = parsed.path
         basename = os.path.basename(normalized).split("?", 1)[0].split("#", 1)[0]
         basename = "".join(char for char in basename if char.isprintable() and char not in {"\x7f"})
+        basename = cls._redact_sensitive_metadata(basename)
         basename = basename.strip().strip(".")
         if not basename:
             return None
