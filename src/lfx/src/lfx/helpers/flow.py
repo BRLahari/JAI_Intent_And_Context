@@ -10,6 +10,33 @@ from pydantic import BaseModel, Field, create_model
 from lfx.log.logger import logger
 from lfx.schema.schema import INPUT_FIELD_NAME
 
+
+def _has_langflow_db_backend() -> bool:
+    try:
+        from lfx.utils.langflow_utils import has_langflow_db_backend
+
+        return has_langflow_db_backend()
+    except Exception:  # noqa: BLE001
+        logger.debug("Unable to check langflow DB backend", exc_info=True)
+        return False
+
+
+def _get_langflow_flow_helper(helper_name: str):
+    if not _has_langflow_db_backend():
+        return None
+    try:
+        from langflow.helpers import flow as langflow_flow
+
+        helper = getattr(langflow_flow, helper_name, None)
+        if helper is globals().get(helper_name):
+            return None
+    except Exception:  # noqa: BLE001
+        logger.debug("Unable to resolve langflow flow helper %s", helper_name, exc_info=True)
+        return None
+    else:
+        return helper
+
+
 if TYPE_CHECKING:
     from lfx.graph.graph.base import Graph
     from lfx.graph.schema import RunOutputs
@@ -79,6 +106,10 @@ async def list_flows(*, user_id: str | None = None) -> list[Data]:
         msg = "Session is invalid"
         raise ValueError(msg)
 
+    helper = _get_langflow_flow_helper("list_flows")
+    if helper is not None:
+        return await helper(user_id=user_id)
+
     # In lfx, we don't have a database backend by default
     # This is a stub implementation
     logger.warning("list_flows called but lfx doesn't have database backend by default")
@@ -89,7 +120,7 @@ async def list_flows_by_flow_folder(
     *,
     user_id: str | None = None,
     flow_id: str | None = None,
-    order_params: dict | None = {"column": "updated_at", "direction": "desc"},  # noqa: B006, ARG001
+    order_params: dict | None = {"column": "updated_at", "direction": "desc"},  # noqa: B006
 ) -> list[Data]:
     """Lists flows for the given user and in the same folder as the specified flow.
 
@@ -124,6 +155,10 @@ async def list_flows_by_flow_folder(
     if not flow_id:
         msg = "Flow ID is required"
         raise ValueError(msg)
+
+    helper = _get_langflow_flow_helper("list_flows_by_flow_folder")
+    if helper is not None:
+        return await helper(user_id=user_id, flow_id=flow_id, order_params=order_params)
 
     # In lfx, we don't have a database backend by default
     # This is a stub implementation
@@ -163,6 +198,10 @@ async def list_flows_by_folder_id(
         msg = "Folder ID is required"
         raise ValueError(msg)
 
+    helper = _get_langflow_flow_helper("list_flows_by_folder_id")
+    if helper is not None:
+        return await helper(user_id=user_id, folder_id=folder_id)
+
     # In lfx, we don't have a database backend by default
     # This is a stub implementation
     logger.warning("list_flows_by_folder_id called but lfx doesn't have database backend by default")
@@ -195,6 +234,10 @@ async def get_flow_by_id_or_name(
     if not (flow_id or flow_name):
         msg = "Flow ID or Flow Name is required"
         raise ValueError(msg)
+
+    helper = _get_langflow_flow_helper("get_flow_by_id_or_name")
+    if helper is not None:
+        return await helper(user_id=user_id, flow_id=flow_id, flow_name=flow_name)
 
     # In lfx, we don't have a database backend by default
     # This is a stub implementation

@@ -1,6 +1,9 @@
+import sys
+import types
 from unittest.mock import AsyncMock, MagicMock
 from uuid import UUID, uuid4
 
+import lfx.helpers.flow as lfx_flow
 import pytest
 from lfx.graph.graph.base import Graph
 from lfx.helpers.flow import (
@@ -14,7 +17,22 @@ from lfx.helpers.flow import (
     load_flow,
     run_flow,
 )
+from lfx.schema.data import Data
 from lfx.schema.schema import INPUT_FIELD_NAME
+
+pytestmark = pytest.mark.anyio
+
+
+def install_langflow_flow_module(monkeypatch):
+    langflow_module = types.ModuleType("langflow")
+    helpers_module = types.ModuleType("langflow.helpers")
+    flow_module = types.ModuleType("langflow.helpers.flow")
+    helpers_module.flow = flow_module
+    langflow_module.helpers = helpers_module
+    monkeypatch.setitem(sys.modules, "langflow", langflow_module)
+    monkeypatch.setitem(sys.modules, "langflow.helpers", helpers_module)
+    monkeypatch.setitem(sys.modules, "langflow.helpers.flow", flow_module)
+    return flow_module
 
 
 class TestGetFlowInputs:
@@ -114,9 +132,29 @@ class TestListFlowsByFlowFolder:
             await list_flows_by_flow_folder(user_id=str(uuid4()), flow_id=None)
 
     @pytest.mark.asyncio
-    async def test_list_flows_by_flow_folder_returns_empty_list_in_lfx(self):
-        """Test that function returns empty list (stub implementation)."""
-        result = await list_flows_by_flow_folder(user_id=str(uuid4()), flow_id=str(uuid4()))
+    async def test_list_flows_by_flow_folder_delegates_to_langflow_when_db_backend_available(self, monkeypatch):
+        """Test that function delegates to Langflow when DB backend is available."""
+        mock_result = [Data(data={"name": "Flow 1"})]
+        mock_helper = AsyncMock(return_value=mock_result)
+        langflow_flow = install_langflow_flow_module(monkeypatch)
+        monkeypatch.setattr(lfx_flow, "_has_langflow_db_backend", lambda: True)
+        monkeypatch.setattr(langflow_flow, "list_flows_by_flow_folder", mock_helper, raising=False)
+
+        result = await list_flows_by_flow_folder(user_id="user-id", flow_id="flow-id")
+
+        mock_helper.assert_awaited_once_with(
+            user_id="user-id",
+            flow_id="flow-id",
+            order_params={"column": "updated_at", "direction": "desc"},
+        )
+        assert result == mock_result
+
+    @pytest.mark.asyncio
+    async def test_list_flows_by_flow_folder_returns_empty_in_standalone_lfx(self, monkeypatch):
+        """Test that function returns empty list in standalone lfx."""
+        monkeypatch.setattr(lfx_flow, "_has_langflow_db_backend", lambda: False)
+
+        result = await list_flows_by_flow_folder(user_id="user-id", flow_id="flow-id")
 
         assert result == []
 
@@ -137,9 +175,25 @@ class TestListFlowsByFolderId:
             await list_flows_by_folder_id(user_id=str(uuid4()), folder_id=None)
 
     @pytest.mark.asyncio
-    async def test_list_flows_by_folder_id_returns_empty_list_in_lfx(self):
-        """Test that function returns empty list (stub implementation)."""
-        result = await list_flows_by_folder_id(user_id=str(uuid4()), folder_id=str(uuid4()))
+    async def test_list_flows_by_folder_id_delegates_to_langflow_when_db_backend_available(self, monkeypatch):
+        """Test that function delegates to Langflow when DB backend is available."""
+        mock_result = [Data(data={"name": "Flow 1"})]
+        mock_helper = AsyncMock(return_value=mock_result)
+        langflow_flow = install_langflow_flow_module(monkeypatch)
+        monkeypatch.setattr(lfx_flow, "_has_langflow_db_backend", lambda: True)
+        monkeypatch.setattr(langflow_flow, "list_flows_by_folder_id", mock_helper, raising=False)
+
+        result = await list_flows_by_folder_id(user_id="user-id", folder_id="folder-id")
+
+        mock_helper.assert_awaited_once_with(user_id="user-id", folder_id="folder-id")
+        assert result == mock_result
+
+    @pytest.mark.asyncio
+    async def test_list_flows_by_folder_id_returns_empty_in_standalone_lfx(self, monkeypatch):
+        """Test that function returns empty list in standalone lfx."""
+        monkeypatch.setattr(lfx_flow, "_has_langflow_db_backend", lambda: False)
+
+        result = await list_flows_by_folder_id(user_id="user-id", folder_id="folder-id")
 
         assert result == []
 
