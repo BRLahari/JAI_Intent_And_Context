@@ -752,7 +752,7 @@ export function AgentWorkspacePageContainer() {
           queryKey: ["useGetSharedWorkspaceSessions"],
         });
 
-        if (!reduction.session) {
+        if (!reduction.session || hasActiveSharedSessionSearchOrFilter) {
           refreshSharedWorkspaceSessionsFromStream();
         }
       }
@@ -846,6 +846,7 @@ export function AgentWorkspacePageContainer() {
     [
       applyWorkspaceConversationStreamEventToCache,
       queryClient,
+      hasActiveSharedSessionSearchOrFilter,
       reconcileWorkspaceSessionFromStream,
       refetchWorkspaceRunDetail,
       refetchWorkspaceRunTopBar,

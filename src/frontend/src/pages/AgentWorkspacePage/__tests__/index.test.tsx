@@ -7608,6 +7608,65 @@ describe("AgentWorkspacePage", () => {
     });
   });
 
+  it("refetches filtered shared sessions after a parsed session rename event", async () => {
+    mockGetSharedWorkspaceSessions.mockResolvedValue(
+      buildSharedSessionsResponse([
+        buildSharedSession("persisted-running", "Running persisted session", {
+          runId: "run-persisted-running",
+          status: "RUNNING",
+        }),
+      ]),
+    );
+
+    render(<AgentWorkspacePage />);
+
+    await findSessionButton("Running persisted session");
+    await bindDefaultSessionToWorkspaceRun();
+    const source = await getActiveMockEventSource();
+
+    mockGetSharedWorkspaceSessions.mockClear();
+    mockUseGetSharedWorkspaceSessions.mockClear();
+    mockGetSharedWorkspaceSessions.mockResolvedValueOnce(
+      buildSharedSessionsResponse([
+        buildSharedSession("persisted-running", "Running persisted session", {
+          runId: "run-persisted-running",
+          status: "RUNNING",
+        }),
+      ]),
+    );
+
+    fireEvent.click(screen.getByRole("tab", { name: "Active" }));
+
+    await waitFor(() => {
+      expect(mockGetSharedWorkspaceSessions).toHaveBeenCalled();
+    });
+
+    mockGetSharedWorkspaceSessions.mockClear();
+    mockUseGetSharedWorkspaceSessions.mockClear();
+    mockGetSharedWorkspaceSessions.mockResolvedValueOnce(
+      buildSharedSessionsResponse([]),
+    );
+
+    await emitWorkspaceStreamEvent(source, "session.renamed", {
+      session: {
+        id: "persisted-running",
+        title: "Renamed persisted session",
+        run_id: "run-persisted-running",
+      },
+    });
+
+    await waitFor(() => {
+      expect(mockGetSharedWorkspaceSessions).toHaveBeenCalled();
+    });
+    expect(querySessionButton("Renamed persisted session")).toBeUndefined();
+    expect(querySessionButton("Running persisted session")).toBeUndefined();
+    expect(
+      await screen.findByText(
+        "No sessions match the current search or filter.",
+      ),
+    ).toBeInTheDocument();
+  });
+
   it("resets cursor-page sessions and omits cursor when sidebar search changes", async () => {
     mockGetSharedWorkspaceSessions.mockResolvedValue(
       buildSharedSessionsResponse(
