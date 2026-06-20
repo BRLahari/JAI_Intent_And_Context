@@ -34,7 +34,7 @@ from langflow.services.database.models.workspace import (
     WorkspaceRunStage,
     WorkspaceToolChoice,
 )
-from langflow.services.deps import get_queue_service
+from langflow.services.deps import get_queue_service, session_scope
 from langflow.services.workspace.attachments import WorkspaceAttachmentStorageAdapter
 from langflow.services.workspace.schemas import (
     WorkspaceApprovalRequestListResponse,
@@ -95,6 +95,7 @@ from langflow.services.workspace.schemas import (
     WorkspaceRunTopBarResponse,
     WorkspaceRunTopBarStage,
     WorkspaceRunUpdate,
+    WorkspaceSessionDisplayTitleGenerationRequest,
     WorkspaceSessionListItem,
     WorkspaceSessionListResponse,
     WorkspaceSessionRenameRequest,
@@ -103,6 +104,7 @@ from langflow.services.workspace.schemas import (
     WorkspaceTraceSummary,
     WorkspaceTraceSummaryResponse,
 )
+from langflow.services.workspace.session_title_generation import WorkspaceSessionTitleGenerationService
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator
@@ -1289,7 +1291,11 @@ class WorkspaceRunService:
         now = datetime.now(timezone.utc)
         if primary_run is not None:
             primary_run.title = payload.title
-            primary_run.metadata_json = {**(primary_run.metadata_json or {}), "display_title": payload.title}
+            primary_run.metadata_json = {
+                **(primary_run.metadata_json or {}),
+                "display_title": payload.title,
+                "display_title_source": "manual",
+            }
             primary_run.updated_at = now
             session.add(primary_run)
             await session.commit()
@@ -3526,6 +3532,35 @@ class WorkspaceRunService:
         )
 
     @staticmethod
+    def _schedule_session_title_generation(
+        *,
+        current_user: User,
+        run_id: UUID,
+        message_id: UUID,
+        request: WorkspaceSessionDisplayTitleGenerationRequest | None,
+    ) -> None:
+        """Schedule optional AI session-title generation without blocking message acceptance."""
+        if not request or not request.enabled:
+            return
+
+        async def generate_title() -> None:
+            async with session_scope() as title_session:
+                run = await title_session.get(WorkspaceRun, run_id)
+                message = await title_session.get(MessageTable, message_id)
+                if run is None or message is None:
+                    return
+                await WorkspaceSessionTitleGenerationService.generate_for_first_user_message(
+                    session=title_session,
+                    current_user=current_user,
+                    run=run,
+                    first_user_message=message,
+                    request=request,
+                )
+
+        title_generation_task = asyncio.create_task(generate_title())
+        title_generation_task.add_done_callback(lambda task: task.exception() if not task.cancelled() else None)
+
+    @staticmethod
     async def send_run_message(
         session: AsyncSession,
         current_user: User,
@@ -3585,6 +3620,12 @@ class WorkspaceRunService:
         await session.refresh(run)
         await session.refresh(message)
         await session.refresh(event)
+        WorkspaceRunService._schedule_session_title_generation(
+            current_user=current_user,
+            run_id=run.id,
+            message_id=message.id,
+            request=payload.session_display_title_generation,
+        )
 
         response = WorkspaceRunMessageCreateResponse.model_validate(WorkspaceRunService._build_message_read(message))
         response.execution_metadata = {
@@ -3674,6 +3715,12 @@ class WorkspaceRunService:
         await session.refresh(message)
         await session.refresh(status_event)
         await session.refresh(message_event)
+        WorkspaceRunService._schedule_session_title_generation(
+            current_user=current_user,
+            run_id=run.id,
+            message_id=message.id,
+            request=payload.session_display_title_generation,
+        )
 
         emitted_message_ids: set[UUID] = {message.id}
 
