@@ -2323,6 +2323,8 @@ async def test_rename_workspace_session_updates_latest_run_title_without_changin
     assert latest_run.session_id == "rename-run-session"
     assert latest_run.title == "Renamed workspace session"
     assert latest_run.metadata_json["display_title"] == "Renamed workspace session"
+    assert latest_run.metadata_json["display_title_source"] == "manual"
+    assert datetime.fromisoformat(latest_run.metadata_json["display_title_updated_at"]).tzinfo is not None
     assert older_run.title == "Older title"
 
 
@@ -2389,6 +2391,8 @@ async def test_rename_workspace_message_only_session_persists_display_title_in_m
     assert response.json()["title"] == "Message title"
     await async_session.refresh(message)
     assert message.session_metadata["display_title"] == "Message title"
+    assert message.session_metadata["display_title_source"] == "manual"
+    assert datetime.fromisoformat(message.session_metadata["display_title_updated_at"]).tzinfo is not None
     assert list_response.status_code == 200
     assert [item["id"] for item in list_response.json()["items"]] == ["message-only-rename-session"]
 

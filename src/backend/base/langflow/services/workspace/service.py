@@ -1297,6 +1297,7 @@ class WorkspaceRunService:
                 **(primary_run.metadata_json or {}),
                 "display_title": payload.title,
                 "display_title_source": "manual",
+                "display_title_updated_at": now.isoformat(),
             }
             primary_run.updated_at = now
             session.add(primary_run)
@@ -1308,8 +1309,14 @@ class WorkspaceRunService:
         if not messages:
             raise _run_not_found()
 
+        updated_at = now.isoformat()
         for message in messages:
-            message.session_metadata = {**(message.session_metadata or {}), "display_title": payload.title}
+            message.session_metadata = {
+                **(message.session_metadata or {}),
+                "display_title": payload.title,
+                "display_title_source": "manual",
+                "display_title_updated_at": updated_at,
+            }
             session.add(message)
         await session.commit()
         latest_message_at = messages[0].timestamp
