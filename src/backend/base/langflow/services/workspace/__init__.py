@@ -42,6 +42,7 @@ from .schemas import (
     WorkspaceRunStatus,
     WorkspaceRunSummary,
     WorkspaceRunUpdate,
+    WorkspaceSessionDisplayTitleGenerationRequest,
     WorkspaceStageStatus,
     WorkspaceToolChoiceRead,
     WorkspaceTraceResponse,
@@ -49,6 +50,7 @@ from .schemas import (
     WorkspaceTraceSummaryResponse,
 )
 from .service import NoopWorkspaceRunContinuationAdapter, WorkspaceRunContinuationAdapter
+from .session_title_generation import WorkspaceSessionTitleGenerationResult, WorkspaceSessionTitleGenerationService
 
 __all__ = [
     "NoopWorkspaceRunContinuationAdapter",
@@ -94,6 +96,9 @@ __all__ = [
     "WorkspaceRunStatus",
     "WorkspaceRunSummary",
     "WorkspaceRunUpdate",
+    "WorkspaceSessionDisplayTitleGenerationRequest",
+    "WorkspaceSessionTitleGenerationResult",
+    "WorkspaceSessionTitleGenerationService",
     "WorkspaceStageStatus",
     "WorkspaceToolChoiceRead",
     "WorkspaceTraceResponse",

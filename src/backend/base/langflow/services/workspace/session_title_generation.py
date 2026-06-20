@@ -1,0 +1,287 @@
+"""AI-generated display title support for Agent Workspace sessions."""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from typing import TYPE_CHECKING, Any, Literal
+
+from langchain_core.messages import HumanMessage, SystemMessage
+from lfx.base.models.unified_models import get_language_model_options, get_llm
+from lfx.log.logger import logger
+from sqlalchemy import func
+from sqlmodel import select
+
+from langflow.services.database.models.message.model import MessageTable
+from langflow.services.database.models.workspace import WorkspaceRun, WorkspaceRunEvent
+
+if TYPE_CHECKING:
+    from sqlmodel.ext.asyncio.session import AsyncSession
+
+    from langflow.services.database.models.user.model import User
+    from langflow.services.workspace.schemas import WorkspaceSessionDisplayTitleGenerationRequest
+
+TitleGenerationStatus = Literal["updated", "skipped", "failed"]
+TitleGenerationReason = Literal[
+    "disabled",
+    "missing_model",
+    "model_unavailable",
+    "not_first_user_message",
+    "manual_title_exists",
+    "unsafe_output",
+    "provider_error",
+    "already_attempted",
+]
+
+_MAX_GENERATED_TITLE_LENGTH = 60
+_DEFAULT_TITLE_PLACEHOLDERS = {"default session", "untitled run", "new run"}
+_TITLE_SYSTEM_PROMPT = """Generate a concise title for this chat session based on the user's first message.
+
+Rules:
+- Use the same language as the user's message.
+- Chinese: 4-12 Chinese characters.
+- English: 2-6 words.
+- No quotes.
+- No Markdown.
+- No emoji.
+- No trailing punctuation.
+- Do not include secrets, API keys, tokens, emails, phone numbers, or long IDs.
+- Output only the title."""
+_EMAIL_RE = re.compile(r"\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b", re.IGNORECASE)
+_PHONE_RE = re.compile(r"(?:\+?\d[\d\s().-]{7,}\d)")
+_LONG_ID_RE = re.compile(r"\b(?:[A-Za-z0-9_-]{24,}|[0-9a-f]{8}-[0-9a-f-]{27,})\b", re.IGNORECASE)
+_SECRET_RE = re.compile(r"\b(?:sk-[A-Za-z0-9_-]{12,}|(?:api[_-]?key|token|secret|password)\s*[:=])", re.IGNORECASE)
+_MARKDOWN_MARKERS_RE = re.compile(r"[`*_#>~]+")
+_TRAILING_PUNCTUATION_RE = re.compile(r"[\s\u3002.!\uff01?\uff1f,\uff0c;\uff1b:\uff1a\u3001]+$")
+
+
+@dataclass(slots=True)
+class WorkspaceSessionTitleGenerationResult:
+    """Structured result for optional session display-title generation."""
+
+    status: TitleGenerationStatus
+    reason: TitleGenerationReason | None = None
+    title: str | None = None
+
+
+class WorkspaceSessionTitleGenerationService:
+    """Generate and persist AI display titles for Agent Workspace sessions."""
+
+    @classmethod
+    async def generate_for_first_user_message(
+        cls,
+        *,
+        session: AsyncSession,
+        current_user: User,
+        run: WorkspaceRun,
+        first_user_message: MessageTable,
+        request: WorkspaceSessionDisplayTitleGenerationRequest | None,
+    ) -> WorkspaceSessionTitleGenerationResult:
+        """Generate a title for a run-backed session without failing the caller.
+
+        Args:
+            session: Database session used to read/write workspace state.
+            current_user: User whose model availability should be used.
+            run: Workspace run representing the persisted session.
+            first_user_message: Candidate first user message for this session.
+            request: Optional title-generation model selection.
+
+        Returns:
+            A structured result describing update, skip, or failure reason.
+        """
+        try:
+            return await cls._generate_for_first_user_message(
+                session=session,
+                current_user=current_user,
+                run=run,
+                first_user_message=first_user_message,
+                request=request,
+            )
+        except Exception as exc:  # noqa: BLE001
+            await logger.awarning(
+                f"Workspace session title generation failed for run_id={run.id}, "
+                f"message_id={first_user_message.id}: {exc!s}"
+            )
+            return WorkspaceSessionTitleGenerationResult(status="failed", reason="provider_error")
+
+    @classmethod
+    async def _generate_for_first_user_message(
+        cls,
+        *,
+        session: AsyncSession,
+        current_user: User,
+        run: WorkspaceRun,
+        first_user_message: MessageTable,
+        request: WorkspaceSessionDisplayTitleGenerationRequest | None,
+    ) -> WorkspaceSessionTitleGenerationResult:
+        metadata = run.metadata_json or {}
+        if not request or not request.enabled:
+            return WorkspaceSessionTitleGenerationResult(status="skipped", reason="disabled")
+        if not request.provider or not request.name:
+            return WorkspaceSessionTitleGenerationResult(status="skipped", reason="missing_model")
+        if metadata.get("display_title_source") == "manual":
+            return WorkspaceSessionTitleGenerationResult(status="skipped", reason="manual_title_exists")
+        if metadata.get("display_title_generation_message_id") or metadata.get("display_title_generation_attempted_at"):
+            return WorkspaceSessionTitleGenerationResult(status="skipped", reason="already_attempted")
+        if not await cls._is_first_user_message(session, run, first_user_message):
+            return WorkspaceSessionTitleGenerationResult(status="skipped", reason="not_first_user_message")
+
+        selected_model = cls._find_available_model(
+            current_user=current_user, provider=request.provider, name=request.name
+        )
+        if selected_model is None:
+            return WorkspaceSessionTitleGenerationResult(status="skipped", reason="model_unavailable")
+
+        try:
+            llm = get_llm(model=[selected_model], user_id=current_user.id, stream=False)
+        except Exception as exc:  # noqa: BLE001
+            await logger.awarning(
+                f"Workspace session title model unavailable for run_id={run.id}, "
+                f"message_id={first_user_message.id}: {exc!s}"
+            )
+            return WorkspaceSessionTitleGenerationResult(status="skipped", reason="model_unavailable")
+
+        now = datetime.now(timezone.utc)
+        now_iso = now.isoformat()
+        try:
+            raw_title = await cls._invoke_llm(llm, first_user_message.text)
+        except Exception as exc:  # noqa: BLE001
+            await cls._record_attempt(
+                session=session,
+                run=run,
+                message=first_user_message,
+                provider=request.provider,
+                name=request.name,
+                attempted_at=now_iso,
+            )
+            await logger.awarning(
+                f"Workspace session title provider failed for run_id={run.id}, "
+                f"message_id={first_user_message.id}: {exc!s}"
+            )
+            return WorkspaceSessionTitleGenerationResult(status="failed", reason="provider_error")
+        title = cls.sanitize_title(raw_title)
+        if title is None:
+            await cls._record_attempt(
+                session=session,
+                run=run,
+                message=first_user_message,
+                provider=request.provider,
+                name=request.name,
+                attempted_at=now_iso,
+            )
+            return WorkspaceSessionTitleGenerationResult(status="skipped", reason="unsafe_output")
+
+        await session.refresh(run)
+        metadata = run.metadata_json or {}
+        if metadata.get("display_title_source") == "manual":
+            return WorkspaceSessionTitleGenerationResult(status="skipped", reason="manual_title_exists")
+        if metadata.get("display_title_generation_message_id") or metadata.get("display_title_generation_attempted_at"):
+            return WorkspaceSessionTitleGenerationResult(status="skipped", reason="already_attempted")
+        run.title = title
+        run.metadata_json = {
+            **metadata,
+            "display_title": title,
+            "display_title_source": "ai",
+            "display_title_model": {"provider": request.provider, "name": request.name},
+            "display_title_generated_at": now_iso,
+            "display_title_generation_attempted_at": now_iso,
+            "display_title_generation_message_id": str(first_user_message.id),
+        }
+        run.updated_at = now
+        session.add(run)
+        session.add(
+            WorkspaceRunEvent(
+                run_id=run.id,
+                sequence=await cls._next_event_sequence(session, run.id),
+                event_type="session.renamed",
+                actor="system",
+                summary="Session title generated by AI",
+                payload_json={"session_id": run.session_id, "title": title, "source": "ai"},
+            )
+        )
+        await session.commit()
+        await session.refresh(run)
+        return WorkspaceSessionTitleGenerationResult(status="updated", title=title)
+
+    @staticmethod
+    async def _record_attempt(
+        *,
+        session: AsyncSession,
+        run: WorkspaceRun,
+        message: MessageTable,
+        provider: str,
+        name: str,
+        attempted_at: str,
+    ) -> None:
+        await session.refresh(run)
+        metadata = run.metadata_json or {}
+        if metadata.get("display_title_source") == "manual" or metadata.get("display_title_generation_attempted_at"):
+            return
+        run.metadata_json = {
+            **metadata,
+            "display_title_model": {"provider": provider, "name": name},
+            "display_title_generation_attempted_at": attempted_at,
+            "display_title_generation_message_id": str(message.id),
+        }
+        session.add(run)
+        await session.commit()
+
+    @staticmethod
+    def _find_available_model(*, current_user: User, provider: str, name: str) -> dict[str, Any] | None:
+        options = get_language_model_options(user_id=current_user.id)
+        return next(
+            (option for option in options if option.get("provider") == provider and option.get("name") == name), None
+        )
+
+    @staticmethod
+    async def _is_first_user_message(session: AsyncSession, run: WorkspaceRun, message: MessageTable) -> bool:
+        if message.run_id != run.id or message.session_id != run.session_id or message.sender != "User":
+            return False
+        statement = (
+            select(func.count())
+            .select_from(MessageTable)
+            .where(
+                MessageTable.run_id == run.id,
+                MessageTable.session_id == run.session_id,
+                MessageTable.sender == "User",
+                MessageTable.timestamp < message.timestamp,
+            )
+        )
+        return (await session.exec(statement)).one() == 0
+
+    @staticmethod
+    async def _next_event_sequence(session: AsyncSession, run_id) -> int:
+        statement = select(func.max(WorkspaceRunEvent.sequence)).where(WorkspaceRunEvent.run_id == run_id)
+        max_sequence = (await session.exec(statement)).one()
+        return int(max_sequence or 0) + 1
+
+    @staticmethod
+    async def _invoke_llm(llm: Any, user_text: str) -> str:
+        messages = [SystemMessage(content=_TITLE_SYSTEM_PROMPT), HumanMessage(content=user_text)]
+        if hasattr(llm, "ainvoke"):
+            response = await llm.ainvoke(messages)
+        else:
+            response = llm.invoke(messages)
+        content = getattr(response, "content", response)
+        if isinstance(content, list):
+            content = " ".join(str(item.get("text", item)) if isinstance(item, dict) else str(item) for item in content)
+        return str(content)
+
+    @staticmethod
+    def sanitize_title(raw_title: str | None) -> str | None:
+        if not raw_title:
+            return None
+        title = str(raw_title).strip()
+        title = re.sub(r"^```(?:\w+)?|```$", "", title).strip()
+        title = title.strip("\"'\u201c\u201d\u2018\u2019 ")
+        title = _MARKDOWN_MARKERS_RE.sub("", title)
+        title = " ".join(title.split())
+        title = _TRAILING_PUNCTUATION_RE.sub("", title).strip()
+        if len(title) > _MAX_GENERATED_TITLE_LENGTH:
+            title = title[:_MAX_GENERATED_TITLE_LENGTH].rstrip()
+        if not title or title.lower() in _DEFAULT_TITLE_PLACEHOLDERS:
+            return None
+        if _EMAIL_RE.search(title) or _PHONE_RE.search(title) or _LONG_ID_RE.search(title) or _SECRET_RE.search(title):
+            return None
+        return title or None
