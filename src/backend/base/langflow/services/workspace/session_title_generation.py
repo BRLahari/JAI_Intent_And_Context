@@ -58,7 +58,11 @@ _PHONE_RE = re.compile(r"(?:\+?\d[\d\s().-]{7,}\d)")
 _LONG_ID_RE = re.compile(r"\b(?:[A-Za-z0-9_-]{24,}|[0-9a-f]{8}-[0-9a-f-]{27,})\b", re.IGNORECASE)
 _SECRET_RE = re.compile(r"\b(?:sk-[A-Za-z0-9_-]{12,}|(?:api[_-]?key|token|secret|password)\s*[:=])", re.IGNORECASE)
 _SECRET_METADATA_RE = re.compile(
-    r"\b(?:sk-[A-Za-z0-9_.-]{12,}|(?:api[_-]?key|token|secret|password)\s*[:=]\s*[^;\s,)]+)",
+    r"\b(?:sk-[A-Za-z0-9_-]{12,}|(?:api[_-]?key|token|secret|password)\s*[:=]\s*[^;\s,)]+)",
+    re.IGNORECASE,
+)
+_WORKSPACE_STORED_ATTACHMENT_BASENAME_RE = re.compile(
+    r"^(?:workspace-run-[0-9a-f-]{36}|workspace-shared-upload)-\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}_(?P<name>.+)$",
     re.IGNORECASE,
 )
 _MARKDOWN_MARKERS_RE = re.compile(r"[`*_#>~]+")
@@ -486,11 +490,16 @@ class WorkspaceSessionTitleGenerationService:
             return None
         normalized = str(filename).replace("\\", "/")
         parsed = urlparse(normalized)
-        if parsed.scheme and parsed.netloc:
-            normalized = parsed.path
+        is_windows_drive_path = len(parsed.scheme) == 1 and normalized[1:3] == ":/"
+        if parsed.scheme and not is_windows_drive_path:
+            return None
         basename = os.path.basename(normalized).split("?", 1)[0].split("#", 1)[0]
+        stored_attachment_match = _WORKSPACE_STORED_ATTACHMENT_BASENAME_RE.match(basename)
+        if stored_attachment_match:
+            basename = stored_attachment_match.group("name")
         basename = "".join(char for char in basename if char.isprintable() and char not in {"\x7f"})
-        basename = cls._redact_sensitive_metadata(basename)
+        stem, extension = os.path.splitext(basename)
+        basename = f"{cls._redact_sensitive_metadata(stem)}{extension}"
         basename = basename.strip().strip(".")
         if not basename:
             return None

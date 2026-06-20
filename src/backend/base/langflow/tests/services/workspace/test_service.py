@@ -4941,6 +4941,7 @@ async def test_session_title_generation_prompt_does_not_include_file_content_or_
         llm,
         "summarize this",
         files=[
+            "data:application/pdf;base64,TOP_SECRET_FILE_BODY",
             "https://storage.example/signed/report-raw.pdf?token=secret-token",
             {
                 "filename": "/storage/private/report.pdf",
@@ -4953,12 +4954,35 @@ async def test_session_title_generation_prompt_does_not_include_file_content_or_
     )
 
     human_prompt = llm.messages[1].content
-    assert "report-raw.pdf" in human_prompt
     assert "report.pdf (application/pdf)" in human_prompt
+    assert "report-raw.pdf" not in human_prompt
     assert "TOP SECRET FILE BODY" not in human_prompt
+    assert "TOP_SECRET_FILE_BODY" not in human_prompt
+    assert "data:application/pdf" not in human_prompt
     assert "secret-token" not in human_prompt
     assert "/storage/private" not in human_prompt
     assert "storage.example" not in human_prompt
+
+
+async def test_session_title_generation_prompt_preserves_workspace_upload_original_basename() -> None:
+    from langflow.services.workspace.session_title_generation import WorkspaceSessionTitleGenerationService
+
+    llm = _CapturingTitleLLM()
+
+    await WorkspaceSessionTitleGenerationService._invoke_llm(
+        llm,
+        "帮我看看这个文件",
+        files=[
+            "flow-id/workspace-run-123e4567-e89b-12d3-a456-426614174000-2026-06-20_12-30-45_report.pdf",
+            "workspace-shared-upload-2026-06-20_12-30-45_sales_q2.xlsx",
+        ],
+    )
+
+    human_prompt = llm.messages[1].content
+    assert "report.pdf" in human_prompt
+    assert "sales_q2.xlsx" in human_prompt
+    assert "workspace-run-123e4567" not in human_prompt
+    assert "workspace-shared-upload" not in human_prompt
 
 
 async def test_session_title_generation_prompt_redacts_sensitive_attachment_metadata() -> None:
@@ -4981,7 +5005,7 @@ async def test_session_title_generation_prompt_redacts_sensitive_attachment_meta
 
     human_prompt = llm.messages[1].content
     assert "[REDACTED].csv" in human_prompt
-    assert "customer-[REDACTED]-feedback.txt" in human_prompt
+    assert "[REDACTED]-feedback.txt" in human_prompt
     assert "application/pdf; [REDACTED]" in human_prompt
     assert "sk-abcdefghijklmnopqrstuvwxyz" not in human_prompt
     assert "admin@example.com" not in human_prompt
