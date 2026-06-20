@@ -1,3 +1,5 @@
+import asyncio
+import json
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from uuid import uuid4
@@ -136,6 +138,24 @@ async def test_api_workspace_message_without_run_id_generates_title(
     assert result.status == "updated"
     await async_session.refresh(run)
     assert run.title == "Metadata Linked Prompt"
+
+
+async def test_generated_title_event_uses_prompt_agent_name_from_message_metadata(
+    async_session: AsyncSession, current_user: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _patch_model(monkeypatch, "Launch Campaign")
+    run = _run(current_user)
+    message = _message(run)
+    message.session_metadata = {"workspace_run_id": str(run.id), "agent_name": "Prompt Agent"}
+    await _persist(async_session, current_user, run, message)
+
+    result = await WorkspaceSessionTitleGenerationService.generate_for_first_user_message(
+        session=async_session, current_user=current_user, run=run, first_user_message=message, request=_request()
+    )
+
+    assert result.status == "updated"
+    assert result.event is not None
+    assert result.event.payload_json["session"]["agentName"] == "Prompt Agent"
 
 
 async def test_not_first_user_message_skips(
@@ -322,18 +342,18 @@ async def test_send_run_message_schedules_session_title_generation_payload(
     assert scheduled["request"] == payload.session_display_title_generation
 
 
-async def test_stream_run_message_schedules_session_title_generation_payload(
+async def test_stream_run_message_attempts_session_title_generation_payload(
     async_session: AsyncSession, current_user: User, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     run = _run(current_user)
     flow = _flow(current_user, run.flow_id)
     await _persist(async_session, current_user, flow, run)
-    scheduled: dict[str, object] = {}
+    attempted: dict[str, object] = {}
 
-    def fake_schedule(**kwargs):
-        scheduled.update(kwargs)
+    def fake_start(**kwargs):
+        attempted.update(kwargs)
 
-    monkeypatch.setattr(WorkspaceRunService, "_schedule_session_title_generation", staticmethod(fake_schedule))
+    monkeypatch.setattr(WorkspaceRunService, "_start_session_title_generation_event_task", staticmethod(fake_start))
 
     payload = WorkspaceRunMessageCreate(text="Plan a launch", session_display_title_generation=_request())
     stream = WorkspaceRunService.stream_run_message(
@@ -343,9 +363,96 @@ async def test_stream_run_message_schedules_session_title_generation_payload(
     await stream.aclose()
 
     assert first_envelope["event"] == "run.status.updated"
-    assert scheduled["current_user"] == current_user
-    assert scheduled["run_id"] == run.id
-    assert scheduled["request"] == payload.session_display_title_generation
+    assert attempted["current_user"] == current_user
+    assert attempted["run_id"] == run.id
+    assert attempted["request"] == payload.session_display_title_generation
+
+
+async def test_stream_title_generation_event_payload_is_frontend_parseable(
+    async_session: AsyncSession, current_user: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run = _run(current_user)
+    flow = _flow(current_user, run.flow_id)
+    await _persist(async_session, current_user, flow, run)
+    title_event = WorkspaceRunEvent(
+        run_id=run.id,
+        sequence=3,
+        event_type="session.renamed",
+        actor="system",
+        summary="Workspace session title generated",
+        payload_json={
+            "session": {
+                "id": run.session_id,
+                "title": "Launch Campaign",
+                "agentName": "Revenue agent",
+                "timeLabel": "—",
+                "runId": str(run.id),
+            },
+            "source": "ai",
+            "model": {"provider": "OpenAI", "name": "gpt-test"},
+        },
+    )
+    completed_title_task: asyncio.Future[WorkspaceRunEvent | None] = asyncio.Future()
+    completed_title_task.set_result(title_event)
+
+    monkeypatch.setattr(
+        WorkspaceRunService,
+        "_start_session_title_generation_event_task",
+        staticmethod(lambda **_kwargs: completed_title_task),
+    )
+
+    payload = WorkspaceRunMessageCreate(text="Plan a launch", session_display_title_generation=_request())
+    stream = WorkspaceRunService.stream_run_message(
+        session=async_session, current_user=current_user, run=run, payload=payload
+    )
+    assert (await anext(stream))["event"] == "run.status.updated"
+    assert (await anext(stream))["event"] == "message.created"
+    rename_envelope = await anext(stream)
+    await stream.aclose()
+
+    assert rename_envelope["event"] == "session.renamed"
+    data = json.loads(rename_envelope["data"])
+    payload_json = data["payload"]
+    assert payload_json["source"] == "ai"
+    assert payload_json["model"] == {"provider": "OpenAI", "name": "gpt-test"}
+    assert payload_json["session"]["id"] == run.session_id
+    assert payload_json["session"]["title"] == "Launch Campaign"
+    assert payload_json["session"]["agentName"] == "Revenue agent"
+    assert payload_json["session"]["status"] == WorkspaceRunStatus.RUNNING.value
+    assert payload_json["session"]["timeLabel"] == "now"
+
+
+async def test_bounded_title_generation_wait_emits_slow_completion(current_user: User) -> None:
+    run = _run(current_user)
+    title_event = WorkspaceRunEvent(
+        run_id=run.id,
+        sequence=3,
+        event_type="session.renamed",
+        actor="system",
+        summary="Workspace session title generated",
+        payload_json={"session": {"id": run.session_id, "title": "Launch Campaign"}},
+    )
+    title_future: asyncio.Future[WorkspaceRunEvent | None] = asyncio.Future()
+
+    async def complete_title() -> None:
+        await asyncio.sleep(0)
+        title_future.set_result(title_event)
+
+    complete_task = asyncio.create_task(complete_title())
+
+    result = await WorkspaceRunService._await_session_title_generation_event(title_future, timeout_seconds=0.1)
+
+    assert result == title_event
+    await complete_task
+
+
+async def test_bounded_title_generation_wait_leaves_slow_task_running() -> None:
+    title_future: asyncio.Future[WorkspaceRunEvent | None] = asyncio.Future()
+
+    result = await WorkspaceRunService._await_session_title_generation_event(title_future, timeout_seconds=0.001)
+
+    assert result is None
+    assert not title_future.cancelled()
 
 
 def test_generated_title_is_sanitized() -> None:
