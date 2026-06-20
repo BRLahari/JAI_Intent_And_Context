@@ -7,6 +7,7 @@ import base64
 import json
 from collections import Counter
 from datetime import datetime, timezone
+from functools import partial
 from typing import TYPE_CHECKING, Any, Protocol
 from uuid import UUID, uuid4
 
@@ -3541,6 +3542,34 @@ class WorkspaceRunService:
         )
 
     @staticmethod
+    def _log_session_title_generation_task_result(
+        task: asyncio.Future[Any],
+        *,
+        run_id: UUID,
+        message_id: UUID,
+    ) -> None:
+        """Log unexpected failures from background title-generation tasks.
+
+        The callback must consume task exceptions so the event loop does not emit
+        unhandled-task warnings, but failures should still be observable.
+        """
+        if task.cancelled():
+            return
+        try:
+            exc = task.exception()
+        except Exception as callback_exc:  # noqa: BLE001
+            logger.warning(
+                "Failed to inspect workspace session title generation task "
+                f"for run_id={run_id}, message_id={message_id}: {callback_exc!s}"
+            )
+            return
+        if exc is not None:
+            logger.warning(
+                "Workspace session title generation task failed "
+                f"for run_id={run_id}, message_id={message_id}: {exc!s}"
+            )
+
+    @staticmethod
     def _schedule_session_title_generation(
         *,
         current_user: User,
@@ -3567,7 +3596,13 @@ class WorkspaceRunService:
                 )
 
         title_generation_task = asyncio.create_task(generate_title())
-        title_generation_task.add_done_callback(lambda task: task.exception() if not task.cancelled() else None)
+        title_generation_task.add_done_callback(
+            partial(
+                WorkspaceRunService._log_session_title_generation_task_result,
+                run_id=run_id,
+                message_id=message_id,
+            )
+        )
 
     @staticmethod
     async def _generate_session_title_event(
@@ -3630,7 +3665,13 @@ class WorkspaceRunService:
                 )
 
         title_generation_task = asyncio.create_task(generate_title_event())
-        title_generation_task.add_done_callback(lambda task: task.exception() if not task.cancelled() else None)
+        title_generation_task.add_done_callback(
+            partial(
+                WorkspaceRunService._log_session_title_generation_task_result,
+                run_id=run_id,
+                message_id=message_id,
+            )
+        )
         return title_generation_task
 
     @staticmethod
