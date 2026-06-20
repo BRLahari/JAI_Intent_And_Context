@@ -158,6 +158,31 @@ describe("WorkspaceLanguageModelSelector", () => {
     expect(refetchEnabledModels).toHaveBeenCalledTimes(1);
   });
 
+  it("keeps retry visible when failed loads preserve a saved selection", () => {
+    providersResult = {
+      ...providersResult,
+      data: [],
+      error: new Error("providers failed"),
+    };
+    enabledModelsResult = {
+      ...enabledModelsResult,
+      data: undefined,
+      error: new Error("enabled failed"),
+    };
+
+    render(
+      <WorkspaceLanguageModelSelector
+        value={{ provider: "OpenAI", name: "gpt-4o" }}
+        onChange={jest.fn()}
+      />,
+    );
+
+    expect(
+      screen.getByTestId("workspace-language-model-error"),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /retry/i })).toBeInTheDocument();
+  });
+
   it("emits provider and name on selection", () => {
     const onChange = jest.fn();
     render(<WorkspaceLanguageModelSelector onChange={onChange} />);

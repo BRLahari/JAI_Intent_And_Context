@@ -22,6 +22,7 @@ export function WorkspaceLanguageModelSelector({
   const selectedOption = value
     ? options.find((option) => modelKey(option) === modelKey(value))
     : undefined;
+  const hasAvailableOptions = options.some((option) => option.available);
 
   const handleChange = (event: ChangeEvent<HTMLSelectElement>) => {
     const selected = options.find(
@@ -37,10 +38,15 @@ export function WorkspaceLanguageModelSelector({
     );
   }
 
-  if (isError && options.length === 0) {
+  if (isError && !hasAvailableOptions) {
     return (
       <div data-testid="workspace-language-model-error">
         <span>Couldn&apos;t load language models.</span>
+        {selectedOption ? (
+          <p className="text-xs text-muted-foreground">
+            Saved selection: {selectedOption.provider} / {selectedOption.name}
+          </p>
+        ) : null}
         <Button type="button" variant="outline" size="sm" onClick={retry}>
           Retry
         </Button>
