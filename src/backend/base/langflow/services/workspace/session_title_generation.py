@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, Any, Literal
 from langchain_core.messages import HumanMessage, SystemMessage
 from lfx.base.models.unified_models import get_language_model_options, get_llm
 from lfx.log.logger import logger
-from sqlalchemy import func
+from sqlalchemy import func, or_
 from sqlmodel import select
 
 from langflow.services.database.models.message.model import MessageTable
@@ -23,6 +23,7 @@ if TYPE_CHECKING:
     from langflow.services.workspace.schemas import WorkspaceSessionDisplayTitleGenerationRequest
 
 TitleGenerationStatus = Literal["updated", "skipped", "failed"]
+_USER_ACTOR_NAMES = {"user", "human", "you"}
 TitleGenerationReason = Literal[
     "disabled",
     "missing_model",
@@ -339,23 +340,30 @@ class WorkspaceSessionTitleGenerationService:
             .where(
                 MessageTable.flow_id == run.flow_id,
                 MessageTable.session_id == run.session_id,
+                MessageTable.timestamp <= message.timestamp,
+                cls._user_authored_message_filter(),
             )
             .order_by(MessageTable.timestamp, MessageTable.id)
         )
-        session_messages = (await session.exec(statement)).all()
+        prior_candidates = (await session.exec(statement)).all()
         return not any(
             candidate.id != message.id
             and cls._is_message_before(candidate, message)
-            and cls._is_user_authored_message(candidate)
             and cls._message_belongs_to_current_user(candidate, current_user)
-            for candidate in session_messages
+            for candidate in prior_candidates
+        )
+
+    @staticmethod
+    def _user_authored_message_filter() -> Any:
+        return or_(
+            func.lower(func.trim(MessageTable.sender)).in_(_USER_ACTOR_NAMES),
+            func.lower(func.trim(MessageTable.sender_name)).in_(_USER_ACTOR_NAMES),
         )
 
     @staticmethod
     def _is_user_authored_message(message: MessageTable) -> bool:
-        user_actor_names = {"user", "human", "you"}
         for value in (message.sender, message.sender_name):
-            if isinstance(value, str) and value.strip().casefold() in user_actor_names:
+            if isinstance(value, str) and value.strip().casefold() in _USER_ACTOR_NAMES:
                 return True
         return False
 

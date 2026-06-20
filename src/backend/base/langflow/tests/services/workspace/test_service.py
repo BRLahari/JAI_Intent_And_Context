@@ -4423,3 +4423,29 @@ async def test_session_title_generation_workspace_run_id_mismatch_does_not_make_
     )
 
     assert not await WorkspaceSessionTitleGenerationService._is_first_user_message(db, run, message, user)
+
+
+async def test_session_title_generation_ignores_later_user_messages(
+    db: AsyncSession, user: User, flow: Flow
+) -> None:
+    from langflow.services.workspace.session_title_generation import WorkspaceSessionTitleGenerationService
+
+    run = await _create_run(
+        db, flow_id=flow.id, created_by=user.id, title="Default Session", session_id="later-session"
+    )
+    message = await _create_message(
+        db,
+        flow_id=flow.id,
+        session_id=run.session_id,
+        text="Current prompt",
+        timestamp=datetime.now(timezone.utc),
+    )
+    await _create_message(
+        db,
+        flow_id=flow.id,
+        session_id=run.session_id,
+        text="Future prompt",
+        timestamp=datetime.now(timezone.utc) + timedelta(minutes=1),
+    )
+
+    assert await WorkspaceSessionTitleGenerationService._is_first_user_message(db, run, message, user)
