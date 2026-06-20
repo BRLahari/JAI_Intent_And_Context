@@ -15,9 +15,24 @@ def _has_langflow_db_backend() -> bool:
     try:
         from lfx.utils.langflow_utils import has_langflow_db_backend
 
-        return has_langflow_db_backend()
+        if has_langflow_db_backend():
+            return True
     except Exception:  # noqa: BLE001
         logger.debug("Unable to check langflow DB backend", exc_info=True)
+        return False
+
+    try:
+        import importlib.util
+
+        if importlib.util.find_spec("langflow") is None:
+            return False
+
+        from lfx.services.database.service import NoopDatabaseService
+        from lfx.services.deps import get_db_service
+
+        return not isinstance(get_db_service(), NoopDatabaseService)
+    except Exception:  # noqa: BLE001
+        logger.debug("Unable to refresh langflow DB backend check", exc_info=True)
         return False
 
 

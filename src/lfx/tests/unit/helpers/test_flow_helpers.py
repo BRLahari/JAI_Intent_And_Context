@@ -1,5 +1,6 @@
 import sys
 import types
+from importlib.machinery import ModuleSpec
 from unittest.mock import AsyncMock, MagicMock
 from uuid import UUID, uuid4
 
@@ -33,6 +34,18 @@ def install_langflow_flow_module(monkeypatch):
     monkeypatch.setitem(sys.modules, "langflow.helpers", helpers_module)
     monkeypatch.setitem(sys.modules, "langflow.helpers.flow", flow_module)
     return flow_module
+
+
+class TestLangflowDbBackendResolver:
+    def test_has_langflow_db_backend_rechecks_langflow_import_after_cached_standalone_false(self, monkeypatch):
+        def get_db_service():
+            return object()
+
+        monkeypatch.setattr("lfx.utils.langflow_utils.has_langflow_db_backend", lambda: False)
+        monkeypatch.setattr("importlib.util.find_spec", lambda name: ModuleSpec(name, loader=None))
+        monkeypatch.setattr("lfx.services.deps.get_db_service", get_db_service)
+
+        assert lfx_flow._has_langflow_db_backend() is True
 
 
 class TestGetFlowInputs:
