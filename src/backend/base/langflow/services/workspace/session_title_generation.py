@@ -274,21 +274,31 @@ class WorkspaceSessionTitleGenerationService:
             None,
         )
 
-    @staticmethod
-    async def _is_first_user_message(session: AsyncSession, run: WorkspaceRun, message: MessageTable) -> bool:
-        if message.run_id != run.id or message.session_id != run.session_id or message.sender != "User":
+    @classmethod
+    async def _is_first_user_message(cls, session: AsyncSession, run: WorkspaceRun, message: MessageTable) -> bool:
+        if not cls._message_belongs_to_run(run, message) or message.sender != "User":
             return False
         statement = (
-            select(func.count())
-            .select_from(MessageTable)
+            select(MessageTable)
             .where(
-                MessageTable.run_id == run.id,
+                MessageTable.flow_id == run.flow_id,
                 MessageTable.session_id == run.session_id,
                 MessageTable.sender == "User",
                 MessageTable.timestamp < message.timestamp,
             )
+            .order_by(MessageTable.timestamp, MessageTable.id)
         )
-        return (await session.exec(statement)).one() == 0
+        previous_messages = (await session.exec(statement)).all()
+        return not any(cls._message_belongs_to_run(run, candidate) for candidate in previous_messages)
+
+    @staticmethod
+    def _message_belongs_to_run(run: WorkspaceRun, message: MessageTable) -> bool:
+        if message.session_id != run.session_id or message.flow_id != run.flow_id:
+            return False
+        if message.run_id == run.id:
+            return True
+        metadata = message.session_metadata if isinstance(message.session_metadata, dict) else {}
+        return str(metadata.get("workspace_run_id") or "") == str(run.id)
 
     @staticmethod
     async def _next_event_sequence(session: AsyncSession, run_id) -> int:

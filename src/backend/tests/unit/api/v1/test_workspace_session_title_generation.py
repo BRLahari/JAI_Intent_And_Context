@@ -114,6 +114,30 @@ async def test_valid_model_first_user_message_updates_run_title_and_metadata(
     assert event.payload_json["title"] == "Launch Campaign"
 
 
+async def test_api_workspace_message_without_run_id_generates_title(
+    async_session: AsyncSession, current_user: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _patch_model(monkeypatch, "Metadata Linked Prompt")
+    run = _run(current_user)
+    message = WorkspaceRunService._build_workspace_message(
+        current_user=current_user,
+        run=run,
+        text="Plan a launch campaign",
+    )
+    await _persist(async_session, current_user, run, message)
+
+    assert message.run_id is None
+    assert message.session_metadata["workspace_run_id"] == str(run.id)
+
+    result = await WorkspaceSessionTitleGenerationService.generate_for_first_user_message(
+        session=async_session, current_user=current_user, run=run, first_user_message=message, request=_request()
+    )
+
+    assert result.status == "updated"
+    await async_session.refresh(run)
+    assert run.title == "Metadata Linked Prompt"
+
+
 async def test_not_first_user_message_skips(
     async_session: AsyncSession, current_user: User, monkeypatch: pytest.MonkeyPatch
 ) -> None:
