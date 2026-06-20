@@ -174,6 +174,34 @@ async def test_manual_title_source_skips(
     assert fake_llm.calls == 0
 
 
+async def test_manual_title_from_locked_recheck_skips_after_model_call(
+    async_session: AsyncSession, current_user: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake_llm = _patch_model(monkeypatch, "AI Replacement")
+    run = _run(current_user)
+    message = _message(run)
+    await _persist(async_session, current_user, run, message)
+
+    async def fake_get_run_for_update(_cls, _session, _run_id):
+        run.title = "Manual During Generation"
+        run.metadata_json = {"display_title": "Manual During Generation", "display_title_source": "manual"}
+        return run
+
+    monkeypatch.setattr(
+        WorkspaceSessionTitleGenerationService, "_get_run_for_update", classmethod(fake_get_run_for_update)
+    )
+
+    result = await WorkspaceSessionTitleGenerationService.generate_for_first_user_message(
+        session=async_session, current_user=current_user, run=run, first_user_message=message, request=_request()
+    )
+
+    assert fake_llm.calls == 1
+    assert result.status == "skipped"
+    assert result.reason == "manual_title_exists"
+    assert run.title == "Manual During Generation"
+    assert run.metadata_json["display_title_source"] == "manual"
+
+
 async def test_unavailable_model_skips_without_raising(
     async_session: AsyncSession, current_user: User, monkeypatch: pytest.MonkeyPatch
 ) -> None:
