@@ -5012,6 +5012,27 @@ async def test_session_title_generation_prompt_redacts_sensitive_attachment_meta
     assert "super-secret-token" not in human_prompt
 
 
+async def test_session_title_generation_prompt_redacts_sensitive_metadata_split_by_final_dot() -> None:
+    from langflow.services.workspace.session_title_generation import WorkspaceSessionTitleGenerationService
+
+    llm = _CapturingTitleLLM()
+
+    await WorkspaceSessionTitleGenerationService._invoke_llm(
+        llm,
+        "summarize this",
+        files=[
+            "customer-admin@example.com",
+            "report.sk-abcdefghijklmnopqrstuvwxyz",
+        ],
+    )
+
+    human_prompt = llm.messages[1].content
+    assert "[REDACTED]" in human_prompt
+    assert "customer-admin@example.com" not in human_prompt
+    assert "admin@example.com" not in human_prompt
+    assert "sk-abcdefghijklmnopqrstuvwxyz" not in human_prompt
+
+
 async def test_session_title_generation_prompt_without_files_keeps_existing_user_text_behavior() -> None:
     from langflow.services.workspace.session_title_generation import WorkspaceSessionTitleGenerationService
 

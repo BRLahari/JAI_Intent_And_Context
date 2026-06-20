@@ -498,8 +498,7 @@ class WorkspaceSessionTitleGenerationService:
         if stored_attachment_match:
             basename = stored_attachment_match.group("name")
         basename = "".join(char for char in basename if char.isprintable() and char not in {"\x7f"})
-        stem, extension = os.path.splitext(basename)
-        basename = f"{cls._redact_sensitive_metadata(stem)}{extension}"
+        basename = cls._redact_sensitive_metadata(basename)
         basename = basename.strip().strip(".")
         if not basename:
             return None
