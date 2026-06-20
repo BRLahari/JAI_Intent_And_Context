@@ -122,6 +122,7 @@ _HOURS_PER_DAY = 24
 _DEFAULT_MESSAGE_LIST_LIMIT = 50
 _DEFAULT_EVENT_LIST_LIMIT = 100
 _WORKSPACE_PROMPT_ECHO_DEDUP_SECONDS = 5
+_SESSION_TITLE_STREAM_WAIT_SECONDS = 2
 _MAX_WORKSPACE_LIST_LIMIT = 100
 _DEFAULT_WORKSPACE_SESSION_ID = "default-session"
 _DEFAULT_WORKSPACE_SESSION_TITLE = "Default Session"
@@ -3637,13 +3638,35 @@ class WorkspaceRunService:
             return None
 
     @staticmethod
+    async def _await_session_title_generation_event(
+        task: asyncio.Future[WorkspaceRunEvent | None],
+        *,
+        timeout_seconds: float = _SESSION_TITLE_STREAM_WAIT_SECONDS,
+    ) -> WorkspaceRunEvent | None:
+        """Wait briefly for a title event without cancelling slow background generation."""
+        try:
+            await asyncio.wait_for(asyncio.shield(task), timeout=timeout_seconds)
+        except asyncio.TimeoutError:
+            return None
+        return await WorkspaceRunService._completed_session_title_generation_event(task)
+
+    @staticmethod
     def _build_session_renamed_stream_envelope(run: WorkspaceRun, event: WorkspaceRunEvent) -> dict[str, Any]:
         """Build reducer-compatible session.renamed stream payload from the persisted event."""
+        payload = dict(event.payload_json or {})
+        session_payload = payload.get("session")
+        if isinstance(session_payload, dict):
+            session_payload = {
+                **session_payload,
+                "status": run.status.value,
+                "timeLabel": WorkspaceRunService._run_time_label(run),
+            }
+            payload["session"] = session_payload
         return {
             "event": "session.renamed",
             "run_id": str(event.run_id or run.id),
             "timestamp": _utc_isoformat(event.created_at),
-            "payload": event.payload_json or {},
+            "payload": payload,
         }
 
     @staticmethod
@@ -3892,8 +3915,8 @@ class WorkspaceRunService:
             if event_task is not None and not event_task.done():
                 event_task.cancel()
 
-        if not title_event_emitted and title_event_task is not None and title_event_task.done():
-            title_event = await WorkspaceRunService._completed_session_title_generation_event(title_event_task)
+        if not title_event_emitted and title_event_task is not None:
+            title_event = await WorkspaceRunService._await_session_title_generation_event(title_event_task)
             if title_event is not None:
                 yield _workspace_sse_payload(
                     WorkspaceRunService._build_session_renamed_stream_envelope(run, title_event)

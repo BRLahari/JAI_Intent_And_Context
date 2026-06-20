@@ -400,7 +400,41 @@ async def test_stream_title_generation_event_payload_is_frontend_parseable(
     assert payload_json["session"]["id"] == run.session_id
     assert payload_json["session"]["title"] == "Launch Campaign"
     assert payload_json["session"]["agentName"] == "Revenue agent"
-    assert payload_json["session"]["timeLabel"] == "—"
+    assert payload_json["session"]["status"] == WorkspaceRunStatus.RUNNING.value
+    assert payload_json["session"]["timeLabel"] == "now"
+
+
+async def test_bounded_title_generation_wait_emits_slow_completion(current_user: User) -> None:
+    run = _run(current_user)
+    title_event = WorkspaceRunEvent(
+        run_id=run.id,
+        sequence=3,
+        event_type="session.renamed",
+        actor="system",
+        summary="Workspace session title generated",
+        payload_json={"session": {"id": run.session_id, "title": "Launch Campaign"}},
+    )
+    title_future: asyncio.Future[WorkspaceRunEvent | None] = asyncio.Future()
+
+    async def complete_title() -> None:
+        await asyncio.sleep(0)
+        title_future.set_result(title_event)
+
+    complete_task = asyncio.create_task(complete_title())
+
+    result = await WorkspaceRunService._await_session_title_generation_event(title_future, timeout_seconds=0.1)
+
+    assert result == title_event
+    await complete_task
+
+
+async def test_bounded_title_generation_wait_leaves_slow_task_running() -> None:
+    title_future: asyncio.Future[WorkspaceRunEvent | None] = asyncio.Future()
+
+    result = await WorkspaceRunService._await_session_title_generation_event(title_future, timeout_seconds=0.001)
+
+    assert result is None
+    assert not title_future.cancelled()
 
 
 def test_generated_title_is_sanitized() -> None:
