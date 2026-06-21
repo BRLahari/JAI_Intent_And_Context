@@ -53,6 +53,20 @@ def _default_run_header_chip_values() -> dict[str, str]:
     return {"runId": "—", "path": "—"}
 
 
+class WorkspaceUserUsageWindowResponse(WorkspaceReadSchema):
+    window_start: datetime.datetime
+    window_end: datetime.datetime
+    window_hours: int = 24
+    total_tokens: int = 0
+    agent_working_time_ms: int = 0
+    run_count: int = 0
+    active_run_count: int = 0
+    scope: Literal["global", "flow", "shared_flow"] = "shared_flow"
+    source_flow_id: uuid.UUID | None = None
+    flow_id: uuid.UUID | None = None
+    computed_at: datetime.datetime
+
+
 class WorkspaceRunTopBarMetricsText(WorkspaceReadSchema):
     step: str = "—"
     elapsed: str = "—"

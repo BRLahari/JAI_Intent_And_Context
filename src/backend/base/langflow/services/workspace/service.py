@@ -5,10 +5,10 @@ from __future__ import annotations
 import asyncio
 import base64
 import json
-from collections import Counter
-from datetime import datetime, timezone
+from collections import Counter, defaultdict
+from datetime import datetime, timedelta, timezone
 from functools import partial
-from typing import TYPE_CHECKING, Any, Protocol
+from typing import TYPE_CHECKING, Any, Literal, Protocol
 from uuid import UUID, uuid4
 
 from fastapi import BackgroundTasks, HTTPException, UploadFile, status
@@ -22,6 +22,7 @@ from langflow.api.utils.flow_utils import compute_virtual_flow_id
 from langflow.memory import aadd_messagetables
 from langflow.services.database.models.flow.model import AccessTypeEnum, Flow
 from langflow.services.database.models.message.model import MessageTable
+from langflow.services.database.models.traces.model import SpanTable, TraceTable
 from langflow.services.database.models.workspace import (
     WorkspaceApprovalRequest,
     WorkspaceEvidenceScope,
@@ -37,6 +38,7 @@ from langflow.services.database.models.workspace import (
     WorkspaceToolChoice,
 )
 from langflow.services.deps import get_queue_service, session_scope
+from langflow.services.tracing.formatting import safe_int_tokens
 from langflow.services.workspace.attachments import WorkspaceAttachmentStorageAdapter
 from langflow.services.workspace.schemas import (
     WorkspaceApprovalRequestListResponse,
@@ -105,6 +107,7 @@ from langflow.services.workspace.schemas import (
     WorkspaceTraceResponse,
     WorkspaceTraceSummary,
     WorkspaceTraceSummaryResponse,
+    WorkspaceUserUsageWindowResponse,
 )
 from langflow.services.workspace.session_title_generation import WorkspaceSessionTitleGenerationService
 
@@ -808,6 +811,432 @@ class WorkspaceRunService:
     @staticmethod
     def _is_archived_run(run: WorkspaceRun) -> bool:
         return WorkspaceRunService._metadata_is_archived(run.metadata_json)
+
+    @staticmethod
+    def _normalize_usage_window_now(now: datetime | None = None) -> datetime:
+        """Return a timezone-aware UTC timestamp for usage-window calculations."""
+        if now is None:
+            return datetime.now(timezone.utc)
+        return WorkspaceRunService._normalize_datetime(now)
+
+    @staticmethod
+    def _run_usage_interval(run: WorkspaceRun, now: datetime) -> tuple[datetime, datetime]:
+        run_start = WorkspaceRunService._normalize_datetime(run.started_at or run.created_at)
+        if run.completed_at:
+            run_end = WorkspaceRunService._normalize_datetime(run.completed_at)
+        elif run.failed_at:
+            run_end = WorkspaceRunService._normalize_datetime(run.failed_at)
+        elif run.status in {WorkspaceRunStatus.RUNNING, WorkspaceRunStatus.PENDING, WorkspaceRunStatus.BLOCKED}:
+            run_end = now
+        elif run.updated_at:
+            run_end = WorkspaceRunService._normalize_datetime(run.updated_at)
+        else:
+            run_end = run_start
+        return run_start, max(run_start, run_end)
+
+    @staticmethod
+    def _interval_overlaps(
+        start: datetime | None, end: datetime | None, window_start: datetime, window_end: datetime
+    ) -> bool:
+        if start is None:
+            return False
+        normalized_start = WorkspaceRunService._normalize_datetime(start)
+        normalized_end = WorkspaceRunService._normalize_datetime(end or start)
+        return normalized_start <= window_end and normalized_end >= window_start
+
+    @staticmethod
+    def _clamp_interval_ms(start: datetime, end: datetime, window_start: datetime, window_end: datetime) -> int:
+        clamped_start = max(WorkspaceRunService._normalize_datetime(start), window_start)
+        clamped_end = min(WorkspaceRunService._normalize_datetime(end), window_end)
+        return max(0, int((clamped_end - clamped_start).total_seconds() * 1000))
+
+    @staticmethod
+    def _merge_intervals_ms(intervals: list[tuple[datetime, datetime]]) -> int:
+        if not intervals:
+            return 0
+        sorted_intervals = sorted(intervals, key=lambda interval: interval[0])
+        merged: list[tuple[datetime, datetime]] = []
+        for start, end in sorted_intervals:
+            if not merged or start > merged[-1][1]:
+                merged.append((start, end))
+            else:
+                merged[-1] = (merged[-1][0], max(merged[-1][1], end))
+        return sum(max(0, int((end - start).total_seconds() * 1000)) for start, end in merged)
+
+    @staticmethod
+    def _run_span_working_time_ms(
+        spans: list[SpanTable], window_start: datetime, window_end: datetime, now: datetime
+    ) -> int:
+        intervals: list[tuple[datetime, datetime]] = []
+        for span in spans:
+            span_start = WorkspaceRunService._normalize_datetime(span.start_time)
+            span_end = max(WorkspaceRunService._normalize_datetime(span.end_time or now), span_start)
+            if not WorkspaceRunService._interval_overlaps(span_start, span_end, window_start, window_end):
+                continue
+            intervals.append((max(span_start, window_start), min(span_end, window_end)))
+        return WorkspaceRunService._merge_intervals_ms(intervals)
+
+    @staticmethod
+    def _span_token_total(span: SpanTable) -> int:
+        attributes = span.attributes or {}
+        input_tokens = max(0, safe_int_tokens(attributes.get("gen_ai.usage.input_tokens")))
+        output_tokens = max(0, safe_int_tokens(attributes.get("gen_ai.usage.output_tokens")))
+        if input_tokens or output_tokens:
+            return max(0, input_tokens + output_tokens)
+        return max(0, safe_int_tokens(attributes.get("total_tokens") or attributes.get("totalTokens")))
+
+    @staticmethod
+    def _run_trace_token_total(
+        spans: list[SpanTable], window_start: datetime, window_end: datetime, trace: TraceTable | None = None
+    ) -> int:
+        parent_ids = {span.parent_span_id for span in spans if span.parent_span_id is not None}
+        total = 0
+        for span in spans:
+            if span.id in parent_ids:
+                continue
+            effective_timestamp = span.end_time or span.start_time
+            effective_timestamp = WorkspaceRunService._normalize_datetime(effective_timestamp)
+            if window_start <= effective_timestamp <= window_end:
+                total += WorkspaceRunService._span_token_total(span)
+        if total > 0 or trace is None:
+            return total
+        trace_total = max(0, safe_int_tokens(trace.total_tokens))
+        if trace_total <= 0:
+            return 0
+        trace_start = WorkspaceRunService._normalize_datetime(trace.start_time)
+        effective_timestamp = WorkspaceRunService._normalize_datetime(trace.end_time or trace.start_time)
+        if window_start <= trace_start and effective_timestamp <= window_end:
+            return trace_total
+        return 0
+
+    @staticmethod
+    def _run_latest_token_metric_total(
+        metrics: list[WorkspaceOpsMetric], window_start: datetime, window_end: datetime
+    ) -> int:
+        window_metrics = [
+            metric
+            for metric in metrics
+            if window_start <= WorkspaceRunService._normalize_datetime(metric.recorded_at) <= window_end
+        ]
+        if not window_metrics:
+            return 0
+        metric = sorted(window_metrics, key=lambda item: (item.recorded_at, item.id), reverse=True)[0]
+        return max(0, safe_int_tokens(metric.value))
+
+    @staticmethod
+    def _message_usage_total_from_properties(properties: Any) -> int:
+        if not isinstance(properties, dict):
+            return 0
+        usage = properties.get("usage")
+        if not isinstance(usage, dict):
+            return 0
+        explicit_total = WorkspaceRunService._first_positive_token_value(usage, ("total_tokens", "totalTokens"))
+        if explicit_total:
+            return explicit_total
+        input_tokens = WorkspaceRunService._first_positive_token_value(
+            usage, ("input_tokens", "inputTokens", "prompt_tokens", "promptTokens")
+        )
+        output_tokens = WorkspaceRunService._first_positive_token_value(
+            usage, ("output_tokens", "outputTokens", "completion_tokens", "completionTokens")
+        )
+        return max(0, input_tokens + output_tokens)
+
+    @staticmethod
+    def _first_positive_token_value(usage: dict[str, Any], keys: tuple[str, ...]) -> int:
+        for key in keys:
+            value = max(0, safe_int_tokens(usage.get(key)))
+            if value > 0:
+                return value
+        return 0
+
+    @staticmethod
+    def _message_usage_includes_tool_usage(properties: Any) -> bool:
+        return isinstance(properties, dict) and (
+            properties.get("usage_includes_tool_usage") is True
+            or properties.get("usageIncludesToolUsage") is True
+            or properties.get("usage_includes_child_usage") is True
+            or properties.get("usageIncludesChildUsage") is True
+        )
+
+    @staticmethod
+    def _message_has_agent_steps_content(message: MessageTable) -> bool:
+        content_blocks = message.content_blocks
+        if not isinstance(content_blocks, list):
+            return False
+        for block in content_blocks:
+            title = block.get("title") if isinstance(block, dict) else getattr(block, "title", None)
+            if isinstance(title, str) and title.strip().lower() == "agent steps":
+                return True
+        return False
+
+    @staticmethod
+    def _is_aggregate_usage_message(message: MessageTable) -> bool:
+        return WorkspaceRunService._message_usage_includes_tool_usage(
+            message.properties
+        ) or WorkspaceRunService._message_has_agent_steps_content(message)
+
+    @staticmethod
+    def _counted_usage_messages(
+        messages: list[MessageTable], window_start: datetime, window_end: datetime
+    ) -> list[MessageTable]:
+        counted_messages: list[MessageTable] = []
+        current_turn_messages: list[MessageTable] = []
+
+        def flush_turn() -> None:
+            if not current_turn_messages:
+                return
+            assistant_messages_with_usage = [
+                message
+                for message in current_turn_messages
+                if WorkspaceRunService._derive_message_actor(message.sender, message.sender_name) == "assistant"
+                and WorkspaceRunService._message_usage_total_from_properties(message.properties) > 0
+            ]
+            aggregate_messages = [
+                message
+                for message in assistant_messages_with_usage
+                if WorkspaceRunService._is_aggregate_usage_message(message)
+            ]
+            counted_messages.extend(aggregate_messages or assistant_messages_with_usage)
+            current_turn_messages.clear()
+
+        for message in sorted(messages, key=lambda item: (item.timestamp, item.id)):
+            timestamp = WorkspaceRunService._normalize_datetime(message.timestamp)
+            if not window_start <= timestamp <= window_end:
+                continue
+            if WorkspaceRunService._derive_message_actor(message.sender, message.sender_name) == "user":
+                flush_turn()
+            current_turn_messages.append(message)
+
+        flush_turn()
+        return counted_messages
+
+    @staticmethod
+    def _run_message_usage_total(messages: list[MessageTable], window_start: datetime, window_end: datetime) -> int:
+        return sum(
+            WorkspaceRunService._message_usage_total_from_properties(message.properties)
+            for message in WorkspaceRunService._counted_usage_messages(messages, window_start, window_end)
+        )
+
+    @staticmethod
+    def _run_message_usage_includes_tool_usage(
+        messages: list[MessageTable], window_start: datetime, window_end: datetime
+    ) -> bool:
+        return any(
+            WorkspaceRunService._is_aggregate_usage_message(message)
+            for message in WorkspaceRunService._counted_usage_messages(messages, window_start, window_end)
+        )
+
+    @staticmethod
+    async def get_user_usage_window(
+        session: AsyncSession,
+        current_user: User,
+        *,
+        window_hours: int = 24,
+        flow_id: UUID | None = None,
+        source_flow_id: UUID | None = None,
+        now: datetime | None = None,
+    ) -> WorkspaceUserUsageWindowResponse:
+        """Aggregate the current user's read-only Agent Workspace usage over a rolling UTC window."""
+        safe_window_hours = min(168, max(1, int(window_hours or 24)))
+        window_end = WorkspaceRunService._normalize_usage_window_now(now)
+        window_start = window_end - timedelta(hours=safe_window_hours)
+
+        scope: Literal["global", "flow", "shared_flow"]
+        resolved_flow_id: UUID | None = flow_id
+        if source_flow_id is not None:
+            resolved_flow_id = await WorkspaceRunService._shared_workspace_flow_id_for_source(
+                session, current_user, source_flow_id
+            )
+            scope = "shared_flow"
+        elif flow_id is not None:
+            await WorkspaceRunService._verify_flow_access(session, current_user, flow_id)
+            scope = "flow"
+        else:
+            scope = "global"
+
+        active_statuses = {WorkspaceRunStatus.RUNNING, WorkspaceRunStatus.PENDING, WorkspaceRunStatus.BLOCKED}
+        stmt = (
+            select(WorkspaceRun)
+            .where(WorkspaceRun.created_by == current_user.id)
+            .where(WorkspaceRun.created_at <= window_end)
+            .where(
+                or_(
+                    WorkspaceRun.started_at >= window_start,
+                    WorkspaceRun.completed_at >= window_start,
+                    WorkspaceRun.failed_at >= window_start,
+                    WorkspaceRun.updated_at >= window_start,
+                    col(WorkspaceRun.status).in_(active_statuses),
+                )
+            )
+        )
+        if resolved_flow_id is not None:
+            stmt = stmt.where(WorkspaceRun.flow_id == resolved_flow_id)
+        all_runs = list((await session.exec(stmt)).all())
+        candidate_runs: list[WorkspaceRun] = []
+        run_intervals: dict[UUID, tuple[datetime, datetime]] = {}
+        for run in all_runs:
+            run_start, run_end = WorkspaceRunService._run_usage_interval(run, window_end)
+            if WorkspaceRunService._interval_overlaps(run_start, run_end, window_start, window_end):
+                candidate_runs.append(run)
+                run_intervals[run.id] = (run_start, run_end)
+
+        run_ids = [run.id for run in candidate_runs]
+        trace_ids = [run.trace_id for run in candidate_runs if run.trace_id is not None]
+
+        traces_by_id: dict[UUID, TraceTable] = {}
+        spans_by_trace: dict[UUID, list[SpanTable]] = defaultdict(list)
+        if trace_ids:
+            trace_rows = list((await session.exec(select(TraceTable).where(col(TraceTable.id).in_(trace_ids)))).all())
+            traces_by_id = {trace.id: trace for trace in trace_rows}
+            span_rows = list(
+                (
+                    await session.exec(
+                        select(SpanTable)
+                        .where(col(SpanTable.trace_id).in_(trace_ids))
+                        .where(SpanTable.start_time <= window_end)
+                        .where(or_(col(SpanTable.end_time).is_(None), SpanTable.end_time >= window_start))
+                    )
+                ).all()
+            )
+            for span in span_rows:
+                spans_by_trace[span.trace_id].append(span)
+
+        metrics_by_run: dict[UUID, list[WorkspaceOpsMetric]] = defaultdict(list)
+        if run_ids:
+            metric_rows = list(
+                (
+                    await session.exec(
+                        select(WorkspaceOpsMetric)
+                        .where(col(WorkspaceOpsMetric.run_id).in_(run_ids))
+                        .where(func.lower(WorkspaceOpsMetric.name).in_(_TOKEN_METRIC_NAMES))
+                        .where(WorkspaceOpsMetric.recorded_at >= window_start)
+                        .where(WorkspaceOpsMetric.recorded_at <= window_end)
+                    )
+                ).all()
+            )
+            for metric in metric_rows:
+                metrics_by_run[metric.run_id].append(metric)
+
+        messages_by_run: dict[UUID, list[MessageTable]] = defaultdict(list)
+        if run_ids:
+            run_id_strings = [str(run_id) for run_id in run_ids]
+            run_flow_ids = list({run.flow_id for run in candidate_runs})
+            run_session_ids = list({run.session_id for run in candidate_runs if run.session_id})
+            namespace_message_predicate = (col(MessageTable.flow_id).in_(run_flow_ids)) & (
+                col(MessageTable.session_id).in_(run_session_ids)
+            )
+            message_rows = list(
+                (
+                    await session.exec(
+                        select(MessageTable)
+                        .where(MessageTable.timestamp >= window_start)
+                        .where(MessageTable.timestamp <= window_end)
+                        .where(
+                            or_(
+                                col(MessageTable.run_id).in_(run_ids),
+                                col(MessageTable.session_metadata)["workspace_run_id"].as_string().in_(run_id_strings),
+                                namespace_message_predicate,
+                            )
+                        )
+                    )
+                ).all()
+            )
+            runs_by_id = {run.id: run for run in candidate_runs}
+            runs_by_namespace: dict[tuple[UUID, str], list[WorkspaceRun]] = defaultdict(list)
+            for run in candidate_runs:
+                if run.session_id:
+                    runs_by_namespace[(run.flow_id, run.session_id)].append(run)
+            appended_message_ids_by_run: dict[UUID, set[UUID]] = defaultdict(set)
+            for message in message_rows:
+                message_user_id = (message.session_metadata or {}).get("user_id")
+                if message_user_id is not None and str(message_user_id) != str(current_user.id):
+                    continue
+                matched_run_ids: set[UUID] = set()
+                if message.run_id in runs_by_id:
+                    matched_run_ids.add(message.run_id)
+                metadata_run_id = (message.session_metadata or {}).get("workspace_run_id")
+                if isinstance(metadata_run_id, str):
+                    try:
+                        metadata_run_uuid = UUID(metadata_run_id)
+                    except ValueError:
+                        metadata_run_uuid = None
+                    if metadata_run_uuid in runs_by_id:
+                        matched_run_ids.add(metadata_run_uuid)
+                if not matched_run_ids:
+                    message_timestamp = WorkspaceRunService._normalize_datetime(message.timestamp)
+                    namespace_matches: list[WorkspaceRun] = []
+                    for namespace_run in runs_by_namespace.get((message.flow_id, message.session_id), []):
+                        run_start, run_end = run_intervals[namespace_run.id]
+                        if WorkspaceRunService._interval_overlaps(
+                            message_timestamp, message_timestamp, run_start, run_end
+                        ):
+                            namespace_matches.append(namespace_run)
+                    if namespace_matches:
+                        owning_run = max(
+                            namespace_matches,
+                            key=lambda item: (
+                                WorkspaceRunService._normalize_datetime(item.started_at or item.created_at),
+                                str(item.id),
+                            ),
+                        )
+                        matched_run_ids.add(owning_run.id)
+                for matched_run_id in matched_run_ids:
+                    matched_run = runs_by_id[matched_run_id]
+                    if message.flow_id != matched_run.flow_id or message.session_id != matched_run.session_id:
+                        continue
+                    if message.id in appended_message_ids_by_run[matched_run_id]:
+                        continue
+                    messages_by_run[matched_run_id].append(message)
+                    appended_message_ids_by_run[matched_run_id].add(message.id)
+
+        total_tokens = 0
+        agent_working_time_ms = 0
+        active_run_count = 0
+        for run in candidate_runs:
+            run_start, run_end = run_intervals[run.id]
+            spans = spans_by_trace.get(run.trace_id, []) if run.trace_id else []
+            span_working_time_ms = WorkspaceRunService._run_span_working_time_ms(
+                spans, window_start, window_end, run_end
+            )
+            if span_working_time_ms:
+                agent_working_time_ms += span_working_time_ms
+            elif not spans and run.started_at is not None:
+                agent_working_time_ms += WorkspaceRunService._clamp_interval_ms(
+                    run_start, run_end, window_start, window_end
+                )
+            if run.status in active_statuses:
+                active_run_count += 1
+            run_messages = messages_by_run.get(run.id, [])
+            message_tokens = WorkspaceRunService._run_message_usage_total(run_messages, window_start, window_end)
+            message_includes_tool_usage = WorkspaceRunService._run_message_usage_includes_tool_usage(
+                run_messages, window_start, window_end
+            )
+            trace = traces_by_id.get(run.trace_id) if run.trace_id else None
+            trace_tokens = WorkspaceRunService._run_trace_token_total(spans, window_start, window_end, trace)
+            if trace_tokens > 0:
+                total_tokens += max(trace_tokens, message_tokens) if message_includes_tool_usage else trace_tokens
+                continue
+            metric_tokens = WorkspaceRunService._run_latest_token_metric_total(
+                metrics_by_run.get(run.id, []), window_start, window_end
+            )
+            if metric_tokens > 0:
+                total_tokens += metric_tokens
+                continue
+            total_tokens += message_tokens
+
+        return WorkspaceUserUsageWindowResponse(
+            window_start=window_start,
+            window_end=window_end,
+            window_hours=safe_window_hours,
+            total_tokens=total_tokens,
+            agent_working_time_ms=agent_working_time_ms,
+            run_count=len(candidate_runs),
+            active_run_count=active_run_count,
+            scope=scope,
+            source_flow_id=source_flow_id,
+            flow_id=resolved_flow_id,
+            computed_at=window_end,
+        )
 
     @staticmethod
     def _session_primary_run_sort_key(run: WorkspaceRun) -> tuple[int, datetime, str]:
@@ -2250,8 +2679,6 @@ class WorkspaceRunService:
         if not run.trace_id:
             return WorkspaceRunService._empty_trace_response()
 
-        from langflow.services.database.models.traces.model import SpanTable, TraceTable
-
         trace_stmt = select(TraceTable).where(TraceTable.id == run.trace_id).where(TraceTable.flow_id == run.flow_id)
         trace = (await session.exec(trace_stmt)).first()
         if trace is None:
@@ -2285,8 +2712,6 @@ class WorkspaceRunService:
         )
         replay_available = False
         if run.trace_id:
-            from langflow.services.database.models.traces.model import TraceTable
-
             trace_stmt = (
                 select(TraceTable.id).where(TraceTable.id == run.trace_id).where(TraceTable.flow_id == run.flow_id)
             )
@@ -3565,8 +3990,7 @@ class WorkspaceRunService:
             return
         if exc is not None:
             logger.warning(
-                "Workspace session title generation task failed "
-                f"for run_id={run_id}, message_id={message_id}: {exc!s}"
+                f"Workspace session title generation task failed for run_id={run_id}, message_id={message_id}: {exc!s}"
             )
 
     @staticmethod

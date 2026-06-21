@@ -198,6 +198,7 @@ async def _create_message(
     flow_id: UUID,
     session_id: str,
     text: str,
+    run_id: UUID | None = None,
     sender: str = "User",
     sender_name: str = "User",
     timestamp: datetime | None = None,
@@ -206,6 +207,7 @@ async def _create_message(
 ) -> MessageTable:
     message = MessageTable(
         flow_id=flow_id,
+        run_id=run_id,
         session_id=session_id,
         text=text,
         sender=sender,
@@ -225,6 +227,273 @@ async def _create_message(
 
 async def _collect_async(stream):
     return [item async for item in stream]
+
+
+@pytest.mark.asyncio
+async def test_usage_window_counts_same_session_message_without_user_metadata(
+    db: AsyncSession, user: User, flow: Flow
+) -> None:
+    now = datetime(2026, 1, 15, 12, tzinfo=timezone.utc)
+    run = await _create_run(
+        db,
+        flow_id=flow.id,
+        created_by=user.id,
+        title="usage message fallback",
+        status=WorkspaceRunStatus.COMPLETED,
+        created_at=now - timedelta(minutes=40),
+        session_id="usage-session",
+    )
+    run.started_at = now - timedelta(minutes=30)
+    run.completed_at = now - timedelta(minutes=20)
+    db.add(run)
+    await db.commit()
+
+    await _create_message(
+        db,
+        flow_id=flow.id,
+        session_id=run.session_id,
+        text="inside window",
+        sender="AI",
+        sender_name="Assistant",
+        timestamp=now - timedelta(minutes=25),
+        properties={"usage": {"total_tokens": 123}},
+    )
+    await _create_message(
+        db,
+        flow_id=flow.id,
+        session_id=run.session_id,
+        text="outside window",
+        sender="AI",
+        sender_name="Assistant",
+        timestamp=now - timedelta(hours=2),
+        properties={"usage": {"total_tokens": 999}},
+    )
+
+    usage = await WorkspaceRunService.get_user_usage_window(db, user, flow_id=flow.id, window_hours=1, now=now)
+
+    assert usage.total_tokens == 123
+    assert usage.run_count == 1
+
+
+@pytest.mark.asyncio
+async def test_usage_window_does_not_fallback_to_run_interval_when_trace_spans_do_not_overlap(
+    db: AsyncSession, user: User, flow: Flow
+) -> None:
+    now = datetime(2026, 1, 15, 12, tzinfo=timezone.utc)
+    trace_id = uuid4()
+    run = await _create_run(
+        db,
+        flow_id=flow.id,
+        created_by=user.id,
+        title="blocked traced run",
+        status=WorkspaceRunStatus.BLOCKED,
+        created_at=now - timedelta(hours=3),
+        session_id="blocked-session",
+    )
+    run.started_at = now - timedelta(hours=3)
+    run.trace_id = trace_id
+    db.add(TraceTable(id=trace_id, name="Blocked trace", flow_id=flow.id, session_id=run.session_id))
+    db.add(
+        SpanTable(
+            trace_id=trace_id,
+            name="Earlier LLM",
+            span_type=SpanType.LLM,
+            status=SpanStatus.OK,
+            start_time=now - timedelta(hours=3),
+            end_time=now - timedelta(hours=2, minutes=30),
+            attributes={"gen_ai.usage.input_tokens": 10, "gen_ai.usage.output_tokens": 5},
+        )
+    )
+    db.add(run)
+    await db.commit()
+
+    usage = await WorkspaceRunService.get_user_usage_window(db, user, flow_id=flow.id, window_hours=1, now=now)
+
+    assert usage.run_count == 1
+    assert usage.active_run_count == 1
+    assert usage.agent_working_time_ms == 0
+    assert usage.total_tokens == 0
+
+
+@pytest.mark.asyncio
+async def test_usage_window_namespace_fallback_does_not_duplicate_exact_run_linkage(
+    db: AsyncSession, user: User, flow: Flow
+) -> None:
+    now = datetime(2026, 1, 15, 12, tzinfo=timezone.utc)
+    session_id = "overlap-session"
+    first_run = await _create_run(
+        db,
+        flow_id=flow.id,
+        created_by=user.id,
+        title="first overlapping run",
+        status=WorkspaceRunStatus.RUNNING,
+        created_at=now - timedelta(minutes=40),
+        session_id=session_id,
+    )
+    second_run = await _create_run(
+        db,
+        flow_id=flow.id,
+        created_by=user.id,
+        title="second overlapping run",
+        status=WorkspaceRunStatus.RUNNING,
+        created_at=now - timedelta(minutes=30),
+        session_id=session_id,
+    )
+    first_run.started_at = now - timedelta(minutes=40)
+    second_run.started_at = now - timedelta(minutes=30)
+    db.add(first_run)
+    db.add(second_run)
+    await db.commit()
+
+    await _create_message(
+        db,
+        flow_id=flow.id,
+        run_id=first_run.id,
+        session_id=session_id,
+        text="linked to first run",
+        sender="AI",
+        sender_name="Assistant",
+        timestamp=now - timedelta(minutes=20),
+        properties={"usage": {"total_tokens": 50}},
+    )
+
+    usage = await WorkspaceRunService.get_user_usage_window(db, user, flow_id=flow.id, window_hours=1, now=now)
+
+    assert usage.run_count == 2
+    assert usage.total_tokens == 50
+
+
+@pytest.mark.asyncio
+async def test_usage_window_message_fallback_prefers_aggregate_message(
+    db: AsyncSession, user: User, flow: Flow
+) -> None:
+    now = datetime(2026, 1, 15, 12, tzinfo=timezone.utc)
+    run = await _create_run(
+        db,
+        flow_id=flow.id,
+        created_by=user.id,
+        title="aggregate usage run",
+        status=WorkspaceRunStatus.COMPLETED,
+        created_at=now - timedelta(minutes=20),
+        session_id="aggregate-session",
+    )
+    run.started_at = now - timedelta(minutes=20)
+    run.completed_at = now - timedelta(minutes=5)
+    db.add(run)
+    await db.commit()
+
+    await _create_message(
+        db,
+        flow_id=flow.id,
+        session_id=run.session_id,
+        text="child tool answer",
+        sender="AI",
+        sender_name="Assistant",
+        timestamp=now - timedelta(minutes=15),
+        properties={"usage": {"total_tokens": 40}},
+    )
+    await _create_message(
+        db,
+        flow_id=flow.id,
+        session_id=run.session_id,
+        text="parent aggregate answer",
+        sender="AI",
+        sender_name="Assistant",
+        timestamp=now - timedelta(minutes=14),
+        properties={"usage": {"total_tokens": 100}, "usage_includes_tool_usage": True},
+    )
+
+    usage = await WorkspaceRunService.get_user_usage_window(db, user, flow_id=flow.id, window_hours=1, now=now)
+
+    assert usage.total_tokens == 100
+
+
+@pytest.mark.asyncio
+async def test_usage_window_message_fallback_treats_token_fields_as_aliases(
+    db: AsyncSession, user: User, flow: Flow
+) -> None:
+    now = datetime(2026, 1, 15, 12, tzinfo=timezone.utc)
+    run = await _create_run(
+        db,
+        flow_id=flow.id,
+        created_by=user.id,
+        title="alias usage run",
+        status=WorkspaceRunStatus.COMPLETED,
+        created_at=now - timedelta(minutes=20),
+        session_id="alias-session",
+    )
+    run.started_at = now - timedelta(minutes=20)
+    run.completed_at = now - timedelta(minutes=5)
+    db.add(run)
+    await db.commit()
+
+    await _create_message(
+        db,
+        flow_id=flow.id,
+        session_id=run.session_id,
+        text="alias answer",
+        sender="AI",
+        sender_name="Assistant",
+        timestamp=now - timedelta(minutes=10),
+        properties={
+            "usage": {
+                "input_tokens": 10,
+                "prompt_tokens": 999,
+                "output_tokens": 5,
+                "completion_tokens": 999,
+            }
+        },
+    )
+
+    usage = await WorkspaceRunService.get_user_usage_window(db, user, flow_id=flow.id, window_hours=1, now=now)
+
+    assert usage.total_tokens == 15
+
+
+@pytest.mark.asyncio
+async def test_usage_window_falls_back_to_trace_total_tokens(db: AsyncSession, user: User, flow: Flow) -> None:
+    now = datetime(2026, 1, 15, 12, tzinfo=timezone.utc)
+    trace_id = uuid4()
+    run = await _create_run(
+        db,
+        flow_id=flow.id,
+        created_by=user.id,
+        title="trace total usage run",
+        status=WorkspaceRunStatus.COMPLETED,
+        created_at=now - timedelta(minutes=30),
+        session_id="trace-total-session",
+    )
+    run.started_at = now - timedelta(minutes=30)
+    run.completed_at = now - timedelta(minutes=10)
+    run.trace_id = trace_id
+    db.add(
+        TraceTable(
+            id=trace_id,
+            name="Trace-level tokens",
+            flow_id=flow.id,
+            session_id=run.session_id,
+            start_time=now - timedelta(minutes=30),
+            end_time=now - timedelta(minutes=10),
+            total_tokens=77,
+        )
+    )
+    db.add(
+        SpanTable(
+            trace_id=trace_id,
+            name="Span without token attrs",
+            span_type=SpanType.LLM,
+            status=SpanStatus.OK,
+            start_time=now - timedelta(minutes=25),
+            end_time=now - timedelta(minutes=15),
+            attributes={},
+        )
+    )
+    db.add(run)
+    await db.commit()
+
+    usage = await WorkspaceRunService.get_user_usage_window(db, user, flow_id=flow.id, window_hours=1, now=now)
+
+    assert usage.total_tokens == 77
 
 
 def _collect_mapping_key_paths(value: object, prefix: tuple[str, ...] = ()) -> set[tuple[str, ...]]:
