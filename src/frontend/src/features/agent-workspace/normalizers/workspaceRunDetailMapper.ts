@@ -6,12 +6,12 @@ import type {
   WorkspaceTraceRawEvent,
   WorkspaceTraceRetryGroup,
 } from "@/controllers/API/queries/workspace";
-import type { WorkspaceSidebarSessionItem } from "@/features/agent-workspace/contracts/workspaceUiTypes";
 import type {
   AgentWorkspaceRun,
   ToolChoice,
   TraceRetryGroup,
 } from "@/features/agent-workspace/contracts/agentWorkspaceRun";
+import type { WorkspaceSidebarSessionItem } from "@/features/agent-workspace/contracts/workspaceUiTypes";
 
 const asRecord = (value: unknown): Record<string, unknown> =>
   typeof value === "object" && value !== null
@@ -34,7 +34,7 @@ const asDisplayString = (value: unknown) =>
 const hasDisplayString = (...values: unknown[]) =>
   values.some((value) => asDisplayString(value) !== undefined);
 
-const isPresent = <T,>(value: T | null | undefined): value is T =>
+const isPresent = <T>(value: T | null | undefined): value is T =>
   value !== null && value !== undefined;
 
 const asNumber = (value: unknown, fallback = 0) =>

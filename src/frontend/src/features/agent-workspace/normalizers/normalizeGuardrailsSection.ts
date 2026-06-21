@@ -1,5 +1,8 @@
 import type { WorkspaceRunGuardrailsResponse } from "@/controllers/API/queries/workspace";
-import type { AgentWorkspaceRun, NormalizedGuardrails } from "../contracts/agentWorkspaceRun";
+import type {
+  AgentWorkspaceRun,
+  NormalizedGuardrails,
+} from "../contracts/agentWorkspaceRun";
 
 type GuardrailsFallbackRun = Pick<
   AgentWorkspaceRun,

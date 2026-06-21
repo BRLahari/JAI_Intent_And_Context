@@ -1,3 +1,4 @@
+import type { WorkspaceTheme } from "../theme";
 import type {
   AgentWorkspaceRun,
   GuardrailCheck,
@@ -5,7 +6,6 @@ import type {
   InspectorQuerySection,
   NormalizedGuardrails,
 } from "../types";
-import type { WorkspaceTheme } from "../theme";
 
 const pillByStatus = {
   pass: { text: "pass", dot: "✓" },

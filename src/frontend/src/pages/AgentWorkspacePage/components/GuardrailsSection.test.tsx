@@ -58,7 +58,9 @@ describe("GuardrailsSection", () => {
     );
 
     expect(screen.getByText("Policy & Guardrail Center")).toBeInTheDocument();
-    expect(screen.queryByText("Prompt Security Center")).not.toBeInTheDocument();
+    expect(
+      screen.queryByText("Prompt Security Center"),
+    ).not.toBeInTheDocument();
     expect(screen.getByText("2/4")).toBeInTheDocument();
     expect(screen.getByText("warning")).toBeInTheDocument();
     expect(screen.getByText("Passed policy")).toBeInTheDocument();
@@ -220,12 +222,16 @@ describe("GuardrailsSection", () => {
         "Policy denied tool execution · Tool: sql_query · Policy: PII export block · Component: PolicyDecision",
       ),
     ).toBeInTheDocument();
-    expect(screen.getByText("Policy denied tool execution")).toBeInTheDocument();
+    expect(
+      screen.getByText("Policy denied tool execution"),
+    ).toBeInTheDocument();
     expect(screen.getAllByText("Tool: sql_query")).toHaveLength(1);
     expect(screen.getAllByText("Policy: PII export block")).toHaveLength(1);
     expect(screen.getAllByText("Component: PolicyDecision")).toHaveLength(1);
     expect(screen.getAllByText("fail")).toHaveLength(2);
-    expect(screen.queryByText("SELECT * FROM secret_table")).not.toBeInTheDocument();
+    expect(
+      screen.queryByText("SELECT * FROM secret_table"),
+    ).not.toBeInTheDocument();
   });
 
   it("does not render the former static GUARDRAIL_EVENT_FEED copy", () => {
