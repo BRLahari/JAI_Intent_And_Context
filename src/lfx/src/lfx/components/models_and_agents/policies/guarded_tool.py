@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import re
 from typing import TYPE_CHECKING
+from uuid import uuid4
 
 from lfx.field_typing import Tool
 from lfx.log.logger import logger
@@ -16,7 +17,9 @@ if TYPE_CHECKING:
 
 
 _SECRET_VALUE_PATTERN = re.compile(
-    r"(?i)([\"']?(?:api[_-]?key|token|secret|password|credential)[\"']?\s*[:=]\s*[\"']?)([^\"'\s,;}]+)([\"']?)"
+    r"(?i)([\"']?(?:api[_-]?key|api[_-]?secret|auth[_-]?token|access[_-]?token|client[_-]?secret|"
+    r"private[_-]?key|secret(?:[_-]?key)?|token|password|credentials?)[\"']?\s*[:=]\s*[\"']?)"
+    r"([^\"'\s,;}]+)([\"']?)"
 )
 _MAX_OBSERVATION_MESSAGE_LENGTH = 500
 
@@ -116,6 +119,8 @@ class GuardedTool(Tool):
         args = self.parse_input(tool_input)
         logger.debug(f"running toolguard for {self.name}")
 
+        decision_id = f"toolguard:{self.name}:{uuid4()}"
+
         with self._toolguard:
             try:
                 await self._toolguard.guard_toolcall(self.name, args=args, delegate=self._tool_invoker)
@@ -125,9 +130,9 @@ class GuardedTool(Tool):
                         status="pass",
                         message=f"Policy check passed for tool `{self.name}`.",
                         policy_name=None,
-                        policy_id=None,
+                        policy_id=decision_id,
                         component_name="Policies",
-                        metadata={"toolName": self.name},
+                        metadata={"toolName": self.name, "decisionId": decision_id},
                     )
                 )
                 return await self._orig_tool.arun(tool_input=args, config=config, **kwargs)
@@ -145,9 +150,13 @@ class GuardedTool(Tool):
                         status="failed",
                         message=sanitized_message,
                         policy_name=None,
-                        policy_id=None,
+                        policy_id=decision_id,
                         component_name="Policies",
-                        metadata={"toolName": self.name, "errorType": "PolicyViolationException"},
+                        metadata={
+                            "toolName": self.name,
+                            "decisionId": decision_id,
+                            "errorType": "PolicyViolationException",
+                        },
                     )
                 )
                 return {

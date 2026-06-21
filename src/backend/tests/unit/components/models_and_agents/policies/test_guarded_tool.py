@@ -166,7 +166,8 @@ async def test_guarded_tool_success_emits_pass_observation():
     assert observation.status == "pass"
     assert observation.message == f"Policy check passed for tool `{lc_tool.name}`."
     assert observation.component_name == "Policies"
-    assert observation.metadata == {"toolName": lc_tool.name}
+    assert observation.policy_id is not None
+    assert observation.metadata == {"toolName": lc_tool.name, "decisionId": observation.policy_id}
 
 
 @pytest.mark.asyncio
@@ -202,7 +203,12 @@ async def test_guarded_tool_policy_violation_emits_failed_observation_and_skips_
     assert observation.status == "failed"
     assert observation.message == "Age must be under 25"
     assert observation.component_name == "Policies"
-    assert observation.metadata == {"toolName": lc_tool.name, "errorType": "PolicyViolationException"}
+    assert observation.policy_id is not None
+    assert observation.metadata == {
+        "toolName": lc_tool.name,
+        "decisionId": observation.policy_id,
+        "errorType": "PolicyViolationException",
+    }
 
 
 @pytest.mark.asyncio
@@ -240,7 +246,12 @@ async def test_guarded_tool_policy_violation_preserves_raw_error_but_sanitizes_o
     lc_tool = StructuredTool.from_function(my_function)
     api_key_value = "sk-" + "review-secret"
     password_value = "p4ss" + "w0rd"
-    raw_message = f"Blocked args {{\"api_key\": \"{api_key_value}\", 'password': '{password_value}'}} " + ("x" * 520)
+    secret_key_value = "sk-" + "secret-key"
+    raw_message = (
+        f"Blocked args {{\"api_key\": \"{api_key_value}\", 'password': '{password_value}', "
+        f"'secret_key': '{secret_key_value}'}} "
+        + ("x" * 520)
+    )
     mock_toolguard = MagicMock()
     mock_toolguard.guard_toolcall = AsyncMock(side_effect=PolicyViolationException(raw_message))
     mock_toolguard.__enter__ = MagicMock(return_value=mock_toolguard)
@@ -257,7 +268,36 @@ async def test_guarded_tool_policy_violation_preserves_raw_error_but_sanitizes_o
     _context, observation = recorder.guardrail_decisions[0]
     assert api_key_value not in observation.message
     assert password_value not in observation.message
+    assert secret_key_value not in observation.message
     assert '"api_key": "[REDACTED]"' in observation.message
     assert "'password': '[REDACTED]'" in observation.message
+    assert "'secret_key': '[REDACTED]'" in observation.message
     assert len(observation.message) == 501
     assert observation.message.endswith("…")
+
+
+@pytest.mark.asyncio
+async def test_guarded_tool_repeated_decisions_have_distinct_policy_ids():
+    lc_tool = StructuredTool.from_function(my_function)
+    mock_toolguard = MagicMock()
+    mock_toolguard.guard_toolcall = AsyncMock(
+        side_effect=[PolicyViolationException("first attempt blocked"), None]
+    )
+    mock_toolguard.__enter__ = MagicMock(return_value=mock_toolguard)
+    mock_toolguard.__exit__ = MagicMock(return_value=None)
+    recorder = _FakeWorkspaceRecorder()
+    guarded_tool = GuardedTool(lc_tool, [lc_tool], mock_toolguard)
+
+    with workspace_observation_context(run_id="run-4"):
+        async with set_workspace_observation_recorder(recorder):
+            failed_result = await guarded_tool.arun({"person": {"name": "Bob", "age": 30}})
+            passed_result = await guarded_tool.arun({"person": {"name": "Alice", "age": 30}})
+
+    assert failed_result["ok"] is False
+    assert "Alice is 30 years old" in passed_result
+    assert [observation.status for _context, observation in recorder.guardrail_decisions] == ["failed", "pass"]
+    policy_ids = [observation.policy_id for _context, observation in recorder.guardrail_decisions]
+    assert all(policy_ids)
+    assert len(set(policy_ids)) == 2
+    for _context, observation in recorder.guardrail_decisions:
+        assert observation.metadata["decisionId"] == observation.policy_id
