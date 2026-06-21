@@ -19,6 +19,60 @@ Workspace reads and writes do not disclose foreign resources:
 - Foreign flows, private flows opened through shared routes, non-public source flows, runs, approvals, and memory entries return `404 Run not found` or an equivalent non-leaking not-found response rather than revealing whether the resource exists. AUTO_LOGIN/anonymous shared-persistence attempts return the explicit gated authentication response and do not fall through to owner/private workspace routes.
 - The optional `tenant_id` evidence-scope filter and client-supplied run context never expand access. Tenant and scope access are derived or validated from trusted server-side identity.
 
+
+## Focused backend workspace test commands
+
+Run backend-focused workspace tests from a prepared `uv` workspace so the
+`langflow-base` package and backend test-only dependencies are installed instead
+of relying on ad hoc `PYTHONPATH` tweaks. The backend API test `conftest.py`
+imports `asgi_lifespan.LifespanManager`, so the active environment must include
+the repository `dev` dependency group (or the `langflow-base` package `dev`
+group when working directly in that subpackage). `asgi-lifespan` is declared in
+both the root workspace `dev` dependency group and `src/backend/base`'s `dev`
+dependency group; do not vendor it or skip the import.
+
+Recommended one-time local setup:
+
+```bash
+uv sync --group dev
+# If you are working only inside langflow-base and its package-local tests:
+uv sync --group dev --package langflow-base
+```
+
+Canonical focused commands from the repository root:
+
+```bash
+uv run pytest src/backend/tests/unit/api/v1/test_workspace.py -q
+uv run pytest src/backend/tests/unit/components/data_source/test_sql_executor.py -q
+uv run pytest src/backend/tests/unit/components/files_and_knowledge/test_knowledge.py -q
+uv run pytest src/backend/tests/unit/components/models_and_agents/policies/test_guarded_tool.py -q
+```
+
+Equivalent commands when your shell is already in `src/backend`:
+
+```bash
+uv run pytest tests/unit/api/v1/test_workspace.py -q
+uv run pytest tests/unit/components/data_source/test_sql_executor.py -q
+uv run pytest tests/unit/components/files_and_knowledge/test_knowledge.py -q
+uv run pytest tests/unit/components/models_and_agents/policies/test_guarded_tool.py -q
+```
+
+Package-local workspace service tests under `src/backend/base/langflow/tests`
+are not included in the root pytest `testpaths`, but they should still be run
+through `uv` after syncing the `langflow-base` dev group so `langflow` resolves
+from the editable workspace package:
+
+```bash
+uv run --package langflow-base pytest src/backend/base/langflow/tests/services/workspace -q
+# From src/backend, the same invocation is:
+uv run --package langflow-base pytest base/langflow/tests/services/workspace -q
+```
+
+Avoid plain `pytest` for these checks in a fresh checkout. Plain `pytest` can use
+a global Python environment that lacks `asgi-lifespan`, and running
+`base/langflow/tests/...` without the editable `langflow-base` package can fail
+with `ModuleNotFoundError: No module named 'langflow'`.
+
 ## Frontend page scope
 
 The current `AgentWorkspacePage` frontend is public/shared-only. It opens `/workspace/:id/` as a public flow, requires a `PUBLIC` source flow, and uses the shared session list/create/rename/delete hooks.
