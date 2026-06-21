@@ -1305,6 +1305,165 @@ def test_get_workspace_run_detail_response_contains_frontend_required_fields(
     assert payload["latencySamples"] == [{"p95": 120}]
 
 
+async def test_record_guardrail_decision_writes_check_event_and_run_event(
+    async_session: AsyncSession,
+    current_user: User,
+    workspace_run: WorkspaceRun,
+) -> None:
+    await WorkspaceRunService.record_guardrail_decision(
+        async_session,
+        current_user,
+        workspace_run.id,
+        tool_name="sql_query",
+        status="blocked",
+        message="Policy blocked unsafe data access",
+        policy_name="Data access",
+        policy_id="policy-1",
+        metadata={"sequence": 2, "rawSql": "select * from secrets", "toolCallId": "call-1"},
+    )
+
+    checks = (await async_session.exec(select(WorkspaceGuardrailCheck))).all()
+    guardrail_events = (await async_session.exec(select(WorkspaceGuardrailEvent))).all()
+    run_events = (await async_session.exec(select(WorkspaceRunEvent))).all()
+
+    assert len(checks) == 1
+    assert checks[0].status == "failed"
+    assert checks[0].metadata_json["sequence"] == 2
+    assert "rawSql" not in checks[0].metadata_json
+    assert len(guardrail_events) == 1
+    assert guardrail_events[0].check_id == checks[0].id
+    assert len(run_events) == 1
+    assert run_events[0].event_type == "guardrail.check.updated"
+    assert run_events[0].actor == "system"
+    assert run_events[0].payload_json["metadata"]["toolCallId"] == "call-1"
+    assert "rawSql" not in run_events[0].payload_json["metadata"]
+
+
+async def test_record_guardrail_decision_failed_appears_in_guardrails_api_and_pass_summary(
+    async_session: AsyncSession,
+    current_user: User,
+    workspace_run: WorkspaceRun,
+) -> None:
+    await WorkspaceRunService.record_guardrail_decision(
+        async_session,
+        current_user,
+        workspace_run.id,
+        tool_name="lookup_customer",
+        status="denied",
+        message="Customer policy failed",
+        policy_name="Customer policy",
+        metadata={"prompt": "hidden", "policyName": "Customer policy"},
+    )
+    await WorkspaceRunService.record_guardrail_decision(
+        async_session,
+        current_user,
+        workspace_run.id,
+        tool_name="lookup_customer",
+        status="allowed",
+        message="Customer policy passed",
+        policy_name="Customer policy pass",
+    )
+
+    app = _workspace_test_app(current_user=current_user, session=async_session)
+    response = TestClient(app).get(
+        f"/api/v1/workspace/runs/{workspace_run.id}/guardrails",
+        headers=_workspace_auth_headers(),
+    )
+    assert response.status_code == 200
+    payload = response.json()
+
+    assert any(check["status"] == "failed" and check["name"] == "Customer policy" for check in payload["checks"])
+    assert any(check["status"] == "pass" and check["name"] == "Customer policy pass" for check in payload["checks"])
+    failed_check = next(check for check in payload["checks"] if check["name"] == "Customer policy")
+    assert "prompt" not in failed_check["metadata"]
+    events = (
+        await async_session.exec(
+            select(WorkspaceRunEvent).where(WorkspaceRunEvent.event_type == "guardrail.check.updated")
+        )
+    ).all()
+    assert any("pass" in event.summary for event in events)
+
+
+async def test_record_evidence_source_writes_source_event_orders_and_redacts_names(
+    async_session: AsyncSession,
+    current_user: User,
+    workspace_run: WorkspaceRun,
+) -> None:
+    await WorkspaceRunService.record_evidence_source(
+        async_session,
+        current_user,
+        workspace_run.id,
+        source_type="document",
+        name="Q4 board packet",
+        confidence=0.7,
+        metadata={"sequence": 2, "documentId": "doc-2", "rawToolOutput": "secret"},
+    )
+    await WorkspaceRunService.record_evidence_source(
+        async_session,
+        current_user,
+        workspace_run.id,
+        source_type="table",
+        name="customer_accounts",
+        metadata={"sequence": 1, "database": "warehouse", "table": "customer_accounts"},
+    )
+    await WorkspaceRunService.record_evidence_source(
+        async_session,
+        current_user,
+        workspace_run.id,
+        source_type="api",
+        name="Confidential API",
+        metadata={"sequence": 3, "visibility": "confidential", "domain": "internal.example"},
+    )
+
+    source = (
+        await async_session.exec(
+            select(WorkspaceEvidenceSource).where(WorkspaceEvidenceSource.name == "Q4 board packet")
+        )
+    ).one()
+    assert source.metadata_json["documentId"] == "doc-2"
+    assert "rawToolOutput" not in source.metadata_json
+    run_event = (
+        await async_session.exec(
+            select(WorkspaceRunEvent).where(WorkspaceRunEvent.event_type == "evidence.source.created")
+        )
+    ).first()
+    assert run_event is not None
+
+    app = _workspace_test_app(current_user=current_user, session=async_session)
+    response = TestClient(app).get(
+        f"/api/v1/workspace/runs/{workspace_run.id}/evidence",
+        headers=_workspace_auth_headers(),
+    )
+    assert response.status_code == 200
+    payload = response.json()
+
+    assert [item["name"] for item in payload["sources"]] == [
+        "customer_accounts",
+        "Q4 board packet",
+        "[REDACTED]",
+    ]
+    assert payload["sources"][0]["nameRedacted"] is False
+    assert payload["sources"][1]["nameRedacted"] is False
+    assert payload["sources"][2]["nameRedacted"] is True
+
+
+async def test_runtime_workspace_writers_return_404_for_foreign_run(
+    async_session: AsyncSession,
+    current_user: User,
+    foreign_workspace_run: WorkspaceRun,
+) -> None:
+    with pytest.raises(HTTPException) as exc_info:
+        await WorkspaceRunService.record_evidence_source(
+            async_session,
+            current_user,
+            foreign_workspace_run.id,
+            source_type="document",
+            name="foreign",
+        )
+
+    assert exc_info.value.status_code == status.HTTP_404_NOT_FOUND
+
+
 @pytest.fixture
 async def workspace_run_with_missing_optional_fields(
     async_session: AsyncSession, owned_flow: Flow, current_user: User
