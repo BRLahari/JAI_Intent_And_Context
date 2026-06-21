@@ -494,7 +494,7 @@ class TestKnowledgeEvidenceObservation:
             "_id": "doc-1",
             "chunk_id": "chunk-1",
             "title": "Confidential roadmap",
-            "classification": "confidential",
+            "source_metadata": '{"classification": "confidential"}',
         }
 
         from lfx.components.files_and_knowledge.knowledge import _safe_document_evidence_metadata
@@ -507,6 +507,13 @@ class TestKnowledgeEvidenceObservation:
         assert "documentId" not in result
         assert "chunkId" not in result
         assert "title" not in result
+
+    def test_safe_document_evidence_metadata_omits_positive_distance_score(self) -> None:
+        from lfx.components.files_and_knowledge.knowledge import _safe_document_evidence_metadata
+
+        result = _safe_document_evidence_metadata({"_id": "doc-1"}, rank=1, score=0.25)
+
+        assert result == {"rank": 1, "documentId": "doc-1"}
 
     async def test_retrieve_data_emits_sanitized_evidence_with_workspace_context(self, monkeypatch) -> None:
         """Knowledge retrieval emits source identifiers without raw document text."""
@@ -583,7 +590,8 @@ class TestKnowledgeEvidenceObservation:
         observation = recorder.evidence[0][1]
         assert observation.source_type == "knowledge_base"
         assert observation.name == "Company KB"
-        assert observation.confidence == 0.42
+        assert observation.confidence is None
+        assert observation.metadata["score"] == 0.42
         assert observation.metadata["documentId"] == "doc-1"
         assert observation.metadata["chunkId"] == "chunk-1"
         assert observation.metadata["title"] == "Handbook"

@@ -72,4 +72,4 @@ The helper accepts `source_type`, optional display `name`, optional `confidence`
 The initial low-risk integrations are deliberately narrow:
 
 - SQL Database query execution emits a `table` evidence source when a simple `FROM <table>` reference can be identified, otherwise `query`, with `queryHash` instead of raw SQL. File-backed database paths are not emitted as evidence metadata.
-- Knowledge Base retrieval emits `knowledge_base` evidence for retrieved chunks using safe metadata identifiers and ranking/score metadata, never the retrieved document text. Restriction/classification flags are preserved and suppress source-identifying metadata when present.
+- Knowledge Base retrieval emits `knowledge_base` evidence for retrieved chunks using safe metadata identifiers and ranking/score metadata, never the retrieved document text. Restriction/classification flags are preserved from both top-level metadata and `source_metadata`, suppress source-identifying metadata when present, and vector distances are not recorded as confidence.

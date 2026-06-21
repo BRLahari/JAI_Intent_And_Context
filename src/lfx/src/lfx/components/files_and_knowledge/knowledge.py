@@ -108,14 +108,40 @@ def _metadata_truthy(value: Any) -> bool:
     return bool(value)
 
 
+def _evidence_similarity_score(score: float | None) -> float | None:
+    if score is None:
+        return None
+    # Some vector stores return positive distances rather than calibrated
+    # confidence/similarity. Only invert non-positive scores, matching the
+    # existing output table convention, and otherwise omit evidence score.
+    return -1 * score if score <= 0 else None
+
+
+def _source_metadata_mapping(metadata: dict[str, Any]) -> dict[str, Any]:
+    raw_source_metadata = metadata.get("source_metadata")
+    if isinstance(raw_source_metadata, dict):
+        return raw_source_metadata
+    if isinstance(raw_source_metadata, str) and raw_source_metadata.strip():
+        try:
+            decoded = json.loads(raw_source_metadata)
+        except (TypeError, json.JSONDecodeError):
+            return {}
+        return decoded if isinstance(decoded, dict) else {}
+    return {}
+
+
 def _safe_document_evidence_metadata(
     metadata: dict[str, Any] | None, *, rank: int, score: float | None
 ) -> dict[str, Any]:
     safe: dict[str, Any] = {"rank": rank}
-    if score is not None:
-        safe["score"] = -1 * score
+    similarity_score = _evidence_similarity_score(score)
+    if similarity_score is not None:
+        safe["score"] = similarity_score
     if not metadata:
         return safe
+
+    source_metadata = _source_metadata_mapping(metadata)
+    flag_metadata = {**source_metadata, **metadata}
 
     flag_map = {
         "restricted": "restricted",
@@ -130,27 +156,27 @@ def _safe_document_evidence_metadata(
         "dataClassification": "dataClassification",
     }
     for raw_key, output_key in flag_map.items():
-        value = metadata.get(raw_key)
+        value = flag_metadata.get(raw_key)
         if isinstance(value, (str, bool)) and value != "":
             safe[output_key] = str(value)[:128] if isinstance(value, str) else value
 
-    visibility = str(metadata.get("visibility") or metadata.get("access") or "").strip().lower()
+    visibility = str(flag_metadata.get("visibility") or flag_metadata.get("access") or "").strip().lower()
     classification = (
         str(
-            metadata.get("classification")
-            or metadata.get("dataClassification")
-            or metadata.get("data_classification")
+            flag_metadata.get("classification")
+            or flag_metadata.get("dataClassification")
+            or flag_metadata.get("data_classification")
             or ""
         )
         .strip()
         .lower()
     )
     has_restricted_identifier = (
-        _metadata_truthy(metadata.get("restricted"))
-        or _metadata_truthy(metadata.get("restricted_name"))
-        or _metadata_truthy(metadata.get("restrictedName"))
-        or _metadata_truthy(metadata.get("name_restricted"))
-        or _metadata_truthy(metadata.get("nameRestricted"))
+        _metadata_truthy(flag_metadata.get("restricted"))
+        or _metadata_truthy(flag_metadata.get("restricted_name"))
+        or _metadata_truthy(flag_metadata.get("restrictedName"))
+        or _metadata_truthy(flag_metadata.get("name_restricted"))
+        or _metadata_truthy(flag_metadata.get("nameRestricted"))
         or visibility in {"restricted", "private", "confidential"}
         or classification in {"restricted", "private", "confidential"}
     )
@@ -1766,7 +1792,6 @@ class KnowledgeComponent(Component):
                 await emit_evidence_source(
                     source_type="knowledge_base",
                     name=str(self.knowledge_base) if self.knowledge_base else None,
-                    confidence=(-1 * score) if use_scores else None,
                     metadata=_safe_document_evidence_metadata(
                         doc.metadata,
                         rank=rank,
