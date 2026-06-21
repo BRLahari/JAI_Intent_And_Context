@@ -20,8 +20,47 @@ def _query_hash(query: str) -> str:
     return hashlib.sha256((query or "").encode()).hexdigest()
 
 
+def _strip_sql_comments_and_literals(query: str) -> str:
+    output: list[str] = []
+    index = 0
+    length = len(query)
+    while index < length:
+        char = query[index]
+        next_char = query[index + 1] if index + 1 < length else ""
+        if char == "'":
+            output.append(" ")
+            index += 1
+            while index < length:
+                if query[index] == "'":
+                    if index + 1 < length and query[index + 1] == "'":
+                        index += 2
+                        continue
+                    index += 1
+                    break
+                index += 1
+            continue
+        if char == "-" and next_char == "-":
+            output.append(" ")
+            index += 2
+            while index < length and query[index] not in "\r\n":
+                index += 1
+            continue
+        if char == "/" and next_char == "*":
+            output.append(" ")
+            index += 2
+            while index + 1 < length and not (query[index] == "*" and query[index + 1] == "/"):
+                index += 1
+            index = min(index + 2, length)
+            continue
+        output.append(char)
+        index += 1
+    return "".join(output)
+
+
 def _first_table_name(query: str) -> str | None:
-    match = re.search(r'\bfrom\s+([a-zA-Z_][\w."]*)', query or "", flags=re.IGNORECASE)
+    match = re.search(
+        r'\bfrom\s+([a-zA-Z_][\w."]*)', _strip_sql_comments_and_literals(query or ""), flags=re.IGNORECASE
+    )
     if not match:
         return None
     return match.group(1).strip('"')

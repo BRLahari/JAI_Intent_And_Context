@@ -23,6 +23,7 @@ import uuid
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
+from urllib.parse import urlsplit, urlunsplit
 
 import pandas as pd
 from cryptography.fernet import InvalidToken
@@ -100,6 +101,11 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 
+_MAX_EVIDENCE_SOURCES_PER_RETRIEVAL = 20
+_RESTRICTIVE_METADATA_VALUES = {"restricted", "private", "confidential"}
+_PUBLIC_METADATA_VALUES = {"", "0", "false", "no", "public", "unrestricted"}
+
+
 def _metadata_truthy(value: Any) -> bool:
     if isinstance(value, bool):
         return value
@@ -130,6 +136,55 @@ def _source_metadata_mapping(metadata: dict[str, Any]) -> dict[str, Any]:
     return {}
 
 
+def _select_restrictive_metadata_value(*values: Any) -> Any:
+    fallback: Any = None
+    for value in values:
+        if value is None:
+            continue
+        if isinstance(value, bool):
+            if value:
+                return True
+            if fallback is None:
+                fallback = value
+            continue
+        if isinstance(value, int | float) and not isinstance(value, bool):
+            if value != 0:
+                return True
+            if fallback is None:
+                fallback = value
+            continue
+        if isinstance(value, str):
+            normalized = value.strip().lower()
+            if normalized in _RESTRICTIVE_METADATA_VALUES:
+                return value
+            if fallback is None:
+                fallback = value
+            continue
+        if fallback is None:
+            fallback = value
+    return fallback
+
+
+def _flag_metadata_value(metadata: dict[str, Any], source_metadata: dict[str, Any], *keys: str) -> Any:
+    return _select_restrictive_metadata_value(
+        *(source_metadata.get(key) for key in keys),
+        *(metadata.get(key) for key in keys),
+    )
+
+
+def _safe_url_metadata(value: Any) -> Any:
+    if not isinstance(value, str):
+        return value
+    parts = urlsplit(value.strip())
+    if not parts.scheme and not parts.netloc:
+        return value.strip()[:512]
+    host = parts.hostname or ""
+    netloc = host
+    if parts.port is not None:
+        netloc = f"{netloc}:{parts.port}"
+    return urlunsplit((parts.scheme, netloc, parts.path, "", ""))[:512]
+
+
 def _safe_document_evidence_metadata(
     metadata: dict[str, Any] | None, *, rank: int, score: float | None
 ) -> dict[str, Any]:
@@ -141,44 +196,36 @@ def _safe_document_evidence_metadata(
         return safe
 
     source_metadata = _source_metadata_mapping(metadata)
-    flag_metadata = {**source_metadata, **metadata}
 
-    flag_map = {
-        "restricted": "restricted",
-        "restricted_name": "restrictedName",
-        "restrictedName": "restrictedName",
-        "name_restricted": "nameRestricted",
-        "nameRestricted": "nameRestricted",
-        "visibility": "visibility",
-        "access": "access",
-        "classification": "classification",
-        "data_classification": "dataClassification",
-        "dataClassification": "dataClassification",
+    flag_values = {
+        "restricted": _flag_metadata_value(metadata, source_metadata, "restricted"),
+        "restrictedName": _flag_metadata_value(metadata, source_metadata, "restricted_name", "restrictedName"),
+        "nameRestricted": _flag_metadata_value(metadata, source_metadata, "name_restricted", "nameRestricted"),
+        "visibility": _flag_metadata_value(metadata, source_metadata, "visibility"),
+        "access": _flag_metadata_value(metadata, source_metadata, "access"),
+        "classification": _flag_metadata_value(metadata, source_metadata, "classification"),
+        "dataClassification": _flag_metadata_value(
+            metadata, source_metadata, "data_classification", "dataClassification"
+        ),
     }
-    for raw_key, output_key in flag_map.items():
-        value = flag_metadata.get(raw_key)
-        if isinstance(value, (str, bool)) and value != "":
-            safe[output_key] = str(value)[:128] if isinstance(value, str) else value
+    for output_key, value in flag_values.items():
+        if isinstance(value, bool):
+            safe[output_key] = value
+        elif isinstance(value, int | float) and value != 0:
+            safe[output_key] = True
+        elif isinstance(value, str) and value.strip():
+            safe[output_key] = value.strip()[:128]
 
-    visibility = str(flag_metadata.get("visibility") or flag_metadata.get("access") or "").strip().lower()
+    visibility = str(flag_values.get("visibility") or flag_values.get("access") or "").strip().lower()
     classification = (
-        str(
-            flag_metadata.get("classification")
-            or flag_metadata.get("dataClassification")
-            or flag_metadata.get("data_classification")
-            or ""
-        )
-        .strip()
-        .lower()
+        str(flag_values.get("classification") or flag_values.get("dataClassification") or "").strip().lower()
     )
     has_restricted_identifier = (
-        _metadata_truthy(flag_metadata.get("restricted"))
-        or _metadata_truthy(flag_metadata.get("restricted_name"))
-        or _metadata_truthy(flag_metadata.get("restrictedName"))
-        or _metadata_truthy(flag_metadata.get("name_restricted"))
-        or _metadata_truthy(flag_metadata.get("nameRestricted"))
-        or visibility in {"restricted", "private", "confidential"}
-        or classification in {"restricted", "private", "confidential"}
+        _metadata_truthy(flag_values.get("restricted"))
+        or _metadata_truthy(flag_values.get("restrictedName"))
+        or _metadata_truthy(flag_values.get("nameRestricted"))
+        or visibility in _RESTRICTIVE_METADATA_VALUES
+        or classification in _RESTRICTIVE_METADATA_VALUES
     )
     if has_restricted_identifier:
         return safe
@@ -201,7 +248,10 @@ def _safe_document_evidence_metadata(
     for raw_key, output_key in key_map.items():
         value = metadata.get(raw_key)
         if isinstance(value, (str, int, float, bool)) and value != "":
-            safe[output_key] = str(value)[:512] if isinstance(value, str) else value
+            if output_key in {"uri", "url"}:
+                safe[output_key] = _safe_url_metadata(value)
+            else:
+                safe[output_key] = str(value)[:512] if isinstance(value, str) else value
     return safe
 
 
@@ -1788,7 +1838,7 @@ class KnowledgeComponent(Component):
                     if len(embeddings_by_key) == len(wanted_keys):
                         break
 
-            for rank, (doc, score) in enumerate(results, start=1):
+            for rank, (doc, score) in enumerate(results[:_MAX_EVIDENCE_SOURCES_PER_RETRIEVAL], start=1):
                 await emit_evidence_source(
                     source_type="knowledge_base",
                     name=str(self.knowledge_base) if self.knowledge_base else None,

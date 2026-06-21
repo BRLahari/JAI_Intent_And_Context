@@ -508,6 +508,53 @@ class TestKnowledgeEvidenceObservation:
         assert "chunkId" not in result
         assert "title" not in result
 
+    def test_safe_document_evidence_metadata_preserves_numeric_source_metadata_flags(self) -> None:
+        from lfx.components.files_and_knowledge.knowledge import _safe_document_evidence_metadata
+
+        result = _safe_document_evidence_metadata(
+            {"_id": "doc-1", "title": "Hidden", "source_metadata": {"restricted": 1}},
+            rank=1,
+            score=-0.4,
+        )
+
+        assert result["restricted"] is True
+        assert "documentId" not in result
+        assert "title" not in result
+
+    def test_safe_document_evidence_metadata_prefers_restrictive_source_metadata(self) -> None:
+        from lfx.components.files_and_knowledge.knowledge import _safe_document_evidence_metadata
+
+        result = _safe_document_evidence_metadata(
+            {
+                "_id": "doc-1",
+                "url": "https://example.com/private?token=secret",
+                "classification": "public",
+                "source_metadata": {"classification": "confidential"},
+            },
+            rank=1,
+            score=-0.4,
+        )
+
+        assert result["classification"] == "confidential"
+        assert "documentId" not in result
+        assert "url" not in result
+
+    def test_safe_document_evidence_metadata_strips_url_secrets(self) -> None:
+        from lfx.components.files_and_knowledge.knowledge import _safe_document_evidence_metadata
+
+        result = _safe_document_evidence_metadata(
+            {
+                "_id": "doc-1",
+                "url": "https://user:pass@example.com/private/report.pdf?token=secret#frag",
+                "uri": "s3://access:secret@example-bucket/path/to/doc.txt?X-Amz-Signature=secret",
+            },
+            rank=1,
+            score=None,
+        )
+
+        assert result["url"] == "https://example.com/private/report.pdf"
+        assert result["uri"] == "s3://example-bucket/path/to/doc.txt"
+
     def test_safe_document_evidence_metadata_omits_positive_distance_score(self) -> None:
         from lfx.components.files_and_knowledge.knowledge import _safe_document_evidence_metadata
 

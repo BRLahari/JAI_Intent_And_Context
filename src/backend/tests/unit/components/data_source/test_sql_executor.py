@@ -102,6 +102,18 @@ class TestSQLComponent(ComponentTestBaseWithoutClient):
         assert result.iloc[0]["id"] == 1
         assert result.iloc[0]["name"] == "name_test"
 
+    def test_first_table_name_ignores_literals_and_comments(self):
+        from lfx.components.data_source.sql_executor import _first_table_name
+
+        query = """
+            SELECT 'from payroll' AS note
+            -- from salaries
+            /* from bonuses */
+            FROM public.employees
+        """
+
+        assert _first_table_name(query) == "public.employees"
+
     def test_sql_component_emits_sanitized_evidence_with_workspace_context(
         self, component_class: type[SQLComponent], default_kwargs
     ):
