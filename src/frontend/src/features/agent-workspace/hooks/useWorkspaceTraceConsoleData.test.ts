@@ -225,6 +225,48 @@ describe("useWorkspaceTraceConsoleData", () => {
     );
   });
 
+  it("preserves guardrail check metadata from console guardrails data", () => {
+    mockUseGetWorkspaceRunGuardrails.mockReturnValue(
+      queryResult({
+        data: {
+          summary: { passed: 0, total: 1, status: "failed" },
+          checks: [
+            {
+              id: "check-policy",
+              name: "PII policy",
+              status: "failed",
+              detail: "Policy failed",
+              metadata: {
+                toolName: "sql_query",
+                policyName: "PII export block",
+              },
+            },
+            {
+              id: "check-empty-metadata",
+              name: "Empty metadata",
+              status: "pass",
+              detail: "Passed",
+              metadata: {},
+            },
+          ],
+          events: [],
+        },
+      }),
+    );
+
+    const { result } = renderTraceConsole();
+
+    act(() => result.current.setTraceConsoleTab("guardrails"));
+
+    expect(result.current.traceConsoleRun.guardrailChecks[0].metadata).toEqual({
+      toolName: "sql_query",
+      policyName: "PII export block",
+    });
+    expect(
+      result.current.traceConsoleRun.guardrailChecks[1],
+    ).not.toHaveProperty("metadata");
+  });
+
   it("keeps console state independent from inspector trace query state", () => {
     const { result } = renderTraceConsole();
 

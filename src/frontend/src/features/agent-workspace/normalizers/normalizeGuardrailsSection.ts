@@ -1,5 +1,8 @@
 import type { WorkspaceRunGuardrailsResponse } from "@/controllers/API/queries/workspace";
-import type { AgentWorkspaceRun, NormalizedGuardrails } from "../contracts/agentWorkspaceRun";
+import type {
+  AgentWorkspaceRun,
+  NormalizedGuardrails,
+} from "../contracts/agentWorkspaceRun";
 
 type GuardrailsFallbackRun = Pick<
   AgentWorkspaceRun,
@@ -15,6 +18,13 @@ const asRecord = (value: unknown): Record<string, unknown> =>
   typeof value === "object" && value !== null
     ? (value as Record<string, unknown>)
     : {};
+
+const asOptionalRecord = (
+  value: unknown,
+): Record<string, unknown> | undefined => {
+  const record = asRecord(value);
+  return Object.keys(record).length > 0 ? record : undefined;
+};
 
 const asString = (value: unknown, fallback = "—") =>
   typeof value === "string" && value.trim() ? value : fallback;
@@ -91,19 +101,36 @@ export const normalizeGuardrailsSection = ({
   }
 
   const summary = asRecord(apiData.summary);
-  const checks = apiData.checks.map((check, index) => ({
-    id: asString(check.id, `guardrail-check-${index}`),
-    name: asString(check.name, "Guardrail check"),
-    status: asCheckStatus(check.status),
-    detail: asString(check.detail, "—"),
-  }));
-  const events = apiData.events.map((event, index) => ({
-    id: asString(event.id, `guardrail-event-${index}`),
-    timestamp: asString(event.createdAt ?? event.timestamp, "—"),
-    status: asEventStatus(event.status),
-    message: asString(event.message, "Guardrail event"),
-    checkId: asString(event.checkId, "—"),
-  }));
+  const checks = apiData.checks.map((check, index) => {
+    const metadata = asOptionalRecord(check.metadata);
+
+    return {
+      id: asString(check.id, `guardrail-check-${index}`),
+      name: asString(check.name, "Guardrail check"),
+      status: asCheckStatus(check.status),
+      detail: asString(check.detail, "—"),
+      ...(metadata ? { metadata } : {}),
+    };
+  });
+  const checkMetadataById = new Map(
+    checks
+      .filter((check) => check.metadata)
+      .map((check) => [check.id, check.metadata] as const),
+  );
+  const events = apiData.events.map((event, index) => {
+    const checkId = asString(event.checkId, "—");
+    const metadata =
+      asOptionalRecord(event.metadata) ?? checkMetadataById.get(checkId);
+
+    return {
+      id: asString(event.id, `guardrail-event-${index}`),
+      timestamp: asString(event.createdAt ?? event.timestamp, "—"),
+      status: asEventStatus(event.status),
+      message: asString(event.message, "Guardrail event"),
+      checkId,
+      ...(metadata ? { metadata } : {}),
+    };
+  });
 
   const derivedSummary = deriveGuardrailsSummary(checks, events);
 

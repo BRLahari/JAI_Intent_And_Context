@@ -117,6 +117,7 @@ export type GuardrailCheck = {
   name: string;
   status: "pass" | "warn" | "warning" | "failed";
   detail: string;
+  metadata?: Record<string, unknown>;
 };
 
 export type GuardrailEvent = {
@@ -125,6 +126,7 @@ export type GuardrailEvent = {
   checkId: string;
   status: "pass" | "warning" | "failed";
   message: string;
+  metadata?: Record<string, unknown>;
 };
 
 export type EvidenceSource = {
