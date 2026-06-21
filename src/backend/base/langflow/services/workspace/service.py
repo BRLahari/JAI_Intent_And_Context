@@ -22,7 +22,7 @@ from langflow.api.utils.flow_utils import compute_virtual_flow_id
 from langflow.memory import aadd_messagetables
 from langflow.services.database.models.flow.model import AccessTypeEnum, Flow
 from langflow.services.database.models.message.model import MessageTable
-from langflow.services.database.models.traces.model import SpanTable
+from langflow.services.database.models.traces.model import SpanTable, TraceTable
 from langflow.services.database.models.workspace import (
     WorkspaceApprovalRequest,
     WorkspaceEvidenceScope,
@@ -886,7 +886,9 @@ class WorkspaceRunService:
         return max(0, safe_int_tokens(attributes.get("total_tokens") or attributes.get("totalTokens")))
 
     @staticmethod
-    def _run_trace_token_total(spans: list[SpanTable], window_start: datetime, window_end: datetime) -> int:
+    def _run_trace_token_total(
+        spans: list[SpanTable], window_start: datetime, window_end: datetime, trace: TraceTable | None = None
+    ) -> int:
         parent_ids = {span.parent_span_id for span in spans if span.parent_span_id is not None}
         total = 0
         for span in spans:
@@ -896,7 +898,15 @@ class WorkspaceRunService:
             effective_timestamp = WorkspaceRunService._normalize_datetime(effective_timestamp)
             if window_start <= effective_timestamp <= window_end:
                 total += WorkspaceRunService._span_token_total(span)
-        return total
+        if total > 0 or trace is None:
+            return total
+        trace_total = max(0, safe_int_tokens(trace.total_tokens))
+        if trace_total <= 0:
+            return 0
+        effective_timestamp = WorkspaceRunService._normalize_datetime(trace.end_time or trace.start_time)
+        if window_start <= effective_timestamp <= window_end:
+            return trace_total
+        return 0
 
     @staticmethod
     def _run_latest_token_metric_total(
@@ -919,50 +929,101 @@ class WorkspaceRunService:
         usage = properties.get("usage")
         if not isinstance(usage, dict):
             return 0
-        explicit_total = safe_int_tokens(usage.get("total_tokens"))
-        if not explicit_total:
-            explicit_total = safe_int_tokens(usage.get("totalTokens"))
+        explicit_total = WorkspaceRunService._first_positive_token_value(usage, ("total_tokens", "totalTokens"))
         if explicit_total:
-            return max(0, explicit_total)
-        input_tokens = sum(
-            max(0, safe_int_tokens(usage.get(key)))
-            for key in ("input_tokens", "inputTokens", "prompt_tokens", "promptTokens")
+            return explicit_total
+        input_tokens = WorkspaceRunService._first_positive_token_value(
+            usage, ("input_tokens", "inputTokens", "prompt_tokens", "promptTokens")
         )
-        output_tokens = sum(
-            max(0, safe_int_tokens(usage.get(key)))
-            for key in ("output_tokens", "outputTokens", "completion_tokens", "completionTokens")
+        output_tokens = WorkspaceRunService._first_positive_token_value(
+            usage, ("output_tokens", "outputTokens", "completion_tokens", "completionTokens")
         )
         return max(0, input_tokens + output_tokens)
 
     @staticmethod
-    def _message_usage_includes_tool_usage(properties: Any) -> bool:
-        return isinstance(properties, dict) and properties.get("usage_includes_tool_usage") is True
+    def _first_positive_token_value(usage: dict[str, Any], keys: tuple[str, ...]) -> int:
+        for key in keys:
+            value = max(0, safe_int_tokens(usage.get(key)))
+            if value > 0:
+                return value
+        return 0
 
     @staticmethod
-    def _run_message_usage_total(messages: list[MessageTable], window_start: datetime, window_end: datetime) -> int:
-        total = 0
-        for message in messages:
+    def _message_usage_includes_tool_usage(properties: Any) -> bool:
+        return isinstance(properties, dict) and (
+            properties.get("usage_includes_tool_usage") is True
+            or properties.get("usageIncludesToolUsage") is True
+            or properties.get("usage_includes_child_usage") is True
+            or properties.get("usageIncludesChildUsage") is True
+        )
+
+    @staticmethod
+    def _message_has_agent_steps_content(message: MessageTable) -> bool:
+        content_blocks = message.content_blocks
+        if not isinstance(content_blocks, list):
+            return False
+        for block in content_blocks:
+            title = block.get("title") if isinstance(block, dict) else getattr(block, "title", None)
+            if isinstance(title, str) and title.strip().lower() == "agent steps":
+                return True
+        return False
+
+    @staticmethod
+    def _is_aggregate_usage_message(message: MessageTable) -> bool:
+        return WorkspaceRunService._message_usage_includes_tool_usage(
+            message.properties
+        ) or WorkspaceRunService._message_has_agent_steps_content(message)
+
+    @staticmethod
+    def _counted_usage_messages(
+        messages: list[MessageTable], window_start: datetime, window_end: datetime
+    ) -> list[MessageTable]:
+        counted_messages: list[MessageTable] = []
+        current_turn_messages: list[MessageTable] = []
+
+        def flush_turn() -> None:
+            if not current_turn_messages:
+                return
+            assistant_messages_with_usage = [
+                message
+                for message in current_turn_messages
+                if WorkspaceRunService._derive_message_actor(message.sender, message.sender_name) == "assistant"
+                and WorkspaceRunService._message_usage_total_from_properties(message.properties) > 0
+            ]
+            aggregate_messages = [
+                message
+                for message in assistant_messages_with_usage
+                if WorkspaceRunService._is_aggregate_usage_message(message)
+            ]
+            counted_messages.extend(aggregate_messages or assistant_messages_with_usage)
+            current_turn_messages.clear()
+
+        for message in sorted(messages, key=lambda item: (item.timestamp, item.id)):
             timestamp = WorkspaceRunService._normalize_datetime(message.timestamp)
             if not window_start <= timestamp <= window_end:
                 continue
-            if WorkspaceRunService._derive_message_actor(message.sender, message.sender_name) != "assistant":
-                continue
-            total += WorkspaceRunService._message_usage_total_from_properties(message.properties)
-        return total
+            if WorkspaceRunService._derive_message_actor(message.sender, message.sender_name) == "user":
+                flush_turn()
+            current_turn_messages.append(message)
+
+        flush_turn()
+        return counted_messages
+
+    @staticmethod
+    def _run_message_usage_total(messages: list[MessageTable], window_start: datetime, window_end: datetime) -> int:
+        return sum(
+            WorkspaceRunService._message_usage_total_from_properties(message.properties)
+            for message in WorkspaceRunService._counted_usage_messages(messages, window_start, window_end)
+        )
 
     @staticmethod
     def _run_message_usage_includes_tool_usage(
         messages: list[MessageTable], window_start: datetime, window_end: datetime
     ) -> bool:
-        for message in messages:
-            timestamp = WorkspaceRunService._normalize_datetime(message.timestamp)
-            if not window_start <= timestamp <= window_end:
-                continue
-            if WorkspaceRunService._derive_message_actor(message.sender, message.sender_name) != "assistant":
-                continue
-            if WorkspaceRunService._message_usage_includes_tool_usage(message.properties):
-                return True
-        return False
+        return any(
+            WorkspaceRunService._is_aggregate_usage_message(message)
+            for message in WorkspaceRunService._counted_usage_messages(messages, window_start, window_end)
+        )
 
     @staticmethod
     async def get_user_usage_window(
@@ -1021,8 +1082,11 @@ class WorkspaceRunService:
         run_ids = [run.id for run in candidate_runs]
         trace_ids = [run.trace_id for run in candidate_runs if run.trace_id is not None]
 
+        traces_by_id: dict[UUID, TraceTable] = {}
         spans_by_trace: dict[UUID, list[SpanTable]] = defaultdict(list)
         if trace_ids:
+            trace_rows = list((await session.exec(select(TraceTable).where(col(TraceTable.id).in_(trace_ids)))).all())
+            traces_by_id = {trace.id: trace for trace in trace_rows}
             span_rows = list(
                 (await session.exec(select(SpanTable).where(col(SpanTable.trace_id).in_(trace_ids)))).all()
             )
@@ -1037,6 +1101,8 @@ class WorkspaceRunService:
                         select(WorkspaceOpsMetric)
                         .where(col(WorkspaceOpsMetric.run_id).in_(run_ids))
                         .where(func.lower(WorkspaceOpsMetric.name).in_(_TOKEN_METRIC_NAMES))
+                        .where(WorkspaceOpsMetric.recorded_at >= window_start)
+                        .where(WorkspaceOpsMetric.recorded_at <= window_end)
                     )
                 ).all()
             )
@@ -1134,7 +1200,8 @@ class WorkspaceRunService:
             message_includes_tool_usage = WorkspaceRunService._run_message_usage_includes_tool_usage(
                 run_messages, window_start, window_end
             )
-            trace_tokens = WorkspaceRunService._run_trace_token_total(spans, window_start, window_end)
+            trace = traces_by_id.get(run.trace_id) if run.trace_id else None
+            trace_tokens = WorkspaceRunService._run_trace_token_total(spans, window_start, window_end, trace)
             if trace_tokens > 0:
                 total_tokens += max(trace_tokens, message_tokens) if message_includes_tool_usage else trace_tokens
                 continue
@@ -2601,8 +2668,6 @@ class WorkspaceRunService:
         if not run.trace_id:
             return WorkspaceRunService._empty_trace_response()
 
-        from langflow.services.database.models.traces.model import SpanTable, TraceTable
-
         trace_stmt = select(TraceTable).where(TraceTable.id == run.trace_id).where(TraceTable.flow_id == run.flow_id)
         trace = (await session.exec(trace_stmt)).first()
         if trace is None:
@@ -2636,8 +2701,6 @@ class WorkspaceRunService:
         )
         replay_available = False
         if run.trace_id:
-            from langflow.services.database.models.traces.model import TraceTable
-
             trace_stmt = (
                 select(TraceTable.id).where(TraceTable.id == run.trace_id).where(TraceTable.flow_id == run.flow_id)
             )
