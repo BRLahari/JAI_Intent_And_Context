@@ -158,4 +158,32 @@ describe("normalizeEvidenceSection", () => {
       );
     },
   );
+  it.each([
+    "knowledge_base",
+    "file",
+    "policy",
+    "public_document",
+    "web",
+    "database",
+  ])("preserves public backend evidence source type %s", (sourceType) => {
+    const normalized = normalizeEvidenceSection(
+      buildEvidenceResponse({
+        evidenceSources: [
+          {
+            id: "source-1",
+            name: "Public source",
+            nameRedacted: false,
+            sourceType,
+            confidence: 0.9,
+            freshness: "fresh",
+            metadata: {},
+            createdAt: "2026-06-08T12:00:00Z",
+          },
+        ],
+      }),
+    );
+
+    expect(normalized?.sourceRows[0].sourceType).toBe(sourceType);
+    expect(normalized?.sourceRows[0].typeLabel).toBe(sourceType);
+  });
 });
