@@ -122,6 +122,16 @@ function buildInspectorSections(): InspectorSectionMap {
 const mockUploadWorkspaceRunAttachment = jest.fn();
 const mockUseGetWorkspaceEvidenceScopes = jest.fn();
 
+jest.mock("@/components/core/chatComponents/ContentBlockDisplay", () => ({
+  ContentBlockDisplay: () => null,
+}));
+
+jest.mock("@/components/core/sanitizedMarkdown", () => ({
+  SanitizedMarkdown: ({ chatMessage }: { chatMessage: string }) => (
+    <span>{chatMessage}</span>
+  ),
+}));
+
 jest.mock(
   "@/controllers/API/queries/workspace/use-post-run-attachment",
   () => ({
@@ -433,7 +443,7 @@ describe("Agent workspace header and tabs", () => {
       screen.getByRole("textbox", { name: "Continue run prompt" }),
       "Summarize forecast risk",
     );
-    await user.click(screen.getByRole("button", { name: "↗ Send" }));
+    await user.click(screen.getByRole("button", { name: "Send ↑" }));
 
     await waitFor(() =>
       expect(onSubmitPrompt).toHaveBeenCalledWith({
