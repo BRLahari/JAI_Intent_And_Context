@@ -62,3 +62,14 @@
 - `cd src/frontend && npm run type-check`
 - docs/manual markdown path check: verify `docs/jai/agent-workspace-inspector-panel-implementation-notes.md` exists, is committed, and contains the required headings in order.
 - When repo-wide lint/type/test commands fail for reasons unrelated to this inspector-panel work, record the exact command, the fact that it is unrelated, and representative failures with file paths, line numbers, and error messages. Do not summarize unrelated failures generically; include enough detail for the next maintainer to reproduce and triage them.
+
+## Runtime evidence observation helper
+
+Runtime components can now call `lfx.observability.workspace.emit_evidence_source(...)` to record a sanitized evidence-source reference for the Agent Workspace Evidence tab. Synchronous component code that may run in a worker thread can use `emit_evidence_source_nowait(...)`, which schedules recording on the workspace recorder event loop. Both helpers are intentionally no-op unless a workspace observation context and recorder have been installed by the backend runtime.
+
+The helper accepts `source_type`, optional display `name`, optional `confidence` and `freshness`, plus safe scalar metadata. It drops common raw-payload and secret-bearing metadata keys such as raw SQL, raw document text, prompts, tokens, credentials, raw tool input/output, and API responses. Components should prefer identifiers and hashes, for example `queryHash`, `documentId`, `sourceId`, `chunkId`, `page`, `section`, `title`, `uri`, or `url`.
+
+The initial low-risk integrations are deliberately narrow:
+
+- SQL Database query execution emits a `table` evidence source when a simple `FROM <table>` reference can be identified, otherwise `query`, with `queryHash` instead of raw SQL. File-backed database paths are not emitted as evidence metadata.
+- Knowledge Base retrieval emits capped `knowledge_base` evidence for retrieved chunks using safe metadata identifiers and ranking/score metadata, never the retrieved document text. Restriction/classification flags are preserved from both top-level metadata and `source_metadata` with the most restrictive value winning, suppress source-identifying metadata when present, URL/URI query credentials are stripped, and vector distances are not recorded as confidence.
