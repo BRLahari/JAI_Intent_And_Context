@@ -21,36 +21,32 @@ export interface WorkspaceUserUsageWindowResponse {
 }
 
 export interface GetWorkspaceUserUsageWindowParams {
+  sourceFlowId?: string;
+  flowId?: string;
   windowHours?: number;
-  flowId?: string | null;
-  sourceFlowId?: string | null;
 }
-
-const getWorkspaceUsageWindowPath = ({
-  flowId,
-  sourceFlowId,
-}: GetWorkspaceUserUsageWindowParams) => {
-  if (sourceFlowId) {
-    return `${getURL("WORKSPACE")}/shared/flows/${sourceFlowId}/usage`;
-  }
-  if (flowId) {
-    return `${getURL("WORKSPACE")}/flows/${flowId}/usage`;
-  }
-  return `${getURL("WORKSPACE")}/usage`;
-};
 
 export const useGetWorkspaceUserUsageWindow: useQueryFunctionType<
   GetWorkspaceUserUsageWindowParams,
   WorkspaceUserUsageWindowResponse
 > = (params, options?) => {
   const { query } = UseRequestProcessor();
+  const windowHours = params.windowHours ?? 24;
 
   const getWorkspaceUserUsageWindowFn =
     async (): Promise<WorkspaceUserUsageWindowResponse> => {
-      const { windowHours } = params;
       const response = await api.get<WorkspaceUserUsageWindowResponse>(
-        getWorkspaceUsageWindowPath(params),
-        { params: { window_hours: windowHours } },
+        params.sourceFlowId
+          ? `${getURL("WORKSPACE")}/shared/flows/${params.sourceFlowId}/usage/window`
+          : `${getURL("WORKSPACE")}/usage/window`,
+        {
+          params: {
+            window_hours: windowHours,
+            ...(params.sourceFlowId || !params.flowId
+              ? {}
+              : { flow_id: params.flowId }),
+          },
+        },
       );
       return response.data;
     };
@@ -59,14 +55,15 @@ export const useGetWorkspaceUserUsageWindow: useQueryFunctionType<
     query(
       [
         "useGetWorkspaceUserUsageWindow",
-        params.flowId,
-        params.sourceFlowId,
-        params.windowHours,
+        params.sourceFlowId ?? null,
+        params.flowId ?? null,
+        windowHours,
       ],
       getWorkspaceUserUsageWindowFn,
       {
-        refetchOnWindowFocus: false,
         ...options,
+        enabled: options?.enabled,
+        refetchOnWindowFocus: options?.refetchOnWindowFocus ?? false,
       },
     );
 
