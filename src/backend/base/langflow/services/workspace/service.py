@@ -245,6 +245,9 @@ _SAFE_EVIDENCE_METADATA_KEYS = {
     "sequence",
     "messageid",
     "querymessageid",
+    "workspacemessageid",
+    "workspacesessionid",
+    "sourceflowid",
     "toolcallid",
     "toolname",
     "policyid",
@@ -4810,7 +4813,7 @@ class WorkspaceRunService:
 
         queue_service = get_queue_service()
         execution_flow_id, persistence_flow_id = WorkspaceRunService._workspace_run_flow_ids(run)
-        source_flow_id = str((run.metadata_json or {}).get("source_flow_id") or run.flow_id)
+        source_flow_id = str(execution_flow_id)
         recorder = _WorkspaceRuntimeObservationRecorder(current_user)
         completed = False
         failed = False

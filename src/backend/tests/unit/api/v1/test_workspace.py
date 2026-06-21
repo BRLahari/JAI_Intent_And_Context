@@ -1319,7 +1319,14 @@ async def test_record_guardrail_decision_writes_check_event_and_run_event(
         message="Policy blocked SELECT\nssn\nFROM\npayroll\nWHERE secret = true",
         policy_name="Data access",
         policy_id="policy-1",
-        metadata={"sequence": 2, "rawSql": "select * from secrets", "toolCallId": "call-1"},
+        metadata={
+            "sequence": 2,
+            "rawSql": "select * from secrets",
+            "toolCallId": "call-1",
+            "workspace_message_id": str(uuid4()),
+            "workspace_session_id": workspace_run.session_id,
+            "source_flow_id": str(workspace_run.flow_id),
+        },
     )
 
     checks = (await async_session.exec(select(WorkspaceGuardrailCheck))).all()
@@ -1329,6 +1336,9 @@ async def test_record_guardrail_decision_writes_check_event_and_run_event(
     assert len(checks) == 1
     assert checks[0].status == "failed"
     assert checks[0].metadata_json["sequence"] == 2
+    assert "workspace_message_id" in checks[0].metadata_json
+    assert checks[0].metadata_json["workspace_session_id"] == workspace_run.session_id
+    assert checks[0].metadata_json["source_flow_id"] == str(workspace_run.flow_id)
     assert "rawSql" not in checks[0].metadata_json
     assert len(guardrail_events) == 1
     assert guardrail_events[0].check_id == checks[0].id
@@ -1340,6 +1350,7 @@ async def test_record_guardrail_decision_writes_check_event_and_run_event(
     assert run_events[0].actor == "system"
     assert run_events[0].payload_json["level"] == "error"
     assert run_events[0].payload_json["metadata"]["toolCallId"] == "call-1"
+    assert run_events[0].payload_json["metadata"]["workspace_session_id"] == workspace_run.session_id
     assert "SELECT" not in run_events[0].payload_json["message"]
     assert "payroll" not in run_events[0].payload_json["message"]
     assert "rawSql" not in run_events[0].payload_json["metadata"]
@@ -1404,7 +1415,14 @@ async def test_record_evidence_source_writes_source_event_orders_and_redacts_nam
         source_type="document",
         name="Q4 board packet",
         confidence=0.7,
-        metadata={"sequence": 2, "documentId": "doc-2", "rawToolOutput": "secret"},
+        metadata={
+            "sequence": 2,
+            "documentId": "doc-2",
+            "workspace_message_id": str(uuid4()),
+            "workspace_session_id": workspace_run.session_id,
+            "source_flow_id": str(workspace_run.flow_id),
+            "rawToolOutput": "secret",
+        },
     )
     await WorkspaceRunService.record_evidence_source(
         async_session,
@@ -1461,6 +1479,9 @@ async def test_record_evidence_source_writes_source_event_orders_and_redacts_nam
         )
     ).one()
     assert source.metadata_json["documentId"] == "doc-2"
+    assert "workspace_message_id" in source.metadata_json
+    assert source.metadata_json["workspace_session_id"] == workspace_run.session_id
+    assert source.metadata_json["source_flow_id"] == str(workspace_run.flow_id)
     assert "rawToolOutput" not in source.metadata_json
     run_event = (
         await async_session.exec(
@@ -4234,6 +4255,9 @@ async def test_stream_workspace_run_message_installs_observation_context_before_
 ):
     from lfx.observability.workspace import get_workspace_observation_context
 
+    workspace_run.metadata_json = {"sourceFlowId": str(uuid4())}
+    await _persist(async_session, workspace_run)
+
     fake_queue_service = _WorkspaceStreamFakeQueueService()
     observed_context = None
 
@@ -4259,7 +4283,7 @@ async def test_stream_workspace_run_message_installs_observation_context_before_
     assert observed_context.run_id == str(workspace_run.id)
     assert observed_context.session_id == workspace_run.session_id
     assert observed_context.message_id is not None
-    assert observed_context.source_flow_id == str(workspace_run.flow_id)
+    assert observed_context.source_flow_id == workspace_run.metadata_json["sourceFlowId"]
     assert observed_context.user_id == str(current_user.id)
 
 
