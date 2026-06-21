@@ -23,7 +23,8 @@ _SECRET_KEY_PATTERN = (
     r"secret(?:[_\s-]*key)?|token|password|credentials?)"
 )
 _RUNTIME_CONTEXT_LABEL_PATTERN = (
-    r"(?:prompt|prompts|args|arguments|tool[_ -]?args|tool[_ -]?input|raw[_ -]?input|payload)"
+    r"(?:prompt|prompts|args|arguments|tool[_ -]?args|tool[_ -]?input|raw[_ -]?input|"
+    r"payload|tool[_ -]?output|raw[_ -]?output|output|result|response)"
 )
 _QUOTED_SECRET_VALUE_PATTERN = re.compile(
     rf"(?i)([\"']?{_SECRET_KEY_PATTERN}[\"']?\s*[:=]\s*)([\"'])(.*?)(\2)"

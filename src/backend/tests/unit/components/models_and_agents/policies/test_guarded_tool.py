@@ -345,6 +345,21 @@ def test_sanitize_observation_message_redacts_pretty_printed_tool_input_tail():
     assert "customer details" not in sanitized
 
 
+def test_sanitize_observation_message_redacts_tool_output_and_result_tails():
+    output_message = "Policy denied tool output: customer SSN 123-45-6789 and account 98765"
+    result_message = "Policy denied result=customer details and private answer"
+
+    sanitized_output = _sanitize_observation_message(output_message)
+    sanitized_result = _sanitize_observation_message(result_message)
+
+    assert sanitized_output == "Policy denied tool output: [REDACTED]"
+    assert sanitized_result == "Policy denied result=[REDACTED]"
+    assert "123-45-6789" not in sanitized_output
+    assert "account 98765" not in sanitized_output
+    assert "customer details" not in sanitized_result
+    assert "private answer" not in sanitized_result
+
+
 @pytest.mark.asyncio
 async def test_guarded_tool_repeated_decisions_have_distinct_policy_ids():
     lc_tool = StructuredTool.from_function(my_function)
