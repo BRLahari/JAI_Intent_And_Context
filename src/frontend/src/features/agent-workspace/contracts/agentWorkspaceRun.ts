@@ -313,7 +313,18 @@ export type NormalizedEvidenceSourceRow = {
   id: string;
   name: string;
   nameRedacted?: boolean;
-  sourceType?: "table" | "query" | "document" | "api" | "unknown";
+  sourceType?:
+    | "table"
+    | "query"
+    | "document"
+    | "api"
+    | "knowledge_base"
+    | "file"
+    | "policy"
+    | "public_document"
+    | "web"
+    | "database"
+    | "unknown";
   typeLabel: string;
   freshnessLabel: string;
   freshnessStatus?: string;

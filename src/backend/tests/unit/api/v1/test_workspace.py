@@ -1506,10 +1506,14 @@ async def test_record_evidence_source_writes_source_event_orders_and_redacts_nam
     assert "documentId" not in payload["sources"][4]["metadata"]
     assert "table" not in payload["sources"][5]["metadata"]
 
-    detail_payload = TestClient(app).get(
-        f"/api/v1/workspace/runs/{workspace_run.id}",
-        headers=_workspace_auth_headers(),
-    ).json()
+    detail_payload = (
+        TestClient(app)
+        .get(
+            f"/api/v1/workspace/runs/{workspace_run.id}",
+            headers=_workspace_auth_headers(),
+        )
+        .json()
+    )
     assert [item["name"] for item in detail_payload["evidenceSources"]] == [
         "customer_accounts",
         "Q4 board packet",
@@ -1519,6 +1523,77 @@ async def test_record_evidence_source_writes_source_event_orders_and_redacts_nam
         "[REDACTED]",
         "Analytics database",
     ]
+
+
+async def test_record_guardrail_decision_redacts_prompt_label_boundaries_and_keeps_policy_ids_separate(
+    async_session: AsyncSession,
+    current_user: User,
+    workspace_run: WorkspaceRun,
+) -> None:
+    await WorkspaceRunService.record_guardrail_decision(
+        async_session,
+        current_user,
+        workspace_run.id,
+        tool_name="tool_guard",
+        status="blocked",
+        message="Blocked prompt:<secret payroll request>",
+        policy_name="Shared policy name",
+        policy_id="policy-a",
+    )
+    await WorkspaceRunService.record_guardrail_decision(
+        async_session,
+        current_user,
+        workspace_run.id,
+        tool_name="tool_guard",
+        status="allowed",
+        message="Blocked user prompt=<secret customer request>",
+        policy_name="Shared policy name",
+        policy_id="policy-b",
+    )
+
+    checks = (
+        await async_session.exec(select(WorkspaceGuardrailCheck).order_by(WorkspaceGuardrailCheck.created_at))
+    ).all()
+    guardrail_events = (await async_session.exec(select(WorkspaceGuardrailEvent))).all()
+    run_events = (
+        await async_session.exec(
+            select(WorkspaceRunEvent)
+            .where(WorkspaceRunEvent.event_type == "guardrail.check.updated")
+            .order_by(WorkspaceRunEvent.sequence)
+        )
+    ).all()
+
+    assert len(checks) == 2
+    assert {check.metadata_json["policy_id"] for check in checks} == {"policy-a", "policy-b"}
+    assert {check.status for check in checks} == {"failed", "pass"}
+    assert len({event.check_id for event in guardrail_events}) == 2
+    assert all("secret" not in event.message for event in guardrail_events)
+    assert all("secret" not in event.payload_json["message"] for event in run_events)
+
+
+async def test_record_evidence_source_drops_non_finite_confidence_and_nested_freshness(
+    async_session: AsyncSession,
+    current_user: User,
+    workspace_run: WorkspaceRun,
+) -> None:
+    await WorkspaceRunService.record_evidence_source(
+        async_session,
+        current_user,
+        workspace_run.id,
+        source_type="document",
+        name="Malformed metadata",
+        confidence=float("inf"),
+        metadata={"confidence": "NaN", "freshness": {"token": "secret", "asOf": "2026-01-01"}},
+    )
+
+    source = (await async_session.exec(select(WorkspaceEvidenceSource))).one()
+    run_event = (await async_session.exec(select(WorkspaceRunEvent))).one()
+
+    assert source.confidence is None
+    assert source.freshness is None
+    assert "confidence" not in (source.metadata_json or {})
+    assert "freshness" not in (source.metadata_json or {})
+    assert "secret" not in str(run_event.payload_json)
 
 
 async def test_runtime_workspace_writers_return_404_for_foreign_run(

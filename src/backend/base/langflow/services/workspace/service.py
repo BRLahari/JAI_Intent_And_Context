@@ -5,6 +5,8 @@ from __future__ import annotations
 import asyncio
 import base64
 import json
+import math
+import re
 from collections import Counter, defaultdict
 from datetime import datetime, timedelta, timezone
 from functools import partial
@@ -2916,16 +2918,13 @@ class WorkspaceRunService:
             return "Guardrail decision recorded."
         normalized = _normalize_sensitive_key(text)
         normalized_words = f" {' '.join(text.lower().split())} "
-        has_prompt_labeled_runtime_content = any(
-            prompt_marker in normalized_words
-            for prompt_marker in (
-                " prompt ",
-                " prompt: ",
-                " user prompt ",
-                " user prompt: ",
-                " system prompt ",
-                " system prompt: ",
+        has_prompt_labeled_runtime_content = (
+            re.search(
+                r"(?:^|\b)(?:user\s+|system\s+)?prompt\s*(?=[:=]|\b)",
+                text,
+                flags=re.IGNORECASE,
             )
+            is not None
         )
         if (
             has_prompt_labeled_runtime_content
@@ -2987,11 +2986,11 @@ class WorkspaceRunService:
             WorkspaceGuardrailCheck.run_id == run.id,
             WorkspaceGuardrailCheck.name == check_name,
         ]
+        if policy_id is not None:
+            identity_filters.append(WorkspaceGuardrailCheck.metadata_json["policy_id"].as_string() == policy_id)
         existing_check = (
             await session.exec(
-                select(WorkspaceGuardrailCheck)
-                .where(*identity_filters)
-                .order_by(WorkspaceGuardrailCheck.created_at)
+                select(WorkspaceGuardrailCheck).where(*identity_filters).order_by(WorkspaceGuardrailCheck.created_at)
             )
         ).first()
         if existing_check is None:
@@ -3058,7 +3057,11 @@ class WorkspaceRunService:
         )
         normalized_source_type = WorkspaceRunService._normalize_evidence_source_type(source_type)
         runtime_metadata = dict(metadata or {})
-        effective_freshness = freshness if freshness is not None else runtime_metadata.get("freshness")
+        freshness_candidate = freshness if freshness is not None else runtime_metadata.get("freshness")
+        if isinstance(freshness_candidate, float) and not math.isfinite(freshness_candidate):
+            freshness_candidate = None
+        if not isinstance(freshness_candidate, (str, int, float, bool)):
+            freshness_candidate = None
         metadata_confidence = runtime_metadata.get("confidence")
         effective_confidence = confidence
         if effective_confidence is None and metadata_confidence is not None:
@@ -3066,11 +3069,18 @@ class WorkspaceRunService:
                 effective_confidence = float(metadata_confidence)
             except (TypeError, ValueError):
                 effective_confidence = None
-        if freshness is not None:
-            runtime_metadata["freshness"] = freshness
+        if effective_confidence is not None and not math.isfinite(effective_confidence):
+            effective_confidence = None
+        if freshness_candidate is not None:
+            runtime_metadata["freshness"] = freshness_candidate
+        else:
+            runtime_metadata.pop("freshness", None)
         if effective_confidence is not None:
             runtime_metadata["confidence"] = effective_confidence
+        else:
+            runtime_metadata.pop("confidence", None)
         safe_metadata = WorkspaceRunService._safe_runtime_metadata(runtime_metadata)
+        effective_freshness = safe_metadata.get("freshness")
         source = WorkspaceEvidenceSource(
             run_id=run.id,
             name=name or "Unnamed source",
@@ -3219,12 +3229,16 @@ class WorkspaceRunService:
             "nameRestricted",
         )
         visibility = str(metadata.get("visibility") or metadata.get("access") or "").strip().lower()
-        classification = str(
-            metadata.get("classification")
-            or metadata.get("dataClassification")
-            or metadata.get("data_classification")
-            or ""
-        ).strip().lower()
+        classification = (
+            str(
+                metadata.get("classification")
+                or metadata.get("dataClassification")
+                or metadata.get("data_classification")
+                or ""
+            )
+            .strip()
+            .lower()
+        )
         if restricted or visibility in {"restricted", "private", "confidential"}:
             return False
         if classification in {"restricted", "private", "confidential"}:
