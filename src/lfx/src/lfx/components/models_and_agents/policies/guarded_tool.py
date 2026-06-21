@@ -152,7 +152,7 @@ class GuardedTool(Tool):
                         status="pass",
                         message=f"Policy check passed for tool `{self.name}`.",
                         policy_name=None,
-                        policy_id=decision_id,
+                        policy_id=None,
                         component_name="Policies",
                         metadata={"toolName": self.name, "decisionId": decision_id},
                     )
@@ -172,7 +172,7 @@ class GuardedTool(Tool):
                         status="failed",
                         message=sanitized_message,
                         policy_name=None,
-                        policy_id=decision_id,
+                        policy_id=None,
                         component_name="Policies",
                         metadata={
                             "toolName": self.name,

@@ -270,6 +270,7 @@ _SAFE_RUNTIME_METADATA_KEYS = _SAFE_EVIDENCE_METADATA_KEYS | {
     "policyid",
     "policyname",
     "componentname",
+    "decisionid",
     "database",
     "schema",
     "table",
@@ -3081,6 +3082,8 @@ class WorkspaceRunService:
         ]
         if policy_id is not None:
             identity_filters.append(WorkspaceGuardrailCheck.metadata_json["policy_id"].as_string() == policy_id)
+        else:
+            identity_filters.append(WorkspaceGuardrailCheck.metadata_json["policy_id"].as_string().is_(None))
         existing_check = (
             await session.exec(
                 select(WorkspaceGuardrailCheck).where(*identity_filters).order_by(WorkspaceGuardrailCheck.created_at)
