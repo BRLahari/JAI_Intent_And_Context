@@ -22,9 +22,8 @@ _SECRET_KEY_PATTERN = (
     r"[a-z0-9_\s-]*secret[a-z0-9_\s-]*key|[a-z0-9_\s-]*secret[a-z0-9_\s-]*token|"
     r"secret(?:[_\s-]*key)?|token|password|credentials?)"
 )
-_PROMPT_CONTEXT_LABEL_PATTERN = r"(?:prompt|prompts)"
-_PAYLOAD_CONTEXT_LABEL_PATTERN = (
-    r"(?:args|arguments|tool[_ -]?args|tool[_ -]?input|raw[_ -]?input|payload)"
+_RUNTIME_CONTEXT_LABEL_PATTERN = (
+    r"(?:prompt|prompts|args|arguments|tool[_ -]?args|tool[_ -]?input|raw[_ -]?input|payload)"
 )
 _QUOTED_SECRET_VALUE_PATTERN = re.compile(
     rf"(?i)([\"']?{_SECRET_KEY_PATTERN}[\"']?\s*[:=]\s*)([\"'])(.*?)(\2)"
@@ -32,11 +31,8 @@ _QUOTED_SECRET_VALUE_PATTERN = re.compile(
 _UNQUOTED_SECRET_VALUE_PATTERN = re.compile(
     rf"(?i)([\"']?{_SECRET_KEY_PATTERN}[\"']?\s*[:=]\s*)([^\"'\s,;}}]+)"
 )
-_PROMPT_RUNTIME_CONTEXT_PATTERN = re.compile(
-    rf"(?is)\b({_PROMPT_CONTEXT_LABEL_PATTERN})(\s*[:=]\s*)([^\n.;]+)"
-)
-_PAYLOAD_RUNTIME_CONTEXT_PATTERN = re.compile(
-    rf"(?is)\b({_PAYLOAD_CONTEXT_LABEL_PATTERN})(\s*[:=]\s*|\s+)([^\n]*)"
+_RUNTIME_CONTEXT_TAIL_PATTERN = re.compile(
+    rf"(?is)\b({_RUNTIME_CONTEXT_LABEL_PATTERN})(\s*[:=]\s*|\s+).*"
 )
 _MAX_OBSERVATION_MESSAGE_LENGTH = 500
 
@@ -46,8 +42,7 @@ def _sanitize_observation_message(message: object) -> str:
     sanitized = str(message)
     sanitized = _QUOTED_SECRET_VALUE_PATTERN.sub(r"\1\2[REDACTED]\4", sanitized)
     sanitized = _UNQUOTED_SECRET_VALUE_PATTERN.sub(r"\1[REDACTED]", sanitized)
-    sanitized = _PROMPT_RUNTIME_CONTEXT_PATTERN.sub(r"\1\2[REDACTED]", sanitized)
-    sanitized = _PAYLOAD_RUNTIME_CONTEXT_PATTERN.sub(r"\1\2[REDACTED]", sanitized)
+    sanitized = _RUNTIME_CONTEXT_TAIL_PATTERN.sub(r"\1\2[REDACTED]", sanitized)
     if len(sanitized) > _MAX_OBSERVATION_MESSAGE_LENGTH:
         return f"{sanitized[:_MAX_OBSERVATION_MESSAGE_LENGTH]}…"
     return sanitized

@@ -2,7 +2,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from langchain_core.tools import StructuredTool
-from lfx.components.models_and_agents.policies.guarded_tool import GuardedTool
+from lfx.components.models_and_agents.policies.guarded_tool import GuardedTool, _sanitize_observation_message
 from lfx.observability.workspace import set_workspace_observation_recorder, workspace_observation_context
 from pydantic import BaseModel
 from toolguard.runtime import PolicyViolationException
@@ -250,15 +250,9 @@ async def test_guarded_tool_policy_violation_preserves_raw_error_but_sanitizes_o
     aws_secret_value = "aws-secret " + "with punctuation!"
     quoted_value_with_spaces = "correct horse " + "battery staple!"
     authorization_value = "Bearer " + "abc.def ghi/jkl=="
-    prompt_text = "reveal internal customer prompt"
-    query_text = "customer details"
-    nested_payload_tail = "other raw value"
     raw_message = (
-        f"Policy denied prompt: {prompt_text}. "
-        f"Blocked args {{'person': {{'name': 'Bob', 'ssn': '123'}}, 'other': '{nested_payload_tail}', "
-        f"'query': '{query_text}'}}\n"
-        f"API key: {api_key_value}; auth token: '{auth_token_value}'; 'password': '{password_value}'; "
-        f"'aws secret access key': '{aws_secret_value}'; "
+        f"Policy denied. API key: {api_key_value}; auth token: '{auth_token_value}'; "
+        f"'password': '{password_value}'; 'aws secret access key': '{aws_secret_value}'; "
         f'"client_secret": "{quoted_value_with_spaces}"; '
         f"'authorization': '{authorization_value}' "
         + ("x" * 520)
@@ -283,15 +277,9 @@ async def test_guarded_tool_policy_violation_preserves_raw_error_but_sanitizes_o
     assert aws_secret_value not in observation.message
     assert quoted_value_with_spaces not in observation.message
     assert authorization_value not in observation.message
-    assert prompt_text not in observation.message
-    assert query_text not in observation.message
-    assert nested_payload_tail not in observation.message
-    assert "ssn" not in observation.message
     assert "battery staple" not in observation.message
     assert "abc.def ghi" not in observation.message
     assert "aws-secret" not in observation.message
-    assert "prompt: [REDACTED]" in observation.message
-    assert "args [REDACTED]" in observation.message
     assert "API key: [REDACTED]" in observation.message
     assert "auth token: '[REDACTED]'" in observation.message
     assert "'password': '[REDACTED]'" in observation.message
@@ -300,6 +288,61 @@ async def test_guarded_tool_policy_violation_preserves_raw_error_but_sanitizes_o
     assert "'authorization': '[REDACTED]'" in observation.message
     assert len(observation.message) == 501
     assert observation.message.endswith("…")
+
+
+@pytest.mark.asyncio
+async def test_guarded_tool_policy_violation_redacts_labeled_runtime_context_tail():
+    lc_tool = StructuredTool.from_function(my_function)
+    prompt_text = "first sentence. SSN is 123-45-6789"
+    nested_payload_tail = "other raw value"
+    query_text = "customer details"
+    raw_message = (
+        f"Policy denied prompt: {prompt_text}\n"
+        "tool input =\n"
+        "{\n"
+        "  'person': {'name': 'Bob', 'ssn': '123'},\n"
+        f"  'other': '{nested_payload_tail}',\n"
+        f"  'query': '{query_text}'\n"
+        "}"
+    )
+    mock_toolguard = MagicMock()
+    mock_toolguard.guard_toolcall = AsyncMock(side_effect=PolicyViolationException(raw_message))
+    mock_toolguard.__enter__ = MagicMock(return_value=mock_toolguard)
+    mock_toolguard.__exit__ = MagicMock(return_value=None)
+    recorder = _FakeWorkspaceRecorder()
+    guarded_tool = GuardedTool(lc_tool, [lc_tool], mock_toolguard)
+
+    with workspace_observation_context(run_id="run-4"):
+        async with set_workspace_observation_recorder(recorder):
+            result = await guarded_tool.arun({"person": {"name": "Bob", "age": 30}})
+
+    assert result["error"]["message"] == raw_message
+    assert len(recorder.guardrail_decisions) == 1
+    _context, observation = recorder.guardrail_decisions[0]
+    assert observation.message == "Policy denied prompt: [REDACTED]"
+    assert prompt_text not in observation.message
+    assert nested_payload_tail not in observation.message
+    assert query_text not in observation.message
+    assert "SSN" not in observation.message
+    assert "ssn" not in observation.message
+    assert "Bob" not in observation.message
+
+
+def test_sanitize_observation_message_redacts_pretty_printed_tool_input_tail():
+    message = (
+        "Policy denied tool input =\n"
+        "{\n"
+        "  'person': {'name': 'Bob', 'ssn': '123'},\n"
+        "  'query': 'customer details'\n"
+        "}"
+    )
+
+    sanitized = _sanitize_observation_message(message)
+
+    assert sanitized == "Policy denied tool input =\n[REDACTED]"
+    assert "Bob" not in sanitized
+    assert "ssn" not in sanitized
+    assert "customer details" not in sanitized
 
 
 @pytest.mark.asyncio
