@@ -17,12 +17,14 @@ if TYPE_CHECKING:
 
 
 _SECRET_KEY_PATTERN = (
-    r"(?:api[_-]?key|api[_-]?secret|auth[_-]?token|access[_-]?token|authorization|auth[_-]?header|"  # noqa: S105
-    r"client[_-]?secret|private[_-]?key|[a-z0-9_-]*secret[a-z0-9_-]*key|"
-    r"[a-z0-9_-]*secret[a-z0-9_-]*token|secret(?:[_-]?key)?|token|password|credentials?)"
+    r"(?:api[_\s-]*key|api[_\s-]*secret|auth[_\s-]*token|access[_\s-]*token|"  # noqa: S105
+    r"authorization|auth[_\s-]*header|client[_\s-]*secret|private[_\s-]*key|"
+    r"[a-z0-9_\s-]*secret[a-z0-9_\s-]*key|[a-z0-9_\s-]*secret[a-z0-9_\s-]*token|"
+    r"secret(?:[_\s-]*key)?|token|password|credentials?)"
 )
-_RUNTIME_CONTEXT_LABEL_PATTERN = (
-    r"(?:prompt|prompts|args|arguments|tool[_ -]?args|tool[_ -]?input|raw[_ -]?input|payload)"
+_PROMPT_CONTEXT_LABEL_PATTERN = r"(?:prompt|prompts)"
+_PAYLOAD_CONTEXT_LABEL_PATTERN = (
+    r"(?:args|arguments|tool[_ -]?args|tool[_ -]?input|raw[_ -]?input|payload)"
 )
 _QUOTED_SECRET_VALUE_PATTERN = re.compile(
     rf"(?i)([\"']?{_SECRET_KEY_PATTERN}[\"']?\s*[:=]\s*)([\"'])(.*?)(\2)"
@@ -30,11 +32,11 @@ _QUOTED_SECRET_VALUE_PATTERN = re.compile(
 _UNQUOTED_SECRET_VALUE_PATTERN = re.compile(
     rf"(?i)([\"']?{_SECRET_KEY_PATTERN}[\"']?\s*[:=]\s*)([^\"'\s,;}}]+)"
 )
-_LABELED_RUNTIME_CONTEXT_PATTERN = re.compile(
-    rf"(?is)\b({_RUNTIME_CONTEXT_LABEL_PATTERN})(\s*[:=]\s*)(\{{.*?\}}|\[.*?\]|\".*?\"|'.*?'|[^\n.;]+)"
+_PROMPT_RUNTIME_CONTEXT_PATTERN = re.compile(
+    rf"(?is)\b({_PROMPT_CONTEXT_LABEL_PATTERN})(\s*[:=]\s*)([^\n.;]+)"
 )
-_ARGS_OBJECT_RUNTIME_CONTEXT_PATTERN = re.compile(
-    r"(?is)\b(args|arguments)(\s+)(\{.*?\}|\[.*?\])"
+_PAYLOAD_RUNTIME_CONTEXT_PATTERN = re.compile(
+    rf"(?is)\b({_PAYLOAD_CONTEXT_LABEL_PATTERN})(\s*[:=]\s*|\s+)([^\n]*)"
 )
 _MAX_OBSERVATION_MESSAGE_LENGTH = 500
 
@@ -44,8 +46,8 @@ def _sanitize_observation_message(message: object) -> str:
     sanitized = str(message)
     sanitized = _QUOTED_SECRET_VALUE_PATTERN.sub(r"\1\2[REDACTED]\4", sanitized)
     sanitized = _UNQUOTED_SECRET_VALUE_PATTERN.sub(r"\1[REDACTED]", sanitized)
-    sanitized = _LABELED_RUNTIME_CONTEXT_PATTERN.sub(r"\1\2[REDACTED]", sanitized)
-    sanitized = _ARGS_OBJECT_RUNTIME_CONTEXT_PATTERN.sub(r"\1\2[REDACTED]", sanitized)
+    sanitized = _PROMPT_RUNTIME_CONTEXT_PATTERN.sub(r"\1\2[REDACTED]", sanitized)
+    sanitized = _PAYLOAD_RUNTIME_CONTEXT_PATTERN.sub(r"\1\2[REDACTED]", sanitized)
     if len(sanitized) > _MAX_OBSERVATION_MESSAGE_LENGTH:
         return f"{sanitized[:_MAX_OBSERVATION_MESSAGE_LENGTH]}…"
     return sanitized
