@@ -4,12 +4,26 @@ import { api } from "../../api";
 import { getURL } from "../../helpers/constants";
 import { UseRequestProcessor } from "../../services/request-processor";
 
+export type WorkspaceEvidenceSourceType =
+  | "table"
+  | "query"
+  | "document"
+  | "knowledge_base"
+  | "file"
+  | "api"
+  | "policy"
+  | "public_document"
+  | "web"
+  | "database"
+  | "unknown"
+  | (string & {});
+
 export interface WorkspaceEvidenceSourceItem {
   id: string;
   runId?: string;
   name: string | null;
   nameRedacted: boolean;
-  sourceType: string;
+  sourceType: WorkspaceEvidenceSourceType;
   confidence: number | null;
   freshness: string | null;
   metadata: Record<string, unknown>;
