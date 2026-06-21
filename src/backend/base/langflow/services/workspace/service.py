@@ -132,6 +132,8 @@ _DEFAULT_WORKSPACE_SESSION_ID = "default-session"
 _DEFAULT_WORKSPACE_SESSION_TITLE = "Default Session"
 _SESSION_CURSOR_AFTER_DEFAULT_ID = "\U0010ffff"
 _MIN_HANDOFF_ACTORS = 2
+_MAX_WORKSPACE_EVENT_SUMMARY_LENGTH = 160
+_WORKSPACE_EVENT_SUMMARY_ELLIPSIS_LENGTH = 157
 _TERMINAL_RUN_STATUSES = {WorkspaceRunStatus.COMPLETED, WorkspaceRunStatus.FAILED}
 _P95_METRIC_NAMES = {"p95", "p95_ms", "latency_p95", "latency_p95_ms"}
 _TOKEN_METRIC_NAMES = {"tokens", "token_count", "total_tokens"}
@@ -173,6 +175,7 @@ _SUPPORTED_WORKSPACE_STREAM_EVENTS = {
     "ops.metric.updated",
     "run.completed",
     "run.failed",
+    "evidence.source.created",
 }
 _WORKSPACE_STREAM_EVENT_ALIASES = {
     "created": "run.created",
@@ -196,13 +199,27 @@ _WORKSPACE_STREAM_EVENT_ALIASES = {
     "guardrail.updated": "guardrail.check.updated",
     "guardrail.check.update": "guardrail.check.updated",
     "guardrail_check_updated": "guardrail.check.updated",
+    "evidence.created": "evidence.source.created",
+    "evidence.source.create": "evidence.source.created",
+    "evidence_source_created": "evidence.source.created",
     "metric.updated": "ops.metric.updated",
     "metric.update": "ops.metric.updated",
     "ops.updated": "ops.metric.updated",
     "completed": "run.completed",
     "failed": "run.failed",
 }
-_PUBLIC_EVIDENCE_SOURCE_TYPES = {"document", "policy", "public_document", "knowledge_base", "web"}
+_PUBLIC_EVIDENCE_SOURCE_TYPES = {
+    "table",
+    "query",
+    "document",
+    "knowledge_base",
+    "file",
+    "api",
+    "policy",
+    "public_document",
+    "web",
+    "database",
+}
 _EVIDENCE_REDACTED_NAME = "[REDACTED]"
 _SAFE_EVIDENCE_METADATA_KEYS = {
     "documentid",
@@ -218,6 +235,68 @@ _SAFE_EVIDENCE_METADATA_KEYS = {
     "rank",
     "freshness",
     "confidence",
+    "sequence",
+    "messageid",
+    "querymessageid",
+    "toolcallid",
+    "toolname",
+    "policyid",
+    "policyname",
+    "componentname",
+    "database",
+    "schema",
+    "table",
+    "queryhash",
+    "rowsscanned",
+}
+_SAFE_RUNTIME_METADATA_KEYS = _SAFE_EVIDENCE_METADATA_KEYS | {
+    "sequence",
+    "messageid",
+    "querymessageid",
+    "toolcallid",
+    "toolname",
+    "policyid",
+    "policyname",
+    "componentname",
+    "database",
+    "schema",
+    "table",
+    "queryhash",
+    "rowsscanned",
+    "restricted",
+    "restrictedname",
+    "namerestricted",
+    "visibility",
+    "access",
+    "classification",
+    "dataclassification",
+}
+_SUPPORTED_EVIDENCE_SOURCE_TYPES = {
+    "table",
+    "query",
+    "document",
+    "knowledge_base",
+    "file",
+    "api",
+    "policy",
+    "public_document",
+    "web",
+    "unknown",
+    "database",
+}
+_SOURCE_IDENTIFYING_EVIDENCE_METADATA_KEYS = {
+    "chunkid",
+    "database",
+    "documentid",
+    "domain",
+    "page",
+    "schema",
+    "section",
+    "sourceid",
+    "table",
+    "title",
+    "uri",
+    "url",
 }
 _SENSITIVE_WORKSPACE_EVENT_KEY_PARTS = (
     "secret",
@@ -2114,7 +2193,7 @@ class WorkspaceRunService:
                         source_type=source.source_type,
                         freshness=source.freshness,
                         confidence=source.confidence,
-                        metadata_json=WorkspaceRunService._safe_evidence_metadata(source.metadata_json) or None,
+                        metadata_json=WorkspaceRunService._safe_runtime_metadata(source.metadata_json) or None,
                     )
                 )
             copied_counts["evidence_sources"] = len(evidence_sources)
@@ -2408,13 +2487,16 @@ class WorkspaceRunService:
                 .order_by(WorkspaceGuardrailEvent.created_at)
             )
         ).all()
-        evidence_sources = (
-            await session.exec(
-                select(WorkspaceEvidenceSource)
-                .where(WorkspaceEvidenceSource.run_id == run_id)
-                .order_by(WorkspaceEvidenceSource.created_at)
-            )
-        ).all()
+        evidence_sources = list(
+            (
+                await session.exec(
+                    select(WorkspaceEvidenceSource)
+                    .where(WorkspaceEvidenceSource.run_id == run_id)
+                    .order_by(WorkspaceEvidenceSource.created_at)
+                )
+            ).all()
+        )
+        evidence_sources.sort(key=WorkspaceRunService._evidence_source_sort_key)
         approval_requests = (
             await session.exec(
                 select(WorkspaceApprovalRequest)
@@ -2499,14 +2581,12 @@ class WorkspaceRunService:
             ],
             metrics=[WorkspaceRunMetricRead.model_validate(metric, from_attributes=True) for metric in metrics],
             events=[WorkspaceRunEventRead.model_validate(event, from_attributes=True) for event in events],
-            guardrail_checks=[
-                WorkspaceGuardrailCheckRead.model_validate(check, from_attributes=True) for check in guardrail_checks
-            ],
+            guardrail_checks=[WorkspaceRunService._build_guardrail_check_read(check) for check in guardrail_checks],
             guardrail_events=[
                 WorkspaceGuardrailEventRead.model_validate(event, from_attributes=True) for event in guardrail_events
             ],
             evidence_sources=[
-                WorkspaceEvidenceSourceRead.model_validate(source, from_attributes=True) for source in evidence_sources
+                WorkspaceRunService._build_evidence_source_read(current_user, source) for source in evidence_sources
             ],
             approval_requests=[
                 WorkspaceApprovalRequestRead.model_validate(request, from_attributes=True)
@@ -2767,9 +2847,265 @@ class WorkspaceRunService:
         ).all()
         return WorkspaceRunGuardrailsResponse(
             summary=WorkspaceRunService._build_guardrails(checks),
-            checks=[WorkspaceGuardrailCheckRead.model_validate(check, from_attributes=True) for check in checks],
+            checks=[WorkspaceRunService._build_guardrail_check_read(check) for check in checks],
             events=[WorkspaceGuardrailEventRead.model_validate(event, from_attributes=True) for event in events],
         )
+
+    @staticmethod
+    def _runtime_metadata_has_truthy_flag(metadata: dict[str, Any], *keys: str) -> bool:
+        for key in keys:
+            value = metadata.get(key)
+            if isinstance(value, str):
+                if value.strip().lower() in {"1", "true", "yes", "restricted", "private", "confidential"}:
+                    return True
+                continue
+            if value:
+                return True
+        return False
+
+    @staticmethod
+    def _safe_runtime_metadata(metadata: dict[str, Any] | None) -> dict[str, Any]:
+        """Return allowlisted runtime metadata safe for workspace clients and stream events."""
+        return _safe_trace_metadata(metadata, _SAFE_RUNTIME_METADATA_KEYS)
+
+    @staticmethod
+    def _build_guardrail_check_read(check: WorkspaceGuardrailCheck) -> WorkspaceGuardrailCheckRead:
+        return WorkspaceGuardrailCheckRead(
+            id=check.id,
+            run_id=check.run_id,
+            name=check.name,
+            status=check.status,
+            detail=check.detail,
+            metadata=WorkspaceRunService._safe_runtime_metadata(check.metadata_json),
+            created_at=check.created_at,
+        )
+
+    @staticmethod
+    def _short_workspace_summary(summary: str | None, *, fallback: str) -> str:
+        text = (summary or fallback).strip() or fallback
+        return (
+            text
+            if len(text) <= _MAX_WORKSPACE_EVENT_SUMMARY_LENGTH
+            else f"{text[:_WORKSPACE_EVENT_SUMMARY_ELLIPSIS_LENGTH].rstrip()}..."
+        )
+
+    @staticmethod
+    def _normalize_guardrail_status(status_value: str) -> str:
+        normalized = (status_value or "").strip().lower()
+        if normalized in {"pass", "passed", "allow", "allowed", "success", "ok"}:
+            return "pass"
+        if normalized in {"warning", "warn", "soft_fail", "review", "needs_review"}:
+            return "warning"
+        if normalized in {"failed", "fail", "blocked", "deny", "denied", "error"}:
+            return "failed"
+        return "warning"
+
+    @staticmethod
+    def _guardrail_event_level(status_value: str) -> str:
+        if status_value == "failed":
+            return "error"
+        if status_value == "warning":
+            return "warning"
+        return "info"
+
+    @staticmethod
+    def _safe_guardrail_message(message: str) -> str:
+        """Return a client-safe guardrail display message without sensitive runtime context."""
+        text = (message or "").strip()
+        if not text:
+            return "Guardrail decision recorded."
+        normalized = _normalize_sensitive_key(text)
+        normalized_words = f" {' '.join(text.lower().split())} "
+        has_prompt_labeled_runtime_content = any(
+            prompt_marker in normalized_words
+            for prompt_marker in (
+                " prompt ",
+                " prompt: ",
+                " user prompt ",
+                " user prompt: ",
+                " system prompt ",
+                " system prompt: ",
+            )
+        )
+        if (
+            has_prompt_labeled_runtime_content
+            or any(part in normalized for part in _SENSITIVE_WORKSPACE_EVENT_KEY_PARTS)
+        ) or any(
+            sql_marker in normalized_words
+            for sql_marker in (
+                " select ",
+                " insert ",
+                " update ",
+                " delete ",
+                " merge ",
+                " from ",
+                " where ",
+                " drop ",
+                " alter ",
+                " create ",
+            )
+        ):
+            return "Guardrail decision recorded. Sensitive runtime details were redacted."
+        return WorkspaceRunService._short_workspace_summary(text, fallback="Guardrail decision recorded.")
+
+    @staticmethod
+    def _normalize_evidence_source_type(source_type: str) -> str:
+        normalized = (source_type or "").strip().lower().replace("-", "_").replace(" ", "_")
+        return normalized if normalized in _SUPPORTED_EVIDENCE_SOURCE_TYPES else "unknown"
+
+    @staticmethod
+    async def record_guardrail_decision(
+        session: AsyncSession,
+        current_user: User,
+        run_id: UUID,
+        *,
+        tool_name: str,
+        status: str,
+        message: str,
+        policy_name: str | None = None,
+        policy_id: str | None = None,
+        component_name: str | None = "Policies",
+        metadata: dict[str, Any] | None = None,
+    ) -> None:
+        """Record a server-side policy/ToolGuard decision for a workspace run."""
+        run = await WorkspaceRunService.verify_accessible_run_access(
+            session, current_user, run_id, require_run_ownership=True
+        )
+        normalized_status = WorkspaceRunService._normalize_guardrail_status(status)
+        safe_message = WorkspaceRunService._safe_guardrail_message(message)
+        safe_metadata = WorkspaceRunService._safe_runtime_metadata(
+            {
+                **(metadata or {}),
+                "tool_name": tool_name,
+                "policy_name": policy_name,
+                "policy_id": policy_id,
+                "component_name": component_name,
+            }
+        )
+        check_name = policy_name or tool_name or component_name or "Guardrail"
+        identity_filters = [
+            WorkspaceGuardrailCheck.run_id == run.id,
+            WorkspaceGuardrailCheck.name == check_name,
+        ]
+        existing_check = (
+            await session.exec(
+                select(WorkspaceGuardrailCheck)
+                .where(*identity_filters)
+                .order_by(WorkspaceGuardrailCheck.created_at)
+            )
+        ).first()
+        if existing_check is None:
+            existing_check = WorkspaceGuardrailCheck(
+                run_id=run.id,
+                name=check_name,
+                status=normalized_status,
+                detail=safe_message,
+                metadata_json=safe_metadata or None,
+            )
+        else:
+            existing_check.status = normalized_status
+            existing_check.detail = safe_message
+            existing_check.metadata_json = {**(existing_check.metadata_json or {}), **safe_metadata} or None
+        session.add(existing_check)
+        await session.flush()
+
+        guardrail_event = WorkspaceGuardrailEvent(
+            run_id=run.id,
+            check_id=existing_check.id,
+            status=normalized_status,
+            message=safe_message,
+        )
+        session.add(guardrail_event)
+        summary = WorkspaceRunService._short_workspace_summary(
+            f"{check_name} {normalized_status} for {tool_name}",
+            fallback="Guardrail decision recorded",
+        )
+        session.add(
+            WorkspaceRunEvent(
+                run_id=run.id,
+                sequence=await WorkspaceRunService._next_event_sequence(session, run.id),
+                event_type="guardrail.check.updated",
+                actor="system",
+                summary=summary,
+                payload_json=redact_workspace_event_payload(
+                    {
+                        "check_id": str(existing_check.id),
+                        "status": normalized_status,
+                        "level": WorkspaceRunService._guardrail_event_level(normalized_status),
+                        "message": safe_message,
+                        "metadata": safe_metadata,
+                    }
+                ),
+            )
+        )
+        await session.commit()
+
+    @staticmethod
+    async def record_evidence_source(
+        session: AsyncSession,
+        current_user: User,
+        run_id: UUID,
+        *,
+        source_type: str,
+        name: str | None,
+        confidence: float | None = None,
+        freshness: str | None = None,
+        metadata: dict[str, Any] | None = None,
+    ) -> None:
+        """Record a server-side company-data evidence source for a workspace run."""
+        run = await WorkspaceRunService.verify_accessible_run_access(
+            session, current_user, run_id, require_run_ownership=True
+        )
+        normalized_source_type = WorkspaceRunService._normalize_evidence_source_type(source_type)
+        runtime_metadata = dict(metadata or {})
+        effective_freshness = freshness if freshness is not None else runtime_metadata.get("freshness")
+        metadata_confidence = runtime_metadata.get("confidence")
+        effective_confidence = confidence
+        if effective_confidence is None and metadata_confidence is not None:
+            try:
+                effective_confidence = float(metadata_confidence)
+            except (TypeError, ValueError):
+                effective_confidence = None
+        if freshness is not None:
+            runtime_metadata["freshness"] = freshness
+        if effective_confidence is not None:
+            runtime_metadata["confidence"] = effective_confidence
+        safe_metadata = WorkspaceRunService._safe_runtime_metadata(runtime_metadata)
+        source = WorkspaceEvidenceSource(
+            run_id=run.id,
+            name=name or "Unnamed source",
+            source_type=normalized_source_type,
+            confidence=effective_confidence,
+            freshness=str(effective_freshness) if effective_freshness is not None else None,
+            metadata_json=safe_metadata or None,
+        )
+        session.add(source)
+        await session.flush()
+        event_metadata = WorkspaceRunService._safe_evidence_metadata(
+            safe_metadata,
+            include_source_identifiers=WorkspaceRunService._can_view_evidence_source_name(current_user, source),
+        )
+        summary = WorkspaceRunService._short_workspace_summary(
+            f"Evidence source referenced: {normalized_source_type}",
+            fallback="Evidence source referenced",
+        )
+        session.add(
+            WorkspaceRunEvent(
+                run_id=run.id,
+                sequence=await WorkspaceRunService._next_event_sequence(session, run.id),
+                event_type="evidence.source.created",
+                actor="system",
+                summary=summary,
+                payload_json=redact_workspace_event_payload(
+                    {
+                        "source_id": str(source.id),
+                        "source_type": normalized_source_type,
+                        "metadata": event_metadata,
+                    }
+                ),
+            )
+        )
+        await session.commit()
 
     @staticmethod
     def _server_tenant_id(current_user: User) -> str | None:
@@ -2857,23 +3193,44 @@ class WorkspaceRunService:
         return server_tenant_id is None or tenant_id == server_tenant_id
 
     @staticmethod
-    def _safe_evidence_metadata(metadata: dict[str, Any] | None) -> dict[str, Any]:
+    def _safe_evidence_metadata(
+        metadata: dict[str, Any] | None, *, include_source_identifiers: bool = True
+    ) -> dict[str, Any]:
         """Return evidence metadata that is safe for API clients."""
-        return _safe_trace_metadata(metadata, _SAFE_EVIDENCE_METADATA_KEYS)
+        safe_metadata = _safe_trace_metadata(metadata, _SAFE_EVIDENCE_METADATA_KEYS)
+        if include_source_identifiers:
+            return safe_metadata
+        return {
+            key: value
+            for key, value in safe_metadata.items()
+            if _normalize_sensitive_key(str(key)) not in _SOURCE_IDENTIFYING_EVIDENCE_METADATA_KEYS
+        }
 
     @staticmethod
     def _can_view_evidence_source_name(current_user: User, source: WorkspaceEvidenceSource) -> bool:
         """Apply a server-side allowlist/permission rule before exposing source names."""
-        if getattr(current_user, "is_superuser", False):
-            return True
-
         metadata = source.metadata_json or {}
-        restricted = bool(
-            metadata.get("restricted") or metadata.get("restricted_name") or metadata.get("name_restricted")
+        restricted = WorkspaceRunService._runtime_metadata_has_truthy_flag(
+            metadata,
+            "restricted",
+            "restricted_name",
+            "restrictedName",
+            "name_restricted",
+            "nameRestricted",
         )
         visibility = str(metadata.get("visibility") or metadata.get("access") or "").strip().lower()
+        classification = str(
+            metadata.get("classification")
+            or metadata.get("dataClassification")
+            or metadata.get("data_classification")
+            or ""
+        ).strip().lower()
         if restricted or visibility in {"restricted", "private", "confidential"}:
             return False
+        if classification in {"restricted", "private", "confidential"}:
+            return False
+        if getattr(current_user, "is_superuser", False):
+            return True
         return source.source_type.strip().lower() in _PUBLIC_EVIDENCE_SOURCE_TYPES
 
     @staticmethod
@@ -2887,7 +3244,23 @@ class WorkspaceRunService:
             source_type=source.source_type,
             confidence=source.confidence,
             freshness=source.freshness,
-            metadata=WorkspaceRunService._safe_evidence_metadata(source.metadata_json),
+            metadata=WorkspaceRunService._safe_evidence_metadata(
+                source.metadata_json,
+                include_source_identifiers=name_is_visible,
+            ),
+            created_at=source.created_at,
+        )
+
+    @staticmethod
+    def _build_evidence_source_read(current_user: User, source: WorkspaceEvidenceSource) -> WorkspaceEvidenceSourceRead:
+        name_is_visible = WorkspaceRunService._can_view_evidence_source_name(current_user, source)
+        return WorkspaceEvidenceSourceRead(
+            id=source.id,
+            run_id=source.run_id,
+            name=source.name if name_is_visible else _EVIDENCE_REDACTED_NAME,
+            source_type=source.source_type,
+            freshness=source.freshness,
+            confidence=source.confidence,
             created_at=source.created_at,
         )
 
@@ -2906,6 +3279,31 @@ class WorkspaceRunService:
         return max(confidence_values)
 
     @staticmethod
+    def _optional_numeric_metadata(metadata: dict[str, Any] | None, key: str) -> float | None:
+        if not metadata:
+            return None
+        value = metadata.get(key)
+        if value is None:
+            return None
+        try:
+            return float(value)
+        except (TypeError, ValueError):
+            return None
+
+    @staticmethod
+    def _evidence_source_sort_key(source: WorkspaceEvidenceSource) -> tuple[int, float, int, float, datetime, str]:
+        sequence = WorkspaceRunService._optional_numeric_metadata(source.metadata_json, "sequence")
+        rank = WorkspaceRunService._optional_numeric_metadata(source.metadata_json, "rank")
+        return (
+            0 if sequence is not None else 1,
+            sequence if sequence is not None else 0,
+            0 if rank is not None else 1,
+            rank if rank is not None else 0,
+            source.created_at,
+            str(source.id),
+        )
+
+    @staticmethod
     async def get_run_evidence(session: AsyncSession, current_user: User, run_id: UUID) -> WorkspaceRunEvidenceResponse:
         """Return evidence summary and sources for an accessible workspace run."""
         run = await WorkspaceRunService.verify_accessible_run_access(
@@ -2920,6 +3318,7 @@ class WorkspaceRunService:
                 )
             ).all()
         )
+        sources.sort(key=WorkspaceRunService._evidence_source_sort_key)
         evidence_sources = [WorkspaceRunService._build_evidence_source_item(current_user, source) for source in sources]
         return WorkspaceRunEvidenceResponse(
             summary=WorkspaceRunService._metadata_dict(run.metadata_json, "evidence"),

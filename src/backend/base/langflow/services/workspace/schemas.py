@@ -172,6 +172,7 @@ class WorkspaceGuardrailCheckRead(WorkspaceReadSchema):
     name: str
     status: str
     detail: str | None = None
+    metadata_: dict[str, Any] = Field(default_factory=dict, alias="metadata")
     created_at: datetime.datetime
 
 

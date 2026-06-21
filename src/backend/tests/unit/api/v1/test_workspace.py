@@ -1305,6 +1305,239 @@ def test_get_workspace_run_detail_response_contains_frontend_required_fields(
     assert payload["latencySamples"] == [{"p95": 120}]
 
 
+async def test_record_guardrail_decision_writes_check_event_and_run_event(
+    async_session: AsyncSession,
+    current_user: User,
+    workspace_run: WorkspaceRun,
+) -> None:
+    await WorkspaceRunService.record_guardrail_decision(
+        async_session,
+        current_user,
+        workspace_run.id,
+        tool_name="sql_query",
+        status="blocked",
+        message="Policy blocked SELECT\nssn\nFROM\npayroll\nWHERE secret = true",
+        policy_name="Data access",
+        policy_id="policy-1",
+        metadata={"sequence": 2, "rawSql": "select * from secrets", "toolCallId": "call-1"},
+    )
+
+    checks = (await async_session.exec(select(WorkspaceGuardrailCheck))).all()
+    guardrail_events = (await async_session.exec(select(WorkspaceGuardrailEvent))).all()
+    run_events = (await async_session.exec(select(WorkspaceRunEvent))).all()
+
+    assert len(checks) == 1
+    assert checks[0].status == "failed"
+    assert checks[0].metadata_json["sequence"] == 2
+    assert "rawSql" not in checks[0].metadata_json
+    assert len(guardrail_events) == 1
+    assert guardrail_events[0].check_id == checks[0].id
+    assert "SELECT" not in guardrail_events[0].message
+    assert "payroll" not in guardrail_events[0].message
+    assert "redacted" in guardrail_events[0].message
+    assert len(run_events) == 1
+    assert run_events[0].event_type == "guardrail.check.updated"
+    assert run_events[0].actor == "system"
+    assert run_events[0].payload_json["level"] == "error"
+    assert run_events[0].payload_json["metadata"]["toolCallId"] == "call-1"
+    assert "SELECT" not in run_events[0].payload_json["message"]
+    assert "payroll" not in run_events[0].payload_json["message"]
+    assert "rawSql" not in run_events[0].payload_json["metadata"]
+
+
+async def test_record_guardrail_decision_failed_appears_in_guardrails_api_and_pass_summary(
+    async_session: AsyncSession,
+    current_user: User,
+    workspace_run: WorkspaceRun,
+) -> None:
+    await WorkspaceRunService.record_guardrail_decision(
+        async_session,
+        current_user,
+        workspace_run.id,
+        tool_name="lookup_customer",
+        status="denied",
+        message="Blocked prompt: user asked for payroll records",
+        policy_name="Customer policy",
+        metadata={"prompt": "hidden", "policyName": "Customer policy"},
+    )
+    await WorkspaceRunService.record_guardrail_decision(
+        async_session,
+        current_user,
+        workspace_run.id,
+        tool_name="lookup_customer",
+        status="allowed",
+        message="Customer policy passed",
+        policy_name="Customer policy pass",
+    )
+
+    app = _workspace_test_app(current_user=current_user, session=async_session)
+    response = TestClient(app).get(
+        f"/api/v1/workspace/runs/{workspace_run.id}/guardrails",
+        headers=_workspace_auth_headers(),
+    )
+    assert response.status_code == 200
+    payload = response.json()
+
+    assert any(check["status"] == "failed" and check["name"] == "Customer policy" for check in payload["checks"])
+    assert any(check["status"] == "pass" and check["name"] == "Customer policy pass" for check in payload["checks"])
+    failed_check = next(check for check in payload["checks"] if check["name"] == "Customer policy")
+    assert "prompt" not in failed_check["metadata"]
+    assert "payroll records" not in failed_check["detail"]
+    events = (
+        await async_session.exec(
+            select(WorkspaceRunEvent).where(WorkspaceRunEvent.event_type == "guardrail.check.updated")
+        )
+    ).all()
+    assert any("pass" in event.summary for event in events)
+    assert all("payroll records" not in event.payload_json["message"] for event in events)
+
+
+async def test_record_evidence_source_writes_source_event_orders_and_redacts_names(
+    async_session: AsyncSession,
+    current_user: User,
+    workspace_run: WorkspaceRun,
+) -> None:
+    await WorkspaceRunService.record_evidence_source(
+        async_session,
+        current_user,
+        workspace_run.id,
+        source_type="document",
+        name="Q4 board packet",
+        confidence=0.7,
+        metadata={"sequence": 2, "documentId": "doc-2", "rawToolOutput": "secret"},
+    )
+    await WorkspaceRunService.record_evidence_source(
+        async_session,
+        current_user,
+        workspace_run.id,
+        source_type="table",
+        name="customer_accounts",
+        metadata={"sequence": 1, "database": "warehouse", "table": "customer_accounts"},
+    )
+    await WorkspaceRunService.record_evidence_source(
+        async_session,
+        current_user,
+        workspace_run.id,
+        source_type="snowflake",
+        name="Unsupported warehouse",
+        metadata={"sequence": 3, "table": "public_safe"},
+    )
+    await WorkspaceRunService.record_evidence_source(
+        async_session,
+        current_user,
+        workspace_run.id,
+        source_type="api",
+        name="Confidential API",
+        metadata={"sequence": 4, "visibility": "confidential", "domain": "internal.example", "table": "payroll"},
+    )
+    await WorkspaceRunService.record_evidence_source(
+        async_session,
+        current_user,
+        workspace_run.id,
+        source_type="document",
+        name="Camel restricted",
+        metadata={"sequence": 5, "nameRestricted": True, "documentId": "doc-secret"},
+    )
+    await WorkspaceRunService.record_evidence_source(
+        async_session,
+        current_user,
+        workspace_run.id,
+        source_type="table",
+        name="Classified payroll",
+        metadata={"sequence": 6, "classification": "confidential", "table": "payroll"},
+    )
+    await WorkspaceRunService.record_evidence_source(
+        async_session,
+        current_user,
+        workspace_run.id,
+        source_type="database",
+        name="Analytics database",
+        metadata={"sequence": 7, "confidence": 0.42, "freshness": "2026-01-01", "database": "analytics"},
+    )
+
+    source = (
+        await async_session.exec(
+            select(WorkspaceEvidenceSource).where(WorkspaceEvidenceSource.name == "Q4 board packet")
+        )
+    ).one()
+    assert source.metadata_json["documentId"] == "doc-2"
+    assert "rawToolOutput" not in source.metadata_json
+    run_event = (
+        await async_session.exec(
+            select(WorkspaceRunEvent)
+            .where(WorkspaceRunEvent.event_type == "evidence.source.created")
+            .order_by(WorkspaceRunEvent.sequence)
+        )
+    ).all()
+    assert run_event
+    confidential_event = run_event[3]
+    assert confidential_event.payload_json["source_type"] == "api"
+    assert "table" not in confidential_event.payload_json["metadata"]
+    assert "domain" not in confidential_event.payload_json["metadata"]
+
+    app = _workspace_test_app(current_user=current_user, session=async_session)
+    response = TestClient(app).get(
+        f"/api/v1/workspace/runs/{workspace_run.id}/evidence",
+        headers=_workspace_auth_headers(),
+    )
+    assert response.status_code == 200
+    payload = response.json()
+
+    assert [item["name"] for item in payload["sources"]] == [
+        "customer_accounts",
+        "Q4 board packet",
+        "[REDACTED]",
+        "[REDACTED]",
+        "[REDACTED]",
+        "[REDACTED]",
+        "Analytics database",
+    ]
+    assert payload["sources"][0]["nameRedacted"] is False
+    assert payload["sources"][1]["nameRedacted"] is False
+    assert payload["sources"][2]["nameRedacted"] is True
+    assert payload["sources"][3]["nameRedacted"] is True
+    assert payload["sources"][4]["nameRedacted"] is True
+    assert payload["sources"][5]["nameRedacted"] is True
+    assert payload["sources"][6]["nameRedacted"] is False
+    assert payload["sources"][6]["sourceType"] == "database"
+    assert payload["sources"][6]["confidence"] == 0.42
+    assert payload["sources"][6]["freshness"] == "2026-01-01"
+    assert "table" not in payload["sources"][3]["metadata"]
+    assert "documentId" not in payload["sources"][4]["metadata"]
+    assert "table" not in payload["sources"][5]["metadata"]
+
+    detail_payload = TestClient(app).get(
+        f"/api/v1/workspace/runs/{workspace_run.id}",
+        headers=_workspace_auth_headers(),
+    ).json()
+    assert [item["name"] for item in detail_payload["evidenceSources"]] == [
+        "customer_accounts",
+        "Q4 board packet",
+        "[REDACTED]",
+        "[REDACTED]",
+        "[REDACTED]",
+        "[REDACTED]",
+        "Analytics database",
+    ]
+
+
+async def test_runtime_workspace_writers_return_404_for_foreign_run(
+    async_session: AsyncSession,
+    current_user: User,
+    foreign_workspace_run: WorkspaceRun,
+) -> None:
+    with pytest.raises(HTTPException) as exc_info:
+        await WorkspaceRunService.record_evidence_source(
+            async_session,
+            current_user,
+            foreign_workspace_run.id,
+            source_type="document",
+            name="foreign",
+        )
+
+    assert exc_info.value.status_code == status.HTTP_404_NOT_FOUND
+
+
 @pytest.fixture
 async def workspace_run_with_missing_optional_fields(
     async_session: AsyncSession, owned_flow: Flow, current_user: User
@@ -2999,6 +3232,13 @@ async def test_branch_workspace_run_respects_copy_flags(
     workspace_run_with_related_records: WorkspaceRun,
 ):
     app = _workspace_test_app(current_user=current_user, session=async_session)
+    restricted_table_source = WorkspaceEvidenceSource(
+        run_id=workspace_run_with_related_records.id,
+        name="Payroll table",
+        source_type="table",
+        metadata_json={"visibility": "confidential", "table": "payroll"},
+    )
+    await _persist(async_session, restricted_table_source)
 
     no_copy_response = TestClient(app).post(
         f"/api/v1/workspace/runs/{workspace_run_with_related_records.id}/branch",
@@ -3069,7 +3309,22 @@ async def test_branch_workspace_run_respects_copy_flags(
         ).one(),
     }
     assert no_copy_counts == {"evidence": 0, "memory": 0, "tool_choices": 0}
-    assert copy_counts == {"evidence": 1, "memory": 1, "tool_choices": 1}
+    assert copy_counts == {"evidence": 2, "memory": 1, "tool_choices": 1}
+    copied_restricted_source = (
+        await async_session.exec(
+            select(WorkspaceEvidenceSource)
+            .where(WorkspaceEvidenceSource.run_id == copy_child_id)
+            .where(WorkspaceEvidenceSource.name == "Payroll table")
+        )
+    ).one()
+    assert copied_restricted_source.metadata_json["visibility"] == "confidential"
+
+    copied_evidence_response = TestClient(app).get(f"/api/v1/workspace/runs/{copy_child_id}/evidence")
+    assert copied_evidence_response.status_code == 200
+    copied_evidence = copied_evidence_response.json()["sources"]
+    payroll_item = next(item for item in copied_evidence if item["sourceType"] == "table")
+    assert payroll_item["nameRedacted"] is True
+    assert payroll_item["name"] == "[REDACTED]"
 
 
 async def test_branch_workspace_run_foreign_run_returns_not_found_without_leaking_existence(

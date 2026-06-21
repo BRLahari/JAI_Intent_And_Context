@@ -26,6 +26,7 @@ export const WORKSPACE_RUN_EVENT_TYPES = [
   "session.archived",
   "trace.event.created",
   "guardrail.check.updated",
+  "evidence.source.created",
   "approval.created",
   "approval.resolved",
   "memory.entry.created",
@@ -73,6 +74,7 @@ export type WorkspaceRunEventsReduction = {
   shouldRefetchTrace?: boolean;
   shouldRefetchTraceSummary?: boolean;
   shouldRefetchGuardrails?: boolean;
+  shouldRefetchEvidence?: boolean;
   shouldRefetchMemory?: boolean;
   shouldRefetchOps?: boolean;
   shouldRefetchEvents?: boolean;

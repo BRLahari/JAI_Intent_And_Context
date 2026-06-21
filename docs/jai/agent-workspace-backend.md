@@ -1225,3 +1225,21 @@ Frontend authenticated conversation fetching now sends both `source_flow_id` and
 ## Conversation sync blocker follow-up — 2026-06-17
 
 No backend implementation changed. Frontend session-exact fetching and cache behavior were validated with the AgentWorkspacePage integration suite passing locally. The no-run anonymous/AUTO_LOGIN path remains frontend-local and does not call shared create-run APIs; it stores a completed unavailable assistant message until a public-build adapter is implemented. Upload-button files and trace enum/migration/model/query files were preserved untouched.
+
+## Runtime guardrails/evidence bridge — 2026-06-21
+
+Workspace runtime guardrail and evidence writes are internal service operations only; no client-write REST endpoints were added. `WorkspaceRunService.record_guardrail_decision` verifies owned/current-user shared run access, stores or updates a guardrail check, appends a guardrail event, and emits a sanitized `guardrail.check.updated` run event. `WorkspaceRunService.record_evidence_source` verifies the same run boundary, stores a sanitized evidence source, and emits `evidence.source.created` for targeted client refetch.
+
+Runtime metadata remains allowlisted and redacted before storage in frontend-facing workspace records. The bridge may carry sequence/message/tool/policy/source identifiers, table/document/source metadata, rank/score/freshness/confidence, and safe URI/domain/title fields. It must not carry raw SQL, prompts, reasoning/chain-of-thought, raw tool input/output/payloads, secrets, tokens, passwords, credentials, or API keys.
+
+Evidence source ordering is deterministic for replay and UI inspection: numeric `metadata.sequence` first, then numeric `metadata.rank`, then `created_at`, then source id. Safe table/query/api/file/document/knowledge-base source names are visible for accessible runs unless restricted/private/confidential metadata flags are present, in which case the existing redacted-name contract is preserved.
+
+## Runtime bridge review hardening — 2026-06-21
+
+Follow-up review hardening keeps all runtime bridge writes server-side while tightening frontend-visible redaction. Guardrail check read models are now populated from `metadata_json` explicitly instead of Pydantic alias-based SQLModel attribute validation. Guardrail event messages are stored as safe display text when messages contain sensitive runtime context such as SQL, prompts, raw tool payloads, secrets, tokens, credentials, or API-key-like material.
+
+Evidence redaction now fails closed for unknown source types, honors both snake_case and camelCase restricted-name flags, suppresses source-identifying metadata when the evidence source name is redacted, and applies the same redacted display name plus sequence/rank ordering in run-detail payloads and the dedicated evidence endpoint.
+
+## Runtime bridge classification hardening — 2026-06-21
+
+Guardrail display-message sanitization treats prompt-labeled runtime content as unsafe, not only raw SQL or secret-like key names. Evidence runtime metadata preserves server-side restriction and classification flags (`visibility`, `access`, `restricted*`, `classification`, `dataClassification`) so original runs and branch-copied runs keep the same redaction decisions while client-safe metadata continues to omit those control flags and source-identifying fields when names are redacted.

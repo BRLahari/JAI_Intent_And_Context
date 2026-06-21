@@ -185,6 +185,15 @@ describe("workspaceRunEventsReducer", () => {
       ],
     },
     {
+      eventType: "evidence.source.created",
+      expectedTruthyFlags: [
+        "shouldRefetchEvidence",
+        "shouldRefetchRunDetail",
+        "shouldRefetchTopBar",
+        "shouldRefetchEvents",
+      ],
+    },
+    {
       eventType: "approval.created",
       expectedTruthyFlags: [
         "shouldRefetchRunDetail",
