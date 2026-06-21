@@ -96,6 +96,7 @@ export const normalizeGuardrailsSection = ({
     name: asString(check.name, "Guardrail check"),
     status: asCheckStatus(check.status),
     detail: asString(check.detail, "—"),
+    metadata: asRecord(check.metadata),
   }));
   const events = apiData.events.map((event, index) => ({
     id: asString(event.id, `guardrail-event-${index}`),
@@ -103,6 +104,7 @@ export const normalizeGuardrailsSection = ({
     status: asEventStatus(event.status),
     message: asString(event.message, "Guardrail event"),
     checkId: asString(event.checkId, "—"),
+    metadata: asRecord(event.metadata),
   }));
 
   const derivedSummary = deriveGuardrailsSummary(checks, events);
