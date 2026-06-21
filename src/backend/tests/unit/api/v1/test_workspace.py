@@ -4226,6 +4226,117 @@ async def test_stream_workspace_run_message_updates_status_persists_messages_and
     assert actor_by_text == {"Hello workspace": "user", "Hello from the assistant": "assistant"}
 
 
+async def test_stream_workspace_run_message_installs_observation_context_before_flow_build(
+    async_session: AsyncSession,
+    current_user: User,
+    workspace_run: WorkspaceRun,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    from lfx.observability.workspace import get_workspace_observation_context
+
+    fake_queue_service = _WorkspaceStreamFakeQueueService()
+    observed_context = None
+
+    async def fake_start_flow_build(**kwargs):  # noqa: ARG001
+        nonlocal observed_context
+        observed_context = get_workspace_observation_context()
+        fake_queue_service.set_events([{"event": "end", "data": {}}])
+        return "workspace-observation-context-job"
+
+    monkeypatch.setattr("langflow.services.workspace.service.get_queue_service", lambda: fake_queue_service)
+    monkeypatch.setattr("langflow.services.workspace.service._start_workspace_flow_build", fake_start_flow_build)
+
+    await _collect_workspace_stream_events(
+        WorkspaceRunService.stream_run_message(
+            session=async_session,
+            current_user=current_user,
+            run=workspace_run,
+            payload=WorkspaceRunMessageCreate(text="Observe me"),
+        )
+    )
+
+    assert observed_context is not None
+    assert observed_context.run_id == str(workspace_run.id)
+    assert observed_context.session_id == workspace_run.session_id
+    assert observed_context.message_id is not None
+    assert observed_context.source_flow_id == str(workspace_run.flow_id)
+    assert observed_context.user_id == str(current_user.id)
+
+
+async def test_stream_workspace_run_message_recorder_failure_does_not_fail_stream(
+    async_session: AsyncSession,
+    current_user: User,
+    workspace_run: WorkspaceRun,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    from lfx.observability.workspace import GuardrailDecisionObservation, emit_guardrail_decision
+
+    fake_queue_service = _WorkspaceStreamFakeQueueService()
+
+    async def fail_record_guardrail_decision(*args, **kwargs):  # noqa: ARG001
+        msg = "recorder write failed"
+        raise RuntimeError(msg)
+
+    async def fake_start_flow_build(**kwargs):  # noqa: ARG001
+        await emit_guardrail_decision(
+            GuardrailDecisionObservation(tool_name="search", status="pass", message="Allowed")
+        )
+        fake_queue_service.set_events([{"event": "token", "data": {"chunk": "ok"}}, {"event": "end", "data": {}}])
+        return "workspace-recorder-failure-job"
+
+    monkeypatch.setattr(WorkspaceRunService, "record_guardrail_decision", fail_record_guardrail_decision)
+    monkeypatch.setattr("langflow.services.workspace.service.get_queue_service", lambda: fake_queue_service)
+    monkeypatch.setattr("langflow.services.workspace.service._start_workspace_flow_build", fake_start_flow_build)
+
+    events = await _collect_workspace_stream_events(
+        WorkspaceRunService.stream_run_message(
+            session=async_session,
+            current_user=current_user,
+            run=workspace_run,
+            payload=WorkspaceRunMessageCreate(text="Recorder failure should not fail"),
+        )
+    )
+
+    assert [event["event"] for event in events] == [
+        "run.status.updated",
+        "message.created",
+        "message.delta",
+        "run.status.updated",
+    ]
+    assert events[2]["payload"] == {"delta": "ok", "message_id": ""}
+    assert events[-1]["payload"]["payload"]["status"] == "COMPLETED"
+
+
+async def test_stream_workspace_run_message_clears_observation_context_after_execution(
+    async_session: AsyncSession,
+    current_user: User,
+    workspace_run: WorkspaceRun,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    from lfx.observability.workspace import get_workspace_observation_context
+
+    fake_queue_service = _WorkspaceStreamFakeQueueService()
+
+    async def fake_start_flow_build(**kwargs):  # noqa: ARG001
+        assert get_workspace_observation_context() is not None
+        fake_queue_service.set_events([{"event": "end", "data": {}}])
+        return "workspace-clear-context-job"
+
+    monkeypatch.setattr("langflow.services.workspace.service.get_queue_service", lambda: fake_queue_service)
+    monkeypatch.setattr("langflow.services.workspace.service._start_workspace_flow_build", fake_start_flow_build)
+
+    await _collect_workspace_stream_events(
+        WorkspaceRunService.stream_run_message(
+            session=async_session,
+            current_user=current_user,
+            run=workspace_run,
+            payload=WorkspaceRunMessageCreate(text="Clear context"),
+        )
+    )
+
+    assert get_workspace_observation_context() is None
+
+
 async def test_stream_workspace_run_message_suppresses_duplicate_empty_agent_steps_add_messages(
     async_session: AsyncSession,
     current_user: User,
