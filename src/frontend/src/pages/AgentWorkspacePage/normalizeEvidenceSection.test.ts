@@ -159,13 +159,17 @@ describe("normalizeEvidenceSection", () => {
     },
   );
   it.each([
+    "table",
+    "query",
+    "document",
     "knowledge_base",
+    "api",
     "file",
     "policy",
     "public_document",
     "web",
-    "database",
-  ])("preserves public backend evidence source type %s", (sourceType) => {
+    "unknown",
+  ])("preserves supported backend evidence source type %s", (sourceType) => {
     const normalized = normalizeEvidenceSection(
       buildEvidenceResponse({
         evidenceSources: [
@@ -185,5 +189,86 @@ describe("normalizeEvidenceSection", () => {
 
     expect(normalized?.sourceRows[0].sourceType).toBe(sourceType);
     expect(normalized?.sourceRows[0].typeLabel).toBe(sourceType);
+  });
+
+  it("does not leak the original name for redacted sources", () => {
+    const normalized = normalizeEvidenceSection(
+      buildEvidenceResponse({
+        evidenceSources: [
+          {
+            id: "source-1",
+            name: "Secret finance table",
+            nameRedacted: true,
+            sourceType: "table",
+            confidence: 0.8,
+            freshness: "fresh",
+            metadata: { originalName: "Secret finance table" },
+            createdAt: "2026-06-08T12:00:00Z",
+          },
+        ],
+      }),
+    );
+
+    expect(normalized?.sourceRows[0].name).toBe("Redacted source");
+    expect(normalized?.sourceRows[0].detail).not.toContain(
+      "Secret finance table",
+    );
+    expect(normalized?.freshnessItems[0].label).toBe("Redacted source");
+  });
+
+  it("returns empty source rows for an empty response", () => {
+    const normalized = normalizeEvidenceSection(
+      buildEvidenceResponse({
+        confidence: 0.7,
+        freshness: "fresh",
+        summary: { generated: true },
+      }),
+    );
+
+    expect(normalized?.sourceRows).toEqual([]);
+    expect(normalized?.freshnessItems).toEqual([]);
+    expect(normalized?.summaryCards).toHaveLength(4);
+  });
+
+  it("preserves backend source order and metadata sequence and rank", () => {
+    const normalized = normalizeEvidenceSection(
+      buildEvidenceResponse({
+        evidenceSources: [
+          {
+            id: "source-2",
+            name: "Second source",
+            nameRedacted: false,
+            sourceType: "document",
+            confidence: 0.8,
+            freshness: "fresh",
+            metadata: { sequence: 2, rank: 20 },
+            createdAt: "2026-06-08T12:00:00Z",
+          },
+          {
+            id: "source-1",
+            name: "First source",
+            nameRedacted: false,
+            sourceType: "table",
+            confidence: 0.9,
+            freshness: "fresh",
+            metadata: { sequence: 1, rank: 10 },
+            createdAt: "2026-06-08T12:00:00Z",
+          },
+        ],
+      }),
+    );
+
+    expect(normalized?.sourceRows.map((row) => row.id)).toEqual([
+      "source-2",
+      "source-1",
+    ]);
+    expect(normalized?.sourceRows[0].metadata).toMatchObject({
+      sequence: 2,
+      rank: 20,
+    });
+    expect(normalized?.sourceRows[1].metadata).toMatchObject({
+      sequence: 1,
+      rank: 10,
+    });
   });
 });

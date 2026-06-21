@@ -317,13 +317,12 @@ export type NormalizedEvidenceSourceRow = {
     | "table"
     | "query"
     | "document"
-    | "api"
     | "knowledge_base"
     | "file"
+    | "api"
     | "policy"
     | "public_document"
     | "web"
-    | "database"
     | "unknown";
   typeLabel: string;
   freshnessLabel: string;
