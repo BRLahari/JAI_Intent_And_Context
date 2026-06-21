@@ -233,3 +233,31 @@ async def test_guarded_tool_without_workspace_context_preserves_behavior():
 
     assert "Alice is 30 years old" in result
     assert recorder.guardrail_decisions == []
+
+
+@pytest.mark.asyncio
+async def test_guarded_tool_policy_violation_preserves_raw_error_but_sanitizes_observation():
+    lc_tool = StructuredTool.from_function(my_function)
+    api_key_value = "sk-" + "review-secret"
+    password_value = "p4ss" + "w0rd"
+    raw_message = f"Blocked args {{\"api_key\": \"{api_key_value}\", 'password': '{password_value}'}} " + ("x" * 520)
+    mock_toolguard = MagicMock()
+    mock_toolguard.guard_toolcall = AsyncMock(side_effect=PolicyViolationException(raw_message))
+    mock_toolguard.__enter__ = MagicMock(return_value=mock_toolguard)
+    mock_toolguard.__exit__ = MagicMock(return_value=None)
+    recorder = _FakeWorkspaceRecorder()
+    guarded_tool = GuardedTool(lc_tool, [lc_tool], mock_toolguard)
+
+    with workspace_observation_context(run_id="run-3"):
+        async with set_workspace_observation_recorder(recorder):
+            result = await guarded_tool.arun({"person": {"name": "Bob", "age": 30}})
+
+    assert result["error"]["message"] == raw_message
+    assert len(recorder.guardrail_decisions) == 1
+    _context, observation = recorder.guardrail_decisions[0]
+    assert api_key_value not in observation.message
+    assert password_value not in observation.message
+    assert '"api_key": "[REDACTED]"' in observation.message
+    assert "'password': '[REDACTED]'" in observation.message
+    assert len(observation.message) == 501
+    assert observation.message.endswith("…")

@@ -16,7 +16,7 @@ if TYPE_CHECKING:
 
 
 _SECRET_VALUE_PATTERN = re.compile(
-    r"(?i)(api[_-]?key|token|secret|password|credential)([\s:=]+)([^\s,;]+)"
+    r"(?i)([\"']?(?:api[_-]?key|token|secret|password|credential)[\"']?\s*[:=]\s*[\"']?)([^\"'\s,;}]+)([\"']?)"
 )
 _MAX_OBSERVATION_MESSAGE_LENGTH = 500
 
@@ -24,7 +24,7 @@ _MAX_OBSERVATION_MESSAGE_LENGTH = 500
 def _sanitize_observation_message(message: object) -> str:
     """Redact obvious secret-bearing fragments before emitting workspace observations."""
     sanitized = str(message)
-    sanitized = _SECRET_VALUE_PATTERN.sub(r"\1\2[REDACTED]", sanitized)
+    sanitized = _SECRET_VALUE_PATTERN.sub(r"\1[REDACTED]\3", sanitized)
     if len(sanitized) > _MAX_OBSERVATION_MESSAGE_LENGTH:
         return f"{sanitized[:_MAX_OBSERVATION_MESSAGE_LENGTH]}…"
     return sanitized
@@ -136,13 +136,14 @@ class GuardedTool(Tool):
                     logger.exception("Unhandled exception in class GuardedTool.arun()")
                     raise
 
-                message = _sanitize_observation_message(getattr(ex, "message", str(ex)))
-                logger.debug(f"exception: {message}")
+                raw_message = str(getattr(ex, "message", str(ex)))
+                sanitized_message = _sanitize_observation_message(raw_message)
+                logger.debug(f"exception: {sanitized_message}")
                 await emit_guardrail_decision(
                     GuardrailDecisionObservation(
                         tool_name=self.name,
                         status="failed",
-                        message=message,
+                        message=sanitized_message,
                         policy_name=None,
                         policy_id=None,
                         component_name="Policies",
@@ -154,7 +155,7 @@ class GuardedTool(Tool):
                     "error": {
                         "type": "PolicyViolationException",
                         "code": "FAILURE",
-                        "message": message,
+                        "message": raw_message,
                         "retryable": True,
                     },
                 }
