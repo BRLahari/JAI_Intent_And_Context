@@ -3231,6 +3231,9 @@ describe("AgentWorkspacePage", () => {
       expect(mockQueryClient.invalidateQueries).toHaveBeenCalledWith({
         queryKey: ["useGetWorkspaceRunTopBar", "run-created-1"],
       });
+      expect(mockQueryClient.invalidateQueries).toHaveBeenCalledWith({
+        queryKey: ["useGetWorkspaceUserUsageWindow", "flow-1", null, 24],
+      });
       expect(mockRefetchWorkspaceRunTrace).toHaveBeenCalled();
       expect(mockRefetchWorkspaceRunTraceSummary).toHaveBeenCalled();
       expect(mockRefetchWorkspaceRunTopBar).toHaveBeenCalled();

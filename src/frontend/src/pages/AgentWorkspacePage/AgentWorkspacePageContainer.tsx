@@ -792,6 +792,7 @@ export function AgentWorkspacePageContainer() {
           "run.status.updated",
           "run.completed",
           "run.failed",
+          "trace.event.created",
         ].includes(reduction.type)
       ) {
         invalidateUsageWindowQuery();
