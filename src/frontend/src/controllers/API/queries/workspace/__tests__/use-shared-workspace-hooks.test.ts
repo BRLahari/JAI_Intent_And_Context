@@ -26,6 +26,12 @@ jest.mock("@/controllers/API/helpers/constants", () => ({
 }));
 
 type MockMutationOptions = {
+  onSuccess?: (
+    data: unknown,
+    variables: Record<string, unknown>,
+    context: unknown,
+    mutation: unknown,
+  ) => void;
   onSettled?: (
     data: unknown,
     error: unknown,
@@ -47,6 +53,7 @@ jest.mock("@/controllers/API/services/request-processor", () => ({
         mutate: async (payload: Record<string, unknown>) => {
           try {
             const result = await fn(payload);
+            options?.onSuccess?.(result, payload, undefined, undefined);
             options?.onSettled?.(result, null, payload);
             return result;
           } catch (error) {
@@ -86,7 +93,10 @@ import { usePostWorkspaceRunBranch } from "../use-post-run-branch";
 import { usePostWorkspaceRunCancel } from "../use-post-run-cancel";
 import { usePostWorkspaceRunMemoryRollback } from "../use-post-run-memory-rollback";
 import { usePostWorkspaceRunMessage } from "../use-post-run-message";
-import { postWorkspaceRunMessageStream } from "../use-post-run-message-stream";
+import {
+  postWorkspaceRunMessageStream,
+  usePostWorkspaceRunMessageStream,
+} from "../use-post-run-message-stream";
 
 describe("shared workspace hooks", () => {
   beforeEach(() => {
@@ -1162,6 +1172,49 @@ describe("shared workspace hooks", () => {
       expect.objectContaining({ signal: undefined }),
     );
     expect(result).toEqual(createdMessage);
+  });
+
+  it("invalidates run guardrails after workspace run message stream success", async () => {
+    const originalFetch = globalThis.fetch;
+    const originalTextDecoder = globalThis.TextDecoder;
+    globalThis.TextDecoder = TextDecoder as typeof globalThis.TextDecoder;
+    const fetchMock = jest.fn().mockResolvedValue({
+      ok: true,
+      body: {
+        getReader: () => ({
+          read: jest.fn().mockResolvedValue({ done: true }),
+          releaseLock: jest.fn(),
+        }),
+      },
+    } as unknown as Response);
+    globalThis.fetch = fetchMock;
+
+    try {
+      const mutation = usePostWorkspaceRunMessageStream();
+      await mutation.mutate({
+        runId: "run-1",
+        text: "Stream follow up",
+      });
+
+      expect(mockInvalidateQueries).toHaveBeenCalledWith({
+        queryKey: ["useGetWorkspaceRunMessages", "run-1"],
+      });
+      expect(mockInvalidateQueries).toHaveBeenCalledWith({
+        queryKey: ["useGetWorkspaceRunDetail", "run-1"],
+      });
+      expect(mockInvalidateQueries).toHaveBeenCalledWith({
+        queryKey: ["useGetWorkspaceRunTopBar", "run-1"],
+      });
+      expect(mockInvalidateQueries).toHaveBeenCalledWith({
+        queryKey: ["useGetWorkspaceRunEvents", "run-1"],
+      });
+      expect(mockInvalidateQueries).toHaveBeenCalledWith({
+        queryKey: ["useGetWorkspaceRunGuardrails", "run-1"],
+      });
+    } finally {
+      globalThis.fetch = originalFetch;
+      globalThis.TextDecoder = originalTextDecoder;
+    }
   });
 
   it("includes evidenceScopeId in workspace run message stream payloads", async () => {

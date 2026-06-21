@@ -1,16 +1,58 @@
 from __future__ import annotations
 
 import json
+import re
 from typing import TYPE_CHECKING
+from uuid import uuid4
 
 from lfx.field_typing import Tool
 from lfx.log.logger import logger
+from lfx.observability.workspace import GuardrailDecisionObservation, emit_guardrail_decision
 
 if TYPE_CHECKING:
     from langchain_core.messages import ToolCall
     from toolguard.runtime.runtime import ToolguardRuntime
 
     from lfx.components.models_and_agents.policies.tool_invoker import ToolInvoker
+
+
+_SECRET_KEY_PATTERN = (
+    r"(?:api[_\s-]*key|api[_\s-]*secret|auth[_\s-]*token|access[_\s-]*token|"  # noqa: S105
+    r"authorization|auth[_\s-]*header|client[_\s-]*secret|private[_\s-]*key|"
+    r"[a-z0-9_\s-]*secret[a-z0-9_\s-]*key|[a-z0-9_\s-]*secret[a-z0-9_\s-]*token|"
+    r"secret(?:[_\s-]*key)?|token|password|credentials?)"
+)
+_AUTH_HEADER_KEY_PATTERN = r"(?:authorization|auth[_\s-]*header|auth[_\s-]*token|access[_\s-]*token)"
+_RUNTIME_CONTEXT_LABEL_PATTERN = (
+    r"(?:prompt|prompts|args|arguments|tool[_ -]?args|tool[_ -]?input|raw[_ -]?input|"
+    r"payload|raw[_ -]?payload|tool[_ -]?payload|raw[_ -]?tool[_ -]?payload|"
+    r"tool[_ -]?output|raw[_ -]?output|output|result|response)"
+)
+_QUOTED_SECRET_VALUE_PATTERN = re.compile(
+    rf"(?is)([\"']?{_SECRET_KEY_PATTERN}[\"']?\s*[:=]\s*)([\"'])(.*?)(\2)"
+)
+_UNQUOTED_AUTH_SECRET_VALUE_PATTERN = re.compile(
+    rf"(?i)([\"']?{_AUTH_HEADER_KEY_PATTERN}[\"']?\s*[:=]\s*)(?![\"'])([^\n,;}}]+)"
+)
+_UNQUOTED_SECRET_VALUE_PATTERN = re.compile(
+    rf"(?i)([\"']?{_SECRET_KEY_PATTERN}[\"']?\s*[:=]\s*)([^\"'\s,;}}]+)"
+)
+_RUNTIME_CONTEXT_TAIL_PATTERN = re.compile(
+    rf"(?is)\b({_RUNTIME_CONTEXT_LABEL_PATTERN})(\s*[:=]\s*|\s+).*"
+)
+_MAX_OBSERVATION_MESSAGE_LENGTH = 500
+
+
+def _sanitize_observation_message(message: object) -> str:
+    """Redact obvious secret-bearing fragments before emitting workspace observations."""
+    sanitized = str(message)
+    sanitized = _QUOTED_SECRET_VALUE_PATTERN.sub(r"\1\2[REDACTED]\4", sanitized)
+    sanitized = _UNQUOTED_AUTH_SECRET_VALUE_PATTERN.sub(r"\1[REDACTED]", sanitized)
+    sanitized = _UNQUOTED_SECRET_VALUE_PATTERN.sub(r"\1[REDACTED]", sanitized)
+    sanitized = _RUNTIME_CONTEXT_TAIL_PATTERN.sub(r"\1\2[REDACTED]", sanitized)
+    if len(sanitized) > _MAX_OBSERVATION_MESSAGE_LENGTH:
+        return f"{sanitized[:_MAX_OBSERVATION_MESSAGE_LENGTH]}…"
+    return sanitized
 
 
 def _is_policy_violation_exception(exc: Exception) -> bool:
@@ -99,23 +141,52 @@ class GuardedTool(Tool):
         args = self.parse_input(tool_input)
         logger.debug(f"running toolguard for {self.name}")
 
+        decision_id = f"toolguard:{self.name}:{uuid4()}"
+
         with self._toolguard:
             try:
                 await self._toolguard.guard_toolcall(self.name, args=args, delegate=self._tool_invoker)
+                await emit_guardrail_decision(
+                    GuardrailDecisionObservation(
+                        tool_name=self.name,
+                        status="pass",
+                        message=f"Policy check passed for tool `{self.name}`.",
+                        policy_name=None,
+                        policy_id=decision_id,
+                        component_name="Policies",
+                        metadata={"toolName": self.name, "decisionId": decision_id},
+                    )
+                )
                 return await self._orig_tool.arun(tool_input=args, config=config, **kwargs)
             except Exception as ex:
                 if not _is_policy_violation_exception(ex):
                     logger.exception("Unhandled exception in class GuardedTool.arun()")
                     raise
 
-                message = getattr(ex, "message", str(ex))
-                logger.debug(f"exception: {message}")
+                raw_message = str(getattr(ex, "message", str(ex)))
+                sanitized_message = _sanitize_observation_message(raw_message)
+                logger.debug(f"exception: {sanitized_message}")
+                await emit_guardrail_decision(
+                    GuardrailDecisionObservation(
+                        tool_name=self.name,
+                        status="failed",
+                        message=sanitized_message,
+                        policy_name=None,
+                        policy_id=decision_id,
+                        component_name="Policies",
+                        metadata={
+                            "toolName": self.name,
+                            "decisionId": decision_id,
+                            "errorType": "PolicyViolationException",
+                        },
+                    )
+                )
                 return {
                     "ok": False,
                     "error": {
                         "type": "PolicyViolationException",
                         "code": "FAILURE",
-                        "message": message,
+                        "message": raw_message,
                         "retryable": True,
                     },
                 }
