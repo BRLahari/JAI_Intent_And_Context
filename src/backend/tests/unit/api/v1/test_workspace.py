@@ -1356,6 +1356,56 @@ async def test_record_guardrail_decision_writes_check_event_and_run_event(
     assert "rawSql" not in run_events[0].payload_json["metadata"]
 
 
+async def test_record_guardrail_decision_aggregates_tool_decisions_without_policy_id(
+    async_session: AsyncSession,
+    current_user: User,
+    workspace_run: WorkspaceRun,
+) -> None:
+    await WorkspaceRunService.record_guardrail_decision(
+        async_session,
+        current_user,
+        workspace_run.id,
+        tool_name="sql_query",
+        status="pass",
+        message="first decision passed",
+        policy_name=None,
+        policy_id=None,
+        metadata={"toolName": "sql_query", "decisionId": "decision-1"},
+    )
+    await WorkspaceRunService.record_guardrail_decision(
+        async_session,
+        current_user,
+        workspace_run.id,
+        tool_name="sql_query",
+        status="blocked",
+        message="second decision blocked",
+        policy_name=None,
+        policy_id=None,
+        metadata={"toolName": "sql_query", "decisionId": "decision-2"},
+    )
+
+    checks = (await async_session.exec(select(WorkspaceGuardrailCheck))).all()
+    guardrail_events = (await async_session.exec(select(WorkspaceGuardrailEvent))).all()
+    run_events = (
+        await async_session.exec(
+            select(WorkspaceRunEvent)
+            .where(WorkspaceRunEvent.event_type == "guardrail.check.updated")
+            .order_by(WorkspaceRunEvent.sequence)
+        )
+    ).all()
+
+    assert len(checks) == 1
+    assert checks[0].name == "sql_query"
+    assert checks[0].status == "failed"
+    assert checks[0].detail == "second decision blocked"
+    assert checks[0].metadata_json["decisionId"] == "decision-2"
+    assert checks[0].metadata_json["toolName"] == "sql_query"
+    assert checks[0].metadata_json["policy_id"] is None
+    assert len(guardrail_events) == 2
+    assert {event.check_id for event in guardrail_events} == {checks[0].id}
+    assert [event.status for event in guardrail_events] == ["pass", "failed"]
+    assert len(run_events) == 2
+    assert [event.payload_json["metadata"]["decisionId"] for event in run_events] == ["decision-1", "decision-2"]
 
 
 async def test_workspace_guardrails_and_evidence_runtime_writers_round_trip_through_api(

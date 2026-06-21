@@ -166,8 +166,10 @@ async def test_guarded_tool_success_emits_pass_observation():
     assert observation.status == "pass"
     assert observation.message == f"Policy check passed for tool `{lc_tool.name}`."
     assert observation.component_name == "Policies"
-    assert observation.policy_id is not None
-    assert observation.metadata == {"toolName": lc_tool.name, "decisionId": observation.policy_id}
+    assert observation.policy_id is None
+    assert observation.metadata["toolName"] == lc_tool.name
+    assert observation.metadata["decisionId"].startswith(f"toolguard:{lc_tool.name}:")
+    assert "person" not in observation.metadata
 
 
 @pytest.mark.asyncio
@@ -203,12 +205,11 @@ async def test_guarded_tool_policy_violation_emits_failed_observation_and_skips_
     assert observation.status == "failed"
     assert observation.message == "Age must be under 25"
     assert observation.component_name == "Policies"
-    assert observation.policy_id is not None
-    assert observation.metadata == {
-        "toolName": lc_tool.name,
-        "decisionId": observation.policy_id,
-        "errorType": "PolicyViolationException",
-    }
+    assert observation.policy_id is None
+    assert observation.metadata["toolName"] == lc_tool.name
+    assert observation.metadata["decisionId"].startswith(f"toolguard:{lc_tool.name}:")
+    assert observation.metadata["errorType"] == "PolicyViolationException"
+    assert "person" not in observation.metadata
 
 
 @pytest.mark.asyncio
@@ -399,7 +400,7 @@ def test_sanitize_observation_message_redacts_tool_output_and_result_tails():
 
 
 @pytest.mark.asyncio
-async def test_guarded_tool_repeated_decisions_have_distinct_policy_ids():
+async def test_guarded_tool_repeated_decisions_have_distinct_decision_ids_without_policy_ids():
     lc_tool = StructuredTool.from_function(my_function)
     mock_toolguard = MagicMock()
     mock_toolguard.guard_toolcall = AsyncMock(
@@ -418,8 +419,10 @@ async def test_guarded_tool_repeated_decisions_have_distinct_policy_ids():
     assert failed_result["ok"] is False
     assert "Alice is 30 years old" in passed_result
     assert [observation.status for _context, observation in recorder.guardrail_decisions] == ["failed", "pass"]
-    policy_ids = [observation.policy_id for _context, observation in recorder.guardrail_decisions]
-    assert all(policy_ids)
-    assert len(set(policy_ids)) == 2
+    assert [observation.policy_id for _context, observation in recorder.guardrail_decisions] == [None, None]
+    decision_ids = [observation.metadata["decisionId"] for _context, observation in recorder.guardrail_decisions]
+    assert all(decision_ids)
+    assert len(set(decision_ids)) == 2
     for _context, observation in recorder.guardrail_decisions:
-        assert observation.metadata["decisionId"] == observation.policy_id
+        assert observation.metadata["toolName"] == lc_tool.name
+        assert "person" not in observation.metadata

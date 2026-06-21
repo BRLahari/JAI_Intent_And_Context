@@ -270,6 +270,7 @@ _SAFE_RUNTIME_METADATA_KEYS = _SAFE_EVIDENCE_METADATA_KEYS | {
     "policyid",
     "policyname",
     "componentname",
+    "decisionid",
     "database",
     "schema",
     "table",
