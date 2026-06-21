@@ -31,8 +31,10 @@ For more information, see the [ToolGuard GitHub repository](https://github.com/A
 | guarded_tools | List[Tool] | Output parameter. Tools with policy enforcement applied. Returns the original tools when the component is disabled. |
 
 
-## Agent Workspace guardrail observations
+## Workspace Guardrails observability
 
-When a guarded tool is invoked from an Agent Workspace run, the runtime emits a sanitized guardrail observation for the right-side **Guardrails** inspector tab. Successful ToolGuard checks are recorded as passing policy checks, and policy violations are recorded as failed checks while preserving the existing tool error response.
+The **Policies** component uses ToolGuard to validate tool execution against the configured business policies. ToolGuard can generate guard code for a project, but that generated code is not the primary content shown in the Agent Workspace **Guardrails** tab.
 
-The observation metadata is intentionally minimal: it includes the tool name and, for policy violations, the policy exception type. It does not include raw tool arguments, raw tool input or output, prompts, credentials, API keys, secrets, or raw tool payloads.
+When a guarded tool runs inside Agent Workspace, each runtime policy pass/fail decision is recorded as a Guardrails observation for the right-side inspector. The tab shows runtime checks and events, including the guarded tool name, check status, and a safe reason such as the policy exception type for violations. Successful ToolGuard checks are recorded as passing policy checks, and policy violations are recorded as failed checks while preserving the existing tool error response.
+
+Guardrails observations are intentionally sanitized. They do not expose raw tool input or output, prompts, credentials, API keys, secrets, tokens, or raw tool payloads.
