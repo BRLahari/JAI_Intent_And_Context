@@ -7,6 +7,7 @@ when a backend execution path explicitly installs a context and recorder.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import math
 from contextlib import asynccontextmanager, contextmanager
@@ -79,6 +80,10 @@ _recorder_var: ContextVar[WorkspaceObservationRecorder | None] = ContextVar(
     "workspace_observation_recorder",
     default=None,
 )
+_recorder_loop_var: ContextVar[asyncio.AbstractEventLoop | None] = ContextVar(
+    "workspace_observation_recorder_loop",
+    default=None,
+)
 
 
 @contextmanager
@@ -109,12 +114,14 @@ def workspace_observation_context(
 async def set_workspace_observation_recorder(
     recorder: WorkspaceObservationRecorder | None,
 ) -> AsyncIterator[WorkspaceObservationRecorder | None]:
-    """Install a recorder for the current async context."""
+    """Install a recorder and its event loop for the current async context."""
     token = _recorder_var.set(recorder)
+    loop_token = _recorder_loop_var.set(asyncio.get_running_loop() if recorder is not None else None)
     try:
         yield recorder
     finally:
         _recorder_var.reset(token)
+        _recorder_loop_var.reset(loop_token)
 
 
 def get_workspace_observation_context() -> WorkspaceObservationContext | None:
@@ -135,30 +142,33 @@ async def emit_guardrail_decision(observation: GuardrailDecisionObservation) -> 
         logger.exception("Failed to record workspace guardrail decision observation")
 
 
-_BLOCKED_METADATA_KEYS = {
-    "api_key",
+_BLOCKED_METADATA_KEY_TOKENS = (
     "apikey",
     "authorization",
-    "body",
-    "chain_of_thought",
-    "content",
+    "chainofthought",
     "credential",
-    "credentials",
-    "document",
-    "headers",
+    "header",
     "input",
     "output",
     "password",
     "payload",
     "prompt",
     "raw",
-    "raw_sql",
     "response",
     "secret",
     "sql",
     "text",
     "token",
-}
+)
+
+
+def _normalize_evidence_metadata_key(key: str) -> str:
+    return "".join(character for character in key.lower() if character.isalnum())
+
+
+def _is_blocked_evidence_metadata_key(key: str) -> bool:
+    normalized_key = _normalize_evidence_metadata_key(key)
+    return any(token in normalized_key for token in _BLOCKED_METADATA_KEY_TOKENS)
 
 
 def _sanitize_evidence_metadata(metadata: dict[str, Any] | None) -> dict[str, Any]:
@@ -170,8 +180,7 @@ def _sanitize_evidence_metadata(metadata: dict[str, Any] | None) -> dict[str, An
     for key, value in metadata.items():
         if not isinstance(key, str):
             continue
-        normalized_key = key.lower().replace("-", "_")
-        if normalized_key in _BLOCKED_METADATA_KEYS or normalized_key.startswith("raw_"):
+        if _is_blocked_evidence_metadata_key(key):
             continue
         if isinstance(value, str):
             trimmed = value.strip()
@@ -185,6 +194,41 @@ def _sanitize_evidence_metadata(metadata: dict[str, Any] | None) -> dict[str, An
         elif value is None:
             continue
     return safe
+
+
+def _build_evidence_source_observation(
+    source_type: EvidenceSourceObservation | str,
+    name: str | None = None,
+    confidence: float | None = None,
+    freshness: str | None = None,
+    metadata: dict[str, Any] | None = None,
+) -> EvidenceSourceObservation:
+    if isinstance(source_type, EvidenceSourceObservation):
+        return EvidenceSourceObservation(
+            source_type=source_type.source_type,
+            name=source_type.name,
+            confidence=source_type.confidence,
+            freshness=source_type.freshness,
+            metadata=_sanitize_evidence_metadata(source_type.metadata),
+        )
+    return EvidenceSourceObservation(
+        source_type=source_type,
+        name=name,
+        confidence=confidence,
+        freshness=freshness,
+        metadata=_sanitize_evidence_metadata(metadata),
+    )
+
+
+async def _record_evidence_source_observation(
+    context: WorkspaceObservationContext,
+    recorder: WorkspaceObservationRecorder,
+    observation: EvidenceSourceObservation,
+) -> None:
+    try:
+        await recorder.record_evidence_source(context, observation)
+    except Exception:
+        logger.exception("Failed to record workspace evidence source observation")
 
 
 async def emit_evidence_source(
@@ -206,28 +250,41 @@ async def emit_evidence_source(
     if context is None or recorder is None:
         return
 
-    observation = (
-        source_type
-        if isinstance(source_type, EvidenceSourceObservation)
-        else EvidenceSourceObservation(
-            source_type=source_type,
-            name=name,
-            confidence=confidence,
-            freshness=freshness,
-            metadata=_sanitize_evidence_metadata(metadata),
-        )
+    observation = _build_evidence_source_observation(
+        source_type,
+        name=name,
+        confidence=confidence,
+        freshness=freshness,
+        metadata=metadata,
     )
+    await _record_evidence_source_observation(context, recorder, observation)
 
-    if isinstance(source_type, EvidenceSourceObservation):
-        observation = EvidenceSourceObservation(
-            source_type=source_type.source_type,
-            name=source_type.name,
-            confidence=source_type.confidence,
-            freshness=source_type.freshness,
-            metadata=_sanitize_evidence_metadata(source_type.metadata),
-        )
 
-    try:
-        await recorder.record_evidence_source(context, observation)
-    except Exception:
-        logger.exception("Failed to record workspace evidence source observation")
+def emit_evidence_source_nowait(
+    source_type: EvidenceSourceObservation | str,
+    name: str | None = None,
+    confidence: float | None = None,
+    freshness: str | None = None,
+    metadata: dict[str, Any] | None = None,
+) -> bool:
+    """Schedule evidence-source recording from sync code, including worker threads.
+
+    Returns ``True`` when recording was scheduled and ``False`` when workspace
+    observation is inactive. Exceptions raised by recorders are swallowed and
+    logged by the scheduled coroutine, matching :func:`emit_evidence_source`.
+    """
+    context = _context_var.get()
+    recorder = _recorder_var.get()
+    loop = _recorder_loop_var.get()
+    if context is None or recorder is None or loop is None or loop.is_closed():
+        return False
+
+    observation = _build_evidence_source_observation(
+        source_type,
+        name=name,
+        confidence=confidence,
+        freshness=freshness,
+        metadata=metadata,
+    )
+    asyncio.run_coroutine_threadsafe(_record_evidence_source_observation(context, recorder, observation), loop)
+    return True

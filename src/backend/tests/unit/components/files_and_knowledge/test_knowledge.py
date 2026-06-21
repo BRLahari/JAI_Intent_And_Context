@@ -489,6 +489,25 @@ class TestOutputHandleTypesMatchStarterEdges:
 
 
 class TestKnowledgeEvidenceObservation:
+    def test_safe_document_evidence_metadata_preserves_restriction_flags_and_suppresses_identifiers(self) -> None:
+        metadata = {
+            "_id": "doc-1",
+            "chunk_id": "chunk-1",
+            "title": "Confidential roadmap",
+            "classification": "confidential",
+        }
+
+        from lfx.components.files_and_knowledge.knowledge import _safe_document_evidence_metadata
+
+        result = _safe_document_evidence_metadata(metadata, rank=1, score=-0.7)
+
+        assert result["rank"] == 1
+        assert result["score"] == 0.7
+        assert result["classification"] == "confidential"
+        assert "documentId" not in result
+        assert "chunkId" not in result
+        assert "title" not in result
+
     async def test_retrieve_data_emits_sanitized_evidence_with_workspace_context(self, monkeypatch) -> None:
         """Knowledge retrieval emits source identifiers without raw document text."""
         from types import SimpleNamespace
@@ -550,7 +569,9 @@ class TestKnowledgeEvidenceObservation:
         monkeypatch.setattr(component, "_resolve_model_selection", lambda _metadata: [{"name": "fake"}])
         monkeypatch.setattr("lfx.components.files_and_knowledge.knowledge.get_embeddings", lambda **_kwargs: object())
         monkeypatch.setattr(component, "_resolve_backend", AsyncMock(return_value=("chroma", {})))
-        monkeypatch.setattr("lfx.components.files_and_knowledge.knowledge.create_backend", lambda **_kwargs: Backend())
+        monkeypatch.setattr(
+            "lfx.components.files_and_knowledge.knowledge.create_backend", lambda *_args, **_kwargs: Backend()
+        )
 
         recorder = Recorder()
         with workspace_observation_context(run_id="run-1"):
@@ -610,7 +631,9 @@ class TestKnowledgeEvidenceObservation:
         monkeypatch.setattr(component, "_resolve_model_selection", lambda _metadata: [{"name": "fake"}])
         monkeypatch.setattr("lfx.components.files_and_knowledge.knowledge.get_embeddings", lambda **_kwargs: object())
         monkeypatch.setattr(component, "_resolve_backend", AsyncMock(return_value=("chroma", {})))
-        monkeypatch.setattr("lfx.components.files_and_knowledge.knowledge.create_backend", lambda **_kwargs: Backend())
+        monkeypatch.setattr(
+            "lfx.components.files_and_knowledge.knowledge.create_backend", lambda *_args, **_kwargs: Backend()
+        )
 
         result = await component.retrieve_data()
 

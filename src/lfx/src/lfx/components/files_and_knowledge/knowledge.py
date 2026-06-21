@@ -100,6 +100,14 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 
+def _metadata_truthy(value: Any) -> bool:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str):
+        return value.strip().lower() in {"1", "true", "yes", "restricted", "private", "confidential"}
+    return bool(value)
+
+
 def _safe_document_evidence_metadata(
     metadata: dict[str, Any] | None, *, rank: int, score: float | None
 ) -> dict[str, Any]:
@@ -108,6 +116,47 @@ def _safe_document_evidence_metadata(
         safe["score"] = -1 * score
     if not metadata:
         return safe
+
+    flag_map = {
+        "restricted": "restricted",
+        "restricted_name": "restrictedName",
+        "restrictedName": "restrictedName",
+        "name_restricted": "nameRestricted",
+        "nameRestricted": "nameRestricted",
+        "visibility": "visibility",
+        "access": "access",
+        "classification": "classification",
+        "data_classification": "dataClassification",
+        "dataClassification": "dataClassification",
+    }
+    for raw_key, output_key in flag_map.items():
+        value = metadata.get(raw_key)
+        if isinstance(value, (str, bool)) and value != "":
+            safe[output_key] = str(value)[:128] if isinstance(value, str) else value
+
+    visibility = str(metadata.get("visibility") or metadata.get("access") or "").strip().lower()
+    classification = (
+        str(
+            metadata.get("classification")
+            or metadata.get("dataClassification")
+            or metadata.get("data_classification")
+            or ""
+        )
+        .strip()
+        .lower()
+    )
+    has_restricted_identifier = (
+        _metadata_truthy(metadata.get("restricted"))
+        or _metadata_truthy(metadata.get("restricted_name"))
+        or _metadata_truthy(metadata.get("restrictedName"))
+        or _metadata_truthy(metadata.get("name_restricted"))
+        or _metadata_truthy(metadata.get("nameRestricted"))
+        or visibility in {"restricted", "private", "confidential"}
+        or classification in {"restricted", "private", "confidential"}
+    )
+    if has_restricted_identifier:
+        return safe
+
     key_map = {
         "_id": "documentId",
         "document_id": "documentId",

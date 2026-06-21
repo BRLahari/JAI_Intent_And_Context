@@ -9,6 +9,7 @@ from lfx.observability.workspace import (
     GuardrailDecisionObservation,
     WorkspaceObservationContext,
     emit_evidence_source,
+    emit_evidence_source_nowait,
     emit_guardrail_decision,
     get_workspace_observation_context,
     set_workspace_observation_recorder,
@@ -149,6 +150,9 @@ def test_emit_evidence_source_helper_sanitizes_raw_payload_fields() -> None:
                         "raw_sql": "select * from secrets",
                         "text": "raw document text",
                         "token": "secret-token",
+                        "accessToken": "compound-secret-token",
+                        "rawToolOutput": "raw tool payload",
+                        "promptText": "prompt payload",
                         "score": 0.8,
                     },
                 )
@@ -158,5 +162,29 @@ def test_emit_evidence_source_helper_sanitizes_raw_payload_fields() -> None:
         observation = recorder.evidence[0][1]
         assert observation.source_type == "document"
         assert observation.metadata == {"documentId": "doc-1", "score": 0.8}
+
+    asyncio.run(run())
+
+
+def test_emit_evidence_source_nowait_records_from_worker_thread() -> None:
+    async def run() -> None:
+        recorder = FakeRecorder()
+
+        with workspace_observation_context(run_id="run-1") as context:
+            async with set_workspace_observation_recorder(recorder):
+                scheduled = await asyncio.to_thread(
+                    emit_evidence_source_nowait,
+                    source_type="table",
+                    name="orders",
+                    metadata={"queryHash": "abc123", "rawToolOutput": "secret payload"},
+                )
+                await asyncio.sleep(0.01)
+
+        assert scheduled is True
+        assert len(recorder.evidence) == 1
+        assert recorder.evidence[0][0] == context
+        observation = recorder.evidence[0][1]
+        assert observation.source_type == "table"
+        assert observation.metadata == {"queryHash": "abc123"}
 
     asyncio.run(run())

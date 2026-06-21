@@ -1,4 +1,3 @@
-import asyncio
 import hashlib
 import re
 from typing import TYPE_CHECKING, Any
@@ -8,7 +7,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from lfx.custom.custom_component.component_with_cache import ComponentWithCache
 from lfx.io import BoolInput, MessageTextInput, MultilineInput, Output
-from lfx.observability.workspace import emit_evidence_source
+from lfx.observability.workspace import emit_evidence_source_nowait
 from lfx.schema.dataframe import DataFrame
 from lfx.schema.message import Message
 from lfx.services.cache.utils import CacheMiss
@@ -28,17 +27,16 @@ def _first_table_name(query: str) -> str | None:
     return match.group(1).strip('"')
 
 
-_BACKGROUND_EVIDENCE_TASKS: set[asyncio.Task[None]] = set()
-
-
-def _schedule_evidence_source(**kwargs: Any) -> None:
-    try:
-        loop = asyncio.get_running_loop()
-    except RuntimeError:
-        return
-    task = loop.create_task(emit_evidence_source(**kwargs))
-    _BACKGROUND_EVIDENCE_TASKS.add(task)
-    task.add_done_callback(_BACKGROUND_EVIDENCE_TASKS.discard)
+def _safe_database_name(engine: Any) -> str | None:
+    url = getattr(engine, "url", None)
+    database = getattr(url, "database", None)
+    if not database:
+        return None
+    driver_name = str(getattr(url, "drivername", "")).lower()
+    database_name = str(database)
+    if driver_name.startswith("sqlite") or database_name.startswith(("/", "\\")) or ":\\" in database_name:
+        return None
+    return database_name
 
 
 class SQLComponent(ComponentWithCache):
@@ -118,12 +116,12 @@ class SQLComponent(ComponentWithCache):
         metadata: dict[str, Any] = {"queryHash": _query_hash(self.query)}
         engine = getattr(self.db, "_engine", None) if self.db is not None else None
         if engine is not None:
-            database = getattr(engine.url, "database", None)
+            database = _safe_database_name(engine)
             if database:
-                metadata["database"] = str(database)
+                metadata["database"] = database
         if table_name:
             metadata["table"] = table_name
-        _schedule_evidence_source(
+        emit_evidence_source_nowait(
             source_type="table" if table_name else "query",
             name=table_name,
             metadata=metadata,

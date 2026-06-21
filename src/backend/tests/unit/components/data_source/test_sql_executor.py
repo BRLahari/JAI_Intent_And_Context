@@ -102,52 +102,53 @@ class TestSQLComponent(ComponentTestBaseWithoutClient):
         assert result.iloc[0]["id"] == 1
         assert result.iloc[0]["name"] == "name_test"
 
+    def test_sql_component_emits_sanitized_evidence_with_workspace_context(
+        self, component_class: type[SQLComponent], default_kwargs
+    ):
+        """Successful SQL execution records only safe query metadata in workspace context."""
+        import asyncio
 
-def test_sql_component_emits_sanitized_evidence_with_workspace_context(
-    component_class: type[SQLComponent], default_kwargs
-):
-    """Successful SQL execution records only safe query metadata in workspace context."""
-    import asyncio
+        from lfx.observability.workspace import (
+            WorkspaceObservationContext,
+            set_workspace_observation_recorder,
+            workspace_observation_context,
+        )
 
-    from lfx.observability.workspace import (
-        WorkspaceObservationContext,
-        set_workspace_observation_recorder,
-        workspace_observation_context,
-    )
+        class Recorder:
+            def __init__(self) -> None:
+                self.evidence = []
 
-    class Recorder:
-        def __init__(self) -> None:
-            self.evidence = []
+            async def record_evidence_source(self, context: WorkspaceObservationContext, observation) -> None:
+                self.evidence.append((context, observation))
 
-        async def record_evidence_source(self, context: WorkspaceObservationContext, observation) -> None:
-            self.evidence.append((context, observation))
+        async def run() -> Recorder:
+            recorder = Recorder()
+            with workspace_observation_context(run_id="run-1"):
+                async with set_workspace_observation_recorder(recorder):
+                    component = component_class(**default_kwargs)
+                    await asyncio.to_thread(component.build_component)
+                    await asyncio.sleep(0.01)
+            return recorder
 
-    async def run() -> Recorder:
-        recorder = Recorder()
-        with workspace_observation_context(run_id="run-1"):
-            async with set_workspace_observation_recorder(recorder):
-                component = component_class(**default_kwargs)
-                component.build_component()
-                await asyncio.sleep(0)
-        return recorder
+        recorder = asyncio.run(run())
 
-    recorder = asyncio.run(run())
+        assert len(recorder.evidence) == 1
+        _context, observation = recorder.evidence[0]
+        assert observation.source_type == "table"
+        assert observation.name == "test"
+        assert observation.metadata["table"] == "test"
+        assert "database" not in observation.metadata
+        assert "queryHash" in observation.metadata
+        assert default_kwargs["query"] not in observation.metadata.values()
+        assert "sql" not in {key.lower() for key in observation.metadata}
 
-    assert len(recorder.evidence) == 1
-    _context, observation = recorder.evidence[0]
-    assert observation.source_type == "table"
-    assert observation.name == "test"
-    assert observation.metadata["table"] == "test"
-    assert "queryHash" in observation.metadata
-    assert default_kwargs["query"] not in observation.metadata.values()
-    assert "sql" not in {key.lower() for key in observation.metadata}
+    def test_sql_component_without_workspace_context_is_unchanged(
+        self, component_class: type[SQLComponent], default_kwargs
+    ):
+        """Outside workspace context, SQL behavior remains unchanged and records nothing."""
+        component = component_class(**default_kwargs)
 
+        result = component.build_component()
 
-def test_sql_component_without_workspace_context_is_unchanged(component_class: type[SQLComponent], default_kwargs):
-    """Outside workspace context, SQL behavior remains unchanged and records nothing."""
-    component = component_class(**default_kwargs)
-
-    result = component.build_component()
-
-    assert isinstance(result, Message)
-    assert result.text == "[{'id': 1, 'name': 'name_test'}]"
+        assert isinstance(result, Message)
+        assert result.text == "[{'id': 1, 'name': 'name_test'}]"
