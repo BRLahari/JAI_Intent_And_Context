@@ -1048,16 +1048,16 @@ class WorkspaceRunService:
             run_id_strings = [str(run_id) for run_id in run_ids]
             run_flow_ids = list({run.flow_id for run in candidate_runs})
             run_session_ids = list({run.session_id for run in candidate_runs if run.session_id})
-            message_user_id = col(MessageTable.session_metadata)["user_id"].as_string()
-            namespace_message_predicate = (
-                (col(MessageTable.flow_id).in_(run_flow_ids))
-                & (col(MessageTable.session_id).in_(run_session_ids))
-                & (message_user_id == str(current_user.id))
+            namespace_message_predicate = (col(MessageTable.flow_id).in_(run_flow_ids)) & (
+                col(MessageTable.session_id).in_(run_session_ids)
             )
             message_rows = list(
                 (
                     await session.exec(
-                        select(MessageTable).where(
+                        select(MessageTable)
+                        .where(MessageTable.timestamp >= window_start)
+                        .where(MessageTable.timestamp <= window_end)
+                        .where(
                             or_(
                                 col(MessageTable.run_id).in_(run_ids),
                                 col(MessageTable.session_metadata)["workspace_run_id"].as_string().in_(run_id_strings),
@@ -1085,14 +1085,24 @@ class WorkspaceRunService:
                         metadata_run_uuid = None
                     if metadata_run_uuid in runs_by_id:
                         matched_run_ids.add(metadata_run_uuid)
-                if (message.session_metadata or {}).get("user_id") == str(current_user.id):
+                if not matched_run_ids:
                     message_timestamp = WorkspaceRunService._normalize_datetime(message.timestamp)
+                    namespace_matches: list[WorkspaceRun] = []
                     for namespace_run in runs_by_namespace.get((message.flow_id, message.session_id), []):
                         run_start, run_end = run_intervals[namespace_run.id]
                         if WorkspaceRunService._interval_overlaps(
                             message_timestamp, message_timestamp, run_start, run_end
                         ):
-                            matched_run_ids.add(namespace_run.id)
+                            namespace_matches.append(namespace_run)
+                    if namespace_matches:
+                        owning_run = max(
+                            namespace_matches,
+                            key=lambda item: (
+                                WorkspaceRunService._normalize_datetime(item.started_at or item.created_at),
+                                str(item.id),
+                            ),
+                        )
+                        matched_run_ids.add(owning_run.id)
                 for matched_run_id in matched_run_ids:
                     matched_run = runs_by_id[matched_run_id]
                     if message.flow_id != matched_run.flow_id or message.session_id != matched_run.session_id:
@@ -1113,7 +1123,7 @@ class WorkspaceRunService:
             )
             if span_working_time_ms:
                 agent_working_time_ms += span_working_time_ms
-            elif run.started_at is not None:
+            elif not spans and run.started_at is not None:
                 agent_working_time_ms += WorkspaceRunService._clamp_interval_ms(
                     run_start, run_end, window_start, window_end
                 )
