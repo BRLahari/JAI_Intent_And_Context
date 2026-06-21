@@ -1239,3 +1239,7 @@ Evidence source ordering is deterministic for replay and UI inspection: numeric 
 Follow-up review hardening keeps all runtime bridge writes server-side while tightening frontend-visible redaction. Guardrail check read models are now populated from `metadata_json` explicitly instead of Pydantic alias-based SQLModel attribute validation. Guardrail event messages are stored as safe display text when messages contain sensitive runtime context such as SQL, prompts, raw tool payloads, secrets, tokens, credentials, or API-key-like material.
 
 Evidence redaction now fails closed for unknown source types, honors both snake_case and camelCase restricted-name flags, suppresses source-identifying metadata when the evidence source name is redacted, and applies the same redacted display name plus sequence/rank ordering in run-detail payloads and the dedicated evidence endpoint.
+
+## Runtime bridge classification hardening — 2026-06-21
+
+Guardrail display-message sanitization treats prompt-labeled runtime content as unsafe, not only raw SQL or secret-like key names. Evidence runtime metadata preserves server-side restriction and classification flags (`visibility`, `access`, `restricted*`, `classification`, `dataClassification`) so original runs and branch-copied runs keep the same redaction decisions while client-safe metadata continues to omit those control flags and source-identifying fields when names are redacted.

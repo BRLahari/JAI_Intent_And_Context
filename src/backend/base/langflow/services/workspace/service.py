@@ -265,6 +265,8 @@ _SAFE_RUNTIME_METADATA_KEYS = _SAFE_EVIDENCE_METADATA_KEYS | {
     "namerestricted",
     "visibility",
     "access",
+    "classification",
+    "dataclassification",
 }
 _SUPPORTED_EVIDENCE_SOURCE_TYPES = {
     "table",
@@ -1761,7 +1763,7 @@ class WorkspaceRunService:
                         source_type=source.source_type,
                         freshness=source.freshness,
                         confidence=source.confidence,
-                        metadata_json=WorkspaceRunService._safe_evidence_metadata(source.metadata_json) or None,
+                        metadata_json=WorkspaceRunService._safe_runtime_metadata(source.metadata_json) or None,
                     )
                 )
             copied_counts["evidence_sources"] = len(evidence_sources)
@@ -2480,7 +2482,21 @@ class WorkspaceRunService:
             return "Guardrail decision recorded."
         normalized = _normalize_sensitive_key(text)
         normalized_words = f" {' '.join(text.lower().split())} "
-        if any(part in normalized for part in _SENSITIVE_WORKSPACE_EVENT_KEY_PARTS) or any(
+        has_prompt_labeled_runtime_content = any(
+            prompt_marker in normalized_words
+            for prompt_marker in (
+                " prompt ",
+                " prompt: ",
+                " user prompt ",
+                " user prompt: ",
+                " system prompt ",
+                " system prompt: ",
+            )
+        )
+        if (
+            has_prompt_labeled_runtime_content
+            or any(part in normalized for part in _SENSITIVE_WORKSPACE_EVENT_KEY_PARTS)
+        ) or any(
             sql_marker in normalized_words
             for sql_marker in (
                 " select ",
@@ -2757,7 +2773,15 @@ class WorkspaceRunService:
             "nameRestricted",
         )
         visibility = str(metadata.get("visibility") or metadata.get("access") or "").strip().lower()
+        classification = str(
+            metadata.get("classification")
+            or metadata.get("dataClassification")
+            or metadata.get("data_classification")
+            or ""
+        ).strip().lower()
         if restricted or visibility in {"restricted", "private", "confidential"}:
+            return False
+        if classification in {"restricted", "private", "confidential"}:
             return False
         if getattr(current_user, "is_superuser", False):
             return True
