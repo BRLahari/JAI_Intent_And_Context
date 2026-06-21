@@ -19,6 +19,14 @@
 - Retry handlers for messages, inspector sections, trace-console data, and top-bar refresh behavior.
 - Warning-dot computation for inspector tabs, based on persisted-run session state, normalized guardrail, trace, evidence, memory, ops, query-error, and action-error signals. No-session/local-shell states suppress all dots; lazy `undefined` section data is not treated as empty endpoint data; Trace dots do not depend on the active Trace tab.
 
+## Runtime observability contract
+
+- **Guardrails data ownership:** Policies/ToolGuard runtime decisions are written by the backend runtime bridge and flow to `GET /api/v1/workspace/runs/{run_id}/guardrails`. The Guardrails inspector tab owns display of these runtime checks/events, including tool name, status, and safe reason. Generated guard code is not rendered as the main Guardrails tab content.
+- **Evidence data ownership:** Company data sources referenced by runtime components are written by the backend runtime bridge and flow to `GET /api/v1/workspace/runs/{run_id}/evidence`. Evidence rows must contain sanitized source references only, not raw payloads, prompts, raw SQL, secrets, tokens, credentials, or raw tool input/output.
+- **Stream events:** The canonical stream events for targeted refresh are `guardrail.check.updated` for Guardrails data and `evidence.source.created` for Evidence data. Reducer flags should invalidate/refetch only the affected query family plus required run chrome, and must not reset inspector navigation or layout state.
+- **Evidence empty state:** When no company data source was referenced for a run, `/evidence` returns empty source arrays and the Evidence inspector renders an explicit empty state instead of treating the lazy query as a warning.
+- **Diagnostic navigation:** Keep Overview, Trace, Guardrails, Evidence, Memory, and Ops navigation owned by `RunInspectorPanel`. Runtime observability updates may refresh data, but they must not create a new tab or move diagnostic tabs into the center conversation panel.
+
 ## Normalizers
 
 - `src/frontend/src/pages/AgentWorkspacePage/normalizeGuardrailsSection.ts`
