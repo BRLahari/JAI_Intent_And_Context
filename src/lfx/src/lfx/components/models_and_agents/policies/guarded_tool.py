@@ -29,7 +29,7 @@ _RUNTIME_CONTEXT_LABEL_PATTERN = (
     r"tool[_ -]?output|raw[_ -]?output|output|result|response)"
 )
 _QUOTED_SECRET_VALUE_PATTERN = re.compile(
-    rf"(?i)([\"']?{_SECRET_KEY_PATTERN}[\"']?\s*[:=]\s*)([\"'])(.*?)(\2)"
+    rf"(?is)([\"']?{_SECRET_KEY_PATTERN}[\"']?\s*[:=]\s*)([\"'])(.*?)(\2)"
 )
 _UNQUOTED_AUTH_SECRET_VALUE_PATTERN = re.compile(
     rf"(?i)([\"']?{_AUTH_HEADER_KEY_PATTERN}[\"']?\s*[:=]\s*)(?![\"'])([^\n,;}}]+)"
