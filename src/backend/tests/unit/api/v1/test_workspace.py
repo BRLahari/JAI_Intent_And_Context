@@ -1342,6 +1342,8 @@ async def test_record_guardrail_decision_writes_check_event_and_run_event(
     assert "rawSql" not in checks[0].metadata_json
     assert len(guardrail_events) == 1
     assert guardrail_events[0].check_id == checks[0].id
+    assert guardrail_events[0].metadata_json == checks[0].metadata_json
+    assert "toolCallId" not in guardrail_events[0].metadata_json
     assert "SELECT" not in guardrail_events[0].message
     assert "payroll" not in guardrail_events[0].message
     assert "redacted" in guardrail_events[0].message
@@ -1349,7 +1351,7 @@ async def test_record_guardrail_decision_writes_check_event_and_run_event(
     assert run_events[0].event_type == "guardrail.check.updated"
     assert run_events[0].actor == "system"
     assert run_events[0].payload_json["level"] == "error"
-    assert run_events[0].payload_json["metadata"]["toolCallId"] == "call-1"
+    assert "toolCallId" not in run_events[0].payload_json["metadata"]
     assert run_events[0].payload_json["metadata"]["workspace_session_id"] == workspace_run.session_id
     assert "SELECT" not in run_events[0].payload_json["message"]
     assert "payroll" not in run_events[0].payload_json["message"]
@@ -1585,7 +1587,16 @@ async def test_record_guardrail_decision_failed_appears_in_guardrails_api_and_pa
     assert any(check["status"] == "failed" and check["name"] == "Customer policy" for check in payload["checks"])
     assert any(check["status"] == "pass" and check["name"] == "Customer policy pass" for check in payload["checks"])
     failed_check = next(check for check in payload["checks"] if check["name"] == "Customer policy")
+    failed_event = next(event for event in payload["events"] if event["checkId"] == failed_check["id"])
+    assert failed_event["metadata"] == {
+        "policyName": "Customer policy",
+        "tool_name": "lookup_customer",
+        "policy_name": "Customer policy",
+        "policy_id": None,
+        "component_name": "Policies",
+    }
     assert "prompt" not in failed_check["metadata"]
+    assert "prompt" not in failed_event["metadata"]
     assert "payroll records" not in failed_check["detail"]
     events = (
         await async_session.exec(

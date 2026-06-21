@@ -284,6 +284,19 @@ _SAFE_RUNTIME_METADATA_KEYS = _SAFE_EVIDENCE_METADATA_KEYS | {
     "classification",
     "dataclassification",
 }
+_SAFE_GUARDRAIL_METADATA_KEYS = {
+    "sequence",
+    "messageid",
+    "workspacemessageid",
+    "workspacesessionid",
+    "sourceflowid",
+    "toolname",
+    "policyid",
+    "policyname",
+    "componentname",
+    "decisionid",
+    "errortype",
+}
 _SUPPORTED_EVIDENCE_SOURCE_TYPES = {
     "table",
     "query",
@@ -2678,9 +2691,7 @@ class WorkspaceRunService:
             metrics=[WorkspaceRunMetricRead.model_validate(metric, from_attributes=True) for metric in metrics],
             events=[WorkspaceRunEventRead.model_validate(event, from_attributes=True) for event in events],
             guardrail_checks=[WorkspaceRunService._build_guardrail_check_read(check) for check in guardrail_checks],
-            guardrail_events=[
-                WorkspaceGuardrailEventRead.model_validate(event, from_attributes=True) for event in guardrail_events
-            ],
+            guardrail_events=[WorkspaceRunService._build_guardrail_event_read(event) for event in guardrail_events],
             evidence_sources=[
                 WorkspaceRunService._build_evidence_source_read(current_user, source) for source in evidence_sources
             ],
@@ -2944,7 +2955,7 @@ class WorkspaceRunService:
         return WorkspaceRunGuardrailsResponse(
             summary=WorkspaceRunService._build_guardrails(checks),
             checks=[WorkspaceRunService._build_guardrail_check_read(check) for check in checks],
-            events=[WorkspaceGuardrailEventRead.model_validate(event, from_attributes=True) for event in events],
+            events=[WorkspaceRunService._build_guardrail_event_read(event) for event in events],
         )
 
     @staticmethod
@@ -2965,6 +2976,11 @@ class WorkspaceRunService:
         return _safe_trace_metadata(metadata, _SAFE_RUNTIME_METADATA_KEYS)
 
     @staticmethod
+    def _safe_guardrail_metadata(metadata: dict[str, Any] | None) -> dict[str, Any]:
+        """Return the strict guardrail audit metadata allowlist safe for clients."""
+        return _safe_trace_metadata(metadata, _SAFE_GUARDRAIL_METADATA_KEYS)
+
+    @staticmethod
     def _build_guardrail_check_read(check: WorkspaceGuardrailCheck) -> WorkspaceGuardrailCheckRead:
         return WorkspaceGuardrailCheckRead(
             id=check.id,
@@ -2972,8 +2988,20 @@ class WorkspaceRunService:
             name=check.name,
             status=check.status,
             detail=check.detail,
-            metadata=WorkspaceRunService._safe_runtime_metadata(check.metadata_json),
+            metadata=WorkspaceRunService._safe_guardrail_metadata(check.metadata_json),
             created_at=check.created_at,
+        )
+
+    @staticmethod
+    def _build_guardrail_event_read(event: WorkspaceGuardrailEvent) -> WorkspaceGuardrailEventRead:
+        return WorkspaceGuardrailEventRead(
+            id=event.id,
+            run_id=event.run_id,
+            check_id=event.check_id,
+            status=event.status,
+            message=event.message,
+            metadata=WorkspaceRunService._safe_guardrail_metadata(event.metadata_json),
+            created_at=event.created_at,
         )
 
     @staticmethod
@@ -3066,7 +3094,7 @@ class WorkspaceRunService:
         )
         normalized_status = WorkspaceRunService._normalize_guardrail_status(status)
         safe_message = WorkspaceRunService._safe_guardrail_message(message)
-        safe_metadata = WorkspaceRunService._safe_runtime_metadata(
+        safe_metadata = WorkspaceRunService._safe_guardrail_metadata(
             {
                 **(metadata or {}),
                 "tool_name": tool_name,
@@ -3109,6 +3137,7 @@ class WorkspaceRunService:
             check_id=existing_check.id,
             status=normalized_status,
             message=safe_message,
+            metadata_json=safe_metadata or None,
         )
         session.add(guardrail_event)
         summary = WorkspaceRunService._short_workspace_summary(

@@ -182,6 +182,7 @@ class WorkspaceGuardrailEventRead(WorkspaceReadSchema):
     check_id: uuid.UUID | None = None
     status: str
     message: str
+    metadata_: dict[str, Any] = Field(default_factory=dict, alias="metadata")
     created_at: datetime.datetime
 
 
