@@ -513,7 +513,9 @@ export function RunSidebar({
                     const isRenaming = renamingSessionId === item.id;
                     const shortId = getSessionRowDiscriminator(item);
                     const canRename = !item.isDefault;
-                    const deleteSessionLabel = `Delete session ${item.title} ${shortId}`;
+                    const deleteSessionLabel = item.isDefault
+                      ? `Clear default session ${shortId}`
+                      : `Delete session ${item.title} ${shortId}`;
 
                     return (
                       <li key={item.id}>
@@ -660,19 +662,21 @@ export function RunSidebar({
                                     ✎
                                   </button>
                                 ) : null}
-                                {!item.isDefault ? (
-                                  <button
-                                    aria-label={deleteSessionLabel}
-                                    className="h-6 w-6 rounded text-[12px]"
-                                    data-session-id={item.id}
-                                    onClick={() => deleteSession(item)}
-                                    style={{ color: theme.textSecondary }}
-                                    title={`Delete session ${item.title}`}
-                                    type="button"
-                                  >
-                                    ×
-                                  </button>
-                                ) : null}
+                                <button
+                                  aria-label={deleteSessionLabel}
+                                  className="h-6 w-6 rounded text-[12px]"
+                                  data-session-id={item.id}
+                                  onClick={() => deleteSession(item)}
+                                  style={{ color: theme.textSecondary }}
+                                  title={
+                                    item.isDefault
+                                      ? "Clear default session"
+                                      : `Delete session ${item.title}`
+                                  }
+                                  type="button"
+                                >
+                                  ×
+                                </button>
                               </>
                             )}
                           </span>

@@ -1,8 +1,11 @@
-const React = require('react');
+const React = require("react");
 
-function Prism({ children }) {
-  return React.createElement('pre', null, children);
+function SyntaxHighlighterMock({ children }) {
+  return React.createElement("pre", null, children);
 }
 
-module.exports = { Prism };
-module.exports.default = { Prism };
+module.exports = {
+  Light: SyntaxHighlighterMock,
+  Prism: SyntaxHighlighterMock,
+};
+module.exports.default = module.exports;

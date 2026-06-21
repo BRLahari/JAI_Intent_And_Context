@@ -10841,7 +10841,7 @@ describe("AgentWorkspacePage", () => {
     );
   });
 
-  it("keeps Default Session stable by hiding rename and delete actions", async () => {
+  it("keeps Default Session stable and exposes clear instead of rename", async () => {
     render(<AgentWorkspacePage />);
 
     const defaultSession = await findSessionButton("Default Session");
@@ -10852,8 +10852,8 @@ describe("AgentWorkspacePage", () => {
       "true",
     );
     expect(
-      screen.queryByRole("button", { name: /Delete session Default Session/ }),
-    ).not.toBeInTheDocument();
+      screen.getByRole("button", { name: /Clear default session/ }),
+    ).toBeInTheDocument();
     expect(
       screen.queryByRole("button", { name: /Rename session Default Session/ }),
     ).not.toBeInTheDocument();
@@ -11079,7 +11079,7 @@ describe("AgentWorkspacePage", () => {
     });
   });
 
-  it("keeps persisted Default Session stable and hides destructive session actions", async () => {
+  it("clears persisted Default Session data through the shared API while preserving the default row", async () => {
     mockGetSharedWorkspaceSessions.mockResolvedValue({
       data: {
         items: [
@@ -11104,13 +11104,20 @@ describe("AgentWorkspacePage", () => {
     const defaultSession = await findSessionButton("Default Session");
     expect(defaultSession).toHaveAttribute("data-run-id", "run-default-1");
 
-    expect(
-      screen.queryByRole("button", { name: /Delete session Default Session/ }),
-    ).not.toBeInTheDocument();
-    expect(
-      screen.queryByRole("button", { name: /Rename session Default Session/ }),
-    ).not.toBeInTheDocument();
-    expect(mockDeleteSharedWorkspaceSession).not.toHaveBeenCalled();
+    fireEvent.click(
+      screen.getByRole("button", { name: /Clear default session/ }),
+    );
+
+    await waitFor(() => {
+      expect(mockDeleteSharedWorkspaceSession).toHaveBeenCalledWith({
+        sourceFlowId: "flow-1",
+        sessionId: "default-session",
+      });
+    });
+    expect(getSessionButton("Default Session")).toBeInTheDocument();
+    expect(getSessionButton("Default Session")).not.toHaveAttribute(
+      "data-run-id",
+    );
   });
 
   it("shows invalid workspace for a PRIVATE flow instead of using owner/private workspace mode", async () => {

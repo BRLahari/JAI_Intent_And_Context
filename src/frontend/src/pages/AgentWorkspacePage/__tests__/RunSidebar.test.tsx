@@ -164,7 +164,7 @@ describe("RunSidebar", () => {
     expect(screen.getByText("workspace-user")).toBeInTheDocument();
   });
 
-  it("hides rename and delete actions for Default Session", () => {
+  it("hides rename but keeps clear reachable for Default Session", () => {
     const onRenameSession = jest.fn();
     const onDeleteSession = jest.fn();
 
@@ -197,11 +197,11 @@ describe("RunSidebar", () => {
     expect(
       screen.queryByRole("button", { name: /Rename session Default Session/ }),
     ).not.toBeInTheDocument();
-    expect(
-      screen.queryByRole("button", { name: /Delete session Default Session/ }),
-    ).not.toBeInTheDocument();
+    fireEvent.click(
+      screen.getByRole("button", { name: /Clear default session/ }),
+    );
     expect(onRenameSession).not.toHaveBeenCalled();
-    expect(onDeleteSession).not.toHaveBeenCalled();
+    expect(onDeleteSession).toHaveBeenCalledWith("default-session");
   });
 
   it("omits missing agent names from session metadata", () => {
@@ -1360,8 +1360,8 @@ describe("RunSidebar", () => {
       screen.queryByRole("button", { name: /Rename session Default Session/ }),
     ).not.toBeInTheDocument();
     expect(
-      screen.queryByRole("button", { name: /Delete session Default Session/ }),
-    ).not.toBeInTheDocument();
+      screen.getByRole("button", { name: /Clear default session/ }),
+    ).toBeInTheDocument();
   });
 
   it("keeps the old title visible when a parent-owned rename fails", async () => {

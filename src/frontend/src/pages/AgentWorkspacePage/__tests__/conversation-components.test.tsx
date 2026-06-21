@@ -480,13 +480,15 @@ describe("ConversationThread", () => {
       />,
     );
 
-    expect(screen.getByTestId("workspace-message")).toBeInTheDocument();
+    expect(screen.queryByTestId("workspace-message")).not.toBeInTheDocument();
     expect(
       screen.queryByText("Do not render tool output"),
     ).not.toBeInTheDocument();
-    expect(screen.getByText("Do not render status text")).toBeInTheDocument();
+    expect(
+      screen.queryByText("Do not render status text"),
+    ).not.toBeInTheDocument();
     expect(screen.queryByText(/Do not stringify/)).not.toBeInTheDocument();
-    expect(screen.queryByText("No messages yet")).not.toBeInTheDocument();
+    expect(screen.getByText("No messages yet")).toBeInTheDocument();
   });
 
   it("does not stringify text-like blocks without an explicit text block type", () => {
@@ -508,7 +510,7 @@ describe("ConversationThread", () => {
       />,
     );
 
-    expect(screen.getByTestId("workspace-message")).toBeInTheDocument();
+    expect(screen.queryByTestId("workspace-message")).not.toBeInTheDocument();
     expect(
       screen.queryByText("Do not render summary fallback"),
     ).not.toBeInTheDocument();
@@ -518,7 +520,7 @@ describe("ConversationThread", () => {
     expect(
       screen.queryByText(/Do not stringify result/),
     ).not.toBeInTheDocument();
-    expect(screen.queryByText("No messages yet")).not.toBeInTheDocument();
+    expect(screen.getByText("No messages yet")).toBeInTheDocument();
   });
 
   it("ignores non-string fields in explicit text content blocks", () => {
@@ -536,10 +538,10 @@ describe("ConversationThread", () => {
       />,
     );
 
-    expect(screen.getByTestId("workspace-message")).toBeInTheDocument();
+    expect(screen.queryByTestId("workspace-message")).not.toBeInTheDocument();
     expect(screen.queryByText("42")).not.toBeInTheDocument();
     expect(screen.queryByText("false")).not.toBeInTheDocument();
-    expect(screen.queryByText("No messages yet")).not.toBeInTheDocument();
+    expect(screen.getByText("No messages yet")).toBeInTheDocument();
   });
 
   it("uses run.plan and run.toolChoices as the empty-message fallback", () => {

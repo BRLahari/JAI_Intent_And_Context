@@ -58,89 +58,10 @@ const normalizeToolContentBlock = (
   };
 };
 
-const STRUCTURAL_BLOCK_TITLES = new Set(["agent steps"]);
-
-const isStructuralBlockTitle = (value: unknown) =>
-  typeof value === "string" &&
-  STRUCTURAL_BLOCK_TITLES.has(
-    value.trim().toLowerCase().replace(/[\s_-]+/g, " "),
-  );
-
-const RENDERABLE_LEGACY_BLOCK_TYPES = new Set([
-  "markdown",
-  "plain text",
-  "plaintext",
-  "text",
-]);
-
-const normalizeBlockType = (value: unknown) =>
-  typeof value === "string"
-    ? value.trim().toLowerCase().replace(/[\s_-]+/g, " ")
-    : undefined;
-
-const isRenderableLegacyTextBlock = (block: Record<string, unknown>) => {
-  const blockType = normalizeBlockType(block.type);
-
-  return blockType ? RENDERABLE_LEGACY_BLOCK_TYPES.has(blockType) : false;
-};
-
 const getToolContentBlocks = (message: ConversationMessageType) =>
   message.contentBlocks
     .map(normalizeToolContentBlock)
     .filter((block): block is ContentBlock => block !== undefined);
-
-const getFallbackBlockText = (message: ConversationMessageType) =>
-  message.contentBlocks.flatMap((block, blockIndex) => {
-    if (!isRecord(block)) {
-      return [];
-    }
-
-    if (normalizeToolContentBlock(block)) {
-      return [];
-    }
-
-    if (isRenderableLegacyTextBlock(block)) {
-      return [];
-    }
-
-    const isStructuralBlock = isStructuralBlockTitle(block.title);
-
-    if (isStructuralBlock) {
-      return [];
-    }
-
-    const rows = [readTextValue(block, "title")].filter(
-      (value): value is string => value !== undefined,
-    );
-
-    rows.push(
-      ...[
-        readTextValue(block, "text"),
-        readTextValue(block, "content"),
-        readTextValue(block, "message"),
-        readTextValue(block, "error"),
-      ].filter((value): value is string => value !== undefined),
-    );
-
-    if (Array.isArray(block.contents)) {
-      for (const content of block.contents) {
-        if (!isRecord(content) || content.type === "tool_use") {
-          continue;
-        }
-
-        rows.push(
-          ...[
-            readTextValue(content, "text"),
-            readTextValue(content, "content"),
-            readTextValue(content, "message"),
-            readTextValue(content, "error"),
-          ].filter((value): value is string => value !== undefined),
-        );
-      }
-    }
-
-    return rows.length ? rows : [`Content block ${blockIndex + 1}`];
-  });
 
 const getAvatarInitials = (
   message: ConversationMessageType,
@@ -178,7 +99,6 @@ export function ConversationMessage({
     runAgentName,
   });
   const toolContentBlocks = getToolContentBlocks(message);
-  const fallbackBlockText = getFallbackBlockText(message);
   const showStreamingWaitingState =
     message.streaming === true &&
     message.role === "assistant" &&
@@ -230,15 +150,6 @@ export function ConversationMessage({
                 state={message.streaming ? "partial" : undefined}
               />
             ) : null}
-            {fallbackBlockText.map((text, index) => (
-              <SanitizedMarkdown
-                chatMessage={text}
-                className="break-words"
-                emptyMessage=""
-                isEmpty={false}
-                key={`${message.id}-fallback-block-${index}`}
-              />
-            ))}
             {body.length ? (
               body.map((text, index) => (
                 <SanitizedMarkdown
