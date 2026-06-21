@@ -195,6 +195,7 @@ const mockUseGetWorkspaceRunTraceSummary = jest.fn();
 const mockUseGetWorkspaceRunTrace = jest.fn();
 const mockUseGetWorkspaceRunMemory = jest.fn();
 const mockUseGetWorkspaceRunOps = jest.fn();
+const mockUseGetWorkspaceUserUsageWindow = jest.fn();
 const mockUseGetWorkspaceEvidenceScopes = jest.fn();
 const mockUploadWorkspaceRunAttachment = jest.fn();
 const mockRefetchWorkspaceRunGuardrails = jest.fn();
@@ -434,6 +435,8 @@ jest.mock("@/controllers/API/queries/workspace", () => ({
     mockUseGetWorkspaceRunMemory(params, options),
   useGetWorkspaceRunOps: (params: unknown, options?: unknown) =>
     mockUseGetWorkspaceRunOps(params, options),
+  useGetWorkspaceUserUsageWindow: (params: unknown, options?: unknown) =>
+    mockUseGetWorkspaceUserUsageWindow(params, options),
   usePatchRenameSharedWorkspaceSession: () => ({
     mutateAsync: mockRenameSharedWorkspaceSession,
   }),
@@ -1520,6 +1523,13 @@ const setupDefaultMocks = () => {
         mockRefetchWorkspaceRunMemory,
       ),
   );
+  mockUseGetWorkspaceUserUsageWindow.mockImplementation(() => ({
+    data: { activeRunCount: 0, maxConcurrentRuns: 5 },
+    isLoading: false,
+    isFetching: false,
+    error: null,
+    refetch: jest.fn(),
+  }));
   mockUseGetWorkspaceRunOps.mockImplementation(
     (params: { runId?: string }, options?: { enabled?: boolean }) =>
       buildPanelQueryResult(
@@ -2889,6 +2899,11 @@ describe("AgentWorkspacePage", () => {
         mockRefetchWorkspaceRunTopBar,
         mockRefetchWorkspaceRunEvents,
       ],
+    ],
+    [
+      "evidence.source.created",
+      ["useGetWorkspaceRunEvidence", "useGetWorkspaceRunDetail"],
+      [mockRefetchWorkspaceRunEvidence, mockRefetchWorkspaceRunDetail],
     ],
     [
       "memory.entry.created",

@@ -451,8 +451,7 @@ export const reduceWorkspaceRunEvent = (
         ...base,
         shouldRefetchEvidence: !!runId,
         shouldRefetchRunDetail: !!runId,
-        shouldRefetchTopBar: !!runId,
-        shouldRefetchEvents: !!runId,
+        shouldRefetchTopBar: false,
       };
     case "approval.created":
     case "approval.resolved":
