@@ -555,6 +555,17 @@ class TestKnowledgeEvidenceObservation:
         assert result["url"] == "https://example.com/private/report.pdf"
         assert result["uri"] == "s3://example-bucket/path/to/doc.txt"
 
+    def test_safe_document_evidence_metadata_omits_malformed_url_port(self) -> None:
+        from lfx.components.files_and_knowledge.knowledge import _safe_document_evidence_metadata
+
+        result = _safe_document_evidence_metadata(
+            {"_id": "doc-1", "url": "https://example.com:abc/private?token=secret"},
+            rank=1,
+            score=None,
+        )
+
+        assert result == {"rank": 1, "documentId": "doc-1"}
+
     def test_safe_document_evidence_metadata_omits_positive_distance_score(self) -> None:
         from lfx.components.files_and_knowledge.knowledge import _safe_document_evidence_metadata
 

@@ -175,13 +175,18 @@ def _flag_metadata_value(metadata: dict[str, Any], source_metadata: dict[str, An
 def _safe_url_metadata(value: Any) -> Any:
     if not isinstance(value, str):
         return value
-    parts = urlsplit(value.strip())
-    if not parts.scheme and not parts.netloc:
-        return value.strip()[:512]
-    host = parts.hostname or ""
-    netloc = host
-    if parts.port is not None:
-        netloc = f"{netloc}:{parts.port}"
+    trimmed = value.strip()
+    try:
+        parts = urlsplit(trimmed)
+        if not parts.scheme and not parts.netloc:
+            return trimmed.split("?", 1)[0].split("#", 1)[0][:512]
+        host = parts.hostname or ""
+        netloc = host
+        port = parts.port
+    except ValueError:
+        return None
+    if port is not None:
+        netloc = f"{netloc}:{port}"
     return urlunsplit((parts.scheme, netloc, parts.path, "", ""))[:512]
 
 
@@ -249,7 +254,9 @@ def _safe_document_evidence_metadata(
         value = metadata.get(raw_key)
         if isinstance(value, (str, int, float, bool)) and value != "":
             if output_key in {"uri", "url"}:
-                safe[output_key] = _safe_url_metadata(value)
+                sanitized_url = _safe_url_metadata(value)
+                if sanitized_url:
+                    safe[output_key] = sanitized_url
             else:
                 safe[output_key] = str(value)[:512] if isinstance(value, str) else value
     return safe
