@@ -164,7 +164,7 @@ describe("RunSidebar", () => {
     expect(screen.getByText("workspace-user")).toBeInTheDocument();
   });
 
-  it("exposes rename and clear actions for Default Session", async () => {
+  it("hides rename but keeps clear reachable for Default Session", () => {
     const onRenameSession = jest.fn();
     const onDeleteSession = jest.fn();
 
@@ -194,26 +194,13 @@ describe("RunSidebar", () => {
       />,
     );
 
+    expect(
+      screen.queryByRole("button", { name: /Rename session Default Session/ }),
+    ).not.toBeInTheDocument();
     fireEvent.click(
-      screen.getByRole("button", { name: /Rename session Default Session / }),
+      screen.getByRole("button", { name: /Clear default session/ }),
     );
-    fireEvent.change(screen.getByTestId("workspace-session-rename-input"), {
-      target: { value: "Renamed default" },
-    });
-    fireEvent.click(
-      screen.getByRole("button", { name: /Save session Default Session / }),
-    );
-
-    await waitFor(() =>
-      expect(onRenameSession).toHaveBeenCalledWith(
-        "default-session",
-        "Renamed default",
-      ),
-    );
-
-    fireEvent.click(
-      await screen.findByRole("button", { name: /Clear default session / }),
-    );
+    expect(onRenameSession).not.toHaveBeenCalled();
     expect(onDeleteSession).toHaveBeenCalledWith("default-session");
   });
 
@@ -1370,10 +1357,10 @@ describe("RunSidebar", () => {
     );
 
     expect(
-      screen.getByRole("button", { name: /Rename session Default Session / }),
-    ).toBeInTheDocument();
+      screen.queryByRole("button", { name: /Rename session Default Session/ }),
+    ).not.toBeInTheDocument();
     expect(
-      screen.getByRole("button", { name: /Clear default session / }),
+      screen.getByRole("button", { name: /Clear default session/ }),
     ).toBeInTheDocument();
   });
 

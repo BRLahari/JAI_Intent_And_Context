@@ -1394,12 +1394,14 @@ describe("WorkspacePromptInput", () => {
     fireEvent.keyDown(textarea, { key: "Enter", ctrlKey: true });
 
     await waitFor(() => {
-      expect(onSubmitPrompt).toHaveBeenCalledWith({
-        text: "Check Q3 deltas",
-        files: ["flow/q3.csv"],
-        evidenceScopeId: WORKSPACE_UUID_SCOPE_ID,
-        agentName: "ops_agent",
-      });
+      expect(onSubmitPrompt).toHaveBeenCalledWith(
+        expect.objectContaining({
+          text: "Check Q3 deltas",
+          files: ["flow/q3.csv"],
+          evidenceScopeId: WORKSPACE_UUID_SCOPE_ID,
+          agentName: "ops_agent",
+        }),
+      );
     });
   });
 

@@ -201,6 +201,19 @@ export function getConversationBlockText(block: Record<string, unknown>) {
   }).filter((value): value is string => value !== undefined);
 }
 
+const hasRenderableToolUseBlock = (
+  contentBlocks: ConversationContentBlock[] | undefined,
+) =>
+  Array.isArray(contentBlocks) &&
+  contentBlocks.some((block) => {
+    const contents = readRecord(block)?.contents;
+
+    return (
+      Array.isArray(contents) &&
+      contents.some((content) => readRecord(content)?.type === "tool_use")
+    );
+  });
+
 export function getConversationMessageBody(
   message: Pick<ConversationMessage, "text" | "contentBlocks">,
 ) {
@@ -226,20 +239,6 @@ export function isRenderableConversationMessage(
     | "text"
   >,
 ) {
-  const hasContentBlocks = (message.contentBlocks?.length ?? 0) > 0;
-
-  if (hasContentBlocks) {
-    return true;
-  }
-
-  if (message.streaming === true || message.error === true) {
-    return true;
-  }
-
-  if ((message.files?.length ?? 0) > 0) {
-    return true;
-  }
-
   if (
     NON_RENDERABLE_MESSAGE_CATEGORIES.has(
       normalizeControlValue(message.category),
@@ -250,6 +249,22 @@ export function isRenderableConversationMessage(
     NON_RENDERABLE_MESSAGE_ROLES.has(message.role)
   ) {
     return false;
+  }
+
+  const hasRenderableContentBlocks =
+    getConversationMessageBody(message).length > 0 ||
+    hasRenderableToolUseBlock(message.contentBlocks);
+
+  if (hasRenderableContentBlocks) {
+    return true;
+  }
+
+  if (message.streaming === true || message.error === true) {
+    return true;
+  }
+
+  if ((message.files?.length ?? 0) > 0) {
+    return true;
   }
 
   return getConversationMessageBody(message).length > 0;

@@ -512,7 +512,7 @@ export function RunSidebar({
                     const selected = selectedSessionId === item.id;
                     const isRenaming = renamingSessionId === item.id;
                     const shortId = getSessionRowDiscriminator(item);
-                    const canRename = true;
+                    const canRename = !item.isDefault;
                     const deleteSessionLabel = item.isDefault
                       ? `Clear default session ${shortId}`
                       : `Delete session ${item.title} ${shortId}`;
