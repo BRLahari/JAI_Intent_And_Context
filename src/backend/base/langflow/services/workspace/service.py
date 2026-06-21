@@ -279,6 +279,7 @@ _SUPPORTED_EVIDENCE_SOURCE_TYPES = {
     "public_document",
     "web",
     "unknown",
+    "database",
 }
 _SOURCE_IDENTIFYING_EVIDENCE_METADATA_KEYS = {
     "chunkid",
@@ -2475,6 +2476,14 @@ class WorkspaceRunService:
         return "warning"
 
     @staticmethod
+    def _guardrail_event_level(status_value: str) -> str:
+        if status_value == "failed":
+            return "error"
+        if status_value == "warning":
+            return "warning"
+        return "info"
+
+    @staticmethod
     def _safe_guardrail_message(message: str) -> str:
         """Return a client-safe guardrail display message without sensitive runtime context."""
         text = (message or "").strip()
@@ -2597,6 +2606,7 @@ class WorkspaceRunService:
                     {
                         "check_id": str(existing_check.id),
                         "status": normalized_status,
+                        "level": WorkspaceRunService._guardrail_event_level(normalized_status),
                         "message": safe_message,
                         "metadata": safe_metadata,
                     }
@@ -2622,15 +2632,26 @@ class WorkspaceRunService:
             session, current_user, run_id, require_run_ownership=True
         )
         normalized_source_type = WorkspaceRunService._normalize_evidence_source_type(source_type)
-        safe_metadata = WorkspaceRunService._safe_runtime_metadata(
-            {**(metadata or {}), "freshness": freshness, "confidence": confidence}
-        )
+        runtime_metadata = dict(metadata or {})
+        effective_freshness = freshness if freshness is not None else runtime_metadata.get("freshness")
+        metadata_confidence = runtime_metadata.get("confidence")
+        effective_confidence = confidence
+        if effective_confidence is None and metadata_confidence is not None:
+            try:
+                effective_confidence = float(metadata_confidence)
+            except (TypeError, ValueError):
+                effective_confidence = None
+        if freshness is not None:
+            runtime_metadata["freshness"] = freshness
+        if effective_confidence is not None:
+            runtime_metadata["confidence"] = effective_confidence
+        safe_metadata = WorkspaceRunService._safe_runtime_metadata(runtime_metadata)
         source = WorkspaceEvidenceSource(
             run_id=run.id,
             name=name or "Unnamed source",
             source_type=normalized_source_type,
-            confidence=confidence,
-            freshness=freshness,
+            confidence=effective_confidence,
+            freshness=str(effective_freshness) if effective_freshness is not None else None,
             metadata_json=safe_metadata or None,
         )
         session.add(source)

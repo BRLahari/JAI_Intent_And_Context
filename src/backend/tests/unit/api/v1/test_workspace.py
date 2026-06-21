@@ -1338,6 +1338,7 @@ async def test_record_guardrail_decision_writes_check_event_and_run_event(
     assert len(run_events) == 1
     assert run_events[0].event_type == "guardrail.check.updated"
     assert run_events[0].actor == "system"
+    assert run_events[0].payload_json["level"] == "error"
     assert run_events[0].payload_json["metadata"]["toolCallId"] == "call-1"
     assert "SELECT" not in run_events[0].payload_json["message"]
     assert "payroll" not in run_events[0].payload_json["message"]
@@ -1445,6 +1446,14 @@ async def test_record_evidence_source_writes_source_event_orders_and_redacts_nam
         name="Classified payroll",
         metadata={"sequence": 6, "classification": "confidential", "table": "payroll"},
     )
+    await WorkspaceRunService.record_evidence_source(
+        async_session,
+        current_user,
+        workspace_run.id,
+        source_type="database",
+        name="Analytics database",
+        metadata={"sequence": 7, "confidence": 0.42, "freshness": "2026-01-01", "database": "analytics"},
+    )
 
     source = (
         await async_session.exec(
@@ -1481,6 +1490,7 @@ async def test_record_evidence_source_writes_source_event_orders_and_redacts_nam
         "[REDACTED]",
         "[REDACTED]",
         "[REDACTED]",
+        "Analytics database",
     ]
     assert payload["sources"][0]["nameRedacted"] is False
     assert payload["sources"][1]["nameRedacted"] is False
@@ -1488,6 +1498,10 @@ async def test_record_evidence_source_writes_source_event_orders_and_redacts_nam
     assert payload["sources"][3]["nameRedacted"] is True
     assert payload["sources"][4]["nameRedacted"] is True
     assert payload["sources"][5]["nameRedacted"] is True
+    assert payload["sources"][6]["nameRedacted"] is False
+    assert payload["sources"][6]["sourceType"] == "database"
+    assert payload["sources"][6]["confidence"] == 0.42
+    assert payload["sources"][6]["freshness"] == "2026-01-01"
     assert "table" not in payload["sources"][3]["metadata"]
     assert "documentId" not in payload["sources"][4]["metadata"]
     assert "table" not in payload["sources"][5]["metadata"]
@@ -1496,13 +1510,14 @@ async def test_record_evidence_source_writes_source_event_orders_and_redacts_nam
         f"/api/v1/workspace/runs/{workspace_run.id}",
         headers=_workspace_auth_headers(),
     ).json()
-    assert [item["name"] for item in detail_payload["evidenceSources"][:5]] == [
+    assert [item["name"] for item in detail_payload["evidenceSources"]] == [
         "customer_accounts",
         "Q4 board packet",
         "[REDACTED]",
         "[REDACTED]",
         "[REDACTED]",
         "[REDACTED]",
+        "Analytics database",
     ]
 
 
