@@ -15,6 +15,13 @@ from uuid import UUID, uuid4
 
 from fastapi import BackgroundTasks, HTTPException, UploadFile, status
 from lfx.log.logger import logger
+from lfx.observability.workspace import (
+    EvidenceSourceObservation,
+    GuardrailDecisionObservation,
+    WorkspaceObservationContext,
+    set_workspace_observation_recorder,
+    workspace_observation_context,
+)
 from lfx.schema.schema import InputValueRequest
 from sqlalchemy import delete, func, or_
 from sqlmodel import col, select
@@ -240,6 +247,9 @@ _SAFE_EVIDENCE_METADATA_KEYS = {
     "sequence",
     "messageid",
     "querymessageid",
+    "workspacemessageid",
+    "workspacesessionid",
+    "sourceflowid",
     "toolcallid",
     "toolname",
     "policyid",
@@ -674,6 +684,69 @@ def _order_workspace_transcript_messages(messages: list[MessageTable]) -> list[M
 def _is_workspace_hidden_message(message: MessageTable) -> bool:
     metadata = message.session_metadata if isinstance(message.session_metadata, dict) else {}
     return metadata.get("workspace_hidden") is True
+
+
+class _WorkspaceRuntimeObservationRecorder:
+    """Persist workspace runtime observations without coupling lfx to backend sessions."""
+
+    def __init__(self, current_user: User) -> None:
+        self.current_user = current_user
+
+    async def record_guardrail_decision(
+        self,
+        context: WorkspaceObservationContext,
+        observation: GuardrailDecisionObservation,
+    ) -> None:
+        if context.run_id is None:
+            return
+        try:
+            async with session_scope() as recorder_session:
+                await WorkspaceRunService.record_guardrail_decision(
+                    recorder_session,
+                    self.current_user,
+                    UUID(context.run_id),
+                    tool_name=observation.tool_name,
+                    status=observation.status,
+                    message=observation.message,
+                    policy_name=observation.policy_name,
+                    policy_id=observation.policy_id,
+                    component_name=observation.component_name,
+                    metadata={
+                        **observation.metadata,
+                        "workspace_message_id": context.message_id,
+                        "workspace_session_id": context.session_id,
+                        "source_flow_id": context.source_flow_id,
+                    },
+                )
+        except Exception:  # noqa: BLE001
+            logger.exception("Failed to persist workspace guardrail observation")
+
+    async def record_evidence_source(
+        self,
+        context: WorkspaceObservationContext,
+        observation: EvidenceSourceObservation,
+    ) -> None:
+        if context.run_id is None:
+            return
+        try:
+            async with session_scope() as recorder_session:
+                await WorkspaceRunService.record_evidence_source(
+                    recorder_session,
+                    self.current_user,
+                    UUID(context.run_id),
+                    source_type=observation.source_type,
+                    name=observation.name,
+                    confidence=observation.confidence,
+                    freshness=observation.freshness,
+                    metadata={
+                        **observation.metadata,
+                        "workspace_message_id": context.message_id,
+                        "workspace_session_id": context.session_id,
+                        "source_flow_id": context.source_flow_id,
+                    },
+                )
+        except Exception:  # noqa: BLE001
+            logger.exception("Failed to persist workspace evidence observation")
 
 
 class WorkspaceRunService:
@@ -4754,52 +4827,66 @@ class WorkspaceRunService:
 
         queue_service = get_queue_service()
         execution_flow_id, persistence_flow_id = WorkspaceRunService._workspace_run_flow_ids(run)
-        job_id = await _start_workspace_flow_build(
-            flow_id=persistence_flow_id,
-            background_tasks=BackgroundTasks(),
-            inputs=InputValueRequest(input_value=payload.text, session=run.session_id, type="chat"),
-            data=None,
-            files=payload.files or None,
-            stop_component_id=None,
-            start_component_id=None,
-            log_builds=True,
-            current_user=current_user,
-            queue_service=queue_service,
-            flow_name=None,
-            source_flow_id=execution_flow_id if execution_flow_id != persistence_flow_id else None,
-        )
-        _, queue_event_manager, event_task, _ = queue_service.get_queue_data(job_id)
+        source_flow_id = str(execution_flow_id)
+        recorder = _WorkspaceRuntimeObservationRecorder(current_user)
         completed = False
         failed = False
+        event_task = None
         try:
-            async for envelope in WorkspaceRunService._workspace_envelopes_from_build_queue(
-                session=session,
-                run=run,
-                queue_service=queue_service,
-                job_id=job_id,
-                prompt_text=payload.text,
-                emitted_message_ids=emitted_message_ids,
+            with workspace_observation_context(
+                run_id=str(run.id),
+                session_id=run.session_id,
+                message_id=str(message.id),
+                source_flow_id=source_flow_id,
+                user_id=str(current_user.id),
             ):
-                if envelope["event"] == "workspace.error":
-                    failed = True
-                if envelope["event"] == "run.status.updated":
-                    envelope_payload = envelope.get("payload", {})
-                    status_payload = envelope_payload.get("payload", envelope_payload)
-                    status_value = status_payload.get("status") if isinstance(status_payload, dict) else None
-                    completed = completed or status_value == WorkspaceRunStatus.COMPLETED.value
-                    failed = failed or status_value == WorkspaceRunStatus.FAILED.value
-                yield _workspace_sse_payload(envelope)
-                if not title_event_emitted and title_event_task is not None and title_event_task.done():
-                    title_event = await WorkspaceRunService._completed_session_title_generation_event(title_event_task)
-                    title_event_emitted = True
-                    if title_event is not None:
-                        yield _workspace_sse_payload(
-                            WorkspaceRunService._build_session_renamed_stream_envelope(run, title_event)
-                        )
+                async with set_workspace_observation_recorder(recorder):
+                    job_id = await _start_workspace_flow_build(
+                        flow_id=persistence_flow_id,
+                        background_tasks=BackgroundTasks(),
+                        inputs=InputValueRequest(input_value=payload.text, session=run.session_id, type="chat"),
+                        data=None,
+                        files=payload.files or None,
+                        stop_component_id=None,
+                        start_component_id=None,
+                        log_builds=True,
+                        current_user=current_user,
+                        queue_service=queue_service,
+                        flow_name=None,
+                        source_flow_id=execution_flow_id if execution_flow_id != persistence_flow_id else None,
+                    )
+                    _, queue_event_manager, event_task, _ = queue_service.get_queue_data(job_id)
+                    async for envelope in WorkspaceRunService._workspace_envelopes_from_build_queue(
+                        session=session,
+                        run=run,
+                        queue_service=queue_service,
+                        job_id=job_id,
+                        prompt_text=payload.text,
+                        emitted_message_ids=emitted_message_ids,
+                    ):
+                        if envelope["event"] == "workspace.error":
+                            failed = True
+                        if envelope["event"] == "run.status.updated":
+                            envelope_payload = envelope.get("payload", {})
+                            status_payload = envelope_payload.get("payload", envelope_payload)
+                            status_value = status_payload.get("status") if isinstance(status_payload, dict) else None
+                            completed = completed or status_value == WorkspaceRunStatus.COMPLETED.value
+                            failed = failed or status_value == WorkspaceRunStatus.FAILED.value
+                        yield _workspace_sse_payload(envelope)
+                        if not title_event_emitted and title_event_task is not None and title_event_task.done():
+                            title_event = await WorkspaceRunService._completed_session_title_generation_event(
+                                title_event_task
+                            )
+                            title_event_emitted = True
+                            if title_event is not None:
+                                yield _workspace_sse_payload(
+                                    WorkspaceRunService._build_session_renamed_stream_envelope(run, title_event)
+                                )
         except asyncio.CancelledError:
             if event_task is not None:
                 event_task.cancel()
-            queue_event_manager.on_end(data={})
+            if "queue_event_manager" in locals():
+                queue_event_manager.on_end(data={})
             await WorkspaceRunService._mark_run_failed(
                 session,
                 run,
