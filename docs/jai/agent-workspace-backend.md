@@ -1233,3 +1233,9 @@ Workspace runtime guardrail and evidence writes are internal service operations 
 Runtime metadata remains allowlisted and redacted before storage in frontend-facing workspace records. The bridge may carry sequence/message/tool/policy/source identifiers, table/document/source metadata, rank/score/freshness/confidence, and safe URI/domain/title fields. It must not carry raw SQL, prompts, reasoning/chain-of-thought, raw tool input/output/payloads, secrets, tokens, passwords, credentials, or API keys.
 
 Evidence source ordering is deterministic for replay and UI inspection: numeric `metadata.sequence` first, then numeric `metadata.rank`, then `created_at`, then source id. Safe table/query/api/file/document/knowledge-base source names are visible for accessible runs unless restricted/private/confidential metadata flags are present, in which case the existing redacted-name contract is preserved.
+
+## Runtime bridge review hardening — 2026-06-21
+
+Follow-up review hardening keeps all runtime bridge writes server-side while tightening frontend-visible redaction. Guardrail check read models are now populated from `metadata_json` explicitly instead of Pydantic alias-based SQLModel attribute validation. Guardrail event messages are stored as safe display text when messages contain sensitive runtime context such as SQL, prompts, raw tool payloads, secrets, tokens, credentials, or API-key-like material.
+
+Evidence redaction now fails closed for unknown source types, honors both snake_case and camelCase restricted-name flags, suppresses source-identifying metadata when the evidence source name is redacted, and applies the same redacted display name plus sequence/rank ordering in run-detail payloads and the dedicated evidence endpoint.

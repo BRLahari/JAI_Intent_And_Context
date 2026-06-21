@@ -215,7 +215,6 @@ _PUBLIC_EVIDENCE_SOURCE_TYPES = {
     "policy",
     "public_document",
     "web",
-    "unknown",
     "database",
 }
 _EVIDENCE_REDACTED_NAME = "[REDACTED]"
@@ -278,6 +277,20 @@ _SUPPORTED_EVIDENCE_SOURCE_TYPES = {
     "public_document",
     "web",
     "unknown",
+}
+_SOURCE_IDENTIFYING_EVIDENCE_METADATA_KEYS = {
+    "chunkid",
+    "database",
+    "documentid",
+    "domain",
+    "page",
+    "schema",
+    "section",
+    "sourceid",
+    "table",
+    "title",
+    "uri",
+    "url",
 }
 _SENSITIVE_WORKSPACE_EVENT_KEY_PARTS = (
     "secret",
@@ -2042,13 +2055,16 @@ class WorkspaceRunService:
                 .order_by(WorkspaceGuardrailEvent.created_at)
             )
         ).all()
-        evidence_sources = (
-            await session.exec(
-                select(WorkspaceEvidenceSource)
-                .where(WorkspaceEvidenceSource.run_id == run_id)
-                .order_by(WorkspaceEvidenceSource.created_at)
-            )
-        ).all()
+        evidence_sources = list(
+            (
+                await session.exec(
+                    select(WorkspaceEvidenceSource)
+                    .where(WorkspaceEvidenceSource.run_id == run_id)
+                    .order_by(WorkspaceEvidenceSource.created_at)
+                )
+            ).all()
+        )
+        evidence_sources.sort(key=WorkspaceRunService._evidence_source_sort_key)
         approval_requests = (
             await session.exec(
                 select(WorkspaceApprovalRequest)
@@ -2133,14 +2149,12 @@ class WorkspaceRunService:
             ],
             metrics=[WorkspaceRunMetricRead.model_validate(metric, from_attributes=True) for metric in metrics],
             events=[WorkspaceRunEventRead.model_validate(event, from_attributes=True) for event in events],
-            guardrail_checks=[
-                WorkspaceGuardrailCheckRead.model_validate(check, from_attributes=True) for check in guardrail_checks
-            ],
+            guardrail_checks=[WorkspaceRunService._build_guardrail_check_read(check) for check in guardrail_checks],
             guardrail_events=[
                 WorkspaceGuardrailEventRead.model_validate(event, from_attributes=True) for event in guardrail_events
             ],
             evidence_sources=[
-                WorkspaceEvidenceSourceRead.model_validate(source, from_attributes=True) for source in evidence_sources
+                WorkspaceRunService._build_evidence_source_read(current_user, source) for source in evidence_sources
             ],
             approval_requests=[
                 WorkspaceApprovalRequestRead.model_validate(request, from_attributes=True)
@@ -2405,25 +2419,38 @@ class WorkspaceRunService:
         ).all()
         return WorkspaceRunGuardrailsResponse(
             summary=WorkspaceRunService._build_guardrails(checks),
-            checks=[
-                WorkspaceGuardrailCheckRead(
-                    id=check.id,
-                    run_id=check.run_id,
-                    name=check.name,
-                    status=check.status,
-                    detail=check.detail,
-                    metadata=WorkspaceRunService._safe_runtime_metadata(check.metadata_json),
-                    created_at=check.created_at,
-                )
-                for check in checks
-            ],
+            checks=[WorkspaceRunService._build_guardrail_check_read(check) for check in checks],
             events=[WorkspaceGuardrailEventRead.model_validate(event, from_attributes=True) for event in events],
         )
+
+    @staticmethod
+    def _runtime_metadata_has_truthy_flag(metadata: dict[str, Any], *keys: str) -> bool:
+        for key in keys:
+            value = metadata.get(key)
+            if isinstance(value, str):
+                if value.strip().lower() in {"1", "true", "yes", "restricted", "private", "confidential"}:
+                    return True
+                continue
+            if value:
+                return True
+        return False
 
     @staticmethod
     def _safe_runtime_metadata(metadata: dict[str, Any] | None) -> dict[str, Any]:
         """Return allowlisted runtime metadata safe for workspace clients and stream events."""
         return _safe_trace_metadata(metadata, _SAFE_RUNTIME_METADATA_KEYS)
+
+    @staticmethod
+    def _build_guardrail_check_read(check: WorkspaceGuardrailCheck) -> WorkspaceGuardrailCheckRead:
+        return WorkspaceGuardrailCheckRead(
+            id=check.id,
+            run_id=check.run_id,
+            name=check.name,
+            status=check.status,
+            detail=check.detail,
+            metadata=WorkspaceRunService._safe_runtime_metadata(check.metadata_json),
+            created_at=check.created_at,
+        )
 
     @staticmethod
     def _short_workspace_summary(summary: str | None, *, fallback: str) -> str:
@@ -2444,6 +2471,31 @@ class WorkspaceRunService:
         if normalized in {"failed", "fail", "blocked", "deny", "denied", "error"}:
             return "failed"
         return "warning"
+
+    @staticmethod
+    def _safe_guardrail_message(message: str) -> str:
+        """Return a client-safe guardrail display message without sensitive runtime context."""
+        text = (message or "").strip()
+        if not text:
+            return "Guardrail decision recorded."
+        normalized = _normalize_sensitive_key(text)
+        if any(part in normalized for part in _SENSITIVE_WORKSPACE_EVENT_KEY_PARTS) or any(
+            sql_marker in f" {text.lower()} "
+            for sql_marker in (
+                " select ",
+                " insert ",
+                " update ",
+                " delete ",
+                " merge ",
+                " from ",
+                " where ",
+                " drop ",
+                " alter ",
+                " create ",
+            )
+        ):
+            return "Guardrail decision recorded. Sensitive runtime details were redacted."
+        return WorkspaceRunService._short_workspace_summary(text, fallback="Guardrail decision recorded.")
 
     @staticmethod
     def _normalize_evidence_source_type(source_type: str) -> str:
@@ -2469,6 +2521,7 @@ class WorkspaceRunService:
             session, current_user, run_id, require_run_ownership=True
         )
         normalized_status = WorkspaceRunService._normalize_guardrail_status(status)
+        safe_message = WorkspaceRunService._safe_guardrail_message(message)
         safe_metadata = WorkspaceRunService._safe_runtime_metadata(
             {
                 **(metadata or {}),
@@ -2495,12 +2548,12 @@ class WorkspaceRunService:
                 run_id=run.id,
                 name=check_name,
                 status=normalized_status,
-                detail=message,
+                detail=safe_message,
                 metadata_json=safe_metadata or None,
             )
         else:
             existing_check.status = normalized_status
-            existing_check.detail = message
+            existing_check.detail = safe_message
             existing_check.metadata_json = {**(existing_check.metadata_json or {}), **safe_metadata} or None
         session.add(existing_check)
         await session.flush()
@@ -2509,7 +2562,7 @@ class WorkspaceRunService:
             run_id=run.id,
             check_id=existing_check.id,
             status=normalized_status,
-            message=message,
+            message=safe_message,
         )
         session.add(guardrail_event)
         summary = WorkspaceRunService._short_workspace_summary(
@@ -2527,7 +2580,7 @@ class WorkspaceRunService:
                     {
                         "check_id": str(existing_check.id),
                         "status": normalized_status,
-                        "message": message,
+                        "message": safe_message,
                         "metadata": safe_metadata,
                     }
                 ),
@@ -2673,23 +2726,36 @@ class WorkspaceRunService:
         return server_tenant_id is None or tenant_id == server_tenant_id
 
     @staticmethod
-    def _safe_evidence_metadata(metadata: dict[str, Any] | None) -> dict[str, Any]:
+    def _safe_evidence_metadata(
+        metadata: dict[str, Any] | None, *, include_source_identifiers: bool = True
+    ) -> dict[str, Any]:
         """Return evidence metadata that is safe for API clients."""
-        return _safe_trace_metadata(metadata, _SAFE_EVIDENCE_METADATA_KEYS)
+        safe_metadata = _safe_trace_metadata(metadata, _SAFE_EVIDENCE_METADATA_KEYS)
+        if include_source_identifiers:
+            return safe_metadata
+        return {
+            key: value
+            for key, value in safe_metadata.items()
+            if _normalize_sensitive_key(str(key)) not in _SOURCE_IDENTIFYING_EVIDENCE_METADATA_KEYS
+        }
 
     @staticmethod
     def _can_view_evidence_source_name(current_user: User, source: WorkspaceEvidenceSource) -> bool:
         """Apply a server-side allowlist/permission rule before exposing source names."""
-        if getattr(current_user, "is_superuser", False):
-            return True
-
         metadata = source.metadata_json or {}
-        restricted = bool(
-            metadata.get("restricted") or metadata.get("restricted_name") or metadata.get("name_restricted")
+        restricted = WorkspaceRunService._runtime_metadata_has_truthy_flag(
+            metadata,
+            "restricted",
+            "restricted_name",
+            "restrictedName",
+            "name_restricted",
+            "nameRestricted",
         )
         visibility = str(metadata.get("visibility") or metadata.get("access") or "").strip().lower()
         if restricted or visibility in {"restricted", "private", "confidential"}:
             return False
+        if getattr(current_user, "is_superuser", False):
+            return True
         return source.source_type.strip().lower() in _PUBLIC_EVIDENCE_SOURCE_TYPES
 
     @staticmethod
@@ -2703,7 +2769,23 @@ class WorkspaceRunService:
             source_type=source.source_type,
             confidence=source.confidence,
             freshness=source.freshness,
-            metadata=WorkspaceRunService._safe_evidence_metadata(source.metadata_json),
+            metadata=WorkspaceRunService._safe_evidence_metadata(
+                source.metadata_json,
+                include_source_identifiers=name_is_visible,
+            ),
+            created_at=source.created_at,
+        )
+
+    @staticmethod
+    def _build_evidence_source_read(current_user: User, source: WorkspaceEvidenceSource) -> WorkspaceEvidenceSourceRead:
+        name_is_visible = WorkspaceRunService._can_view_evidence_source_name(current_user, source)
+        return WorkspaceEvidenceSourceRead(
+            id=source.id,
+            run_id=source.run_id,
+            name=source.name if name_is_visible else _EVIDENCE_REDACTED_NAME,
+            source_type=source.source_type,
+            freshness=source.freshness,
+            confidence=source.confidence,
             created_at=source.created_at,
         )
 
@@ -3927,7 +4009,7 @@ class WorkspaceRunService:
                     session=title_session,
                     current_user=current_user,
                     run=run,
-                    message=message,
+                    message=safe_message,
                     request=request,
                 )
 
@@ -4055,7 +4137,7 @@ class WorkspaceRunService:
             actor="user",
             summary=f"User message accepted ({len(payload.text)} chars, {len(payload.files)} files)",
             payload_json=WorkspaceRunService._build_message_created_event_payload(
-                message=message,
+                message=safe_message,
                 run=run,
                 payload=payload,
             ),
@@ -4149,7 +4231,7 @@ class WorkspaceRunService:
             actor="user",
             summary=f"User message accepted ({len(payload.text)} chars, {len(payload.files)} files)",
             payload_json=WorkspaceRunService._build_message_created_event_payload(
-                message=message,
+                message=safe_message,
                 run=run,
                 payload=payload,
             ),

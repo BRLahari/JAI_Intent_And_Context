@@ -1316,7 +1316,7 @@ async def test_record_guardrail_decision_writes_check_event_and_run_event(
         workspace_run.id,
         tool_name="sql_query",
         status="blocked",
-        message="Policy blocked unsafe data access",
+        message="Policy blocked SELECT * FROM payroll WHERE secret = true",
         policy_name="Data access",
         policy_id="policy-1",
         metadata={"sequence": 2, "rawSql": "select * from secrets", "toolCallId": "call-1"},
@@ -1332,10 +1332,13 @@ async def test_record_guardrail_decision_writes_check_event_and_run_event(
     assert "rawSql" not in checks[0].metadata_json
     assert len(guardrail_events) == 1
     assert guardrail_events[0].check_id == checks[0].id
+    assert "SELECT" not in guardrail_events[0].message
+    assert "redacted" in guardrail_events[0].message
     assert len(run_events) == 1
     assert run_events[0].event_type == "guardrail.check.updated"
     assert run_events[0].actor == "system"
     assert run_events[0].payload_json["metadata"]["toolCallId"] == "call-1"
+    assert "SELECT" not in run_events[0].payload_json["message"]
     assert "rawSql" not in run_events[0].payload_json["metadata"]
 
 
@@ -1410,9 +1413,25 @@ async def test_record_evidence_source_writes_source_event_orders_and_redacts_nam
         async_session,
         current_user,
         workspace_run.id,
+        source_type="snowflake",
+        name="Unsupported warehouse",
+        metadata={"sequence": 3, "table": "public_safe"},
+    )
+    await WorkspaceRunService.record_evidence_source(
+        async_session,
+        current_user,
+        workspace_run.id,
         source_type="api",
         name="Confidential API",
-        metadata={"sequence": 3, "visibility": "confidential", "domain": "internal.example"},
+        metadata={"sequence": 4, "visibility": "confidential", "domain": "internal.example", "table": "payroll"},
+    )
+    await WorkspaceRunService.record_evidence_source(
+        async_session,
+        current_user,
+        workspace_run.id,
+        source_type="document",
+        name="Camel restricted",
+        metadata={"sequence": 5, "nameRestricted": True, "documentId": "doc-secret"},
     )
 
     source = (
@@ -1441,10 +1460,28 @@ async def test_record_evidence_source_writes_source_event_orders_and_redacts_nam
         "customer_accounts",
         "Q4 board packet",
         "[REDACTED]",
+        "[REDACTED]",
+        "[REDACTED]",
     ]
     assert payload["sources"][0]["nameRedacted"] is False
     assert payload["sources"][1]["nameRedacted"] is False
     assert payload["sources"][2]["nameRedacted"] is True
+    assert payload["sources"][3]["nameRedacted"] is True
+    assert payload["sources"][4]["nameRedacted"] is True
+    assert "table" not in payload["sources"][3]["metadata"]
+    assert "documentId" not in payload["sources"][4]["metadata"]
+
+    detail_payload = TestClient(app).get(
+        f"/api/v1/workspace/runs/{workspace_run.id}",
+        headers=_workspace_auth_headers(),
+    ).json()
+    assert [item["name"] for item in detail_payload["evidenceSources"][:5]] == [
+        "customer_accounts",
+        "Q4 board packet",
+        "[REDACTED]",
+        "[REDACTED]",
+        "[REDACTED]",
+    ]
 
 
 async def test_runtime_workspace_writers_return_404_for_foreign_run(
