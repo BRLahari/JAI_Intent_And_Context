@@ -291,11 +291,37 @@ _SAFE_GUARDRAIL_METADATA_KEYS = {
     "workspacesessionid",
     "sourceflowid",
     "toolname",
+    "toolcallid",
     "policyid",
     "policyname",
     "componentname",
     "decisionid",
     "errortype",
+}
+_CANONICAL_RUNTIME_METADATA_KEYS = {
+    "toolname": "toolName",
+    "toolcallid": "toolCallId",
+    "policyname": "policyName",
+    "policyid": "policyId",
+    "componentname": "componentName",
+    "decisionid": "decisionId",
+    "workspacemessageid": "workspaceMessageId",
+    "workspacesessionid": "workspaceSessionId",
+    "sourceflowid": "sourceFlowId",
+}
+_SENSITIVE_EVIDENCE_SOURCE_NAME_KEYS = {
+    "secret",
+    "credential",
+    "credentials",
+    "token",
+    "password",
+    "apikey",
+    "authorization",
+    "rawtoolinput",
+    "rawtooloutput",
+    "rawsql",
+    "prompt",
+    "reasoning",
 }
 _SUPPORTED_EVIDENCE_SOURCE_TYPES = {
     "table",
@@ -545,7 +571,9 @@ def _safe_trace_metadata_value(value: Any) -> Any:
     return str(value)
 
 
-def _safe_trace_metadata(source: dict[str, Any] | None, allowed_keys: set[str]) -> dict[str, Any]:
+def _safe_trace_metadata(
+    source: dict[str, Any] | None, allowed_keys: set[str], *, canonical_keys: dict[str, str] | None = None
+) -> dict[str, Any]:
     if not source:
         return {}
     redacted = redact_workspace_event_payload(source)
@@ -554,7 +582,10 @@ def _safe_trace_metadata(source: dict[str, Any] | None, allowed_keys: set[str]) 
         normalized_key = _normalize_sensitive_key(str(key))
         if normalized_key not in allowed_keys or _is_sensitive_workspace_event_key(str(key)):
             continue
-        safe[str(key)] = _safe_trace_metadata_value(value)
+        output_key = (canonical_keys or {}).get(normalized_key, str(key))
+        if normalized_key == "toolcallid" and canonical_keys is None:
+            output_key = "tool_call_id"
+        safe[output_key] = _safe_trace_metadata_value(value)
     return safe
 
 
@@ -2981,6 +3012,16 @@ class WorkspaceRunService:
         return _safe_trace_metadata(metadata, _SAFE_GUARDRAIL_METADATA_KEYS)
 
     @staticmethod
+    def _canonical_runtime_metadata(metadata: dict[str, Any] | None) -> dict[str, Any]:
+        """Return client-facing runtime metadata with canonical camelCase bridge keys."""
+        if not metadata:
+            return {}
+        canonical: dict[str, Any] = {}
+        for key, value in metadata.items():
+            canonical[_CANONICAL_RUNTIME_METADATA_KEYS.get(_normalize_sensitive_key(str(key)), str(key))] = value
+        return canonical
+
+    @staticmethod
     def _build_guardrail_check_read(check: WorkspaceGuardrailCheck) -> WorkspaceGuardrailCheckRead:
         return WorkspaceGuardrailCheckRead(
             id=check.id,
@@ -2988,7 +3029,9 @@ class WorkspaceRunService:
             name=check.name,
             status=check.status,
             detail=check.detail,
-            metadata=WorkspaceRunService._safe_guardrail_metadata(check.metadata_json),
+            metadata=WorkspaceRunService._canonical_runtime_metadata(
+                WorkspaceRunService._safe_guardrail_metadata(check.metadata_json)
+            ),
             created_at=check.created_at,
         )
 
@@ -3000,7 +3043,9 @@ class WorkspaceRunService:
             check_id=event.check_id,
             status=event.status,
             message=event.message,
-            metadata=WorkspaceRunService._safe_guardrail_metadata(event.metadata_json),
+            metadata=WorkspaceRunService._canonical_runtime_metadata(
+                WorkspaceRunService._safe_guardrail_metadata(event.metadata_json)
+            ),
             created_at=event.created_at,
         )
 
@@ -3364,6 +3409,8 @@ class WorkspaceRunService:
             .strip()
             .lower()
         )
+        if any(_normalize_sensitive_key(str(key)) in _SENSITIVE_EVIDENCE_SOURCE_NAME_KEYS for key in metadata):
+            return False
         if restricted or visibility in {"restricted", "private", "confidential"}:
             return False
         if classification in {"restricted", "private", "confidential"}:
@@ -3383,9 +3430,11 @@ class WorkspaceRunService:
             source_type=source.source_type,
             confidence=source.confidence,
             freshness=source.freshness,
-            metadata=WorkspaceRunService._safe_evidence_metadata(
-                source.metadata_json,
-                include_source_identifiers=name_is_visible,
+            metadata=WorkspaceRunService._canonical_runtime_metadata(
+                WorkspaceRunService._safe_evidence_metadata(
+                    source.metadata_json,
+                    include_source_identifiers=name_is_visible,
+                )
             ),
             created_at=source.created_at,
         )
@@ -5424,12 +5473,18 @@ class WorkspaceRunService:
 
     @staticmethod
     def _extract_text_delta(value: Any) -> str | None:
+        if isinstance(value, str):
+            return value or None
         if not isinstance(value, dict):
             return None
         for key in _TEXT_DELTA_KEYS:
             field_value = value.get(key)
             if isinstance(field_value, str) and field_value:
                 return field_value
+            if isinstance(field_value, dict):
+                nested_text = WorkspaceRunService._extract_text_delta(field_value)
+                if nested_text:
+                    return nested_text
         return None
 
     @staticmethod

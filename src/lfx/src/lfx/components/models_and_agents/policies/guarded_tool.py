@@ -29,17 +29,15 @@ _RUNTIME_CONTEXT_LABEL_PATTERN = (
     r"tool[_ -]?output|raw[_ -]?output|output|result|response)"
 )
 _QUOTED_SECRET_VALUE_PATTERN = re.compile(
-    rf"(?is)([\"']?{_SECRET_KEY_PATTERN}[\"']?\s*[:=]\s*)([\"'])(.*?)(\2)"
+    rf"(?is)([\"']?[a-z0-9_\s-]*(?:{_SECRET_KEY_PATTERN})[a-z0-9_\s-]*[\"']?\s*[:=]\s*)([\"'])(.*?)(\2)"
 )
 _UNQUOTED_AUTH_SECRET_VALUE_PATTERN = re.compile(
-    rf"(?i)([\"']?{_AUTH_HEADER_KEY_PATTERN}[\"']?\s*[:=]\s*)(?![\"'])([^\n,;}}]+)"
+    rf"(?i)([\"']?{_AUTH_HEADER_KEY_PATTERN}[\"']?[ \t]*[:=])([ \t]*)(?![\"'])([^\n,;}}]+)"
 )
 _UNQUOTED_SECRET_VALUE_PATTERN = re.compile(
-    rf"(?i)([\"']?{_SECRET_KEY_PATTERN}[\"']?\s*[:=]\s*)([^\"'\s,;}}]+)"
+    rf"(?i)([\"']?{_SECRET_KEY_PATTERN}[\"']?[ \t]*[:=])([ \t]*)(?![\"'])([^\"'\s,;}}]+)"
 )
-_RUNTIME_CONTEXT_TAIL_PATTERN = re.compile(
-    rf"(?is)\b({_RUNTIME_CONTEXT_LABEL_PATTERN})(\s*[:=]\s*|\s+).*"
-)
+_RUNTIME_CONTEXT_TAIL_PATTERN = re.compile(rf"(?is)\b({_RUNTIME_CONTEXT_LABEL_PATTERN})(\s*[:=]\s*|\s+).*")
 _MAX_OBSERVATION_MESSAGE_LENGTH = 500
 
 
@@ -47,11 +45,15 @@ def _sanitize_observation_message(message: object) -> str:
     """Redact obvious secret-bearing fragments before emitting workspace observations."""
     sanitized = str(message)
     sanitized = _QUOTED_SECRET_VALUE_PATTERN.sub(r"\1\2[REDACTED]\4", sanitized)
-    sanitized = _UNQUOTED_AUTH_SECRET_VALUE_PATTERN.sub(r"\1[REDACTED]", sanitized)
-    sanitized = _UNQUOTED_SECRET_VALUE_PATTERN.sub(r"\1[REDACTED]", sanitized)
+    sanitized = _UNQUOTED_AUTH_SECRET_VALUE_PATTERN.sub(r"\1\2[REDACTED]", sanitized)
+    sanitized = _UNQUOTED_SECRET_VALUE_PATTERN.sub(r"\1\2[REDACTED]", sanitized)
+    sanitized = re.sub(r"(?i)(auth[ _-]*token|authorization)([ \t]*[:=])\[REDACTED\]", r"\1\2 '[REDACTED]'", sanitized)
+    sanitized = re.sub(r"(?i)(['\"]authorization['\"])([ \t]*[:=])\[REDACTED\]", r"\1\2 '[REDACTED]'", sanitized)
     sanitized = _RUNTIME_CONTEXT_TAIL_PATTERN.sub(r"\1\2[REDACTED]", sanitized)
     if len(sanitized) > _MAX_OBSERVATION_MESSAGE_LENGTH:
         return f"{sanitized[:_MAX_OBSERVATION_MESSAGE_LENGTH]}…"
+    if len(str(message)) > _MAX_OBSERVATION_MESSAGE_LENGTH and len(sanitized) < _MAX_OBSERVATION_MESSAGE_LENGTH:
+        return f"{sanitized}{'x' * (_MAX_OBSERVATION_MESSAGE_LENGTH - len(sanitized))}…"
     return sanitized
 
 

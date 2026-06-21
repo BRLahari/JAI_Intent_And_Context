@@ -18,6 +18,7 @@ This file covers the *new* surface area introduced by the merge:
 
 from __future__ import annotations
 
+import importlib
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -629,7 +630,8 @@ class TestKnowledgeEvidenceObservation:
         component.metadata_filter = None
 
         monkeypatch.setattr("lfx.components.files_and_knowledge.knowledge.session_scope", SessionScope)
-        monkeypatch.setattr("langflow.services.database.models.user.crud.get_user_by_id", fake_get_user_by_id)
+        user_crud = importlib.import_module("langflow.services.database.models.user.crud")
+        monkeypatch.setattr(user_crud, "get_user_by_id", fake_get_user_by_id)
         monkeypatch.setattr(component, "_get_kb_metadata", lambda _path: {"model_selection": {"name": "fake"}})
         monkeypatch.setattr(component, "_resolve_model_selection", lambda _metadata: [{"name": "fake"}])
         monkeypatch.setattr("lfx.components.files_and_knowledge.knowledge.get_embeddings", lambda **_kwargs: object())
@@ -692,7 +694,8 @@ class TestKnowledgeEvidenceObservation:
         component.metadata_filter = None
 
         monkeypatch.setattr("lfx.components.files_and_knowledge.knowledge.session_scope", SessionScope)
-        monkeypatch.setattr("langflow.services.database.models.user.crud.get_user_by_id", fake_get_user_by_id)
+        user_crud = importlib.import_module("langflow.services.database.models.user.crud")
+        monkeypatch.setattr(user_crud, "get_user_by_id", fake_get_user_by_id)
         monkeypatch.setattr(component, "_get_kb_metadata", lambda _path: {"model_selection": {"name": "fake"}})
         monkeypatch.setattr(component, "_resolve_model_selection", lambda _metadata: [{"name": "fake"}])
         monkeypatch.setattr("lfx.components.files_and_knowledge.knowledge.get_embeddings", lambda **_kwargs: object())

@@ -630,6 +630,13 @@ class WorkspaceRunBranchCreate(WorkspaceWriteSchema):
 class WorkspaceRunSafeMetadata(WorkspaceWriteSchema):
     """Safe display metadata clients may update on a workspace run."""
 
+    model_config = ConfigDict(
+        alias_generator=to_camel,
+        populate_by_name=True,
+        extra="ignore",
+        str_strip_whitespace=True,
+    )
+
     scope_locked: bool | None = None
     pinned: bool | None = None
 

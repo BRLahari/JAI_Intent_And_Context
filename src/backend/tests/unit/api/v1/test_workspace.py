@@ -1590,10 +1590,9 @@ async def test_record_guardrail_decision_failed_appears_in_guardrails_api_and_pa
     failed_event = next(event for event in payload["events"] if event["checkId"] == failed_check["id"])
     assert failed_event["metadata"] == {
         "policyName": "Customer policy",
-        "tool_name": "lookup_customer",
-        "policy_name": "Customer policy",
-        "policy_id": None,
-        "component_name": "Policies",
+        "toolName": "lookup_customer",
+        "policyId": None,
+        "componentName": "Policies",
     }
     assert "prompt" not in failed_check["metadata"]
     assert "prompt" not in failed_event["metadata"]
