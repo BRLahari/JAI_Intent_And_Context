@@ -25,6 +25,13 @@ const asRecord = (value: unknown): Record<string, unknown> =>
     ? (value as Record<string, unknown>)
     : {};
 
+const asOptionalRecord = (
+  value: unknown,
+): Record<string, unknown> | undefined => {
+  const record = asRecord(value);
+  return Object.keys(record).length > 0 ? record : undefined;
+};
+
 const asString = (value: unknown, fallback = "—") =>
   typeof value === "string" && value.trim() ? value : fallback;
 
@@ -378,17 +385,22 @@ export const useWorkspaceTraceConsoleData = ({
           }
         : baseTraceConsoleRun.guardrails,
       guardrailChecks: hasConsoleGuardrailsData
-        ? consoleGuardrailChecks.map((check, index) => ({
-            id: asString(check.id, `guardrail-check-${index}`),
-            name: asString(check.name, "Guardrail check"),
-            status:
-              check.status === "warn" ||
-              check.status === "warning" ||
-              check.status === "failed"
-                ? check.status
-                : "pass",
-            detail: asString(check.detail, "—"),
-          }))
+        ? consoleGuardrailChecks.map((check, index) => {
+            const metadata = asOptionalRecord(check.metadata);
+
+            return {
+              id: asString(check.id, `guardrail-check-${index}`),
+              name: asString(check.name, "Guardrail check"),
+              status:
+                check.status === "warn" ||
+                check.status === "warning" ||
+                check.status === "failed"
+                  ? check.status
+                  : "pass",
+              detail: asString(check.detail, "—"),
+              ...(metadata ? { metadata } : {}),
+            };
+          })
         : baseTraceConsoleRun.guardrailChecks,
       guardrailEvents: hasConsoleGuardrailsData
         ? consoleGuardrailEvents.map((event, index) => ({

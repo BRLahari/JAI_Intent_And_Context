@@ -226,6 +226,69 @@ describe("normalizeGuardrailsSection", () => {
     });
   });
 
+  it("preserves non-empty check metadata and derives event metadata from the matching check", () => {
+    const apiData: WorkspaceRunGuardrailsResponse = {
+      summary: {},
+      checks: [
+        {
+          id: "check-policy",
+          name: "PII policy",
+          status: "failed",
+          detail: "Policy failed",
+          metadata: {
+            toolName: "sql_query",
+            policyName: "PII export block",
+          },
+        },
+        {
+          id: "check-empty-metadata",
+          name: "Empty metadata",
+          status: "pass",
+          detail: "Passed",
+          metadata: {},
+        },
+      ],
+      events: [
+        {
+          id: "event-policy",
+          checkId: "check-policy",
+          status: "failed",
+          message: "Policy denied tool execution",
+        },
+        {
+          id: "event-own-metadata",
+          checkId: "check-policy",
+          status: "warning",
+          message: "Policy warning",
+          metadata: { componentName: "PolicyDecision" },
+        },
+        {
+          id: "event-empty-metadata",
+          checkId: "check-empty-metadata",
+          status: "pass",
+          message: "Passed",
+          metadata: {},
+        },
+      ],
+    };
+
+    const normalized = normalizeGuardrailsSection({ apiData });
+
+    expect(normalized.checks[0].metadata).toEqual({
+      toolName: "sql_query",
+      policyName: "PII export block",
+    });
+    expect(normalized.checks[1]).not.toHaveProperty("metadata");
+    expect(normalized.events[0].metadata).toEqual({
+      toolName: "sql_query",
+      policyName: "PII export block",
+    });
+    expect(normalized.events[1].metadata).toEqual({
+      componentName: "PolicyDecision",
+    });
+    expect(normalized.events[2]).not.toHaveProperty("metadata");
+  });
+
   it("falls back to explicit run guardrails when API data is absent", () => {
     expect(
       normalizeGuardrailsSection({ fallbackRun: TEST_AGENT_WORKSPACE_RUN }),
