@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
+from typing import Any
 from uuid import UUID, uuid4
 
 import pytest
@@ -85,6 +86,7 @@ def _run(
     status: WorkspaceRunStatus = WorkspaceRunStatus.COMPLETED,
     trace_id: UUID | None = None,
     session_id: str = "usage-session",
+    metadata_json: dict[str, Any] | None = None,
 ) -> WorkspaceRun:
     return WorkspaceRun(
         flow_id=flow.id,
@@ -98,6 +100,7 @@ def _run(
         started_at=started,
         completed_at=ended if status == WorkspaceRunStatus.COMPLETED else None,
         failed_at=ended if status == WorkspaceRunStatus.FAILED else None,
+        metadata_json=metadata_json,
     )
 
 
@@ -125,9 +128,7 @@ async def test_counts_only_current_user_runs(db: AsyncSession) -> None:
     flow = await _flow(db, user)
     await _persist(
         db,
-        _run(
-            flow, user, started=NOW - timedelta(hours=2), ended=NOW - timedelta(hours=1)
-        ),
+        _run(flow, user, started=NOW - timedelta(hours=2), ended=NOW - timedelta(hours=1)),
         _run(
             flow,
             other,
@@ -187,17 +188,62 @@ async def test_sums_concurrent_runs_as_agent_capacity_time(db: AsyncSession) -> 
     flow = await _flow(db, user)
     await _persist(
         db,
-        _run(
-            flow, user, started=NOW - timedelta(hours=2), ended=NOW - timedelta(hours=1)
-        ),
-        _run(
-            flow, user, started=NOW - timedelta(hours=2), ended=NOW - timedelta(hours=1)
-        ),
+        _run(flow, user, started=NOW - timedelta(hours=2), ended=NOW - timedelta(hours=1)),
+        _run(flow, user, started=NOW - timedelta(hours=2), ended=NOW - timedelta(hours=1)),
     )
 
     usage = await _usage(db, user, flow_id=flow.id)
 
     assert usage.agent_working_time_ms == 2 * HOUR_MS
+
+
+@pytest.mark.asyncio
+async def test_archived_runs_do_not_contribute_to_usage_window(db: AsyncSession) -> None:
+    user = await _user(db, "archived-user")
+    flow = await _flow(db, user)
+    normal_run = _run(
+        flow,
+        user,
+        started=NOW - timedelta(hours=2),
+        ended=NOW - timedelta(hours=1),
+    )
+    archived_run = _run(
+        flow,
+        user,
+        started=NOW - timedelta(hours=2, minutes=30),
+        ended=NOW - timedelta(minutes=30),
+        metadata_json={"archived": True},
+    )
+    await _persist(
+        db,
+        normal_run,
+        archived_run,
+        WorkspaceOpsMetric(
+            run_id=archived_run.id,
+            name="tokens",
+            value=1000,
+            recorded_at=NOW - timedelta(hours=1),
+        ),
+        MessageTable(
+            flow_id=flow.id,
+            run_id=archived_run.id,
+            session_id=archived_run.session_id,
+            text="assistant",
+            sender="AI",
+            sender_name="Assistant",
+            timestamp=NOW - timedelta(minutes=90),
+            properties={"usage": {"total_tokens": 500}},
+            files=[],
+            content_blocks=[],
+            category="message",
+        ),
+    )
+
+    usage = await _usage(db, user, flow_id=flow.id)
+
+    assert usage.run_count == 1
+    assert usage.agent_working_time_ms == HOUR_MS
+    assert usage.total_tokens == 0
 
 
 @pytest.mark.asyncio
@@ -217,9 +263,7 @@ async def test_uses_trace_span_tokens_before_ops_and_message_fallback(
     await _persist(
         db,
         run,
-        TraceTable(
-            id=trace_id, name="trace", flow_id=flow.id, session_id=run.session_id
-        ),
+        TraceTable(id=trace_id, name="trace", flow_id=flow.id, session_id=run.session_id),
         SpanTable(
             trace_id=trace_id,
             name="leaf",
@@ -271,9 +315,7 @@ async def test_leaf_spans_avoid_nested_double_counting(db: AsyncSession) -> None
     await _persist(
         db,
         run,
-        TraceTable(
-            id=trace_id, name="trace", flow_id=flow.id, session_id=run.session_id
-        ),
+        TraceTable(id=trace_id, name="trace", flow_id=flow.id, session_id=run.session_id),
         SpanTable(
             id=parent_id,
             trace_id=trace_id,
@@ -305,6 +347,50 @@ async def test_leaf_spans_avoid_nested_double_counting(db: AsyncSession) -> None
 
 
 @pytest.mark.asyncio
+async def test_trace_leaf_detection_uses_all_trace_spans_not_only_window_overlaps(db: AsyncSession) -> None:
+    user = await _user(db, "trace-boundary-user")
+    flow = await _flow(db, user)
+    trace_id = uuid4()
+    parent_id = uuid4()
+    run = _run(
+        flow,
+        user,
+        started=NOW - timedelta(minutes=30),
+        ended=NOW - timedelta(minutes=10),
+        trace_id=trace_id,
+    )
+    await _persist(
+        db,
+        run,
+        TraceTable(id=trace_id, name="trace", flow_id=flow.id, session_id=run.session_id),
+        SpanTable(
+            id=parent_id,
+            trace_id=trace_id,
+            name="parent",
+            span_type=SpanType.CHAIN,
+            status=SpanStatus.OK,
+            start_time=NOW - timedelta(minutes=30),
+            end_time=NOW - timedelta(minutes=10),
+            attributes={"total_tokens": 1000},
+        ),
+        SpanTable(
+            trace_id=trace_id,
+            parent_span_id=parent_id,
+            name="child",
+            span_type=SpanType.LLM,
+            status=SpanStatus.OK,
+            start_time=NOW - timedelta(hours=25, minutes=5),
+            end_time=NOW - timedelta(hours=25),
+            attributes={"total_tokens": 100},
+        ),
+    )
+
+    usage = await _usage(db, user, flow_id=flow.id)
+
+    assert usage.total_tokens == 0
+
+
+@pytest.mark.asyncio
 async def test_span_working_time_merges_nested_overlapping_intervals_inside_one_run(
     db: AsyncSession,
 ) -> None:
@@ -321,9 +407,7 @@ async def test_span_working_time_merges_nested_overlapping_intervals_inside_one_
     await _persist(
         db,
         run,
-        TraceTable(
-            id=trace_id, name="trace", flow_id=flow.id, session_id=run.session_id
-        ),
+        TraceTable(id=trace_id, name="trace", flow_id=flow.id, session_id=run.session_id),
         SpanTable(
             trace_id=trace_id,
             name="a",
