@@ -13,6 +13,7 @@ export * from "./use-get-run-topbar";
 export * from "./use-get-run-trace";
 export * from "./use-get-run-trace-summary";
 export * from "./use-get-shared-sessions";
+export * from "./use-get-user-usage-window";
 export * from "./use-patch-rename-shared-session";
 export * from "./use-patch-run";
 export * from "./use-post-approval-resolve";

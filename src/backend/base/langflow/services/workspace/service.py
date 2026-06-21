@@ -903,8 +903,9 @@ class WorkspaceRunService:
         trace_total = max(0, safe_int_tokens(trace.total_tokens))
         if trace_total <= 0:
             return 0
+        trace_start = WorkspaceRunService._normalize_datetime(trace.start_time)
         effective_timestamp = WorkspaceRunService._normalize_datetime(trace.end_time or trace.start_time)
-        if window_start <= effective_timestamp <= window_end:
+        if window_start <= trace_start and effective_timestamp <= window_end:
             return trace_total
         return 0
 
@@ -1088,7 +1089,14 @@ class WorkspaceRunService:
             trace_rows = list((await session.exec(select(TraceTable).where(col(TraceTable.id).in_(trace_ids)))).all())
             traces_by_id = {trace.id: trace for trace in trace_rows}
             span_rows = list(
-                (await session.exec(select(SpanTable).where(col(SpanTable.trace_id).in_(trace_ids)))).all()
+                (
+                    await session.exec(
+                        select(SpanTable)
+                        .where(col(SpanTable.trace_id).in_(trace_ids))
+                        .where(SpanTable.start_time <= window_end)
+                        .where(or_(col(SpanTable.end_time).is_(None), SpanTable.end_time >= window_start))
+                    )
+                ).all()
             )
             for span in span_rows:
                 spans_by_trace[span.trace_id].append(span)
@@ -1140,6 +1148,9 @@ class WorkspaceRunService:
                     runs_by_namespace[(run.flow_id, run.session_id)].append(run)
             appended_message_ids_by_run: dict[UUID, set[UUID]] = defaultdict(set)
             for message in message_rows:
+                message_user_id = (message.session_metadata or {}).get("user_id")
+                if message_user_id is not None and str(message_user_id) != str(current_user.id):
+                    continue
                 matched_run_ids: set[UUID] = set()
                 if message.run_id in runs_by_id:
                     matched_run_ids.add(message.run_id)
