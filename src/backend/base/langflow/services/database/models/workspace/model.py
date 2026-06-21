@@ -141,6 +141,7 @@ class WorkspaceGuardrailEvent(SQLModel, table=True):  # type: ignore[call-arg]
     check_id: UUID | None = Field(default=None, index=True, nullable=True)
     status: str = Field(nullable=False, index=True)
     message: str = Field(sa_column=Column(Text, nullable=False))
+    metadata_json: dict[str, Any] | None = Field(default=None, sa_column=Column(JSON, nullable=True))
     created_at: datetime = Field(default_factory=_utc_now, sa_column=Column(DateTime(timezone=True), nullable=False))
 
 
