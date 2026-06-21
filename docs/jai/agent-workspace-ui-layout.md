@@ -229,7 +229,7 @@ The Agent Workspace TopBar includes two rolling-window user metrics in addition 
 - Total tokens used by the current user in the last 24 hours.
 - Total Agent working time accumulated by the current user in the last 24 hours.
 
-The TopBar usage metrics are user-scoped rolling-window aggregates. They are not selected-session metrics. The token pill displays the current user's total Agent Workspace token usage for the last 24 hours. The agent working-time pill displays accumulated Agent capacity time for the last 24 hours.
+The TopBar usage metrics are user-scoped rolling-window aggregates. They are not selected-session metrics. In the current public `AgentWorkspacePage`, the TopBar calls the shared-flow usage endpoint with the opened `sourceFlowId`, so the token pill displays the current user's Agent Workspace token usage for that public source flow's server-derived virtual namespace over the last 24 hours. The agent working-time pill displays accumulated Agent capacity time for the same current-user/shared-flow scope over the last 24 hours. The separate `/api/v1/workspace/usage/window` endpoint is the owner/private usage contract and may be used by future private/global workspace surfaces rather than the current public shared page.
 
 Display examples:
 
