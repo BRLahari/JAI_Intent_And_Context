@@ -168,6 +168,7 @@ describe("normalizeEvidenceSection", () => {
     "policy",
     "public_document",
     "web",
+    "database",
     "unknown",
   ])("preserves supported backend evidence source type %s", (sourceType) => {
     const normalized = normalizeEvidenceSection(

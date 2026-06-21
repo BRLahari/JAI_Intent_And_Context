@@ -14,6 +14,7 @@ export type WorkspaceEvidenceSourceType =
   | "policy"
   | "public_document"
   | "web"
+  | "database"
   | "unknown"
   | (string & {});
 

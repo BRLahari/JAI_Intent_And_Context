@@ -45,7 +45,8 @@ const mapEvidenceSourceType = (value: unknown): EvidenceSourceType => {
     value === "api" ||
     value === "policy" ||
     value === "public_document" ||
-    value === "web"
+    value === "web" ||
+    value === "database"
   ) {
     return value;
   }

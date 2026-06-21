@@ -323,6 +323,7 @@ export type NormalizedEvidenceSourceRow = {
     | "policy"
     | "public_document"
     | "web"
+    | "database"
     | "unknown";
   typeLabel: string;
   freshnessLabel: string;
