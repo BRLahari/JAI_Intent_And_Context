@@ -45,8 +45,10 @@ describe("workspaceSessionMappers", () => {
       timeLabel: "11:00 AM",
       status: "PENDING",
       runId: undefined,
+      updatedAt: null,
       isLocalShell: false,
       isDefault: true,
+      hasMessages: false,
     });
   });
 

@@ -13,6 +13,15 @@ module.exports = {
     "^@jsonquerylang/jsonquery$":
       "<rootDir>/src/__mocks__/@jsonquerylang/jsonquery.js",
     "^vanilla-jsoneditor$": "<rootDir>/src/__mocks__/vanilla-jsoneditor.js",
+    "^rehype-mathjax/browser$":
+      "<rootDir>/src/__mocks__/rehype-mathjax/browser.js",
+    "^rehype-raw$": "<rootDir>/src/__mocks__/rehype-plugin.js",
+    "^rehype-sanitize$": "<rootDir>/src/__mocks__/rehype-plugin.js",
+    "^remark-gfm$": "<rootDir>/src/__mocks__/remark-gfm.js",
+    "^react-syntax-highlighter$":
+      "<rootDir>/src/__mocks__/react-syntax-highlighter.js",
+    "^react-syntax-highlighter/dist/cjs/styles/prism$":
+      "<rootDir>/src/__mocks__/react-syntax-highlighter-styles/prism.js",
   },
   setupFilesAfterEnv: ["<rootDir>/src/setupTests.ts"],
   setupFiles: ["<rootDir>/jest.setup.js"],

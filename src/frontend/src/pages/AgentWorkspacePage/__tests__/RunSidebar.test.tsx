@@ -164,7 +164,7 @@ describe("RunSidebar", () => {
     expect(screen.getByText("workspace-user")).toBeInTheDocument();
   });
 
-  it("exposes rename and clear actions for Default Session", async () => {
+  it("hides rename and delete actions for Default Session", () => {
     const onRenameSession = jest.fn();
     const onDeleteSession = jest.fn();
 
@@ -194,27 +194,14 @@ describe("RunSidebar", () => {
       />,
     );
 
-    fireEvent.click(
-      screen.getByRole("button", { name: /Rename session Default Session / }),
-    );
-    fireEvent.change(screen.getByTestId("workspace-session-rename-input"), {
-      target: { value: "Renamed default" },
-    });
-    fireEvent.click(
-      screen.getByRole("button", { name: /Save session Default Session / }),
-    );
-
-    await waitFor(() =>
-      expect(onRenameSession).toHaveBeenCalledWith(
-        "default-session",
-        "Renamed default",
-      ),
-    );
-
-    fireEvent.click(
-      await screen.findByRole("button", { name: /Clear default session / }),
-    );
-    expect(onDeleteSession).toHaveBeenCalledWith("default-session");
+    expect(
+      screen.queryByRole("button", { name: /Rename session Default Session/ }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /Delete session Default Session/ }),
+    ).not.toBeInTheDocument();
+    expect(onRenameSession).not.toHaveBeenCalled();
+    expect(onDeleteSession).not.toHaveBeenCalled();
   });
 
   it("omits missing agent names from session metadata", () => {
@@ -1370,11 +1357,11 @@ describe("RunSidebar", () => {
     );
 
     expect(
-      screen.getByRole("button", { name: /Rename session Default Session / }),
-    ).toBeInTheDocument();
+      screen.queryByRole("button", { name: /Rename session Default Session/ }),
+    ).not.toBeInTheDocument();
     expect(
-      screen.getByRole("button", { name: /Clear default session / }),
-    ).toBeInTheDocument();
+      screen.queryByRole("button", { name: /Delete session Default Session/ }),
+    ).not.toBeInTheDocument();
   });
 
   it("keeps the old title visible when a parent-owned rename fails", async () => {

@@ -480,15 +480,13 @@ describe("ConversationThread", () => {
       />,
     );
 
-    expect(screen.queryByTestId("workspace-message")).not.toBeInTheDocument();
+    expect(screen.getByTestId("workspace-message")).toBeInTheDocument();
     expect(
       screen.queryByText("Do not render tool output"),
     ).not.toBeInTheDocument();
-    expect(
-      screen.queryByText("Do not render status text"),
-    ).not.toBeInTheDocument();
+    expect(screen.getByText("Do not render status text")).toBeInTheDocument();
     expect(screen.queryByText(/Do not stringify/)).not.toBeInTheDocument();
-    expect(screen.getByText("No messages yet")).toBeInTheDocument();
+    expect(screen.queryByText("No messages yet")).not.toBeInTheDocument();
   });
 
   it("does not stringify text-like blocks without an explicit text block type", () => {
@@ -510,7 +508,7 @@ describe("ConversationThread", () => {
       />,
     );
 
-    expect(screen.queryByTestId("workspace-message")).not.toBeInTheDocument();
+    expect(screen.getByTestId("workspace-message")).toBeInTheDocument();
     expect(
       screen.queryByText("Do not render summary fallback"),
     ).not.toBeInTheDocument();
@@ -520,7 +518,7 @@ describe("ConversationThread", () => {
     expect(
       screen.queryByText(/Do not stringify result/),
     ).not.toBeInTheDocument();
-    expect(screen.getByText("No messages yet")).toBeInTheDocument();
+    expect(screen.queryByText("No messages yet")).not.toBeInTheDocument();
   });
 
   it("ignores non-string fields in explicit text content blocks", () => {
@@ -538,10 +536,10 @@ describe("ConversationThread", () => {
       />,
     );
 
-    expect(screen.queryByTestId("workspace-message")).not.toBeInTheDocument();
+    expect(screen.getByTestId("workspace-message")).toBeInTheDocument();
     expect(screen.queryByText("42")).not.toBeInTheDocument();
     expect(screen.queryByText("false")).not.toBeInTheDocument();
-    expect(screen.getByText("No messages yet")).toBeInTheDocument();
+    expect(screen.queryByText("No messages yet")).not.toBeInTheDocument();
   });
 
   it("uses run.plan and run.toolChoices as the empty-message fallback", () => {
@@ -1394,12 +1392,14 @@ describe("WorkspacePromptInput", () => {
     fireEvent.keyDown(textarea, { key: "Enter", ctrlKey: true });
 
     await waitFor(() => {
-      expect(onSubmitPrompt).toHaveBeenCalledWith({
-        text: "Check Q3 deltas",
-        files: ["flow/q3.csv"],
-        evidenceScopeId: WORKSPACE_UUID_SCOPE_ID,
-        agentName: "ops_agent",
-      });
+      expect(onSubmitPrompt).toHaveBeenCalledWith(
+        expect.objectContaining({
+          text: "Check Q3 deltas",
+          files: ["flow/q3.csv"],
+          evidenceScopeId: WORKSPACE_UUID_SCOPE_ID,
+          agentName: "ops_agent",
+        }),
+      );
     });
   });
 

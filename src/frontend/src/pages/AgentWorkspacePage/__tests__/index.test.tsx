@@ -7979,10 +7979,10 @@ describe("AgentWorkspacePage", () => {
       screen.queryByTestId("workspace-session-item"),
     ).not.toBeInTheDocument();
     expect(
-      screen.queryByRole("button", { name: "Rename session Default Session" }),
+      screen.queryByRole("button", { name: /Rename session Default Session/ }),
     ).not.toBeInTheDocument();
     expect(
-      screen.queryByRole("button", { name: "Delete session Default Session" }),
+      screen.queryByRole("button", { name: /Delete session Default Session/ }),
     ).not.toBeInTheDocument();
     await waitFor(() => {
       expect(mockUseGetSharedWorkspaceSessions).toHaveBeenCalledWith(
@@ -8975,7 +8975,7 @@ describe("AgentWorkspacePage", () => {
     fireEvent.click(screen.getByRole("button", { name: "Create new run" }));
     await findSessionButton("New run");
     fireEvent.click(
-      screen.getByRole("button", { name: "Rename session New run" }),
+      screen.getByRole("button", { name: /Rename session New run/ }),
     );
     fireEvent.change(screen.getByRole("textbox", { name: /Session title/i }), {
       target: { value: "Renamed local session" },
@@ -10768,7 +10768,7 @@ describe("AgentWorkspacePage", () => {
 
     await findSessionButton("New run");
     fireEvent.click(
-      screen.getByRole("button", { name: "Rename session New run" }),
+      screen.getByRole("button", { name: /Rename session New run/ }),
     );
     fireEvent.change(screen.getByRole("textbox", { name: /Session title/i }), {
       target: { value: "Renamed workspace run" },
@@ -10794,7 +10794,7 @@ describe("AgentWorkspacePage", () => {
 
     await findSessionButton("New run");
     fireEvent.click(
-      screen.getByRole("button", { name: "Rename session New run" }),
+      screen.getByRole("button", { name: /Rename session New run/ }),
     );
 
     const input = screen.getByTestId(
@@ -10829,7 +10829,7 @@ describe("AgentWorkspacePage", () => {
     );
 
     fireEvent.click(
-      screen.getByRole("button", { name: "Delete session New run" }),
+      screen.getByRole("button", { name: /Delete session New run/ }),
     );
 
     await waitFor(() => {
@@ -10841,14 +10841,10 @@ describe("AgentWorkspacePage", () => {
     );
   });
 
-  it("keeps Default Session when its delete action resets the session", async () => {
+  it("keeps Default Session stable by hiding rename and delete actions", async () => {
     render(<AgentWorkspacePage />);
 
     const defaultSession = await findSessionButton("Default Session");
-
-    fireEvent.click(
-      screen.getByRole("button", { name: "Delete session Default Session" }),
-    );
 
     expect(defaultSession).toBeInTheDocument();
     expect(getSessionButton("Default Session")).toHaveAttribute(
@@ -10856,7 +10852,10 @@ describe("AgentWorkspacePage", () => {
       "true",
     );
     expect(
-      screen.queryByRole("button", { name: "Rename session Default Session" }),
+      screen.queryByRole("button", { name: /Delete session Default Session/ }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /Rename session Default Session/ }),
     ).not.toBeInTheDocument();
   });
 
@@ -10885,7 +10884,7 @@ describe("AgentWorkspacePage", () => {
     await findSessionButton("Persisted shared session");
     fireEvent.click(
       screen.getByRole("button", {
-        name: "Rename session Persisted shared session",
+        name: /Rename session Persisted shared session/,
       }),
     );
     fireEvent.change(screen.getByRole("textbox", { name: /Session title/i }), {
@@ -10893,7 +10892,7 @@ describe("AgentWorkspacePage", () => {
     });
     fireEvent.click(
       screen.getByRole("button", {
-        name: "Save session Persisted shared session",
+        name: /Save session Persisted shared session/,
       }),
     );
 
@@ -10935,7 +10934,7 @@ describe("AgentWorkspacePage", () => {
     await findSessionButton("Persisted shared session");
     fireEvent.click(
       screen.getByRole("button", {
-        name: "Rename session Persisted shared session",
+        name: /Rename session Persisted shared session/,
       }),
     );
     fireEvent.input(screen.getByTestId("workspace-session-rename-input"), {
@@ -10943,7 +10942,7 @@ describe("AgentWorkspacePage", () => {
     });
     fireEvent.click(
       screen.getByRole("button", {
-        name: "Save session Persisted shared session",
+        name: /Save session Persisted shared session/,
       }),
     );
 
@@ -10997,7 +10996,7 @@ describe("AgentWorkspacePage", () => {
     await findSessionButton("Persisted shared session");
     fireEvent.click(
       screen.getByRole("button", {
-        name: "Rename session Persisted shared session",
+        name: /Rename session Persisted shared session/,
       }),
     );
     fireEvent.change(screen.getByRole("textbox", { name: /Session title/i }), {
@@ -11005,7 +11004,7 @@ describe("AgentWorkspacePage", () => {
     });
     fireEvent.click(
       screen.getByRole("button", {
-        name: "Save session Persisted shared session",
+        name: /Save session Persisted shared session/,
       }),
     );
 
@@ -11054,7 +11053,7 @@ describe("AgentWorkspacePage", () => {
 
     fireEvent.click(
       screen.getByRole("button", {
-        name: "Delete session Persisted shared session",
+        name: /Delete session Persisted shared session/,
       }),
     );
 
@@ -11080,7 +11079,7 @@ describe("AgentWorkspacePage", () => {
     });
   });
 
-  it("deletes persisted Default Session data through the shared API while preserving the default row", async () => {
+  it("keeps persisted Default Session stable and hides destructive session actions", async () => {
     mockGetSharedWorkspaceSessions.mockResolvedValue({
       data: {
         items: [
@@ -11105,20 +11104,13 @@ describe("AgentWorkspacePage", () => {
     const defaultSession = await findSessionButton("Default Session");
     expect(defaultSession).toHaveAttribute("data-run-id", "run-default-1");
 
-    fireEvent.click(
-      screen.getByRole("button", { name: "Delete session Default Session" }),
-    );
-
-    await waitFor(() => {
-      expect(mockDeleteSharedWorkspaceSession).toHaveBeenCalledWith({
-        sourceFlowId: "flow-1",
-        sessionId: "default-session",
-      });
-    });
-    expect(getSessionButton("Default Session")).toBeInTheDocument();
-    expect(getSessionButton("Default Session")).not.toHaveAttribute(
-      "data-run-id",
-    );
+    expect(
+      screen.queryByRole("button", { name: /Delete session Default Session/ }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /Rename session Default Session/ }),
+    ).not.toBeInTheDocument();
+    expect(mockDeleteSharedWorkspaceSession).not.toHaveBeenCalled();
   });
 
   it("shows invalid workspace for a PRIVATE flow instead of using owner/private workspace mode", async () => {
