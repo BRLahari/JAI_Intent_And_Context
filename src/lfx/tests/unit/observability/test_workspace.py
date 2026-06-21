@@ -1,0 +1,134 @@
+from __future__ import annotations
+
+import asyncio
+import logging
+from typing import TYPE_CHECKING
+
+from lfx.observability.workspace import (
+    EvidenceSourceObservation,
+    GuardrailDecisionObservation,
+    WorkspaceObservationContext,
+    emit_evidence_source,
+    emit_guardrail_decision,
+    get_workspace_observation_context,
+    set_workspace_observation_recorder,
+    workspace_observation_context,
+)
+
+if TYPE_CHECKING:
+    import pytest
+
+
+class FakeRecorder:
+    def __init__(self) -> None:
+        self.guardrails: list[tuple[WorkspaceObservationContext, GuardrailDecisionObservation]] = []
+        self.evidence: list[tuple[WorkspaceObservationContext, EvidenceSourceObservation]] = []
+
+    async def record_guardrail_decision(
+        self,
+        context: WorkspaceObservationContext,
+        observation: GuardrailDecisionObservation,
+    ) -> None:
+        self.guardrails.append((context, observation))
+
+    async def record_evidence_source(
+        self,
+        context: WorkspaceObservationContext,
+        observation: EvidenceSourceObservation,
+    ) -> None:
+        self.evidence.append((context, observation))
+
+
+class FailingRecorder:
+    async def record_guardrail_decision(
+        self,
+        _context: WorkspaceObservationContext,
+        _observation: GuardrailDecisionObservation,
+    ) -> None:
+        msg = "guardrail recorder failed"
+        raise RuntimeError(msg)
+
+    async def record_evidence_source(
+        self,
+        _context: WorkspaceObservationContext,
+        _observation: EvidenceSourceObservation,
+    ) -> None:
+        msg = "evidence recorder failed"
+        raise RuntimeError(msg)
+
+
+def test_emit_without_context_is_noop() -> None:
+    async def run() -> None:
+        recorder = FakeRecorder()
+
+        async with set_workspace_observation_recorder(recorder):
+            await emit_guardrail_decision(
+                GuardrailDecisionObservation(tool_name="search", status="pass", message="Allowed")
+            )
+            await emit_evidence_source(EvidenceSourceObservation(source_type="company_data", name="Handbook"))
+
+        assert recorder.guardrails == []
+        assert recorder.evidence == []
+
+    asyncio.run(run())
+
+
+def test_emit_without_recorder_is_noop() -> None:
+    async def run() -> None:
+        with workspace_observation_context(run_id="run-1") as context:
+            assert get_workspace_observation_context() == context
+            await emit_guardrail_decision(
+                GuardrailDecisionObservation(tool_name="search", status="warning", message="Review suggested")
+            )
+            await emit_evidence_source(EvidenceSourceObservation(source_type="company_data", name="Handbook"))
+
+        assert get_workspace_observation_context() is None
+
+    asyncio.run(run())
+
+
+def test_emit_with_context_and_recorder_records_exactly_one_event() -> None:
+    async def run() -> None:
+        recorder = FakeRecorder()
+
+        with workspace_observation_context(run_id="run-1", session_id="session-1") as context:
+            async with set_workspace_observation_recorder(recorder):
+                guardrail = GuardrailDecisionObservation(
+                    tool_name="calculator",
+                    status="failed",
+                    message="Blocked",
+                    policy_name="No math",
+                    metadata={"sequence": 1},
+                )
+                evidence = EvidenceSourceObservation(
+                    source_type="company_data",
+                    name="Benefits FAQ",
+                    confidence=0.9,
+                    freshness="2026-06-01",
+                    metadata={"document_id": "doc-1"},
+                )
+
+                await emit_guardrail_decision(guardrail)
+                await emit_evidence_source(evidence)
+
+        assert recorder.guardrails == [(context, guardrail)]
+        assert recorder.evidence == [(context, evidence)]
+
+    asyncio.run(run())
+
+
+def test_recorder_exception_is_swallowed_and_logged(caplog: pytest.LogCaptureFixture) -> None:
+    async def run() -> None:
+        caplog.set_level(logging.ERROR, logger="lfx.observability.workspace")
+
+        with workspace_observation_context(run_id="run-1"):
+            async with set_workspace_observation_recorder(FailingRecorder()):
+                await emit_guardrail_decision(
+                    GuardrailDecisionObservation(tool_name="search", status="pass", message="Allowed")
+                )
+                await emit_evidence_source(EvidenceSourceObservation(source_type="company_data", name="Handbook"))
+
+        assert "Failed to record workspace guardrail decision observation" in caplog.text
+        assert "Failed to record workspace evidence source observation" in caplog.text
+
+    asyncio.run(run())
