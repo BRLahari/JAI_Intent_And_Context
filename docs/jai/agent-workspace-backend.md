@@ -54,6 +54,8 @@ Notification display counts in run detail and TopBar summaries are `notification
 | `GET` | `/api/v1/workspace/flows/{flow_id}/runs` | List runs for an owned flow using the real owned `flow_id`. |
 | `GET` | `/api/v1/workspace/flows/{flow_id}/sessions` | List sessions for an owned flow by adapting existing run and message records. |
 | `GET` | `/api/v1/workspace/shared/flows/{source_flow_id}/sessions` | List sessions for a public shared source flow in the caller's server-derived virtual namespace. The returned items follow the conversation session shape: `id`, `title`, `hasMessages`, `runId`, `status`, `agentName`, `updatedAt`, `timeLabel`, and `isDefault`; the default shared `id` is the server-derived virtual flow id. |
+| `GET` | `/api/v1/workspace/shared/flows/{source_flow_id}/usage/window` | Return current-user rolling-window usage for a public shared source flow in the caller's server-derived virtual namespace. |
+| `GET` | `/api/v1/workspace/usage/window` | Return current-user rolling-window Agent Workspace usage, optionally filtered by `flow_id`. |
 | `PATCH` | `/api/v1/workspace/flows/{flow_id}/sessions/{session_id}` | Rename a session display title for an owned flow without changing the stable session id. |
 | `PATCH` | `/api/v1/workspace/shared/flows/{source_flow_id}/sessions/{session_id}` | Rename a session display title for a public shared source flow in the caller's virtual namespace. |
 | `PATCH` | `/api/v1/messages/session/{session_id}` and `/api/v1/messages/shared/session/{session_id}` | Playground compatibility rename endpoints update message `session_metadata.display_title` only and preserve stable `session_id`. |
@@ -87,6 +89,39 @@ Notification display counts in run detail and TopBar summaries are `notification
 | `GET` | `/api/v1/workspace/runs/{run_id}/events/stream` | Alias for the sanitized SSE stream for an accessible run. |
 
 `GET /api/v1/workspace/evidence-scopes` returns `items[]` with `id`, `scope`, `tenantId`, `runCount`, `disabled`, and `disabledReason`. The authoritative field for selecting an evidence scope is the persisted `WorkspaceEvidenceScope.id` UUID. Run-derived scopes that do not have a persisted UUID remain visible for context but are returned with `id: null`, `disabled: true`, and a `disabledReason`; clients must treat them as unavailable/context-only and must not send the textual `scope` value as `evidenceScopeId`. Shared run creation must still omit `evidenceScopeId`; only run message endpoints such as `/runs/{run_id}/messages/stream` may receive a validated UUID evidence scope id.
+
+## Rolling-window user usage summary
+
+Agent Workspace exposes read-only rolling-window usage endpoints for the TopBar usage pills:
+
+```http
+GET /api/v1/workspace/shared/flows/{source_flow_id}/usage/window?window_hours=24
+GET /api/v1/workspace/usage/window?window_hours=24
+```
+
+`window_hours` is optional, defaults to `24`, and accepts integer values from `1` through `168`. `/api/v1/workspace/usage/window` also accepts optional `flow_id`. The server computes the window in UTC from `now_utc - window_hours` to `now_utc`.
+
+The response shape is:
+
+```json
+{
+  "windowStart": "...",
+  "windowEnd": "...",
+  "windowHours": 24,
+  "totalTokens": 40000,
+  "agentWorkingTimeMs": 23400000,
+  "runCount": 3,
+  "activeRunCount": 1,
+  "scope": "shared_flow",
+  "sourceFlowId": "...",
+  "flowId": "...",
+  "computedAt": "..."
+}
+```
+
+These totals are current-user rolling-window aggregates, not selected-session metrics. Tokens are calculated per run by priority: trace/span leaf token usage, latest `WorkspaceOpsMetric` token metric, then assistant `MessageTable.properties.usage` fallback. Agent working time is calculated per run from merged trace/span intervals, with a run started/completed/failed interval fallback. Nested or overlapping spans inside one run are merged, while concurrent runs are summed as Agent capacity time. Active runs use current server time as their temporary end time until completion or failure.
+
+The implementation uses existing `WorkspaceRun`, `WorkspaceOpsMetric`, `TraceTable`, `SpanTable`, and `MessageTable` data only. It does not add persistence tables, caches, SQLModel columns, indexes, or Alembic migrations. Query cost depends on existing run/span/message volume within the rolling window, and final token counts for still-running spans may not appear until provider usage data is persisted. The shared route uses the current user's virtual flow namespace and requires real authenticated identity, preserving the existing shared workspace AUTO_LOGIN/unauthenticated persistence boundary.
 
 ## Run TopBar summary
 
@@ -520,7 +555,40 @@ When `initialMessage` is present, creation persists that text through the existi
 
 The update schema is `WorkspaceRunUpdate` and accepts only `title`, `scopeLocked`/`scope_locked`, `pinned`, and `metadata`. `metadata` is not a generic raw-metadata write surface: the service copies only safe display flags (`scope_locked`, `scopeLocked`, and `pinned`) into stored run metadata and ignores unrelated metadata keys. Unknown or protected top-level fields are rejected with `422`; the route does not allow arbitrary ownership, tenant, scope, status, timestamps, session, trace, parent, environment, source-flow, virtual-flow, user, or execution-context mutation. Shared/public run access is resolved from persisted run metadata and the server-derived virtual flow id for the current user; client-provided virtual/source/user/tenant identifiers are ignored for authority.
 
-### Run TopBar summary
+### Rolling-window user usage summary
+
+Agent Workspace exposes read-only rolling-window usage endpoints for the TopBar usage pills:
+
+```http
+GET /api/v1/workspace/shared/flows/{source_flow_id}/usage/window?window_hours=24
+GET /api/v1/workspace/usage/window?window_hours=24
+```
+
+`window_hours` is optional, defaults to `24`, and accepts integer values from `1` through `168`. `/api/v1/workspace/usage/window` also accepts optional `flow_id`. The server computes the window in UTC from `now_utc - window_hours` to `now_utc`.
+
+The response shape is:
+
+```json
+{
+  "windowStart": "...",
+  "windowEnd": "...",
+  "windowHours": 24,
+  "totalTokens": 40000,
+  "agentWorkingTimeMs": 23400000,
+  "runCount": 3,
+  "activeRunCount": 1,
+  "scope": "shared_flow",
+  "sourceFlowId": "...",
+  "flowId": "...",
+  "computedAt": "..."
+}
+```
+
+These totals are current-user rolling-window aggregates, not selected-session metrics. Tokens are calculated per run by priority: trace/span leaf token usage, latest `WorkspaceOpsMetric` token metric, then assistant `MessageTable.properties.usage` fallback. Agent working time is calculated per run from merged trace/span intervals, with a run started/completed/failed interval fallback. Nested or overlapping spans inside one run are merged, while concurrent runs are summed as Agent capacity time. Active runs use current server time as their temporary end time until completion or failure.
+
+The implementation uses existing `WorkspaceRun`, `WorkspaceOpsMetric`, `TraceTable`, `SpanTable`, and `MessageTable` data only. It does not add persistence tables, caches, SQLModel columns, indexes, or Alembic migrations. Query cost depends on existing run/span/message volume within the rolling window, and final token counts for still-running spans may not appear until provider usage data is persisted. The shared route uses the current user's virtual flow namespace and requires real authenticated identity, preserving the existing shared workspace AUTO_LOGIN/unauthenticated persistence boundary.
+
+## Run TopBar summary
 
 `GET /api/v1/workspace/runs/{run_id}/topbar`
 
