@@ -2479,8 +2479,9 @@ class WorkspaceRunService:
         if not text:
             return "Guardrail decision recorded."
         normalized = _normalize_sensitive_key(text)
+        normalized_words = f" {' '.join(text.lower().split())} "
         if any(part in normalized for part in _SENSITIVE_WORKSPACE_EVENT_KEY_PARTS) or any(
-            sql_marker in f" {text.lower()} "
+            sql_marker in normalized_words
             for sql_marker in (
                 " select ",
                 " insert ",
@@ -2618,6 +2619,10 @@ class WorkspaceRunService:
         )
         session.add(source)
         await session.flush()
+        event_metadata = WorkspaceRunService._safe_evidence_metadata(
+            safe_metadata,
+            include_source_identifiers=WorkspaceRunService._can_view_evidence_source_name(current_user, source),
+        )
         summary = WorkspaceRunService._short_workspace_summary(
             f"Evidence source referenced: {normalized_source_type}",
             fallback="Evidence source referenced",
@@ -2633,7 +2638,7 @@ class WorkspaceRunService:
                     {
                         "source_id": str(source.id),
                         "source_type": normalized_source_type,
-                        "metadata": safe_metadata,
+                        "metadata": event_metadata,
                     }
                 ),
             )
@@ -4009,7 +4014,7 @@ class WorkspaceRunService:
                     session=title_session,
                     current_user=current_user,
                     run=run,
-                    message=safe_message,
+                    message=message,
                     request=request,
                 )
 
@@ -4137,7 +4142,7 @@ class WorkspaceRunService:
             actor="user",
             summary=f"User message accepted ({len(payload.text)} chars, {len(payload.files)} files)",
             payload_json=WorkspaceRunService._build_message_created_event_payload(
-                message=safe_message,
+                message=message,
                 run=run,
                 payload=payload,
             ),
@@ -4231,7 +4236,7 @@ class WorkspaceRunService:
             actor="user",
             summary=f"User message accepted ({len(payload.text)} chars, {len(payload.files)} files)",
             payload_json=WorkspaceRunService._build_message_created_event_payload(
-                message=safe_message,
+                message=message,
                 run=run,
                 payload=payload,
             ),

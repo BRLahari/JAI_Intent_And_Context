@@ -1316,7 +1316,7 @@ async def test_record_guardrail_decision_writes_check_event_and_run_event(
         workspace_run.id,
         tool_name="sql_query",
         status="blocked",
-        message="Policy blocked SELECT * FROM payroll WHERE secret = true",
+        message="Policy blocked SELECT\nssn\nFROM\npayroll\nWHERE secret = true",
         policy_name="Data access",
         policy_id="policy-1",
         metadata={"sequence": 2, "rawSql": "select * from secrets", "toolCallId": "call-1"},
@@ -1333,12 +1333,14 @@ async def test_record_guardrail_decision_writes_check_event_and_run_event(
     assert len(guardrail_events) == 1
     assert guardrail_events[0].check_id == checks[0].id
     assert "SELECT" not in guardrail_events[0].message
+    assert "payroll" not in guardrail_events[0].message
     assert "redacted" in guardrail_events[0].message
     assert len(run_events) == 1
     assert run_events[0].event_type == "guardrail.check.updated"
     assert run_events[0].actor == "system"
     assert run_events[0].payload_json["metadata"]["toolCallId"] == "call-1"
     assert "SELECT" not in run_events[0].payload_json["message"]
+    assert "payroll" not in run_events[0].payload_json["message"]
     assert "rawSql" not in run_events[0].payload_json["metadata"]
 
 
@@ -1443,10 +1445,16 @@ async def test_record_evidence_source_writes_source_event_orders_and_redacts_nam
     assert "rawToolOutput" not in source.metadata_json
     run_event = (
         await async_session.exec(
-            select(WorkspaceRunEvent).where(WorkspaceRunEvent.event_type == "evidence.source.created")
+            select(WorkspaceRunEvent)
+            .where(WorkspaceRunEvent.event_type == "evidence.source.created")
+            .order_by(WorkspaceRunEvent.sequence)
         )
-    ).first()
-    assert run_event is not None
+    ).all()
+    assert run_event
+    confidential_event = run_event[3]
+    assert confidential_event.payload_json["source_type"] == "api"
+    assert "table" not in confidential_event.payload_json["metadata"]
+    assert "domain" not in confidential_event.payload_json["metadata"]
 
     app = _workspace_test_app(current_user=current_user, session=async_session)
     response = TestClient(app).get(

@@ -824,6 +824,15 @@ export function AgentWorkspacePageContainer() {
           }
         }
 
+        if (reduction.shouldRefetchEvidence) {
+          queryClient.invalidateQueries({
+            queryKey: ["useGetWorkspaceRunEvidence", eventRunId],
+          });
+          if (eventRunId === currentSelectedRunId) {
+            void inspectorQueryRefetchRef.current.evidence();
+          }
+        }
+
         if (reduction.shouldRefetchMemory) {
           queryClient.invalidateQueries({
             queryKey: ["useGetWorkspaceRunMemory", eventRunId],
