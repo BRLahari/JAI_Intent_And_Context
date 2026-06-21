@@ -16,10 +16,15 @@ if TYPE_CHECKING:
     from lfx.components.models_and_agents.policies.tool_invoker import ToolInvoker
 
 
-_SECRET_VALUE_PATTERN = re.compile(
-    r"(?i)([\"']?(?:api[_-]?key|api[_-]?secret|auth[_-]?token|access[_-]?token|client[_-]?secret|"
-    r"private[_-]?key|secret(?:[_-]?key)?|token|password|credentials?)[\"']?\s*[:=]\s*[\"']?)"
-    r"([^\"'\s,;}]+)([\"']?)"
+_SECRET_KEY_PATTERN = (
+    r"(?:api[_-]?key|api[_-]?secret|auth[_-]?token|access[_-]?token|authorization|auth[_-]?header|"  # noqa: S105
+    r"client[_-]?secret|private[_-]?key|secret(?:[_-]?key)?|token|password|credentials?)"
+)
+_QUOTED_SECRET_VALUE_PATTERN = re.compile(
+    rf"(?i)([\"']?{_SECRET_KEY_PATTERN}[\"']?\s*[:=]\s*)([\"'])(.*?)(\2)"
+)
+_UNQUOTED_SECRET_VALUE_PATTERN = re.compile(
+    rf"(?i)([\"']?{_SECRET_KEY_PATTERN}[\"']?\s*[:=]\s*)([^\"'\s,;}}]+)"
 )
 _MAX_OBSERVATION_MESSAGE_LENGTH = 500
 
@@ -27,7 +32,8 @@ _MAX_OBSERVATION_MESSAGE_LENGTH = 500
 def _sanitize_observation_message(message: object) -> str:
     """Redact obvious secret-bearing fragments before emitting workspace observations."""
     sanitized = str(message)
-    sanitized = _SECRET_VALUE_PATTERN.sub(r"\1[REDACTED]\3", sanitized)
+    sanitized = _QUOTED_SECRET_VALUE_PATTERN.sub(r"\1\2[REDACTED]\4", sanitized)
+    sanitized = _UNQUOTED_SECRET_VALUE_PATTERN.sub(r"\1[REDACTED]", sanitized)
     if len(sanitized) > _MAX_OBSERVATION_MESSAGE_LENGTH:
         return f"{sanitized[:_MAX_OBSERVATION_MESSAGE_LENGTH]}…"
     return sanitized
