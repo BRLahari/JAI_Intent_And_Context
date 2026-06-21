@@ -5311,3 +5311,156 @@ async def test_session_title_generation_prompt_without_files_keeps_existing_user
 
     assert title == "Launch Plan"
     assert llm.messages[1].content == "Help me plan a launch"
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("statuses", "expected_status", "expected_passed"),
+    [
+        (["allowed", "pass"], "pass", 2),
+        (["allowed", "warning"], "warning", 1),
+        (["allowed", "denied"], "failed", 1),
+    ],
+)
+async def test_recorded_guardrail_summary_derives_status_from_writer_path(
+    db: AsyncSession,
+    user: User,
+    flow: Flow,
+    statuses: list[str],
+    expected_status: str,
+    expected_passed: int,
+) -> None:
+    run = await _create_run(db, flow_id=flow.id, created_by=user.id, title=f"Guardrails {expected_status}")
+
+    for index, guardrail_status in enumerate(statuses):
+        await WorkspaceRunService.record_guardrail_decision(
+            db,
+            user,
+            run.id,
+            tool_name=f"tool-{index}",
+            status=guardrail_status,
+            message=f"safe decision {index}",
+            policy_name=f"Policy {index}",
+        )
+
+    guardrails = await WorkspaceRunService.get_run_guardrails(db, user, run.id)
+    run_events = (
+        await db.exec(
+            select(WorkspaceRunEvent)
+            .where(WorkspaceRunEvent.run_id == run.id)
+            .where(WorkspaceRunEvent.event_type == "guardrail.check.updated")
+            .order_by(WorkspaceRunEvent.sequence)
+        )
+    ).all()
+
+    assert guardrails.summary == {"passed": expected_passed, "total": 2, "status": expected_status}
+    assert [event.event_type for event in run_events] == ["guardrail.check.updated", "guardrail.check.updated"]
+
+
+@pytest.mark.asyncio
+async def test_recorded_guardrail_failed_policy_message_is_safe(db: AsyncSession, user: User, flow: Flow) -> None:
+    run = await _create_run(db, flow_id=flow.id, created_by=user.id, title="Safe guardrail failure")
+
+    await WorkspaceRunService.record_guardrail_decision(
+        db,
+        user,
+        run.id,
+        tool_name="sql_tool",
+        status="blocked",
+        message="Blocked raw args: {'rawToolInput': {'query': 'SELECT * FROM payroll'}}",
+        policy_name="Policies",
+        metadata={"rawToolInput": {"query": "SELECT * FROM payroll"}, "toolCallId": "call-safe"},
+    )
+
+    guardrails = await WorkspaceRunService.get_run_guardrails(db, user, run.id)
+    event = guardrails.events[0]
+    check = guardrails.checks[0]
+
+    assert check.status == "failed"
+    assert event.status == "failed"
+    assert "SELECT" not in event.message
+    assert "payroll" not in event.message
+    assert "rawToolInput" not in check.metadata_
+    assert check.metadata_["toolCallId"] == "call-safe"
+
+
+@pytest.mark.asyncio
+async def test_recorded_evidence_sources_order_redact_and_emit_events(db: AsyncSession, user: User, flow: Flow) -> None:
+    run = await _create_run(db, flow_id=flow.id, created_by=user.id, title="Evidence writer read path")
+
+    await WorkspaceRunService.record_evidence_source(
+        db,
+        user,
+        run.id,
+        source_type="document",
+        name="Second document",
+        metadata={
+            "sequence": 2,
+            "documentId": "doc-2",
+            "rawSql": "SELECT * FROM payroll",
+            "rawToolInput": "hidden",
+            "rawToolOutput": "hidden",
+            "token": "hidden",
+            "password": "hidden",
+            "apiKey": "hidden",
+            "secret": "hidden",
+            "prompt": "hidden",
+            "reasoning": "hidden",
+        },
+    )
+    await WorkspaceRunService.record_evidence_source(
+        db,
+        user,
+        run.id,
+        source_type="table",
+        name="first_table",
+        metadata={"sequence": 1, "table": "first_table"},
+    )
+    await WorkspaceRunService.record_evidence_source(
+        db,
+        user,
+        run.id,
+        source_type="document",
+        name="Confidential document",
+        metadata={"sequence": 3, "classification": "confidential", "documentId": "secret-doc"},
+    )
+
+    evidence = await WorkspaceRunService.get_run_evidence(db, user, run.id)
+    run_events = (
+        await db.exec(
+            select(WorkspaceRunEvent)
+            .where(WorkspaceRunEvent.run_id == run.id)
+            .where(WorkspaceRunEvent.event_type == "evidence.source.created")
+            .order_by(WorkspaceRunEvent.sequence)
+        )
+    ).all()
+
+    assert [(source.source_type, source.name, source.name_redacted) for source in evidence.sources] == [
+        ("table", "first_table", False),
+        ("document", "Second document", False),
+        ("document", "[REDACTED]", True),
+    ]
+    assert evidence.sources[1].metadata_ == {"sequence": 2, "documentId": "doc-2"}
+    assert evidence.sources[2].metadata_ == {"sequence": 3}
+    assert [event.event_type for event in run_events] == [
+        "evidence.source.created",
+        "evidence.source.created",
+        "evidence.source.created",
+    ]
+
+
+@pytest.mark.asyncio
+async def test_guardrails_and_evidence_read_paths_hide_foreign_runs(
+    db: AsyncSession, user: User, foreign_user: User, foreign_flow: Flow
+) -> None:
+    foreign_run = await _create_run(
+        db,
+        flow_id=foreign_flow.id,
+        created_by=foreign_user.id,
+        title="Foreign guarded run",
+    )
+    db.add(WorkspaceGuardrailCheck(run_id=foreign_run.id, name="Hidden", status="failed", detail="hidden"))
+    db.add(WorkspaceEvidenceSource(run_id=foreign_run.id, name="Hidden", source_type="document"))
+    await db.commit()
+
+    await _assert_not_found(WorkspaceRunService.get_run_guardrails(db, user, foreign_run.id))
+    await _assert_not_found(WorkspaceRunService.get_run_evidence(db, user, foreign_run.id))

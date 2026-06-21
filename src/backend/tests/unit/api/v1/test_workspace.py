@@ -1356,6 +1356,100 @@ async def test_record_guardrail_decision_writes_check_event_and_run_event(
     assert "rawSql" not in run_events[0].payload_json["metadata"]
 
 
+
+
+async def test_workspace_guardrails_and_evidence_runtime_writers_round_trip_through_api(
+    async_session: AsyncSession,
+    current_user: User,
+    workspace_run: WorkspaceRun,
+) -> None:
+    await WorkspaceRunService.record_guardrail_decision(
+        async_session,
+        current_user,
+        workspace_run.id,
+        tool_name="sql_tool",
+        status="blocked",
+        message="Blocked raw args: SELECT * FROM payroll",
+        policy_name="Policies",
+        metadata={"rawToolInput": "hidden", "toolCallId": "call-api"},
+    )
+    await WorkspaceRunService.record_evidence_source(
+        async_session,
+        current_user,
+        workspace_run.id,
+        source_type="table",
+        name="customers",
+        metadata={"sequence": 1, "table": "customers", "rawSql": "SELECT * FROM customers"},
+    )
+
+    app = _workspace_test_app(current_user=current_user, session=async_session)
+    client = TestClient(app)
+
+    guardrails_response = client.get(
+        f"/api/v1/workspace/runs/{workspace_run.id}/guardrails",
+        headers=_workspace_auth_headers(),
+    )
+    evidence_response = client.get(
+        f"/api/v1/workspace/runs/{workspace_run.id}/evidence",
+        headers=_workspace_auth_headers(),
+    )
+
+    assert guardrails_response.status_code == 200
+    guardrails = guardrails_response.json()
+    assert guardrails["summary"] == {"passed": 0, "total": 1, "status": "failed"}
+    check_metadata = guardrails["checks"][0]["metadata"]
+    assert check_metadata["toolCallId"] == "call-api"
+    assert check_metadata["toolName"] == "sql_tool"
+    assert check_metadata["policyName"] == "Policies"
+    assert "rawToolInput" not in check_metadata
+    assert "SELECT" not in guardrails["events"][0]["message"]
+    assert "payroll" not in guardrails["events"][0]["message"]
+
+    assert evidence_response.status_code == 200
+    evidence = evidence_response.json()
+    assert evidence["sources"][0]["name"] == "customers"
+    assert evidence["sources"][0]["metadata"] == {"sequence": 1, "table": "customers"}
+
+
+async def test_workspace_evidence_api_returns_explicit_empty_sources(
+    async_session: AsyncSession,
+    current_user: User,
+    workspace_run: WorkspaceRun,
+) -> None:
+    app = _workspace_test_app(current_user=current_user, session=async_session)
+    response = TestClient(app).get(
+        f"/api/v1/workspace/runs/{workspace_run.id}/evidence",
+        headers=_workspace_auth_headers(),
+    )
+
+    assert response.status_code == 200
+    assert response.json()["sources"] == []
+    assert response.json()["evidenceSources"] == []
+
+
+async def test_workspace_guardrails_and_evidence_apis_hide_foreign_runs(
+    async_session: AsyncSession,
+    current_user: User,
+    foreign_workspace_run: WorkspaceRun,
+) -> None:
+    await _persist(
+        async_session,
+        WorkspaceGuardrailCheck(run_id=foreign_workspace_run.id, name="Hidden", status="failed", detail="hidden"),
+        WorkspaceEvidenceSource(run_id=foreign_workspace_run.id, name="Hidden", source_type="document"),
+    )
+
+    app = _workspace_test_app(current_user=current_user, session=async_session)
+    client = TestClient(app)
+
+    for suffix in ("guardrails", "evidence"):
+        response = client.get(
+            f"/api/v1/workspace/runs/{foreign_workspace_run.id}/{suffix}",
+            headers=_workspace_auth_headers(),
+        )
+        assert response.status_code == 404
+        assert response.json() == {"detail": "Run not found"}
+
+
 async def test_record_guardrail_decision_failed_appears_in_guardrails_api_and_pass_summary(
     async_session: AsyncSession,
     current_user: User,
