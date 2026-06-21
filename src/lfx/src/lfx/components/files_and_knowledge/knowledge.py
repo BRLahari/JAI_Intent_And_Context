@@ -63,6 +63,7 @@ from lfx.io import (
     TableInput,
 )
 from lfx.log.logger import logger
+from lfx.observability.workspace import emit_evidence_source
 from lfx.schema.data import Data
 from lfx.schema.dataframe import DataFrame
 from lfx.schema.dotdict import dotdict
@@ -97,6 +98,37 @@ def _inputs_for_mode(default_mode: str) -> list:
 
 if TYPE_CHECKING:
     from pathlib import Path
+
+
+def _safe_document_evidence_metadata(
+    metadata: dict[str, Any] | None, *, rank: int, score: float | None
+) -> dict[str, Any]:
+    safe: dict[str, Any] = {"rank": rank}
+    if score is not None:
+        safe["score"] = -1 * score
+    if not metadata:
+        return safe
+    key_map = {
+        "_id": "documentId",
+        "document_id": "documentId",
+        "documentId": "documentId",
+        "source_id": "sourceId",
+        "sourceId": "sourceId",
+        "chunk_id": "chunkId",
+        "chunkId": "chunkId",
+        "page": "page",
+        "section": "section",
+        "title": "title",
+        "uri": "uri",
+        "url": "url",
+        "source": "sourceId",
+    }
+    for raw_key, output_key in key_map.items():
+        value = metadata.get(raw_key)
+        if isinstance(value, (str, int, float, bool)) and value != "":
+            safe[output_key] = str(value)[:512] if isinstance(value, str) else value
+    return safe
+
 
 # Mode constants. Plain-text labels (no emoji) for consistency with the rest of
 # Langflow's TabInput palette — see ``MemoryComponent`` for the same convention.
@@ -1680,6 +1712,18 @@ class KnowledgeComponent(Component):
                             embeddings_by_key[key] = entry.embedding
                     if len(embeddings_by_key) == len(wanted_keys):
                         break
+
+            for rank, (doc, score) in enumerate(results, start=1):
+                await emit_evidence_source(
+                    source_type="knowledge_base",
+                    name=str(self.knowledge_base) if self.knowledge_base else None,
+                    confidence=(-1 * score) if use_scores else None,
+                    metadata=_safe_document_evidence_metadata(
+                        doc.metadata,
+                        rank=rank,
+                        score=score if use_scores else None,
+                    ),
+                )
 
             data_list: list[Data] = []
             for doc, score in results:

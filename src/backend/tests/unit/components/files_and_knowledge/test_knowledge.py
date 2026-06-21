@@ -486,3 +486,133 @@ class TestOutputHandleTypesMatchStarterEdges:
         component = KnowledgeComponent()
         ingest = component._outputs_map["dataframe_output"]
         assert ingest.types == ["JSON"]
+
+
+class TestKnowledgeEvidenceObservation:
+    async def test_retrieve_data_emits_sanitized_evidence_with_workspace_context(self, monkeypatch) -> None:
+        """Knowledge retrieval emits source identifiers without raw document text."""
+        from types import SimpleNamespace
+
+        from langchain_core.documents import Document
+        from lfx.observability.workspace import (
+            WorkspaceObservationContext,
+            set_workspace_observation_recorder,
+            workspace_observation_context,
+        )
+
+        class Recorder:
+            def __init__(self) -> None:
+                self.evidence = []
+
+            async def record_evidence_source(self, context: WorkspaceObservationContext, observation) -> None:
+                self.evidence.append((context, observation))
+
+        class SessionScope:
+            async def __aenter__(self):
+                return object()
+
+            async def __aexit__(self, exc_type, exc, tb):
+                return False
+
+        class Backend:
+            async def similarity_search(self, *, query: str, k: int, with_scores: bool):
+                assert query == "benefits"
+                assert k == 1
+                assert with_scores is True
+                return [
+                    (
+                        Document(
+                            page_content="raw company document text",
+                            metadata={"_id": "doc-1", "chunk_id": "chunk-1", "title": "Handbook"},
+                        ),
+                        -0.42,
+                    )
+                ]
+
+            async def teardown(self):
+                return None
+
+        async def fake_get_user_by_id(_db, _user_id):
+            return SimpleNamespace(username="alice")
+
+        component = KnowledgeComponent(user_id="user-1")
+        component.mode = MODE_RETRIEVE
+        component.knowledge_base = "Company KB"
+        component.search_query = "benefits"
+        component.top_k = 1
+        component.include_metadata = False
+        component.include_embeddings = False
+        component.metadata_filter = None
+
+        monkeypatch.setattr("lfx.components.files_and_knowledge.knowledge.session_scope", SessionScope)
+        monkeypatch.setattr("langflow.services.database.models.user.crud.get_user_by_id", fake_get_user_by_id)
+        monkeypatch.setattr(component, "_get_kb_metadata", lambda _path: {"model_selection": {"name": "fake"}})
+        monkeypatch.setattr(component, "_resolve_model_selection", lambda _metadata: [{"name": "fake"}])
+        monkeypatch.setattr("lfx.components.files_and_knowledge.knowledge.get_embeddings", lambda **_kwargs: object())
+        monkeypatch.setattr(component, "_resolve_backend", AsyncMock(return_value=("chroma", {})))
+        monkeypatch.setattr("lfx.components.files_and_knowledge.knowledge.create_backend", lambda **_kwargs: Backend())
+
+        recorder = Recorder()
+        with workspace_observation_context(run_id="run-1"):
+            async with set_workspace_observation_recorder(recorder):
+                result = await component.retrieve_data()
+
+        assert len(result) == 1
+        assert len(recorder.evidence) == 1
+        observation = recorder.evidence[0][1]
+        assert observation.source_type == "knowledge_base"
+        assert observation.name == "Company KB"
+        assert observation.confidence == 0.42
+        assert observation.metadata["documentId"] == "doc-1"
+        assert observation.metadata["chunkId"] == "chunk-1"
+        assert observation.metadata["title"] == "Handbook"
+        assert "raw company document text" not in observation.metadata.values()
+        assert "text" not in {key.lower() for key in observation.metadata}
+
+    async def test_retrieve_data_without_workspace_context_is_unchanged(self, monkeypatch) -> None:
+        """Without workspace context, retrieval still returns the same data."""
+        from types import SimpleNamespace
+
+        from langchain_core.documents import Document
+
+        class SessionScope:
+            async def __aenter__(self):
+                return object()
+
+            async def __aexit__(self, exc_type, exc, tb):
+                return False
+
+        class Backend:
+            async def similarity_search(self, *, query: str, k: int, with_scores: bool):
+                assert query == "benefits"
+                assert k == 1
+                assert with_scores is True
+                return [(Document(page_content="answer text", metadata={"_id": "doc-1"}), -0.5)]
+
+            async def teardown(self):
+                return None
+
+        async def fake_get_user_by_id(_db, _user_id):
+            return SimpleNamespace(username="alice")
+
+        component = KnowledgeComponent(user_id="user-1")
+        component.mode = MODE_RETRIEVE
+        component.knowledge_base = "Company KB"
+        component.search_query = "benefits"
+        component.top_k = 1
+        component.include_metadata = False
+        component.include_embeddings = False
+        component.metadata_filter = None
+
+        monkeypatch.setattr("lfx.components.files_and_knowledge.knowledge.session_scope", SessionScope)
+        monkeypatch.setattr("langflow.services.database.models.user.crud.get_user_by_id", fake_get_user_by_id)
+        monkeypatch.setattr(component, "_get_kb_metadata", lambda _path: {"model_selection": {"name": "fake"}})
+        monkeypatch.setattr(component, "_resolve_model_selection", lambda _metadata: [{"name": "fake"}])
+        monkeypatch.setattr("lfx.components.files_and_knowledge.knowledge.get_embeddings", lambda **_kwargs: object())
+        monkeypatch.setattr(component, "_resolve_backend", AsyncMock(return_value=("chroma", {})))
+        monkeypatch.setattr("lfx.components.files_and_knowledge.knowledge.create_backend", lambda **_kwargs: Backend())
+
+        result = await component.retrieve_data()
+
+        assert len(result) == 1
+        assert result.iloc[0]["content"] == "answer text"

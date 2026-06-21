@@ -132,3 +132,31 @@ def test_recorder_exception_is_swallowed_and_logged(caplog: pytest.LogCaptureFix
         assert "Failed to record workspace evidence source observation" in caplog.text
 
     asyncio.run(run())
+
+
+def test_emit_evidence_source_helper_sanitizes_raw_payload_fields() -> None:
+    async def run() -> None:
+        recorder = FakeRecorder()
+
+        with workspace_observation_context(run_id="run-1") as context:
+            async with set_workspace_observation_recorder(recorder):
+                await emit_evidence_source(
+                    source_type="document",
+                    name="Policy",
+                    confidence=0.8,
+                    metadata={
+                        "documentId": "doc-1",
+                        "raw_sql": "select * from secrets",
+                        "text": "raw document text",
+                        "token": "secret-token",
+                        "score": 0.8,
+                    },
+                )
+
+        assert len(recorder.evidence) == 1
+        assert recorder.evidence[0][0] == context
+        observation = recorder.evidence[0][1]
+        assert observation.source_type == "document"
+        assert observation.metadata == {"documentId": "doc-1", "score": 0.8}
+
+    asyncio.run(run())
