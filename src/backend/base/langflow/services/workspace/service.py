@@ -1229,6 +1229,8 @@ class WorkspaceRunService:
         candidate_runs: list[WorkspaceRun] = []
         run_intervals: dict[UUID, tuple[datetime, datetime]] = {}
         for run in all_runs:
+            if WorkspaceRunService._is_archived_run(run):
+                continue
             run_start, run_end = WorkspaceRunService._run_usage_interval(run, window_end)
             if WorkspaceRunService._interval_overlaps(run_start, run_end, window_start, window_end):
                 candidate_runs.append(run)
@@ -1243,14 +1245,7 @@ class WorkspaceRunService:
             trace_rows = list((await session.exec(select(TraceTable).where(col(TraceTable.id).in_(trace_ids)))).all())
             traces_by_id = {trace.id: trace for trace in trace_rows}
             span_rows = list(
-                (
-                    await session.exec(
-                        select(SpanTable)
-                        .where(col(SpanTable.trace_id).in_(trace_ids))
-                        .where(SpanTable.start_time <= window_end)
-                        .where(or_(col(SpanTable.end_time).is_(None), SpanTable.end_time >= window_start))
-                    )
-                ).all()
+                (await session.exec(select(SpanTable).where(col(SpanTable.trace_id).in_(trace_ids)))).all()
             )
             for span in span_rows:
                 spans_by_trace[span.trace_id].append(span)
