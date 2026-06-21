@@ -210,8 +210,8 @@ async def test_archived_runs_do_not_contribute_to_usage_window(db: AsyncSession)
     archived_run = _run(
         flow,
         user,
-        started=NOW - timedelta(hours=4),
-        ended=NOW - timedelta(hours=2),
+        started=NOW - timedelta(hours=2, minutes=30),
+        ended=NOW - timedelta(minutes=30),
         metadata_json={"archived": True},
     )
     await _persist(
@@ -222,7 +222,20 @@ async def test_archived_runs_do_not_contribute_to_usage_window(db: AsyncSession)
             run_id=archived_run.id,
             name="tokens",
             value=1000,
-            recorded_at=NOW - timedelta(hours=3),
+            recorded_at=NOW - timedelta(hours=1),
+        ),
+        MessageTable(
+            flow_id=flow.id,
+            run_id=archived_run.id,
+            session_id=archived_run.session_id,
+            text="assistant",
+            sender="AI",
+            sender_name="Assistant",
+            timestamp=NOW - timedelta(minutes=90),
+            properties={"usage": {"total_tokens": 500}},
+            files=[],
+            content_blocks=[],
+            category="message",
         ),
     )
 

@@ -1227,9 +1227,11 @@ class WorkspaceRunService:
             stmt = stmt.where(WorkspaceRun.flow_id == resolved_flow_id)
         all_runs = list((await session.exec(stmt)).all())
         candidate_runs: list[WorkspaceRun] = []
+        archived_run_ids: set[UUID] = set()
         run_intervals: dict[UUID, tuple[datetime, datetime]] = {}
         for run in all_runs:
             if WorkspaceRunService._is_archived_run(run):
+                archived_run_ids.add(run.id)
                 continue
             run_start, run_end = WorkspaceRunService._run_usage_interval(run, window_end)
             if WorkspaceRunService._interval_overlaps(run_start, run_end, window_start, window_end):
@@ -1245,9 +1247,29 @@ class WorkspaceRunService:
             trace_rows = list((await session.exec(select(TraceTable).where(col(TraceTable.id).in_(trace_ids)))).all())
             traces_by_id = {trace.id: trace for trace in trace_rows}
             span_rows = list(
-                (await session.exec(select(SpanTable).where(col(SpanTable.trace_id).in_(trace_ids)))).all()
+                (
+                    await session.exec(
+                        select(
+                            SpanTable.id,
+                            SpanTable.trace_id,
+                            SpanTable.parent_span_id,
+                            SpanTable.start_time,
+                            SpanTable.end_time,
+                            SpanTable.attributes,
+                        ).where(col(SpanTable.trace_id).in_(trace_ids))
+                    )
+                ).all()
             )
-            for span in span_rows:
+            for span_id, span_trace_id, parent_span_id, start_time, end_time, attributes in span_rows:
+                span = SpanTable(
+                    id=span_id,
+                    trace_id=span_trace_id,
+                    parent_span_id=parent_span_id,
+                    name="usage-window-span",
+                    start_time=start_time,
+                    end_time=end_time,
+                    attributes=attributes or {},
+                )
                 spans_by_trace[span.trace_id].append(span)
 
         metrics_by_run: dict[UUID, list[WorkspaceOpsMetric]] = defaultdict(list)
@@ -1300,17 +1322,20 @@ class WorkspaceRunService:
                 message_user_id = (message.session_metadata or {}).get("user_id")
                 if message_user_id is not None and str(message_user_id) != str(current_user.id):
                     continue
-                matched_run_ids: set[UUID] = set()
-                if message.run_id in runs_by_id:
-                    matched_run_ids.add(message.run_id)
+                metadata_run_uuid: UUID | None = None
                 metadata_run_id = (message.session_metadata or {}).get("workspace_run_id")
                 if isinstance(metadata_run_id, str):
                     try:
                         metadata_run_uuid = UUID(metadata_run_id)
                     except ValueError:
                         metadata_run_uuid = None
-                    if metadata_run_uuid in runs_by_id:
-                        matched_run_ids.add(metadata_run_uuid)
+                if message.run_id in archived_run_ids or metadata_run_uuid in archived_run_ids:
+                    continue
+                matched_run_ids: set[UUID] = set()
+                if message.run_id in runs_by_id:
+                    matched_run_ids.add(message.run_id)
+                if metadata_run_uuid in runs_by_id:
+                    matched_run_ids.add(metadata_run_uuid)
                 if not matched_run_ids:
                     message_timestamp = WorkspaceRunService._normalize_datetime(message.timestamp)
                     namespace_matches: list[WorkspaceRun] = []
