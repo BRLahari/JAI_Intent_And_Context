@@ -22,6 +22,7 @@ _SECRET_KEY_PATTERN = (
     r"[a-z0-9_\s-]*secret[a-z0-9_\s-]*key|[a-z0-9_\s-]*secret[a-z0-9_\s-]*token|"
     r"secret(?:[_\s-]*key)?|token|password|credentials?)"
 )
+_AUTH_HEADER_KEY_PATTERN = r"(?:authorization|auth[_\s-]*header|auth[_\s-]*token|access[_\s-]*token)"
 _RUNTIME_CONTEXT_LABEL_PATTERN = (
     r"(?:prompt|prompts|args|arguments|tool[_ -]?args|tool[_ -]?input|raw[_ -]?input|"
     r"payload|raw[_ -]?payload|tool[_ -]?payload|raw[_ -]?tool[_ -]?payload|"
@@ -29,6 +30,9 @@ _RUNTIME_CONTEXT_LABEL_PATTERN = (
 )
 _QUOTED_SECRET_VALUE_PATTERN = re.compile(
     rf"(?i)([\"']?{_SECRET_KEY_PATTERN}[\"']?\s*[:=]\s*)([\"'])(.*?)(\2)"
+)
+_UNQUOTED_AUTH_SECRET_VALUE_PATTERN = re.compile(
+    rf"(?i)([\"']?{_AUTH_HEADER_KEY_PATTERN}[\"']?\s*[:=]\s*)(?![\"'])([^\n,;}}]+)"
 )
 _UNQUOTED_SECRET_VALUE_PATTERN = re.compile(
     rf"(?i)([\"']?{_SECRET_KEY_PATTERN}[\"']?\s*[:=]\s*)([^\"'\s,;}}]+)"
@@ -43,6 +47,7 @@ def _sanitize_observation_message(message: object) -> str:
     """Redact obvious secret-bearing fragments before emitting workspace observations."""
     sanitized = str(message)
     sanitized = _QUOTED_SECRET_VALUE_PATTERN.sub(r"\1\2[REDACTED]\4", sanitized)
+    sanitized = _UNQUOTED_AUTH_SECRET_VALUE_PATTERN.sub(r"\1[REDACTED]", sanitized)
     sanitized = _UNQUOTED_SECRET_VALUE_PATTERN.sub(r"\1[REDACTED]", sanitized)
     sanitized = _RUNTIME_CONTEXT_TAIL_PATTERN.sub(r"\1\2[REDACTED]", sanitized)
     if len(sanitized) > _MAX_OBSERVATION_MESSAGE_LENGTH:

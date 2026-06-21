@@ -345,6 +345,17 @@ def test_sanitize_observation_message_redacts_pretty_printed_tool_input_tail():
     assert "customer details" not in sanitized
 
 
+def test_sanitize_observation_message_redacts_unquoted_bearer_credentials():
+    bearer_value = "Bearer abc.def.ghi"
+    message = f"Policy denied Authorization: {bearer_value}; continue with remediation"
+
+    sanitized = _sanitize_observation_message(message)
+
+    assert sanitized == "Policy denied Authorization: [REDACTED]; continue with remediation"
+    assert "Bearer" not in sanitized
+    assert "abc.def.ghi" not in sanitized
+
+
 def test_sanitize_observation_message_redacts_raw_tool_payload_tail():
     raw_payload_message = "Policy denied raw_tool_payload: {'query': 'customer details', 'ssn': '123'}"
     tool_payload_message = "Policy denied tool_payload={'account': '98765', 'name': 'Bob'}"
