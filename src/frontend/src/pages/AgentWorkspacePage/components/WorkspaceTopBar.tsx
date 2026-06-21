@@ -1,4 +1,5 @@
 import type { ConversationTokenUsageSummary } from "@/features/conversation/utils/conversationTokenUsage";
+import { formatAgentWorkingTime } from "@/utils/format-agent-working-time";
 import { formatTokenCount } from "@/utils/format-token-count";
 import type { WorkspaceTheme } from "../theme";
 import type { AgentWorkspaceRun, RunStage, StepStatus } from "../types";
@@ -24,6 +25,13 @@ type WorkspaceTopBarProps = {
   isStopDisabled?: boolean;
   isStopLoading?: boolean;
   sessionTokenUsage?: ConversationTokenUsageSummary;
+  usageWindowSummary?: {
+    totalTokens: number;
+    agentWorkingTimeMs: number;
+    windowHours: number;
+    activeRunCount?: number;
+    computedAt?: string;
+  };
   isRunningPrompt?: boolean;
   approvalPendingCount?: number;
   notificationAttentionCount?: number;
@@ -66,7 +74,14 @@ function getStageStatus(stages: RunStage[], candidates: string[]): StepStatus {
     "PENDING"
   );
 }
-function formatTokenMetricText(count: number | null | undefined): string {
+function formatTokenMetricText(
+  count: number | null | undefined,
+  { showZero = false }: { showZero?: boolean } = {},
+): string {
+  if (showZero && count === 0) {
+    return `${TOKEN_METRIC_LABEL} 0`;
+  }
+
   const formatted = formatTokenCount(count);
   return formatted ? `${TOKEN_METRIC_LABEL} ${formatted}` : "—";
 }
@@ -78,7 +93,14 @@ function normalizeTokenMetricText(text: string): string {
 function resolveTokenMetricText(
   run: AgentWorkspaceRun,
   sessionTokenUsage?: ConversationTokenUsageSummary,
+  usageWindowSummary?: WorkspaceTopBarProps["usageWindowSummary"],
 ): string {
+  if (usageWindowSummary) {
+    return formatTokenMetricText(usageWindowSummary.totalTokens, {
+      showZero: true,
+    });
+  }
+
   if (sessionTokenUsage?.hasUsage && sessionTokenUsage.totalTokens > 0) {
     return formatTokenMetricText(sessionTokenUsage.totalTokens);
   }
@@ -126,6 +148,7 @@ export function WorkspaceTopBar({
   isStopDisabled = false,
   isStopLoading = false,
   sessionTokenUsage,
+  usageWindowSummary,
   isRunningPrompt = false,
   approvalPendingCount,
   notificationAttentionCount,
@@ -162,6 +185,8 @@ export function WorkspaceTopBar({
     status: getStageStatus(run.stages, TOP_BAR_STAGE_TO_INTERNAL[stageLabel]),
   }));
   const isScopeLockBusy = isScopeLockUpdating || isScopeLockLoading;
+  const usageWindowHours = usageWindowSummary?.windowHours ?? 24;
+  const usageWindowTitle = `Total Agent working time in the last ${usageWindowHours} hours`;
 
   return (
     <header
@@ -257,7 +282,17 @@ export function WorkspaceTopBar({
           theme={theme}
           className="h-5 shrink-0 whitespace-nowrap rounded px-1.5 text-[10px]"
         >
-          {resolveTokenMetricText(run, sessionTokenUsage)}
+          {resolveTokenMetricText(run, sessionTokenUsage, usageWindowSummary)}
+        </TopBarPill>
+        <TopBarPill
+          theme={theme}
+          className="h-5 shrink-0 whitespace-nowrap rounded px-1.5 text-[10px]"
+          ariaLabel={usageWindowTitle}
+          title={usageWindowTitle}
+        >
+          {usageWindowSummary
+            ? `agent ${formatAgentWorkingTime(usageWindowSummary.agentWorkingTimeMs)}`
+            : "agent —"}
         </TopBarPill>
         <TopBarPill
           theme={theme}

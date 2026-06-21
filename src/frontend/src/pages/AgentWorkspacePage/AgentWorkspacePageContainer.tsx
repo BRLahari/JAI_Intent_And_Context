@@ -8,6 +8,7 @@ import { useGetConfig } from "@/controllers/API/queries/config/use-get-config";
 import {
   type WorkspaceRunMessageListResponse,
   type WorkspaceRunSummary,
+  useGetWorkspaceUserUsageWindow,
 } from "@/controllers/API/queries/workspace";
 import type {
   WorkspaceSessionGroup,
@@ -304,6 +305,13 @@ export function AgentWorkspacePageContainer() {
   const createRunGuardRef = useRef(false);
   const createRunGuardTimeoutRef = useRef<number | undefined>(undefined);
   const consoleEventsRefetchRef = useRef(() => undefined);
+  const usageWindowQueryKey = useMemo(
+    () => ["useGetWorkspaceUserUsageWindow", sourceFlowId ?? null, null, 24],
+    [sourceFlowId],
+  );
+  const invalidateUsageWindowQuery = useCallback(() => {
+    queryClient.invalidateQueries({ queryKey: usageWindowQueryKey });
+  }, [queryClient, usageWindowQueryKey]);
   const inspectorQueryRefetchRef = useRef({
     guardrails: () => undefined,
     evidence: () => undefined,
@@ -351,6 +359,24 @@ export function AgentWorkspacePageContainer() {
         selectedConversationSessionId,
       ),
     [conversationMessagesQuery.messages, selectedConversationSessionId],
+  );
+
+  const usageWindowQuery = useGetWorkspaceUserUsageWindow(
+    {
+      sourceFlowId: sourceFlowId ?? undefined,
+      windowHours: 24,
+    },
+    {
+      enabled: Boolean(sourceFlowId) && sharedPersistenceMode === "available",
+      refetchOnWindowFocus: false,
+      retry: false,
+      refetchInterval: (query) => {
+        const activeRunCount = (
+          query.state.data as { activeRunCount?: number } | undefined
+        )?.activeRunCount;
+        return activeRunCount && activeRunCount > 0 ? 60_000 : false;
+      },
+    },
   );
 
   const { selectedSessionRef, workspaceRunsByIdRef } = useWorkspaceRunCache({
@@ -757,6 +783,20 @@ export function AgentWorkspacePageContainer() {
         }
       }
 
+      if (
+        reduction.type &&
+        [
+          "message.created",
+          "message.completed",
+          "ops.metric.updated",
+          "run.status.updated",
+          "run.completed",
+          "run.failed",
+        ].includes(reduction.type)
+      ) {
+        invalidateUsageWindowQuery();
+      }
+
       if (eventRunId) {
         if (reduction.shouldRefetchRunDetail) {
           queryClient.invalidateQueries({
@@ -856,6 +896,7 @@ export function AgentWorkspacePageContainer() {
       applyWorkspaceConversationStreamEventToCache,
       queryClient,
       hasActiveSharedSessionSearchOrFilter,
+      invalidateUsageWindowQuery,
       reconcileWorkspaceSessionFromStream,
       refetchWorkspaceRunDetail,
       refetchWorkspaceRunTopBar,
@@ -1308,6 +1349,7 @@ export function AgentWorkspacePageContainer() {
       queryClient.invalidateQueries({
         queryKey: ["useGetWorkspaceRunEvents", runId],
       });
+      queryClient.invalidateQueries({ queryKey: usageWindowQueryKey });
 
       if (runId !== selectedRunIdRef.current) {
         return;
@@ -1318,6 +1360,7 @@ export function AgentWorkspacePageContainer() {
         refetchWorkspaceRunDetail(),
         refetchWorkspaceRunTopBar(),
         refetchConsoleWorkspaceRunEvents(),
+        usageWindowQuery.refetch(),
       ]);
     },
     [
@@ -1327,6 +1370,8 @@ export function AgentWorkspacePageContainer() {
       refetchWorkspaceRunDetail,
       refetchWorkspaceRunMessages,
       refetchWorkspaceRunTopBar,
+      usageWindowQuery,
+      usageWindowQueryKey,
     ],
   );
   const refreshSharedWorkspaceSessions = useCallback(
@@ -1384,6 +1429,7 @@ export function AgentWorkspacePageContainer() {
       queryClient.invalidateQueries({
         queryKey: ["useGetWorkspaceRunTopBar", runId],
       });
+      queryClient.invalidateQueries({ queryKey: usageWindowQueryKey });
 
       await Promise.allSettled([
         refreshSharedWorkspaceSessions({ preserveRunIdIfMissing: runId }),
@@ -1393,6 +1439,7 @@ export function AgentWorkspacePageContainer() {
         runId === selectedRunIdRef.current
           ? refetchWorkspaceRunTopBar()
           : Promise.resolve(),
+        usageWindowQuery.refetch(),
       ]);
     },
     [
@@ -1402,6 +1449,8 @@ export function AgentWorkspacePageContainer() {
       refreshSharedWorkspaceSessions,
       selectedRunIdRef,
       sourceFlowId,
+      usageWindowQuery,
+      usageWindowQueryKey,
     ],
   );
 
@@ -1650,6 +1699,7 @@ export function AgentWorkspacePageContainer() {
 
     void refetchWorkspaceRunTopBar();
     void refetchWorkspaceRunMessages();
+    void usageWindowQuery.refetch();
     refetchActiveInspectorTab();
   }, [
     isTopBarRefreshLoading,
@@ -1657,6 +1707,7 @@ export function AgentWorkspacePageContainer() {
     refetchWorkspaceRunMessages,
     refetchWorkspaceRunTopBar,
     selectedRunId,
+    usageWindowQuery,
   ]);
 
   const handleTopBarOpenApprovals = useCallback(() => {
@@ -1902,6 +1953,11 @@ export function AgentWorkspacePageContainer() {
               isStopDisabled={isStopDisabled}
               isStopLoading={isStopLoading}
               sessionTokenUsage={selectedSessionTokenUsage}
+              usageWindowSummary={
+                sharedPersistenceMode === "available"
+                  ? usageWindowQuery.data
+                  : undefined
+              }
             />
           )}
           {runActionError ? (
