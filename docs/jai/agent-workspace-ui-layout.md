@@ -222,6 +222,23 @@ Deleting Default Session keeps the stable Default Session row locally in both mo
 - `RunHeader` stays compact and preserves persisted-run actions (Branch, Export, menu).
 - The center panel no longer renders a workspace tab strip between `RunHeader` and the conversation.
 
+### TopBar 24-hour user usage metrics
+
+The Agent Workspace TopBar includes two rolling-window user metrics in addition to selected-run controls and selected-run elapsed/status display:
+
+- Total tokens used by the current user in the last 24 hours.
+- Total Agent working time accumulated by the current user in the last 24 hours.
+
+When a usage-window response is available, the TopBar usage metrics are user-scoped rolling-window aggregates and are not selected-session metrics. In the current public `AgentWorkspacePage`, the TopBar calls the shared-flow usage endpoint with the opened `sourceFlowId`, so the token pill displays the current user's Agent Workspace token usage for that public source flow's server-derived virtual namespace over the last 24 hours. The agent working-time pill displays accumulated Agent capacity time for the same current-user/shared-flow scope over the last 24 hours. The separate `/api/v1/workspace/usage/window` endpoint is the owner/private usage contract and may be used by future private/global workspace surfaces rather than the current public shared page. If shared persistence is identity-gated or the usage-window summary is absent, `WorkspaceTopBar` keeps the existing token display fallback order: selected-session token usage first, then selected-run metric text. That fallback preserves existing selected session/run token behavior and should not be treated as the rolling-window aggregate.
+
+Display examples:
+
+- `token 40K`
+- `token 300K`
+- `agent 6H:30M`
+
+Token values use the existing compact token formatting. Agent working time uses `H:MM`; hours may exceed 24 when multiple runs execute concurrently because concurrent run intervals are summed as Agent capacity time. The pill tooltip/title clarifies that the value covers the last 24 hours. This 24-hour Agent working-time aggregate is distinct from selected-run elapsed time: selected-run elapsed belongs to the current run summary, while the usage pill is a current-user rolling-window total.
+
 ### RunHeader action availability
 - `RunHeader` actions are limited to Branch, Export, and More-menu mutations. They are available only when the selected sidebar item is backed by a persisted workspace run (`runId` exists and the session is not a local shell). Local prompt-ready shells do not expose Branch, Export, or More-menu mutations because there is no run-scoped backend resource to mutate or export yet.
 - While the selected persisted run detail is loading, or while Branch, Export, or PATCH mutations are in flight, the header action buttons are disabled to prevent overlapping run-scoped mutations.
