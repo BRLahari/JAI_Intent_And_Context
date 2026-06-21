@@ -792,7 +792,6 @@ export function AgentWorkspacePageContainer() {
           "run.status.updated",
           "run.completed",
           "run.failed",
-          "trace.event.created",
         ].includes(reduction.type)
       ) {
         invalidateUsageWindowQuery();
@@ -1954,7 +1953,11 @@ export function AgentWorkspacePageContainer() {
               isStopDisabled={isStopDisabled}
               isStopLoading={isStopLoading}
               sessionTokenUsage={selectedSessionTokenUsage}
-              usageWindowSummary={usageWindowQuery.data}
+              usageWindowSummary={
+                sharedPersistenceMode === "available"
+                  ? usageWindowQuery.data
+                  : undefined
+              }
             />
           )}
           {runActionError ? (
