@@ -13,6 +13,7 @@ describe("workspaceRunEventsReducer", () => {
     "shouldRefetchTrace",
     "shouldRefetchTraceSummary",
     "shouldRefetchGuardrails",
+    "shouldRefetchEvidence",
     "shouldRefetchMemory",
     "shouldRefetchOps",
     "shouldRefetchEvents",
@@ -189,8 +190,6 @@ describe("workspaceRunEventsReducer", () => {
       expectedTruthyFlags: [
         "shouldRefetchEvidence",
         "shouldRefetchRunDetail",
-        "shouldRefetchTopBar",
-        "shouldRefetchEvents",
       ],
     },
     {
