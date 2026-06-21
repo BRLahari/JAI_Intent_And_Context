@@ -18,13 +18,23 @@ if TYPE_CHECKING:
 
 _SECRET_KEY_PATTERN = (
     r"(?:api[_-]?key|api[_-]?secret|auth[_-]?token|access[_-]?token|authorization|auth[_-]?header|"  # noqa: S105
-    r"client[_-]?secret|private[_-]?key|secret(?:[_-]?key)?|token|password|credentials?)"
+    r"client[_-]?secret|private[_-]?key|[a-z0-9_-]*secret[a-z0-9_-]*key|"
+    r"[a-z0-9_-]*secret[a-z0-9_-]*token|secret(?:[_-]?key)?|token|password|credentials?)"
+)
+_RUNTIME_CONTEXT_LABEL_PATTERN = (
+    r"(?:prompt|prompts|args|arguments|tool[_ -]?args|tool[_ -]?input|raw[_ -]?input|payload)"
 )
 _QUOTED_SECRET_VALUE_PATTERN = re.compile(
     rf"(?i)([\"']?{_SECRET_KEY_PATTERN}[\"']?\s*[:=]\s*)([\"'])(.*?)(\2)"
 )
 _UNQUOTED_SECRET_VALUE_PATTERN = re.compile(
     rf"(?i)([\"']?{_SECRET_KEY_PATTERN}[\"']?\s*[:=]\s*)([^\"'\s,;}}]+)"
+)
+_LABELED_RUNTIME_CONTEXT_PATTERN = re.compile(
+    rf"(?is)\b({_RUNTIME_CONTEXT_LABEL_PATTERN})(\s*[:=]\s*)(\{{.*?\}}|\[.*?\]|\".*?\"|'.*?'|[^\n.;]+)"
+)
+_ARGS_OBJECT_RUNTIME_CONTEXT_PATTERN = re.compile(
+    r"(?is)\b(args|arguments)(\s+)(\{.*?\}|\[.*?\])"
 )
 _MAX_OBSERVATION_MESSAGE_LENGTH = 500
 
@@ -34,6 +44,8 @@ def _sanitize_observation_message(message: object) -> str:
     sanitized = str(message)
     sanitized = _QUOTED_SECRET_VALUE_PATTERN.sub(r"\1\2[REDACTED]\4", sanitized)
     sanitized = _UNQUOTED_SECRET_VALUE_PATTERN.sub(r"\1[REDACTED]", sanitized)
+    sanitized = _LABELED_RUNTIME_CONTEXT_PATTERN.sub(r"\1\2[REDACTED]", sanitized)
+    sanitized = _ARGS_OBJECT_RUNTIME_CONTEXT_PATTERN.sub(r"\1\2[REDACTED]", sanitized)
     if len(sanitized) > _MAX_OBSERVATION_MESSAGE_LENGTH:
         return f"{sanitized[:_MAX_OBSERVATION_MESSAGE_LENGTH]}…"
     return sanitized

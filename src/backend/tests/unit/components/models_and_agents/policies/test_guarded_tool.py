@@ -246,13 +246,17 @@ async def test_guarded_tool_policy_violation_preserves_raw_error_but_sanitizes_o
     lc_tool = StructuredTool.from_function(my_function)
     api_key_value = "sk-" + "review-secret"
     password_value = "p4ss" + "w0rd"
-    secret_key_value = "sk-" + "secret-key"
+    aws_secret_value = "aws-secret " + "with punctuation!"
     quoted_value_with_spaces = "correct horse " + "battery staple!"
     authorization_value = "Bearer " + "abc.def ghi/jkl=="
+    prompt_text = "reveal internal customer prompt"
+    query_text = "customer details"
     raw_message = (
-        f"Blocked args {{\"api_key\": \"{api_key_value}\", 'password': '{password_value}', "
-        f"'secret_key': '{secret_key_value}', \"client_secret\": \"{quoted_value_with_spaces}\", "
-        f"'authorization': '{authorization_value}'}} "
+        f"Policy denied prompt: {prompt_text}. Blocked args {{'query': '{query_text}'}}; "
+        f"api_key: {api_key_value}; 'password': '{password_value}'; "
+        f"'aws_secret_access_key': '{aws_secret_value}'; "
+        f'"client_secret": "{quoted_value_with_spaces}"; '
+        f"'authorization': '{authorization_value}' "
         + ("x" * 520)
     )
     mock_toolguard = MagicMock()
@@ -271,14 +275,19 @@ async def test_guarded_tool_policy_violation_preserves_raw_error_but_sanitizes_o
     _context, observation = recorder.guardrail_decisions[0]
     assert api_key_value not in observation.message
     assert password_value not in observation.message
-    assert secret_key_value not in observation.message
+    assert aws_secret_value not in observation.message
     assert quoted_value_with_spaces not in observation.message
     assert authorization_value not in observation.message
+    assert prompt_text not in observation.message
+    assert query_text not in observation.message
     assert "battery staple" not in observation.message
     assert "abc.def ghi" not in observation.message
-    assert '"api_key": "[REDACTED]"' in observation.message
+    assert "aws-secret" not in observation.message
+    assert "prompt: [REDACTED]" in observation.message
+    assert "args [REDACTED]" in observation.message
+    assert "api_key: [REDACTED]" in observation.message
     assert "'password': '[REDACTED]'" in observation.message
-    assert "'secret_key': '[REDACTED]'" in observation.message
+    assert "'aws_secret_access_key': '[REDACTED]'" in observation.message
     assert '"client_secret": "[REDACTED]"' in observation.message
     assert "'authorization': '[REDACTED]'" in observation.message
     assert len(observation.message) == 501
