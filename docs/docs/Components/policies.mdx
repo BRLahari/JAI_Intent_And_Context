@@ -30,3 +30,9 @@ For more information, see the [ToolGuard GitHub repository](https://github.com/A
 | api_key | String | Input parameter. Model provider API key (advanced). Required when generating guards. |
 | guarded_tools | List[Tool] | Output parameter. Tools with policy enforcement applied. Returns the original tools when the component is disabled. |
 
+
+## Agent Workspace guardrail observations
+
+When a guarded tool is invoked from an Agent Workspace run, the runtime emits a sanitized guardrail observation for the right-side **Guardrails** inspector tab. Successful ToolGuard checks are recorded as passing policy checks, and policy violations are recorded as failed checks while preserving the existing tool error response.
+
+The observation metadata is intentionally minimal: it includes the tool name and, for policy violations, the policy exception type. It does not include raw tool arguments, raw tool input or output, prompts, credentials, API keys, secrets, or raw tool payloads.

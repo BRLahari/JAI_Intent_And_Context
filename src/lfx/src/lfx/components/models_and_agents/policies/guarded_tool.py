@@ -1,16 +1,33 @@
 from __future__ import annotations
 
 import json
+import re
 from typing import TYPE_CHECKING
 
 from lfx.field_typing import Tool
 from lfx.log.logger import logger
+from lfx.observability.workspace import GuardrailDecisionObservation, emit_guardrail_decision
 
 if TYPE_CHECKING:
     from langchain_core.messages import ToolCall
     from toolguard.runtime.runtime import ToolguardRuntime
 
     from lfx.components.models_and_agents.policies.tool_invoker import ToolInvoker
+
+
+_SECRET_VALUE_PATTERN = re.compile(
+    r"(?i)(api[_-]?key|token|secret|password|credential)([\s:=]+)([^\s,;]+)"
+)
+_MAX_OBSERVATION_MESSAGE_LENGTH = 500
+
+
+def _sanitize_observation_message(message: object) -> str:
+    """Redact obvious secret-bearing fragments before emitting workspace observations."""
+    sanitized = str(message)
+    sanitized = _SECRET_VALUE_PATTERN.sub(r"\1\2[REDACTED]", sanitized)
+    if len(sanitized) > _MAX_OBSERVATION_MESSAGE_LENGTH:
+        return f"{sanitized[:_MAX_OBSERVATION_MESSAGE_LENGTH]}…"
+    return sanitized
 
 
 def _is_policy_violation_exception(exc: Exception) -> bool:
@@ -102,14 +119,36 @@ class GuardedTool(Tool):
         with self._toolguard:
             try:
                 await self._toolguard.guard_toolcall(self.name, args=args, delegate=self._tool_invoker)
+                await emit_guardrail_decision(
+                    GuardrailDecisionObservation(
+                        tool_name=self.name,
+                        status="pass",
+                        message=f"Policy check passed for tool `{self.name}`.",
+                        policy_name=None,
+                        policy_id=None,
+                        component_name="Policies",
+                        metadata={"toolName": self.name},
+                    )
+                )
                 return await self._orig_tool.arun(tool_input=args, config=config, **kwargs)
             except Exception as ex:
                 if not _is_policy_violation_exception(ex):
                     logger.exception("Unhandled exception in class GuardedTool.arun()")
                     raise
 
-                message = getattr(ex, "message", str(ex))
+                message = _sanitize_observation_message(getattr(ex, "message", str(ex)))
                 logger.debug(f"exception: {message}")
+                await emit_guardrail_decision(
+                    GuardrailDecisionObservation(
+                        tool_name=self.name,
+                        status="failed",
+                        message=message,
+                        policy_name=None,
+                        policy_id=None,
+                        component_name="Policies",
+                        metadata={"toolName": self.name, "errorType": "PolicyViolationException"},
+                    )
+                )
                 return {
                     "ok": False,
                     "error": {

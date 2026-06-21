@@ -3,6 +3,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 from langchain_core.tools import StructuredTool
 from lfx.components.models_and_agents.policies.guarded_tool import GuardedTool
+from lfx.observability.workspace import set_workspace_observation_recorder, workspace_observation_context
 from pydantic import BaseModel
 from toolguard.runtime import PolicyViolationException
 
@@ -128,3 +129,107 @@ def test_guarded_tool_run_not_implemented():
 
     with pytest.raises(NotImplementedError):
         guarded_tool.run({"person": {"name": "Test", "age": 20}})
+
+
+class _FakeWorkspaceRecorder:
+    def __init__(self):
+        self.guardrail_decisions = []
+
+    async def record_guardrail_decision(self, context, observation):
+        self.guardrail_decisions.append((context, observation))
+
+    async def record_evidence_source(self, _context, _observation):
+        msg = "GuardedTool should not emit evidence observations"
+        raise AssertionError(msg)
+
+
+@pytest.mark.asyncio
+async def test_guarded_tool_success_emits_pass_observation():
+    lc_tool = StructuredTool.from_function(my_function)
+    mock_toolguard = MagicMock()
+    mock_toolguard.guard_toolcall = AsyncMock()
+    mock_toolguard.__enter__ = MagicMock(return_value=mock_toolguard)
+    mock_toolguard.__exit__ = MagicMock(return_value=None)
+    recorder = _FakeWorkspaceRecorder()
+
+    guarded_tool = GuardedTool(lc_tool, [lc_tool], mock_toolguard)
+
+    with workspace_observation_context(run_id="run-1"):
+        async with set_workspace_observation_recorder(recorder):
+            result = await guarded_tool.arun({"person": {"name": "Alice", "age": 30}})
+
+    assert "Alice is 30 years old" in result
+    assert len(recorder.guardrail_decisions) == 1
+    context, observation = recorder.guardrail_decisions[0]
+    assert context.run_id == "run-1"
+    assert observation.tool_name == lc_tool.name
+    assert observation.status == "pass"
+    assert observation.message == f"Policy check passed for tool `{lc_tool.name}`."
+    assert observation.component_name == "Policies"
+    assert observation.metadata == {"toolName": lc_tool.name}
+
+
+@pytest.mark.asyncio
+async def test_guarded_tool_policy_violation_emits_failed_observation_and_skips_tool():
+    calls = []
+
+    def tracked_function(person: Person) -> str:
+        """Track whether the original tool was executed."""
+        calls.append(person)
+        return f"{person.name} is {person.age} years old"
+
+    lc_tool = StructuredTool.from_function(tracked_function)
+    mock_toolguard = MagicMock()
+    mock_toolguard.guard_toolcall = AsyncMock(side_effect=PolicyViolationException("Age must be under 25"))
+    mock_toolguard.__enter__ = MagicMock(return_value=mock_toolguard)
+    mock_toolguard.__exit__ = MagicMock(return_value=None)
+    recorder = _FakeWorkspaceRecorder()
+
+    guarded_tool = GuardedTool(lc_tool, [lc_tool], mock_toolguard)
+
+    with workspace_observation_context(run_id="run-2"):
+        async with set_workspace_observation_recorder(recorder):
+            result = await guarded_tool.arun({"person": {"name": "Bob", "age": 30}})
+
+    assert calls == []
+    assert result["ok"] is False
+    assert result["error"]["type"] == "PolicyViolationException"
+    assert result["error"]["message"] == "Age must be under 25"
+    assert len(recorder.guardrail_decisions) == 1
+    context, observation = recorder.guardrail_decisions[0]
+    assert context.run_id == "run-2"
+    assert observation.tool_name == lc_tool.name
+    assert observation.status == "failed"
+    assert observation.message == "Age must be under 25"
+    assert observation.component_name == "Policies"
+    assert observation.metadata == {"toolName": lc_tool.name, "errorType": "PolicyViolationException"}
+
+
+@pytest.mark.asyncio
+async def test_guarded_tool_non_policy_exception_still_raises():
+    lc_tool = StructuredTool.from_function(my_function)
+    mock_toolguard = MagicMock()
+    mock_toolguard.guard_toolcall = AsyncMock(side_effect=RuntimeError("unexpected guard failure"))
+    mock_toolguard.__enter__ = MagicMock(return_value=mock_toolguard)
+    mock_toolguard.__exit__ = MagicMock(return_value=None)
+    guarded_tool = GuardedTool(lc_tool, [lc_tool], mock_toolguard)
+
+    with pytest.raises(RuntimeError, match="unexpected guard failure"):
+        await guarded_tool.arun({"person": {"name": "Bob", "age": 30}})
+
+
+@pytest.mark.asyncio
+async def test_guarded_tool_without_workspace_context_preserves_behavior():
+    lc_tool = StructuredTool.from_function(my_function)
+    mock_toolguard = MagicMock()
+    mock_toolguard.guard_toolcall = AsyncMock()
+    mock_toolguard.__enter__ = MagicMock(return_value=mock_toolguard)
+    mock_toolguard.__exit__ = MagicMock(return_value=None)
+    recorder = _FakeWorkspaceRecorder()
+    guarded_tool = GuardedTool(lc_tool, [lc_tool], mock_toolguard)
+
+    async with set_workspace_observation_recorder(recorder):
+        result = await guarded_tool.arun({"person": {"name": "Alice", "age": 30}})
+
+    assert "Alice is 30 years old" in result
+    assert recorder.guardrail_decisions == []
