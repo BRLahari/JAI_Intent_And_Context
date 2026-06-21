@@ -239,6 +239,8 @@ Display examples:
 
 Token values use the existing compact token formatting. Agent working time uses `H:MM`; hours may exceed 24 when multiple runs execute concurrently because concurrent run intervals are summed as Agent capacity time. The pill tooltip/title clarifies that the value covers the last 24 hours. This 24-hour Agent working-time aggregate is distinct from selected-run elapsed time: selected-run elapsed belongs to the current run summary, while the usage pill is a current-user rolling-window total.
 
+Usage-window query refresh/invalidation is triggered by `message.created`, `message.completed`, `ops.metric.updated`, `trace.event.created`, `run.status.updated`, `run.completed`, and `run.failed`. These events refresh the rolling-window usage query only as a data update; they must not convert the fallback selected-session token display into the 24-hour metric when no usage-window response is available.
+
 ### RunHeader action availability
 - `RunHeader` actions are limited to Branch, Export, and More-menu mutations. They are available only when the selected sidebar item is backed by a persisted workspace run (`runId` exists and the session is not a local shell). Local prompt-ready shells do not expose Branch, Export, or More-menu mutations because there is no run-scoped backend resource to mutate or export yet.
 - While the selected persisted run detail is loading, or while Branch, Export, or PATCH mutations are in flight, the header action buttons are disabled to prevent overlapping run-scoped mutations.
@@ -284,13 +286,13 @@ Stream events are data-refetch signals only. Handling these flags must not reset
 
 | Stream event | Invalidate/refetch surfaces |
 |---|---|
-| `trace.event.created` | Trace detail, trace summary, topbar |
+| `trace.event.created` | Trace detail, trace summary, topbar, usage-window |
 | `guardrail.check.updated` | Guardrails, run detail, topbar |
 | `approval.created` / `approval.resolved` | Run detail, topbar, events |
 | `memory.entry.created` | Memory and events |
-| `ops.metric.updated` | Ops, topbar |
-| `run.status.updated` / `run.stage.updated` / `run.completed` / `run.failed` | Run detail, topbar |
-| `message.created` / `message.completed` / `message.delta` | Messages/conversation only |
+| `ops.metric.updated` | Ops, topbar, usage-window |
+| `run.status.updated` / `run.stage.updated` / `run.completed` / `run.failed` | Run detail, topbar; `run.status.updated`, `run.completed`, and `run.failed` also refresh usage-window |
+| `message.created` / `message.completed` / `message.delta` | Messages/conversation; `message.created` and `message.completed` also refresh usage-window |
 
 ### Inspector API-backed rendering contract
 - Active Inspector tabs, including Overview, render only API-backed normalized data, loading, error, explicit empty state, or local-shell/no-run copy. They must not render fixed demo data, local diagnostic constants, or compatibility placeholders as active tab content.
