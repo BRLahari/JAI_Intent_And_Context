@@ -345,6 +345,21 @@ def test_sanitize_observation_message_redacts_pretty_printed_tool_input_tail():
     assert "customer details" not in sanitized
 
 
+def test_sanitize_observation_message_redacts_raw_tool_payload_tail():
+    raw_payload_message = "Policy denied raw_tool_payload: {'query': 'customer details', 'ssn': '123'}"
+    tool_payload_message = "Policy denied tool_payload={'account': '98765', 'name': 'Bob'}"
+
+    sanitized_raw_payload = _sanitize_observation_message(raw_payload_message)
+    sanitized_tool_payload = _sanitize_observation_message(tool_payload_message)
+
+    assert sanitized_raw_payload == "Policy denied raw_tool_payload: [REDACTED]"
+    assert sanitized_tool_payload == "Policy denied tool_payload=[REDACTED]"
+    assert "customer details" not in sanitized_raw_payload
+    assert "ssn" not in sanitized_raw_payload
+    assert "98765" not in sanitized_tool_payload
+    assert "Bob" not in sanitized_tool_payload
+
+
 def test_sanitize_observation_message_redacts_tool_output_and_result_tails():
     output_message = "Policy denied tool output: customer SSN 123-45-6789 and account 98765"
     result_message = "Policy denied result=customer details and private answer"

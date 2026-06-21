@@ -1,8 +1,8 @@
 import type { UseMutationResult } from "@tanstack/react-query";
 import { getFetchCredentials } from "@/customization/utils/get-fetch-credentials";
 import type { WorkspacePromptAiRenameGeneration } from "@/features/agent-workspace/contracts/workspaceUiTypes";
-import { isUuidEvidenceScopeId } from "@/utils/evidenceScope";
 import type { useMutationFunctionType } from "@/types/api";
+import { isUuidEvidenceScopeId } from "@/utils/evidenceScope";
 import { getURL } from "../../helpers/constants";
 import { UseRequestProcessor } from "../../services/request-processor";
 
@@ -243,6 +243,9 @@ export const usePostWorkspaceRunMessageStream: useMutationFunctionType<
         });
         queryClient.invalidateQueries({
           queryKey: ["useGetWorkspaceRunEvents", runId],
+        });
+        queryClient.invalidateQueries({
+          queryKey: ["useGetWorkspaceRunGuardrails", runId],
         });
 
         if (messageVariables.refetchTraceOnSuccess) {
