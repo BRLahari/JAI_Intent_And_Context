@@ -935,6 +935,10 @@ class WorkspaceRunService:
         return max(0, input_tokens + output_tokens)
 
     @staticmethod
+    def _message_usage_includes_tool_usage(properties: Any) -> bool:
+        return isinstance(properties, dict) and properties.get("usage_includes_tool_usage") is True
+
+    @staticmethod
     def _run_message_usage_total(messages: list[MessageTable], window_start: datetime, window_end: datetime) -> int:
         total = 0
         for message in messages:
@@ -945,6 +949,20 @@ class WorkspaceRunService:
                 continue
             total += WorkspaceRunService._message_usage_total_from_properties(message.properties)
         return total
+
+    @staticmethod
+    def _run_message_usage_includes_tool_usage(
+        messages: list[MessageTable], window_start: datetime, window_end: datetime
+    ) -> bool:
+        for message in messages:
+            timestamp = WorkspaceRunService._normalize_datetime(message.timestamp)
+            if not window_start <= timestamp <= window_end:
+                continue
+            if WorkspaceRunService._derive_message_actor(message.sender, message.sender_name) != "assistant":
+                continue
+            if WorkspaceRunService._message_usage_includes_tool_usage(message.properties):
+                return True
+        return False
 
     @staticmethod
     async def get_user_usage_window(
@@ -1028,6 +1046,14 @@ class WorkspaceRunService:
         messages_by_run: dict[UUID, list[MessageTable]] = defaultdict(list)
         if run_ids:
             run_id_strings = [str(run_id) for run_id in run_ids]
+            run_flow_ids = list({run.flow_id for run in candidate_runs})
+            run_session_ids = list({run.session_id for run in candidate_runs if run.session_id})
+            message_user_id = col(MessageTable.session_metadata)["user_id"].as_string()
+            namespace_message_predicate = (
+                (col(MessageTable.flow_id).in_(run_flow_ids))
+                & (col(MessageTable.session_id).in_(run_session_ids))
+                & (message_user_id == str(current_user.id))
+            )
             message_rows = list(
                 (
                     await session.exec(
@@ -1035,12 +1061,17 @@ class WorkspaceRunService:
                             or_(
                                 col(MessageTable.run_id).in_(run_ids),
                                 col(MessageTable.session_metadata)["workspace_run_id"].as_string().in_(run_id_strings),
+                                namespace_message_predicate,
                             )
                         )
                     )
                 ).all()
             )
             runs_by_id = {run.id: run for run in candidate_runs}
+            runs_by_namespace: dict[tuple[UUID, str], list[WorkspaceRun]] = defaultdict(list)
+            for run in candidate_runs:
+                if run.session_id:
+                    runs_by_namespace[(run.flow_id, run.session_id)].append(run)
             appended_message_ids_by_run: dict[UUID, set[UUID]] = defaultdict(set)
             for message in message_rows:
                 matched_run_ids: set[UUID] = set()
@@ -1054,6 +1085,14 @@ class WorkspaceRunService:
                         metadata_run_uuid = None
                     if metadata_run_uuid in runs_by_id:
                         matched_run_ids.add(metadata_run_uuid)
+                if (message.session_metadata or {}).get("user_id") == str(current_user.id):
+                    message_timestamp = WorkspaceRunService._normalize_datetime(message.timestamp)
+                    for namespace_run in runs_by_namespace.get((message.flow_id, message.session_id), []):
+                        run_start, run_end = run_intervals[namespace_run.id]
+                        if WorkspaceRunService._interval_overlaps(
+                            message_timestamp, message_timestamp, run_start, run_end
+                        ):
+                            matched_run_ids.add(namespace_run.id)
                 for matched_run_id in matched_run_ids:
                     matched_run = runs_by_id[matched_run_id]
                     if message.flow_id != matched_run.flow_id or message.session_id != matched_run.session_id:
@@ -1070,7 +1109,7 @@ class WorkspaceRunService:
             run_start, run_end = run_intervals[run.id]
             spans = spans_by_trace.get(run.trace_id, []) if run.trace_id else []
             span_working_time_ms = WorkspaceRunService._run_span_working_time_ms(
-                spans, window_start, window_end, window_end
+                spans, window_start, window_end, run_end
             )
             if span_working_time_ms:
                 agent_working_time_ms += span_working_time_ms
@@ -1080,9 +1119,14 @@ class WorkspaceRunService:
                 )
             if run.status in active_statuses:
                 active_run_count += 1
+            run_messages = messages_by_run.get(run.id, [])
+            message_tokens = WorkspaceRunService._run_message_usage_total(run_messages, window_start, window_end)
+            message_includes_tool_usage = WorkspaceRunService._run_message_usage_includes_tool_usage(
+                run_messages, window_start, window_end
+            )
             trace_tokens = WorkspaceRunService._run_trace_token_total(spans, window_start, window_end)
             if trace_tokens > 0:
-                total_tokens += trace_tokens
+                total_tokens += max(trace_tokens, message_tokens) if message_includes_tool_usage else trace_tokens
                 continue
             metric_tokens = WorkspaceRunService._run_latest_token_metric_total(
                 metrics_by_run.get(run.id, []), window_start, window_end
@@ -1090,9 +1134,7 @@ class WorkspaceRunService:
             if metric_tokens > 0:
                 total_tokens += metric_tokens
                 continue
-            total_tokens += WorkspaceRunService._run_message_usage_total(
-                messages_by_run.get(run.id, []), window_start, window_end
-            )
+            total_tokens += message_tokens
 
         return WorkspaceUserUsageWindowResponse(
             window_start=window_start,
