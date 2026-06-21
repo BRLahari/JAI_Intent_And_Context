@@ -164,51 +164,89 @@ async def list_workspace_sessions(
     )
 
 
-@router.get("/usage", response_model=WorkspaceUserUsageWindowResponse)
-async def get_workspace_usage_window(
-    session: DbSession,
-    current_user: CurrentActiveUser,
-    window_hours: Annotated[int, Query(ge=1, le=168)] = 24,
-) -> WorkspaceUserUsageWindowResponse:
-    """Return current-user Agent Workspace usage for a rolling UTC window across all workspace runs."""
-    return await WorkspaceRunService.get_user_usage_window(
-        session=session,
-        current_user=current_user,
-        window_hours=window_hours,
-    )
-
-
-@router.get("/flows/{flow_id}/usage", response_model=WorkspaceUserUsageWindowResponse)  # noqa: FAST001
-async def get_workspace_flow_usage_window(
-    session: DbSession,
-    current_user: CurrentActiveUser,
-    flow_id: UUID,
-    window_hours: Annotated[int, Query(ge=1, le=168)] = 24,
-) -> WorkspaceUserUsageWindowResponse:
-    """Return current-user Agent Workspace usage for an owned flow over a rolling UTC window."""
-    return await WorkspaceRunService.get_user_usage_window(
-        session=session,
-        current_user=current_user,
-        window_hours=window_hours,
-        flow_id=flow_id,
-    )
-
-
-@router.get("/shared/flows/{source_flow_id}/usage", response_model=WorkspaceUserUsageWindowResponse)  # noqa: FAST001
-async def get_shared_workspace_flow_usage_window(
+@router.get("/shared/flows/{source_flow_id}/usage/window", response_model=WorkspaceUserUsageWindowResponse)  # noqa: FAST001
+async def get_shared_workspace_usage_window(
     request: Request,
     session: DbSession,
     current_user: CurrentActiveUser,
     source_flow_id: UUID,
     window_hours: Annotated[int, Query(ge=1, le=168)] = 24,
 ) -> WorkspaceUserUsageWindowResponse:
-    """Return current-user Agent Workspace usage for a shared public source flow over a rolling UTC window."""
+    """Return current-user shared Agent Workspace usage for a rolling UTC window."""
     _require_shared_workspace_identity(request)
     return await WorkspaceRunService.get_user_usage_window(
         session=session,
         current_user=current_user,
-        window_hours=window_hours,
         source_flow_id=source_flow_id,
+        window_hours=window_hours,
+    )
+
+
+@router.get("/usage/window", response_model=WorkspaceUserUsageWindowResponse)  # noqa: FAST001
+async def get_workspace_usage_window(
+    session: DbSession,
+    current_user: CurrentActiveUser,
+    flow_id: Annotated[UUID | None, Query()] = None,
+    window_hours: Annotated[int, Query(ge=1, le=168)] = 24,
+) -> WorkspaceUserUsageWindowResponse:
+    """Return current-user Agent Workspace usage for a rolling UTC window."""
+    return await WorkspaceRunService.get_user_usage_window(
+        session=session,
+        current_user=current_user,
+        flow_id=flow_id,
+        window_hours=window_hours,
+    )
+
+
+@router.get("/usage", response_model=WorkspaceUserUsageWindowResponse, include_in_schema=False)  # noqa: FAST001
+async def get_workspace_usage_window_legacy(
+    session: DbSession,
+    current_user: CurrentActiveUser,
+    window_hours: Annotated[int, Query(ge=1, le=168)] = 24,
+) -> WorkspaceUserUsageWindowResponse:
+    """Return current-user Agent Workspace usage for legacy clients."""
+    return await WorkspaceRunService.get_user_usage_window(
+        session=session,
+        current_user=current_user,
+        window_hours=window_hours,
+    )
+
+
+@router.get("/flows/{flow_id}/usage", response_model=WorkspaceUserUsageWindowResponse, include_in_schema=False)  # noqa: FAST001
+async def get_workspace_flow_usage_window_legacy(
+    session: DbSession,
+    current_user: CurrentActiveUser,
+    flow_id: UUID,
+    window_hours: Annotated[int, Query(ge=1, le=168)] = 24,
+) -> WorkspaceUserUsageWindowResponse:
+    """Return current-user Agent Workspace usage for an owned flow for legacy clients."""
+    return await WorkspaceRunService.get_user_usage_window(
+        session=session,
+        current_user=current_user,
+        flow_id=flow_id,
+        window_hours=window_hours,
+    )
+
+
+@router.get(
+    "/shared/flows/{source_flow_id}/usage",
+    response_model=WorkspaceUserUsageWindowResponse,  # noqa: FAST001
+    include_in_schema=False,
+)
+async def get_shared_workspace_flow_usage_window_legacy(
+    request: Request,
+    session: DbSession,
+    current_user: CurrentActiveUser,
+    source_flow_id: UUID,
+    window_hours: Annotated[int, Query(ge=1, le=168)] = 24,
+) -> WorkspaceUserUsageWindowResponse:
+    """Return current-user shared Agent Workspace usage for legacy clients."""
+    _require_shared_workspace_identity(request)
+    return await WorkspaceRunService.get_user_usage_window(
+        session=session,
+        current_user=current_user,
+        source_flow_id=source_flow_id,
+        window_hours=window_hours,
     )
 
 
