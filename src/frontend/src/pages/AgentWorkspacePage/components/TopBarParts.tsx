@@ -8,6 +8,7 @@ type PillProps = {
   className?: string;
   ariaLabel?: string;
   ariaCurrent?: AriaAttributes["aria-current"];
+  title?: string;
 };
 
 export function TopBarPill({
@@ -17,11 +18,13 @@ export function TopBarPill({
   className,
   ariaLabel,
   ariaCurrent,
+  title,
 }: PillProps) {
   return (
     <span
       aria-label={ariaLabel}
       aria-current={ariaCurrent}
+      title={title}
       className={`inline-flex h-6 shrink-0 items-center whitespace-nowrap rounded-md px-2 text-[11px] ${className ?? ""}`}
       style={{
         border: `1px solid ${theme.pillBorder}`,
