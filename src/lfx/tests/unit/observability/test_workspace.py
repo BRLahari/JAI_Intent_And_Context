@@ -280,3 +280,57 @@ def test_emit_memory_entry_nowait_returns_false_without_active_recorder() -> Non
             assert emit_memory_entry_nowait("preference", value="dark") is False
 
     asyncio.run(run())
+
+
+def test_memory_entry_observation_preserves_legacy_positional_order() -> None:
+    observation = MemoryEntryObservation("run", "customer", "acme")
+
+    assert observation.scope == "run"
+    assert observation.key == "customer"
+    assert observation.value == "acme"
+    assert observation.operation == "write"
+    assert observation.rollback_allowed is False
+
+
+def test_emit_memory_entry_accepts_observation_keyword_and_datetime_expiration() -> None:
+    from datetime import datetime, timezone
+
+    async def run() -> None:
+        recorder = FakeRecorder()
+        expires_at = datetime(2026, 1, 2, 3, 4, 5, tzinfo=timezone.utc)
+
+        with workspace_observation_context(run_id="run-1"):
+            async with set_workspace_observation_recorder(recorder):
+                await emit_memory_entry(
+                    observation=MemoryEntryObservation(
+                        "run",
+                        "customer",
+                        "acme",
+                        expires_at=expires_at,
+                    )
+                )
+
+        assert len(recorder.memory) == 1
+        observation = recorder.memory[0][1]
+        assert observation.expires_at == expires_at.isoformat()
+        assert observation.operation == "write"
+        assert observation.rollback_allowed is False
+
+    asyncio.run(run())
+
+
+def test_emit_memory_entry_nowait_accepts_observation_keyword() -> None:
+    async def run() -> None:
+        recorder = FakeRecorder()
+        observation = MemoryEntryObservation("run", "customer", "acme")
+
+        with workspace_observation_context(run_id="run-1"):
+            async with set_workspace_observation_recorder(recorder):
+                scheduled = emit_memory_entry_nowait(observation=observation)
+                await asyncio.sleep(0.01)
+
+        assert scheduled is True
+        assert len(recorder.memory) == 1
+        assert recorder.memory[0][1] == observation
+
+    asyncio.run(run())

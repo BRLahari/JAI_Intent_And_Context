@@ -284,6 +284,7 @@ _SAFE_RUNTIME_METADATA_KEYS = _SAFE_EVIDENCE_METADATA_KEYS | {
     "access",
     "classification",
     "dataclassification",
+    "source",
 }
 _SAFE_GUARDRAIL_METADATA_KEYS = {
     "sequence",
@@ -309,6 +310,7 @@ _CANONICAL_RUNTIME_METADATA_KEYS = {
     "workspacemessageid": "workspaceMessageId",
     "workspacesessionid": "workspaceSessionId",
     "sourceflowid": "sourceFlowId",
+    "source": "source",
 }
 _SENSITIVE_EVIDENCE_SOURCE_NAME_KEYS = {
     "secret",
