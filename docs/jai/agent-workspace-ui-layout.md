@@ -1994,3 +1994,26 @@ The AgentWorkspacePage integration suite now passes locally (221 tests) after al
 - Conversation spacing and markdown typography are intentionally tuned for a readable chat transcript: message bodies use comfortable vertical rhythm, markdown paragraphs/lists/tables/code blocks stay visually grouped inside the centered conversation column, and fenced-code/table content renders as safe React text/markdown output rather than injected HTML.
 - File chips and upload metadata remain visually subordinate to message text. Chips use sanitized display names and compact metadata so upload evidence does not crowd the main transcript or leak runtime file paths.
 - Invalid route behavior is not product-confirmed as a final UX decision. Until product confirms otherwise, random/private/malformed workspace URLs continue to use the generic shared-flow unavailable fallback so the UI does not leak owner/private flow existence or switch this public/shared route to owner/private workspace semantics.
+
+## Composer tools menu
+
+The Agent Workspace composer keeps the footer minimal to avoid horizontal overflow. The footer shows a single `+` tools button, `Entry`, and `Send`/`Stop`. Secondary tools are configured in the tools menu. In this iteration, **Attach files** and **AI rename session** are enabled in the menu. Evidence scope and Agent selection controls are intentionally hidden, while their state and payload plumbing remain in place for future reactivation.
+
+### Attachment tray
+
+Selected files are displayed in a dedicated tray between the textarea and footer. File chips should never be rendered inside the footer row. The tray is bounded and wraps/scrolls independently so adding files does not widen or vertically crowd the footer.
+
+### AI rename controls
+
+AI session rename remains a UI-only composer option backed by the existing title-generation payload shape. The tools menu contains the AI rename toggle, and the model selector appears only while AI rename is enabled. Missing, failed, stale, or unavailable model state does not block `Send`; the composer includes `sessionDisplayTitleGeneration: { enabled: true, provider, name }` only when AI rename is enabled, a model is selected, and that model is available. This refactor does not change backend title-generation schema or the `sessionDisplayTitleGeneration` request contract.
+
+Requirement source: Confluence page "Agent Workspace AI Session Title Generation Requirement" (https://diagonalmatrix.atlassian.net/wiki/spaces/~607b3988852e71006cc090a3/pages/348454915/Agent+Workspace+AI+Session+Title+Generation+Requirement).
+
+### Future tools
+
+Evidence scope and Agent controls are guarded by disabled composer tool flags in `WorkspacePromptInput.tsx`:
+
+- `SHOW_WORKSPACE_COMPOSER_SCOPE_TOOL`
+- `SHOW_WORKSPACE_COMPOSER_AGENT_TOOL`
+
+Re-enable these controls only when product requirements confirm that they should be user-facing in the Workspace composer. Until then, do not expose Select evidence scope or Select agent in either the compact footer or the `+` tools menu; preserve the existing state and payload plumbing so defaults and future reactivation continue to work.

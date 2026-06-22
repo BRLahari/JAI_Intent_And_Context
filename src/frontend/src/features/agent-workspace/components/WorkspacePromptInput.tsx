@@ -79,6 +79,17 @@ export type WorkspacePromptComposerActions = {
 export type WorkspacePromptComposer = WorkspacePromptComposerState &
   WorkspacePromptComposerActions;
 
+const SHOW_WORKSPACE_COMPOSER_SCOPE_TOOL = false;
+const SHOW_WORKSPACE_COMPOSER_AGENT_TOOL = false;
+
+// Evidence scope and agent controls are intentionally hidden from the composer tools menu.
+// Their state and backend payload plumbing are preserved so these tools can be re-enabled
+// if product requirements change.
+const HIDDEN_WORKSPACE_COMPOSER_TOOLS = {
+  scope: !SHOW_WORKSPACE_COMPOSER_SCOPE_TOOL,
+  agent: !SHOW_WORKSPACE_COMPOSER_AGENT_TOOL,
+};
+
 // WorkspacePromptInput is intentionally a smart composer child: it owns
 // evidence scope discovery and run attachment uploads so each parent only
 // supplies run context plus the final prompt-submission callback.
@@ -175,10 +186,10 @@ function WorkspaceAiRenameModelSelector({
         : undefined;
 
   return (
-    <div className="flex shrink-0 items-center gap-2">
+    <div className="flex min-w-0 flex-col gap-2">
       <select
         aria-label="AI rename model"
-        className="rounded-[8px] border px-3 py-1.5 text-[12px]"
+        className="w-full rounded-[8px] border px-3 py-1.5 text-left text-[12px]"
         data-testid="workspace-ai-rename-model-select"
         style={{
           borderColor: theme.panelBorder,
@@ -214,6 +225,7 @@ function WorkspaceAiRenameModelSelector({
       </select>
       {aiRenameWarning ? (
         <span
+          className="text-[12px]"
           data-testid="workspace-ai-rename-warning"
           role="status"
           style={{ color: theme.textTertiary }}
@@ -234,6 +246,206 @@ function WorkspaceAiRenameModelSelector({
         >
           Retry models
         </button>
+      ) : null}
+    </div>
+  );
+}
+
+type WorkspaceAttachmentTrayProps = {
+  pendingFiles: WorkspacePromptFileChip[];
+  theme: WorkspacePromptTheme;
+  onRemoveFile: (fileId: string) => void;
+  onRetryFile: (file: WorkspacePromptFileChip) => void;
+};
+
+function WorkspaceAttachmentTray({
+  pendingFiles,
+  theme,
+  onRemoveFile,
+  onRetryFile,
+}: WorkspaceAttachmentTrayProps) {
+  if (pendingFiles.length === 0) return null;
+
+  return (
+    <div
+      className="mt-2 flex max-h-[72px] min-w-0 flex-wrap gap-2 overflow-y-auto rounded-[8px] border px-2 py-2 text-xs"
+      data-testid="workspace-attachment-tray"
+      style={{
+        borderColor: theme.panelBorder,
+        backgroundColor: theme.surfaceBase,
+      }}
+    >
+      {pendingFiles.map((file) => (
+        <span
+          key={file.id}
+          className="inline-flex max-w-full items-center gap-1 rounded-[8px] border px-2 py-1 text-[12px]"
+          data-testid="workspace-attachment-chip"
+          style={{
+            borderColor: theme.panelBorder,
+            backgroundColor: theme.surfaceMuted,
+            color: theme.textSecondary,
+          }}
+        >
+          <button
+            aria-label={`Remove ${file.name}`}
+            className="min-w-0 truncate text-left"
+            type="button"
+            onClick={() => onRemoveFile(file.id)}
+          >
+            📄 {file.name} {file.status === "uploading" ? "…" : "×"}
+          </button>
+          {file.status === "failed" ? (
+            <>
+              <span role="alert" style={{ color: theme.error }}>
+                {file.error ?? "Upload failed. Please try again."}
+              </span>
+              <button
+                className="underline"
+                type="button"
+                onClick={() => onRetryFile(file)}
+              >
+                Retry
+              </button>
+            </>
+          ) : null}
+        </span>
+      ))}
+    </div>
+  );
+}
+
+type WorkspaceComposerToolsMenuProps = {
+  theme: WorkspacePromptTheme;
+  isAttachDisabled: boolean;
+  attachButtonTitle: string;
+  onAttachFiles: () => void;
+  aiRenameSessionEnabled: boolean;
+  setAiRenameSessionEnabled: Dispatch<SetStateAction<boolean>>;
+  aiRenameModel?: WorkspacePromptAiRenameModel;
+  setAiRenameModel: Dispatch<
+    SetStateAction<WorkspacePromptAiRenameModel | undefined>
+  >;
+  setAiRenameModelAvailable: Dispatch<SetStateAction<boolean>>;
+};
+
+function WorkspaceComposerToolsMenu({
+  theme,
+  isAttachDisabled,
+  attachButtonTitle,
+  onAttachFiles,
+  aiRenameSessionEnabled,
+  setAiRenameSessionEnabled,
+  aiRenameModel,
+  setAiRenameModel,
+  setAiRenameModelAvailable,
+}: WorkspaceComposerToolsMenuProps) {
+  const [isOpen, setIsOpen] = useState(false);
+  const menuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const handlePointerDown = (event: PointerEvent) => {
+      if (!menuRef.current?.contains(event.target as Node)) setIsOpen(false);
+    };
+    const handleKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.key === "Escape") setIsOpen(false);
+    };
+    document.addEventListener("pointerdown", handlePointerDown);
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", handlePointerDown);
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [isOpen]);
+
+  return (
+    <div ref={menuRef} className="relative min-w-0 shrink-0">
+      <button
+        aria-expanded={isOpen}
+        aria-haspopup="menu"
+        aria-label="Open composer tools"
+        className="flex h-8 w-8 items-center justify-center rounded-full border text-lg leading-none"
+        data-testid="workspace-composer-tools-button"
+        style={{
+          borderColor: theme.panelBorder,
+          backgroundColor: theme.surfaceMuted,
+          color: theme.textSecondary,
+        }}
+        type="button"
+        onClick={() => setIsOpen((current) => !current)}
+      >
+        +
+      </button>
+      {isOpen ? (
+        <div
+          className="absolute bottom-full left-0 z-50 mb-2 max-h-[min(420px,70vh)] w-[min(340px,calc(100vw-2rem))] overflow-y-auto rounded-[12px] border p-3 shadow-xl"
+          data-testid="workspace-composer-tools-menu"
+          role="menu"
+          style={{
+            borderColor: theme.panelBorder,
+            backgroundColor: theme.surface,
+            color: theme.textSecondary,
+          }}
+        >
+          <div className="space-y-3">
+            <button
+              className="flex w-full items-center justify-between rounded-[8px] border px-3 py-2 text-left text-[12px] disabled:cursor-not-allowed disabled:opacity-60"
+              data-testid="workspace-tools-attach-files"
+              disabled={isAttachDisabled}
+              role="menuitem"
+              style={{
+                borderColor: theme.panelBorder,
+                backgroundColor: theme.surfaceMuted,
+              }}
+              title={attachButtonTitle}
+              type="button"
+              onClick={() => {
+                if (isAttachDisabled) return;
+                onAttachFiles();
+                setIsOpen(false);
+              }}
+            >
+              <span>Attach files</span>
+              <span aria-hidden="true">📎</span>
+            </button>
+
+            <label
+              className="flex cursor-pointer items-center gap-2 rounded-[8px] border px-3 py-2 text-[12px]"
+              style={{
+                borderColor: theme.panelBorder,
+                backgroundColor: theme.surfaceMuted,
+              }}
+            >
+              <input
+                aria-label="AI rename session"
+                checked={aiRenameSessionEnabled}
+                data-testid="workspace-ai-rename-toggle"
+                type="checkbox"
+                onChange={(event) =>
+                  setAiRenameSessionEnabled(event.target.checked)
+                }
+              />
+              AI rename session
+            </label>
+
+            {aiRenameSessionEnabled ? (
+              <WorkspaceAiRenameModelSelector
+                aiRenameModel={aiRenameModel}
+                setAiRenameModel={setAiRenameModel}
+                theme={theme}
+                onAvailabilityChange={setAiRenameModelAvailable}
+              />
+            ) : null}
+
+            {HIDDEN_WORKSPACE_COMPOSER_TOOLS.scope ||
+            HIDDEN_WORKSPACE_COMPOSER_TOOLS.agent ? (
+              <p className="sr-only">
+                Evidence scope and agent composer tools are intentionally hidden
+                for this iteration.
+              </p>
+            ) : null}
+          </div>
+        </div>
       ) : null}
     </div>
   );
@@ -369,15 +581,10 @@ export function WorkspacePromptInput({
     setControlledAiRenameModelAvailable ??
     composer?.setAiRenameModelAvailable ??
     setLocalAiRenameModelAvailable;
-  const [isEvidenceScopePopoverOpen, setIsEvidenceScopePopoverOpen] =
-    useState(false);
-  const [isAgentPopoverOpen, setIsAgentPopoverOpen] = useState(false);
   const {
     data: evidenceScopesData,
-    error: evidenceScopesError,
     isError: isEvidenceScopesError,
     isLoading: isLoadingEvidenceScopes,
-    refetch: refetchEvidenceScopes,
   } = useGetWorkspaceEvidenceScopes({ flowId, tenantId });
   const resolvedRunId = runIdProp ?? run?.id;
   const fileInputId = `workspace-attachment-input-${generatedFileInputId.replace(/:/g, "")}`;
@@ -405,6 +612,12 @@ export function WorkspacePromptInput({
   const attachButtonTitle = isAttachDisabled
     ? attachUnavailableTitle
     : "Attach files to this workspace run";
+
+  // Hidden composer tools still receive their callbacks/state so defaults and payload plumbing
+  // remain intact for a future product-approved reactivation.
+  void onSelectEvidenceScope;
+  void onSelectAgent;
+  void selectedEvidenceScopeLabel;
 
   useEffect(() => {
     onAttachmentUploadInFlightChange?.(isUploadInFlight);
@@ -456,8 +669,6 @@ export function WorkspacePromptInput({
   const isSelectedEvidenceScopeSendable =
     Boolean(selectedEvidenceScopeOption) &&
     isUuidEvidenceScopeId(selectedEvidenceScopeId);
-  const visibleEvidenceScopeLabel =
-    selectedEvidenceScopeLabel || selectedEvidenceScopeId || "Select scope";
   const shouldIncludeAiRenameGeneration =
     aiRenameSessionEnabled && isAiRenameModelAvailable && aiRenameModel;
 
@@ -472,16 +683,8 @@ export function WorkspacePromptInput({
       ),
     [availableAgents],
   );
-  const agentOptions = useMemo(
-    () =>
-      Array.from(
-        new Set(
-          [defaultAgentName.trim(), ...availableAgentOptions].filter(Boolean),
-        ),
-      ),
-    [availableAgentOptions, defaultAgentName],
-  );
-  const hasSelectableAgentOptions = availableAgentOptions.length > 0;
+  // Keep deriving available agent defaults even while the visible agent picker is hidden.
+  void availableAgentOptions;
 
   useEffect(() => {
     if (isLoadingEvidenceScopes) {
@@ -522,7 +725,6 @@ export function WorkspacePromptInput({
 
   useEffect(() => {
     setSelectedAgentName(defaultAgentName);
-    setIsAgentPopoverOpen(false);
   }, [defaultAgentName, setSelectedAgentName]);
 
   const isAcceptedSubmitResult = (result: WorkspacePromptSubmitResult) =>
@@ -762,58 +964,6 @@ export function WorkspacePromptInput({
     uploadAttachmentFile(fileChip.file, fileChip.id, resolvedRunId, flowId);
   };
 
-  const handleSelectEvidenceScopeClick = () => {
-    setIsEvidenceScopePopoverOpen((isOpen) => !isOpen);
-
-    if (onSelectEvidenceScope) {
-      onSelectEvidenceScope();
-    }
-  };
-
-  const handleSelectEvidenceScope = (scopeId: string) => {
-    const selectedScope = selectableEvidenceScopeOptions.find(
-      (scope) => scope.id === scopeId,
-    );
-
-    if (!selectedScope) {
-      return;
-    }
-
-    setSelectedEvidenceScopeId(selectedScope.id);
-    setSelectedEvidenceScopeLabel(selectedScope.label);
-    setIsEvidenceScopePopoverOpen(false);
-  };
-
-  const handleEvidenceScopeOptionKeyDown = (
-    event: KeyboardEvent<HTMLButtonElement>,
-    scopeId: string,
-  ) => {
-    if (event.key !== "Enter" && event.key !== " ") {
-      return;
-    }
-
-    event.preventDefault();
-    handleSelectEvidenceScope(scopeId);
-  };
-
-  const handleSelectAgentClick = () => {
-    if (onSelectAgent) {
-      onSelectAgent();
-    }
-
-    if (!hasSelectableAgentOptions) {
-      setIsAgentPopoverOpen(false);
-      return;
-    }
-
-    setIsAgentPopoverOpen((isOpen) => !isOpen);
-  };
-
-  const handleSelectAgent = (selectedAgent: string) => {
-    setSelectedAgentName(selectedAgent);
-    setIsAgentPopoverOpen(false);
-  };
-
   const handleStopPrompt = () => {
     void onStopPrompt?.();
   };
@@ -845,314 +995,52 @@ export function WorkspacePromptInput({
             onChange={(event) => setPrompt(event.target.value)}
             onKeyDown={handleKeyboardSubmit}
           />
+          <input
+            ref={fileInputRef}
+            aria-describedby={
+              !resolvedRunId ? "workspace-attach-help" : undefined
+            }
+            className="sr-only"
+            data-testid="workspace-attachment-input"
+            disabled={isAttachDisabled}
+            id={fileInputId}
+            multiple
+            type="file"
+            onChange={handleFileInputChange}
+          />
+          {!resolvedRunId ? (
+            <span id="workspace-attach-help" className="sr-only">
+              {attachUnavailableTitle}
+            </span>
+          ) : null}
+          <WorkspaceAttachmentTray
+            pendingFiles={pendingFiles}
+            theme={theme}
+            onRemoveFile={handleRemovePendingFile}
+            onRetryFile={handleRetryPendingFile}
+          />
           <div
-            className="mt-auto flex min-w-0 items-center justify-between gap-2 text-xs"
+            className="mt-2 flex min-w-0 items-center justify-between gap-2 text-xs"
+            data-testid="workspace-composer-footer"
             style={{ color: theme.textTertiary }}
           >
-            <div className="flex min-w-0 flex-1 gap-2 overflow-x-auto pb-1">
-              <input
-                ref={fileInputRef}
-                aria-describedby={
-                  !resolvedRunId ? "workspace-attach-help" : undefined
-                }
-                className="sr-only"
-                data-testid="workspace-attachment-input"
-                disabled={isAttachDisabled}
-                id={fileInputId}
-                multiple
-                type="file"
-                onChange={handleFileInputChange}
+            <div className="flex min-w-0 items-center gap-2">
+              <WorkspaceComposerToolsMenu
+                theme={theme}
+                isAttachDisabled={isAttachDisabled}
+                attachButtonTitle={attachButtonTitle}
+                onAttachFiles={() => {
+                  handleAttachClick();
+                  fileInputRef.current?.click();
+                }}
+                aiRenameSessionEnabled={aiRenameSessionEnabled}
+                setAiRenameSessionEnabled={setAiRenameSessionEnabled}
+                aiRenameModel={aiRenameModel}
+                setAiRenameModel={setAiRenameModel}
+                setAiRenameModelAvailable={setAiRenameModelAvailable}
               />
-              <label
-                aria-disabled={isAttachDisabled}
-                className="rounded-[8px] border px-3 py-1.5 text-[12px] disabled:cursor-not-allowed disabled:opacity-60"
-                data-testid="workspace-attachment-label"
-                htmlFor={fileInputId}
-                role="button"
-                style={{
-                  borderColor: theme.panelBorder,
-                  backgroundColor: theme.surfaceMuted,
-                  color: theme.textSecondary,
-                  cursor: isAttachDisabled ? "not-allowed" : "pointer",
-                  opacity: isAttachDisabled ? 0.6 : 1,
-                }}
-                tabIndex={isAttachDisabled ? -1 : 0}
-                title={attachButtonTitle}
-                onClick={(event) => {
-                  event.preventDefault();
-                  if (isAttachDisabled) {
-                    return;
-                  }
-
-                  handleAttachClick();
-                  fileInputRef.current?.click();
-                }}
-                onKeyDown={(event) => {
-                  if (event.key !== "Enter" && event.key !== " ") {
-                    return;
-                  }
-
-                  event.preventDefault();
-                  if (isAttachDisabled) {
-                    return;
-                  }
-
-                  handleAttachClick();
-                  fileInputRef.current?.click();
-                }}
-              >
-                📎 Attach
-              </label>
-              {!resolvedRunId ? (
-                <span id="workspace-attach-help" className="sr-only">
-                  {attachUnavailableTitle}
-                </span>
-              ) : null}
-              <div className="relative shrink-0">
-                <button
-                  aria-expanded={isEvidenceScopePopoverOpen}
-                  aria-haspopup="listbox"
-                  className="rounded-[8px] border px-3 py-1.5 text-[12px]"
-                  style={{
-                    borderColor: theme.panelBorder,
-                    backgroundColor: theme.surfaceMuted,
-                    color: theme.textSecondary,
-                  }}
-                  type="button"
-                  onClick={handleSelectEvidenceScopeClick}
-                >
-                  ⊞ {visibleEvidenceScopeLabel}
-                </button>
-                {isEvidenceScopePopoverOpen ? (
-                  <div
-                    className="absolute bottom-full left-0 z-20 mb-2 max-h-48 min-w-56 overflow-y-auto rounded-[10px] border p-1 shadow-lg"
-                    data-testid="workspace-evidence-scope-popover"
-                    role="listbox"
-                    style={{
-                      borderColor: theme.panelBorder,
-                      backgroundColor: theme.surface,
-                      color: theme.textSecondary,
-                    }}
-                  >
-                    {isLoadingEvidenceScopes ? (
-                      <div className="px-3 py-2 text-[12px]">
-                        Loading scopes…
-                      </div>
-                    ) : null}
-                    {isEvidenceScopesError ? (
-                      <div
-                        className="space-y-2 px-3 py-2 text-[12px]"
-                        role="alert"
-                      >
-                        <div style={{ color: theme.error }}>
-                          {evidenceScopesError?.message ||
-                            "Unable to load evidence scopes."}
-                        </div>
-                        <button
-                          className="rounded-[6px] border px-2 py-1 text-[12px]"
-                          style={{
-                            borderColor: theme.panelBorder,
-                            color: theme.textSecondary,
-                          }}
-                          type="button"
-                          onClick={() => void refetchEvidenceScopes()}
-                        >
-                          Retry
-                        </button>
-                      </div>
-                    ) : null}
-                    {!isLoadingEvidenceScopes &&
-                    !isEvidenceScopesError &&
-                    evidenceScopeOptions.length === 0 ? (
-                      <div className="px-3 py-2 text-[12px]">
-                        No evidence scopes available.
-                      </div>
-                    ) : null}
-                    {!isLoadingEvidenceScopes &&
-                    !isEvidenceScopesError &&
-                    evidenceScopeOptions.length > 0 &&
-                    selectableEvidenceScopeOptions.length === 0 ? (
-                      <div className="px-3 py-2 text-[12px]">
-                        No selectable evidence scopes available. Persisted
-                        UUID-backed scopes are required.
-                      </div>
-                    ) : null}
-                    {evidenceScopeOptions.map((scope) => {
-                      const isDisabled = scope.disabled;
-                      const optionDescriptionId = scope.disabledReason
-                        ? `workspace-evidence-scope-${scope.id}-reason`
-                        : undefined;
-
-                      return (
-                        <button
-                          key={`${scope.id}-${scope.tenantId ?? "global"}`}
-                          aria-describedby={optionDescriptionId}
-                          aria-disabled={isDisabled}
-                          aria-selected={scope.id === selectedEvidenceScopeId}
-                          disabled={isDisabled}
-                          className="flex w-full items-start justify-between gap-3 rounded-[8px] px-3 py-2 text-left text-[12px]"
-                          role="option"
-                          style={{
-                            backgroundColor:
-                              scope.id === selectedEvidenceScopeId
-                                ? theme.surfaceMuted
-                                : "transparent",
-                            color: isDisabled
-                              ? theme.textTertiary
-                              : theme.textSecondary,
-                            cursor: isDisabled ? "not-allowed" : "pointer",
-                            opacity: isDisabled ? 0.6 : 1,
-                          }}
-                          title={scope.disabledReason}
-                          type="button"
-                          onClick={() => handleSelectEvidenceScope(scope.id)}
-                          onKeyDown={(event) =>
-                            handleEvidenceScopeOptionKeyDown(event, scope.id)
-                          }
-                        >
-                          <span className="min-w-0">
-                            <span className="block truncate font-medium">
-                              {scope.label}
-                            </span>
-                            {scope.disabledReason ? (
-                              <span
-                                id={optionDescriptionId}
-                                className="block text-[11px]"
-                                style={{ color: theme.textTertiary }}
-                              >
-                                {scope.disabledReason}
-                              </span>
-                            ) : null}
-                          </span>
-                          <span
-                            className="shrink-0"
-                            style={{ color: theme.textTertiary }}
-                          >
-                            {scope.runCount} runs
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                ) : null}
-              </div>
-              <div className="relative shrink-0">
-                <button
-                  aria-expanded={
-                    hasSelectableAgentOptions ? isAgentPopoverOpen : undefined
-                  }
-                  aria-haspopup={
-                    hasSelectableAgentOptions ? "listbox" : undefined
-                  }
-                  className="rounded-[8px] border px-3 py-1.5 text-[12px]"
-                  style={{
-                    borderColor: theme.panelBorder,
-                    backgroundColor: theme.surfaceMuted,
-                    color: theme.textSecondary,
-                  }}
-                  type="button"
-                  onClick={handleSelectAgentClick}
-                >
-                  ⚙ {selectedAgentName}
-                </button>
-                {isAgentPopoverOpen && hasSelectableAgentOptions ? (
-                  <div
-                    className="absolute bottom-full left-0 z-20 mb-2 max-h-48 min-w-56 overflow-y-auto rounded-[10px] border p-1 shadow-lg"
-                    data-testid="workspace-agent-popover"
-                    role="listbox"
-                    style={{
-                      borderColor: theme.panelBorder,
-                      backgroundColor: theme.surface,
-                      color: theme.textSecondary,
-                    }}
-                  >
-                    {agentOptions.map((agentOption) => (
-                      <button
-                        key={agentOption}
-                        aria-selected={agentOption === selectedAgentName}
-                        className="flex w-full items-center justify-between gap-3 rounded-[8px] px-3 py-2 text-left text-[12px]"
-                        role="option"
-                        style={{
-                          backgroundColor:
-                            agentOption === selectedAgentName
-                              ? theme.surfaceMuted
-                              : "transparent",
-                          color: theme.textSecondary,
-                        }}
-                        type="button"
-                        onClick={() => handleSelectAgent(agentOption)}
-                      >
-                        <span className="font-medium">{agentOption}</span>
-                      </button>
-                    ))}
-                  </div>
-                ) : null}
-              </div>
-
-              <label
-                className="flex shrink-0 items-center gap-2 rounded-[8px] border px-3 py-1.5 text-[12px]"
-                style={{
-                  borderColor: theme.panelBorder,
-                  backgroundColor: theme.surfaceMuted,
-                  color: theme.textSecondary,
-                }}
-              >
-                <input
-                  aria-label="AI rename session"
-                  checked={aiRenameSessionEnabled}
-                  data-testid="workspace-ai-rename-toggle"
-                  type="checkbox"
-                  onChange={(event) =>
-                    setAiRenameSessionEnabled(event.target.checked)
-                  }
-                />
-                AI rename session
-              </label>
-              {aiRenameSessionEnabled ? (
-                <WorkspaceAiRenameModelSelector
-                  aiRenameModel={aiRenameModel}
-                  setAiRenameModel={setAiRenameModel}
-                  theme={theme}
-                  onAvailabilityChange={setAiRenameModelAvailable}
-                />
-              ) : null}
-              {pendingFiles.map((file) => (
-                <span
-                  key={file.id}
-                  className="inline-flex items-center gap-1 rounded-[8px] border px-2 py-1 text-[12px]"
-                  data-testid="workspace-attachment-chip"
-                  style={{
-                    borderColor: theme.panelBorder,
-                    backgroundColor: theme.surfaceMuted,
-                    color: theme.textSecondary,
-                  }}
-                >
-                  <button
-                    aria-label={`Remove ${file.name}`}
-                    className="text-left"
-                    type="button"
-                    onClick={() => handleRemovePendingFile(file.id)}
-                  >
-                    📄 {file.name} {file.status === "uploading" ? "…" : "×"}
-                  </button>
-                  {file.status === "failed" ? (
-                    <>
-                      <span role="alert" style={{ color: theme.error }}>
-                        {file.error ?? "Upload failed. Please try again."}
-                      </span>
-                      <button
-                        className="underline"
-                        type="button"
-                        onClick={() => handleRetryPendingFile(file)}
-                      >
-                        Retry
-                      </button>
-                    </>
-                  ) : null}
-                </span>
-              ))}
             </div>
-            <div className="flex shrink-0 items-center gap-2 sm:gap-3">
+            <div className="flex min-w-0 shrink-0 items-center gap-2 sm:gap-3">
               <span>Entry</span>
               {shouldShowStopPrompt ? (
                 <button
