@@ -437,8 +437,8 @@ describe("Agent workspace header and tabs", () => {
     );
 
     expect(screen.getByTestId("workspace-composer-slot")).toHaveClass(
-      "h-[208px]",
-      "sm:h-[192px]",
+      "h-[248px]",
+      "sm:h-[232px]",
     );
     expect(screen.getByTestId("workspace-prompt-input")).toBeVisible();
     expect(screen.getByTestId("workspace-prompt-send")).toBeVisible();

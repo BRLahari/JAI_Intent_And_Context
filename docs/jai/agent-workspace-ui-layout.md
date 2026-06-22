@@ -77,7 +77,7 @@ Owner/private backend workspace routes exist and continue to use real owned flow
 
 The Agent Workspace composer keeps the footer focused on the `+` tools trigger, Entry label, and Send/Stop controls. Attach files and AI rename live in the `+` tools menu; Select evidence scope and Select agent remain intentionally hidden while their state plumbing is preserved.
 
-The composer uses a compact fixed height when no attachments are present. When pending or uploaded attachments exist, the RunMainPanel composer slot expands to an attachment-aware height so the prompt textarea, attachment tray, and footer each retain visible space. The textarea has a non-zero minimum height so attachment chips cannot squeeze the prompt area out of view.
+The composer uses a compact fixed height when no attachments are present. When pending or uploaded attachments exist, the RunMainPanel composer slot expands to an attachment-aware height that can fit the textarea, a full bounded attachment tray, and the footer without clipping. The textarea has a non-zero minimum height so attachment chips cannot squeeze the prompt area out of view.
 
 Attachment chips render only in the bounded `WorkspaceAttachmentTray` block between the textarea and footer. The tray may wrap or scroll within its max height, but it must never be absolutely positioned over the prompt input, and file chips must never render inside the footer. Send remains visible and usable according to the existing prompt/upload state rules; the attachment layout does not change backend APIs or prompt payload shape.
 

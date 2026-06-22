@@ -202,7 +202,7 @@ export function RunMainPanel({
   const hasComposerAttachments =
     (promptComposer?.pendingFiles?.length ?? 0) > 0;
   const composerSlotClassName = hasComposerAttachments
-    ? "h-[208px] shrink-0 sm:h-[192px]"
+    ? "h-[248px] shrink-0 sm:h-[232px]"
     : "h-[144px] shrink-0 sm:h-[128px]";
 
   const consoleHeight = resolvedTraceCollapsed
