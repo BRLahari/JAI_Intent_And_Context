@@ -268,7 +268,7 @@ function WorkspaceAttachmentTray({
 
   return (
     <div
-      className="mt-2 flex max-h-[72px] min-w-0 flex-wrap gap-2 overflow-y-auto rounded-[8px] border px-2 py-2 text-xs"
+      className="mt-1.5 flex max-h-[44px] min-w-0 shrink-0 flex-wrap gap-2 overflow-y-auto rounded-[8px] border px-2 py-1.5 text-xs"
       data-testid="workspace-attachment-tray"
       style={{
         borderColor: theme.panelBorder,

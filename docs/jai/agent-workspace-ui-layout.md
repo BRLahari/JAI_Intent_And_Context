@@ -669,7 +669,7 @@ The create-run request intentionally omits `initialMessage`, `files`, `evidenceS
 - The visible Attach control lives in the composer `+` tools menu as **Attach files**.
 - **Attach files** is disabled before a `runId` or source `flowId` upload target exists, including local session shells that have not completed first prompt promotion.
 - Attachment uploads use `multipart/form-data` with the upload part in multipart field `file`.
-- Successful uploads are added to the dedicated attachment tray between the textarea and footer so the user can review or remove them before sending the follow-up message. Removing a chip only removes that id from the pending composer payload; it does not delete the already-uploaded attachment record.
+- Successful uploads are added to the dedicated attachment tray between the textarea and footer so the user can review or remove them before sending the follow-up message. The tray is capped to a compact scroll area that fits inside the fixed composer height; multiple chips or failed-upload messages scroll within the tray instead of clipping the textarea or footer. Removing a chip only removes that id from the pending composer payload; it does not delete the already-uploaded attachment record.
 
 #### Evidence Scope behavior
 
@@ -2061,7 +2061,7 @@ The Agent Workspace composer keeps the footer minimal to avoid horizontal overfl
 
 ### Attachment tray
 
-Selected files are displayed in a dedicated tray between the textarea and footer. File chips should never be rendered inside the footer row. The tray is bounded and wraps/scrolls independently so adding files does not widen or vertically crowd the footer.
+Selected files are displayed in a dedicated tray between the textarea and footer. File chips should never be rendered inside the footer row. The tray is bounded to a compact in-composer scroll area and wraps/scrolls independently so adding files does not widen the footer or clip the textarea/footer inside the fixed composer height.
 
 ### AI rename controls
 

@@ -159,6 +159,7 @@ describe("WorkspacePromptInput", () => {
     expect(tray).toContainElement(
       screen.getByTestId("workspace-attachment-chip"),
     );
+    expect(tray).toHaveClass("max-h-[44px]", "overflow-y-auto", "shrink-0");
     expect(footer).not.toContainElement(
       screen.getByTestId("workspace-attachment-chip"),
     );
