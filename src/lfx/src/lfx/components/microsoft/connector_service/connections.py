@@ -9,6 +9,8 @@ from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
+import httpx
+
 from lfx.components.microsoft._shared.api_family import ServiceName
 from lfx.components.microsoft._shared.errors import MicrosoftConnectorError, MicrosoftErrorCode
 from lfx.components.microsoft._shared.schemas import ConnectionStatus
@@ -38,6 +40,7 @@ from lfx.components.microsoft.connector_service.tenant_policy import validate_te
 
 _STATE_METADATA_KEY = "oauth_state"
 _DEFAULT_SCOPES = ("offline_access", "User.Read")
+_GRAPH_ME_URL = "https://graph.microsoft.com/v1.0/me?$select=id,userPrincipalName,mail"
 
 
 async def create_connection(current_user: Any, payload: Any) -> dict[str, Any]:
@@ -135,6 +138,12 @@ async def complete_oauth_callback(code: str, state: str) -> dict[str, Any]:
             code=MicrosoftErrorCode.TOKEN_REFRESH_FAILED,
             message="Microsoft token response did not include a refresh token.",
         )
+    profile_identity = await _fetch_signed_in_profile_identity(token_response.access_token, settings)
+    if profile_identity:
+        identity_connection = await repository.update_connection_identity(connection_id, **profile_identity)
+        if identity_connection is not None:
+            connection = identity_connection
+
     encrypted_refresh_token = token_crypto.encrypt_refresh_token(token_response.refresh_token)
     await repository.save_refresh_token(
         connection_id,
@@ -182,6 +191,49 @@ async def revoke_connection(connection_id: str, current_user: Any) -> dict[str, 
             details={"connection_id": connection_id},
         )
     return _connection_response(revoked_connection, authorization_url=None)
+
+
+async def _fetch_signed_in_profile_identity(
+    access_token: str, settings: MicrosoftConnectorSettings
+) -> dict[str, str] | None:
+    """Fetch minimal Microsoft Graph identity fields without persisting token/profile payloads."""
+    if not access_token.strip():
+        return None
+
+    try:
+        async with httpx.AsyncClient(timeout=settings.http_timeout_seconds) as client:
+            response = await client.get(
+                _GRAPH_ME_URL,
+                headers={
+                    "Authorization": f"Bearer {access_token}",
+                    "Accept": "application/json",
+                },
+            )
+            response.raise_for_status()
+            profile = response.json()
+    except (httpx.HTTPError, ValueError):
+        return None
+
+    if not isinstance(profile, Mapping):
+        return None
+
+    microsoft_user_id = _displayable_string(profile.get("id"))
+    user_principal_name = _displayable_string(profile.get("userPrincipalName")) or _displayable_string(
+        profile.get("mail")
+    )
+    identity: dict[str, str] = {}
+    if microsoft_user_id:
+        identity["microsoft_user_id"] = microsoft_user_id
+    if user_principal_name:
+        identity["user_principal_name"] = user_principal_name
+    return identity or None
+
+
+def _displayable_string(value: Any) -> str | None:
+    if not isinstance(value, str):
+        return None
+    value = value.strip()
+    return value or None
 
 
 def _get_repository() -> MicrosoftConnectorRepository[Any, Any, Any, Any]:

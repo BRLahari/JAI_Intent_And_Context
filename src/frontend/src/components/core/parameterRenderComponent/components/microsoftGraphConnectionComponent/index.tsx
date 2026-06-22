@@ -160,6 +160,10 @@ export const MicrosoftGraphConnectionComponent = ({
     [status],
   );
   const connected = isMicrosoftConnectionConnected(status);
+  const statusValue = String(
+    status?.status ?? status?.data?.status ?? "",
+  ).toLowerCase();
+  const pending = statusValue === "pending" && !connected;
   const email = getMicrosoftConnectionEmail(status);
   const applications = getMicrosoftAuthorizedApplications(status);
   const authorizedApplicationsLabel = applications.length
@@ -370,10 +374,16 @@ export const MicrosoftGraphConnectionComponent = ({
       data-testid="microsoft-graph-connection"
     >
       <div className="text-sm font-medium">
-        {connected && email ? `${email} connected` : "Not connected"}
+        {connected
+          ? email
+            ? `${email} connected`
+            : "Connected"
+          : pending
+            ? "Connecting Microsoft..."
+            : "Not connected"}
       </div>
       <div
-        className="text-xs text-muted-foreground"
+        className="min-w-0 break-words text-xs text-muted-foreground"
         data-testid="microsoft-graph-connection-authorized-apps"
       >
         {authorizedApplicationsLabel}

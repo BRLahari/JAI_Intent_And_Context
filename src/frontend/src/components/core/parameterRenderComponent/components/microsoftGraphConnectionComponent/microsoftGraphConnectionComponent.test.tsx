@@ -137,6 +137,59 @@ describe("MicrosoftGraphConnectionComponent", () => {
     );
   });
 
+  it.each(["pending", "unknown"])(
+    "renders a generic Connected label for active placeholder email %s",
+    (email) => {
+      slotData = {
+        ok: true,
+        status: "active",
+        connection_id: "mconn_123",
+        email,
+        authorized_applications: [],
+      };
+
+      renderComponent();
+
+      expect(screen.queryByText(`${email} connected`)).not.toBeInTheDocument();
+      expect(screen.getByText("Connected")).toBeInTheDocument();
+      expect(
+        screen.getByTestId("microsoft-graph-connection-authorized-apps"),
+      ).toHaveTextContent(
+        "Connected. No application-specific permissions reported yet.",
+      );
+    },
+  );
+
+  it("renders a generic Connected label for active empty email", () => {
+    slotData = {
+      ok: true,
+      status: "active",
+      connection_id: "mconn_123",
+      email: "",
+      authorized_applications: [],
+    };
+
+    renderComponent();
+
+    expect(screen.getByText("Connected")).toBeInTheDocument();
+    expect(screen.queryByText(" connected")).not.toBeInTheDocument();
+  });
+
+  it("shows a pending connection label without rendering placeholder identity", () => {
+    slotData = {
+      ok: true,
+      status: "pending",
+      connection_id: "mconn_pending",
+      email: "pending",
+      authorized_applications: [],
+    };
+
+    renderComponent();
+
+    expect(screen.getByText("Connecting Microsoft...")).toBeInTheDocument();
+    expect(screen.queryByText("pending connected")).not.toBeInTheDocument();
+  });
+
   it("shows flat active response email as connected", () => {
     slotData = {
       ok: true,
@@ -224,6 +277,36 @@ describe("MicrosoftGraphConnectionComponent", () => {
     expect(screen.queryByText(/Fabric/)).not.toBeInTheDocument();
     expect(screen.queryByText(/Dataverse/)).not.toBeInTheDocument();
     expect(screen.queryByText(/Dynamics/)).not.toBeInTheDocument();
+  });
+
+  it("keeps long authorized application labels wrapped inside the card", () => {
+    slotData = {
+      ok: true,
+      status: "active",
+      connection_id: "mconn_123",
+      email: "tester@example.com",
+      authorized_applications: [
+        "extremely_long_custom_microsoft_application_name_without_spaces_for_layout_regression",
+      ],
+    };
+
+    renderComponent();
+
+    expect(
+      screen.getByTestId("microsoft-graph-connection-authorized-apps"),
+    ).toHaveTextContent(
+      "Authorized: extremely_long_custom_microsoft_application_name_without_spaces_for_layout_regression",
+    );
+    expect(
+      screen.getByTestId("microsoft-graph-connection-authorized-apps"),
+    ).toHaveClass("min-w-0", "break-words");
+    expect(screen.getByTestId("microsoft-graph-connection")).toHaveClass(
+      "w-full",
+    );
+    expect(
+      screen.getByTestId("microsoft-graph-connection-actions"),
+    ).toHaveClass("flex", "w-full", "flex-wrap", "gap-2");
+    expect(screen.queryByText(/Power BI/)).not.toBeInTheDocument();
   });
 
   it("wraps action buttons to prevent horizontal overflow", () => {
