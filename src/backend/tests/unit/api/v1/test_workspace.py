@@ -1532,7 +1532,7 @@ async def test_record_memory_entry_writes_entry_event_and_memory_api(
         value="ORCHID-731",
         operation="write",
         reason="Remember smoke code",
-        metadata={"sequence": 1, "rawToolOutput": "hidden"},
+        metadata={"sequence": 1, "source": "memory-tool", "rawToolOutput": "hidden"},
     )
 
     entries = (await async_session.exec(select(WorkspaceMemoryEntry))).all()
@@ -1546,9 +1546,11 @@ async def test_record_memory_entry_writes_entry_event_and_memory_api(
     assert len(entries) == 1
     assert entries[0].trace_event_id == run_events[0].id
     assert run_events[0].payload_json["key"] == "memory_smoke_code"
+    assert run_events[0].payload_json["metadata"]["source"] == "memory-tool"
     assert "rawToolOutput" not in run_events[0].payload_json["metadata"]
     assert memory.items[0].key == "memory_smoke_code"
     assert memory.items[0].value == "ORCHID-731"
+    assert entries[0].metadata_json["source"] == "memory-tool"
 
 
 async def test_record_memory_entry_preserves_runtime_restriction_flags(
