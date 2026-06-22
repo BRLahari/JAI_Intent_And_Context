@@ -1047,7 +1047,7 @@ export function WorkspacePromptInput({
           <textarea
             aria-label="Continue run prompt"
             data-testid="workspace-prompt-input"
-            className="min-h-0 w-full min-w-0 flex-1 resize-none bg-transparent text-sm leading-[1.35] outline-none"
+            className="min-h-[52px] w-full min-w-0 flex-1 resize-none bg-transparent text-sm leading-[1.35] outline-none"
             style={{ color: theme.textPrimary }}
             placeholder="Ask the agent, refine the analysis, or paste a URL…"
             value={prompt}
@@ -1079,7 +1079,7 @@ export function WorkspacePromptInput({
             onRetryFile={handleRetryPendingFile}
           />
           <div
-            className="mt-2 flex min-w-0 items-center justify-between gap-2 text-xs"
+            className="mt-2 flex min-w-0 shrink-0 items-center justify-between gap-2 text-xs"
             data-testid="workspace-composer-footer"
             style={{ color: theme.textTertiary }}
           >
