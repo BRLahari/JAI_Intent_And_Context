@@ -382,6 +382,45 @@ describe("WorkspacePromptInput", () => {
     expect(setAiRenameModelAvailable).toHaveBeenCalledWith(true);
   });
 
+  it("keeps selected AI rename availability after the tools menu closes before sending", async () => {
+    const onSubmitPrompt = jest.fn(() => true);
+    renderPromptInput({ onSubmitPrompt });
+
+    fireEvent.click(screen.getByTestId("workspace-composer-tools-button"));
+    fireEvent.click(screen.getByTestId("workspace-ai-rename-toggle"));
+    fireEvent.change(screen.getByTestId("workspace-ai-rename-model-select"), {
+      target: { value: "OpenAI::gpt-4.1" },
+    });
+    fireEvent.keyDown(document, { key: "Escape" });
+
+    expect(
+      screen.queryByTestId("workspace-composer-tools-menu"),
+    ).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId("workspace-prompt-send"));
+
+    await waitFor(() => expect(onSubmitPrompt).toHaveBeenCalled());
+    expect(onSubmitPrompt).toHaveBeenCalledWith(
+      expect.objectContaining({
+        sessionDisplayTitleGeneration: {
+          enabled: true,
+          provider: "OpenAI",
+          name: "gpt-4.1",
+        },
+      }),
+    );
+  });
+
+  it("portals the tools menu outside the clipped composer wrapper", () => {
+    renderPromptInput();
+
+    fireEvent.click(screen.getByTestId("workspace-composer-tools-button"));
+
+    expect(
+      screen.getByTestId("workspace-composer-tools-menu").parentElement,
+    ).toBe(document.body);
+  });
+
   it("includes AI rename payload when enabled and an available model is selected", async () => {
     const onSubmitPrompt = jest.fn(() => true);
     renderPromptInput({ onSubmitPrompt });

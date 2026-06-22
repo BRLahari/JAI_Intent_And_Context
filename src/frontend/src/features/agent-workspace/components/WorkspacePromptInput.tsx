@@ -10,6 +10,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { createPortal } from "react-dom";
 import { useGetWorkspaceEvidenceScopes } from "@/controllers/API/queries/workspace/use-get-evidence-scopes";
 import { usePostWorkspaceRunAttachment } from "@/controllers/API/queries/workspace/use-post-run-attachment";
 import type { AgentWorkspaceRun } from "@/features/agent-workspace/contracts/agentWorkspaceRun";
@@ -174,7 +175,6 @@ function WorkspaceAiRenameModelSelector({
 
   useEffect(() => {
     onAvailabilityChange(isAiRenameModelAvailable);
-    return () => onAvailabilityChange(false);
   }, [isAiRenameModelAvailable, onAvailabilityChange]);
 
   const aiRenameWarning = isError
@@ -340,12 +340,44 @@ function WorkspaceComposerToolsMenu({
   setAiRenameModelAvailable,
 }: WorkspaceComposerToolsMenuProps) {
   const [isOpen, setIsOpen] = useState(false);
+  const [menuPosition, setMenuPosition] = useState({ left: 0, top: 0 });
+  const buttonRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (!isOpen) return;
+
+    const updateMenuPosition = () => {
+      const buttonRect = buttonRef.current?.getBoundingClientRect();
+      if (!buttonRect) return;
+
+      setMenuPosition({
+        left: Math.max(16, Math.min(buttonRect.left, window.innerWidth - 356)),
+        top: Math.max(16, buttonRect.top - 8),
+      });
+    };
+
+    updateMenuPosition();
+    window.addEventListener("resize", updateMenuPosition);
+    window.addEventListener("scroll", updateMenuPosition, true);
+
+    return () => {
+      window.removeEventListener("resize", updateMenuPosition);
+      window.removeEventListener("scroll", updateMenuPosition, true);
+    };
+  }, [isOpen]);
+
+  useEffect(() => {
+    if (!isOpen) return;
     const handlePointerDown = (event: PointerEvent) => {
-      if (!menuRef.current?.contains(event.target as Node)) setIsOpen(false);
+      const eventTarget = event.target as Node;
+      if (
+        buttonRef.current?.contains(eventTarget) ||
+        menuRef.current?.contains(eventTarget)
+      ) {
+        return;
+      }
+      setIsOpen(false);
     };
     const handleKeyDown = (event: globalThis.KeyboardEvent) => {
       if (event.key === "Escape") setIsOpen(false);
@@ -359,8 +391,9 @@ function WorkspaceComposerToolsMenu({
   }, [isOpen]);
 
   return (
-    <div ref={menuRef} className="relative min-w-0 shrink-0">
+    <div className="relative min-w-0 shrink-0">
       <button
+        ref={buttonRef}
         aria-expanded={isOpen}
         aria-haspopup="menu"
         aria-label="Open composer tools"
@@ -376,77 +409,83 @@ function WorkspaceComposerToolsMenu({
       >
         +
       </button>
-      {isOpen ? (
-        <div
-          className="absolute bottom-full left-0 z-50 mb-2 max-h-[min(420px,70vh)] w-[min(340px,calc(100vw-2rem))] overflow-y-auto rounded-[12px] border p-3 shadow-xl"
-          data-testid="workspace-composer-tools-menu"
-          role="menu"
-          style={{
-            borderColor: theme.panelBorder,
-            backgroundColor: theme.surface,
-            color: theme.textSecondary,
-          }}
-        >
-          <div className="space-y-3">
-            <button
-              className="flex w-full items-center justify-between rounded-[8px] border px-3 py-2 text-left text-[12px] disabled:cursor-not-allowed disabled:opacity-60"
-              data-testid="workspace-tools-attach-files"
-              disabled={isAttachDisabled}
-              role="menuitem"
+      {isOpen
+        ? createPortal(
+            <div
+              ref={menuRef}
+              className="fixed z-50 max-h-[min(420px,70vh)] w-[min(340px,calc(100vw-2rem))] -translate-y-full overflow-y-auto rounded-[12px] border p-3 shadow-xl"
+              data-testid="workspace-composer-tools-menu"
+              role="menu"
               style={{
+                left: menuPosition.left,
+                top: menuPosition.top,
                 borderColor: theme.panelBorder,
-                backgroundColor: theme.surfaceMuted,
-              }}
-              title={attachButtonTitle}
-              type="button"
-              onClick={() => {
-                if (isAttachDisabled) return;
-                onAttachFiles();
-                setIsOpen(false);
+                backgroundColor: theme.surface,
+                color: theme.textSecondary,
               }}
             >
-              <span>Attach files</span>
-              <span aria-hidden="true">📎</span>
-            </button>
+              <div className="space-y-3">
+                <button
+                  className="flex w-full items-center justify-between rounded-[8px] border px-3 py-2 text-left text-[12px] disabled:cursor-not-allowed disabled:opacity-60"
+                  data-testid="workspace-tools-attach-files"
+                  disabled={isAttachDisabled}
+                  role="menuitem"
+                  style={{
+                    borderColor: theme.panelBorder,
+                    backgroundColor: theme.surfaceMuted,
+                  }}
+                  title={attachButtonTitle}
+                  type="button"
+                  onClick={() => {
+                    if (isAttachDisabled) return;
+                    onAttachFiles();
+                    setIsOpen(false);
+                  }}
+                >
+                  <span>Attach files</span>
+                  <span aria-hidden="true">📎</span>
+                </button>
 
-            <label
-              className="flex cursor-pointer items-center gap-2 rounded-[8px] border px-3 py-2 text-[12px]"
-              style={{
-                borderColor: theme.panelBorder,
-                backgroundColor: theme.surfaceMuted,
-              }}
-            >
-              <input
-                aria-label="AI rename session"
-                checked={aiRenameSessionEnabled}
-                data-testid="workspace-ai-rename-toggle"
-                type="checkbox"
-                onChange={(event) =>
-                  setAiRenameSessionEnabled(event.target.checked)
-                }
-              />
-              AI rename session
-            </label>
+                <label
+                  className="flex cursor-pointer items-center gap-2 rounded-[8px] border px-3 py-2 text-[12px]"
+                  style={{
+                    borderColor: theme.panelBorder,
+                    backgroundColor: theme.surfaceMuted,
+                  }}
+                >
+                  <input
+                    aria-label="AI rename session"
+                    checked={aiRenameSessionEnabled}
+                    data-testid="workspace-ai-rename-toggle"
+                    type="checkbox"
+                    onChange={(event) =>
+                      setAiRenameSessionEnabled(event.target.checked)
+                    }
+                  />
+                  AI rename session
+                </label>
 
-            {aiRenameSessionEnabled ? (
-              <WorkspaceAiRenameModelSelector
-                aiRenameModel={aiRenameModel}
-                setAiRenameModel={setAiRenameModel}
-                theme={theme}
-                onAvailabilityChange={setAiRenameModelAvailable}
-              />
-            ) : null}
+                {aiRenameSessionEnabled ? (
+                  <WorkspaceAiRenameModelSelector
+                    aiRenameModel={aiRenameModel}
+                    setAiRenameModel={setAiRenameModel}
+                    theme={theme}
+                    onAvailabilityChange={setAiRenameModelAvailable}
+                  />
+                ) : null}
 
-            {HIDDEN_WORKSPACE_COMPOSER_TOOLS.scope ||
-            HIDDEN_WORKSPACE_COMPOSER_TOOLS.agent ? (
-              <p className="sr-only">
-                Evidence scope and agent composer tools are intentionally hidden
-                for this iteration.
-              </p>
-            ) : null}
-          </div>
-        </div>
-      ) : null}
+                {HIDDEN_WORKSPACE_COMPOSER_TOOLS.scope ||
+                HIDDEN_WORKSPACE_COMPOSER_TOOLS.agent ? (
+                  <p className="sr-only">
+                    Evidence scope and agent composer tools are intentionally
+                    hidden for this iteration.
+                  </p>
+                ) : null}
+              </div>
+            </div>,
+            document.body,
+          )
+        : null}
     </div>
   );
 }
