@@ -1545,12 +1545,69 @@ async def test_record_memory_entry_writes_entry_event_and_memory_api(
 
     assert len(entries) == 1
     assert entries[0].trace_event_id == run_events[0].id
+    assert entries[0].operation == "write"
+    assert run_events[0].payload_json["memory_entry_id"] == str(entries[0].id)
     assert run_events[0].payload_json["key"] == "memory_smoke_code"
+    assert run_events[0].payload_json["operation"] == "write"
+    assert run_events[0].payload_json["source"] == "memory-tool"
+    assert run_events[0].payload_json["value_length"] == len("ORCHID-731")
+    assert "ORCHID-731" not in str(run_events[0].payload_json)
     assert run_events[0].payload_json["metadata"]["source"] == "memory-tool"
     assert "rawToolOutput" not in run_events[0].payload_json["metadata"]
     assert memory.items[0].key == "memory_smoke_code"
     assert memory.items[0].value == "ORCHID-731"
     assert entries[0].metadata_json["source"] == "memory-tool"
+
+    app = _workspace_test_app(current_user=current_user, session=async_session)
+    events_response = TestClient(app).get(
+        f"/api/v1/workspace/runs/{workspace_run.id}/events?event_type=memory.entry.created"
+    )
+    assert events_response.status_code == 200
+    assert events_response.json()["items"][0]["eventType"] == "memory.entry.created"
+
+
+async def test_record_memory_entry_preserves_private_scope_redaction(
+    async_session: AsyncSession,
+    current_user: User,
+    workspace_run: WorkspaceRun,
+) -> None:
+    await WorkspaceRunService.record_memory_entry(
+        async_session,
+        current_user,
+        workspace_run.id,
+        scope="private",
+        key="customer",
+        value="private customer",
+    )
+
+    entry = (await async_session.exec(select(WorkspaceMemoryEntry))).one()
+    memory = await WorkspaceRunService.get_run_memory(async_session, current_user, workspace_run.id)
+
+    assert entry.scope == "private"
+    assert entry.metadata_json == {"restricted": True}
+    assert entry.rollback_allowed is False
+    assert memory.items[0].value is None
+    assert memory.items[0].redacted_value == "[REDACTED]"
+
+
+async def test_record_memory_entry_rejects_unsupported_scope(
+    async_session: AsyncSession,
+    current_user: User,
+    workspace_run: WorkspaceRun,
+) -> None:
+    with pytest.raises(HTTPException) as exc_info:
+        await WorkspaceRunService.record_memory_entry(
+            async_session,
+            current_user,
+            workspace_run.id,
+            scope="organization",
+            key="customer",
+            value="acme",
+        )
+
+    entries = (await async_session.exec(select(WorkspaceMemoryEntry))).all()
+    assert exc_info.value.status_code == 422
+    assert entries == []
 
 
 async def test_record_memory_entry_preserves_runtime_restriction_flags(
