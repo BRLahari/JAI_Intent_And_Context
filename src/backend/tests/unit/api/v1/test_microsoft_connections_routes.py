@@ -27,6 +27,7 @@ pytestmark = pytest.mark.asyncio
 RAW_ACCESS_TOKEN = "raw-api-access-token-from-microsoft"  # noqa: S105
 RAW_REFRESH_TOKEN = "raw-api-refresh-token-from-microsoft"  # noqa: S105
 TOKEN_URL = "https://login.microsoftonline.com/common/oauth2/v2.0/token"  # noqa: S105
+GRAPH_ME_URL = "https://graph.microsoft.com/v1.0/me?$select=id,userPrincipalName,mail"
 
 
 @pytest.fixture(autouse=True)
@@ -43,6 +44,20 @@ def _enable_live_mode(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("LANGFLOW_MICROSOFT_CLIENT_SECRET", "client-secret")
     monkeypatch.setenv("LANGFLOW_MICROSOFT_TENANT_MODE", "common")
     monkeypatch.setenv("LANGFLOW_MICROSOFT_REDIRECT_URI", "https://app.example.test/oauth/callback")
+
+
+def _mock_graph_me(
+    *,
+    microsoft_user_id: str = "ms-user-123",
+    user_principal_name: str = "tester@example.com",
+    mail: str = "tester@example.com",
+) -> respx.Route:
+    return respx.get(GRAPH_ME_URL).mock(
+        return_value=httpx.Response(
+            200,
+            json={"id": microsoft_user_id, "userPrincipalName": user_principal_name, "mail": mail},
+        )
+    )
 
 
 def _assert_no_token_fields(value: Any) -> None:
@@ -197,6 +212,7 @@ async def test_callback_with_mocked_token_response_stores_encrypted_refresh_toke
             },
         )
     )
+    _mock_graph_me()
 
     callback_response = await client.get(
         "/api/v1/microsoft/oauth/callback",
@@ -260,6 +276,7 @@ async def test_callback_binds_slot_from_signed_connection_metadata(
             },
         )
     )
+    _mock_graph_me()
 
     callback_response = await client.get(
         "/api/v1/microsoft/oauth/callback",
@@ -308,6 +325,7 @@ async def test_browser_callback_redirects_to_original_canvas_return_url(
             },
         )
     )
+    _mock_graph_me()
 
     callback_response = await client.get(
         "/api/v1/microsoft/oauth/callback",
@@ -346,6 +364,7 @@ async def test_forged_callback_query_params_cannot_alter_slot_binding_metadata(
             },
         )
     )
+    _mock_graph_me()
 
     callback_response = await client.get(
         "/api/v1/microsoft/oauth/callback",
@@ -412,6 +431,7 @@ async def test_json_callback_mode_still_returns_connection_payload_when_explicit
             },
         )
     )
+    _mock_graph_me()
 
     callback_response = await client.get(
         "/api/v1/microsoft/oauth/callback",
@@ -617,7 +637,6 @@ async def test_connection_slot_is_scoped_by_flow_id_and_has_no_secret_strings(
         assert forbidden not in serialized
 
 
-
 async def test_connection_slot_resolution_returns_newest_active_binding_and_ignores_stale_duplicates(
     client: AsyncClient,
     logged_in_headers: dict[str, str],
@@ -679,6 +698,7 @@ async def test_connection_slot_resolution_returns_newest_active_binding_and_igno
     assert payload["status"] == "active"
     assert payload["connection_id"] == newest_connection_id
     assert "Mail.Read" in payload["granted_scopes"]
+
 
 async def test_reconsent_retains_existing_scopes_adds_requested_application_scopes_and_replaces_slot(
     client: AsyncClient,

@@ -160,6 +160,22 @@ describe("MicrosoftGraphConnectionComponent", () => {
     },
   );
 
+  it("falls back to a displayable lower-priority identity when email is a placeholder", () => {
+    slotData = {
+      ok: true,
+      status: "active",
+      connection_id: "mconn_123",
+      email: "pending",
+      user_principal_name: "user@example.com",
+      authorized_applications: [],
+    };
+
+    renderComponent();
+
+    expect(screen.queryByText("pending connected")).not.toBeInTheDocument();
+    expect(screen.getByText("user@example.com connected")).toBeInTheDocument();
+  });
+
   it("renders a generic Connected label for active empty email", () => {
     slotData = {
       ok: true,

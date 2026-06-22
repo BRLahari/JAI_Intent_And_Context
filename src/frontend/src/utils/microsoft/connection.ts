@@ -91,12 +91,14 @@ export const getDisplayableMicrosoftIdentity = (
 export const getMicrosoftConnectionEmail = (
   status?: MicrosoftConnectionStatus,
 ): string =>
-  getDisplayableMicrosoftIdentity(
-    status?.data?.email ??
-      status?.data?.user_principal_name ??
-      status?.email ??
-      status?.user_principal_name,
-  ) ?? "";
+  [
+    status?.data?.email,
+    status?.data?.user_principal_name,
+    status?.email,
+    status?.user_principal_name,
+  ]
+    .map(getDisplayableMicrosoftIdentity)
+    .find((identity): identity is string => Boolean(identity)) ?? "";
 
 export const getMicrosoftAuthorizedApplications = (
   status?: MicrosoftConnectionStatus,

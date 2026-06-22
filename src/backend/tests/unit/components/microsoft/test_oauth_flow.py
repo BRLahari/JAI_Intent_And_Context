@@ -192,6 +192,7 @@ async def test_callback_live_token_exchange_uses_httpx_mock_and_stores_encrypted
             },
         )
     )
+    _mock_graph_me()
 
     response = await complete_oauth_callback("authorization-code", state)
 
@@ -223,6 +224,20 @@ def _mock_token_exchange() -> respx.Route:
                 "scope": "User.Read offline_access",
                 "token_type": "Bearer",
             },
+        )
+    )
+
+
+def _mock_graph_me(
+    *,
+    microsoft_user_id: str = "ms-user-123",
+    user_principal_name: str = "tester@example.com",
+    mail: str = "tester@example.com",
+) -> respx.Route:
+    return respx.get(GRAPH_ME_URL).mock(
+        return_value=httpx.Response(
+            200,
+            json={"id": microsoft_user_id, "userPrincipalName": user_principal_name, "mail": mail},
         )
     )
 
