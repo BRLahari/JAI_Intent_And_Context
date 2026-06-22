@@ -125,6 +125,52 @@ describe("WorkspacePromptInput", () => {
     );
   });
 
+  it("opens the compact tools menu without exposing hidden scope or agent tools", () => {
+    renderPromptInput();
+
+    fireEvent.click(screen.getByTestId("workspace-composer-tools-button"));
+
+    expect(
+      screen.getByTestId("workspace-composer-tools-menu"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByTestId("workspace-tools-attach-files"),
+    ).toHaveTextContent("Attach files");
+    expect(screen.getByText("AI rename session")).toBeInTheDocument();
+    expect(screen.queryByText(/Select scope/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Select agent/i)).not.toBeInTheDocument();
+  });
+
+  it("renders attachment chips in a tray outside the footer", () => {
+    renderPromptInput({
+      pendingFiles: [
+        {
+          id: "chip-1",
+          name: "brief.pdf",
+          sizeBytes: 123,
+          status: "uploaded",
+        },
+      ],
+    });
+
+    const tray = screen.getByTestId("workspace-attachment-tray");
+    const footer = screen.getByTestId("workspace-composer-footer");
+
+    expect(tray).toContainElement(
+      screen.getByTestId("workspace-attachment-chip"),
+    );
+    expect(tray).toHaveClass("max-h-[44px]", "overflow-y-auto", "shrink-0");
+    expect(footer).not.toContainElement(
+      screen.getByTestId("workspace-attachment-chip"),
+    );
+    expect(footer).toContainElement(
+      screen.getByTestId("workspace-composer-tools-button"),
+    );
+    expect(footer).toContainElement(
+      screen.getByTestId("workspace-prompt-send"),
+    );
+  });
+
   it("submits on Enter but not Shift+Enter or composing Enter", async () => {
     const onSubmitPrompt = jest.fn(() => true);
     renderPromptInput({ onSubmitPrompt });
@@ -221,9 +267,22 @@ describe("WorkspacePromptInput", () => {
     renderPromptInput();
 
     expect(
+      screen.getByTestId("workspace-composer-tools-button"),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Entry")).toBeInTheDocument();
+    expect(screen.getByTestId("workspace-prompt-send")).toBeInTheDocument();
+    expect(
+      screen.queryByTestId("workspace-attachment-label"),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /Select scope/i }),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByText("AI rename session")).not.toBeInTheDocument();
+    expect(
       screen.queryByTestId("workspace-ai-rename-model-select"),
     ).not.toBeInTheDocument();
 
+    fireEvent.click(screen.getByTestId("workspace-composer-tools-button"));
     fireEvent.click(screen.getByTestId("workspace-ai-rename-toggle"));
 
     expect(
@@ -234,6 +293,7 @@ describe("WorkspacePromptInput", () => {
   it("filters embedding models out of AI rename choices", () => {
     renderPromptInput();
 
+    fireEvent.click(screen.getByTestId("workspace-composer-tools-button"));
     fireEvent.click(screen.getByTestId("workspace-ai-rename-toggle"));
 
     expect(screen.getByText("OpenAI / gpt-4.1")).toBeInTheDocument();
@@ -254,6 +314,7 @@ describe("WorkspacePromptInput", () => {
     });
     renderPromptInput({ onSubmitPrompt });
 
+    fireEvent.click(screen.getByTestId("workspace-composer-tools-button"));
     fireEvent.click(screen.getByTestId("workspace-ai-rename-toggle"));
 
     expect(screen.getByTestId("workspace-prompt-send")).not.toBeDisabled();
@@ -290,6 +351,7 @@ describe("WorkspacePromptInput", () => {
     });
     renderPromptInput();
 
+    fireEvent.click(screen.getByTestId("workspace-composer-tools-button"));
     fireEvent.click(screen.getByTestId("workspace-ai-rename-toggle"));
 
     expect(screen.getByTestId("workspace-ai-rename-warning")).toHaveTextContent(
@@ -313,6 +375,7 @@ describe("WorkspacePromptInput", () => {
       },
     });
 
+    fireEvent.click(screen.getByTestId("workspace-composer-tools-button"));
     fireEvent.change(screen.getByTestId("workspace-ai-rename-model-select"), {
       target: { value: "OpenAI::gpt-4.1" },
     });
@@ -320,10 +383,50 @@ describe("WorkspacePromptInput", () => {
     expect(setAiRenameModelAvailable).toHaveBeenCalledWith(true);
   });
 
+  it("keeps selected AI rename availability after the tools menu closes before sending", async () => {
+    const onSubmitPrompt = jest.fn(() => true);
+    renderPromptInput({ onSubmitPrompt });
+
+    fireEvent.click(screen.getByTestId("workspace-composer-tools-button"));
+    fireEvent.click(screen.getByTestId("workspace-ai-rename-toggle"));
+    fireEvent.change(screen.getByTestId("workspace-ai-rename-model-select"), {
+      target: { value: "OpenAI::gpt-4.1" },
+    });
+    fireEvent.keyDown(document, { key: "Escape" });
+
+    expect(
+      screen.queryByTestId("workspace-composer-tools-menu"),
+    ).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId("workspace-prompt-send"));
+
+    await waitFor(() => expect(onSubmitPrompt).toHaveBeenCalled());
+    expect(onSubmitPrompt).toHaveBeenCalledWith(
+      expect.objectContaining({
+        sessionDisplayTitleGeneration: {
+          enabled: true,
+          provider: "OpenAI",
+          name: "gpt-4.1",
+        },
+      }),
+    );
+  });
+
+  it("portals the tools menu outside the clipped composer wrapper", () => {
+    renderPromptInput();
+
+    fireEvent.click(screen.getByTestId("workspace-composer-tools-button"));
+
+    expect(
+      screen.getByTestId("workspace-composer-tools-menu").parentElement,
+    ).toBe(document.body);
+  });
+
   it("includes AI rename payload when enabled and an available model is selected", async () => {
     const onSubmitPrompt = jest.fn(() => true);
     renderPromptInput({ onSubmitPrompt });
 
+    fireEvent.click(screen.getByTestId("workspace-composer-tools-button"));
     fireEvent.click(screen.getByTestId("workspace-ai-rename-toggle"));
     fireEvent.change(screen.getByTestId("workspace-ai-rename-model-select"), {
       target: { value: "OpenAI::gpt-4.1" },
@@ -356,6 +459,7 @@ describe("WorkspacePromptInput", () => {
       },
     });
 
+    fireEvent.click(screen.getByTestId("workspace-composer-tools-button"));
     expect(
       screen.getByText("OpenAI / legacy-model (unavailable)"),
     ).toBeInTheDocument();

@@ -789,24 +789,20 @@ const bindDefaultSessionToWorkspaceRun = async () => {
   return screen.findByTestId("workspace-run-detail");
 };
 
+const openWorkspaceComposerToolsMenu = () => {
+  fireEvent.click(screen.getByTestId("workspace-composer-tools-button"));
+  return screen.getByTestId("workspace-composer-tools-menu");
+};
+
 const uploadComposerFile = async (fileName = "workspace-evidence.csv") => {
   const file = new File(["evidence"], fileName, { type: "text/csv" });
+  openWorkspaceComposerToolsMenu();
+  fireEvent.click(screen.getByTestId("workspace-tools-attach-files"));
   fireEvent.change(screen.getByTestId("workspace-attachment-input"), {
     target: { files: [file] },
   });
   await screen.findByText(new RegExp(fileName));
   return `flow/${fileName}`;
-};
-
-const selectEvidenceScope = async (scopeId: string) => {
-  const evidenceScopeButton = screen
-    .getAllByRole("button")
-    .find((button) => button.textContent?.includes("⊞"));
-  if (!evidenceScopeButton) throw new Error("Evidence scope button not found");
-  fireEvent.click(evidenceScopeButton);
-  fireEvent.click(
-    await screen.findByRole("option", { name: new RegExp(scopeId) }),
-  );
 };
 
 const setupPersistedWorkspaceSession = async (
@@ -1872,7 +1868,7 @@ describe("AgentWorkspacePage", () => {
     );
   });
 
-  it("lets users select a UUID-backed evidence scope, updates the label, and closes the menu", async () => {
+  it("hides evidence scope controls while still loading scope defaults", async () => {
     mockUseGetWorkspaceEvidenceScopes.mockReturnValue({
       data: {
         items: [
@@ -1894,35 +1890,22 @@ describe("AgentWorkspacePage", () => {
 
     render(<AgentWorkspacePage />);
     await findSessionButton("Default Session");
-
-    fireEvent.click(screen.getByRole("button", { name: /Select scope/i }));
-    fireEvent.click(
-      await screen.findByRole("option", { name: /Finance curated/i }),
-    );
+    openWorkspaceComposerToolsMenu();
 
     expect(
-      screen.getByRole("button", { name: /Finance curated/i }),
+      screen.getByTestId("workspace-composer-tools-menu"),
     ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /Select scope/i }),
+    ).not.toBeInTheDocument();
     expect(
       screen.queryByTestId("workspace-evidence-scope-popover"),
     ).not.toBeInTheDocument();
   });
 
-  it("shows unavailable state when no UUID-backed evidence scope is selectable", async () => {
+  it("does not expose unavailable evidence scope state in the hidden composer UI", async () => {
     mockUseGetWorkspaceEvidenceScopes.mockReturnValue({
-      data: {
-        items: [
-          {
-            scope: "finance_curated",
-            label: "Finance curated",
-            tenantId: null,
-            runCount: 2,
-            disabled: true,
-            disabledReason:
-              "This evidence scope cannot be selected because it has no persisted UUID id.",
-          },
-        ],
-      },
+      data: { items: [] },
       error: null,
       isError: false,
       isLoading: false,
@@ -1931,19 +1914,33 @@ describe("AgentWorkspacePage", () => {
 
     render(<AgentWorkspacePage />);
     await findSessionButton("Default Session");
+    openWorkspaceComposerToolsMenu();
 
-    fireEvent.click(screen.getByRole("button", { name: /Select scope/i }));
+    expect(
+      screen.queryByText(/No selectable evidence scopes available/i),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("option", { name: /Finance curated/i }),
+    ).not.toBeInTheDocument();
+  });
 
-    // Product decision: run-derived scopes stay context-only until persisted
-    // as UUID-backed WorkspaceEvidenceScope rows.
-    expect(
-      screen.getByText(
-        /No selectable evidence scopes available\. Persisted UUID-backed scopes are required\./i,
-      ),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByRole("option", { name: /Finance curated/i }),
-    ).toBeDisabled();
+  it("attaches files through the tools menu and keeps chips out of the footer", async () => {
+    render(<AgentWorkspacePage />);
+    await findSessionButton("Default Session");
+
+    await uploadComposerFile("tools-menu-evidence.csv");
+
+    const tray = screen.getByTestId("workspace-attachment-tray");
+    const footer = screen.getByTestId("workspace-composer-footer");
+
+    expect(tray).toHaveTextContent("tools-menu-evidence.csv");
+    expect(footer).not.toHaveTextContent("tools-menu-evidence.csv");
+    expect(footer).toContainElement(
+      screen.getByTestId("workspace-composer-tools-button"),
+    );
+    expect(footer).toContainElement(
+      screen.getByTestId("workspace-prompt-send"),
+    );
   });
 
   it("does not render Snowflake or demo tool cards when persisted run detail has no tool data", async () => {
@@ -9122,7 +9119,6 @@ describe("AgentWorkspacePage", () => {
     await findSessionButton("Default Session");
     fireEvent.click(screen.getByRole("button", { name: "Create new run" }));
     await findSessionButton("New run");
-    await selectEvidenceScope("user");
     fireEvent.change(
       screen.getByRole("textbox", { name: "Continue run prompt" }),
       { target: { value: firstPrompt } },
@@ -9151,7 +9147,6 @@ describe("AgentWorkspacePage", () => {
           runId: "run-shared-first-prompt",
           text: firstPrompt,
           files: [],
-          evidenceScopeId: "123e4567-e89b-12d3-a456-426614174000",
           agentName: "Shared Sessions Flow",
           signal: expect.any(AbortSignal),
           onEvent: expect.any(Function),
@@ -9680,12 +9675,12 @@ describe("AgentWorkspacePage", () => {
     const followUpFile = new File(["evidence"], "follow-up.csv", {
       type: "text/csv",
     });
+    openWorkspaceComposerToolsMenu();
+    fireEvent.click(screen.getByTestId("workspace-tools-attach-files"));
     fireEvent.change(screen.getByTestId("workspace-attachment-input"), {
       target: { files: [followUpFile] },
     });
     await screen.findByText(/follow-up.csv/);
-
-    await selectEvidenceScope("legal_review");
 
     fireEvent.change(
       screen.getByRole("textbox", { name: "Continue run prompt" }),
@@ -10390,7 +10385,6 @@ describe("AgentWorkspacePage", () => {
           runId: "run-persisted-1",
           text: "Composer persisted prompt",
           files: [uploadedFileId],
-          evidenceScopeId: "123e4567-e89b-12d3-a456-426614174000",
           agentName: "Revenue agent",
           signal: expect.any(AbortSignal),
         }),
@@ -10405,8 +10399,6 @@ describe("AgentWorkspacePage", () => {
     const uploadedTopBarFileId = await uploadComposerFile(
       "topbar-evidence.csv",
     );
-    await selectEvidenceScope("Finance curated");
-
     fireEvent.change(textarea, {
       target: { value: "TopBar persisted prompt" },
     });
@@ -10418,7 +10410,6 @@ describe("AgentWorkspacePage", () => {
           runId: "run-persisted-1",
           text: "TopBar persisted prompt",
           files: [uploadedTopBarFileId],
-          evidenceScopeId: "123e4567-e89b-12d3-a456-426614174000",
           agentName: "Revenue agent",
           signal: expect.any(AbortSignal),
         }),
@@ -10448,7 +10439,7 @@ describe("AgentWorkspacePage", () => {
       });
     });
     expect(textarea.value).toBe("Retry composer prompt");
-    expect(screen.getByText(/retry-evidence.csv/)).toBeInTheDocument();
+    expect(screen.getAllByText(/retry-evidence.csv/).length).toBeGreaterThan(0);
   });
 
   it("preserves prompt text and pending files when TopBar Run fails", async () => {
@@ -10469,7 +10460,9 @@ describe("AgentWorkspacePage", () => {
       });
     });
     expect(textarea.value).toBe("Retry topbar prompt");
-    expect(screen.getByText(/topbar-retry-evidence.csv/)).toBeInTheDocument();
+    expect(
+      screen.getAllByText(/topbar-retry-evidence.csv/).length,
+    ).toBeGreaterThan(0);
   });
 
   it("guards rapid composer send and TopBar Run clicks for a local Default Session promotion", async () => {

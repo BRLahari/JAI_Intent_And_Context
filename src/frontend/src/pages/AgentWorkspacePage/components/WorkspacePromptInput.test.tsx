@@ -61,7 +61,7 @@ describe("WorkspacePromptInput", () => {
     });
   });
 
-  it("opens and lists evidence scopes from the workspace endpoint", async () => {
+  it("keeps evidence scope controls hidden while preserving scope discovery", () => {
     mockUseGetWorkspaceEvidenceScopes.mockReturnValue({
       data: {
         items: [
@@ -75,126 +75,27 @@ describe("WorkspacePromptInput", () => {
     });
 
     renderPromptInput({ flowId: "8358e20e-55dc-49f7-bd30-cb69ad601cce" });
-    fireEvent.click(screen.getByRole("button", { name: /⊞/ }));
+    fireEvent.click(screen.getByTestId("workspace-composer-tools-button"));
 
     expect(
-      await screen.findByTestId("workspace-evidence-scope-popover"),
+      screen.getByTestId("workspace-composer-tools-menu"),
     ).toBeInTheDocument();
     expect(
-      screen.getByRole("option", { name: "user 1 runs" }),
-    ).toBeInTheDocument();
+      screen.queryByTestId("workspace-evidence-scope-popover"),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByText(/Select scope/i)).not.toBeInTheDocument();
     expect(mockUseGetWorkspaceEvidenceScopes).toHaveBeenCalledWith({
       flowId: "8358e20e-55dc-49f7-bd30-cb69ad601cce",
       tenantId: undefined,
     });
   });
 
-  it("clicking an evidence scope option updates the visible label and closes the menu", async () => {
-    mockUseGetWorkspaceEvidenceScopes.mockReturnValue({
-      data: {
-        items: [
-          { id: USER_SCOPE_ID, scope: "user", label: "user", runCount: 1 },
-        ],
-      },
-      error: null,
-      isError: false,
-      isLoading: false,
-      refetch: jest.fn(),
-    });
-
-    renderPromptInput();
-    fireEvent.click(screen.getByRole("button", { name: /⊞/ }));
-    fireEvent.click(await screen.findByRole("option", { name: "user 1 runs" }));
-
-    expect(screen.getByRole("button", { name: "⊞ user" })).toBeInTheDocument();
-    expect(
-      screen.queryByTestId("workspace-evidence-scope-popover"),
-    ).not.toBeInTheDocument();
-  });
-
-  it("supports keyboard selection for evidence scope options", async () => {
-    mockUseGetWorkspaceEvidenceScopes.mockReturnValue({
-      data: {
-        items: [
-          { id: USER_SCOPE_ID, scope: "user", label: "user", runCount: 1 },
-        ],
-      },
-      error: null,
-      isError: false,
-      isLoading: false,
-      refetch: jest.fn(),
-    });
-
-    renderPromptInput();
-    fireEvent.click(screen.getByRole("button", { name: /⊞/ }));
-    const option = await screen.findByRole("option", { name: "user 1 runs" });
-    fireEvent.keyDown(option, { key: "Enter" });
-
-    expect(screen.getByRole("button", { name: "⊞ user" })).toBeInTheDocument();
-    expect(
-      screen.queryByTestId("workspace-evidence-scope-popover"),
-    ).not.toBeInTheDocument();
-  });
-
-  it("disables evidence scope options that do not have a backend UUID id", async () => {
+  it("preserves controlled evidenceScopeId payload plumbing without exposing a picker", async () => {
     const onSubmitPrompt = jest.fn().mockResolvedValue(true);
     mockUseGetWorkspaceEvidenceScopes.mockReturnValue({
       data: {
         items: [
-          {
-            scope: "run-only",
-            label: "run-only",
-            tenantId: "tenant-1",
-            runCount: 2,
-          },
-        ],
-      },
-      error: null,
-      isError: false,
-      isLoading: false,
-      refetch: jest.fn(),
-    });
-
-    renderPromptInput({ onSubmitPrompt });
-    fireEvent.click(screen.getByRole("button", { name: /⊞/ }));
-    const option = await screen.findByRole("option", {
-      name: /run-only This evidence scope cannot be selected because the server did not return a UUID id\. 2 runs/,
-    });
-
-    expect(option).toBeDisabled();
-    expect(option).toHaveAttribute("aria-disabled", "true");
-    fireEvent.click(option);
-    expect(
-      screen.getByRole("button", { name: "⊞ Select scope" }),
-    ).toBeInTheDocument();
-
-    fireEvent.change(
-      screen.getByRole("textbox", { name: "Continue run prompt" }),
-      { target: { value: "Do not send run-only scope" } },
-    );
-    fireEvent.click(screen.getByTestId("workspace-prompt-send"));
-
-    await waitFor(() => {
-      expect(onSubmitPrompt).toHaveBeenCalledWith({
-        text: "Do not send run-only scope",
-        files: [],
-        agentName: "api_detail_agent",
-      });
-    });
-  });
-
-  it("clicking a selectable evidence scope updates the controlled selected id", async () => {
-    const setSelectedEvidenceScopeId = jest.fn();
-    const setSelectedEvidenceScopeLabel = jest.fn();
-    mockUseGetWorkspaceEvidenceScopes.mockReturnValue({
-      data: {
-        items: [
-          {
-            id: USER_SCOPE_ID,
-            scope: "user",
-            label: "User scope",
-            runCount: 1,
-          },
+          { id: USER_SCOPE_ID, scope: "user", label: "user", runCount: 1 },
         ],
       },
       error: null,
@@ -204,86 +105,18 @@ describe("WorkspacePromptInput", () => {
     });
 
     renderPromptInput({
-      selectedEvidenceScopeId: "",
-      setSelectedEvidenceScopeId: setSelectedEvidenceScopeId as Dispatch<
+      prompt: "Use user scope",
+      setPrompt: jest.fn() as Dispatch<SetStateAction<string>>,
+      selectedEvidenceScopeId: USER_SCOPE_ID,
+      setSelectedEvidenceScopeId: jest.fn() as Dispatch<SetStateAction<string>>,
+      selectedEvidenceScopeLabel: "user",
+      setSelectedEvidenceScopeLabel: jest.fn() as Dispatch<
         SetStateAction<string>
       >,
-      selectedEvidenceScopeLabel: "Select scope",
-      setSelectedEvidenceScopeLabel: setSelectedEvidenceScopeLabel as Dispatch<
-        SetStateAction<string>
-      >,
-    });
-    fireEvent.click(screen.getByRole("button", { name: /⊞/ }));
-    fireEvent.click(
-      await screen.findByRole("option", { name: "User scope 1 runs" }),
-    );
-
-    expect(setSelectedEvidenceScopeId).toHaveBeenCalledWith(USER_SCOPE_ID);
-    expect(setSelectedEvidenceScopeLabel).toHaveBeenCalledWith("User scope");
-  });
-
-  it("does not select disabled evidence scope options and shows the disabled reason", async () => {
-    mockUseGetWorkspaceEvidenceScopes.mockReturnValue({
-      data: {
-        items: [
-          {
-            id: USER_SCOPE_ID,
-            scope: "user",
-            label: "user",
-            runCount: 1,
-            disabled: true,
-            disabledReason: "No accessible runs for this scope.",
-          },
-        ],
-      },
-      error: null,
-      isError: false,
-      isLoading: false,
-      refetch: jest.fn(),
+      onSubmitPrompt,
     });
 
-    renderPromptInput();
-    fireEvent.click(screen.getByRole("button", { name: /⊞/ }));
-    const option = await screen.findByRole("option", {
-      name: /user No accessible runs for this scope\. 1 runs/,
-    });
-
-    fireEvent.click(option);
-
-    expect(
-      screen.getByText("No accessible runs for this scope."),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByRole("button", { name: "⊞ Select scope" }),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByTestId("workspace-evidence-scope-popover"),
-    ).toBeInTheDocument();
-  });
-
-  it("includes selected evidenceScopeId in the prompt payload only after endpoint validation", async () => {
-    const onSubmitPrompt = jest.fn().mockResolvedValue(true);
-    mockUseGetWorkspaceEvidenceScopes.mockReturnValue({
-      data: {
-        items: [
-          { id: USER_SCOPE_ID, scope: "user", label: "user", runCount: 1 },
-        ],
-      },
-      error: null,
-      isError: false,
-      isLoading: false,
-      refetch: jest.fn(),
-    });
-
-    renderPromptInput({ onSubmitPrompt });
-    fireEvent.click(screen.getByRole("button", { name: /⊞/ }));
-    fireEvent.click(await screen.findByRole("option", { name: "user 1 runs" }));
-    fireEvent.change(
-      screen.getByRole("textbox", { name: "Continue run prompt" }),
-      {
-        target: { value: "Use user scope" },
-      },
-    );
+    expect(screen.queryByText(/Select scope/i)).not.toBeInTheDocument();
     fireEvent.click(screen.getByTestId("workspace-prompt-send"));
 
     await waitFor(() => {
@@ -294,48 +127,6 @@ describe("WorkspacePromptInput", () => {
         agentName: "api_detail_agent",
       });
     });
-  });
-
-  it("shows retryable evidence-scope errors and clears invalid stale selection", async () => {
-    const refetch = jest.fn();
-    mockUseGetWorkspaceEvidenceScopes.mockReturnValue({
-      data: undefined,
-      error: new Error("Scopes unavailable"),
-      isError: true,
-      isLoading: false,
-      refetch,
-    });
-
-    const setSelectedEvidenceScopeId = jest.fn();
-    const setSelectedEvidenceScopeLabel = jest.fn();
-
-    renderPromptInput({
-      selectedEvidenceScopeId: STALE_SCOPE_ID,
-      setSelectedEvidenceScopeId: setSelectedEvidenceScopeId as Dispatch<
-        SetStateAction<string>
-      >,
-      selectedEvidenceScopeLabel: "stale scope",
-      setSelectedEvidenceScopeLabel: setSelectedEvidenceScopeLabel as Dispatch<
-        SetStateAction<string>
-      >,
-    });
-    fireEvent.click(screen.getByRole("button", { name: /⊞/ }));
-
-    expect(screen.getByRole("alert")).toHaveTextContent("Scopes unavailable");
-    expect(setSelectedEvidenceScopeId).toHaveBeenCalledWith("");
-    expect(setSelectedEvidenceScopeLabel).toHaveBeenCalledWith("Select scope");
-    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
-    expect(refetch).toHaveBeenCalledTimes(1);
-  });
-
-  it("shows an empty state when evidence scopes are empty", () => {
-    renderPromptInput();
-
-    fireEvent.click(screen.getByRole("button", { name: /⊞/ }));
-
-    expect(
-      screen.getByText("No evidence scopes available."),
-    ).toBeInTheDocument();
   });
 
   it("does not send an invalid stale evidenceScopeId", async () => {
@@ -514,11 +305,11 @@ describe("WorkspacePromptInput", () => {
       run: undefined,
       allowInitialRunCreation: true,
     });
-    const attachButton = screen.getByRole("button", { name: /attach/i });
-
+    fireEvent.click(screen.getByTestId("workspace-composer-tools-button"));
+    const attachButton = screen.getByTestId("workspace-tools-attach-files");
     const fileInput = screen.getByTestId("workspace-attachment-input");
 
-    expect(attachButton).toHaveAttribute("aria-disabled", "true");
+    expect(attachButton).toBeDisabled();
     expect(fileInput).toBeDisabled();
     expect(attachButton).toHaveAttribute(
       "title",
@@ -533,10 +324,16 @@ describe("WorkspacePromptInput", () => {
       />,
     );
 
-    const enabledAttachButton = screen.getByRole("button", { name: /attach/i });
+    fireEvent.click(screen.getByTestId("workspace-composer-tools-button"));
+    if (!screen.queryByTestId("workspace-tools-attach-files")) {
+      fireEvent.click(screen.getByTestId("workspace-composer-tools-button"));
+    }
+    const enabledAttachButton = screen.getByTestId(
+      "workspace-tools-attach-files",
+    );
     const enabledFileInput = screen.getByTestId("workspace-attachment-input");
 
-    expect(enabledAttachButton).toHaveAttribute("aria-disabled", "false");
+    expect(enabledAttachButton).not.toBeDisabled();
     expect(enabledFileInput).not.toBeDisabled();
     expect(enabledAttachButton).toHaveAttribute(
       "title",
@@ -549,6 +346,7 @@ describe("WorkspacePromptInput", () => {
       {
         id: "uploaded-file-1",
         name: "evidence.csv",
+        sizeBytes: 10,
         status: "uploaded",
       },
     ];
@@ -573,6 +371,7 @@ describe("WorkspacePromptInput", () => {
           {
             filePath: "uploaded-file-1",
             name: "evidence.csv",
+            sizeBytes: 10,
           },
         ],
         agentName: "api_detail_agent",

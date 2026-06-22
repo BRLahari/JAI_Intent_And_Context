@@ -55,16 +55,14 @@ const createMessage = (
   ...overrides,
 });
 
-const getEvidenceScopeTrigger = () => {
-  const trigger = screen
-    .getAllByRole("button")
-    .find((button) => button.textContent?.includes("⊞"));
+const openComposerToolsMenu = () => {
+  fireEvent.click(screen.getByTestId("workspace-composer-tools-button"));
+  return screen.getByTestId("workspace-composer-tools-menu");
+};
 
-  if (!trigger) {
-    throw new Error("Evidence scope trigger not found");
-  }
-
-  return trigger;
+const getComposerToolsAttachButton = () => {
+  openComposerToolsMenu();
+  return screen.getByTestId("workspace-tools-attach-files");
 };
 
 const getExpectedLocalTimestamp = (timestamp: string) => {
@@ -1080,14 +1078,15 @@ describe("WorkspacePromptInput", () => {
     fireEvent.keyDown(textarea, { key: "Enter", metaKey: true });
     expect(onSubmitPrompt).toHaveBeenCalledTimes(2);
 
-    fireEvent.click(screen.getByRole("button", { name: /attach/i }));
-    fireEvent.click(getEvidenceScopeTrigger());
-    fireEvent.click(screen.getByRole("button", { name: /finance_sql_agent/i }));
+    openComposerToolsMenu();
+    fireEvent.click(screen.getByTestId("workspace-tools-attach-files"));
     fireEvent.click(screen.getByRole("button", { name: /send/i }));
 
     expect(onAttach).toHaveBeenCalled();
-    expect(onSelectEvidenceScope).toHaveBeenCalled();
-    expect(onSelectAgent).toHaveBeenCalled();
+    expect(onSelectEvidenceScope).not.toHaveBeenCalled();
+    expect(onSelectAgent).not.toHaveBeenCalled();
+    expect(screen.queryByText(/Select scope/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/finance_sql_agent/i)).not.toBeInTheDocument();
     expect(
       screen.getByTestId("workspace-composer-centered-wrapper"),
     ).toBeInTheDocument();
@@ -1111,16 +1110,15 @@ describe("WorkspacePromptInput", () => {
     const fileInputClick = jest.spyOn(fileInput, "click");
     const attachedFile = new File(["q3"], "q3.csv", { type: "text/csv" });
 
-    fireEvent.click(screen.getByRole("button", { name: /attach/i }));
+    fireEvent.click(getComposerToolsAttachButton());
     fireEvent.change(fileInput, { target: { files: [attachedFile] } });
 
     expect(onAttach).toHaveBeenCalledTimes(1);
     expect(fileInputClick).toHaveBeenCalledTimes(1);
     expect(fileInput).toHaveAttribute("type", "file");
-    expect(screen.getByTestId("workspace-attachment-label")).toHaveAttribute(
-      "for",
-      fileInput.id,
-    );
+    expect(
+      screen.queryByTestId("workspace-attachment-label"),
+    ).not.toBeInTheDocument();
     expect(mockUploadWorkspaceRunAttachment).toHaveBeenCalledWith(
       {
         runId: TEST_AGENT_WORKSPACE_RUN.id,
@@ -1131,8 +1129,7 @@ describe("WorkspacePromptInput", () => {
     );
   });
 
-  it("opens evidence scope choices and submits the selected scope", () => {
-    const onSubmitPrompt = jest.fn();
+  it("hides evidence scope choices while preserving scope discovery", () => {
     mockUseGetWorkspaceEvidenceScopes.mockReturnValue({
       data: {
         items: [
@@ -1154,7 +1151,6 @@ describe("WorkspacePromptInput", () => {
         tenantId="tenant-1"
         run={TEST_AGENT_WORKSPACE_RUN}
         theme={workspaceDarkTheme}
-        onSubmitPrompt={onSubmitPrompt}
       />,
     );
 
@@ -1162,37 +1158,18 @@ describe("WorkspacePromptInput", () => {
       flowId: "flow-1",
       tenantId: "tenant-1",
     });
-
-    fireEvent.click(getEvidenceScopeTrigger());
-    expect(
-      screen.getByTestId("workspace-evidence-scope-popover"),
-    ).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole("option", { name: /legal_review/i }));
+    openComposerToolsMenu();
     expect(
       screen.queryByTestId("workspace-evidence-scope-popover"),
     ).not.toBeInTheDocument();
-
-    const textarea = screen.getByLabelText(
-      "Continue run prompt",
-    ) as HTMLTextAreaElement;
-    fireEvent.change(textarea, { target: { value: "Use legal docs" } });
-    fireEvent.click(screen.getByRole("button", { name: /send/i }));
-
-    expect(onSubmitPrompt).toHaveBeenCalledWith(
-      expect.objectContaining({
-        text: "Use legal docs",
-        evidenceScopeId: WORKSPACE_UUID_SCOPE_ID,
-      }),
-    );
+    expect(screen.queryByText(/legal_review/i)).not.toBeInTheDocument();
   });
 
-  it("includes evidenceScopeId only when the selected evidence scope is a UUID", () => {
+  it("includes evidenceScopeId when a UUID scope is already selected by composer state", () => {
     const onSubmitPrompt = jest.fn();
     mockUseGetWorkspaceEvidenceScopes.mockReturnValue({
       data: {
         items: [
-          { scope: "finance_curated", tenantId: "tenant-1", runCount: 2 },
           {
             id: WORKSPACE_UUID_SCOPE_ID,
             scope: WORKSPACE_UUID_SCOPE_ID,
@@ -1210,13 +1187,12 @@ describe("WorkspacePromptInput", () => {
         tenantId="tenant-1"
         run={TEST_AGENT_WORKSPACE_RUN}
         theme={workspaceDarkTheme}
+        selectedEvidenceScopeId={WORKSPACE_UUID_SCOPE_ID}
+        setSelectedEvidenceScopeId={jest.fn()}
+        selectedEvidenceScopeLabel="UUID scope"
+        setSelectedEvidenceScopeLabel={jest.fn()}
         onSubmitPrompt={onSubmitPrompt}
       />,
-    );
-
-    fireEvent.click(getEvidenceScopeTrigger());
-    fireEvent.click(
-      screen.getByRole("option", { name: new RegExp(WORKSPACE_UUID_SCOPE_ID) }),
     );
 
     fireEvent.change(screen.getByLabelText("Continue run prompt"), {
@@ -1232,11 +1208,10 @@ describe("WorkspacePromptInput", () => {
     );
   });
 
-  it("passes evidenceScopeId for attachment uploads only when the selected scope is a UUID", () => {
+  it("passes evidenceScopeId for attachment uploads when a UUID scope is already selected", () => {
     mockUseGetWorkspaceEvidenceScopes.mockReturnValue({
       data: {
         items: [
-          { scope: "finance_curated", tenantId: "tenant-1", runCount: 2 },
           {
             id: WORKSPACE_UUID_SCOPE_ID,
             scope: WORKSPACE_UUID_SCOPE_ID,
@@ -1253,12 +1228,11 @@ describe("WorkspacePromptInput", () => {
         purpose="evidence"
         run={TEST_AGENT_WORKSPACE_RUN}
         theme={workspaceDarkTheme}
+        selectedEvidenceScopeId={WORKSPACE_UUID_SCOPE_ID}
+        setSelectedEvidenceScopeId={jest.fn()}
+        selectedEvidenceScopeLabel="UUID scope"
+        setSelectedEvidenceScopeLabel={jest.fn()}
       />,
-    );
-
-    fireEvent.click(getEvidenceScopeTrigger());
-    fireEvent.click(
-      screen.getByRole("option", { name: new RegExp(WORKSPACE_UUID_SCOPE_ID) }),
     );
 
     const attachedFile = new File(["uuid"], "uuid-scope.csv", {
@@ -1279,7 +1253,7 @@ describe("WorkspacePromptInput", () => {
     );
   });
 
-  it("opens agent choices only when available agents are provided and submits the selected agent", () => {
+  it("keeps agent choices hidden while preserving the default agent payload", () => {
     const onSubmitPrompt = jest.fn();
 
     render(
@@ -1297,39 +1271,29 @@ describe("WorkspacePromptInput", () => {
       />,
     );
 
-    fireEvent.click(screen.getByRole("button", { name: /finance_sql_agent/i }));
-
-    expect(screen.getByTestId("workspace-agent-popover")).toBeInTheDocument();
-    expect(
-      screen.getAllByRole("option", { name: "finance_sql_agent" }),
-    ).toHaveLength(1);
-    expect(
-      screen.getByRole("option", { name: "ops_agent" }),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByRole("option", { name: "legal_agent" }),
-    ).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole("option", { name: "ops_agent" }));
+    openComposerToolsMenu();
     expect(
       screen.queryByTestId("workspace-agent-popover"),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("option", { name: "ops_agent" }),
     ).not.toBeInTheDocument();
 
     const textarea = screen.getByLabelText(
       "Continue run prompt",
     ) as HTMLTextAreaElement;
-    fireEvent.change(textarea, { target: { value: "Route to ops" } });
+    fireEvent.change(textarea, { target: { value: "Route to default" } });
     fireEvent.click(screen.getByRole("button", { name: /send/i }));
 
     expect(onSubmitPrompt).toHaveBeenCalledWith(
       expect.objectContaining({
-        text: "Route to ops",
-        agentName: "ops_agent",
+        text: "Route to default",
+        agentName: "finance_sql_agent",
       }),
     );
   });
 
-  it("shows the current agent without opening a menu when available agents are not provided", () => {
+  it("does not expose the current agent as a composer control", () => {
     const onSelectAgent = jest.fn();
 
     render(
@@ -1340,9 +1304,10 @@ describe("WorkspacePromptInput", () => {
       />,
     );
 
-    fireEvent.click(screen.getByRole("button", { name: /finance_sql_agent/i }));
+    openComposerToolsMenu();
 
-    expect(onSelectAgent).toHaveBeenCalled();
+    expect(onSelectAgent).not.toHaveBeenCalled();
+    expect(screen.queryByText(/finance_sql_agent/i)).not.toBeInTheDocument();
     expect(
       screen.queryByTestId("workspace-agent-popover"),
     ).not.toBeInTheDocument();
@@ -1386,11 +1351,6 @@ describe("WorkspacePromptInput", () => {
     fireEvent.change(fileInput, { target: { files: [attachedFile] } });
     expect(await screen.findByText(/q3.csv/)).toBeInTheDocument();
 
-    fireEvent.click(getEvidenceScopeTrigger());
-    fireEvent.click(screen.getByRole("option", { name: /legal_review/i }));
-    fireEvent.click(screen.getByRole("button", { name: /finance_sql_agent/i }));
-    fireEvent.click(screen.getByRole("option", { name: "ops_agent" }));
-
     fireEvent.keyDown(textarea, { key: "Enter", ctrlKey: true });
 
     await waitFor(() => {
@@ -1398,8 +1358,7 @@ describe("WorkspacePromptInput", () => {
         expect.objectContaining({
           text: "Check Q3 deltas",
           files: ["flow/q3.csv"],
-          evidenceScopeId: WORKSPACE_UUID_SCOPE_ID,
-          agentName: "ops_agent",
+          agentName: "finance_sql_agent",
         }),
       );
     });
@@ -1497,7 +1456,7 @@ describe("WorkspacePromptInput", () => {
       <WorkspacePromptInput theme={workspaceDarkTheme} onAttach={onAttach} />,
     );
 
-    const attachButton = screen.getByRole("button", { name: /attach/i });
+    const attachButton = getComposerToolsAttachButton();
     const fileInput = screen.getByTestId(
       "workspace-attachment-input",
     ) as HTMLInputElement;
@@ -1505,7 +1464,7 @@ describe("WorkspacePromptInput", () => {
       type: "text/csv",
     });
 
-    expect(attachButton).toHaveAttribute("aria-disabled", "true");
+    expect(attachButton).toBeDisabled();
     expect(fileInput).toBeDisabled();
     expect(attachButton).toHaveAttribute(
       "title",
@@ -1533,7 +1492,7 @@ describe("WorkspacePromptInput", () => {
       />,
     );
 
-    const attachButton = screen.getByRole("button", { name: /attach/i });
+    const attachButton = getComposerToolsAttachButton();
     const fileInput = screen.getByTestId(
       "workspace-attachment-input",
     ) as HTMLInputElement;
@@ -1541,7 +1500,7 @@ describe("WorkspacePromptInput", () => {
       type: "text/csv",
     });
 
-    expect(attachButton).toHaveAttribute("aria-disabled", "false");
+    expect(attachButton).not.toBeDisabled();
     expect(fileInput).not.toBeDisabled();
 
     fireEvent.change(fileInput, { target: { files: [attachedFile] } });
