@@ -7,10 +7,13 @@ from typing import TYPE_CHECKING
 from lfx.observability.workspace import (
     EvidenceSourceObservation,
     GuardrailDecisionObservation,
+    MemoryEntryObservation,
     WorkspaceObservationContext,
     emit_evidence_source,
     emit_evidence_source_nowait,
     emit_guardrail_decision,
+    emit_memory_entry,
+    emit_memory_entry_nowait,
     get_workspace_observation_context,
     set_workspace_observation_recorder,
     workspace_observation_context,
@@ -24,6 +27,7 @@ class FakeRecorder:
     def __init__(self) -> None:
         self.guardrails: list[tuple[WorkspaceObservationContext, GuardrailDecisionObservation]] = []
         self.evidence: list[tuple[WorkspaceObservationContext, EvidenceSourceObservation]] = []
+        self.memory: list[tuple[WorkspaceObservationContext, MemoryEntryObservation]] = []
 
     async def record_guardrail_decision(
         self,
@@ -38,6 +42,13 @@ class FakeRecorder:
         observation: EvidenceSourceObservation,
     ) -> None:
         self.evidence.append((context, observation))
+
+    async def record_memory_entry(
+        self,
+        context: WorkspaceObservationContext,
+        observation: MemoryEntryObservation,
+    ) -> None:
+        self.memory.append((context, observation))
 
 
 class FailingRecorder:
@@ -57,6 +68,14 @@ class FailingRecorder:
         msg = "evidence recorder failed"
         raise RuntimeError(msg)
 
+    async def record_memory_entry(
+        self,
+        _context: WorkspaceObservationContext,
+        _observation: MemoryEntryObservation,
+    ) -> None:
+        msg = "memory recorder failed"
+        raise RuntimeError(msg)
+
 
 def test_emit_without_context_is_noop() -> None:
     async def run() -> None:
@@ -67,9 +86,11 @@ def test_emit_without_context_is_noop() -> None:
                 GuardrailDecisionObservation(tool_name="search", status="pass", message="Allowed")
             )
             await emit_evidence_source(EvidenceSourceObservation(source_type="company_data", name="Handbook"))
+            await emit_memory_entry(MemoryEntryObservation(scope="run", key="preference", value="dark"))
 
         assert recorder.guardrails == []
         assert recorder.evidence == []
+        assert recorder.memory == []
 
     asyncio.run(run())
 
@@ -82,6 +103,7 @@ def test_emit_without_recorder_is_noop() -> None:
                 GuardrailDecisionObservation(tool_name="search", status="warning", message="Review suggested")
             )
             await emit_evidence_source(EvidenceSourceObservation(source_type="company_data", name="Handbook"))
+            await emit_memory_entry(MemoryEntryObservation(scope="run", key="preference", value="dark"))
 
         assert get_workspace_observation_context() is None
 
@@ -111,9 +133,12 @@ def test_emit_with_context_and_recorder_records_exactly_one_event() -> None:
 
                 await emit_guardrail_decision(guardrail)
                 await emit_evidence_source(evidence)
+                memory = MemoryEntryObservation(scope="run", key="customer", value="acme", metadata={"sequence": 1})
+                await emit_memory_entry(memory)
 
         assert recorder.guardrails == [(context, guardrail)]
         assert recorder.evidence == [(context, evidence)]
+        assert recorder.memory == [(context, memory)]
 
     asyncio.run(run())
 
@@ -128,9 +153,11 @@ def test_recorder_exception_is_swallowed_and_logged(caplog: pytest.LogCaptureFix
                     GuardrailDecisionObservation(tool_name="search", status="pass", message="Allowed")
                 )
                 await emit_evidence_source(EvidenceSourceObservation(source_type="company_data", name="Handbook"))
+                await emit_memory_entry(MemoryEntryObservation(scope="run", key="preference", value="dark"))
 
         assert "Failed to record workspace guardrail decision observation" in caplog.text
         assert "Failed to record workspace evidence source observation" in caplog.text
+        assert "Failed to record workspace memory entry observation" in caplog.text
 
     asyncio.run(run())
 
@@ -186,5 +213,21 @@ def test_emit_evidence_source_nowait_records_from_worker_thread() -> None:
         observation = recorder.evidence[0][1]
         assert observation.source_type == "table"
         assert observation.metadata == {"queryHash": "abc123"}
+
+    asyncio.run(run())
+
+
+def test_emit_memory_entry_nowait_records_from_worker_thread() -> None:
+    async def run() -> None:
+        recorder = FakeRecorder()
+
+        with workspace_observation_context(run_id="run-1") as context:
+            async with set_workspace_observation_recorder(recorder):
+                observation = MemoryEntryObservation(scope="run", key="customer", value="acme")
+                scheduled = await asyncio.to_thread(emit_memory_entry_nowait, observation)
+                await asyncio.sleep(0.01)
+
+        assert scheduled is True
+        assert recorder.memory == [(context, observation)]
 
     asyncio.run(run())
