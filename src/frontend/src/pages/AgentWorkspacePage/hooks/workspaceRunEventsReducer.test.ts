@@ -187,10 +187,7 @@ describe("workspaceRunEventsReducer", () => {
     },
     {
       eventType: "evidence.source.created",
-      expectedTruthyFlags: [
-        "shouldRefetchEvidence",
-        "shouldRefetchRunDetail",
-      ],
+      expectedTruthyFlags: ["shouldRefetchEvidence", "shouldRefetchRunDetail"],
     },
     {
       eventType: "approval.created",
@@ -210,7 +207,11 @@ describe("workspaceRunEventsReducer", () => {
     },
     {
       eventType: "memory.entry.created",
-      expectedTruthyFlags: ["shouldRefetchMemory", "shouldRefetchEvents"],
+      expectedTruthyFlags: [
+        "shouldRefetchMemory",
+        "shouldRefetchRunDetail",
+        "shouldRefetchEvents",
+      ],
     },
     {
       eventType: "ops.metric.updated",

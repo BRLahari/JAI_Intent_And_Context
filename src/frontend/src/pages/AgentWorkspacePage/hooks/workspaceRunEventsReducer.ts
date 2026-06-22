@@ -465,8 +465,11 @@ export const reduceWorkspaceRunEvent = (
       return {
         ...base,
         shouldRefetchMemory: !!runId,
+        shouldRefetchRunDetail: !!runId,
         shouldRefetchEvents: !!runId,
-        // Memory entries update the memory ledger and raw event feed, not summary/attention state.
+        shouldRefetchTopBar: false,
+        // Memory entries update the memory ledger, run detail snapshot, and raw event feed;
+        // they do not affect summary/attention state.
       };
     case "ops.metric.updated":
       return {
