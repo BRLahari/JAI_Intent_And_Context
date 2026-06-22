@@ -1551,6 +1551,49 @@ async def test_record_memory_entry_writes_entry_event_and_memory_api(
     assert memory.items[0].value == "ORCHID-731"
 
 
+async def test_record_memory_entry_preserves_runtime_restriction_flags(
+    async_session: AsyncSession,
+    current_user: User,
+    workspace_run: WorkspaceRun,
+) -> None:
+    await WorkspaceRunService.record_memory_entry(
+        async_session,
+        current_user,
+        workspace_run.id,
+        scope="run",
+        key="customer",
+        value="sensitive customer",
+        metadata={"sensitive": True},
+    )
+
+    entry = (await async_session.exec(select(WorkspaceMemoryEntry))).one()
+    memory = await WorkspaceRunService.get_run_memory(async_session, current_user, workspace_run.id)
+
+    assert entry.metadata_json == {"restricted": True}
+    assert memory.items[0].value is None
+    assert memory.items[0].redacted_value == "[REDACTED]"
+
+
+async def test_record_memory_entry_rejects_tenant_scope_without_permission(
+    async_session: AsyncSession,
+    current_user: User,
+    workspace_run: WorkspaceRun,
+) -> None:
+    with pytest.raises(HTTPException) as exc_info:
+        await WorkspaceRunService.record_memory_entry(
+            async_session,
+            current_user,
+            workspace_run.id,
+            scope="tenant",
+            key="customer",
+            value="acme",
+        )
+
+    entries = (await async_session.exec(select(WorkspaceMemoryEntry))).all()
+    assert exc_info.value.status_code == 403
+    assert entries == []
+
+
 async def test_workspace_evidence_api_returns_explicit_empty_sources(
     async_session: AsyncSession,
     current_user: User,
@@ -4449,13 +4492,16 @@ async def _collect_add_message_envelopes(
     run: WorkspaceRun,
     message: MessageTable,
     emitted_message_ids: set[UUID],
+    *,
+    build_properties: dict[str, object] | None = None,
 ) -> list[dict[str, object]]:
+    properties = build_properties if build_properties is not None else message.properties
     return [
         envelope
         async for envelope in WorkspaceRunService._build_message_envelopes_from_add_message(
             session,
             run,
-            {"id": str(message.id), "properties": message.properties},
+            {"id": str(message.id), "properties": properties},
             emitted_message_ids=emitted_message_ids,
         )
     ]
@@ -4497,6 +4543,28 @@ async def test_workspace_add_message_final_assistant_update_after_partial_render
     assert await async_session.get(MessageTable, message.id) is not None
 
 
+async def test_workspace_add_message_final_build_state_overrides_cached_partial_state(
+    async_session: AsyncSession,
+    workspace_run: WorkspaceRun,
+) -> None:
+    message = _agent_steps_assistant_message(
+        workspace_run,
+        text="Final answer from build event",
+        state="partial",
+    )
+    await _persist(async_session, message)
+
+    envelopes = await _collect_add_message_envelopes(
+        async_session,
+        workspace_run,
+        message,
+        set(),
+        build_properties={"state": "complete"},
+    )
+
+    assert [envelope["event"] for envelope in envelopes] == ["message.created", "message.completed"]
+
+
 async def test_workspace_add_message_terminal_empty_agent_steps_assistant_message_converts_to_trace(
     async_session: AsyncSession,
     workspace_run: WorkspaceRun,
@@ -4508,6 +4576,22 @@ async def test_workspace_add_message_terminal_empty_agent_steps_assistant_messag
     envelopes = await _collect_add_message_envelopes(async_session, workspace_run, message, emitted_message_ids)
 
     assert await async_session.get(MessageTable, message.id) is None
+    assert any(envelope["event"] == "trace.event.created" for envelope in envelopes)
+    assert all(envelope["event"] != "message.created" for envelope in envelopes)
+
+
+async def test_workspace_add_message_unstated_empty_agent_steps_assistant_message_converts_to_trace(
+    async_session: AsyncSession,
+    workspace_run: WorkspaceRun,
+) -> None:
+    message = _agent_steps_assistant_message(workspace_run)
+    await _persist(async_session, message)
+    emitted_message_ids: set[UUID] = set()
+
+    envelopes = await _collect_add_message_envelopes(async_session, workspace_run, message, emitted_message_ids)
+
+    assert await async_session.get(MessageTable, message.id) is None
+    assert message.id in emitted_message_ids
     assert any(envelope["event"] == "trace.event.created" for envelope in envelopes)
     assert all(envelope["event"] != "message.created" for envelope in envelopes)
 

@@ -3352,9 +3352,23 @@ class WorkspaceRunService:
         run = await WorkspaceRunService.verify_accessible_run_access(
             session, current_user, run_id, require_run_ownership=True
         )
+        safe_scope = (scope or "run").strip()[:128] or "run"
+        if not WorkspaceRunService._can_read_memory_scope(current_user, run, safe_scope):
+            raise HTTPException(status_code=403, detail="Memory writes are not permitted for this scope")
         runtime_metadata = dict(metadata or {})
         safe_metadata = WorkspaceRunService._safe_runtime_metadata(runtime_metadata)
-        safe_scope = (scope or "run").strip()[:128] or "run"
+        if any(
+            bool(runtime_metadata.get(key))
+            for key in (
+                "sensitive",
+                "restricted",
+                "restricted_value",
+                "restrictedValue",
+                "value_restricted",
+                "valueRestricted",
+            )
+        ):
+            safe_metadata["restricted"] = True
         safe_key = (key or "memory").strip()[:512] or "memory"
         safe_operation = (operation or "write").strip().lower()[:64] or "write"
         entry = WorkspaceMemoryEntry(
@@ -5366,16 +5380,16 @@ class WorkspaceRunService:
     def _message_state(message: MessageTable, build_data: dict[str, Any] | None = None) -> str | None:
         """Return the normalized runtime state carried by a message or build event."""
         candidates: list[Any] = []
-        properties = getattr(message, "properties", None)
-        if isinstance(properties, dict):
-            candidates.append(properties.get("state"))
-        elif properties is not None:
-            candidates.append(getattr(properties, "state", None))
         if isinstance(build_data, dict):
             build_properties = build_data.get("properties")
             if isinstance(build_properties, dict):
                 candidates.append(build_properties.get("state"))
             candidates.append(build_data.get("state"))
+        properties = getattr(message, "properties", None)
+        if isinstance(properties, dict):
+            candidates.append(properties.get("state"))
+        elif properties is not None:
+            candidates.append(getattr(properties, "state", None))
         for candidate in candidates:
             if isinstance(candidate, str):
                 normalized = candidate.strip().lower()
@@ -5389,11 +5403,7 @@ class WorkspaceRunService:
         if not WorkspaceRunService._is_non_conversation_assistant_message(message):
             return False
         state = WorkspaceRunService._message_state(message, build_data)
-        if state in {"partial", "streaming", "in_progress", "pending"}:
-            return True
-        return state is None and WorkspaceRunService._has_non_conversation_marker(
-            message.category, message.content_blocks
-        )
+        return state in {"partial", "streaming", "in_progress", "pending"}
 
     @staticmethod
     def _is_terminal_empty_non_conversation_assistant_message(
@@ -5403,7 +5413,7 @@ class WorkspaceRunService:
         if not WorkspaceRunService._is_non_conversation_assistant_message(message):
             return False
         state = WorkspaceRunService._message_state(message, build_data)
-        if state in {"complete", "completed", "done", "final"}:
+        if state in {None, "complete", "completed", "done", "final"}:
             return True
         if not isinstance(build_data, dict):
             return False
