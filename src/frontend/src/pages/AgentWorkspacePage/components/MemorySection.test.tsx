@@ -86,6 +86,8 @@ describe("MemorySection", () => {
       screen.getByText("tenant_preference = tenant-visible-value"),
     ).toBeInTheDocument();
     expect(screen.getByText("timezone = UTC")).toBeInTheDocument();
+    expect(screen.getAllByText("write")).toHaveLength(2);
+    expect(screen.getByText("read")).toBeInTheDocument();
     expect(screen.queryByText("raw-secret-token")).not.toBeInTheDocument();
   });
 

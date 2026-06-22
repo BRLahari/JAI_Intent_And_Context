@@ -2904,8 +2904,16 @@ describe("AgentWorkspacePage", () => {
     ],
     [
       "memory.entry.created",
-      ["useGetWorkspaceRunMemory", "useGetWorkspaceRunEvents"],
-      [mockRefetchWorkspaceRunMemory, mockRefetchWorkspaceRunEvents],
+      [
+        "useGetWorkspaceRunMemory",
+        "useGetWorkspaceRunDetail",
+        "useGetWorkspaceRunEvents",
+      ],
+      [
+        mockRefetchWorkspaceRunMemory,
+        mockRefetchWorkspaceRunDetail,
+        mockRefetchWorkspaceRunEvents,
+      ],
     ],
     [
       "ops.metric.updated",
@@ -2965,10 +2973,12 @@ describe("AgentWorkspacePage", () => {
 
       expectWorkspaceStreamInvalidations([
         "useGetWorkspaceRunMemory",
+        "useGetWorkspaceRunDetail",
         "useGetWorkspaceRunEvents",
       ]);
       expectOnlyWorkspaceStreamRefetches([
         mockRefetchWorkspaceRunMemory,
+        mockRefetchWorkspaceRunDetail,
         mockRefetchWorkspaceRunEvents,
       ]);
       expectMainConversationPrimary(mainPanel);
