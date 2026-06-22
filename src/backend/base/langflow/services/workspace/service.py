@@ -2777,7 +2777,9 @@ class WorkspaceRunService:
             actor=event.actor,
             summary=event.summary,
             level=WorkspaceRunService._event_payload_level(event),
-            payload=redact_workspace_event_payload(event.payload_json or {}),
+            payload=WorkspaceRunService._canonical_runtime_event_payload(
+                redact_workspace_event_payload(event.payload_json or {})
+            ),
             created_at=event.created_at,
         )
 
@@ -3018,6 +3020,21 @@ class WorkspaceRunService:
         for key, value in metadata.items():
             canonical[_CANONICAL_RUNTIME_METADATA_KEYS.get(_normalize_sensitive_key(str(key)), str(key))] = value
         return canonical
+
+    @staticmethod
+    def _canonical_runtime_event_payload(payload: Any) -> Any:
+        """Canonicalize safe runtime metadata inside event payloads without mutating stored rows."""
+        if isinstance(payload, dict):
+            canonical_payload: dict[str, Any] = {}
+            for key, value in payload.items():
+                if key == "metadata" and isinstance(value, dict):
+                    canonical_payload[key] = WorkspaceRunService._canonical_runtime_metadata(value)
+                else:
+                    canonical_payload[key] = WorkspaceRunService._canonical_runtime_event_payload(value)
+            return canonical_payload
+        if isinstance(payload, list):
+            return [WorkspaceRunService._canonical_runtime_event_payload(item) for item in payload]
+        return payload
 
     @staticmethod
     def _build_guardrail_check_read(check: WorkspaceGuardrailCheck) -> WorkspaceGuardrailCheckRead:
@@ -5312,7 +5329,7 @@ class WorkspaceRunService:
                 )
         text = data.get("text")
         if not isinstance(text, str):
-            text = WorkspaceRunService._extract_text_delta(data)
+            text = WorkspaceRunService._extract_text_delta(data, include_nested=False)
         if not isinstance(text, str):
             return None
         sender = data.get("sender")
@@ -5458,7 +5475,7 @@ class WorkspaceRunService:
     def _build_message_created_envelope_from_build_data(
         run: WorkspaceRun, data: dict[str, Any]
     ) -> dict[str, Any] | None:
-        text = WorkspaceRunService._extract_text_delta(data)
+        text = WorkspaceRunService._extract_text_delta(data, include_nested=False)
         if text is None:
             return None
         payload = WorkspaceRunService._sanitize_public_metadata(redact_workspace_event_payload(data))
@@ -5474,7 +5491,7 @@ class WorkspaceRunService:
         }
 
     @staticmethod
-    def _extract_text_delta(value: Any) -> str | None:
+    def _extract_text_delta(value: Any, *, include_nested: bool = True) -> str | None:
         if isinstance(value, str):
             return value or None
         if not isinstance(value, dict):
@@ -5483,8 +5500,8 @@ class WorkspaceRunService:
             field_value = value.get(key)
             if isinstance(field_value, str) and field_value:
                 return field_value
-            if isinstance(field_value, dict):
-                nested_text = WorkspaceRunService._extract_text_delta(field_value)
+            if include_nested and isinstance(field_value, dict):
+                nested_text = WorkspaceRunService._extract_text_delta(field_value, include_nested=True)
                 if nested_text:
                     return nested_text
         return None
@@ -5731,7 +5748,7 @@ class WorkspaceRunService:
             "event_type": event.event_type,
             "actor": event.actor,
             "summary": event.summary,
-            "payload": event.payload_json or {},
+            "payload": WorkspaceRunService._canonical_runtime_event_payload(event.payload_json or {}),
         }
         if normalized_event == "trace.event.created" and event.event_type not in _SUPPORTED_WORKSPACE_STREAM_EVENTS:
             payload["original_event"] = event.event_type
