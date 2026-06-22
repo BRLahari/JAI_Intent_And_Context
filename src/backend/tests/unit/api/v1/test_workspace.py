@@ -1530,7 +1530,7 @@ async def test_record_memory_entry_writes_entry_event_and_memory_api(
         scope="run",
         key="memory_smoke_code",
         value="ORCHID-731",
-        operation="write",
+        operation="store",
         reason="Remember smoke code",
         metadata={"sequence": 1, "source": "memory-tool", "rawToolOutput": "hidden"},
     )
@@ -1545,10 +1545,10 @@ async def test_record_memory_entry_writes_entry_event_and_memory_api(
 
     assert len(entries) == 1
     assert entries[0].trace_event_id == run_events[0].id
-    assert entries[0].operation == "write"
+    assert entries[0].operation == "store"
     assert run_events[0].payload_json["memory_entry_id"] == str(entries[0].id)
     assert run_events[0].payload_json["key"] == "memory_smoke_code"
-    assert run_events[0].payload_json["operation"] == "write"
+    assert run_events[0].payload_json["operation"] == "store"
     assert run_events[0].payload_json["source"] == "memory-tool"
     assert run_events[0].payload_json["value_length"] == len("ORCHID-731")
     assert "ORCHID-731" not in str(run_events[0].payload_json)
