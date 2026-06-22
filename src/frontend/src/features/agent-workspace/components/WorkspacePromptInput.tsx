@@ -268,7 +268,7 @@ function WorkspaceAttachmentTray({
 
   return (
     <div
-      className="mt-1.5 flex max-h-[44px] min-w-0 shrink-0 flex-wrap gap-2 overflow-y-auto rounded-[8px] border px-2 py-1.5 text-xs"
+      className="mt-1.5 flex max-h-[88px] min-w-0 shrink-0 flex-wrap gap-2 overflow-y-auto rounded-[8px] border px-2 py-1.5 text-xs"
       data-testid="workspace-attachment-tray"
       style={{
         borderColor: theme.panelBorder,
@@ -341,6 +341,7 @@ function WorkspaceComposerToolsMenu({
 }: WorkspaceComposerToolsMenuProps) {
   const [isOpen, setIsOpen] = useState(false);
   const [menuPosition, setMenuPosition] = useState({ left: 0, top: 0 });
+  const toolsDialogId = useId();
   const buttonRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
 
@@ -351,9 +352,26 @@ function WorkspaceComposerToolsMenu({
       const buttonRect = buttonRef.current?.getBoundingClientRect();
       if (!buttonRect) return;
 
+      const menuWidth = Math.min(340, window.innerWidth - 32);
+      const estimatedMenuHeight = aiRenameSessionEnabled ? 256 : 164;
+      const gap = 8;
+      const left = Math.max(
+        16,
+        Math.min(buttonRect.left, window.innerWidth - menuWidth - 16),
+      );
+      const preferredTop = buttonRect.top - estimatedMenuHeight - gap;
+      const fallbackTop = buttonRect.bottom + gap;
+      const top =
+        preferredTop >= 16
+          ? preferredTop
+          : Math.min(
+              fallbackTop,
+              window.innerHeight - estimatedMenuHeight - 16,
+            );
+
       setMenuPosition({
-        left: Math.max(16, Math.min(buttonRect.left, window.innerWidth - 356)),
-        top: Math.max(16, buttonRect.top - 8),
+        left,
+        top: Math.max(16, top),
       });
     };
 
@@ -365,7 +383,7 @@ function WorkspaceComposerToolsMenu({
       window.removeEventListener("resize", updateMenuPosition);
       window.removeEventListener("scroll", updateMenuPosition, true);
     };
-  }, [isOpen]);
+  }, [aiRenameSessionEnabled, isOpen]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -395,7 +413,8 @@ function WorkspaceComposerToolsMenu({
       <button
         ref={buttonRef}
         aria-expanded={isOpen}
-        aria-haspopup="menu"
+        aria-haspopup="dialog"
+        aria-controls={isOpen ? toolsDialogId : undefined}
         aria-label="Open composer tools"
         className="flex h-8 w-8 items-center justify-center rounded-full border text-lg leading-none"
         data-testid="workspace-composer-tools-button"
@@ -413,9 +432,11 @@ function WorkspaceComposerToolsMenu({
         ? createPortal(
             <div
               ref={menuRef}
-              className="fixed z-50 max-h-[min(420px,70vh)] w-[min(340px,calc(100vw-2rem))] -translate-y-full overflow-y-auto rounded-[12px] border p-3 shadow-xl"
+              className="fixed z-50 max-h-[min(420px,calc(100vh-2rem))] w-[min(340px,calc(100vw-2rem))] overflow-y-auto rounded-[12px] border p-3 shadow-xl"
+              aria-label="Composer tools"
               data-testid="workspace-composer-tools-menu"
-              role="menu"
+              id={toolsDialogId}
+              role="dialog"
               style={{
                 left: menuPosition.left,
                 top: menuPosition.top,
@@ -429,7 +450,6 @@ function WorkspaceComposerToolsMenu({
                   className="flex w-full items-center justify-between rounded-[8px] border px-3 py-2 text-left text-[12px] disabled:cursor-not-allowed disabled:opacity-60"
                   data-testid="workspace-tools-attach-files"
                   disabled={isAttachDisabled}
-                  role="menuitem"
                   style={{
                     borderColor: theme.panelBorder,
                     backgroundColor: theme.surfaceMuted,

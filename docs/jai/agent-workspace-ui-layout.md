@@ -2057,15 +2057,17 @@ The AgentWorkspacePage integration suite now passes locally (221 tests) after al
 
 ## Composer tools menu
 
-The Agent Workspace composer keeps the footer minimal to avoid horizontal overflow. The footer shows a single `+` tools button, `Entry`, and `Send`/`Stop`. Secondary tools are configured in the tools menu. In this iteration, **Attach files** and **AI rename session** are enabled in the menu. Evidence scope and Agent selection controls are intentionally hidden, while their state and payload plumbing remain in place for future reactivation.
+The Agent Workspace composer keeps the footer minimal to avoid horizontal overflow. The footer shows only a single `+` tools button, `Entry`, and `Send`/`Stop`; attachment chips and secondary controls must not return to the footer row. The `+` trigger opens a composer tools popover with dialog semantics (`aria-haspopup="dialog"`, `aria-expanded`, `role="dialog"`, and `aria-label="Composer tools"`) because the popover contains normal interactive form controls rather than menu items. Escape and outside-click dismiss the popover, and keyboard users can tab through the normal button, checkbox, and select controls.
+
+In this iteration, **Attach files** and **AI rename session** are enabled in the tools popover. **Attach files** remains a normal button that opens the hidden file input; it is not a menuitem. Evidence scope and Agent selection controls are intentionally hidden from both the footer and the tools popover, while their state and payload plumbing remain in place for future reactivation.
 
 ### Attachment tray
 
-Selected files are displayed in a dedicated tray between the textarea and footer. File chips should never be rendered inside the footer row. The tray is bounded to a compact in-composer scroll area and wraps/scrolls independently so adding files does not widen the footer or clip the textarea/footer inside the fixed composer height.
+Selected files are displayed in a dedicated tray between the textarea and footer. File chips should never be rendered inside the footer row. The tray is bounded to an in-composer scroll area with enough vertical room for failed upload chips, including their inline error and Retry action, and wraps/scrolls independently so adding files does not widen the footer or clip the textarea/footer inside the fixed composer height.
 
 ### AI rename controls
 
-AI session rename remains a UI-only composer option backed by the existing title-generation payload shape. The tools menu contains the AI rename toggle, and the model selector appears only while AI rename is enabled. Missing, failed, stale, or unavailable model state does not block `Send`; the composer includes `sessionDisplayTitleGeneration: { enabled: true, provider, name }` only when AI rename is enabled, a model is selected, and that model is available. This refactor does not change backend title-generation schema or the `sessionDisplayTitleGeneration` request contract.
+AI session rename remains a UI-only composer option backed by the existing title-generation payload shape. The tools popover contains the AI rename toggle, and the model selector appears only inside that popover while AI rename is enabled. Missing, failed, stale, or unavailable model state does not block `Send`; the composer includes `sessionDisplayTitleGeneration: { enabled: true, provider, name }` only when AI rename is enabled, a model is selected, and that model is available. This refactor does not change backend title-generation schema or the `sessionDisplayTitleGeneration` request contract.
 
 Requirement source: Confluence page "Agent Workspace AI Session Title Generation Requirement" (https://diagonalmatrix.atlassian.net/wiki/spaces/~607b3988852e71006cc090a3/pages/348454915/Agent+Workspace+AI+Session+Title+Generation+Requirement).
 
