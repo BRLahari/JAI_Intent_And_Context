@@ -199,6 +199,12 @@ export function RunMainPanel({
     [onTraceHeightChange, resolvedTraceCollapsed, traceHeight],
   );
 
+  const hasComposerAttachments =
+    (promptComposer?.pendingFiles?.length ?? 0) > 0;
+  const composerSlotClassName = hasComposerAttachments
+    ? "h-[248px] shrink-0 sm:h-[232px]"
+    : "h-[144px] shrink-0 sm:h-[128px]";
+
   const consoleHeight = resolvedTraceCollapsed
     ? COLLAPSED_TRACE_HEIGHT
     : clampResizableValue(traceHeight, MIN_TRACE_HEIGHT, getMaxTraceHeight());
@@ -232,7 +238,10 @@ export function RunMainPanel({
             </p>
           </div>
         </div>
-        <div className="h-[144px] shrink-0 sm:h-[128px]">
+        <div
+          className={composerSlotClassName}
+          data-testid="workspace-composer-slot"
+        >
           <WorkspacePromptInput
             agentName={agentName ?? emptySessionAgentName}
             availableAgents={availableAgents}
@@ -333,7 +342,10 @@ export function RunMainPanel({
           }
         />
       </section>
-      <div className="h-[144px] shrink-0 sm:h-[128px]">
+      <div
+        className={composerSlotClassName}
+        data-testid="workspace-composer-slot"
+      >
         <WorkspacePromptInput
           agentName={agentName}
           availableAgents={availableAgents}

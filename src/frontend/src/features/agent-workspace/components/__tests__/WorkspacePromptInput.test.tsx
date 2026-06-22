@@ -179,6 +179,55 @@ describe("WorkspacePromptInput tools layout", () => {
     );
   });
 
+  it("keeps prompt textarea visible and chips outside footer with uploaded files", () => {
+    renderComposer({
+      pendingFiles: [
+        {
+          id: "uploaded-file",
+          attachmentId: "attachment-1",
+          filePath: "workspace/uploads/evidence.pdf",
+          name: "evidence.pdf",
+          sizeBytes: 42,
+          status: "uploaded",
+        },
+      ],
+      setPendingFiles: jest.fn(),
+    });
+
+    const textarea = screen.getByTestId("workspace-prompt-input");
+    const tray = screen.getByTestId("workspace-attachment-tray");
+    const footer = screen.getByTestId("workspace-composer-footer");
+
+    expect(textarea).toBeInTheDocument();
+    expect(textarea).toHaveClass("min-h-[52px]");
+    expect(tray).toBeInTheDocument();
+    expect(tray).toHaveClass("max-h-[88px]", "overflow-y-auto");
+    expect(
+      within(tray).getByTestId("workspace-attachment-chip"),
+    ).toHaveTextContent("evidence.pdf");
+    expect(footer).toHaveClass("shrink-0");
+    expect(
+      within(footer).queryByTestId("workspace-attachment-chip"),
+    ).not.toBeInTheDocument();
+    expect(
+      within(footer).getByTestId("workspace-composer-tools-button"),
+    ).toBeInTheDocument();
+    expect(within(footer).getByText("Entry")).toBeInTheDocument();
+    expect(
+      within(footer).getByTestId("workspace-prompt-send"),
+    ).toBeInTheDocument();
+  });
+
+  it("renders no attachment tray when no pending files exist", () => {
+    renderComposer({ pendingFiles: [], setPendingFiles: jest.fn() });
+
+    expect(screen.getByTestId("workspace-prompt-input")).toBeInTheDocument();
+    expect(screen.getByTestId("workspace-composer-footer")).toBeInTheDocument();
+    expect(
+      screen.queryByTestId("workspace-attachment-tray"),
+    ).not.toBeInTheDocument();
+  });
+
   it("renders the AI rename model selector only inside tools and submits payload only for an available model", async () => {
     const onSubmitPrompt = jest.fn().mockResolvedValue(true);
     renderComposer({ onSubmitPrompt });

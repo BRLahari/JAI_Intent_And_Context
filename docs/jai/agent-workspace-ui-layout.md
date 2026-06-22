@@ -73,6 +73,14 @@ Owner/private backend workspace routes exist and continue to use real owned flow
 - If promotion fails after shared persistence is available, the local shell stays selected with no `runId`, the prompt remains retryable, and the UI shows an error without creating a replacement session.
 - This keeps sidebar navigation responsive while preserving a stable session id once backend schema support is available.
 
+## Composer tools and attachment tray layout
+
+The Agent Workspace composer keeps the footer focused on the `+` tools trigger, Entry label, and Send/Stop controls. Attach files and AI rename live in the `+` tools menu; Select evidence scope and Select agent remain intentionally hidden while their state plumbing is preserved.
+
+The composer uses a compact fixed height when no attachments are present. When pending or uploaded attachments exist, the RunMainPanel composer slot expands to an attachment-aware height that can fit the textarea, a full bounded attachment tray, and the footer without clipping. The textarea has a non-zero minimum height so attachment chips cannot squeeze the prompt area out of view.
+
+Attachment chips render only in the bounded `WorkspaceAttachmentTray` block between the textarea and footer. The tray may wrap or scroll within its max height, but it must never be absolutely positioned over the prompt input, and file chips must never render inside the footer. Send remains visible and usable according to the existing prompt/upload state rules; the attachment layout does not change backend APIs or prompt payload shape.
+
 ## Agent Workspace AI session rename composer contract
 
 The prompt composer exposes an optional **AI rename session** toggle. When disabled, no title-generation payload is sent. When enabled, the composer shows a workspace-owned language model selector that follows the Agent model-input availability pattern (provider/model loading, enabled-model state, stale or unavailable selection warnings, and non-blocking load/error UX) without importing or depending on the canvas/node-specific `ModelInputComponent`. The selector is for normal LLM title generation and must not require `tool_calling=True`.
