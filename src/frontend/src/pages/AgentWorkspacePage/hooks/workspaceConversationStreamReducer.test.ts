@@ -183,6 +183,14 @@ describe("workspaceConversationStreamReducer", () => {
           contentBlocks: [{ type: "agent_steps", title: "Agent Steps" }],
         }),
       ),
+    ).toBe(false);
+    expect(
+      isRenderableConversationMessage(
+        buildMessage({
+          text: "Final answer after tool call.",
+          contentBlocks: [{ type: "agent_steps", title: "Agent Steps" }],
+        }),
+      ),
     ).toBe(true);
   });
 
@@ -546,7 +554,7 @@ describe("workspaceConversationStreamReducer", () => {
     expect(completedReduction.messages).toBeUndefined();
   });
 
-  it("renders message.completed typed Agent Steps content blocks", () => {
+  it("skips empty message.completed typed Agent Steps content blocks", () => {
     const currentMessages = buildMessageList([
       buildMessage({ id: "existing-message", text: "Existing" }),
     ]);
@@ -561,8 +569,28 @@ describe("workspaceConversationStreamReducer", () => {
       buildEvent("message.completed", { message: agentStepsMessage }),
     );
 
+    expect(reduction.known).toBe(false);
+    expect(reduction.ignored).toBe(true);
+    expect(reduction.messages).toBeUndefined();
+  });
+
+  it("renders final assistant answer with typed Agent Steps content blocks", () => {
+    const currentMessages = buildMessageList([
+      buildMessage({ id: "existing-message", text: "Existing" }),
+    ]);
+    const agentAnswerMessage = buildMessage({
+      id: "agent-answer-message",
+      text: "The lookup found ORCHID-731.",
+      contentBlocks: [{ type: "agent_steps", title: "Agent Steps" }],
+    });
+
+    const reduction = reduceWorkspaceConversationStreamEvent(
+      currentMessages,
+      buildEvent("message.completed", { message: agentAnswerMessage }),
+    );
+
     expect(reduction.known).toBe(true);
-    expect(reduction.messages?.items).toContainEqual(agentStepsMessage);
+    expect(reduction.messages?.items).toContainEqual(agentAnswerMessage);
   });
 
   it("does not append duplicate user prompts by same normalized role, session, and text", () => {

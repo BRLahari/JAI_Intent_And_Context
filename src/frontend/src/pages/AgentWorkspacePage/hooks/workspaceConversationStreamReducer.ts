@@ -1,4 +1,5 @@
 import type {
+  WorkspaceRunMessageListResponse,
   WorkspaceRunMessageRead,
   WorkspaceRunStatus,
 } from "@/controllers/API/queries/workspace";
@@ -133,8 +134,9 @@ const getCompleteMessage = (
     ...(Object.keys(asRecord(message.properties)).length > 0
       ? { properties: asRecord(message.properties) }
       : {}),
-    ...(Object.keys(asRecord(message.sessionMetadata ?? message.session_metadata))
-      .length > 0
+    ...(Object.keys(
+      asRecord(message.sessionMetadata ?? message.session_metadata),
+    ).length > 0
       ? {
           sessionMetadata: asRecord(
             message.sessionMetadata ?? message.session_metadata,
@@ -249,10 +251,23 @@ const hasRenderableText = (message: WorkspaceRunMessageRead) => {
   return true;
 };
 
+const isAgentStepsContentBlock = (block: Record<string, unknown>) =>
+  normalizeComparableString(asString(block.title)) === "agent steps" ||
+  normalizeComparableString(asString(block.type)) === "agent_steps";
+
+const hasOnlyAgentStepsContentBlocks = (message: WorkspaceRunMessageRead) =>
+  message.contentBlocks.length > 0 &&
+  message.contentBlocks.every((block) => isAgentStepsContentBlock(block));
+
 export const isRenderableConversationMessage = (
   message: WorkspaceRunMessageRead,
 ) => {
-  if (message.contentBlocks.length > 0) {
+  const hasText = hasRenderableText(message);
+
+  if (
+    message.contentBlocks.length > 0 &&
+    !hasOnlyAgentStepsContentBlocks(message)
+  ) {
     return true;
   }
 
@@ -267,7 +282,7 @@ export const isRenderableConversationMessage = (
     return false;
   }
 
-  if (!hasRenderableText(message)) {
+  if (!hasText) {
     return false;
   }
 
