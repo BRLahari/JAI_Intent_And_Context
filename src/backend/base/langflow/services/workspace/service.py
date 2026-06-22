@@ -827,9 +827,9 @@ class _WorkspaceRuntimeObservationRecorder:
                     metadata={
                         **observation.metadata,
                         "source": observation.source,
-                        "workspace_message_id": context.message_id,
-                        "workspace_session_id": context.session_id,
-                        "source_flow_id": context.source_flow_id,
+                        "workspaceMessageId": context.message_id,
+                        "workspaceSessionId": context.session_id,
+                        "sourceFlowId": context.source_flow_id,
                     },
                 )
         except Exception:  # noqa: BLE001
@@ -3352,27 +3352,45 @@ class WorkspaceRunService:
         current_user: User,
         run_id: UUID,
         *,
-        scope: str,
         key: str,
-        value: str,
-        operation: str = "write",
+        value: str | None,
+        scope: str = "run",
+        operation: str = "store",
+        source: str | None = None,
         reason: str | None = None,
+        rollback_allowed: bool = True,
         expires_at: datetime | None = None,
-        rollback_allowed: bool = False,
         metadata: dict[str, Any] | None = None,
-    ) -> None:
+    ) -> WorkspaceMemoryEntryRead:
         """Record a server-side runtime memory observation for a workspace run."""
         run = await WorkspaceRunService.verify_accessible_run_access(
             session, current_user, run_id, require_run_ownership=True
         )
-        safe_scope = (scope or "run").strip()[:128] or "run"
+        allowed_scopes = {"run", "session", "user", "tenant"}
+        safe_scope = (scope or "run").strip().lower()
+        safe_scope = safe_scope if safe_scope in allowed_scopes else "run"
         if not WorkspaceRunService._can_read_memory_scope(current_user, run, safe_scope):
             raise HTTPException(status_code=403, detail="Memory writes are not permitted for this scope")
+
+        allowed_operations = {"store", "update", "delete", "rollback"}
+        operation_aliases = {"write": "store", "create": "store", "created": "store"}
+        raw_operation = (operation or "store").strip().lower()
+        safe_operation = operation_aliases.get(raw_operation, raw_operation)
+        safe_operation = safe_operation if safe_operation in allowed_operations else "store"
+
+        safe_key = (key or "memory").strip()[:512] or "memory"
+        safe_value = WorkspaceRunService._safe_memory_value(value or "")
         runtime_metadata = dict(metadata or {})
+        if source is not None:
+            runtime_metadata["source"] = source
         safe_metadata = WorkspaceRunService._safe_runtime_metadata(runtime_metadata)
+        if source is not None and not _is_sensitive_workspace_event_key("source"):
+            sanitized_source = WorkspaceRunService._sanitize_public_metadata(redact_workspace_event_payload(source))
+            if isinstance(sanitized_source, str) and sanitized_source:
+                safe_metadata["source"] = sanitized_source[:128]
         if any(
-            bool(runtime_metadata.get(key))
-            for key in (
+            bool(runtime_metadata.get(flag))
+            for flag in (
                 "sensitive",
                 "restricted",
                 "restricted_value",
@@ -3380,15 +3398,14 @@ class WorkspaceRunService:
                 "value_restricted",
                 "valueRestricted",
             )
-        ):
+        ) or _is_sensitive_workspace_event_key(safe_key):
             safe_metadata["restricted"] = True
-        safe_key = (key or "memory").strip()[:512] or "memory"
-        safe_operation = (operation or "write").strip().lower()[:64] or "write"
+
         entry = WorkspaceMemoryEntry(
             run_id=run.id,
             scope=safe_scope,
             key=safe_key,
-            value=WorkspaceRunService._safe_memory_value(value),
+            value=safe_value,
             operation=safe_operation,
             reason=WorkspaceRunService._short_workspace_summary(reason, fallback="Memory updated") if reason else None,
             expires_at=expires_at,
@@ -3397,22 +3414,20 @@ class WorkspaceRunService:
         )
         session.add(entry)
         await session.flush()
-        summary = WorkspaceRunService._short_workspace_summary(
-            f"Memory {safe_operation}: {safe_key}",
-            fallback="Memory updated",
-        )
         event = WorkspaceRunEvent(
             run_id=run.id,
             sequence=await WorkspaceRunService._next_event_sequence(session, run.id),
             event_type="memory.entry.created",
             actor="system",
-            summary=summary,
+            summary="Workspace memory entry created",
             payload_json=redact_workspace_event_payload(
                 {
-                    "entry_id": str(entry.id),
+                    "memory_entry_id": str(entry.id),
                     "scope": safe_scope,
-                    "operation": safe_operation,
                     "key": safe_key,
+                    "operation": safe_operation,
+                    "source": safe_metadata.get("source"),
+                    "value_length": len(safe_value),
                     "metadata": safe_metadata,
                 }
             ),
@@ -3422,6 +3437,9 @@ class WorkspaceRunService:
         entry.trace_event_id = event.id
         session.add(entry)
         await session.commit()
+        await session.refresh(entry)
+        await session.refresh(event)
+        return WorkspaceMemoryEntryRead.model_validate(entry, from_attributes=True)
 
     @staticmethod
     def _server_tenant_id(current_user: User) -> str | None:
