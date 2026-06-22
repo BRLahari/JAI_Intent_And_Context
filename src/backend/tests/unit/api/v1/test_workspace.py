@@ -1343,7 +1343,7 @@ async def test_record_guardrail_decision_writes_check_event_and_run_event(
     assert len(guardrail_events) == 1
     assert guardrail_events[0].check_id == checks[0].id
     assert guardrail_events[0].metadata_json == checks[0].metadata_json
-    assert "toolCallId" not in guardrail_events[0].metadata_json
+    assert guardrail_events[0].metadata_json["toolCallId"] == "call-1"
     assert "SELECT" not in guardrail_events[0].message
     assert "payroll" not in guardrail_events[0].message
     assert "redacted" in guardrail_events[0].message
@@ -1351,8 +1351,14 @@ async def test_record_guardrail_decision_writes_check_event_and_run_event(
     assert run_events[0].event_type == "guardrail.check.updated"
     assert run_events[0].actor == "system"
     assert run_events[0].payload_json["level"] == "error"
-    assert "toolCallId" not in run_events[0].payload_json["metadata"]
+    assert run_events[0].payload_json["metadata"]["toolCallId"] == "call-1"
     assert run_events[0].payload_json["metadata"]["workspace_session_id"] == workspace_run.session_id
+    event_item = WorkspaceRunService._build_event_list_item(run_events[0])
+    assert event_item.payload["metadata"]["toolName"] == "sql_query"
+    assert event_item.payload["metadata"]["policyId"] == "policy-1"
+    stream_envelope = WorkspaceRunService._build_run_event_stream_envelope(run_events[0])
+    assert stream_envelope["payload"]["payload"]["metadata"]["toolName"] == "sql_query"
+    assert stream_envelope["payload"]["payload"]["metadata"]["policyId"] == "policy-1"
     assert "SELECT" not in run_events[0].payload_json["message"]
     assert "payroll" not in run_events[0].payload_json["message"]
     assert "rawSql" not in run_events[0].payload_json["metadata"]
@@ -1590,10 +1596,9 @@ async def test_record_guardrail_decision_failed_appears_in_guardrails_api_and_pa
     failed_event = next(event for event in payload["events"] if event["checkId"] == failed_check["id"])
     assert failed_event["metadata"] == {
         "policyName": "Customer policy",
-        "tool_name": "lookup_customer",
-        "policy_name": "Customer policy",
-        "policy_id": None,
-        "component_name": "Policies",
+        "toolName": "lookup_customer",
+        "policyId": None,
+        "componentName": "Policies",
     }
     assert "prompt" not in failed_check["metadata"]
     assert "prompt" not in failed_event["metadata"]
@@ -1676,6 +1681,15 @@ async def test_record_evidence_source_writes_source_event_orders_and_redacts_nam
         name="Analytics database",
         metadata={"sequence": 7, "confidence": 0.42, "freshness": "2026-01-01", "database": "analytics"},
     )
+    async_session.add(
+        WorkspaceEvidenceSource(
+            run_id=workspace_run.id,
+            source_type="document",
+            name="Token-bearing import",
+            metadata_json={"sequence": 8, "accessToken": "hidden", "documentId": "doc-token"},
+        )
+    )
+    await async_session.commit()
 
     source = (
         await async_session.exec(
@@ -1716,6 +1730,7 @@ async def test_record_evidence_source_writes_source_event_orders_and_redacts_nam
         "[REDACTED]",
         "[REDACTED]",
         "Analytics database",
+        "[REDACTED]",
     ]
     assert payload["sources"][0]["nameRedacted"] is False
     assert payload["sources"][1]["nameRedacted"] is False
@@ -1724,6 +1739,7 @@ async def test_record_evidence_source_writes_source_event_orders_and_redacts_nam
     assert payload["sources"][4]["nameRedacted"] is True
     assert payload["sources"][5]["nameRedacted"] is True
     assert payload["sources"][6]["nameRedacted"] is False
+    assert payload["sources"][7]["nameRedacted"] is True
     assert payload["sources"][6]["sourceType"] == "database"
     assert payload["sources"][6]["confidence"] == 0.42
     assert payload["sources"][6]["freshness"] == "2026-01-01"
@@ -1747,6 +1763,7 @@ async def test_record_evidence_source_writes_source_event_orders_and_redacts_nam
         "[REDACTED]",
         "[REDACTED]",
         "Analytics database",
+        "[REDACTED]",
     ]
 
 
@@ -4445,6 +4462,16 @@ async def test_workspace_build_queue_object_token_payload_does_not_emit_json_lik
     assert deltas == []
     assert "{'unexpected': 'object'}" not in deltas
     assert '["unexpected", "list"]' not in deltas
+
+
+def test_workspace_add_message_nested_control_text_stays_trace_only(workspace_run: WorkspaceRun) -> None:
+    data = {"message": {"text": "agent step text"}, "properties": {"state": "complete"}}
+
+    assert WorkspaceRunService._build_message_created_envelope_from_build_data(workspace_run, data) is None
+
+    delta_envelope = WorkspaceRunService._build_message_delta_envelope(workspace_run, data)
+    assert delta_envelope is not None
+    assert delta_envelope["payload"]["delta"] == "agent step text"
 
 
 async def test_stream_workspace_run_message_updates_status_persists_messages_and_maps_events(

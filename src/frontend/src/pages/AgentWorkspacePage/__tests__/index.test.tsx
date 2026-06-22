@@ -8977,11 +8977,12 @@ describe("AgentWorkspacePage", () => {
     fireEvent.click(
       screen.getByRole("button", { name: /Rename session New run/ }),
     );
+    await screen.findByTestId("workspace-session-rename-input");
     fireEvent.change(screen.getByRole("textbox", { name: /Session title/i }), {
       target: { value: "Renamed local session" },
     });
     fireEvent.click(
-      screen.getByRole("button", { name: "Save session New run" }),
+      await screen.findByRole("button", { name: /Save session New run/i }),
     );
 
     await waitFor(() => {
@@ -10770,11 +10771,12 @@ describe("AgentWorkspacePage", () => {
     fireEvent.click(
       screen.getByRole("button", { name: /Rename session New run/ }),
     );
+    await screen.findByTestId("workspace-session-rename-input");
     fireEvent.change(screen.getByRole("textbox", { name: /Session title/i }), {
       target: { value: "Renamed workspace run" },
     });
     fireEvent.click(
-      screen.getByRole("button", { name: "Save session New run" }),
+      await screen.findByRole("button", { name: /Save session New run/i }),
     );
 
     expect(
