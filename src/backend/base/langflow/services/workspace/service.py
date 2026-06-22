@@ -730,6 +730,16 @@ def _is_workspace_hidden_message(message: MessageTable) -> bool:
     return metadata.get("workspace_hidden") is True
 
 
+def _parse_workspace_memory_expires_at(value: str | None) -> datetime | None:
+    if value is None:
+        return None
+    try:
+        return datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        logger.warning("Ignoring invalid workspace memory expiration timestamp")
+        return None
+
+
 class _WorkspaceRuntimeObservationRecorder:
     """Persist workspace runtime observations without coupling lfx to backend sessions."""
 
@@ -807,13 +817,14 @@ class _WorkspaceRuntimeObservationRecorder:
                     UUID(context.run_id),
                     scope=observation.scope,
                     key=observation.key,
-                    value=observation.value,
+                    value=observation.value or "",
                     operation=observation.operation,
                     reason=observation.reason,
-                    expires_at=observation.expires_at,
+                    expires_at=_parse_workspace_memory_expires_at(observation.expires_at),
                     rollback_allowed=observation.rollback_allowed,
                     metadata={
                         **observation.metadata,
+                        "source": observation.source,
                         "workspace_message_id": context.message_id,
                         "workspace_session_id": context.session_id,
                         "source_flow_id": context.source_flow_id,

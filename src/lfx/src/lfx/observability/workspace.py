@@ -17,7 +17,6 @@ from typing import TYPE_CHECKING, Any, Literal, Protocol
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Iterator
-    from datetime import datetime
 
 logger = logging.getLogger(__name__)
 
@@ -61,13 +60,14 @@ class EvidenceSourceObservation:
 class MemoryEntryObservation:
     """Sanitized runtime memory entry emitted by memory tools/components."""
 
-    scope: str
     key: str
-    value: str
-    operation: str = "write"
+    value: str | None = None
+    scope: str = "run"
+    operation: Literal["store", "update", "delete", "rollback"] = "store"
+    source: str | None = None
     reason: str | None = None
-    expires_at: datetime | None = None
-    rollback_allowed: bool = False
+    rollback_allowed: bool = True
+    expires_at: str | None = None
     metadata: dict[str, Any] = field(default_factory=dict)
 
 
@@ -163,20 +163,160 @@ async def emit_guardrail_decision(observation: GuardrailDecisionObservation) -> 
         logger.exception("Failed to record workspace guardrail decision observation")
 
 
-async def emit_memory_entry(observation: MemoryEntryObservation) -> None:
-    """Emit a sanitized memory entry when both context and recorder are active."""
-    context = _context_var.get()
-    recorder = _recorder_var.get()
-    if context is None or recorder is None:
-        return
+_MEMORY_KEY_MAX_LENGTH = 120
+_MEMORY_VALUE_MAX_LENGTH = 2000
+_MEMORY_REASON_MAX_LENGTH = 500
+_MEMORY_SOURCE_MAX_LENGTH = 120
+_MEMORY_METADATA_VALUE_MAX_LENGTH = 512
 
+
+def _truncate_string(value: str | None, max_length: int) -> str | None:
+    if value is None:
+        return None
+    stripped = value.strip()
+    if not stripped:
+        return None
+    return stripped[:max_length]
+
+
+def _normalize_memory_metadata_key(key: str) -> str:
+    return "".join(character for character in key.lower() if character.isalnum())
+
+
+_BLOCKED_MEMORY_METADATA_KEY_TOKENS = (
+    "apikey",
+    "authorization",
+    "credential",
+    "password",
+    "prompt",
+    "raw",
+    "secret",
+    "sql",
+    "token",
+    "chainofthought",
+    "toolinput",
+    "tooloutput",
+    "payload",
+    "response",
+    "text",
+)
+
+
+def _is_blocked_memory_metadata_key(key: str) -> bool:
+    normalized_key = _normalize_memory_metadata_key(key)
+    return any(token in normalized_key for token in _BLOCKED_MEMORY_METADATA_KEY_TOKENS)
+
+
+def _sanitize_memory_metadata(metadata: dict[str, Any] | None) -> dict[str, Any]:
+    """Keep only small scalar metadata and drop raw/sensitive runtime payloads."""
+    if not metadata:
+        return {}
+
+    safe: dict[str, Any] = {}
+    for key, value in metadata.items():
+        if not isinstance(key, str) or _is_blocked_memory_metadata_key(key):
+            continue
+        if isinstance(value, str):
+            trimmed = value.strip()
+            if trimmed:
+                safe[key] = trimmed[:_MEMORY_METADATA_VALUE_MAX_LENGTH]
+        elif isinstance(value, bool | int):
+            safe[key] = value
+        elif isinstance(value, float):
+            if math.isfinite(value):
+                safe[key] = value
+    return safe
+
+
+def _build_memory_entry_observation(
+    observation_or_key: MemoryEntryObservation | str,
+    value: str | None = None,
+    scope: str = "run",
+    operation: Literal["store", "update", "delete", "rollback"] = "store",
+    source: str | None = None,
+    reason: str | None = None,
+    rollback_allowed: bool = True,  # noqa: FBT001,FBT002
+    expires_at: str | None = None,
+    metadata: dict[str, Any] | None = None,
+) -> MemoryEntryObservation:
+    if isinstance(observation_or_key, MemoryEntryObservation):
+        return MemoryEntryObservation(
+            key=_truncate_string(observation_or_key.key, _MEMORY_KEY_MAX_LENGTH) or "memory",
+            value=_truncate_string(observation_or_key.value, _MEMORY_VALUE_MAX_LENGTH),
+            scope=_truncate_string(observation_or_key.scope, _MEMORY_SOURCE_MAX_LENGTH) or "run",
+            operation=observation_or_key.operation,
+            source=_truncate_string(observation_or_key.source, _MEMORY_SOURCE_MAX_LENGTH),
+            reason=_truncate_string(observation_or_key.reason, _MEMORY_REASON_MAX_LENGTH),
+            rollback_allowed=observation_or_key.rollback_allowed,
+            expires_at=_truncate_string(observation_or_key.expires_at, _MEMORY_SOURCE_MAX_LENGTH),
+            metadata=_sanitize_memory_metadata(observation_or_key.metadata),
+        )
+    return MemoryEntryObservation(
+        key=_truncate_string(observation_or_key, _MEMORY_KEY_MAX_LENGTH) or "memory",
+        value=_truncate_string(value, _MEMORY_VALUE_MAX_LENGTH),
+        scope=_truncate_string(scope, _MEMORY_SOURCE_MAX_LENGTH) or "run",
+        operation=operation,
+        source=_truncate_string(source, _MEMORY_SOURCE_MAX_LENGTH),
+        reason=_truncate_string(reason, _MEMORY_REASON_MAX_LENGTH),
+        rollback_allowed=rollback_allowed,
+        expires_at=_truncate_string(expires_at, _MEMORY_SOURCE_MAX_LENGTH),
+        metadata=_sanitize_memory_metadata(metadata),
+    )
+
+
+async def _record_memory_entry_observation(
+    context: WorkspaceObservationContext,
+    recorder: WorkspaceObservationRecorder,
+    observation: MemoryEntryObservation,
+) -> None:
     try:
         await recorder.record_memory_entry(context, observation)
     except Exception:
         logger.exception("Failed to record workspace memory entry observation")
 
 
-def emit_memory_entry_nowait(observation: MemoryEntryObservation) -> bool:
+async def emit_memory_entry(
+    observation_or_key: MemoryEntryObservation | str,
+    value: str | None = None,
+    scope: str = "run",
+    operation: Literal["store", "update", "delete", "rollback"] = "store",
+    source: str | None = None,
+    reason: str | None = None,
+    rollback_allowed: bool = True,  # noqa: FBT001,FBT002
+    expires_at: str | None = None,
+    metadata: dict[str, Any] | None = None,
+) -> None:
+    """Emit a sanitized memory observation when workspace observation is active."""
+    context = _context_var.get()
+    recorder = _recorder_var.get()
+    if context is None or recorder is None:
+        return
+
+    observation = _build_memory_entry_observation(
+        observation_or_key,
+        value=value,
+        scope=scope,
+        operation=operation,
+        source=source,
+        reason=reason,
+        rollback_allowed=rollback_allowed,
+        expires_at=expires_at,
+        metadata=metadata,
+    )
+    await _record_memory_entry_observation(context, recorder, observation)
+
+
+def emit_memory_entry_nowait(
+    observation_or_key: MemoryEntryObservation | str,
+    value: str | None = None,
+    scope: str = "run",
+    operation: Literal["store", "update", "delete", "rollback"] = "store",
+    source: str | None = None,
+    reason: str | None = None,
+    rollback_allowed: bool = True,  # noqa: FBT001,FBT002
+    expires_at: str | None = None,
+    metadata: dict[str, Any] | None = None,
+) -> bool:
     """Schedule memory-entry recording from sync code, including worker threads."""
     context = _context_var.get()
     recorder = _recorder_var.get()
@@ -184,13 +324,18 @@ def emit_memory_entry_nowait(observation: MemoryEntryObservation) -> bool:
     if context is None or recorder is None or loop is None or loop.is_closed():
         return False
 
-    async def record() -> None:
-        try:
-            await recorder.record_memory_entry(context, observation)
-        except Exception:
-            logger.exception("Failed to record workspace memory entry observation")
-
-    asyncio.run_coroutine_threadsafe(record(), loop)
+    observation = _build_memory_entry_observation(
+        observation_or_key,
+        value=value,
+        scope=scope,
+        operation=operation,
+        source=source,
+        reason=reason,
+        rollback_allowed=rollback_allowed,
+        expires_at=expires_at,
+        metadata=metadata,
+    )
+    asyncio.run_coroutine_threadsafe(_record_memory_entry_observation(context, recorder, observation), loop)
     return True
 
 

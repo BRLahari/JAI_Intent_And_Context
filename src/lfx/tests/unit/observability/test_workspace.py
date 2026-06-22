@@ -231,3 +231,52 @@ def test_emit_memory_entry_nowait_records_from_worker_thread() -> None:
         assert recorder.memory == [(context, observation)]
 
     asyncio.run(run())
+
+
+def test_emit_memory_entry_helper_sanitizes_metadata_and_truncates_values() -> None:
+    async def run() -> None:
+        recorder = FakeRecorder()
+
+        with workspace_observation_context(run_id="run-1") as context:
+            async with set_workspace_observation_recorder(recorder):
+                await emit_memory_entry(
+                    "k" * 200,
+                    value="v" * 2500,
+                    source="s" * 200,
+                    reason="r" * 600,
+                    metadata={
+                        "memoryId": "mem-1",
+                        "raw_payload": "raw",
+                        "toolInput": "secret input",
+                        "toolOutput": "secret output",
+                        "apiKey": "secret",
+                        "responseText": "raw response",
+                        "count": 3,
+                        "score": 0.5,
+                        "nested": {"not": "allowed"},
+                    },
+                )
+
+        assert len(recorder.memory) == 1
+        assert recorder.memory[0][0] == context
+        observation = recorder.memory[0][1]
+        assert observation.key == "k" * 120
+        assert observation.value == "v" * 2000
+        assert observation.source == "s" * 120
+        assert observation.reason == "r" * 500
+        assert observation.metadata == {"memoryId": "mem-1", "count": 3, "score": 0.5}
+
+    asyncio.run(run())
+
+
+def test_emit_memory_entry_nowait_returns_false_without_active_recorder() -> None:
+    assert emit_memory_entry_nowait("preference", value="dark") is False
+
+    async def run() -> None:
+        with workspace_observation_context(run_id="run-1"):
+            assert emit_memory_entry_nowait("preference", value="dark") is False
+
+        async with set_workspace_observation_recorder(FakeRecorder()):
+            assert emit_memory_entry_nowait("preference", value="dark") is False
+
+    asyncio.run(run())
