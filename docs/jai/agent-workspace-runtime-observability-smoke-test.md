@@ -146,3 +146,204 @@ test.describe.skip("Agent Workspace runtime observability smoke", () => {
   });
 });
 ```
+
+---
+
+# Agent tool-calling and Workspace Memory smoke test
+
+This additional checklist covers two Agent Workspace runtime regressions:
+
+1. **Tool-calling assistant message regression** — the final assistant response after an Agent tool call must render in MainPanel and be returned by the workspace messages API.
+2. **Memory tab runtime entry** — tools/components that intentionally emit runtime memory observations must populate the right-side Memory tab through `WorkspaceMemoryEntry` rows.
+
+## Chat history memory vs. Workspace Memory tab
+
+Chat history memory is not the same thing as the Agent Workspace **Memory** tab.
+
+- Chat history memory is conversation context passed back into an Agent, controlled by settings such as `n_messages`.
+- The Workspace Memory tab reads persisted `WorkspaceMemoryEntry` rows for a workspace run.
+- Therefore, a memory tool/component must call the workspace observability writer, such as `emit_memory_entry` or `emit_memory_entry_nowait`, for the Memory tab to show a runtime memory observation.
+
+Do not add public client-write REST endpoints for workspace memory. Memory observations should be emitted server-side by runtime components/tools while a workspace observation context is active.
+
+## Minimal custom component: Workspace Memory Probe
+
+Use this component as the Agent tool for deterministic manual smoke testing. It stores values in a small local JSON file for recall and emits a workspace memory observation only for mutating memory operations.
+
+```python
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+from lfx.custom import Component
+from lfx.io import DropdownInput, MessageTextInput, Output
+from lfx.observability.workspace import emit_memory_entry_nowait
+from lfx.schema.message import Message
+
+_STORE_PATH = Path("/tmp/workspace_memory_probe_store.json")
+
+
+class WorkspaceMemoryProbe(Component):
+    display_name = "Workspace Memory Probe"
+    description = "Stores or recalls a deterministic key/value pair for Agent Workspace smoke tests."
+    icon = "database"
+    name = "WorkspaceMemoryProbe"
+
+    inputs = [
+        DropdownInput(
+            name="operation",
+            display_name="Operation",
+            options=["store", "recall", "update", "delete"],
+            value="store",
+            tool_mode=True,
+        ),
+        MessageTextInput(name="memory_key", display_name="Memory Key", tool_mode=True),
+        MessageTextInput(name="memory_value", display_name="Memory Value", required=False, tool_mode=True),
+    ]
+    outputs = [Output(display_name="Output", name="output", method="run_probe")]
+
+    def _read_store(self) -> dict[str, str]:
+        if not _STORE_PATH.exists():
+            return {}
+        return json.loads(_STORE_PATH.read_text(encoding="utf-8") or "{}")
+
+    def _write_store(self, data: dict[str, str]) -> None:
+        _STORE_PATH.write_text(json.dumps(data, sort_keys=True), encoding="utf-8")
+
+    def run_probe(self) -> Message:
+        operation = (self.operation or "store").strip().lower()
+        memory_key = (self.memory_key or "").strip()
+        memory_value = (self.memory_value or "").strip()
+        store = self._read_store()
+
+        if operation in {"store", "update"}:
+            store[memory_key] = memory_value
+            self._write_store(store)
+            emit_memory_entry_nowait(
+                memory_key,
+                value=memory_value,
+                operation=operation,
+                source="workspace_memory_probe",
+                metadata={"component": "workspace_memory_probe"},
+            )
+            return Message(text=f"MEM_STORED: {memory_key}={memory_value}")
+
+        if operation == "delete":
+            old_value = store.pop(memory_key, "")
+            self._write_store(store)
+            emit_memory_entry_nowait(
+                memory_key,
+                value=old_value,
+                operation="delete",
+                source="workspace_memory_probe",
+                metadata={"component": "workspace_memory_probe"},
+            )
+            return Message(text=f"MEM_DELETED: {memory_key}")
+
+        return Message(text=store.get(memory_key, "MEM_NOT_FOUND"))
+```
+
+## Manual smoke workflow
+
+Build this flow:
+
+```text
+Chat Input
+  -> Agent
+       -> Tools: Workspace Memory Probe
+  -> Chat Output
+```
+
+Agent settings:
+
+- `n_messages = 0`
+- `max_iterations = 3`
+- `handle_parsing_errors = false`
+- `add_current_date_tool = false`
+- `add_calculator_tool = false`
+- `stream = true`
+
+Agent instructions:
+
+```text
+You have exactly one tool: Workspace Memory Probe.
+When the user asks to store memory, call the tool with operation="store".
+When the user asks to recall memory, call the tool with operation="recall".
+Do not use chat history for recall.
+Do not use SQL, Knowledge Base, Policies, files, date, or calculator.
+Return concise answers and always append "Company data used: no."
+```
+
+## Prompt 1: store
+
+Prompt:
+
+```text
+Store memory_key=memory_smoke_code with memory_value=ORCHID-731.
+```
+
+Expected MainPanel assistant answer:
+
+```text
+MEM_STORED: memory_smoke_code=ORCHID-731
+Company data used: no.
+```
+
+Expected Memory tab item:
+
+- key: `memory_smoke_code`
+- value: `ORCHID-731`
+- operation: `store`
+- source is not expected to be visible in the Memory tab; verify `workspace_memory_probe` through the `memory.entry.created` event payload instead.
+
+## Prompt 2: recall
+
+Prompt:
+
+```text
+Recall memory_key=memory_smoke_code.
+```
+
+Expected MainPanel assistant answer includes:
+
+```text
+ORCHID-731
+Company data used: no.
+```
+
+Expected Memory tab behavior:
+
+- The `memory_smoke_code` item from the store step is still present.
+- Recall does not create a new Memory tab entry unless the component emits a memory observation for recall. The probe above intentionally emits only for `store`, `update`, and `delete`.
+
+## Assistant message swallowing regression assertion
+
+For both store and recall prompts:
+
+- The final assistant response must render in MainPanel after the tool call.
+- The final assistant response must not be replaced by an empty assistant bubble.
+- Trace may contain Agent Steps or tool-status events.
+- Raw/partial Agent Steps must not render as user-visible assistant chat bubbles.
+
+## Postman/API checks
+
+Replace `{runId}` with the workspace run id used in the smoke test.
+
+- `GET /api/v1/workspace/runs/{runId}/messages`
+  - includes assistant messages for store and recall.
+- `GET /api/v1/workspace/runs/{runId}/memory`
+  - includes at least the store entry with key `memory_smoke_code` and value `ORCHID-731`.
+- `GET /api/v1/workspace/runs/{runId}/events?event_type=memory.entry.created`
+  - includes a `memory.entry.created` event for the store entry.
+- `GET /api/v1/workspace/runs/{runId}/trace`
+  - may include Agent Steps trace events, but those trace events must not suppress final assistant messages.
+
+## Expected screenshots/assertions
+
+Capture screenshots or test assertions for:
+
+1. MainPanel after store: final assistant answer is visible and includes `MEM_STORED: memory_smoke_code=ORCHID-731`.
+2. Memory tab after store: `memory_smoke_code`, `ORCHID-731`, and `store` are visible; `workspace_memory_probe` is verified from the `memory.entry.created` event payload, not the Memory tab UI.
+3. MainPanel after recall: final assistant answer is visible and includes `ORCHID-731`.
+4. Trace after either prompt: Agent Steps/tool trace entries may be present, but there is no empty assistant chat bubble created from the partial Agent Steps update.
