@@ -789,24 +789,20 @@ const bindDefaultSessionToWorkspaceRun = async () => {
   return screen.findByTestId("workspace-run-detail");
 };
 
+const openWorkspaceComposerToolsMenu = () => {
+  fireEvent.click(screen.getByTestId("workspace-composer-tools-button"));
+  return screen.getByTestId("workspace-composer-tools-menu");
+};
+
 const uploadComposerFile = async (fileName = "workspace-evidence.csv") => {
   const file = new File(["evidence"], fileName, { type: "text/csv" });
+  openWorkspaceComposerToolsMenu();
+  fireEvent.click(screen.getByTestId("workspace-tools-attach-files"));
   fireEvent.change(screen.getByTestId("workspace-attachment-input"), {
     target: { files: [file] },
   });
   await screen.findByText(new RegExp(fileName));
   return `flow/${fileName}`;
-};
-
-const selectEvidenceScope = async (scopeId: string) => {
-  const evidenceScopeButton = screen
-    .getAllByRole("button")
-    .find((button) => button.textContent?.includes("⊞"));
-  if (!evidenceScopeButton) throw new Error("Evidence scope button not found");
-  fireEvent.click(evidenceScopeButton);
-  fireEvent.click(
-    await screen.findByRole("option", { name: new RegExp(scopeId) }),
-  );
 };
 
 const setupPersistedWorkspaceSession = async (
@@ -1894,7 +1890,7 @@ describe("AgentWorkspacePage", () => {
 
     render(<AgentWorkspacePage />);
     await findSessionButton("Default Session");
-    fireEvent.click(screen.getByTestId("workspace-composer-tools-button"));
+    openWorkspaceComposerToolsMenu();
 
     expect(
       screen.getByTestId("workspace-composer-tools-menu"),
@@ -1918,7 +1914,7 @@ describe("AgentWorkspacePage", () => {
 
     render(<AgentWorkspacePage />);
     await findSessionButton("Default Session");
-    fireEvent.click(screen.getByTestId("workspace-composer-tools-button"));
+    openWorkspaceComposerToolsMenu();
 
     expect(
       screen.queryByText(/No selectable evidence scopes available/i),
@@ -1926,6 +1922,25 @@ describe("AgentWorkspacePage", () => {
     expect(
       screen.queryByRole("option", { name: /Finance curated/i }),
     ).not.toBeInTheDocument();
+  });
+
+  it("attaches files through the tools menu and keeps chips out of the footer", async () => {
+    render(<AgentWorkspacePage />);
+    await findSessionButton("Default Session");
+
+    await uploadComposerFile("tools-menu-evidence.csv");
+
+    const tray = screen.getByTestId("workspace-attachment-tray");
+    const footer = screen.getByTestId("workspace-composer-footer");
+
+    expect(tray).toHaveTextContent("tools-menu-evidence.csv");
+    expect(footer).not.toHaveTextContent("tools-menu-evidence.csv");
+    expect(footer).toContainElement(
+      screen.getByTestId("workspace-composer-tools-button"),
+    );
+    expect(footer).toContainElement(
+      screen.getByTestId("workspace-prompt-send"),
+    );
   });
 
   it("does not render Snowflake or demo tool cards when persisted run detail has no tool data", async () => {
@@ -9660,6 +9675,8 @@ describe("AgentWorkspacePage", () => {
     const followUpFile = new File(["evidence"], "follow-up.csv", {
       type: "text/csv",
     });
+    openWorkspaceComposerToolsMenu();
+    fireEvent.click(screen.getByTestId("workspace-tools-attach-files"));
     fireEvent.change(screen.getByTestId("workspace-attachment-input"), {
       target: { files: [followUpFile] },
     });
