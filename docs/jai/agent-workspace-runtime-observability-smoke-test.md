@@ -295,7 +295,7 @@ Expected Memory tab item:
 - key: `memory_smoke_code`
 - value: `ORCHID-731`
 - operation: `store`
-- source: `workspace_memory_probe`
+- source is not expected to be visible in the Memory tab; verify `workspace_memory_probe` through the `memory.entry.created` event payload instead.
 
 ## Prompt 2: recall
 
@@ -344,6 +344,6 @@ Replace `{runId}` with the workspace run id used in the smoke test.
 Capture screenshots or test assertions for:
 
 1. MainPanel after store: final assistant answer is visible and includes `MEM_STORED: memory_smoke_code=ORCHID-731`.
-2. Memory tab after store: `memory_smoke_code`, `ORCHID-731`, `store`, and `workspace_memory_probe` are visible.
+2. Memory tab after store: `memory_smoke_code`, `ORCHID-731`, and `store` are visible; `workspace_memory_probe` is verified from the `memory.entry.created` event payload, not the Memory tab UI.
 3. MainPanel after recall: final assistant answer is visible and includes `ORCHID-731`.
 4. Trace after either prompt: Agent Steps/tool trace entries may be present, but there is no empty assistant chat bubble created from the partial Agent Steps update.
