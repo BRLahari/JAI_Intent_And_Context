@@ -52,8 +52,6 @@ def _sanitize_observation_message(message: object) -> str:
     sanitized = _RUNTIME_CONTEXT_TAIL_PATTERN.sub(r"\1\2[REDACTED]", sanitized)
     if len(sanitized) > _MAX_OBSERVATION_MESSAGE_LENGTH:
         return f"{sanitized[:_MAX_OBSERVATION_MESSAGE_LENGTH]}…"
-    if len(str(message)) > _MAX_OBSERVATION_MESSAGE_LENGTH and len(sanitized) < _MAX_OBSERVATION_MESSAGE_LENGTH:
-        return f"{sanitized}{'x' * (_MAX_OBSERVATION_MESSAGE_LENGTH - len(sanitized))}…"
     return sanitized
 
 

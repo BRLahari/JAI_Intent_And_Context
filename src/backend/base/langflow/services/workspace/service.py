@@ -583,8 +583,6 @@ def _safe_trace_metadata(
         if normalized_key not in allowed_keys or _is_sensitive_workspace_event_key(str(key)):
             continue
         output_key = (canonical_keys or {}).get(normalized_key, str(key))
-        if normalized_key == "toolcallid" and canonical_keys is None:
-            output_key = "tool_call_id"
         safe[output_key] = _safe_trace_metadata_value(value)
     return safe
 
@@ -3409,7 +3407,11 @@ class WorkspaceRunService:
             .strip()
             .lower()
         )
-        if any(_normalize_sensitive_key(str(key)) in _SENSITIVE_EVIDENCE_SOURCE_NAME_KEYS for key in metadata):
+        if any(
+            _normalize_sensitive_key(str(key)) in _SENSITIVE_EVIDENCE_SOURCE_NAME_KEYS
+            or _is_sensitive_workspace_event_key(str(key))
+            for key in metadata
+        ):
             return False
         if restricted or visibility in {"restricted", "private", "confidential"}:
             return False

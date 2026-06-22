@@ -1343,7 +1343,7 @@ async def test_record_guardrail_decision_writes_check_event_and_run_event(
     assert len(guardrail_events) == 1
     assert guardrail_events[0].check_id == checks[0].id
     assert guardrail_events[0].metadata_json == checks[0].metadata_json
-    assert "toolCallId" not in guardrail_events[0].metadata_json
+    assert guardrail_events[0].metadata_json["toolCallId"] == "call-1"
     assert "SELECT" not in guardrail_events[0].message
     assert "payroll" not in guardrail_events[0].message
     assert "redacted" in guardrail_events[0].message
@@ -1351,7 +1351,7 @@ async def test_record_guardrail_decision_writes_check_event_and_run_event(
     assert run_events[0].event_type == "guardrail.check.updated"
     assert run_events[0].actor == "system"
     assert run_events[0].payload_json["level"] == "error"
-    assert "toolCallId" not in run_events[0].payload_json["metadata"]
+    assert run_events[0].payload_json["metadata"]["toolCallId"] == "call-1"
     assert run_events[0].payload_json["metadata"]["workspace_session_id"] == workspace_run.session_id
     assert "SELECT" not in run_events[0].payload_json["message"]
     assert "payroll" not in run_events[0].payload_json["message"]
@@ -1675,6 +1675,15 @@ async def test_record_evidence_source_writes_source_event_orders_and_redacts_nam
         name="Analytics database",
         metadata={"sequence": 7, "confidence": 0.42, "freshness": "2026-01-01", "database": "analytics"},
     )
+    async_session.add(
+        WorkspaceEvidenceSource(
+            run_id=workspace_run.id,
+            source_type="document",
+            name="Token-bearing import",
+            metadata_json={"sequence": 8, "accessToken": "hidden", "documentId": "doc-token"},
+        )
+    )
+    await async_session.commit()
 
     source = (
         await async_session.exec(
@@ -1715,6 +1724,7 @@ async def test_record_evidence_source_writes_source_event_orders_and_redacts_nam
         "[REDACTED]",
         "[REDACTED]",
         "Analytics database",
+        "[REDACTED]",
     ]
     assert payload["sources"][0]["nameRedacted"] is False
     assert payload["sources"][1]["nameRedacted"] is False
@@ -1723,6 +1733,7 @@ async def test_record_evidence_source_writes_source_event_orders_and_redacts_nam
     assert payload["sources"][4]["nameRedacted"] is True
     assert payload["sources"][5]["nameRedacted"] is True
     assert payload["sources"][6]["nameRedacted"] is False
+    assert payload["sources"][7]["nameRedacted"] is True
     assert payload["sources"][6]["sourceType"] == "database"
     assert payload["sources"][6]["confidence"] == 0.42
     assert payload["sources"][6]["freshness"] == "2026-01-01"
@@ -1746,6 +1757,7 @@ async def test_record_evidence_source_writes_source_event_orders_and_redacts_nam
         "[REDACTED]",
         "[REDACTED]",
         "Analytics database",
+        "[REDACTED]",
     ]
 
 
