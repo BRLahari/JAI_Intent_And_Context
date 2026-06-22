@@ -1518,6 +1518,39 @@ async def test_workspace_guardrails_and_evidence_runtime_writers_round_trip_thro
     assert evidence["sources"][0]["metadata"] == {"sequence": 1, "table": "customers"}
 
 
+async def test_record_memory_entry_writes_entry_event_and_memory_api(
+    async_session: AsyncSession,
+    current_user: User,
+    workspace_run: WorkspaceRun,
+) -> None:
+    await WorkspaceRunService.record_memory_entry(
+        async_session,
+        current_user,
+        workspace_run.id,
+        scope="run",
+        key="memory_smoke_code",
+        value="ORCHID-731",
+        operation="write",
+        reason="Remember smoke code",
+        metadata={"sequence": 1, "rawToolOutput": "hidden"},
+    )
+
+    entries = (await async_session.exec(select(WorkspaceMemoryEntry))).all()
+    run_events = (
+        await async_session.exec(
+            select(WorkspaceRunEvent).where(WorkspaceRunEvent.event_type == "memory.entry.created")
+        )
+    ).all()
+    memory = await WorkspaceRunService.get_run_memory(async_session, current_user, workspace_run.id)
+
+    assert len(entries) == 1
+    assert entries[0].trace_event_id == run_events[0].id
+    assert run_events[0].payload_json["key"] == "memory_smoke_code"
+    assert "rawToolOutput" not in run_events[0].payload_json["metadata"]
+    assert memory.items[0].key == "memory_smoke_code"
+    assert memory.items[0].value == "ORCHID-731"
+
+
 async def test_workspace_evidence_api_returns_explicit_empty_sources(
     async_session: AsyncSession,
     current_user: User,
@@ -4394,6 +4427,101 @@ async def _collect_build_queue_workspace_envelopes(
     finally:
         if fake_queue_service.event_task is not None:
             fake_queue_service.event_task.cancel()
+
+
+def _agent_steps_assistant_message(
+    workspace_run: WorkspaceRun, *, text: str = "", state: str | None = None
+) -> MessageTable:
+    return MessageTable(
+        text=text,
+        sender="Machine",
+        sender_name="AI",
+        session_id=workspace_run.session_id,
+        flow_id=workspace_run.flow_id,
+        content_blocks=[{"title": "Agent Steps", "contents": [{"type": "tool_use", "header": {"title": "Tool"}}]}],
+        category="message",
+        properties={"state": state} if state is not None else {},
+    )
+
+
+async def _collect_add_message_envelopes(
+    session: AsyncSession,
+    run: WorkspaceRun,
+    message: MessageTable,
+    emitted_message_ids: set[UUID],
+) -> list[dict[str, object]]:
+    return [
+        envelope
+        async for envelope in WorkspaceRunService._build_message_envelopes_from_add_message(
+            session,
+            run,
+            {"id": str(message.id), "properties": message.properties},
+            emitted_message_ids=emitted_message_ids,
+        )
+    ]
+
+
+async def test_workspace_add_message_partial_agent_steps_assistant_message_is_not_deleted(
+    async_session: AsyncSession,
+    workspace_run: WorkspaceRun,
+) -> None:
+    message = _agent_steps_assistant_message(workspace_run, state="partial")
+    await _persist(async_session, message)
+    emitted_message_ids: set[UUID] = set()
+
+    envelopes = await _collect_add_message_envelopes(async_session, workspace_run, message, emitted_message_ids)
+
+    assert await async_session.get(MessageTable, message.id) is not None
+    assert message.id not in emitted_message_ids
+    assert all(envelope["event"] != "message.created" for envelope in envelopes)
+    assert any(envelope["event"] == "trace.event.created" for envelope in envelopes)
+
+
+async def test_workspace_add_message_final_assistant_update_after_partial_renders(
+    async_session: AsyncSession,
+    workspace_run: WorkspaceRun,
+) -> None:
+    message = _agent_steps_assistant_message(workspace_run, state="partial")
+    await _persist(async_session, message)
+    emitted_message_ids: set[UUID] = set()
+    await _collect_add_message_envelopes(async_session, workspace_run, message, emitted_message_ids)
+
+    message.text = "MEM_RECALLED: memory_smoke_code=ORCHID-731"
+    message.properties = {"state": "complete"}
+    async_session.add(message)
+    await async_session.commit()
+
+    envelopes = await _collect_add_message_envelopes(async_session, workspace_run, message, emitted_message_ids)
+
+    assert [envelope["event"] for envelope in envelopes] == ["message.created", "message.completed"]
+    assert await async_session.get(MessageTable, message.id) is not None
+
+
+async def test_workspace_add_message_terminal_empty_agent_steps_assistant_message_converts_to_trace(
+    async_session: AsyncSession,
+    workspace_run: WorkspaceRun,
+) -> None:
+    message = _agent_steps_assistant_message(workspace_run, state="complete")
+    await _persist(async_session, message)
+    emitted_message_ids: set[UUID] = set()
+
+    envelopes = await _collect_add_message_envelopes(async_session, workspace_run, message, emitted_message_ids)
+
+    assert await async_session.get(MessageTable, message.id) is None
+    assert any(envelope["event"] == "trace.event.created" for envelope in envelopes)
+    assert all(envelope["event"] != "message.created" for envelope in envelopes)
+
+
+async def test_workspace_add_message_complete_assistant_text_without_state_renders(
+    async_session: AsyncSession,
+    workspace_run: WorkspaceRun,
+) -> None:
+    message = _agent_steps_assistant_message(workspace_run, text="Final answer")
+    await _persist(async_session, message)
+
+    envelopes = await _collect_add_message_envelopes(async_session, workspace_run, message, set())
+
+    assert [envelope["event"] for envelope in envelopes] == ["message.created", "message.completed"]
 
 
 async def test_workspace_build_queue_string_token_payload_emits_message_delta(

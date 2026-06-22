@@ -18,6 +18,7 @@ from lfx.log.logger import logger
 from lfx.observability.workspace import (
     EvidenceSourceObservation,
     GuardrailDecisionObservation,
+    MemoryEntryObservation,
     WorkspaceObservationContext,
     set_workspace_observation_recorder,
     workspace_observation_context,
@@ -790,6 +791,36 @@ class _WorkspaceRuntimeObservationRecorder:
                 )
         except Exception:  # noqa: BLE001
             logger.exception("Failed to persist workspace evidence observation")
+
+    async def record_memory_entry(
+        self,
+        context: WorkspaceObservationContext,
+        observation: MemoryEntryObservation,
+    ) -> None:
+        if context.run_id is None:
+            return
+        try:
+            async with session_scope() as recorder_session:
+                await WorkspaceRunService.record_memory_entry(
+                    recorder_session,
+                    self.current_user,
+                    UUID(context.run_id),
+                    scope=observation.scope,
+                    key=observation.key,
+                    value=observation.value,
+                    operation=observation.operation,
+                    reason=observation.reason,
+                    expires_at=observation.expires_at,
+                    rollback_allowed=observation.rollback_allowed,
+                    metadata={
+                        **observation.metadata,
+                        "workspace_message_id": context.message_id,
+                        "workspace_session_id": context.session_id,
+                        "source_flow_id": context.source_flow_id,
+                    },
+                )
+        except Exception:  # noqa: BLE001
+            logger.exception("Failed to persist workspace memory observation")
 
 
 class WorkspaceRunService:
@@ -3303,6 +3334,69 @@ class WorkspaceRunService:
         await session.commit()
 
     @staticmethod
+    async def record_memory_entry(
+        session: AsyncSession,
+        current_user: User,
+        run_id: UUID,
+        *,
+        scope: str,
+        key: str,
+        value: str,
+        operation: str = "write",
+        reason: str | None = None,
+        expires_at: datetime | None = None,
+        rollback_allowed: bool = False,
+        metadata: dict[str, Any] | None = None,
+    ) -> None:
+        """Record a server-side runtime memory observation for a workspace run."""
+        run = await WorkspaceRunService.verify_accessible_run_access(
+            session, current_user, run_id, require_run_ownership=True
+        )
+        runtime_metadata = dict(metadata or {})
+        safe_metadata = WorkspaceRunService._safe_runtime_metadata(runtime_metadata)
+        safe_scope = (scope or "run").strip()[:128] or "run"
+        safe_key = (key or "memory").strip()[:512] or "memory"
+        safe_operation = (operation or "write").strip().lower()[:64] or "write"
+        entry = WorkspaceMemoryEntry(
+            run_id=run.id,
+            scope=safe_scope,
+            key=safe_key,
+            value=WorkspaceRunService._safe_memory_value(value),
+            operation=safe_operation,
+            reason=WorkspaceRunService._short_workspace_summary(reason, fallback="Memory updated") if reason else None,
+            expires_at=expires_at,
+            rollback_allowed=rollback_allowed,
+            metadata_json=safe_metadata or None,
+        )
+        session.add(entry)
+        await session.flush()
+        summary = WorkspaceRunService._short_workspace_summary(
+            f"Memory {safe_operation}: {safe_key}",
+            fallback="Memory updated",
+        )
+        event = WorkspaceRunEvent(
+            run_id=run.id,
+            sequence=await WorkspaceRunService._next_event_sequence(session, run.id),
+            event_type="memory.entry.created",
+            actor="system",
+            summary=summary,
+            payload_json=redact_workspace_event_payload(
+                {
+                    "entry_id": str(entry.id),
+                    "scope": safe_scope,
+                    "operation": safe_operation,
+                    "key": safe_key,
+                    "metadata": safe_metadata,
+                }
+            ),
+        )
+        session.add(event)
+        await session.flush()
+        entry.trace_event_id = event.id
+        session.add(entry)
+        await session.commit()
+
+    @staticmethod
     def _server_tenant_id(current_user: User) -> str | None:
         """Return the trusted tenant identifier from server-side user state."""
         return next(
@@ -5219,7 +5313,17 @@ class WorkspaceRunService:
             return
         if message.id in emitted_message_ids:
             return
-        if WorkspaceRunService._is_non_conversation_assistant_message(message):
+        if WorkspaceRunService._is_partial_assistant_message(message, data):
+            raw_event = await WorkspaceRunService._append_raw_build_trace_event(
+                session,
+                run,
+                source_event="add_message",
+                payload=WorkspaceRunService._trace_payload_from_message(message, data),
+                summary="Build add_message partial agent step captured as trace",
+            )
+            yield WorkspaceRunService._build_run_event_stream_envelope(raw_event)
+            return
+        if WorkspaceRunService._is_terminal_empty_non_conversation_assistant_message(message, data):
             emitted_message_ids.add(message.id)
             raw_event = await WorkspaceRunService._append_raw_build_trace_event(
                 session,
@@ -5235,8 +5339,8 @@ class WorkspaceRunService:
         emitted_message_ids.add(message.id)
         yield WorkspaceRunService._build_message_stream_envelope("message.created", run, message)
         actor = WorkspaceRunService._derive_message_actor(message.sender, message.sender_name)
-        properties = data.get("properties") if isinstance(data.get("properties"), dict) else {}
-        if actor == "assistant" and properties.get("state") in {None, "complete", "completed"}:
+        state = WorkspaceRunService._message_state(message, data)
+        if actor == "assistant" and state in {None, "complete", "completed", "done", "final"}:
             yield WorkspaceRunService._build_message_stream_envelope("message.completed", run, message)
 
     @staticmethod
@@ -5257,6 +5361,54 @@ class WorkspaceRunService:
         if isinstance(message.text, str) and message.text.strip():
             return False
         return WorkspaceRunService._has_non_conversation_marker(message.category, message.content_blocks)
+
+    @staticmethod
+    def _message_state(message: MessageTable, build_data: dict[str, Any] | None = None) -> str | None:
+        """Return the normalized runtime state carried by a message or build event."""
+        candidates: list[Any] = []
+        properties = getattr(message, "properties", None)
+        if isinstance(properties, dict):
+            candidates.append(properties.get("state"))
+        elif properties is not None:
+            candidates.append(getattr(properties, "state", None))
+        if isinstance(build_data, dict):
+            build_properties = build_data.get("properties")
+            if isinstance(build_properties, dict):
+                candidates.append(build_properties.get("state"))
+            candidates.append(build_data.get("state"))
+        for candidate in candidates:
+            if isinstance(candidate, str):
+                normalized = candidate.strip().lower()
+                if normalized:
+                    return normalized
+        return None
+
+    @staticmethod
+    def _is_partial_assistant_message(message: MessageTable, build_data: dict[str, Any] | None = None) -> bool:
+        """Return whether an empty assistant message is an in-flight agent/tool status update."""
+        if not WorkspaceRunService._is_non_conversation_assistant_message(message):
+            return False
+        state = WorkspaceRunService._message_state(message, build_data)
+        if state in {"partial", "streaming", "in_progress", "pending"}:
+            return True
+        return state is None and WorkspaceRunService._has_non_conversation_marker(
+            message.category, message.content_blocks
+        )
+
+    @staticmethod
+    def _is_terminal_empty_non_conversation_assistant_message(
+        message: MessageTable, build_data: dict[str, Any] | None = None
+    ) -> bool:
+        """Return whether an empty assistant status message is terminal trace-only data."""
+        if not WorkspaceRunService._is_non_conversation_assistant_message(message):
+            return False
+        state = WorkspaceRunService._message_state(message, build_data)
+        if state in {"complete", "completed", "done", "final"}:
+            return True
+        if not isinstance(build_data, dict):
+            return False
+        terminal = build_data.get("terminal") or build_data.get("is_terminal") or build_data.get("isTerminal")
+        return terminal is True
 
     @staticmethod
     def _has_non_conversation_marker(category: Any, content_blocks: Any) -> bool:

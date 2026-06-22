@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING, Any, Literal, Protocol
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Iterator
+    from datetime import datetime
 
 logger = logging.getLogger(__name__)
 
@@ -56,6 +57,20 @@ class EvidenceSourceObservation:
     metadata: dict[str, Any] = field(default_factory=dict)
 
 
+@dataclass(frozen=True, slots=True)
+class MemoryEntryObservation:
+    """Sanitized runtime memory entry emitted by memory tools/components."""
+
+    scope: str
+    key: str
+    value: str
+    operation: str = "write"
+    reason: str | None = None
+    expires_at: datetime | None = None
+    rollback_allowed: bool = False
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+
 class WorkspaceObservationRecorder(Protocol):
     """Backend-provided sink for workspace observations."""
 
@@ -69,6 +84,12 @@ class WorkspaceObservationRecorder(Protocol):
         self,
         context: WorkspaceObservationContext,
         observation: EvidenceSourceObservation,
+    ) -> None: ...
+
+    async def record_memory_entry(
+        self,
+        context: WorkspaceObservationContext,
+        observation: MemoryEntryObservation,
     ) -> None: ...
 
 
@@ -140,6 +161,37 @@ async def emit_guardrail_decision(observation: GuardrailDecisionObservation) -> 
         await recorder.record_guardrail_decision(context, observation)
     except Exception:
         logger.exception("Failed to record workspace guardrail decision observation")
+
+
+async def emit_memory_entry(observation: MemoryEntryObservation) -> None:
+    """Emit a sanitized memory entry when both context and recorder are active."""
+    context = _context_var.get()
+    recorder = _recorder_var.get()
+    if context is None or recorder is None:
+        return
+
+    try:
+        await recorder.record_memory_entry(context, observation)
+    except Exception:
+        logger.exception("Failed to record workspace memory entry observation")
+
+
+def emit_memory_entry_nowait(observation: MemoryEntryObservation) -> bool:
+    """Schedule memory-entry recording from sync code, including worker threads."""
+    context = _context_var.get()
+    recorder = _recorder_var.get()
+    loop = _recorder_loop_var.get()
+    if context is None or recorder is None or loop is None or loop.is_closed():
+        return False
+
+    async def record() -> None:
+        try:
+            await recorder.record_memory_entry(context, observation)
+        except Exception:
+            logger.exception("Failed to record workspace memory entry observation")
+
+    asyncio.run_coroutine_threadsafe(record(), loop)
+    return True
 
 
 _BLOCKED_METADATA_KEY_TOKENS = (
