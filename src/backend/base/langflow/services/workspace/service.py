@@ -3355,10 +3355,10 @@ class WorkspaceRunService:
         key: str,
         value: str | None,
         scope: str = "run",
-        operation: str = "store",
+        operation: str = "write",
         source: str | None = None,
         reason: str | None = None,
-        rollback_allowed: bool = True,
+        rollback_allowed: bool = False,
         expires_at: datetime | None = None,
         metadata: dict[str, Any] | None = None,
     ) -> WorkspaceMemoryEntryRead:
@@ -3367,16 +3367,18 @@ class WorkspaceRunService:
             session, current_user, run_id, require_run_ownership=True
         )
         allowed_scopes = {"run", "session", "user", "tenant"}
+        privacy_scopes = {"private", "sensitive", "restricted"}
         safe_scope = (scope or "run").strip().lower()
-        safe_scope = safe_scope if safe_scope in allowed_scopes else "run"
+        if safe_scope not in allowed_scopes | privacy_scopes:
+            raise HTTPException(status_code=422, detail="Invalid memory scope")
         if not WorkspaceRunService._can_read_memory_scope(current_user, run, safe_scope):
             raise HTTPException(status_code=403, detail="Memory writes are not permitted for this scope")
 
-        allowed_operations = {"store", "update", "delete", "rollback"}
-        operation_aliases = {"write": "store", "create": "store", "created": "store"}
-        raw_operation = (operation or "store").strip().lower()
+        allowed_operations = {"write", "store", "update", "delete", "rollback"}
+        operation_aliases = {"create": "write", "created": "write"}
+        raw_operation = (operation or "write").strip().lower()
         safe_operation = operation_aliases.get(raw_operation, raw_operation)
-        safe_operation = safe_operation if safe_operation in allowed_operations else "store"
+        safe_operation = safe_operation if safe_operation in allowed_operations else "write"
 
         safe_key = (key or "memory").strip()[:512] or "memory"
         safe_value = WorkspaceRunService._safe_memory_value(value or "")
@@ -3388,17 +3390,21 @@ class WorkspaceRunService:
             sanitized_source = WorkspaceRunService._sanitize_public_metadata(redact_workspace_event_payload(source))
             if isinstance(sanitized_source, str) and sanitized_source:
                 safe_metadata["source"] = sanitized_source[:128]
-        if any(
-            bool(runtime_metadata.get(flag))
-            for flag in (
-                "sensitive",
-                "restricted",
-                "restricted_value",
-                "restrictedValue",
-                "value_restricted",
-                "valueRestricted",
+        if (
+            any(
+                bool(runtime_metadata.get(flag))
+                for flag in (
+                    "sensitive",
+                    "restricted",
+                    "restricted_value",
+                    "restrictedValue",
+                    "value_restricted",
+                    "valueRestricted",
+                )
             )
-        ) or _is_sensitive_workspace_event_key(safe_key):
+            or safe_scope in privacy_scopes
+            or _is_sensitive_workspace_event_key(safe_key)
+        ):
             safe_metadata["restricted"] = True
 
         entry = WorkspaceMemoryEntry(
