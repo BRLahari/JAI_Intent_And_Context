@@ -5585,7 +5585,7 @@ async def test_workspace_build_queue_partial_synthetic_result_allows_later_compl
                 "event": "add_message",
                 "data": {
                     "id": str(message_id),
-                    "data": {"result": "Working answer"},
+                    "data": {"result": "Partial answer"},
                     "properties": {"state": "partial"},
                 },
             },
@@ -5593,7 +5593,7 @@ async def test_workspace_build_queue_partial_synthetic_result_allows_later_compl
                 "event": "add_message",
                 "data": {
                     "id": str(message_id),
-                    "data": {"result": "Working answer"},
+                    "data": {"result": "Final answer"},
                     "properties": {"state": "complete"},
                 },
             },
@@ -5607,6 +5607,9 @@ async def test_workspace_build_queue_partial_synthetic_result_allows_later_compl
         "message.completed",
     ]
     assert envelopes[-1]["payload"]["payload"]["status"] == "COMPLETED"
+    persisted = await async_session.get(MessageTable, message_id)
+    assert persisted is not None
+    assert persisted.text == "Final answer"
 
 
 async def test_workspace_build_queue_streamed_delta_suppresses_anonymous_synthetic_final_event(
@@ -5629,6 +5632,59 @@ async def test_workspace_build_queue_streamed_delta_suppresses_anonymous_synthet
     assert envelopes[-1]["payload"]["payload"]["status"] == "COMPLETED"
 
 
+async def test_workspace_build_queue_nonmatching_streamed_delta_emits_synthetic_final_event(
+    async_session: AsyncSession,
+    workspace_run: WorkspaceRun,
+) -> None:
+    envelopes = await _collect_build_queue_workspace_envelopes(
+        async_session,
+        workspace_run,
+        [
+            {"event": "token", "data": "Intermediate status"},
+            {"event": "add_message", "data": {"data": {"result": "Actual final"}}},
+            {"event": "end", "data": {}},
+        ],
+    )
+
+    assert [envelope["event"] for envelope in envelopes if envelope["event"].startswith("message.")] == [
+        "message.delta",
+        "message.created",
+        "message.completed",
+    ]
+    assert envelopes[-1]["payload"]["payload"]["status"] == "COMPLETED"
+
+
+async def test_workspace_build_queue_data_result_does_not_reuse_stale_assistant_message(
+    async_session: AsyncSession,
+    workspace_run: WorkspaceRun,
+) -> None:
+    final_text = "stale collision"
+    stale_message = MessageTable(
+        text=final_text,
+        sender="Machine",
+        sender_name="AI",
+        session_id=workspace_run.session_id,
+        flow_id=workspace_run.flow_id,
+        content_blocks=[],
+        category="message",
+    )
+    await _persist(async_session, stale_message)
+
+    envelopes = await _collect_build_queue_workspace_envelopes(
+        async_session,
+        workspace_run,
+        [
+            {"event": "add_message", "data": {"data": {"result": final_text}}},
+            {"event": "end", "data": {}},
+        ],
+    )
+
+    message_events = [envelope for envelope in envelopes if envelope["event"].startswith("message.")]
+    assert [envelope["event"] for envelope in message_events] == ["message.created", "message.completed"]
+    assert message_events[0]["payload"]["id"] != str(stale_message.id)
+    assert envelopes[-1]["payload"]["payload"]["status"] == "COMPLETED"
+
+
 async def test_workspace_build_queue_data_result_reuses_existing_final_message(
     async_session: AsyncSession,
     workspace_run: WorkspaceRun,
@@ -5642,6 +5698,7 @@ async def test_workspace_build_queue_data_result_reuses_existing_final_message(
         flow_id=workspace_run.flow_id,
         content_blocks=[],
         category="message",
+        session_metadata={"workspace_run_id": str(workspace_run.id)},
     )
     await _persist(async_session, message)
 

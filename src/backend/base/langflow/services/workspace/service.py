@@ -453,6 +453,7 @@ class NoopWorkspaceRunContinuationAdapter:
 class WorkspaceBuildStreamState:
     visible_assistant_output_seen: bool = False
     message_delta_count: int = 0
+    last_message_delta_text: str | None = None
     assistant_message_created_count: int = 0
     assistant_message_completed_count: int = 0
     hidden_add_message_count: int = 0
@@ -5551,6 +5552,10 @@ class WorkspaceRunService:
         if event == "message.delta" and WorkspaceRunService._envelope_has_visible_assistant_output(envelope):
             state.visible_assistant_output_seen = True
             state.message_delta_count += 1
+            payload = envelope.get("payload")
+            delta = payload.get("delta") if isinstance(payload, dict) else None
+            if isinstance(delta, str) and delta.strip():
+                state.last_message_delta_text = delta
         elif event == "message.created" and WorkspaceRunService._is_assistant_message_envelope(envelope):
             if WorkspaceRunService._envelope_has_visible_assistant_output(envelope):
                 state.visible_assistant_output_seen = True
@@ -5576,6 +5581,7 @@ class WorkspaceRunService:
         return {
             "visible_assistant_output_seen": state.visible_assistant_output_seen,
             "message_delta_count": state.message_delta_count,
+            "last_message_delta_text": state.last_message_delta_text,
             "assistant_message_created_count": state.assistant_message_created_count,
             "assistant_message_completed_count": state.assistant_message_completed_count,
             "hidden_add_message_count": state.hidden_add_message_count,
@@ -5715,6 +5721,8 @@ class WorkspaceRunService:
             return
 
         message = await WorkspaceRunService._message_from_build_event(session, run, data, prompt_text=prompt_text)
+        if message is not None:
+            message = await WorkspaceRunService._update_message_from_build_data(session, run, message, data)
         if message is None:
             message = await WorkspaceRunService._persist_synthetic_message_from_build_data(session, run, data)
             if message is not None:
@@ -5727,6 +5735,7 @@ class WorkspaceRunService:
                     and state is not None
                     and state.message_delta_count > 0
                     and state.visible_assistant_output_seen
+                    and state.last_message_delta_text == message.text
                     and synthetic_state in {None, "complete", "completed", "done", "final"}
                 )
                 if not is_partial_synthetic:
@@ -5799,6 +5808,60 @@ class WorkspaceRunService:
             return None
 
     @staticmethod
+    async def _update_message_from_build_data(
+        session: AsyncSession, run: WorkspaceRun, message: MessageTable, data: dict[str, Any]
+    ) -> MessageTable:
+        text = WorkspaceRunService._extract_renderable_message_text(data)
+        changed = False
+        if isinstance(text, str) and text.strip() and message.text != text:
+            message.text = text
+            changed = True
+
+        properties = data.get("properties")
+        sanitized_properties = WorkspaceRunService._sanitize_public_metadata(redact_workspace_event_payload(properties))
+        if isinstance(sanitized_properties, dict) and sanitized_properties != (message.properties or {}):
+            message.properties = sanitized_properties
+            changed = True
+
+        metadata = WorkspaceRunService._synthetic_message_session_metadata(run, data, base=message.session_metadata)
+        if metadata != (message.session_metadata or {}):
+            message.session_metadata = metadata
+            changed = True
+
+        if message.run_id != run.id:
+            message.run_id = run.id
+            changed = True
+        if message.flow_id != run.flow_id:
+            message.flow_id = run.flow_id
+            changed = True
+        if message.session_id != (run.session_id or WorkspaceRunService._make_session_id(run.id)):
+            message.session_id = run.session_id or WorkspaceRunService._make_session_id(run.id)
+            changed = True
+
+        if changed:
+            session.add(message)
+            await session.commit()
+            await session.refresh(message)
+        return message
+
+    @staticmethod
+    def _synthetic_message_session_metadata(
+        run: WorkspaceRun, data: dict[str, Any], *, base: dict[str, Any] | None = None
+    ) -> dict[str, Any]:
+        metadata = dict(base) if isinstance(base, dict) else {}
+        raw_metadata = data.get("session_metadata") or data.get("sessionMetadata")
+        if isinstance(raw_metadata, dict):
+            sanitized_metadata = WorkspaceRunService._sanitize_public_metadata(
+                redact_workspace_event_payload(raw_metadata)
+            )
+            if isinstance(sanitized_metadata, dict):
+                metadata.update(sanitized_metadata)
+        metadata["workspace_run_id"] = str(run.id)
+        if run.created_by is not None:
+            metadata["user_id"] = str(run.created_by)
+        return metadata
+
+    @staticmethod
     async def _persist_synthetic_message_from_build_data(
         session: AsyncSession, run: WorkspaceRun, data: dict[str, Any]
     ) -> MessageTable | None:
@@ -5814,15 +5877,7 @@ class WorkspaceRunService:
             data, "sender_name", "senderName", fallback="User" if actor == "user" else "AI"
         )
         message_id = WorkspaceRunService._message_id_from_build_data(data) or uuid4()
-        metadata = {"workspace_run_id": str(run.id)}
-        raw_metadata = data.get("session_metadata") or data.get("sessionMetadata")
-        if isinstance(raw_metadata, dict):
-            sanitized_metadata = WorkspaceRunService._sanitize_public_metadata(
-                redact_workspace_event_payload(raw_metadata)
-            )
-            if isinstance(sanitized_metadata, dict):
-                metadata.update(sanitized_metadata)
-            metadata["workspace_run_id"] = str(run.id)
+        metadata = WorkspaceRunService._synthetic_message_session_metadata(run, data)
 
         properties = data.get("properties")
         sanitized_properties = WorkspaceRunService._sanitize_public_metadata(redact_workspace_event_payload(properties))
@@ -6033,9 +6088,9 @@ class WorkspaceRunService:
             .limit(10)
         )
         for message in (await session.exec(stmt)).all():
-            if (
-                require_assistant_match
-                and WorkspaceRunService._derive_message_actor(message.sender, message.sender_name) != "assistant"
+            if require_assistant_match and (
+                WorkspaceRunService._derive_message_actor(message.sender, message.sender_name) != "assistant"
+                or not WorkspaceRunService._message_belongs_to_workspace_run(message, run)
             ):
                 continue
             if WorkspaceRunService._message_matches_build_event(message, text, sender, sender_name):
@@ -6051,9 +6106,9 @@ class WorkspaceRunService:
             .limit(10)
         )
         for message in (await session.exec(source_stmt)).all():
-            if (
-                require_assistant_match
-                and WorkspaceRunService._derive_message_actor(message.sender, message.sender_name) != "assistant"
+            if require_assistant_match and (
+                WorkspaceRunService._derive_message_actor(message.sender, message.sender_name) != "assistant"
+                or not WorkspaceRunService._message_belongs_to_workspace_run(message, run)
             ):
                 continue
             if WorkspaceRunService._message_matches_build_event(message, text, sender, sender_name):
@@ -6061,6 +6116,13 @@ class WorkspaceRunService:
                     session, run, message, prompt_text=prompt_text
                 )
         return None
+
+    @staticmethod
+    def _message_belongs_to_workspace_run(message: MessageTable, run: WorkspaceRun) -> bool:
+        if message.run_id == run.id:
+            return True
+        metadata = message.session_metadata if isinstance(message.session_metadata, dict) else {}
+        return metadata.get("workspace_run_id") == str(run.id)
 
     @staticmethod
     def _message_matches_build_event(message: MessageTable, text: Any, sender: Any, sender_name: Any) -> bool:
