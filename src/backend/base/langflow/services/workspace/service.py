@@ -5584,7 +5584,8 @@ class WorkspaceRunService:
             "visible_assistant_output_seen": state.visible_assistant_output_seen,
             "message_delta_count": state.message_delta_count,
             "last_message_delta_text": state.last_message_delta_text,
-            "accumulated_message_delta_text": state.accumulated_message_delta_text,
+            "accumulated_message_delta_preview": state.accumulated_message_delta_text[-200:],
+            "accumulated_message_delta_length": len(state.accumulated_message_delta_text),
             "assistant_message_created_count": state.assistant_message_created_count,
             "assistant_message_completed_count": state.assistant_message_completed_count,
             "hidden_add_message_count": state.hidden_add_message_count,
@@ -5724,8 +5725,6 @@ class WorkspaceRunService:
             return
 
         message = await WorkspaceRunService._message_from_build_event(session, run, data, prompt_text=prompt_text)
-        if message is not None:
-            message = await WorkspaceRunService._update_message_from_build_data(session, run, message, data)
         if message is None:
             message = await WorkspaceRunService._persist_synthetic_message_from_build_data(session, run, data)
             if message is not None:
@@ -5763,6 +5762,11 @@ class WorkspaceRunService:
             return
         if message.id in emitted_message_ids:
             return
+        if WorkspaceRunService._is_existing_message_stream_chunk(message, data):
+            delta_envelope = WorkspaceRunService._build_message_delta_envelope(run, data)
+            if delta_envelope is not None:
+                yield delta_envelope
+            return
         if WorkspaceRunService._is_partial_assistant_message(message, data):
             WorkspaceRunService._mark_workspace_hidden_message(message)
             session.add(message)
@@ -5788,6 +5792,7 @@ class WorkspaceRunService:
             await session.commit()
             yield WorkspaceRunService._build_run_event_stream_envelope(raw_event)
             return
+        message = await WorkspaceRunService._update_message_from_build_data(session, run, message, data)
         emitted_message_ids.add(message.id)
         if _is_workspace_hidden_message(message):
             WorkspaceRunService._clear_workspace_hidden_message(message)
@@ -5799,6 +5804,16 @@ class WorkspaceRunService:
         state = WorkspaceRunService._message_state(message, data)
         if actor == "assistant" and state in {None, "complete", "completed", "done", "final"}:
             yield WorkspaceRunService._build_message_stream_envelope("message.completed", run, message)
+
+    @staticmethod
+    def _is_existing_message_stream_chunk(message: MessageTable, data: dict[str, Any]) -> bool:
+        if WorkspaceRunService._derive_message_actor(message.sender, message.sender_name) != "assistant":
+            return False
+        if WorkspaceRunService._message_state(message, data) is not None:
+            return False
+        if any(isinstance(data.get(key), str) and data.get(key).strip() for key in ("text", "result", "output")):
+            return False
+        return any(isinstance(data.get(key), str) and data.get(key).strip() for key in ("delta", "chunk"))
 
     @staticmethod
     def _message_id_from_build_data(data: dict[str, Any]) -> UUID | None:
@@ -6303,6 +6318,11 @@ class WorkspaceRunService:
         if not isinstance(value, dict):
             return None
 
+        if WorkspaceRunService._payload_has_non_conversation_marker(value):
+            return WorkspaceRunService._extract_renderable_content_blocks_text(
+                value.get("content_blocks") or value.get("contentBlocks")
+            )
+
         safe_result_output_text = WorkspaceRunService._extract_renderable_result_output_text(value)
         if safe_result_output_text:
             return safe_result_output_text
@@ -6436,7 +6456,7 @@ class WorkspaceRunService:
         return joined or None
 
     @staticmethod
-    def _payload_looks_non_conversation(value: dict[str, Any]) -> bool:
+    def _payload_has_non_conversation_marker(value: dict[str, Any]) -> bool:
         marker_candidates = [
             value.get("type"),
             value.get("category"),
@@ -6454,7 +6474,11 @@ class WorkspaceRunService:
         }
         if normalized & _NON_CONVERSATION_MESSAGE_MARKERS:
             return True
-        if any(marker in normalized for marker in {"reasoning", "chain of thought", "chain-of-thought"}):
+        return any(marker in normalized for marker in {"reasoning", "chain of thought", "chain-of-thought"})
+
+    @staticmethod
+    def _payload_looks_non_conversation(value: dict[str, Any]) -> bool:
+        if WorkspaceRunService._payload_has_non_conversation_marker(value):
             return True
         return any(
             sensitive in _normalize_sensitive_key(str(key))

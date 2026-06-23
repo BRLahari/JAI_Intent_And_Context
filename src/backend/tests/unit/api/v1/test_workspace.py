@@ -37,7 +37,11 @@ from langflow.services.workspace.schemas import (
     WorkspaceRunUpdate,
     WorkspaceStageStatus,
 )
-from langflow.services.workspace.service import WorkspaceRunService, redact_workspace_event_payload
+from langflow.services.workspace.service import (
+    WorkspaceBuildStreamState,
+    WorkspaceRunService,
+    redact_workspace_event_payload,
+)
 from lfx.services.deps import injectable_session_scope
 from pydantic import ValidationError
 from sqlalchemy import func
@@ -5569,6 +5573,74 @@ async def test_workspace_build_queue_data_result_matching_user_prompt_creates_as
     assert message_events[0]["payload"]["id"] != str(user_message.id)
     assert message_events[0]["payload"]["actor"] == "assistant"
     assert envelopes[-1]["payload"]["payload"]["status"] == "COMPLETED"
+
+
+async def test_workspace_build_queue_existing_message_chunk_waits_for_terminal_update(
+    async_session: AsyncSession,
+    workspace_run: WorkspaceRun,
+) -> None:
+    message = MessageTable(
+        text="",
+        sender="Machine",
+        sender_name="AI",
+        session_id=workspace_run.session_id,
+        flow_id=workspace_run.flow_id,
+        content_blocks=[],
+        category="message",
+        session_metadata={"workspace_run_id": str(workspace_run.id)},
+    )
+    await _persist(async_session, message)
+
+    envelopes = await _collect_build_queue_workspace_envelopes(
+        async_session,
+        workspace_run,
+        [
+            {"event": "add_message", "data": {"id": str(message.id), "chunk": "first ", "sender": "Machine"}},
+            {"event": "token", "data": "second"},
+            {
+                "event": "add_message",
+                "data": {
+                    "id": str(message.id),
+                    "data": {"result": "first second"},
+                    "properties": {"state": "complete"},
+                    "sender": "Machine",
+                },
+            },
+            {"event": "end", "data": {}},
+        ],
+    )
+
+    assert [envelope["event"] for envelope in envelopes if envelope["event"].startswith("message.")] == [
+        "message.delta",
+        "message.delta",
+        "message.created",
+        "message.completed",
+    ]
+    persisted = await async_session.get(MessageTable, message.id)
+    assert persisted is not None
+    assert persisted.text == "first second"
+    assert envelopes[-1]["payload"]["payload"]["status"] == "COMPLETED"
+
+
+def test_workspace_renderable_explicit_debug_result_stays_trace_only(workspace_run: WorkspaceRun) -> None:
+    data = {"type": "debug", "result": "debug text", "rawToolOutput": {"token": "secret"}}
+
+    assert WorkspaceRunService._build_message_created_envelope_from_build_data(workspace_run, data) is None
+
+
+def test_workspace_build_state_payload_uses_delta_preview_not_full_text() -> None:
+    state = WorkspaceBuildStreamState(
+        visible_assistant_output_seen=True,
+        message_delta_count=1,
+        last_message_delta_text="x" * 250,
+        accumulated_message_delta_text="x" * 250,
+    )
+
+    payload = WorkspaceRunService._safe_build_stream_state_payload(state)
+
+    assert "accumulated_message_delta_text" not in payload
+    assert payload["accumulated_message_delta_length"] == 250
+    assert payload["accumulated_message_delta_preview"] == "x" * 200
 
 
 async def test_workspace_build_queue_partial_synthetic_result_allows_later_completed_update(
