@@ -5009,6 +5009,167 @@ async def test_stream_workspace_run_message_updates_status_persists_messages_and
     assert actor_by_text == {"Hello workspace": "user", "Hello from the assistant": "assistant"}
 
 
+def _workspace_preflight_node(node_id: str, type_value: str, *, mode: str | None = None) -> dict:
+    template = {"mode": {"value": mode}} if mode is not None else {}
+    return {
+        "id": node_id,
+        "type": "genericNode",
+        "data": {
+            "id": node_id,
+            "type": type_value,
+            "node": {"display_name": "Policies" if "Policies" in type_value else type_value, "template": template},
+        },
+    }
+
+
+async def _run_workspace_preflight_stream(
+    *,
+    async_session: AsyncSession,
+    current_user: User,
+    workspace_run: WorkspaceRun,
+) -> list[dict[str, object]]:
+    return await _collect_workspace_stream_events(
+        WorkspaceRunService.stream_run_message(
+            session=async_session,
+            current_user=current_user,
+            run=workspace_run,
+            payload=WorkspaceRunMessageCreate(text="Preflight check"),
+        )
+    )
+
+
+@pytest.mark.parametrize("component_name", ["WorkspaceMemoryProbe", "SmokePolicyProbe"])
+async def test_stream_workspace_run_message_missing_component_preflight_fails_before_build(
+    async_session: AsyncSession,
+    current_user: User,
+    workspace_run: WorkspaceRun,
+    monkeypatch: pytest.MonkeyPatch,
+    component_name: str,
+):
+    flow = await async_session.get(Flow, workspace_run.flow_id)
+    assert flow is not None
+    flow.data = {"nodes": [_workspace_preflight_node(f"{component_name}-1", component_name)], "edges": []}
+    await _persist(async_session, flow)
+
+    def fake_migrate_flow_payload(payload):  # noqa: ARG001
+        return SimpleNamespace(
+            records=[
+                SimpleNamespace(
+                    legacy_value=component_name,
+                    node_id=f"{component_name}-1",
+                    error=SimpleNamespace(code="component-not-found-with-hint"),
+                )
+            ]
+        )
+
+    async def fail_start_flow_build(**kwargs):  # noqa: ARG001
+        pytest.fail("preflight failure must not start a workspace flow build")
+
+    monkeypatch.setattr("langflow.services.workspace.service.migrate_flow_payload", fake_migrate_flow_payload)
+    monkeypatch.setattr("langflow.services.workspace.service._start_workspace_flow_build", fail_start_flow_build)
+
+    events = await _run_workspace_preflight_stream(
+        async_session=async_session,
+        current_user=current_user,
+        workspace_run=workspace_run,
+    )
+
+    assert [event["event"] for event in events] == [
+        "run.status.updated",
+        "message.created",
+        "workspace.error",
+        "trace.event.created",
+        "run.status.updated",
+    ]
+    assert events[2]["payload"]["error"] == f"Missing component: {component_name}"
+    trace_payload = events[3]["payload"]["payload"]["raw_event"]
+    assert trace_payload["reason"] == "workspace_flow_preflight_failed"
+    assert trace_payload["missingComponents"] == [{"component": component_name, "nodeId": f"{component_name}-1"}]
+    assert trace_payload["sourceFlowId"] == str(workspace_run.flow_id)
+    assert trace_payload["runId"] == str(workspace_run.id)
+    assert all(
+        event["payload"].get("payload", {}).get("raw_event", {}).get("reason") != "no_visible_assistant_response"
+        for event in events
+        if isinstance(event.get("payload"), dict)
+    )
+    messages = await WorkspaceRunService.list_run_messages(async_session, current_user, workspace_run.id)
+    assert [(message.actor, message.text) for message in messages.items] == [("user", "Preflight check")]
+    await async_session.refresh(workspace_run)
+    assert workspace_run.status == WorkspaceRunStatus.FAILED
+
+
+async def test_stream_workspace_run_message_policies_generate_mode_preflight_fails_before_build(
+    async_session: AsyncSession,
+    current_user: User,
+    workspace_run: WorkspaceRun,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    flow = await async_session.get(Flow, workspace_run.flow_id)
+    assert flow is not None
+    flow.data = {
+        "nodes": [
+            _workspace_preflight_node(
+                "policies-1",
+                "ext:models_and_agents:PoliciesComponent@official",
+                mode="🛠️ Generate",
+            )
+        ],
+        "edges": [],
+    }
+    await _persist(async_session, flow)
+
+    async def fail_start_flow_build(**kwargs):  # noqa: ARG001
+        pytest.fail("Policies Generate mode preflight failure must not start a workspace flow build")
+
+    monkeypatch.setattr("langflow.services.workspace.service._start_workspace_flow_build", fail_start_flow_build)
+
+    events = await _run_workspace_preflight_stream(
+        async_session=async_session,
+        current_user=current_user,
+        workspace_run=workspace_run,
+    )
+
+    assert events[2]["event"] == "workspace.error"
+    assert events[2]["payload"]["error"].startswith("Policies Generate mode is not supported")
+    assert events[3]["payload"]["payload"]["raw_event"]["nodeLocations"] == [
+        {"nodeId": "policies-1", "component": "Policies", "mode": "🛠️ Generate"}
+    ]
+    assert events[-1]["payload"]["payload"]["status"] == "FAILED"
+
+
+async def test_stream_workspace_run_message_valid_migrated_flow_proceeds_to_build(
+    async_session: AsyncSession,
+    current_user: User,
+    workspace_run: WorkspaceRun,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    flow = await async_session.get(Flow, workspace_run.flow_id)
+    assert flow is not None
+    flow.data = {"nodes": [_workspace_preflight_node("memory-1", "WorkspaceMemoryProbe")], "edges": []}
+    await _persist(async_session, flow)
+    fake_queue_service = _WorkspaceStreamFakeQueueService()
+    build_started = False
+
+    async def fake_start_flow_build(**kwargs):  # noqa: ARG001
+        nonlocal build_started
+        build_started = True
+        fake_queue_service.set_events([{"event": "token", "data": {"chunk": "ok"}}, {"event": "end", "data": {}}])
+        return "valid-migrated-flow-job"
+
+    monkeypatch.setattr("langflow.services.workspace.service.get_queue_service", lambda: fake_queue_service)
+    monkeypatch.setattr("langflow.services.workspace.service._start_workspace_flow_build", fake_start_flow_build)
+
+    events = await _run_workspace_preflight_stream(
+        async_session=async_session,
+        current_user=current_user,
+        workspace_run=workspace_run,
+    )
+
+    assert build_started is True
+    assert "message.delta" in [event["event"] for event in events]
+    assert events[-1]["payload"]["payload"]["status"] == "COMPLETED"
+
+
 async def test_stream_workspace_run_message_installs_observation_context_before_flow_build(
     async_session: AsyncSession,
     current_user: User,
