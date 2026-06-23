@@ -160,6 +160,7 @@ export type MemoryLedgerItem = {
   expiresAt?: string | null;
   rollbackAllowed?: boolean;
   traceEventId?: string | null;
+  source?: string | null;
   metadata?: Record<string, unknown>;
 };
 

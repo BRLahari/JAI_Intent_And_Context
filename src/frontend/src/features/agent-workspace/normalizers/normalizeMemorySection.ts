@@ -1,5 +1,8 @@
 import type { WorkspaceRunMemoryResponse } from "@/controllers/API/queries/workspace";
-import type { NormalizedMemory, NormalizedMemoryLedgerRow } from "../contracts/agentWorkspaceRun";
+import type {
+  NormalizedMemory,
+  NormalizedMemoryLedgerRow,
+} from "../contracts/agentWorkspaceRun";
 
 const EMPTY_LABEL = "—";
 
@@ -10,7 +13,12 @@ const asRecord = (value: unknown): Record<string, unknown> =>
   value && typeof value === "object" ? (value as Record<string, unknown>) : {};
 
 const asMemoryScope = (value: unknown): NormalizedMemoryLedgerRow["scope"] => {
-  if (value === "user" || value === "session" || value === "tenant" || value === "run") {
+  if (
+    value === "user" ||
+    value === "session" ||
+    value === "tenant" ||
+    value === "run"
+  ) {
     return value;
   }
   return "unknown";
@@ -125,6 +133,7 @@ export const normalizeMemorySection = (
       canRollback: rollbackAllowed,
       createdAt: asString(item.createdAt),
       traceEventId: item.traceEventId,
+      source: asString(item.source, ""),
       metadata: (record.metadata ?? undefined) as
         | Record<string, unknown>
         | undefined,

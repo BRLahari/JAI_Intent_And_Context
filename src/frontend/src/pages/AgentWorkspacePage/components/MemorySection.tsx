@@ -175,7 +175,12 @@ export function MemorySection({
                       className="text-[11px]"
                       style={{ color: theme.textTertiary }}
                     >
-                      {item.reason}
+                      {[
+                        item.reason,
+                        item.source ? `Source: ${item.source}` : null,
+                      ]
+                        .filter(Boolean)
+                        .join(" · ")}
                     </span>
                     <span
                       className="shrink-0 text-[11px]"

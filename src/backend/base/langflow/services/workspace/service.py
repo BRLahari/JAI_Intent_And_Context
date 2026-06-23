@@ -4177,6 +4177,10 @@ class WorkspaceRunService:
             if restricted and not include_restricted_values
             else WorkspaceRunService._safe_memory_value(entry.value)
         )
+        safe_metadata = WorkspaceRunService._sanitize_public_metadata(
+            redact_workspace_event_payload(entry.metadata_json)
+        )
+        source = safe_metadata.get("source") if isinstance(safe_metadata, dict) else None
         return WorkspaceMemoryLedgerEntryRead(
             id=entry.id,
             scope=entry.scope,
@@ -4189,6 +4193,7 @@ class WorkspaceRunService:
             rollback_allowed=entry.rollback_allowed,
             created_at=entry.created_at,
             trace_event_id=entry.trace_event_id,
+            source=source if isinstance(source, str) and source.strip() else None,
         )
 
     @staticmethod

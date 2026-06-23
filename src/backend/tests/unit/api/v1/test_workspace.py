@@ -1588,6 +1588,7 @@ async def test_record_memory_entry_writes_entry_event_and_memory_api(
         assert sensitive_key not in run_events[0].payload_json["metadata"]
     assert memory.items[0].key == "memory_smoke_code"
     assert memory.items[0].value == "ORCHID-731"
+    assert memory.items[0].source == "workspace_memory_probe"
     assert entries[0].metadata_json["source"] == "workspace_memory_probe"
 
     app = _workspace_test_app(current_user=current_user, session=async_session)
@@ -1600,6 +1601,9 @@ async def test_record_memory_entry_writes_entry_event_and_memory_api(
     assert memory_payload["items"][0]["value"] == "ORCHID-731"
     assert memory_payload["items"][0]["scope"] == "run"
     assert memory_payload["items"][0]["operation"] == "store"
+    assert memory_payload["items"][0]["source"] == "workspace_memory_probe"
+    assert "token" not in str(memory_payload["items"][0])
+    assert "password" not in str(memory_payload["items"][0])
 
     events_response = client.get(f"/api/v1/workspace/runs/{workspace_run.id}/events?event_type=memory.entry.created")
     assert events_response.status_code == 200

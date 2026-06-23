@@ -241,6 +241,7 @@ class WorkspaceMemoryLedgerEntryRead(WorkspaceReadSchema):
     rollback_allowed: bool = False
     created_at: datetime.datetime
     trace_event_id: uuid.UUID | None = None
+    source: str | None = None
 
 
 class WorkspaceMemoryLedgerResponse(WorkspaceReadSchema):
