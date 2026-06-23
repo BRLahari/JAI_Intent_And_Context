@@ -305,9 +305,13 @@ def test_emit_memory_entry_nowait_examples_do_not_use_key_keyword() -> None:
     searched_paths = [repo_root / "docs", repo_root / "src"]
     keyword_call_pattern = re.compile(r"emit_memory_entry_nowait\s*\([^)]*\bkey\s*=", re.DOTALL)
 
+    ignored_dirs = {".git", ".mypy_cache", ".pytest_cache", ".ruff_cache", ".venv", "node_modules", "site-packages"}
+
     offenders = []
     for base_path in searched_paths:
         for path in base_path.rglob("*"):
+            if ignored_dirs.intersection(path.parts):
+                continue
             if not path.is_file() or path.suffix not in {".md", ".py"}:
                 continue
             text = path.read_text(encoding="utf-8")

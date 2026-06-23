@@ -216,6 +216,7 @@ class WorkspaceMemoryProbe(Component):
         memory_key = (self.memory_key or "").strip()
         memory_value = (self.memory_value or "").strip()
         store = self._read_store()
+        context_id = getattr(self, "context_id", "default") or "default"
 
         if operation in {"store", "update"}:
             store[memory_key] = memory_value
@@ -224,11 +225,11 @@ class WorkspaceMemoryProbe(Component):
                 memory_key,
                 value=memory_value,
                 scope="run",
-                operation="store",
+                operation=operation,
                 source="workspace_memory_probe",
                 metadata={
                     "component": "WorkspaceMemoryProbe",
-                    "contextId": self.context_id or "default",
+                    "contextId": context_id,
                 },
             )
             result = {
@@ -250,7 +251,7 @@ class WorkspaceMemoryProbe(Component):
                 source="workspace_memory_probe",
                 metadata={
                     "component": "WorkspaceMemoryProbe",
-                    "contextId": self.context_id or "default",
+                    "contextId": context_id,
                 },
             )
             result = {
