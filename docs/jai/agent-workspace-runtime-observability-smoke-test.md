@@ -216,30 +216,51 @@ class WorkspaceMemoryProbe(Component):
         memory_key = (self.memory_key or "").strip()
         memory_value = (self.memory_value or "").strip()
         store = self._read_store()
+        context_id = getattr(self, "context_id", "default") or "default"
 
         if operation in {"store", "update"}:
             store[memory_key] = memory_value
             self._write_store(store)
-            emit_memory_entry_nowait(
+            emitted = emit_memory_entry_nowait(
                 memory_key,
                 value=memory_value,
+                scope="run",
                 operation=operation,
                 source="workspace_memory_probe",
-                metadata={"component": "workspace_memory_probe"},
+                metadata={
+                    "component": "WorkspaceMemoryProbe",
+                    "contextId": context_id,
+                },
             )
-            return Message(text=f"MEM_STORED: {memory_key}={memory_value}")
+            result = {
+                "workspaceMemoryEmitAttempted": emitted,
+                "key": memory_key,
+                "value": memory_value,
+                "operation": operation,
+            }
+            return Message(text=f"MEM_STORED: {memory_key}={memory_value}", data=result)
 
         if operation == "delete":
             old_value = store.pop(memory_key, "")
             self._write_store(store)
-            emit_memory_entry_nowait(
+            emitted = emit_memory_entry_nowait(
                 memory_key,
                 value=old_value,
+                scope="run",
                 operation="delete",
                 source="workspace_memory_probe",
-                metadata={"component": "workspace_memory_probe"},
+                metadata={
+                    "component": "WorkspaceMemoryProbe",
+                    "contextId": context_id,
+                },
             )
-            return Message(text=f"MEM_DELETED: {memory_key}")
+            result = {
+                "workspaceMemoryEmitAttempted": emitted,
+                "key": memory_key,
+                "value": old_value,
+                "operation": "delete",
+            }
+            return Message(text=f"MEM_DELETED: {memory_key}", data=result)
 
         return Message(text=store.get(memory_key, "MEM_NOT_FOUND"))
 ```
