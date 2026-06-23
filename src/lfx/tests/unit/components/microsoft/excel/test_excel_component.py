@@ -161,3 +161,43 @@ def test_graph_output_from_composite_connection_input_resolves_in_excel() -> Non
     client = excel._client()
 
     assert client.connection_id == "mconn_wired_1"
+
+
+def test_excel_client_forwards_component_user_id_for_live_connector(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("LANGFLOW_MICROSOFT_USER_ID", raising=False)
+    from lfx.components.microsoft.connector_client import MicrosoftConnectorClient, MockMicrosoftConnectorClient
+
+    component = ExcelComponent()
+    component._user_id = "user-excel-123"
+    component.connection_slot = "default"
+    component.microsoft_connection = {
+        "connection_slot": "default",
+        "connection_id": "mconn-excel-123",
+        "connector_base_url": "http://localhost:7860/api/v1/microsoft",
+        "status": "active",
+    }
+
+    client = component._client()
+
+    assert isinstance(client, MicrosoftConnectorClient)
+    assert not isinstance(client, MockMicrosoftConnectorClient)
+    assert client.connection_id == "mconn-excel-123"
+    assert client.user_id == "user-excel-123"
+
+
+def test_excel_client_mock_mode_still_works_without_user_id(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("LANGFLOW_MICROSOFT_USER_ID", raising=False)
+    from lfx.components.microsoft.connector_client import MockMicrosoftConnectorClient
+
+    component = ExcelComponent()
+    component.connection_slot = "default"
+    component.microsoft_connection = {
+        "connection_id": "mconn-excel-mock",
+        "connector_base_url": "mock://connector",
+    }
+
+    client = component._client()
+
+    assert isinstance(client, MockMicrosoftConnectorClient)
+    assert client.connection_id == "mconn-excel-mock"
+    assert client.user_id == "mock-user"
