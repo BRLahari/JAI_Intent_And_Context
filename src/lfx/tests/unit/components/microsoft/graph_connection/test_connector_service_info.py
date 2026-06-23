@@ -1,7 +1,10 @@
+import json
+
 from lfx.components.microsoft.graph_connection.connector_service_info import (
     MicrosoftConnectorServiceInfo,
     MicrosoftGraphConnection,
 )
+from lfx.schema import Data
 
 
 def test_graph_connection_defaults_to_safe_slot_only() -> None:
@@ -63,3 +66,41 @@ def test_connector_service_info_is_static_bundle_metadata_only() -> None:
         "code",
     }
     assert forbidden.isdisjoint(data)
+
+
+def test_graph_connection_handles_direct_resolved_connection_id_alias() -> None:
+    component = MicrosoftGraphConnection()
+    component.connection_slot = {
+        "connection_slot": "default",
+        "resolved_connection_id": "mconn_resolved_1",
+        "status": "active",
+    }
+
+    result = component.build_connection()
+
+    assert result.data == {
+        "connection_slot": "default",
+        "resolved_connection_id": "mconn_resolved_1",
+        "status": "active",
+    }
+
+
+def test_graph_connection_handles_direct_id_alias_data_wrapped_and_serialized() -> None:
+    component = MicrosoftGraphConnection()
+    component.connection_slot = Data(data={"connection_slot": "default", "id": "mconn_id_1", "status": "active"})
+
+    wrapped_result = component.build_connection()
+
+    assert wrapped_result.data == {"connection_slot": "default", "id": "mconn_id_1", "status": "active"}
+
+    component.connection_slot = json.dumps(
+        {"connection_slot": "default", "resolved_connection_id": "mconn_serialized_resolved", "status": "active"}
+    )
+
+    serialized_result = component.build_connection()
+
+    assert serialized_result.data == {
+        "connection_slot": "default",
+        "resolved_connection_id": "mconn_serialized_resolved",
+        "status": "active",
+    }

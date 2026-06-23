@@ -12,6 +12,7 @@ from lfx.io import Output
 from lfx.schema import Data
 
 _DEFAULT_SLOT = "default"
+_CONNECTION_ID_FIELDS = ("connection_id", "resolved_connection_id", "id")
 _ALLOWED_CONNECTION_FIELDS = {
     "connection_slot",
     "connection_id",
@@ -81,7 +82,7 @@ class MicrosoftGraphConnection(Component):
                 safe_connection["connection_slot"] = slot
                 return slot, safe_connection
 
-            if "connection_id" in normalized:
+            if any(field in normalized for field in _CONNECTION_ID_FIELDS):
                 safe_connection = cls.sanitize_connection_payload(normalized)
                 slot = cls._slot_from_values(safe_connection.get("connection_slot"), raw_slot, value_slot)
                 safe_connection["connection_slot"] = slot
