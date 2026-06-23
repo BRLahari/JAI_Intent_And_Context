@@ -854,3 +854,86 @@ class TestFlushParentChildOrder:
         assert span_objects[0].id == parent_uuid
         assert span_objects[1].id == child_uuid
         assert span_objects[1].parent_span_id == parent_uuid
+
+    @pytest.mark.asyncio
+    async def test_flush_drops_missing_parent_without_raising(self):
+        """A child span whose parent is absent is persisted as a root span with safe metadata."""
+        from contextlib import nullcontext
+
+        flow_id = str(uuid4())
+        tracer = _make_tracer(flow_id=flow_id)
+        missing_parent_uuid = uuid4()
+        child_uuid = uuid4()
+        tracer.completed_spans = [
+            {
+                "id": str(child_uuid),
+                "name": "Orphan Child Span",
+                "span_type": SpanType.CHAIN,
+                "inputs": {},
+                "outputs": None,
+                "start_time": datetime.now(tz=timezone.utc),
+                "end_time": datetime.now(tz=timezone.utc),
+                "latency_ms": 5,
+                "status": SpanStatus.OK,
+                "error": None,
+                "attributes": {"safe": "metadata"},
+                "span_source": "component",
+                "parent_span_id": missing_parent_uuid,
+            }
+        ]
+
+        merged_objects = []
+        mock_session = AsyncMock()
+        mock_session.__aenter__ = AsyncMock(return_value=mock_session)
+        mock_session.__aexit__ = AsyncMock(return_value=False)
+        mock_session.no_autoflush = nullcontext()
+        missing_parent_result = MagicMock()
+        missing_parent_result.first.return_value = None
+        mock_session.exec = AsyncMock(return_value=missing_parent_result)
+
+        async def capture_merge(obj):
+            merged_objects.append(obj)
+
+        mock_session.merge = capture_merge
+
+        with patch("lfx.services.deps.session_scope", return_value=mock_session):
+            await tracer._flush_to_database()
+
+        from langflow.services.database.models.traces.model import SpanTable
+
+        child = next(o for o in merged_objects if isinstance(o, SpanTable))
+        assert child.id == child_uuid
+        assert child.parent_span_id is None
+        assert child.attributes["orphan_parent_span_id"] == str(missing_parent_uuid)
+        assert child.attributes["orphan_parent_span_dropped"] is True
+        assert child.attributes["safe"] == "metadata"
+
+    @pytest.mark.asyncio
+    async def test_flush_exception_is_best_effort_and_does_not_raise(self):
+        """Trace persistence failures must not escape into agent/message persistence paths."""
+        flow_id = str(uuid4())
+        tracer = _make_tracer(flow_id=flow_id)
+        tracer.completed_spans = [
+            {
+                "id": str(uuid4()),
+                "name": "Span",
+                "span_type": SpanType.CHAIN,
+                "inputs": {},
+                "outputs": None,
+                "start_time": datetime.now(tz=timezone.utc),
+                "end_time": datetime.now(tz=timezone.utc),
+                "latency_ms": 5,
+                "status": SpanStatus.OK,
+                "error": None,
+                "attributes": {},
+                "span_source": "component",
+            }
+        ]
+
+        mock_session = AsyncMock()
+        mock_session.__aenter__ = AsyncMock(return_value=mock_session)
+        mock_session.__aexit__ = AsyncMock(return_value=False)
+        mock_session.merge = AsyncMock(side_effect=RuntimeError("simulated span persistence failure"))
+
+        with patch("lfx.services.deps.session_scope", return_value=mock_session):
+            await tracer._flush_to_database()
