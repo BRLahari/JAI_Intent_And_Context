@@ -1,0 +1,56 @@
+{
+  "name": "Workspace Observability Smoke - Policies Evidence",
+  "description": "Repository-owned smoke flow definition for Agent Workspace observability with Policies in Guard mode and SQL evidence metadata.",
+  "data": {
+    "nodes": [
+      {
+        "id": "smoke-policy-probe-1",
+        "type": "genericNode",
+        "data": {
+          "id": "smoke-policy-probe-1",
+          "type": "ext:tools:SmokePolicyProbe@official",
+          "node": {
+            "display_name": "Smoke Policy Probe",
+            "template": {
+              "probe_input": {"value": "workspace-smoke"}
+            }
+          }
+        }
+      },
+      {
+        "id": "policies-guard-1",
+        "type": "genericNode",
+        "data": {
+          "id": "policies-guard-1",
+          "type": "ext:models_and_agents:PoliciesComponent@official",
+          "node": {
+            "display_name": "Policies",
+            "template": {
+              "enabled": {"value": true},
+              "mode": {"value": "🛡️ Guard"},
+              "project": {"value": "workspace_observability_smoke_policies_evidence"},
+              "policies": {"value": ["Allow the smoke_policy_probe tool and SQL summary evidence path for workspace runtime smoke verification."]}
+            }
+          }
+        }
+      },
+      {
+        "id": "sql-evidence-summary-1",
+        "type": "genericNode",
+        "data": {
+          "id": "sql-evidence-summary-1",
+          "type": "SQLComponent",
+          "node": {
+            "display_name": "SQL Database",
+            "template": {
+              "query": {"value": "SELECT support_plan, COUNT(*) AS customer_count FROM customers GROUP BY support_plan"},
+              "evidence_metadata": {"value": {"queryHash": "precomputed-smoke-query-hash", "table": "customers"}},
+              "expected_final_answer": {"value": "Active customers by support plan:\n- Business: 2\n- Enterprise: 2\nCompany data used: yes"}
+            }
+          }
+        }
+      }
+    ],
+    "edges": []
+  }
+}

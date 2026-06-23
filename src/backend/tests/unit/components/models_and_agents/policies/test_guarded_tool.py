@@ -418,3 +418,48 @@ async def test_guarded_tool_repeated_decisions_have_distinct_decision_ids_withou
     for _context, observation in recorder.guardrail_decisions:
         assert observation.metadata["toolName"] == lc_tool.name
         assert "person" not in observation.metadata
+
+
+class _AllowingToolguardRuntime:
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, traceback):
+        return False
+
+    async def guard_toolcall(self, name, *, args, delegate):  # noqa: ARG002
+        return None
+
+
+async def _workspace_smoke_echo_tool(probe_input: str = "workspace-smoke") -> str:
+    return f"Smoke Policy Probe OK: {probe_input}"
+
+
+@pytest.mark.asyncio
+async def test_guarded_tool_emits_workspace_guardrail_decision_observation(monkeypatch):
+    observations = []
+
+    async def fake_emit_guardrail_decision(observation):
+        observations.append(observation)
+
+    monkeypatch.setattr(
+        "lfx.components.models_and_agents.policies.guarded_tool.emit_guardrail_decision",
+        fake_emit_guardrail_decision,
+    )
+    tool = StructuredTool.from_function(
+        name="smoke_policy_probe",
+        description="Return a deterministic visible result for policy smoke-flow verification.",
+        coroutine=_workspace_smoke_echo_tool,
+    )
+    guarded_tool = GuardedTool(tool, [tool], _AllowingToolguardRuntime())
+
+    result = await guarded_tool.arun({"probe_input": "workspace-smoke"})
+
+    assert result == "Smoke Policy Probe OK: workspace-smoke"
+    assert len(observations) == 1
+    observation = observations[0]
+    assert observation.tool_name == "smoke_policy_probe"
+    assert observation.status == "pass"
+    assert observation.component_name == "Policies"
+    assert observation.metadata["toolName"] == "smoke_policy_probe"
+    assert observation.metadata["decisionId"].startswith("toolguard:smoke_policy_probe:")

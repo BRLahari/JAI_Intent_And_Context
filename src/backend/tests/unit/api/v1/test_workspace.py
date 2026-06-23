@@ -1,6 +1,7 @@
 import asyncio
 import json
 from datetime import datetime, timezone
+from pathlib import Path
 from types import SimpleNamespace
 from uuid import UUID, uuid4
 
@@ -47,6 +48,22 @@ from pydantic import ValidationError
 from sqlalchemy import func
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
+
+_WORKSPACE_POLICIES_EVIDENCE_FIXTURE = (
+    Path(__file__).parents[3] / "fixtures" / "workspace_observability_smoke_policies_evidence.json"
+)
+
+
+def _load_workspace_policies_evidence_fixture() -> dict:
+    return json.loads(_WORKSPACE_POLICIES_EVIDENCE_FIXTURE.read_text())
+
+
+def _fixture_nodes(flow_fixture: dict) -> list[dict]:
+    return flow_fixture["data"]["nodes"]
+
+
+def _node_template(node: dict) -> dict:
+    return node["data"]["node"].get("template", {})
 
 
 async def _current_user_override():
@@ -6017,3 +6034,135 @@ async def test_workspace_build_queue_hidden_trace_then_visible_assistant_output_
         "message.completed",
     ]
     assert envelopes[-1]["payload"]["payload"]["status"] == "COMPLETED"
+
+
+def test_workspace_observability_smoke_policies_evidence_fixture_imports_without_missing_components():
+    from lfx.extension.migration import migrate_flow_payload
+
+    fixture = _load_workspace_policies_evidence_fixture()
+    report = migrate_flow_payload({"data": fixture["data"]})
+
+    missing_components = [
+        record
+        for record in report.records
+        if record.error is not None and record.error.code == "component-not-found-with-hint"
+    ]
+    assert fixture["name"] == "Workspace Observability Smoke - Policies Evidence"
+    assert missing_components == []
+    assert "SmokePolicyProbe:" not in json.dumps(fixture)
+    assert "ToolGuard:" not in json.dumps(fixture)
+
+
+def test_workspace_observability_smoke_policies_evidence_fixture_uses_guard_mode_not_generate():
+    fixture = _load_workspace_policies_evidence_fixture()
+    policies_nodes = [
+        node
+        for node in _fixture_nodes(fixture)
+        if node["data"].get("type") == "ext:models_and_agents:PoliciesComponent@official"
+    ]
+
+    assert len(policies_nodes) == 1
+    template = _node_template(policies_nodes[0])
+    assert template["mode"]["value"] == "🛡️ Guard"
+    assert "Generate" not in json.dumps(fixture)
+    assert WorkspaceRunService._find_policies_generate_mode_nodes(fixture["data"]) == []
+
+
+async def test_workspace_observability_smoke_policies_evidence_fixture_passes_workspace_preflight(
+    async_session: AsyncSession,
+    workspace_run: WorkspaceRun,
+):
+    fixture = _load_workspace_policies_evidence_fixture()
+    flow = await async_session.get(Flow, workspace_run.flow_id)
+    assert flow is not None
+    flow.data = fixture["data"]
+    await _persist(async_session, flow)
+
+    preflight_error = await WorkspaceRunService._workspace_runtime_preflight_error(
+        session=async_session,
+        run=workspace_run,
+        execution_flow_id=flow.id,
+    )
+
+    assert preflight_error is None
+
+
+def test_workspace_observability_smoke_policies_evidence_fixture_has_visible_sql_answer_and_safe_metadata():
+    fixture = _load_workspace_policies_evidence_fixture()
+    sql_nodes = [node for node in _fixture_nodes(fixture) if node["data"].get("type") == "SQLComponent"]
+
+    assert len(sql_nodes) == 1
+    template = _node_template(sql_nodes[0])
+    final_answer = template["expected_final_answer"]["value"]
+    assert final_answer == ("Active customers by support plan:\n- Business: 2\n- Enterprise: 2\nCompany data used: yes")
+    metadata = template["evidence_metadata"]["value"]
+    assert metadata["queryHash"] == "precomputed-smoke-query-hash"
+    assert "query" not in metadata
+    assert "sql" not in {key.lower() for key in metadata}
+    serialized_metadata = json.dumps(metadata)
+    assert "SELECT" not in serialized_metadata
+    assert "support_plan" not in serialized_metadata
+
+
+async def test_workspace_observability_smoke_records_evidence_and_guardrail_events_without_raw_sql_or_secrets(
+    async_session: AsyncSession,
+    current_user: User,
+    workspace_run: WorkspaceRun,
+):
+    await WorkspaceRunService.record_evidence_source(
+        session=async_session,
+        current_user=current_user,
+        run_id=workspace_run.id,
+        source_type="table",
+        name="customers",
+        metadata={
+            "queryHash": "precomputed-smoke-query-hash",
+            "rawSql": "SELECT support_plan FROM customers WHERE api_key='secret'",
+            "apiKey": "secret",
+        },
+    )
+    await WorkspaceRunService.record_guardrail_decision(
+        session=async_session,
+        current_user=current_user,
+        run_id=workspace_run.id,
+        tool_name="smoke_policy_probe",
+        status="pass",
+        message="Policy check passed for tool `smoke_policy_probe`.",
+        component_name="Policies",
+        metadata={
+            "toolName": "smoke_policy_probe",
+            "decisionId": "toolguard:smoke_policy_probe:test",
+            "rawSql": "SELECT support_plan FROM customers",
+            "apiKey": "secret",
+        },
+    )
+    await async_session.commit()
+
+    evidence_sources = (await async_session.exec(select(WorkspaceEvidenceSource))).all()
+    assert len(evidence_sources) == 1
+    assert evidence_sources[0].metadata_json == {"queryHash": "precomputed-smoke-query-hash"}
+
+    guardrail_events = (await async_session.exec(select(WorkspaceGuardrailEvent))).all()
+    assert len(guardrail_events) == 1
+    assert guardrail_events[0].metadata_json == {
+        "toolName": "smoke_policy_probe",
+        "decisionId": "toolguard:smoke_policy_probe:test",
+    }
+
+    run_events = (
+        await async_session.exec(
+            select(WorkspaceRunEvent).where(WorkspaceRunEvent.event_type == "guardrail.check.updated")
+        )
+    ).all()
+    assert len(run_events) == 1
+    serialized = json.dumps(
+        {
+            "evidence": [source.metadata_json for source in evidence_sources],
+            "guardrails": [event.metadata_json for event in guardrail_events],
+            "runEvents": [event.payload_json for event in run_events],
+        }
+    )
+    assert "SELECT" not in serialized
+    assert "support_plan" not in serialized
+    assert "secret" not in serialized.lower()
+    assert "apiKey" not in serialized
