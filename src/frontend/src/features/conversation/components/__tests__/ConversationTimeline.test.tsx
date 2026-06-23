@@ -699,3 +699,39 @@ describe("ConversationTimeline", () => {
     expect(screen.queryByText("Content block 1")).not.toBeInTheDocument();
   });
 });
+
+describe("ConversationTimeline legacy agent step filtering", () => {
+  it("does not render empty assistant Agent Steps trace messages", () => {
+    render(
+      <ConversationTimeline
+        messages={[
+          createMessage({
+            id: "legacy-empty-agent-steps",
+            text: "   ",
+            contentBlocks: [{ title: "Agent Steps", contents: [{ type: "status", text: "thinking" }] }],
+          }),
+        ]}
+      />,
+    );
+
+    expect(screen.queryByTestId("workspace-message")).not.toBeInTheDocument();
+  });
+
+  it("renders assistant messages with persisted text", () => {
+    render(<ConversationTimeline messages={[createMessage({ text: "ORCHID-731" })]} />);
+
+    expect(screen.getByText("ORCHID-731")).toBeInTheDocument();
+  });
+
+  it("renders empty assistant error messages", () => {
+    render(<ConversationTimeline messages={[createMessage({ text: "", error: true })]} />);
+
+    expect(screen.getByTestId("workspace-message")).toBeInTheDocument();
+  });
+
+  it("keeps empty user message behavior unchanged", () => {
+    render(<ConversationTimeline messages={[createMessage({ role: "user", text: "" })]} />);
+
+    expect(screen.queryByTestId("workspace-message")).not.toBeInTheDocument();
+  });
+});

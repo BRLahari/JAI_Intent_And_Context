@@ -34,6 +34,19 @@ describe("normalizeMemorySection", () => {
           traceEventId: null,
         },
         {
+          id: "run-write",
+          scope: "run",
+          operation: "write",
+          key: "memory_smoke_code",
+          value: "ORCHID-731",
+          redactedValue: null,
+          reason: "Run scoped memory",
+          expiry: null,
+          rollbackAllowed: false,
+          createdAt: "2026-06-08T00:01:30Z",
+          traceEventId: null,
+        },
+        {
           id: "bad-scope",
           scope: "workspace",
           operation: "read",
@@ -71,6 +84,14 @@ describe("normalizeMemorySection", () => {
         displayText: "topic = quarterly planning",
       },
       {
+        id: "run-write",
+        scope: "run",
+        operation: "write",
+        displayKey: "memory_smoke_code",
+        displayValue: "ORCHID-731",
+        displayText: "memory_smoke_code = ORCHID-731",
+      },
+      {
         id: "bad-scope",
         scope: "unknown",
         operation: "read",
@@ -82,7 +103,7 @@ describe("normalizeMemorySection", () => {
     expect(normalized?.items[0].displayValue).not.toContain("raw-secret-token");
     expect(normalized?.items[0].displayText).not.toContain("raw-secret-token");
     expect(normalized?.safetySummary).toEqual([
-      { id: "writes-this-run", label: "Writes this run", value: "1" },
+      { id: "writes-this-run", label: "Writes this run", value: "2" },
       {
         id: "redacted-count",
         label: "Redacted",
@@ -98,6 +119,7 @@ describe("normalizeMemorySection", () => {
       { id: "tenant-scope-count", label: "Tenant scope", value: "1" },
       { id: "session-scope-count", label: "Session scope", value: "1" },
       { id: "user-scope-count", label: "User scope", value: "0" },
+      { id: "run-scope-count", label: "Run scope", value: "1" },
     ]);
   });
 
