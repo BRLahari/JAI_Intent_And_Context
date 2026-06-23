@@ -5713,6 +5713,7 @@ class WorkspaceRunService:
                 if build_message_id is not None:
                     emitted_message_ids.add(build_message_id)
                 yield envelope
+                yield {**envelope, "event": "message.completed", "timestamp": _utc_isoformat()}
                 return
             if build_message_id is not None:
                 emitted_message_ids.add(build_message_id)
@@ -6084,8 +6085,9 @@ class WorkspaceRunService:
         payload = WorkspaceRunService._sanitize_public_metadata(redact_workspace_event_payload(data))
         if isinstance(payload, dict):
             payload["text"] = text
+            payload.setdefault("actor", "assistant")
         else:
-            payload = {"text": text}
+            payload = {"text": text, "actor": "assistant"}
         return {
             "event": "message.created",
             "run_id": str(run.id),
@@ -6125,21 +6127,39 @@ class WorkspaceRunService:
         )
         if content_blocks_text:
             return content_blocks_text
-        for key in ("text", "content", "delta", "chunk", "token"):
+
+        for key in ("text", "result", "output"):
             field_value = value.get(key)
             if isinstance(field_value, str) and field_value.strip():
-                return field_value
+                return WorkspaceRunService._redact_renderable_text_field(key, field_value)
+
+        for key in ("content", "message"):
+            field_value = value.get(key)
+            if isinstance(field_value, str) and field_value.strip():
+                return WorkspaceRunService._redact_renderable_text_field(key, field_value)
             if isinstance(field_value, dict) and not WorkspaceRunService._payload_looks_non_conversation(field_value):
                 nested = WorkspaceRunService._extract_renderable_message_text(field_value)
                 if nested:
                     return nested
-        message_value = value.get("message")
-        if isinstance(message_value, dict) and WorkspaceRunService._build_data_looks_assistant_authored(value):
-            return WorkspaceRunService._extract_renderable_message_text(message_value)
+
         data = value.get("data")
         if isinstance(data, dict) and not WorkspaceRunService._payload_looks_non_conversation(data):
-            return WorkspaceRunService._extract_renderable_message_text(data)
+            for key in ("result", "output"):
+                field_value = data.get(key)
+                if isinstance(field_value, str) and field_value.strip():
+                    return WorkspaceRunService._redact_renderable_text_field(key, field_value)
+            nested = WorkspaceRunService._extract_renderable_message_text(data)
+            if nested:
+                return nested
         return None
+
+    @staticmethod
+    def _redact_renderable_text_field(key: str, text: str) -> str:
+        """Run renderable build text through the workspace event redaction path before exposing it."""
+        redacted = redact_workspace_event_payload({key: text})
+        if isinstance(redacted, dict) and isinstance(redacted.get(key), str):
+            return redacted[key]
+        return text
 
     @staticmethod
     def _build_data_looks_assistant_authored(value: dict[str, Any]) -> bool:

@@ -5517,3 +5517,93 @@ async def test_stream_workspace_run_message_abort_cancels_build_and_marks_failed
     assert workspace_run.status == WorkspaceRunStatus.FAILED
     assert fake_queue_service.event_task is not None
     assert fake_queue_service.event_task.cancelled() or fake_queue_service.event_task.cancelling()
+
+
+async def test_workspace_build_queue_data_result_memory_output_completes_run(
+    async_session: AsyncSession,
+    workspace_run: WorkspaceRun,
+) -> None:
+    envelopes = await _collect_build_queue_workspace_envelopes(
+        async_session,
+        workspace_run,
+        [
+            {"event": "add_message", "data": {"data": {"result": "MEM_STORED: memory_smoke_code=ORCHID-731"}}},
+            {"event": "end", "data": {}},
+        ],
+    )
+
+    assert [envelope["event"] for envelope in envelopes if envelope["event"].startswith("message.")] == [
+        "message.created",
+        "message.completed",
+    ]
+    assert envelopes[-1]["payload"]["payload"]["status"] == "COMPLETED"
+
+
+async def test_workspace_build_queue_data_output_sql_final_answer_completes_run(
+    async_session: AsyncSession,
+    workspace_run: WorkspaceRun,
+) -> None:
+    final_answer = "The SQL query returned 42 completed orders."
+
+    envelopes = await _collect_build_queue_workspace_envelopes(
+        async_session,
+        workspace_run,
+        [
+            {"event": "add_message", "data": {"data": {"output": final_answer}}},
+            {"event": "end", "data": {}},
+        ],
+    )
+
+    message_events = [envelope for envelope in envelopes if envelope["event"].startswith("message.")]
+    assert [envelope["event"] for envelope in message_events] == ["message.created", "message.completed"]
+    assert message_events[0]["payload"]["text"] == final_answer
+    assert envelopes[-1]["payload"]["payload"]["status"] == "COMPLETED"
+
+
+def test_workspace_renderable_nested_content_blocks_extract_only_final_markdown_text() -> None:
+    text = WorkspaceRunService._extract_renderable_message_text(
+        {
+            "contentBlocks": [
+                {"type": "tool_use", "header": {"title": "Tool"}, "text": "hidden tool call"},
+                {"type": "markdown", "markdown": "# Final answer"},
+                {"type": "text", "text": "Additional final text"},
+            ]
+        }
+    )
+
+    assert text == "# Final answer\nAdditional final text"
+
+
+def test_workspace_renderable_pure_tool_status_debug_blocks_remain_trace_only(workspace_run: WorkspaceRun) -> None:
+    for data in (
+        {"type": "tool_use", "text": "tool text"},
+        {"type": "status", "text": "running"},
+        {"type": "debug", "data": {"result": "debug result"}},
+        {"content_blocks": [{"type": "tool_result", "text": "tool result"}]},
+    ):
+        assert WorkspaceRunService._build_message_created_envelope_from_build_data(workspace_run, data) is None
+
+
+async def test_workspace_build_queue_hidden_trace_then_visible_assistant_output_completes(
+    async_session: AsyncSession,
+    workspace_run: WorkspaceRun,
+) -> None:
+    hidden = _agent_steps_assistant_message(workspace_run, state="complete")
+    await _persist(async_session, hidden)
+
+    envelopes = await _collect_build_queue_workspace_envelopes(
+        async_session,
+        workspace_run,
+        [
+            {"event": "add_message", "data": {"id": str(hidden.id), "properties": {"state": "complete"}}},
+            {"event": "add_message", "data": {"data": {"result": "Visible assistant answer"}}},
+            {"event": "end", "data": {}},
+        ],
+    )
+
+    assert any(envelope["event"] == "trace.event.created" for envelope in envelopes)
+    assert [envelope["event"] for envelope in envelopes if envelope["event"].startswith("message.")] == [
+        "message.created",
+        "message.completed",
+    ]
+    assert envelopes[-1]["payload"]["payload"]["status"] == "COMPLETED"
