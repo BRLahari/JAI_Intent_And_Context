@@ -5710,12 +5710,14 @@ class WorkspaceRunService:
 
         message = await WorkspaceRunService._message_from_build_event(session, run, data, prompt_text=prompt_text)
         if message is None:
-            envelope = WorkspaceRunService._build_message_created_envelope_from_build_data(run, data)
-            if envelope is not None:
+            message = await WorkspaceRunService._persist_synthetic_message_from_build_data(session, run, data)
+            if message is not None:
+                emitted_message_ids.add(message.id)
                 if build_message_id is not None:
                     emitted_message_ids.add(build_message_id)
-                yield envelope
-                yield {**envelope, "event": "message.completed", "timestamp": _utc_isoformat()}
+                yield WorkspaceRunService._build_message_stream_envelope("message.created", run, message)
+                if WorkspaceRunService._derive_message_actor(message.sender, message.sender_name) == "assistant":
+                    yield WorkspaceRunService._build_message_stream_envelope("message.completed", run, message)
                 return
             if build_message_id is not None:
                 emitted_message_ids.add(build_message_id)
@@ -5776,6 +5778,66 @@ class WorkspaceRunService:
             return UUID(str(message_id))
         except ValueError:
             return None
+
+    @staticmethod
+    async def _persist_synthetic_message_from_build_data(
+        session: AsyncSession, run: WorkspaceRun, data: dict[str, Any]
+    ) -> MessageTable | None:
+        text = WorkspaceRunService._extract_renderable_message_text(data)
+        if text is None:
+            return None
+
+        actor = "user" if WorkspaceRunService._is_user_build_message(data) else "assistant"
+        sender = WorkspaceRunService._synthetic_message_text_field(
+            data, "sender", fallback="User" if actor == "user" else "Machine"
+        )
+        sender_name = WorkspaceRunService._synthetic_message_text_field(
+            data, "sender_name", "senderName", fallback="User" if actor == "user" else "AI"
+        )
+        message_id = WorkspaceRunService._message_id_from_build_data(data) or uuid4()
+        metadata = {"workspace_run_id": str(run.id)}
+        raw_metadata = data.get("session_metadata") or data.get("sessionMetadata")
+        if isinstance(raw_metadata, dict):
+            sanitized_metadata = WorkspaceRunService._sanitize_public_metadata(
+                redact_workspace_event_payload(raw_metadata)
+            )
+            if isinstance(sanitized_metadata, dict):
+                metadata.update(sanitized_metadata)
+            metadata["workspace_run_id"] = str(run.id)
+
+        properties = data.get("properties")
+        sanitized_properties = WorkspaceRunService._sanitize_public_metadata(redact_workspace_event_payload(properties))
+        if not isinstance(sanitized_properties, dict):
+            sanitized_properties = {}
+
+        message = MessageTable(
+            id=message_id,
+            flow_id=run.flow_id,
+            run_id=run.id,
+            session_id=run.session_id or WorkspaceRunService._make_session_id(run.id),
+            sender=sender,
+            sender_name=sender_name,
+            text=text,
+            files=[],
+            error=False,
+            edit=False,
+            category="message",
+            content_blocks=[],
+            properties=sanitized_properties,
+            session_metadata=metadata,
+        )
+        session.add(message)
+        await session.commit()
+        await session.refresh(message)
+        return message
+
+    @staticmethod
+    def _synthetic_message_text_field(data: dict[str, Any], *keys: str, fallback: str) -> str:
+        for key in keys:
+            value = data.get(key)
+            if isinstance(value, str) and value.strip():
+                return value
+        return fallback
 
     @staticmethod
     def _is_non_conversation_assistant_message(message: MessageTable) -> bool:
@@ -6088,15 +6150,20 @@ class WorkspaceRunService:
         payload = payload if isinstance(payload, dict) else {}
         timestamp = _utc_isoformat()
         message_id = WorkspaceRunService._message_id_from_build_data(data) or uuid4()
+        actor = "user" if WorkspaceRunService._is_user_build_message(data) else "assistant"
         payload.update(
             {
                 "id": str(message_id),
                 "flowId": str(run.flow_id) if run.flow_id is not None else None,
                 "sessionId": run.session_id or WorkspaceRunService._make_session_id(run.id),
                 "timestamp": timestamp,
-                "actor": "assistant",
-                "sender": "Machine",
-                "senderName": "AI",
+                "actor": actor,
+                "sender": WorkspaceRunService._synthetic_message_text_field(
+                    data, "sender", fallback="User" if actor == "user" else "Machine"
+                ),
+                "senderName": WorkspaceRunService._synthetic_message_text_field(
+                    data, "sender_name", "senderName", fallback="User" if actor == "user" else "AI"
+                ),
                 "text": text,
                 "files": [],
                 "error": False,

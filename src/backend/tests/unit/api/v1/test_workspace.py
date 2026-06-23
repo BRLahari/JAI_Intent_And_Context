@@ -5571,6 +5571,47 @@ async def test_workspace_build_queue_data_output_sql_final_answer_completes_run(
     assert created_payload["contentBlocks"] == []
     assert envelopes[-1]["payload"]["payload"]["status"] == "COMPLETED"
 
+    persisted = await async_session.get(MessageTable, UUID(str(created_payload["id"])))
+    assert persisted is not None
+    assert persisted.text == final_answer
+    assert persisted.session_id == workspace_run.session_id
+    assert persisted.flow_id == workspace_run.flow_id
+    assert persisted.run_id == workspace_run.id
+
+
+async def test_workspace_build_queue_user_authored_synthetic_message_preserves_sender_and_fails_without_assistant(
+    async_session: AsyncSession,
+    workspace_run: WorkspaceRun,
+) -> None:
+    envelopes = await _collect_build_queue_workspace_envelopes(
+        async_session,
+        workspace_run,
+        [
+            {
+                "event": "add_message",
+                "data": {"sender": "User", "senderName": "Pat", "text": "Runtime echoed user text differently"},
+            },
+            {"event": "end", "data": {}},
+        ],
+    )
+
+    message_events = [envelope for envelope in envelopes if envelope["event"].startswith("message.")]
+    assert [envelope["event"] for envelope in message_events] == ["message.created"]
+    assert message_events[0]["payload"]["sender"] == "User"
+    assert message_events[0]["payload"]["senderName"] == "Pat"
+    assert message_events[0]["payload"]["actor"] == "user"
+    assert envelopes[-1]["payload"]["payload"]["status"] == "FAILED"
+    assert any(
+        envelope["event"] == "trace.event.created"
+        and envelope["payload"]["payload"].get("raw_event", {}).get("reason") == "no_visible_assistant_response"
+        for envelope in envelopes
+    )
+
+    persisted = await async_session.get(MessageTable, UUID(str(message_events[0]["payload"]["id"])))
+    assert persisted is not None
+    assert persisted.sender == "User"
+    assert persisted.sender_name == "Pat"
+
 
 def test_workspace_renderable_nested_content_blocks_extract_only_final_markdown_text() -> None:
     text = WorkspaceRunService._extract_renderable_message_text(
