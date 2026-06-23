@@ -8,7 +8,13 @@ import uuid
 from enum import Enum
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field as PydanticField,
+    field_validator,
+    model_validator,
+)
 from pydantic.alias_generators import to_camel
 from sqlmodel import Field, SQLModel
 
@@ -241,6 +247,9 @@ class WorkspaceMemoryLedgerEntryRead(WorkspaceReadSchema):
     rollback_allowed: bool = False
     created_at: datetime.datetime
     trace_event_id: uuid.UUID | None = None
+    source: str | None = PydanticField(
+        default=None, exclude_if=lambda value: value is None
+    )
 
 
 class WorkspaceMemoryLedgerResponse(WorkspaceReadSchema):

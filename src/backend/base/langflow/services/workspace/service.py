@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from functools import partial
 from typing import TYPE_CHECKING, Any, Literal, Protocol
+from urllib.parse import urlsplit
 from uuid import UUID, uuid4
 
 from fastapi import BackgroundTasks, HTTPException, UploadFile, status
@@ -570,6 +571,47 @@ def redact_workspace_event_payload(payload: Any) -> Any:
     if isinstance(payload, tuple):
         return [redact_workspace_event_payload(item) for item in payload]
     return payload
+
+
+_SOURCE_VALUE_MAX_LENGTH = 128
+_SENSITIVE_SOURCE_VALUE_PATTERNS = (
+    re.compile(
+        r"(?:^|[?&;\s_-])"
+        r"(api[-_ ]?key|access[-_ ]?key|authorization|bearer|credential|password|secret|signature|sig|token)=",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"(?:^|[\s:])(bearer|token)\s+[A-Za-z0-9._~+/=-]{12,}",
+        re.IGNORECASE,
+    ),
+    re.compile(r"x-amz-(signature|credential|security-token)", re.IGNORECASE),
+    re.compile(r"eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}"),
+)
+
+
+def _source_url_has_userinfo_credentials(source: str) -> bool:
+    """Return whether a URL-like source embeds credentials in userinfo."""
+    try:
+        parsed = urlsplit(source)
+    except ValueError:
+        return False
+    return bool(parsed.scheme and parsed.netloc and (parsed.username or parsed.password))
+
+
+def _safe_workspace_source_value(source: Any) -> str | None:
+    """Return a display-safe memory source or a redaction marker for secret-like values."""
+    if not isinstance(source, str):
+        return None
+    safe_source = source.strip()
+    if not safe_source:
+        return None
+    if _is_sensitive_workspace_event_key(safe_source):
+        return _SSE_REDACTED_VALUE
+    if _source_url_has_userinfo_credentials(safe_source):
+        return _SSE_REDACTED_VALUE
+    if any(pattern.search(safe_source) for pattern in _SENSITIVE_SOURCE_VALUE_PATTERNS):
+        return _SSE_REDACTED_VALUE
+    return safe_source[:_SOURCE_VALUE_MAX_LENGTH]
 
 
 def _normalize_workspace_stream_event_name(event_name: str | None) -> str:
@@ -3412,9 +3454,9 @@ class WorkspaceRunService:
             runtime_metadata["source"] = source
         safe_metadata = WorkspaceRunService._safe_runtime_metadata(runtime_metadata)
         if source is not None and not _is_sensitive_workspace_event_key("source"):
-            sanitized_source = WorkspaceRunService._sanitize_public_metadata(redact_workspace_event_payload(source))
-            if isinstance(sanitized_source, str) and sanitized_source:
-                safe_metadata["source"] = sanitized_source[:128]
+            sanitized_source = _safe_workspace_source_value(redact_workspace_event_payload(source))
+            if sanitized_source:
+                safe_metadata["source"] = sanitized_source
         if (
             any(
                 bool(runtime_metadata.get(flag))
@@ -4177,6 +4219,11 @@ class WorkspaceRunService:
             if restricted and not include_restricted_values
             else WorkspaceRunService._safe_memory_value(entry.value)
         )
+        safe_metadata = WorkspaceRunService._sanitize_public_metadata(
+            redact_workspace_event_payload(entry.metadata_json)
+        )
+        raw_source = safe_metadata.get("source") if isinstance(safe_metadata, dict) else None
+        source = _safe_workspace_source_value(raw_source)
         return WorkspaceMemoryLedgerEntryRead(
             id=entry.id,
             scope=entry.scope,
@@ -4189,6 +4236,7 @@ class WorkspaceRunService:
             rollback_allowed=entry.rollback_allowed,
             created_at=entry.created_at,
             trace_event_id=entry.trace_event_id,
+            source=source,
         )
 
     @staticmethod
