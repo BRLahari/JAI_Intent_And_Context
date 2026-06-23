@@ -2158,25 +2158,32 @@ async def test_get_workspace_run_memory_redacts_secret_like_source(
     current_user: User,
     workspace_run: WorkspaceRun,
 ):
-    sensitive_source = "https://storage.example/object?token=hidden-token&signature=hidden-signature"
-    entry = WorkspaceMemoryEntry(
-        run_id=workspace_run.id,
-        scope="run",
-        key="memory_smoke_code",
-        value="ORCHID-731",
-        operation="store",
-        metadata_json={"source": sensitive_source},
-    )
-    await _persist(async_session, entry)
+    source_values = [
+        "https://storage.example/object?token=hidden-token&signature=hidden-signature",
+        "https://user:password@example.com/object",
+        "s3://access:secret@bucket/key",
+    ]
+    entries = [
+        WorkspaceMemoryEntry(
+            run_id=workspace_run.id,
+            scope="run",
+            key=f"memory_smoke_code_{index}",
+            value="ORCHID-731",
+            operation="store",
+            metadata_json={"source": source_value},
+        )
+        for index, source_value in enumerate(source_values)
+    ]
+    await _persist(async_session, *entries)
     app = _workspace_test_app(current_user=current_user, session=async_session)
 
     response = TestClient(app).get(f"/api/v1/workspace/runs/{workspace_run.id}/memory")
 
     assert response.status_code == 200
     payload = response.json()
-    assert payload["items"][0]["source"] == "[REDACTED]"
-    assert "hidden-token" not in str(payload)
-    assert "hidden-signature" not in str(payload)
+    assert [item["source"] for item in payload["items"]] == ["[REDACTED]"] * len(source_values)
+    for secret_value in ("hidden-token", "hidden-signature", "password", "access", "secret"):
+        assert secret_value not in str(payload)
 
 
 async def test_get_workspace_run_memory_redacts_sensitive_value(

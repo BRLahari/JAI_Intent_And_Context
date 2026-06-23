@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from functools import partial
 from typing import TYPE_CHECKING, Any, Literal, Protocol
+from urllib.parse import urlsplit
 from uuid import UUID, uuid4
 
 from fastapi import BackgroundTasks, HTTPException, UploadFile, status
@@ -588,6 +589,15 @@ _SENSITIVE_SOURCE_VALUE_PATTERNS = (
 )
 
 
+def _source_url_has_userinfo_credentials(source: str) -> bool:
+    """Return whether a URL-like source embeds credentials in userinfo."""
+    try:
+        parsed = urlsplit(source)
+    except ValueError:
+        return False
+    return bool(parsed.scheme and parsed.netloc and (parsed.username or parsed.password))
+
+
 def _safe_workspace_source_value(source: Any) -> str | None:
     """Return a display-safe memory source or a redaction marker for secret-like values."""
     if not isinstance(source, str):
@@ -596,6 +606,8 @@ def _safe_workspace_source_value(source: Any) -> str | None:
     if not safe_source:
         return None
     if _is_sensitive_workspace_event_key(safe_source):
+        return _SSE_REDACTED_VALUE
+    if _source_url_has_userinfo_credentials(safe_source):
         return _SSE_REDACTED_VALUE
     if any(pattern.search(safe_source) for pattern in _SENSITIVE_SOURCE_VALUE_PATTERNS):
         return _SSE_REDACTED_VALUE
