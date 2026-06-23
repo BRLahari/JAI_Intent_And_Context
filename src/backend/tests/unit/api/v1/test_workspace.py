@@ -5539,6 +5539,96 @@ async def test_workspace_build_queue_data_result_memory_output_completes_run(
     assert envelopes[-1]["payload"]["payload"]["status"] == "COMPLETED"
 
 
+async def test_workspace_build_queue_data_result_matching_user_prompt_creates_assistant_synthetic(
+    async_session: AsyncSession,
+    workspace_run: WorkspaceRun,
+) -> None:
+    prompt_text = "yes"
+    user_message = MessageTable(
+        text=prompt_text,
+        sender="User",
+        sender_name="User",
+        session_id=workspace_run.session_id,
+        flow_id=workspace_run.flow_id,
+        content_blocks=[],
+        category="message",
+    )
+    await _persist(async_session, user_message)
+
+    envelopes = await _collect_build_queue_workspace_envelopes(
+        async_session,
+        workspace_run,
+        [
+            {"event": "add_message", "data": {"data": {"result": prompt_text}}},
+            {"event": "end", "data": {}},
+        ],
+    )
+
+    message_events = [envelope for envelope in envelopes if envelope["event"].startswith("message.")]
+    assert [envelope["event"] for envelope in message_events] == ["message.created", "message.completed"]
+    assert message_events[0]["payload"]["id"] != str(user_message.id)
+    assert message_events[0]["payload"]["actor"] == "assistant"
+    assert envelopes[-1]["payload"]["payload"]["status"] == "COMPLETED"
+
+
+async def test_workspace_build_queue_partial_synthetic_result_allows_later_completed_update(
+    async_session: AsyncSession,
+    workspace_run: WorkspaceRun,
+) -> None:
+    message_id = uuid4()
+
+    envelopes = await _collect_build_queue_workspace_envelopes(
+        async_session,
+        workspace_run,
+        [
+            {
+                "event": "add_message",
+                "data": {
+                    "id": str(message_id),
+                    "data": {"result": "Working answer"},
+                    "properties": {"state": "partial"},
+                },
+            },
+            {
+                "event": "add_message",
+                "data": {
+                    "id": str(message_id),
+                    "data": {"result": "Working answer"},
+                    "properties": {"state": "complete"},
+                },
+            },
+            {"event": "end", "data": {}},
+        ],
+    )
+
+    assert [envelope["event"] for envelope in envelopes if envelope["event"].startswith("message.")] == [
+        "message.created",
+        "message.created",
+        "message.completed",
+    ]
+    assert envelopes[-1]["payload"]["payload"]["status"] == "COMPLETED"
+
+
+async def test_workspace_build_queue_streamed_delta_suppresses_anonymous_synthetic_final_event(
+    async_session: AsyncSession,
+    workspace_run: WorkspaceRun,
+) -> None:
+    envelopes = await _collect_build_queue_workspace_envelopes(
+        async_session,
+        workspace_run,
+        [
+            {"event": "token", "data": "Streamed final"},
+            {"event": "add_message", "data": {"data": {"result": "Streamed final"}}},
+            {"event": "end", "data": {}},
+        ],
+    )
+
+    assert [envelope["event"] for envelope in envelopes if envelope["event"].startswith("message.")] == [
+        "message.delta"
+    ]
+    assert envelopes[-1]["payload"]["payload"]["status"] == "COMPLETED"
+
+
 async def test_workspace_build_queue_data_result_reuses_existing_final_message(
     async_session: AsyncSession,
     workspace_run: WorkspaceRun,

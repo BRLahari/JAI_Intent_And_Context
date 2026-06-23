@@ -5419,7 +5419,12 @@ class WorkspaceRunService:
                         )
                         continue
                     async for envelope in WorkspaceRunService._build_message_envelopes_from_add_message(
-                        session, run, data, prompt_text=prompt_text, emitted_message_ids=emitted_message_ids
+                        session,
+                        run,
+                        data,
+                        prompt_text=prompt_text,
+                        emitted_message_ids=emitted_message_ids,
+                        state=state,
                     ):
                         WorkspaceRunService._update_build_stream_state_for_envelope(state, envelope)
                         yield envelope
@@ -5702,6 +5707,7 @@ class WorkspaceRunService:
         *,
         prompt_text: str | None = None,
         emitted_message_ids: set[UUID] | None = None,
+        state: WorkspaceBuildStreamState | None = None,
     ) -> AsyncIterator[dict[str, Any]]:
         emitted_message_ids = emitted_message_ids if emitted_message_ids is not None else set()
         build_message_id = WorkspaceRunService._message_id_from_build_data(data)
@@ -5712,12 +5718,25 @@ class WorkspaceRunService:
         if message is None:
             message = await WorkspaceRunService._persist_synthetic_message_from_build_data(session, run, data)
             if message is not None:
-                emitted_message_ids.add(message.id)
-                if build_message_id is not None:
-                    emitted_message_ids.add(build_message_id)
-                yield WorkspaceRunService._build_message_stream_envelope("message.created", run, message)
-                if WorkspaceRunService._derive_message_actor(message.sender, message.sender_name) == "assistant":
-                    yield WorkspaceRunService._build_message_stream_envelope("message.completed", run, message)
+                synthetic_state = WorkspaceRunService._message_state(message, data)
+                is_partial_synthetic = synthetic_state in {"partial", "streaming", "in_progress", "pending"}
+                actor = WorkspaceRunService._derive_message_actor(message.sender, message.sender_name)
+                suppress_duplicate_streamed_final = (
+                    actor == "assistant"
+                    and build_message_id is None
+                    and state is not None
+                    and state.message_delta_count > 0
+                    and state.visible_assistant_output_seen
+                    and synthetic_state in {None, "complete", "completed", "done", "final"}
+                )
+                if not is_partial_synthetic:
+                    emitted_message_ids.add(message.id)
+                    if build_message_id is not None:
+                        emitted_message_ids.add(build_message_id)
+                if not suppress_duplicate_streamed_final:
+                    yield WorkspaceRunService._build_message_stream_envelope("message.created", run, message)
+                    if actor == "assistant" and synthetic_state in {None, "complete", "completed", "done", "final"}:
+                        yield WorkspaceRunService._build_message_stream_envelope("message.completed", run, message)
                 return
             if build_message_id is not None:
                 emitted_message_ids.add(build_message_id)
@@ -5996,10 +6015,12 @@ class WorkspaceRunService:
                     session, run, message, prompt_text=prompt_text
                 )
         text = data.get("text")
+        require_assistant_match = False
         if not isinstance(text, str):
             text = WorkspaceRunService._extract_text_delta(data, include_nested=False)
         if not isinstance(text, str):
             text = WorkspaceRunService._extract_renderable_message_text(data)
+            require_assistant_match = isinstance(text, str)
         if not isinstance(text, str):
             return None
         sender = data.get("sender")
@@ -6012,6 +6033,11 @@ class WorkspaceRunService:
             .limit(10)
         )
         for message in (await session.exec(stmt)).all():
+            if (
+                require_assistant_match
+                and WorkspaceRunService._derive_message_actor(message.sender, message.sender_name) != "assistant"
+            ):
+                continue
             if WorkspaceRunService._message_matches_build_event(message, text, sender, sender_name):
                 return message
 
@@ -6025,6 +6051,11 @@ class WorkspaceRunService:
             .limit(10)
         )
         for message in (await session.exec(source_stmt)).all():
+            if (
+                require_assistant_match
+                and WorkspaceRunService._derive_message_actor(message.sender, message.sender_name) != "assistant"
+            ):
+                continue
             if WorkspaceRunService._message_matches_build_event(message, text, sender, sender_name):
                 return await WorkspaceRunService._message_in_workspace_run_namespace(
                     session, run, message, prompt_text=prompt_text
