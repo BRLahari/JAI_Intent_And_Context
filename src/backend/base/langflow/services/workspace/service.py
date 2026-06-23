@@ -159,6 +159,8 @@ _NON_CONVERSATION_MESSAGE_MARKERS = {
     "tool",
     "tool use",
     "tool_use",
+    "tool result",
+    "tool_result",
     "tools",
     "status",
     "trace",
@@ -451,6 +453,8 @@ class NoopWorkspaceRunContinuationAdapter:
 class WorkspaceBuildStreamState:
     visible_assistant_output_seen: bool = False
     message_delta_count: int = 0
+    last_message_delta_text: str | None = None
+    accumulated_message_delta_text: str = ""
     assistant_message_created_count: int = 0
     assistant_message_completed_count: int = 0
     hidden_add_message_count: int = 0
@@ -5417,7 +5421,12 @@ class WorkspaceRunService:
                         )
                         continue
                     async for envelope in WorkspaceRunService._build_message_envelopes_from_add_message(
-                        session, run, data, prompt_text=prompt_text, emitted_message_ids=emitted_message_ids
+                        session,
+                        run,
+                        data,
+                        prompt_text=prompt_text,
+                        emitted_message_ids=emitted_message_ids,
+                        state=state,
                     ):
                         WorkspaceRunService._update_build_stream_state_for_envelope(state, envelope)
                         yield envelope
@@ -5544,6 +5553,11 @@ class WorkspaceRunService:
         if event == "message.delta" and WorkspaceRunService._envelope_has_visible_assistant_output(envelope):
             state.visible_assistant_output_seen = True
             state.message_delta_count += 1
+            payload = envelope.get("payload")
+            delta = payload.get("delta") if isinstance(payload, dict) else None
+            if isinstance(delta, str) and delta.strip():
+                state.last_message_delta_text = delta
+                state.accumulated_message_delta_text += delta
         elif event == "message.created" and WorkspaceRunService._is_assistant_message_envelope(envelope):
             if WorkspaceRunService._envelope_has_visible_assistant_output(envelope):
                 state.visible_assistant_output_seen = True
@@ -5569,6 +5583,9 @@ class WorkspaceRunService:
         return {
             "visible_assistant_output_seen": state.visible_assistant_output_seen,
             "message_delta_count": state.message_delta_count,
+            "last_message_delta_text": state.last_message_delta_text,
+            "accumulated_message_delta_preview": state.accumulated_message_delta_text[-200:],
+            "accumulated_message_delta_length": len(state.accumulated_message_delta_text),
             "assistant_message_created_count": state.assistant_message_created_count,
             "assistant_message_completed_count": state.assistant_message_completed_count,
             "hidden_add_message_count": state.hidden_add_message_count,
@@ -5621,7 +5638,7 @@ class WorkspaceRunService:
     def _is_user_build_message(data: dict[str, Any]) -> bool:
         """Return whether build event metadata identifies the message as user-authored."""
         user_like_actors = {"user", "human", "you"}
-        for key in ("sender", "sender_name", "senderName", "actor"):
+        for key in ("sender", "sender_name", "senderName", "actor", "role"):
             value = data.get(key)
             if isinstance(value, str) and value.strip().lower() in user_like_actors:
                 return True
@@ -5700,6 +5717,7 @@ class WorkspaceRunService:
         *,
         prompt_text: str | None = None,
         emitted_message_ids: set[UUID] | None = None,
+        state: WorkspaceBuildStreamState | None = None,
     ) -> AsyncIterator[dict[str, Any]]:
         emitted_message_ids = emitted_message_ids if emitted_message_ids is not None else set()
         build_message_id = WorkspaceRunService._message_id_from_build_data(data)
@@ -5708,11 +5726,28 @@ class WorkspaceRunService:
 
         message = await WorkspaceRunService._message_from_build_event(session, run, data, prompt_text=prompt_text)
         if message is None:
-            envelope = WorkspaceRunService._build_message_created_envelope_from_build_data(run, data)
-            if envelope is not None:
-                if build_message_id is not None:
-                    emitted_message_ids.add(build_message_id)
-                yield envelope
+            message = await WorkspaceRunService._persist_synthetic_message_from_build_data(session, run, data)
+            if message is not None:
+                synthetic_state = WorkspaceRunService._message_state(message, data)
+                is_partial_synthetic = synthetic_state in {"partial", "streaming", "in_progress", "pending"}
+                actor = WorkspaceRunService._derive_message_actor(message.sender, message.sender_name)
+                suppress_duplicate_streamed_final = (
+                    actor == "assistant"
+                    and build_message_id is None
+                    and state is not None
+                    and state.message_delta_count > 0
+                    and state.visible_assistant_output_seen
+                    and state.accumulated_message_delta_text == message.text
+                    and synthetic_state in {None, "complete", "completed", "done", "final"}
+                )
+                if not is_partial_synthetic:
+                    emitted_message_ids.add(message.id)
+                    if build_message_id is not None:
+                        emitted_message_ids.add(build_message_id)
+                if not suppress_duplicate_streamed_final:
+                    yield WorkspaceRunService._build_message_stream_envelope("message.created", run, message)
+                    if actor == "assistant" and synthetic_state in {None, "complete", "completed", "done", "final"}:
+                        yield WorkspaceRunService._build_message_stream_envelope("message.completed", run, message)
                 return
             if build_message_id is not None:
                 emitted_message_ids.add(build_message_id)
@@ -5726,6 +5761,11 @@ class WorkspaceRunService:
             yield WorkspaceRunService._build_run_event_stream_envelope(raw_event)
             return
         if message.id in emitted_message_ids:
+            return
+        if WorkspaceRunService._is_existing_message_stream_chunk(message, data):
+            delta_envelope = WorkspaceRunService._build_message_delta_envelope(run, data)
+            if delta_envelope is not None:
+                yield delta_envelope
             return
         if WorkspaceRunService._is_partial_assistant_message(message, data):
             WorkspaceRunService._mark_workspace_hidden_message(message)
@@ -5752,6 +5792,7 @@ class WorkspaceRunService:
             await session.commit()
             yield WorkspaceRunService._build_run_event_stream_envelope(raw_event)
             return
+        message = await WorkspaceRunService._update_message_from_build_data(session, run, message, data)
         emitted_message_ids.add(message.id)
         if _is_workspace_hidden_message(message):
             WorkspaceRunService._clear_workspace_hidden_message(message)
@@ -5765,6 +5806,16 @@ class WorkspaceRunService:
             yield WorkspaceRunService._build_message_stream_envelope("message.completed", run, message)
 
     @staticmethod
+    def _is_existing_message_stream_chunk(message: MessageTable, data: dict[str, Any]) -> bool:
+        if WorkspaceRunService._derive_message_actor(message.sender, message.sender_name) != "assistant":
+            return False
+        if WorkspaceRunService._message_state(message, data) is not None:
+            return False
+        if any(isinstance(data.get(key), str) and data.get(key).strip() for key in ("text", "result", "output")):
+            return False
+        return any(isinstance(data.get(key), str) and data.get(key).strip() for key in ("delta", "chunk"))
+
+    @staticmethod
     def _message_id_from_build_data(data: dict[str, Any]) -> UUID | None:
         message_id = data.get("id") or data.get("message_id") or data.get("messageId")
         if not message_id:
@@ -5773,6 +5824,112 @@ class WorkspaceRunService:
             return UUID(str(message_id))
         except ValueError:
             return None
+
+    @staticmethod
+    async def _update_message_from_build_data(
+        session: AsyncSession, run: WorkspaceRun, message: MessageTable, data: dict[str, Any]
+    ) -> MessageTable:
+        text = WorkspaceRunService._extract_renderable_message_text(data)
+        changed = False
+        if isinstance(text, str) and text.strip() and message.text != text:
+            message.text = text
+            changed = True
+
+        properties = data.get("properties")
+        sanitized_properties = WorkspaceRunService._sanitize_public_metadata(redact_workspace_event_payload(properties))
+        if isinstance(sanitized_properties, dict) and sanitized_properties != (message.properties or {}):
+            message.properties = sanitized_properties
+            changed = True
+
+        metadata = WorkspaceRunService._synthetic_message_session_metadata(run, data, base=message.session_metadata)
+        if metadata != (message.session_metadata or {}):
+            message.session_metadata = metadata
+            changed = True
+
+        if message.run_id != run.id:
+            message.run_id = run.id
+            changed = True
+        if message.flow_id != run.flow_id:
+            message.flow_id = run.flow_id
+            changed = True
+        if message.session_id != (run.session_id or WorkspaceRunService._make_session_id(run.id)):
+            message.session_id = run.session_id or WorkspaceRunService._make_session_id(run.id)
+            changed = True
+
+        if changed:
+            session.add(message)
+            await session.commit()
+            await session.refresh(message)
+        return message
+
+    @staticmethod
+    def _synthetic_message_session_metadata(
+        run: WorkspaceRun, data: dict[str, Any], *, base: dict[str, Any] | None = None
+    ) -> dict[str, Any]:
+        metadata = dict(base) if isinstance(base, dict) else {}
+        raw_metadata = data.get("session_metadata") or data.get("sessionMetadata")
+        if isinstance(raw_metadata, dict):
+            sanitized_metadata = WorkspaceRunService._sanitize_public_metadata(
+                redact_workspace_event_payload(raw_metadata)
+            )
+            if isinstance(sanitized_metadata, dict):
+                metadata.update(sanitized_metadata)
+        metadata["workspace_run_id"] = str(run.id)
+        if run.created_by is not None:
+            metadata["user_id"] = str(run.created_by)
+        return metadata
+
+    @staticmethod
+    async def _persist_synthetic_message_from_build_data(
+        session: AsyncSession, run: WorkspaceRun, data: dict[str, Any]
+    ) -> MessageTable | None:
+        text = WorkspaceRunService._extract_renderable_message_text(data)
+        if text is None:
+            return None
+
+        actor = "user" if WorkspaceRunService._is_user_build_message(data) else "assistant"
+        sender = WorkspaceRunService._synthetic_message_text_field(
+            data, "sender", fallback="User" if actor == "user" else "Machine"
+        )
+        sender_name = WorkspaceRunService._synthetic_message_text_field(
+            data, "sender_name", "senderName", fallback="User" if actor == "user" else "AI"
+        )
+        message_id = WorkspaceRunService._message_id_from_build_data(data) or uuid4()
+        metadata = WorkspaceRunService._synthetic_message_session_metadata(run, data)
+
+        properties = data.get("properties")
+        sanitized_properties = WorkspaceRunService._sanitize_public_metadata(redact_workspace_event_payload(properties))
+        if not isinstance(sanitized_properties, dict):
+            sanitized_properties = {}
+
+        message = MessageTable(
+            id=message_id,
+            flow_id=run.flow_id,
+            run_id=run.id,
+            session_id=run.session_id or WorkspaceRunService._make_session_id(run.id),
+            sender=sender,
+            sender_name=sender_name,
+            text=text,
+            files=[],
+            error=False,
+            edit=False,
+            category="message",
+            content_blocks=[],
+            properties=sanitized_properties,
+            session_metadata=metadata,
+        )
+        session.add(message)
+        await session.commit()
+        await session.refresh(message)
+        return message
+
+    @staticmethod
+    def _synthetic_message_text_field(data: dict[str, Any], *keys: str, fallback: str) -> str:
+        for key in keys:
+            value = data.get(key)
+            if isinstance(value, str) and value.strip():
+                return value
+        return fallback
 
     @staticmethod
     def _is_non_conversation_assistant_message(message: MessageTable) -> bool:
@@ -5931,8 +6088,12 @@ class WorkspaceRunService:
                     session, run, message, prompt_text=prompt_text
                 )
         text = data.get("text")
+        require_assistant_match = False
         if not isinstance(text, str):
             text = WorkspaceRunService._extract_text_delta(data, include_nested=False)
+        if not isinstance(text, str):
+            text = WorkspaceRunService._extract_renderable_message_text(data)
+            require_assistant_match = isinstance(text, str)
         if not isinstance(text, str):
             return None
         sender = data.get("sender")
@@ -5945,6 +6106,11 @@ class WorkspaceRunService:
             .limit(10)
         )
         for message in (await session.exec(stmt)).all():
+            if require_assistant_match and (
+                WorkspaceRunService._derive_message_actor(message.sender, message.sender_name) != "assistant"
+                or not WorkspaceRunService._message_belongs_to_workspace_run(message, run)
+            ):
+                continue
             if WorkspaceRunService._message_matches_build_event(message, text, sender, sender_name):
                 return message
 
@@ -5958,11 +6124,23 @@ class WorkspaceRunService:
             .limit(10)
         )
         for message in (await session.exec(source_stmt)).all():
+            if require_assistant_match and (
+                WorkspaceRunService._derive_message_actor(message.sender, message.sender_name) != "assistant"
+                or not WorkspaceRunService._message_belongs_to_workspace_run(message, run)
+            ):
+                continue
             if WorkspaceRunService._message_matches_build_event(message, text, sender, sender_name):
                 return await WorkspaceRunService._message_in_workspace_run_namespace(
                     session, run, message, prompt_text=prompt_text
                 )
         return None
+
+    @staticmethod
+    def _message_belongs_to_workspace_run(message: MessageTable, run: WorkspaceRun) -> bool:
+        if message.run_id == run.id:
+            return True
+        metadata = message.session_metadata if isinstance(message.session_metadata, dict) else {}
+        return metadata.get("workspace_run_id") == str(run.id)
 
     @staticmethod
     def _message_matches_build_event(message: MessageTable, text: Any, sender: Any, sender_name: Any) -> bool:
@@ -6082,14 +6260,37 @@ class WorkspaceRunService:
         if text is None:
             return None
         payload = WorkspaceRunService._sanitize_public_metadata(redact_workspace_event_payload(data))
-        if isinstance(payload, dict):
-            payload["text"] = text
-        else:
-            payload = {"text": text}
+        payload = payload if isinstance(payload, dict) else {}
+        timestamp = _utc_isoformat()
+        message_id = WorkspaceRunService._message_id_from_build_data(data) or uuid4()
+        actor = "user" if WorkspaceRunService._is_user_build_message(data) else "assistant"
+        payload.update(
+            {
+                "id": str(message_id),
+                "flowId": str(run.flow_id) if run.flow_id is not None else None,
+                "sessionId": run.session_id or WorkspaceRunService._make_session_id(run.id),
+                "timestamp": timestamp,
+                "actor": actor,
+                "sender": WorkspaceRunService._synthetic_message_text_field(
+                    data, "sender", fallback="User" if actor == "user" else "Machine"
+                ),
+                "senderName": WorkspaceRunService._synthetic_message_text_field(
+                    data, "sender_name", "senderName", fallback="User" if actor == "user" else "AI"
+                ),
+                "text": text,
+                "files": [],
+                "error": False,
+                "edit": False,
+                "category": "message",
+                "contentBlocks": [],
+                "properties": {},
+                "sessionMetadata": {"workspace_run_id": str(run.id)},
+            }
+        )
         return {
             "event": "message.created",
             "run_id": str(run.id),
-            "timestamp": _utc_isoformat(),
+            "timestamp": timestamp,
             "payload": payload,
         }
 
@@ -6116,6 +6317,16 @@ class WorkspaceRunService:
             return value if value.strip() else None
         if not isinstance(value, dict):
             return None
+
+        if WorkspaceRunService._payload_has_non_conversation_marker(value):
+            return WorkspaceRunService._extract_renderable_content_blocks_text(
+                value.get("content_blocks") or value.get("contentBlocks")
+            )
+
+        safe_result_output_text = WorkspaceRunService._extract_renderable_result_output_text(value)
+        if safe_result_output_text:
+            return safe_result_output_text
+
         if WorkspaceRunService._payload_looks_non_conversation(value):
             return WorkspaceRunService._extract_renderable_content_blocks_text(
                 value.get("content_blocks") or value.get("contentBlocks")
@@ -6125,21 +6336,90 @@ class WorkspaceRunService:
         )
         if content_blocks_text:
             return content_blocks_text
-        for key in ("text", "content", "delta", "chunk", "token"):
+
+        for key in ("text", "result", "output", "delta", "chunk"):
             field_value = value.get(key)
             if isinstance(field_value, str) and field_value.strip():
-                return field_value
+                return WorkspaceRunService._redact_renderable_text_field(key, field_value)
             if isinstance(field_value, dict) and not WorkspaceRunService._payload_looks_non_conversation(field_value):
                 nested = WorkspaceRunService._extract_renderable_message_text(field_value)
+                if not nested:
+                    message_value = field_value.get("message")
+                    if isinstance(message_value, dict) and not WorkspaceRunService._payload_looks_non_conversation(
+                        message_value
+                    ):
+                        nested = WorkspaceRunService._extract_renderable_message_text(message_value)
                 if nested:
                     return nested
+
+        content_value = value.get("content")
+        if isinstance(content_value, str) and content_value.strip():
+            return WorkspaceRunService._redact_renderable_text_field("content", content_value)
+        if isinstance(content_value, dict) and not WorkspaceRunService._payload_looks_non_conversation(content_value):
+            nested = WorkspaceRunService._extract_renderable_message_text(content_value)
+            if nested:
+                return nested
+
         message_value = value.get("message")
-        if isinstance(message_value, dict) and WorkspaceRunService._build_data_looks_assistant_authored(value):
-            return WorkspaceRunService._extract_renderable_message_text(message_value)
+        if isinstance(message_value, str) and message_value.strip():
+            return WorkspaceRunService._redact_renderable_text_field("message", message_value)
+        if (
+            isinstance(message_value, dict)
+            and WorkspaceRunService._build_data_looks_assistant_authored(value)
+            and not WorkspaceRunService._payload_looks_non_conversation(message_value)
+        ):
+            nested = WorkspaceRunService._extract_renderable_message_text(message_value)
+            if nested:
+                return nested
+
         data = value.get("data")
         if isinstance(data, dict) and not WorkspaceRunService._payload_looks_non_conversation(data):
-            return WorkspaceRunService._extract_renderable_message_text(data)
+            for key in ("result", "output"):
+                field_value = data.get(key)
+                if isinstance(field_value, str) and field_value.strip():
+                    return WorkspaceRunService._redact_renderable_text_field(key, field_value)
+                if isinstance(field_value, dict) and not WorkspaceRunService._payload_looks_non_conversation(
+                    field_value
+                ):
+                    nested = WorkspaceRunService._extract_renderable_message_text(field_value)
+                    if not nested:
+                        message_value = field_value.get("message")
+                        if isinstance(message_value, dict) and not WorkspaceRunService._payload_looks_non_conversation(
+                            message_value
+                        ):
+                            nested = WorkspaceRunService._extract_renderable_message_text(message_value)
+                    if nested:
+                        return nested
+            nested = WorkspaceRunService._extract_renderable_message_text(data)
+            if nested:
+                return nested
         return None
+
+    @staticmethod
+    def _extract_renderable_result_output_text(value: dict[str, Any]) -> str | None:
+        for key in ("result", "output"):
+            field_value = value.get(key)
+            if isinstance(field_value, str) and field_value.strip():
+                return WorkspaceRunService._redact_renderable_text_field(key, field_value)
+            if isinstance(field_value, dict) and not WorkspaceRunService._payload_looks_non_conversation(field_value):
+                nested = WorkspaceRunService._extract_renderable_message_text(field_value)
+                if not nested:
+                    message_value = field_value.get("message")
+                    if isinstance(message_value, dict) and not WorkspaceRunService._payload_looks_non_conversation(
+                        message_value
+                    ):
+                        nested = WorkspaceRunService._extract_renderable_message_text(message_value)
+                if nested:
+                    return nested
+        return None
+
+    @staticmethod
+    def _redact_renderable_text_field(key: str, text: str) -> str:
+        """Run renderable build text through the workspace event redaction path before exposing it."""
+        redacted = redact_workspace_event_payload({key: text})
+        if isinstance(redacted, dict) and isinstance(redacted.get(key), str):
+            return redacted[key]
+        return text
 
     @staticmethod
     def _build_data_looks_assistant_authored(value: dict[str, Any]) -> bool:
@@ -6176,7 +6456,7 @@ class WorkspaceRunService:
         return joined or None
 
     @staticmethod
-    def _payload_looks_non_conversation(value: dict[str, Any]) -> bool:
+    def _payload_has_non_conversation_marker(value: dict[str, Any]) -> bool:
         marker_candidates = [
             value.get("type"),
             value.get("category"),
@@ -6194,7 +6474,11 @@ class WorkspaceRunService:
         }
         if normalized & _NON_CONVERSATION_MESSAGE_MARKERS:
             return True
-        if any(marker in normalized for marker in {"reasoning", "chain of thought", "chain-of-thought"}):
+        return any(marker in normalized for marker in {"reasoning", "chain of thought", "chain-of-thought"})
+
+    @staticmethod
+    def _payload_looks_non_conversation(value: dict[str, Any]) -> bool:
+        if WorkspaceRunService._payload_has_non_conversation_marker(value):
             return True
         return any(
             sensitive in _normalize_sensitive_key(str(key))
