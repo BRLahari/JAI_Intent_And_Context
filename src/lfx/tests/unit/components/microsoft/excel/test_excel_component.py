@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from lfx.components.microsoft._shared.errors import CONFIRMATION_REQUIRED, MISSING_PERMISSION
+from lfx.components.microsoft._shared.errors import CONFIRMATION_REQUIRED, MISSING_PERMISSION, MicrosoftConnectorError
 from lfx.components.microsoft._shared.schemas import MicrosoftError, MicrosoftInvokeResponse
 from lfx.components.microsoft.excel import ExcelComponent
 
@@ -122,10 +122,8 @@ def test_excel_with_only_slot_raises_controlled_connection_required_error() -> N
     component = _component()
     component.microsoft_connection = {"connection_slot": "default"}
 
-    with pytest.raises(Exception) as exc_info:
+    with pytest.raises(MicrosoftConnectorError, match="Microsoft connection required"):
         component._client()
-
-    assert getattr(exc_info.value, "message", "") == "Microsoft connection required"
 
 
 def test_graph_connection_to_excel_canvas_wiring_uses_safe_connection_object() -> None:
@@ -140,3 +138,26 @@ def test_graph_connection_to_excel_canvas_wiring_uses_safe_connection_object() -
     client = component._client()
 
     assert client.connection_id == "conn-wired-1"
+
+
+def test_graph_output_from_composite_connection_input_resolves_in_excel() -> None:
+    from lfx.components.microsoft.graph_connection.connector_service_info import MicrosoftGraphConnection
+
+    graph = MicrosoftGraphConnection()
+    graph.connection_slot = {
+        "value": "default",
+        "connection": {
+            "connection_slot": "default",
+            "connection_id": "mconn_wired_1",
+            "status": "active",
+            "authorized_applications": ["excel"],
+        },
+    }
+    graph_output = graph.build_connection()
+
+    excel = ExcelComponent()
+    excel.connection_slot = "default"
+    excel.microsoft_connection = graph_output
+    client = excel._client()
+
+    assert client.connection_id == "mconn_wired_1"

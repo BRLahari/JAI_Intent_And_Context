@@ -15,12 +15,16 @@ _DEFAULT_SLOT = "default"
 _ALLOWED_CONNECTION_FIELDS = {
     "connection_slot",
     "connection_id",
+    "resolved_connection_id",
+    "id",
     "tenant_id",
     "status",
     "email",
+    "user_principal_name",
     "granted_scopes",
     "authorized_applications",
     "expires_at",
+    "admin_consent",
 }
 
 
