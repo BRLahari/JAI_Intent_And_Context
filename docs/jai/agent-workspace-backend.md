@@ -8,6 +8,7 @@ Workspace reads and writes do not disclose foreign resources:
 
 - Owner/private workspace routes use the real owned `flow_id` in the URL and require that flow to belong to the current active user. Existing owner/private behavior is unchanged.
 - Shared/public workspace routes use the public source flow identifier as `source_flow_id` in the URL. The server verifies that source flow is public, then derives the current user's virtual workspace persistence flow id from `current_user.id + source_flow_id`.
+- Shared/public conversation sessions use that derived virtual flow id as the stable default session id. The default row still displays `Default Session` until the user renames it; renames update only display metadata and do not rewrite `MessageTable.session_id` or `WorkspaceRun.session_id`.
 - The client must never send, store, replay, or authorize with the virtual workspace flow id. It may receive sanitized provenance metadata for display, but the authoritative storage id is always derived server-side.
 - Shared sessions, shared runs, and shared message rows are isolated by the pair `current_user.id + source_flow_id`; two authenticated users opening the same public flow receive different virtual workspace namespaces.
 - Anonymous and AUTO_LOGIN fallback users are explicitly gated for shared persistence. They may keep local-only/ephemeral UI state, but they must not list, create, rename, or delete server-side shared workspace sessions or runs until a real authenticated identity is present.
@@ -17,6 +18,60 @@ Workspace reads and writes do not disclose foreign resources:
 - Memory rollback verifies generic run access first, then verifies that the memory entry belongs to that run.
 - Foreign flows, private flows opened through shared routes, non-public source flows, runs, approvals, and memory entries return `404 Run not found` or an equivalent non-leaking not-found response rather than revealing whether the resource exists. AUTO_LOGIN/anonymous shared-persistence attempts return the explicit gated authentication response and do not fall through to owner/private workspace routes.
 - The optional `tenant_id` evidence-scope filter and client-supplied run context never expand access. Tenant and scope access are derived or validated from trusted server-side identity.
+
+
+## Focused backend workspace test commands
+
+Run backend-focused workspace tests from a prepared `uv` workspace so the
+`langflow-base` package and backend test-only dependencies are installed instead
+of relying on ad hoc `PYTHONPATH` tweaks. The backend API test `conftest.py`
+imports `asgi_lifespan.LifespanManager`, so the active environment must include
+the repository `dev` dependency group (or the `langflow-base` package `dev`
+group when working directly in that subpackage). `asgi-lifespan` is declared in
+both the root workspace `dev` dependency group and `src/backend/base`'s `dev`
+dependency group; do not vendor it or skip the import.
+
+Recommended one-time local setup:
+
+```bash
+uv sync --group dev
+# If you are working only inside langflow-base and its package-local tests:
+uv sync --group dev --package langflow-base
+```
+
+Canonical focused commands from the repository root:
+
+```bash
+uv run pytest src/backend/tests/unit/api/v1/test_workspace.py -q
+uv run pytest src/backend/tests/unit/components/data_source/test_sql_executor.py -q
+uv run pytest src/backend/tests/unit/components/files_and_knowledge/test_knowledge.py -q
+uv run pytest src/backend/tests/unit/components/models_and_agents/policies/test_guarded_tool.py -q
+```
+
+Equivalent commands when your shell is already in `src/backend`:
+
+```bash
+uv run pytest tests/unit/api/v1/test_workspace.py -q
+uv run pytest tests/unit/components/data_source/test_sql_executor.py -q
+uv run pytest tests/unit/components/files_and_knowledge/test_knowledge.py -q
+uv run pytest tests/unit/components/models_and_agents/policies/test_guarded_tool.py -q
+```
+
+Package-local workspace service tests under `src/backend/base/langflow/tests`
+are not included in the root pytest `testpaths`, but they should still be run
+through `uv` after syncing the `langflow-base` dev group so `langflow` resolves
+from the editable workspace package:
+
+```bash
+uv run --package langflow-base pytest src/backend/base/langflow/tests/services/workspace -q
+# From src/backend, the same invocation is:
+uv run --package langflow-base pytest base/langflow/tests/services/workspace -q
+```
+
+Avoid plain `pytest` for these checks in a fresh checkout. Plain `pytest` can use
+a global Python environment that lacks `asgi-lifespan`, and running
+`base/langflow/tests/...` without the editable `langflow-base` package can fail
+with `ModuleNotFoundError: No module named 'langflow'`.
 
 ## Frontend page scope
 
@@ -52,9 +107,12 @@ Notification display counts in run detail and TopBar summaries are `notification
 | `GET` | `/api/v1/workspace` | Schema-hidden authenticated router registration check. |
 | `GET` | `/api/v1/workspace/flows/{flow_id}/runs` | List runs for an owned flow using the real owned `flow_id`. |
 | `GET` | `/api/v1/workspace/flows/{flow_id}/sessions` | List sessions for an owned flow by adapting existing run and message records. |
-| `GET` | `/api/v1/workspace/shared/flows/{source_flow_id}/sessions` | List sessions for a public shared source flow in the caller's server-derived virtual namespace. |
+| `GET` | `/api/v1/workspace/shared/flows/{source_flow_id}/sessions` | List sessions for a public shared source flow in the caller's server-derived virtual namespace. The returned items follow the conversation session shape: `id`, `title`, `hasMessages`, `runId`, `status`, `agentName`, `updatedAt`, `timeLabel`, and `isDefault`; the default shared `id` is the server-derived virtual flow id. |
+| `GET` | `/api/v1/workspace/shared/flows/{source_flow_id}/usage/window` | Return current-user rolling-window usage for a public shared source flow in the caller's server-derived virtual namespace. |
+| `GET` | `/api/v1/workspace/usage/window` | Return current-user rolling-window Agent Workspace usage, optionally filtered by `flow_id`. |
 | `PATCH` | `/api/v1/workspace/flows/{flow_id}/sessions/{session_id}` | Rename a session display title for an owned flow without changing the stable session id. |
 | `PATCH` | `/api/v1/workspace/shared/flows/{source_flow_id}/sessions/{session_id}` | Rename a session display title for a public shared source flow in the caller's virtual namespace. |
+| `PATCH` | `/api/v1/messages/session/{session_id}` and `/api/v1/messages/shared/session/{session_id}` | Playground compatibility rename endpoints update message `session_metadata.display_title` only and preserve stable `session_id`. |
 | `DELETE` | `/api/v1/workspace/flows/{flow_id}/sessions/{session_id}` | Delete message-only session state or archive run-backed session state for an owned flow. |
 | `DELETE` | `/api/v1/workspace/shared/flows/{source_flow_id}/sessions/{session_id}` | Delete message-only session state or archive run-backed session state for a public shared source flow in the caller's virtual namespace. |
 | `POST` | `/api/v1/workspace/flows/{flow_id}/runs` | Create a run for an owned flow using the real owned `flow_id`. |
@@ -69,7 +127,7 @@ Notification display counts in run detail and TopBar summaries are `notification
 | `GET` | `/api/v1/workspace/runs/{run_id}/memory/export` | Export the sanitized memory ledger for an accessible run. |
 | `POST` | `/api/v1/workspace/runs/{run_id}/memory/{memory_entry_id}/rollback` | Append a memory rollback ledger entry for an accessible run. |
 | `GET` | `/api/v1/workspace/runs/{run_id}/ops` | Return persisted and frontend-mapped ops metrics for an accessible run. |
-| `GET` | `/api/v1/workspace/runs/{run_id}/messages` | List messages from an accessible run's reused `MessageTable` session. |
+| `GET` | `/api/v1/workspace/runs/{run_id}/messages` | List messages from an accessible run's reused `MessageTable` session, including sanitized `properties` for conversation-first rendering. |
 | `POST` | `/api/v1/workspace/runs/{run_id}/messages` | Persist a user message in an accessible run's reused `MessageTable` session. |
 | `POST` | `/api/v1/workspace/runs/{run_id}/messages/stream` | Persist a user message, execute the workspace run through the playground pipeline, and stream conversation SSE envelopes. |
 | `GET` | `/api/v1/workspace/runs/{run_id}/approvals` | List approval requests for an accessible run. |
@@ -85,6 +143,39 @@ Notification display counts in run detail and TopBar summaries are `notification
 | `GET` | `/api/v1/workspace/runs/{run_id}/events/stream` | Alias for the sanitized SSE stream for an accessible run. |
 
 `GET /api/v1/workspace/evidence-scopes` returns `items[]` with `id`, `scope`, `tenantId`, `runCount`, `disabled`, and `disabledReason`. The authoritative field for selecting an evidence scope is the persisted `WorkspaceEvidenceScope.id` UUID. Run-derived scopes that do not have a persisted UUID remain visible for context but are returned with `id: null`, `disabled: true`, and a `disabledReason`; clients must treat them as unavailable/context-only and must not send the textual `scope` value as `evidenceScopeId`. Shared run creation must still omit `evidenceScopeId`; only run message endpoints such as `/runs/{run_id}/messages/stream` may receive a validated UUID evidence scope id.
+
+## Rolling-window user usage summary
+
+Agent Workspace exposes read-only rolling-window usage endpoints for the TopBar usage pills:
+
+```http
+GET /api/v1/workspace/shared/flows/{source_flow_id}/usage/window?window_hours=24
+GET /api/v1/workspace/usage/window?window_hours=24
+```
+
+`window_hours` is optional, defaults to `24`, and accepts integer values from `1` through `168`. `/api/v1/workspace/usage/window` also accepts optional `flow_id`. The server computes the window in UTC from `now_utc - window_hours` to `now_utc`.
+
+The response shape is:
+
+```json
+{
+  "windowStart": "...",
+  "windowEnd": "...",
+  "windowHours": 24,
+  "totalTokens": 40000,
+  "agentWorkingTimeMs": 23400000,
+  "runCount": 3,
+  "activeRunCount": 1,
+  "scope": "shared_flow",
+  "sourceFlowId": "...",
+  "flowId": "...",
+  "computedAt": "..."
+}
+```
+
+These totals are current-user rolling-window aggregates, not selected-session metrics. Archived `WorkspaceRun` records are excluded from the rolling 24-hour usage summary, and runs marked as archived by safe metadata do not contribute to `runCount`, `activeRunCount`, `totalTokens`, or `agentWorkingTimeMs`. Tokens are calculated per run by priority: trace/span leaf token usage, latest `WorkspaceOpsMetric` token metric, then assistant `MessageTable.properties.usage` fallback. Leaf-span detection is based on all spans in the trace, while token inclusion is still bounded by the rolling window using each leaf span's effective timestamp. This avoids counting aggregate parent spans when child spans exist outside the current window. When an assistant message is explicitly marked as aggregate usage, such as `usage_includes_tool_usage` / Agent Steps, the service compares that aggregate message usage with the trace/span leaf total and uses the larger value, so aggregate message usage can replace rather than merely fall back after trace/span tokens. Agent working time is calculated per run from merged trace/span intervals, with a run started/completed/failed interval fallback only when the run has no span data; traced runs with span rows outside the rolling window do not fall back to the run interval. Nested or overlapping spans inside one run are merged, while concurrent runs are summed as Agent capacity time. Active runs use current server time as their temporary end time until completion or failure.
+
+The implementation uses existing `WorkspaceRun`, `WorkspaceOpsMetric`, `TraceTable`, `SpanTable`, and `MessageTable` data only. It adds no new database table, no new cache table, no new SQLModel column, no new index, and no Alembic migration. Query cost depends on existing run/span/message volume within the rolling window, and final token counts for still-running spans may not appear until provider usage data is persisted. The shared route uses the current user's virtual flow namespace and requires real authenticated identity, preserving the existing shared workspace AUTO_LOGIN/unauthenticated persistence boundary.
 
 ## Run TopBar summary
 
@@ -518,7 +609,40 @@ When `initialMessage` is present, creation persists that text through the existi
 
 The update schema is `WorkspaceRunUpdate` and accepts only `title`, `scopeLocked`/`scope_locked`, `pinned`, and `metadata`. `metadata` is not a generic raw-metadata write surface: the service copies only safe display flags (`scope_locked`, `scopeLocked`, and `pinned`) into stored run metadata and ignores unrelated metadata keys. Unknown or protected top-level fields are rejected with `422`; the route does not allow arbitrary ownership, tenant, scope, status, timestamps, session, trace, parent, environment, source-flow, virtual-flow, user, or execution-context mutation. Shared/public run access is resolved from persisted run metadata and the server-derived virtual flow id for the current user; client-provided virtual/source/user/tenant identifiers are ignored for authority.
 
-### Run TopBar summary
+### Rolling-window user usage summary
+
+Agent Workspace exposes read-only rolling-window usage endpoints for the TopBar usage pills:
+
+```http
+GET /api/v1/workspace/shared/flows/{source_flow_id}/usage/window?window_hours=24
+GET /api/v1/workspace/usage/window?window_hours=24
+```
+
+`window_hours` is optional, defaults to `24`, and accepts integer values from `1` through `168`. `/api/v1/workspace/usage/window` also accepts optional `flow_id`. The server computes the window in UTC from `now_utc - window_hours` to `now_utc`.
+
+The response shape is:
+
+```json
+{
+  "windowStart": "...",
+  "windowEnd": "...",
+  "windowHours": 24,
+  "totalTokens": 40000,
+  "agentWorkingTimeMs": 23400000,
+  "runCount": 3,
+  "activeRunCount": 1,
+  "scope": "shared_flow",
+  "sourceFlowId": "...",
+  "flowId": "...",
+  "computedAt": "..."
+}
+```
+
+These totals are current-user rolling-window aggregates, not selected-session metrics. Archived `WorkspaceRun` records are excluded from the rolling 24-hour usage summary, and runs marked as archived by safe metadata do not contribute to `runCount`, `activeRunCount`, `totalTokens`, or `agentWorkingTimeMs`. Tokens are calculated per run by priority: trace/span leaf token usage, latest `WorkspaceOpsMetric` token metric, then assistant `MessageTable.properties.usage` fallback. Leaf-span detection is based on all spans in the trace, while token inclusion is still bounded by the rolling window using each leaf span's effective timestamp. This avoids counting aggregate parent spans when child spans exist outside the current window. When an assistant message is explicitly marked as aggregate usage, such as `usage_includes_tool_usage` / Agent Steps, the service compares that aggregate message usage with the trace/span leaf total and uses the larger value, so aggregate message usage can replace rather than merely fall back after trace/span tokens. Agent working time is calculated per run from merged trace/span intervals, with a run started/completed/failed interval fallback only when the run has no span data; traced runs with span rows outside the rolling window do not fall back to the run interval. Nested or overlapping spans inside one run are merged, while concurrent runs are summed as Agent capacity time. Active runs use current server time as their temporary end time until completion or failure.
+
+The implementation uses existing `WorkspaceRun`, `WorkspaceOpsMetric`, `TraceTable`, `SpanTable`, and `MessageTable` data only. It adds no new database table, no new cache table, no new SQLModel column, no new index, and no Alembic migration. Query cost depends on existing run/span/message volume within the rolling window, and final token counts for still-running spans may not appear until provider usage data is persisted. The shared route uses the current user's virtual flow namespace and requires real authenticated identity, preserving the existing shared workspace AUTO_LOGIN/unauthenticated persistence boundary.
+
+## Run TopBar summary
 
 `GET /api/v1/workspace/runs/{run_id}/topbar`
 
@@ -565,8 +689,24 @@ type WorkspaceRunMessageCreate = {
   files?: string[];
   evidenceScopeId?: string | null;
   agentName?: string | null;
+  sessionDisplayTitleGeneration?: {
+    enabled: boolean;
+    provider?: string | null;
+    name?: string | null;
+  } | null;
 };
 ```
+
+
+### AI session title generation
+
+The optional Agent Workspace AI session rename feature is carried on the message body as `sessionDisplayTitleGeneration` (backend field `session_display_title_generation`). The schema remains strict: this explicit field is accepted, while unknown payload keys continue to be rejected. The public session/run API field remains `title`; no `display_name` or `displayName` API field is introduced. Existing display metadata continues to use `display_title` / `displayTitle`.
+
+When enabled with a valid available language model, the backend attempts title generation only for the first persisted user message in the run/session. This attempt is best-effort and must never block, fail, or roll back the main prompt send when the feature is disabled, no model is selected, the model is unavailable, model loading is stale, generation is slow, or generation fails. Title generation uses a normal LLM model selection and does not require the Agent component's `tool_calling=True` behavior.
+
+A successful generated title updates `WorkspaceRun.title` and `WorkspaceRun.metadata_json.display_title`, then emits the existing `session.renamed` stream event so sidebar, main header, and inspector consumers can reuse the same reducer path as manual rename. The run metadata records AI provenance with `display_title_source: "ai"`, `display_title_model: { provider, name }`, `display_title_generated_at`, `display_title_generation_attempted_at`, and `display_title_generation_message_id`. Manual rename remains authoritative: when a session has been manually renamed, AI generation must not overwrite that title. Default Session promotion keeps the same stable session identity/session id; after promotion to a persisted backend run, the generated title may rename its display title only.
+
+Requirement source: Confluence page "Agent Workspace AI Session Title Generation Requirement" (https://diagonalmatrix.atlassian.net/wiki/spaces/~607b3988852e71006cc090a3/pages/348454915/Agent+Workspace+AI+Session+Title+Generation+Requirement).
 
 The endpoint first verifies generic run access, ensures the run has a stable `session_id` (creating `workspace-{run_id}` when needed), persists the user's prompt as a normal `MessageTable` row in the workspace run namespace, moves the run to `RUNNING`, writes the matching workspace events, and then starts the flow build through the playground pipeline with `InputValueRequest(input_value=text, session=run.session_id, type="chat")`. Shared/public runs execute the public source flow but persist messages back into the server-derived virtual workspace flow namespace.
 
@@ -623,6 +763,8 @@ User messages are persisted before execution starts. The backend builds a normal
 `POST /api/v1/workspace/runs/{run_id}/messages/stream` is the only authoritative persistence path for Agent Workspace user prompts. Some playground/runtime graphs may still echo the same `ChatInput` prompt as an `add_message` event or persist an unstamped runtime input row. The workspace stream must not expose that echo as a second `message.created`, must not stamp it into a second workspace user message, and must hide or remove unstamped duplicate rows from the same run `flow_id`/`session_id` before message-list responses are mapped. The retained user prompt row is the one with trusted `sessionMetadata.workspace_run_id`, `user_id`, and optional `agent_name`/`evidence_scope_id`.
 
 Assistant and tool messages are persisted by the playground/build pipeline. When the stream receives an `add_message` build event, the service attempts to resolve the referenced `MessageTable` row by id or by recent message attributes. For shared/public runs, messages created against the public source flow are moved into the workspace persistence namespace by rewriting the message `flow_id` to the virtual workspace flow id, setting the run `session_id`, and stamping `workspace_run_id` in session metadata. The stream then emits `message.created`, and for completed assistant messages also emits `message.completed`.
+
+During this workspace-only stream path, the backend installs the lfx workspace observation context after the trusted user message row is persisted and before the flow build starts. Runtime components can then emit sanitized guardrail decisions or evidence-source references for the current `run_id`, `session_id`, message id, source flow id, and user id. The backend recorder writes those observations through fresh server-side sessions into the existing guardrail/evidence tables and redacted run events. Recorder failures are logged and do not fail the user response, and the context is cleared when execution completes, fails, or is cancelled. Non-workspace and non-workspace-playground executions do not install this context.
 
 ### Token deltas and partial messages
 
@@ -1170,3 +1312,70 @@ This pass did not add backend API behavior. It revalidated that the documented A
 ### Release note
 
 Frontend targeted tests and build pass, but backend regression tests could not execute in this container because dependencies are not installed and `uv` dependency fetches are blocked. Release status is therefore **Conditionally ready** only after the two backend pytest commands pass in a fully provisioned environment.
+
+## Workspace attachment runtime contract — 2026-06-16
+
+Workspace attachment upload responses now distinguish audit/display metadata from runtime file references. `WorkspaceRunAttachmentRead` includes both `uri` and `filePath`; clients must pass `filePath` or `uri` to `/messages/stream` `files[]`, never the attachment audit `id`.
+
+Run-scoped uploads continue to create a `workspace_run_attachment` audit row and preserve max-file-size validation. Shared pre-run uploads use `POST /api/v1/workspace/shared/flows/{source_flow_id}/attachments`, verify the public source flow, store bytes in the authenticated user's derived shared workspace namespace, and return a runtime path without creating a run attachment row.
+
+
+## Conversation cleanup boundary
+
+The frontend main panel now renders shared conversation messages through feature-owned conversation primitives. Backend run-message APIs remain available for persisted run message fallback/export/debug/test use. Attachment upload responses continue to expose `id` for audit/display correlation and `filePath`/`uri` for runtime execution; clients must only send `filePath` or `uri` values in runtime `files[]`.
+
+## Step 12 validation note
+
+No backend/API files changed during the final Workspace Main Panel conversation validation pass, so backend workspace service/API tests were not rerun for this frontend-only update. The frontend-side validation still confirms the runtime attachment boundary: uploaded attachment ids remain audit/display metadata, while runtime prompt `files[]` values are derived from `filePath`/`uri` rather than `attachmentId`.
+
+## Review hardening coverage — 2026-06-17
+
+The review hardening pass reclassified backend contracts against existing tests. Shared default sessions use the server-derived virtual flow id and title `Default Session`; shared rename writes display-title metadata while preserving stable `MessageTable.session_id` and `WorkspaceRun.session_id`; shared message/session APIs preserve flow/user isolation and reject AUTO_LOGIN fallback persistence without explicit identity; attachment APIs return runtime `uri`/`filePath` values while treating `WorkspaceRunAttachment.id` as audit/display metadata. Existing focused service/API tests cover these contracts, so this pass did not change backend production behavior.
+
+## Review follow-up hardening — 2026-06-17
+
+Workspace session run-overlay selection is now covered by service tests for active `RUNNING`/`BLOCKED` preference, latest `updated_at`, and latest `created_at` fallback. Backend validation commands were attempted exactly as requested but failed during collection in this container because the ambient Python path/dependencies are not provisioned (`langflow`/`sqlmodel` unavailable), and `uv run` could not fetch missing packages due the PyPI tunnel failure.
+
+## 2026-06-17 backend overlay validation note
+
+WorkspaceRun session overlay selection is explicitly ordered as active `RUNNING`/`BLOCKED` first, then newest `updated_at`/`created_at`, then run id for deterministic ties. This selection only chooses overlay title/status/run id and must not mutate conversation `session_id` scope. Local backend runtime validation is environment-blocked by missing dependencies / PyPI tunnel failure; CI or a prepared local env must run the workspace service and API tests before merge.
+
+## Workspace conversation sync fix pass — 2026-06-17
+
+No backend files changed in branch `codex/workspace-conversation-sync-ui-dev` (base local ui-dev-equivalent head `152a8236`). The recent trace enum persistence files, including Alembic versions and trace model/tests/query files, were intentionally left untouched. Backend workspace tests were not run because this pass changed only frontend conversation synchronization and documentation.
+
+Frontend authenticated conversation fetching now sends both `source_flow_id` and `session_id` to the shared messages endpoint while retaining frontend filtering as a safety guard. Anonymous/AUTO_LOGIN no-run execution is documented as a temporary frontend limitation: without a public-build adapter in this pass, the client stores a completed unavailable assistant message rather than opening a WorkspaceRun or leaving a never-ending streaming placeholder.
+
+## Conversation sync blocker follow-up — 2026-06-17
+
+No backend implementation changed. Frontend session-exact fetching and cache behavior were validated with the AgentWorkspacePage integration suite passing locally. The no-run anonymous/AUTO_LOGIN path remains frontend-local and does not call shared create-run APIs; it stores a completed unavailable assistant message until a public-build adapter is implemented. Upload-button files and trace enum/migration/model/query files were preserved untouched.
+
+## Runtime guardrails/evidence bridge — 2026-06-21
+
+Workspace runtime guardrail and evidence writes are internal service operations only; no client-write REST endpoints were added for either surface. The internal writer method `WorkspaceRunService.record_guardrail_decision` verifies owned/current-user shared run access, stores or updates a guardrail check, appends a guardrail event, and emits a sanitized `guardrail.check.updated` run event. The internal writer method `WorkspaceRunService.record_evidence_source` verifies the same run boundary, stores a sanitized evidence source, and emits `evidence.source.created` for targeted client refetch.
+
+The event contract names are stable and intentionally narrow: `guardrail.check.updated` means Guardrails data for that run changed, and `evidence.source.created` means Evidence source data for that run changed. Frontend stream handling should use those names for targeted refetch rather than broad workspace refreshes.
+
+Runtime metadata remains allowlisted and redacted before storage in frontend-facing workspace records. The evidence source metadata allowlist may carry sequence/message/tool/policy/source identifiers, table/document/source metadata, rank/score/freshness/confidence, and safe URI/domain/title fields. It must not carry raw SQL, prompts, reasoning/chain-of-thought, raw tool input/output/payloads, secrets, tokens, passwords, credentials, API keys, or other raw tool payloads.
+
+Evidence source ordering is deterministic for replay and UI inspection: numeric `metadata.sequence` first, then numeric `metadata.rank`, then `created_at`, then source id. Safe table/query/api/file/document/knowledge-base source names are visible for accessible runs unless restricted/private/confidential metadata flags are present, in which case the existing redacted-name contract is preserved.
+
+## Runtime bridge review hardening — 2026-06-21
+
+Follow-up review hardening keeps all runtime bridge writes server-side while tightening frontend-visible redaction. Guardrail check read models are now populated from `metadata_json` explicitly instead of Pydantic alias-based SQLModel attribute validation. Guardrail event messages are stored as safe display text when messages contain sensitive runtime context such as SQL, prompts, raw tool payloads, secrets, tokens, credentials, or API-key-like material.
+
+Evidence redaction now fails closed for unknown source types, honors both snake_case and camelCase restricted-name flags, suppresses source-identifying metadata when the evidence source name is redacted, and applies the same redacted display name plus sequence/rank ordering in run-detail payloads and the dedicated evidence endpoint.
+
+## Runtime bridge classification hardening — 2026-06-21
+
+Guardrail display-message sanitization treats prompt-labeled runtime content as unsafe, not only raw SQL or secret-like key names. Evidence runtime metadata preserves server-side restriction and classification flags (`visibility`, `access`, `restricted*`, `classification`, `dataClassification`) so original runs and branch-copied runs keep the same redaction decisions while client-safe metadata continues to omit those control flags and source-identifying fields when names are redacted.
+
+## Workspace build stream heartbeat and no-answer failures
+
+Workspace run streaming consumes the build queue directly rather than using the Playground `create_flow_response()` streaming path. The Workspace stream therefore maintains its own build-queue activity heartbeat while it is waiting for queue output. This keeps quiet but valid long-running builds from being cancelled solely because no SSE-visible queue event was emitted for a watchdog interval.
+
+A Workspace run is only marked `COMPLETED` after visible assistant output has been observed, either as a non-empty `message.delta` or as a visible assistant `message.created`/`message.completed` event. Hidden or empty assistant `add_message` events remain trace-only diagnostics and do not count as an answer. If the build ends without visible assistant output, Workspace marks the run `FAILED`, emits a `workspace.error`, and records a safe trace diagnostic with `reason="no_visible_assistant_response"`. If the build is cancelled or the queue closes before an answer, Workspace records `reason="build_cancelled"` and also fails the run.
+
+The diagnostic payload includes only safe counters, run/session/job identifiers, and event counts. It must not include raw SQL, raw tool input/output, private prompts, credentials, tokens, or reasoning content.
+
+Runtime observations for Evidence and Guardrails continue to be written through the Workspace observation recorder. Evidence sources are emitted as `evidence.source.created`; guardrail decisions are emitted as `guardrail.check.updated`. Empty-state UI distinguishes a completed answer with no evidence from a failed/no-answer run where evidence and guardrails are unavailable.

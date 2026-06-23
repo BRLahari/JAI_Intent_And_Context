@@ -4,9 +4,108 @@ JAI Agent Workspace for `/workspace/:id/`.
 
 ## Current frontend scope
 
-`AgentWorkspacePage` currently targets public/shared flow URLs only. It fetches the flow with `public: true`, renders only when `flow.access_type === "PUBLIC"`, and navigates away for private, missing, non-public, or non-workspace-capable flows.
+`AgentWorkspacePage` currently targets public/shared flow URLs only. `useAgentWorkspaceInitialization` owns route flow initialization: it fetches the flow with `public: true`, preserves the selected-flow store and document-title side effects, requires `flow.access_type === "PUBLIC"`, and navigates away for private, missing, non-public, or flows without both workspace input and output nodes.
 
 The backend has owner/private workspace routes for owned flow ids, but this page is not wired to the owner/private session list/create/rename/delete hooks yet. Future private workspace support should add separate frontend routing and explicitly use the owner/private hooks instead of overloading this shared/public page.
+
+## Composition boundary
+
+`src/pages/AgentWorkspacePage/index.tsx` is intentionally kept as the route-level composition entry point. It delegates the existing Agent Workspace wiring to `AgentWorkspacePageContainer` so future behavior-preserving hook extractions can keep route registration stable while reducing the implementation module in reviewable steps. The container preserves the same public/shared route access checks, local-shell promotion flow, stream handling, and cache invalidation contracts described below.
+
+
+## Architecture overview
+
+### Route ownership and access boundary
+
+`/workspace/:id/` is owned by `AgentWorkspacePage` and remains a public/shared workspace route. `routes.tsx` mounts it under `ContextWrapper` and `PlaygroundAuthGate`; `useAgentWorkspaceInitialization` then fetches the route id with `public: true`, requires a `PUBLIC` flow with both workspace input and output nodes, and redirects invalid/private/missing flows away. Do not change this route to owner/private workspace semantics or call owner/private session APIs from this page.
+
+### High-level component tree
+
+```text
+/workspace/:id/
+└── ContextWrapper
+    └── PlaygroundAuthGate
+        └── AgentWorkspacePage
+            └── AgentWorkspacePageContainer
+                ├── RunSidebar
+                ├── WorkspaceTopBar
+                ├── RunMainPanel
+                │   ├── RunHeader
+                │   ├── WorkspaceConversationThread (feature-owned)
+                │   ├── WorkspacePromptInput (feature-owned)
+                │   └── TraceConsoleBar
+                │       ├── TraceConsoleHeader
+                │       ├── TraceTimeline
+                │       ├── TraceRawEvents
+                │       ├── TraceGuardrailsView
+                │       └── TraceRetriesView
+                └── RunInspectorPanel
+                    ├── InspectorTabs
+                    ├── CurrentRunSection / BlockedSection
+                    ├── EvidenceSection / GuardrailsSection
+                    ├── TraceSummarySection
+                    ├── MemorySection / OpsSection
+                    └── UncertaintySection / ToolChoiceCard
+```
+
+### Hook responsibilities
+
+- `useAgentWorkspaceInitialization` owns route-flow loading, public/shared validation, selected-flow store side effects, document title, and invalid-workspace signaling.
+- `useWorkspaceSessions` owns selected session state, persisted shared-session pages, local shells, local-only identity-gated fallback, search/status filtering, pagination, and optimistic rename/delete rollback.
+- `useWorkspaceRunSelection` derives selected-run state from the selected sidebar session and owns run detail, topbar, and message query enablement.
+- `useWorkspacePromptExecution` owns local-shell promotion, `/messages/stream` submission, duplicate in-flight promotion guards, frontend aborts, and persisted soft-cancel dispatch.
+- `useWorkspaceInspectorData` owns Inspector tab state, Inspector-only run-scoped queries, normalized section data, retry handlers, and tab warning dots.
+- `useWorkspaceTraceConsoleData` owns bottom TraceConsole tab/collapse state, TraceConsole query enablement, console-only lazy queries, and the console display model.
+- `useWorkspacePanelLayout` owns persisted desktop panel widths, resize handles, and responsive drawer state.
+- `useWorkspacePromptComposer` owns editable prompt text, pending file chips, selected evidence scope/agent, and success/failure reset semantics.
+
+### Local shell to persisted run promotion
+
+Default Session and New Run rows start as local shells. They provide an immediate selected target without creating backend state. On the first successful prompt, `useWorkspacePromptExecution` calls the shared create-run endpoint with only `sourceFlowId`, `sessionId`, and `title`; prompt text, files, selected evidence scope, and agent name are sent afterward to the run message stream endpoint. The returned run id is attached to the existing local shell so the stable sidebar session id is preserved. If shared persistence is identity-gated or unavailable, the shell stays local and the prompt remains retryable.
+
+### Prompt streaming flow
+
+After a run id exists, prompt execution posts to `POST /api/v1/workspace/runs/{run_id}/messages/stream`. The stream parser accepts standard SSE fields (`event`, `data`, `id`) and legacy JSON/newline chunks, then passes normalized events to the conversation/run-event reducers. Optimistic user messages may render immediately, but persisted server messages replace/dedupe them by session/user/text so the same first prompt is not shown twice. Raw diagnostics from stream events are used for status/cache updates and trace surfaces, not promoted into the center transcript.
+
+### Stop and cancel behavior
+
+Stop is intentionally two-layered. If a create-run or message-stream request is active, Stop aborts the frontend `AbortSignal` and refreshes the affected run data when needed. If no frontend request is in flight and the selected persisted run is cancellable (`PENDING`, `RUNNING`, or `BLOCKED`), Stop calls the workspace cancel endpoint. The current API has no `CANCELLED` lifecycle status, so soft cancel is represented as `FAILED` with cancellation metadata until the backend contract changes.
+
+### Inspector vs TraceConsole data separation
+
+Inspector data and bottom TraceConsole data are separate even when they hit related trace/guardrail/ops endpoints. `useWorkspaceInspectorData` enables queries based on the active Inspector tab and feeds normalized section state into `RunInspectorPanel`. `useWorkspaceTraceConsoleData` enables queries based on bottom console expansion and active console tab. Keep the surfaces independent so opening/collapsing TraceConsole cannot change Inspector fetch behavior, tab dots, or normalized section state.
+
+### Test strategy
+
+- Page-level Jest tests cover route initialization, public/shared access semantics, local shell persistence, prompt promotion, streaming reconciliation, stop/cancel, and cache refresh behavior.
+- Hook tests under `src/features/agent-workspace/hooks` cover extracted session, run-selection, prompt-execution, panel-layout, Inspector, and TraceConsole orchestration.
+- Component tests cover `RunSidebar`, feature-owned `WorkspacePromptInput`, `RunMainPanel`, `WorkspaceTopBar`, Inspector tabs/sections, and TraceConsole/Inspector separation.
+- Reducer/normalizer tests cover stream event compatibility, tab dots, evidence/guardrails/memory/ops normalization, topbar summary mapping, and run-status helpers.
+- Workspace API hook tests cover shared-session/create-run/patch/cancel hook contracts; Playwright coverage exercises session-first shared workspace flows.
+
+### Known API contract assumptions
+
+- Public/shared route flow initialization uses `useGetFlow({ public: true })`; owner/private workspace support must be a separate route/hook contract.
+- Shared session list requests use `/api/v1/workspace/shared/flows/{source_flow_id}/sessions` with `q`, `status`, `limit`, and `cursor`.
+- Shared run creation sends only `sourceFlowId`, `sessionId`, and `title`.
+- Prompt execution uses `/api/v1/workspace/runs/{run_id}/messages/stream` after run persistence.
+- Run attachments require a persisted `runId`; local shells must never upload.
+- Evidence scope selection sends only UUID-backed `evidenceScopeId` values.
+- SSE producers may emit standard SSE blocks or legacy JSON/newline chunks; unknown event names must remain non-fatal.
+- Cancel currently returns failed/cancellation metadata rather than a `CANCELLED` status.
+
+## Workspace contracts
+
+Shared Agent Workspace UI contracts live under `src/features/agent-workspace/contracts/` so page orchestration, hooks, and presentational children can reference the same behavior-preserving type definitions without changing workspace endpoint contracts. `workspaceUiTypes.ts` owns domain UI types such as sidebar session models, local-shell markers, run filters, inspector tabs, trace console tabs, persisted selection state, and run action metadata. `workspaceRunEvents.ts` owns stream event envelopes, canonical event names, reducer outputs, and discriminated stream-event shapes while preserving unknown event payload handling for backend/SSE schema compatibility.
+
+Pure Agent Workspace session and run-status helpers live under `src/features/agent-workspace/utils/`. `workspaceSessionMappers.ts` owns backend shared-session-to-sidebar mapping, local-shell/default-session predicates, filter-to-status conversion, selected-run derivation, and delete fallback selection. `workspaceRunStatus.ts` owns run lifecycle label fallback and cancellability checks. Keep these utilities React-free so page refactors can move orchestration without changing API hooks, route access semantics, or rendered output.
+
+
+Session state orchestration is centralized in `src/features/agent-workspace/hooks/useWorkspaceSessions.ts`. The hook owns selected session state, local shell sessions, shared-session loading/pagination, local-only fallback after shared identity gates, optimistic session rename/delete rollback, and sidebar-ready session grouping. Keep endpoint usage in the existing workspace API hooks; the page should consume this hook instead of reimplementing shared-session persistence logic.
+
+Run selection and run-scoped query orchestration are centralized in `src/features/agent-workspace/hooks/useWorkspaceRunSelection.ts`. The hook derives the effective selected run from the selected sidebar session, classifies none/default/local-shell/persisted-run states, and owns the existing run detail, topbar, and message query enablement rules. TraceConsole event/trace query enablement belongs to `src/features/agent-workspace/hooks/useWorkspaceTraceConsoleData.ts`. Keep prompt execution and mutation/cache invalidation behavior outside these hooks so local-shell promotion and `/messages/stream` execution remain page/prompt-execution responsibilities.
+
+Panel layout orchestration is centralized in `src/features/agent-workspace/hooks/useWorkspacePanelLayout.ts`. The hook owns the persisted sidebar and inspector widths, desktop resize-handle pointer state, and responsive drawer open/close state while preserving the existing localStorage keys, breakpoint classes, and drawer width caps used by `AgentWorkspacePage`.
 
 ## Current session contract
 
@@ -111,9 +210,10 @@ associate the visitor with a real authenticated identity.
   backend session state through the shared workspace backend APIs before the UI
   returns to the fresh Default Session.
 
-- **Prompt execution has one shared entry point.** The bottom composer owns the
-  editable prompt context through the page-level prompt composer state, and both
-  composer Send and TopBar Run call the same shared submission path. Local shells
+- **Prompt execution has one shared entry point.** `useWorkspacePromptExecution` owns
+  run promotion, stream submission, abort, and persisted-run cancellation, while
+  the bottom composer owns editable prompt context. Both composer Send and
+  TopBar Run call the hook-backed shared submission path. Local shells
   are promoted with the shared create-run endpoint, but
   `POST /api/v1/workspace/runs/{run_id}/messages/stream` is the only
   first-prompt persistence and execution entry point. Persisted runs send
@@ -141,6 +241,13 @@ associate the visitor with a real authenticated identity.
   expose, keep them in `TraceConsoleBar` / TraceConsole or Raw Events surfaces
   only; streaming reducers may use them for invalidation and status updates but
   must not promote them into the center conversation thread.
+- **Bottom trace console data is hook-owned and separate from Inspector data.**
+  `useWorkspaceTraceConsoleData` owns the bottom `TraceConsoleBar` active tab,
+  collapsed state, lazy timeline/raw events/guardrails/retries queries, and the
+  console-specific display model. Keep its query enablement tied to persisted
+  runs, expanded console state, and active console tab. Inspector trace queries
+  remain owned by `useWorkspaceInspectorData` so opening, collapsing, or changing
+  bottom console tabs cannot accidentally couple Inspector UI state.
 - **Stop uses a two-layer cancellation model.** Composer Stop and TopBar Stop
   share the same cancellation path. The first layer aborts the active frontend
   create/message HTTP request with `AbortSignal`. If no request is in flight, the
@@ -190,16 +297,6 @@ selected workspace item has the run state needed by that action.
   optional and only needed for a dedicated bell list or drawer. Until a dedicated
   notifications/events panel exists, clicking the action switches to Trace.
 
-## Deferred integration work
-
-The current contract intentionally leaves several production behaviors as follow-up
-work when their backend and UX contracts are ready:
-
-1. Live run streaming for token/status/event updates.
-2. Approval workflows for human-in-the-loop actions.
-3. Attachment upload, preview, retention, and provenance handling.
-4. Follow-up continuation against an active or completed promoted session.
-
 ## Final regression pass — 2026-06-10
 
 This README was updated during the final regression pass only; no new Agent Workspace UI capability was introduced.
@@ -235,3 +332,67 @@ This README was updated during the final regression pass only; no new Agent Work
 - `cd src/backend/base && pytest langflow/tests/services/workspace -q` ❌ failed before collection in ambient Python because backend dependencies were unavailable.
 - `cd src/backend/base && pytest langflow/tests/api/v1/test_workspace.py -q` ❌ failed before collection in ambient Python because the backend package was unavailable.
 - `cd src/backend/base && uv run pytest ...` ⚠️ was attempted for both backend targets but could not complete because PyPI dependency fetches were blocked by tunnel/connect failures.
+
+## Inspector data orchestration
+
+Right-side `RunInspectorPanel` data orchestration is owned by `src/features/agent-workspace/hooks/useWorkspaceInspectorData.ts`. The hook keeps the inspector active tab, inspector run-scoped query enablement, normalized section data, retry handlers, action state, and tab-dot derivation together while preserving lazy fetches by active tab. Bottom `TraceConsoleBar` state and TraceConsole query enablement remain separate in `src/features/agent-workspace/hooks/useWorkspaceTraceConsoleData.ts` so console tab/collapse behavior does not change inspector query behavior.
+
+## Context reference cleanup — 2026-06-16
+
+After the Agent Workspace hook/container extractions, reference cleanup is intentionally compiler- and ripgrep-driven:
+
+- Keep `AgentWorkspacePage/index.tsx` as the stable route module that delegates to `AgentWorkspacePageContainer`.
+- Keep shared workspace APIs, local-shell session mappers, inspector data hooks, and trace-console hooks because they are still referenced across the route, component tests, API hook tests, and Playwright shared-session coverage.
+- Remove only UI modules with no production consumers after whole-frontend reference checks. The obsolete main diagnostic panel experiment, standalone `WorkspaceTabs`, older `UncertaintyCard`, and unused legacy `ApprovalCard` were removed; current behavior keeps conversation surfaces in `RunMainPanel`, diagnostic surfaces in `TraceConsoleBar`, approval actions in the current inspector sections, and uncertainty details in `UncertaintySection` through `RunInspectorPanel`.
+- Do not remove backend workspace API hooks from frontend cleanup unless ripgrep and compiler evidence prove they are unused outside Agent Workspace, shared API hook tests, Flow Builder, Playground, RBAC, and Microsoft connector paths.
+
+## Hook Boundary Test Matrix
+
+The Agent Workspace hook-boundary regression matrix is covered by colocated Jest tests:
+
+- `src/features/agent-workspace/hooks/useAgentWorkspaceInitialization.test.ts` covers public-flow initialization, invalid workspace boundaries, loading state, and API failures.
+- `src/features/agent-workspace/hooks/useWorkspaceSessions.test.tsx` covers default/local sessions, shared sessions, selection persistence, rename success/rollback, delete fallback, pagination, and local-only mode.
+- `src/features/agent-workspace/hooks/useWorkspaceRunSelection.test.ts` covers no selection, local shells, persisted runs, and run-scoped query enablement.
+- `src/features/agent-workspace/hooks/__tests__/useWorkspacePromptExecution.test.ts` covers direct streaming, local-shell promotion, create/stream failures, stream event forwarding, abort, cancel, and payload forwarding.
+- `src/features/agent-workspace/hooks/useWorkspaceInspectorData.test.ts` and `useWorkspaceTraceConsoleData.test.ts` cover lazy inspector/trace queries, local-shell query suppression, tab-dot compatibility, and independent inspector/console trace state.
+- `src/pages/AgentWorkspacePage/__tests__/index.test.tsx` remains the integration safety net for route layout, New Run promotion, shared TopBar/composer execution paths, Stop semantics, and local-only persistence messaging.
+- `src/pages/AgentWorkspacePage/__tests__/production-static-mock-dependencies.test.ts` includes static route/import regressions for Agent Workspace, RBAC groups, Microsoft Graph Connection, Flow Builder, and Playground imports.
+
+
+## Conversation-first cleanup
+
+The main panel now consumes the feature-owned `WorkspaceConversationThread` adapter and the shared `features/conversation` timeline primitives. The old page-local `ConversationThread` renderer and page-local `WorkspacePromptInput` implementation were removed; tests import the feature-owned modules directly. The page may import feature modules, but `src/features/*` must not import `pages/AgentWorkspacePage`. Runtime prompt files continue to use `filePath`/`uri` values only; `attachmentId` remains audit/display metadata.
+
+## Step 12 validation note
+
+The page continues to own route and layout orchestration only. Conversation normalization, timestamp display formatting, message articles, empty/loading/error states, and sender display-name behavior are handled by `src/features/conversation`, and the Agent Workspace-specific adapter remains `src/features/agent-workspace/components/WorkspaceConversationThread`. The old page-local conversation renderer and smart composer implementation remain removed. Final validation found the shared conversation tests and production build passing, while the broader page integration suite still has stream/cache assertions to address before declaring the full Step 12 checklist complete.
+
+## Conversation sync hardening coverage — 2026-06-17
+
+Review hardening tests now cover canonical `virtualFlowId` identity, Default Session display-title semantics, anonymous ClientConversationStore Workspace/Playground synchronization, runtime `filePath`/`uri` file submission boundaries, markdown/control-payload filtering, sender display-name fallbacks, stream reducer cache alignment, and static feature/page import boundaries. The Workspace page remains responsible for layout and run overlay composition only; shared conversation state lives in `src/features/conversation`, and Agent Workspace-specific adapters live in `src/features/agent-workspace`.
+
+## Review follow-up hardening — 2026-06-17
+
+The related Agent Workspace focused tests now pass after aligning anonymous no-run prompts with `ClientConversationStore` virtual-flow/session ids and fixing the `uuid.v5.DNS` mock shape. Additional reducer and markdown tests cover message upsert/removal, safe workspace error text, JSON fenced code, `status`/`data` markdown tables, and normal prose that mentions control/debug terms. The large page integration suite still has existing stream invalidation/message visibility and React `act(...)` failures documented in the conversation sync plan.
+
+## 2026-06-17 hardening status
+
+- Conversation-first Main Panel behavior is the intended source of truth; WorkspaceRun messages are overlay/cache compatibility only.
+- The page integration suite was re-run and still has 19 failures around stream invalidation/message visibility and React `act(...)` warnings. These are documented as remaining validation blockers, not product-feature work.
+- Focused stream reducer, agent-workspace, conversation storage, ConversationTimeline, architecture tests, and scoped Biome for changed production/test files were run locally.
+
+## Conversation sync fix pass — 2026-06-17
+
+This branch is `codex/workspace-conversation-sync-ui-dev`, created from local ui-dev-equivalent head `152a8236`. The page remains conversation-first: stream-created/completed/delta messages update `useConversationMessages` cache entries by exact `[sourceFlowId, sessionId]`, while run detail/topbar/messages/event queries remain overlay caches. If a remove event omits a session id, the page invalidates the source-flow conversation prefix instead of mutating every session cache.
+
+The pass did not edit the Playground upload-button files and the focused upload-button test passes, preserving the recent disabled tooltip/title/aria-label and click-guard behavior. Trace enum persistence files were not touched. Added/fixed tests cover ClientConversationStore revision snapshots, authenticated `session_id` query scoping, and anonymous no-run unavailable-message behavior. Remaining risk: the large AgentWorkspacePage integration suite still needs a reliable green run in CI/local after prior stream-cache harness instability.
+
+## Conversation sync blocker follow-up — 2026-06-17
+
+The page integration test harness now models production session filtering for `useConversationMessages` and preserves messages when React Query updaters return `undefined`. The page suite passes locally with 221 tests. Client conversation snapshots are read through side-effect-free peeks, and same-tab local-store writes notify React subscribers through in-process listeners while keeping BroadcastChannel/storage support for cross-tab updates. Anonymous no-run submissions continue to show the completed unavailable assistant message (`streaming=false`, `error=true`) as a temporary limitation.
+
+## Conversation sync behavior update — 2026-06-17
+
+- **Session rename stability.** Session rename is display-title-only. The visible title changes, but the stable session id remains the routing/query/cache key for sidebar selection, conversation messages, run overlays, and Playground compatibility. Renaming must not rewrite `MessageTable.session_id`, `WorkspaceRun.session_id`, or frontend conversation query keys.
+- **Composer clears on stream start.** Successful submission now clears prompt text and pending file chips when the stream starts, not after the full stream completes. This makes the composer immediately ready for the next prompt while the conversation timeline and run overlay continue reconciling streamed/persisted messages. Failed submissions before stream start keep the draft text and pending chips retryable.
+- **Remaining risks.** Invalid route behavior is still unresolved pending product confirmation; local unbound session persistence remains limited to client storage and may be cleared by TTL/browser storage eviction; anonymous public-build execution still uses the temporary unavailable assistant message because no anonymous public-build adapter has been added.

@@ -21,6 +21,7 @@ pytestmark = pytest.mark.asyncio
 RAW_ACCESS_TOKEN = "raw-access-token-from-microsoft"  # noqa: S105
 RAW_REFRESH_TOKEN = "raw-refresh-token-from-microsoft"  # noqa: S105
 TOKEN_URL = "https://login.microsoftonline.com/common/oauth2/v2.0/token"  # noqa: S105
+GRAPH_ME_URL = "https://graph.microsoft.com/v1.0/me?$select=id,userPrincipalName,mail"
 
 
 @dataclass
@@ -50,6 +51,22 @@ class FakeRepository:
         token_record = SimpleNamespace(connection_id=connection_id, updated_at=datetime.now(UTC), **values)
         self.token_records[connection_id] = token_record
         return token_record
+
+    async def update_connection_identity(
+        self,
+        connection_id: str,
+        *,
+        microsoft_user_id: str | None = None,
+        user_principal_name: str | None = None,
+    ) -> SimpleNamespace | None:
+        connection = self.connections.get(connection_id)
+        if connection is None:
+            return None
+        if microsoft_user_id:
+            connection.microsoft_user_id = microsoft_user_id
+        if user_principal_name:
+            connection.user_principal_name = user_principal_name
+        return connection
 
     async def update_connection_status(
         self,
@@ -175,6 +192,7 @@ async def test_callback_live_token_exchange_uses_httpx_mock_and_stores_encrypted
             },
         )
     )
+    _mock_graph_me()
 
     response = await complete_oauth_callback("authorization-code", state)
 
@@ -184,3 +202,131 @@ async def test_callback_live_token_exchange_uses_httpx_mock_and_stores_encrypted
     token_record = repository.token_records[created["connection_id"]]
     assert token_record.encrypted_refresh_token == f"encrypted::{RAW_REFRESH_TOKEN}"
     assert token_record.encrypted_refresh_token != RAW_REFRESH_TOKEN
+
+
+async def _create_pending_connection_and_state() -> tuple[dict[str, Any], str]:
+    created = await create_connection(
+        {"id": "user-1"},
+        {"service": "graph", "tenant_id": "common", "requested_scopes": ["User.Read", "offline_access"]},
+    )
+    state = parse_qs(urlparse(created["authorization_url"]).query)["state"][0]
+    return created, state
+
+
+def _mock_token_exchange() -> respx.Route:
+    return respx.post(TOKEN_URL).mock(
+        return_value=httpx.Response(
+            200,
+            json={
+                "access_token": RAW_ACCESS_TOKEN,
+                "refresh_token": RAW_REFRESH_TOKEN,
+                "expires_in": 3600,
+                "scope": "User.Read offline_access",
+                "token_type": "Bearer",
+            },
+        )
+    )
+
+
+def _mock_graph_me(
+    *,
+    microsoft_user_id: str = "ms-user-123",
+    user_principal_name: str = "tester@example.com",
+    mail: str = "tester@example.com",
+) -> respx.Route:
+    return respx.get(GRAPH_ME_URL).mock(
+        return_value=httpx.Response(
+            200,
+            json={"id": microsoft_user_id, "userPrincipalName": user_principal_name, "mail": mail},
+        )
+    )
+
+
+@respx.mock
+async def test_callback_updates_identity_from_graph_me(monkeypatch: pytest.MonkeyPatch) -> None:
+    _enable_live_mode(monkeypatch)
+    repository = FakeRepository()
+    configure_repository_factory(lambda: repository)  # type: ignore[arg-type]
+    created, state = await _create_pending_connection_and_state()
+    _mock_token_exchange()
+    graph_route = respx.get(GRAPH_ME_URL).mock(
+        return_value=httpx.Response(
+            200,
+            json={
+                "id": "ms-user-123",
+                "userPrincipalName": "tester@example.com",
+                "mail": "tester@example.com",
+            },
+        )
+    )
+
+    response = await complete_oauth_callback("authorization-code", state)
+
+    assert graph_route.called
+    assert response["status"] == ConnectionStatus.ACTIVE.value
+    connection = repository.connections[created["connection_id"]]
+    assert connection.microsoft_user_id == "ms-user-123"
+    assert connection.user_principal_name == "tester@example.com"
+    token_record = repository.token_records[created["connection_id"]]
+    assert token_record.encrypted_refresh_token == f"encrypted::{RAW_REFRESH_TOKEN}"
+    assert not hasattr(token_record, "access_token")
+    _assert_raw_tokens_absent(response)
+
+
+@respx.mock
+async def test_callback_still_activates_when_graph_me_fails(monkeypatch: pytest.MonkeyPatch) -> None:
+    _enable_live_mode(monkeypatch)
+    repository = FakeRepository()
+    configure_repository_factory(lambda: repository)  # type: ignore[arg-type]
+    created, state = await _create_pending_connection_and_state()
+    _mock_token_exchange()
+    respx.get(GRAPH_ME_URL).mock(return_value=httpx.Response(503, json={"error": "unavailable"}))
+
+    response = await complete_oauth_callback("authorization-code", state)
+
+    assert response["status"] == ConnectionStatus.ACTIVE.value
+    connection = repository.connections[created["connection_id"]]
+    assert connection.microsoft_user_id == "pending"
+    assert connection.user_principal_name == "pending"
+    assert not hasattr(repository.token_records[created["connection_id"]], "access_token")
+    _assert_raw_tokens_absent(response)
+
+
+@respx.mock
+async def test_callback_prefers_user_principal_name_over_mail(monkeypatch: pytest.MonkeyPatch) -> None:
+    _enable_live_mode(monkeypatch)
+    repository = FakeRepository()
+    configure_repository_factory(lambda: repository)  # type: ignore[arg-type]
+    created, state = await _create_pending_connection_and_state()
+    _mock_token_exchange()
+    respx.get(GRAPH_ME_URL).mock(
+        return_value=httpx.Response(
+            200,
+            json={"id": "ms-user-123", "userPrincipalName": "upn@example.com", "mail": "mail@example.com"},
+        )
+    )
+
+    await complete_oauth_callback("authorization-code", state)
+
+    assert repository.connections[created["connection_id"]].user_principal_name == "upn@example.com"
+
+
+@respx.mock
+async def test_callback_falls_back_to_mail_when_user_principal_name_empty(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _enable_live_mode(monkeypatch)
+    repository = FakeRepository()
+    configure_repository_factory(lambda: repository)  # type: ignore[arg-type]
+    created, state = await _create_pending_connection_and_state()
+    _mock_token_exchange()
+    respx.get(GRAPH_ME_URL).mock(
+        return_value=httpx.Response(
+            200,
+            json={"id": "ms-user-123", "userPrincipalName": "", "mail": "mail@example.com"},
+        )
+    )
+
+    await complete_oauth_callback("authorization-code", state)
+
+    assert repository.connections[created["connection_id"]].user_principal_name == "mail@example.com"

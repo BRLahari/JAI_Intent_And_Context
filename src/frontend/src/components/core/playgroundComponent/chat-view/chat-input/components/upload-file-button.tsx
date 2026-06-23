@@ -22,6 +22,7 @@ const UploadFileButton = ({
   disabledReason,
 }: UploadFileButtonProps) => {
   const { t } = useTranslation();
+  const tooltipText = disabledReason ?? t("chat.attachFileTooltip");
 
   const isDisabled = disabled || isBuilding;
   const handleClick = (e: React.MouseEvent<HTMLButtonElement>) => {
@@ -34,11 +35,7 @@ const UploadFileButton = ({
   };
 
   return (
-    <ShadTooltip
-      styleClasses="z-50"
-      side="right"
-      content={disabledReason ?? t("chat.attachFileTooltip")}
-    >
+    <ShadTooltip styleClasses="z-50" side="right" content={tooltipText}>
       <div>
         <input
           disabled={isDisabled}
@@ -58,8 +55,8 @@ const UploadFileButton = ({
           onClick={handleClick}
           data-testid="upload-file-button"
           aria-disabled={isDisabled}
-          title={disabledReason}
-          aria-label={disabledReason ?? CHAT_UPLOAD_ATTACHMENT_TOOLTIP}
+          title={tooltipText}
+          aria-label={tooltipText}
           unstyled
         >
           <ForwardedIconComponent className="h-[18px] w-[18px]" name="File" />

@@ -14,14 +14,32 @@ export const HeaderMenu = ({ children }) => (
   <DropdownMenu>{children}</DropdownMenu>
 );
 
-export const HeaderMenuToggle = ({ children }) => (
+export const HeaderMenuToggle = ({
+  children,
+  className,
+  contentClassName,
+  fullWidth = true,
+}: React.PropsWithChildren<{
+  className?: string;
+  contentClassName?: string;
+  fullWidth?: boolean;
+}>) => (
   <DropdownMenuTrigger
-    className="inline-flex w-full items-center justify-center rounded-md pl-1 pr-1"
+    className={cn(
+      "inline-flex items-center justify-center rounded-md pl-1 pr-1",
+      fullWidth && "w-full",
+      className,
+    )}
     data-testid="user_menu_button"
     id="user_menu_button"
   >
     <div className="group flex items-center self-center rounded-md">
-      <div className="flex h-6 w-10 items-center justify-center rounded-full bg-background transition-colors hover:bg-muted group-hover:bg-muted">
+      <div
+        className={cn(
+          "flex h-6 w-10 items-center justify-center rounded-full bg-background transition-colors hover:bg-muted group-hover:bg-muted",
+          contentClassName,
+        )}
+      >
         <div className="relative right-1 z-10">{children}</div>
         <ChevronsUpDown className="relative h-[14px] w-[14px] text-muted-foreground group-hover:text-primary" />
       </div>

@@ -7,12 +7,13 @@ import {
   useRef,
   useState,
 } from "react";
-import { isUuidEvidenceScopeId } from "@/utils/evidenceScope";
 import type {
   WorkspacePromptComposer,
   WorkspacePromptFileChip,
-  WorkspacePromptSubmitPayload,
-} from "../components/WorkspacePromptInput";
+} from "@/features/agent-workspace/components/WorkspacePromptInput";
+import type { WorkspacePromptSubmitPayload } from "@/features/agent-workspace/contracts/workspaceUiTypes";
+import { normalizeConversationFiles } from "@/features/conversation/utils/normalizeConversationFiles";
+import { isUuidEvidenceScopeId } from "@/utils/evidenceScope";
 
 type UseWorkspacePromptComposerDefaults = {
   evidenceScopeId: string;
@@ -71,6 +72,11 @@ export const useWorkspacePromptComposer = ({
   const [selectedAgentName, setSelectedAgentName] = useSyncedComposerValue(
     defaults.agentName,
   );
+  const [aiRenameSessionEnabled, setAiRenameSessionEnabled] = useState(false);
+  const [aiRenameModel, setAiRenameModel] = useState<
+    { provider: string; name: string } | undefined
+  >(undefined);
+  const [aiRenameModelAvailable, setAiRenameModelAvailable] = useState(false);
   const isSubmitGuardActiveRef = useRef(false);
 
   const clearComposerAfterSuccess = useCallback(() => {
@@ -109,13 +115,37 @@ export const useWorkspacePromptComposer = ({
       const evidenceScopeId = isUuidEvidenceScopeId(selectedEvidenceScopeId)
         ? selectedEvidenceScopeId
         : undefined;
+      const fileRefs = normalizeConversationFiles(
+        pendingFiles.map((file) => ({
+          attachmentId: file.attachmentId,
+          filePath: file.filePath ?? (file.attachmentId ? undefined : file.id),
+          name: file.name,
+          mimeType: file.mimeType,
+          sizeBytes: file.sizeBytes,
+        })),
+      );
+
       try {
         const didSubmit = await onSubmitPrompt(
           {
             text: prompt,
-            files: pendingFiles.map((file) => file.id),
+            files: pendingFiles
+              .map((file) => file.filePath ?? file.id)
+              .filter((filePath): filePath is string => Boolean(filePath)),
+            ...(fileRefs.length > 0 ? { fileRefs } : {}),
             ...(evidenceScopeId ? { evidenceScopeId } : {}),
             agentName: selectedAgentName,
+            ...(aiRenameSessionEnabled &&
+            aiRenameModelAvailable &&
+            aiRenameModel
+              ? {
+                  sessionDisplayTitleGeneration: {
+                    enabled: true,
+                    provider: aiRenameModel.provider,
+                    name: aiRenameModel.name,
+                  },
+                }
+              : {}),
           },
           source,
         );
@@ -132,6 +162,9 @@ export const useWorkspacePromptComposer = ({
       }
     },
     [
+      aiRenameModel,
+      aiRenameModelAvailable,
+      aiRenameSessionEnabled,
       canSubmitPromptContext,
       clearComposerAfterSuccess,
       isAttachmentUploadInFlight,
@@ -160,6 +193,12 @@ export const useWorkspacePromptComposer = ({
       setSelectedEvidenceScopeLabel,
       selectedAgentName,
       setSelectedAgentName,
+      aiRenameSessionEnabled,
+      setAiRenameSessionEnabled,
+      aiRenameModel,
+      setAiRenameModel,
+      aiRenameModelAvailable,
+      setAiRenameModelAvailable,
       isSubmittingPrompt,
       submitPrompt,
       canSubmitPrompt,
@@ -167,6 +206,9 @@ export const useWorkspacePromptComposer = ({
       preserveComposerAfterFailure,
     }),
     [
+      aiRenameModel,
+      aiRenameModelAvailable,
+      aiRenameSessionEnabled,
       canSubmitPrompt,
       clearComposerAfterSuccess,
       isSubmittingPrompt,

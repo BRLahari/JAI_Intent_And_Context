@@ -1,6 +1,5 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
-import * as mainPanels from "../components/main-panels";
 import { RunInspectorPanel } from "../components/RunInspectorPanel";
 import { RunMainPanel } from "../components/RunMainPanel";
 
@@ -73,11 +72,6 @@ describe("Agent workspace production static mock dependencies", () => {
   it("imports the production inspector and main panel modules without fixture constants", () => {
     expect(RunInspectorPanel).toBeDefined();
     expect(RunMainPanel).toBeDefined();
-    expect(mainPanels.MainEvidencePanel).toBeDefined();
-    expect(mainPanels.MainGuardrailsPanel).toBeDefined();
-    expect(mainPanels.MainMemoryPanel).toBeDefined();
-    expect(mainPanels.MainOpsPanel).toBeDefined();
-    expect(mainPanels.MainTracePanel).toBeDefined();
 
     const productionSource =
       PRODUCTION_MODULES.map(readProductionModule).join("\n");
@@ -93,5 +87,62 @@ describe("Agent workspace production static mock dependencies", () => {
     ).map((path) => relative(PAGE_ROOT, path));
 
     expect(offenders).toEqual([]);
+  });
+});
+
+describe("Agent workspace route/import regressions", () => {
+  it("keeps feature-owned agent workspace modules independent from page internals", () => {
+    const featureRoot = join(PAGE_ROOT, "../../features/agent-workspace");
+    const offenders = listProductionModulePaths(featureRoot)
+      .filter((path) =>
+        readProductionModule(path).includes("@/pages/AgentWorkspacePage"),
+      )
+      .map((path) => relative(featureRoot, path));
+
+    expect(offenders).toEqual([]);
+  });
+
+  it("keeps route-level imports for Agent Workspace, RBAC groups, Flow Builder, and Playground", () => {
+    const routesSource = readFileSync(
+      join(PAGE_ROOT, "../../routes.tsx"),
+      "utf8",
+    );
+
+    expect(routesSource).toContain(
+      'const GroupPage = lazy(() => import("./pages/GroupPage"));',
+    );
+    expect(routesSource).toContain('import FlowPage from "./pages/FlowPage";');
+    expect(routesSource).toContain(
+      'const PlaygroundPage = lazy(() => import("./pages/Playground"));',
+    );
+    expect(routesSource).toContain(
+      'const AgentWorkspacePage = lazy(() => import("./pages/AgentWorkspacePage"));',
+    );
+    expect(routesSource).toContain('path="/workspace/:id/"');
+    expect(routesSource).toContain('path="/playground/:id/"');
+  });
+
+  it("keeps Microsoft Graph Connection exported from the parameter renderer", () => {
+    const microsoftGraphConnectionSource = readFileSync(
+      join(
+        PAGE_ROOT,
+        "../../components/core/parameterRenderComponent/components/microsoftGraphConnectionComponent/index.tsx",
+      ),
+      "utf8",
+    );
+    const parameterRendererSource = readFileSync(
+      join(
+        PAGE_ROOT,
+        "../../components/core/parameterRenderComponent/index.tsx",
+      ),
+      "utf8",
+    );
+
+    expect(microsoftGraphConnectionSource).toContain(
+      "export const MicrosoftGraphConnectionComponent",
+    );
+    expect(parameterRendererSource).toContain(
+      "./components/microsoftGraphConnectionComponent",
+    );
   });
 });

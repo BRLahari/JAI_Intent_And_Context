@@ -72,14 +72,33 @@ export const isMicrosoftConnectionConnected = (
   status?.data?.connected === true ||
   (status?.status === "active" && Boolean(status?.connection_id));
 
+export const getDisplayableMicrosoftIdentity = (
+  value: unknown,
+): string | undefined => {
+  if (typeof value !== "string") return undefined;
+
+  const trimmed = value.trim();
+  if (!trimmed) return undefined;
+
+  const normalized = trimmed.toLowerCase();
+  if (["pending", "unknown", "null", "undefined"].includes(normalized)) {
+    return undefined;
+  }
+
+  return trimmed;
+};
+
 export const getMicrosoftConnectionEmail = (
   status?: MicrosoftConnectionStatus,
 ): string =>
-  status?.data?.email ??
-  status?.data?.user_principal_name ??
-  status?.email ??
-  status?.user_principal_name ??
-  "";
+  [
+    status?.data?.email,
+    status?.data?.user_principal_name,
+    status?.email,
+    status?.user_principal_name,
+  ]
+    .map(getDisplayableMicrosoftIdentity)
+    .find((identity): identity is string => Boolean(identity)) ?? "";
 
 export const getMicrosoftAuthorizedApplications = (
   status?: MicrosoftConnectionStatus,

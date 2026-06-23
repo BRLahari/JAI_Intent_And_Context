@@ -96,7 +96,7 @@ export const TEST_AGENT_WORKSPACE_RUN: AgentWorkspaceRun = {
       elapsed: "00:00:14",
       events: "∞ 128",
       p95: "p95 412ms",
-      tokens: "tok 1.2k",
+      tokens: "token 1.2k",
       cost: "$ 0.014",
     },
     approvalsText: "1 approval pending",

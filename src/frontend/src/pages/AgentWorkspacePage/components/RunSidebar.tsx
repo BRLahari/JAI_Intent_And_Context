@@ -9,6 +9,10 @@ import {
 } from "react";
 import { JaiLogo } from "@/components/jai/JaiLogo";
 import CustomAccountMenu from "@/customization/components/custom-AccountMenu";
+import {
+  orderWorkspaceSessionsWithDefaultFirst,
+  shouldIncludeWorkspaceSessionByFilter,
+} from "@/features/agent-workspace/utils/workspaceSessionMappers";
 import { DEFAULT_SIDEBAR_WIDTH } from "../constants";
 import type { WorkspaceTheme } from "../theme";
 import type {
@@ -20,6 +24,48 @@ import type {
   WorkspaceSessionGroup,
   WorkspaceSidebarSessionItem,
 } from "../types";
+
+const FILTERS: { label: string; value: RunFilter }[] = [
+  { label: "All", value: "all" },
+  { label: "Active", value: "active" },
+  { label: "Pending", value: "pending" },
+  { label: "Failed", value: "failed" },
+];
+
+const statusColor = (status: RunStatus, theme: WorkspaceTheme) => {
+  switch (status) {
+    case "RUNNING":
+      return theme.primaryStrong;
+    case "PENDING":
+    case "BLOCKED":
+      return theme.warning;
+    case "FAILED":
+      return theme.error;
+    case "COMPLETED":
+    default:
+      return theme.success;
+  }
+};
+
+const shouldIncludeRunByFilter = (
+  status: RunStatus,
+  filter: RunFilter,
+): boolean => {
+  if (filter === "all") {
+    return true;
+  }
+
+  switch (filter) {
+    case "active":
+      return status === "RUNNING";
+    case "pending":
+      return status === "PENDING" || status === "BLOCKED";
+    case "failed":
+      return status === "FAILED";
+    default:
+      return false;
+  }
+};
 
 type RunSidebarProps = {
   run: AgentWorkspaceRun;
@@ -49,83 +95,20 @@ type RunSidebarProps = {
   searchInputRef?: Ref<HTMLInputElement>;
 };
 
-const DEFAULT_WORKSPACE_SESSION_ID = "default-session";
-
-const FILTERS: { label: string; value: RunFilter }[] = [
-  { label: "All", value: "all" },
-  { label: "Active", value: "active" },
-  { label: "Pending", value: "pending" },
-  { label: "Failed", value: "failed" },
-];
-
-const statusColor = (status: RunStatus, theme: WorkspaceTheme) => {
-  switch (status) {
-    case "RUNNING":
-      return theme.primaryStrong;
-    case "PENDING":
-    case "BLOCKED":
-      return theme.warning;
-    case "FAILED":
-      return theme.error;
-    case "COMPLETED":
-    default:
-      return theme.success;
-  }
-};
-
-const hasPersistedWorkspaceRunId = (session: WorkspaceSidebarSessionItem) =>
-  typeof session.runId === "string" && session.runId.trim().length > 0;
-
-const shouldIncludeRunByFilter = (status: RunStatus, filter: RunFilter) => {
-  if (filter === "all") {
-    return true;
-  }
-  if (filter === "active") {
-    return status === "RUNNING";
-  }
-  if (filter === "pending") {
-    return status === "PENDING" || status === "BLOCKED";
-  }
-  return status === "FAILED";
-};
-
-const shouldIncludeSessionByFilter = (
-  session: WorkspaceSidebarSessionItem,
-  filter: RunFilter,
-) => {
-  if (filter === "all") {
-    return true;
-  }
-
-  if (session.isLocalShell || !hasPersistedWorkspaceRunId(session)) {
-    return false;
-  }
-
-  return shouldIncludeRunByFilter(session.status, filter);
-};
-
-const isDefaultWorkspaceSession = (session: WorkspaceSidebarSessionItem) =>
-  session.isDefault || session.id === DEFAULT_WORKSPACE_SESSION_ID;
-
-const orderSessionsWithDefaultFirst = (
-  sessions: WorkspaceSidebarSessionItem[],
-) => {
-  const defaultSession = sessions.find(isDefaultWorkspaceSession);
-  if (!defaultSession) {
-    return sessions;
-  }
-
-  return [
-    defaultSession,
-    ...sessions.filter((session) => session.id !== defaultSession.id),
-  ];
-};
-
 const DEFAULT_SELECTED_ID = "q3-revenue-analysis";
 
 const isMacLikePlatform = () =>
   typeof navigator !== "undefined" &&
   /Mac|iPhone|iPad|iPod/i.test(navigator.platform);
+
+const getSessionRowDiscriminator = (item: WorkspaceSidebarSessionItem) =>
+  (item.runId ?? item.id).slice(-8).toUpperCase();
+
+const isMissingAgentName = (value?: string) =>
+  !value || value.trim() === "—" || value.trim() === "--";
+
+const formatSessionMeta = (agentName: string | undefined, timeLabel: string) =>
+  isMissingAgentName(agentName) ? timeLabel : `${agentName} · ${timeLabel}`;
 
 export function RunSidebar({
   run,
@@ -162,6 +145,7 @@ export function RunSidebar({
   const [renamingSessionId, setRenamingSessionId] = useState<string>();
   const [draftSessionTitle, setDraftSessionTitle] = useState("");
   const renameInputRef = useRef<HTMLInputElement | null>(null);
+  const selectedRenameSessionIdRef = useRef<string | undefined>();
   const setSearchInputRef = useCallback(
     (element: HTMLInputElement | null) => {
       if (typeof searchInputRef === "function") {
@@ -179,7 +163,7 @@ export function RunSidebar({
   const currentSelectedRunId = selectedRunId ?? internalSelectedRunId;
   const usesSessionGroups = sessionGroups !== undefined;
   const groups = runGroups ?? [];
-  const shortcutHint = isMacLikePlatform() ? "⌘K" : "Ctrl K";
+  const shortcutHint = isMacLikePlatform() ? "⌘K" : "Ctrl+K";
 
   const filteredSessionGroups = useMemo(() => {
     if (useExternalSessionFiltering) {
@@ -197,14 +181,17 @@ export function RunSidebar({
             item.title.toLowerCase().includes(normalizedQuery) ||
             item.agentName.toLowerCase().includes(normalizedQuery);
 
-          const filterMatch = shouldIncludeSessionByFilter(item, activeFilter);
+          const filterMatch = shouldIncludeWorkspaceSessionByFilter(
+            item,
+            activeFilter,
+          );
 
           return filterMatch && queryMatch;
         });
 
         return {
           ...group,
-          sessions: orderSessionsWithDefaultFirst(sessions),
+          sessions: orderWorkspaceSessionsWithDefaultFirst(sessions),
         };
       })
       .filter((group) => group.sessions.length > 0);
@@ -251,11 +238,14 @@ export function RunSidebar({
     input.focus();
 
     const frameId = requestAnimationFrame(() => {
-      input.select();
+      if (selectedRenameSessionIdRef.current !== renamingSessionId) {
+        input.select();
+        selectedRenameSessionIdRef.current = renamingSessionId;
+      }
     });
 
     return () => cancelAnimationFrame(frameId);
-  }, [renamingSessionId, draftSessionTitle]);
+  }, [renamingSessionId]);
 
   const filteredGroups = useMemo(() => {
     const normalizedQuery = query.trim().toLowerCase();
@@ -304,6 +294,7 @@ export function RunSidebar({
   };
 
   const cancelRenameSession = () => {
+    selectedRenameSessionIdRef.current = undefined;
     setRenamingSessionId(undefined);
     setDraftSessionTitle("");
   };
@@ -412,7 +403,7 @@ export function RunSidebar({
             value={query}
           />
           <span
-            className="ml-2 rounded border px-1.5 py-0.5 text-[10px]"
+            className="ml-2 shrink-0 whitespace-nowrap rounded border px-1.5 py-0.5 text-[10px]"
             style={{ color: theme.textMuted, borderColor: theme.panelBorder }}
           >
             {shortcutHint}
@@ -520,13 +511,17 @@ export function RunSidebar({
                   {group.sessions.map((item) => {
                     const selected = selectedSessionId === item.id;
                     const isRenaming = renamingSessionId === item.id;
-                    // Default Session is a stable reset target, so it can be cleared but not renamed.
+                    const shortId = getSessionRowDiscriminator(item);
                     const canRename = !item.isDefault;
+                    const deleteSessionLabel = item.isDefault
+                      ? `Clear default session ${shortId}`
+                      : `Delete session ${item.title} ${shortId}`;
 
                     return (
                       <li key={item.id}>
                         <div
-                          className="flex w-full items-start gap-1 rounded-[8px] border px-2 py-2"
+                          className="group flex w-full items-start gap-1 rounded-[8px] border px-2 py-2"
+                          data-session-id={item.id}
                           style={{
                             backgroundColor: selected
                               ? theme.activePanelBg
@@ -550,6 +545,7 @@ export function RunSidebar({
                               <span className="min-w-0 flex-1">
                                 <input
                                   aria-label={`Session title for ${item.title}`}
+                                  data-session-id={item.id}
                                   data-testid="workspace-session-rename-input"
                                   className="block h-6 w-full rounded border bg-transparent px-1 text-[13px] font-semibold outline-none"
                                   onChange={(event) =>
@@ -577,7 +573,10 @@ export function RunSidebar({
                                   className="block truncate text-[11px]"
                                   style={{ color: theme.textSecondary }}
                                 >
-                                  {item.agentName} · {item.timeLabel}
+                                  {formatSessionMeta(
+                                    item.agentName,
+                                    item.timeLabel,
+                                  )}
                                 </span>
                               </span>
                             </div>
@@ -586,6 +585,7 @@ export function RunSidebar({
                               className="flex min-w-0 flex-1 items-start gap-2 text-left"
                               aria-current={selected ? "true" : undefined}
                               data-run-id={item.runId}
+                              data-session-id={item.id}
                               data-testid="workspace-session-item"
                               onClick={() => selectSession(item)}
                               type="button"
@@ -610,17 +610,27 @@ export function RunSidebar({
                                   className="block truncate text-[11px]"
                                   style={{ color: theme.textSecondary }}
                                 >
-                                  {item.agentName} · {item.timeLabel}
+                                  {formatSessionMeta(
+                                    item.agentName,
+                                    item.timeLabel,
+                                  )}
                                 </span>
                               </span>
                             </button>
                           )}
-                          <span className="flex shrink-0 items-center gap-1">
+                          <span
+                            className={`flex shrink-0 items-center gap-1 transition-opacity ${
+                              selected || isRenaming
+                                ? "opacity-100"
+                                : "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100"
+                            }`}
+                          >
                             {isRenaming ? (
                               <>
                                 <button
-                                  aria-label={`Save session ${item.title}`}
+                                  aria-label={`Save session ${item.title} ${shortId}`}
                                   className="h-6 w-6 rounded text-[12px]"
+                                  data-session-id={item.id}
                                   onClick={() => void submitRenameSession(item)}
                                   style={{ color: theme.textSecondary }}
                                   type="button"
@@ -628,8 +638,9 @@ export function RunSidebar({
                                   ✓
                                 </button>
                                 <button
-                                  aria-label={`Cancel rename session ${item.title}`}
+                                  aria-label={`Cancel rename session ${item.title} ${shortId}`}
                                   className="h-6 w-6 rounded text-[12px]"
+                                  data-session-id={item.id}
                                   onClick={cancelRenameSession}
                                   style={{ color: theme.textSecondary }}
                                   type="button"
@@ -641,8 +652,9 @@ export function RunSidebar({
                               <>
                                 {canRename ? (
                                   <button
-                                    aria-label={`Rename session ${item.title}`}
+                                    aria-label={`Rename session ${item.title} ${shortId}`}
                                     className="h-6 w-6 rounded text-[12px]"
+                                    data-session-id={item.id}
                                     onClick={() => startRenameSession(item)}
                                     style={{ color: theme.textSecondary }}
                                     type="button"
@@ -651,10 +663,16 @@ export function RunSidebar({
                                   </button>
                                 ) : null}
                                 <button
-                                  aria-label={`Delete session ${item.title}`}
+                                  aria-label={deleteSessionLabel}
                                   className="h-6 w-6 rounded text-[12px]"
+                                  data-session-id={item.id}
                                   onClick={() => deleteSession(item)}
                                   style={{ color: theme.textSecondary }}
+                                  title={
+                                    item.isDefault
+                                      ? "Clear default session"
+                                      : `Delete session ${item.title}`
+                                  }
                                   type="button"
                                 >
                                   ×
@@ -768,7 +786,7 @@ export function RunSidebar({
                             className="block truncate text-[11px]"
                             style={{ color: theme.textSecondary }}
                           >
-                            {item.agentName} · {item.timeLabel}
+                            {formatSessionMeta(item.agentName, item.timeLabel)}
                           </span>
                         </span>
                       </button>
@@ -781,10 +799,10 @@ export function RunSidebar({
         )}
       </div>
       <div
-        className="flex h-[56px] items-center justify-end border-t px-4"
+        className="flex h-[56px] items-center justify-start border-t px-4"
         style={{ borderColor: theme.panelBorder }}
       >
-        <CustomAccountMenu />
+        <CustomAccountMenu menuPosition="left" showUsername />
       </div>
     </aside>
   );

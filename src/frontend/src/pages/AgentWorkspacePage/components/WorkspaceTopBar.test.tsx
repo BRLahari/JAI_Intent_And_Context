@@ -20,7 +20,7 @@ describe("WorkspaceTopBar", () => {
           elapsed: "00:01:42",
           events: "∞ 1,024",
           p95: "p95 815ms",
-          tokens: "tok 9,876",
+          tokens: "token 9,876",
           cost: "$ 12.34",
         },
         notificationAttentionCount: 7,
@@ -61,13 +61,18 @@ describe("WorkspaceTopBar", () => {
       "aria-current",
       "step",
     );
-    expect(within(front).getByText("Summary TopBar title")).toBeInTheDocument();
+    expect(
+      within(front).queryByText("Summary TopBar title"),
+    ).not.toBeInTheDocument();
+    expect(
+      within(front).queryByText(summaryMergedRun.title),
+    ).not.toBeInTheDocument();
     [
       "step 6/9",
       "00:01:42",
       "∞ 1,024",
       "p95 815ms",
-      "tok 9,876",
+      "token 9,876",
       "$ 12.34",
     ].forEach((metricText) => {
       expect(within(front).getByText(metricText)).toBeInTheDocument();
@@ -83,6 +88,161 @@ describe("WorkspaceTopBar", () => {
     });
     expect(within(notificationsButton).getByText("7")).toBeInTheDocument();
   });
+
+  it("uses usage window summary before selected session token usage", () => {
+    const run = {
+      ...TEST_AGENT_WORKSPACE_RUN,
+      display: {
+        ...TEST_AGENT_WORKSPACE_RUN.display,
+        metricsText: {
+          ...TEST_AGENT_WORKSPACE_RUN.display?.metricsText,
+          tokens: "token 9,876",
+        },
+      },
+    };
+
+    render(
+      <WorkspaceTopBar
+        run={run}
+        theme={workspaceLightTheme}
+        sessionTokenUsage={{
+          inputTokens: 400,
+          outputTokens: 1100,
+          totalTokens: 1500,
+          messageCount: 2,
+          hasUsage: true,
+        }}
+        usageWindowSummary={{
+          totalTokens: 40000,
+          agentWorkingTimeMs: (6 * 60 + 30) * 60_000,
+          windowHours: 24,
+        }}
+      />,
+    );
+
+    const front = screen.getByLabelText("Top bar run context");
+    expect(within(front).getByText("token 40K")).toBeInTheDocument();
+    expect(within(front).getByText("agent 6H:30M")).toBeInTheDocument();
+    expect(within(front).queryByText("token 1.5K")).not.toBeInTheDocument();
+    expect(within(front).queryByText("token 9,876")).not.toBeInTheDocument();
+    expect(
+      within(front).getByLabelText(
+        "Total Agent working time in the last 24 hours",
+      ),
+    ).toHaveAttribute("title", "Total Agent working time in the last 24 hours");
+  });
+
+  it("uses session token usage before run metrics when usage window summary is absent", () => {
+    const run = {
+      ...TEST_AGENT_WORKSPACE_RUN,
+      display: {
+        ...TEST_AGENT_WORKSPACE_RUN.display,
+        metricsText: {
+          ...TEST_AGENT_WORKSPACE_RUN.display?.metricsText,
+          tokens: "token 9,876",
+        },
+      },
+    };
+
+    render(
+      <WorkspaceTopBar
+        run={run}
+        theme={workspaceLightTheme}
+        sessionTokenUsage={{
+          inputTokens: 400,
+          outputTokens: 1100,
+          totalTokens: 1500,
+          messageCount: 2,
+          hasUsage: true,
+        }}
+      />,
+    );
+
+    const front = screen.getByLabelText("Top bar run context");
+    expect(within(front).getByText("token 1.5K")).toBeInTheDocument();
+    expect(within(front).queryByText("token 9,876")).not.toBeInTheDocument();
+  });
+
+  it("falls back to run display token metrics and normalizes legacy tok when usage window summary is absent", () => {
+    render(
+      <WorkspaceTopBar
+        run={TEST_AGENT_WORKSPACE_RUN}
+        theme={workspaceLightTheme}
+        sessionTokenUsage={{
+          inputTokens: 0,
+          outputTokens: 0,
+          totalTokens: 0,
+          messageCount: 0,
+          hasUsage: false,
+        }}
+      />,
+    );
+
+    expect(
+      within(screen.getByLabelText("Top bar run context")).getByText(
+        "token 1.2k",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("shows explicit zero usage and zero agent time for a valid usage window summary", () => {
+    render(
+      <WorkspaceTopBar
+        run={TEST_AGENT_WORKSPACE_RUN}
+        theme={workspaceLightTheme}
+        usageWindowSummary={{
+          totalTokens: 0,
+          agentWorkingTimeMs: 0,
+          windowHours: 24,
+        }}
+      />,
+    );
+
+    const front = screen.getByLabelText("Top bar run context");
+    expect(within(front).getByText("token 0")).toBeInTheDocument();
+    expect(within(front).getByText("agent 0H:00M")).toBeInTheDocument();
+  });
+
+  it("uses custom usage window hours in the agent working time label", () => {
+    render(
+      <WorkspaceTopBar
+        run={TEST_AGENT_WORKSPACE_RUN}
+        theme={workspaceLightTheme}
+        usageWindowSummary={{
+          totalTokens: 1000,
+          agentWorkingTimeMs: 60_000,
+          windowHours: 12,
+        }}
+      />,
+    );
+
+    expect(
+      within(screen.getByLabelText("Top bar run context")).getByLabelText(
+        "Total Agent working time in the last 12 hours",
+      ),
+    ).toHaveTextContent("agent 0H:01M");
+  });
+
+  it("shows an em dash when no token usage or run token metrics are available", () => {
+    const run = {
+      ...TEST_AGENT_WORKSPACE_RUN,
+      metrics: { ...TEST_AGENT_WORKSPACE_RUN.metrics, tokenCount: 0 },
+      display: {
+        ...TEST_AGENT_WORKSPACE_RUN.display,
+        metricsText: {
+          ...TEST_AGENT_WORKSPACE_RUN.display?.metricsText,
+          tokens: undefined,
+        },
+      },
+    };
+
+    render(<WorkspaceTopBar run={run} theme={workspaceLightTheme} />);
+
+    expect(
+      within(screen.getByLabelText("Top bar run context")).getByText("—"),
+    ).toBeInTheDocument();
+  });
+
   it("uses one front scroll container and preserves icons/dividers", () => {
     render(
       <WorkspaceTopBar

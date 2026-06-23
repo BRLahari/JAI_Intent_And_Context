@@ -102,6 +102,32 @@ describe("workspaceConversationStreamReducer", () => {
       type: "message.delta",
     });
   });
+  it("message.created upserts normalized conversation messages by id", () => {
+    const currentMessages = buildMessageList([
+      buildMessage({ id: "message-1", text: "Old text" }),
+    ]);
+    const replacement = buildMessage({
+      id: "message-1",
+      actor: "assistant",
+      sessionId: "session-1",
+      text: "Updated text",
+      files: ["runtime/file.txt"],
+    });
+
+    const reduction = reduceWorkspaceConversationStreamEvent(
+      currentMessages,
+      buildEvent("message.created", { message: replacement }),
+    );
+
+    expect(reduction.messages?.items).toHaveLength(1);
+    expect(reduction.messages?.items[0]).toMatchObject({
+      id: "message-1",
+      sessionId: "session-1",
+      text: "Updated text",
+      files: ["runtime/file.txt"],
+    });
+  });
+
   it("appends new message.created entries and deduplicates repeats by message id", () => {
     const currentMessages = buildMessageList([
       buildMessage({ id: "message-1", text: "Existing" }),
@@ -158,6 +184,14 @@ describe("workspaceConversationStreamReducer", () => {
         }),
       ),
     ).toBe(false);
+    expect(
+      isRenderableConversationMessage(
+        buildMessage({
+          text: "Final answer after tool call.",
+          contentBlocks: [{ type: "agent_steps", title: "Agent Steps" }],
+        }),
+      ),
+    ).toBe(true);
   });
 
   it("does not render arbitrary JSON payloads as assistant text", () => {
@@ -496,7 +530,7 @@ describe("workspaceConversationStreamReducer", () => {
     );
   });
 
-  it("removes a streaming partial when message.completed resolves to Agent Steps JSON", () => {
+  it("keeps ignoring raw Agent Steps JSON text on completion", () => {
     const partialReduction = reduceWorkspaceConversationStreamEvent(
       buildMessageList(),
       buildEvent("message.delta", {
@@ -520,7 +554,7 @@ describe("workspaceConversationStreamReducer", () => {
     expect(completedReduction.messages).toBeUndefined();
   });
 
-  it("ignores message.completed Agent Steps payloads when no matching partial exists", () => {
+  it("skips empty message.completed typed Agent Steps content blocks", () => {
     const currentMessages = buildMessageList([
       buildMessage({ id: "existing-message", text: "Existing" }),
     ]);
@@ -538,6 +572,25 @@ describe("workspaceConversationStreamReducer", () => {
     expect(reduction.known).toBe(false);
     expect(reduction.ignored).toBe(true);
     expect(reduction.messages).toBeUndefined();
+  });
+
+  it("renders final assistant answer with typed Agent Steps content blocks", () => {
+    const currentMessages = buildMessageList([
+      buildMessage({ id: "existing-message", text: "Existing" }),
+    ]);
+    const agentAnswerMessage = buildMessage({
+      id: "agent-answer-message",
+      text: "The lookup found ORCHID-731.",
+      contentBlocks: [{ type: "agent_steps", title: "Agent Steps" }],
+    });
+
+    const reduction = reduceWorkspaceConversationStreamEvent(
+      currentMessages,
+      buildEvent("message.completed", { message: agentAnswerMessage }),
+    );
+
+    expect(reduction.known).toBe(true);
+    expect(reduction.messages?.items).toContainEqual(agentAnswerMessage);
   });
 
   it("does not append duplicate user prompts by same normalized role, session, and text", () => {
@@ -837,6 +890,43 @@ describe("workspaceConversationStreamReducer", () => {
       "assistant-message-1",
       "assistant-message-2",
     ]);
+  });
+
+  it("message.removed deletes the matching message from the conversation cache", () => {
+    const currentMessages = buildMessageList([
+      buildMessage({ id: "message-1", text: "Keep" }),
+      buildMessage({ id: "message-2", text: "Remove" }),
+    ]);
+
+    const reduction = reduceWorkspaceConversationStreamEvent(
+      currentMessages,
+      buildEvent("message.removed", { message_id: "message-2" }),
+    );
+
+    expect(reduction.messages?.items.map((message) => message.id)).toEqual([
+      "message-1",
+    ]);
+  });
+
+  it("workspace.error does not render raw debug payloads as assistant text", () => {
+    const reduction = reduceWorkspaceConversationStreamEvent(
+      buildMessageList(),
+      buildEvent("workspace.error", {
+        id: "workspace-error-debug",
+        session_id: "session-1",
+        error: '{"debug":true,"trace":"internal","data":{"secret":"x"}}',
+      }),
+    );
+
+    expect(reduction.messages?.items).toHaveLength(1);
+    expect(reduction.messages?.items[0]).toMatchObject({
+      id: "workspace-error-debug",
+      actor: "assistant",
+      error: true,
+      text: "Workspace run stream failed.",
+    });
+    expect(reduction.messages?.items[0]?.text).not.toContain("debug");
+    expect(reduction.messages?.items[0]?.text).not.toContain("secret");
   });
 
   it("workspace.error renders only safe user-visible error text", () => {

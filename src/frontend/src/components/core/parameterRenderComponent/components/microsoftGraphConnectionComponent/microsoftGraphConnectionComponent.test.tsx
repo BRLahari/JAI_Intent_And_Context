@@ -87,10 +87,116 @@ describe("MicrosoftGraphConnectionComponent", () => {
     expect(
       screen.getByTestId("microsoft-graph-connection"),
     ).toBeInTheDocument();
-    expect(screen.getByText("Not connected")).toBeInTheDocument();
+    expect(
+      screen.getByTestId("microsoft-graph-connection-status"),
+    ).toHaveTextContent("Not connected");
+    expect(
+      screen.getByTestId("microsoft-graph-connection-authorized-apps"),
+    ).toHaveTextContent("No Microsoft applications authorized yet.");
     expect(
       screen.getByRole("button", { name: "Connect Microsoft" }),
     ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Disconnect" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("emits active slot status as a safe runtime connection object", () => {
+    const handleOnNewValue = jest.fn();
+    slotData = {
+      ok: true,
+      status: "active",
+      connection_id: "mconn_123",
+      tenant_id: "tenant-1",
+      email: "tester@example.com",
+      granted_scopes: ["Files.Read.All"],
+      authorized_applications: ["excel"],
+      expires_at: "2026-01-01T00:00:00Z",
+    };
+
+    renderComponent({ handleOnNewValue });
+
+    expect(handleOnNewValue.mock.calls.at(-1)?.[0]).toEqual({
+      value: "default",
+      connection: {
+        connection_slot: "default",
+        connection_id: "mconn_123",
+        tenant_id: "tenant-1",
+        status: "active",
+        email: "tester@example.com",
+        granted_scopes: ["Files.Read.All"],
+        authorized_applications: ["excel"],
+        expires_at: "2026-01-01T00:00:00Z",
+      },
+    });
+  });
+
+  it("emits missing slot status as a controlled missing connection object", () => {
+    const handleOnNewValue = jest.fn();
+    slotData = {
+      ok: true,
+      status: "missing",
+      connection_id: null,
+      authorized_applications: [],
+    };
+
+    renderComponent({ handleOnNewValue });
+
+    expect(handleOnNewValue.mock.calls.at(-1)?.[0]).toEqual({
+      value: "default",
+      connection: {
+        connection_slot: "default",
+        status: "missing",
+        connection_id: null,
+        authorized_applications: [],
+      },
+    });
+  });
+
+  it("does not emit or render token-like fields from status responses", () => {
+    const handleOnNewValue = jest.fn();
+    slotData = {
+      ok: true,
+      status: "active",
+      connection_id: "mconn_123",
+      authorized_applications: ["excel"],
+      access_token: "secret-access",
+      refresh_token: "secret-refresh",
+      encrypted_refresh_token: "secret-encrypted-refresh",
+      client_secret: "secret-client",
+      authorization_code: "secret-code",
+      connector_api_key: "secret-key",
+      headers: { Authorization: "Bearer secret-header" },
+      bearer: "Bearer secret-bearer",
+      data: { access_token: "nested-secret-access" },
+    };
+
+    const { container } = renderComponent({ handleOnNewValue });
+    const payloadText = JSON.stringify(handleOnNewValue.mock.calls.at(-1)?.[0]);
+
+    for (const forbidden of [
+      "access_token",
+      "refresh_token",
+      "encrypted_refresh_token",
+      "client_secret",
+      "authorization_code",
+      "connector_api_key",
+      "headers",
+      "Authorization",
+      "bearer",
+      "secret-access",
+      "secret-refresh",
+      "secret-encrypted-refresh",
+      "secret-client",
+      "secret-code",
+      "secret-key",
+      "secret-header",
+      "secret-bearer",
+      "nested-secret-access",
+    ]) {
+      expect(payloadText).not.toContain(forbidden);
+      expect(container).not.toHaveTextContent(forbidden);
+    }
   });
 
   it.each([
@@ -131,6 +237,93 @@ describe("MicrosoftGraphConnectionComponent", () => {
     );
   });
 
+  it.each(["pending", "unknown"])(
+    "renders a generic Connected label for active placeholder email %s",
+    (email) => {
+      slotData = {
+        ok: true,
+        status: "active",
+        connection_id: "mconn_123",
+        email,
+        authorized_applications: [],
+      };
+
+      renderComponent();
+
+      expect(screen.queryByText(`${email} connected`)).not.toBeInTheDocument();
+      expect(
+        screen.getByTestId("microsoft-graph-connection-status"),
+      ).toHaveTextContent("Connected");
+      expect(
+        screen.queryByTestId("microsoft-graph-connection-identity"),
+      ).not.toBeInTheDocument();
+      expect(screen.queryByText(email)).not.toBeInTheDocument();
+      expect(
+        screen.getByTestId("microsoft-graph-connection-authorized-apps"),
+      ).toHaveTextContent(
+        "Connected. No application-specific permissions reported yet.",
+      );
+    },
+  );
+
+  it("falls back to a displayable lower-priority identity when email is a placeholder", () => {
+    slotData = {
+      ok: true,
+      status: "active",
+      connection_id: "mconn_123",
+      email: "pending",
+      user_principal_name: "user@example.com",
+      authorized_applications: [],
+    };
+
+    renderComponent();
+
+    expect(screen.queryByText("pending connected")).not.toBeInTheDocument();
+    expect(
+      screen.getByTestId("microsoft-graph-connection-identity"),
+    ).toHaveTextContent("user@example.com");
+  });
+
+  it("renders a generic Connected label for active empty email", () => {
+    slotData = {
+      ok: true,
+      status: "active",
+      connection_id: "mconn_123",
+      email: "",
+      authorized_applications: [],
+    };
+
+    renderComponent();
+
+    expect(
+      screen.getByTestId("microsoft-graph-connection-status"),
+    ).toHaveTextContent("Connected");
+    expect(
+      screen.queryByTestId("microsoft-graph-connection-identity"),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByText(" connected")).not.toBeInTheDocument();
+  });
+
+  it("shows a pending connection label without rendering placeholder identity", () => {
+    slotData = {
+      ok: true,
+      status: "pending",
+      connection_id: "mconn_pending",
+      email: "pending",
+      authorized_applications: [],
+    };
+
+    renderComponent();
+
+    expect(
+      screen.getByTestId("microsoft-graph-connection-status"),
+    ).toHaveTextContent("Connecting Microsoft...");
+    expect(
+      screen.queryByTestId("microsoft-graph-connection-identity"),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByText("pending connected")).not.toBeInTheDocument();
+  });
+
   it("shows flat active response email as connected", () => {
     slotData = {
       ok: true,
@@ -141,7 +334,9 @@ describe("MicrosoftGraphConnectionComponent", () => {
 
     renderComponent();
 
-    expect(screen.getByText("user@example.com connected")).toBeInTheDocument();
+    expect(
+      screen.getByTestId("microsoft-graph-connection-identity"),
+    ).toHaveTextContent("user@example.com");
     expect(
       screen.getByRole("button", { name: "Refresh permissions" }),
     ).toBeInTheDocument();
@@ -152,26 +347,161 @@ describe("MicrosoftGraphConnectionComponent", () => {
 
     renderComponent();
 
-    expect(screen.getByText("Not connected")).toBeInTheDocument();
+    expect(
+      screen.getByTestId("microsoft-graph-connection-status"),
+    ).toHaveTextContent("Not connected");
+    expect(
+      screen.queryByTestId("microsoft-graph-connection-identity"),
+    ).not.toBeInTheDocument();
     expect(
       screen.getByRole("button", { name: "Connect Microsoft" }),
     ).toBeInTheDocument();
   });
 
-  it("renders flat application labels", () => {
+  it("renders flat application labels from backend-provided applications only", () => {
     slotData = {
       ok: true,
       status: "active",
       connection_id: "connection-1",
-      email: "user@example.com",
-      authorized_applications: ["outlook_mail", "power_bi", "fabric"],
+      email: "tester@example.com",
+      authorized_applications: ["outlook", "calendar"],
     };
 
     renderComponent();
 
     expect(
-      screen.getByText("Authorized: Outlook, Power BI, Fabric"),
+      screen.getByTestId("microsoft-graph-connection-status"),
+    ).toHaveTextContent("Connected");
+    expect(
+      screen.getByTestId("microsoft-graph-connection-identity"),
+    ).toHaveTextContent("tester@example.com");
+    expect(
+      screen.queryByText("tester@example.com connected"),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getByTestId("microsoft-graph-connection-authorized-apps"),
+    ).toHaveTextContent("Authorized: Outlook, Calendar");
+    expect(screen.queryByText(/Power BI/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Fabric/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Dataverse/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Dynamics/)).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Refresh permissions" }),
     ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Disconnect" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Reconnect Microsoft" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("wraps a long Microsoft external-user UPN identity separately from status", () => {
+    const externalUserUpn =
+      "peter_926_live.cn#EXT#@peter926live.onmicrosoft.com";
+    slotData = {
+      ok: true,
+      status: "active",
+      connection_id: "mconn_123",
+      email: externalUserUpn,
+      authorized_applications: [],
+    };
+
+    renderComponent();
+
+    expect(
+      screen.getByTestId("microsoft-graph-connection-status"),
+    ).toHaveTextContent("Connected");
+    expect(
+      screen.getByTestId("microsoft-graph-connection-identity"),
+    ).toHaveTextContent(externalUserUpn);
+    expect(
+      screen.queryByText(`${externalUserUpn} connected`),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getByTestId("microsoft-graph-connection-identity"),
+    ).toHaveClass("[overflow-wrap:anywhere]");
+    expect(
+      screen.getByTestId("microsoft-graph-connection-authorized-apps"),
+    ).toHaveTextContent(
+      "Connected. No application-specific permissions reported yet.",
+    );
+  });
+
+  it("renders a neutral connected message when no applications are reported", () => {
+    slotData = {
+      ok: true,
+      status: "active",
+      connection_id: "mconn_123",
+      email: "tester@example.com",
+      authorized_applications: [],
+    };
+
+    renderComponent();
+
+    expect(
+      screen.getByTestId("microsoft-graph-connection-identity"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByTestId("microsoft-graph-connection-authorized-apps"),
+    ).toHaveTextContent(
+      "Connected. No application-specific permissions reported yet.",
+    );
+    expect(
+      screen.queryByText(
+        "Authorized: Outlook, Calendar, OneDrive, PowerPoint, Power BI, Fabric, Dataverse, Dynamics",
+      ),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByText(/Power BI/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Fabric/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Dataverse/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Dynamics/)).not.toBeInTheDocument();
+  });
+
+  it("keeps long authorized application labels wrapped inside the card", () => {
+    slotData = {
+      ok: true,
+      status: "active",
+      connection_id: "mconn_123",
+      email: "tester@example.com",
+      authorized_applications: [
+        "extremely_long_custom_microsoft_application_name_without_spaces_for_layout_regression",
+      ],
+    };
+
+    renderComponent();
+
+    expect(
+      screen.getByTestId("microsoft-graph-connection-authorized-apps"),
+    ).toHaveTextContent(
+      "Authorized: extremely_long_custom_microsoft_application_name_without_spaces_for_layout_regression",
+    );
+    expect(
+      screen.getByTestId("microsoft-graph-connection-authorized-apps"),
+    ).toHaveClass("min-w-0", "break-words");
+    expect(screen.getByTestId("microsoft-graph-connection")).toHaveClass(
+      "w-full",
+    );
+    expect(
+      screen.getByTestId("microsoft-graph-connection-actions"),
+    ).toHaveClass("flex", "w-full", "flex-wrap", "gap-2");
+    expect(screen.queryByText(/Power BI/)).not.toBeInTheDocument();
+  });
+
+  it("wraps action buttons to prevent horizontal overflow", () => {
+    slotData = {
+      ok: true,
+      status: "active",
+      connection_id: "connection-1",
+      email: "tester@example.com",
+      authorized_applications: ["outlook"],
+    };
+
+    renderComponent();
+
+    expect(
+      screen.getByTestId("microsoft-graph-connection-actions"),
+    ).toHaveClass("flex-wrap");
   });
 
   it("keeps nested legacy connected shape working", () => {
@@ -187,7 +517,7 @@ describe("MicrosoftGraphConnectionComponent", () => {
     renderComponent();
 
     expect(
-      screen.getByText("legacy@example.com connected"),
+      screen.getByTestId("microsoft-graph-connection-identity"),
     ).toBeInTheDocument();
     expect(
       screen.getByText("Authorized: Outlook, Power BI, Fabric"),
@@ -236,7 +566,9 @@ describe("MicrosoftGraphConnectionComponent", () => {
       );
 
       const authorizationUrl =
-        response.authorization_url ?? response.data?.authorization_url;
+        "authorization_url" in response
+          ? response.authorization_url
+          : response.data.authorization_url;
       expect(mutateAuthorize).toHaveBeenCalledWith(
         { flow_id: "flow-1", return_url: "/flow/flow-1?x=1#canvas" },
         expect.any(Object),
@@ -341,7 +673,7 @@ describe("MicrosoftGraphConnectionComponent", () => {
     expect(popup.close).toHaveBeenCalled();
   });
 
-  it("uses reconsent for refresh and reconnect when active", () => {
+  it("uses reconsent for refreshing permissions when active", () => {
     slotData = {
       ok: true,
       data: { connected: true, email: "user@example.com" },
@@ -351,11 +683,15 @@ describe("MicrosoftGraphConnectionComponent", () => {
     fireEvent.click(
       screen.getByRole("button", { name: "Refresh permissions" }),
     );
-    fireEvent.click(
-      screen.getByRole("button", { name: "Reconnect Microsoft" }),
-    );
 
-    expect(mutateReconsent).toHaveBeenCalledTimes(2);
+    expect(mutateReconsent).toHaveBeenCalledTimes(1);
+    expect(mutateReconsent).toHaveBeenCalledWith(
+      { flow_id: "flow-1", return_url: "/flow/flow-1?x=1#canvas" },
+      expect.any(Object),
+    );
+    expect(
+      screen.queryByRole("button", { name: "Reconnect Microsoft" }),
+    ).not.toBeInTheDocument();
   });
 
   it("uses delete endpoint to disconnect", () => {
@@ -671,6 +1007,8 @@ describe("MicrosoftGraphConnectionComponent", () => {
 
     renderComponent();
 
-    expect(screen.getByText("Not connected")).toBeInTheDocument();
+    expect(
+      screen.getByTestId("microsoft-graph-connection-status"),
+    ).toHaveTextContent("Not connected");
   });
 });

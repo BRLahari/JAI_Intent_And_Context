@@ -39,6 +39,7 @@ from langflow.services.workspace.schemas import (
     WorkspaceSessionRenameRequest,
     WorkspaceTraceResponse,
     WorkspaceTraceSummaryResponse,
+    WorkspaceUserUsageWindowResponse,
 )
 from langflow.services.workspace.service import WorkspaceRunService
 
@@ -160,6 +161,92 @@ async def list_workspace_sessions(
         status=",".join(status) if status else None,
         limit=limit,
         cursor=cursor,
+    )
+
+
+@router.get("/shared/flows/{source_flow_id}/usage/window", response_model=WorkspaceUserUsageWindowResponse)  # noqa: FAST001
+async def get_shared_workspace_usage_window(
+    request: Request,
+    session: DbSession,
+    current_user: CurrentActiveUser,
+    source_flow_id: UUID,
+    window_hours: Annotated[int, Query(ge=1, le=168)] = 24,
+) -> WorkspaceUserUsageWindowResponse:
+    """Return current-user shared Agent Workspace usage for a rolling UTC window."""
+    _require_shared_workspace_identity(request)
+    return await WorkspaceRunService.get_user_usage_window(
+        session=session,
+        current_user=current_user,
+        source_flow_id=source_flow_id,
+        window_hours=window_hours,
+    )
+
+
+@router.get("/usage/window", response_model=WorkspaceUserUsageWindowResponse)  # noqa: FAST001
+async def get_workspace_usage_window(
+    session: DbSession,
+    current_user: CurrentActiveUser,
+    flow_id: Annotated[UUID | None, Query()] = None,
+    window_hours: Annotated[int, Query(ge=1, le=168)] = 24,
+) -> WorkspaceUserUsageWindowResponse:
+    """Return current-user Agent Workspace usage for a rolling UTC window."""
+    return await WorkspaceRunService.get_user_usage_window(
+        session=session,
+        current_user=current_user,
+        flow_id=flow_id,
+        window_hours=window_hours,
+    )
+
+
+@router.get("/usage", response_model=WorkspaceUserUsageWindowResponse, include_in_schema=False)  # noqa: FAST001
+async def get_workspace_usage_window_legacy(
+    session: DbSession,
+    current_user: CurrentActiveUser,
+    window_hours: Annotated[int, Query(ge=1, le=168)] = 24,
+) -> WorkspaceUserUsageWindowResponse:
+    """Return current-user Agent Workspace usage for legacy clients."""
+    return await WorkspaceRunService.get_user_usage_window(
+        session=session,
+        current_user=current_user,
+        window_hours=window_hours,
+    )
+
+
+@router.get("/flows/{flow_id}/usage", response_model=WorkspaceUserUsageWindowResponse, include_in_schema=False)  # noqa: FAST001
+async def get_workspace_flow_usage_window_legacy(
+    session: DbSession,
+    current_user: CurrentActiveUser,
+    flow_id: UUID,
+    window_hours: Annotated[int, Query(ge=1, le=168)] = 24,
+) -> WorkspaceUserUsageWindowResponse:
+    """Return current-user Agent Workspace usage for an owned flow for legacy clients."""
+    return await WorkspaceRunService.get_user_usage_window(
+        session=session,
+        current_user=current_user,
+        flow_id=flow_id,
+        window_hours=window_hours,
+    )
+
+
+@router.get(
+    "/shared/flows/{source_flow_id}/usage",
+    response_model=WorkspaceUserUsageWindowResponse,  # noqa: FAST001
+    include_in_schema=False,
+)
+async def get_shared_workspace_flow_usage_window_legacy(
+    request: Request,
+    session: DbSession,
+    current_user: CurrentActiveUser,
+    source_flow_id: UUID,
+    window_hours: Annotated[int, Query(ge=1, le=168)] = 24,
+) -> WorkspaceUserUsageWindowResponse:
+    """Return current-user shared Agent Workspace usage for legacy clients."""
+    _require_shared_workspace_identity(request)
+    return await WorkspaceRunService.get_user_usage_window(
+        session=session,
+        current_user=current_user,
+        source_flow_id=source_flow_id,
+        window_hours=window_hours,
     )
 
 
@@ -567,6 +654,28 @@ async def list_workspace_evidence_scopes(
     ``tenant_id`` is only a server-validated filter; it never expands access.
     """
     return await WorkspaceRunService.list_evidence_scopes(session, current_user, flow_id, tenant_id)
+
+
+@router.post("/shared/flows/{source_flow_id}/attachments", response_model=WorkspaceRunAttachmentRead)  # noqa: FAST001
+async def attach_shared_workspace_attachment(
+    request: Request,
+    session: DbSession,
+    current_user: CurrentActiveUser,
+    source_flow_id: UUID,
+    upload_file: Annotated[UploadFile, File(alias="file")],
+    purpose: Annotated[str | None, Form(max_length=255)] = None,
+    evidence_scope_id: Annotated[UUID | None, Form()] = None,
+) -> WorkspaceRunAttachmentRead:
+    """Upload a file into the authenticated user's shared-workspace namespace before a run exists."""
+    _require_shared_workspace_identity(request)
+    return await WorkspaceRunService.attach_shared_flow_file(
+        session=session,
+        current_user=current_user,
+        source_flow_id=source_flow_id,
+        upload_file=upload_file,
+        purpose=purpose,
+        evidence_scope_id=evidence_scope_id,
+    )
 
 
 @router.post("/runs/{run_id}/attachments", response_model=WorkspaceRunAttachmentRead)  # noqa: FAST001

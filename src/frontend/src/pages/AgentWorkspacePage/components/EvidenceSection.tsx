@@ -1,9 +1,10 @@
+import type { WorkspaceTheme } from "../theme";
 import type {
+  AgentWorkspaceRun,
   InspectorQuerySection,
   NormalizedEvidence,
   NormalizedEvidenceSourceRow,
 } from "../types";
-import type { WorkspaceTheme } from "../theme";
 
 function EvidenceStateCard({
   title,
@@ -108,13 +109,7 @@ function getErrorMessage(error: Error | string | null | undefined) {
 }
 
 function hasEvidenceData(evidence: NormalizedEvidence) {
-  return (
-    evidence.summaryCards.length > 0 ||
-    evidence.sourceRows.length > 0 ||
-    evidence.freshnessItems.length > 0 ||
-    evidence.confidenceLabel !== "—" ||
-    evidence.freshnessLabel !== "—"
-  );
+  return evidence.sourceRows.length > 0;
 }
 
 function getFreshnessWidth(freshnessScore: number) {
@@ -155,9 +150,11 @@ function renderSourceRow({
 export function EvidenceSection({
   section,
   theme,
+  fallbackRun,
 }: {
   section: InspectorQuerySection<NormalizedEvidence>;
   theme: WorkspaceTheme;
+  fallbackRun?: AgentWorkspaceRun;
 }) {
   if (section.isLoading) {
     return <EvidenceSkeleton theme={theme} />;
@@ -177,10 +174,21 @@ export function EvidenceSection({
   }
 
   if (!section.data || !hasEvidenceData(section.data)) {
+    const runStatus = fallbackRun?.status?.toLowerCase();
+    if (runStatus === "failed") {
+      return (
+        <EvidenceStateCard
+          title="Evidence"
+          message="Evidence is unavailable because the run failed before producing an answer."
+          theme={theme}
+          testId="evidence-section-failed-empty"
+        />
+      );
+    }
     return (
       <EvidenceStateCard
         title="Evidence"
-        message="No evidence sources, summaries, confidence, or freshness data yet"
+        message="No company data was referenced for this answer."
         theme={theme}
         testId="evidence-section-empty"
       />

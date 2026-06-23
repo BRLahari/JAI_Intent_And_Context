@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import { getURL } from "@/controllers/API/helpers/constants";
-import {
-  WORKSPACE_RUN_EVENT_TYPES,
-  type WorkspaceRunEventType,
-  type WorkspaceRunStreamEvent,
-} from "./workspaceRunEventsReducer";
+import type {
+  WorkspaceRunEventType,
+  WorkspaceRunStreamEvent,
+} from "@/features/agent-workspace/contracts/workspaceRunEvents";
+import { WORKSPACE_RUN_EVENT_TYPES } from "@/features/agent-workspace/contracts/workspaceRunEvents";
 
 export type WorkspaceRunStreamStatus =
   | "idle"

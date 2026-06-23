@@ -163,6 +163,25 @@ class MicrosoftConnectorRepository(Generic[ConnectionModelT, TokenRecordModelT, 
         await self._commit_refresh(connection)
         return connection
 
+    async def update_connection_identity(
+        self,
+        connection_id: str,
+        *,
+        microsoft_user_id: str | None = None,
+        user_principal_name: str | None = None,
+    ) -> ConnectionModelT | None:
+        """Update Microsoft identity fields after OAuth profile discovery."""
+        connection = await self.get_connection(connection_id)
+        if connection is None:
+            return None
+        if microsoft_user_id and self._has_model_attr(connection, "microsoft_user_id"):
+            connection.microsoft_user_id = microsoft_user_id
+        if user_principal_name and self._has_model_attr(connection, "user_principal_name"):
+            connection.user_principal_name = user_principal_name
+        self._touch_updated_at(connection)
+        await self._commit_refresh(connection)
+        return connection
+
     async def save_refresh_token(
         self,
         connection_id: str,

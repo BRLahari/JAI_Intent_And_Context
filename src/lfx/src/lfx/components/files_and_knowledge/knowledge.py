@@ -23,6 +23,7 @@ import uuid
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
+from urllib.parse import urlsplit, urlunsplit
 
 import pandas as pd
 from cryptography.fernet import InvalidToken
@@ -63,6 +64,7 @@ from lfx.io import (
     TableInput,
 )
 from lfx.log.logger import logger
+from lfx.observability.workspace import emit_evidence_source
 from lfx.schema.data import Data
 from lfx.schema.dataframe import DataFrame
 from lfx.schema.dotdict import dotdict
@@ -97,6 +99,168 @@ def _inputs_for_mode(default_mode: str) -> list:
 
 if TYPE_CHECKING:
     from pathlib import Path
+
+
+_MAX_EVIDENCE_SOURCES_PER_RETRIEVAL = 20
+_RESTRICTIVE_METADATA_VALUES = {"restricted", "private", "confidential"}
+_PUBLIC_METADATA_VALUES = {"", "0", "false", "no", "public", "unrestricted"}
+
+
+def _metadata_truthy(value: Any) -> bool:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str):
+        return value.strip().lower() in {"1", "true", "yes", "restricted", "private", "confidential"}
+    return bool(value)
+
+
+def _evidence_similarity_score(score: float | None) -> float | None:
+    if score is None:
+        return None
+    # Some vector stores return positive distances rather than calibrated
+    # confidence/similarity. Only invert non-positive scores, matching the
+    # existing output table convention, and otherwise omit evidence score.
+    return -1 * score if score <= 0 else None
+
+
+def _source_metadata_mapping(metadata: dict[str, Any]) -> dict[str, Any]:
+    raw_source_metadata = metadata.get("source_metadata")
+    if isinstance(raw_source_metadata, dict):
+        return raw_source_metadata
+    if isinstance(raw_source_metadata, str) and raw_source_metadata.strip():
+        try:
+            decoded = json.loads(raw_source_metadata)
+        except (TypeError, json.JSONDecodeError):
+            return {}
+        return decoded if isinstance(decoded, dict) else {}
+    return {}
+
+
+def _select_restrictive_metadata_value(*values: Any) -> Any:
+    fallback: Any = None
+    for value in values:
+        if value is None:
+            continue
+        if isinstance(value, bool):
+            if value:
+                return True
+            if fallback is None:
+                fallback = value
+            continue
+        if isinstance(value, int | float) and not isinstance(value, bool):
+            if value != 0:
+                return True
+            if fallback is None:
+                fallback = value
+            continue
+        if isinstance(value, str):
+            normalized = value.strip().lower()
+            if normalized in _RESTRICTIVE_METADATA_VALUES:
+                return value
+            if fallback is None:
+                fallback = value
+            continue
+        if fallback is None:
+            fallback = value
+    return fallback
+
+
+def _flag_metadata_value(metadata: dict[str, Any], source_metadata: dict[str, Any], *keys: str) -> Any:
+    return _select_restrictive_metadata_value(
+        *(source_metadata.get(key) for key in keys),
+        *(metadata.get(key) for key in keys),
+    )
+
+
+def _safe_url_metadata(value: Any) -> Any:
+    if not isinstance(value, str):
+        return value
+    trimmed = value.strip()
+    try:
+        parts = urlsplit(trimmed)
+        if not parts.scheme and not parts.netloc:
+            return trimmed.split("?", 1)[0].split("#", 1)[0][:512]
+        host = parts.hostname or ""
+        netloc = host
+        port = parts.port
+    except ValueError:
+        return None
+    if port is not None:
+        netloc = f"{netloc}:{port}"
+    return urlunsplit((parts.scheme, netloc, parts.path, "", ""))[:512]
+
+
+def _safe_document_evidence_metadata(
+    metadata: dict[str, Any] | None, *, rank: int, score: float | None
+) -> dict[str, Any]:
+    safe: dict[str, Any] = {"rank": rank}
+    similarity_score = _evidence_similarity_score(score)
+    if similarity_score is not None:
+        safe["score"] = similarity_score
+    if not metadata:
+        return safe
+
+    source_metadata = _source_metadata_mapping(metadata)
+
+    flag_values = {
+        "restricted": _flag_metadata_value(metadata, source_metadata, "restricted"),
+        "restrictedName": _flag_metadata_value(metadata, source_metadata, "restricted_name", "restrictedName"),
+        "nameRestricted": _flag_metadata_value(metadata, source_metadata, "name_restricted", "nameRestricted"),
+        "visibility": _flag_metadata_value(metadata, source_metadata, "visibility"),
+        "access": _flag_metadata_value(metadata, source_metadata, "access"),
+        "classification": _flag_metadata_value(metadata, source_metadata, "classification"),
+        "dataClassification": _flag_metadata_value(
+            metadata, source_metadata, "data_classification", "dataClassification"
+        ),
+    }
+    for output_key, value in flag_values.items():
+        if isinstance(value, bool):
+            safe[output_key] = value
+        elif isinstance(value, int | float) and value != 0:
+            safe[output_key] = True
+        elif isinstance(value, str) and value.strip():
+            safe[output_key] = value.strip()[:128]
+
+    visibility = str(flag_values.get("visibility") or flag_values.get("access") or "").strip().lower()
+    classification = (
+        str(flag_values.get("classification") or flag_values.get("dataClassification") or "").strip().lower()
+    )
+    has_restricted_identifier = (
+        _metadata_truthy(flag_values.get("restricted"))
+        or _metadata_truthy(flag_values.get("restrictedName"))
+        or _metadata_truthy(flag_values.get("nameRestricted"))
+        or visibility in _RESTRICTIVE_METADATA_VALUES
+        or classification in _RESTRICTIVE_METADATA_VALUES
+    )
+    if has_restricted_identifier:
+        return safe
+
+    key_map = {
+        "_id": "documentId",
+        "document_id": "documentId",
+        "documentId": "documentId",
+        "source_id": "sourceId",
+        "sourceId": "sourceId",
+        "chunk_id": "chunkId",
+        "chunkId": "chunkId",
+        "page": "page",
+        "section": "section",
+        "title": "title",
+        "uri": "uri",
+        "url": "url",
+        "source": "sourceId",
+    }
+    for raw_key, output_key in key_map.items():
+        value = metadata.get(raw_key)
+        if isinstance(value, (str, int, float, bool)) and value != "":
+            if output_key in {"uri", "url"}:
+                sanitized_url = _safe_url_metadata(value)
+                if sanitized_url:
+                    safe[output_key] = sanitized_url
+            else:
+                safe[output_key] = str(value)[:512] if isinstance(value, str) else value
+    return safe
+
 
 # Mode constants. Plain-text labels (no emoji) for consistency with the rest of
 # Langflow's TabInput palette — see ``MemoryComponent`` for the same convention.
@@ -1680,6 +1844,17 @@ class KnowledgeComponent(Component):
                             embeddings_by_key[key] = entry.embedding
                     if len(embeddings_by_key) == len(wanted_keys):
                         break
+
+            for rank, (doc, score) in enumerate(results[:_MAX_EVIDENCE_SOURCES_PER_RETRIEVAL], start=1):
+                await emit_evidence_source(
+                    source_type="knowledge_base",
+                    name=str(self.knowledge_base) if self.knowledge_base else None,
+                    metadata=_safe_document_evidence_metadata(
+                        doc.metadata,
+                        rank=rank,
+                        score=score if use_scores else None,
+                    ),
+                )
 
             data_list: list[Data] = []
             for doc, score in results:

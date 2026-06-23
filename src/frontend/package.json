@@ -133,7 +133,7 @@
     "lint:types:staged": "npx @biomejs/biome lint --staged --diagnostic-level=error",
     "lint:types:changed": "bash scripts/lint-changed.sh",
     "check-format": "npx @biomejs/biome check",
-    "type-check": "tsc --noEmit --pretty --project tsconfig.json && vite",
+    "type-check": "tsc --noEmit --pretty --project tsconfig.json",
     "storybook": "storybook dev -p 6006",
     "storybook:network": "storybook dev -p 6006 --host 0.0.0.0",
     "build-storybook": "storybook build",

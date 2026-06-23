@@ -87,7 +87,10 @@ jest.mock("@radix-ui/react-form", () => ({
   Root: (props) => props.children,
 }));
 
-jest.mock("react-markdown", () => ({ __esModule: true, default: () => null }));
+jest.mock("react-markdown", () => ({
+  __esModule: true,
+  default: ({ children }) => children,
+}));
 
 // Render children only — tests don't need TooltipProvider context
 jest.mock("@/components/common/shadTooltipComponent", () => ({

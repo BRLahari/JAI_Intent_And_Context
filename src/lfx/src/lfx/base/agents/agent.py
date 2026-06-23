@@ -13,6 +13,7 @@ from lfx.base.agents.callback import AgentAsyncHandler
 from lfx.base.agents.events import ExceptionWithMessageError, process_agent_events
 from lfx.base.agents.token_callback import TokenUsageCallbackHandler
 from lfx.base.agents.utils import get_chat_output_sender_name
+from lfx.base.flow_processing.utils import add_usage
 from lfx.custom.custom_component.component import Component, _get_component_toolkit
 from lfx.field_typing import Tool
 from lfx.inputs.inputs import InputTypes
@@ -135,6 +136,47 @@ class LCAgentComponent(Component):
 
         return messages
 
+    def _iter_unique_tool_usage_collectors(self):
+        seen_collectors: set[int] = set()
+        for tool in self.tools or []:
+            collectors = [tool]
+            private_collector = getattr(tool, "_token_usage_collector", None)
+            if private_collector is not None:
+                collectors.append(private_collector)
+
+            metadata = getattr(tool, "metadata", None)
+            if isinstance(metadata, dict):
+                legacy_collector = metadata.get("token_usage_collector")
+                if legacy_collector is not None:
+                    collectors.append(legacy_collector)
+
+            for collector in collectors:
+                collector_id = id(collector)
+                if collector_id in seen_collectors:
+                    continue
+                seen_collectors.add(collector_id)
+                yield collector
+
+    def _reset_tools_accumulated_token_usage(self) -> None:
+        for collector in self._iter_unique_tool_usage_collectors():
+            reset_tool_usage = getattr(collector, "reset_accumulated_token_usage", None)
+            if callable(reset_tool_usage):
+                try:
+                    reset_tool_usage()
+                except Exception:  # noqa: BLE001
+                    logger.warning("Failed to reset accumulated token usage from tool", exc_info=True)
+
+    def _get_tools_accumulated_token_usage(self):
+        tool_usage = None
+        for collector in self._iter_unique_tool_usage_collectors():
+            get_tool_usage = getattr(collector, "get_accumulated_token_usage", None)
+            if callable(get_tool_usage):
+                try:
+                    tool_usage = add_usage(tool_usage, get_tool_usage())
+                except Exception:  # noqa: BLE001
+                    logger.warning("Failed to collect accumulated token usage from tool", exc_info=True)
+        return tool_usage
+
     async def run_agent(
         self,
         agent: Runnable | BaseSingleActionAgent | BaseMultiActionAgent | AgentExecutor,
@@ -254,6 +296,7 @@ class LCAgentComponent(Component):
             on_token_callback = cast("OnTokenFunctionType", self._event_manager.on_token)
 
         token_usage_handler = TokenUsageCallbackHandler()
+        self._reset_tools_accumulated_token_usage()
 
         try:
             result = await process_agent_events(
@@ -287,11 +330,15 @@ class LCAgentComponent(Component):
             logger.error(f"Error: {e}")
             raise
 
-        # Extract accumulated token usage from callback handler
-        usage_data = token_usage_handler.get_usage()
+        # Extract accumulated token usage from callback handler and flow tools.
+        agent_llm_usage = token_usage_handler.get_usage()
+        tool_usage = self._get_tools_accumulated_token_usage()
+        usage_data = add_usage(agent_llm_usage, tool_usage)
         if usage_data:
             self._token_usage = usage_data
             result.properties.usage = usage_data
+            if tool_usage:
+                result.properties.usage_includes_tool_usage = True
             # Only update DB and send event if the message was stored (has an ID)
             if result.get_id():
                 stored_result = await self._update_stored_message(result)

@@ -19,6 +19,14 @@
 - Retry handlers for messages, inspector sections, trace-console data, and top-bar refresh behavior.
 - Warning-dot computation for inspector tabs, based on persisted-run session state, normalized guardrail, trace, evidence, memory, ops, query-error, and action-error signals. No-session/local-shell states suppress all dots; lazy `undefined` section data is not treated as empty endpoint data; Trace dots do not depend on the active Trace tab.
 
+## Runtime observability contract
+
+- **Guardrails data ownership:** Policies/ToolGuard runtime decisions are written by the backend runtime bridge and flow to `GET /api/v1/workspace/runs/{run_id}/guardrails`. The Guardrails inspector tab owns display of these runtime checks/events, including tool name, status, and safe reason. Generated guard code is not rendered as the main Guardrails tab content.
+- **Evidence data ownership:** Company data sources referenced by runtime components are written by the backend runtime bridge and flow to `GET /api/v1/workspace/runs/{run_id}/evidence`. Evidence rows must contain sanitized source references only, not raw payloads, prompts, raw SQL, secrets, tokens, credentials, or raw tool input/output.
+- **Stream events:** The canonical stream events for targeted refresh are `guardrail.check.updated` for Guardrails data and `evidence.source.created` for Evidence data. Reducer flags should invalidate/refetch only the affected query family plus required run chrome, and must not reset inspector navigation or layout state.
+- **Evidence empty state:** When no company data source was referenced for a run, `/evidence` returns empty source arrays and the Evidence inspector renders an explicit empty state instead of treating the lazy query as a warning.
+- **Diagnostic navigation:** Keep Overview, Trace, Guardrails, Evidence, Memory, and Ops navigation owned by `RunInspectorPanel`. Runtime observability updates may refresh data, but they must not create a new tab or move diagnostic tabs into the center conversation panel.
+
 ## Normalizers
 
 - `src/frontend/src/pages/AgentWorkspacePage/normalizeGuardrailsSection.ts`
@@ -62,3 +70,20 @@
 - `cd src/frontend && npm run type-check`
 - docs/manual markdown path check: verify `docs/jai/agent-workspace-inspector-panel-implementation-notes.md` exists, is committed, and contains the required headings in order.
 - When repo-wide lint/type/test commands fail for reasons unrelated to this inspector-panel work, record the exact command, the fact that it is unrelated, and representative failures with file paths, line numbers, and error messages. Do not summarize unrelated failures generically; include enough detail for the next maintainer to reproduce and triage them.
+
+## Runtime evidence observation helper
+
+Runtime components can now call `lfx.observability.workspace.emit_evidence_source(...)` to record a sanitized evidence-source reference for the Agent Workspace Evidence tab. Synchronous component code that may run in a worker thread can use `emit_evidence_source_nowait(...)`, which schedules recording on the workspace recorder event loop. Both helpers are intentionally no-op unless a workspace observation context and recorder have been installed by the backend runtime.
+
+The helper accepts `source_type`, optional display `name`, optional `confidence` and `freshness`, plus safe scalar metadata. It drops common raw-payload and secret-bearing metadata keys such as raw SQL, raw document text, prompts, tokens, credentials, raw tool input/output, and API responses. Components should prefer identifiers and hashes, for example `queryHash`, `documentId`, `sourceId`, `chunkId`, `page`, `section`, `title`, `uri`, or `url`.
+
+The initial low-risk integrations are deliberately narrow:
+
+- SQL Database query execution emits a `table` evidence source when a simple `FROM <table>` reference can be identified, otherwise `query`, with `queryHash` instead of raw SQL. File-backed database paths are not emitted as evidence metadata.
+- Knowledge Base retrieval emits capped `knowledge_base` evidence for retrieved chunks using safe metadata identifiers and ranking/score metadata, never the retrieved document text. Restriction/classification flags are preserved from both top-level metadata and `source_metadata` with the most restrictive value winning, suppress source-identifying metadata when present, URL/URI query credentials are stripped, and vector distances are not recorded as confidence.
+
+## Failed/no-answer inspector empty states
+
+The inspector must not imply that no company data was referenced when a run failed before producing a visible assistant answer. For a completed run with no evidence rows, Evidence shows “No company data was referenced for this answer.” For a failed/no-answer run, Evidence shows that evidence is unavailable because the run failed before producing an answer. Guardrails uses the same distinction: completed runs can show an empty checks/events state, while failed runs show a neutral unavailable state if policy checks did not run.
+
+Trace diagnostics from the Workspace build stream include `no_visible_assistant_response` and `build_cancelled` reasons so a failed run is explainable even when the only build artifacts are hidden/empty assistant `add_message` trace events.

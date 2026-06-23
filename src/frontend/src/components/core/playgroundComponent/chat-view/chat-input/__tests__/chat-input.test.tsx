@@ -67,8 +67,9 @@ jest.mock("@/stores/alertStore", () => ({
     selector({ setErrorData: jest.fn() }),
 }));
 
+const mockUseChatFileUpload = jest.fn(() => ({ handleFileChange: jest.fn() }));
 jest.mock("@/shared/hooks/use-chat-file-upload", () => ({
-  useChatFileUpload: () => ({ handleFileChange: jest.fn() }),
+  useChatFileUpload: (params: unknown) => mockUseChatFileUpload(params),
 }));
 
 jest.mock("../hooks/use-audio-recording", () => ({
@@ -81,12 +82,13 @@ jest.mock("../hooks/use-audio-recording", () => ({
 }));
 
 const focusMock = jest.fn();
-jest.mock("../components/input-wrapper", () => ({
-  __esModule: true,
-  default: ({
+const mockInputWrapper = jest.fn(
+  ({
     inputRef,
   }: {
     inputRef: React.RefObject<HTMLTextAreaElement>;
+    uploadEnabled: boolean;
+    uploadDisabledReason?: string;
   }) => (
     <textarea
       ref={(el) => {
@@ -99,6 +101,14 @@ jest.mock("../components/input-wrapper", () => ({
       data-testid="chat-textarea"
     />
   ),
+);
+jest.mock("../components/input-wrapper", () => ({
+  __esModule: true,
+  default: (props: {
+    inputRef: React.RefObject<HTMLTextAreaElement>;
+    uploadEnabled: boolean;
+    uploadDisabledReason?: string;
+  }) => mockInputWrapper(props),
 }));
 
 jest.mock("../components/no-input", () => ({
@@ -133,8 +143,38 @@ const baseProps = {
 describe("ChatInput — auto-focus on session change", () => {
   beforeEach(() => {
     focusMock.mockReset();
+    mockInputWrapper.mockClear();
+    mockUseChatFileUpload.mockClear();
     activeSessionId = null;
     chatValueStoreValue = "";
+  });
+
+  it("passes unsupported workflow upload state to the upload parent path", () => {
+    render(<ChatInput {...baseProps} supportsFileUpload={false} />);
+
+    expect(mockUseChatFileUpload).toHaveBeenCalledWith(
+      expect.objectContaining({
+        uploadEnabled: false,
+        disabledReason: "This workflow does not accept file uploads.",
+      }),
+    );
+    expect(mockInputWrapper).toHaveBeenCalledWith(
+      expect.objectContaining({
+        uploadEnabled: false,
+        uploadDisabledReason: "This workflow does not accept file uploads.",
+      }),
+    );
+  });
+
+  it("keeps supported workflow upload state enabled by default", () => {
+    render(<ChatInput {...baseProps} />);
+
+    expect(mockUseChatFileUpload).toHaveBeenCalledWith(
+      expect.objectContaining({ uploadEnabled: true }),
+    );
+    expect(mockInputWrapper).toHaveBeenCalledWith(
+      expect.objectContaining({ uploadEnabled: true }),
+    );
   });
 
   it("does not focus when there is no active session yet", async () => {

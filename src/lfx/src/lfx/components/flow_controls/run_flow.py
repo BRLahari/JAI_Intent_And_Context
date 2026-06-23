@@ -40,9 +40,10 @@ class RunFlowComponent(RunFlowBaseComponent):
                 build_config[key] = {"value": False}
             else:
                 build_config[key] = {}
+        self._apply_frontend_node_context(build_config)
         if field_name == "flow_name_selected" and (build_config.get("is_refresh", False) or field_value is None):
             # refresh button was clicked or componented was initialized, so list the flows
-            options: list[str] = await self.alist_flows_by_flow_folder()
+            options = await self._alist_flows_for_refresh()
             build_config["flow_name_selected"]["options"] = [flow.data["name"] for flow in options]
             build_config["flow_name_selected"]["options_metadata"] = []
             for flow in options:
@@ -70,6 +71,29 @@ class RunFlowComponent(RunFlowBaseComponent):
                 raise RuntimeError(msg) from e
 
         return build_config
+
+    @staticmethod
+    def _get_build_config_value(build_config: dotdict, key: str) -> Any:
+        value = build_config.get(key)
+        if isinstance(value, dict):
+            return value.get("value")
+        return value
+
+    def _apply_frontend_node_context(self, build_config: dotdict) -> None:
+        frontend_flow_id = self._get_build_config_value(build_config, "_frontend_node_flow_id")
+        if frontend_flow_id:
+            self._frontend_node_flow_id = frontend_flow_id
+
+        frontend_folder_id = self._get_build_config_value(build_config, "_frontend_node_folder_id")
+        if frontend_folder_id:
+            self._frontend_node_folder_id = frontend_folder_id
+
+    async def _alist_flows_for_refresh(self) -> list[Data]:
+        if self._get_runtime_or_frontend_node_attr("flow_id"):
+            return await self.alist_flows_by_flow_folder()
+        if self._get_runtime_or_frontend_node_attr("folder_id"):
+            return await self.alist_flows_by_folder_id()
+        return []
 
     def get_selected_flow_meta(self, build_config: dotdict, field: str) -> dict:
         """Get the selected flow's metadata from the build config."""

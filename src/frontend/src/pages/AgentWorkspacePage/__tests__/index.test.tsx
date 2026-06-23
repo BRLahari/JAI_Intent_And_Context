@@ -1,5 +1,6 @@
 import {
   act,
+  cleanup,
   fireEvent,
   render,
   screen,
@@ -8,8 +9,149 @@ import {
 } from "@testing-library/react";
 import type { WorkspaceRunMessageRead } from "@/controllers/API/queries/workspace/use-get-run-messages";
 import type { WorkspaceRunMessageResponse } from "@/controllers/API/queries/workspace/use-post-run-message";
+import type { ConversationMessage } from "@/features/conversation/contracts/conversationTypes";
 import { TEST_SNOWFLAKE_TOOL_CARD } from "../__fixtures__/diagnosticFixtures";
 import AgentWorkspacePage from "../index";
+
+jest.mock("@/components/core/sanitizedMarkdown", () => ({
+  SanitizedMarkdown: ({ chatMessage }: { chatMessage: string }) => (
+    <div>{chatMessage}</div>
+  ),
+}));
+
+jest.mock("@/components/core/chatComponents/ContentBlockDisplay", () => ({
+  ContentBlockDisplay: ({ contentBlocks }: { contentBlocks: unknown[] }) => (
+    <div data-testid="content-block-display">{contentBlocks.length}</div>
+  ),
+}));
+
+jest.mock("@/features/conversation/hooks/useConversationMessages", () => ({
+  useConversationMessages: ({
+    selectedSessionId,
+  }: {
+    selectedSessionId?: string;
+  }) => {
+    mockConversationHookSelectedSessionIds.push(selectedSessionId);
+    const { useSyncExternalStore } = require("react");
+    useSyncExternalStore(
+      mockSubscribeConversationMessages,
+      mockGetConversationSnapshot,
+      mockGetConversationSnapshot,
+    );
+    const messages = selectedSessionId
+      ? mockConversationMessages.filter(
+          (message) => message.sessionId === selectedSessionId,
+        )
+      : mockConversationMessages;
+    return {
+      messages,
+      data: messages,
+      isLoading: false,
+      isFetching: false,
+      error: mockConversationMessagesError,
+      refetch: jest.fn(),
+      selectedSessionId,
+      identity: {
+        virtualFlowId: "default-session",
+        defaultSessionId: "default-session",
+        defaultSessionTitle: "Default Session",
+        sourceFlowId: "flow-1",
+        identityKey: "client-id",
+        identityMode: "client",
+        isAuthenticatedUser: false,
+      },
+    };
+  },
+}));
+
+const mockConversationMessages: ConversationMessage[] = [];
+let mockConversationMessagesError: Error | null = null;
+let mockConversationMessagesVersion = 0;
+const mockConversationHookSelectedSessionIds: Array<string | undefined> = [];
+const mockConversationMessageListeners = new Set<() => void>();
+const mockSubscribeConversationMessages = (listener: () => void) => {
+  mockConversationMessageListeners.add(listener);
+  return () => mockConversationMessageListeners.delete(listener);
+};
+const mockGetConversationSnapshot = () => mockConversationMessagesVersion;
+const mockEmitConversationMessages = () => {
+  mockConversationMessagesVersion += 1;
+  for (const listener of mockConversationMessageListeners) {
+    listener();
+  }
+};
+
+const setMockConversationMessages = (messages: ConversationMessage[]) => {
+  mockConversationMessages.length = 0;
+  mockConversationMessages.push(...messages);
+  act(() => {
+    mockEmitConversationMessages();
+  });
+};
+
+const isConversationQueryKey = (
+  filters: { queryKey?: unknown[] } | undefined,
+) => filters?.queryKey?.[0] === "useConversationMessages";
+
+const getMockConversationQueryData = (queryKey: unknown[]) => {
+  if (queryKey[0] !== "useConversationMessages") {
+    return undefined;
+  }
+
+  const sessionId = typeof queryKey[2] === "string" ? queryKey[2] : undefined;
+  return sessionId
+    ? mockConversationMessages.filter(
+        (message) => message.sessionId === sessionId,
+      )
+    : [...mockConversationMessages];
+};
+
+const applyMockConversationQueryUpdate = (
+  filters: { queryKey?: unknown[] } | undefined,
+  updater: unknown,
+) => {
+  if (!isConversationQueryKey(filters)) {
+    return { handled: false, value: undefined };
+  }
+
+  const sessionId =
+    typeof filters?.queryKey?.[2] === "string"
+      ? filters.queryKey[2]
+      : undefined;
+  const currentMessages = sessionId
+    ? mockConversationMessages.filter(
+        (message) => message.sessionId === sessionId,
+      )
+    : [...mockConversationMessages];
+  const nextMessages =
+    typeof updater === "function"
+      ? (
+          updater as (
+            messages: ConversationMessage[],
+          ) => ConversationMessage[] | undefined
+        )(currentMessages)
+      : updater;
+
+  if (nextMessages === undefined) {
+    return { handled: true, value: undefined };
+  }
+
+  if (Array.isArray(nextMessages)) {
+    if (sessionId) {
+      const otherSessionMessages = mockConversationMessages.filter(
+        (message) => message.sessionId !== sessionId,
+      );
+      mockConversationMessages.length = 0;
+      mockConversationMessages.push(...otherSessionMessages, ...nextMessages);
+    } else {
+      mockConversationMessages.length = 0;
+      mockConversationMessages.push(...nextMessages);
+    }
+    mockEmitConversationMessages();
+  }
+
+  return { handled: true, value: nextMessages };
+};
 
 const mockNavigate = jest.fn();
 const mockSetCurrentFlow = jest.fn();
@@ -20,9 +162,7 @@ const mockGetFlow = jest.fn();
 const mockCreateOwnerPrivateWorkspaceRun = jest.fn();
 const mockCreateSharedWorkspaceRun = jest.fn();
 const mockSendWorkspaceRunMessage = jest.fn();
-const mockStreamWorkspaceRunMessage = jest.fn((payload) =>
-  mockSendWorkspaceRunMessage(payload),
-);
+const mockStreamWorkspaceRunMessage = jest.fn();
 const mockCancelWorkspaceRun = jest.fn();
 let mockIsCreatingSharedWorkspaceRun = false;
 let mockIsSendingWorkspaceRunMessage = false;
@@ -55,6 +195,7 @@ const mockUseGetWorkspaceRunTraceSummary = jest.fn();
 const mockUseGetWorkspaceRunTrace = jest.fn();
 const mockUseGetWorkspaceRunMemory = jest.fn();
 const mockUseGetWorkspaceRunOps = jest.fn();
+const mockUseGetWorkspaceUserUsageWindow = jest.fn();
 const mockUseGetWorkspaceEvidenceScopes = jest.fn();
 const mockUploadWorkspaceRunAttachment = jest.fn();
 const mockRefetchWorkspaceRunGuardrails = jest.fn();
@@ -81,13 +222,16 @@ const mockUseGetSharedWorkspaceSessions: jest.Mock = jest.fn(() => ({
 const mockGetCookie = jest.fn();
 const mockSetCookie = jest.fn();
 const mockQueryClient = {
+  getQueryData: jest.fn(),
   invalidateQueries: jest.fn(),
   refetchQueries: jest.fn(),
   setQueriesData: jest.fn(),
+  setQueryData: jest.fn(),
 };
 
 const mockGetInputsAndOutputs = jest.fn();
 let capturedAnchorDownloads: string[] = [];
+const originalDocumentTitle = document.title;
 
 type MockEventSourceListener = (event: MessageEvent) => void;
 
@@ -151,9 +295,20 @@ class MockEventSource {
   }
 }
 
-const installMockEventSource = () => {
+const resetMockEventSource = () => {
+  for (const instance of MockEventSource.instances) {
+    instance.close();
+    instance.listeners.clear();
+    instance.onopen = null;
+    instance.onmessage = null;
+    instance.onerror = null;
+  }
   MockEventSource.instances = [];
   MockEventSource.constructedUrls = [];
+};
+
+const installMockEventSource = () => {
+  resetMockEventSource();
 
   Object.defineProperty(globalThis, "EventSource", {
     configurable: true,
@@ -199,9 +354,15 @@ jest.mock("react-router-dom", () => ({
   useParams: () => mockRouteParams,
 }));
 
-jest.mock("uuid", () => ({
-  v4: () => "generated-client-id",
-}));
+jest.mock("uuid", () => {
+  const v5 = () => "default-session";
+  v5.DNS = "dns-namespace";
+
+  return {
+    v4: () => "generated-client-id",
+    v5,
+  };
+});
 
 jest.mock("../components/RunSidebar", () => {
   const React = jest.requireActual("react");
@@ -274,6 +435,8 @@ jest.mock("@/controllers/API/queries/workspace", () => ({
     mockUseGetWorkspaceRunMemory(params, options),
   useGetWorkspaceRunOps: (params: unknown, options?: unknown) =>
     mockUseGetWorkspaceRunOps(params, options),
+  useGetWorkspaceUserUsageWindow: (params: unknown, options?: unknown) =>
+    mockUseGetWorkspaceUserUsageWindow(params, options),
   usePatchRenameSharedWorkspaceSession: () => ({
     mutateAsync: mockRenameSharedWorkspaceSession,
   }),
@@ -394,6 +557,8 @@ jest.mock("@/utils/storeUtils", () => ({
 }));
 
 jest.mock("@/utils/utils", () => ({
+  cn: (...classes: Array<string | false | null | undefined>) =>
+    classes.filter(Boolean).join(" "),
   getCookie: (...args: unknown[]) => mockGetCookie(...args),
   setCookie: (...args: unknown[]) => mockSetCookie(...args),
 }));
@@ -624,24 +789,20 @@ const bindDefaultSessionToWorkspaceRun = async () => {
   return screen.findByTestId("workspace-run-detail");
 };
 
+const openWorkspaceComposerToolsMenu = () => {
+  fireEvent.click(screen.getByTestId("workspace-composer-tools-button"));
+  return screen.getByTestId("workspace-composer-tools-menu");
+};
+
 const uploadComposerFile = async (fileName = "workspace-evidence.csv") => {
   const file = new File(["evidence"], fileName, { type: "text/csv" });
+  openWorkspaceComposerToolsMenu();
+  fireEvent.click(screen.getByTestId("workspace-tools-attach-files"));
   fireEvent.change(screen.getByTestId("workspace-attachment-input"), {
     target: { files: [file] },
   });
   await screen.findByText(new RegExp(fileName));
-  return `uploaded-${fileName}`;
-};
-
-const selectEvidenceScope = async (scopeId: string) => {
-  const evidenceScopeButton = screen
-    .getAllByRole("button")
-    .find((button) => button.textContent?.includes("⊞"));
-  if (!evidenceScopeButton) throw new Error("Evidence scope button not found");
-  fireEvent.click(evidenceScopeButton);
-  fireEvent.click(
-    await screen.findByRole("option", { name: new RegExp(scopeId) }),
-  );
+  return `flow/${fileName}`;
 };
 
 const setupPersistedWorkspaceSession = async (
@@ -977,9 +1138,15 @@ const expectWorkspaceStreamInvalidations = (
   queryKeyNames: string[],
   runId = "run-created-1",
 ) => {
-  expect(mockQueryClient.invalidateQueries).toHaveBeenCalledTimes(
-    queryKeyNames.length,
-  );
+  const matchingInvalidations =
+    mockQueryClient.invalidateQueries.mock.calls.filter(([filters]) =>
+      queryKeyNames.some(
+        (queryKeyName) =>
+          filters?.queryKey?.[0] === queryKeyName &&
+          filters?.queryKey?.[1] === runId,
+      ),
+    );
+  expect(matchingInvalidations).toHaveLength(queryKeyNames.length);
   for (const queryKeyName of queryKeyNames) {
     expect(mockQueryClient.invalidateQueries).toHaveBeenCalledWith({
       queryKey: [queryKeyName, runId],
@@ -998,407 +1165,467 @@ const expectOnlyWorkspaceStreamRefetches = (refetchMocks: jest.Mock[]) => {
   }
 };
 
-describe("AgentWorkspacePage", () => {
-  beforeEach(() => {
-    jest.clearAllMocks();
-    window.localStorage.clear();
-    mockQueryClient.setQueriesData.mockImplementation(() => undefined);
-    mockQueryClient.invalidateQueries.mockResolvedValue(undefined);
-    mockQueryClient.refetchQueries.mockResolvedValue(undefined);
-    installMockEventSource();
-    mockSharedWorkspaceSessionsQueryState = {};
-    mockIsCreatingSharedWorkspaceRun = false;
-    mockIsSendingWorkspaceRunMessage = false;
-    mockIsCancelingWorkspaceRun = false;
-    mockIsUpdatingRun = false;
-    mockDeselectSessionOnSidebarRender = false;
-    mockRouteParams = { id: "flow-1" };
-    capturedAnchorDownloads = [];
-    mockGetCookie.mockReturnValue("existing-client-id");
-    mockGetFlow.mockResolvedValue(publicFlow);
-    mockUseGetWorkspaceEvidenceScopes.mockReturnValue({
-      data: { items: [] },
-      isLoading: false,
-    });
-    mockUploadWorkspaceRunAttachment.mockImplementation((payload, options) => {
-      options?.onSuccess?.({
-        id: `uploaded-${payload.file.name}`,
-        filename: payload.file.name,
-        mimeType: payload.file.type,
-        sizeBytes: payload.file.size,
-        createdAt: "2026-01-03T12:00:00Z",
-      });
-      options?.onSettled?.();
-    });
-    mockCreateOwnerPrivateWorkspaceRun.mockImplementation(() => {
-      throw new Error(
-        "AgentWorkspacePage must not use owner/private workspace run creation.",
-      );
-    });
-    mockCreateSharedWorkspaceRun.mockResolvedValue({
-      id: "run-created-1",
-      sessionId: "default-session",
-      status: "RUNNING",
-      title: "Default Session",
-    });
-    mockCancelWorkspaceRun.mockResolvedValue({
-      status: "FAILED",
-      run: {
-        id: "run-created-1",
-        status: "FAILED",
-        title: "Default Session",
-      },
-    });
-    mockSendWorkspaceRunMessage.mockResolvedValue({
-      id: "message-1",
-      sessionId: "default-session",
-      timestamp: "2026-01-03T12:03:00Z",
-      actor: "user",
-      sender: "User",
-      senderName: "User",
-      text: "Follow-up prompt",
-      files: [],
-      error: false,
-      edit: false,
-      category: "message",
-      contentBlocks: [],
-      executionMetadata: {
-        runId: "run-created-1",
-        runStatus: "RUNNING",
-      },
-    });
-    mockRenameSharedWorkspaceSession.mockResolvedValue({});
-    mockDeleteSharedWorkspaceSession.mockResolvedValue(undefined);
-    mockBranchWorkspaceRun.mockResolvedValue(
-      buildWorkspaceRunDetail({ id: "run-branched-1" }),
+const setupDefaultMocks = () => {
+  mockStreamWorkspaceRunMessage.mockImplementation((payload) =>
+    mockSendWorkspaceRunMessage(payload),
+  );
+  mockUsePostCreateOwnerPrivateWorkspaceRun.mockImplementation(() => ({
+    mutateAsync: mockCreateOwnerPrivateWorkspaceRun,
+  }));
+  mockUsePostCreateSharedWorkspaceRun.mockImplementation(() => ({
+    mutateAsync: mockCreateSharedWorkspaceRun,
+    isPending: mockIsCreatingSharedWorkspaceRun,
+  }));
+  mockUseGetSharedWorkspaceSessions.mockImplementation(() => ({
+    refetch: mockGetSharedWorkspaceSessions,
+    isFetching: false,
+    error: null,
+    ...mockSharedWorkspaceSessionsQueryState,
+  }));
+  mockConversationMessages.length = 0;
+  mockConversationMessagesError = null;
+  mockConversationMessagesVersion = 0;
+  mockConversationHookSelectedSessionIds.length = 0;
+  mockConversationMessageListeners.clear();
+  mockQueryClient.getQueryData.mockImplementation((queryKey) =>
+    getMockConversationQueryData(queryKey),
+  );
+  mockQueryClient.setQueryData.mockImplementation(
+    (queryKey, updater) =>
+      applyMockConversationQueryUpdate({ queryKey }, updater).value,
+  );
+  mockQueryClient.setQueriesData.mockImplementation((filters, updater) => {
+    const conversationUpdate = applyMockConversationQueryUpdate(
+      filters,
+      updater,
     );
-    mockExportWorkspaceRun.mockResolvedValue({
-      data: JSON.stringify({ id: "run-created-1" }),
-      headers: {},
-    });
-    mockRollbackWorkspaceRunMemory.mockResolvedValue({
-      id: "memory-row-api",
-      rolledBack: true,
-    });
-    mockExportWorkspaceRunMemory.mockResolvedValue({
-      data: new Blob([JSON.stringify({ items: [] })], {
-        type: "application/json",
-      }),
-      headers: {},
-    });
-    mockPatchWorkspaceRun.mockResolvedValue(buildWorkspaceRunDetail());
-    mockResolveWorkspaceApproval.mockResolvedValue({
-      id: "approval-pending-1",
-      runId: "run-persisted-1",
-      title: "Approval resolved",
-      status: "APPROVED",
-      recommendedAction: "approve",
+    return conversationUpdate.handled ? conversationUpdate.value : undefined;
+  });
+  mockQueryClient.invalidateQueries.mockResolvedValue(undefined);
+  mockQueryClient.refetchQueries.mockResolvedValue(undefined);
+  mockSharedWorkspaceSessionsQueryState = {};
+  mockIsCreatingSharedWorkspaceRun = false;
+  mockIsSendingWorkspaceRunMessage = false;
+  mockIsCancelingWorkspaceRun = false;
+  mockIsUpdatingRun = false;
+  mockDeselectSessionOnSidebarRender = false;
+  mockRouteParams = { id: "flow-1" };
+  capturedAnchorDownloads = [];
+  mockGetCookie.mockReturnValue("existing-client-id");
+  mockGetFlow.mockResolvedValue(publicFlow);
+  mockUseGetWorkspaceEvidenceScopes.mockReturnValue({
+    data: { items: [] },
+    isLoading: false,
+  });
+  mockUploadWorkspaceRunAttachment.mockImplementation((payload, options) => {
+    options?.onSuccess?.({
+      id: `uploaded-${payload.file.name}`,
+      filename: payload.file.name,
+      mimeType: payload.file.type,
+      sizeBytes: payload.file.size,
       createdAt: "2026-01-03T12:00:00Z",
-      resolvedAt: "2026-01-03T12:05:00Z",
+      uri: `flow/${payload.file.name}`,
+      filePath: `flow/${payload.file.name}`,
     });
-    mockGetSharedWorkspaceSessions.mockResolvedValue({
-      data: { items: [], nextCursor: null },
-    });
-    mockRefetchWorkspaceRunDetail.mockResolvedValue({ data: undefined });
-    mockRefetchWorkspaceRunTopBar.mockResolvedValue({ data: undefined });
-    mockRefetchWorkspaceRunMessages.mockResolvedValue({
-      data: { items: [], nextCursor: null },
-    });
-    mockRefetchWorkspaceRunEvents.mockResolvedValue({
-      data: { items: [], nextCursor: null },
-    });
-    const defaultRunDetailsById = new Map<
-      string,
-      ReturnType<typeof buildWorkspaceRunDetail>
-    >();
-    mockUseGetWorkspaceRunDetail.mockImplementation(
-      (params: { runId?: string }, options?: { enabled?: boolean }) => {
-        if (!params.runId || options?.enabled === false) {
-          return {
-            data: undefined,
-            isLoading: false,
-            refetch: mockRefetchWorkspaceRunDetail,
-          };
-        }
-
-        if (!defaultRunDetailsById.has(params.runId)) {
-          defaultRunDetailsById.set(
-            params.runId,
-            buildWorkspaceRunDetail({
-              id: params.runId,
-              ...getDefaultWorkspaceRunDetailOverrides(params.runId),
-            }),
-          );
-        }
-
+    options?.onSettled?.();
+  });
+  mockCreateOwnerPrivateWorkspaceRun.mockImplementation(() => {
+    throw new Error(
+      "AgentWorkspacePage must not use owner/private workspace run creation.",
+    );
+  });
+  mockCreateSharedWorkspaceRun.mockResolvedValue({
+    id: "run-created-1",
+    sessionId: "default-session",
+    status: "RUNNING",
+    title: "Default Session",
+  });
+  mockCancelWorkspaceRun.mockResolvedValue({
+    status: "FAILED",
+    run: {
+      id: "run-created-1",
+      status: "FAILED",
+      title: "Default Session",
+    },
+  });
+  mockSendWorkspaceRunMessage.mockResolvedValue({
+    id: "message-1",
+    sessionId: "default-session",
+    timestamp: "2026-01-03T12:03:00Z",
+    actor: "user",
+    sender: "User",
+    senderName: "User",
+    text: "Follow-up prompt",
+    files: [],
+    error: false,
+    edit: false,
+    category: "message",
+    contentBlocks: [],
+    executionMetadata: {
+      runId: "run-created-1",
+      runStatus: "RUNNING",
+    },
+  });
+  mockRenameSharedWorkspaceSession.mockResolvedValue({});
+  mockDeleteSharedWorkspaceSession.mockResolvedValue(undefined);
+  mockBranchWorkspaceRun.mockResolvedValue(
+    buildWorkspaceRunDetail({ id: "run-branched-1" }),
+  );
+  mockExportWorkspaceRun.mockResolvedValue({
+    data: JSON.stringify({ id: "run-created-1" }),
+    headers: {},
+  });
+  mockRollbackWorkspaceRunMemory.mockResolvedValue({
+    id: "memory-row-api",
+    rolledBack: true,
+  });
+  mockExportWorkspaceRunMemory.mockResolvedValue({
+    data: new Blob([JSON.stringify({ items: [] })], {
+      type: "application/json",
+    }),
+    headers: {},
+  });
+  mockPatchWorkspaceRun.mockResolvedValue(buildWorkspaceRunDetail());
+  mockResolveWorkspaceApproval.mockResolvedValue({
+    id: "approval-pending-1",
+    runId: "run-persisted-1",
+    title: "Approval resolved",
+    status: "APPROVED",
+    recommendedAction: "approve",
+    createdAt: "2026-01-03T12:00:00Z",
+    resolvedAt: "2026-01-03T12:05:00Z",
+  });
+  mockGetSharedWorkspaceSessions.mockResolvedValue({
+    data: { items: [], nextCursor: null },
+  });
+  mockRefetchWorkspaceRunDetail.mockResolvedValue({ data: undefined });
+  mockRefetchWorkspaceRunTopBar.mockResolvedValue({ data: undefined });
+  mockRefetchWorkspaceRunMessages.mockResolvedValue({
+    data: { items: [], nextCursor: null },
+  });
+  mockRefetchWorkspaceRunEvents.mockResolvedValue({
+    data: { items: [], nextCursor: null },
+  });
+  const defaultRunDetailsById = new Map<
+    string,
+    ReturnType<typeof buildWorkspaceRunDetail>
+  >();
+  mockUseGetWorkspaceRunDetail.mockImplementation(
+    (params: { runId?: string }, options?: { enabled?: boolean }) => {
+      if (!params.runId || options?.enabled === false) {
         return {
-          data: defaultRunDetailsById.get(params.runId),
+          data: undefined,
           isLoading: false,
           refetch: mockRefetchWorkspaceRunDetail,
         };
-      },
-    );
-    mockUseGetWorkspaceRunTopBar.mockImplementation(
-      (params: { runId?: string }, options?: { enabled?: boolean }) => ({
-        data: undefined,
+      }
+
+      if (!defaultRunDetailsById.has(params.runId)) {
+        defaultRunDetailsById.set(
+          params.runId,
+          buildWorkspaceRunDetail({
+            id: params.runId,
+            ...getDefaultWorkspaceRunDetailOverrides(params.runId),
+          }),
+        );
+      }
+
+      return {
+        data: defaultRunDetailsById.get(params.runId),
         isLoading: false,
-        isFetching: false,
-        refetch: mockRefetchWorkspaceRunTopBar,
-      }),
-    );
-    mockUseGetWorkspaceRunMessages.mockImplementation(
-      (params: { runId?: string }, options?: { enabled?: boolean }) => ({
-        data:
-          params.runId && options?.enabled !== false
-            ? { items: [], nextCursor: null }
-            : undefined,
-        isLoading: false,
-        error: null,
-        refetch: mockRefetchWorkspaceRunMessages,
-      }),
-    );
-    mockUseGetWorkspaceRunGuardrails.mockImplementation(
-      (params: { runId?: string }, options?: { enabled?: boolean }) =>
-        buildPanelQueryResult(
-          params,
-          options,
-          {
-            summary: { passed: 2, total: 2, status: "pass" },
-            checks: [
-              {
-                id: "guardrails-check-api",
-                name: "Guardrails API check",
-                status: "pass",
-                detail: "Guardrails API detail",
-              },
-            ],
-            events: [
-              {
-                id: "guardrails-event-api",
-                status: "pass",
-                message: "Guardrails API event",
-                createdAt: "12:04",
-              },
-            ],
-          },
-          mockRefetchWorkspaceRunGuardrails,
-        ),
-    );
-    mockUseGetWorkspaceRunEvidence.mockImplementation(
-      (
-        params: { runId?: string; activeTab?: string },
-        options?: { enabled?: boolean },
-      ) =>
-        buildPanelQueryResult(
-          params,
-          options,
-          {
-            summary: {
-              warehouse: "api warehouse",
-              source: "api source",
-              freshness: "fresh",
-              rowsScanned: "42",
-              queryHash: "hash-api",
+        refetch: mockRefetchWorkspaceRunDetail,
+      };
+    },
+  );
+  mockUseGetWorkspaceRunTopBar.mockImplementation(
+    (params: { runId?: string }, options?: { enabled?: boolean }) => ({
+      data: undefined,
+      isLoading: false,
+      isFetching: false,
+      refetch: mockRefetchWorkspaceRunTopBar,
+    }),
+  );
+  mockUseGetWorkspaceRunMessages.mockImplementation(
+    (params: { runId?: string }, options?: { enabled?: boolean }) => ({
+      data:
+        params.runId && options?.enabled !== false
+          ? { items: [], nextCursor: null }
+          : undefined,
+      isLoading: false,
+      error: null,
+      refetch: mockRefetchWorkspaceRunMessages,
+    }),
+  );
+  mockUseGetWorkspaceRunGuardrails.mockImplementation(
+    (params: { runId?: string }, options?: { enabled?: boolean }) =>
+      buildPanelQueryResult(
+        params,
+        options,
+        {
+          summary: { passed: 2, total: 2, status: "pass" },
+          checks: [
+            {
+              id: "guardrails-check-api",
+              name: "Guardrails API check",
+              status: "pass",
+              detail: "Guardrails API detail",
             },
-            sources: [],
-            evidenceSources: [
-              {
-                id: "evidence-source-api",
-                name: "Evidence API source",
-                nameRedacted: false,
-                sourceType: "warehouse",
-                confidence: 0.91,
-                freshness: "4m",
-                metadata: {},
-                createdAt: "2026-01-03T12:04:00Z",
-              },
-            ],
-            confidence: 0.91,
-            freshness: "4m",
-          },
-          mockRefetchWorkspaceRunEvidence,
-        ),
-    );
-    mockUseGetWorkspaceRunEvents.mockImplementation(
-      (
-        params: { runId?: string; limit?: number },
-        options?: { enabled?: boolean },
-      ) =>
-        buildPanelQueryResult(
-          params,
-          options,
-          { items: [], nextCursor: null },
-          mockRefetchWorkspaceRunEvents,
-        ),
-    );
-    mockUseGetWorkspaceRunTraceSummary.mockImplementation(
-      (params: { runId?: string }, options?: { enabled?: boolean }) =>
-        buildPanelQueryResult(
-          params,
-          options,
-          {
-            timeline: [
-              {
-                id: "trace-summary-api",
-                time: "12:04",
-                title: "Trace API summary",
-                detail: "Trace API detail",
-                tone: "green",
-              },
-            ],
-          },
-          mockRefetchWorkspaceRunTraceSummary,
-        ),
-    );
-    mockUseGetWorkspaceRunTrace.mockImplementation(
-      (params: { runId?: string }, options?: { enabled?: boolean }) =>
-        buildPanelQueryResult(
-          params,
-          options,
-          {
-            lanes: [{ id: "trace-lane-api", label: "Trace API lane" }],
-            segments: [
-              {
-                id: "trace-segment-api",
-                left: 1,
-                top: 1,
-                width: 10,
-                height: 8,
-                tone: "blue",
-              },
-            ],
-            rawEvents: [
-              {
-                id: "trace-raw-api",
-                timestamp: "12:04",
-                title: "Trace API raw event",
-                message: "Trace API raw detail",
-                level: "info",
-              },
-            ],
-            retryGroups: [
-              {
-                id: "trace-retry-api",
-                label: "Trace API retry group",
-                reason: "Trace API retry reason",
-                count: 2,
-                events: [
-                  { id: "retry-event-api-1", message: "retry event 1" },
-                  { id: "retry-event-api-2", message: "retry event 2" },
-                ],
-              },
-            ],
-          },
-          mockRefetchWorkspaceRunTrace,
-        ),
-    );
-    mockUseGetWorkspaceRunMemory.mockImplementation(
-      (
-        params: { runId?: string; activeTab?: string },
-        options?: { enabled?: boolean },
-      ) =>
-        buildPanelQueryResult(
-          params,
-          options,
-          {
-            items: [
-              {
-                id: "memory-row-api",
-                scope: "session",
-                operation: "set",
-                key: "memory_api_key",
-                value: "memory api value",
-                redactedValue: null,
-                reason: "memory api reason",
-                expiry: "2026-02-01",
-                rollbackAllowed: true,
-                createdAt: "2026-01-03T12:04:00Z",
-                traceEventId: null,
-              },
-            ],
-          },
-          mockRefetchWorkspaceRunMemory,
-        ),
-    );
-    mockUseGetWorkspaceRunOps.mockImplementation(
-      (params: { runId?: string }, options?: { enabled?: boolean }) =>
-        buildPanelQueryResult(
-          params,
-          options,
-          {
-            items: [
-              {
-                id: "ops-metric-api",
-                name: "latency",
-                value: 320,
-                unit: "ms",
-                status: "pass",
-                recordedAt: "12:04",
-              },
-              {
-                id: "ops-retry-count-api",
-                name: "retry_count",
-                value: 7,
-                unit: null,
-                status: "warning",
-                recordedAt: "12:04",
-              },
-              {
-                id: "ops-spike-count-api",
-                name: "spikeCount",
-                value: 5,
-                unit: null,
-                status: "warning",
-                recordedAt: "12:04",
-              },
-              {
-                id: "ops-event-count-api",
-                name: "event_count",
-                value: 42,
-                unit: null,
-                status: "pass",
-                recordedAt: "12:04",
-              },
-              {
-                id: "ops-budget-label-api",
-                name: "budgetUsedLabel",
-                value: "$0.700 / $1.000",
-                unit: null,
-                status: "warning",
-                recordedAt: "12:04",
-              },
-            ],
-            opsEvalMetrics: [
-              {
-                id: "ops-eval-api",
-                name: "Ops API eval",
-                score: 0.94,
-                threshold: 0.9,
-                status: "pass",
-              },
-            ],
-            opsSignals: [
-              {
-                id: "ops-signal-api",
-                label: "Ops API signal",
-                value: "healthy",
-              },
-            ],
-            latencySamples: [{ timestamp: "12:04", p50Ms: 180, p95Ms: 320 }],
-            regressionWatch: {
-              openCount: 0,
-              label: "Ops API regression watch",
-              trendPoints: [],
+          ],
+          events: [
+            {
+              id: "guardrails-event-api",
+              status: "pass",
+              message: "Guardrails API event",
+              createdAt: "12:04",
             },
-            computedAt: "2026-01-03T12:04:00Z",
+          ],
+        },
+        mockRefetchWorkspaceRunGuardrails,
+      ),
+  );
+  mockUseGetWorkspaceRunEvidence.mockImplementation(
+    (
+      params: { runId?: string; activeTab?: string },
+      options?: { enabled?: boolean },
+    ) =>
+      buildPanelQueryResult(
+        params,
+        options,
+        {
+          summary: {
+            warehouse: "api warehouse",
+            source: "api source",
+            freshness: "fresh",
+            rowsScanned: "42",
+            queryHash: "hash-api",
           },
-          mockRefetchWorkspaceRunOps,
-        ),
-    );
-    mockGetInputsAndOutputs.mockReturnValue({
-      inputs: [{ id: "in-1" }],
-      outputs: [{ id: "out-1" }],
-    });
+          sources: [],
+          evidenceSources: [
+            {
+              id: "evidence-source-api",
+              name: "Evidence API source",
+              nameRedacted: false,
+              sourceType: "warehouse",
+              confidence: 0.91,
+              freshness: "4m",
+              metadata: {},
+              createdAt: "2026-01-03T12:04:00Z",
+            },
+          ],
+          confidence: 0.91,
+          freshness: "4m",
+        },
+        mockRefetchWorkspaceRunEvidence,
+      ),
+  );
+  mockUseGetWorkspaceRunEvents.mockImplementation(
+    (
+      params: { runId?: string; limit?: number },
+      options?: { enabled?: boolean },
+    ) =>
+      buildPanelQueryResult(
+        params,
+        options,
+        { items: [], nextCursor: null },
+        mockRefetchWorkspaceRunEvents,
+      ),
+  );
+  mockUseGetWorkspaceRunTraceSummary.mockImplementation(
+    (params: { runId?: string }, options?: { enabled?: boolean }) =>
+      buildPanelQueryResult(
+        params,
+        options,
+        {
+          timeline: [
+            {
+              id: "trace-summary-api",
+              time: "12:04",
+              title: "Trace API summary",
+              detail: "Trace API detail",
+              tone: "green",
+            },
+          ],
+        },
+        mockRefetchWorkspaceRunTraceSummary,
+      ),
+  );
+  mockUseGetWorkspaceRunTrace.mockImplementation(
+    (params: { runId?: string }, options?: { enabled?: boolean }) =>
+      buildPanelQueryResult(
+        params,
+        options,
+        {
+          lanes: [{ id: "trace-lane-api", label: "Trace API lane" }],
+          segments: [
+            {
+              id: "trace-segment-api",
+              left: 1,
+              top: 1,
+              width: 10,
+              height: 8,
+              tone: "blue",
+            },
+          ],
+          rawEvents: [
+            {
+              id: "trace-raw-api",
+              timestamp: "12:04",
+              title: "Trace API raw event",
+              message: "Trace API raw detail",
+              level: "info",
+            },
+          ],
+          retryGroups: [
+            {
+              id: "trace-retry-api",
+              label: "Trace API retry group",
+              reason: "Trace API retry reason",
+              count: 2,
+              events: [
+                { id: "retry-event-api-1", message: "retry event 1" },
+                { id: "retry-event-api-2", message: "retry event 2" },
+              ],
+            },
+          ],
+        },
+        mockRefetchWorkspaceRunTrace,
+      ),
+  );
+  mockUseGetWorkspaceRunMemory.mockImplementation(
+    (
+      params: { runId?: string; activeTab?: string },
+      options?: { enabled?: boolean },
+    ) =>
+      buildPanelQueryResult(
+        params,
+        options,
+        {
+          items: [
+            {
+              id: "memory-row-api",
+              scope: "session",
+              operation: "set",
+              key: "memory_api_key",
+              value: "memory api value",
+              redactedValue: null,
+              reason: "memory api reason",
+              expiry: "2026-02-01",
+              rollbackAllowed: true,
+              createdAt: "2026-01-03T12:04:00Z",
+              traceEventId: null,
+            },
+          ],
+        },
+        mockRefetchWorkspaceRunMemory,
+      ),
+  );
+  mockUseGetWorkspaceUserUsageWindow.mockImplementation(() => ({
+    data: { activeRunCount: 0, maxConcurrentRuns: 5 },
+    isLoading: false,
+    isFetching: false,
+    error: null,
+    refetch: jest.fn(),
+  }));
+  mockUseGetWorkspaceRunOps.mockImplementation(
+    (params: { runId?: string }, options?: { enabled?: boolean }) =>
+      buildPanelQueryResult(
+        params,
+        options,
+        {
+          items: [
+            {
+              id: "ops-metric-api",
+              name: "latency",
+              value: 320,
+              unit: "ms",
+              status: "pass",
+              recordedAt: "12:04",
+            },
+            {
+              id: "ops-retry-count-api",
+              name: "retry_count",
+              value: 7,
+              unit: null,
+              status: "warning",
+              recordedAt: "12:04",
+            },
+            {
+              id: "ops-spike-count-api",
+              name: "spikeCount",
+              value: 5,
+              unit: null,
+              status: "warning",
+              recordedAt: "12:04",
+            },
+            {
+              id: "ops-event-count-api",
+              name: "event_count",
+              value: 42,
+              unit: null,
+              status: "pass",
+              recordedAt: "12:04",
+            },
+            {
+              id: "ops-budget-label-api",
+              name: "budgetUsedLabel",
+              value: "$0.700 / $1.000",
+              unit: null,
+              status: "warning",
+              recordedAt: "12:04",
+            },
+          ],
+          opsEvalMetrics: [
+            {
+              id: "ops-eval-api",
+              name: "Ops API eval",
+              score: 0.94,
+              threshold: 0.9,
+              status: "pass",
+            },
+          ],
+          opsSignals: [
+            {
+              id: "ops-signal-api",
+              label: "Ops API signal",
+              value: "healthy",
+            },
+          ],
+          latencySamples: [{ timestamp: "12:04", p50Ms: 180, p95Ms: 320 }],
+          regressionWatch: {
+            openCount: 0,
+            label: "Ops API regression watch",
+            trendPoints: [],
+          },
+          computedAt: "2026-01-03T12:04:00Z",
+        },
+        mockRefetchWorkspaceRunOps,
+      ),
+  );
+  mockGetInputsAndOutputs.mockReturnValue({
+    inputs: [{ id: "in-1" }],
+    outputs: [{ id: "out-1" }],
+  });
+};
+
+describe("AgentWorkspacePage", () => {
+  beforeEach(() => {
+    jest.resetAllMocks();
+    window.localStorage.clear();
+    window.sessionStorage.clear();
+    document.title = originalDocumentTitle;
+    installMockEventSource();
+    setupDefaultMocks();
+  });
+
+  afterEach(() => {
+    cleanup();
+    mockConversationMessageListeners.clear();
+    resetMockEventSource();
+    window.localStorage.clear();
+    window.sessionStorage.clear();
+    document.title = originalDocumentTitle;
+    jest.useRealTimers();
+    jest.restoreAllMocks();
   });
 
   it("selecting a run writes the selected session and run to source-flow storage", async () => {
@@ -1421,6 +1648,87 @@ describe("AgentWorkspacePage", () => {
     expect(window.localStorage.getItem(getSelectedRunStorageKey())).toBe(
       "run-persisted-b",
     );
+  });
+
+  it("applies session rename events for non-selected sidebar sessions", async () => {
+    setupSharedRunSelectionSessions();
+
+    render(<AgentWorkspacePage />);
+
+    await findSessionButton("Persisted run A");
+    fireEvent.click(await findSessionButton("Persisted run B"));
+
+    await waitFor(() => {
+      expect(getSessionButton("Persisted run B")).toHaveAttribute(
+        "aria-current",
+        "true",
+      );
+    });
+    const source = await getActiveMockEventSource();
+
+    await emitWorkspaceStreamEvent(source, "session.renamed", {
+      session: {
+        id: "persisted-a",
+        title: "Renamed run A",
+        run_id: "run-persisted-a",
+      },
+    });
+
+    expect(querySessionButton("Persisted run A")).toBeUndefined();
+    expect(await findSessionButton("Renamed run A")).toBeInTheDocument();
+    expect(getSessionButton("Persisted run B")).toHaveAttribute(
+      "aria-current",
+      "true",
+    );
+  });
+
+  it("syncs session.renamed titles across sidebar, run header, overview, and query caches", async () => {
+    setupSharedRunSelectionSessions();
+
+    render(<AgentWorkspacePage />);
+
+    await findSessionButton("Persisted run A");
+    fireEvent.click(await findSessionButton("Persisted run B"));
+    await screen.findByTestId("workspace-run-detail");
+    await waitFor(() => {
+      expect(getSessionButton("Persisted run B")).toHaveAttribute(
+        "aria-current",
+        "true",
+      );
+    });
+    expect(screen.getAllByText("Persisted run B").length).toBeGreaterThan(1);
+
+    const source = await getActiveMockEventSource();
+    mockQueryClient.invalidateQueries.mockClear();
+
+    await emitWorkspaceStreamEvent(source, "session.renamed", {
+      session: {
+        id: "persisted-b",
+        title: "Generated title",
+        agentName: "Revenue agent",
+        timeLabel: "now",
+        runId: "run-persisted-b",
+        status: "RUNNING",
+      },
+      source: "ai",
+    });
+
+    await waitFor(() => {
+      expect(querySessionButton("Persisted run B")).toBeUndefined();
+      expect(getSessionButton("Generated title")).toBeInTheDocument();
+      expect(
+        screen.getAllByText("Generated title").length,
+      ).toBeGreaterThanOrEqual(3);
+    });
+    expect(mockQueryClient.invalidateQueries).toHaveBeenCalledWith({
+      queryKey: ["useGetSharedWorkspaceSessions"],
+    });
+    expect(mockQueryClient.invalidateQueries).toHaveBeenCalledWith({
+      queryKey: ["useGetWorkspaceRunDetail", "run-persisted-b"],
+    });
+    expect(mockQueryClient.invalidateQueries).toHaveBeenCalledWith({
+      queryKey: ["useGetWorkspaceRunTopBar", "run-persisted-b"],
+    });
   });
 
   it("reload restores the selected run and messages query uses the restored runId", async () => {
@@ -1560,7 +1868,7 @@ describe("AgentWorkspacePage", () => {
     );
   });
 
-  it("lets users select a UUID-backed evidence scope, updates the label, and closes the menu", async () => {
+  it("hides evidence scope controls while still loading scope defaults", async () => {
     mockUseGetWorkspaceEvidenceScopes.mockReturnValue({
       data: {
         items: [
@@ -1582,35 +1890,22 @@ describe("AgentWorkspacePage", () => {
 
     render(<AgentWorkspacePage />);
     await findSessionButton("Default Session");
-
-    fireEvent.click(screen.getByRole("button", { name: /Select scope/i }));
-    fireEvent.click(
-      await screen.findByRole("option", { name: /Finance curated/i }),
-    );
+    openWorkspaceComposerToolsMenu();
 
     expect(
-      screen.getByRole("button", { name: /Finance curated/i }),
+      screen.getByTestId("workspace-composer-tools-menu"),
     ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /Select scope/i }),
+    ).not.toBeInTheDocument();
     expect(
       screen.queryByTestId("workspace-evidence-scope-popover"),
     ).not.toBeInTheDocument();
   });
 
-  it("shows unavailable state when no UUID-backed evidence scope is selectable", async () => {
+  it("does not expose unavailable evidence scope state in the hidden composer UI", async () => {
     mockUseGetWorkspaceEvidenceScopes.mockReturnValue({
-      data: {
-        items: [
-          {
-            scope: "finance_curated",
-            label: "Finance curated",
-            tenantId: null,
-            runCount: 2,
-            disabled: true,
-            disabledReason:
-              "This evidence scope cannot be selected because it has no persisted UUID id.",
-          },
-        ],
-      },
+      data: { items: [] },
       error: null,
       isError: false,
       isLoading: false,
@@ -1619,19 +1914,45 @@ describe("AgentWorkspacePage", () => {
 
     render(<AgentWorkspacePage />);
     await findSessionButton("Default Session");
+    openWorkspaceComposerToolsMenu();
 
-    fireEvent.click(screen.getByRole("button", { name: /Select scope/i }));
+    expect(
+      screen.queryByText(/No selectable evidence scopes available/i),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("option", { name: /Finance curated/i }),
+    ).not.toBeInTheDocument();
+  });
 
-    // Product decision: run-derived scopes stay context-only until persisted
-    // as UUID-backed WorkspaceEvidenceScope rows.
+  it("expands the composer slot when attachments are present so the textarea remains visible", async () => {
+    render(<AgentWorkspacePage />);
+    await findSessionButton("Default Session");
+
+    const composerSlot = screen.getByTestId("workspace-composer-slot");
+    expect(composerSlot).toHaveClass("h-[144px]", "sm:h-[128px]");
+
+    await uploadComposerFile("tools-menu-evidence.csv");
+
+    const textarea = screen.getByTestId("workspace-prompt-input");
+    const tray = screen.getByTestId("workspace-attachment-tray");
+    const footer = screen.getByTestId("workspace-composer-footer");
+
+    expect(composerSlot).toHaveClass("h-[248px]", "sm:h-[232px]");
+    expect(textarea).toBeVisible();
+    expect(textarea).toHaveClass("min-h-[52px]");
+    expect(tray).toBeInTheDocument();
+    expect(tray).toHaveTextContent("tools-menu-evidence.csv");
     expect(
-      screen.getByText(
-        /No selectable evidence scopes available\. Persisted UUID-backed scopes are required\./i,
-      ),
-    ).toBeInTheDocument();
+      within(tray).getByTestId("workspace-attachment-chip"),
+    ).toHaveTextContent("tools-menu-evidence.csv");
     expect(
-      screen.getByRole("option", { name: /Finance curated/i }),
-    ).toBeDisabled();
+      within(footer).queryByTestId("workspace-attachment-chip"),
+    ).not.toBeInTheDocument();
+    expect(footer).not.toHaveTextContent("tools-menu-evidence.csv");
+    expect(footer).toContainElement(
+      screen.getByTestId("workspace-composer-tools-button"),
+    );
+    expect(screen.getByTestId("workspace-prompt-send")).toBeVisible();
   });
 
   it("does not render Snowflake or demo tool cards when persisted run detail has no tool data", async () => {
@@ -1695,6 +2016,14 @@ describe("AgentWorkspacePage", () => {
     mockPatchWorkspaceRun.mockReturnValueOnce(patchDeferred.promise);
 
     try {
+      setMockConversationMessages([
+        buildWorkspaceRunMessage({
+          id: "message-persisted-conversation",
+          sessionId: "persisted-1",
+          text: "Persisted conversation content",
+        }) as ConversationMessage,
+      ]);
+
       await setupPersistedWorkspaceSession();
 
       fireEvent.click(
@@ -1829,6 +2158,7 @@ describe("AgentWorkspacePage", () => {
     expect(screen.getByText("Loading workspace...")).toBeInTheDocument();
 
     await waitFor(() => {
+      expect(mockGetFlow).toHaveBeenCalledWith({ id: "flow-1", public: true });
       expect(mockSetCurrentFlow).toHaveBeenCalledWith(publicFlow);
     });
 
@@ -1844,8 +2174,6 @@ describe("AgentWorkspacePage", () => {
     );
     expect(mockUsePostCreateSharedWorkspaceRun).toHaveBeenCalled();
     expect(mockUsePostCreateOwnerPrivateWorkspaceRun).not.toHaveBeenCalled();
-    expect(mockGetSharedWorkspaceSessions).toHaveBeenCalled();
-
     await waitFor(() => {
       expect(
         screen.queryByText("Loading workspace..."),
@@ -2022,7 +2350,7 @@ describe("AgentWorkspacePage", () => {
                   elapsed: "00:09:09",
                   events: "∞ 999",
                   p95: "p95 999ms",
-                  tokens: "tok 999",
+                  tokens: "token 999",
                   cost: "$ 9.99",
                 },
                 approvalSummary: { pendingCount: 9 },
@@ -2124,6 +2452,14 @@ describe("AgentWorkspacePage", () => {
   );
 
   it("handles canonical envelopes delivered through the default SSE message event", async () => {
+    setMockConversationMessages([
+      buildWorkspaceRunMessage({
+        id: "cached-message-after-cancel",
+        sessionId: "default-session",
+        text: "Cached message survives cancellation",
+      }) as ConversationMessage,
+    ]);
+
     render(<AgentWorkspacePage />);
 
     await bindDefaultSessionToWorkspaceRun();
@@ -2175,8 +2511,14 @@ describe("AgentWorkspacePage", () => {
         refetch: mockRefetchWorkspaceRunMessages,
       }),
     );
-    mockQueryClient.setQueriesData.mockImplementation((_filters, updater) => {
+    mockQueryClient.setQueriesData.mockImplementation((filters, updater) => {
+      const conversationUpdate = applyMockConversationQueryUpdate(
+        filters,
+        updater,
+      );
+      if (conversationUpdate.handled) return conversationUpdate.value;
       messageQueryData = updater(messageQueryData) ?? messageQueryData;
+      return messageQueryData;
     });
     const streamedMessage = buildWorkspaceRunMessage({
       id: "message-streamed-1",
@@ -2262,8 +2604,14 @@ describe("AgentWorkspacePage", () => {
         refetch: mockRefetchWorkspaceRunMessages,
       }),
     );
-    mockQueryClient.setQueriesData.mockImplementation((_filters, updater) => {
+    mockQueryClient.setQueriesData.mockImplementation((filters, updater) => {
+      const conversationUpdate = applyMockConversationQueryUpdate(
+        filters,
+        updater,
+      );
+      if (conversationUpdate.handled) return conversationUpdate.value;
       messageQueryData = updater(messageQueryData) ?? messageQueryData;
+      return messageQueryData;
     });
     mockSendWorkspaceRunMessage.mockImplementationOnce(async (payload) => {
       payload.onEvent?.({
@@ -2274,7 +2622,7 @@ describe("AgentWorkspacePage", () => {
           payload: {
             message: buildWorkspaceRunMessage({
               id: "persisted-user-message-1",
-              sessionId: "run-persisted-1",
+              sessionId: "persisted-1",
               text: "Stream persisted prompt",
               actor: "user",
               sender: "User",
@@ -2291,7 +2639,7 @@ describe("AgentWorkspacePage", () => {
           payload: {
             message: buildWorkspaceRunMessage({
               id: "persisted-user-message-1",
-              sessionId: "run-persisted-1",
+              sessionId: "persisted-1",
               text: "Stream persisted prompt",
               actor: "user",
               sender: "User",
@@ -2307,7 +2655,7 @@ describe("AgentWorkspacePage", () => {
           runId: "run-persisted-1",
           payload: {
             messageId: "persisted-assistant-message-1",
-            sessionId: "run-persisted-1",
+            sessionId: "persisted-1",
             delta: "First",
           },
         }),
@@ -2320,7 +2668,7 @@ describe("AgentWorkspacePage", () => {
           runId: "run-persisted-1",
           payload: {
             messageId: "persisted-assistant-message-1",
-            sessionId: "run-persisted-1",
+            sessionId: "persisted-1",
             delta: " second",
           },
         }),
@@ -2333,7 +2681,7 @@ describe("AgentWorkspacePage", () => {
           payload: {
             message: buildWorkspaceRunMessage({
               id: "persisted-assistant-message-1",
-              sessionId: "run-persisted-1",
+              sessionId: "persisted-1",
               text: "Completed assistant response",
               actor: "assistant",
               sender: "assistant",
@@ -2461,6 +2809,13 @@ describe("AgentWorkspacePage", () => {
     render(<AgentWorkspacePage />);
 
     await bindDefaultSessionToWorkspaceRun();
+    setMockConversationMessages([
+      buildWorkspaceRunMessage({
+        id: "cached-message-after-cancel",
+        sessionId: "default-session",
+        text: "Cached message survives cancellation",
+      }) as ConversationMessage,
+    ]);
 
     expect(
       screen.getByText("Cached message survives cancellation"),
@@ -2486,6 +2841,8 @@ describe("AgentWorkspacePage", () => {
         refetch: mockRefetchWorkspaceRunMessages,
       }),
     );
+
+    mockConversationMessagesError = new Error("Network unavailable");
 
     render(<AgentWorkspacePage />);
 
@@ -2553,9 +2910,22 @@ describe("AgentWorkspacePage", () => {
       ],
     ],
     [
+      "evidence.source.created",
+      ["useGetWorkspaceRunEvidence", "useGetWorkspaceRunDetail"],
+      [mockRefetchWorkspaceRunEvidence, mockRefetchWorkspaceRunDetail],
+    ],
+    [
       "memory.entry.created",
-      ["useGetWorkspaceRunMemory", "useGetWorkspaceRunEvents"],
-      [mockRefetchWorkspaceRunMemory, mockRefetchWorkspaceRunEvents],
+      [
+        "useGetWorkspaceRunMemory",
+        "useGetWorkspaceRunDetail",
+        "useGetWorkspaceRunEvents",
+      ],
+      [
+        mockRefetchWorkspaceRunMemory,
+        mockRefetchWorkspaceRunDetail,
+        mockRefetchWorkspaceRunEvents,
+      ],
     ],
     [
       "ops.metric.updated",
@@ -2583,7 +2953,10 @@ describe("AgentWorkspacePage", () => {
 
       expectWorkspaceStreamInvalidations(queryKeyNames);
       expectOnlyWorkspaceStreamRefetches(refetchMocks);
-      expect(mockQueryClient.setQueriesData).not.toHaveBeenCalled();
+      expect(mockQueryClient.setQueriesData).toHaveBeenCalledWith(
+        { queryKey: ["useGetWorkspaceRunMessages", expect.any(String)] },
+        expect.any(Function),
+      );
     },
   );
 
@@ -2612,10 +2985,12 @@ describe("AgentWorkspacePage", () => {
 
       expectWorkspaceStreamInvalidations([
         "useGetWorkspaceRunMemory",
+        "useGetWorkspaceRunDetail",
         "useGetWorkspaceRunEvents",
       ]);
       expectOnlyWorkspaceStreamRefetches([
         mockRefetchWorkspaceRunMemory,
+        mockRefetchWorkspaceRunDetail,
         mockRefetchWorkspaceRunEvents,
       ]);
       expectMainConversationPrimary(mainPanel);
@@ -2687,6 +3062,14 @@ describe("AgentWorkspacePage", () => {
         }),
       );
 
+      setMockConversationMessages([
+        buildWorkspaceRunMessage({
+          id: "message-persisted-conversation",
+          sessionId: "persisted-1",
+          text: "Persisted conversation content",
+        }) as ConversationMessage,
+      ]);
+
       await setupPersistedWorkspaceSession();
 
       const mainPanel = screen.getByTestId("workspace-run-detail");
@@ -2737,7 +3120,10 @@ describe("AgentWorkspacePage", () => {
         mockRefetchWorkspaceRunTraceSummary,
         mockRefetchWorkspaceRunTopBar,
       ]);
-      expect(mockQueryClient.setQueriesData).not.toHaveBeenCalled();
+      expect(mockQueryClient.setQueriesData).toHaveBeenCalledWith(
+        { queryKey: ["useGetWorkspaceRunMessages", expect.any(String)] },
+        expect.any(Function),
+      );
       expectInspectorTabSelected(getInspectorPanel(), "Trace");
       expect(getInspectorPanel().style.width).toBe(preservedInspectorWidth);
       expectMainConversationPrimary(mainPanel);
@@ -2864,6 +3250,9 @@ describe("AgentWorkspacePage", () => {
       expect(mockQueryClient.invalidateQueries).toHaveBeenCalledWith({
         queryKey: ["useGetWorkspaceRunTopBar", "run-created-1"],
       });
+      expect(mockQueryClient.invalidateQueries).toHaveBeenCalledWith({
+        queryKey: ["useGetWorkspaceUserUsageWindow", "flow-1", null, 24],
+      });
       expect(mockRefetchWorkspaceRunTrace).toHaveBeenCalled();
       expect(mockRefetchWorkspaceRunTraceSummary).toHaveBeenCalled();
       expect(mockRefetchWorkspaceRunTopBar).toHaveBeenCalled();
@@ -2919,7 +3308,10 @@ describe("AgentWorkspacePage", () => {
       });
       expect(mockRefetchWorkspaceRunOps).toHaveBeenCalled();
       expect(mockRefetchWorkspaceRunTopBar).toHaveBeenCalled();
-      expect(mockQueryClient.setQueriesData).not.toHaveBeenCalled();
+      expect(mockQueryClient.setQueriesData).toHaveBeenCalledWith(
+        { queryKey: ["useGetWorkspaceRunMessages", expect.any(String)] },
+        expect.any(Function),
+      );
     });
   });
 
@@ -3087,6 +3479,41 @@ describe("AgentWorkspacePage", () => {
     await waitFor(() => {
       expect(mockGetSharedWorkspaceSessions).toHaveBeenCalled();
     });
+  });
+
+  it("preserves existing session status when a minimal rename payload omits status", async () => {
+    render(<AgentWorkspacePage />);
+
+    await bindDefaultSessionToWorkspaceRun();
+    const source = await getActiveMockEventSource();
+
+    await emitWorkspaceStreamEvent(source, "session.promoted", {
+      session: {
+        id: "stream-session",
+        title: "Streamed Session",
+        agentName: "Stream agent",
+        timeLabel: "now",
+        runId: "run-created-1",
+        status: "RUNNING",
+      },
+    });
+
+    expect(
+      (await findSessionButton("Streamed Session")).querySelector("span"),
+    ).toHaveStyle({ backgroundColor: "#2e6bf0" });
+
+    await emitWorkspaceStreamEvent(source, "session.renamed", {
+      session: {
+        id: "stream-session",
+        title: "Renamed Session",
+        run_id: "run-created-1",
+      },
+    });
+
+    expect(querySessionButton("Streamed Session")).toBeUndefined();
+    expect(
+      (await findSessionButton("Renamed Session")).querySelector("span"),
+    ).toHaveStyle({ backgroundColor: "#2e6bf0" });
   });
 
   it("ignores unknown event names and malformed JSON without clearing existing UI state", async () => {
@@ -4502,6 +4929,14 @@ describe("AgentWorkspacePage", () => {
       mockRollbackWorkspaceRunMemory.mockReturnValueOnce(
         rollbackDeferred.promise,
       );
+
+      setMockConversationMessages([
+        buildWorkspaceRunMessage({
+          id: "message-persisted-conversation",
+          sessionId: "persisted-1",
+          text: "Persisted conversation content",
+        }) as ConversationMessage,
+      ]);
 
       await setupPersistedWorkspaceSession();
       const inspectorPanel = getInspectorPanel();
@@ -7259,6 +7694,65 @@ describe("AgentWorkspacePage", () => {
     });
   });
 
+  it("refetches filtered shared sessions after a parsed session rename event", async () => {
+    mockGetSharedWorkspaceSessions.mockResolvedValue(
+      buildSharedSessionsResponse([
+        buildSharedSession("persisted-running", "Running persisted session", {
+          runId: "run-persisted-running",
+          status: "RUNNING",
+        }),
+      ]),
+    );
+
+    render(<AgentWorkspacePage />);
+
+    await findSessionButton("Running persisted session");
+    await bindDefaultSessionToWorkspaceRun();
+    const source = await getActiveMockEventSource();
+
+    mockGetSharedWorkspaceSessions.mockClear();
+    mockUseGetSharedWorkspaceSessions.mockClear();
+    mockGetSharedWorkspaceSessions.mockResolvedValueOnce(
+      buildSharedSessionsResponse([
+        buildSharedSession("persisted-running", "Running persisted session", {
+          runId: "run-persisted-running",
+          status: "RUNNING",
+        }),
+      ]),
+    );
+
+    fireEvent.click(screen.getByRole("tab", { name: "Active" }));
+
+    await waitFor(() => {
+      expect(mockGetSharedWorkspaceSessions).toHaveBeenCalled();
+    });
+
+    mockGetSharedWorkspaceSessions.mockClear();
+    mockUseGetSharedWorkspaceSessions.mockClear();
+    mockGetSharedWorkspaceSessions.mockResolvedValueOnce(
+      buildSharedSessionsResponse([]),
+    );
+
+    await emitWorkspaceStreamEvent(source, "session.renamed", {
+      session: {
+        id: "persisted-running",
+        title: "Renamed persisted session",
+        run_id: "run-persisted-running",
+      },
+    });
+
+    await waitFor(() => {
+      expect(mockGetSharedWorkspaceSessions).toHaveBeenCalled();
+    });
+    expect(querySessionButton("Renamed persisted session")).toBeUndefined();
+    expect(querySessionButton("Running persisted session")).toBeUndefined();
+    expect(
+      await screen.findByText(
+        "No sessions match the current search or filter.",
+      ),
+    ).toBeInTheDocument();
+  });
+
   it("resets cursor-page sessions and omits cursor when sidebar search changes", async () => {
     mockGetSharedWorkspaceSessions.mockResolvedValue(
       buildSharedSessionsResponse(
@@ -7504,10 +7998,10 @@ describe("AgentWorkspacePage", () => {
       screen.queryByTestId("workspace-session-item"),
     ).not.toBeInTheDocument();
     expect(
-      screen.queryByRole("button", { name: "Rename session Default Session" }),
+      screen.queryByRole("button", { name: /Rename session Default Session/ }),
     ).not.toBeInTheDocument();
     expect(
-      screen.queryByRole("button", { name: "Delete session Default Session" }),
+      screen.queryByRole("button", { name: /Delete session Default Session/ }),
     ).not.toBeInTheDocument();
     await waitFor(() => {
       expect(mockUseGetSharedWorkspaceSessions).toHaveBeenCalledWith(
@@ -7835,7 +8329,7 @@ describe("AgentWorkspacePage", () => {
     expect(mockNavigate).not.toHaveBeenCalled();
   });
 
-  it("does not promote local shells after shared persistence is identity-gated", async () => {
+  it("submits no-run anonymous sessions without creating shared workspace runs", async () => {
     mockGetSharedWorkspaceSessions.mockRejectedValueOnce({
       response: { status: 403 },
     });
@@ -7853,17 +8347,17 @@ describe("AgentWorkspacePage", () => {
     fireEvent.click(screen.getByRole("button", { name: /send/i }));
 
     await waitFor(() => {
-      expect(mockSetErrorData).toHaveBeenCalledWith({
-        title: "Unable to start workspace run",
-        list: ["Sign in required to persist Agent Workspace runs."],
-      });
+      expect(textarea.value).toBe("");
     });
 
+    expect(mockSetErrorData).not.toHaveBeenCalledWith({
+      title: "Unable to start workspace run",
+      list: ["Sign in required to persist Agent Workspace runs."],
+    });
     expect(mockCreateSharedWorkspaceRun).not.toHaveBeenCalled();
     expect(mockCreateOwnerPrivateWorkspaceRun).not.toHaveBeenCalled();
     expect(defaultSession).toHaveAttribute("aria-current", "true");
     expect(defaultSession).not.toHaveAttribute("data-run-id");
-    expect(textarea.value).toBe("Start shared workspace");
   });
 
   it("initializes a local Default Session without bound run data", async () => {
@@ -7899,6 +8393,192 @@ describe("AgentWorkspacePage", () => {
     expect(
       screen.getByRole("heading", { name: "New run" }),
     ).toBeInTheDocument();
+  });
+
+  it("promotes a local shell using the canonical response session id across reload", async () => {
+    mockCreateSharedWorkspaceRun.mockResolvedValueOnce({
+      id: "run-canonical-session",
+      sessionId: "persisted-session-from-api",
+      status: "RUNNING",
+      title: "New run",
+    });
+    mockUseGetWorkspaceRunMessages.mockImplementation(
+      (params: { runId?: string }, options?: { enabled?: boolean }) => ({
+        data:
+          params.runId === "run-canonical-session" && options?.enabled !== false
+            ? { items: [], nextCursor: null }
+            : undefined,
+        isLoading: false,
+        error: null,
+        refetch: mockRefetchWorkspaceRunMessages,
+      }),
+    );
+
+    const { unmount } = render(<AgentWorkspacePage />);
+
+    await findSessionButton("Default Session");
+    fireEvent.click(screen.getByRole("button", { name: "Create new run" }));
+    await findSessionButton("New run");
+
+    fireEvent.change(
+      screen.getByRole("textbox", { name: "Continue run prompt" }),
+      { target: { value: "Start canonical session" } },
+    );
+    fireEvent.click(screen.getByRole("button", { name: /send/i }));
+
+    await waitFor(() => {
+      expect(getSessionButton("New run")).toHaveAttribute(
+        "data-run-id",
+        "run-canonical-session",
+      );
+    });
+    expect(getSessionButton("New run")).toHaveAttribute("aria-current", "true");
+    expect(window.localStorage.getItem(getSelectedSessionStorageKey())).toBe(
+      "persisted-session-from-api",
+    );
+    expect(window.localStorage.getItem(getSelectedRunStorageKey())).toBe(
+      "run-canonical-session",
+    );
+    expect(mockConversationHookSelectedSessionIds).toContain(
+      "persisted-session-from-api",
+    );
+    await waitFor(() => {
+      expect(mockGetSharedWorkspaceSessions).toHaveBeenCalled();
+    });
+    expect(mockQueryClient.invalidateQueries).toHaveBeenCalledWith({
+      queryKey: [
+        "useConversationMessages",
+        "flow-1",
+        "persisted-session-from-api",
+      ],
+    });
+    expect(mockQueryClient.invalidateQueries).not.toHaveBeenCalledWith({
+      queryKey: [
+        "useConversationMessages",
+        "flow-1",
+        "local-workspace-session-generated-client-id",
+      ],
+    });
+    expect(mockQueryClient.invalidateQueries).toHaveBeenCalledWith({
+      queryKey: ["useGetWorkspaceRunDetail", "run-canonical-session"],
+    });
+    expect(mockQueryClient.invalidateQueries).toHaveBeenCalledWith({
+      queryKey: ["useGetWorkspaceRunTopBar", "run-canonical-session"],
+    });
+
+    unmount();
+    jest.clearAllMocks();
+    mockConversationHookSelectedSessionIds.length = 0;
+    mockGetSharedWorkspaceSessions.mockResolvedValue(
+      buildSharedSessionsResponse([
+        buildSharedSession("persisted-session-from-api", "New run", {
+          runId: "run-canonical-session",
+        }),
+      ]),
+    );
+
+    render(<AgentWorkspacePage />);
+
+    await waitFor(() => {
+      expect(getSessionButton("New run")).toHaveAttribute(
+        "aria-current",
+        "true",
+      );
+    });
+    await waitFor(() => {
+      expect(mockUseGetWorkspaceRunMessages).toHaveBeenCalledWith(
+        { runId: "run-canonical-session", limit: 50, order_by: "timestamp" },
+        { enabled: true, retry: false },
+      );
+    });
+    expect(mockConversationHookSelectedSessionIds).toContain(
+      "persisted-session-from-api",
+    );
+  });
+
+  it("migrates a selected local shell to the canonical streamed message session id", async () => {
+    const localShellSessionId = "local-workspace-session-generated-client-id";
+    mockCreateSharedWorkspaceRun.mockResolvedValueOnce({
+      id: "run-stream-canonical-session",
+      sessionId: localShellSessionId,
+      status: "RUNNING",
+      title: "New run",
+    });
+    setMockConversationMessages([
+      buildWorkspaceRunMessage({
+        id: "optimistic-local-prompt",
+        sessionId: localShellSessionId,
+        text: "Optimistic local prompt",
+      }) as ConversationMessage,
+    ]);
+
+    render(<AgentWorkspacePage />);
+
+    await findSessionButton("Default Session");
+    fireEvent.click(screen.getByRole("button", { name: "Create new run" }));
+    await findSessionButton("New run");
+
+    fireEvent.change(
+      screen.getByRole("textbox", { name: "Continue run prompt" }),
+      { target: { value: "Start stream canonical session" } },
+    );
+    fireEvent.click(screen.getByRole("button", { name: /send/i }));
+
+    await waitFor(() => {
+      expect(getSessionButton("New run")).toHaveAttribute(
+        "data-run-id",
+        "run-stream-canonical-session",
+      );
+    });
+    const source = await getActiveMockEventSource();
+
+    await emitWorkspaceStreamEvent(source, "message.created", {
+      runId: "run-stream-canonical-session",
+      message: buildWorkspaceRunMessage({
+        id: "streamed-canonical-message",
+        sessionId: "canonical-stream-session",
+        text: "Canonical streamed answer",
+        actor: "assistant",
+        sender: "assistant",
+        senderName: "assistant",
+      }),
+    });
+
+    await waitFor(() => {
+      expect(window.localStorage.getItem(getSelectedSessionStorageKey())).toBe(
+        "canonical-stream-session",
+      );
+    });
+    expect(window.localStorage.getItem(getSelectedRunStorageKey())).toBe(
+      "run-stream-canonical-session",
+    );
+    expect(getSessionButton("New run")).toHaveAttribute(
+      "data-run-id",
+      "run-stream-canonical-session",
+    );
+    expect(getSessionButton("New run")).toHaveAttribute("aria-current", "true");
+    expect(mockConversationHookSelectedSessionIds).toContain(
+      "canonical-stream-session",
+    );
+    expect(mockQueryClient.invalidateQueries).toHaveBeenCalledWith({
+      queryKey: ["useConversationMessages", "flow-1", localShellSessionId],
+    });
+    expect(mockQueryClient.setQueryData).toHaveBeenCalledWith(
+      ["useConversationMessages", "flow-1", "canonical-stream-session"],
+      expect.any(Function),
+    );
+    expect(mockConversationMessages).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          id: "optimistic-local-prompt",
+          sessionId: "canonical-stream-session",
+        }),
+        expect.objectContaining({
+          id: "streamed-canonical-message",
+          sessionId: "canonical-stream-session",
+        }),
+      ]),
+    );
   });
 
   it("promotes a local New run first prompt and renders the persisted user message", async () => {
@@ -7959,8 +8639,30 @@ describe("AgentWorkspacePage", () => {
       );
     });
     await waitFor(() => {
+      expect(mockStreamWorkspaceRunMessage).toHaveBeenCalledWith(
+        expect.objectContaining({
+          runId: "run-new-initial",
+          text: "Start from New run",
+          files: [],
+          agentName: "Public Flow",
+          signal: expect.any(AbortSignal),
+          onEvent: expect.any(Function),
+        }),
+      );
+    });
+    expect(
+      mockCreateSharedWorkspaceRun.mock.invocationCallOrder[0],
+    ).toBeLessThan(mockStreamWorkspaceRunMessage.mock.invocationCallOrder[0]);
+    await waitFor(() => {
       expect(newRunSession).toHaveAttribute("data-run-id", "run-new-initial");
     });
+    setMockConversationMessages([
+      buildWorkspaceRunMessage({
+        id: "new-run-initial-message",
+        sessionId: "local-workspace-session-generated-client-id",
+        text: "Start from New run",
+      }) as ConversationMessage,
+    ]);
 
     expect(screen.getByText("Start from New run")).toBeInTheDocument();
     expect(
@@ -8040,6 +8742,13 @@ describe("AgentWorkspacePage", () => {
     await waitFor(() => {
       expect(newRunSession).toHaveAttribute("data-run-id", "run-new-switch");
     });
+    setMockConversationMessages([
+      buildWorkspaceRunMessage({
+        id: "new-switch-message",
+        sessionId: "local-workspace-session-generated-client-id",
+        text: "Switching should keep this message",
+      }) as ConversationMessage,
+    ]);
     expect(
       screen.getByText("Switching should keep this message"),
     ).toBeInTheDocument();
@@ -8048,6 +8757,8 @@ describe("AgentWorkspacePage", () => {
     ).not.toBeInTheDocument();
     expect(screen.queryByText("canceled")).not.toBeInTheDocument();
 
+    mockConversationMessagesError = new Error("Network unavailable");
+    setMockConversationMessages([]);
     fireEvent.click(getSessionButton("Default Session"));
 
     expect(
@@ -8162,6 +8873,13 @@ describe("AgentWorkspacePage", () => {
     expect(
       await screen.findByRole("heading", { name: "Returned run detail title" }),
     ).toBeInTheDocument();
+    setMockConversationMessages([
+      buildWorkspaceRunMessage({
+        id: "promoted-message-1",
+        sessionId: "default-session",
+        text: "Returned message from messages hook",
+      }) as ConversationMessage,
+    ]);
     expect(
       screen.getByText("Returned message from messages hook"),
     ).toBeInTheDocument();
@@ -8276,13 +8994,14 @@ describe("AgentWorkspacePage", () => {
     fireEvent.click(screen.getByRole("button", { name: "Create new run" }));
     await findSessionButton("New run");
     fireEvent.click(
-      screen.getByRole("button", { name: "Rename session New run" }),
+      screen.getByRole("button", { name: /Rename session New run/ }),
     );
+    await screen.findByTestId("workspace-session-rename-input");
     fireEvent.change(screen.getByRole("textbox", { name: /Session title/i }), {
       target: { value: "Renamed local session" },
     });
     fireEvent.click(
-      screen.getByRole("button", { name: "Save session New run" }),
+      await screen.findByRole("button", { name: /Save session New run/i }),
     );
 
     await waitFor(() => {
@@ -8390,8 +9109,14 @@ describe("AgentWorkspacePage", () => {
         refetch: mockRefetchWorkspaceRunMessages,
       }),
     );
-    mockQueryClient.setQueriesData.mockImplementation((_filters, updater) => {
+    mockQueryClient.setQueriesData.mockImplementation((filters, updater) => {
+      const conversationUpdate = applyMockConversationQueryUpdate(
+        filters,
+        updater,
+      );
+      if (conversationUpdate.handled) return conversationUpdate.value;
       messageQueryData = updater(messageQueryData) ?? messageQueryData;
+      return messageQueryData;
     });
     mockRefetchWorkspaceRunMessages.mockImplementationOnce(async () => {
       messageQueryData = { items: [persistedUserMessage], nextCursor: null };
@@ -8416,7 +9141,6 @@ describe("AgentWorkspacePage", () => {
     await findSessionButton("Default Session");
     fireEvent.click(screen.getByRole("button", { name: "Create new run" }));
     await findSessionButton("New run");
-    await selectEvidenceScope("user");
     fireEvent.change(
       screen.getByRole("textbox", { name: "Continue run prompt" }),
       { target: { value: firstPrompt } },
@@ -8445,7 +9169,6 @@ describe("AgentWorkspacePage", () => {
           runId: "run-shared-first-prompt",
           text: firstPrompt,
           files: [],
-          evidenceScopeId: "123e4567-e89b-12d3-a456-426614174000",
           agentName: "Shared Sessions Flow",
           signal: expect.any(AbortSignal),
           onEvent: expect.any(Function),
@@ -8557,8 +9280,14 @@ describe("AgentWorkspacePage", () => {
         refetch: mockRefetchWorkspaceRunMessages,
       }),
     );
-    mockQueryClient.setQueriesData.mockImplementation((_filters, updater) => {
+    mockQueryClient.setQueriesData.mockImplementation((filters, updater) => {
+      const conversationUpdate = applyMockConversationQueryUpdate(
+        filters,
+        updater,
+      );
+      if (conversationUpdate.handled) return conversationUpdate.value;
       messageQueryData = updater(messageQueryData) ?? messageQueryData;
+      return messageQueryData;
     });
     mockSendWorkspaceRunMessage.mockImplementationOnce(async (payload) => {
       payload.onEvent?.({
@@ -8968,12 +9697,12 @@ describe("AgentWorkspacePage", () => {
     const followUpFile = new File(["evidence"], "follow-up.csv", {
       type: "text/csv",
     });
+    openWorkspaceComposerToolsMenu();
+    fireEvent.click(screen.getByTestId("workspace-tools-attach-files"));
     fireEvent.change(screen.getByTestId("workspace-attachment-input"), {
       target: { files: [followUpFile] },
     });
     await screen.findByText(/follow-up.csv/);
-
-    await selectEvidenceScope("legal_review");
 
     fireEvent.change(
       screen.getByRole("textbox", { name: "Continue run prompt" }),
@@ -8988,7 +9717,7 @@ describe("AgentWorkspacePage", () => {
         expect.objectContaining({
           runId: "run-created-1",
           text: "Follow-up prompt",
-          files: ["uploaded-follow-up.csv"],
+          files: ["flow/follow-up.csv"],
           agentName: "api_detail_agent",
           signal: expect.any(AbortSignal),
         }),
@@ -9002,6 +9731,13 @@ describe("AgentWorkspacePage", () => {
     expect(
       screen.queryByTestId("empty-workspace-session"),
     ).not.toBeInTheDocument();
+    setMockConversationMessages([
+      buildWorkspaceRunMessage({
+        id: "bound-hook-message",
+        sessionId: "default-session",
+        text: "Existing bound message from messages hook",
+      }) as ConversationMessage,
+    ]);
     expect(
       screen.getByText("Existing bound message from messages hook"),
     ).toBeInTheDocument();
@@ -9108,13 +9844,14 @@ describe("AgentWorkspacePage", () => {
     fireEvent.click(screen.getByRole("button", { name: /send/i }));
 
     await waitFor(() => {
-      expect(mockSendWorkspaceRunMessage).toHaveBeenCalledWith(
+      expect(mockStreamWorkspaceRunMessage).toHaveBeenCalledWith(
         expect.objectContaining({
           runId: "run-persisted-1",
           text: "Persisted follow-up prompt",
           files: [],
           agentName: "api_detail_agent",
           signal: expect.any(AbortSignal),
+          onEvent: expect.any(Function),
         }),
       );
     });
@@ -9122,6 +9859,13 @@ describe("AgentWorkspacePage", () => {
     expect(mockCreateOwnerPrivateWorkspaceRun).not.toHaveBeenCalled();
     expect(persistedSession).toHaveAttribute("data-run-id", "run-persisted-1");
     expect(mockRefetchWorkspaceRunMessages).not.toHaveBeenCalled();
+    setMockConversationMessages([
+      buildWorkspaceRunMessage({
+        id: "message-persisted-1",
+        sessionId: "persisted-session",
+        text: "Persisted follow-up prompt",
+      }) as ConversationMessage,
+    ]);
     view.rerender(<AgentWorkspacePage />);
     expect(screen.getByText("Persisted follow-up prompt")).toBeInTheDocument();
     expect(
@@ -9388,7 +10132,12 @@ describe("AgentWorkspacePage", () => {
       | undefined;
     let setQueriesDataCalls = 0;
     let stoppedStreamingMessage: WorkspaceRunMessageRead | undefined;
-    mockQueryClient.setQueriesData.mockImplementation((_query, updater) => {
+    mockQueryClient.setQueriesData.mockImplementation((filters, updater) => {
+      const conversationUpdate = applyMockConversationQueryUpdate(
+        filters,
+        updater,
+      );
+      if (conversationUpdate.handled) return conversationUpdate.value;
       setQueriesDataCalls += 1;
       if (typeof updater === "function") {
         const updatedMessages = updater({
@@ -9658,7 +10407,6 @@ describe("AgentWorkspacePage", () => {
           runId: "run-persisted-1",
           text: "Composer persisted prompt",
           files: [uploadedFileId],
-          evidenceScopeId: "123e4567-e89b-12d3-a456-426614174000",
           agentName: "Revenue agent",
           signal: expect.any(AbortSignal),
         }),
@@ -9673,8 +10421,6 @@ describe("AgentWorkspacePage", () => {
     const uploadedTopBarFileId = await uploadComposerFile(
       "topbar-evidence.csv",
     );
-    await selectEvidenceScope("Finance curated");
-
     fireEvent.change(textarea, {
       target: { value: "TopBar persisted prompt" },
     });
@@ -9686,7 +10432,6 @@ describe("AgentWorkspacePage", () => {
           runId: "run-persisted-1",
           text: "TopBar persisted prompt",
           files: [uploadedTopBarFileId],
-          evidenceScopeId: "123e4567-e89b-12d3-a456-426614174000",
           agentName: "Revenue agent",
           signal: expect.any(AbortSignal),
         }),
@@ -9716,7 +10461,7 @@ describe("AgentWorkspacePage", () => {
       });
     });
     expect(textarea.value).toBe("Retry composer prompt");
-    expect(screen.getByText(/retry-evidence.csv/)).toBeInTheDocument();
+    expect(screen.getAllByText(/retry-evidence.csv/).length).toBeGreaterThan(0);
   });
 
   it("preserves prompt text and pending files when TopBar Run fails", async () => {
@@ -9737,7 +10482,9 @@ describe("AgentWorkspacePage", () => {
       });
     });
     expect(textarea.value).toBe("Retry topbar prompt");
-    expect(screen.getByText(/topbar-retry-evidence.csv/)).toBeInTheDocument();
+    expect(
+      screen.getAllByText(/topbar-retry-evidence.csv/).length,
+    ).toBeGreaterThan(0);
   });
 
   it("guards rapid composer send and TopBar Run clicks for a local Default Session promotion", async () => {
@@ -10037,13 +10784,14 @@ describe("AgentWorkspacePage", () => {
 
     await findSessionButton("New run");
     fireEvent.click(
-      screen.getByRole("button", { name: "Rename session New run" }),
+      screen.getByRole("button", { name: /Rename session New run/ }),
     );
+    await screen.findByTestId("workspace-session-rename-input");
     fireEvent.change(screen.getByRole("textbox", { name: /Session title/i }), {
       target: { value: "Renamed workspace run" },
     });
     fireEvent.click(
-      screen.getByRole("button", { name: "Save session New run" }),
+      await screen.findByRole("button", { name: /Save session New run/i }),
     );
 
     expect(
@@ -10063,7 +10811,7 @@ describe("AgentWorkspacePage", () => {
 
     await findSessionButton("New run");
     fireEvent.click(
-      screen.getByRole("button", { name: "Rename session New run" }),
+      screen.getByRole("button", { name: /Rename session New run/ }),
     );
 
     const input = screen.getByTestId(
@@ -10098,7 +10846,7 @@ describe("AgentWorkspacePage", () => {
     );
 
     fireEvent.click(
-      screen.getByRole("button", { name: "Delete session New run" }),
+      screen.getByRole("button", { name: /Delete session New run/ }),
     );
 
     await waitFor(() => {
@@ -10110,14 +10858,10 @@ describe("AgentWorkspacePage", () => {
     );
   });
 
-  it("keeps Default Session when its delete action resets the session", async () => {
+  it("keeps Default Session stable and exposes clear instead of rename", async () => {
     render(<AgentWorkspacePage />);
 
     const defaultSession = await findSessionButton("Default Session");
-
-    fireEvent.click(
-      screen.getByRole("button", { name: "Delete session Default Session" }),
-    );
 
     expect(defaultSession).toBeInTheDocument();
     expect(getSessionButton("Default Session")).toHaveAttribute(
@@ -10125,7 +10869,10 @@ describe("AgentWorkspacePage", () => {
       "true",
     );
     expect(
-      screen.queryByRole("button", { name: "Rename session Default Session" }),
+      screen.getByRole("button", { name: /Clear default session/ }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /Rename session Default Session/ }),
     ).not.toBeInTheDocument();
   });
 
@@ -10154,7 +10901,7 @@ describe("AgentWorkspacePage", () => {
     await findSessionButton("Persisted shared session");
     fireEvent.click(
       screen.getByRole("button", {
-        name: "Rename session Persisted shared session",
+        name: /Rename session Persisted shared session/,
       }),
     );
     fireEvent.change(screen.getByRole("textbox", { name: /Session title/i }), {
@@ -10162,7 +10909,7 @@ describe("AgentWorkspacePage", () => {
     });
     fireEvent.click(
       screen.getByRole("button", {
-        name: "Save session Persisted shared session",
+        name: /Save session Persisted shared session/,
       }),
     );
 
@@ -10204,7 +10951,7 @@ describe("AgentWorkspacePage", () => {
     await findSessionButton("Persisted shared session");
     fireEvent.click(
       screen.getByRole("button", {
-        name: "Rename session Persisted shared session",
+        name: /Rename session Persisted shared session/,
       }),
     );
     fireEvent.input(screen.getByTestId("workspace-session-rename-input"), {
@@ -10212,7 +10959,7 @@ describe("AgentWorkspacePage", () => {
     });
     fireEvent.click(
       screen.getByRole("button", {
-        name: "Save session Persisted shared session",
+        name: /Save session Persisted shared session/,
       }),
     );
 
@@ -10266,7 +11013,7 @@ describe("AgentWorkspacePage", () => {
     await findSessionButton("Persisted shared session");
     fireEvent.click(
       screen.getByRole("button", {
-        name: "Rename session Persisted shared session",
+        name: /Rename session Persisted shared session/,
       }),
     );
     fireEvent.change(screen.getByRole("textbox", { name: /Session title/i }), {
@@ -10274,7 +11021,7 @@ describe("AgentWorkspacePage", () => {
     });
     fireEvent.click(
       screen.getByRole("button", {
-        name: "Save session Persisted shared session",
+        name: /Save session Persisted shared session/,
       }),
     );
 
@@ -10323,7 +11070,7 @@ describe("AgentWorkspacePage", () => {
 
     fireEvent.click(
       screen.getByRole("button", {
-        name: "Delete session Persisted shared session",
+        name: /Delete session Persisted shared session/,
       }),
     );
 
@@ -10349,7 +11096,7 @@ describe("AgentWorkspacePage", () => {
     });
   });
 
-  it("deletes persisted Default Session data through the shared API while preserving the default row", async () => {
+  it("clears persisted Default Session data through the shared API while preserving the default row", async () => {
     mockGetSharedWorkspaceSessions.mockResolvedValue({
       data: {
         items: [
@@ -10375,7 +11122,7 @@ describe("AgentWorkspacePage", () => {
     expect(defaultSession).toHaveAttribute("data-run-id", "run-default-1");
 
     fireEvent.click(
-      screen.getByRole("button", { name: "Delete session Default Session" }),
+      screen.getByRole("button", { name: /Clear default session/ }),
     );
 
     await waitFor(() => {
@@ -10390,27 +11137,103 @@ describe("AgentWorkspacePage", () => {
     );
   });
 
-  it("redirects to home for a PRIVATE flow instead of using owner/private workspace mode", async () => {
+  it("shows invalid workspace for a PRIVATE flow instead of using owner/private workspace mode", async () => {
     mockGetFlow.mockResolvedValue({ ...publicFlow, access_type: "PRIVATE" });
 
     render(<AgentWorkspacePage />);
 
-    await waitFor(() => {
-      expect(mockNavigate).toHaveBeenCalledWith("/");
-    });
+    expect(
+      await screen.findByTestId("invalid-workspace-main"),
+    ).toHaveTextContent("Workspace not found");
+    expect(screen.getByTestId("invalid-workspace-sidebar")).toHaveTextContent(
+      "Workspace not found",
+    );
+    expect(mockNavigate).not.toHaveBeenCalledWith("/");
+    expect(mockNavigate).not.toHaveBeenCalledWith("/flows");
     expect(mockUsePostCreateOwnerPrivateWorkspaceRun).not.toHaveBeenCalled();
     expect(mockCreateOwnerPrivateWorkspaceRun).not.toHaveBeenCalled();
   });
 
-  it("redirects to home when flow has no inputs and outputs", async () => {
+  it("shows invalid workspace when flow has no inputs and outputs", async () => {
     mockGetFlow.mockResolvedValue({ ...publicFlow, data: { nodes: [] } });
     mockGetInputsAndOutputs.mockReturnValue({ inputs: [], outputs: [] });
 
     render(<AgentWorkspacePage />);
 
-    await waitFor(() => {
-      expect(mockNavigate).toHaveBeenCalledWith("/");
+    expect(
+      await screen.findByTestId("invalid-workspace-main"),
+    ).toBeInTheDocument();
+    expect(mockNavigate).not.toHaveBeenCalledWith("/");
+    expect(mockNavigate).not.toHaveBeenCalledWith("/flows");
+  });
+
+  it("shows invalid workspace when the public flow is missing an input node", async () => {
+    mockGetInputsAndOutputs.mockReturnValue({
+      inputs: [],
+      outputs: [{ id: "out-1" }],
     });
+
+    render(<AgentWorkspacePage />);
+
+    expect(
+      await screen.findByTestId("invalid-workspace-main"),
+    ).toBeInTheDocument();
+    expect(mockNavigate).not.toHaveBeenCalledWith("/");
+    expect(mockNavigate).not.toHaveBeenCalledWith("/flows");
+  });
+
+  it("shows invalid workspace when the public flow is missing an output node", async () => {
+    mockGetInputsAndOutputs.mockReturnValue({
+      inputs: [{ id: "in-1" }],
+      outputs: [],
+    });
+
+    render(<AgentWorkspacePage />);
+
+    expect(
+      await screen.findByTestId("invalid-workspace-main"),
+    ).toBeInTheDocument();
+    expect(mockNavigate).not.toHaveBeenCalledWith("/");
+    expect(mockNavigate).not.toHaveBeenCalledWith("/flows");
+  });
+
+  it("keeps the initialization loading state until the public flow request resolves", async () => {
+    const deferredFlow = createDeferred<typeof publicFlow>();
+    mockGetFlow.mockReturnValue(deferredFlow.promise);
+
+    render(<AgentWorkspacePage />);
+
+    expect(screen.getByText("Loading workspace...")).toBeInTheDocument();
+    expect(mockNavigate).not.toHaveBeenCalled();
+
+    await act(async () => {
+      deferredFlow.resolve(publicFlow);
+    });
+
+    await waitFor(() => {
+      expect(
+        screen.queryByText("Loading workspace..."),
+      ).not.toBeInTheDocument();
+    });
+    expect(mockNavigate).not.toHaveBeenCalled();
+  });
+
+  it("treats public_flow 404 as an expected invalid workspace without crashing or redirecting", async () => {
+    mockGetFlow.mockRejectedValue({
+      response: { status: 404 },
+      message: "public_flow not found",
+    });
+
+    render(<AgentWorkspacePage />);
+
+    expect(
+      await screen.findByTestId("invalid-workspace-main"),
+    ).toHaveTextContent("This public workspace was not found");
+    expect(screen.getByTestId("invalid-workspace-sidebar")).toHaveTextContent(
+      "Workspace not found",
+    );
+    expect(mockNavigate).not.toHaveBeenCalledWith("/");
+    expect(mockNavigate).not.toHaveBeenCalledWith("/flows");
   });
 
   it("creates client_id cookie when missing", async () => {

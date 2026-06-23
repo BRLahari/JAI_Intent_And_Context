@@ -9,14 +9,15 @@ import {
 } from "@/controllers/API/queries/microsoft";
 import {
   buildMicrosoftReturnPath,
-  type MicrosoftAuthorizationWindow,
-  navigateMicrosoftAuthorizationWindow,
-  openMicrosoftAuthorizationPlaceholder,
+  getDisplayableMicrosoftIdentity,
   getMicrosoftAuthorizationUrl,
   getMicrosoftAuthorizedApplications,
   getMicrosoftConnectionEmail,
   getMicrosoftFlowIdFromLocation,
   isMicrosoftConnectionConnected,
+  type MicrosoftAuthorizationWindow,
+  navigateMicrosoftAuthorizationWindow,
+  openMicrosoftAuthorizationPlaceholder,
   sanitizeMicrosoftConnectionObject,
 } from "@/utils/microsoft/connection";
 import type { InputProps } from "../../types";
@@ -115,17 +116,6 @@ const buildSafeMicrosoftConnection = (
   return connection;
 };
 
-const DEFAULT_APPLICATIONS = [
-  "Outlook",
-  "Calendar",
-  "OneDrive",
-  "PowerPoint",
-  "Power BI",
-  "Fabric",
-  "Dataverse",
-  "Dynamics",
-];
-
 const getNonEmptyString = (value: unknown): string | undefined =>
   typeof value === "string" && value ? value : undefined;
 
@@ -171,11 +161,23 @@ export const MicrosoftGraphConnectionComponent = ({
     [status],
   );
   const connected = isMicrosoftConnectionConnected(status);
+  const statusValue = String(
+    status?.status ?? status?.data?.status ?? "",
+  ).toLowerCase();
+  const pending = statusValue === "pending" && !connected;
   const email = getMicrosoftConnectionEmail(status);
+  const displayableEmail = getDisplayableMicrosoftIdentity(email) ?? "";
+  const connectionStatusLabel = connected
+    ? "Connected"
+    : pending
+      ? "Connecting Microsoft..."
+      : "Not connected";
   const applications = getMicrosoftAuthorizedApplications(status);
-  const displayApplications = applications.length
-    ? applications
-    : DEFAULT_APPLICATIONS;
+  const authorizedApplicationsLabel = applications.length
+    ? `Authorized: ${applications.join(", ")}`
+    : connected
+      ? "Connected. No application-specific permissions reported yet."
+      : "No Microsoft applications authorized yet.";
   const [authorizeMessage, setAuthorizeMessage] = useState("");
   const [authorizationInProgress, setAuthorizationInProgress] = useState(false);
   const authorizationStartedAtRef = useRef<number | null>(null);
@@ -378,13 +380,33 @@ export const MicrosoftGraphConnectionComponent = ({
       className="flex w-full flex-col gap-2 rounded-md border border-border p-3"
       data-testid="microsoft-graph-connection"
     >
-      <div className="text-sm font-medium">
-        {connected && email ? `${email} connected` : "Not connected"}
+      <div className="min-w-0">
+        <div
+          className="text-sm font-medium"
+          data-testid="microsoft-graph-connection-status"
+        >
+          {connectionStatusLabel}
+        </div>
+        {connected && displayableEmail && (
+          <div
+            className="mt-1 min-w-0 max-w-full text-xs text-muted-foreground [overflow-wrap:anywhere]"
+            data-testid="microsoft-graph-connection-identity"
+            title={displayableEmail}
+          >
+            {displayableEmail}
+          </div>
+        )}
       </div>
-      <div className="text-xs text-muted-foreground">
-        Authorized: {displayApplications.join(", ")}
+      <div
+        className="min-w-0 break-words text-xs text-muted-foreground"
+        data-testid="microsoft-graph-connection-authorized-apps"
+      >
+        {authorizedApplicationsLabel}
       </div>
-      <div className="flex gap-2">
+      <div
+        className="flex w-full flex-wrap gap-2"
+        data-testid="microsoft-graph-connection-actions"
+      >
         <Button
           size="xs"
           variant="primary"
@@ -398,26 +420,17 @@ export const MicrosoftGraphConnectionComponent = ({
           {buttonLabel}
         </Button>
         {connected && (
-          <>
-            <Button
-              size="xs"
-              variant="outline"
-              onClick={() => beginAuthorization(reconsent)}
-            >
-              Reconnect Microsoft
-            </Button>
-            <Button
-              size="xs"
-              variant="outline"
-              onClick={() => {
-                closeAuthorizationWindow();
-                stopSlotRefresh();
-                disconnect.mutate(undefined);
-              }}
-            >
-              Disconnect
-            </Button>
-          </>
+          <Button
+            size="xs"
+            variant="outline"
+            onClick={() => {
+              closeAuthorizationWindow();
+              stopSlotRefresh();
+              disconnect.mutate(undefined);
+            }}
+          >
+            Disconnect
+          </Button>
         )}
       </div>
       {authorizeMessage && (

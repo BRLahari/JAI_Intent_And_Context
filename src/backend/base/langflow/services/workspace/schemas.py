@@ -53,6 +53,20 @@ def _default_run_header_chip_values() -> dict[str, str]:
     return {"runId": "—", "path": "—"}
 
 
+class WorkspaceUserUsageWindowResponse(WorkspaceReadSchema):
+    window_start: datetime.datetime
+    window_end: datetime.datetime
+    window_hours: int = 24
+    total_tokens: int = 0
+    agent_working_time_ms: int = 0
+    run_count: int = 0
+    active_run_count: int = 0
+    scope: Literal["global", "flow", "shared_flow"] = "shared_flow"
+    source_flow_id: uuid.UUID | None = None
+    flow_id: uuid.UUID | None = None
+    computed_at: datetime.datetime
+
+
 class WorkspaceRunTopBarMetricsText(WorkspaceReadSchema):
     step: str = "—"
     elapsed: str = "—"
@@ -158,6 +172,7 @@ class WorkspaceGuardrailCheckRead(WorkspaceReadSchema):
     name: str
     status: str
     detail: str | None = None
+    metadata_: dict[str, Any] = Field(default_factory=dict, alias="metadata")
     created_at: datetime.datetime
 
 
@@ -167,6 +182,7 @@ class WorkspaceGuardrailEventRead(WorkspaceReadSchema):
     check_id: uuid.UUID | None = None
     status: str
     message: str
+    metadata_: dict[str, Any] = Field(default_factory=dict, alias="metadata")
     created_at: datetime.datetime
 
 
@@ -499,6 +515,7 @@ class WorkspaceRunMessageRead(WorkspaceReadSchema):
     edit: bool = False
     category: str = "message"
     content_blocks: list[dict[str, Any]] = Field(default_factory=list)
+    properties: dict[str, Any] = Field(default_factory=dict)
     session_metadata: dict[str, Any] | None = None
 
     @model_validator(mode="after")
@@ -535,6 +552,8 @@ class WorkspaceRunAttachmentRead(WorkspaceReadSchema):
     mime_type: str | None = None
     size_bytes: int
     created_at: datetime.datetime
+    uri: str
+    file_path: str
 
 
 class WorkspaceRunStreamEvent(WorkspaceReadSchema):
@@ -611,6 +630,13 @@ class WorkspaceRunBranchCreate(WorkspaceWriteSchema):
 class WorkspaceRunSafeMetadata(WorkspaceWriteSchema):
     """Safe display metadata clients may update on a workspace run."""
 
+    model_config = ConfigDict(
+        alias_generator=to_camel,
+        populate_by_name=True,
+        extra="ignore",
+        str_strip_whitespace=True,
+    )
+
     scope_locked: bool | None = None
     pinned: bool | None = None
 
@@ -643,11 +669,20 @@ class WorkspaceMemoryRollbackRequest(WorkspaceWriteSchema):
     reason: str = Field(min_length=1, max_length=10_000)
 
 
+class WorkspaceSessionDisplayTitleGenerationRequest(WorkspaceWriteSchema):
+    """Optional AI session-title generation settings for a workspace message send."""
+
+    enabled: bool = False
+    provider: str | None = Field(default=None, max_length=255)
+    name: str | None = Field(default=None, max_length=255)
+
+
 class WorkspaceRunMessageCreate(WorkspaceWriteSchema):
     text: str = Field(min_length=1, max_length=10_000)
     files: list[str] = Field(default_factory=list, max_length=20)
     evidence_scope_id: uuid.UUID | None = None
     agent_name: str | None = Field(default=None, max_length=255)
+    session_display_title_generation: WorkspaceSessionDisplayTitleGenerationRequest | None = None
 
 
 class WorkspaceRunPlanStep(WorkspaceReadSchema):

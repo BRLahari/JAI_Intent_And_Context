@@ -3,6 +3,7 @@
 ## Phase 1: Page Shell Refactor
 
 ### New shell structure
+
 The Agent Workspace page shell now uses a full-height row layout:
 
 - Outer shell: `h-screen w-screen overflow-hidden`
@@ -13,24 +14,27 @@ The Agent Workspace page shell now uses a full-height row layout:
 - Content row under top bar: `flex min-h-0 flex-1` with main panel + inspector panel
 
 ### Why the sidebar is full-height
+
 The JAI workspace target treats the run list as persistent navigation. Making the sidebar a first-class full-height column keeps it visually stable and independent from right-side workspace content scrolling.
 
 ### Why `WorkspaceTopBar` belongs to the right workspace
+
 The top bar controls run and execution context for the workspace content area, not global navigation. Nesting it in the right column prevents it from spanning across the left sidebar and aligns it to the workspace surface it governs.
 
 ### Layout notes
+
 - Removed shell dependency on `h-[calc(100vh-44px)]` in favor of flexbox `min-h-0` sizing.
 - Existing dark/light theme behavior and mock data wiring remain unchanged.
 - `AlertDisplayArea` remains fixed and unchanged.
 
 ### Commands run and results
+
 - `npm install --no-fund` ⚠️ failed due to npm registry access policy (`403 Forbidden` in this environment).
 - `npm run lint` ⚠️ failed with repository-wide Biome diagnostics outside this docs/layout scope; representative messages in the latest validation include `NodeDescription/index.tsx:194 lint/a11y/noStaticElementInteractions`, Playwright utility `noConsole`, and GenericNode/ListSelection `noExplicitAny` diagnostics.
 - `npm run type-check` ⚠️ failed with repository-wide TypeScript diagnostics outside this docs/layout scope; representative messages in the latest validation include GenericNode `TS2739` fixture/prop errors, `NodeInputField` missing `inspectionPanel`, and dropdown test prop-shape errors.
 - `npm run test -- src/pages/AgentWorkspacePage/__tests__/workspace-layout.test.tsx src/pages/AgentWorkspacePage/__tests__/index.test.tsx src/pages/AgentWorkspacePage/__tests__/conversation-components.test.tsx` ✅ passed.
 - `npm run test -- src/controllers/API/queries/workspace/__tests__/use-shared-workspace-hooks.test.ts src/pages/AgentWorkspacePage/components/RunHeader.test.tsx` ✅ passed.
 - `npm run build` ✅ passed.
-
 
 ## Current `AgentWorkspacePage` frontend scope
 
@@ -68,6 +72,24 @@ Owner/private backend workspace routes exist and continue to use real owned flow
 - If the shared session list returns the identity gate (`401`/`403` for anonymous or `AUTO_LOGIN` fallback), the page marks shared persistence unavailable. First-message submission from a local shell does not call shared create-run, shows "Sign in required to persist Agent Workspace runs.", keeps the local shell selected with no `runId`, and leaves the prompt retryable.
 - If promotion fails after shared persistence is available, the local shell stays selected with no `runId`, the prompt remains retryable, and the UI shows an error without creating a replacement session.
 - This keeps sidebar navigation responsive while preserving a stable session id once backend schema support is available.
+
+## Composer tools and attachment tray layout
+
+The Agent Workspace composer keeps the footer focused on the `+` tools trigger, Entry label, and Send/Stop controls. Attach files and AI rename live in the `+` tools menu; Select evidence scope and Select agent remain intentionally hidden while their state plumbing is preserved.
+
+The composer uses a compact fixed height when no attachments are present. When pending or uploaded attachments exist, the RunMainPanel composer slot expands to an attachment-aware height that can fit the textarea, a full bounded attachment tray, and the footer without clipping. The textarea keeps a non-zero `min-h-[52px]` minimum height so attachment chips cannot squeeze the prompt area out of view.
+
+Attachment chips render only in the bounded `WorkspaceAttachmentTray` block between the textarea and footer. The tray may wrap or scroll within its max height, but it must never be absolutely positioned over the prompt input, and file chips must never render inside the footer. Send remains visible and usable according to the existing prompt/upload state rules; the attachment layout does not change backend APIs or prompt payload shape.
+
+## Agent Workspace AI session rename composer contract
+
+The prompt composer exposes **AI rename session** through the `+` composer tools menu. When disabled, no title-generation payload is sent. When enabled inside the tools menu, the menu shows a workspace-owned language model selector that follows the Agent model-input availability pattern (provider/model loading, enabled-model state, stale or unavailable selection warnings, and non-blocking load/error UX) without importing or depending on the canvas/node-specific `ModelInputComponent`. The selector is for normal LLM title generation and must not require `tool_calling=True`.
+
+On send, the prompt request may include `sessionDisplayTitleGeneration: { enabled, provider, name }` only when AI rename is enabled and the selected model is currently available. Missing, stale, or unavailable model state must leave the main send button usable and simply omit the AI rename payload. The payload preserves the existing public API contract: session and run display text continue to use `title`, while display metadata remains `display_title` / `displayTitle`; no `display_name` or `displayName` API field is added.
+
+Generated and manual title updates both flow through the existing `session.renamed` stream reducer path. The reducer/cache synchronization must update the sidebar session title, persisted run main-panel header, and right inspector Overview consistently. Manual rename always wins over AI rename, and Default Session first-send promotion preserves the stable session identity while allowing the display title to change after the run is persisted.
+
+Requirement source: Confluence page "Agent Workspace AI Session Title Generation Requirement" (https://diagonalmatrix.atlassian.net/wiki/spaces/~607b3988852e71006cc090a3/pages/348454915/Agent+Workspace+AI+Session+Title+Generation+Requirement).
 
 ## Shared/public workspace route identity
 
@@ -171,6 +193,7 @@ Deleting Default Session keeps the stable Default Session row locally in both mo
 ## Phase 2: RunSidebar JAI Layout Refactor
 
 ### Sidebar anatomy
+
 - Full-height sidebar remains the first column in the workspace row.
 - Top branding block now lives in the sidebar and includes JAI logo + "Agentic Workspace" product label.
 - "New run" action sits directly below branding.
@@ -182,15 +205,18 @@ Deleting Default Session keeps the stable Default Session row locally in both mo
 - Loading, empty, error/retry, local-only, and cursor `Load more` states are supported by sidebar props: `isLoadingSessions`, `sessionsError`, `isLocalOnly`, `hasMoreSessions`, `isLoadingMoreSessions`, and `onLoadMoreSessions`.
 
 ### Width decision
+
 - Sidebar width changed from `w-[265px]` to `w-[288px]`.
 - `288px` is the smallest increment that keeps the larger filter tabs readable and one-row at standard desktop widths without forcing global style hacks.
 
 ### Filter no-wrap rule
+
 - Filters now use `flex-nowrap` in an inner row.
 - Container adds `overflow-x-auto` as fallback only.
 - Wrapping behavior (`flex-wrap`) is intentionally removed to prevent "Failed" from dropping below "Pending".
 
 ### Typography adjustments
+
 - New run button: `text-[13px]`, stable `h-11` height.
 - Search input: `text-[13px]`.
 - Filter tabs: `text-[12px]` and `h-[30px]`.
@@ -198,38 +224,65 @@ Deleting Default Session keeps the stable Default Session row locally in both mo
 - Run metadata remains `text-[11px]`.
 
 ### Accessibility updates
+
 - Preserved `aria-label` on create button and search input.
 - Added `aria-pressed` on filter buttons.
 - Added `aria-current="true"` on selected run items.
 
 ### Tests added
+
 - Added `RunSidebar` unit tests for branding, controls, filter count, no-wrap class, filter behavior, search behavior, and selected-run fallback state.
 
 ## Phase 3: Header Hierarchy + Supporting Panels
 
 ### Header hierarchy refinement
+
 - `WorkspaceTopBar` remains the run-context/control strip and no longer reserves logo space.
 - `RunHeader` stays compact and preserves persisted-run actions (Branch, Export, menu).
 - The center panel no longer renders a workspace tab strip between `RunHeader` and the conversation.
 
+### TopBar 24-hour user usage metrics
+
+The Agent Workspace TopBar includes two rolling-window user metrics in addition to selected-run controls and selected-run elapsed/status display:
+
+- Total tokens used by the current user in the last 24 hours.
+- Total Agent working time accumulated by the current user in the last 24 hours.
+
+When a usage-window response is available, the TopBar usage metrics are user-scoped rolling-window aggregates and are not selected-session metrics. In the current public `AgentWorkspacePage`, the TopBar calls the shared-flow usage endpoint with the opened `sourceFlowId`, so the token pill displays the current user's Agent Workspace token usage for that public source flow's server-derived virtual namespace over the last 24 hours. The agent working-time pill displays accumulated Agent capacity time for the same current-user/shared-flow scope over the last 24 hours. The separate `/api/v1/workspace/usage/window` endpoint is the owner/private usage contract and may be used by future private/global workspace surfaces rather than the current public shared page. If shared persistence is identity-gated or the usage-window summary is absent, `WorkspaceTopBar` keeps the existing token display fallback order: selected-session token usage first, then selected-run metric text. That fallback preserves existing selected session/run token behavior and should not be treated as the rolling-window aggregate.
+
+Display examples:
+
+- `token 40K`
+- `token 300K`
+- `agent 6H:30M`
+
+Token values use the existing compact token formatting. Agent working time uses `H:MM`; hours may exceed 24 when multiple runs execute concurrently because concurrent run intervals are summed as Agent capacity time. The pill tooltip/title clarifies that the value covers the last 24 hours. This 24-hour Agent working-time aggregate is distinct from selected-run elapsed time: selected-run elapsed belongs to the current run summary, while the usage pill is a current-user rolling-window total.
+
+Usage-window query refresh/invalidation is triggered by `message.created`, `message.completed`, `ops.metric.updated`, `trace.event.created`, `run.status.updated`, `run.completed`, and `run.failed`. These events refresh the rolling-window usage query only as a data update; they must not convert the fallback selected-session token display into the 24-hour metric when no usage-window response is available.
+
 ### RunHeader action availability
+
 - `RunHeader` actions are limited to Branch, Export, and More-menu mutations. They are available only when the selected sidebar item is backed by a persisted workspace run (`runId` exists and the session is not a local shell). Local prompt-ready shells do not expose Branch, Export, or More-menu mutations because there is no run-scoped backend resource to mutate or export yet.
 - While the selected persisted run detail is loading, or while Branch, Export, or PATCH mutations are in flight, the header action buttons are disabled to prevent overlapping run-scoped mutations.
 - The Branch action calls `POST /api/v1/workspace/runs/{run_id}/branch`; Export calls `GET /api/v1/workspace/runs/{run_id}/export`; More-menu edits call `PATCH /api/v1/workspace/runs/{run_id}`. The stop/cancel control belongs to `WorkspaceTopBar` and the chat composer, not the header.
 
 ### Center content ownership
+
 - `RunMainPanel` no longer owns or renders center Overview, Guardrails, Evidence, Trace, Memory, or Ops tabs. Those labels must not appear as center-panel tab controls for persisted runs.
 - The conversation thread is the primary center content for persisted runs and remains rendered regardless of the active workspace tab selected elsewhere.
 - Supporting evidence, trace, guardrail, memory, and ops views belong to the right `RunInspectorPanel` and the bottom `TraceConsoleBar`. The center panel should not duplicate those supporting views.
 - `TraceConsoleBar` remains a collapsible bottom console for timeline, raw events, guardrail, retry, latency, and debug-oriented trace views. It is driven by independent `traceConsoleTab` state and must not read from or mutate the workspace active tab.
 
 ### Timestamp display
+
 - Conversation message timestamps are rendered in the browser's local time as `YYYY-MM-DD HH:mm:ss`. Invalid, non-date, or structurally impossible timestamp strings remain visible as their original value rather than being reformatted.
 
 ### Sidebar rename testability
+
 - Session rename is keyboard-first and does not depend on clipboard paste. Opening rename focuses the `data-testid="workspace-session-rename-input"` textbox, direct typing updates its controlled draft value, `Enter` saves through the page-owned rename handler, and `Escape` cancels without mutating the parent session title.
 
 ### Workspace tab synchronization model
+
 - `activeTab` remains owned by `AgentWorkspacePage` for supporting workspace surfaces.
 - `AgentWorkspacePage` passes controlled tab state to supporting surfaces such as `RunInspectorPanel`; `RunMainPanel` renders the conversation independent of that state.
 - `RunMainPanel` must not accept Guardrails, Evidence, Trace, Memory, or Ops inspector data props. Those diagnostics are routed to `RunInspectorPanel` or `TraceConsoleBar` only, keeping the center column conversation-only.
@@ -255,17 +308,18 @@ panel data, but they must not promote them into the center conversation thread.
 
 Stream events are data-refetch signals only. Handling these flags must not reset inspector active tab, inspector/sidebar widths, trace console height/collapse state, or the center conversation layout.
 
-| Stream event | Invalidate/refetch surfaces |
-|---|---|
-| `trace.event.created` | Trace detail, trace summary, topbar |
-| `guardrail.check.updated` | Guardrails, run detail, topbar |
-| `approval.created` / `approval.resolved` | Run detail, topbar, events |
-| `memory.entry.created` | Memory and events |
-| `ops.metric.updated` | Ops, topbar |
-| `run.status.updated` / `run.stage.updated` / `run.completed` / `run.failed` | Run detail, topbar |
-| `message.created` / `message.completed` / `message.delta` | Messages/conversation only |
+| Stream event                                                                | Invalidate/refetch surfaces                                                                           |
+| --------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| `trace.event.created`                                                       | Trace detail, trace summary, topbar, usage-window                                                     |
+| `guardrail.check.updated`                                                   | Guardrails, run detail, topbar                                                                        |
+| `approval.created` / `approval.resolved`                                    | Run detail, topbar, events                                                                            |
+| `memory.entry.created`                                                      | Memory and events                                                                                     |
+| `ops.metric.updated`                                                        | Ops, topbar, usage-window                                                                             |
+| `run.status.updated` / `run.stage.updated` / `run.completed` / `run.failed` | Run detail, topbar; `run.status.updated`, `run.completed`, and `run.failed` also refresh usage-window |
+| `message.created` / `message.completed` / `message.delta`                   | Messages/conversation; `message.created` and `message.completed` also refresh usage-window            |
 
 ### Inspector API-backed rendering contract
+
 - Active Inspector tabs, including Overview, render only API-backed normalized data, loading, error, explicit empty state, or local-shell/no-run copy. They must not render fixed demo data, local diagnostic constants, or compatibility placeholders as active tab content.
 - Trace Inspector data comes only from the run-scoped workspace APIs `/workspace/runs/{run_id}/trace/summary` and `/workspace/runs/{run_id}/trace` (served by the frontend as `GET /api/v1/workspace/runs/{run_id}/trace/summary` and `GET /api/v1/workspace/runs/{run_id}/trace`), normalized by `AgentWorkspacePage` before rendering.
 - Trace timeline priority is the normalized `summary.timeline` first, then normalized `detail.rawEvents` as a fallback only when the summary timeline has no displayable rows, then the Trace empty state when neither source has displayable rows. Summary timeline rows are displayable when at least one resolved time/title/detail value exists. The UI resolves time from `time`, `timestamp`, `createdAt`, then `created_at`; title from `title`, `eventType`, `event_type`, then `actor`; and detail from `detail`, `message`, `summary`, then `status`. Backend-shaped row fields consumed by the UI are `sequence`, `event_type`, `eventType`, `actor`, `summary`, `created_at`, `createdAt`, `level`, and `status`. `level: "error" | "warning"` renders amber, success/completed statuses render green, and remaining rows render blue unless a supported `tone` is provided.
@@ -277,6 +331,7 @@ Stream events are data-refetch signals only. Handling these flags must not reset
 - Composer attachments are also run-scoped. A persisted run with a `runId` enables the Attach label/input pair, where the label `htmlFor` matches the file input `id` and the input is `type="file"` with `data-testid="workspace-attachment-input"`. File selection posts multipart data to `POST /api/v1/workspace/runs/{run_id}/attachments` using fields `file`, optional `purpose`, and optional `evidence_scope_id`. A local shell without `runId` keeps Attach disabled with explanatory copy and must not call the run-scoped attachment endpoint. Attachment chips display sanitized basenames and safe response metadata only; absolute storage paths/URIs are never rendered, and failed uploads remain as a single retryable chip.
 
 ### Step 1 inspector normalized state contract
+
 - `AgentWorkspacePage` owns all run-scoped inspector queries and normalizers.
 - Active Guardrails, Evidence, Trace, Memory, and Ops sections must render only normalized server data, loading/error/empty states, or local-shell/no-run copy.
 - Do not render static/local diagnostic mock constants in active inspector sections.
@@ -309,6 +364,7 @@ Stream events are data-refetch signals only. Handling these flags must not reset
 Active `RunInspectorPanel` rendering must use only normalized API-backed props assembled by `AgentWorkspacePage`. Production Inspector code must not import, define, or render static diagnostic mock constants as active fallback content. Old production constants such as `GUARDRAIL_EVENT_FEED`, `EVIDENCE_SUMMARY_METRICS`, `EVIDENCE_FRESHNESS`, `TRACE_TIMELINE_ITEMS`, `TRACE_HANDOFF_ITEMS`, `MEMORY_SAFETY_ITEMS`, and `OPS_SIGNALS` may exist only as clearly named `TEST_*` fixtures in test-only files when a test needs deterministic sample diagnostics.
 
 ### Server-backed inspector behavior
+
 - `AgentWorkspacePage` is the only owner of server-backed inspector orchestration. It owns selected session/run state, `activeTab`, run-detail/tab queries, inspector action mutations, stream-driven invalidation, page-level retry handlers, and tab warning-dot computation before passing data into the inspector tree.
 - `RunInspectorPanel` and its child sections receive normalized props only. They render loading, error, empty, local-shell, and action states from the page-provided section contract and must not start run-scoped queries, invoke run-scoped mutations, compute server fallback data, or infer retry behavior locally.
 - A local shell or any selected item without a persisted `runId` must keep run-scoped APIs disabled. Overview may render local-shell context, but Guardrails, Evidence, Trace, Memory, Ops, and action controls that require a persisted run must remain in explicit non-run states until promotion returns a server `runId`. The page-level `sessionState === "persisted-run"` gate is part of every Inspector tab-query enabled condition.
@@ -317,6 +373,7 @@ Active `RunInspectorPanel` rendering must use only normalized API-backed props a
 - Stream refetches must invalidate or refresh only the affected run-scoped query keys for the event domain, such as messages, run detail, trace, trace summary, guardrails, memory, or ops. Memory rollback and memory-entry event handling are targeted refreshes only: they must refresh the memory/run-detail/run-event data needed for the updated memory ledger and audit trail without resetting `activeTab`, inspector width, or the centered conversation layout while server data refreshes.
 
 #### Ops inspector contract
+
 - The right `RunInspectorPanel` Ops tab reads run-scoped operations data from `GET /api/v1/workspace/runs/{run_id}/ops` through `AgentWorkspacePage` normalized props. Static `OPS_SIGNALS` demo data must not render in the active Ops inspector.
 - `AgentWorkspacePage` owns Ops query enablement, normalization, stream invalidation, retry behavior, and warning-dot computation before passing normalized Ops section props into the inspector. Ops warning dots are computed centrally in `AgentWorkspacePage` through `computeInspectorTabDots`, never inside Ops section renderers.
 - A local shell or any selected item missing a persisted `runId` must not issue run-scoped Ops API requests. The Ops inspector must show explicit local-shell copy for unexecuted local shells and explicit empty/non-run copy for missing-run selections instead of loading, fallback demo content, or silent blanks.
@@ -329,6 +386,7 @@ Active `RunInspectorPanel` rendering must use only normalized API-backed props a
 - Missing ops arrays render explicit empty copy for that card instead of fallback demo metrics. Partial `/ops` payloads from older mocks or compatible server responses are tolerated by normalizing absent `summary`, `items`, `opsEvalMetrics`, `opsSignals`, `latencySamples`, and `regressionWatch` fields to safe empty/default states rather than crashing the workspace render.
 
 #### Memory inspector contract
+
 - The right `RunInspectorPanel` Memory tab uses `GET /api/v1/workspace/runs/{run_id}/memory` for persisted run-scoped memory data.
 - `AgentWorkspacePage` owns Memory query enablement, retry behavior, normalization, stream invalidation, action/export/rollback state, and warning-dot computation before passing normalized Memory section props into the inspector.
 - A local shell or any selected item missing a persisted `runId` disables the Memory API and shows explicit non-run copy instead of loading or fallback demo content.
@@ -342,6 +400,7 @@ Active `RunInspectorPanel` rendering must use only normalized API-backed props a
 - Memory export uses `GET /api/v1/workspace/runs/{run_id}/memory/export?format=json`. The browser download filename is `workspace-run-{runId}-memory.json`; the response is sanitized JSON, and the frontend must not attempt to restore or infer redacted values.
 
 #### Guardrails inspector contract
+
 - The right `RunInspectorPanel` Guardrails tab uses `GET /api/v1/workspace/runs/{run_id}/guardrails` for persisted run-scoped data.
 - `AgentWorkspacePage` normalizes Guardrails summary, checks, and events before rendering the inspector section. Guardrails summary fields use valid API `summary.passed`, `summary.total`, and `summary.status` values when present; missing or invalid fields are derived from normalized checks/events so partial or empty API summaries do not display misleading `0/N` counts.
 - Local shells and selected items missing a persisted `runId` must not call run-scoped APIs and must show `Run data will appear after first execution.`
@@ -350,6 +409,7 @@ Active `RunInspectorPanel` rendering must use only normalized API-backed props a
 - Guardrail warning dots are computed from normalized checks, events, and error state in `AgentWorkspacePage`.
 
 #### Evidence inspector contract
+
 - The right `RunInspectorPanel` Evidence tab uses `GET /api/v1/workspace/runs/{run_id}/evidence` for persisted run-scoped evidence data.
 - `AgentWorkspacePage` owns Evidence query enablement and normalization. The Evidence query is enabled only for persisted runs when `activeTab === "evidence"`; the inspector section receives normalized props and must not start run-scoped queries or normalize endpoint responses locally.
 - Evidence normalization prefers `evidenceSources` over legacy-compatible `sources` when both fields are present. `sources` may be used only as a fallback when `evidenceSources` is absent or empty.
@@ -360,74 +420,73 @@ Active `RunInspectorPanel` rendering must use only normalized API-backed props a
 - When freshness scores cannot be computed, the Evidence inspector uses textual freshness fallback from source metadata or normalized endpoint text. If neither a score nor text is available, freshness displays `—`.
 - Evidence warning dots are computed in `AgentWorkspacePage` from normalized Evidence API state only. The dot is shown when the Evidence query errors, when the endpoint returns no normalized sources, when numeric top-level or source confidence is below the page-owned threshold, when normalized freshness is stale, or when a redacted/restricted source requires attention; it is not shown for loading state, mock/demo data, unnormalized endpoint responses, or null confidence values rendered as `—`.
 
-
 ## Server-backed RunInspectorPanel maintenance guide
 
 This guide is the maintainer-facing quick reference for the server-backed `RunInspectorPanel` contract. Keep `AgentWorkspacePage` as the orchestration owner and keep `RunInspectorPanel` plus its tab bodies as controlled renderers that consume normalized props only.
 
 ### API mapping
 
-| Inspector tab | Server API contract |
-|---|---|
-| Overview | `GET /api/v1/workspace/runs/{run_id}` |
-| Guardrails | `GET /api/v1/workspace/runs/{run_id}/guardrails` |
-| Evidence | `GET /api/v1/workspace/runs/{run_id}/evidence` |
-| Trace | `GET /api/v1/workspace/runs/{run_id}/trace/summary` and `GET /api/v1/workspace/runs/{run_id}/trace` |
-| Memory | `GET /api/v1/workspace/runs/{run_id}/memory`, `GET /api/v1/workspace/runs/{run_id}/memory/export`, `POST /api/v1/workspace/runs/{run_id}/memory/{memory_entry_id}/rollback` |
-| Ops | `GET /api/v1/workspace/runs/{run_id}/ops` |
+| Inspector tab | Server API contract                                                                                                                                                         |
+| ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Overview      | `GET /api/v1/workspace/runs/{run_id}`                                                                                                                                       |
+| Guardrails    | `GET /api/v1/workspace/runs/{run_id}/guardrails`                                                                                                                            |
+| Evidence      | `GET /api/v1/workspace/runs/{run_id}/evidence`                                                                                                                              |
+| Trace         | `GET /api/v1/workspace/runs/{run_id}/trace/summary` and `GET /api/v1/workspace/runs/{run_id}/trace`                                                                         |
+| Memory        | `GET /api/v1/workspace/runs/{run_id}/memory`, `GET /api/v1/workspace/runs/{run_id}/memory/export`, `POST /api/v1/workspace/runs/{run_id}/memory/{memory_entry_id}/rollback` |
+| Ops           | `GET /api/v1/workspace/runs/{run_id}/ops`                                                                                                                                   |
 
 ### State behavior
 
-| State | Required behavior |
-|---|---|
-| No selected session | Render the no-session inspector state. Do not mount run-scoped tab bodies, issue run-scoped API requests, or expose run-scoped action controls. |
-| Local shell with no `runId` | Overview may show prompt-ready local context. Guardrails, Evidence, Trace, Memory, and Ops show explicit local-shell/non-run copy, and run-scoped retry, rollback, export, replay, or mutation controls stay hidden or disabled. |
-| Persisted run loading | Page-owned run detail and active-tab queries may load for the selected `runId`; preserve the selected inspector tab, inspector width, center conversation layout, and any trace-console layout state while showing loading only in affected server-backed content. |
-| Persisted run error | Render page-provided section error UI and retry handlers for the affected server-backed content. Errors must not remount the center conversation, reset the selected inspector tab, or replace normalized error state with local component heuristics. |
-| Persisted run empty data | Render explicit empty copy for the affected tab, such as no guardrails, no evidence sources, no trace rows, no memory ledger rows, or no ops metrics. Empty API data must not fall back to static diagnostic demo data. |
-| Persisted run populated data | Render normalized API-backed data from `AgentWorkspacePage`; child sections do not query, mutate, derive enablement, compute warning dots, or normalize raw endpoint responses locally. |
-| Action in-flight / action error | Keep the current tab body mounted and visible while showing page-owned pending/error state for the action. Action errors remain section/action-scoped and must not clear existing data, reset layout, or retab the inspector. |
+| State                           | Required behavior                                                                                                                                                                                                                                                  |
+| ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| No selected session             | Render the no-session inspector state. Do not mount run-scoped tab bodies, issue run-scoped API requests, or expose run-scoped action controls.                                                                                                                    |
+| Local shell with no `runId`     | Overview may show prompt-ready local context. Guardrails, Evidence, Trace, Memory, and Ops show explicit local-shell/non-run copy, and run-scoped retry, rollback, export, replay, or mutation controls stay hidden or disabled.                                   |
+| Persisted run loading           | Page-owned run detail and active-tab queries may load for the selected `runId`; preserve the selected inspector tab, inspector width, center conversation layout, and any trace-console layout state while showing loading only in affected server-backed content. |
+| Persisted run error             | Render page-provided section error UI and retry handlers for the affected server-backed content. Errors must not remount the center conversation, reset the selected inspector tab, or replace normalized error state with local component heuristics.             |
+| Persisted run empty data        | Render explicit empty copy for the affected tab, such as no guardrails, no evidence sources, no trace rows, no memory ledger rows, or no ops metrics. Empty API data must not fall back to static diagnostic demo data.                                            |
+| Persisted run populated data    | Render normalized API-backed data from `AgentWorkspacePage`; child sections do not query, mutate, derive enablement, compute warning dots, or normalize raw endpoint responses locally.                                                                            |
+| Action in-flight / action error | Keep the current tab body mounted and visible while showing page-owned pending/error state for the action. Action errors remain section/action-scoped and must not clear existing data, reset layout, or retab the inspector.                                      |
 
 ### Action side effects
 
-| Action | Required side effects |
-|---|---|
-| Retry tab query | Invoke the page-provided retry/refetch handler for the active tab domain only. Retrying one tab must not reset `activeTab`, inspector width, center conversation layout, `traceConsoleTab`, or trace console layout state. |
-| Memory rollback | Call `POST /api/v1/workspace/runs/{run_id}/memory/{memory_entry_id}/rollback` with a non-empty `{ reason: string }` body, then refresh memory, run detail, and run event/audit data needed to show the updated ledger. Do not select another tab or alter inspector/center layout. |
-| Memory export | Call `GET /api/v1/workspace/runs/{run_id}/memory/export?format=json` and download the sanitized JSON payload as `workspace-run-{runId}-memory.json`. Export success must not invalidate, mutate, select, or reset session, run, inspector, memory, or conversation state; export errors remain Memory action errors. |
-| Trace replay hidden/disabled until real mutation contract exists | Keep Audit Replay hidden or disabled until the backend replay mutation contract exists. A disabled replay affordance must explain that the backend replay mutation contract is not finalized and must not call any mutation. |
-| Stream refetch behavior | Stream events only invalidate/refetch their target query domains. Refetching must preserve `activeTab`, inspector width, `traceConsoleTab`, trace console collapse/height/layout state, and center conversation layout. |
+| Action                                                           | Required side effects                                                                                                                                                                                                                                                                                                |
+| ---------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Retry tab query                                                  | Invoke the page-provided retry/refetch handler for the active tab domain only. Retrying one tab must not reset `activeTab`, inspector width, center conversation layout, `traceConsoleTab`, or trace console layout state.                                                                                           |
+| Memory rollback                                                  | Call `POST /api/v1/workspace/runs/{run_id}/memory/{memory_entry_id}/rollback` with a non-empty `{ reason: string }` body, then refresh memory, run detail, and run event/audit data needed to show the updated ledger. Do not select another tab or alter inspector/center layout.                                   |
+| Memory export                                                    | Call `GET /api/v1/workspace/runs/{run_id}/memory/export?format=json` and download the sanitized JSON payload as `workspace-run-{runId}-memory.json`. Export success must not invalidate, mutate, select, or reset session, run, inspector, memory, or conversation state; export errors remain Memory action errors. |
+| Trace replay hidden/disabled until real mutation contract exists | Keep Audit Replay hidden or disabled until the backend replay mutation contract exists. A disabled replay affordance must explain that the backend replay mutation contract is not finalized and must not call any mutation.                                                                                         |
+| Stream refetch behavior                                          | Stream events only invalidate/refetch their target query domains. Refetching must preserve `activeTab`, inspector width, `traceConsoleTab`, trace console collapse/height/layout state, and center conversation layout.                                                                                              |
 
 ### Warning dot rules
 
-| Tab | Dot rule |
-|---|---|
-| Overview | Overview never gets non-overview warning dot logic. It must not show dots derived from Guardrails, Evidence, Trace, Memory, Ops, action errors, or stream-derived diagnostics. |
-| Guardrails | Source is normalized Guardrails API/error state, including failed or attention-requiring checks/events. No static demo data or child-section-local heuristic may create the dot. |
-| Evidence | Source is normalized Evidence API/error state, including absent normalized sources, low numeric confidence, stale freshness, and redacted/restricted sources. Null confidence rendered as `—` does not count as low confidence. |
-| Trace | Source is normalized Trace summary/detail API state, including trace endpoint errors, warning/error raw events, retry groups, unavailable markers, or unexpectedly unavailable trace data for completed persisted runs. |
-| Memory | Source is normalized Memory API/action state, including rollbackable entries, redacted/restricted rows, endpoint errors, and memory action errors. |
-| Ops | Source is normalized Ops API/error state, including attention-tone signals, threshold misses, regression/spike indicators, stale/missing expected metrics, or endpoint errors. |
-| All non-overview tabs | All non-overview dots are computed by `AgentWorkspacePage` / `computeInspectorTabDots`; tab bodies and `RunInspectorPanel` must only render the computed result. |
+| Tab                   | Dot rule                                                                                                                                                                                                                        |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Overview              | Overview never gets non-overview warning dot logic. It must not show dots derived from Guardrails, Evidence, Trace, Memory, Ops, action errors, or stream-derived diagnostics.                                                  |
+| Guardrails            | Source is normalized Guardrails API/error state, including failed or attention-requiring checks/events. No static demo data or child-section-local heuristic may create the dot.                                                |
+| Evidence              | Source is normalized Evidence API/error state, including absent normalized sources, low numeric confidence, stale freshness, and redacted/restricted sources. Null confidence rendered as `—` does not count as low confidence. |
+| Trace                 | Source is normalized Trace summary/detail API state, including trace endpoint errors, warning/error raw events, retry groups, unavailable markers, or unexpectedly unavailable trace data for completed persisted runs.         |
+| Memory                | Source is normalized Memory API/action state, including rollbackable entries, redacted/restricted rows, endpoint errors, and memory action errors.                                                                              |
+| Ops                   | Source is normalized Ops API/error state, including attention-tone signals, threshold misses, regression/spike indicators, stale/missing expected metrics, or endpoint errors.                                                  |
+| All non-overview tabs | All non-overview dots are computed by `AgentWorkspacePage` / `computeInspectorTabDots`; tab bodies and `RunInspectorPanel` must only render the computed result.                                                                |
 
 ### Stream invalidation
 
-| Stream event | Invalidation/refetch target |
-|---|---|
-| `trace.event.created` | Trace detail, trace summary, run detail/topbar, and run events when they are relevant to the selected run. |
-| `guardrail.check.updated` | Guardrails, run detail/topbar, and run events when they are relevant to the selected run. |
-| `memory.entry.created` | Memory, run detail, and run events/audit data when they are relevant to the selected run. |
-| `ops.metric.updated` | Ops and run detail/topbar when they are relevant to the selected run. |
+| Stream event                               | Invalidation/refetch target                                                                                                                                                                                                                               |
+| ------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `trace.event.created`                      | Trace detail, trace summary, run detail/topbar, and run events when they are relevant to the selected run.                                                                                                                                                |
+| `guardrail.check.updated`                  | Guardrails, run detail/topbar, and run events when they are relevant to the selected run.                                                                                                                                                                 |
+| `memory.entry.created`                     | Memory, run detail, and run events/audit data when they are relevant to the selected run.                                                                                                                                                                 |
+| `ops.metric.updated`                       | Ops and run detail/topbar when they are relevant to the selected run.                                                                                                                                                                                     |
 | Approval/run/message events where relevant | Approval events refresh approval/run-detail/topbar/event data; run status or stage events refresh run detail/topbar/session chrome; message created/completed/delta events refresh or append conversation/message data only for the relevant run/session. |
 
 Stream invalidation must not reset `activeTab`, inspector width, `traceConsoleTab`, trace console collapse state, trace console height/layout, or center conversation layout.
 
 ### Testing policy
 
-| Check | Command / policy |
-|---|---|
-| Targeted inspector/page tests | `cd src/frontend && npm run test -- src/pages/AgentWorkspacePage` |
-| Frontend type check | `cd src/frontend && npm run type-check` |
+| Check                              | Command / policy                                                                                                                                                                                                                                                   |
+| ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Targeted inspector/page tests      | `cd src/frontend && npm run test -- src/pages/AgentWorkspacePage`                                                                                                                                                                                                  |
+| Frontend type check                | `cd src/frontend && npm run type-check`                                                                                                                                                                                                                            |
 | Known unrelated repo-wide failures | Known unrelated repo-wide failures must be recorded with exact representative files/messages and must not replace targeted test execution. Run and report the targeted command even when broader suites or repo-wide type checks have existing unrelated failures. |
 
 ### Step 12 RunInspectorPanel integration and accessibility validation
@@ -483,6 +542,7 @@ Validate the full loading/error/retry/empty/success matrix for each server-backe
 - `cd src/frontend && npm run type-check` remains blocked by repository-wide TypeScript diagnostics outside the Step 12 Inspector scope. Representative failures from the 2026-06-09 run include `src/CustomNodes/GenericNode/__tests__/restore-dismissed-node.test.tsx:292 TS2739`, `src/CustomNodes/GenericNode/components/NodeDialogComponent/index.tsx:256 TS2739`, `src/CustomNodes/GenericNode/components/NodeInputField/index.tsx:190 TS2741`, and `src/CustomNodes/GenericNode/components/outputModal/index.tsx:35 TS2339`. The Step 12 test fixture type guard in `trace-console-inspector.test.tsx` was tightened during review so the Agent Workspace test file no longer contributes to the repository-wide type-check failure list.
 
 ### Step 3 normalized Raw events console data loading
+
 - Workspace run query hooks no longer enforce center `RunMainPanel` tabs. Callers own `options.enabled` and must pass an enabled condition that matches the supporting surface they are rendering.
 - Supporting panel data loading is keyed to the controlled workspace tab owner outside the center conversation. Evidence, trace, guardrail, memory, and ops queries should be enabled by the inspector or console surface that needs them, not by center MainPanel tab controls.
 - Bottom-console data loading is driven by the page-owned `traceConsoleTab` and expanded state. While the console is expanded, Timeline, Raw events, and Retries all enable the trace query. Raw events additionally enables the normalized run-events query so the Raw tab can prefer `/events` and still fall back to `/trace.rawEvents`; Guardrails enables guardrails data; Retries also enables ops data.
@@ -497,11 +557,13 @@ Validate the full loading/error/retry/empty/success matrix for each server-backe
 - Review validation on 2026-06-07 confirmed the focused Agent Workspace page and workspace query hook tests cover caller-owned query enabling for supporting workspace tabs, bottom-console tabs, and collapsed-console disabled states.
 
 #### TraceConsoleBar Confluence sync status
+
 - The final normalized frontend contract for TraceConsoleBar is maintained in this repository at `docs/jai/agent-workspace-ui-layout.md`.
 - As of 2026-06-07, the local contract is semantically aligned with the intended Confluence body for these TraceConsoleBar points: parent-owned `traceConsoleTab`, page-visible `traceCollapsed`, console-specific query enabling, `traceConsoleRun` as a merge-only bottom-console display model, Raw events / Guardrails / Retries latency source priorities, and stream invariants that preserve console tab, collapsed state, and persisted height.
 - If the Confluence connector cannot update the page body directly, the PR description must record that the Confluence footer comment was added, that the body still needs maintainer synchronization, and that this repository document is the final normalized frontend contract location.
 
 ### Agent Workspace run stream state ownership
+
 - `AgentWorkspacePage` is the state owner for workspace run selection and layout state. It owns the active `runId`, the selected sidebar session, `workspaceRunsById`, `activeTab`, `traceConsoleTab`, `traceCollapsed`, sidebar width, inspector width, trace console height, and the stream reducer integration that consumes run SSE events.
 - `AgentWorkspacePage` keeps `activeTab` controlled for supporting surfaces such as `RunInspectorPanel`; `RunMainPanel` renders the conversation regardless of `activeTab`. Stream events must not take ownership of, reset, or infer the active workspace or trace console tab.
 - The stream hook accepts both named SSE frames (for example `event: run.status.updated`) and default `message` frames whose JSON envelope carries a canonical `type`, `event`, or `eventType`; both paths enter the same reducer so backend transport formatting does not split state ownership.
@@ -512,24 +574,26 @@ Validate the full loading/error/retry/empty/success matrix for each server-backe
 
 #### Canonical reducer event groups
 
-| Group | Canonical event names | High-level effect |
-| --- | --- | --- |
-| Run status/stage | `run.created`, `run.status.updated`, `run.stage.updated`, `run.completed`, `run.failed` | Refetch run detail and topbar. Status-bearing events also update `workspaceRunsById[runId].status` and the matching sidebar session status; terminal shorthand events map to `COMPLETED` or `FAILED` when no explicit status is present. Soft-cancel uses `run.failed` with `payload.cancelled === true`, so reducers do not need a separate `run.cancelled` event; the direct cancel mutation also invalidates messages, trace, trace summary, guardrails, and ops so the UI remains fresh if SSE delivery lags. |
-| Messages | `message.created`, `message.completed`, `message.delta` | Message created/completed events append complete streamed messages to the run message query cache when the payload includes the full display message shape, then invalidate/refetch the run message list so the persisted transcript remains authoritative; delta events update conversation stream cache only. |
-| Trace | `trace.event.created` | Append a deduplicated display-safe trace event to `workspaceRunsById[runId].traceEvents`, then invalidate/refetch trace detail, trace summary, and topbar queries. This updates trace content only; it does not collapse, expand, resize the trace console, or change the active inspector tab. |
-| Guardrails | `guardrail.check.updated` | Invalidate/refetch guardrail query data, run detail, and topbar so guardrail summaries, checks, and header display derived from server aggregates stay current. |
-| Approvals | `approval.created`, `approval.resolved` | Invalidate/refetch run detail, topbar, and the raw events timeline so approval cards, blocked-state display, derived status/stage fields, and event feed refresh from the server-authoritative aggregate. |
-| Memory | `memory.entry.created` | Invalidate/refetch memory and raw events timeline queries so the memory ledger and event feed reflect newly written or rollback entries. Run detail is intentionally not refetched because memory entries do not update summary/attention state in the current contract. |
-| Ops | `ops.metric.updated` | Invalidate/refetch the run ops and topbar queries so metrics, eval results, signals, latency samples, regression-watch display, and header aggregates refresh together. |
-| Session lifecycle | `session.promoted`, `session.renamed`, `session.deleted`, `session.archived` | Reconcile a complete streamed session into the sidebar when present, remove deleted/archived sessions from display, and refetch the shared session list as the server-authoritative sidebar source. |
+| Group             | Canonical event names                                                                   | High-level effect                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| ----------------- | --------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Run status/stage  | `run.created`, `run.status.updated`, `run.stage.updated`, `run.completed`, `run.failed` | Refetch run detail and topbar. Status-bearing events also update `workspaceRunsById[runId].status` and the matching sidebar session status; terminal shorthand events map to `COMPLETED` or `FAILED` when no explicit status is present. Soft-cancel uses `run.failed` with `payload.cancelled === true`, so reducers do not need a separate `run.cancelled` event; the direct cancel mutation also invalidates messages, trace, trace summary, guardrails, and ops so the UI remains fresh if SSE delivery lags. |
+| Messages          | `message.created`, `message.completed`, `message.delta`                                 | Message created/completed events append complete streamed messages to the run message query cache when the payload includes the full display message shape, then invalidate/refetch the run message list so the persisted transcript remains authoritative; delta events update conversation stream cache only.                                                                                                                                                                                                   |
+| Trace             | `trace.event.created`                                                                   | Append a deduplicated display-safe trace event to `workspaceRunsById[runId].traceEvents`, then invalidate/refetch trace detail, trace summary, and topbar queries. This updates trace content only; it does not collapse, expand, resize the trace console, or change the active inspector tab.                                                                                                                                                                                                                   |
+| Guardrails        | `guardrail.check.updated`                                                               | Invalidate/refetch guardrail query data, run detail, and topbar so guardrail summaries, checks, and header display derived from server aggregates stay current.                                                                                                                                                                                                                                                                                                                                                   |
+| Approvals         | `approval.created`, `approval.resolved`                                                 | Invalidate/refetch run detail, topbar, and the raw events timeline so approval cards, blocked-state display, derived status/stage fields, and event feed refresh from the server-authoritative aggregate.                                                                                                                                                                                                                                                                                                         |
+| Memory            | `memory.entry.created`                                                                  | Invalidate/refetch memory and raw events timeline queries so the memory ledger and event feed reflect newly written or rollback entries. Run detail is intentionally not refetched because memory entries do not update summary/attention state in the current contract.                                                                                                                                                                                                                                          |
+| Ops               | `ops.metric.updated`                                                                    | Invalidate/refetch the run ops and topbar queries so metrics, eval results, signals, latency samples, regression-watch display, and header aggregates refresh together.                                                                                                                                                                                                                                                                                                                                           |
+| Session lifecycle | `session.promoted`, `session.renamed`, `session.deleted`, `session.archived`            | Reconcile a complete streamed session into the sidebar when present, remove deleted/archived sessions from display, and refetch the shared session list as the server-authoritative sidebar source.                                                                                                                                                                                                                                                                                                               |
 
 ### Tests added
+
 - Added `src/frontend/src/pages/AgentWorkspacePage/__tests__/workspace-layout.test.tsx` to cover:
   - top-bar context rendering (including stage chips and approvals/notifications),
   - run-header key controls and compact structure,
   - synchronized supporting workspace tab state without moving tabs into the center MainPanel.
 
 ### Commands run and results
+
 - `cd src/frontend && npm run lint` ⚠️ failed with repository-wide lint violations outside `AgentWorkspacePage`; representative current diagnostics include `NodeDescription/index.tsx:194 lint/a11y/noStaticElementInteractions`, Playwright utility `noConsole`, and GenericNode/ListSelection `noExplicitAny` findings.
 - `cd src/frontend && npm run type-check` ⚠️ command script includes `vite` after `tsc` and does not terminate in this non-interactive check workflow.
 - `cd src/frontend && npm run test -- src/pages/AgentWorkspacePage/__tests__/workspace-layout.test.tsx src/pages/AgentWorkspacePage/__tests__/index.test.tsx` ✅ passed.
@@ -538,22 +602,26 @@ Validate the full loading/error/retry/empty/success matrix for each server-backe
 ## Phase 4: Conversation Column + Composer + Result Card
 
 ### Main conversation column strategy
-- `ConversationThread` keeps the outer scroll contract (`flex-1 min-h-0 overflow-y-auto`).
+
+- `WorkspaceConversationThread` keeps the outer scroll contract (`flex-1 min-h-0 overflow-y-auto`).
 - Added an inner centered wrapper with `w-full max-w-[760px] mx-auto` semantics (`self-center`) to keep message width readable on wide screens.
 - Added `data-testid="conversation-centered-column"` for stable layout assertions in tests.
 
 ### Message readability updates
+
 - Message body text increased to 14px equivalent (`text-sm`).
 - Metadata/timestamps remain at 12px (`text-xs`).
 - Existing theme tokens/colors were preserved.
 
 ### StepListCard spacing updates
+
 - Row height increased to 35px (from 30px).
 - Step text increased to 13px.
 - Status markers (done/active/pending) were preserved.
 - Long labels now use safer truncation containment with `min-w-0` + `flex-1` in the left row content.
 
 ### ToolChoiceCard compact vs non-compact behavior
+
 - `compact=false` (main conversation): responsive card grid (`1/2/3` columns based on breakpoint) with stronger selected card styling via existing selected border/background logic.
 - `compact=true` (inspector): keeps vertical compact list behavior.
 - Rendering logic remains shared; layout differences are class-based conditionals.
@@ -562,13 +630,15 @@ Validate the full loading/error/retry/empty/success matrix for each server-backe
   - `tool-choice-layout-compact`
 
 ### Conversation transcript data strategy
-- `ConversationThread` is driven by `GET /api/v1/workspace/runs/{run_id}/messages`.
+
+- `WorkspaceConversationThread` is driven by `GET /api/v1/workspace/runs/{run_id}/messages`.
 - `WorkspaceRunMessageListResponse.items` is the chat timeline source of truth.
 - Event-derived updates may remain optimistic/transient until the messages query refetches.
 - `run.events` are for audit/trace/debug, not the primary chat transcript.
 - Empty messages can display planning/context cards from `run.plan` and `run.toolChoices`.
 
 ### Prompt composer layout
+
 - `WorkspacePromptInput` now uses a centered inner wrapper matching conversation max-width (`max-w-[760px]`).
 - Composer remains in bottom section of `RunMainPanel`.
 - Textarea uses 14px typography (`text-sm`).
@@ -576,7 +646,7 @@ Validate the full loading/error/retry/empty/success matrix for each server-backe
 
 ### Prompt composer submit contract
 
-`WorkspacePromptInput` submits a structured composer payload to the page controller:
+Feature-owned `WorkspacePromptInput` submits a structured composer payload to the page controller:
 
 ```ts
 type WorkspacePromptSubmitPayload = {
@@ -590,7 +660,7 @@ type WorkspacePromptSubmitPayload = {
 Follow-up messages for an existing run send this structured payload to `POST /api/v1/workspace/runs/{runId}/messages`. The follow-up body includes:
 
 - `text` — trimmed composer text.
-- `files` — uploaded attachment ids or file references selected in the composer. Internally, the composer keeps richer pending-file chip metadata for display/removal, but the structured submit payload exposes only the ids/references that the run-message API accepts.
+- `files` — runtime `filePath`/`uri` references selected in the composer. Internally, the composer keeps richer pending-file chip metadata for display/removal; `attachmentId` stays audit/display-only and is never submitted as a runtime file.
 - `evidenceScopeId` — the selected evidence scope, when one is selected.
 - `agentName` — the selected agent name, when one is selected.
 
@@ -604,37 +674,43 @@ The create-run request intentionally omits `initialMessage`, `files`, `evidenceS
 
 #### Attach behavior
 
-- **Attach** is disabled before a `runId` exists, including local session shells that have not completed first prompt promotion.
+- The visible Attach control lives in the composer `+` tools menu as **Attach files**.
+- **Attach files** is disabled before a `runId` or source `flowId` upload target exists, including local session shells that have not completed first prompt promotion.
 - Attachment uploads use `multipart/form-data` with the upload part in multipart field `file`.
-- Successful uploads are added to the composer as removable chips so the user can review or remove them before sending the follow-up message. Removing a chip only removes that id from the pending composer payload; it does not delete the already-uploaded attachment record.
+- Successful uploads are added to the dedicated attachment tray between the textarea and footer so the user can review or remove them before sending the follow-up message. The tray is capped to a compact scroll area that fits inside the fixed composer height; multiple chips or failed-upload messages scroll within the tray instead of clipping the textarea or footer. Removing a chip only removes that id from the pending composer payload; it does not delete the already-uploaded attachment record.
 
 #### Evidence Scope behavior
 
-- The Evidence Scope selector is controlled composer state with separate `selectedEvidenceScopeId` and `selectedEvidenceScopeLabel` values. The trigger renders the label, while prompt/attachment payloads use the id only after the current `GET /api/v1/workspace/evidence-scopes` response includes that id as an enabled, UUID-backed option.
-- Scope discovery calls `GET /api/v1/workspace/evidence-scopes` with the source flow id (`flow_id`) and optional `tenant_id`; the UI must not synthesize stale scope ids into the menu. If the selected id disappears from the response, is disabled, or the query errors, the composer clears the selected id and falls back to the `Select scope` label.
-- Clicking or keyboard-selecting an enabled option sets the selected id, updates the visible label, and closes the menu. Disabled options remain visible with their disabled reason, but pointer and keyboard activation do not select them or close the menu.
-- Failed scope loading shows an inline error plus Retry action. An empty successful list shows an explicit empty state.
-- The selected `evidenceScopeId` is included in follow-up `/messages/stream` payloads after a `runId` exists.
+- The Evidence Scope selector UI is intentionally hidden in the composer for this iteration. Do not expose a footer button or `+` menu item for selecting scope until product requirements change.
+- The composer still owns controlled scope state with separate `selectedEvidenceScopeId` and `selectedEvidenceScopeLabel` values, and scope discovery still calls `GET /api/v1/workspace/evidence-scopes` with the source flow id (`flow_id`) and optional `tenant_id`.
+- Prompt/attachment payloads use the id only after the current evidence-scope response includes that id as an enabled, UUID-backed option. If the selected id disappears from the response, is disabled, or the query errors, the composer clears the selected id and label state.
+- Re-enable the selector only by changing the disabled composer tool flag (`SHOW_WORKSPACE_COMPOSER_SCOPE_TOOL`) and restoring the hidden menu item/trigger behavior.
+- The selected `evidenceScopeId` is included in follow-up `/messages/stream` payloads after a `runId` exists when selection state is already valid.
 - First prompt promotion still omits `evidenceScopeId` from create-run. After create-run returns the promoted `runId`, the subsequent `/messages/stream` call receives the selected `evidenceScopeId` when the selection is still validated by the evidence-scopes response.
 
 #### Agent behavior
 
-- The Agent selector is populated from the current run agent plus `availableAgents`, with duplicate names collapsed for display.
-- The selected `agentName` is included in follow-up message payloads only.
+- The Agent selector UI is intentionally hidden in the composer for this iteration. Do not expose a footer button or `+` menu item for selecting an agent until product requirements change.
+- Agent composer state is preserved: the default selected agent comes from the current run/detail state, and `availableAgents` can continue to be passed for future reactivation.
+- The selected/default `agentName` is included in follow-up message payloads only.
 - The selected `agentName` is not included in create-run payloads until backend schema support is added.
+- Re-enable the selector only by changing the disabled composer tool flag (`SHOW_WORKSPACE_COMPOSER_AGENT_TOOL`) and restoring the hidden menu item/trigger behavior.
 
 ### Vertical layout stability (`RunMainPanel`)
+
 - Prompt container and trace console heights are now explicitly `shrink-0` to preserve bottom visibility.
-- `ConversationThread` remains the scrollable area in the `min-h-0` flex column chain.
+- `WorkspaceConversationThread` remains the scrollable area in the `min-h-0` flex column chain.
 
 ### Tests added
+
 - Added `src/frontend/src/pages/AgentWorkspacePage/__tests__/conversation-components.test.tsx` covering:
-  - ConversationThread core message rendering, planning/context fallback cards, centered wrapper,
+  - WorkspaceConversationThread core message rendering, planning/context fallback cards, centered wrapper,
   - StepListCard status markers and long labels,
   - ToolChoiceCard compact/non-compact layout modes + selected summary/score rendering,
   - WorkspacePromptInput controls, typing, shortcut submit, callbacks, centered wrapper.
 
 ### Commands run and results
+
 - `cd src/frontend && npm run test -- src/pages/AgentWorkspacePage/__tests__/conversation-components.test.tsx src/pages/AgentWorkspacePage/__tests__/workspace-layout.test.tsx src/pages/AgentWorkspacePage/__tests__/index.test.tsx` ✅ passed.
 - `cd src/frontend && npm run lint` ⚠️ failed with repository-wide lint violations outside `AgentWorkspacePage` scope; representative current diagnostics include `NodeDescription/index.tsx:194 lint/a11y/noStaticElementInteractions`, Playwright utility `noConsole`, and GenericNode/ListSelection `noExplicitAny` findings.
 - `cd src/frontend && npm run type-check` ⚠️ script runs `tsc` followed by `vite` and does not produce a finite non-interactive completion signal for this workflow.
@@ -643,12 +719,14 @@ The create-run request intentionally omits `initialMessage`, `files`, `evidenceS
 ## Phase 5: Trace Console + Right Inspector Readability/Scroll Refinement
 
 ### Trace Console structure and tab behavior
+
 - Trace console header typography was raised to readable 12px-equivalent (`text-xs`) and split into two horizontal regions: tabs on the left and run stats on the right.
 - Tabs and stats now each have horizontal overflow fallback (`overflow-x-auto`) to preserve one-line readability instead of wrapping/compressing text.
 - Collapse/expand control remains in place and unchanged in behavior.
 - Trace tab fallback behavior remains unchanged when `run.trace.tabs` is empty: the bottom console still exposes Timeline, Raw events, Guardrails, and Retries / latency. The selected bottom-console tab is controlled by page-owned `traceConsoleTab`, with uncontrolled fallback behavior retained only for standalone `TraceConsoleBar` usage.
 
 #### TraceConsoleBar child-page equivalent: stream-fed trace updates
+
 - The local `TraceConsoleBar` documentation source of truth is this subsection plus the `Trace Console structure and tab behavior` and `Trace Console height and overflow strategy` sections. It should be treated as the TraceConsoleBar Confluence child-page equivalent until a separate published child page exists.
 - `TraceConsoleBar` receives trace content plus its selected `traceConsoleTab` and `traceCollapsed` values from page-owned run/layout state and run-scoped trace queries. Stream events feed it indirectly through the reducer's `trace.event.created` handling and trace query invalidation/refetch; the bar does not subscribe to SSE, own stream parsing, or own the canonical page-level Trace Console tab/collapse state itself.
 - Collapse, console-tab selection, and resize are UI concerns, not stream data concerns. Stream-fed trace updates must preserve the current `traceConsoleTab`, collapsed/expanded state, and persisted trace height so new trace rows can arrive without changing the user's console layout.
@@ -660,7 +738,6 @@ The create-run request intentionally omits `initialMessage`, `files`, `evidenceS
 - `TraceGuardrailsView` must not render fake/static guardrail cards. If neither `/guardrails` nor run detail fallback fields provide displayable guardrail data, it must show `No guardrail checks or events recorded.` rather than synthetic cards.
 - Guardrails console loading, error, and retry states are local to the bottom `TraceConsoleBar` Guardrails tab and must not alter or reuse inspector loading/error state.
 - Guardrails status badges normalize both `warn` and `warning` to warning styling, `failed` to error styling, and `pass` to success styling so checks and events remain visually consistent across backend status spellings.
-
 
 #### Step 7 final validation for TraceConsoleBar / run stream on 2026-06-07
 
@@ -690,14 +767,14 @@ cd src/frontend && npm run lint
 
 Result: failed, exit status `1`. This is a repository-wide failure outside the changed docs-only scope; the changed scope's targeted tests passed in the focused Jest command above. Exact representative failing files/messages from the command output:
 
-  - `src/CustomNodes/GenericNode/components/NodeDescription/index.tsx:194:9 lint/a11y/noStaticElementInteractions` — `Static Elements should not be interactive.`
-  - `tests/utils/select-anthropic-model.ts:20:7 lint/suspicious/noConsole` — `Don't use console.`
-  - `tests/utils/select-gpt-model.ts:20:7 lint/suspicious/noConsole` — `Don't use console.`
-  - `tests/utils/upload-file.ts:50:12 lint/correctness/noUnusedVariables` — `This variable error is unused.`
-  - `src/CustomNodes/GenericNode/__tests__/restore-dismissed-node.test.tsx:18:35 lint/suspicious/noExplicitAny` — `Unexpected any. Specify a different type.`
-  - `src/CustomNodes/GenericNode/components/ListSelectionComponent/index.tsx:9:10 lint/correctness/noUnusedImports` — `Several of these imports are unused.`
-  - `src/CustomNodes/GenericNode/components/NodeOutputParameter/NodeOutputs.tsx:17:12 lint/suspicious/noExplicitAny` — `Unexpected any. Specify a different type.`
-  - Summary: Biome checked `2124` files, reported `Found 1084 errors` and `Found 179 warnings`, and stopped detailed reporting at `Diagnostics not shown: 1243`.
+- `src/CustomNodes/GenericNode/components/NodeDescription/index.tsx:194:9 lint/a11y/noStaticElementInteractions` — `Static Elements should not be interactive.`
+- `tests/utils/select-anthropic-model.ts:20:7 lint/suspicious/noConsole` — `Don't use console.`
+- `tests/utils/select-gpt-model.ts:20:7 lint/suspicious/noConsole` — `Don't use console.`
+- `tests/utils/upload-file.ts:50:12 lint/correctness/noUnusedVariables` — `This variable error is unused.`
+- `src/CustomNodes/GenericNode/__tests__/restore-dismissed-node.test.tsx:18:35 lint/suspicious/noExplicitAny` — `Unexpected any. Specify a different type.`
+- `src/CustomNodes/GenericNode/components/ListSelectionComponent/index.tsx:9:10 lint/correctness/noUnusedImports` — `Several of these imports are unused.`
+- `src/CustomNodes/GenericNode/components/NodeOutputParameter/NodeOutputs.tsx:17:12 lint/suspicious/noExplicitAny` — `Unexpected any. Specify a different type.`
+- Summary: Biome checked `2124` files, reported `Found 1084 errors` and `Found 179 warnings`, and stopped detailed reporting at `Diagnostics not shown: 1243`.
 
 - Repository-wide frontend type check:
 
@@ -707,16 +784,17 @@ cd src/frontend && npm run type-check
 
 Result: failed, exit status `2`. This is a repository-wide failure outside the changed docs-only scope; the changed scope's targeted tests passed in the focused Jest command above. Exact representative failing files/messages from the command output:
 
-  - `src/CustomNodes/GenericNode/__tests__/restore-dismissed-node.test.tsx:292:15 TS2739` — `Type '{ value: string; }' is missing the following properties from type 'InputFieldType': type, required, list, show, readonly`.
-  - `src/CustomNodes/GenericNode/components/NodeDialogComponent/index.tsx:256:16 TS2739` — `ParameterRenderComponent` props are missing `showParameter` and `inspectionPanel`.
-  - `src/CustomNodes/GenericNode/components/NodeDialogComponent/index.tsx:268:20 TS2352` — conversion of `InputFieldType` to `{ disabled: boolean }` may be a mistake.
-  - `src/CustomNodes/GenericNode/components/NodeInputField/index.tsx:190:12 TS2741` — `inspectionPanel` is missing for `CustomParameterComponent`.
-  - `src/CustomNodes/GenericNode/components/outputModal/index.tsx:35:27 TS2339` — `Property 'message' does not exist on type 'OutputLogType | LogsLogType[]'.`
-  - `src/CustomNodes/helpers/__tests__/check-code-validity.test.ts:4:31 TS2352` — conversion of an incomplete custom component fixture to `NodeDataType` may be a mistake because `id` is missing.
-  - `src/components/core/canvasControlsComponent/__tests__/Dropdowns.test.tsx:97:23 TS2322` — `Property 'isOpen' does not exist on type 'IntrinsicAttributes'.`
-  - `src/components/core/dropdownComponent/__tests__/dropdownValueReset.test.tsx:140:8 TS2739` — `Dropdown` props are missing `editNode`, `handleOnNewValue`, and `disabled`.
+- `src/CustomNodes/GenericNode/__tests__/restore-dismissed-node.test.tsx:292:15 TS2739` — `Type '{ value: string; }' is missing the following properties from type 'InputFieldType': type, required, list, show, readonly`.
+- `src/CustomNodes/GenericNode/components/NodeDialogComponent/index.tsx:256:16 TS2739` — `ParameterRenderComponent` props are missing `showParameter` and `inspectionPanel`.
+- `src/CustomNodes/GenericNode/components/NodeDialogComponent/index.tsx:268:20 TS2352` — conversion of `InputFieldType` to `{ disabled: boolean }` may be a mistake.
+- `src/CustomNodes/GenericNode/components/NodeInputField/index.tsx:190:12 TS2741` — `inspectionPanel` is missing for `CustomParameterComponent`.
+- `src/CustomNodes/GenericNode/components/outputModal/index.tsx:35:27 TS2339` — `Property 'message' does not exist on type 'OutputLogType | LogsLogType[]'.`
+- `src/CustomNodes/helpers/__tests__/check-code-validity.test.ts:4:31 TS2352` — conversion of an incomplete custom component fixture to `NodeDataType` may be a mistake because `id` is missing.
+- `src/components/core/canvasControlsComponent/__tests__/Dropdowns.test.tsx:97:23 TS2322` — `Property 'isOpen' does not exist on type 'IntrinsicAttributes'.`
+- `src/components/core/dropdownComponent/__tests__/dropdownValueReset.test.tsx:140:8 TS2739` — `Dropdown` props are missing `editNode`, `handleOnNewValue`, and `disabled`.
 
 ### Trace Console height and overflow strategy
+
 - Replaced fixed `41/162` assumptions at the main panel level with clearer compact/expanded sizing:
   - collapsed container: `h-[56px]`
   - expanded container: `h-[208px]`
@@ -724,6 +802,7 @@ Result: failed, exit status `2`. This is a repository-wide failure outside the c
 - View-level content (`Timeline`, `Raw events`, `Guardrails`, `Retries`) now fills available trace body height and scrolls internally when needed.
 
 ### Trace views refinements
+
 - **Timeline**:
   - Improved lane/axis readability (`text-xs`) and lane spacing.
   - Added horizontal overflow fallback with a minimum timeline canvas width for narrow viewports.
@@ -749,12 +828,14 @@ Result: failed, exit status `2`. This is a repository-wide failure outside the c
   - Latency samples and retry groups have explicit combined empty states: no latency, no retry groups, and no latency-or-retry-groups are distinct user-visible states.
 
 ### Right inspector width and scroll strategy
+
 - Inspector width adjusted to `360px` to balance readability and preserve central workspace width.
 - Maintained `shrink-0` and `overflow-hidden` on panel shell.
 - Internal content remains scrollable via `overflow-y-auto` with `min-h-0` to avoid page-level overflow.
 - Increased inspector tab/section typography for readability while preserving current data behavior and strict typing.
 
 ### Tests added
+
 - Added `src/frontend/src/pages/AgentWorkspacePage/__tests__/trace-console-inspector.test.tsx` covering:
   - `TraceConsoleHeader` controls, labels, tabs, stats, tab click callback.
   - `TraceConsoleBar` collapsed/expanded behavior and fallback tabs.
@@ -768,6 +849,7 @@ Result: failed, exit status `2`. This is a repository-wide failure outside the c
   - `RunInspectorPanel` overview rendering, tab switching callback, and compact `ToolChoiceCard` rendering.
 
 ### Commands run and results
+
 - `cd src/frontend && npm run test -- src/pages/AgentWorkspacePage/__tests__/trace-console-inspector.test.tsx src/pages/AgentWorkspacePage/__tests__/conversation-components.test.tsx src/pages/AgentWorkspacePage/__tests__/workspace-layout.test.tsx src/pages/AgentWorkspacePage/__tests__/index.test.tsx` ✅ passed.
 - `cd src/frontend && npm run lint` ⚠️ failed with repository-wide Biome diagnostics outside `AgentWorkspacePage` scope; representative current diagnostics include `NodeDescription/index.tsx:194 lint/a11y/noStaticElementInteractions`, Playwright utility `noConsole`, and GenericNode/ListSelection `noExplicitAny` findings.
 - `cd src/frontend && npm run type-check` ⚠️ failed with repository-wide TypeScript diagnostics outside `AgentWorkspacePage` scope; representative current diagnostics include GenericNode `TS2739` fixture/prop errors, `NodeInputField` missing `inspectionPanel`, and dropdown test prop-shape errors. See the Step 7 final validation section for the exact latest command result.
@@ -776,13 +858,15 @@ Result: failed, exit status `2`. This is a repository-wide failure outside the c
 ## Phase 6: Final Regression Pass
 
 ### Final component hierarchy
+
 - `AgentWorkspacePage`
   - `RunSidebar` (left, full height)
   - right column (`WorkspaceTopBar` + content row)
-    - `RunMainPanel` (`RunHeader` + `ConversationThread` + `WorkspacePromptInput` + `TraceConsoleBar`)
+    - `RunMainPanel` (`RunHeader` + feature-owned `WorkspaceConversationThread` + feature-owned `WorkspacePromptInput` + `TraceConsoleBar`)
     - `RunInspectorPanel` (`InspectorTabs` + synchronized tab content)
 
 ### Final layout rules
+
 - Sidebar remains fixed-width (`w-[288px]`) and full-height (`h-full`) in page row.
 - Main workspace column is `flex-1 min-w-0 flex-col`; top bar is scoped to this column.
 - Main content row remains `flex min-h-0 flex-1` to preserve internal scroll areas.
@@ -790,21 +874,25 @@ Result: failed, exit status `2`. This is a repository-wide failure outside the c
 - Conversation and composer remain centered via shared max-width wrapper.
 
 ### Header / unwanted-bar fix status
+
 - No extra header or tab bar is rendered between `RunHeader` and the conversation thread.
 - Header compactness and direct conversation continuity remain preserved.
 
 ### Trace Console and Inspector scroll strategy
+
 - Trace console keeps collapsed/expanded fixed heights with internal overflow.
 - Trace views (`Timeline`, `Raw events`, `Guardrails`, `Retries`) keep internal scroll behavior.
 - Inspector remains fixed-width with internal vertical scrolling.
 
 ### Accessibility regression checks
+
 - Filter controls expose selected state with `role="tab"` + `aria-selected` (and keep `aria-pressed`).
 - Main and inspector tabs expose selected state with `role="tab"` + `aria-selected`.
 - Prompt composer submit shortcut supports both Ctrl+Enter and Cmd+Enter.
 - `AgentWorkspacePage` owns the global Cmd/Ctrl+K keydown listener that focuses the `RunSidebar` search input. `RunSidebar` stays presentational/controlled for this shortcut: it renders the search input, renders the platform-aware hint (`⌘K` on macOS-like platforms, `Ctrl K` otherwise), and forwards `searchInputRef`; it must not register a global `window` keydown listener.
 
 ### Final test plan and commands run
+
 This section reflects the final validation commands actually run on 2026-06-07 for the current docs-only update. Backend validation not required because no backend schemas/services/routes changed.
 
 - `cd src/frontend && npm run test -- src/pages/AgentWorkspacePage/__tests__/trace-console-inspector.test.tsx src/pages/AgentWorkspacePage/__tests__/workspace-layout.test.tsx src/pages/AgentWorkspacePage/__tests__/index.test.tsx src/controllers/API/queries/workspace/__tests__/*.test.ts` — passed, exit status `0`; `6` suites and `241` tests passed.
@@ -813,6 +901,7 @@ This section reflects the final validation commands actually run on 2026-06-07 f
 - `cd src/frontend && npm run type-check` — failed, exit status `2`; representative repository-wide TypeScript diagnostics included `src/CustomNodes/GenericNode/__tests__/restore-dismissed-node.test.tsx:292:15 TS2739`, `src/CustomNodes/GenericNode/components/NodeDialogComponent/index.tsx:256:16 TS2739`, `src/CustomNodes/GenericNode/components/NodeInputField/index.tsx:190:12 TS2741`, `src/CustomNodes/GenericNode/components/outputModal/index.tsx:35:27 TS2339`, and `src/components/core/dropdownComponent/__tests__/dropdownValueReset.test.tsx:140:8 TS2739`. The changed scope's targeted tests passed.
 
 ### Known limitations
+
 - UI still uses `MOCK_AGENT_WORKSPACE_RUN` only as fallback/demo data in compatibility paths; selected persisted runs load messages and conversation stream state from `/api/v1/workspace/runs/{runId}/messages` and `/api/v1/workspace/runs/{runId}/messages/stream`.
 - Backend run messages, attachments, and SSE stream routes are implemented under `/api/v1/workspace`.
 - Conversation streaming executes through the existing playground/build pipeline and adapter boundary. Token deltas are transient client-only partial messages until a complete persisted assistant `WorkspaceRunMessageRead` arrives and the message list refetch confirms the transcript.
@@ -822,6 +911,7 @@ This section reflects the final validation commands actually run on 2026-06-07 f
 ## Phase 0: Backend Workspace Skeleton
 
 ### Backend API surface
+
 - Added a versioned Agent Workspace router at `/api/v1/workspace`.
 - Future Agent Workspace APIs should remain under the `/api/v1/workspace` prefix.
 
@@ -1063,13 +1153,13 @@ Exports one persisted workspace run owned by the current active user. Export is 
   - `run_id: UUID` — workspace run identifier.
 - Query parameters:
 
-| Name | Type | Default | Notes |
-| --- | --- | --- | --- |
-| `format` | `json` or `markdown` | `json` | Selects a structured JSON export or Markdown download. |
-| `include_trace` | boolean | `false` | Includes sanitized trace data only when server-side export policy permits it. |
-| `include_evidence` | boolean | `true` | Includes sanitized evidence only when server-side export policy permits it. |
-| `include_memory` | boolean | `false` | Includes sanitized memory only when requested and policy permits it. |
-| `include_ops` | boolean | `true` | Includes sanitized ops metrics only when server-side export policy permits it. |
+| Name               | Type                 | Default | Notes                                                                          |
+| ------------------ | -------------------- | ------- | ------------------------------------------------------------------------------ |
+| `format`           | `json` or `markdown` | `json`  | Selects a structured JSON export or Markdown download.                         |
+| `include_trace`    | boolean              | `false` | Includes sanitized trace data only when server-side export policy permits it.  |
+| `include_evidence` | boolean              | `true`  | Includes sanitized evidence only when server-side export policy permits it.    |
+| `include_memory`   | boolean              | `false` | Includes sanitized memory only when requested and policy permits it.           |
+| `include_ops`      | boolean              | `true`  | Includes sanitized ops metrics only when server-side export policy permits it. |
 
 **Download behavior**
 
@@ -1162,9 +1252,9 @@ Exports sanitized memory ledger data for one persisted workspace run owned by th
   - `run_id: UUID` — workspace run identifier.
 - Query parameters:
 
-| Name | Type | Default | Notes |
-| --- | --- | --- | --- |
-| `format` | `json` | `json` | Only sanitized JSON memory export is in contract. |
+| Name     | Type   | Default | Notes                                             |
+| -------- | ------ | ------- | ------------------------------------------------- |
+| `format` | `json` | `json`  | Only sanitized JSON memory export is in contract. |
 
 **Download behavior**
 
@@ -1341,7 +1431,6 @@ The display contract explicitly treats notifications as attention counts, not un
 
 The run detail endpoint returns trace summaries and references only. It does not expose raw trace payloads, hidden prompts, secrets, credentials, hidden reasoning, or raw tool payloads in the `trace`, `traceEvents`, `events`, or related summary fields. Child read schemas intentionally omit raw JSON payload fields such as stage/tool/metric/check/source `metadataJson`, event `payloadJson`, and memory-entry `value`; run-level `metadataJson` is returned as an empty object while allowlisted display arrays are sanitized before serialization.
 
-
 #### `GET /api/v1/workspace/runs/{run_id}/messages`
 
 Returns cursor-paginated conversation messages for one workspace run that belongs to and was created by the current active user.
@@ -1443,7 +1532,12 @@ type WorkspaceRunMessageCreateResponse = WorkspaceRunMessageRead & {
   executionMetadata: {
     run_id: string; // UUID
     run_status: "PENDING" | "RUNNING" | "BLOCKED" | "COMPLETED" | "FAILED";
-    previous_run_status: "PENDING" | "RUNNING" | "BLOCKED" | "COMPLETED" | "FAILED";
+    previous_run_status:
+      | "PENDING"
+      | "RUNNING"
+      | "BLOCKED"
+      | "COMPLETED"
+      | "FAILED";
     event_id: string; // UUID of the persisted workspace event
     event_sequence: number;
     continuation_requested: boolean;
@@ -1604,25 +1698,28 @@ Supported event names are passed through after normalizing case/separators. Know
 - The stream contract does not expose hidden prompts, credentials, raw tool payloads, hidden reasoning, raw attachment contents, or unsanitized trace payloads.
 
 ### Backend service and schema scaffolding
+
 - Added the `langflow.services.workspace` package as the home for workspace service code and frontend-compatible read schemas.
 - Added string enum contracts for run status (`PENDING`, `RUNNING`, `BLOCKED`, `COMPLETED`, `FAILED`) and stage status (`DONE`, `ACTIVE`, `PENDING`, `BLOCKED`).
 - Added read-schema placeholders for run summaries/details, display metadata, stages, tool choices, metrics, and API error responses.
 
 ### Database model scaffolding
+
 - Added workspace SQLModel table skeletons under `langflow.services.database.models.workspace` for runs, events, stages, tool choices, attachments, guardrail records, evidence, approvals, memory, and ops metrics.
 - `WorkspaceRun` includes indexed flow/session/trace/tenant/creator/parent fields, timezone-aware timestamp defaults, frontend-compatible enum storage, JSON metadata, and the Phase 0 composite indexes.
 - No Alembic migration was added in this phase; persistence rollout remains deferred until the migration pattern and product scope are confirmed.
 
 ### Backend tests added
+
 - Added unit coverage for authenticated router import/registration at `/api/v1/workspace`, permission-denied handling, and unknown workspace route handling.
 - Added schema validation coverage for frontend-compatible workspace statuses, invalid status rejection, and `WorkspaceRunDetail` serialization, including the no-raw-payload/no-secret boundary for run detail responses.
 - Added model construction coverage for `WorkspaceRun` and `WorkspaceRunEvent`, including required run indexes.
 
 ### Review and verification follow-up
+
 - Reviewed the Phase 0 backend skeleton for route registration, authentication posture, frontend-compatible schema contracts, and SQLModel construction safety.
 - Tightened the hidden workspace registration check so it depends on the current active user before any future workspace endpoint exposes run-related state.
 - Re-ran the focused backend workspace tests after documentation updates and kept the known Phase 0 persistence limitation unchanged: no Alembic migration is included yet.
-
 
 ### Final validation on 2026-06-03
 
@@ -1779,18 +1876,18 @@ Concise evidence for remaining repository-wide issues:
 
 ### Final manual acceptance checklist
 
-| Requested item | Status | Evidence |
-| --- | --- | --- |
-| Edit `docs/jai/agent-workspace-ui-layout.md`. | Pass | This Step 7 section was appended to the Agent Workspace UI layout document. |
-| Add a final “Step 7 production cleanup and final regression” section. | Pass | This section is titled `Step 7 production cleanup and final regression`. |
-| Document that production Agent Workspace no longer imports mock run/result fixtures after the fixture move. | Pass | The production fixture cleanup note records the moved fixture location and the no-output production import search. |
-| Record the exact focused Agent Workspace Jest command result. | Pass | The focused Jest command passed with exit status `0`, `5` suites passed, and `157` tests passed. |
-| Record the exact frontend build command result. | Pass | The frontend build passed with exit status `0` and Vite reported `✓ built in 1m 51s`. |
-| Record the exact frontend format command result. | Pass | The frontend format check failed with exit status `1`; representative repository-wide Biome format/lint evidence is listed above. |
-| Record the exact frontend lint command result. | Pass | The frontend lint check failed with exit status `1`; representative repository-wide Biome lint evidence is listed above. |
-| Record the exact frontend type-check command result. | Pass | The frontend type-check failed with exit status `2`; representative repository-wide TypeScript evidence is listed above. |
-| If repository-wide lint/type/format failures remain, include command, exit status, and concise evidence naming representative files/errors. | Pass | `npm run check-format`, `npm run lint`, and `npm run type-check` include failing command, exit status, totals, and representative file/error evidence. |
-| Final manual acceptance checklist includes pass/fail/blocked status for each requested item. | Pass | This checklist records status and evidence for every requested item. |
+| Requested item                                                                                                                              | Status | Evidence                                                                                                                                               |
+| ------------------------------------------------------------------------------------------------------------------------------------------- | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Edit `docs/jai/agent-workspace-ui-layout.md`.                                                                                               | Pass   | This Step 7 section was appended to the Agent Workspace UI layout document.                                                                            |
+| Add a final “Step 7 production cleanup and final regression” section.                                                                       | Pass   | This section is titled `Step 7 production cleanup and final regression`.                                                                               |
+| Document that production Agent Workspace no longer imports mock run/result fixtures after the fixture move.                                 | Pass   | The production fixture cleanup note records the moved fixture location and the no-output production import search.                                     |
+| Record the exact focused Agent Workspace Jest command result.                                                                               | Pass   | The focused Jest command passed with exit status `0`, `5` suites passed, and `157` tests passed.                                                       |
+| Record the exact frontend build command result.                                                                                             | Pass   | The frontend build passed with exit status `0` and Vite reported `✓ built in 1m 51s`.                                                                  |
+| Record the exact frontend format command result.                                                                                            | Pass   | The frontend format check failed with exit status `1`; representative repository-wide Biome format/lint evidence is listed above.                      |
+| Record the exact frontend lint command result.                                                                                              | Pass   | The frontend lint check failed with exit status `1`; representative repository-wide Biome lint evidence is listed above.                               |
+| Record the exact frontend type-check command result.                                                                                        | Pass   | The frontend type-check failed with exit status `2`; representative repository-wide TypeScript evidence is listed above.                               |
+| If repository-wide lint/type/format failures remain, include command, exit status, and concise evidence naming representative files/errors. | Pass   | `npm run check-format`, `npm run lint`, and `npm run type-check` include failing command, exit status, totals, and representative file/error evidence. |
+| Final manual acceptance checklist includes pass/fail/blocked status for each requested item.                                                | Pass   | This checklist records status and evidence for every requested item.                                                                                   |
 
 ## Historical Agent Workspace TopBar/Run/Stop validation on 2026-06-07 (TopBar-specific; not Step 7 final validation)
 
@@ -1851,23 +1948,23 @@ Result on 2026-06-07: failed on existing repository-wide TypeScript errors outsi
 
 The code paths needed for the requested scenarios were statically verified, but no browser session was launched in this validation pass. The checklist remains:
 
-| Scenario | Status | Notes |
-| --- | --- | --- |
-| Open public shared Agent Workspace page. | Not manually run | Covered indirectly by shared workspace route/hook tests. |
-| Default Session visible. | Not manually run | Covered by AgentWorkspacePage focused tests. |
-| Type prompt and click chat Send. | Not manually run | Composer path covered by focused Jest tests and shared execution-path review. |
-| Type prompt and click TopBar Run. | Not manually run | TopBar path covered by focused Jest tests and shared execution-path review. |
-| Confirm both create/promote run identically from local shell. | Not manually run | Static review confirms shared frontend execution path; backend/frontend tests cover initial context preservation. |
-| Select persisted run, send follow-up via chat Send. | Not manually run | Covered by post-message focused tests. |
-| Select persisted run, send follow-up via TopBar Run. | Not manually run | Shares the same composer submit path as chat Send. |
-| Trigger Stop during in-flight create-run. | Not manually run | Static review confirms active create-run requests are aborted locally. |
-| Trigger Stop during in-flight post-message. | Not manually run | Static review confirms active post-message requests are aborted locally. |
-| Trigger Stop on active persisted run if cancel API exists. | Not manually run | Covered by frontend cancel hook tests and backend cancel API/service tests. |
-| Confirm terminal runs disable Stop. | Not manually run | Static review confirms frontend terminal disable state; backend tests confirm terminal cancel returns conflict. |
-| Toggle scope lock. | Not manually run | Covered by patch-run path and docs; scope lock is metadata only. |
-| Refresh TopBar summary, messages, and current active tab data. | Not manually run | Covered by TopBar focused tests and backend TopBar API tests; full run detail is not implied unless explicitly wired. |
-| Open approvals/notifications. | Not manually run | Covered by TopBar focused tests. |
-| Confirm stream updates still reconcile run status and sidebar status. | Not manually run | Covered by `workspaceRunEventsReducer` focused tests. |
+| Scenario                                                              | Status           | Notes                                                                                                                 |
+| --------------------------------------------------------------------- | ---------------- | --------------------------------------------------------------------------------------------------------------------- |
+| Open public shared Agent Workspace page.                              | Not manually run | Covered indirectly by shared workspace route/hook tests.                                                              |
+| Default Session visible.                                              | Not manually run | Covered by AgentWorkspacePage focused tests.                                                                          |
+| Type prompt and click chat Send.                                      | Not manually run | Composer path covered by focused Jest tests and shared execution-path review.                                         |
+| Type prompt and click TopBar Run.                                     | Not manually run | TopBar path covered by focused Jest tests and shared execution-path review.                                           |
+| Confirm both create/promote run identically from local shell.         | Not manually run | Static review confirms shared frontend execution path; backend/frontend tests cover initial context preservation.     |
+| Select persisted run, send follow-up via chat Send.                   | Not manually run | Covered by post-message focused tests.                                                                                |
+| Select persisted run, send follow-up via TopBar Run.                  | Not manually run | Shares the same composer submit path as chat Send.                                                                    |
+| Trigger Stop during in-flight create-run.                             | Not manually run | Static review confirms active create-run requests are aborted locally.                                                |
+| Trigger Stop during in-flight post-message.                           | Not manually run | Static review confirms active post-message requests are aborted locally.                                              |
+| Trigger Stop on active persisted run if cancel API exists.            | Not manually run | Covered by frontend cancel hook tests and backend cancel API/service tests.                                           |
+| Confirm terminal runs disable Stop.                                   | Not manually run | Static review confirms frontend terminal disable state; backend tests confirm terminal cancel returns conflict.       |
+| Toggle scope lock.                                                    | Not manually run | Covered by patch-run path and docs; scope lock is metadata only.                                                      |
+| Refresh TopBar summary, messages, and current active tab data.        | Not manually run | Covered by TopBar focused tests and backend TopBar API tests; full run detail is not implied unless explicitly wired. |
+| Open approvals/notifications.                                         | Not manually run | Covered by TopBar focused tests.                                                                                      |
+| Confirm stream updates still reconcile run status and sidebar status. | Not manually run | Covered by `workspaceRunEventsReducer` focused tests.                                                                 |
 
 ### Run export UI and QA preview
 
@@ -1925,3 +2022,68 @@ This pass did not add UI features. It revalidated the existing Agent Workspace f
 - `cd src/frontend && npm run lint` ⚠️ failed before AgentWorkspacePage-specific diagnostics with existing repository-wide Biome diagnostics outside this pass, including `src/CustomNodes/GenericNode/components/NodeDescription/index.tsx:194 lint/a11y/noStaticElementInteractions`, Playwright `noConsole`, GenericNode test `noExplicitAny`, and ListSelection unused/`any` diagnostics. No AgentWorkspacePage-related lint failure was observed in the emitted diagnostics.
 - `cd src/frontend && npm run type-check` ⚠️ failed with existing repository-wide TypeScript diagnostics outside this pass, including GenericNode `TS2739` fixture shape errors, `NodeDialogComponent` missing `showParameter`/`inspectionPanel`, `NodeInputField` missing `inspectionPanel`, and dropdown test prop-shape errors. No AgentWorkspacePage-related type-check failure was observed in the emitted diagnostics.
 - `cd src/frontend && npm run build` ✅ passed with existing Vite/Tailwind chunk-size and mixed-screen-unit warnings.
+
+## Workspace attachment chips — 2026-06-16
+
+Pending file chips keep separate fields for `attachmentId`, `filePath`, original display `name`, MIME type, and byte size. The UI displays only the sanitized original filename. Prompt submission uses `filePath` for runtime `files[]`; attachment IDs are retained only for audit/display correlation and must never be shown as filenames or sent as runtime file references.
+
+## Step 10 session title behavior
+
+Conversation sidebars and Playground session controls must treat the session id as a stable routing/query key and the title as display-only metadata. Renaming a session updates the title shown to the user but keeps selection, message queries, and run overlays keyed by the original session id. If an older session has no display title metadata, the UI falls back to displaying the stable session id. The synthetic default session remains present after delete/clear, with id equal to the virtual flow id and title `Default Session`.
+
+## Step 12 validation note
+
+The main panel validation keeps the page-level `RunMainPanel` as layout-only composition while the conversation timeline, timestamp display formatting, sender display-name resolution, and file-chip rendering live in `features/conversation`. `WorkspaceConversationThread` remains the Agent Workspace adapter over the shared timeline. Required conversation component coverage passes, and the production build succeeds; the broader Agent Workspace page suite still has stream/cache failures documented in the conversation sync plan.
+
+## Review hardening coverage — 2026-06-17
+
+Added frontend coverage for the UI-facing conversation sync boundaries: canonical conversation identity/default title, anonymous ClientConversationStore cross-surface sync, stable display-title/session-id behavior, runtime file path normalization, and static feature/page import boundaries. `RunMainPanel` remains a page layout shell; hardening tests assert it does not use run-message queries as the primary conversation timeline source.
+
+## Review follow-up hardening — 2026-06-17
+
+Follow-up tests now verify markdown/code rendering for JSON fenced blocks and `status`/`data` tables, keep normal assistant prose visible when it merely mentions control/debug words, and confirm stream reducer removal/error handling for the conversation-first timeline. The related Agent Workspace hook tests now pass with virtual-flow Default Session expectations and the real `uuid.v5.DNS` mock shape.
+
+## 2026-06-17 validation note
+
+The Main Panel remains conversation-first: stream events should update the shared conversation message cache while WorkspaceRun detail/topbar/events remain overlay caches. Local validation still shows the AgentWorkspacePage integration test harness has 19 visibility/`act(...)` failures around these mocked cache updates, so the page suite is not locally green yet.
+
+## Workspace conversation sync fix pass — 2026-06-17
+
+Branch `codex/workspace-conversation-sync-ui-dev` is based on local ui-dev-equivalent head `152a8236`. This pass keeps the Main Panel conversation-first: WorkspaceRun data remains overlay state, while stream events update the shared conversation cache by exact stable session id. The upload-button files were not changed and the focused upload-button test passes, preserving the recent tooltip/title/aria-label and disabled click-guard behavior. Trace enum/migration/query files were not touched.
+
+UI-facing behavior changes are limited to synchronization correctness: anonymous/AUTO_LOGIN no-run submissions now render a completed assistant unavailable message instead of an empty streaming bubble, and ClientConversationStore snapshots react to same-count text replacements through a revision counter rather than timestamp churn. Focused conversation and agent-workspace tests pass; the large AgentWorkspacePage integration suite still requires a reliable green run before final merge confidence.
+
+## Conversation sync blocker follow-up — 2026-06-17
+
+The AgentWorkspacePage integration suite now passes locally (221 tests) after aligning the test harness with conversation-first behavior. Same-tab anonymous conversation updates no longer depend on browser `storage` events or BroadcastChannel loopback; the client store has local per-flow listeners and side-effect-free session snapshot peeks. Anonymous/AUTO_LOGIN no-run execution is still a documented temporary unavailable-message path, not a public-build adapter. Upload-button and trace enum persistence files were preserved untouched.
+
+## Conversation spacing, typography, and unresolved route behavior — 2026-06-17
+
+- Conversation spacing and markdown typography are intentionally tuned for a readable chat transcript: message bodies use comfortable vertical rhythm, markdown paragraphs/lists/tables/code blocks stay visually grouped inside the centered conversation column, and fenced-code/table content renders as safe React text/markdown output rather than injected HTML.
+- File chips and upload metadata remain visually subordinate to message text. Chips use sanitized display names and compact metadata so upload evidence does not crowd the main transcript or leak runtime file paths.
+- Invalid route behavior is not product-confirmed as a final UX decision. Until product confirms otherwise, random/private/malformed workspace URLs continue to use the generic shared-flow unavailable fallback so the UI does not leak owner/private flow existence or switch this public/shared route to owner/private workspace semantics.
+
+## Composer tools menu
+
+The Agent Workspace composer keeps the footer minimal to avoid horizontal overflow. The footer shows only a single `+` tools button, `Entry`, and `Send`/`Stop`; attachment chips and secondary controls must not return to the footer row. The `+` trigger opens a composer tools popover with dialog semantics (`aria-haspopup="dialog"`, `aria-expanded`, `role="dialog"`, and `aria-label="Composer tools"`) because the popover contains normal interactive form controls rather than menu items. Escape and outside-click dismiss the popover, and keyboard users can tab through the normal button, checkbox, and select controls.
+
+In this iteration, **Attach files** and **AI rename session** are enabled in the tools popover. **Attach files** remains a normal button that opens the hidden file input; it is not a menuitem. Evidence scope and Agent selection controls are intentionally hidden from both the footer and the tools popover, while their state and payload plumbing remain in place for future reactivation.
+
+### Attachment tray
+
+Selected files are displayed in a dedicated tray between the textarea and footer. File chips should never be rendered inside the footer row. The tray is bounded to an in-composer scroll area with enough vertical room for failed upload chips, including their inline error and Retry action, and wraps/scrolls independently so adding files does not widen the footer or clip the textarea/footer inside the fixed composer height.
+
+### AI rename controls
+
+AI session rename remains a UI-only composer option backed by the existing title-generation payload shape. The tools popover contains the AI rename toggle, and the model selector appears only inside that popover while AI rename is enabled. Missing, failed, stale, or unavailable model state does not block `Send`; the composer includes `sessionDisplayTitleGeneration: { enabled: true, provider, name }` only when AI rename is enabled, a model is selected, and that model is available. This refactor does not change backend title-generation schema or the `sessionDisplayTitleGeneration` request contract.
+
+Requirement source: Confluence page "Agent Workspace AI Session Title Generation Requirement" (https://diagonalmatrix.atlassian.net/wiki/spaces/~607b3988852e71006cc090a3/pages/348454915/Agent+Workspace+AI+Session+Title+Generation+Requirement).
+
+### Future tools
+
+Evidence scope and Agent controls are guarded by disabled composer tool flags in `WorkspacePromptInput.tsx`:
+
+- `SHOW_WORKSPACE_COMPOSER_SCOPE_TOOL`
+- `SHOW_WORKSPACE_COMPOSER_AGENT_TOOL`
+
+Re-enable these controls only when product requirements confirm that they should be user-facing in the Workspace composer. Until then, do not expose Select evidence scope or Select agent in either the compact footer or the `+` tools menu; preserve the existing state and payload plumbing so defaults and future reactivation continue to work.

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 from datetime import datetime, timedelta, timezone
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 from uuid import NAMESPACE_DNS, UUID, uuid4, uuid5
 
 import pytest
@@ -35,6 +35,7 @@ from langflow.services.workspace.schemas import (
     WorkspaceRunMessageCreate,
     WorkspaceRunStatus,
     WorkspaceRunUpdate,
+    WorkspaceSessionDisplayTitleGenerationRequest,
     WorkspaceSessionRenameRequest,
     WorkspaceStageStatus,
 )
@@ -47,7 +48,7 @@ from pydantic import ValidationError
 from sqlalchemy import event
 from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.pool import StaticPool
-from sqlmodel import SQLModel, select
+from sqlmodel import SQLModel, select, update
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 if TYPE_CHECKING:
@@ -197,19 +198,23 @@ async def _create_message(
     flow_id: UUID,
     session_id: str,
     text: str,
+    run_id: UUID | None = None,
     sender: str = "User",
     sender_name: str = "User",
     timestamp: datetime | None = None,
+    properties: dict | None = None,
     session_metadata: dict | None = None,
 ) -> MessageTable:
     message = MessageTable(
         flow_id=flow_id,
+        run_id=run_id,
         session_id=session_id,
         text=text,
         sender=sender,
         sender_name=sender_name,
         timestamp=timestamp or datetime.now(timezone.utc),
         files=[],
+        properties=properties or {},
         content_blocks=[],
         category="message",
         session_metadata=session_metadata,
@@ -222,6 +227,273 @@ async def _create_message(
 
 async def _collect_async(stream):
     return [item async for item in stream]
+
+
+@pytest.mark.asyncio
+async def test_usage_window_counts_same_session_message_without_user_metadata(
+    db: AsyncSession, user: User, flow: Flow
+) -> None:
+    now = datetime(2026, 1, 15, 12, tzinfo=timezone.utc)
+    run = await _create_run(
+        db,
+        flow_id=flow.id,
+        created_by=user.id,
+        title="usage message fallback",
+        status=WorkspaceRunStatus.COMPLETED,
+        created_at=now - timedelta(minutes=40),
+        session_id="usage-session",
+    )
+    run.started_at = now - timedelta(minutes=30)
+    run.completed_at = now - timedelta(minutes=20)
+    db.add(run)
+    await db.commit()
+
+    await _create_message(
+        db,
+        flow_id=flow.id,
+        session_id=run.session_id,
+        text="inside window",
+        sender="AI",
+        sender_name="Assistant",
+        timestamp=now - timedelta(minutes=25),
+        properties={"usage": {"total_tokens": 123}},
+    )
+    await _create_message(
+        db,
+        flow_id=flow.id,
+        session_id=run.session_id,
+        text="outside window",
+        sender="AI",
+        sender_name="Assistant",
+        timestamp=now - timedelta(hours=2),
+        properties={"usage": {"total_tokens": 999}},
+    )
+
+    usage = await WorkspaceRunService.get_user_usage_window(db, user, flow_id=flow.id, window_hours=1, now=now)
+
+    assert usage.total_tokens == 123
+    assert usage.run_count == 1
+
+
+@pytest.mark.asyncio
+async def test_usage_window_does_not_fallback_to_run_interval_when_trace_spans_do_not_overlap(
+    db: AsyncSession, user: User, flow: Flow
+) -> None:
+    now = datetime(2026, 1, 15, 12, tzinfo=timezone.utc)
+    trace_id = uuid4()
+    run = await _create_run(
+        db,
+        flow_id=flow.id,
+        created_by=user.id,
+        title="blocked traced run",
+        status=WorkspaceRunStatus.BLOCKED,
+        created_at=now - timedelta(hours=3),
+        session_id="blocked-session",
+    )
+    run.started_at = now - timedelta(hours=3)
+    run.trace_id = trace_id
+    db.add(TraceTable(id=trace_id, name="Blocked trace", flow_id=flow.id, session_id=run.session_id))
+    db.add(
+        SpanTable(
+            trace_id=trace_id,
+            name="Earlier LLM",
+            span_type=SpanType.LLM,
+            status=SpanStatus.OK,
+            start_time=now - timedelta(hours=3),
+            end_time=now - timedelta(hours=2, minutes=30),
+            attributes={"gen_ai.usage.input_tokens": 10, "gen_ai.usage.output_tokens": 5},
+        )
+    )
+    db.add(run)
+    await db.commit()
+
+    usage = await WorkspaceRunService.get_user_usage_window(db, user, flow_id=flow.id, window_hours=1, now=now)
+
+    assert usage.run_count == 1
+    assert usage.active_run_count == 1
+    assert usage.agent_working_time_ms == 0
+    assert usage.total_tokens == 0
+
+
+@pytest.mark.asyncio
+async def test_usage_window_namespace_fallback_does_not_duplicate_exact_run_linkage(
+    db: AsyncSession, user: User, flow: Flow
+) -> None:
+    now = datetime(2026, 1, 15, 12, tzinfo=timezone.utc)
+    session_id = "overlap-session"
+    first_run = await _create_run(
+        db,
+        flow_id=flow.id,
+        created_by=user.id,
+        title="first overlapping run",
+        status=WorkspaceRunStatus.RUNNING,
+        created_at=now - timedelta(minutes=40),
+        session_id=session_id,
+    )
+    second_run = await _create_run(
+        db,
+        flow_id=flow.id,
+        created_by=user.id,
+        title="second overlapping run",
+        status=WorkspaceRunStatus.RUNNING,
+        created_at=now - timedelta(minutes=30),
+        session_id=session_id,
+    )
+    first_run.started_at = now - timedelta(minutes=40)
+    second_run.started_at = now - timedelta(minutes=30)
+    db.add(first_run)
+    db.add(second_run)
+    await db.commit()
+
+    await _create_message(
+        db,
+        flow_id=flow.id,
+        run_id=first_run.id,
+        session_id=session_id,
+        text="linked to first run",
+        sender="AI",
+        sender_name="Assistant",
+        timestamp=now - timedelta(minutes=20),
+        properties={"usage": {"total_tokens": 50}},
+    )
+
+    usage = await WorkspaceRunService.get_user_usage_window(db, user, flow_id=flow.id, window_hours=1, now=now)
+
+    assert usage.run_count == 2
+    assert usage.total_tokens == 50
+
+
+@pytest.mark.asyncio
+async def test_usage_window_message_fallback_prefers_aggregate_message(
+    db: AsyncSession, user: User, flow: Flow
+) -> None:
+    now = datetime(2026, 1, 15, 12, tzinfo=timezone.utc)
+    run = await _create_run(
+        db,
+        flow_id=flow.id,
+        created_by=user.id,
+        title="aggregate usage run",
+        status=WorkspaceRunStatus.COMPLETED,
+        created_at=now - timedelta(minutes=20),
+        session_id="aggregate-session",
+    )
+    run.started_at = now - timedelta(minutes=20)
+    run.completed_at = now - timedelta(minutes=5)
+    db.add(run)
+    await db.commit()
+
+    await _create_message(
+        db,
+        flow_id=flow.id,
+        session_id=run.session_id,
+        text="child tool answer",
+        sender="AI",
+        sender_name="Assistant",
+        timestamp=now - timedelta(minutes=15),
+        properties={"usage": {"total_tokens": 40}},
+    )
+    await _create_message(
+        db,
+        flow_id=flow.id,
+        session_id=run.session_id,
+        text="parent aggregate answer",
+        sender="AI",
+        sender_name="Assistant",
+        timestamp=now - timedelta(minutes=14),
+        properties={"usage": {"total_tokens": 100}, "usage_includes_tool_usage": True},
+    )
+
+    usage = await WorkspaceRunService.get_user_usage_window(db, user, flow_id=flow.id, window_hours=1, now=now)
+
+    assert usage.total_tokens == 100
+
+
+@pytest.mark.asyncio
+async def test_usage_window_message_fallback_treats_token_fields_as_aliases(
+    db: AsyncSession, user: User, flow: Flow
+) -> None:
+    now = datetime(2026, 1, 15, 12, tzinfo=timezone.utc)
+    run = await _create_run(
+        db,
+        flow_id=flow.id,
+        created_by=user.id,
+        title="alias usage run",
+        status=WorkspaceRunStatus.COMPLETED,
+        created_at=now - timedelta(minutes=20),
+        session_id="alias-session",
+    )
+    run.started_at = now - timedelta(minutes=20)
+    run.completed_at = now - timedelta(minutes=5)
+    db.add(run)
+    await db.commit()
+
+    await _create_message(
+        db,
+        flow_id=flow.id,
+        session_id=run.session_id,
+        text="alias answer",
+        sender="AI",
+        sender_name="Assistant",
+        timestamp=now - timedelta(minutes=10),
+        properties={
+            "usage": {
+                "input_tokens": 10,
+                "prompt_tokens": 999,
+                "output_tokens": 5,
+                "completion_tokens": 999,
+            }
+        },
+    )
+
+    usage = await WorkspaceRunService.get_user_usage_window(db, user, flow_id=flow.id, window_hours=1, now=now)
+
+    assert usage.total_tokens == 15
+
+
+@pytest.mark.asyncio
+async def test_usage_window_falls_back_to_trace_total_tokens(db: AsyncSession, user: User, flow: Flow) -> None:
+    now = datetime(2026, 1, 15, 12, tzinfo=timezone.utc)
+    trace_id = uuid4()
+    run = await _create_run(
+        db,
+        flow_id=flow.id,
+        created_by=user.id,
+        title="trace total usage run",
+        status=WorkspaceRunStatus.COMPLETED,
+        created_at=now - timedelta(minutes=30),
+        session_id="trace-total-session",
+    )
+    run.started_at = now - timedelta(minutes=30)
+    run.completed_at = now - timedelta(minutes=10)
+    run.trace_id = trace_id
+    db.add(
+        TraceTable(
+            id=trace_id,
+            name="Trace-level tokens",
+            flow_id=flow.id,
+            session_id=run.session_id,
+            start_time=now - timedelta(minutes=30),
+            end_time=now - timedelta(minutes=10),
+            total_tokens=77,
+        )
+    )
+    db.add(
+        SpanTable(
+            trace_id=trace_id,
+            name="Span without token attrs",
+            span_type=SpanType.LLM,
+            status=SpanStatus.OK,
+            start_time=now - timedelta(minutes=25),
+            end_time=now - timedelta(minutes=15),
+            attributes={},
+        )
+    )
+    db.add(run)
+    await db.commit()
+
+    usage = await WorkspaceRunService.get_user_usage_window(db, user, flow_id=flow.id, window_hours=1, now=now)
+
+    assert usage.total_tokens == 77
 
 
 def _collect_mapping_key_paths(value: object, prefix: tuple[str, ...] = ()) -> set[tuple[str, ...]]:
@@ -699,11 +971,76 @@ async def test_list_shared_sessions_uses_public_source_virtual_namespace(
 
     response = await WorkspaceRunService.list_shared_sessions(db, user, public_flow.id)
 
-    assert [(item.id, item.run_id, item.title) for item in response.items] == [
-        ("default-session", None, "Default Session"),
-        ("message-only-shared", None, "message-only-shared"),
-        ("visible-shared-session", visible.id, "Visible shared session"),
+    assert [(item.id, item.run_id, item.title, item.is_default) for item in response.items] == [
+        (str(virtual_flow_id), None, "Default Session", True),
+        ("message-only-shared", None, "message-only-shared", False),
+        ("visible-shared-session", visible.id, "Visible shared session", False),
     ]
+
+
+@pytest.mark.asyncio
+async def test_create_shared_run_uses_virtual_flow_id_as_default_session_id(
+    db: AsyncSession, user: User, public_flow: Flow
+) -> None:
+    virtual_flow_id = uuid5(NAMESPACE_DNS, f"{user.id}_{public_flow.id}")
+
+    response = await WorkspaceRunService.create_shared_run(
+        db,
+        user,
+        public_flow.id,
+        WorkspaceRunCreate(title="Shared default run", initial_message="Hello", session_id="default-session"),
+    )
+
+    run = await db.get(WorkspaceRun, response.id)
+    message = (
+        await db.exec(
+            select(MessageTable)
+            .where(MessageTable.flow_id == virtual_flow_id)
+            .where(MessageTable.session_id == str(virtual_flow_id))
+        )
+    ).first()
+    sessions = await WorkspaceRunService.list_shared_sessions(db, user, public_flow.id)
+
+    assert response.session_id == str(virtual_flow_id)
+    assert run is not None
+    assert run.session_id == str(virtual_flow_id)
+    assert message is not None
+    assert message.session_id == str(virtual_flow_id)
+    assert [(item.id, item.title, item.run_id, item.is_default) for item in sessions.items] == [
+        (str(virtual_flow_id), "Default Session", response.id, True)
+    ]
+
+
+@pytest.mark.asyncio
+async def test_rename_shared_default_session_updates_display_title_only(
+    db: AsyncSession, user: User, public_flow: Flow
+) -> None:
+    virtual_flow_id = uuid5(NAMESPACE_DNS, f"{user.id}_{public_flow.id}")
+    created = await WorkspaceRunService.create_shared_run(
+        db,
+        user,
+        public_flow.id,
+        WorkspaceRunCreate(title="Shared default run", initial_message="Hello", session_id="default-session"),
+    )
+
+    renamed = await WorkspaceRunService.rename_shared_session(
+        db, user, public_flow.id, str(virtual_flow_id), WorkspaceSessionRenameRequest(title="Renamed display")
+    )
+    messages = (
+        await db.exec(
+            select(MessageTable)
+            .where(MessageTable.flow_id == virtual_flow_id)
+            .where(MessageTable.session_id == str(virtual_flow_id))
+        )
+    ).all()
+    run = await db.get(WorkspaceRun, created.id)
+
+    assert renamed.id == str(virtual_flow_id)
+    assert renamed.title == "Renamed display"
+    assert run is not None
+    assert run.session_id == str(virtual_flow_id)
+    assert messages
+    assert {message.session_id for message in messages} == {str(virtual_flow_id)}
 
 
 @pytest.mark.asyncio
@@ -1182,6 +1519,101 @@ async def test_list_sessions_keeps_latest_run_per_session_and_merges_messages(
 
 
 @pytest.mark.asyncio
+async def test_list_sessions_prefers_active_run_overlay_for_session(db: AsyncSession, user: User, flow: Flow) -> None:
+    await _create_run(
+        db,
+        flow_id=flow.id,
+        created_by=user.id,
+        title="Newer completed",
+        status=WorkspaceRunStatus.COMPLETED,
+        session_id="overlay-session",
+        created_at=datetime(2024, 1, 3, tzinfo=timezone.utc),
+    )
+    active = await _create_run(
+        db,
+        flow_id=flow.id,
+        created_by=user.id,
+        title="Older active",
+        status=WorkspaceRunStatus.BLOCKED,
+        session_id="overlay-session",
+        created_at=datetime(2024, 1, 2, tzinfo=timezone.utc),
+    )
+
+    response = await WorkspaceRunService.list_sessions(db, user, flow.id, q="overlay")
+
+    assert [(item.id, item.title, item.run_id, item.status) for item in response.items] == [
+        ("overlay-session", "Older active", active.id, WorkspaceRunStatus.BLOCKED)
+    ]
+
+
+@pytest.mark.asyncio
+async def test_list_sessions_uses_latest_updated_at_when_no_active_run(
+    db: AsyncSession, user: User, flow: Flow
+) -> None:
+    older = await _create_run(
+        db,
+        flow_id=flow.id,
+        created_by=user.id,
+        title="Older created but updated",
+        status=WorkspaceRunStatus.COMPLETED,
+        session_id="updated-overlay-session",
+        created_at=datetime(2024, 1, 1, tzinfo=timezone.utc),
+    )
+    await _create_run(
+        db,
+        flow_id=flow.id,
+        created_by=user.id,
+        title="Newer created",
+        status=WorkspaceRunStatus.FAILED,
+        session_id="updated-overlay-session",
+        created_at=datetime(2024, 1, 2, tzinfo=timezone.utc),
+    )
+    older.updated_at = datetime(2024, 1, 4, tzinfo=timezone.utc)
+    db.add(older)
+    await db.commit()
+
+    response = await WorkspaceRunService.list_sessions(db, user, flow.id, q="updated-overlay")
+
+    assert [(item.id, item.title, item.run_id, item.status) for item in response.items] == [
+        ("updated-overlay-session", "Older created but updated", older.id, WorkspaceRunStatus.COMPLETED)
+    ]
+
+
+@pytest.mark.asyncio
+async def test_list_sessions_falls_back_to_latest_created_at_when_updated_at_missing(
+    db: AsyncSession, user: User, flow: Flow
+) -> None:
+    await _create_run(
+        db,
+        flow_id=flow.id,
+        created_by=user.id,
+        title="Older created",
+        status=WorkspaceRunStatus.COMPLETED,
+        session_id="created-overlay-session",
+        created_at=datetime(2024, 1, 1, tzinfo=timezone.utc),
+    )
+    newer = await _create_run(
+        db,
+        flow_id=flow.id,
+        created_by=user.id,
+        title="Newer created",
+        status=WorkspaceRunStatus.FAILED,
+        session_id="created-overlay-session",
+        created_at=datetime(2024, 1, 3, tzinfo=timezone.utc),
+    )
+    await db.exec(
+        update(WorkspaceRun).where(WorkspaceRun.session_id == "created-overlay-session").values(updated_at=None)
+    )
+    await db.commit()
+
+    response = await WorkspaceRunService.list_sessions(db, user, flow.id, q="created-overlay")
+
+    assert [(item.id, item.title, item.run_id, item.status) for item in response.items] == [
+        ("created-overlay-session", "Newer created", newer.id, WorkspaceRunStatus.FAILED)
+    ]
+
+
+@pytest.mark.asyncio
 async def test_list_sessions_status_filter_keeps_default_and_excludes_message_only_sessions(
     db: AsyncSession, user: User, flow: Flow
 ) -> None:
@@ -1310,6 +1742,24 @@ async def test_rename_run_backed_session_updates_primary_run_title_and_preserves
     assert primary.metadata_json["display_title"] == "Renamed session"
     assert older.title == "Older title"
     assert older.session_id == session_id
+
+
+@pytest.mark.asyncio
+async def test_workspace_message_read_includes_properties(db: AsyncSession, user: User, flow: Flow) -> None:
+    run = await _create_run(db, flow_id=flow.id, created_by=user.id, title="Props", session_id="props-session")
+    message = await _create_message(
+        db,
+        flow_id=flow.id,
+        session_id="props-session",
+        text="With properties",
+        properties={"state": "complete", "source": "chat"},
+        session_metadata={"user_id": str(user.id), "workspace_run_id": str(run.id)},
+    )
+
+    response = await WorkspaceRunService.list_run_messages(db, user, run.id)
+
+    assert response.items[0].id == message.id
+    assert response.items[0].properties == {"state": "complete", "source": "chat"}
 
 
 @pytest.mark.asyncio
@@ -3747,6 +4197,137 @@ async def test_stream_run_events_starts_with_run_created_and_normalizes_existing
 
 
 @pytest.mark.asyncio
+async def test_stream_run_events_replays_session_renamed_as_reducer_compatible_event(
+    db: AsyncSession, user: User, flow: Flow
+) -> None:
+    run = await _create_run(
+        db,
+        flow_id=flow.id,
+        created_by=user.id,
+        title="Generated Session Title",
+        status=WorkspaceRunStatus.RUNNING,
+    )
+    renamed_event = WorkspaceRunEvent(
+        run_id=run.id,
+        sequence=1,
+        event_type="session.renamed",
+        actor="assistant",
+        summary="Session title generated",
+        payload_json={
+            "session": {
+                "id": run.session_id,
+                "title": "Generated Session Title",
+                "runId": str(run.id),
+            },
+            "source": "ai",
+            "model": {"provider": "openai", "name": "gpt-test"},
+        },
+    )
+    db.add(renamed_event)
+    await db.commit()
+
+    generator = WorkspaceRunService.stream_run_events(session=db, run=run)
+    await anext(generator)
+    session_renamed = await anext(generator)
+    payload = json.loads(session_renamed["data"])
+
+    assert session_renamed["event"] == "session.renamed"
+    assert payload["event"] == "session.renamed"
+    assert payload["run_id"] == str(run.id)
+    assert payload["payload"]["session"]["id"] == run.session_id
+    assert payload["payload"]["session"]["title"] == "Generated Session Title"
+    assert payload["payload"]["session"]["runId"] == str(run.id)
+    assert payload["payload"]["session"]["status"] == WorkspaceRunStatus.RUNNING.value
+    assert payload["payload"]["session"]["timeLabel"]
+    assert payload["payload"]["source"] == "ai"
+    assert payload["payload"]["model"] == {"provider": "openai", "name": "gpt-test"}
+    assert "payload" not in payload["payload"].get("payload", {})
+
+
+@pytest.mark.asyncio
+async def test_stream_run_events_skips_stale_ai_session_renamed_after_manual_title(
+    db: AsyncSession, user: User, flow: Flow
+) -> None:
+    run = await _create_run(
+        db,
+        flow_id=flow.id,
+        created_by=user.id,
+        title="Manual Session Title",
+        status=WorkspaceRunStatus.RUNNING,
+    )
+    run.metadata_json = {
+        "display_title": "Manual Session Title",
+        "display_title_source": "manual",
+    }
+    stale_renamed_event = WorkspaceRunEvent(
+        run_id=run.id,
+        sequence=1,
+        event_type="session.renamed",
+        actor="assistant",
+        summary="Session title generated",
+        payload_json={
+            "session": {
+                "id": run.session_id,
+                "title": "Generated Session Title",
+                "runId": str(run.id),
+            },
+            "source": "ai",
+        },
+    )
+    db.add(run)
+    db.add(stale_renamed_event)
+    await db.commit()
+    await db.refresh(run)
+
+    generator = WorkspaceRunService.stream_run_events(session=db, run=run)
+    run_created = json.loads((await anext(generator))["data"])
+
+    assert run_created["payload"]["title"] == "Manual Session Title"
+    with pytest.raises(StopAsyncIteration):
+        await anext(generator)
+
+
+@pytest.mark.asyncio
+async def test_stream_run_events_skips_ai_session_renamed_when_manual_source_is_current(
+    db: AsyncSession, user: User, flow: Flow
+) -> None:
+    run = await _create_run(
+        db,
+        flow_id=flow.id,
+        created_by=user.id,
+        title="Same Visible Title",
+        status=WorkspaceRunStatus.RUNNING,
+    )
+    run.metadata_json = {
+        "display_title": "Same Visible Title",
+        "display_title_source": "manual",
+    }
+    stale_ai_event = WorkspaceRunEvent(
+        run_id=run.id,
+        sequence=1,
+        event_type="session.renamed",
+        payload_json={
+            "session": {
+                "id": run.session_id,
+                "title": "Same Visible Title",
+                "runId": str(run.id),
+            },
+            "source": "ai",
+        },
+    )
+    db.add(run)
+    db.add(stale_ai_event)
+    await db.commit()
+    await db.refresh(run)
+
+    generator = WorkspaceRunService.stream_run_events(session=db, run=run)
+    await anext(generator)
+
+    with pytest.raises(StopAsyncIteration):
+        await anext(generator)
+
+
+@pytest.mark.asyncio
 async def test_stream_run_events_response_verifies_ownership_before_returning_response(
     db: AsyncSession, user: User, foreign_user: User, flow: Flow
 ) -> None:
@@ -4068,3 +4649,818 @@ def test_workspace_attachment_filename_sanitization_uses_hash_fallback() -> None
 
     content = b"payload"
     assert sanitize_workspace_attachment_filename("..", content) == sha256(content).hexdigest()
+
+
+async def test_session_title_generation_updates_first_user_message(
+    db: AsyncSession, user: User, flow: Flow, monkeypatch
+) -> None:
+    from langflow.services.workspace.session_title_generation import WorkspaceSessionTitleGenerationService
+
+    run = await _create_run(
+        db, flow_id=flow.id, created_by=user.id, title="Default Session", session_id="title-session"
+    )
+    message = await _create_message(db, flow_id=flow.id, session_id=run.session_id, text="Help me plan a launch")
+
+    monkeypatch.setattr(
+        WorkspaceSessionTitleGenerationService, "_find_available_model", lambda **_: {"name": "test-model"}
+    )
+
+    async def _fake_invoke(_llm, _text, **_kwargs):
+        return "Launch Plan"
+
+    monkeypatch.setattr(WorkspaceSessionTitleGenerationService, "_invoke_llm", _fake_invoke)
+    monkeypatch.setattr("langflow.services.workspace.session_title_generation.get_llm", lambda **_: object())
+
+    result = await WorkspaceSessionTitleGenerationService.generate_for_first_user_message(
+        session=db,
+        current_user=user,
+        run=run,
+        first_user_message=message,
+        request=WorkspaceSessionDisplayTitleGenerationRequest(enabled=True, provider="test", name="test-model"),
+    )
+
+    assert result.status == "updated"
+    assert result.title == "Launch Plan"
+    await db.refresh(run)
+    assert run.session_id == "title-session"
+    assert run.title == "Launch Plan"
+    assert run.metadata_json["display_title_source"] == "ai"
+    assert run.metadata_json["display_title_generation_message_id"] == str(message.id)
+
+
+async def test_session_title_generation_skips_second_session_user_message_without_workspace_run_id(
+    db: AsyncSession, user: User, flow: Flow
+) -> None:
+    from langflow.services.workspace.session_title_generation import WorkspaceSessionTitleGenerationService
+
+    run = await _create_run(
+        db, flow_id=flow.id, created_by=user.id, title="Default Session", session_id="title-session"
+    )
+    await _create_message(
+        db,
+        flow_id=flow.id,
+        session_id=run.session_id,
+        text="Earlier prompt",
+        timestamp=datetime.now(timezone.utc) - timedelta(minutes=1),
+        session_metadata={"user_id": str(user.id)},
+    )
+    message = await _create_message(
+        db,
+        flow_id=flow.id,
+        session_id=run.session_id,
+        text="Later prompt",
+        session_metadata={"workspace_run_id": str(run.id), "user_id": str(user.id)},
+    )
+
+    assert not await WorkspaceSessionTitleGenerationService._is_first_user_message(db, run, message, user)
+
+
+@pytest.mark.parametrize(("sender", "sender_name"), [("user", "Someone"), ("Assistant", "Human")])
+async def test_session_title_generation_counts_user_actor_aliases_as_prior_user_messages(
+    db: AsyncSession, user: User, flow: Flow, sender: str, sender_name: str
+) -> None:
+    from langflow.services.workspace.session_title_generation import WorkspaceSessionTitleGenerationService
+
+    run = await _create_run(
+        db, flow_id=flow.id, created_by=user.id, title="Default Session", session_id="alias-session"
+    )
+    await _create_message(
+        db,
+        flow_id=flow.id,
+        session_id=run.session_id,
+        text="Earlier prompt",
+        sender=sender,
+        sender_name=sender_name,
+        timestamp=datetime.now(timezone.utc) - timedelta(minutes=1),
+    )
+    message = await _create_message(db, flow_id=flow.id, session_id=run.session_id, text="Later prompt")
+
+    assert not await WorkspaceSessionTitleGenerationService._is_first_user_message(db, run, message, user)
+
+
+async def test_session_title_generation_ignores_prior_assistant_and_tool_messages(
+    db: AsyncSession, user: User, flow: Flow
+) -> None:
+    from langflow.services.workspace.session_title_generation import WorkspaceSessionTitleGenerationService
+
+    run = await _create_run(
+        db, flow_id=flow.id, created_by=user.id, title="Default Session", session_id="assistant-session"
+    )
+    earlier = datetime.now(timezone.utc) - timedelta(minutes=1)
+    await _create_message(
+        db,
+        flow_id=flow.id,
+        session_id=run.session_id,
+        text="Assistant",
+        sender="Machine",
+        sender_name="Assistant",
+        timestamp=earlier,
+    )
+    await _create_message(
+        db,
+        flow_id=flow.id,
+        session_id=run.session_id,
+        text="Tool",
+        sender="Tool",
+        sender_name="Tool",
+        timestamp=earlier,
+    )
+    message = await _create_message(db, flow_id=flow.id, session_id=run.session_id, text="First user prompt")
+
+    assert await WorkspaceSessionTitleGenerationService._is_first_user_message(db, run, message, user)
+
+
+async def test_session_title_generation_ignores_prior_message_for_different_explicit_user(
+    db: AsyncSession, user: User, foreign_user: User, flow: Flow
+) -> None:
+    from langflow.services.workspace.session_title_generation import WorkspaceSessionTitleGenerationService
+
+    run = await _create_run(
+        db, flow_id=flow.id, created_by=user.id, title="Default Session", session_id="shared-session"
+    )
+    await _create_message(
+        db,
+        flow_id=flow.id,
+        session_id=run.session_id,
+        text="Foreign user's prompt",
+        timestamp=datetime.now(timezone.utc) - timedelta(minutes=1),
+        session_metadata={"user_id": str(foreign_user.id)},
+    )
+    message = await _create_message(
+        db,
+        flow_id=flow.id,
+        session_id=run.session_id,
+        text="Current user's first prompt",
+        session_metadata={"user_id": str(user.id)},
+    )
+
+    assert await WorkspaceSessionTitleGenerationService._is_first_user_message(db, run, message, user)
+
+
+async def test_session_title_generation_workspace_run_id_mismatch_does_not_make_session_new(
+    db: AsyncSession, user: User, flow: Flow
+) -> None:
+    from langflow.services.workspace.session_title_generation import WorkspaceSessionTitleGenerationService
+
+    old_run = await _create_run(db, flow_id=flow.id, created_by=user.id, title="Old", session_id="continued-session")
+    run = await _create_run(
+        db, flow_id=flow.id, created_by=user.id, title="Default Session", session_id="continued-session"
+    )
+    await _create_message(
+        db,
+        flow_id=flow.id,
+        session_id=run.session_id,
+        text="Earlier prompt from old run",
+        timestamp=datetime.now(timezone.utc) - timedelta(minutes=1),
+        session_metadata={"workspace_run_id": str(old_run.id), "user_id": str(user.id)},
+    )
+    message = await _create_message(
+        db,
+        flow_id=flow.id,
+        session_id=run.session_id,
+        text="Later prompt in new run",
+        session_metadata={"workspace_run_id": str(run.id), "user_id": str(user.id)},
+    )
+
+    assert not await WorkspaceSessionTitleGenerationService._is_first_user_message(db, run, message, user)
+
+
+async def test_session_title_generation_ignores_later_user_messages(db: AsyncSession, user: User, flow: Flow) -> None:
+    from langflow.services.workspace.session_title_generation import WorkspaceSessionTitleGenerationService
+
+    run = await _create_run(
+        db, flow_id=flow.id, created_by=user.id, title="Default Session", session_id="later-session"
+    )
+    message = await _create_message(
+        db,
+        flow_id=flow.id,
+        session_id=run.session_id,
+        text="Current prompt",
+        timestamp=datetime.now(timezone.utc),
+    )
+    await _create_message(
+        db,
+        flow_id=flow.id,
+        session_id=run.session_id,
+        text="Future prompt",
+        timestamp=datetime.now(timezone.utc) + timedelta(minutes=1),
+    )
+
+    assert await WorkspaceSessionTitleGenerationService._is_first_user_message(db, run, message, user)
+
+
+def test_workspace_run_message_create_accepts_session_display_title_generation() -> None:
+    payload = {
+        "text": "hello",
+        "sessionDisplayTitleGeneration": {"enabled": True, "provider": "OpenAI", "name": "gpt-4o-mini"},
+    }
+
+    message = WorkspaceRunMessageCreate.model_validate(payload)
+
+    assert message.text == "hello"
+    assert message.session_display_title_generation == WorkspaceSessionDisplayTitleGenerationRequest(
+        enabled=True, provider="OpenAI", name="gpt-4o-mini"
+    )
+
+
+def test_workspace_run_message_create_rejects_unknown_fields() -> None:
+    with pytest.raises(ValidationError):
+        WorkspaceRunMessageCreate.model_validate({"text": "hello", "displayName": "Wrong"})
+
+
+def test_workspace_run_message_create_allows_missing_title_generation_provider_and_name() -> None:
+    message = WorkspaceRunMessageCreate.model_validate(
+        {"text": "hello", "sessionDisplayTitleGeneration": {"enabled": True}}
+    )
+
+    assert message.session_display_title_generation == WorkspaceSessionDisplayTitleGenerationRequest(enabled=True)
+
+
+class _FakeTitleLLM:
+    def __init__(self, title: str):
+        self.title = title
+
+    async def ainvoke(self, _messages: list[object]) -> str:
+        return self.title
+
+
+def _patch_title_generation_model(
+    monkeypatch: pytest.MonkeyPatch, *, provider: str = "OpenAI", name: str = "gpt-4o-mini", title: str = "Launch Plan"
+) -> None:
+    monkeypatch.setattr(
+        "langflow.services.workspace.session_title_generation.get_language_model_options",
+        lambda **_: [{"provider": provider, "name": name}],
+    )
+    monkeypatch.setattr(
+        "langflow.services.workspace.session_title_generation.get_llm",
+        lambda **_: _FakeTitleLLM(title),
+    )
+
+
+async def _generate_title_for_message(
+    db: AsyncSession,
+    user: User,
+    run: WorkspaceRun,
+    message: MessageTable,
+    request: WorkspaceSessionDisplayTitleGenerationRequest | None,
+) -> Any:
+    from langflow.services.workspace.session_title_generation import WorkspaceSessionTitleGenerationService
+
+    return await WorkspaceSessionTitleGenerationService.generate_for_first_user_message(
+        session=db,
+        current_user=user,
+        run=run,
+        first_user_message=message,
+        request=request,
+    )
+
+
+async def test_session_title_generation_success_updates_run_metadata_and_appends_rename_event(
+    db: AsyncSession, user: User, flow: Flow, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _patch_title_generation_model(monkeypatch, title='"**Launch Plan!**"')
+    run = await _create_run(db, flow_id=flow.id, created_by=user.id, title="Default Session", session_id="ai-title")
+    message = await _create_message(db, flow_id=flow.id, session_id=run.session_id, text="Help me plan a launch")
+
+    result = await _generate_title_for_message(
+        db,
+        user,
+        run,
+        message,
+        WorkspaceSessionDisplayTitleGenerationRequest(enabled=True, provider="OpenAI", name="gpt-4o-mini"),
+    )
+
+    assert result.status == "updated"
+    assert result.title == "Launch Plan"
+    await db.refresh(run)
+    assert run.title == "Launch Plan"
+    assert run.metadata_json["display_title"] == "Launch Plan"
+    assert run.metadata_json["display_title_source"] == "ai"
+    assert run.metadata_json["display_title_model"] == {"provider": "OpenAI", "name": "gpt-4o-mini"}
+    assert run.metadata_json["display_title_generated_at"]
+    assert run.metadata_json["display_title_generation_attempted_at"]
+    assert run.metadata_json["display_title_generation_message_id"] == str(message.id)
+    event = (await db.exec(select(WorkspaceRunEvent).where(WorkspaceRunEvent.run_id == run.id))).one()
+    assert event.event_type == "session.renamed"
+    assert event.payload_json["session"]["title"] == "Launch Plan"
+    assert event.payload_json["source"] == "ai"
+    assert event.payload_json["model"] == {"provider": "OpenAI", "name": "gpt-4o-mini"}
+
+
+@pytest.mark.parametrize(
+    ("request", "metadata_json", "expected_reason"),
+    [
+        (None, None, "disabled"),
+        (
+            WorkspaceSessionDisplayTitleGenerationRequest(enabled=False, provider="OpenAI", name="gpt-4o-mini"),
+            None,
+            "disabled",
+        ),
+        (WorkspaceSessionDisplayTitleGenerationRequest(enabled=True), None, "missing_model"),
+        (
+            WorkspaceSessionDisplayTitleGenerationRequest(enabled=True, provider="OpenAI", name="gpt-4o-mini"),
+            {"display_title": "Custom", "display_title_source": "manual"},
+            "manual_title_exists",
+        ),
+        (
+            WorkspaceSessionDisplayTitleGenerationRequest(enabled=True, provider="OpenAI", name="gpt-4o-mini"),
+            {"display_title_generation_attempted_at": "2026-01-01T00:00:00+00:00"},
+            "already_attempted",
+        ),
+    ],
+)
+async def test_session_title_generation_skips_disabled_missing_manual_and_already_attempted(
+    db: AsyncSession,
+    user: User,
+    flow: Flow,
+    monkeypatch: pytest.MonkeyPatch,
+    request: WorkspaceSessionDisplayTitleGenerationRequest | None,
+    metadata_json: dict | None,
+    expected_reason: str,
+) -> None:
+    _patch_title_generation_model(monkeypatch)
+    run = await _create_run(
+        db,
+        flow_id=flow.id,
+        created_by=user.id,
+        title="Default Session",
+        session_id=f"skip-{expected_reason}",
+        metadata_json=metadata_json,
+    )
+    message = await _create_message(db, flow_id=flow.id, session_id=run.session_id, text="Hello")
+
+    result = await _generate_title_for_message(db, user, run, message, request)
+
+    assert result.status == "skipped"
+    assert result.reason == expected_reason
+    await db.refresh(run)
+    assert run.title == "Default Session"
+
+
+async def test_session_title_generation_skips_unavailable_model(
+    db: AsyncSession, user: User, flow: Flow, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        "langflow.services.workspace.session_title_generation.get_language_model_options", lambda **_: []
+    )
+    run = await _create_run(db, flow_id=flow.id, created_by=user.id, title="Default Session")
+    message = await _create_message(db, flow_id=flow.id, session_id=run.session_id, text="Hello")
+
+    result = await _generate_title_for_message(
+        db,
+        user,
+        run,
+        message,
+        WorkspaceSessionDisplayTitleGenerationRequest(enabled=True, provider="OpenAI", name="gpt-4o-mini"),
+    )
+
+    assert result.status == "skipped"
+    assert result.reason == "model_unavailable"
+
+
+async def test_session_title_generation_skips_when_prior_user_message_exists(
+    db: AsyncSession, user: User, flow: Flow, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _patch_title_generation_model(monkeypatch)
+    run = await _create_run(db, flow_id=flow.id, created_by=user.id, title="Default Session")
+    await _create_message(
+        db,
+        flow_id=flow.id,
+        session_id=run.session_id,
+        text="First",
+        timestamp=datetime.now(timezone.utc) - timedelta(minutes=1),
+    )
+    message = await _create_message(db, flow_id=flow.id, session_id=run.session_id, text="Second")
+
+    result = await _generate_title_for_message(
+        db,
+        user,
+        run,
+        message,
+        WorkspaceSessionDisplayTitleGenerationRequest(enabled=True, provider="OpenAI", name="gpt-4o-mini"),
+    )
+
+    assert result.status == "skipped"
+    assert result.reason == "not_first_user_message"
+
+
+@pytest.mark.parametrize(
+    "unsafe_title",
+    [
+        "admin@example.com",
+        "+1 (415) 555-1212",
+        "sk-abcdefghijklmnopqrstuvwxyz",
+        "token=abc123",
+        "abc123def456ghi789jkl012mno345",
+        "",
+    ],
+)
+async def test_session_title_generation_rejects_unsafe_or_empty_output(
+    db: AsyncSession, user: User, flow: Flow, monkeypatch: pytest.MonkeyPatch, unsafe_title: str
+) -> None:
+    _patch_title_generation_model(monkeypatch, title=unsafe_title)
+    run = await _create_run(
+        db, flow_id=flow.id, created_by=user.id, title="Default Session", session_id=f"unsafe-{uuid4()}"
+    )
+    message = await _create_message(db, flow_id=flow.id, session_id=run.session_id, text="Hello")
+
+    result = await _generate_title_for_message(
+        db,
+        user,
+        run,
+        message,
+        WorkspaceSessionDisplayTitleGenerationRequest(enabled=True, provider="OpenAI", name="gpt-4o-mini"),
+    )
+
+    assert result.status == "skipped"
+    assert result.reason == "unsafe_output"
+    await db.refresh(run)
+    assert run.title == "Default Session"
+    assert run.metadata_json["display_title_generation_message_id"] == str(message.id)
+
+
+def test_session_title_generation_sanitizes_markdown_quotes_punctuation_and_length() -> None:
+    from langflow.services.workspace.session_title_generation import WorkspaceSessionTitleGenerationService
+
+    assert WorkspaceSessionTitleGenerationService.sanitize_title(' "**Launch Plan!!!**" ') == "Launch Plan"
+    long_title = "This title is intentionally much longer than sixty characters so it should be trimmed safely"
+    sanitized = WorkspaceSessionTitleGenerationService.sanitize_title(long_title)
+    assert sanitized == long_title[:60].rstrip()
+    assert len(sanitized) == 60
+
+
+async def test_session_title_generation_manual_override_before_write_prevents_ai_overwrite(
+    db: AsyncSession, user: User, flow: Flow, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from langflow.services.workspace.session_title_generation import WorkspaceSessionTitleGenerationService
+
+    _patch_title_generation_model(monkeypatch, title="AI Title")
+    run = await _create_run(db, flow_id=flow.id, created_by=user.id, title="Default Session", session_id="manual-race")
+    message = await _create_message(db, flow_id=flow.id, session_id=run.session_id, text="Hello")
+    original_get_run_for_update = WorkspaceSessionTitleGenerationService._get_run_for_update
+
+    async def _manual_before_lock(session: AsyncSession, run_id: Any) -> WorkspaceRun:
+        locked_run = await original_get_run_for_update(session, run_id)
+        locked_run.title = "Manual Title"
+        locked_run.metadata_json = {"display_title": "Manual Title", "display_title_source": "manual"}
+        session.add(locked_run)
+        await session.commit()
+        return locked_run
+
+    monkeypatch.setattr(WorkspaceSessionTitleGenerationService, "_get_run_for_update", _manual_before_lock)
+
+    result = await _generate_title_for_message(
+        db,
+        user,
+        run,
+        message,
+        WorkspaceSessionDisplayTitleGenerationRequest(enabled=True, provider="OpenAI", name="gpt-4o-mini"),
+    )
+
+    assert result.status == "skipped"
+    assert result.reason == "manual_title_exists"
+    await db.refresh(run)
+    assert run.title == "Manual Title"
+    assert run.metadata_json["display_title_source"] == "manual"
+
+
+async def test_session_title_generation_default_session_event_payload_marks_default(
+    db: AsyncSession, user: User, flow: Flow, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _patch_title_generation_model(monkeypatch, title="Default Flow Chat")
+    run = await _create_run(
+        db,
+        flow_id=flow.id,
+        created_by=user.id,
+        title="Default Session",
+        session_id=str(flow.id),
+        metadata_json={"source_flow_id": str(flow.id)},
+    )
+    message = await _create_message(db, flow_id=flow.id, session_id=run.session_id, text="Hello")
+
+    result = await _generate_title_for_message(
+        db,
+        user,
+        run,
+        message,
+        WorkspaceSessionDisplayTitleGenerationRequest(enabled=True, provider="OpenAI", name="gpt-4o-mini"),
+    )
+
+    assert result.status == "updated"
+    assert result.event.payload_json["session"]["isDefault"] is True
+
+
+class _CapturingTitleLLM:
+    def __init__(self, title: str = "File Analysis") -> None:
+        self.title = title
+        self.messages: list[object] = []
+
+    async def ainvoke(self, messages: list[object]) -> str:
+        self.messages = messages
+        return self.title
+
+
+async def test_session_title_generation_prompt_includes_safe_attachment_basenames() -> None:
+    from langflow.services.workspace.session_title_generation import WorkspaceSessionTitleGenerationService
+
+    llm = _CapturingTitleLLM()
+
+    title = await WorkspaceSessionTitleGenerationService._invoke_llm(
+        llm,
+        "帮我看看这个文件",
+        files=[
+            "/tmp/uploads/sales_q2.xlsx",
+            {"filename": "customer_feedback.csv", "mime_type": "text/csv"},
+        ],
+    )
+
+    assert title == "File Analysis"
+    human_prompt = llm.messages[1].content
+    assert "User message:" in human_prompt
+    assert "Attachments (2):" in human_prompt
+    assert "sales_q2.xlsx" in human_prompt
+    assert "customer_feedback.csv (text/csv)" in human_prompt
+    assert "/tmp/uploads" not in human_prompt
+
+
+async def test_session_title_generation_prompt_sanitizes_path_like_attachment_names() -> None:
+    from langflow.services.workspace.session_title_generation import WorkspaceSessionTitleGenerationService
+
+    llm = _CapturingTitleLLM()
+
+    await WorkspaceSessionTitleGenerationService._invoke_llm(
+        llm,
+        "帮我看看这个文件",
+        files=["../secret/sales_q2.xlsx", r"C:\\Users\\me\\customer_feedback.csv"],
+    )
+
+    human_prompt = llm.messages[1].content
+    assert "sales_q2.xlsx" in human_prompt
+    assert "customer_feedback.csv" in human_prompt
+    assert "../secret" not in human_prompt
+    assert "C:\\Users" not in human_prompt
+
+
+async def test_session_title_generation_prompt_does_not_include_file_content_or_storage_urls() -> None:
+    from langflow.services.workspace.session_title_generation import WorkspaceSessionTitleGenerationService
+
+    llm = _CapturingTitleLLM()
+
+    await WorkspaceSessionTitleGenerationService._invoke_llm(
+        llm,
+        "summarize this",
+        files=[
+            "data:application/pdf;base64,TOP_SECRET_FILE_BODY",
+            "https://storage.example/signed/report-raw.pdf?token=secret-token",
+            {
+                "filename": "/storage/private/report.pdf",
+                "mimeType": "application/pdf",
+                "content": "TOP SECRET FILE BODY",
+                "url": "https://storage.example/signed?token=secret-token",
+                "path": "/storage/private/report.pdf",
+            },
+        ],
+    )
+
+    human_prompt = llm.messages[1].content
+    assert "report.pdf (application/pdf)" in human_prompt
+    assert "report-raw.pdf" not in human_prompt
+    assert "TOP SECRET FILE BODY" not in human_prompt
+    assert "TOP_SECRET_FILE_BODY" not in human_prompt
+    assert "data:application/pdf" not in human_prompt
+    assert "secret-token" not in human_prompt
+    assert "/storage/private" not in human_prompt
+    assert "storage.example" not in human_prompt
+
+
+async def test_session_title_generation_prompt_preserves_workspace_upload_original_basename() -> None:
+    from langflow.services.workspace.session_title_generation import WorkspaceSessionTitleGenerationService
+
+    llm = _CapturingTitleLLM()
+
+    await WorkspaceSessionTitleGenerationService._invoke_llm(
+        llm,
+        "帮我看看这个文件",
+        files=[
+            "flow-id/workspace-run-123e4567-e89b-12d3-a456-426614174000-2026-06-20_12-30-45_report.pdf",
+            "workspace-shared-upload-2026-06-20_12-30-45_sales_q2.xlsx",
+        ],
+    )
+
+    human_prompt = llm.messages[1].content
+    assert "report.pdf" in human_prompt
+    assert "sales_q2.xlsx" in human_prompt
+    assert "workspace-run-123e4567" not in human_prompt
+    assert "workspace-shared-upload" not in human_prompt
+
+
+async def test_session_title_generation_prompt_redacts_sensitive_attachment_metadata() -> None:
+    from langflow.services.workspace.session_title_generation import WorkspaceSessionTitleGenerationService
+
+    llm = _CapturingTitleLLM()
+
+    await WorkspaceSessionTitleGenerationService._invoke_llm(
+        llm,
+        "summarize this",
+        files=[
+            "sk-abcdefghijklmnopqrstuvwxyz.csv",
+            "customer-admin@example.com-feedback.txt",
+            {
+                "filename": "report.pdf",
+                "mime_type": "application/pdf; token=super-secret-token",
+            },
+        ],
+    )
+
+    human_prompt = llm.messages[1].content
+    assert "[REDACTED].csv" in human_prompt
+    assert "[REDACTED]-feedback.txt" in human_prompt
+    assert "application/pdf; [REDACTED]" in human_prompt
+    assert "sk-abcdefghijklmnopqrstuvwxyz" not in human_prompt
+    assert "admin@example.com" not in human_prompt
+    assert "super-secret-token" not in human_prompt
+
+
+async def test_session_title_generation_prompt_redacts_sensitive_metadata_split_by_final_dot() -> None:
+    from langflow.services.workspace.session_title_generation import WorkspaceSessionTitleGenerationService
+
+    llm = _CapturingTitleLLM()
+
+    await WorkspaceSessionTitleGenerationService._invoke_llm(
+        llm,
+        "summarize this",
+        files=[
+            "customer-admin@example.com",
+            "report.sk-abcdefghijklmnopqrstuvwxyz",
+        ],
+    )
+
+    human_prompt = llm.messages[1].content
+    assert "[REDACTED]" in human_prompt
+    assert "customer-admin@example.com" not in human_prompt
+    assert "admin@example.com" not in human_prompt
+    assert "sk-abcdefghijklmnopqrstuvwxyz" not in human_prompt
+
+
+async def test_session_title_generation_prompt_without_files_keeps_existing_user_text_behavior() -> None:
+    from langflow.services.workspace.session_title_generation import WorkspaceSessionTitleGenerationService
+
+    llm = _CapturingTitleLLM("Launch Plan")
+
+    title = await WorkspaceSessionTitleGenerationService._invoke_llm(llm, "Help me plan a launch")
+
+    assert title == "Launch Plan"
+    assert llm.messages[1].content == "Help me plan a launch"
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("statuses", "expected_status", "expected_passed"),
+    [
+        (["allowed", "pass"], "pass", 2),
+        (["allowed", "warning"], "warning", 1),
+        (["allowed", "denied"], "failed", 1),
+    ],
+)
+async def test_recorded_guardrail_summary_derives_status_from_writer_path(
+    db: AsyncSession,
+    user: User,
+    flow: Flow,
+    statuses: list[str],
+    expected_status: str,
+    expected_passed: int,
+) -> None:
+    run = await _create_run(db, flow_id=flow.id, created_by=user.id, title=f"Guardrails {expected_status}")
+
+    for index, guardrail_status in enumerate(statuses):
+        await WorkspaceRunService.record_guardrail_decision(
+            db,
+            user,
+            run.id,
+            tool_name=f"tool-{index}",
+            status=guardrail_status,
+            message=f"safe decision {index}",
+            policy_name=f"Policy {index}",
+        )
+
+    guardrails = await WorkspaceRunService.get_run_guardrails(db, user, run.id)
+    run_events = (
+        await db.exec(
+            select(WorkspaceRunEvent)
+            .where(WorkspaceRunEvent.run_id == run.id)
+            .where(WorkspaceRunEvent.event_type == "guardrail.check.updated")
+            .order_by(WorkspaceRunEvent.sequence)
+        )
+    ).all()
+
+    assert guardrails.summary == {"passed": expected_passed, "total": 2, "status": expected_status}
+    assert [event.event_type for event in run_events] == ["guardrail.check.updated", "guardrail.check.updated"]
+
+
+@pytest.mark.asyncio
+async def test_recorded_guardrail_failed_policy_message_is_safe(db: AsyncSession, user: User, flow: Flow) -> None:
+    run = await _create_run(db, flow_id=flow.id, created_by=user.id, title="Safe guardrail failure")
+
+    await WorkspaceRunService.record_guardrail_decision(
+        db,
+        user,
+        run.id,
+        tool_name="sql_tool",
+        status="blocked",
+        message="Blocked raw args: {'rawToolInput': {'query': 'SELECT * FROM payroll'}}",
+        policy_name="Policies",
+        metadata={"rawToolInput": {"query": "SELECT * FROM payroll"}, "toolCallId": "call-safe"},
+    )
+
+    guardrails = await WorkspaceRunService.get_run_guardrails(db, user, run.id)
+    event = guardrails.events[0]
+    check = guardrails.checks[0]
+
+    assert check.status == "failed"
+    assert event.status == "failed"
+    assert "SELECT" not in event.message
+    assert "payroll" not in event.message
+    assert "rawToolInput" not in check.metadata_
+    assert check.metadata_["toolCallId"] == "call-safe"
+
+
+@pytest.mark.asyncio
+async def test_recorded_evidence_sources_order_redact_and_emit_events(db: AsyncSession, user: User, flow: Flow) -> None:
+    run = await _create_run(db, flow_id=flow.id, created_by=user.id, title="Evidence writer read path")
+
+    await WorkspaceRunService.record_evidence_source(
+        db,
+        user,
+        run.id,
+        source_type="document",
+        name="Second document",
+        metadata={
+            "sequence": 2,
+            "documentId": "doc-2",
+            "rawSql": "SELECT * FROM payroll",
+            "rawToolInput": "hidden",
+            "rawToolOutput": "hidden",
+            "token": "hidden",
+            "password": "hidden",
+            "apiKey": "hidden",
+            "secret": "hidden",
+            "prompt": "hidden",
+            "reasoning": "hidden",
+        },
+    )
+    await WorkspaceRunService.record_evidence_source(
+        db,
+        user,
+        run.id,
+        source_type="table",
+        name="first_table",
+        metadata={"sequence": 1, "table": "first_table"},
+    )
+    await WorkspaceRunService.record_evidence_source(
+        db,
+        user,
+        run.id,
+        source_type="document",
+        name="Confidential document",
+        metadata={"sequence": 3, "classification": "confidential", "documentId": "secret-doc"},
+    )
+
+    evidence = await WorkspaceRunService.get_run_evidence(db, user, run.id)
+    run_events = (
+        await db.exec(
+            select(WorkspaceRunEvent)
+            .where(WorkspaceRunEvent.run_id == run.id)
+            .where(WorkspaceRunEvent.event_type == "evidence.source.created")
+            .order_by(WorkspaceRunEvent.sequence)
+        )
+    ).all()
+
+    assert [(source.source_type, source.name, source.name_redacted) for source in evidence.sources] == [
+        ("table", "first_table", False),
+        ("document", "Second document", False),
+        ("document", "[REDACTED]", True),
+    ]
+    assert evidence.sources[1].metadata_ == {"sequence": 2, "documentId": "doc-2"}
+    assert evidence.sources[2].metadata_ == {"sequence": 3}
+    assert [event.event_type for event in run_events] == [
+        "evidence.source.created",
+        "evidence.source.created",
+        "evidence.source.created",
+    ]
+
+
+@pytest.mark.asyncio
+async def test_guardrails_and_evidence_read_paths_hide_foreign_runs(
+    db: AsyncSession, user: User, foreign_user: User, foreign_flow: Flow
+) -> None:
+    foreign_run = await _create_run(
+        db,
+        flow_id=foreign_flow.id,
+        created_by=foreign_user.id,
+        title="Foreign guarded run",
+    )
+    db.add(WorkspaceGuardrailCheck(run_id=foreign_run.id, name="Hidden", status="failed", detail="hidden"))
+    db.add(WorkspaceEvidenceSource(run_id=foreign_run.id, name="Hidden", source_type="document"))
+    await db.commit()
+
+    await _assert_not_found(WorkspaceRunService.get_run_guardrails(db, user, foreign_run.id))
+    await _assert_not_found(WorkspaceRunService.get_run_evidence(db, user, foreign_run.id))

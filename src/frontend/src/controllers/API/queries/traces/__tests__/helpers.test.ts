@@ -70,6 +70,11 @@ describe("traces helpers", () => {
       }
     });
 
+    it("accepts uppercase API span type names", () => {
+      expect(parseSpanType("CHAIN")).toBe("chain");
+      expect(parseSpanType("LLM")).toBe("llm");
+    });
+
     it("returns 'none' for an unknown type string", () => {
       expect(parseSpanType("unknown_type")).toBe("none");
     });
@@ -85,6 +90,11 @@ describe("traces helpers", () => {
       for (const s of validStatuses) {
         expect(parseSpanStatus(s)).toBe(s);
       }
+    });
+
+    it("accepts uppercase API span status names", () => {
+      expect(parseSpanStatus("OK")).toBe("ok");
+      expect(parseSpanStatus("ERROR")).toBe("error");
     });
 
     it("returns 'unset' for an unknown status string", () => {

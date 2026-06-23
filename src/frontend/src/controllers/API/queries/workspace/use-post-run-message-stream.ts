@@ -1,7 +1,8 @@
 import type { UseMutationResult } from "@tanstack/react-query";
 import { getFetchCredentials } from "@/customization/utils/get-fetch-credentials";
-import { isUuidEvidenceScopeId } from "@/utils/evidenceScope";
+import type { WorkspacePromptAiRenameGeneration } from "@/features/agent-workspace/contracts/workspaceUiTypes";
 import type { useMutationFunctionType } from "@/types/api";
+import { isUuidEvidenceScopeId } from "@/utils/evidenceScope";
 import { getURL } from "../../helpers/constants";
 import { UseRequestProcessor } from "../../services/request-processor";
 
@@ -17,6 +18,7 @@ export interface WorkspaceRunMessageStreamRequest {
   files?: string[];
   evidenceScopeId?: string;
   agentName?: string;
+  sessionDisplayTitleGeneration?: WorkspacePromptAiRenameGeneration;
   signal?: AbortSignal;
   onEvent?: (event: WorkspaceRunMessageStreamEvent) => void;
   refetchTraceOnSuccess?: boolean;
@@ -31,6 +33,7 @@ type WorkspaceRunMessageStreamBody = {
   files: string[];
   evidenceScopeId?: string;
   agentName?: string;
+  sessionDisplayTitleGeneration?: WorkspacePromptAiRenameGeneration;
 };
 
 type ParsedServerSentEvent = {
@@ -49,6 +52,8 @@ const parseWorkspaceStreamEvent = (
   }
 
   if (!trimmedEvent.includes(":") || trimmedEvent.startsWith("{")) {
+    // Accept legacy JSON/newline-delimited chunks as default message events so
+    // older SSE producers remain compatible with the normalized stream reducer.
     return { type: "message", data: trimmedEvent };
   }
 
@@ -97,11 +102,17 @@ const buildStreamRequestBody = ({
   files,
   evidenceScopeId,
   agentName,
+  sessionDisplayTitleGeneration,
 }: WorkspaceRunMessageStreamRequest): WorkspaceRunMessageStreamBody => ({
   text,
   files: files ?? [],
   ...(isUuidEvidenceScopeId(evidenceScopeId) ? { evidenceScopeId } : {}),
   ...(agentName ? { agentName } : {}),
+  ...(sessionDisplayTitleGeneration?.enabled &&
+  sessionDisplayTitleGeneration.provider &&
+  sessionDisplayTitleGeneration.name
+    ? { sessionDisplayTitleGeneration }
+    : {}),
 });
 
 export async function postWorkspaceRunMessageStream({
@@ -232,6 +243,9 @@ export const usePostWorkspaceRunMessageStream: useMutationFunctionType<
         });
         queryClient.invalidateQueries({
           queryKey: ["useGetWorkspaceRunEvents", runId],
+        });
+        queryClient.invalidateQueries({
+          queryKey: ["useGetWorkspaceRunGuardrails", runId],
         });
 
         if (messageVariables.refetchTraceOnSuccess) {

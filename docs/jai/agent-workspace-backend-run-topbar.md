@@ -158,6 +158,53 @@ type WorkspaceRunTopBarResponse = {
 
 `display.metricsText` and top-level `metricsText` are intentionally the same display-ready values. The duplicate top-level field lets `WorkspaceTopBar` consume metrics without traversing the full display object.
 
+## Rolling-window user usage summary
+
+The TopBar also consumes read-only rolling-window usage summaries for current-user Agent Workspace usage. These aggregates are separate from `GET /api/v1/workspace/runs/{run_id}/topbar`, which remains the selected-run summary contract. The usage metrics are not selected-session scoped.
+
+### Requests
+
+```http
+GET /api/v1/workspace/shared/flows/{source_flow_id}/usage/window?window_hours=24
+GET /api/v1/workspace/usage/window?window_hours=24
+```
+
+| Query parameter | Route | Requirement |
+| --- | --- | --- |
+| `window_hours` | Both routes | Optional integer. Defaults to `24`. Allowed range is `1..168`. The server computes a UTC rolling window from `now_utc - window_hours` to `now_utc`. |
+| `flow_id` | `/api/v1/workspace/usage/window` only | Optional flow filter for owner/private workspace usage. |
+
+The shared route uses the current user's virtual flow namespace for the public `source_flow_id` and requires a real authenticated identity, consistent with existing shared workspace persistence. It must not widen the existing AUTO_LOGIN or unauthenticated persistence boundary.
+
+### Response shape
+
+Responses serialize with frontend camelCase aliases:
+
+```json
+{
+  "windowStart": "2026-06-20T12:00:00Z",
+  "windowEnd": "2026-06-21T12:00:00Z",
+  "windowHours": 24,
+  "totalTokens": 40000,
+  "agentWorkingTimeMs": 23400000,
+  "runCount": 3,
+  "activeRunCount": 1,
+  "scope": "shared_flow",
+  "sourceFlowId": "...",
+  "flowId": "...",
+  "computedAt": "2026-06-21T12:00:00Z"
+}
+```
+
+### Data semantics and limits
+
+- The aggregation is read-only and uses existing `WorkspaceRun`, `WorkspaceOpsMetric`, `TraceTable`, `SpanTable`, and `MessageTable` data only. It does not add a new database table, cache table, SQLModel column, index, or Alembic migration. More explicitly, this feature adds no new database table, no new SQLModel column, no new index, and no Alembic migration.
+- Archived `WorkspaceRun` records are excluded from the rolling 24-hour usage summary. Runs marked as archived by safe metadata do not contribute to `runCount`, `activeRunCount`, `totalTokens`, or `agentWorkingTimeMs`.
+- Tokens are calculated per run using this priority: trace/span leaf token usage; latest `WorkspaceOpsMetric` token metric; assistant `MessageTable.properties.usage` fallback. Leaf-span detection is based on all spans in the trace, while token inclusion is still bounded by the rolling window using each leaf span's effective timestamp. This avoids counting aggregate parent spans when child spans exist outside the current window. When an assistant message is explicitly marked as aggregate usage, such as `usage_includes_tool_usage` / Agent Steps, the service compares the aggregate assistant-message usage with the trace/span leaf total and uses the larger value, so aggregate message usage can replace rather than merely fall back after trace/span tokens. Existing selected session/run token fallback behavior and field names such as `tokens`, `tokenCount`, `totalTokens`, `metricsText.tokens`, `trace_id`, and `flow_id` remain unchanged.
+- Agent working time is calculated per run using merged trace/span intervals first. The run `started_at` to `completed_at`/`failed_at` interval fallback applies only when the run has no span data. If a traced run has span rows but none overlap the rolling window, it contributes zero span-derived working time rather than falling back to the run interval. Nested or overlapping spans within the same run are merged to avoid double counting.
+- Concurrent runs are summed as Agent capacity time, so displayed hours may exceed 24 within a 24-hour wall-clock window. Active runs use current server time as their temporary end time until completion or failure.
+- Query cost depends on existing run, span, metric, and message volume within the rolling window. Final token counts for still-running spans may not appear until provider usage data is persisted.
+
 ## Stage ordering
 
 Stages are returned in ascending `position` order. If two stages have the same `position`, `started_at` is used as the secondary ascending order. Only the safe stage summary fields are returned: `id`, `label`, `status`, and `position`.

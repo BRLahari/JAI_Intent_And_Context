@@ -1,80 +1,18 @@
+export type {
+  WorkspaceRunEventEnvelope,
+  WorkspaceRunEventsReduction,
+  WorkspaceRunEventType,
+  WorkspaceRunStreamEvent,
+} from "@/features/agent-workspace/contracts/workspaceRunEvents";
+export { WORKSPACE_RUN_EVENT_TYPES } from "@/features/agent-workspace/contracts/workspaceRunEvents";
+
+import type { WorkspaceRunMessageRead } from "@/controllers/API/queries/workspace";
 import type {
-  WorkspaceRunMessageRead,
-  WorkspaceRunStatus,
-} from "@/controllers/API/queries/workspace";
-import type {
-  AgentWorkspaceRun,
-  TraceEvent,
-  WorkspaceSidebarSessionItem,
-} from "../types";
-
-export const WORKSPACE_RUN_EVENT_TYPES = [
-  "run.created",
-  "run.branched",
-  "run.branch.created",
-  "run.status.updated",
-  "run.stage.updated",
-  "message.created",
-  "message.delta",
-  "message.completed",
-  "workspace.error",
-  "session.promoted",
-  "session.renamed",
-  "session.deleted",
-  "session.archived",
-  "trace.event.created",
-  "guardrail.check.updated",
-  "approval.created",
-  "approval.resolved",
-  "memory.entry.created",
-  "ops.metric.updated",
-  "run.completed",
-  "run.failed",
-] as const;
-
-export type WorkspaceRunEventType = (typeof WORKSPACE_RUN_EVENT_TYPES)[number];
-
-export type WorkspaceRunStreamEvent = {
-  type: string;
-  data?: string;
-  lastEventId?: string;
-};
-
-export type WorkspaceRunEventEnvelope = {
-  type?: string;
-  event?: string;
-  eventType?: string;
-  runId?: string;
-  run_id?: string;
-  payload?: unknown;
-  data?: unknown;
-};
-
-export type WorkspaceRunEventsReduction = {
-  type?: WorkspaceRunEventType;
-  known: boolean;
-  malformed: boolean;
-  runId?: string;
-  isCurrentRun: boolean;
-  payload: Record<string, unknown>;
-  status?: WorkspaceRunStatus;
-  message?: WorkspaceRunMessageRead;
-  session?: WorkspaceSidebarSessionItem;
-  traceEvent?: TraceEvent;
-  shouldRemoveSession?: boolean;
-  shouldArchiveSession?: boolean;
-  // Refetch flags only drive query refetch/invalidation and must not own layout state.
-  shouldRefetchRunDetail?: boolean;
-  shouldRefetchTopBar?: boolean;
-  shouldRefetchMessages?: boolean;
-  shouldRefetchTrace?: boolean;
-  shouldRefetchTraceSummary?: boolean;
-  shouldRefetchGuardrails?: boolean;
-  shouldRefetchMemory?: boolean;
-  shouldRefetchOps?: boolean;
-  shouldRefetchEvents?: boolean;
-  shouldRefetchSharedSessions?: boolean;
-};
+  WorkspaceRunEventsReduction,
+  WorkspaceRunEventType,
+} from "@/features/agent-workspace/contracts/workspaceRunEvents";
+import { WORKSPACE_RUN_EVENT_TYPES } from "@/features/agent-workspace/contracts/workspaceRunEvents";
+import type { AgentWorkspaceRun, TraceEvent } from "../types";
 
 export const applyWorkspaceRunEventReduction = (
   currentRuns: Record<string, AgentWorkspaceRun>,
@@ -83,7 +21,10 @@ export const applyWorkspaceRunEventReduction = (
 ): Record<string, AgentWorkspaceRun> => {
   const { runId } = reduction;
 
-  if (!runId || (!reduction.status && !reduction.traceEvent)) {
+  if (
+    !runId ||
+    (!reduction.status && !reduction.traceEvent && !reduction.session?.title)
+  ) {
     return currentRuns;
   }
 
@@ -106,6 +47,15 @@ export const applyWorkspaceRunEventReduction = (
 
     if (run && run.status !== reduction.status) {
       nextRun = { ...run, status: reduction.status };
+      didChange = true;
+    }
+  }
+
+  if (reduction.session?.title) {
+    const run = getNextRun();
+
+    if (run && run.title !== reduction.session.title) {
+      nextRun = { ...run, title: reduction.session.title };
       didChange = true;
     }
   }
@@ -198,11 +148,25 @@ const getPayloadRecord = (envelope: Record<string, unknown>) => {
 const getRunId = (
   payload: Record<string, unknown>,
   envelope: Record<string, unknown>,
-) =>
-  asString(payload.runId) ??
-  asString(payload.run_id) ??
-  asString(envelope.runId) ??
-  asString(envelope.run_id);
+) => {
+  const nestedPayload = asRecord(payload.payload);
+  const session = asRecord(
+    payload.session ??
+      nestedPayload.session ??
+      (Object.keys(nestedPayload).length > 0 ? nestedPayload : payload),
+  );
+
+  return (
+    asString(payload.runId) ??
+    asString(payload.run_id) ??
+    asString(nestedPayload.runId) ??
+    asString(nestedPayload.run_id) ??
+    asString(session.runId) ??
+    asString(session.run_id) ??
+    asString(envelope.runId) ??
+    asString(envelope.run_id)
+  );
+};
 
 const getBranchRunId = (
   payload: Record<string, unknown>,
@@ -324,26 +288,43 @@ const getDeltaMessage = (
 const getCompleteSession = (
   payload: Record<string, unknown>,
 ): WorkspaceSidebarSessionItem | undefined => {
-  const session = asRecord(payload.session ?? payload);
+  const nestedPayload = asRecord(payload.payload);
+  const session = asRecord(
+    payload.session ??
+      nestedPayload.session ??
+      (Object.keys(nestedPayload).length > 0 ? nestedPayload : payload),
+  );
   const id = asString(session.id ?? session.sessionId ?? session.session_id);
-  const title = asString(session.title);
+  const title = asString(session.title ?? payload.title ?? nestedPayload.title);
   const agentName = asString(session.agentName ?? session.agent_name);
   const timeLabel = asString(session.timeLabel ?? session.time_label);
+  const isDefault =
+    asBoolean(session.isDefault) ?? asBoolean(session.is_default);
 
-  if (!id || !title || !agentName || !timeLabel) {
+  if (!id || !title) {
     return undefined;
   }
 
   return {
     id,
     title,
-    agentName,
-    timeLabel,
+    agentName: agentName ?? "Agent",
+    timeLabel: timeLabel ?? "now",
     status: asWorkspaceRunStatus(session.status) ?? "PENDING",
     runId: asString(session.runId ?? session.run_id),
     isLocalShell: false,
-    isDefault: session.isDefault === true || session.is_default === true,
+    isDefault,
   };
+};
+
+const hasCompleteSessionStatus = (payload: Record<string, unknown>) => {
+  const nestedPayload = asRecord(payload.payload);
+  const session = asRecord(
+    payload.session ??
+      nestedPayload.session ??
+      (Object.keys(nestedPayload).length > 0 ? nestedPayload : payload),
+  );
+  return asWorkspaceRunStatus(session.status) !== undefined;
 };
 
 const getTraceEvent = (
@@ -465,6 +446,13 @@ export const reduceWorkspaceRunEvent = (
         shouldRefetchRunDetail: !!runId,
         shouldRefetchTopBar: !!runId,
       };
+    case "evidence.source.created":
+      return {
+        ...base,
+        shouldRefetchEvidence: !!runId,
+        shouldRefetchRunDetail: !!runId,
+        shouldRefetchTopBar: false,
+      };
     case "approval.created":
     case "approval.resolved":
       return {
@@ -477,8 +465,11 @@ export const reduceWorkspaceRunEvent = (
       return {
         ...base,
         shouldRefetchMemory: !!runId,
+        shouldRefetchRunDetail: !!runId,
         shouldRefetchEvents: !!runId,
-        // Memory entries update the memory ledger and raw event feed, not summary/attention state.
+        shouldRefetchTopBar: false,
+        // Memory entries update the memory ledger, run detail snapshot, and raw event feed;
+        // they do not affect summary/attention state.
       };
     case "ops.metric.updated":
       return {
@@ -487,11 +478,19 @@ export const reduceWorkspaceRunEvent = (
         shouldRefetchTopBar: !!runId,
       };
     case "session.promoted":
-    case "session.renamed":
       return {
         ...base,
         session: getCompleteSession(payload),
         shouldRefetchSharedSessions: true,
+      };
+    case "session.renamed":
+      return {
+        ...base,
+        session: getCompleteSession(payload),
+        sessionHasStatus: hasCompleteSessionStatus(payload),
+        shouldRefetchSharedSessions: true,
+        shouldRefetchRunDetail: !!runId,
+        shouldRefetchTopBar: !!runId,
       };
     case "session.deleted":
       return {

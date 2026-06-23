@@ -74,13 +74,13 @@ export default function SessionSelector({
         {
           onSuccess: () => {
             if (isVisible) {
-              updateVisibleSession(editedSession.trim());
+              updateVisibleSession(session);
             }
             if (
               selectedView?.type === "Session" &&
               selectedView?.id === session
             ) {
-              setSelectedView({ type: "Session", id: editedSession.trim() });
+              setSelectedView({ type: "Session", id: session });
             }
           },
         },

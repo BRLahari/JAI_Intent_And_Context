@@ -6,6 +6,13 @@ import {
   useState,
 } from "react";
 import type { WorkspaceRunMessageRead } from "@/controllers/API/queries/workspace";
+import { WorkspaceConversationThread } from "@/features/agent-workspace/components/WorkspaceConversationThread";
+import {
+  type WorkspacePromptComposer,
+  WorkspacePromptInput,
+} from "@/features/agent-workspace/components/WorkspacePromptInput";
+import type { WorkspacePromptSubmitPayload } from "@/features/agent-workspace/contracts/workspaceUiTypes";
+import type { ConversationMessage } from "@/features/conversation/contracts/conversationTypes";
 import {
   COLLAPSED_TRACE_HEIGHT,
   DEFAULT_TRACE_HEIGHT,
@@ -16,15 +23,11 @@ import {
 import { clampResizableValue } from "../hooks/useResizablePanel";
 import type { WorkspaceTheme } from "../theme";
 import type { AgentWorkspaceRun, TraceTab } from "../types";
-import { ConversationThread } from "./ConversationThread";
 import { ResizeHandle } from "./ResizeHandle";
 import { RunHeader, type WorkspaceRunExportFormat } from "./RunHeader";
+import { StepListCard } from "./StepListCard";
+import { ToolChoiceCard } from "./ToolChoiceCard";
 import { TraceConsoleBar } from "./TraceConsoleBar";
-import {
-  type WorkspacePromptComposer,
-  WorkspacePromptInput,
-  type WorkspacePromptSubmitPayload,
-} from "./WorkspacePromptInput";
 
 type RunMainPanelProps = {
   run?: AgentWorkspaceRun;
@@ -34,7 +37,7 @@ type RunMainPanelProps = {
   availableAgents?: string[];
   theme: WorkspaceTheme;
   isLoadingRun?: boolean;
-  messages?: WorkspaceRunMessageRead[];
+  messages?: (ConversationMessage | WorkspaceRunMessageRead)[];
   isLoadingMessages?: boolean;
   messagesError?: Error | null;
   onRetryMessages?: () => void;
@@ -196,10 +199,15 @@ export function RunMainPanel({
     [onTraceHeightChange, resolvedTraceCollapsed, traceHeight],
   );
 
+  const hasComposerAttachments =
+    (promptComposer?.pendingFiles?.length ?? 0) > 0;
+  const composerSlotClassName = hasComposerAttachments
+    ? "h-[248px] shrink-0 sm:h-[232px]"
+    : "h-[144px] shrink-0 sm:h-[128px]";
+
   const consoleHeight = resolvedTraceCollapsed
     ? COLLAPSED_TRACE_HEIGHT
     : clampResizableValue(traceHeight, MIN_TRACE_HEIGHT, getMaxTraceHeight());
-
   if (!run) {
     return (
       <main
@@ -230,7 +238,10 @@ export function RunMainPanel({
             </p>
           </div>
         </div>
-        <div className="h-[144px] shrink-0 sm:h-[128px]">
+        <div
+          className={composerSlotClassName}
+          data-testid="workspace-composer-slot"
+        >
           <WorkspacePromptInput
             agentName={agentName ?? emptySessionAgentName}
             availableAgents={availableAgents}
@@ -272,15 +283,69 @@ export function RunMainPanel({
         canExport={!!run.id}
         exportDisabledReason="Export is available after this session has a persisted workspace run."
       />
-      <ConversationThread
-        run={run}
-        theme={theme}
-        messages={messages ?? []}
-        isLoadingMessages={isLoadingMessages}
-        messagesError={messagesError}
-        onRetryMessages={onRetryMessages}
-      />
-      <div className="h-[144px] shrink-0 sm:h-[128px]">
+      <section className="flex min-h-0 flex-1 flex-col overflow-y-auto px-4 py-4">
+        <WorkspaceConversationThread
+          run={run}
+          theme={theme}
+          messages={(messages as WorkspaceRunMessageRead[]) ?? []}
+          isLoadingMessages={isLoadingMessages}
+          messagesError={messagesError}
+          onRetryMessages={onRetryMessages}
+          agentName={agentName}
+          planningFallback={
+            run.plan.length > 0 || run.toolChoices.length > 0 ? (
+              <article className="flex items-start gap-3">
+                <div
+                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-[11px] font-semibold"
+                  style={{
+                    backgroundColor: theme.surfaceBlue,
+                    border: `1px solid ${theme.surfaceBlueBorder}`,
+                    color: theme.primaryStrong,
+                  }}
+                >
+                  AI
+                </div>
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-2 text-xs">
+                    <span
+                      className="font-medium"
+                      style={{ color: theme.textPrimary }}
+                    >
+                      {run.agentName}
+                    </span>
+                    <span
+                      className="rounded-full px-2 py-0.5 text-[10px] uppercase tracking-[0.08em]"
+                      style={{
+                        backgroundColor: theme.pillBg,
+                        border: `1px solid ${theme.pillBorder}`,
+                        color: theme.textSecondary,
+                      }}
+                    >
+                      Planning
+                    </span>
+                    <span style={{ color: theme.textTertiary }}>
+                      {run.startedAt}
+                    </span>
+                  </div>
+                  <p
+                    className="mt-1 text-sm"
+                    style={{ color: theme.textPrimary }}
+                  >
+                    I&apos;ll run this in {run.totalSteps} steps and share
+                    evidence as I go.
+                  </p>
+                  <StepListCard plan={run.plan} theme={theme} />
+                  <ToolChoiceCard toolChoices={run.toolChoices} theme={theme} />
+                </div>
+              </article>
+            ) : undefined
+          }
+        />
+      </section>
+      <div
+        className={composerSlotClassName}
+        data-testid="workspace-composer-slot"
+      >
         <WorkspacePromptInput
           agentName={agentName}
           availableAgents={availableAgents}

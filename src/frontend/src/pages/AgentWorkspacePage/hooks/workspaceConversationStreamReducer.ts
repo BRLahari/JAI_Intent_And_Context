@@ -3,80 +3,18 @@ import type {
   WorkspaceRunMessageRead,
   WorkspaceRunStatus,
 } from "@/controllers/API/queries/workspace";
-
-export type WorkspaceConversationStreamEventType =
-  | "message.created"
-  | "message.delta"
-  | "message.completed"
-  | "workspace.error"
-  | "run.status.updated";
-
-export type WorkspaceConversationStreamEnvelope = {
-  event?: WorkspaceConversationStreamEventType | string;
-  type?: WorkspaceConversationStreamEventType | string;
-  eventType?: WorkspaceConversationStreamEventType | string;
-  run_id?: string;
-  runId?: string;
-  timestamp?: string;
-  payload?: unknown;
-  data?: unknown;
-};
-
-export type WorkspaceConversationStreamEvent = {
-  type: WorkspaceConversationStreamEventType | string;
-  data?: string;
-  lastEventId?: string;
-};
-
-export type WorkspaceConversationStreamReduction = {
-  type?: WorkspaceConversationStreamEventType;
-  known: boolean;
-  malformed: boolean;
-  ignored?: boolean;
-  runId?: string;
-  status?: WorkspaceRunStatus;
-  error?: string;
-  messages?: WorkspaceRunMessageListResponse;
-};
-
-type NormalizedWorkspaceConversationStreamEvent =
-  | {
-      kind: "message.delta";
-      known: true;
-      malformed: false;
-      runId?: string;
-      messageId: string;
-      delta: string;
-      payload: Record<string, unknown>;
-    }
-  | {
-      kind: "message.created" | "message.completed";
-      known: true;
-      malformed: false;
-      runId?: string;
-      message: WorkspaceRunMessageRead;
-      payload: Record<string, unknown>;
-    }
-  | {
-      kind: "workspace.error";
-      known: true;
-      malformed: false;
-      runId?: string;
-      error: string;
-      payload: Record<string, unknown>;
-    }
-  | {
-      kind: "ignored";
-      known: boolean;
-      malformed: boolean;
-      runId?: string;
-      type?: WorkspaceConversationStreamEventType;
-    };
+import type {
+  NormalizedWorkspaceConversationStreamEvent,
+  WorkspaceConversationStreamEvent,
+  WorkspaceConversationStreamEventType,
+  WorkspaceConversationStreamReduction,
+} from "@/features/agent-workspace/contracts/workspaceRunEvents";
 
 const STREAM_EVENT_TYPES = new Set<string>([
   "message.created",
   "message.delta",
   "message.completed",
+  "message.removed",
   "workspace.error",
   "run.status.updated",
 ]);
@@ -92,10 +30,15 @@ const asString = (value: unknown) =>
 const asBoolean = (value: unknown) =>
   typeof value === "boolean" ? value : undefined;
 
-const asStringArray = (value: unknown) =>
-  Array.isArray(value) && value.every((item) => typeof item === "string")
-    ? value
-    : undefined;
+const asMessageFiles = (value: unknown) =>
+  Array.isArray(value) &&
+  value.every(
+    (item) =>
+      typeof item === "string" ||
+      (typeof item === "object" && item !== null && !Array.isArray(item)),
+  )
+    ? (value as WorkspaceRunMessageRead["files"])
+    : [];
 
 const asRecordArray = (value: unknown) =>
   Array.isArray(value) &&
@@ -182,17 +125,24 @@ const getCompleteMessage = (
     sender,
     senderName,
     text,
-    files: asStringArray(message.files) ?? [],
+    files: asMessageFiles(message.files),
     error: asBoolean(message.error) ?? false,
     edit: asBoolean(message.edit) ?? false,
     category: asString(message.category) ?? "message",
     contentBlocks:
       asRecordArray(message.contentBlocks ?? message.content_blocks) ?? [],
-    sessionMetadata:
-      Object.keys(asRecord(message.sessionMetadata ?? message.session_metadata))
-        .length > 0
-        ? asRecord(message.sessionMetadata ?? message.session_metadata)
-        : null,
+    ...(Object.keys(asRecord(message.properties)).length > 0
+      ? { properties: asRecord(message.properties) }
+      : {}),
+    ...(Object.keys(
+      asRecord(message.sessionMetadata ?? message.session_metadata),
+    ).length > 0
+      ? {
+          sessionMetadata: asRecord(
+            message.sessionMetadata ?? message.session_metadata,
+          ),
+        }
+      : { sessionMetadata: null }),
   };
 };
 
@@ -252,15 +202,6 @@ const RENDERABLE_ASSISTANT_ROLE_ALIASES = new Set([
   "machine",
 ]);
 
-const STRUCTURED_CONTENT_BLOCK_TYPES = new Set([
-  "agent_steps",
-  "agent-steps",
-  "tool",
-  "status",
-  "debug",
-  "trace",
-]);
-
 const CONTROL_EVENT_TYPES = new Set([
   "status",
   "debug",
@@ -292,21 +233,6 @@ const isAssistantConversationMessage = (message: WorkspaceRunMessageRead) =>
     RENDERABLE_ASSISTANT_ROLE_ALIASES.has(normalizeRoleValue(value)),
   );
 
-const hasStructuredOnlyContentBlocks = (message: WorkspaceRunMessageRead) =>
-  !message.text.trim() && message.contentBlocks.length > 0;
-
-const hasNonRenderableContentBlock = (message: WorkspaceRunMessageRead) =>
-  message.contentBlocks.some((block) => {
-    const type = normalizeComparableString(asString(block.type));
-    const title = normalizeComparableString(asString(block.title));
-
-    return (
-      STRUCTURED_CONTENT_BLOCK_TYPES.has(type) ||
-      STRUCTURED_CONTENT_BLOCK_TYPES.has(title.replace(/\s+/g, "_")) ||
-      title === "agent steps"
-    );
-  });
-
 const hasRenderableText = (message: WorkspaceRunMessageRead) => {
   const trimmedText = message.text.trim();
 
@@ -325,14 +251,27 @@ const hasRenderableText = (message: WorkspaceRunMessageRead) => {
   return true;
 };
 
-const isExplicitSafeErrorMessage = (message: WorkspaceRunMessageRead) =>
-  (message.error || normalizeComparableString(message.category) === "error") &&
-  hasRenderableText(message);
+const isAgentStepsContentBlock = (block: Record<string, unknown>) =>
+  normalizeComparableString(asString(block.title)) === "agent steps" ||
+  normalizeComparableString(asString(block.type)) === "agent_steps";
+
+const hasOnlyAgentStepsContentBlocks = (message: WorkspaceRunMessageRead) =>
+  message.contentBlocks.length > 0 &&
+  message.contentBlocks.every((block) => isAgentStepsContentBlock(block));
 
 export const isRenderableConversationMessage = (
   message: WorkspaceRunMessageRead,
 ) => {
-  if (isExplicitSafeErrorMessage(message)) {
+  const hasText = hasRenderableText(message);
+
+  if (
+    message.contentBlocks.length > 0 &&
+    !hasOnlyAgentStepsContentBlocks(message)
+  ) {
+    return true;
+  }
+
+  if (message.error || message.streaming || message.files.length > 0) {
     return true;
   }
 
@@ -343,15 +282,7 @@ export const isRenderableConversationMessage = (
     return false;
   }
 
-  if (hasStructuredOnlyContentBlocks(message)) {
-    return false;
-  }
-
-  if (hasNonRenderableContentBlock(message)) {
-    return false;
-  }
-
-  if (!hasRenderableText(message)) {
+  if (!hasText) {
     return false;
   }
 
@@ -738,38 +669,6 @@ const hasKnownControlEventType = (
   return rawType ? CONTROL_EVENT_TYPES.has(rawType) : false;
 };
 
-const isStructuredControlRecord = (record: Record<string, unknown>) => {
-  const category = normalizeComparableString(asString(record.category));
-  const type = normalizeComparableString(asString(record.type));
-  const eventType = normalizeComparableString(asString(record.event));
-  const title = normalizeComparableString(asString(record.title));
-
-  return (
-    NON_RENDERABLE_MESSAGE_CATEGORIES.has(category) ||
-    CONTROL_EVENT_TYPES.has(type) ||
-    CONTROL_EVENT_TYPES.has(eventType) ||
-    STRUCTURED_CONTENT_BLOCK_TYPES.has(type) ||
-    STRUCTURED_CONTENT_BLOCK_TYPES.has(title.replace(/\s+/g, "_")) ||
-    title === "agent steps"
-  );
-};
-
-const isJsonControlPayload = (payload: Record<string, unknown>) => {
-  if (isStructuredControlRecord(payload)) {
-    return true;
-  }
-
-  const message = asRecord(payload.message);
-
-  if (Object.keys(message).length > 0 && isStructuredControlRecord(message)) {
-    return true;
-  }
-
-  const text = asString(payload.delta) ?? asString(payload.text);
-
-  return text ? isJsonLikeString(text) && hasControlDeltaKey(text) : false;
-};
-
 export const normalizeWorkspaceStreamEnvelope = (
   event: WorkspaceConversationStreamEvent,
 ): NormalizedWorkspaceConversationStreamEvent => {
@@ -787,7 +686,7 @@ export const normalizeWorkspaceStreamEnvelope = (
     return { kind: "ignored", known: false, malformed: false, runId, type };
   }
 
-  if (type === "run.status.updated" || isJsonControlPayload(payload)) {
+  if (type === "run.status.updated") {
     return { kind: "ignored", known: false, malformed: false, runId, type };
   }
 
@@ -806,6 +705,23 @@ export const normalizeWorkspaceStreamEnvelope = (
       runId,
       messageId,
       delta,
+      payload,
+    };
+  }
+
+  if (type === "message.removed") {
+    const messageId = getMessageId(payload, runId);
+
+    if (!messageId) {
+      return { kind: "ignored", known: false, malformed: false, runId, type };
+    }
+
+    return {
+      kind: "message.removed",
+      known: true,
+      malformed: false,
+      runId,
+      messageId,
       payload,
     };
   }
@@ -997,7 +913,16 @@ const applyCompletedMessage = (
     (item) => item.id === message.id,
   );
 
-  if (existingIndex === -1) {
+  const streamingFallbackIndex = currentMessages.items.findIndex(
+    (item) =>
+      item.streaming &&
+      item.sender === "assistant" &&
+      message.sender === "assistant" &&
+      (item.id === `streaming-assistant-${message.sessionId}` ||
+        item.sessionId === message.sessionId),
+  );
+
+  if (existingIndex === -1 && streamingFallbackIndex === -1) {
     return {
       ...currentMessages,
       items: [...currentMessages.items, message],
@@ -1007,7 +932,9 @@ const applyCompletedMessage = (
   return {
     ...currentMessages,
     items: currentMessages.items.map((item, index) =>
-      index === existingIndex ? message : item,
+      index === existingIndex || index === streamingFallbackIndex
+        ? message
+        : item,
     ),
   };
 };
@@ -1103,6 +1030,16 @@ export const reduceWorkspaceConversationStreamEvent = (
           currentMessages,
           normalizedEvent.message,
         ),
+      };
+    case "message.removed":
+      return {
+        ...base,
+        messages: {
+          ...currentMessages,
+          items: currentMessages.items.filter(
+            (message) => message.id !== normalizedEvent.messageId,
+          ),
+        },
       };
     case "workspace.error":
       return {

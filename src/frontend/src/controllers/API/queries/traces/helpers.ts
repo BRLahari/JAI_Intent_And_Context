@@ -24,13 +24,13 @@ const VALID_SPAN_STATUSES: ReadonlySet<SpanStatus> = new Set<SpanStatus>([
 ]);
 
 export function parseSpanType(value: string): SpanType {
-  return VALID_SPAN_TYPES.has(value as SpanType) ? (value as SpanType) : "none";
+  const normalizedValue = value.toLowerCase() as SpanType;
+  return VALID_SPAN_TYPES.has(normalizedValue) ? normalizedValue : "none";
 }
 
 export function parseSpanStatus(value: string): SpanStatus {
-  return VALID_SPAN_STATUSES.has(value as SpanStatus)
-    ? (value as SpanStatus)
-    : "unset";
+  const normalizedValue = value.toLowerCase() as SpanStatus;
+  return VALID_SPAN_STATUSES.has(normalizedValue) ? normalizedValue : "unset";
 }
 
 const sanitizeString = (value: string, maxLen = 50) => {

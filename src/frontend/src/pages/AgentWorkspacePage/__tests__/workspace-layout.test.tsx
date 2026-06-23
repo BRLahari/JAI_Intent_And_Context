@@ -9,6 +9,7 @@ import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 
 import type { WorkspaceRunMessageRead } from "@/controllers/API/queries/workspace/use-get-run-messages";
+import type { WorkspacePromptComposer } from "@/features/agent-workspace/components/WorkspacePromptInput";
 import { TEST_AGENT_WORKSPACE_RUN } from "../__fixtures__/agentWorkspaceRunFixtures";
 import { RunHeader } from "../components/RunHeader";
 import { RunInspectorPanel } from "../components/RunInspectorPanel";
@@ -122,6 +123,16 @@ function buildInspectorSections(): InspectorSectionMap {
 const mockUploadWorkspaceRunAttachment = jest.fn();
 const mockUseGetWorkspaceEvidenceScopes = jest.fn();
 
+jest.mock("@/components/core/chatComponents/ContentBlockDisplay", () => ({
+  ContentBlockDisplay: () => null,
+}));
+
+jest.mock("@/components/core/sanitizedMarkdown", () => ({
+  SanitizedMarkdown: ({ chatMessage }: { chatMessage: string }) => (
+    <span>{chatMessage}</span>
+  ),
+}));
+
 jest.mock(
   "@/controllers/API/queries/workspace/use-post-run-attachment",
   () => ({
@@ -150,7 +161,7 @@ const WORKSPACE_TAB_NAMES = [
 
 const INSPECTOR_CONTENT_BY_TAB: Record<WorkspaceTab, RegExp> = {
   overview: /current run/i,
-  guardrails: /prompt security center/i,
+  guardrails: /policy & guardrail center/i,
   evidence: /provenance summary/i,
   trace: /trace · stage timeline/i,
   memory: /memory ledger/i,
@@ -374,6 +385,70 @@ describe("Agent workspace header and tabs", () => {
     ).toBeDisabled();
   });
 
+  it("RunMainPanel expands the composer slot when attachments are pending", () => {
+    const baseComposer: WorkspacePromptComposer = {
+      prompt: "",
+      pendingFiles: [],
+      selectedEvidenceScopeId: "",
+      selectedEvidenceScopeLabel: "Select scope",
+      selectedAgentName: TEST_AGENT_WORKSPACE_RUN.agentName,
+      aiRenameSessionEnabled: false,
+      aiRenameModel: undefined,
+      aiRenameModelAvailable: false,
+      setPrompt: jest.fn(),
+      setPendingFiles: jest.fn(),
+      setSelectedEvidenceScopeId: jest.fn(),
+      setSelectedEvidenceScopeLabel: jest.fn(),
+      setSelectedAgentName: jest.fn(),
+      setAiRenameSessionEnabled: jest.fn(),
+      setAiRenameModel: jest.fn(),
+      setAiRenameModelAvailable: jest.fn(),
+    };
+
+    const { rerender } = render(
+      <RunMainPanel
+        run={TEST_AGENT_WORKSPACE_RUN}
+        theme={workspaceDarkTheme}
+        promptComposer={baseComposer}
+      />,
+    );
+
+    expect(screen.getByTestId("workspace-composer-slot")).toHaveClass(
+      "h-[144px]",
+      "sm:h-[128px]",
+    );
+
+    rerender(
+      <RunMainPanel
+        run={TEST_AGENT_WORKSPACE_RUN}
+        theme={workspaceDarkTheme}
+        promptComposer={{
+          ...baseComposer,
+          pendingFiles: [
+            {
+              id: "attachment-1",
+              name: "evidence.csv",
+              sizeBytes: 24,
+              status: "uploaded",
+            },
+          ],
+        }}
+      />,
+    );
+
+    expect(screen.getByTestId("workspace-composer-slot")).toHaveClass(
+      "h-[248px]",
+      "sm:h-[232px]",
+    );
+    expect(screen.getByTestId("workspace-prompt-input")).toBeVisible();
+    expect(screen.getByTestId("workspace-prompt-send")).toBeVisible();
+    expect(
+      within(screen.getByTestId("workspace-composer-footer")).queryByTestId(
+        "workspace-attachment-chip",
+      ),
+    ).not.toBeInTheDocument();
+  });
+
   it("RunMainPanel forwards the shared action disabled state to RunHeader", () => {
     render(
       <RunMainPanel
@@ -433,7 +508,7 @@ describe("Agent workspace header and tabs", () => {
       screen.getByRole("textbox", { name: "Continue run prompt" }),
       "Summarize forecast risk",
     );
-    await user.click(screen.getByRole("button", { name: "↗ Send" }));
+    await user.click(screen.getByRole("button", { name: "Send ↑" }));
 
     await waitFor(() =>
       expect(onSubmitPrompt).toHaveBeenCalledWith({
@@ -954,7 +1029,10 @@ describe("Agent workspace header and tabs", () => {
     expect(screen.getByText("Local session")).toBeInTheDocument();
     expect(screen.getByText("Default Session")).toBeInTheDocument();
     expect(screen.getByTestId("workspace-prompt-input")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "⚙ agent" })).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Open composer tools" }),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Entry")).toBeInTheDocument();
     expect(
       screen.queryByRole("button", { name: "Branch workspace run" }),
     ).not.toBeInTheDocument();

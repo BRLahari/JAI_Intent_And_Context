@@ -37,6 +37,7 @@ from langflow.services.workspace.schemas import (
     WorkspaceRunStatus,
     WorkspaceSessionListItem,
     WorkspaceStageStatus,
+    WorkspaceUserUsageWindowResponse,
 )
 from langflow.services.workspace.service import WorkspaceRunService, compute_virtual_flow_id
 from lfx.services.deps import injectable_session_scope
@@ -554,7 +555,7 @@ async def test_list_shared_workspace_sessions_status_filter_keeps_default_and_hi
     assert response.status_code == 200
     payload = response.json()
     assert [(item["id"], item["title"], item["status"], item["isDefault"]) for item in payload["items"]] == [
-        ("default-session", "Default Session", None, True),
+        (str(virtual_flow_id), "Default Session", None, True),
         ("running-shared-session", "Running shared session", "RUNNING", False),
     ]
     assert payload["nextCursor"] is None
@@ -796,6 +797,101 @@ def test_shared_workspace_sessions_allow_auto_login_with_explicit_identity(
     assert captured["virtual_source_flow_id"] == source_flow_id
     assert captured["source_flow_id"] == source_flow_id
     assert captured["virtual_flow_id"] == virtual_flow_id
+
+
+def test_workspace_usage_window_routes_to_service_with_optional_flow_id(
+    workspace_client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    captured: dict[str, object] = {}
+    flow_id = uuid4()
+    now = datetime.now(timezone.utc)
+
+    async def fake_get_user_usage_window(**kwargs):
+        captured.update(kwargs)
+        return WorkspaceUserUsageWindowResponse(
+            window_start=now - timedelta(hours=6),
+            window_end=now,
+            window_hours=6,
+            total_tokens=40_000,
+            agent_working_time_ms=90_000,
+            run_count=2,
+            active_run_count=1,
+            scope="flow",
+            flow_id=flow_id,
+            computed_at=now,
+        )
+
+    monkeypatch.setattr(WorkspaceRunService, "get_user_usage_window", fake_get_user_usage_window)
+
+    response = workspace_client.get(f"/workspace/usage/window?flow_id={flow_id}&window_hours=6")
+
+    assert response.status_code == 200
+    assert response.json()["totalTokens"] == 40_000
+    assert captured["flow_id"] == flow_id
+    assert captured["window_hours"] == 6
+    assert "source_flow_id" not in captured
+
+
+def test_workspace_usage_window_rejects_invalid_window_hours(workspace_client: TestClient) -> None:
+    response = workspace_client.get("/workspace/usage/window?window_hours=0")
+
+    assert response.status_code == 422
+
+
+def test_shared_workspace_usage_window_requires_explicit_identity(
+    workspace_client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _patch_workspace_auto_login(monkeypatch, enabled=True)
+
+    async def fail_if_called(**_kwargs):
+        msg = "shared workspace usage must not use AUTO_LOGIN fallback identity"
+        raise AssertionError(msg)
+
+    monkeypatch.setattr(WorkspaceRunService, "get_user_usage_window", fail_if_called)
+
+    response = workspace_client.get(
+        f"/workspace/shared/flows/{uuid4()}/usage/window",
+        cookies={"client_id": "public-browser-id"},
+    )
+
+    assert response.status_code == 403
+    assert response.json() == {"detail": "Authentication required"}
+
+
+def test_shared_workspace_usage_window_routes_to_service_with_source_flow_id(
+    workspace_client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _patch_workspace_auto_login(monkeypatch, enabled=True)
+    captured: dict[str, object] = {}
+    source_flow_id = uuid4()
+    now = datetime.now(timezone.utc)
+
+    async def fake_get_user_usage_window(**kwargs):
+        captured.update(kwargs)
+        return WorkspaceUserUsageWindowResponse(
+            window_start=now - timedelta(hours=24),
+            window_end=now,
+            window_hours=24,
+            total_tokens=300_000,
+            agent_working_time_ms=23_400_000,
+            run_count=3,
+            active_run_count=0,
+            scope="shared_flow",
+            source_flow_id=source_flow_id,
+            computed_at=now,
+        )
+
+    monkeypatch.setattr(WorkspaceRunService, "get_user_usage_window", fake_get_user_usage_window)
+
+    response = workspace_client.get(
+        f"/workspace/shared/flows/{source_flow_id}/usage/window",
+        headers={"Authorization": "Bearer explicit-token"},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["sourceFlowId"] == str(source_flow_id)
+    assert captured["source_flow_id"] == source_flow_id
+    assert captured["window_hours"] == 24
 
 
 def test_get_workspace_run_detail_returns_frontend_response_shape(

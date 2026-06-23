@@ -86,6 +86,8 @@ describe("MemorySection", () => {
       screen.getByText("tenant_preference = tenant-visible-value"),
     ).toBeInTheDocument();
     expect(screen.getByText("timezone = UTC")).toBeInTheDocument();
+    expect(screen.getAllByText("write")).toHaveLength(2);
+    expect(screen.getByText("read")).toBeInTheDocument();
     expect(screen.queryByText("raw-secret-token")).not.toBeInTheDocument();
   });
 
@@ -288,4 +290,30 @@ describe("MemorySection", () => {
       expect(screen.queryByText("[REDACTED TOKEN]")).not.toBeInTheDocument();
     },
   );
+});
+
+it("renders run-scoped memory entries", () => {
+  renderMemoryResponse(
+    buildMemoryResponse({
+      items: [
+        {
+          id: "memory-row-run",
+          scope: "run",
+          operation: "write",
+          key: "memory_smoke_code",
+          value: "ORCHID-731",
+          redactedValue: null,
+          reason: "Stored during this run",
+          expiry: null,
+          rollbackAllowed: false,
+          createdAt: "2026-06-08T00:00:00Z",
+          traceEventId: null,
+          metadata: {},
+        },
+      ],
+    }),
+  );
+
+  expect(screen.getByText("memory_smoke_code = ORCHID-731")).toBeInTheDocument();
+  expect(screen.getByText("run")).toBeInTheDocument();
 });

@@ -11,6 +11,7 @@ export interface WorkspaceGuardrailCheckRead {
   name: string;
   status: WorkspaceGuardrailStatus;
   detail?: string | null;
+  metadata?: Record<string, unknown> | null;
   createdAt?: string;
 }
 
@@ -20,6 +21,7 @@ export interface WorkspaceGuardrailEventRead {
   checkId?: string | null;
   status: "pass" | "warning" | "failed" | string;
   message: string;
+  metadata?: Record<string, unknown> | null;
   createdAt?: string;
   timestamp?: string;
 }

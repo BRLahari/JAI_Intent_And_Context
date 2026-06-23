@@ -352,7 +352,7 @@ async def update_message(
 )
 async def update_session_id(
     old_session_id: str,
-    new_session_id: Annotated[str, Query(..., description="The new session ID to update to")],
+    display_title: Annotated[str, Query(..., description="The session display title")],
     session: DbSession,
     current_user: Annotated[User, Depends(get_current_active_user)],
 ) -> list[MessageResponse]:
@@ -369,9 +369,9 @@ async def update_session_id(
         raise HTTPException(status_code=404, detail="No messages found with the given session ID")
 
     try:
-        # Update all messages with the new session ID
+        # Update display title only; session_id is a stable identifier.
         for message in messages:
-            message.session_id = new_session_id
+            message.session_metadata = {**(message.session_metadata or {}), "display_title": display_title}
 
         session.add_all(messages)
 
@@ -613,7 +613,7 @@ async def update_shared_message(
 @router.patch("/messages/shared/session/{old_session_id}")
 async def rename_shared_session(
     old_session_id: str,
-    new_session_id: Annotated[str, Query(description="The new session ID")],
+    display_title: Annotated[str, Query(description="The session display title")],
     session: DbSession,
     current_user: Annotated[User, Depends(get_current_active_user)],
     source_flow_id: Annotated[UUID, Query(description="The original public flow ID")],
@@ -634,7 +634,7 @@ async def rename_shared_session(
 
     try:
         for message in messages:
-            message.session_id = new_session_id
+            message.session_metadata = {**(message.session_metadata or {}), "display_title": display_title}
         session.add_all(messages)
         await session.flush()
 

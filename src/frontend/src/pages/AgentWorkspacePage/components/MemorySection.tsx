@@ -23,7 +23,7 @@ function scopeStyle(
       borderColor: theme.successBorder,
       color: theme.success,
     };
-  if (scope === "session")
+  if (scope === "session" || scope === "run")
     return {
       backgroundColor: theme.surfaceBlue,
       borderColor: theme.surfaceBlueBorder,
@@ -152,12 +152,23 @@ export function MemorySection({
                     >
                       {safeDisplayText}
                     </p>
-                    <span
-                      className="rounded-full border px-2 py-0.5 text-[10px] uppercase"
-                      style={scopeStyle(item.scope, theme)}
-                    >
-                      {item.scope}
-                    </span>
+                    <div className="flex shrink-0 gap-1">
+                      <span
+                        className="rounded-full border px-2 py-0.5 text-[10px] uppercase"
+                        style={scopeStyle(item.scope, theme)}
+                      >
+                        {item.scope}
+                      </span>
+                      <span
+                        className="rounded-full border px-2 py-0.5 text-[10px] uppercase"
+                        style={{
+                          borderColor: theme.panelBorder,
+                          color: theme.textTertiary,
+                        }}
+                      >
+                        {item.operation}
+                      </span>
+                    </div>
                   </div>
                   <div className="mt-1 flex justify-between gap-3">
                     <span

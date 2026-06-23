@@ -18,27 +18,42 @@ import {
 } from "../HeaderMenu";
 import ThemeButtons from "../ThemeButtons";
 
-export const AccountMenu = () => {
+export type AccountMenuProps = {
+  showUsername?: boolean;
+  menuPosition?: "left" | "right";
+  triggerClassName?: string;
+};
+
+export const AccountMenu = ({
+  showUsername = false,
+  menuPosition = "right",
+  triggerClassName,
+}: AccountMenuProps = {}) => {
   const { t } = useTranslation();
   const version = useDarkStore((state) => state.version);
   const latestVersion = useDarkStore((state) => state.latestVersion);
   const navigate = useCustomNavigate();
   const { mutate: mutationLogout } = useLogout();
   const hideLogoutButton = useUtilityStore((state) => state.hideLogoutButton);
-  const { data: canAccessGroupPage } = useCanAccessGroupPage();
-  const canShowGroupPage = Boolean(canAccessGroupPage);
+  const canAccessGroupPageQuery = useCanAccessGroupPage() as {
+    data?: unknown;
+  };
+  const canShowGroupPage = Boolean(canAccessGroupPageQuery.data);
 
-  const { isAdmin, autoLogin } = useAuthStore((state) => ({
+  const { isAdmin, autoLogin, username } = useAuthStore((state) => ({
     isAdmin: state.isAdmin,
     autoLogin: state.autoLogin,
+    username: state.userData?.username,
   }));
 
   const handleLogout = () => {
     mutationLogout();
   };
 
+  const hasVersionDetails =
+    version.trim().length > 0 && latestVersion.trim().length > 0;
   const isLatestVersion = (() => {
-    if (!version || !latestVersion) return false;
+    if (!hasVersionDetails) return false;
 
     const currentBaseVersion = stripReleaseStageFromVersion(version);
     const latestBaseVersion = stripReleaseStageFromVersion(latestVersion);
@@ -48,15 +63,30 @@ export const AccountMenu = () => {
 
   return (
     <HeaderMenu>
-      <HeaderMenuToggle>
-        <div
-          className="h-6 w-6 rounded-lg focus-visible:outline-0"
-          data-testid="user-profile-settings"
-        >
-          <CustomProfileIcon />
+      <HeaderMenuToggle
+        className={cn(triggerClassName, showUsername && "w-auto justify-start")}
+        contentClassName={
+          showUsername
+            ? "h-auto w-auto min-w-0 justify-start gap-1 px-1"
+            : undefined
+        }
+        fullWidth={!showUsername}
+      >
+        <div className="flex min-w-0 items-center gap-2">
+          <div
+            className="h-6 w-6 shrink-0 rounded-lg focus-visible:outline-0"
+            data-testid="user-profile-settings"
+          >
+            <CustomProfileIcon />
+          </div>
+          {showUsername ? (
+            <span className="min-w-0 truncate text-sm font-medium">
+              {username || "Guest"}
+            </span>
+          ) : null}
         </div>
       </HeaderMenuToggle>
-      <HeaderMenuItems position="right" classNameSize="w-[272px]">
+      <HeaderMenuItems position={menuPosition} classNameSize="w-[272px]">
         <div className="divide-y divide-foreground/10">
           <div>
             <div className="h-[44px] items-center px-4 pt-3">
@@ -75,10 +105,15 @@ export const AccountMenu = () => {
                     !isLatestVersion && "text-accent-amber-foreground",
                   )}
                 >
-                  {version}{" "}
-                  {isLatestVersion
-                    ? t("account.latest")
-                    : t("account.updateAvailable")}
+                  {version || "—"}
+                  {hasVersionDetails ? (
+                    <>
+                      {" "}
+                      {isLatestVersion
+                        ? t("account.latest")
+                        : t("account.updateAvailable")}
+                    </>
+                  ) : null}
                 </div>
               </div>
             </div>

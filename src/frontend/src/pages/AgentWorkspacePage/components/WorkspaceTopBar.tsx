@@ -1,3 +1,6 @@
+import type { ConversationTokenUsageSummary } from "@/features/conversation/utils/conversationTokenUsage";
+import { formatAgentWorkingTime } from "@/utils/format-agent-working-time";
+import { formatTokenCount } from "@/utils/format-token-count";
 import type { WorkspaceTheme } from "../theme";
 import type { AgentWorkspaceRun, RunStage, StepStatus } from "../types";
 import {
@@ -21,6 +24,14 @@ type WorkspaceTopBarProps = {
   isRunDisabled?: boolean;
   isStopDisabled?: boolean;
   isStopLoading?: boolean;
+  sessionTokenUsage?: ConversationTokenUsageSummary;
+  usageWindowSummary?: {
+    totalTokens: number;
+    agentWorkingTimeMs: number;
+    windowHours: number;
+    activeRunCount?: number;
+    computedAt?: string;
+  };
   isRunningPrompt?: boolean;
   approvalPendingCount?: number;
   notificationAttentionCount?: number;
@@ -37,6 +48,7 @@ type WorkspaceTopBarProps = {
   isNotificationsDisabled?: boolean;
 };
 const NOOP = () => {};
+const TOKEN_METRIC_LABEL = "token";
 const STAGE_LABEL_ORDER = [
   "Plan",
   "Retrieve",
@@ -62,6 +74,45 @@ function getStageStatus(stages: RunStage[], candidates: string[]): StepStatus {
     "PENDING"
   );
 }
+function formatTokenMetricText(
+  count: number | null | undefined,
+  { showZero = false }: { showZero?: boolean } = {},
+): string {
+  if (showZero && count === 0) {
+    return `${TOKEN_METRIC_LABEL} 0`;
+  }
+
+  const formatted = formatTokenCount(count);
+  return formatted ? `${TOKEN_METRIC_LABEL} ${formatted}` : "—";
+}
+
+function normalizeTokenMetricText(text: string): string {
+  return text.replace(/^tok(?=\s)/i, TOKEN_METRIC_LABEL);
+}
+
+function resolveTokenMetricText(
+  run: AgentWorkspaceRun,
+  sessionTokenUsage?: ConversationTokenUsageSummary,
+  usageWindowSummary?: WorkspaceTopBarProps["usageWindowSummary"],
+): string {
+  if (usageWindowSummary) {
+    return formatTokenMetricText(usageWindowSummary.totalTokens, {
+      showZero: true,
+    });
+  }
+
+  if (sessionTokenUsage?.hasUsage && sessionTokenUsage.totalTokens > 0) {
+    return formatTokenMetricText(sessionTokenUsage.totalTokens);
+  }
+  if (run.display?.metricsText?.tokens) {
+    return normalizeTokenMetricText(run.display.metricsText.tokens);
+  }
+  if (run.metrics.tokenCount > 0) {
+    return formatTokenMetricText(run.metrics.tokenCount);
+  }
+  return "—";
+}
+
 function getStageTone(theme: WorkspaceTheme, status: StepStatus) {
   if (status === "DONE")
     return {
@@ -96,6 +147,8 @@ export function WorkspaceTopBar({
   isRunDisabled = false,
   isStopDisabled = false,
   isStopLoading = false,
+  sessionTokenUsage,
+  usageWindowSummary,
   isRunningPrompt = false,
   approvalPendingCount,
   notificationAttentionCount,
@@ -132,6 +185,8 @@ export function WorkspaceTopBar({
     status: getStageStatus(run.stages, TOP_BAR_STAGE_TO_INTERNAL[stageLabel]),
   }));
   const isScopeLockBusy = isScopeLockUpdating || isScopeLockLoading;
+  const usageWindowHours = usageWindowSummary?.windowHours ?? 24;
+  const usageWindowTitle = `Total Agent working time in the last ${usageWindowHours} hours`;
 
   return (
     <header
@@ -186,12 +241,6 @@ export function WorkspaceTopBar({
           <StatusDot color={theme.primaryStrong} />
           {run.display?.statusText ?? run.status}
         </TopBarPill>
-        <span
-          className="shrink-0 whitespace-nowrap text-[11px] font-medium"
-          style={{ color: theme.textPrimary }}
-        >
-          {run.display?.topBarTitle ?? run.title}
-        </span>
         {normalizedStages.map(({ label, status }) => (
           <TopBarPill
             key={label}
@@ -233,7 +282,17 @@ export function WorkspaceTopBar({
           theme={theme}
           className="h-5 shrink-0 whitespace-nowrap rounded px-1.5 text-[10px]"
         >
-          {run.display?.metricsText?.tokens ?? `tok ${run.metrics.tokenCount}`}
+          {resolveTokenMetricText(run, sessionTokenUsage, usageWindowSummary)}
+        </TopBarPill>
+        <TopBarPill
+          theme={theme}
+          className="h-5 shrink-0 whitespace-nowrap rounded px-1.5 text-[10px]"
+          ariaLabel={usageWindowTitle}
+          title={usageWindowTitle}
+        >
+          {usageWindowSummary
+            ? `agent ${formatAgentWorkingTime(usageWindowSummary.agentWorkingTimeMs)}`
+            : "agent —"}
         </TopBarPill>
         <TopBarPill
           theme={theme}

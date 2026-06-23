@@ -1305,6 +1305,727 @@ def test_get_workspace_run_detail_response_contains_frontend_required_fields(
     assert payload["latencySamples"] == [{"p95": 120}]
 
 
+async def test_record_guardrail_decision_writes_check_event_and_run_event(
+    async_session: AsyncSession,
+    current_user: User,
+    workspace_run: WorkspaceRun,
+) -> None:
+    await WorkspaceRunService.record_guardrail_decision(
+        async_session,
+        current_user,
+        workspace_run.id,
+        tool_name="sql_query",
+        status="blocked",
+        message="Policy blocked SELECT\nssn\nFROM\npayroll\nWHERE secret = true",
+        policy_name="Data access",
+        policy_id="policy-1",
+        metadata={
+            "sequence": 2,
+            "rawSql": "select * from secrets",
+            "toolCallId": "call-1",
+            "workspace_message_id": str(uuid4()),
+            "workspace_session_id": workspace_run.session_id,
+            "source_flow_id": str(workspace_run.flow_id),
+        },
+    )
+
+    checks = (await async_session.exec(select(WorkspaceGuardrailCheck))).all()
+    guardrail_events = (await async_session.exec(select(WorkspaceGuardrailEvent))).all()
+    run_events = (await async_session.exec(select(WorkspaceRunEvent))).all()
+
+    assert len(checks) == 1
+    assert checks[0].status == "failed"
+    assert checks[0].metadata_json["sequence"] == 2
+    assert "workspace_message_id" in checks[0].metadata_json
+    assert checks[0].metadata_json["workspace_session_id"] == workspace_run.session_id
+    assert checks[0].metadata_json["source_flow_id"] == str(workspace_run.flow_id)
+    assert "rawSql" not in checks[0].metadata_json
+    assert len(guardrail_events) == 1
+    assert guardrail_events[0].check_id == checks[0].id
+    assert guardrail_events[0].metadata_json == checks[0].metadata_json
+    assert guardrail_events[0].metadata_json["toolCallId"] == "call-1"
+    assert "SELECT" not in guardrail_events[0].message
+    assert "payroll" not in guardrail_events[0].message
+    assert "redacted" in guardrail_events[0].message
+    assert len(run_events) == 1
+    assert run_events[0].event_type == "guardrail.check.updated"
+    assert run_events[0].actor == "system"
+    assert run_events[0].payload_json["level"] == "error"
+    assert run_events[0].payload_json["metadata"]["toolCallId"] == "call-1"
+    assert run_events[0].payload_json["metadata"]["workspace_session_id"] == workspace_run.session_id
+    event_item = WorkspaceRunService._build_event_list_item(run_events[0])
+    assert event_item.payload["metadata"]["toolName"] == "sql_query"
+    assert event_item.payload["metadata"]["policyId"] == "policy-1"
+    stream_envelope = WorkspaceRunService._build_run_event_stream_envelope(run_events[0])
+    assert stream_envelope["payload"]["payload"]["metadata"]["toolName"] == "sql_query"
+    assert stream_envelope["payload"]["payload"]["metadata"]["policyId"] == "policy-1"
+    assert "SELECT" not in run_events[0].payload_json["message"]
+    assert "payroll" not in run_events[0].payload_json["message"]
+    assert "rawSql" not in run_events[0].payload_json["metadata"]
+
+
+async def test_record_guardrail_decision_aggregates_tool_decisions_without_policy_id(
+    async_session: AsyncSession,
+    current_user: User,
+    workspace_run: WorkspaceRun,
+) -> None:
+    await WorkspaceRunService.record_guardrail_decision(
+        async_session,
+        current_user,
+        workspace_run.id,
+        tool_name="sql_query",
+        status="pass",
+        message="first decision passed",
+        policy_name=None,
+        policy_id=None,
+        metadata={"toolName": "sql_query", "decisionId": "decision-1"},
+    )
+    await WorkspaceRunService.record_guardrail_decision(
+        async_session,
+        current_user,
+        workspace_run.id,
+        tool_name="sql_query",
+        status="blocked",
+        message="second decision blocked",
+        policy_name=None,
+        policy_id=None,
+        metadata={"toolName": "sql_query", "decisionId": "decision-2"},
+    )
+
+    checks = (await async_session.exec(select(WorkspaceGuardrailCheck))).all()
+    guardrail_events = (await async_session.exec(select(WorkspaceGuardrailEvent))).all()
+    run_events = (
+        await async_session.exec(
+            select(WorkspaceRunEvent)
+            .where(WorkspaceRunEvent.event_type == "guardrail.check.updated")
+            .order_by(WorkspaceRunEvent.sequence)
+        )
+    ).all()
+
+    assert len(checks) == 1
+    assert checks[0].name == "sql_query"
+    assert checks[0].status == "failed"
+    assert checks[0].detail == "second decision blocked"
+    assert checks[0].metadata_json["decisionId"] == "decision-2"
+    assert checks[0].metadata_json["toolName"] == "sql_query"
+    assert checks[0].metadata_json["policy_id"] is None
+    assert len(guardrail_events) == 2
+    assert {event.check_id for event in guardrail_events} == {checks[0].id}
+    assert [event.status for event in guardrail_events] == ["pass", "failed"]
+    assert len(run_events) == 2
+    assert [event.payload_json["metadata"]["decisionId"] for event in run_events] == ["decision-1", "decision-2"]
+
+
+async def test_record_guardrail_decision_without_policy_id_does_not_overwrite_matching_policy_check(
+    async_session: AsyncSession,
+    current_user: User,
+    workspace_run: WorkspaceRun,
+) -> None:
+    await WorkspaceRunService.record_guardrail_decision(
+        async_session,
+        current_user,
+        workspace_run.id,
+        tool_name="sql_query",
+        status="pass",
+        message="policy-backed decision passed",
+        policy_name="sql_query",
+        policy_id="policy-sql-query",
+        metadata={"toolName": "sql_query", "decisionId": "policy-decision"},
+    )
+    await WorkspaceRunService.record_guardrail_decision(
+        async_session,
+        current_user,
+        workspace_run.id,
+        tool_name="sql_query",
+        status="blocked",
+        message="tool-only decision blocked",
+        policy_name=None,
+        policy_id=None,
+        metadata={"toolName": "sql_query", "decisionId": "tool-decision"},
+    )
+
+    checks = (
+        await async_session.exec(select(WorkspaceGuardrailCheck).order_by(WorkspaceGuardrailCheck.created_at))
+    ).all()
+    guardrail_events = (
+        await async_session.exec(select(WorkspaceGuardrailEvent).order_by(WorkspaceGuardrailEvent.created_at))
+    ).all()
+
+    assert len(checks) == 2
+    policy_check = next(check for check in checks if check.metadata_json["policy_id"] == "policy-sql-query")
+    tool_check = next(check for check in checks if check.metadata_json["policy_id"] is None)
+    assert policy_check.name == "sql_query"
+    assert policy_check.status == "pass"
+    assert policy_check.detail == "policy-backed decision passed"
+    assert policy_check.metadata_json["decisionId"] == "policy-decision"
+    assert tool_check.name == "sql_query"
+    assert tool_check.status == "failed"
+    assert tool_check.detail == "tool-only decision blocked"
+    assert tool_check.metadata_json["decisionId"] == "tool-decision"
+    assert [event.check_id for event in guardrail_events] == [policy_check.id, tool_check.id]
+
+
+async def test_workspace_guardrails_and_evidence_runtime_writers_round_trip_through_api(
+    async_session: AsyncSession,
+    current_user: User,
+    workspace_run: WorkspaceRun,
+) -> None:
+    await WorkspaceRunService.record_guardrail_decision(
+        async_session,
+        current_user,
+        workspace_run.id,
+        tool_name="sql_tool",
+        status="blocked",
+        message="Blocked raw args: SELECT * FROM payroll",
+        policy_name="Policies",
+        metadata={"rawToolInput": "hidden", "toolCallId": "call-api"},
+    )
+    await WorkspaceRunService.record_evidence_source(
+        async_session,
+        current_user,
+        workspace_run.id,
+        source_type="table",
+        name="customers",
+        metadata={"sequence": 1, "table": "customers", "rawSql": "SELECT * FROM customers"},
+    )
+
+    app = _workspace_test_app(current_user=current_user, session=async_session)
+    client = TestClient(app)
+
+    guardrails_response = client.get(
+        f"/api/v1/workspace/runs/{workspace_run.id}/guardrails",
+        headers=_workspace_auth_headers(),
+    )
+    evidence_response = client.get(
+        f"/api/v1/workspace/runs/{workspace_run.id}/evidence",
+        headers=_workspace_auth_headers(),
+    )
+
+    assert guardrails_response.status_code == 200
+    guardrails = guardrails_response.json()
+    assert guardrails["summary"] == {"passed": 0, "total": 1, "status": "failed"}
+    check_metadata = guardrails["checks"][0]["metadata"]
+    assert check_metadata["toolCallId"] == "call-api"
+    assert check_metadata["toolName"] == "sql_tool"
+    assert check_metadata["policyName"] == "Policies"
+    assert "rawToolInput" not in check_metadata
+    assert "SELECT" not in guardrails["events"][0]["message"]
+    assert "payroll" not in guardrails["events"][0]["message"]
+
+    assert evidence_response.status_code == 200
+    evidence = evidence_response.json()
+    assert evidence["sources"][0]["name"] == "customers"
+    assert evidence["sources"][0]["metadata"] == {"sequence": 1, "table": "customers"}
+
+
+async def test_record_memory_entry_writes_entry_event_and_memory_api(
+    async_session: AsyncSession,
+    current_user: User,
+    workspace_run: WorkspaceRun,
+) -> None:
+    await WorkspaceRunService.record_memory_entry(
+        async_session,
+        current_user,
+        workspace_run.id,
+        scope="run",
+        key="memory_smoke_code",
+        value="ORCHID-731",
+        operation="store",
+        reason="Remember smoke code",
+        source="workspace_memory_probe",
+        metadata={
+            "sequence": 1,
+            "source": "memory-tool",
+            "token": "hidden-token",
+            "password": "hidden-password",
+            "secret": "hidden-secret",
+            "raw": "hidden-raw",
+            "prompt": "hidden-prompt",
+            "sql": "SELECT * FROM secrets",
+            "toolInput": "hidden-tool-input",
+            "toolOutput": "hidden-tool-output",
+            "rawToolOutput": "hidden",
+        },
+    )
+
+    entries = (await async_session.exec(select(WorkspaceMemoryEntry))).all()
+    run_events = (
+        await async_session.exec(
+            select(WorkspaceRunEvent).where(WorkspaceRunEvent.event_type == "memory.entry.created")
+        )
+    ).all()
+    memory = await WorkspaceRunService.get_run_memory(async_session, current_user, workspace_run.id)
+
+    assert len(entries) == 1
+    assert entries[0].trace_event_id == run_events[0].id
+    assert entries[0].key == "memory_smoke_code"
+    assert entries[0].value == "ORCHID-731"
+    assert entries[0].scope == "run"
+    assert entries[0].operation == "store"
+    assert run_events[0].payload_json["memory_entry_id"] == str(entries[0].id)
+    assert run_events[0].payload_json["key"] == "memory_smoke_code"
+    assert run_events[0].payload_json["operation"] == "store"
+    assert run_events[0].payload_json["scope"] == "run"
+    assert run_events[0].payload_json["source"] == "workspace_memory_probe"
+    assert run_events[0].payload_json["value_length"] == len("ORCHID-731")
+    assert "ORCHID-731" not in str(run_events[0].payload_json)
+    assert run_events[0].payload_json["metadata"]["source"] == "workspace_memory_probe"
+    for sensitive_key in (
+        "token",
+        "password",
+        "secret",
+        "raw",
+        "prompt",
+        "sql",
+        "toolInput",
+        "toolOutput",
+        "rawToolOutput",
+    ):
+        assert sensitive_key not in run_events[0].payload_json["metadata"]
+    assert memory.items[0].key == "memory_smoke_code"
+    assert memory.items[0].value == "ORCHID-731"
+    assert entries[0].metadata_json["source"] == "workspace_memory_probe"
+
+    app = _workspace_test_app(current_user=current_user, session=async_session)
+    client = TestClient(app)
+    memory_response = client.get(f"/api/v1/workspace/runs/{workspace_run.id}/memory")
+    assert memory_response.status_code == 200
+    memory_payload = memory_response.json()
+    assert len(memory_payload["items"]) > 0
+    assert memory_payload["items"][0]["key"] == "memory_smoke_code"
+    assert memory_payload["items"][0]["value"] == "ORCHID-731"
+    assert memory_payload["items"][0]["scope"] == "run"
+    assert memory_payload["items"][0]["operation"] == "store"
+
+    events_response = client.get(f"/api/v1/workspace/runs/{workspace_run.id}/events?event_type=memory.entry.created")
+    assert events_response.status_code == 200
+    assert events_response.json()["items"][0]["eventType"] == "memory.entry.created"
+
+
+async def test_record_memory_entry_preserves_private_scope_redaction(
+    async_session: AsyncSession,
+    current_user: User,
+    workspace_run: WorkspaceRun,
+) -> None:
+    await WorkspaceRunService.record_memory_entry(
+        async_session,
+        current_user,
+        workspace_run.id,
+        scope="private",
+        key="customer",
+        value="private customer",
+    )
+
+    entry = (await async_session.exec(select(WorkspaceMemoryEntry))).one()
+    memory = await WorkspaceRunService.get_run_memory(async_session, current_user, workspace_run.id)
+
+    assert entry.scope == "private"
+    assert entry.metadata_json == {"restricted": True}
+    assert entry.rollback_allowed is False
+    assert memory.items[0].value is None
+    assert memory.items[0].redacted_value == "[REDACTED]"
+
+
+async def test_record_memory_entry_rejects_unsupported_scope(
+    async_session: AsyncSession,
+    current_user: User,
+    workspace_run: WorkspaceRun,
+) -> None:
+    with pytest.raises(HTTPException) as exc_info:
+        await WorkspaceRunService.record_memory_entry(
+            async_session,
+            current_user,
+            workspace_run.id,
+            scope="organization",
+            key="customer",
+            value="acme",
+        )
+
+    entries = (await async_session.exec(select(WorkspaceMemoryEntry))).all()
+    assert exc_info.value.status_code == 422
+    assert entries == []
+
+
+async def test_record_memory_entry_preserves_runtime_restriction_flags(
+    async_session: AsyncSession,
+    current_user: User,
+    workspace_run: WorkspaceRun,
+) -> None:
+    await WorkspaceRunService.record_memory_entry(
+        async_session,
+        current_user,
+        workspace_run.id,
+        scope="run",
+        key="customer",
+        value="sensitive customer",
+        metadata={"sensitive": True},
+    )
+
+    entry = (await async_session.exec(select(WorkspaceMemoryEntry))).one()
+    memory = await WorkspaceRunService.get_run_memory(async_session, current_user, workspace_run.id)
+
+    assert entry.metadata_json == {"restricted": True}
+    assert memory.items[0].value is None
+    assert memory.items[0].redacted_value == "[REDACTED]"
+
+
+async def test_record_memory_entry_rejects_tenant_scope_without_permission(
+    async_session: AsyncSession,
+    current_user: User,
+    workspace_run: WorkspaceRun,
+) -> None:
+    with pytest.raises(HTTPException) as exc_info:
+        await WorkspaceRunService.record_memory_entry(
+            async_session,
+            current_user,
+            workspace_run.id,
+            scope="tenant",
+            key="customer",
+            value="acme",
+        )
+
+    entries = (await async_session.exec(select(WorkspaceMemoryEntry))).all()
+    assert exc_info.value.status_code == 403
+    assert entries == []
+
+
+async def test_workspace_evidence_api_returns_explicit_empty_sources(
+    async_session: AsyncSession,
+    current_user: User,
+    workspace_run: WorkspaceRun,
+) -> None:
+    app = _workspace_test_app(current_user=current_user, session=async_session)
+    response = TestClient(app).get(
+        f"/api/v1/workspace/runs/{workspace_run.id}/evidence",
+        headers=_workspace_auth_headers(),
+    )
+
+    assert response.status_code == 200
+    assert response.json()["sources"] == []
+    assert response.json()["evidenceSources"] == []
+
+
+async def test_workspace_guardrails_and_evidence_apis_hide_foreign_runs(
+    async_session: AsyncSession,
+    current_user: User,
+    foreign_workspace_run: WorkspaceRun,
+) -> None:
+    await _persist(
+        async_session,
+        WorkspaceGuardrailCheck(run_id=foreign_workspace_run.id, name="Hidden", status="failed", detail="hidden"),
+        WorkspaceEvidenceSource(run_id=foreign_workspace_run.id, name="Hidden", source_type="document"),
+    )
+
+    app = _workspace_test_app(current_user=current_user, session=async_session)
+    client = TestClient(app)
+
+    for suffix in ("guardrails", "evidence"):
+        response = client.get(
+            f"/api/v1/workspace/runs/{foreign_workspace_run.id}/{suffix}",
+            headers=_workspace_auth_headers(),
+        )
+        assert response.status_code == 404
+        assert response.json() == {"detail": "Run not found"}
+
+
+async def test_record_guardrail_decision_failed_appears_in_guardrails_api_and_pass_summary(
+    async_session: AsyncSession,
+    current_user: User,
+    workspace_run: WorkspaceRun,
+) -> None:
+    await WorkspaceRunService.record_guardrail_decision(
+        async_session,
+        current_user,
+        workspace_run.id,
+        tool_name="lookup_customer",
+        status="denied",
+        message="Blocked prompt: user asked for payroll records",
+        policy_name="Customer policy",
+        metadata={"prompt": "hidden", "policyName": "Customer policy"},
+    )
+    await WorkspaceRunService.record_guardrail_decision(
+        async_session,
+        current_user,
+        workspace_run.id,
+        tool_name="lookup_customer",
+        status="allowed",
+        message="Customer policy passed",
+        policy_name="Customer policy pass",
+    )
+
+    app = _workspace_test_app(current_user=current_user, session=async_session)
+    response = TestClient(app).get(
+        f"/api/v1/workspace/runs/{workspace_run.id}/guardrails",
+        headers=_workspace_auth_headers(),
+    )
+    assert response.status_code == 200
+    payload = response.json()
+
+    assert any(check["status"] == "failed" and check["name"] == "Customer policy" for check in payload["checks"])
+    assert any(check["status"] == "pass" and check["name"] == "Customer policy pass" for check in payload["checks"])
+    failed_check = next(check for check in payload["checks"] if check["name"] == "Customer policy")
+    failed_event = next(event for event in payload["events"] if event["checkId"] == failed_check["id"])
+    assert failed_event["metadata"] == {
+        "policyName": "Customer policy",
+        "toolName": "lookup_customer",
+        "policyId": None,
+        "componentName": "Policies",
+    }
+    assert "prompt" not in failed_check["metadata"]
+    assert "prompt" not in failed_event["metadata"]
+    assert "payroll records" not in failed_check["detail"]
+    events = (
+        await async_session.exec(
+            select(WorkspaceRunEvent).where(WorkspaceRunEvent.event_type == "guardrail.check.updated")
+        )
+    ).all()
+    assert any("pass" in event.summary for event in events)
+    assert all("payroll records" not in event.payload_json["message"] for event in events)
+
+
+async def test_record_evidence_source_writes_source_event_orders_and_redacts_names(
+    async_session: AsyncSession,
+    current_user: User,
+    workspace_run: WorkspaceRun,
+) -> None:
+    await WorkspaceRunService.record_evidence_source(
+        async_session,
+        current_user,
+        workspace_run.id,
+        source_type="document",
+        name="Q4 board packet",
+        confidence=0.7,
+        metadata={
+            "sequence": 2,
+            "documentId": "doc-2",
+            "workspace_message_id": str(uuid4()),
+            "workspace_session_id": workspace_run.session_id,
+            "source_flow_id": str(workspace_run.flow_id),
+            "rawToolOutput": "secret",
+        },
+    )
+    await WorkspaceRunService.record_evidence_source(
+        async_session,
+        current_user,
+        workspace_run.id,
+        source_type="table",
+        name="customer_accounts",
+        metadata={"sequence": 1, "database": "warehouse", "table": "customer_accounts"},
+    )
+    await WorkspaceRunService.record_evidence_source(
+        async_session,
+        current_user,
+        workspace_run.id,
+        source_type="snowflake",
+        name="Unsupported warehouse",
+        metadata={"sequence": 3, "table": "public_safe"},
+    )
+    await WorkspaceRunService.record_evidence_source(
+        async_session,
+        current_user,
+        workspace_run.id,
+        source_type="api",
+        name="Confidential API",
+        metadata={"sequence": 4, "visibility": "confidential", "domain": "internal.example", "table": "payroll"},
+    )
+    await WorkspaceRunService.record_evidence_source(
+        async_session,
+        current_user,
+        workspace_run.id,
+        source_type="document",
+        name="Camel restricted",
+        metadata={"sequence": 5, "nameRestricted": True, "documentId": "doc-secret"},
+    )
+    await WorkspaceRunService.record_evidence_source(
+        async_session,
+        current_user,
+        workspace_run.id,
+        source_type="table",
+        name="Classified payroll",
+        metadata={"sequence": 6, "classification": "confidential", "table": "payroll"},
+    )
+    await WorkspaceRunService.record_evidence_source(
+        async_session,
+        current_user,
+        workspace_run.id,
+        source_type="database",
+        name="Analytics database",
+        metadata={"sequence": 7, "confidence": 0.42, "freshness": "2026-01-01", "database": "analytics"},
+    )
+    async_session.add(
+        WorkspaceEvidenceSource(
+            run_id=workspace_run.id,
+            source_type="document",
+            name="Token-bearing import",
+            metadata_json={"sequence": 8, "accessToken": "hidden", "documentId": "doc-token"},
+        )
+    )
+    await async_session.commit()
+
+    source = (
+        await async_session.exec(
+            select(WorkspaceEvidenceSource).where(WorkspaceEvidenceSource.name == "Q4 board packet")
+        )
+    ).one()
+    assert source.metadata_json["documentId"] == "doc-2"
+    assert "workspace_message_id" in source.metadata_json
+    assert source.metadata_json["workspace_session_id"] == workspace_run.session_id
+    assert source.metadata_json["source_flow_id"] == str(workspace_run.flow_id)
+    assert "rawToolOutput" not in source.metadata_json
+    run_event = (
+        await async_session.exec(
+            select(WorkspaceRunEvent)
+            .where(WorkspaceRunEvent.event_type == "evidence.source.created")
+            .order_by(WorkspaceRunEvent.sequence)
+        )
+    ).all()
+    assert run_event
+    confidential_event = run_event[3]
+    assert confidential_event.payload_json["source_type"] == "api"
+    assert "table" not in confidential_event.payload_json["metadata"]
+    assert "domain" not in confidential_event.payload_json["metadata"]
+
+    app = _workspace_test_app(current_user=current_user, session=async_session)
+    response = TestClient(app).get(
+        f"/api/v1/workspace/runs/{workspace_run.id}/evidence",
+        headers=_workspace_auth_headers(),
+    )
+    assert response.status_code == 200
+    payload = response.json()
+
+    assert [item["name"] for item in payload["sources"]] == [
+        "customer_accounts",
+        "Q4 board packet",
+        "[REDACTED]",
+        "[REDACTED]",
+        "[REDACTED]",
+        "[REDACTED]",
+        "Analytics database",
+        "[REDACTED]",
+    ]
+    assert payload["sources"][0]["nameRedacted"] is False
+    assert payload["sources"][1]["nameRedacted"] is False
+    assert payload["sources"][2]["nameRedacted"] is True
+    assert payload["sources"][3]["nameRedacted"] is True
+    assert payload["sources"][4]["nameRedacted"] is True
+    assert payload["sources"][5]["nameRedacted"] is True
+    assert payload["sources"][6]["nameRedacted"] is False
+    assert payload["sources"][7]["nameRedacted"] is True
+    assert payload["sources"][6]["sourceType"] == "database"
+    assert payload["sources"][6]["confidence"] == 0.42
+    assert payload["sources"][6]["freshness"] == "2026-01-01"
+    assert "table" not in payload["sources"][3]["metadata"]
+    assert "documentId" not in payload["sources"][4]["metadata"]
+    assert "table" not in payload["sources"][5]["metadata"]
+
+    detail_payload = (
+        TestClient(app)
+        .get(
+            f"/api/v1/workspace/runs/{workspace_run.id}",
+            headers=_workspace_auth_headers(),
+        )
+        .json()
+    )
+    assert [item["name"] for item in detail_payload["evidenceSources"]] == [
+        "customer_accounts",
+        "Q4 board packet",
+        "[REDACTED]",
+        "[REDACTED]",
+        "[REDACTED]",
+        "[REDACTED]",
+        "Analytics database",
+        "[REDACTED]",
+    ]
+
+
+async def test_record_guardrail_decision_redacts_prompt_label_boundaries_and_keeps_policy_ids_separate(
+    async_session: AsyncSession,
+    current_user: User,
+    workspace_run: WorkspaceRun,
+) -> None:
+    await WorkspaceRunService.record_guardrail_decision(
+        async_session,
+        current_user,
+        workspace_run.id,
+        tool_name="tool_guard",
+        status="blocked",
+        message="Blocked prompt:<secret payroll request>",
+        policy_name="Shared policy name",
+        policy_id="policy-a",
+    )
+    await WorkspaceRunService.record_guardrail_decision(
+        async_session,
+        current_user,
+        workspace_run.id,
+        tool_name="tool_guard",
+        status="allowed",
+        message="Blocked user prompt=<secret customer request>",
+        policy_name="Shared policy name",
+        policy_id="policy-b",
+    )
+
+    checks = (
+        await async_session.exec(select(WorkspaceGuardrailCheck).order_by(WorkspaceGuardrailCheck.created_at))
+    ).all()
+    guardrail_events = (await async_session.exec(select(WorkspaceGuardrailEvent))).all()
+    run_events = (
+        await async_session.exec(
+            select(WorkspaceRunEvent)
+            .where(WorkspaceRunEvent.event_type == "guardrail.check.updated")
+            .order_by(WorkspaceRunEvent.sequence)
+        )
+    ).all()
+
+    assert len(checks) == 2
+    assert {check.metadata_json["policy_id"] for check in checks} == {"policy-a", "policy-b"}
+    assert {check.status for check in checks} == {"failed", "pass"}
+    assert len({event.check_id for event in guardrail_events}) == 2
+    assert all("secret" not in event.message for event in guardrail_events)
+    assert all("secret" not in event.payload_json["message"] for event in run_events)
+
+
+async def test_record_evidence_source_drops_non_finite_confidence_and_nested_freshness(
+    async_session: AsyncSession,
+    current_user: User,
+    workspace_run: WorkspaceRun,
+) -> None:
+    await WorkspaceRunService.record_evidence_source(
+        async_session,
+        current_user,
+        workspace_run.id,
+        source_type="document",
+        name="Malformed metadata",
+        confidence=float("inf"),
+        metadata={"confidence": "NaN", "freshness": {"token": "secret", "asOf": "2026-01-01"}},
+    )
+
+    source = (await async_session.exec(select(WorkspaceEvidenceSource))).one()
+    run_event = (await async_session.exec(select(WorkspaceRunEvent))).one()
+
+    assert source.confidence is None
+    assert source.freshness is None
+    assert "confidence" not in (source.metadata_json or {})
+    assert "freshness" not in (source.metadata_json or {})
+    assert "secret" not in str(run_event.payload_json)
+
+
+async def test_runtime_workspace_writers_return_404_for_foreign_run(
+    async_session: AsyncSession,
+    current_user: User,
+    foreign_workspace_run: WorkspaceRun,
+) -> None:
+    with pytest.raises(HTTPException) as exc_info:
+        await WorkspaceRunService.record_evidence_source(
+            async_session,
+            current_user,
+            foreign_workspace_run.id,
+            source_type="document",
+            name="foreign",
+        )
+
+    assert exc_info.value.status_code == status.HTTP_404_NOT_FOUND
+
+
 @pytest.fixture
 async def workspace_run_with_missing_optional_fields(
     async_session: AsyncSession, owned_flow: Flow, current_user: User
@@ -2323,6 +3044,8 @@ async def test_rename_workspace_session_updates_latest_run_title_without_changin
     assert latest_run.session_id == "rename-run-session"
     assert latest_run.title == "Renamed workspace session"
     assert latest_run.metadata_json["display_title"] == "Renamed workspace session"
+    assert latest_run.metadata_json["display_title_source"] == "manual"
+    assert datetime.fromisoformat(latest_run.metadata_json["display_title_updated_at"]).tzinfo is not None
     assert older_run.title == "Older title"
 
 
@@ -2389,6 +3112,8 @@ async def test_rename_workspace_message_only_session_persists_display_title_in_m
     assert response.json()["title"] == "Message title"
     await async_session.refresh(message)
     assert message.session_metadata["display_title"] == "Message title"
+    assert message.session_metadata["display_title_source"] == "manual"
+    assert datetime.fromisoformat(message.session_metadata["display_title_updated_at"]).tzinfo is not None
     assert list_response.status_code == 200
     assert [item["id"] for item in list_response.json()["items"]] == ["message-only-rename-session"]
 
@@ -2995,6 +3720,13 @@ async def test_branch_workspace_run_respects_copy_flags(
     workspace_run_with_related_records: WorkspaceRun,
 ):
     app = _workspace_test_app(current_user=current_user, session=async_session)
+    restricted_table_source = WorkspaceEvidenceSource(
+        run_id=workspace_run_with_related_records.id,
+        name="Payroll table",
+        source_type="table",
+        metadata_json={"visibility": "confidential", "table": "payroll"},
+    )
+    await _persist(async_session, restricted_table_source)
 
     no_copy_response = TestClient(app).post(
         f"/api/v1/workspace/runs/{workspace_run_with_related_records.id}/branch",
@@ -3065,7 +3797,22 @@ async def test_branch_workspace_run_respects_copy_flags(
         ).one(),
     }
     assert no_copy_counts == {"evidence": 0, "memory": 0, "tool_choices": 0}
-    assert copy_counts == {"evidence": 1, "memory": 1, "tool_choices": 1}
+    assert copy_counts == {"evidence": 2, "memory": 1, "tool_choices": 1}
+    copied_restricted_source = (
+        await async_session.exec(
+            select(WorkspaceEvidenceSource)
+            .where(WorkspaceEvidenceSource.run_id == copy_child_id)
+            .where(WorkspaceEvidenceSource.name == "Payroll table")
+        )
+    ).one()
+    assert copied_restricted_source.metadata_json["visibility"] == "confidential"
+
+    copied_evidence_response = TestClient(app).get(f"/api/v1/workspace/runs/{copy_child_id}/evidence")
+    assert copied_evidence_response.status_code == 200
+    copied_evidence = copied_evidence_response.json()["sources"]
+    payroll_item = next(item for item in copied_evidence if item["sourceType"] == "table")
+    assert payroll_item["nameRedacted"] is True
+    assert payroll_item["name"] == "[REDACTED]"
 
 
 async def test_branch_workspace_run_foreign_run_returns_not_found_without_leaking_existence(
@@ -3781,6 +4528,8 @@ class _WorkspaceStreamFakeQueueService:
         self.queue: asyncio.Queue | None = None
         self.event_task: asyncio.Task | None = None
         self.event_manager = _WorkspaceStreamFakeEventManager()
+        self.touched_job_ids: list[str] = []
+        self.fail_touch_activity = False
 
     def set_events(self, events: list[dict[str, object]]) -> None:
         self.queue = asyncio.Queue()
@@ -3792,6 +4541,12 @@ class _WorkspaceStreamFakeQueueService:
     def get_queue_data(self, job_id: str):  # noqa: ARG002
         assert self.queue is not None
         return self.queue, self.event_manager, self.event_task, None
+
+    async def touch_activity(self, job_id: str) -> None:
+        self.touched_job_ids.append(job_id)
+        if self.fail_touch_activity:
+            msg = "touch failed"
+            raise RuntimeError(msg)
 
 
 async def _collect_workspace_stream_events(stream) -> list[dict[str, object]]:
@@ -3818,6 +4573,184 @@ async def _collect_build_queue_workspace_envelopes(
     finally:
         if fake_queue_service.event_task is not None:
             fake_queue_service.event_task.cancel()
+
+
+def _agent_steps_assistant_message(
+    workspace_run: WorkspaceRun, *, text: str = "", state: str | None = None
+) -> MessageTable:
+    return MessageTable(
+        text=text,
+        sender="Machine",
+        sender_name="AI",
+        session_id=workspace_run.session_id,
+        flow_id=workspace_run.flow_id,
+        content_blocks=[{"title": "Agent Steps", "contents": [{"type": "tool_use", "header": {"title": "Tool"}}]}],
+        category="message",
+        properties={"state": state} if state is not None else {},
+    )
+
+
+async def _collect_add_message_envelopes(
+    session: AsyncSession,
+    run: WorkspaceRun,
+    message: MessageTable,
+    emitted_message_ids: set[UUID],
+    *,
+    build_properties: dict[str, object] | None = None,
+    build_data: dict[str, object] | None = None,
+) -> list[dict[str, object]]:
+    properties = build_properties if build_properties is not None else message.properties
+    data = {"id": str(message.id), "properties": properties}
+    if build_data is not None:
+        data.update(build_data)
+    return [
+        envelope
+        async for envelope in WorkspaceRunService._build_message_envelopes_from_add_message(
+            session,
+            run,
+            data,
+            emitted_message_ids=emitted_message_ids,
+        )
+    ]
+
+
+async def test_workspace_add_message_partial_agent_steps_assistant_message_is_not_deleted(
+    async_session: AsyncSession,
+    workspace_run: WorkspaceRun,
+) -> None:
+    message = _agent_steps_assistant_message(workspace_run, state="partial")
+    await _persist(async_session, message)
+    emitted_message_ids: set[UUID] = set()
+
+    envelopes = await _collect_add_message_envelopes(async_session, workspace_run, message, emitted_message_ids)
+
+    assert await async_session.get(MessageTable, message.id) is not None
+    assert message.id not in emitted_message_ids
+    assert all(envelope["event"] != "message.created" for envelope in envelopes)
+    assert any(envelope["event"] == "trace.event.created" for envelope in envelopes)
+
+
+async def test_workspace_add_message_final_assistant_update_after_partial_renders(
+    async_session: AsyncSession,
+    workspace_run: WorkspaceRun,
+) -> None:
+    message = _agent_steps_assistant_message(workspace_run, state="partial")
+    await _persist(async_session, message)
+    emitted_message_ids: set[UUID] = set()
+    await _collect_add_message_envelopes(async_session, workspace_run, message, emitted_message_ids)
+
+    message.text = "MEM_RECALLED: memory_smoke_code=ORCHID-731"
+    message.properties = {"state": "complete"}
+    async_session.add(message)
+    await async_session.commit()
+
+    envelopes = await _collect_add_message_envelopes(async_session, workspace_run, message, emitted_message_ids)
+
+    assert [envelope["event"] for envelope in envelopes] == ["message.created", "message.completed"]
+    persisted_message = await async_session.get(MessageTable, message.id)
+    assert persisted_message is not None
+    assert persisted_message.session_metadata.get("workspace_hidden") is not True
+
+
+async def test_workspace_add_message_final_build_state_overrides_cached_partial_state(
+    async_session: AsyncSession,
+    workspace_run: WorkspaceRun,
+) -> None:
+    message = _agent_steps_assistant_message(
+        workspace_run,
+        text="Final answer from build event",
+        state="partial",
+    )
+    await _persist(async_session, message)
+
+    envelopes = await _collect_add_message_envelopes(
+        async_session,
+        workspace_run,
+        message,
+        set(),
+        build_properties={"state": "complete"},
+    )
+
+    assert [envelope["event"] for envelope in envelopes] == ["message.created", "message.completed"]
+
+
+async def test_workspace_add_message_terminal_empty_agent_steps_assistant_message_converts_to_trace(
+    async_session: AsyncSession,
+    workspace_run: WorkspaceRun,
+) -> None:
+    message = _agent_steps_assistant_message(workspace_run, state="complete")
+    await _persist(async_session, message)
+    emitted_message_ids: set[UUID] = set()
+
+    envelopes = await _collect_add_message_envelopes(async_session, workspace_run, message, emitted_message_ids)
+
+    assert await async_session.get(MessageTable, message.id) is None
+    assert any(envelope["event"] == "trace.event.created" for envelope in envelopes)
+    assert all(envelope["event"] != "message.created" for envelope in envelopes)
+
+
+async def test_workspace_add_message_unstated_empty_agent_steps_assistant_message_is_partial_trace(
+    async_session: AsyncSession,
+    current_user: User,
+    workspace_run: WorkspaceRun,
+) -> None:
+    message = _agent_steps_assistant_message(workspace_run)
+    await _persist(async_session, message)
+    emitted_message_ids: set[UUID] = set()
+
+    envelopes = await _collect_add_message_envelopes(async_session, workspace_run, message, emitted_message_ids)
+
+    hidden_message = await async_session.get(MessageTable, message.id)
+    assert hidden_message is not None
+    assert hidden_message.session_metadata["workspace_hidden"] is True
+    assert message.id not in emitted_message_ids
+    assert any(envelope["event"] == "trace.event.created" for envelope in envelopes)
+    assert all(envelope["event"] != "message.created" for envelope in envelopes)
+
+    messages = await WorkspaceRunService.list_run_messages(async_session, current_user, workspace_run.id)
+    assert all(item.id != message.id for item in messages.items)
+
+    export = await WorkspaceRunService.export_run(
+        async_session,
+        current_user,
+        workspace_run.id,
+        format="json",
+        include_trace=False,
+        include_evidence=False,
+        include_memory=False,
+        include_ops=False,
+    )
+    assert all(item.id != message.id for item in export.messages)
+
+
+async def test_workspace_add_message_terminal_flag_empty_agent_steps_assistant_message_converts_to_trace(
+    async_session: AsyncSession,
+    workspace_run: WorkspaceRun,
+) -> None:
+    message = _agent_steps_assistant_message(workspace_run)
+    await _persist(async_session, message)
+    emitted_message_ids: set[UUID] = set()
+
+    envelopes = await _collect_add_message_envelopes(
+        async_session, workspace_run, message, emitted_message_ids, build_data={"terminal": True}
+    )
+
+    assert await async_session.get(MessageTable, message.id) is None
+    assert message.id in emitted_message_ids
+    assert any(envelope["event"] == "trace.event.created" for envelope in envelopes)
+    assert all(envelope["event"] != "message.created" for envelope in envelopes)
+
+
+async def test_workspace_add_message_complete_assistant_text_without_state_renders(
+    async_session: AsyncSession,
+    workspace_run: WorkspaceRun,
+) -> None:
+    message = _agent_steps_assistant_message(workspace_run, text="Final answer")
+    await _persist(async_session, message)
+
+    envelopes = await _collect_add_message_envelopes(async_session, workspace_run, message, set())
+
+    assert [envelope["event"] for envelope in envelopes] == ["message.created", "message.completed"]
 
 
 async def test_workspace_build_queue_string_token_payload_emits_message_delta(
@@ -3868,6 +4801,105 @@ async def test_workspace_build_queue_dict_and_list_token_payloads_without_explic
     assert all(envelope["event"] != "message.delta" for envelope in envelopes)
 
 
+async def test_workspace_build_queue_quiet_wait_heartbeats_until_end(
+    async_session: AsyncSession,
+    workspace_run: WorkspaceRun,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("langflow.api.build.STREAMING_ACTIVITY_REFRESH_S", 0.01)
+    fake_queue_service = _WorkspaceStreamFakeQueueService()
+    fake_queue_service.queue = asyncio.Queue()
+    fake_queue_service.event_task = asyncio.create_task(asyncio.sleep(3600))
+
+    async def finish_later() -> None:
+        await asyncio.sleep(0.035)
+        fake_queue_service.queue.put_nowait(("token", json.dumps({"event": "token", "data": "done"}).encode(), 0.0))
+        fake_queue_service.queue.put_nowait(("end", json.dumps({"event": "end", "data": {}}).encode(), 0.0))
+
+    finisher = asyncio.create_task(finish_later())
+    try:
+        envelopes = [
+            envelope
+            async for envelope in WorkspaceRunService._workspace_envelopes_from_build_queue(
+                session=async_session,
+                run=workspace_run,
+                queue_service=fake_queue_service,
+                job_id="quiet-workspace-job",
+            )
+        ]
+    finally:
+        fake_queue_service.event_task.cancel()
+        await finisher
+
+    assert len(fake_queue_service.touched_job_ids) >= 2
+    assert set(fake_queue_service.touched_job_ids) == {"quiet-workspace-job"}
+    assert envelopes[-1]["payload"]["payload"]["status"] == "COMPLETED"
+
+
+async def test_workspace_build_queue_heartbeat_errors_do_not_fail_stream(
+    async_session: AsyncSession,
+    workspace_run: WorkspaceRun,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("langflow.api.build.STREAMING_ACTIVITY_REFRESH_S", 0.01)
+    fake_queue_service = _WorkspaceStreamFakeQueueService()
+    fake_queue_service.fail_touch_activity = True
+    fake_queue_service.set_events([{"event": "token", "data": "ok"}, {"event": "end", "data": {}}])
+
+    envelopes = [
+        envelope
+        async for envelope in WorkspaceRunService._workspace_envelopes_from_build_queue(
+            session=async_session,
+            run=workspace_run,
+            queue_service=fake_queue_service,
+            job_id="failing-heartbeat-job",
+        )
+    ]
+
+    assert any(envelope["event"] == "message.delta" for envelope in envelopes)
+    assert envelopes[-1]["payload"]["payload"]["status"] == "COMPLETED"
+
+
+async def test_workspace_build_queue_hidden_empty_add_message_then_end_fails_no_answer(
+    async_session: AsyncSession,
+    workspace_run: WorkspaceRun,
+) -> None:
+    message = _agent_steps_assistant_message(workspace_run, state="complete")
+    await _persist(async_session, message)
+
+    envelopes = await _collect_build_queue_workspace_envelopes(
+        async_session,
+        workspace_run,
+        [
+            {"event": "add_message", "data": {"id": str(message.id), "properties": {"state": "complete"}}},
+            {"event": "end", "data": {}},
+        ],
+    )
+
+    assert any(envelope["event"] == "workspace.error" for envelope in envelopes)
+    assert envelopes[-1]["payload"]["payload"]["status"] == "FAILED"
+    assert any(
+        envelope["event"] == "trace.event.created"
+        and envelope["payload"]["payload"].get("raw_event", {}).get("reason") == "no_visible_assistant_response"
+        for envelope in envelopes
+    )
+
+
+async def test_workspace_build_queue_sentinel_without_visible_output_fails_cancelled(
+    async_session: AsyncSession,
+    workspace_run: WorkspaceRun,
+) -> None:
+    envelopes = await _collect_build_queue_workspace_envelopes(async_session, workspace_run, [])
+
+    assert any(envelope["event"] == "workspace.error" for envelope in envelopes)
+    assert envelopes[-1]["payload"]["payload"]["status"] == "FAILED"
+    assert any(
+        envelope["event"] == "trace.event.created"
+        and envelope["payload"]["payload"].get("raw_event", {}).get("reason") == "build_cancelled"
+        for envelope in envelopes
+    )
+
+
 async def test_workspace_build_queue_object_token_payload_does_not_emit_json_like_message_delta(
     async_session: AsyncSession,
     workspace_run: WorkspaceRun,
@@ -3886,6 +4918,16 @@ async def test_workspace_build_queue_object_token_payload_does_not_emit_json_lik
     assert deltas == []
     assert "{'unexpected': 'object'}" not in deltas
     assert '["unexpected", "list"]' not in deltas
+
+
+def test_workspace_add_message_nested_control_text_stays_trace_only(workspace_run: WorkspaceRun) -> None:
+    data = {"message": {"text": "agent step text"}, "properties": {"state": "complete"}}
+
+    assert WorkspaceRunService._build_message_created_envelope_from_build_data(workspace_run, data) is None
+
+    delta_envelope = WorkspaceRunService._build_message_delta_envelope(workspace_run, data)
+    assert delta_envelope is not None
+    assert delta_envelope["payload"]["delta"] == "agent step text"
 
 
 async def test_stream_workspace_run_message_updates_status_persists_messages_and_maps_events(
@@ -3967,6 +5009,120 @@ async def test_stream_workspace_run_message_updates_status_persists_messages_and
     assert actor_by_text == {"Hello workspace": "user", "Hello from the assistant": "assistant"}
 
 
+async def test_stream_workspace_run_message_installs_observation_context_before_flow_build(
+    async_session: AsyncSession,
+    current_user: User,
+    workspace_run: WorkspaceRun,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    from lfx.observability.workspace import get_workspace_observation_context
+
+    workspace_run.metadata_json = {"sourceFlowId": str(uuid4())}
+    await _persist(async_session, workspace_run)
+
+    fake_queue_service = _WorkspaceStreamFakeQueueService()
+    observed_context = None
+
+    async def fake_start_flow_build(**kwargs):  # noqa: ARG001
+        nonlocal observed_context
+        observed_context = get_workspace_observation_context()
+        fake_queue_service.set_events([{"event": "end", "data": {}}])
+        return "workspace-observation-context-job"
+
+    monkeypatch.setattr("langflow.services.workspace.service.get_queue_service", lambda: fake_queue_service)
+    monkeypatch.setattr("langflow.services.workspace.service._start_workspace_flow_build", fake_start_flow_build)
+
+    await _collect_workspace_stream_events(
+        WorkspaceRunService.stream_run_message(
+            session=async_session,
+            current_user=current_user,
+            run=workspace_run,
+            payload=WorkspaceRunMessageCreate(text="Observe me"),
+        )
+    )
+
+    assert observed_context is not None
+    assert observed_context.run_id == str(workspace_run.id)
+    assert observed_context.session_id == workspace_run.session_id
+    assert observed_context.message_id is not None
+    assert observed_context.source_flow_id == workspace_run.metadata_json["sourceFlowId"]
+    assert observed_context.user_id == str(current_user.id)
+
+
+async def test_stream_workspace_run_message_recorder_failure_does_not_fail_stream(
+    async_session: AsyncSession,
+    current_user: User,
+    workspace_run: WorkspaceRun,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    from lfx.observability.workspace import GuardrailDecisionObservation, emit_guardrail_decision
+
+    fake_queue_service = _WorkspaceStreamFakeQueueService()
+
+    async def fail_record_guardrail_decision(*args, **kwargs):  # noqa: ARG001
+        msg = "recorder write failed"
+        raise RuntimeError(msg)
+
+    async def fake_start_flow_build(**kwargs):  # noqa: ARG001
+        await emit_guardrail_decision(
+            GuardrailDecisionObservation(tool_name="search", status="pass", message="Allowed")
+        )
+        fake_queue_service.set_events([{"event": "token", "data": {"chunk": "ok"}}, {"event": "end", "data": {}}])
+        return "workspace-recorder-failure-job"
+
+    monkeypatch.setattr(WorkspaceRunService, "record_guardrail_decision", fail_record_guardrail_decision)
+    monkeypatch.setattr("langflow.services.workspace.service.get_queue_service", lambda: fake_queue_service)
+    monkeypatch.setattr("langflow.services.workspace.service._start_workspace_flow_build", fake_start_flow_build)
+
+    events = await _collect_workspace_stream_events(
+        WorkspaceRunService.stream_run_message(
+            session=async_session,
+            current_user=current_user,
+            run=workspace_run,
+            payload=WorkspaceRunMessageCreate(text="Recorder failure should not fail"),
+        )
+    )
+
+    assert [event["event"] for event in events] == [
+        "run.status.updated",
+        "message.created",
+        "message.delta",
+        "run.status.updated",
+    ]
+    assert events[2]["payload"] == {"delta": "ok", "message_id": ""}
+    assert events[-1]["payload"]["payload"]["status"] == "COMPLETED"
+
+
+async def test_stream_workspace_run_message_clears_observation_context_after_execution(
+    async_session: AsyncSession,
+    current_user: User,
+    workspace_run: WorkspaceRun,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    from lfx.observability.workspace import get_workspace_observation_context
+
+    fake_queue_service = _WorkspaceStreamFakeQueueService()
+
+    async def fake_start_flow_build(**kwargs):  # noqa: ARG001
+        assert get_workspace_observation_context() is not None
+        fake_queue_service.set_events([{"event": "end", "data": {}}])
+        return "workspace-clear-context-job"
+
+    monkeypatch.setattr("langflow.services.workspace.service.get_queue_service", lambda: fake_queue_service)
+    monkeypatch.setattr("langflow.services.workspace.service._start_workspace_flow_build", fake_start_flow_build)
+
+    await _collect_workspace_stream_events(
+        WorkspaceRunService.stream_run_message(
+            session=async_session,
+            current_user=current_user,
+            run=workspace_run,
+            payload=WorkspaceRunMessageCreate(text="Clear context"),
+        )
+    )
+
+    assert get_workspace_observation_context() is None
+
+
 async def test_stream_workspace_run_message_suppresses_duplicate_empty_agent_steps_add_messages(
     async_session: AsyncSession,
     current_user: User,
@@ -4018,7 +5174,11 @@ async def test_stream_workspace_run_message_suppresses_duplicate_empty_agent_ste
     )
 
     runtime_events = [event for event in events if event["event"] not in {"run.status.updated", "message.created"}]
-    assert [event["event"] for event in runtime_events] == ["trace.event.created"]
+    assert [event["event"] for event in runtime_events] == [
+        "trace.event.created",
+        "workspace.error",
+        "trace.event.created",
+    ]
     assistant_message_events = [
         event
         for event in events
@@ -4029,6 +5189,8 @@ async def test_stream_workspace_run_message_suppresses_duplicate_empty_agent_ste
     messages = await WorkspaceRunService.list_run_messages(async_session, current_user, workspace_run.id)
     assert [(message.actor, message.text) for message in messages.items] == [("user", "Run with agent steps")]
     assert await async_session.get(MessageTable, agent_steps_message.id) is None
+    await async_session.refresh(workspace_run)
+    assert workspace_run.status == WorkspaceRunStatus.FAILED
 
 
 async def test_shared_workspace_stream_persists_source_add_message_in_run_namespace_for_get_messages(

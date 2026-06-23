@@ -49,14 +49,15 @@ class WorkspaceAttachmentStorageAdapter:
         self,
         *,
         flow_id: UUID,
-        run_id: UUID,
+        run_id: UUID | None = None,
         filename: str | None,
         content: bytes,
     ) -> WorkspaceAttachmentStorageResult:
         """Store attachment bytes and return a stable storage URI plus metadata."""
         safe_filename = sanitize_workspace_attachment_filename(filename, content)
         timestamp = datetime.now(tz=timezone.utc).astimezone().strftime("%Y-%m-%d_%H-%M-%S")
-        stored_name = f"workspace-run-{run_id}-{timestamp}_{safe_filename}"
+        prefix = f"workspace-run-{run_id}" if run_id is not None else "workspace-shared-upload"
+        stored_name = f"{prefix}-{timestamp}_{safe_filename}"
         flow_id_str = str(flow_id)
         await self._storage_service.save_file(flow_id=flow_id_str, file_name=stored_name, data=content)
         return WorkspaceAttachmentStorageResult(

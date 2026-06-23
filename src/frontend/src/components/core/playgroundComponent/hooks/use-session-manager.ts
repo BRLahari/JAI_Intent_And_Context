@@ -23,7 +23,6 @@ export function useSessionManager({ flowId }: UseSessionManagerProps) {
     (s) => s.setActiveSessionId,
   );
   const removeSession = useSessionManagerStore((s) => s.removeSession);
-  const renameSessionInStore = useSessionManagerStore((s) => s.renameSession);
   const syncFromServer = useSessionManagerStore((s) => s.syncFromServer);
   const getOrderedSessionIds = useSessionManagerStore(
     (s) => s.getOrderedSessionIds,
@@ -130,12 +129,12 @@ export function useSessionManager({ flowId }: UseSessionManagerProps) {
           old_session_id: oldId,
           new_session_id: newId,
         });
-        renameSessionInStore(oldId, newId);
+        // Rename updates display title only; the stable session id remains oldId.
       } catch {
         setErrorData({ title: t("errors.renamingSession") });
       }
     },
-    [updateSessionName, renameSessionInStore, setErrorData],
+    [updateSessionName, setErrorData],
   );
 
   const selectSession = useCallback(

@@ -45,7 +45,7 @@ const buildTopBarSummary = (
     elapsed: "00:01:42",
     events: "∞ 1,024",
     p95: "p95 815ms",
-    tokens: "tok 9,876",
+    tokens: "token 9,876",
     cost: "$ 12.34",
   },
   approvalSummary: { pendingCount: 2 },
@@ -163,7 +163,7 @@ describe("mergeWorkspaceRunTopBarSummary", () => {
         elapsed: "00:01:42",
         events: "∞ many",
         p95: "p95 unknown",
-        tokens: "tok many",
+        tokens: "token many",
         cost: "$ unknown",
       },
     });

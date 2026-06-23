@@ -5,12 +5,25 @@ from __future__ import annotations
 import asyncio
 import base64
 import json
-from collections import Counter
-from datetime import datetime, timezone
-from typing import TYPE_CHECKING, Any, Protocol
+import math
+import re
+from collections import Counter, defaultdict
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta, timezone
+from functools import partial
+from typing import TYPE_CHECKING, Any, Literal, Protocol
 from uuid import UUID, uuid4
 
 from fastapi import BackgroundTasks, HTTPException, UploadFile, status
+from lfx.log.logger import logger
+from lfx.observability.workspace import (
+    EvidenceSourceObservation,
+    GuardrailDecisionObservation,
+    MemoryEntryObservation,
+    WorkspaceObservationContext,
+    set_workspace_observation_recorder,
+    workspace_observation_context,
+)
 from lfx.schema.schema import InputValueRequest
 from sqlalchemy import delete, func, or_
 from sqlmodel import col, select
@@ -20,6 +33,7 @@ from langflow.api.utils.flow_utils import compute_virtual_flow_id
 from langflow.memory import aadd_messagetables
 from langflow.services.database.models.flow.model import AccessTypeEnum, Flow
 from langflow.services.database.models.message.model import MessageTable
+from langflow.services.database.models.traces.model import SpanTable, TraceTable
 from langflow.services.database.models.workspace import (
     WorkspaceApprovalRequest,
     WorkspaceEvidenceScope,
@@ -34,7 +48,8 @@ from langflow.services.database.models.workspace import (
     WorkspaceRunStage,
     WorkspaceToolChoice,
 )
-from langflow.services.deps import get_queue_service
+from langflow.services.deps import get_queue_service, session_scope
+from langflow.services.tracing.formatting import safe_int_tokens
 from langflow.services.workspace.attachments import WorkspaceAttachmentStorageAdapter
 from langflow.services.workspace.schemas import (
     WorkspaceApprovalRequestListResponse,
@@ -95,6 +110,7 @@ from langflow.services.workspace.schemas import (
     WorkspaceRunTopBarResponse,
     WorkspaceRunTopBarStage,
     WorkspaceRunUpdate,
+    WorkspaceSessionDisplayTitleGenerationRequest,
     WorkspaceSessionListItem,
     WorkspaceSessionListResponse,
     WorkspaceSessionRenameRequest,
@@ -102,7 +118,9 @@ from langflow.services.workspace.schemas import (
     WorkspaceTraceResponse,
     WorkspaceTraceSummary,
     WorkspaceTraceSummaryResponse,
+    WorkspaceUserUsageWindowResponse,
 )
+from langflow.services.workspace.session_title_generation import WorkspaceSessionTitleGenerationService
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator
@@ -119,11 +137,14 @@ _HOURS_PER_DAY = 24
 _DEFAULT_MESSAGE_LIST_LIMIT = 50
 _DEFAULT_EVENT_LIST_LIMIT = 100
 _WORKSPACE_PROMPT_ECHO_DEDUP_SECONDS = 5
+_SESSION_TITLE_STREAM_WAIT_SECONDS = 2
 _MAX_WORKSPACE_LIST_LIMIT = 100
 _DEFAULT_WORKSPACE_SESSION_ID = "default-session"
 _DEFAULT_WORKSPACE_SESSION_TITLE = "Default Session"
 _SESSION_CURSOR_AFTER_DEFAULT_ID = "\U0010ffff"
 _MIN_HANDOFF_ACTORS = 2
+_MAX_WORKSPACE_EVENT_SUMMARY_LENGTH = 160
+_WORKSPACE_EVENT_SUMMARY_ELLIPSIS_LENGTH = 157
 _TERMINAL_RUN_STATUSES = {WorkspaceRunStatus.COMPLETED, WorkspaceRunStatus.FAILED}
 _P95_METRIC_NAMES = {"p95", "p95_ms", "latency_p95", "latency_p95_ms"}
 _TOKEN_METRIC_NAMES = {"tokens", "token_count", "total_tokens"}
@@ -165,6 +186,7 @@ _SUPPORTED_WORKSPACE_STREAM_EVENTS = {
     "ops.metric.updated",
     "run.completed",
     "run.failed",
+    "evidence.source.created",
 }
 _WORKSPACE_STREAM_EVENT_ALIASES = {
     "created": "run.created",
@@ -188,13 +210,27 @@ _WORKSPACE_STREAM_EVENT_ALIASES = {
     "guardrail.updated": "guardrail.check.updated",
     "guardrail.check.update": "guardrail.check.updated",
     "guardrail_check_updated": "guardrail.check.updated",
+    "evidence.created": "evidence.source.created",
+    "evidence.source.create": "evidence.source.created",
+    "evidence_source_created": "evidence.source.created",
     "metric.updated": "ops.metric.updated",
     "metric.update": "ops.metric.updated",
     "ops.updated": "ops.metric.updated",
     "completed": "run.completed",
     "failed": "run.failed",
 }
-_PUBLIC_EVIDENCE_SOURCE_TYPES = {"document", "policy", "public_document", "knowledge_base", "web"}
+_PUBLIC_EVIDENCE_SOURCE_TYPES = {
+    "table",
+    "query",
+    "document",
+    "knowledge_base",
+    "file",
+    "api",
+    "policy",
+    "public_document",
+    "web",
+    "database",
+}
 _EVIDENCE_REDACTED_NAME = "[REDACTED]"
 _SAFE_EVIDENCE_METADATA_KEYS = {
     "documentid",
@@ -210,6 +246,113 @@ _SAFE_EVIDENCE_METADATA_KEYS = {
     "rank",
     "freshness",
     "confidence",
+    "sequence",
+    "messageid",
+    "querymessageid",
+    "workspacemessageid",
+    "workspacesessionid",
+    "sourceflowid",
+    "toolcallid",
+    "toolname",
+    "policyid",
+    "policyname",
+    "componentname",
+    "database",
+    "schema",
+    "table",
+    "queryhash",
+    "rowsscanned",
+}
+_SAFE_RUNTIME_METADATA_KEYS = _SAFE_EVIDENCE_METADATA_KEYS | {
+    "sequence",
+    "messageid",
+    "querymessageid",
+    "toolcallid",
+    "toolname",
+    "policyid",
+    "policyname",
+    "componentname",
+    "decisionid",
+    "database",
+    "schema",
+    "table",
+    "queryhash",
+    "rowsscanned",
+    "restricted",
+    "restrictedname",
+    "namerestricted",
+    "visibility",
+    "access",
+    "classification",
+    "dataclassification",
+    "source",
+}
+_SAFE_GUARDRAIL_METADATA_KEYS = {
+    "sequence",
+    "messageid",
+    "workspacemessageid",
+    "workspacesessionid",
+    "sourceflowid",
+    "toolname",
+    "toolcallid",
+    "policyid",
+    "policyname",
+    "componentname",
+    "decisionid",
+    "errortype",
+}
+_CANONICAL_RUNTIME_METADATA_KEYS = {
+    "toolname": "toolName",
+    "toolcallid": "toolCallId",
+    "policyname": "policyName",
+    "policyid": "policyId",
+    "componentname": "componentName",
+    "decisionid": "decisionId",
+    "workspacemessageid": "workspaceMessageId",
+    "workspacesessionid": "workspaceSessionId",
+    "sourceflowid": "sourceFlowId",
+    "source": "source",
+}
+_SENSITIVE_EVIDENCE_SOURCE_NAME_KEYS = {
+    "secret",
+    "credential",
+    "credentials",
+    "token",
+    "password",
+    "apikey",
+    "authorization",
+    "rawtoolinput",
+    "rawtooloutput",
+    "rawsql",
+    "prompt",
+    "reasoning",
+}
+_SUPPORTED_EVIDENCE_SOURCE_TYPES = {
+    "table",
+    "query",
+    "document",
+    "knowledge_base",
+    "file",
+    "api",
+    "policy",
+    "public_document",
+    "web",
+    "unknown",
+    "database",
+}
+_SOURCE_IDENTIFYING_EVIDENCE_METADATA_KEYS = {
+    "chunkid",
+    "database",
+    "documentid",
+    "domain",
+    "page",
+    "schema",
+    "section",
+    "sourceid",
+    "table",
+    "title",
+    "uri",
+    "url",
 }
 _SENSITIVE_WORKSPACE_EVENT_KEY_PARTS = (
     "secret",
@@ -296,6 +439,20 @@ class NoopWorkspaceRunContinuationAdapter:
 
     def can_continue_terminal_run(self, run: WorkspaceRun, payload: WorkspaceRunMessageCreate) -> bool:  # noqa: ARG002
         return False
+
+
+@dataclass
+class WorkspaceBuildStreamState:
+    visible_assistant_output_seen: bool = False
+    message_delta_count: int = 0
+    assistant_message_created_count: int = 0
+    assistant_message_completed_count: int = 0
+    hidden_add_message_count: int = 0
+    trace_event_count: int = 0
+    error_seen: bool = False
+    build_end_seen: bool = False
+    cancelled_seen: bool = False
+    event_counts: dict[str, int] = field(default_factory=dict)
 
 
 def _run_not_found() -> HTTPException:
@@ -432,7 +589,9 @@ def _safe_trace_metadata_value(value: Any) -> Any:
     return str(value)
 
 
-def _safe_trace_metadata(source: dict[str, Any] | None, allowed_keys: set[str]) -> dict[str, Any]:
+def _safe_trace_metadata(
+    source: dict[str, Any] | None, allowed_keys: set[str], *, canonical_keys: dict[str, str] | None = None
+) -> dict[str, Any]:
     if not source:
         return {}
     redacted = redact_workspace_event_payload(source)
@@ -441,7 +600,8 @@ def _safe_trace_metadata(source: dict[str, Any] | None, allowed_keys: set[str]) 
         normalized_key = _normalize_sensitive_key(str(key))
         if normalized_key not in allowed_keys or _is_sensitive_workspace_event_key(str(key)):
             continue
-        safe[str(key)] = _safe_trace_metadata_value(value)
+        output_key = (canonical_keys or {}).get(normalized_key, str(key))
+        safe[output_key] = _safe_trace_metadata_value(value)
     return safe
 
 
@@ -585,6 +745,110 @@ def _order_workspace_transcript_messages(messages: list[MessageTable]) -> list[M
 def _is_workspace_hidden_message(message: MessageTable) -> bool:
     metadata = message.session_metadata if isinstance(message.session_metadata, dict) else {}
     return metadata.get("workspace_hidden") is True
+
+
+def _parse_workspace_memory_expires_at(value: str | None) -> datetime | None:
+    if value is None:
+        return None
+    try:
+        return datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        logger.warning("Ignoring invalid workspace memory expiration timestamp")
+        return None
+
+
+class _WorkspaceRuntimeObservationRecorder:
+    """Persist workspace runtime observations without coupling lfx to backend sessions."""
+
+    def __init__(self, current_user: User) -> None:
+        self.current_user = current_user
+
+    async def record_guardrail_decision(
+        self,
+        context: WorkspaceObservationContext,
+        observation: GuardrailDecisionObservation,
+    ) -> None:
+        if context.run_id is None:
+            return
+        try:
+            async with session_scope() as recorder_session:
+                await WorkspaceRunService.record_guardrail_decision(
+                    recorder_session,
+                    self.current_user,
+                    UUID(context.run_id),
+                    tool_name=observation.tool_name,
+                    status=observation.status,
+                    message=observation.message,
+                    policy_name=observation.policy_name,
+                    policy_id=observation.policy_id,
+                    component_name=observation.component_name,
+                    metadata={
+                        **observation.metadata,
+                        "workspace_message_id": context.message_id,
+                        "workspace_session_id": context.session_id,
+                        "source_flow_id": context.source_flow_id,
+                    },
+                )
+        except Exception:  # noqa: BLE001
+            logger.exception("Failed to persist workspace guardrail observation")
+
+    async def record_evidence_source(
+        self,
+        context: WorkspaceObservationContext,
+        observation: EvidenceSourceObservation,
+    ) -> None:
+        if context.run_id is None:
+            return
+        try:
+            async with session_scope() as recorder_session:
+                await WorkspaceRunService.record_evidence_source(
+                    recorder_session,
+                    self.current_user,
+                    UUID(context.run_id),
+                    source_type=observation.source_type,
+                    name=observation.name,
+                    confidence=observation.confidence,
+                    freshness=observation.freshness,
+                    metadata={
+                        **observation.metadata,
+                        "workspace_message_id": context.message_id,
+                        "workspace_session_id": context.session_id,
+                        "source_flow_id": context.source_flow_id,
+                    },
+                )
+        except Exception:  # noqa: BLE001
+            logger.exception("Failed to persist workspace evidence observation")
+
+    async def record_memory_entry(
+        self,
+        context: WorkspaceObservationContext,
+        observation: MemoryEntryObservation,
+    ) -> None:
+        if context.run_id is None:
+            return
+        try:
+            async with session_scope() as recorder_session:
+                await WorkspaceRunService.record_memory_entry(
+                    recorder_session,
+                    self.current_user,
+                    UUID(context.run_id),
+                    scope=observation.scope,
+                    key=observation.key,
+                    value=observation.value or "",
+                    operation=observation.operation,
+                    reason=observation.reason,
+                    expires_at=_parse_workspace_memory_expires_at(observation.expires_at),
+                    rollback_allowed=observation.rollback_allowed,
+                    metadata={
+                        **observation.metadata,
+                        "source": observation.source,
+                        "workspaceMessageId": context.message_id,
+                        "workspaceSessionId": context.session_id,
+                        "sourceFlowId": context.source_flow_id,
+                    },
+                )
+        except Exception:  # noqa: BLE001
+            logger.exception("Failed to persist workspace memory observation")
 
 
 class WorkspaceRunService:
@@ -751,11 +1015,16 @@ class WorkspaceRunService:
     def _build_session_list_item(run: WorkspaceRun) -> WorkspaceSessionListItem:
         """Build a session row from a stable session ID and mutable run display title."""
         updated_at = run.updated_at or run.created_at
+        metadata_title = WorkspaceRunService._metadata_optional_text(run.metadata_json, "display_title", "displayTitle")
+        is_shared_default = bool(
+            run.session_id and run.session_id == str(run.flow_id) and (run.metadata_json or {}).get("source_flow_id")
+        )
+        title = (
+            metadata_title or (_DEFAULT_WORKSPACE_SESSION_TITLE if is_shared_default else run.title) or "Untitled run"
+        )
         return WorkspaceSessionListItem(
             id=run.session_id or WorkspaceRunService._make_session_id(run.id),
-            title=WorkspaceRunService._metadata_optional_text(run.metadata_json, "display_title", "displayTitle")
-            or run.title
-            or "Untitled run",
+            title=title,
             agent_name=WorkspaceRunService._metadata_text(run.metadata_json, "agent_name", "agentName"),
             status=run.status,
             time_label=WorkspaceRunService._format_time_label(updated_at, run.started_at),
@@ -764,10 +1033,10 @@ class WorkspaceRunService:
         )
 
     @staticmethod
-    def _build_default_session_list_item() -> WorkspaceSessionListItem:
+    def _build_default_session_list_item(session_id: str = _DEFAULT_WORKSPACE_SESSION_ID) -> WorkspaceSessionListItem:
         """Return the stable frontend default session row without requiring a database record."""
         return WorkspaceSessionListItem(
-            id=_DEFAULT_WORKSPACE_SESSION_ID,
+            id=session_id,
             title=_DEFAULT_WORKSPACE_SESSION_TITLE,
             has_messages=False,
             run_id=None,
@@ -800,11 +1069,468 @@ class WorkspaceRunService:
         return WorkspaceRunService._metadata_is_archived(run.metadata_json)
 
     @staticmethod
+    def _normalize_usage_window_now(now: datetime | None = None) -> datetime:
+        """Return a timezone-aware UTC timestamp for usage-window calculations."""
+        if now is None:
+            return datetime.now(timezone.utc)
+        return WorkspaceRunService._normalize_datetime(now)
+
+    @staticmethod
+    def _run_usage_interval(run: WorkspaceRun, now: datetime) -> tuple[datetime, datetime]:
+        run_start = WorkspaceRunService._normalize_datetime(run.started_at or run.created_at)
+        if run.completed_at:
+            run_end = WorkspaceRunService._normalize_datetime(run.completed_at)
+        elif run.failed_at:
+            run_end = WorkspaceRunService._normalize_datetime(run.failed_at)
+        elif run.status in {WorkspaceRunStatus.RUNNING, WorkspaceRunStatus.PENDING, WorkspaceRunStatus.BLOCKED}:
+            run_end = now
+        elif run.updated_at:
+            run_end = WorkspaceRunService._normalize_datetime(run.updated_at)
+        else:
+            run_end = run_start
+        return run_start, max(run_start, run_end)
+
+    @staticmethod
+    def _interval_overlaps(
+        start: datetime | None, end: datetime | None, window_start: datetime, window_end: datetime
+    ) -> bool:
+        if start is None:
+            return False
+        normalized_start = WorkspaceRunService._normalize_datetime(start)
+        normalized_end = WorkspaceRunService._normalize_datetime(end or start)
+        return normalized_start <= window_end and normalized_end >= window_start
+
+    @staticmethod
+    def _clamp_interval_ms(start: datetime, end: datetime, window_start: datetime, window_end: datetime) -> int:
+        clamped_start = max(WorkspaceRunService._normalize_datetime(start), window_start)
+        clamped_end = min(WorkspaceRunService._normalize_datetime(end), window_end)
+        return max(0, int((clamped_end - clamped_start).total_seconds() * 1000))
+
+    @staticmethod
+    def _merge_intervals_ms(intervals: list[tuple[datetime, datetime]]) -> int:
+        if not intervals:
+            return 0
+        sorted_intervals = sorted(intervals, key=lambda interval: interval[0])
+        merged: list[tuple[datetime, datetime]] = []
+        for start, end in sorted_intervals:
+            if not merged or start > merged[-1][1]:
+                merged.append((start, end))
+            else:
+                merged[-1] = (merged[-1][0], max(merged[-1][1], end))
+        return sum(max(0, int((end - start).total_seconds() * 1000)) for start, end in merged)
+
+    @staticmethod
+    def _run_span_working_time_ms(
+        spans: list[SpanTable], window_start: datetime, window_end: datetime, now: datetime
+    ) -> int:
+        intervals: list[tuple[datetime, datetime]] = []
+        for span in spans:
+            span_start = WorkspaceRunService._normalize_datetime(span.start_time)
+            span_end = max(WorkspaceRunService._normalize_datetime(span.end_time or now), span_start)
+            if not WorkspaceRunService._interval_overlaps(span_start, span_end, window_start, window_end):
+                continue
+            intervals.append((max(span_start, window_start), min(span_end, window_end)))
+        return WorkspaceRunService._merge_intervals_ms(intervals)
+
+    @staticmethod
+    def _span_token_total(span: SpanTable) -> int:
+        attributes = span.attributes or {}
+        input_tokens = max(0, safe_int_tokens(attributes.get("gen_ai.usage.input_tokens")))
+        output_tokens = max(0, safe_int_tokens(attributes.get("gen_ai.usage.output_tokens")))
+        if input_tokens or output_tokens:
+            return max(0, input_tokens + output_tokens)
+        return max(0, safe_int_tokens(attributes.get("total_tokens") or attributes.get("totalTokens")))
+
+    @staticmethod
+    def _run_trace_token_total(
+        spans: list[SpanTable], window_start: datetime, window_end: datetime, trace: TraceTable | None = None
+    ) -> int:
+        parent_ids = {span.parent_span_id for span in spans if span.parent_span_id is not None}
+        total = 0
+        for span in spans:
+            if span.id in parent_ids:
+                continue
+            effective_timestamp = span.end_time or span.start_time
+            effective_timestamp = WorkspaceRunService._normalize_datetime(effective_timestamp)
+            if window_start <= effective_timestamp <= window_end:
+                total += WorkspaceRunService._span_token_total(span)
+        if total > 0 or trace is None:
+            return total
+        trace_total = max(0, safe_int_tokens(trace.total_tokens))
+        if trace_total <= 0:
+            return 0
+        trace_start = WorkspaceRunService._normalize_datetime(trace.start_time)
+        effective_timestamp = WorkspaceRunService._normalize_datetime(trace.end_time or trace.start_time)
+        if window_start <= trace_start and effective_timestamp <= window_end:
+            return trace_total
+        return 0
+
+    @staticmethod
+    def _run_latest_token_metric_total(
+        metrics: list[WorkspaceOpsMetric], window_start: datetime, window_end: datetime
+    ) -> int:
+        window_metrics = [
+            metric
+            for metric in metrics
+            if window_start <= WorkspaceRunService._normalize_datetime(metric.recorded_at) <= window_end
+        ]
+        if not window_metrics:
+            return 0
+        metric = sorted(window_metrics, key=lambda item: (item.recorded_at, item.id), reverse=True)[0]
+        return max(0, safe_int_tokens(metric.value))
+
+    @staticmethod
+    def _message_usage_total_from_properties(properties: Any) -> int:
+        if not isinstance(properties, dict):
+            return 0
+        usage = properties.get("usage")
+        if not isinstance(usage, dict):
+            return 0
+        explicit_total = WorkspaceRunService._first_positive_token_value(usage, ("total_tokens", "totalTokens"))
+        if explicit_total:
+            return explicit_total
+        input_tokens = WorkspaceRunService._first_positive_token_value(
+            usage, ("input_tokens", "inputTokens", "prompt_tokens", "promptTokens")
+        )
+        output_tokens = WorkspaceRunService._first_positive_token_value(
+            usage, ("output_tokens", "outputTokens", "completion_tokens", "completionTokens")
+        )
+        return max(0, input_tokens + output_tokens)
+
+    @staticmethod
+    def _first_positive_token_value(usage: dict[str, Any], keys: tuple[str, ...]) -> int:
+        for key in keys:
+            value = max(0, safe_int_tokens(usage.get(key)))
+            if value > 0:
+                return value
+        return 0
+
+    @staticmethod
+    def _message_usage_includes_tool_usage(properties: Any) -> bool:
+        return isinstance(properties, dict) and (
+            properties.get("usage_includes_tool_usage") is True
+            or properties.get("usageIncludesToolUsage") is True
+            or properties.get("usage_includes_child_usage") is True
+            or properties.get("usageIncludesChildUsage") is True
+        )
+
+    @staticmethod
+    def _message_has_agent_steps_content(message: MessageTable) -> bool:
+        content_blocks = message.content_blocks
+        if not isinstance(content_blocks, list):
+            return False
+        for block in content_blocks:
+            title = block.get("title") if isinstance(block, dict) else getattr(block, "title", None)
+            if isinstance(title, str) and title.strip().lower() == "agent steps":
+                return True
+        return False
+
+    @staticmethod
+    def _is_aggregate_usage_message(message: MessageTable) -> bool:
+        return WorkspaceRunService._message_usage_includes_tool_usage(
+            message.properties
+        ) or WorkspaceRunService._message_has_agent_steps_content(message)
+
+    @staticmethod
+    def _counted_usage_messages(
+        messages: list[MessageTable], window_start: datetime, window_end: datetime
+    ) -> list[MessageTable]:
+        counted_messages: list[MessageTable] = []
+        current_turn_messages: list[MessageTable] = []
+
+        def flush_turn() -> None:
+            if not current_turn_messages:
+                return
+            assistant_messages_with_usage = [
+                message
+                for message in current_turn_messages
+                if WorkspaceRunService._derive_message_actor(message.sender, message.sender_name) == "assistant"
+                and WorkspaceRunService._message_usage_total_from_properties(message.properties) > 0
+            ]
+            aggregate_messages = [
+                message
+                for message in assistant_messages_with_usage
+                if WorkspaceRunService._is_aggregate_usage_message(message)
+            ]
+            counted_messages.extend(aggregate_messages or assistant_messages_with_usage)
+            current_turn_messages.clear()
+
+        for message in sorted(messages, key=lambda item: (item.timestamp, item.id)):
+            timestamp = WorkspaceRunService._normalize_datetime(message.timestamp)
+            if not window_start <= timestamp <= window_end:
+                continue
+            if WorkspaceRunService._derive_message_actor(message.sender, message.sender_name) == "user":
+                flush_turn()
+            current_turn_messages.append(message)
+
+        flush_turn()
+        return counted_messages
+
+    @staticmethod
+    def _run_message_usage_total(messages: list[MessageTable], window_start: datetime, window_end: datetime) -> int:
+        return sum(
+            WorkspaceRunService._message_usage_total_from_properties(message.properties)
+            for message in WorkspaceRunService._counted_usage_messages(messages, window_start, window_end)
+        )
+
+    @staticmethod
+    def _run_message_usage_includes_tool_usage(
+        messages: list[MessageTable], window_start: datetime, window_end: datetime
+    ) -> bool:
+        return any(
+            WorkspaceRunService._is_aggregate_usage_message(message)
+            for message in WorkspaceRunService._counted_usage_messages(messages, window_start, window_end)
+        )
+
+    @staticmethod
+    async def get_user_usage_window(
+        session: AsyncSession,
+        current_user: User,
+        *,
+        window_hours: int = 24,
+        flow_id: UUID | None = None,
+        source_flow_id: UUID | None = None,
+        now: datetime | None = None,
+    ) -> WorkspaceUserUsageWindowResponse:
+        """Aggregate the current user's read-only Agent Workspace usage over a rolling UTC window."""
+        safe_window_hours = min(168, max(1, int(window_hours or 24)))
+        window_end = WorkspaceRunService._normalize_usage_window_now(now)
+        window_start = window_end - timedelta(hours=safe_window_hours)
+
+        scope: Literal["global", "flow", "shared_flow"]
+        resolved_flow_id: UUID | None = flow_id
+        if source_flow_id is not None:
+            resolved_flow_id = await WorkspaceRunService._shared_workspace_flow_id_for_source(
+                session, current_user, source_flow_id
+            )
+            scope = "shared_flow"
+        elif flow_id is not None:
+            await WorkspaceRunService._verify_flow_access(session, current_user, flow_id)
+            scope = "flow"
+        else:
+            scope = "global"
+
+        active_statuses = {WorkspaceRunStatus.RUNNING, WorkspaceRunStatus.PENDING, WorkspaceRunStatus.BLOCKED}
+        stmt = (
+            select(WorkspaceRun)
+            .where(WorkspaceRun.created_by == current_user.id)
+            .where(WorkspaceRun.created_at <= window_end)
+            .where(
+                or_(
+                    WorkspaceRun.started_at >= window_start,
+                    WorkspaceRun.completed_at >= window_start,
+                    WorkspaceRun.failed_at >= window_start,
+                    WorkspaceRun.updated_at >= window_start,
+                    col(WorkspaceRun.status).in_(active_statuses),
+                )
+            )
+        )
+        if resolved_flow_id is not None:
+            stmt = stmt.where(WorkspaceRun.flow_id == resolved_flow_id)
+        all_runs = list((await session.exec(stmt)).all())
+        candidate_runs: list[WorkspaceRun] = []
+        archived_run_ids: set[UUID] = set()
+        run_intervals: dict[UUID, tuple[datetime, datetime]] = {}
+        for run in all_runs:
+            if WorkspaceRunService._is_archived_run(run):
+                archived_run_ids.add(run.id)
+                continue
+            run_start, run_end = WorkspaceRunService._run_usage_interval(run, window_end)
+            if WorkspaceRunService._interval_overlaps(run_start, run_end, window_start, window_end):
+                candidate_runs.append(run)
+                run_intervals[run.id] = (run_start, run_end)
+
+        run_ids = [run.id for run in candidate_runs]
+        trace_ids = [run.trace_id for run in candidate_runs if run.trace_id is not None]
+
+        traces_by_id: dict[UUID, TraceTable] = {}
+        spans_by_trace: dict[UUID, list[SpanTable]] = defaultdict(list)
+        if trace_ids:
+            trace_rows = list((await session.exec(select(TraceTable).where(col(TraceTable.id).in_(trace_ids)))).all())
+            traces_by_id = {trace.id: trace for trace in trace_rows}
+            span_rows = list(
+                (
+                    await session.exec(
+                        select(
+                            SpanTable.id,
+                            SpanTable.trace_id,
+                            SpanTable.parent_span_id,
+                            SpanTable.start_time,
+                            SpanTable.end_time,
+                            SpanTable.attributes,
+                        ).where(col(SpanTable.trace_id).in_(trace_ids))
+                    )
+                ).all()
+            )
+            for span_id, span_trace_id, parent_span_id, start_time, end_time, attributes in span_rows:
+                span = SpanTable(
+                    id=span_id,
+                    trace_id=span_trace_id,
+                    parent_span_id=parent_span_id,
+                    name="usage-window-span",
+                    start_time=start_time,
+                    end_time=end_time,
+                    attributes=attributes or {},
+                )
+                spans_by_trace[span.trace_id].append(span)
+
+        metrics_by_run: dict[UUID, list[WorkspaceOpsMetric]] = defaultdict(list)
+        if run_ids:
+            metric_rows = list(
+                (
+                    await session.exec(
+                        select(WorkspaceOpsMetric)
+                        .where(col(WorkspaceOpsMetric.run_id).in_(run_ids))
+                        .where(func.lower(WorkspaceOpsMetric.name).in_(_TOKEN_METRIC_NAMES))
+                        .where(WorkspaceOpsMetric.recorded_at >= window_start)
+                        .where(WorkspaceOpsMetric.recorded_at <= window_end)
+                    )
+                ).all()
+            )
+            for metric in metric_rows:
+                metrics_by_run[metric.run_id].append(metric)
+
+        messages_by_run: dict[UUID, list[MessageTable]] = defaultdict(list)
+        if run_ids:
+            run_id_strings = [str(run_id) for run_id in run_ids]
+            run_flow_ids = list({run.flow_id for run in candidate_runs})
+            run_session_ids = list({run.session_id for run in candidate_runs if run.session_id})
+            namespace_message_predicate = (col(MessageTable.flow_id).in_(run_flow_ids)) & (
+                col(MessageTable.session_id).in_(run_session_ids)
+            )
+            message_rows = list(
+                (
+                    await session.exec(
+                        select(MessageTable)
+                        .where(MessageTable.timestamp >= window_start)
+                        .where(MessageTable.timestamp <= window_end)
+                        .where(
+                            or_(
+                                col(MessageTable.run_id).in_(run_ids),
+                                col(MessageTable.session_metadata)["workspace_run_id"].as_string().in_(run_id_strings),
+                                namespace_message_predicate,
+                            )
+                        )
+                    )
+                ).all()
+            )
+            runs_by_id = {run.id: run for run in candidate_runs}
+            runs_by_namespace: dict[tuple[UUID, str], list[WorkspaceRun]] = defaultdict(list)
+            for run in candidate_runs:
+                if run.session_id:
+                    runs_by_namespace[(run.flow_id, run.session_id)].append(run)
+            appended_message_ids_by_run: dict[UUID, set[UUID]] = defaultdict(set)
+            for message in message_rows:
+                message_user_id = (message.session_metadata or {}).get("user_id")
+                if message_user_id is not None and str(message_user_id) != str(current_user.id):
+                    continue
+                metadata_run_uuid: UUID | None = None
+                metadata_run_id = (message.session_metadata or {}).get("workspace_run_id")
+                if isinstance(metadata_run_id, str):
+                    try:
+                        metadata_run_uuid = UUID(metadata_run_id)
+                    except ValueError:
+                        metadata_run_uuid = None
+                if message.run_id in archived_run_ids or metadata_run_uuid in archived_run_ids:
+                    continue
+                matched_run_ids: set[UUID] = set()
+                if message.run_id in runs_by_id:
+                    matched_run_ids.add(message.run_id)
+                if metadata_run_uuid in runs_by_id:
+                    matched_run_ids.add(metadata_run_uuid)
+                if not matched_run_ids:
+                    message_timestamp = WorkspaceRunService._normalize_datetime(message.timestamp)
+                    namespace_matches: list[WorkspaceRun] = []
+                    for namespace_run in runs_by_namespace.get((message.flow_id, message.session_id), []):
+                        run_start, run_end = run_intervals[namespace_run.id]
+                        if WorkspaceRunService._interval_overlaps(
+                            message_timestamp, message_timestamp, run_start, run_end
+                        ):
+                            namespace_matches.append(namespace_run)
+                    if namespace_matches:
+                        owning_run = max(
+                            namespace_matches,
+                            key=lambda item: (
+                                WorkspaceRunService._normalize_datetime(item.started_at or item.created_at),
+                                str(item.id),
+                            ),
+                        )
+                        matched_run_ids.add(owning_run.id)
+                for matched_run_id in matched_run_ids:
+                    matched_run = runs_by_id[matched_run_id]
+                    if message.flow_id != matched_run.flow_id or message.session_id != matched_run.session_id:
+                        continue
+                    if message.id in appended_message_ids_by_run[matched_run_id]:
+                        continue
+                    messages_by_run[matched_run_id].append(message)
+                    appended_message_ids_by_run[matched_run_id].add(message.id)
+
+        total_tokens = 0
+        agent_working_time_ms = 0
+        active_run_count = 0
+        for run in candidate_runs:
+            run_start, run_end = run_intervals[run.id]
+            spans = spans_by_trace.get(run.trace_id, []) if run.trace_id else []
+            span_working_time_ms = WorkspaceRunService._run_span_working_time_ms(
+                spans, window_start, window_end, run_end
+            )
+            if span_working_time_ms:
+                agent_working_time_ms += span_working_time_ms
+            elif not spans and run.started_at is not None:
+                agent_working_time_ms += WorkspaceRunService._clamp_interval_ms(
+                    run_start, run_end, window_start, window_end
+                )
+            if run.status in active_statuses:
+                active_run_count += 1
+            run_messages = messages_by_run.get(run.id, [])
+            message_tokens = WorkspaceRunService._run_message_usage_total(run_messages, window_start, window_end)
+            message_includes_tool_usage = WorkspaceRunService._run_message_usage_includes_tool_usage(
+                run_messages, window_start, window_end
+            )
+            trace = traces_by_id.get(run.trace_id) if run.trace_id else None
+            trace_tokens = WorkspaceRunService._run_trace_token_total(spans, window_start, window_end, trace)
+            if trace_tokens > 0:
+                total_tokens += max(trace_tokens, message_tokens) if message_includes_tool_usage else trace_tokens
+                continue
+            metric_tokens = WorkspaceRunService._run_latest_token_metric_total(
+                metrics_by_run.get(run.id, []), window_start, window_end
+            )
+            if metric_tokens > 0:
+                total_tokens += metric_tokens
+                continue
+            total_tokens += message_tokens
+
+        return WorkspaceUserUsageWindowResponse(
+            window_start=window_start,
+            window_end=window_end,
+            window_hours=safe_window_hours,
+            total_tokens=total_tokens,
+            agent_working_time_ms=agent_working_time_ms,
+            run_count=len(candidate_runs),
+            active_run_count=active_run_count,
+            scope=scope,
+            source_flow_id=source_flow_id,
+            flow_id=resolved_flow_id,
+            computed_at=window_end,
+        )
+
+    @staticmethod
+    def _session_primary_run_sort_key(run: WorkspaceRun) -> tuple[int, datetime, str]:
+        # Overlay priority is explicit: active RUNNING/BLOCKED runs win over terminal runs,
+        # then newest update/create timestamp, then run id for deterministic ties.
+        is_active = run.status in {WorkspaceRunStatus.RUNNING, WorkspaceRunStatus.BLOCKED}
+        return (
+            1 if is_active else 0,
+            WorkspaceRunService._normalize_datetime(run.updated_at or run.created_at),
+            str(run.id),
+        )
+
+    @staticmethod
     def _primary_run_for_session(runs: list[WorkspaceRun]) -> WorkspaceRun | None:
-        """Choose the primary run using the same stable ordering as list_sessions."""
+        """Choose the run overlay for a conversation session without changing conversation scope."""
         return max(
             runs,
-            key=lambda run: (WorkspaceRunService._normalize_datetime(run.updated_at or run.created_at), str(run.id)),
+            key=WorkspaceRunService._session_primary_run_sort_key,
             default=None,
         )
 
@@ -1091,6 +1817,7 @@ class WorkspaceRunService:
         status: str | None = None,
         limit: int = 20,
         cursor: str | None = None,
+        default_session_id: str = _DEFAULT_WORKSPACE_SESSION_ID,
     ) -> WorkspaceSessionListResponse:
         """Return cursor-paginated workspace sessions scoped to the supplied storage flow ID.
 
@@ -1098,7 +1825,7 @@ class WorkspaceRunService:
         ``(updated_at or datetime.min, session_id)`` instead of a database row id
         because default and message-only sessions may not have WorkspaceRun rows.
         """
-        default_item = WorkspaceRunService._build_default_session_list_item()
+        default_item = WorkspaceRunService._build_default_session_list_item(default_session_id)
         statuses = WorkspaceRunService._parse_status_filter(status)
         include_default = not cursor and WorkspaceRunService._session_item_matches_query(default_item, q)
 
@@ -1121,13 +1848,9 @@ class WorkspaceRunService:
                 archived_session_ids.add(run.session_id)
                 continue
             existing = latest_runs_by_session.get(run.session_id)
-            run_updated_at = WorkspaceRunService._normalize_datetime(run.updated_at or run.created_at)
-            existing_updated_at = (
-                WorkspaceRunService._normalize_datetime(existing.updated_at or existing.created_at)
-                if existing
-                else None
-            )
-            if existing is None or (run_updated_at, str(run.id)) > (existing_updated_at, str(existing.id)):
+            if existing is None or WorkspaceRunService._session_primary_run_sort_key(
+                run
+            ) > WorkspaceRunService._session_primary_run_sort_key(existing):
                 latest_runs_by_session[run.session_id] = run
 
         items_by_session = {
@@ -1171,6 +1894,10 @@ class WorkspaceRunService:
                 updated_at=latest_message_at,
                 time_label=WorkspaceRunService._format_time_label(latest_message_at),
             )
+
+        if default_session_id in items_by_session:
+            items_by_session[default_session_id].is_default = True
+            include_default = False
 
         session_items = [
             item
@@ -1252,6 +1979,7 @@ class WorkspaceRunService:
             status=status,
             limit=limit,
             cursor=cursor,
+            default_session_id=str(virtual_flow_id),
         )
 
     @staticmethod
@@ -1271,7 +1999,12 @@ class WorkspaceRunService:
         now = datetime.now(timezone.utc)
         if primary_run is not None:
             primary_run.title = payload.title
-            primary_run.metadata_json = {**(primary_run.metadata_json or {}), "display_title": payload.title}
+            primary_run.metadata_json = {
+                **(primary_run.metadata_json or {}),
+                "display_title": payload.title,
+                "display_title_source": "manual",
+                "display_title_updated_at": now.isoformat(),
+            }
             primary_run.updated_at = now
             session.add(primary_run)
             await session.commit()
@@ -1282,8 +2015,14 @@ class WorkspaceRunService:
         if not messages:
             raise _run_not_found()
 
+        updated_at = now.isoformat()
         for message in messages:
-            message.session_metadata = {**(message.session_metadata or {}), "display_title": payload.title}
+            message.session_metadata = {
+                **(message.session_metadata or {}),
+                "display_title": payload.title,
+                "display_title_source": "manual",
+                "display_title_updated_at": updated_at,
+            }
             session.add(message)
         await session.commit()
         latest_message_at = messages[0].timestamp
@@ -1533,8 +2272,11 @@ class WorkspaceRunService:
         virtual_flow_id = await WorkspaceRunService._shared_workspace_flow_id_for_source(
             session, current_user, source_flow_id
         )
+        shared_payload = payload
+        if payload.session_id is None or WorkspaceRunService._is_default_session_id(payload.session_id):
+            shared_payload = payload.model_copy(update={"session_id": str(virtual_flow_id)})
         return await WorkspaceRunService._create_run_for_flow(
-            session, current_user, virtual_flow_id, payload, source_flow_id=source_flow_id
+            session, current_user, virtual_flow_id, shared_payload, source_flow_id=source_flow_id
         )
 
     @staticmethod
@@ -1648,7 +2390,7 @@ class WorkspaceRunService:
                         source_type=source.source_type,
                         freshness=source.freshness,
                         confidence=source.confidence,
-                        metadata_json=WorkspaceRunService._safe_evidence_metadata(source.metadata_json) or None,
+                        metadata_json=WorkspaceRunService._safe_runtime_metadata(source.metadata_json) or None,
                     )
                 )
             copied_counts["evidence_sources"] = len(evidence_sources)
@@ -1942,13 +2684,16 @@ class WorkspaceRunService:
                 .order_by(WorkspaceGuardrailEvent.created_at)
             )
         ).all()
-        evidence_sources = (
-            await session.exec(
-                select(WorkspaceEvidenceSource)
-                .where(WorkspaceEvidenceSource.run_id == run_id)
-                .order_by(WorkspaceEvidenceSource.created_at)
-            )
-        ).all()
+        evidence_sources = list(
+            (
+                await session.exec(
+                    select(WorkspaceEvidenceSource)
+                    .where(WorkspaceEvidenceSource.run_id == run_id)
+                    .order_by(WorkspaceEvidenceSource.created_at)
+                )
+            ).all()
+        )
+        evidence_sources.sort(key=WorkspaceRunService._evidence_source_sort_key)
         approval_requests = (
             await session.exec(
                 select(WorkspaceApprovalRequest)
@@ -2033,14 +2778,10 @@ class WorkspaceRunService:
             ],
             metrics=[WorkspaceRunMetricRead.model_validate(metric, from_attributes=True) for metric in metrics],
             events=[WorkspaceRunEventRead.model_validate(event, from_attributes=True) for event in events],
-            guardrail_checks=[
-                WorkspaceGuardrailCheckRead.model_validate(check, from_attributes=True) for check in guardrail_checks
-            ],
-            guardrail_events=[
-                WorkspaceGuardrailEventRead.model_validate(event, from_attributes=True) for event in guardrail_events
-            ],
+            guardrail_checks=[WorkspaceRunService._build_guardrail_check_read(check) for check in guardrail_checks],
+            guardrail_events=[WorkspaceRunService._build_guardrail_event_read(event) for event in guardrail_events],
             evidence_sources=[
-                WorkspaceEvidenceSourceRead.model_validate(source, from_attributes=True) for source in evidence_sources
+                WorkspaceRunService._build_evidence_source_read(current_user, source) for source in evidence_sources
             ],
             approval_requests=[
                 WorkspaceApprovalRequestRead.model_validate(request, from_attributes=True)
@@ -2095,7 +2836,9 @@ class WorkspaceRunService:
             actor=event.actor,
             summary=event.summary,
             level=WorkspaceRunService._event_payload_level(event),
-            payload=redact_workspace_event_payload(event.payload_json or {}),
+            payload=WorkspaceRunService._canonical_runtime_event_payload(
+                redact_workspace_event_payload(event.payload_json or {})
+            ),
             created_at=event.created_at,
         )
 
@@ -2213,8 +2956,6 @@ class WorkspaceRunService:
         if not run.trace_id:
             return WorkspaceRunService._empty_trace_response()
 
-        from langflow.services.database.models.traces.model import SpanTable, TraceTable
-
         trace_stmt = select(TraceTable).where(TraceTable.id == run.trace_id).where(TraceTable.flow_id == run.flow_id)
         trace = (await session.exec(trace_stmt)).first()
         if trace is None:
@@ -2248,8 +2989,6 @@ class WorkspaceRunService:
         )
         replay_available = False
         if run.trace_id:
-            from langflow.services.database.models.traces.model import TraceTable
-
             trace_stmt = (
                 select(TraceTable.id).where(TraceTable.id == run.trace_id).where(TraceTable.flow_id == run.flow_id)
             )
@@ -2305,9 +3044,423 @@ class WorkspaceRunService:
         ).all()
         return WorkspaceRunGuardrailsResponse(
             summary=WorkspaceRunService._build_guardrails(checks),
-            checks=[WorkspaceGuardrailCheckRead.model_validate(check, from_attributes=True) for check in checks],
-            events=[WorkspaceGuardrailEventRead.model_validate(event, from_attributes=True) for event in events],
+            checks=[WorkspaceRunService._build_guardrail_check_read(check) for check in checks],
+            events=[WorkspaceRunService._build_guardrail_event_read(event) for event in events],
         )
+
+    @staticmethod
+    def _runtime_metadata_has_truthy_flag(metadata: dict[str, Any], *keys: str) -> bool:
+        for key in keys:
+            value = metadata.get(key)
+            if isinstance(value, str):
+                if value.strip().lower() in {"1", "true", "yes", "restricted", "private", "confidential"}:
+                    return True
+                continue
+            if value:
+                return True
+        return False
+
+    @staticmethod
+    def _safe_runtime_metadata(metadata: dict[str, Any] | None) -> dict[str, Any]:
+        """Return allowlisted runtime metadata safe for workspace clients and stream events."""
+        return _safe_trace_metadata(metadata, _SAFE_RUNTIME_METADATA_KEYS)
+
+    @staticmethod
+    def _safe_guardrail_metadata(metadata: dict[str, Any] | None) -> dict[str, Any]:
+        """Return the strict guardrail audit metadata allowlist safe for clients."""
+        return _safe_trace_metadata(metadata, _SAFE_GUARDRAIL_METADATA_KEYS)
+
+    @staticmethod
+    def _canonical_runtime_metadata(metadata: dict[str, Any] | None) -> dict[str, Any]:
+        """Return client-facing runtime metadata with canonical camelCase bridge keys."""
+        if not metadata:
+            return {}
+        canonical: dict[str, Any] = {}
+        for key, value in metadata.items():
+            canonical[_CANONICAL_RUNTIME_METADATA_KEYS.get(_normalize_sensitive_key(str(key)), str(key))] = value
+        return canonical
+
+    @staticmethod
+    def _canonical_runtime_event_payload(payload: Any) -> Any:
+        """Canonicalize safe runtime metadata inside event payloads without mutating stored rows."""
+        if isinstance(payload, dict):
+            canonical_payload: dict[str, Any] = {}
+            for key, value in payload.items():
+                if key == "metadata" and isinstance(value, dict):
+                    canonical_payload[key] = WorkspaceRunService._canonical_runtime_metadata(value)
+                else:
+                    canonical_payload[key] = WorkspaceRunService._canonical_runtime_event_payload(value)
+            return canonical_payload
+        if isinstance(payload, list):
+            return [WorkspaceRunService._canonical_runtime_event_payload(item) for item in payload]
+        return payload
+
+    @staticmethod
+    def _build_guardrail_check_read(check: WorkspaceGuardrailCheck) -> WorkspaceGuardrailCheckRead:
+        return WorkspaceGuardrailCheckRead(
+            id=check.id,
+            run_id=check.run_id,
+            name=check.name,
+            status=check.status,
+            detail=check.detail,
+            metadata=WorkspaceRunService._canonical_runtime_metadata(
+                WorkspaceRunService._safe_guardrail_metadata(check.metadata_json)
+            ),
+            created_at=check.created_at,
+        )
+
+    @staticmethod
+    def _build_guardrail_event_read(event: WorkspaceGuardrailEvent) -> WorkspaceGuardrailEventRead:
+        return WorkspaceGuardrailEventRead(
+            id=event.id,
+            run_id=event.run_id,
+            check_id=event.check_id,
+            status=event.status,
+            message=event.message,
+            metadata=WorkspaceRunService._canonical_runtime_metadata(
+                WorkspaceRunService._safe_guardrail_metadata(event.metadata_json)
+            ),
+            created_at=event.created_at,
+        )
+
+    @staticmethod
+    def _short_workspace_summary(summary: str | None, *, fallback: str) -> str:
+        text = (summary or fallback).strip() or fallback
+        return (
+            text
+            if len(text) <= _MAX_WORKSPACE_EVENT_SUMMARY_LENGTH
+            else f"{text[:_WORKSPACE_EVENT_SUMMARY_ELLIPSIS_LENGTH].rstrip()}..."
+        )
+
+    @staticmethod
+    def _normalize_guardrail_status(status_value: str) -> str:
+        normalized = (status_value or "").strip().lower()
+        if normalized in {"pass", "passed", "allow", "allowed", "success", "ok"}:
+            return "pass"
+        if normalized in {"warning", "warn", "soft_fail", "review", "needs_review"}:
+            return "warning"
+        if normalized in {"failed", "fail", "blocked", "deny", "denied", "error"}:
+            return "failed"
+        return "warning"
+
+    @staticmethod
+    def _guardrail_event_level(status_value: str) -> str:
+        if status_value == "failed":
+            return "error"
+        if status_value == "warning":
+            return "warning"
+        return "info"
+
+    @staticmethod
+    def _safe_guardrail_message(message: str) -> str:
+        """Return a client-safe guardrail display message without sensitive runtime context."""
+        text = (message or "").strip()
+        if not text:
+            return "Guardrail decision recorded."
+        normalized = _normalize_sensitive_key(text)
+        normalized_words = f" {' '.join(text.lower().split())} "
+        has_prompt_labeled_runtime_content = (
+            re.search(
+                r"(?:^|\b)(?:user\s+|system\s+)?prompt\s*(?=[:=]|\b)",
+                text,
+                flags=re.IGNORECASE,
+            )
+            is not None
+        )
+        if (
+            has_prompt_labeled_runtime_content
+            or any(part in normalized for part in _SENSITIVE_WORKSPACE_EVENT_KEY_PARTS)
+        ) or any(
+            sql_marker in normalized_words
+            for sql_marker in (
+                " select ",
+                " insert ",
+                " update ",
+                " delete ",
+                " merge ",
+                " from ",
+                " where ",
+                " drop ",
+                " alter ",
+                " create ",
+            )
+        ):
+            return "Guardrail decision recorded. Sensitive runtime details were redacted."
+        return WorkspaceRunService._short_workspace_summary(text, fallback="Guardrail decision recorded.")
+
+    @staticmethod
+    def _normalize_evidence_source_type(source_type: str) -> str:
+        normalized = (source_type or "").strip().lower().replace("-", "_").replace(" ", "_")
+        return normalized if normalized in _SUPPORTED_EVIDENCE_SOURCE_TYPES else "unknown"
+
+    @staticmethod
+    async def record_guardrail_decision(
+        session: AsyncSession,
+        current_user: User,
+        run_id: UUID,
+        *,
+        tool_name: str,
+        status: str,
+        message: str,
+        policy_name: str | None = None,
+        policy_id: str | None = None,
+        component_name: str | None = "Policies",
+        metadata: dict[str, Any] | None = None,
+    ) -> None:
+        """Record a server-side policy/ToolGuard decision for a workspace run."""
+        run = await WorkspaceRunService.verify_accessible_run_access(
+            session, current_user, run_id, require_run_ownership=True
+        )
+        normalized_status = WorkspaceRunService._normalize_guardrail_status(status)
+        safe_message = WorkspaceRunService._safe_guardrail_message(message)
+        safe_metadata = WorkspaceRunService._safe_guardrail_metadata(
+            {
+                **(metadata or {}),
+                "tool_name": tool_name,
+                "policy_name": policy_name,
+                "policy_id": policy_id,
+                "component_name": component_name,
+            }
+        )
+        check_name = policy_name or tool_name or component_name or "Guardrail"
+        identity_filters = [
+            WorkspaceGuardrailCheck.run_id == run.id,
+            WorkspaceGuardrailCheck.name == check_name,
+        ]
+        if policy_id is not None:
+            identity_filters.append(WorkspaceGuardrailCheck.metadata_json["policy_id"].as_string() == policy_id)
+        else:
+            identity_filters.append(WorkspaceGuardrailCheck.metadata_json["policy_id"].as_string().is_(None))
+        existing_check = (
+            await session.exec(
+                select(WorkspaceGuardrailCheck).where(*identity_filters).order_by(WorkspaceGuardrailCheck.created_at)
+            )
+        ).first()
+        if existing_check is None:
+            existing_check = WorkspaceGuardrailCheck(
+                run_id=run.id,
+                name=check_name,
+                status=normalized_status,
+                detail=safe_message,
+                metadata_json=safe_metadata or None,
+            )
+        else:
+            existing_check.status = normalized_status
+            existing_check.detail = safe_message
+            existing_check.metadata_json = {**(existing_check.metadata_json or {}), **safe_metadata} or None
+        session.add(existing_check)
+        await session.flush()
+
+        guardrail_event = WorkspaceGuardrailEvent(
+            run_id=run.id,
+            check_id=existing_check.id,
+            status=normalized_status,
+            message=safe_message,
+            metadata_json=safe_metadata or None,
+        )
+        session.add(guardrail_event)
+        summary = WorkspaceRunService._short_workspace_summary(
+            f"{check_name} {normalized_status} for {tool_name}",
+            fallback="Guardrail decision recorded",
+        )
+        session.add(
+            WorkspaceRunEvent(
+                run_id=run.id,
+                sequence=await WorkspaceRunService._next_event_sequence(session, run.id),
+                event_type="guardrail.check.updated",
+                actor="system",
+                summary=summary,
+                payload_json=redact_workspace_event_payload(
+                    {
+                        "check_id": str(existing_check.id),
+                        "status": normalized_status,
+                        "level": WorkspaceRunService._guardrail_event_level(normalized_status),
+                        "message": safe_message,
+                        "metadata": safe_metadata,
+                    }
+                ),
+            )
+        )
+        await session.commit()
+
+    @staticmethod
+    async def record_evidence_source(
+        session: AsyncSession,
+        current_user: User,
+        run_id: UUID,
+        *,
+        source_type: str,
+        name: str | None,
+        confidence: float | None = None,
+        freshness: str | None = None,
+        metadata: dict[str, Any] | None = None,
+    ) -> None:
+        """Record a server-side company-data evidence source for a workspace run."""
+        run = await WorkspaceRunService.verify_accessible_run_access(
+            session, current_user, run_id, require_run_ownership=True
+        )
+        normalized_source_type = WorkspaceRunService._normalize_evidence_source_type(source_type)
+        runtime_metadata = dict(metadata or {})
+        freshness_candidate = freshness if freshness is not None else runtime_metadata.get("freshness")
+        if isinstance(freshness_candidate, float) and not math.isfinite(freshness_candidate):
+            freshness_candidate = None
+        if not isinstance(freshness_candidate, (str, int, float, bool)):
+            freshness_candidate = None
+        metadata_confidence = runtime_metadata.get("confidence")
+        effective_confidence = confidence
+        if effective_confidence is None and metadata_confidence is not None:
+            try:
+                effective_confidence = float(metadata_confidence)
+            except (TypeError, ValueError):
+                effective_confidence = None
+        if effective_confidence is not None and not math.isfinite(effective_confidence):
+            effective_confidence = None
+        if freshness_candidate is not None:
+            runtime_metadata["freshness"] = freshness_candidate
+        else:
+            runtime_metadata.pop("freshness", None)
+        if effective_confidence is not None:
+            runtime_metadata["confidence"] = effective_confidence
+        else:
+            runtime_metadata.pop("confidence", None)
+        safe_metadata = WorkspaceRunService._safe_runtime_metadata(runtime_metadata)
+        effective_freshness = safe_metadata.get("freshness")
+        source = WorkspaceEvidenceSource(
+            run_id=run.id,
+            name=name or "Unnamed source",
+            source_type=normalized_source_type,
+            confidence=effective_confidence,
+            freshness=str(effective_freshness) if effective_freshness is not None else None,
+            metadata_json=safe_metadata or None,
+        )
+        session.add(source)
+        await session.flush()
+        event_metadata = WorkspaceRunService._safe_evidence_metadata(
+            safe_metadata,
+            include_source_identifiers=WorkspaceRunService._can_view_evidence_source_name(current_user, source),
+        )
+        summary = WorkspaceRunService._short_workspace_summary(
+            f"Evidence source referenced: {normalized_source_type}",
+            fallback="Evidence source referenced",
+        )
+        session.add(
+            WorkspaceRunEvent(
+                run_id=run.id,
+                sequence=await WorkspaceRunService._next_event_sequence(session, run.id),
+                event_type="evidence.source.created",
+                actor="system",
+                summary=summary,
+                payload_json=redact_workspace_event_payload(
+                    {
+                        "source_id": str(source.id),
+                        "source_type": normalized_source_type,
+                        "metadata": event_metadata,
+                    }
+                ),
+            )
+        )
+        await session.commit()
+
+    @staticmethod
+    async def record_memory_entry(
+        session: AsyncSession,
+        current_user: User,
+        run_id: UUID,
+        *,
+        key: str,
+        value: str | None,
+        scope: str = "run",
+        operation: str = "write",
+        source: str | None = None,
+        reason: str | None = None,
+        rollback_allowed: bool = False,
+        expires_at: datetime | None = None,
+        metadata: dict[str, Any] | None = None,
+    ) -> WorkspaceMemoryEntryRead:
+        """Record a server-side runtime memory observation for a workspace run."""
+        run = await WorkspaceRunService.verify_accessible_run_access(
+            session, current_user, run_id, require_run_ownership=True
+        )
+        allowed_scopes = {"run", "session", "user", "tenant"}
+        privacy_scopes = {"private", "sensitive", "restricted"}
+        safe_scope = (scope or "run").strip().lower()
+        if safe_scope not in allowed_scopes | privacy_scopes:
+            raise HTTPException(status_code=422, detail="Invalid memory scope")
+        if not WorkspaceRunService._can_read_memory_scope(current_user, run, safe_scope):
+            raise HTTPException(status_code=403, detail="Memory writes are not permitted for this scope")
+
+        allowed_operations = {"write", "store", "update", "delete", "rollback"}
+        operation_aliases = {"create": "write", "created": "write"}
+        raw_operation = (operation or "write").strip().lower()
+        safe_operation = operation_aliases.get(raw_operation, raw_operation)
+        safe_operation = safe_operation if safe_operation in allowed_operations else "write"
+
+        safe_key = (key or "memory").strip()[:512] or "memory"
+        safe_value = WorkspaceRunService._safe_memory_value(value or "")
+        runtime_metadata = dict(metadata or {})
+        if source is not None:
+            runtime_metadata["source"] = source
+        safe_metadata = WorkspaceRunService._safe_runtime_metadata(runtime_metadata)
+        if source is not None and not _is_sensitive_workspace_event_key("source"):
+            sanitized_source = WorkspaceRunService._sanitize_public_metadata(redact_workspace_event_payload(source))
+            if isinstance(sanitized_source, str) and sanitized_source:
+                safe_metadata["source"] = sanitized_source[:128]
+        if (
+            any(
+                bool(runtime_metadata.get(flag))
+                for flag in (
+                    "sensitive",
+                    "restricted",
+                    "restricted_value",
+                    "restrictedValue",
+                    "value_restricted",
+                    "valueRestricted",
+                )
+            )
+            or safe_scope in privacy_scopes
+            or _is_sensitive_workspace_event_key(safe_key)
+        ):
+            safe_metadata["restricted"] = True
+
+        entry = WorkspaceMemoryEntry(
+            run_id=run.id,
+            scope=safe_scope,
+            key=safe_key,
+            value=safe_value,
+            operation=safe_operation,
+            reason=WorkspaceRunService._short_workspace_summary(reason, fallback="Memory updated") if reason else None,
+            expires_at=expires_at,
+            rollback_allowed=rollback_allowed,
+            metadata_json=safe_metadata or None,
+        )
+        session.add(entry)
+        await session.flush()
+        event = WorkspaceRunEvent(
+            run_id=run.id,
+            sequence=await WorkspaceRunService._next_event_sequence(session, run.id),
+            event_type="memory.entry.created",
+            actor="system",
+            summary="Workspace memory entry created",
+            payload_json=redact_workspace_event_payload(
+                {
+                    "memory_entry_id": str(entry.id),
+                    "scope": safe_scope,
+                    "key": safe_key,
+                    "operation": safe_operation,
+                    "source": safe_metadata.get("source"),
+                    "value_length": len(safe_value),
+                    "metadata": safe_metadata,
+                }
+            ),
+        )
+        session.add(event)
+        await session.flush()
+        entry.trace_event_id = event.id
+        session.add(entry)
+        await session.commit()
+        await session.refresh(entry)
+        await session.refresh(event)
+        return WorkspaceMemoryEntryRead.model_validate(entry, from_attributes=True)
 
     @staticmethod
     def _server_tenant_id(current_user: User) -> str | None:
@@ -2395,23 +3548,54 @@ class WorkspaceRunService:
         return server_tenant_id is None or tenant_id == server_tenant_id
 
     @staticmethod
-    def _safe_evidence_metadata(metadata: dict[str, Any] | None) -> dict[str, Any]:
+    def _safe_evidence_metadata(
+        metadata: dict[str, Any] | None, *, include_source_identifiers: bool = True
+    ) -> dict[str, Any]:
         """Return evidence metadata that is safe for API clients."""
-        return _safe_trace_metadata(metadata, _SAFE_EVIDENCE_METADATA_KEYS)
+        safe_metadata = _safe_trace_metadata(metadata, _SAFE_EVIDENCE_METADATA_KEYS)
+        if include_source_identifiers:
+            return safe_metadata
+        return {
+            key: value
+            for key, value in safe_metadata.items()
+            if _normalize_sensitive_key(str(key)) not in _SOURCE_IDENTIFYING_EVIDENCE_METADATA_KEYS
+        }
 
     @staticmethod
     def _can_view_evidence_source_name(current_user: User, source: WorkspaceEvidenceSource) -> bool:
         """Apply a server-side allowlist/permission rule before exposing source names."""
-        if getattr(current_user, "is_superuser", False):
-            return True
-
         metadata = source.metadata_json or {}
-        restricted = bool(
-            metadata.get("restricted") or metadata.get("restricted_name") or metadata.get("name_restricted")
+        restricted = WorkspaceRunService._runtime_metadata_has_truthy_flag(
+            metadata,
+            "restricted",
+            "restricted_name",
+            "restrictedName",
+            "name_restricted",
+            "nameRestricted",
         )
         visibility = str(metadata.get("visibility") or metadata.get("access") or "").strip().lower()
+        classification = (
+            str(
+                metadata.get("classification")
+                or metadata.get("dataClassification")
+                or metadata.get("data_classification")
+                or ""
+            )
+            .strip()
+            .lower()
+        )
+        if any(
+            _normalize_sensitive_key(str(key)) in _SENSITIVE_EVIDENCE_SOURCE_NAME_KEYS
+            or _is_sensitive_workspace_event_key(str(key))
+            for key in metadata
+        ):
+            return False
         if restricted or visibility in {"restricted", "private", "confidential"}:
             return False
+        if classification in {"restricted", "private", "confidential"}:
+            return False
+        if getattr(current_user, "is_superuser", False):
+            return True
         return source.source_type.strip().lower() in _PUBLIC_EVIDENCE_SOURCE_TYPES
 
     @staticmethod
@@ -2425,7 +3609,25 @@ class WorkspaceRunService:
             source_type=source.source_type,
             confidence=source.confidence,
             freshness=source.freshness,
-            metadata=WorkspaceRunService._safe_evidence_metadata(source.metadata_json),
+            metadata=WorkspaceRunService._canonical_runtime_metadata(
+                WorkspaceRunService._safe_evidence_metadata(
+                    source.metadata_json,
+                    include_source_identifiers=name_is_visible,
+                )
+            ),
+            created_at=source.created_at,
+        )
+
+    @staticmethod
+    def _build_evidence_source_read(current_user: User, source: WorkspaceEvidenceSource) -> WorkspaceEvidenceSourceRead:
+        name_is_visible = WorkspaceRunService._can_view_evidence_source_name(current_user, source)
+        return WorkspaceEvidenceSourceRead(
+            id=source.id,
+            run_id=source.run_id,
+            name=source.name if name_is_visible else _EVIDENCE_REDACTED_NAME,
+            source_type=source.source_type,
+            freshness=source.freshness,
+            confidence=source.confidence,
             created_at=source.created_at,
         )
 
@@ -2444,6 +3646,31 @@ class WorkspaceRunService:
         return max(confidence_values)
 
     @staticmethod
+    def _optional_numeric_metadata(metadata: dict[str, Any] | None, key: str) -> float | None:
+        if not metadata:
+            return None
+        value = metadata.get(key)
+        if value is None:
+            return None
+        try:
+            return float(value)
+        except (TypeError, ValueError):
+            return None
+
+    @staticmethod
+    def _evidence_source_sort_key(source: WorkspaceEvidenceSource) -> tuple[int, float, int, float, datetime, str]:
+        sequence = WorkspaceRunService._optional_numeric_metadata(source.metadata_json, "sequence")
+        rank = WorkspaceRunService._optional_numeric_metadata(source.metadata_json, "rank")
+        return (
+            0 if sequence is not None else 1,
+            sequence if sequence is not None else 0,
+            0 if rank is not None else 1,
+            rank if rank is not None else 0,
+            source.created_at,
+            str(source.id),
+        )
+
+    @staticmethod
     async def get_run_evidence(session: AsyncSession, current_user: User, run_id: UUID) -> WorkspaceRunEvidenceResponse:
         """Return evidence summary and sources for an accessible workspace run."""
         run = await WorkspaceRunService.verify_accessible_run_access(
@@ -2458,6 +3685,7 @@ class WorkspaceRunService:
                 )
             ).all()
         )
+        sources.sort(key=WorkspaceRunService._evidence_source_sort_key)
         evidence_sources = [WorkspaceRunService._build_evidence_source_item(current_user, source) for source in sources]
         return WorkspaceRunEvidenceResponse(
             summary=WorkspaceRunService._metadata_dict(run.metadata_json, "evidence"),
@@ -2564,6 +3792,7 @@ class WorkspaceRunService:
             category=message.category,
             timestamp=message.timestamp,
             content_blocks=WorkspaceRunService._sanitize_public_metadata(message.content_blocks or []),
+            properties=WorkspaceRunService._sanitize_public_metadata(message.properties or {}),
             session_metadata=WorkspaceRunService._sanitize_public_metadata(message.session_metadata),
         )
 
@@ -2571,12 +3800,15 @@ class WorkspaceRunService:
     def _build_attachment_read(attachment: WorkspaceRunAttachment) -> WorkspaceRunAttachmentRead:
         metadata = attachment.metadata_json or {}
         size_bytes = metadata.get("size_bytes")
+        file_path = attachment.uri or ""
         return WorkspaceRunAttachmentRead(
             id=attachment.id,
             filename=attachment.name,
             mime_type=attachment.content_type,
             size_bytes=int(size_bytes) if isinstance(size_bytes, int | float | str) else 0,
             created_at=attachment.created_at,
+            uri=file_path,
+            file_path=file_path,
         )
 
     @staticmethod
@@ -3147,7 +4379,11 @@ class WorkspaceRunService:
                     .order_by(col(MessageTable.timestamp).asc(), col(MessageTable.id).asc())
                 )
             ).all()
-            messages = [WorkspaceRunService._build_export_message(message) for message in message_rows]
+            messages = [
+                WorkspaceRunService._build_export_message(message)
+                for message in message_rows
+                if not _is_workspace_hidden_message(message)
+            ]
 
         included_sections = ["run", "messages"]
         export = WorkspaceRunExport(
@@ -3501,6 +4737,202 @@ class WorkspaceRunService:
         )
 
     @staticmethod
+    def _log_session_title_generation_task_result(
+        task: asyncio.Future[Any],
+        *,
+        run_id: UUID,
+        message_id: UUID,
+    ) -> None:
+        """Log unexpected failures from background title-generation tasks.
+
+        The callback must consume task exceptions so the event loop does not emit
+        unhandled-task warnings, but failures should still be observable.
+        """
+        if task.cancelled():
+            return
+        try:
+            exc = task.exception()
+        except Exception as callback_exc:  # noqa: BLE001
+            logger.warning(
+                "Failed to inspect workspace session title generation task "
+                f"for run_id={run_id}, message_id={message_id}: {callback_exc!s}"
+            )
+            return
+        if exc is not None:
+            logger.warning(
+                f"Workspace session title generation task failed for run_id={run_id}, message_id={message_id}: {exc!s}"
+            )
+
+    @staticmethod
+    def _schedule_session_title_generation(
+        *,
+        current_user: User,
+        run_id: UUID,
+        message_id: UUID,
+        request: WorkspaceSessionDisplayTitleGenerationRequest | None,
+    ) -> None:
+        """Schedule optional AI session-title generation without blocking message acceptance."""
+        if not request or not request.enabled:
+            return
+
+        async def generate_title() -> None:
+            async with session_scope() as title_session:
+                run = await title_session.get(WorkspaceRun, run_id)
+                message = await title_session.get(MessageTable, message_id)
+                if run is None or message is None:
+                    return
+                await WorkspaceSessionTitleGenerationService.generate_for_first_user_message(
+                    session=title_session,
+                    current_user=current_user,
+                    run=run,
+                    first_user_message=message,
+                    request=request,
+                )
+
+        title_generation_task = asyncio.create_task(generate_title())
+        title_generation_task.add_done_callback(
+            partial(
+                WorkspaceRunService._log_session_title_generation_task_result,
+                run_id=run_id,
+                message_id=message_id,
+            )
+        )
+
+    @staticmethod
+    async def _generate_session_title_event(
+        *,
+        session: AsyncSession,
+        current_user: User,
+        run: WorkspaceRun,
+        message: MessageTable,
+        request: WorkspaceSessionDisplayTitleGenerationRequest | None,
+    ) -> WorkspaceRunEvent | None:
+        """Best-effort AI session-title generation for stream sends.
+
+        Title generation must never fail the prompt stream; skipped/failed generation
+        simply means no extra session.renamed event is emitted.
+        """
+        if not request or not request.enabled:
+            return None
+        try:
+            result = await WorkspaceSessionTitleGenerationService.generate_for_first_user_message(
+                session=session,
+                current_user=current_user,
+                run=run,
+                first_user_message=message,
+                request=request,
+            )
+        except Exception as exc:  # noqa: BLE001
+            await logger.awarning(
+                f"Workspace session title generation skipped during stream for run_id={run.id}, "
+                f"message_id={message.id}: {exc!s}"
+            )
+            return None
+        if result.status != "updated" or result.event is None:
+            return None
+        return result.event
+
+    @staticmethod
+    def _start_session_title_generation_event_task(
+        *,
+        current_user: User,
+        run_id: UUID,
+        message_id: UUID,
+        request: WorkspaceSessionDisplayTitleGenerationRequest | None,
+    ) -> asyncio.Future[WorkspaceRunEvent | None] | None:
+        """Start title generation in a separate DB session so streaming can continue immediately."""
+        if not request or not request.enabled:
+            return None
+
+        async def generate_title_event() -> WorkspaceRunEvent | None:
+            async with session_scope() as title_session:
+                run = await title_session.get(WorkspaceRun, run_id)
+                message = await title_session.get(MessageTable, message_id)
+                if run is None or message is None:
+                    return None
+                return await WorkspaceRunService._generate_session_title_event(
+                    session=title_session,
+                    current_user=current_user,
+                    run=run,
+                    message=message,
+                    request=request,
+                )
+
+        title_generation_task = asyncio.create_task(generate_title_event())
+        title_generation_task.add_done_callback(
+            partial(
+                WorkspaceRunService._log_session_title_generation_task_result,
+                run_id=run_id,
+                message_id=message_id,
+            )
+        )
+        return title_generation_task
+
+    @staticmethod
+    async def _completed_session_title_generation_event(
+        task: asyncio.Future[WorkspaceRunEvent | None],
+    ) -> WorkspaceRunEvent | None:
+        """Return a completed title event without letting task failures affect streaming."""
+        try:
+            return task.result()
+        except Exception as exc:  # noqa: BLE001
+            await logger.awarning(f"Workspace session title generation task failed: {exc!s}")
+            return None
+
+    @staticmethod
+    async def _await_session_title_generation_event(
+        task: asyncio.Future[WorkspaceRunEvent | None],
+        *,
+        timeout_seconds: float = _SESSION_TITLE_STREAM_WAIT_SECONDS,
+    ) -> WorkspaceRunEvent | None:
+        """Wait briefly for a title event without cancelling slow background generation."""
+        try:
+            await asyncio.wait_for(asyncio.shield(task), timeout=timeout_seconds)
+        except asyncio.TimeoutError:
+            return None
+        return await WorkspaceRunService._completed_session_title_generation_event(task)
+
+    @staticmethod
+    def _should_replay_session_renamed_event(run: WorkspaceRun, event: WorkspaceRunEvent) -> bool:
+        """Return whether a persisted session rename event still reflects the current run title."""
+        payload = event.payload_json or {}
+        session_payload = payload.get("session")
+        event_title = None
+        if isinstance(session_payload, dict):
+            event_title = session_payload.get("title")
+        if event_title is None:
+            event_title = payload.get("title")
+
+        if not isinstance(event_title, str) or not event_title.strip():
+            return False
+        if event_title != run.title:
+            return False
+
+        metadata = run.metadata_json or {}
+        current_source = metadata.get("display_title_source")
+        event_source = payload.get("source") or payload.get("display_title_source")
+        return not (current_source == "manual" and event_source == "ai")
+
+    @staticmethod
+    def _build_session_renamed_stream_envelope(run: WorkspaceRun, event: WorkspaceRunEvent) -> dict[str, Any]:
+        """Build reducer-compatible session.renamed stream payload from the persisted event."""
+        payload = dict(event.payload_json or {})
+        session_payload = payload.get("session")
+        if isinstance(session_payload, dict):
+            session_payload = {
+                **session_payload,
+                "status": run.status.value,
+                "timeLabel": WorkspaceRunService._run_time_label(run),
+            }
+            payload["session"] = session_payload
+        return {
+            "event": "session.renamed",
+            "run_id": str(event.run_id or run.id),
+            "timestamp": _utc_isoformat(event.created_at),
+            "payload": payload,
+        }
+
+    @staticmethod
     async def send_run_message(
         session: AsyncSession,
         current_user: User,
@@ -3560,6 +4992,12 @@ class WorkspaceRunService:
         await session.refresh(run)
         await session.refresh(message)
         await session.refresh(event)
+        WorkspaceRunService._schedule_session_title_generation(
+            current_user=current_user,
+            run_id=run.id,
+            message_id=message.id,
+            request=payload.session_display_title_generation,
+        )
 
         response = WorkspaceRunMessageCreateResponse.model_validate(WorkspaceRunService._build_message_read(message))
         response.execution_metadata = {
@@ -3649,6 +5087,13 @@ class WorkspaceRunService:
         await session.refresh(message)
         await session.refresh(status_event)
         await session.refresh(message_event)
+        title_event_task = WorkspaceRunService._start_session_title_generation_event_task(
+            current_user=current_user,
+            run_id=run.id,
+            message_id=message.id,
+            request=payload.session_display_title_generation,
+        )
+        title_event_emitted = False
 
         emitted_message_ids: set[UUID] = {message.id}
 
@@ -3656,48 +5101,78 @@ class WorkspaceRunService:
         yield _workspace_sse_payload(
             WorkspaceRunService._build_message_stream_envelope("message.created", run, message)
         )
+        if title_event_task is not None and title_event_task.done():
+            title_event = await WorkspaceRunService._completed_session_title_generation_event(title_event_task)
+            title_event_emitted = True
+            if title_event is not None:
+                yield _workspace_sse_payload(
+                    WorkspaceRunService._build_session_renamed_stream_envelope(run, title_event)
+                )
 
         queue_service = get_queue_service()
         execution_flow_id, persistence_flow_id = WorkspaceRunService._workspace_run_flow_ids(run)
-        job_id = await _start_workspace_flow_build(
-            flow_id=persistence_flow_id,
-            background_tasks=BackgroundTasks(),
-            inputs=InputValueRequest(input_value=payload.text, session=run.session_id, type="chat"),
-            data=None,
-            files=payload.files or None,
-            stop_component_id=None,
-            start_component_id=None,
-            log_builds=True,
-            current_user=current_user,
-            queue_service=queue_service,
-            flow_name=None,
-            source_flow_id=execution_flow_id if execution_flow_id != persistence_flow_id else None,
-        )
-        _, queue_event_manager, event_task, _ = queue_service.get_queue_data(job_id)
+        source_flow_id = str(execution_flow_id)
+        recorder = _WorkspaceRuntimeObservationRecorder(current_user)
         completed = False
         failed = False
+        build_stream_state = WorkspaceBuildStreamState()
+        event_task = None
         try:
-            async for envelope in WorkspaceRunService._workspace_envelopes_from_build_queue(
-                session=session,
-                run=run,
-                queue_service=queue_service,
-                job_id=job_id,
-                prompt_text=payload.text,
-                emitted_message_ids=emitted_message_ids,
+            with workspace_observation_context(
+                run_id=str(run.id),
+                session_id=run.session_id,
+                message_id=str(message.id),
+                source_flow_id=source_flow_id,
+                user_id=str(current_user.id),
             ):
-                if envelope["event"] == "workspace.error":
-                    failed = True
-                if envelope["event"] == "run.status.updated":
-                    envelope_payload = envelope.get("payload", {})
-                    status_payload = envelope_payload.get("payload", envelope_payload)
-                    status_value = status_payload.get("status") if isinstance(status_payload, dict) else None
-                    completed = completed or status_value == WorkspaceRunStatus.COMPLETED.value
-                    failed = failed or status_value == WorkspaceRunStatus.FAILED.value
-                yield _workspace_sse_payload(envelope)
+                async with set_workspace_observation_recorder(recorder):
+                    job_id = await _start_workspace_flow_build(
+                        flow_id=persistence_flow_id,
+                        background_tasks=BackgroundTasks(),
+                        inputs=InputValueRequest(input_value=payload.text, session=run.session_id, type="chat"),
+                        data=None,
+                        files=payload.files or None,
+                        stop_component_id=None,
+                        start_component_id=None,
+                        log_builds=True,
+                        current_user=current_user,
+                        queue_service=queue_service,
+                        flow_name=None,
+                        source_flow_id=execution_flow_id if execution_flow_id != persistence_flow_id else None,
+                    )
+                    _, queue_event_manager, event_task, _ = queue_service.get_queue_data(job_id)
+                    async for envelope in WorkspaceRunService._workspace_envelopes_from_build_queue(
+                        session=session,
+                        run=run,
+                        queue_service=queue_service,
+                        job_id=job_id,
+                        prompt_text=payload.text,
+                        emitted_message_ids=emitted_message_ids,
+                        state=build_stream_state,
+                    ):
+                        if envelope["event"] == "workspace.error":
+                            failed = True
+                        if envelope["event"] == "run.status.updated":
+                            envelope_payload = envelope.get("payload", {})
+                            status_payload = envelope_payload.get("payload", envelope_payload)
+                            status_value = status_payload.get("status") if isinstance(status_payload, dict) else None
+                            completed = completed or status_value == WorkspaceRunStatus.COMPLETED.value
+                            failed = failed or status_value == WorkspaceRunStatus.FAILED.value
+                        yield _workspace_sse_payload(envelope)
+                        if not title_event_emitted and title_event_task is not None and title_event_task.done():
+                            title_event = await WorkspaceRunService._completed_session_title_generation_event(
+                                title_event_task
+                            )
+                            title_event_emitted = True
+                            if title_event is not None:
+                                yield _workspace_sse_payload(
+                                    WorkspaceRunService._build_session_renamed_stream_envelope(run, title_event)
+                                )
         except asyncio.CancelledError:
             if event_task is not None:
                 event_task.cancel()
-            queue_event_manager.on_end(data={})
+            if "queue_event_manager" in locals():
+                queue_event_manager.on_end(data={})
             await WorkspaceRunService._mark_run_failed(
                 session,
                 run,
@@ -3719,9 +5194,27 @@ class WorkspaceRunService:
             if event_task is not None and not event_task.done():
                 event_task.cancel()
 
+        if not title_event_emitted and title_event_task is not None:
+            title_event = await WorkspaceRunService._await_session_title_generation_event(title_event_task)
+            if title_event is not None:
+                yield _workspace_sse_payload(
+                    WorkspaceRunService._build_session_renamed_stream_envelope(run, title_event)
+                )
+
         if not failed and not completed:
-            completion_event = await WorkspaceRunService._mark_run_completed(session, run)
-            yield _workspace_sse_payload(WorkspaceRunService._build_run_event_stream_envelope(completion_event))
+            if build_stream_state.visible_assistant_output_seen:
+                completion_event = await WorkspaceRunService._mark_run_completed(session, run)
+                yield _workspace_sse_payload(WorkspaceRunService._build_run_event_stream_envelope(completion_event))
+            else:
+                async for envelope in WorkspaceRunService._fail_workspace_build_without_visible_output(
+                    session,
+                    run,
+                    state=build_stream_state,
+                    job_id=job_id if "job_id" in locals() else None,
+                    reason="no_visible_assistant_response",
+                    error="Workspace build ended without a visible assistant response",
+                ):
+                    yield _workspace_sse_payload(envelope)
 
     @staticmethod
     def _workspace_run_flow_ids(run: WorkspaceRun) -> tuple[UUID, UUID]:
@@ -3745,53 +5238,253 @@ class WorkspaceRunService:
         job_id: str,
         prompt_text: str | None = None,
         emitted_message_ids: set[UUID] | None = None,
+        state: WorkspaceBuildStreamState | None = None,
     ) -> AsyncIterator[dict[str, Any]]:
         """Map raw build queue events into workspace stream envelopes."""
         emitted_message_ids = emitted_message_ids if emitted_message_ids is not None else set()
+        state = state or WorkspaceBuildStreamState()
         main_queue, _, event_task, _ = queue_service.get_queue_data(job_id)
-        while True:
-            _event_id, value, _put_time = await main_queue.get()
-            if value is None:
-                break
-            try:
-                raw_event = json.loads(value.decode("utf-8"))
-            except (json.JSONDecodeError, UnicodeDecodeError) as exc:
-                yield WorkspaceRunService._build_workspace_error_envelope(
-                    run, {"error": f"Invalid build event: {exc!s}"}
-                )
-                continue
-            event_type = raw_event.get("event")
-            raw_data = raw_event.get("data")
-            data = raw_data if isinstance(raw_data, dict) else {}
-            if event_type == "token":
-                envelope = WorkspaceRunService._build_message_delta_envelope(run, raw_data)
-                if envelope is not None:
+        heartbeat_task = WorkspaceRunService._start_workspace_build_heartbeat(queue_service, job_id)
+        try:
+            while True:
+                _event_id, value, _put_time = await main_queue.get()
+                if value is None:
+                    if not state.build_end_seen and not state.visible_assistant_output_seen:
+                        state.cancelled_seen = True
+                        async for envelope in WorkspaceRunService._fail_workspace_build_without_visible_output(
+                            session,
+                            run,
+                            state=state,
+                            job_id=job_id,
+                            reason="build_cancelled",
+                            error="Workspace build was cancelled before producing a visible assistant response",
+                        ):
+                            yield envelope
+                    break
+                try:
+                    raw_event = json.loads(value.decode("utf-8"))
+                except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+                    envelope = WorkspaceRunService._build_workspace_error_envelope(
+                        run, {"error": f"Invalid build event: {exc!s}"}
+                    )
+                    WorkspaceRunService._update_build_stream_state_for_envelope(state, envelope)
                     yield envelope
-            elif event_type == "add_message":
-                if WorkspaceRunService._is_duplicate_prompt_build_message(data, prompt_text):
-                    await WorkspaceRunService._delete_duplicate_prompt_build_message(session, run, data, prompt_text)
                     continue
-                async for envelope in WorkspaceRunService._build_message_envelopes_from_add_message(
-                    session, run, data, prompt_text=prompt_text, emitted_message_ids=emitted_message_ids
-                ):
+                event_type = raw_event.get("event")
+                state.event_counts[str(event_type)] = state.event_counts.get(str(event_type), 0) + 1
+                raw_data = raw_event.get("data")
+                data = raw_data if isinstance(raw_data, dict) else {}
+                if event_type == "token":
+                    envelope = WorkspaceRunService._build_message_delta_envelope(run, raw_data)
+                    if envelope is not None:
+                        WorkspaceRunService._update_build_stream_state_for_envelope(state, envelope)
+                        yield envelope
+                elif event_type == "add_message":
+                    if WorkspaceRunService._is_duplicate_prompt_build_message(data, prompt_text):
+                        await WorkspaceRunService._delete_duplicate_prompt_build_message(
+                            session, run, data, prompt_text
+                        )
+                        continue
+                    async for envelope in WorkspaceRunService._build_message_envelopes_from_add_message(
+                        session, run, data, prompt_text=prompt_text, emitted_message_ids=emitted_message_ids
+                    ):
+                        WorkspaceRunService._update_build_stream_state_for_envelope(state, envelope)
+                        yield envelope
+                elif event_type == "remove_message":
+                    envelope = WorkspaceRunService._build_message_removed_envelope(run, data)
+                    WorkspaceRunService._update_build_stream_state_for_envelope(state, envelope)
                     yield envelope
-            elif event_type == "remove_message":
-                yield WorkspaceRunService._build_message_removed_envelope(run, data)
-            elif event_type == "error":
-                error_event = await WorkspaceRunService._mark_run_failed(
-                    session,
-                    run,
-                    summary="Workspace run message build failed",
-                    error_payload=data,
-                )
-                yield WorkspaceRunService._build_workspace_error_envelope(run, data)
-                yield WorkspaceRunService._build_run_event_stream_envelope(error_event)
-            elif event_type in {"end", "build_end"}:
-                completion_event = await WorkspaceRunService._mark_run_completed(session, run)
-                yield WorkspaceRunService._build_run_event_stream_envelope(completion_event)
-                break
-            if event_task is not None and event_task.done() and main_queue.empty():
-                break
+                elif event_type == "error":
+                    state.error_seen = True
+                    error_event = await WorkspaceRunService._mark_run_failed(
+                        session,
+                        run,
+                        summary="Workspace run message build failed",
+                        error_payload=data,
+                    )
+                    for envelope in (
+                        WorkspaceRunService._build_workspace_error_envelope(run, data),
+                        WorkspaceRunService._build_run_event_stream_envelope(error_event),
+                    ):
+                        WorkspaceRunService._update_build_stream_state_for_envelope(state, envelope)
+                        yield envelope
+                    break
+                elif event_type in {"cancel", "cancelled", "canceled"}:
+                    state.cancelled_seen = True
+                    async for envelope in WorkspaceRunService._fail_workspace_build_without_visible_output(
+                        session,
+                        run,
+                        state=state,
+                        job_id=job_id,
+                        reason="build_cancelled",
+                        error="Workspace build was cancelled before producing a visible assistant response",
+                    ):
+                        yield envelope
+                    break
+                elif event_type in {"end", "build_end"}:
+                    state.build_end_seen = True
+                    if state.visible_assistant_output_seen:
+                        completion_event = await WorkspaceRunService._mark_run_completed(session, run)
+                        envelope = WorkspaceRunService._build_run_event_stream_envelope(completion_event)
+                        WorkspaceRunService._update_build_stream_state_for_envelope(state, envelope)
+                        yield envelope
+                    else:
+                        async for envelope in WorkspaceRunService._fail_workspace_build_without_visible_output(
+                            session,
+                            run,
+                            state=state,
+                            job_id=job_id,
+                            reason="no_visible_assistant_response",
+                            error="Workspace build ended without a visible assistant response",
+                        ):
+                            yield envelope
+                    break
+                if event_task is not None and event_task.done() and main_queue.empty():
+                    if event_task.cancelled() and not state.visible_assistant_output_seen:
+                        state.cancelled_seen = True
+                        async for envelope in WorkspaceRunService._fail_workspace_build_without_visible_output(
+                            session,
+                            run,
+                            state=state,
+                            job_id=job_id,
+                            reason="build_cancelled",
+                            error="Workspace build was cancelled before producing a visible assistant response",
+                        ):
+                            yield envelope
+                    break
+        finally:
+            if heartbeat_task is not None:
+                heartbeat_task.cancel()
+
+    @staticmethod
+    def _start_workspace_build_heartbeat(queue_service: Any, job_id: str | None) -> asyncio.Task | None:
+        """Refresh queue activity while the workspace stream waits for quiet build output."""
+        touch_activity = getattr(queue_service, "touch_activity", None)
+        if job_id is None or touch_activity is None:
+            return None
+
+        async def heartbeat() -> None:
+            from langflow.api.build import STREAMING_ACTIVITY_REFRESH_S
+
+            try:
+                await touch_activity(job_id)
+            except Exception:  # noqa: BLE001
+                await logger.adebug(f"Workspace build heartbeat touch failed for job_id {job_id}", exc_info=True)
+            while True:
+                await asyncio.sleep(STREAMING_ACTIVITY_REFRESH_S)
+                try:
+                    await touch_activity(job_id)
+                except Exception:  # noqa: BLE001
+                    await logger.awarning(f"Workspace build heartbeat touch failed for job_id {job_id}", exc_info=True)
+
+        return asyncio.create_task(heartbeat())
+
+    @staticmethod
+    def _is_assistant_message_envelope(envelope: dict[str, Any]) -> bool:
+        payload = envelope.get("payload")
+        if not isinstance(payload, dict):
+            return False
+        actor = payload.get("actor")
+        if isinstance(actor, str) and actor.strip().lower() == "assistant":
+            return True
+        sender = payload.get("sender") or payload.get("sender_name") or payload.get("senderName")
+        return isinstance(sender, str) and sender.strip().lower() in {"machine", "ai", "assistant"}
+
+    @staticmethod
+    def _envelope_has_visible_assistant_output(envelope: dict[str, Any]) -> bool:
+        event = envelope.get("event")
+        payload = envelope.get("payload")
+        if event == "message.delta":
+            return isinstance(payload, dict) and bool(str(payload.get("delta") or "").strip())
+        if event not in {"message.created", "message.completed"}:
+            return False
+        if not WorkspaceRunService._is_assistant_message_envelope(envelope):
+            return False
+        if not isinstance(payload, dict):
+            return False
+        if payload.get("workspaceHidden") is True or payload.get("workspace_hidden") is True:
+            return False
+        return bool(WorkspaceRunService._extract_renderable_message_text(payload))
+
+    @staticmethod
+    def _update_build_stream_state_for_envelope(state: WorkspaceBuildStreamState, envelope: dict[str, Any]) -> None:
+        event = str(envelope.get("event") or "")
+        state.event_counts[event] = state.event_counts.get(event, 0) + 1
+        if event == "message.delta" and WorkspaceRunService._envelope_has_visible_assistant_output(envelope):
+            state.visible_assistant_output_seen = True
+            state.message_delta_count += 1
+        elif event == "message.created" and WorkspaceRunService._is_assistant_message_envelope(envelope):
+            if WorkspaceRunService._envelope_has_visible_assistant_output(envelope):
+                state.visible_assistant_output_seen = True
+                state.assistant_message_created_count += 1
+            else:
+                state.hidden_add_message_count += 1
+        elif event == "message.completed" and WorkspaceRunService._is_assistant_message_envelope(envelope):
+            if state.visible_assistant_output_seen:
+                state.assistant_message_completed_count += 1
+        elif event == "trace.event.created":
+            state.trace_event_count += 1
+            payload = envelope.get("payload")
+            summary = payload.get("summary") if isinstance(payload, dict) else None
+            if isinstance(summary, str) and "add_message" in summary:
+                state.hidden_add_message_count += 1
+        elif event == "workspace.error":
+            state.error_seen = True
+        elif event in {"end", "build_end"}:
+            state.build_end_seen = True
+
+    @staticmethod
+    def _safe_build_stream_state_payload(state: WorkspaceBuildStreamState) -> dict[str, Any]:
+        return {
+            "visible_assistant_output_seen": state.visible_assistant_output_seen,
+            "message_delta_count": state.message_delta_count,
+            "assistant_message_created_count": state.assistant_message_created_count,
+            "assistant_message_completed_count": state.assistant_message_completed_count,
+            "hidden_add_message_count": state.hidden_add_message_count,
+            "trace_event_count": state.trace_event_count,
+            "error_seen": state.error_seen,
+            "build_end_seen": state.build_end_seen,
+            "cancelled_seen": state.cancelled_seen,
+            "event_counts": dict(state.event_counts),
+        }
+
+    @staticmethod
+    async def _fail_workspace_build_without_visible_output(
+        session: AsyncSession,
+        run: WorkspaceRun,
+        *,
+        state: WorkspaceBuildStreamState,
+        job_id: str | None,
+        reason: str,
+        error: str,
+    ) -> AsyncIterator[dict[str, Any]]:
+        diagnostic_payload = {
+            "reason": reason,
+            "state": WorkspaceRunService._safe_build_stream_state_payload(state),
+            "job_id": job_id,
+            "run_id": str(run.id),
+            "session_id": run.session_id,
+        }
+        diagnostic_event = await WorkspaceRunService._append_raw_build_trace_event(
+            session,
+            run,
+            source_event="workspace_build_stream",
+            payload=diagnostic_payload,
+            summary=reason,
+        )
+        status_event = await WorkspaceRunService._mark_run_failed(
+            session,
+            run,
+            summary=error,
+            error_payload={"error": error, "reason": reason},
+        )
+        for envelope in (
+            WorkspaceRunService._build_workspace_error_envelope(run, {"error": error, "reason": reason}),
+            WorkspaceRunService._build_run_event_stream_envelope(diagnostic_event),
+            WorkspaceRunService._build_run_event_stream_envelope(status_event),
+        ):
+            WorkspaceRunService._update_build_stream_state_for_envelope(state, envelope)
+            yield envelope
 
     @staticmethod
     def _is_user_build_message(data: dict[str, Any]) -> bool:
@@ -3903,7 +5596,19 @@ class WorkspaceRunService:
             return
         if message.id in emitted_message_ids:
             return
-        if WorkspaceRunService._is_non_conversation_assistant_message(message):
+        if WorkspaceRunService._is_partial_assistant_message(message, data):
+            WorkspaceRunService._mark_workspace_hidden_message(message)
+            session.add(message)
+            raw_event = await WorkspaceRunService._append_raw_build_trace_event(
+                session,
+                run,
+                source_event="add_message",
+                payload=WorkspaceRunService._trace_payload_from_message(message, data),
+                summary="Build add_message partial agent step captured as trace",
+            )
+            yield WorkspaceRunService._build_run_event_stream_envelope(raw_event)
+            return
+        if WorkspaceRunService._is_terminal_empty_non_conversation_assistant_message(message, data):
             emitted_message_ids.add(message.id)
             raw_event = await WorkspaceRunService._append_raw_build_trace_event(
                 session,
@@ -3917,10 +5622,15 @@ class WorkspaceRunService:
             yield WorkspaceRunService._build_run_event_stream_envelope(raw_event)
             return
         emitted_message_ids.add(message.id)
+        if _is_workspace_hidden_message(message):
+            WorkspaceRunService._clear_workspace_hidden_message(message)
+            session.add(message)
+            await session.commit()
+            await session.refresh(message)
         yield WorkspaceRunService._build_message_stream_envelope("message.created", run, message)
         actor = WorkspaceRunService._derive_message_actor(message.sender, message.sender_name)
-        properties = data.get("properties") if isinstance(data.get("properties"), dict) else {}
-        if actor == "assistant" and properties.get("state") in {None, "complete", "completed"}:
+        state = WorkspaceRunService._message_state(message, data)
+        if actor == "assistant" and state in {None, "complete", "completed", "done", "final"}:
             yield WorkspaceRunService._build_message_stream_envelope("message.completed", run, message)
 
     @staticmethod
@@ -3941,6 +5651,84 @@ class WorkspaceRunService:
         if isinstance(message.text, str) and message.text.strip():
             return False
         return WorkspaceRunService._has_non_conversation_marker(message.category, message.content_blocks)
+
+    @staticmethod
+    def _message_state(message: MessageTable, build_data: dict[str, Any] | None = None) -> str | None:
+        """Return the normalized runtime state carried by a message or build event."""
+        candidates: list[Any] = []
+        if isinstance(build_data, dict):
+            build_properties = build_data.get("properties")
+            if isinstance(build_properties, dict):
+                candidates.append(build_properties.get("state"))
+            candidates.append(build_data.get("state"))
+        properties = getattr(message, "properties", None)
+        if isinstance(properties, dict):
+            candidates.append(properties.get("state"))
+        elif properties is not None:
+            candidates.append(getattr(properties, "state", None))
+        for candidate in candidates:
+            if isinstance(candidate, str):
+                normalized = candidate.strip().lower()
+                if normalized:
+                    return normalized
+        return None
+
+    @staticmethod
+    def _mark_workspace_hidden_message(message: MessageTable) -> None:
+        metadata = dict(message.session_metadata) if isinstance(message.session_metadata, dict) else {}
+        metadata["workspace_hidden"] = True
+        message.session_metadata = metadata
+
+    @staticmethod
+    def _clear_workspace_hidden_message(message: MessageTable) -> None:
+        if not isinstance(message.session_metadata, dict) or "workspace_hidden" not in message.session_metadata:
+            return
+        metadata = dict(message.session_metadata)
+        metadata.pop("workspace_hidden", None)
+        message.session_metadata = metadata
+
+    @staticmethod
+    def _build_data_is_terminal(build_data: dict[str, Any] | None = None) -> bool:
+        """Return whether a build event explicitly marks an assistant event as terminal."""
+        if not isinstance(build_data, dict):
+            return False
+        return (
+            build_data.get("terminal") is True
+            or build_data.get("is_terminal") is True
+            or build_data.get("isTerminal") is True
+        )
+
+    @staticmethod
+    def _is_partial_assistant_message(message: MessageTable, build_data: dict[str, Any] | None = None) -> bool:
+        """Return whether an empty assistant message is an in-flight agent/tool status update."""
+        if not WorkspaceRunService._is_non_conversation_assistant_message(message):
+            return False
+
+        state = WorkspaceRunService._message_state(message, build_data)
+        if state in {"partial", "streaming", "in_progress", "pending"}:
+            return True
+
+        if state is None and not WorkspaceRunService._build_data_is_terminal(build_data):
+            return True
+
+        return False
+
+    @staticmethod
+    def _is_terminal_empty_non_conversation_assistant_message(
+        message: MessageTable, build_data: dict[str, Any] | None = None
+    ) -> bool:
+        """Return whether an empty assistant status message is terminal trace-only data."""
+        if not WorkspaceRunService._is_non_conversation_assistant_message(message):
+            return False
+
+        state = WorkspaceRunService._message_state(message, build_data)
+        if state in {"complete", "completed", "done", "final"}:
+            return True
+
+        if state in {"partial", "streaming", "in_progress", "pending"}:
+            return False
+
+        return WorkspaceRunService._build_data_is_terminal(build_data)
 
     @staticmethod
     def _has_non_conversation_marker(category: Any, content_blocks: Any) -> bool:
@@ -4013,7 +5801,7 @@ class WorkspaceRunService:
                 )
         text = data.get("text")
         if not isinstance(text, str):
-            text = WorkspaceRunService._extract_text_delta(data)
+            text = WorkspaceRunService._extract_text_delta(data, include_nested=False)
         if not isinstance(text, str):
             return None
         sender = data.get("sender")
@@ -4159,7 +5947,7 @@ class WorkspaceRunService:
     def _build_message_created_envelope_from_build_data(
         run: WorkspaceRun, data: dict[str, Any]
     ) -> dict[str, Any] | None:
-        text = WorkspaceRunService._extract_text_delta(data)
+        text = WorkspaceRunService._extract_renderable_message_text(data)
         if text is None:
             return None
         payload = WorkspaceRunService._sanitize_public_metadata(redact_workspace_event_payload(data))
@@ -4175,14 +5963,113 @@ class WorkspaceRunService:
         }
 
     @staticmethod
-    def _extract_text_delta(value: Any) -> str | None:
+    def _extract_text_delta(value: Any, *, include_nested: bool = True) -> str | None:
+        if isinstance(value, str):
+            return value or None
         if not isinstance(value, dict):
             return None
         for key in _TEXT_DELTA_KEYS:
             field_value = value.get(key)
             if isinstance(field_value, str) and field_value:
                 return field_value
+            if include_nested and isinstance(field_value, dict):
+                nested_text = WorkspaceRunService._extract_text_delta(field_value, include_nested=True)
+                if nested_text:
+                    return nested_text
         return None
+
+    @staticmethod
+    def _extract_renderable_message_text(value: Any) -> str | None:
+        """Extract only user-visible assistant text from safe message-like fields."""
+        if isinstance(value, str):
+            return value if value.strip() else None
+        if not isinstance(value, dict):
+            return None
+        if WorkspaceRunService._payload_looks_non_conversation(value):
+            return WorkspaceRunService._extract_renderable_content_blocks_text(
+                value.get("content_blocks") or value.get("contentBlocks")
+            )
+        content_blocks_text = WorkspaceRunService._extract_renderable_content_blocks_text(
+            value.get("content_blocks") or value.get("contentBlocks")
+        )
+        if content_blocks_text:
+            return content_blocks_text
+        for key in ("text", "content", "delta", "chunk", "token"):
+            field_value = value.get(key)
+            if isinstance(field_value, str) and field_value.strip():
+                return field_value
+            if isinstance(field_value, dict) and not WorkspaceRunService._payload_looks_non_conversation(field_value):
+                nested = WorkspaceRunService._extract_renderable_message_text(field_value)
+                if nested:
+                    return nested
+        message_value = value.get("message")
+        if isinstance(message_value, dict) and WorkspaceRunService._build_data_looks_assistant_authored(value):
+            return WorkspaceRunService._extract_renderable_message_text(message_value)
+        data = value.get("data")
+        if isinstance(data, dict) and not WorkspaceRunService._payload_looks_non_conversation(data):
+            return WorkspaceRunService._extract_renderable_message_text(data)
+        return None
+
+    @staticmethod
+    def _build_data_looks_assistant_authored(value: dict[str, Any]) -> bool:
+        for key in ("actor", "sender", "sender_name", "senderName", "role"):
+            candidate = value.get(key)
+            if isinstance(candidate, str) and candidate.strip().lower() in {"assistant", "ai", "machine"}:
+                return True
+        return False
+
+    @staticmethod
+    def _extract_renderable_content_blocks_text(value: Any) -> str | None:
+        if not isinstance(value, list):
+            return None
+        texts: list[str] = []
+        for block in value:
+            if not isinstance(block, dict) or WorkspaceRunService._payload_looks_non_conversation(block):
+                continue
+            for key in ("text", "content", "markdown", "value"):
+                field_value = block.get(key)
+                if isinstance(field_value, str) and field_value.strip():
+                    texts.append(field_value)
+            contents = block.get("contents")
+            if isinstance(contents, list):
+                nested = WorkspaceRunService._extract_renderable_content_blocks_text(contents)
+                if nested:
+                    texts.append(nested)
+            for key in ("content", "message", "data"):
+                nested_value = block.get(key)
+                if isinstance(nested_value, dict):
+                    nested = WorkspaceRunService._extract_renderable_message_text(nested_value)
+                    if nested:
+                        texts.append(nested)
+        joined = "\n".join(text.strip() for text in texts if text.strip())
+        return joined or None
+
+    @staticmethod
+    def _payload_looks_non_conversation(value: dict[str, Any]) -> bool:
+        marker_candidates = [
+            value.get("type"),
+            value.get("category"),
+            value.get("title"),
+            value.get("name"),
+            value.get("role"),
+        ]
+        header = value.get("header")
+        if isinstance(header, dict):
+            marker_candidates.append(header.get("title"))
+        normalized = {
+            WorkspaceRunService._normalize_non_conversation_marker(candidate)
+            for candidate in marker_candidates
+            if isinstance(candidate, str)
+        }
+        if normalized & _NON_CONVERSATION_MESSAGE_MARKERS:
+            return True
+        if any(marker in normalized for marker in {"reasoning", "chain of thought", "chain-of-thought"}):
+            return True
+        return any(
+            sensitive in _normalize_sensitive_key(str(key))
+            for key in value
+            for sensitive in ("rawtoolinput", "rawtooloutput", "rawpayload", "reasoning", "chainofthought")
+        )
 
     @staticmethod
     async def _append_raw_build_trace_event(
@@ -4302,6 +6189,53 @@ class WorkspaceRunService:
         return WorkspaceRunService._build_attachment_read(attachment)
 
     @staticmethod
+    async def attach_shared_flow_file(
+        session: AsyncSession,
+        current_user: User,
+        source_flow_id: UUID,
+        upload_file: UploadFile,
+        purpose: str | None,
+        evidence_scope_id: UUID | None,
+    ) -> WorkspaceRunAttachmentRead:
+        """Persist an uploaded shared-workspace file without creating a run audit row."""
+        virtual_flow_id = await WorkspaceRunService._shared_workspace_flow_id_for_source(
+            session, current_user, source_flow_id
+        )
+        from langflow.services.deps import get_settings_service, get_storage_service
+
+        settings_service = get_settings_service()
+        max_file_size_upload = settings_service.settings.max_file_size_upload
+        if upload_file.size is not None and upload_file.size > max_file_size_upload * 1024 * 1024:
+            raise HTTPException(
+                status_code=413,
+                detail=f"File size is larger than the maximum file size {max_file_size_upload}MB.",
+            )
+
+        file_content = await upload_file.read()
+        if len(file_content) > max_file_size_upload * 1024 * 1024:
+            raise HTTPException(
+                status_code=413,
+                detail=f"File size is larger than the maximum file size {max_file_size_upload}MB.",
+            )
+
+        storage_result = await WorkspaceAttachmentStorageAdapter(get_storage_service()).save_attachment(
+            flow_id=virtual_flow_id,
+            filename=upload_file.filename,
+            content=file_content,
+        )
+        safe_filename = storage_result.metadata["original_filename"]
+        now = datetime.now(timezone.utc)
+        return WorkspaceRunAttachmentRead(
+            id=uuid4(),
+            filename=safe_filename,
+            mime_type=upload_file.content_type,
+            size_bytes=len(file_content),
+            created_at=now,
+            uri=storage_result.uri,
+            file_path=storage_result.uri,
+        )
+
+    @staticmethod
     async def stream_run_events_response(
         session: AsyncSession,
         current_user: User,
@@ -4332,7 +6266,14 @@ class WorkspaceRunService:
             )
         ).all()
         for event in events:
-            yield _workspace_sse_payload(WorkspaceRunService._build_run_event_stream_envelope(event))
+            normalized_event = _normalize_workspace_stream_event_name(event.event_type)
+            if normalized_event == "session.renamed":
+                if not WorkspaceRunService._should_replay_session_renamed_event(run, event):
+                    continue
+                envelope = WorkspaceRunService._build_session_renamed_stream_envelope(run, event)
+            else:
+                envelope = WorkspaceRunService._build_run_event_stream_envelope(event)
+            yield _workspace_sse_payload(envelope)
 
     @staticmethod
     def _build_run_created_stream_envelope(run: WorkspaceRun) -> dict[str, Any]:
@@ -4372,7 +6313,7 @@ class WorkspaceRunService:
             "event_type": event.event_type,
             "actor": event.actor,
             "summary": event.summary,
-            "payload": event.payload_json or {},
+            "payload": WorkspaceRunService._canonical_runtime_event_payload(event.payload_json or {}),
         }
         if normalized_event == "trace.event.created" and event.event_type not in _SUPPORTED_WORKSPACE_STREAM_EVENTS:
             payload["original_event"] = event.event_type

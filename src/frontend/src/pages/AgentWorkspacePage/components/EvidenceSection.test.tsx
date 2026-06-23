@@ -273,10 +273,97 @@ describe("EvidenceSection", () => {
 
     expect(screen.getByTestId("evidence-section-empty")).toBeInTheDocument();
     expect(
-      screen.getByText(
-        "No evidence sources, summaries, confidence, or freshness data yet",
-      ),
+      screen.getByText("No company data was referenced for this answer."),
     ).toBeInTheDocument();
+  });
+
+  it("renders the empty company data state when normalized sources are empty", () => {
+    renderEvidenceResponse(
+      buildEvidenceResponse({
+        summary: { available: true },
+        confidence: 0.88,
+        freshness: "fresh",
+      }),
+    );
+
+    expect(screen.getByTestId("evidence-section-empty")).toBeInTheDocument();
+    expect(
+      screen.getByText("No company data was referenced for this answer."),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Sources used")).not.toBeInTheDocument();
+  });
+
+  it("renders failed no-answer empty state instead of no company data copy", () => {
+    render(
+      <EvidenceSection
+        section={{
+          isLoading: false,
+          data: {
+            summaryCards: [],
+            sourceRows: [],
+            confidenceLabel: "—",
+            freshnessLabel: "—",
+            freshnessItems: [],
+          },
+        }}
+        theme={workspaceDarkTheme}
+        fallbackRun={{ ...TEST_AGENT_WORKSPACE_RUN, status: "failed" }}
+      />,
+    );
+
+    expect(screen.getByTestId("evidence-section-failed-empty")).toHaveTextContent(
+      "Evidence is unavailable because the run failed before producing an answer.",
+    );
+    expect(
+      screen.queryByText("No company data was referenced for this answer."),
+    ).not.toBeInTheDocument();
+  });
+
+  it("renders one table source name in Sources used", () => {
+    renderEvidenceResponse(
+      buildEvidenceResponse({
+        evidenceSources: [
+          {
+            id: "table-source",
+            name: "Revenue warehouse",
+            nameRedacted: false,
+            sourceType: "table",
+            confidence: 0.92,
+            freshness: "3m",
+            metadata: {},
+            createdAt: "2026-06-08T12:00:00Z",
+          },
+        ],
+      }),
+    );
+
+    expect(screen.getByTestId("evidence-section")).toBeInTheDocument();
+    expect(screen.getByText("Sources used")).toBeInTheDocument();
+    expect(screen.getAllByText("Revenue warehouse").length).toBeGreaterThan(0);
+  });
+
+  it("renders redacted sources without the original source name", () => {
+    renderEvidenceResponse(
+      buildEvidenceResponse({
+        evidenceSources: [
+          {
+            id: "redacted-table-source",
+            name: "Sensitive payroll table",
+            nameRedacted: true,
+            sourceType: "table",
+            confidence: 0.92,
+            freshness: "3m",
+            metadata: {},
+            createdAt: "2026-06-08T12:00:00Z",
+          },
+        ],
+      }),
+    );
+
+    expect(screen.getAllByText("Redacted source").length).toBeGreaterThan(0);
+    expect(
+      screen.queryByText("Sensitive payroll table"),
+    ).not.toBeInTheDocument();
   });
 
   it("uses the local-shell inspector state instead of rendering evidence data", () => {

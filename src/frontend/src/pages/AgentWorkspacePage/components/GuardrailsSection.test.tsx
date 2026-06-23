@@ -4,6 +4,7 @@ import type { WorkspaceRunGuardrailsResponse } from "@/controllers/API/queries/w
 import { normalizeGuardrailsSection } from "../normalizeGuardrailsSection";
 import { workspaceLightTheme } from "../theme";
 import type { NormalizedGuardrails } from "../types";
+import { TEST_AGENT_WORKSPACE_RUN } from "../__fixtures__/agentWorkspaceRunFixtures";
 import { GuardrailsSection } from "./GuardrailsSection";
 
 const buildGuardrails = (
@@ -57,6 +58,10 @@ describe("GuardrailsSection", () => {
       />,
     );
 
+    expect(screen.getByText("Policy & Guardrail Center")).toBeInTheDocument();
+    expect(
+      screen.queryByText("Prompt Security Center"),
+    ).not.toBeInTheDocument();
     expect(screen.getByText("2/4")).toBeInTheDocument();
     expect(screen.getByText("warning")).toBeInTheDocument();
     expect(screen.getByText("Passed policy")).toBeInTheDocument();
@@ -162,6 +167,21 @@ describe("GuardrailsSection", () => {
 
     rerender(
       <GuardrailsSection
+        section={{
+          data: buildGuardrails({ checks: [], events: [] }),
+          isLoading: false,
+        }}
+        theme={workspaceLightTheme}
+        fallbackRun={{ ...TEST_AGENT_WORKSPACE_RUN, status: "failed" }}
+      />,
+    );
+
+    expect(screen.getByTestId("guardrails-section-empty")).toHaveTextContent(
+      "Guardrails are unavailable because the run failed before policy checks completed.",
+    );
+
+    rerender(
+      <GuardrailsSection
         section={{ isLoading: false }}
         theme={workspaceLightTheme}
       />,
@@ -170,6 +190,64 @@ describe("GuardrailsSection", () => {
     expect(
       screen.getByTestId("guardrails-section-local-shell"),
     ).toHaveTextContent("Run data will appear after first execution.");
+  });
+
+  it("renders failed policy events with safe allowed metadata", () => {
+    render(
+      <GuardrailsSection
+        section={{
+          data: buildGuardrails({
+            checks: [
+              {
+                id: "check-failed",
+                name: "Revenue export policy",
+                status: "failed",
+                detail: "Policy denied tool execution",
+                metadata: {
+                  toolName: "sql_query",
+                  policyName: "PII export block",
+                  componentName: "PolicyDecision",
+                  rawPayload: "SELECT * FROM secret_table",
+                },
+              },
+            ],
+            events: [
+              {
+                id: "event-denied",
+                timestamp: "2026-06-08T12:01:00Z",
+                status: "failed",
+                message: "Policy denied tool execution",
+                checkId: "check-failed",
+                metadata: {
+                  toolName: "sql_query",
+                  policyName: "PII export block",
+                  componentName: "PolicyDecision",
+                  rawPayload: "SELECT * FROM secret_table",
+                },
+              },
+            ],
+          }),
+          isLoading: false,
+        }}
+        theme={workspaceLightTheme}
+      />,
+    );
+
+    expect(
+      screen.getByText(
+        "Policy denied tool execution · Tool: sql_query · Policy: PII export block · Component: PolicyDecision",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("Policy denied tool execution"),
+    ).toBeInTheDocument();
+    expect(screen.getAllByText("Tool: sql_query")).toHaveLength(1);
+    expect(screen.getAllByText("Policy: PII export block")).toHaveLength(1);
+    expect(screen.getAllByText("Component: PolicyDecision")).toHaveLength(1);
+    expect(screen.getAllByText("fail")).toHaveLength(2);
+    expect(
+      screen.queryByText("SELECT * FROM secret_table"),
+    ).not.toBeInTheDocument();
   });
 
   it("does not render the former static GUARDRAIL_EVENT_FEED copy", () => {

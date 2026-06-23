@@ -1,3 +1,4 @@
+import type { WorkspaceTheme } from "../theme";
 import type {
   AgentWorkspaceRun,
   GuardrailCheck,
@@ -5,7 +6,6 @@ import type {
   InspectorQuerySection,
   NormalizedGuardrails,
 } from "../types";
-import type { WorkspaceTheme } from "../theme";
 
 const pillByStatus = {
   pass: { text: "pass", dot: "✓" },
@@ -148,6 +148,52 @@ function hasGuardrailData({ checks, events }: NormalizedGuardrails) {
   return checks.length > 0 || events.length > 0;
 }
 
+const safeMetadataText = (value: unknown): string | undefined => {
+  if (typeof value !== "string") {
+    return undefined;
+  }
+
+  const trimmed = value.trim();
+  if (!trimmed) {
+    return undefined;
+  }
+
+  return trimmed.length > 80 ? `${trimmed.slice(0, 77)}…` : trimmed;
+};
+
+const getAllowedMetadata = (metadata?: Record<string, unknown>) => {
+  const toolName = safeMetadataText(metadata?.toolName ?? metadata?.tool_name);
+  const policyName = safeMetadataText(
+    metadata?.policyName ?? metadata?.policy_name,
+  );
+  const componentName = safeMetadataText(
+    metadata?.componentName ?? metadata?.component_name,
+  );
+
+  return [
+    toolName ? `Tool: ${toolName}` : undefined,
+    policyName ? `Policy: ${policyName}` : undefined,
+    componentName ? `Component: ${componentName}` : undefined,
+  ].filter((item): item is string => Boolean(item));
+};
+
+const renderDetailWithMetadata = ({
+  detail,
+  metadata,
+}: {
+  detail?: string;
+  metadata?: Record<string, unknown>;
+}) => {
+  const safeDetail = safeMetadataText(detail);
+  const metadataLabels = getAllowedMetadata(metadata);
+
+  if (!safeDetail && metadataLabels.length === 0) {
+    return "—";
+  }
+
+  return [safeDetail, ...metadataLabels].filter(Boolean).join(" · ");
+};
+
 function renderCheckRow({
   check,
   index,
@@ -180,7 +226,10 @@ function renderCheckRow({
               {check.name}
             </p>
             <p className="text-[11px]" style={{ color: theme.textTertiary }}>
-              {check.detail}
+              {renderDetailWithMetadata({
+                detail: check.detail,
+                metadata: check.metadata,
+              })}
             </p>
           </div>
         </div>
@@ -214,8 +263,13 @@ function renderEventRow({
           <span className="text-[12px]" style={{ color: theme.textPrimary }}>
             {event.message}
           </span>
-          <div className="mt-0.5 flex items-center gap-2 text-[10px]">
+          <div className="mt-0.5 flex flex-wrap items-center gap-2 text-[10px]">
             <span style={{ color: theme.textTertiary }}>{event.checkId}</span>
+            {getAllowedMetadata(event.metadata).map((label) => (
+              <span key={label} style={{ color: theme.textTertiary }}>
+                {label}
+              </span>
+            ))}
             <StatusPill status={event.status} theme={theme} />
           </div>
         </div>
@@ -267,10 +321,15 @@ export function GuardrailsSection({
   }
 
   if (!hasGuardrailData(guardrails)) {
+    const runStatus = fallbackRun?.status?.toLowerCase();
     return (
       <GuardrailsStateCard
         title="Guardrails"
-        message="No guardrail checks or events yet"
+        message={
+          runStatus === "failed"
+            ? "Guardrails are unavailable because the run failed before policy checks completed."
+            : "No guardrail checks or events yet"
+        }
         theme={theme}
         testId="guardrails-section-empty"
       />
@@ -307,7 +366,7 @@ export function GuardrailsSection({
               className="text-[14px] font-semibold"
               style={{ color: theme.textPrimary }}
             >
-              Prompt Security Center
+              Policy & Guardrail Center
             </h3>
             <p
               className="mt-2 text-2xl font-semibold"
