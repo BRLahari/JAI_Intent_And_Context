@@ -113,7 +113,7 @@ def _resolve_legacy_reference(
           guard at runtime so a hand-edited deployment table cannot silently
           load into the wrong bundle).
 
-    Probe order is bare_class_name -> import_path -> legacy_slot.  In a
+    Probe order is bare_class_name -> import_path -> legacy_slot -> legacy_name.  In a
     well-formed table only one bucket matches per ``value``.
     """
     candidates: list[MigrationEntry] = []
@@ -126,6 +126,9 @@ def _resolve_legacy_reference(
     legacy = table.lookup_legacy_slot(value)
     if legacy is not None:
         candidates.append(legacy)
+    legacy_name = table.lookup_legacy_name(value)
+    if legacy_name is not None:
+        candidates.append(legacy_name)
 
     if len(candidates) == 1:
         return candidates[0], candidates

@@ -14,6 +14,9 @@ legacy reference shapes are mapped:
        Added only if the class name is globally unique across every Bundle in
        this Langflow release; CI guards this with
        ``scripts/migrate/check_bare_names.py``.
+    4. ``legacy_name`` -- a non-Python-identifier saved-flow label or slot key
+       that still appeared in persisted payloads (for example a display name
+       containing spaces).
 
 The table is a single JSON file at a canonical in-repo path.  Every Langflow
 release adds entries; **no entry is ever removed**.  CI rejects removals so a
@@ -95,8 +98,8 @@ _BARE_CLASS_RE: re.Pattern[str] = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 class MigrationEntry(BaseModel):
     """One legacy-reference -> namespaced-ID mapping.
 
-    Exactly one of ``bare_class_name``, ``import_path``, ``legacy_slot`` is
-    populated; the other two are ``None``.  This is enforced by the
+    Exactly one of ``bare_class_name``, ``import_path``, ``legacy_slot``, or
+    ``legacy_name`` is populated; the other fields are ``None``.  This is enforced by the
     ``_exactly_one_legacy_form`` validator below.
 
     ``added_in`` records the Langflow release that introduced the entry.  It
@@ -123,6 +126,13 @@ class MigrationEntry(BaseModel):
     legacy_slot: StrictStr | None = Field(
         default=None,
         description="Pre-Phase-A namespaced ID, e.g. 'ext:openai:OpenAIEmbeddings@official-pre-a'.",
+    )
+    legacy_name: StrictStr | None = Field(
+        default=None,
+        description=(
+            "Opaque saved-flow component label or slot key that is neither a dotted import path "
+            "nor a canonical pre-Phase-A slot, e.g. a display name with spaces."
+        ),
     )
     target: StrictStr = Field(
         ...,
@@ -163,6 +173,16 @@ class MigrationEntry(BaseModel):
             raise ValueError(msg)
         return value
 
+    @field_validator("legacy_name")
+    @classmethod
+    def _validate_legacy_name(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        if not value.strip():
+            msg = "legacy_name must not be empty or whitespace-only"
+            raise ValueError(msg)
+        return value
+
     @field_validator("target")
     @classmethod
     def _validate_target(cls, value: str) -> str:
@@ -190,31 +210,34 @@ class MigrationEntry(BaseModel):
                 ("bare_class_name", self.bare_class_name),
                 ("import_path", self.import_path),
                 ("legacy_slot", self.legacy_slot),
+                ("legacy_name", self.legacy_name),
             )
             if value is not None
         ]
         if len(populated) != 1:
             msg = (
                 "MigrationEntry must populate exactly one of "
-                "{bare_class_name, import_path, legacy_slot}; "
+                "{bare_class_name, import_path, legacy_slot, legacy_name}; "
                 f"got: {populated or 'none'}"
             )
             raise ValueError(msg)
         return self
 
     @property
-    def legacy_form_kind(self) -> Literal["bare_class_name", "import_path", "legacy_slot"]:
+    def legacy_form_kind(self) -> Literal["bare_class_name", "import_path", "legacy_slot", "legacy_name"]:
         """Which legacy shape this entry maps from."""
         if self.bare_class_name is not None:
             return "bare_class_name"
         if self.import_path is not None:
             return "import_path"
-        return "legacy_slot"
+        if self.legacy_slot is not None:
+            return "legacy_slot"
+        return "legacy_name"
 
     @property
     def legacy_value(self) -> str:
         """The (single) populated legacy reference string."""
-        return self.bare_class_name or self.import_path or self.legacy_slot  # type: ignore[return-value]
+        return self.bare_class_name or self.import_path or self.legacy_slot or self.legacy_name  # type: ignore[return-value]
 
 
 # ---------------------------------------------------------------------------
@@ -388,6 +411,12 @@ class MigrationTable(BaseModel):
     def lookup_legacy_slot(self, slot: str) -> MigrationEntry | None:
         for entry in self.entries:
             if entry.legacy_slot == slot:
+                return entry
+        return None
+
+    def lookup_legacy_name(self, name: str) -> MigrationEntry | None:
+        for entry in self.entries:
+            if entry.legacy_name == name:
                 return entry
         return None
 

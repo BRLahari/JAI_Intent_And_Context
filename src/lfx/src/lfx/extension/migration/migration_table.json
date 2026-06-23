@@ -180,6 +180,76 @@
       "legacy_slot": "ext:docling:ExportDoclingDocumentComponent@official-pre-a",
       "target": "ext:docling:ExportDoclingDocumentComponent@official",
       "added_in": "1.10.0"
+    },
+    {
+      "bare_class_name": "WorkspaceMemoryProbe",
+      "target": "ext:workspace:WorkspaceMemoryProbe@official",
+      "added_in": "1.10.0"
+    },
+    {
+      "legacy_name": "Workspace Memory Probe",
+      "target": "ext:workspace:WorkspaceMemoryProbe@official",
+      "added_in": "1.10.0"
+    },
+    {
+      "import_path": "lfx.components.workspace.workspace_memory_probe.WorkspaceMemoryProbe",
+      "target": "ext:workspace:WorkspaceMemoryProbe@official",
+      "added_in": "1.10.0"
+    },
+    {
+      "import_path": "lfx.components.workspace.WorkspaceMemoryProbe",
+      "target": "ext:workspace:WorkspaceMemoryProbe@official",
+      "added_in": "1.10.0"
+    },
+    {
+      "legacy_slot": "ext:workspace:WorkspaceMemoryProbe@official-pre-a",
+      "target": "ext:workspace:WorkspaceMemoryProbe@official",
+      "added_in": "1.10.0"
+    },
+    {
+      "legacy_name": "ext:workspace:CustomComponent@ZYwGU",
+      "target": "ext:workspace:WorkspaceMemoryProbe@official",
+      "added_in": "1.10.0"
+    },
+    {
+      "legacy_name": "CustomComponent-ZYwGU",
+      "target": "ext:workspace:WorkspaceMemoryProbe@official",
+      "added_in": "1.10.0"
+    },
+    {
+      "bare_class_name": "SmokePolicyProbe",
+      "target": "ext:tools:SmokePolicyProbe@official",
+      "added_in": "1.10.0"
+    },
+    {
+      "legacy_name": "Smoke Policy Probe",
+      "target": "ext:tools:SmokePolicyProbe@official",
+      "added_in": "1.10.0"
+    },
+    {
+      "import_path": "lfx.components.tools.smoke_policy_probe.SmokePolicyProbe",
+      "target": "ext:tools:SmokePolicyProbe@official",
+      "added_in": "1.10.0"
+    },
+    {
+      "import_path": "lfx.components.tools.SmokePolicyProbe",
+      "target": "ext:tools:SmokePolicyProbe@official",
+      "added_in": "1.10.0"
+    },
+    {
+      "legacy_slot": "ext:tools:SmokePolicyProbe@official-pre-a",
+      "target": "ext:tools:SmokePolicyProbe@official",
+      "added_in": "1.10.0"
+    },
+    {
+      "legacy_name": "ext:tools:CustomComponent@qfpvp",
+      "target": "ext:tools:SmokePolicyProbe@official",
+      "added_in": "1.10.0"
+    },
+    {
+      "legacy_name": "CustomComponent-qfpvp",
+      "target": "ext:tools:SmokePolicyProbe@official",
+      "added_in": "1.10.0"
     }
   ],
   "ambiguous_bare_names": [
