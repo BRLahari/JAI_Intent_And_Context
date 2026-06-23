@@ -101,6 +101,104 @@ describe("MicrosoftGraphConnectionComponent", () => {
     ).not.toBeInTheDocument();
   });
 
+  it("emits active slot status as a safe runtime connection object", () => {
+    const handleOnNewValue = jest.fn();
+    slotData = {
+      ok: true,
+      status: "active",
+      connection_id: "mconn_123",
+      tenant_id: "tenant-1",
+      email: "tester@example.com",
+      granted_scopes: ["Files.Read.All"],
+      authorized_applications: ["excel"],
+      expires_at: "2026-01-01T00:00:00Z",
+    };
+
+    renderComponent({ handleOnNewValue });
+
+    expect(handleOnNewValue.mock.calls.at(-1)?.[0]).toEqual({
+      value: "default",
+      connection: {
+        connection_slot: "default",
+        connection_id: "mconn_123",
+        tenant_id: "tenant-1",
+        status: "active",
+        email: "tester@example.com",
+        granted_scopes: ["Files.Read.All"],
+        authorized_applications: ["excel"],
+        expires_at: "2026-01-01T00:00:00Z",
+      },
+    });
+  });
+
+  it("emits missing slot status as a controlled missing connection object", () => {
+    const handleOnNewValue = jest.fn();
+    slotData = {
+      ok: true,
+      status: "missing",
+      connection_id: null,
+      authorized_applications: [],
+    };
+
+    renderComponent({ handleOnNewValue });
+
+    expect(handleOnNewValue.mock.calls.at(-1)?.[0]).toEqual({
+      value: "default",
+      connection: {
+        connection_slot: "default",
+        status: "missing",
+        connection_id: null,
+        authorized_applications: [],
+      },
+    });
+  });
+
+  it("does not emit or render token-like fields from status responses", () => {
+    const handleOnNewValue = jest.fn();
+    slotData = {
+      ok: true,
+      status: "active",
+      connection_id: "mconn_123",
+      authorized_applications: ["excel"],
+      access_token: "secret-access",
+      refresh_token: "secret-refresh",
+      encrypted_refresh_token: "secret-encrypted-refresh",
+      client_secret: "secret-client",
+      authorization_code: "secret-code",
+      connector_api_key: "secret-key",
+      headers: { Authorization: "Bearer secret-header" },
+      bearer: "Bearer secret-bearer",
+      data: { access_token: "nested-secret-access" },
+    };
+
+    const { container } = renderComponent({ handleOnNewValue });
+    const payloadText = JSON.stringify(handleOnNewValue.mock.calls.at(-1)?.[0]);
+
+    for (const forbidden of [
+      "access_token",
+      "refresh_token",
+      "encrypted_refresh_token",
+      "client_secret",
+      "authorization_code",
+      "connector_api_key",
+      "headers",
+      "Authorization",
+      "bearer",
+      "secret-access",
+      "secret-refresh",
+      "secret-encrypted-refresh",
+      "secret-client",
+      "secret-code",
+      "secret-key",
+      "secret-header",
+      "secret-bearer",
+      "nested-secret-access",
+    ]) {
+      expect(payloadText).not.toContain(forbidden);
+      expect(container).not.toHaveTextContent(forbidden);
+    }
+  });
+
   it.each([
     ["string slot value", "default"],
     [
