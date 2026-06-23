@@ -15,6 +15,7 @@ if TYPE_CHECKING:
     from .search_api import SearchAPIComponent
     from .searxng import SearXNGToolComponent
     from .serp_api import SerpAPIComponent
+    from .smoke_policy_probe import SmokePolicyProbe
     from .tavily_search_tool import TavilySearchToolComponent
     from .wikidata_api import WikidataAPIComponent
     from .wikipedia_api import WikipediaAPIComponent
@@ -29,6 +30,7 @@ _dynamic_imports = {
     "SearchAPIComponent": "search_api",
     "SearXNGToolComponent": "searxng",
     "SerpAPIComponent": "serp_api",
+    "SmokePolicyProbe": "smoke_policy_probe",
     "TavilySearchToolComponent": "tavily_search_tool",
     "WikidataAPIComponent": "wikidata_api",
     "WikipediaAPIComponent": "wikipedia_api",
@@ -42,6 +44,7 @@ __all__ = [
     "SearXNGToolComponent",
     "SearchAPIComponent",
     "SerpAPIComponent",
+    "SmokePolicyProbe",
     "TavilySearchToolComponent",
     "WikidataAPIComponent",
     "WikipediaAPIComponent",

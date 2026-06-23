@@ -9,6 +9,7 @@ from typing import Any
 LEGACY_TYPE_ALIASES: dict[str, str] = {
     "Prompt": "Prompt Template",
     "parser": "ParserComponent",
+    "SmokePolicyProbe": "smoke_policy_probe",
 }
 
 
