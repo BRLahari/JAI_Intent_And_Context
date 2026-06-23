@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+from collections.abc import Mapping
 from typing import Any
 
 from lfx.custom import Component
@@ -47,17 +49,77 @@ class MicrosoftGraphConnection(Component):
     outputs = [Output(display_name="JSON", name="data", method="build_connection")]
 
     def build_connection(self) -> Data:
-        """Return the safe connection contract stored with the flow."""
-        connection_data = {"connection_slot": self.connection_slot or _DEFAULT_SLOT}
-        connection_id = str(getattr(self, "connection_id", "") or "").strip()
-        if connection_id and connection_id != _DEFAULT_SLOT:
-            connection_data["connection_id"] = connection_id
+        """Return the safe runtime connection contract for downstream Microsoft components."""
+        connection_slot, safe_connection = self.extract_slot_and_connection(self.connection_slot)
+        connection_data = safe_connection or {"connection_slot": connection_slot}
+
+        legacy_connection_id = str(getattr(self, "connection_id", "") or "").strip()
+        if safe_connection is None and legacy_connection_id and legacy_connection_id != _DEFAULT_SLOT:
+            connection_data["connection_id"] = legacy_connection_id
+
         data = Data(data=connection_data)
         self.status = data
         return data
 
+    @classmethod
+    def extract_slot_and_connection(cls, raw_value: Any) -> tuple[str, dict[str, Any] | None]:
+        """Extract a UI slot and optional sanitized connection from runtime input shapes."""
+        normalized = cls._normalize_runtime_value(raw_value)
+
+        if isinstance(normalized, Mapping):
+            raw_slot = cls._string_or_none(normalized.get("connection_slot"))
+            value_slot = cls._string_or_none(normalized.get("value"))
+            connection = normalized.get("connection")
+
+            if isinstance(connection, Mapping):
+                safe_connection = cls.sanitize_connection_payload(connection)
+                slot = cls._slot_from_values(safe_connection.get("connection_slot"), raw_slot, value_slot)
+                safe_connection["connection_slot"] = slot
+                return slot, safe_connection
+
+            if "connection_id" in normalized:
+                safe_connection = cls.sanitize_connection_payload(normalized)
+                slot = cls._slot_from_values(safe_connection.get("connection_slot"), raw_slot, value_slot)
+                safe_connection["connection_slot"] = slot
+                return slot, safe_connection
+
+            return cls._slot_from_values(raw_slot, value_slot), None
+
+        return cls._slot_from_values(normalized), None
+
+    @classmethod
+    def _normalize_runtime_value(cls, raw_value: Any) -> Any:
+        """Unwrap Data/JSON-like values and parse serialized JSON payloads when present."""
+        if hasattr(raw_value, "data"):
+            return cls._normalize_runtime_value(raw_value.data)
+
+        if isinstance(raw_value, str):
+            candidate = raw_value.strip()
+            if candidate.startswith("{") and candidate.endswith("}"):
+                try:
+                    return cls._normalize_runtime_value(json.loads(candidate))
+                except json.JSONDecodeError:
+                    return raw_value
+
+        return raw_value
+
     @staticmethod
-    def sanitize_connection_payload(payload: dict[str, Any]) -> dict[str, Any]:
+    def _string_or_none(value: Any) -> str | None:
+        if value is None:
+            return None
+        candidate = str(value).strip()
+        return candidate or None
+
+    @classmethod
+    def _slot_from_values(cls, *values: Any) -> str:
+        for value in values:
+            candidate = cls._string_or_none(value)
+            if candidate:
+                return candidate
+        return _DEFAULT_SLOT
+
+    @staticmethod
+    def sanitize_connection_payload(payload: Mapping[str, Any]) -> dict[str, Any]:
         """Keep only frontend-safe Microsoft connection response fields."""
         return {key: value for key, value in payload.items() if key in _ALLOWED_CONNECTION_FIELDS}
 
