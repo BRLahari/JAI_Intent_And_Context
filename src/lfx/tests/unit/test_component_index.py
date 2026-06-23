@@ -14,6 +14,8 @@ from lfx.interface.components import (
     import_langflow_components,
 )
 
+COMPONENT_INDEX_PATH = Path(__file__).parents[2] / "src" / "lfx" / "_assets" / "component_index.json"
+
 
 class TestParseDevMode:
     """Tests for _parse_dev_mode() function."""
@@ -276,6 +278,34 @@ class TestReadComponentIndex:
 
         assert result is not None
         assert result["version"] == "0.1.12"
+
+
+class TestBundledComponentIndex:
+    """Tests for the checked-in component index artifact."""
+
+    def test_bundled_component_index_integrity_hash_matches(self):
+        """The bundled index hash must match the payload used by startup integrity checks."""
+        index = orjson.loads(COMPONENT_INDEX_PATH.read_bytes())
+        payload = dict(index)
+        expected_sha = payload.pop("sha256", None)
+
+        assert expected_sha
+        assert hashlib.sha256(orjson.dumps(payload, option=orjson.OPT_SORT_KEYS)).hexdigest() == expected_sha
+
+    def test_bundled_component_index_contains_smoke_probe_components(self):
+        """Smoke probe components must be discoverable from the generated index."""
+        index = orjson.loads(COMPONENT_INDEX_PATH.read_bytes())
+        entries = dict(index["entries"])
+
+        workspace_memory_probe = entries["workspace"]["workspace_memory_probe"]
+        assert workspace_memory_probe["display_name"] == "Workspace Memory Probe"
+        assert workspace_memory_probe["metadata"]["module"] == (
+            "lfx.components.workspace.workspace_memory_probe.WorkspaceMemoryProbe"
+        )
+
+        smoke_policy_probe = entries["tools"]["smoke_policy_probe"]
+        assert smoke_policy_probe["display_name"] == "Smoke Policy Probe"
+        assert smoke_policy_probe["metadata"]["module"] == "lfx.components.tools.smoke_policy_probe.SmokePolicyProbe"
 
 
 class TestCachePath:
