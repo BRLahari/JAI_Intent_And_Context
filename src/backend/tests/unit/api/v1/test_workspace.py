@@ -2153,6 +2153,32 @@ async def test_get_workspace_run_memory_returns_ledger_for_owned_run(
     ]
 
 
+async def test_get_workspace_run_memory_redacts_secret_like_source(
+    async_session: AsyncSession,
+    current_user: User,
+    workspace_run: WorkspaceRun,
+):
+    sensitive_source = "https://storage.example/object?token=hidden-token&signature=hidden-signature"
+    entry = WorkspaceMemoryEntry(
+        run_id=workspace_run.id,
+        scope="run",
+        key="memory_smoke_code",
+        value="ORCHID-731",
+        operation="store",
+        metadata_json={"source": sensitive_source},
+    )
+    await _persist(async_session, entry)
+    app = _workspace_test_app(current_user=current_user, session=async_session)
+
+    response = TestClient(app).get(f"/api/v1/workspace/runs/{workspace_run.id}/memory")
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["items"][0]["source"] == "[REDACTED]"
+    assert "hidden-token" not in str(payload)
+    assert "hidden-signature" not in str(payload)
+
+
 async def test_get_workspace_run_memory_redacts_sensitive_value(
     async_session: AsyncSession,
     current_user: User,
