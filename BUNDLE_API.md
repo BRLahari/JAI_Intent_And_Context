@@ -224,6 +224,12 @@ the deserialize half is covered by
   removed once published, and its `candidates` list may only grow --
   shrinking it would silently regress flows from
   `component-name-ambiguous` to `component-not-found-with-hint`.
+- `MigrationEntry.legacy_name` added for opaque saved-flow labels that
+  are neither Python identifiers nor dotted import paths, such as
+  display names with spaces and legacy custom component slot labels.
+  The migration append-only guard now treats `legacy_name` as a valid
+  legacy key, preserving the same no-removal/no-target-mutation contract
+  as `bare_class_name`, `import_path`, and `legacy_slot`.
 - Router-trust guard now resolves dotted attribute references in
   `include_router` and decorators.  ``include_router(child.api.router,
   prefix="/extensions")`` after ``import child.api`` (and the

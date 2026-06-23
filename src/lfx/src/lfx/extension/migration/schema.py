@@ -26,8 +26,8 @@ Why three legacy forms instead of one?
 
     Saved flows in the wild contain all three depending on when they were
     serialized.  The deserializer probes the table in the order
-    (bare_class_name, import_path, legacy_slot) so a single pass rewrites
-    every variant; ambiguity on bare names is caught at table-build time
+    (bare_class_name, import_path, legacy_slot, legacy_name) so a single
+    pass rewrites every variant; ambiguity on bare names is caught at table-build time
     rather than at load time, but if the table somehow ships an ambiguous
     bare name the deserializer surfaces ``component-name-ambiguous``
     instead of silently picking a winner.

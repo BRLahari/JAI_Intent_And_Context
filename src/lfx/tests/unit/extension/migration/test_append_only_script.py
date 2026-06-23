@@ -89,6 +89,25 @@ def test_pure_addition_passes(tmp_path: Path) -> None:
 
 
 @pytest.mark.unit
+def test_legacy_name_addition_passes(tmp_path: Path) -> None:
+    baseline = tmp_path / "baseline.json"
+    current = tmp_path / "current.json"
+    _write_table(baseline, [])
+    _write_table(
+        current,
+        [
+            {
+                "legacy_name": "Workspace Memory Probe",
+                "target": "ext:workspace:WorkspaceMemoryProbe@official",
+                "added_in": "1.10.0",
+            }
+        ],
+    )
+    proc = _run("--baseline", str(baseline), "--current", str(current))
+    assert proc.returncode == 0, proc.stderr
+
+
+@pytest.mark.unit
 def test_removal_fails(tmp_path: Path) -> None:
     baseline = tmp_path / "baseline.json"
     current = tmp_path / "current.json"

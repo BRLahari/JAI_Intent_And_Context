@@ -108,3 +108,23 @@ async def test_aload_flow_from_json_allows_legacy_url_aliases():
 
     assert graph is not None
     mock_add_nodes_and_edges.assert_called_once_with(flow["data"]["nodes"], flow["data"]["edges"])
+
+
+def test_component_hash_lookups_include_migrated_canonical_probe_ids():
+    current_code = "current_workspace_memory_probe_code"
+    type_to_current_hash, _ = collect_component_hash_lookups(
+        {
+            "workspace": {
+                "workspace_memory_probe": {
+                    "metadata": {
+                        "code_hash": _hash(current_code),
+                        "module": "lfx.components.workspace.workspace_memory_probe.WorkspaceMemoryProbe",
+                    },
+                    "display_name": "Workspace Memory Probe",
+                }
+            }
+        }
+    )
+
+    assert "ext:workspace:WorkspaceMemoryProbe@official" in type_to_current_hash
+    assert type_to_current_hash["ext:workspace:WorkspaceMemoryProbe@official"] == {_hash(current_code)}
