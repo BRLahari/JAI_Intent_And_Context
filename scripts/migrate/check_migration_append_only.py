@@ -47,10 +47,12 @@ def _entry_key(entry: dict) -> tuple[str, str]:
         return ("import_path", entry["import_path"])
     if entry.get("legacy_slot") is not None:
         return ("legacy_slot", entry["legacy_slot"])
+    if entry.get("legacy_name") is not None:
+        return ("legacy_name", entry["legacy_name"])
     msg = (
         f"Migration entry has no populated legacy form: {entry!r}. "
         "Each entry must populate exactly one of "
-        "bare_class_name / import_path / legacy_slot."
+        "bare_class_name / import_path / legacy_slot / legacy_name."
     )
     raise ValueError(msg)
 

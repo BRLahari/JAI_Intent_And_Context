@@ -6,12 +6,16 @@ import sys
 from types import SimpleNamespace
 
 import pytest
+from lfx.extension.migration.loader import load_migration_table
 from lfx.extension.migration.rewrite import migrate_flow_payload
 from lfx.extension.migration.schema import (
     AmbiguousBareName,
     MigrationEntry,
     MigrationTable,
 )
+
+WORKSPACE_MEMORY_PROBE_REF = "ext:workspace:WorkspaceMemoryProbe@official"
+SMOKE_POLICY_PROBE_REF = "ext:tools:SmokePolicyProbe@official"
 
 
 def _node(node_id: str, type_value: str) -> dict:
@@ -406,3 +410,110 @@ def test_idempotent_when_run_twice(table: MigrationTable) -> None:
     assert first.rewritten_count == 1
     assert second.rewritten_count == 0
     assert second.records[0].outcome == "already_canonical"
+
+
+def _bundled_table() -> MigrationTable:
+    table, error = load_migration_table()
+    assert error is None
+    assert table is not None
+    return table
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("legacy_value", "canonical_ref"),
+    [
+        ("WorkspaceMemoryProbe", WORKSPACE_MEMORY_PROBE_REF),
+        ("Workspace Memory Probe", WORKSPACE_MEMORY_PROBE_REF),
+        ("SmokePolicyProbe", SMOKE_POLICY_PROBE_REF),
+        ("Smoke Policy Probe", SMOKE_POLICY_PROBE_REF),
+    ],
+)
+def test_probe_bare_and_display_names_rewrite_to_canonical_ref(legacy_value: str, canonical_ref: str) -> None:
+    payload = _payload(_node("probe-1", legacy_value))
+
+    report = migrate_flow_payload(payload, table=_bundled_table(), known_current_types=set())
+
+    assert report.rewritten_count == 1
+    assert report.errors == []
+    [record] = report.records
+    assert record.outcome == "rewritten"
+    assert record.new_value == canonical_ref
+    assert payload["data"]["nodes"][0]["data"]["type"] == canonical_ref
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "canonical_ref",
+    [
+        WORKSPACE_MEMORY_PROBE_REF,
+        SMOKE_POLICY_PROBE_REF,
+    ],
+)
+def test_probe_already_canonical_refs_are_unchanged(canonical_ref: str) -> None:
+    payload = _payload(_node("probe-1", canonical_ref))
+
+    report = migrate_flow_payload(payload, table=_bundled_table(), known_current_types=set())
+
+    assert report.rewritten_count == 0
+    assert report.errors == []
+    [record] = report.records
+    assert record.outcome == "already_canonical"
+    assert payload["data"]["nodes"][0]["data"]["type"] == canonical_ref
+
+
+@pytest.mark.unit
+def test_unknown_unrelated_component_still_produces_component_not_found_with_hint() -> None:
+    payload = _payload(_node("unknown-1", "UnrelatedSmokeProbeReplacement"))
+
+    report = migrate_flow_payload(payload, table=_bundled_table(), known_current_types=set())
+
+    assert report.rewritten_count == 0
+    [record] = report.records
+    assert record.outcome == "unmapped"
+    assert record.error is not None
+    assert record.error.code == "component-not-found-with-hint"
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("flow_name", "payload", "expected_types"),
+    [
+        (
+            "memory evidence",
+            _payload(
+                _node("CustomComponent-ZYwGU", "CustomComponent-ZYwGU"),
+                _node(
+                    "WorkspaceMemoryProbe-import",
+                    "lfx.components.workspace.workspace_memory_probe.WorkspaceMemoryProbe",
+                ),
+                _node("WorkspaceMemoryProbe-display", "Workspace Memory Probe"),
+            ),
+            [WORKSPACE_MEMORY_PROBE_REF, WORKSPACE_MEMORY_PROBE_REF, WORKSPACE_MEMORY_PROBE_REF],
+        ),
+        (
+            "policies evidence",
+            _payload(
+                _node("CustomComponent-qfpvp", "CustomComponent-qfpvp"),
+                _node("SmokePolicyProbe-import", "lfx.components.tools.smoke_policy_probe.SmokePolicyProbe"),
+                _node("SmokePolicyProbe-display", "Smoke Policy Probe"),
+            ),
+            [SMOKE_POLICY_PROBE_REF, SMOKE_POLICY_PROBE_REF, SMOKE_POLICY_PROBE_REF],
+        ),
+    ],
+)
+def test_smoke_flow_probe_fixtures_have_zero_unmapped_probe_components(
+    flow_name: str,
+    payload: dict,
+    expected_types: list[str],
+) -> None:
+    report = migrate_flow_payload(payload, table=_bundled_table(), known_current_types=set())
+
+    probe_records = [
+        record
+        for record in report.records
+        if "Probe" in record.legacy_value or record.legacy_value.startswith("CustomComponent-")
+    ]
+    assert probe_records, f"{flow_name} fixture should contain probe nodes"
+    assert all(record.outcome in {"rewritten", "already_canonical"} for record in probe_records)
+    assert [node["data"]["type"] for node in payload["data"]["nodes"]] == expected_types
