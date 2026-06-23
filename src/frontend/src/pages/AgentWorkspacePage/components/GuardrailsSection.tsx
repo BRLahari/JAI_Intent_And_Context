@@ -321,10 +321,15 @@ export function GuardrailsSection({
   }
 
   if (!hasGuardrailData(guardrails)) {
+    const runStatus = fallbackRun?.status?.toLowerCase();
     return (
       <GuardrailsStateCard
         title="Guardrails"
-        message="No guardrail checks or events yet"
+        message={
+          runStatus === "failed"
+            ? "Guardrails are unavailable because the run failed before policy checks completed."
+            : "No guardrail checks or events yet"
+        }
         theme={theme}
         testId="guardrails-section-empty"
       />

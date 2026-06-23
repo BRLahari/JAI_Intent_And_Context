@@ -1597,9 +1597,7 @@ async def test_record_memory_entry_writes_entry_event_and_memory_api(
     assert memory_payload["items"][0]["scope"] == "run"
     assert memory_payload["items"][0]["operation"] == "store"
 
-    events_response = client.get(
-        f"/api/v1/workspace/runs/{workspace_run.id}/events?event_type=memory.entry.created"
-    )
+    events_response = client.get(f"/api/v1/workspace/runs/{workspace_run.id}/events?event_type=memory.entry.created")
     assert events_response.status_code == 200
     assert events_response.json()["items"][0]["eventType"] == "memory.entry.created"
 
@@ -4530,6 +4528,8 @@ class _WorkspaceStreamFakeQueueService:
         self.queue: asyncio.Queue | None = None
         self.event_task: asyncio.Task | None = None
         self.event_manager = _WorkspaceStreamFakeEventManager()
+        self.touched_job_ids: list[str] = []
+        self.fail_touch_activity = False
 
     def set_events(self, events: list[dict[str, object]]) -> None:
         self.queue = asyncio.Queue()
@@ -4541,6 +4541,12 @@ class _WorkspaceStreamFakeQueueService:
     def get_queue_data(self, job_id: str):  # noqa: ARG002
         assert self.queue is not None
         return self.queue, self.event_manager, self.event_task, None
+
+    async def touch_activity(self, job_id: str) -> None:
+        self.touched_job_ids.append(job_id)
+        if self.fail_touch_activity:
+            msg = "touch failed"
+            raise RuntimeError(msg)
 
 
 async def _collect_workspace_stream_events(stream) -> list[dict[str, object]]:
@@ -4793,6 +4799,105 @@ async def test_workspace_build_queue_dict_and_list_token_payloads_without_explic
     )
 
     assert all(envelope["event"] != "message.delta" for envelope in envelopes)
+
+
+async def test_workspace_build_queue_quiet_wait_heartbeats_until_end(
+    async_session: AsyncSession,
+    workspace_run: WorkspaceRun,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("langflow.api.build.STREAMING_ACTIVITY_REFRESH_S", 0.01)
+    fake_queue_service = _WorkspaceStreamFakeQueueService()
+    fake_queue_service.queue = asyncio.Queue()
+    fake_queue_service.event_task = asyncio.create_task(asyncio.sleep(3600))
+
+    async def finish_later() -> None:
+        await asyncio.sleep(0.035)
+        fake_queue_service.queue.put_nowait(("token", json.dumps({"event": "token", "data": "done"}).encode(), 0.0))
+        fake_queue_service.queue.put_nowait(("end", json.dumps({"event": "end", "data": {}}).encode(), 0.0))
+
+    finisher = asyncio.create_task(finish_later())
+    try:
+        envelopes = [
+            envelope
+            async for envelope in WorkspaceRunService._workspace_envelopes_from_build_queue(
+                session=async_session,
+                run=workspace_run,
+                queue_service=fake_queue_service,
+                job_id="quiet-workspace-job",
+            )
+        ]
+    finally:
+        fake_queue_service.event_task.cancel()
+        await finisher
+
+    assert len(fake_queue_service.touched_job_ids) >= 2
+    assert set(fake_queue_service.touched_job_ids) == {"quiet-workspace-job"}
+    assert envelopes[-1]["payload"]["payload"]["status"] == "COMPLETED"
+
+
+async def test_workspace_build_queue_heartbeat_errors_do_not_fail_stream(
+    async_session: AsyncSession,
+    workspace_run: WorkspaceRun,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("langflow.api.build.STREAMING_ACTIVITY_REFRESH_S", 0.01)
+    fake_queue_service = _WorkspaceStreamFakeQueueService()
+    fake_queue_service.fail_touch_activity = True
+    fake_queue_service.set_events([{"event": "token", "data": "ok"}, {"event": "end", "data": {}}])
+
+    envelopes = [
+        envelope
+        async for envelope in WorkspaceRunService._workspace_envelopes_from_build_queue(
+            session=async_session,
+            run=workspace_run,
+            queue_service=fake_queue_service,
+            job_id="failing-heartbeat-job",
+        )
+    ]
+
+    assert any(envelope["event"] == "message.delta" for envelope in envelopes)
+    assert envelopes[-1]["payload"]["payload"]["status"] == "COMPLETED"
+
+
+async def test_workspace_build_queue_hidden_empty_add_message_then_end_fails_no_answer(
+    async_session: AsyncSession,
+    workspace_run: WorkspaceRun,
+) -> None:
+    message = _agent_steps_assistant_message(workspace_run, state="complete")
+    await _persist(async_session, message)
+
+    envelopes = await _collect_build_queue_workspace_envelopes(
+        async_session,
+        workspace_run,
+        [
+            {"event": "add_message", "data": {"id": str(message.id), "properties": {"state": "complete"}}},
+            {"event": "end", "data": {}},
+        ],
+    )
+
+    assert any(envelope["event"] == "workspace.error" for envelope in envelopes)
+    assert envelopes[-1]["payload"]["payload"]["status"] == "FAILED"
+    assert any(
+        envelope["event"] == "trace.event.created"
+        and envelope["payload"]["payload"].get("raw_event", {}).get("reason") == "no_visible_assistant_response"
+        for envelope in envelopes
+    )
+
+
+async def test_workspace_build_queue_sentinel_without_visible_output_fails_cancelled(
+    async_session: AsyncSession,
+    workspace_run: WorkspaceRun,
+) -> None:
+    envelopes = await _collect_build_queue_workspace_envelopes(async_session, workspace_run, [])
+
+    assert any(envelope["event"] == "workspace.error" for envelope in envelopes)
+    assert envelopes[-1]["payload"]["payload"]["status"] == "FAILED"
+    assert any(
+        envelope["event"] == "trace.event.created"
+        and envelope["payload"]["payload"].get("raw_event", {}).get("reason") == "build_cancelled"
+        for envelope in envelopes
+    )
 
 
 async def test_workspace_build_queue_object_token_payload_does_not_emit_json_like_message_delta(
@@ -5069,7 +5174,11 @@ async def test_stream_workspace_run_message_suppresses_duplicate_empty_agent_ste
     )
 
     runtime_events = [event for event in events if event["event"] not in {"run.status.updated", "message.created"}]
-    assert [event["event"] for event in runtime_events] == ["trace.event.created"]
+    assert [event["event"] for event in runtime_events] == [
+        "trace.event.created",
+        "workspace.error",
+        "trace.event.created",
+    ]
     assistant_message_events = [
         event
         for event in events
@@ -5080,6 +5189,8 @@ async def test_stream_workspace_run_message_suppresses_duplicate_empty_agent_ste
     messages = await WorkspaceRunService.list_run_messages(async_session, current_user, workspace_run.id)
     assert [(message.actor, message.text) for message in messages.items] == [("user", "Run with agent steps")]
     assert await async_session.get(MessageTable, agent_steps_message.id) is None
+    await async_session.refresh(workspace_run)
+    assert workspace_run.status == WorkspaceRunStatus.FAILED
 
 
 async def test_shared_workspace_stream_persists_source_add_message_in_run_namespace_for_get_messages(

@@ -4,6 +4,7 @@ import type { WorkspaceRunGuardrailsResponse } from "@/controllers/API/queries/w
 import { normalizeGuardrailsSection } from "../normalizeGuardrailsSection";
 import { workspaceLightTheme } from "../theme";
 import type { NormalizedGuardrails } from "../types";
+import { TEST_AGENT_WORKSPACE_RUN } from "../__fixtures__/agentWorkspaceRunFixtures";
 import { GuardrailsSection } from "./GuardrailsSection";
 
 const buildGuardrails = (
@@ -162,6 +163,21 @@ describe("GuardrailsSection", () => {
 
     expect(screen.getByTestId("guardrails-section-empty")).toHaveTextContent(
       "No guardrail checks or events yet",
+    );
+
+    rerender(
+      <GuardrailsSection
+        section={{
+          data: buildGuardrails({ checks: [], events: [] }),
+          isLoading: false,
+        }}
+        theme={workspaceLightTheme}
+        fallbackRun={{ ...TEST_AGENT_WORKSPACE_RUN, status: "failed" }}
+      />,
+    );
+
+    expect(screen.getByTestId("guardrails-section-empty")).toHaveTextContent(
+      "Guardrails are unavailable because the run failed before policy checks completed.",
     );
 
     rerender(

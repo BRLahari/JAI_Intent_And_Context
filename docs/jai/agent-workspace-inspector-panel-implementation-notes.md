@@ -81,3 +81,9 @@ The initial low-risk integrations are deliberately narrow:
 
 - SQL Database query execution emits a `table` evidence source when a simple `FROM <table>` reference can be identified, otherwise `query`, with `queryHash` instead of raw SQL. File-backed database paths are not emitted as evidence metadata.
 - Knowledge Base retrieval emits capped `knowledge_base` evidence for retrieved chunks using safe metadata identifiers and ranking/score metadata, never the retrieved document text. Restriction/classification flags are preserved from both top-level metadata and `source_metadata` with the most restrictive value winning, suppress source-identifying metadata when present, URL/URI query credentials are stripped, and vector distances are not recorded as confidence.
+
+## Failed/no-answer inspector empty states
+
+The inspector must not imply that no company data was referenced when a run failed before producing a visible assistant answer. For a completed run with no evidence rows, Evidence shows “No company data was referenced for this answer.” For a failed/no-answer run, Evidence shows that evidence is unavailable because the run failed before producing an answer. Guardrails uses the same distinction: completed runs can show an empty checks/events state, while failed runs show a neutral unavailable state if policy checks did not run.
+
+Trace diagnostics from the Workspace build stream include `no_visible_assistant_response` and `build_cancelled` reasons so a failed run is explainable even when the only build artifacts are hidden/empty assistant `add_message` trace events.

@@ -1369,3 +1369,13 @@ Evidence redaction now fails closed for unknown source types, honors both snake_
 ## Runtime bridge classification hardening — 2026-06-21
 
 Guardrail display-message sanitization treats prompt-labeled runtime content as unsafe, not only raw SQL or secret-like key names. Evidence runtime metadata preserves server-side restriction and classification flags (`visibility`, `access`, `restricted*`, `classification`, `dataClassification`) so original runs and branch-copied runs keep the same redaction decisions while client-safe metadata continues to omit those control flags and source-identifying fields when names are redacted.
+
+## Workspace build stream heartbeat and no-answer failures
+
+Workspace run streaming consumes the build queue directly rather than using the Playground `create_flow_response()` streaming path. The Workspace stream therefore maintains its own build-queue activity heartbeat while it is waiting for queue output. This keeps quiet but valid long-running builds from being cancelled solely because no SSE-visible queue event was emitted for a watchdog interval.
+
+A Workspace run is only marked `COMPLETED` after visible assistant output has been observed, either as a non-empty `message.delta` or as a visible assistant `message.created`/`message.completed` event. Hidden or empty assistant `add_message` events remain trace-only diagnostics and do not count as an answer. If the build ends without visible assistant output, Workspace marks the run `FAILED`, emits a `workspace.error`, and records a safe trace diagnostic with `reason="no_visible_assistant_response"`. If the build is cancelled or the queue closes before an answer, Workspace records `reason="build_cancelled"` and also fails the run.
+
+The diagnostic payload includes only safe counters, run/session/job identifiers, and event counts. It must not include raw SQL, raw tool input/output, private prompts, credentials, tokens, or reasoning content.
+
+Runtime observations for Evidence and Guardrails continue to be written through the Workspace observation recorder. Evidence sources are emitted as `evidence.source.created`; guardrail decisions are emitted as `guardrail.check.updated`. Empty-state UI distinguishes a completed answer with no evidence from a failed/no-answer run where evidence and guardrails are unavailable.
