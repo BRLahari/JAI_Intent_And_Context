@@ -1924,23 +1924,35 @@ describe("AgentWorkspacePage", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("attaches files through the tools menu and keeps chips out of the footer", async () => {
+  it("expands the composer slot when attachments are present so the textarea remains visible", async () => {
     render(<AgentWorkspacePage />);
     await findSessionButton("Default Session");
 
+    const composerSlot = screen.getByTestId("workspace-composer-slot");
+    expect(composerSlot).toHaveClass("h-[144px]", "sm:h-[128px]");
+
     await uploadComposerFile("tools-menu-evidence.csv");
 
+    const textarea = screen.getByTestId("workspace-prompt-input");
     const tray = screen.getByTestId("workspace-attachment-tray");
     const footer = screen.getByTestId("workspace-composer-footer");
 
+    expect(composerSlot).toHaveClass("h-[248px]", "sm:h-[232px]");
+    expect(textarea).toBeVisible();
+    expect(textarea).toHaveClass("min-h-[52px]");
+    expect(tray).toBeInTheDocument();
     expect(tray).toHaveTextContent("tools-menu-evidence.csv");
+    expect(
+      within(tray).getByTestId("workspace-attachment-chip"),
+    ).toHaveTextContent("tools-menu-evidence.csv");
+    expect(
+      within(footer).queryByTestId("workspace-attachment-chip"),
+    ).not.toBeInTheDocument();
     expect(footer).not.toHaveTextContent("tools-menu-evidence.csv");
     expect(footer).toContainElement(
       screen.getByTestId("workspace-composer-tools-button"),
     );
-    expect(footer).toContainElement(
-      screen.getByTestId("workspace-prompt-send"),
-    );
+    expect(screen.getByTestId("workspace-prompt-send")).toBeVisible();
   });
 
   it("does not render Snowflake or demo tool cards when persisted run detail has no tool data", async () => {

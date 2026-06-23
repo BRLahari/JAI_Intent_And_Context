@@ -6,10 +6,8 @@ import {
   within,
 } from "@testing-library/react";
 import type { ComponentProps } from "react";
-import {
-  WorkspacePromptInput,
-  type WorkspacePromptSubmitPayload,
-} from "../WorkspacePromptInput";
+import type { WorkspacePromptSubmitPayload } from "@/features/agent-workspace/contracts/workspaceUiTypes";
+import { WorkspacePromptInput } from "../WorkspacePromptInput";
 
 const mockUseAvailableLanguageModels = jest.fn();
 const mockUseGetWorkspaceEvidenceScopes = jest.fn();
@@ -140,7 +138,7 @@ describe("WorkspacePromptInput tools layout", () => {
     );
     expect(dialog).not.toHaveAttribute("role", "menu");
     expect(dialog).not.toHaveClass("-translate-y-full");
-    expect(dialog).toHaveStyle({ top: "16px" });
+    expect(dialog).toHaveClass("fixed");
     expect(
       within(dialog).getByTestId("workspace-tools-attach-files"),
     ).not.toHaveAttribute("role", "menuitem");
