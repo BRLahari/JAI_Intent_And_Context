@@ -10,7 +10,7 @@ const asRecord = (value: unknown): Record<string, unknown> =>
   value && typeof value === "object" ? (value as Record<string, unknown>) : {};
 
 const asMemoryScope = (value: unknown): NormalizedMemoryLedgerRow["scope"] => {
-  if (value === "user" || value === "session" || value === "tenant") {
+  if (value === "user" || value === "session" || value === "tenant" || value === "run") {
     return value;
   }
   return "unknown";
@@ -48,7 +48,7 @@ const buildMemorySafetySummary = (
       ...counts,
       [item.scope]: counts[item.scope] + 1,
     }),
-    { tenant: 0, session: 0, user: 0, unknown: 0 },
+    { tenant: 0, session: 0, user: 0, run: 0, unknown: 0 },
   );
 
   return [
@@ -83,6 +83,11 @@ const buildMemorySafetySummary = (
       id: "user-scope-count",
       label: "User scope",
       value: String(scopeCounts.user),
+    },
+    {
+      id: "run-scope-count",
+      label: "Run scope",
+      value: String(scopeCounts.run),
     },
   ];
 };

@@ -23,7 +23,7 @@ function scopeStyle(
       borderColor: theme.successBorder,
       color: theme.success,
     };
-  if (scope === "session")
+  if (scope === "session" || scope === "run")
     return {
       backgroundColor: theme.surfaceBlue,
       borderColor: theme.surfaceBlueBorder,

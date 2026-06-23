@@ -201,6 +201,19 @@ export function getConversationBlockText(block: Record<string, unknown>) {
   }).filter((value): value is string => value !== undefined);
 }
 
+const NON_CONVERSATION_BLOCK_MARKERS = new Set([
+  "agent steps",
+  "agent step",
+  "agent_steps",
+  "tool use",
+  "tool_use",
+  "tools",
+  "tool",
+  "trace",
+  "status",
+  "debug",
+]);
+
 const hasRenderableToolUseBlock = (
   contentBlocks: ConversationContentBlock[] | undefined,
 ) =>
@@ -211,6 +224,47 @@ const hasRenderableToolUseBlock = (
     return (
       Array.isArray(contents) &&
       contents.some((content) => readRecord(content)?.type === "tool_use")
+    );
+  });
+
+const hasNonConversationContentBlockMarker = (
+  contentBlocks: ConversationContentBlock[] | undefined,
+) =>
+  Array.isArray(contentBlocks) &&
+  contentBlocks.some((block) => {
+    const record = readRecord(block);
+    const blockType =
+      typeof record?.type === "string" ? normalizeControlValue(record.type) : "";
+    const blockTitle =
+      typeof record?.title === "string" ? normalizeControlValue(record.title) : "";
+
+    if (
+      NON_CONVERSATION_BLOCK_MARKERS.has(blockType) ||
+      NON_CONVERSATION_BLOCK_MARKERS.has(blockTitle)
+    ) {
+      return true;
+    }
+
+    const contents = record?.contents;
+    return (
+      Array.isArray(contents) &&
+      contents.some((content) => {
+        const contentRecord = readRecord(content);
+        const contentType =
+          typeof contentRecord?.type === "string"
+            ? normalizeControlValue(contentRecord.type)
+            : "";
+        const header = readRecord(contentRecord?.header);
+        const headerTitle =
+          typeof header?.title === "string"
+            ? normalizeControlValue(header.title)
+            : "";
+
+        return (
+          NON_CONVERSATION_BLOCK_MARKERS.has(contentType) ||
+          NON_CONVERSATION_BLOCK_MARKERS.has(headerTitle)
+        );
+      })
     );
   });
 
@@ -251,11 +305,9 @@ export function isRenderableConversationMessage(
     return false;
   }
 
-  const hasRenderableContentBlocks =
-    getConversationMessageBody(message).length > 0 ||
-    hasRenderableToolUseBlock(message.contentBlocks);
+  const messageBody = getConversationMessageBody(message);
 
-  if (hasRenderableContentBlocks) {
+  if (messageBody.length > 0) {
     return true;
   }
 
@@ -267,7 +319,17 @@ export function isRenderableConversationMessage(
     return true;
   }
 
-  return getConversationMessageBody(message).length > 0;
+  const hasToolUseBlock = hasRenderableToolUseBlock(message.contentBlocks);
+
+  if (
+    message.role === "assistant" &&
+    hasNonConversationContentBlockMarker(message.contentBlocks) &&
+    !hasToolUseBlock
+  ) {
+    return false;
+  }
+
+  return hasToolUseBlock;
 }
 
 export function formatConversationTimestamp(timestamp?: string | null) {

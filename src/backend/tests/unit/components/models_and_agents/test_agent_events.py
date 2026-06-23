@@ -1002,3 +1002,62 @@ async def test_agent_streaming_preserves_message_id():
     assert token_events[1]["id"] == "test-persisted-id"
     assert result.properties.state == "complete"
     assert result.text == "Hello world"
+
+
+@pytest.mark.asyncio
+async def test_streaming_chunks_persist_without_agent_finish_output():
+    send_message = create_mock_send_message()
+    events = [
+        {"event": "on_chat_model_stream", "data": {"chunk": AIMessageChunk(content="ORCHID")}},
+        {"event": "on_chat_model_stream", "data": {"chunk": AIMessageChunk(content="-731")}},
+    ]
+    agent_message = Message(sender=MESSAGE_SENDER_AI, sender_name="Agent", content_blocks=[ContentBlock(title="Agent Steps", contents=[])])
+
+    result = await process_agent_events(create_event_iterator(events), agent_message, send_message)
+
+    assert result.text == "ORCHID-731"
+
+
+@pytest.mark.asyncio
+async def test_tool_calling_stream_persists_final_answer_text():
+    send_message = create_mock_send_message()
+    answer = "ORCHID-731\nCompany data used: no."
+    events = [
+        {"event": "on_tool_start", "name": "Workspace Memory Probe", "run_id": "run-1", "data": {"input": {"memory_key": "memory_smoke_code"}}},
+        {"event": "on_tool_end", "name": "Workspace Memory Probe", "run_id": "run-1", "data": {"output": "MEM_RECALLED: memory_smoke_code=ORCHID-731"}},
+        {"event": "on_chat_model_stream", "data": {"chunk": AIMessageChunk(content=answer)}},
+    ]
+    agent_message = Message(sender=MESSAGE_SENDER_AI, sender_name="Agent", content_blocks=[ContentBlock(title="Agent Steps", contents=[])])
+
+    result = await process_agent_events(create_event_iterator(events), agent_message, send_message)
+
+    assert result.text == answer
+
+
+@pytest.mark.asyncio
+async def test_agent_finish_output_replaces_streaming_text():
+    send_message = create_mock_send_message()
+    events = [
+        {"event": "on_chat_model_stream", "data": {"chunk": AIMessageChunk(content="partial")}},
+        {"event": "on_chain_end", "data": {"output": AgentFinish(return_values={"output": "final answer"}, log="")}},
+    ]
+    agent_message = Message(sender=MESSAGE_SENDER_AI, sender_name="Agent", content_blocks=[ContentBlock(title="Agent Steps", contents=[])])
+
+    result = await process_agent_events(create_event_iterator(events), agent_message, send_message)
+
+    assert result.text == "final answer"
+
+
+@pytest.mark.asyncio
+async def test_non_text_tool_use_stream_chunks_do_not_pollute_message_text():
+    send_message = create_mock_send_message()
+    events = [
+        {"event": "on_chat_model_stream", "data": {"chunk": AIMessageChunk(content=[{"type": "tool_use", "name": "tool"}])}},
+        {"event": "on_chat_model_stream", "data": {"chunk": AIMessageChunk(content=[{"partial_json": "{\\\"x"}])}},
+        {"event": "on_chat_model_stream", "data": {"chunk": AIMessageChunk(content=[{"index": 0}])}},
+    ]
+    agent_message = Message(sender=MESSAGE_SENDER_AI, sender_name="Agent", content_blocks=[ContentBlock(title="Agent Steps", contents=[])])
+
+    result = await process_agent_events(create_event_iterator(events), agent_message, send_message)
+
+    assert result.text == ""

@@ -148,6 +148,40 @@ def _extract_output_text(output: str | list) -> str:
     return ""
 
 
+def _append_stream_text(existing: str | None, chunk: str) -> str:
+    """Append a streamed text chunk while avoiding duplicate cumulative chunks."""
+    if not chunk:
+        return existing or ""
+    if not existing:
+        return chunk
+    if chunk.startswith(existing):
+        return chunk
+    if existing.endswith(chunk):
+        return existing
+    return existing + chunk
+
+
+def _extract_output_text_from_content_blocks(content_blocks: list[ContentBlock] | None) -> str:
+    """Best-effort final answer extraction from explicit Output text blocks only."""
+    if not content_blocks:
+        return ""
+    for block in content_blocks:
+        contents = getattr(block, "contents", None)
+        if not isinstance(contents, list):
+            continue
+        for content in reversed(contents):
+            header = getattr(content, "header", None)
+            title = header.get("title") if isinstance(header, dict) else None
+            if not isinstance(title, str) or title.strip().lower() != "output":
+                continue
+            if getattr(content, "type", None) != "text":
+                continue
+            text = getattr(content, "text", None)
+            if isinstance(text, str) and text.strip():
+                return text
+    return ""
+
+
 async def handle_on_chain_end(
     event: dict[str, Any],
     agent_message: Message,
@@ -161,15 +195,17 @@ async def handle_on_chain_end(
     data_output = event["data"].get("output")
     if data_output and isinstance(data_output, AgentFinish) and data_output.return_values.get("output"):
         output = data_output.return_values.get("output")
+        output_text = _extract_output_text(output)
 
-        agent_message.text = _extract_output_text(output)
+        if output_text:
+            agent_message.text = output_text
         agent_message.properties.state = "complete"
         # Add duration to the last content if it exists
         if agent_message.content_blocks:
             duration = _calculate_duration(start_time)
             text_content = TextContent(
                 type="text",
-                text=agent_message.text,
+                text=agent_message.text or "",
                 duration=duration,
                 header={"title": "Output", "icon": "MessageSquare"},
             )
@@ -304,7 +340,9 @@ async def handle_on_chain_stream(
     if isinstance(data_chunk, dict) and data_chunk.get("output"):
         output = data_chunk.get("output")
         if output and isinstance(output, str | list):
-            agent_message.text = _extract_output_text(output)
+            output_text = _extract_output_text(output)
+            if output_text:
+                agent_message.text = output_text
         agent_message.properties.state = "complete"
         # Don't call send_message_callback here - we must update in place
         # in order to keep the message id consistent throughout the stream.
@@ -315,18 +353,21 @@ async def handle_on_chain_stream(
         # For streaming, send token event if callback is available
         # Note: we should expect the callback, but we keep it optional for backwards compatibility
         # as of v1.6.5
-        if output_text is not None and output_text != "" and send_token_callback and message_id:
-            await asyncio.to_thread(
-                send_token_callback,
-                data={
-                    "chunk": output_text,
-                    "id": str(message_id),
-                },
-            )
+        if output_text:
+            if send_token_callback and message_id:
+                await asyncio.to_thread(
+                    send_token_callback,
+                    data={
+                        "chunk": output_text,
+                        "id": str(message_id),
+                    },
+                )
 
-        if not agent_message.text:
-            # Starts the timer when the first message is starting to be generated
-            start_time = perf_counter()
+            had_existing_text = bool(agent_message.text)
+            agent_message.text = _append_stream_text(agent_message.text, output_text)
+            if not had_existing_text:
+                # Starts the timer when the first message is starting to be generated
+                start_time = perf_counter()
     return agent_message, start_time
 
 
@@ -423,6 +464,8 @@ async def process_agent_events(
                     )
 
         agent_message.properties.state = "complete"
+        if not agent_message.text:
+            agent_message.text = _extract_output_text_from_content_blocks(agent_message.content_blocks)
         # Final DB update with the complete message (skip_db_update=False by default)
         agent_message = await send_message_callback(message=agent_message)
     except Exception as e:

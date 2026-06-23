@@ -5440,7 +5440,14 @@ class WorkspaceRunService:
         if not WorkspaceRunService._is_non_conversation_assistant_message(message):
             return False
         state = WorkspaceRunService._message_state(message, build_data)
-        return state in {"partial", "streaming", "in_progress", "pending"}
+        if state in {"partial", "streaming", "in_progress", "pending"}:
+            return True
+        if state is not None:
+            return False
+        if not isinstance(build_data, dict):
+            return True
+        terminal = build_data.get("terminal") or build_data.get("is_terminal") or build_data.get("isTerminal")
+        return terminal is not True
 
     @staticmethod
     def _is_terminal_empty_non_conversation_assistant_message(
@@ -5450,7 +5457,7 @@ class WorkspaceRunService:
         if not WorkspaceRunService._is_non_conversation_assistant_message(message):
             return False
         state = WorkspaceRunService._message_state(message, build_data)
-        if state in {None, "complete", "completed", "done", "final"}:
+        if state in {"complete", "completed", "done", "final"}:
             return True
         if not isinstance(build_data, dict):
             return False

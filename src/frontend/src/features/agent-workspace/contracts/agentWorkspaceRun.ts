@@ -151,7 +151,7 @@ export type TraceEvent = {
 export type MemoryLedgerItem = {
   id: string;
   // scope controls badge color and helps users understand persistence ownership.
-  scope: "user" | "session" | "tenant";
+  scope: "user" | "session" | "tenant" | "run";
   key: string;
   value: string;
   redactedValue?: string | null;

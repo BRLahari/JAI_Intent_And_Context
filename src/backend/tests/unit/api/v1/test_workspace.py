@@ -4553,14 +4553,18 @@ async def _collect_add_message_envelopes(
     emitted_message_ids: set[UUID],
     *,
     build_properties: dict[str, object] | None = None,
+    build_data: dict[str, object] | None = None,
 ) -> list[dict[str, object]]:
     properties = build_properties if build_properties is not None else message.properties
+    data = {"id": str(message.id), "properties": properties}
+    if build_data is not None:
+        data.update(build_data)
     return [
         envelope
         async for envelope in WorkspaceRunService._build_message_envelopes_from_add_message(
             session,
             run,
-            {"id": str(message.id), "properties": properties},
+            data,
             emitted_message_ids=emitted_message_ids,
         )
     ]
@@ -4639,7 +4643,7 @@ async def test_workspace_add_message_terminal_empty_agent_steps_assistant_messag
     assert all(envelope["event"] != "message.created" for envelope in envelopes)
 
 
-async def test_workspace_add_message_unstated_empty_agent_steps_assistant_message_converts_to_trace(
+async def test_workspace_add_message_unstated_empty_agent_steps_assistant_message_is_partial_trace(
     async_session: AsyncSession,
     workspace_run: WorkspaceRun,
 ) -> None:
@@ -4648,6 +4652,24 @@ async def test_workspace_add_message_unstated_empty_agent_steps_assistant_messag
     emitted_message_ids: set[UUID] = set()
 
     envelopes = await _collect_add_message_envelopes(async_session, workspace_run, message, emitted_message_ids)
+
+    assert await async_session.get(MessageTable, message.id) is not None
+    assert message.id not in emitted_message_ids
+    assert any(envelope["event"] == "trace.event.created" for envelope in envelopes)
+    assert all(envelope["event"] != "message.created" for envelope in envelopes)
+
+
+async def test_workspace_add_message_terminal_flag_empty_agent_steps_assistant_message_converts_to_trace(
+    async_session: AsyncSession,
+    workspace_run: WorkspaceRun,
+) -> None:
+    message = _agent_steps_assistant_message(workspace_run)
+    await _persist(async_session, message)
+    emitted_message_ids: set[UUID] = set()
+
+    envelopes = await _collect_add_message_envelopes(
+        async_session, workspace_run, message, emitted_message_ids, build_data={"terminal": True}
+    )
 
     assert await async_session.get(MessageTable, message.id) is None
     assert message.id in emitted_message_ids
