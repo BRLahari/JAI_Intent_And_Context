@@ -5539,6 +5539,64 @@ async def test_workspace_build_queue_data_result_memory_output_completes_run(
     assert envelopes[-1]["payload"]["payload"]["status"] == "COMPLETED"
 
 
+async def test_workspace_build_queue_data_result_reuses_existing_final_message(
+    async_session: AsyncSession,
+    workspace_run: WorkspaceRun,
+) -> None:
+    final_text = "MEM_STORED: memory_smoke_code=ORCHID-731"
+    message = MessageTable(
+        text=final_text,
+        sender="Machine",
+        sender_name="AI",
+        session_id=workspace_run.session_id,
+        flow_id=workspace_run.flow_id,
+        content_blocks=[],
+        category="message",
+    )
+    await _persist(async_session, message)
+
+    envelopes = await _collect_build_queue_workspace_envelopes(
+        async_session,
+        workspace_run,
+        [
+            {"event": "add_message", "data": {"data": {"result": final_text}, "properties": {"state": "complete"}}},
+            {"event": "end", "data": {}},
+        ],
+    )
+
+    message_events = [envelope for envelope in envelopes if envelope["event"].startswith("message.")]
+    assert [envelope["event"] for envelope in message_events] == ["message.created", "message.completed"]
+    assert message_events[0]["payload"]["id"] == str(message.id)
+
+    rows = (
+        await async_session.exec(
+            select(MessageTable)
+            .where(MessageTable.flow_id == workspace_run.flow_id)
+            .where(MessageTable.text == final_text)
+        )
+    ).all()
+    assert [row.id for row in rows] == [message.id]
+
+
+async def test_workspace_build_queue_structured_data_result_completes_run(
+    async_session: AsyncSession,
+    workspace_run: WorkspaceRun,
+) -> None:
+    envelopes = await _collect_build_queue_workspace_envelopes(
+        async_session,
+        workspace_run,
+        [
+            {"event": "add_message", "data": {"data": {"result": {"message": {"text": "Structured final"}}}}},
+            {"event": "end", "data": {}},
+        ],
+    )
+
+    message_events = [envelope for envelope in envelopes if envelope["event"].startswith("message.")]
+    assert [envelope["event"] for envelope in message_events] == ["message.created", "message.completed"]
+    assert message_events[0]["payload"]["text"] == "Structured final"
+    assert envelopes[-1]["payload"]["payload"]["status"] == "COMPLETED"
+
+
 async def test_workspace_build_queue_data_output_sql_final_answer_completes_run(
     async_session: AsyncSession,
     workspace_run: WorkspaceRun,
@@ -5589,7 +5647,7 @@ async def test_workspace_build_queue_user_authored_synthetic_message_preserves_s
         [
             {
                 "event": "add_message",
-                "data": {"sender": "User", "senderName": "Pat", "text": "Runtime echoed user text differently"},
+                "data": {"role": "user", "senderName": "Pat", "text": "Runtime echoed user text differently"},
             },
             {"event": "end", "data": {}},
         ],

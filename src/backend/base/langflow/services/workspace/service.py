@@ -5623,7 +5623,7 @@ class WorkspaceRunService:
     def _is_user_build_message(data: dict[str, Any]) -> bool:
         """Return whether build event metadata identifies the message as user-authored."""
         user_like_actors = {"user", "human", "you"}
-        for key in ("sender", "sender_name", "senderName", "actor"):
+        for key in ("sender", "sender_name", "senderName", "actor", "role"):
             value = data.get(key)
             if isinstance(value, str) and value.strip().lower() in user_like_actors:
                 return True
@@ -5999,6 +5999,8 @@ class WorkspaceRunService:
         if not isinstance(text, str):
             text = WorkspaceRunService._extract_text_delta(data, include_nested=False)
         if not isinstance(text, str):
+            text = WorkspaceRunService._extract_renderable_message_text(data)
+        if not isinstance(text, str):
             return None
         sender = data.get("sender")
         sender_name = data.get("sender_name") or data.get("senderName")
@@ -6218,6 +6220,16 @@ class WorkspaceRunService:
             field_value = value.get(key)
             if isinstance(field_value, str) and field_value.strip():
                 return WorkspaceRunService._redact_renderable_text_field(key, field_value)
+            if isinstance(field_value, dict) and not WorkspaceRunService._payload_looks_non_conversation(field_value):
+                nested = WorkspaceRunService._extract_renderable_message_text(field_value)
+                if not nested:
+                    message_value = field_value.get("message")
+                    if isinstance(message_value, dict) and not WorkspaceRunService._payload_looks_non_conversation(
+                        message_value
+                    ):
+                        nested = WorkspaceRunService._extract_renderable_message_text(message_value)
+                if nested:
+                    return nested
 
         content_value = value.get("content")
         if isinstance(content_value, str) and content_value.strip():
@@ -6245,6 +6257,18 @@ class WorkspaceRunService:
                 field_value = data.get(key)
                 if isinstance(field_value, str) and field_value.strip():
                     return WorkspaceRunService._redact_renderable_text_field(key, field_value)
+                if isinstance(field_value, dict) and not WorkspaceRunService._payload_looks_non_conversation(
+                    field_value
+                ):
+                    nested = WorkspaceRunService._extract_renderable_message_text(field_value)
+                    if not nested:
+                        message_value = field_value.get("message")
+                        if isinstance(message_value, dict) and not WorkspaceRunService._payload_looks_non_conversation(
+                            message_value
+                        ):
+                            nested = WorkspaceRunService._extract_renderable_message_text(message_value)
+                    if nested:
+                        return nested
             nested = WorkspaceRunService._extract_renderable_message_text(data)
             if nested:
                 return nested
