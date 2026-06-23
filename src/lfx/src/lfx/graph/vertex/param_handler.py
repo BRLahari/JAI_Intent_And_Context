@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Any
 
 import pandas as pd
 
+from lfx.graph.vertex.connection_input import build_connection_input_runtime_value, is_connection_input_template
 from lfx.log.logger import logger
 from lfx.schema.data import Data
 from lfx.services.deps import get_storage_service
@@ -196,7 +197,9 @@ class ParameterHandler:
         """Process direct type fields."""
         val = field.get("value")
 
-        if field.get("type") == "code":
+        if is_connection_input_template(field):
+            params[field_name] = build_connection_input_runtime_value(field)
+        elif field.get("type") == "code":
             params = self._handle_code_field(field_name, val, params)
         elif field.get("type") in {"dict", "NestedDict"}:
             params = self._handle_dict_field(field_name, val, params)

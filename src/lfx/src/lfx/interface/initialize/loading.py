@@ -9,6 +9,7 @@ import orjson
 from pydantic import PydanticDeprecatedSince20
 
 from lfx.custom.eval import eval_custom_component_code
+from lfx.graph.vertex.connection_input import build_connection_input_runtime_value, is_connection_input_template
 from lfx.log.logger import logger
 from lfx.schema.artifact import get_artifact_type, post_process_raw
 from lfx.schema.data import Data
@@ -80,8 +81,14 @@ async def get_instance_results(
         raise ValueError(msg)
 
 
+def _extract_template_param_value(value: Any) -> Any:
+    if is_connection_input_template(value) and "value" in value:
+        return build_connection_input_runtime_value(value)
+    return value
+
+
 def get_params(vertex_params):
-    params = vertex_params
+    params = {key: _extract_template_param_value(value) for key, value in vertex_params.items()}
     params = convert_params_to_sets(params)
     params = convert_kwargs(params)
     return params.copy()
