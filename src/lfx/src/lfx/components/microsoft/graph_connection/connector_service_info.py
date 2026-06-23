@@ -124,9 +124,17 @@ class MicrosoftGraphConnection(Component):
         return _DEFAULT_SLOT
 
     @staticmethod
-    def sanitize_connection_payload(payload: Mapping[str, Any]) -> dict[str, Any]:
+    def _contains_bearer_token(value: Any) -> bool:
+        return isinstance(value, str) and ("Bearer " in value or "bearer " in value)
+
+    @classmethod
+    def sanitize_connection_payload(cls, payload: Mapping[str, Any]) -> dict[str, Any]:
         """Keep only frontend-safe Microsoft connection response fields."""
-        return {key: value for key, value in payload.items() if key in _ALLOWED_CONNECTION_FIELDS}
+        return {
+            key: value
+            for key, value in payload.items()
+            if key in _ALLOWED_CONNECTION_FIELDS and not cls._contains_bearer_token(value)
+        }
 
 
 class MicrosoftConnectorServiceInfo(Component):

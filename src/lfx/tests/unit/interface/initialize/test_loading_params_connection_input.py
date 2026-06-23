@@ -72,6 +72,14 @@ def test_non_connection_input_with_type_value_payload_is_preserved() -> None:
     }
 
 
+def test_literal_connect_type_payload_without_connection_input_marker_is_preserved() -> None:
+    payload = {"type": "connect", "value": {"foo": "bar"}, "name": "literal"}
+
+    result = get_params({"body": payload})
+
+    assert result == {"body": payload}
+
+
 def test_connection_input_runtime_connection_strips_secret_fields() -> None:
     result = get_params(
         {
@@ -108,6 +116,38 @@ def test_connection_input_runtime_connection_strips_secret_fields() -> None:
         "secret-token",
     ]:
         assert forbidden not in serialized
+
+
+def test_connection_input_with_sibling_connection_sanitizes_composite_value() -> None:
+    result = get_params(
+        {
+            "connection_slot": {
+                "_input_type": "ConnectionInput",
+                "type": "connect",
+                "value": {
+                    "value": "default",
+                    "connection": {"access_token": "secret-value-token"},
+                },
+                "connection": {
+                    "connection_slot": "default",
+                    "connection_id": "mconn_sibling_safe",
+                    "status": "active",
+                },
+            }
+        }
+    )
+
+    assert result == {
+        "connection_slot": {
+            "value": "default",
+            "connection": {
+                "connection_slot": "default",
+                "connection_id": "mconn_sibling_safe",
+                "status": "active",
+            },
+        }
+    }
+    assert "secret-value-token" not in repr(result)
 
 
 def test_connection_input_composite_value_is_sanitized_without_sibling_connection() -> None:

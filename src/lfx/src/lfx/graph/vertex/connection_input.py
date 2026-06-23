@@ -38,9 +38,7 @@ _CONNECTION_INPUT_SAFE_FIELDS = {
 
 
 def is_connection_input_template(field: Any) -> bool:
-    return isinstance(field, Mapping) and (
-        field.get("_input_type") == "ConnectionInput" or field.get("type") == "connect"
-    )
+    return isinstance(field, Mapping) and field.get("_input_type") == "ConnectionInput"
 
 
 def _contains_bearer_token(value: Any) -> bool:
@@ -62,6 +60,19 @@ def sanitize_connection_input_runtime_connection(connection: Mapping[str, Any]) 
     return sanitized
 
 
+def _safe_connection_input_value(value: Any, fallback_connection: Mapping[str, Any] | None = None) -> Any:
+    if not isinstance(value, Mapping):
+        return value
+    if "value" in value:
+        nested_value = value.get("value")
+        return nested_value if not isinstance(nested_value, Mapping) else nested_value.get("value")
+    if slot := value.get("connection_slot"):
+        return slot
+    if fallback_connection is not None:
+        return fallback_connection.get("connection_slot")
+    return None
+
+
 def build_connection_input_runtime_value(field: Mapping[str, Any]) -> Any:
     """Extract the runtime value for a ConnectionInput template field.
 
@@ -72,10 +83,11 @@ def build_connection_input_runtime_value(field: Mapping[str, Any]) -> Any:
     value = field.get("value")
     connection = field.get("connection")
     if isinstance(connection, Mapping):
-        return {"value": value, "connection": sanitize_connection_input_runtime_connection(connection)}
+        safe_connection = sanitize_connection_input_runtime_connection(connection)
+        return {"value": _safe_connection_input_value(value, safe_connection), "connection": safe_connection}
     if isinstance(value, Mapping) and isinstance(value.get("connection"), Mapping):
         return {
-            "value": value.get("value"),
+            "value": _safe_connection_input_value(value),
             "connection": sanitize_connection_input_runtime_connection(value["connection"]),
         }
     return value

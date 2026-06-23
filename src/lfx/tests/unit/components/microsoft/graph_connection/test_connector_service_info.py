@@ -104,3 +104,18 @@ def test_graph_connection_handles_direct_id_alias_data_wrapped_and_serialized() 
         "resolved_connection_id": "mconn_serialized_resolved",
         "status": "active",
     }
+
+
+def test_graph_connection_strips_bearer_values_from_direct_alias_payload() -> None:
+    component = MicrosoftGraphConnection()
+    component.connection_slot = {
+        "connection_slot": "default",
+        "resolved_connection_id": "Bearer super-secret",
+        "id": "mconn_safe_alias",
+        "status": "active",
+    }
+
+    result = component.build_connection()
+
+    assert result.data == {"connection_slot": "default", "id": "mconn_safe_alias", "status": "active"}
+    assert "Bearer super-secret" not in repr(result.data)
