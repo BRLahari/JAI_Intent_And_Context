@@ -154,10 +154,11 @@ def _append_stream_text(existing: str | None, chunk: str) -> str:
         return existing or ""
     if not existing:
         return chunk
-    if chunk.startswith(existing):
+    # Some providers send cumulative chunks (e.g. "hel" then "hello").
+    # Only collapse that explicit prefix case; repeated normal deltas like
+    # "ha" then "ha" are legitimate text and must persist as "haha".
+    if chunk != existing and chunk.startswith(existing):
         return chunk
-    if existing.endswith(chunk):
-        return existing
     return existing + chunk
 
 

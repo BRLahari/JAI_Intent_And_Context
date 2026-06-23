@@ -4364,7 +4364,11 @@ class WorkspaceRunService:
                     .order_by(col(MessageTable.timestamp).asc(), col(MessageTable.id).asc())
                 )
             ).all()
-            messages = [WorkspaceRunService._build_export_message(message) for message in message_rows]
+            messages = [
+                WorkspaceRunService._build_export_message(message)
+                for message in message_rows
+                if not _is_workspace_hidden_message(message)
+            ]
 
         included_sections = ["run", "messages"]
         export = WorkspaceRunExport(
@@ -5365,6 +5369,8 @@ class WorkspaceRunService:
         if message.id in emitted_message_ids:
             return
         if WorkspaceRunService._is_partial_assistant_message(message, data):
+            WorkspaceRunService._mark_workspace_hidden_message(message)
+            session.add(message)
             raw_event = await WorkspaceRunService._append_raw_build_trace_event(
                 session,
                 run,
@@ -5388,6 +5394,11 @@ class WorkspaceRunService:
             yield WorkspaceRunService._build_run_event_stream_envelope(raw_event)
             return
         emitted_message_ids.add(message.id)
+        if _is_workspace_hidden_message(message):
+            WorkspaceRunService._clear_workspace_hidden_message(message)
+            session.add(message)
+            await session.commit()
+            await session.refresh(message)
         yield WorkspaceRunService._build_message_stream_envelope("message.created", run, message)
         actor = WorkspaceRunService._derive_message_actor(message.sender, message.sender_name)
         state = WorkspaceRunService._message_state(message, data)
@@ -5433,6 +5444,20 @@ class WorkspaceRunService:
                 if normalized:
                     return normalized
         return None
+
+    @staticmethod
+    def _mark_workspace_hidden_message(message: MessageTable) -> None:
+        metadata = dict(message.session_metadata) if isinstance(message.session_metadata, dict) else {}
+        metadata["workspace_hidden"] = True
+        message.session_metadata = metadata
+
+    @staticmethod
+    def _clear_workspace_hidden_message(message: MessageTable) -> None:
+        if not isinstance(message.session_metadata, dict) or "workspace_hidden" not in message.session_metadata:
+            return
+        metadata = dict(message.session_metadata)
+        metadata.pop("workspace_hidden", None)
+        message.session_metadata = metadata
 
     @staticmethod
     def _is_partial_assistant_message(message: MessageTable, build_data: dict[str, Any] | None = None) -> bool:

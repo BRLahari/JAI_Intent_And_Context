@@ -4603,7 +4603,9 @@ async def test_workspace_add_message_final_assistant_update_after_partial_render
     envelopes = await _collect_add_message_envelopes(async_session, workspace_run, message, emitted_message_ids)
 
     assert [envelope["event"] for envelope in envelopes] == ["message.created", "message.completed"]
-    assert await async_session.get(MessageTable, message.id) is not None
+    persisted_message = await async_session.get(MessageTable, message.id)
+    assert persisted_message is not None
+    assert persisted_message.session_metadata.get("workspace_hidden") is not True
 
 
 async def test_workspace_add_message_final_build_state_overrides_cached_partial_state(
@@ -4645,6 +4647,7 @@ async def test_workspace_add_message_terminal_empty_agent_steps_assistant_messag
 
 async def test_workspace_add_message_unstated_empty_agent_steps_assistant_message_is_partial_trace(
     async_session: AsyncSession,
+    current_user: User,
     workspace_run: WorkspaceRun,
 ) -> None:
     message = _agent_steps_assistant_message(workspace_run)
@@ -4653,10 +4656,27 @@ async def test_workspace_add_message_unstated_empty_agent_steps_assistant_messag
 
     envelopes = await _collect_add_message_envelopes(async_session, workspace_run, message, emitted_message_ids)
 
-    assert await async_session.get(MessageTable, message.id) is not None
+    hidden_message = await async_session.get(MessageTable, message.id)
+    assert hidden_message is not None
+    assert hidden_message.session_metadata["workspace_hidden"] is True
     assert message.id not in emitted_message_ids
     assert any(envelope["event"] == "trace.event.created" for envelope in envelopes)
     assert all(envelope["event"] != "message.created" for envelope in envelopes)
+
+    messages = await WorkspaceRunService.list_run_messages(async_session, current_user, workspace_run.id)
+    assert all(item.id != message.id for item in messages.items)
+
+    export = await WorkspaceRunService.export_run(
+        async_session,
+        current_user,
+        workspace_run.id,
+        format="json",
+        include_trace=False,
+        include_evidence=False,
+        include_memory=False,
+        include_ops=False,
+    )
+    assert all(item.id != message.id for item in export.messages)
 
 
 async def test_workspace_add_message_terminal_flag_empty_agent_steps_assistant_message_converts_to_trace(

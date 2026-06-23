@@ -6,6 +6,7 @@ import pytest
 from langchain_core.agents import AgentFinish
 from langchain_core.messages import AIMessageChunk
 from lfx.base.agents.events import (
+    _append_stream_text,
     _extract_output_text,
     handle_on_chain_end,
     handle_on_chain_start,
@@ -1061,3 +1062,11 @@ async def test_non_text_tool_use_stream_chunks_do_not_pollute_message_text():
     result = await process_agent_events(create_event_iterator(events), agent_message, send_message)
 
     assert result.text == ""
+
+
+def test_append_stream_text_preserves_repeated_delta_chunks():
+    assert _append_stream_text("ha", "ha") == "haha"
+
+
+def test_append_stream_text_replaces_cumulative_chunks():
+    assert _append_stream_text("ORCH", "ORCHID") == "ORCHID"
