@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from lfx.components.microsoft._shared.component_client import build_component_connector_client
 from lfx.components.microsoft._shared.component_connection import require_resolved_connection_id
-from lfx.components.microsoft.connector_client import build_connector_client
 from lfx.custom import Component
 from lfx.io import BoolInput, DataInput, DictInput, DropdownInput, Output, StrInput
 from lfx.schema import Data
@@ -121,11 +121,11 @@ class DataverseOperation(Component):
     def _build_client(self):
         connection = self._connection()
         base_url = "mock://connector" if self.use_mock_connector else self.connector_base_url
-        return build_connector_client(
+        return build_component_connector_client(
+            self,
             connection=connection,
             connection_slot=getattr(self, "connection_slot", None) or _DEFAULT_SLOT,
             connector_base_url=base_url,
-            user_id=self.internal_user_id or "mock-user",
         )
 
 

@@ -250,3 +250,13 @@ def test_microsoft_graph_connection_index_metadata_matches_source_contract() -> 
     assert connection_slot["type"] == "connect"
     assert connection_slot["name"] == "connection_slot"
     assert connection_slot["advanced"] is False
+
+
+def test_microsoft_embedded_app_code_uses_component_connector_helper() -> None:
+    microsoft_components = _microsoft_components()
+
+    for component_name in MICROSOFT_APP_COMPONENTS:
+        code = _embedded_code(microsoft_components[component_name])
+        assert "return build_connector_client(connection=connection, connection_slot=slot)" not in code, component_name
+        assert "build_connector_client(" not in code, component_name
+        assert "build_component_connector_client(" in code, component_name

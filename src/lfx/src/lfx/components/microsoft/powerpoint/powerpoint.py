@@ -4,10 +4,10 @@ from __future__ import annotations
 
 from typing import Any
 
+from lfx.components.microsoft._shared.component_client import build_component_connector_client
 from lfx.components.microsoft._shared.errors import INVALID_INPUT, MicrosoftConnectorError
 from lfx.components.microsoft._shared.sanitization import sanitize_secret_fields
 from lfx.components.microsoft._shared.schemas import MicrosoftError, MicrosoftInvokeResponse
-from lfx.components.microsoft.connector_client import build_connector_client
 from lfx.components.microsoft.connector_service.powerpoint.placeholders import (
     extract_placeholder_names,
     validate_no_unsafe_refs,
@@ -262,4 +262,4 @@ class PowerPointComponent(Component):
     def _client(self):
         connection = _as_dict(getattr(self, "microsoft_connection", None))
         slot = str(getattr(self, "connection_slot", None) or _DEFAULT_SLOT)
-        return build_connector_client(connection=connection, connection_slot=slot)
+        return build_component_connector_client(self, connection=connection, connection_slot=slot)
