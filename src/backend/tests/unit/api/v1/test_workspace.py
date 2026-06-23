@@ -1532,7 +1532,20 @@ async def test_record_memory_entry_writes_entry_event_and_memory_api(
         value="ORCHID-731",
         operation="store",
         reason="Remember smoke code",
-        metadata={"sequence": 1, "source": "memory-tool", "rawToolOutput": "hidden"},
+        source="workspace_memory_probe",
+        metadata={
+            "sequence": 1,
+            "source": "memory-tool",
+            "token": "hidden-token",
+            "password": "hidden-password",
+            "secret": "hidden-secret",
+            "raw": "hidden-raw",
+            "prompt": "hidden-prompt",
+            "sql": "SELECT * FROM secrets",
+            "toolInput": "hidden-tool-input",
+            "toolOutput": "hidden-tool-output",
+            "rawToolOutput": "hidden",
+        },
     )
 
     entries = (await async_session.exec(select(WorkspaceMemoryEntry))).all()
@@ -1545,21 +1558,46 @@ async def test_record_memory_entry_writes_entry_event_and_memory_api(
 
     assert len(entries) == 1
     assert entries[0].trace_event_id == run_events[0].id
+    assert entries[0].key == "memory_smoke_code"
+    assert entries[0].value == "ORCHID-731"
+    assert entries[0].scope == "run"
     assert entries[0].operation == "store"
     assert run_events[0].payload_json["memory_entry_id"] == str(entries[0].id)
     assert run_events[0].payload_json["key"] == "memory_smoke_code"
     assert run_events[0].payload_json["operation"] == "store"
-    assert run_events[0].payload_json["source"] == "memory-tool"
+    assert run_events[0].payload_json["scope"] == "run"
+    assert run_events[0].payload_json["source"] == "workspace_memory_probe"
     assert run_events[0].payload_json["value_length"] == len("ORCHID-731")
     assert "ORCHID-731" not in str(run_events[0].payload_json)
-    assert run_events[0].payload_json["metadata"]["source"] == "memory-tool"
-    assert "rawToolOutput" not in run_events[0].payload_json["metadata"]
+    assert run_events[0].payload_json["metadata"]["source"] == "workspace_memory_probe"
+    for sensitive_key in (
+        "token",
+        "password",
+        "secret",
+        "raw",
+        "prompt",
+        "sql",
+        "toolInput",
+        "toolOutput",
+        "rawToolOutput",
+    ):
+        assert sensitive_key not in run_events[0].payload_json["metadata"]
     assert memory.items[0].key == "memory_smoke_code"
     assert memory.items[0].value == "ORCHID-731"
-    assert entries[0].metadata_json["source"] == "memory-tool"
+    assert entries[0].metadata_json["source"] == "workspace_memory_probe"
 
     app = _workspace_test_app(current_user=current_user, session=async_session)
-    events_response = TestClient(app).get(
+    client = TestClient(app)
+    memory_response = client.get(f"/api/v1/workspace/runs/{workspace_run.id}/memory")
+    assert memory_response.status_code == 200
+    memory_payload = memory_response.json()
+    assert len(memory_payload["items"]) > 0
+    assert memory_payload["items"][0]["key"] == "memory_smoke_code"
+    assert memory_payload["items"][0]["value"] == "ORCHID-731"
+    assert memory_payload["items"][0]["scope"] == "run"
+    assert memory_payload["items"][0]["operation"] == "store"
+
+    events_response = client.get(
         f"/api/v1/workspace/runs/{workspace_run.id}/events?event_type=memory.entry.created"
     )
     assert events_response.status_code == 200
