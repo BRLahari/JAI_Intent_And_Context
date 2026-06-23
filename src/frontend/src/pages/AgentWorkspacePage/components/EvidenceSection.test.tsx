@@ -293,6 +293,32 @@ describe("EvidenceSection", () => {
     expect(screen.queryByText("Sources used")).not.toBeInTheDocument();
   });
 
+  it("renders failed no-answer empty state instead of no company data copy", () => {
+    render(
+      <EvidenceSection
+        section={{
+          isLoading: false,
+          data: {
+            summaryCards: [],
+            sourceRows: [],
+            confidenceLabel: "—",
+            freshnessLabel: "—",
+            freshnessItems: [],
+          },
+        }}
+        theme={workspaceDarkTheme}
+        fallbackRun={{ ...TEST_AGENT_WORKSPACE_RUN, status: "failed" }}
+      />,
+    );
+
+    expect(screen.getByTestId("evidence-section-failed-empty")).toHaveTextContent(
+      "Evidence is unavailable because the run failed before producing an answer.",
+    );
+    expect(
+      screen.queryByText("No company data was referenced for this answer."),
+    ).not.toBeInTheDocument();
+  });
+
   it("renders one table source name in Sources used", () => {
     renderEvidenceResponse(
       buildEvidenceResponse({

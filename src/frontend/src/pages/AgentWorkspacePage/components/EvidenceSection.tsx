@@ -1,5 +1,6 @@
 import type { WorkspaceTheme } from "../theme";
 import type {
+  AgentWorkspaceRun,
   InspectorQuerySection,
   NormalizedEvidence,
   NormalizedEvidenceSourceRow,
@@ -149,9 +150,11 @@ function renderSourceRow({
 export function EvidenceSection({
   section,
   theme,
+  fallbackRun,
 }: {
   section: InspectorQuerySection<NormalizedEvidence>;
   theme: WorkspaceTheme;
+  fallbackRun?: AgentWorkspaceRun;
 }) {
   if (section.isLoading) {
     return <EvidenceSkeleton theme={theme} />;
@@ -171,6 +174,17 @@ export function EvidenceSection({
   }
 
   if (!section.data || !hasEvidenceData(section.data)) {
+    const runStatus = fallbackRun?.status?.toLowerCase();
+    if (runStatus === "failed") {
+      return (
+        <EvidenceStateCard
+          title="Evidence"
+          message="Evidence is unavailable because the run failed before producing an answer."
+          theme={theme}
+          testId="evidence-section-failed-empty"
+        />
+      );
+    }
     return (
       <EvidenceStateCard
         title="Evidence"

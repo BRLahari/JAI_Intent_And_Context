@@ -8,6 +8,7 @@ import json
 import math
 import re
 from collections import Counter, defaultdict
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from functools import partial
 from typing import TYPE_CHECKING, Any, Literal, Protocol
@@ -438,6 +439,20 @@ class NoopWorkspaceRunContinuationAdapter:
 
     def can_continue_terminal_run(self, run: WorkspaceRun, payload: WorkspaceRunMessageCreate) -> bool:  # noqa: ARG002
         return False
+
+
+@dataclass
+class WorkspaceBuildStreamState:
+    visible_assistant_output_seen: bool = False
+    message_delta_count: int = 0
+    assistant_message_created_count: int = 0
+    assistant_message_completed_count: int = 0
+    hidden_add_message_count: int = 0
+    trace_event_count: int = 0
+    error_seen: bool = False
+    build_end_seen: bool = False
+    cancelled_seen: bool = False
+    event_counts: dict[str, int] = field(default_factory=dict)
 
 
 def _run_not_found() -> HTTPException:
@@ -5100,6 +5115,7 @@ class WorkspaceRunService:
         recorder = _WorkspaceRuntimeObservationRecorder(current_user)
         completed = False
         failed = False
+        build_stream_state = WorkspaceBuildStreamState()
         event_task = None
         try:
             with workspace_observation_context(
@@ -5132,6 +5148,7 @@ class WorkspaceRunService:
                         job_id=job_id,
                         prompt_text=payload.text,
                         emitted_message_ids=emitted_message_ids,
+                        state=build_stream_state,
                     ):
                         if envelope["event"] == "workspace.error":
                             failed = True
@@ -5185,8 +5202,19 @@ class WorkspaceRunService:
                 )
 
         if not failed and not completed:
-            completion_event = await WorkspaceRunService._mark_run_completed(session, run)
-            yield _workspace_sse_payload(WorkspaceRunService._build_run_event_stream_envelope(completion_event))
+            if build_stream_state.visible_assistant_output_seen:
+                completion_event = await WorkspaceRunService._mark_run_completed(session, run)
+                yield _workspace_sse_payload(WorkspaceRunService._build_run_event_stream_envelope(completion_event))
+            else:
+                async for envelope in WorkspaceRunService._fail_workspace_build_without_visible_output(
+                    session,
+                    run,
+                    state=build_stream_state,
+                    job_id=job_id if "job_id" in locals() else None,
+                    reason="no_visible_assistant_response",
+                    error="Workspace build ended without a visible assistant response",
+                ):
+                    yield _workspace_sse_payload(envelope)
 
     @staticmethod
     def _workspace_run_flow_ids(run: WorkspaceRun) -> tuple[UUID, UUID]:
@@ -5210,53 +5238,253 @@ class WorkspaceRunService:
         job_id: str,
         prompt_text: str | None = None,
         emitted_message_ids: set[UUID] | None = None,
+        state: WorkspaceBuildStreamState | None = None,
     ) -> AsyncIterator[dict[str, Any]]:
         """Map raw build queue events into workspace stream envelopes."""
         emitted_message_ids = emitted_message_ids if emitted_message_ids is not None else set()
+        state = state or WorkspaceBuildStreamState()
         main_queue, _, event_task, _ = queue_service.get_queue_data(job_id)
-        while True:
-            _event_id, value, _put_time = await main_queue.get()
-            if value is None:
-                break
-            try:
-                raw_event = json.loads(value.decode("utf-8"))
-            except (json.JSONDecodeError, UnicodeDecodeError) as exc:
-                yield WorkspaceRunService._build_workspace_error_envelope(
-                    run, {"error": f"Invalid build event: {exc!s}"}
-                )
-                continue
-            event_type = raw_event.get("event")
-            raw_data = raw_event.get("data")
-            data = raw_data if isinstance(raw_data, dict) else {}
-            if event_type == "token":
-                envelope = WorkspaceRunService._build_message_delta_envelope(run, raw_data)
-                if envelope is not None:
+        heartbeat_task = WorkspaceRunService._start_workspace_build_heartbeat(queue_service, job_id)
+        try:
+            while True:
+                _event_id, value, _put_time = await main_queue.get()
+                if value is None:
+                    if not state.build_end_seen and not state.visible_assistant_output_seen:
+                        state.cancelled_seen = True
+                        async for envelope in WorkspaceRunService._fail_workspace_build_without_visible_output(
+                            session,
+                            run,
+                            state=state,
+                            job_id=job_id,
+                            reason="build_cancelled",
+                            error="Workspace build was cancelled before producing a visible assistant response",
+                        ):
+                            yield envelope
+                    break
+                try:
+                    raw_event = json.loads(value.decode("utf-8"))
+                except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+                    envelope = WorkspaceRunService._build_workspace_error_envelope(
+                        run, {"error": f"Invalid build event: {exc!s}"}
+                    )
+                    WorkspaceRunService._update_build_stream_state_for_envelope(state, envelope)
                     yield envelope
-            elif event_type == "add_message":
-                if WorkspaceRunService._is_duplicate_prompt_build_message(data, prompt_text):
-                    await WorkspaceRunService._delete_duplicate_prompt_build_message(session, run, data, prompt_text)
                     continue
-                async for envelope in WorkspaceRunService._build_message_envelopes_from_add_message(
-                    session, run, data, prompt_text=prompt_text, emitted_message_ids=emitted_message_ids
-                ):
+                event_type = raw_event.get("event")
+                state.event_counts[str(event_type)] = state.event_counts.get(str(event_type), 0) + 1
+                raw_data = raw_event.get("data")
+                data = raw_data if isinstance(raw_data, dict) else {}
+                if event_type == "token":
+                    envelope = WorkspaceRunService._build_message_delta_envelope(run, raw_data)
+                    if envelope is not None:
+                        WorkspaceRunService._update_build_stream_state_for_envelope(state, envelope)
+                        yield envelope
+                elif event_type == "add_message":
+                    if WorkspaceRunService._is_duplicate_prompt_build_message(data, prompt_text):
+                        await WorkspaceRunService._delete_duplicate_prompt_build_message(
+                            session, run, data, prompt_text
+                        )
+                        continue
+                    async for envelope in WorkspaceRunService._build_message_envelopes_from_add_message(
+                        session, run, data, prompt_text=prompt_text, emitted_message_ids=emitted_message_ids
+                    ):
+                        WorkspaceRunService._update_build_stream_state_for_envelope(state, envelope)
+                        yield envelope
+                elif event_type == "remove_message":
+                    envelope = WorkspaceRunService._build_message_removed_envelope(run, data)
+                    WorkspaceRunService._update_build_stream_state_for_envelope(state, envelope)
                     yield envelope
-            elif event_type == "remove_message":
-                yield WorkspaceRunService._build_message_removed_envelope(run, data)
-            elif event_type == "error":
-                error_event = await WorkspaceRunService._mark_run_failed(
-                    session,
-                    run,
-                    summary="Workspace run message build failed",
-                    error_payload=data,
-                )
-                yield WorkspaceRunService._build_workspace_error_envelope(run, data)
-                yield WorkspaceRunService._build_run_event_stream_envelope(error_event)
-            elif event_type in {"end", "build_end"}:
-                completion_event = await WorkspaceRunService._mark_run_completed(session, run)
-                yield WorkspaceRunService._build_run_event_stream_envelope(completion_event)
-                break
-            if event_task is not None and event_task.done() and main_queue.empty():
-                break
+                elif event_type == "error":
+                    state.error_seen = True
+                    error_event = await WorkspaceRunService._mark_run_failed(
+                        session,
+                        run,
+                        summary="Workspace run message build failed",
+                        error_payload=data,
+                    )
+                    for envelope in (
+                        WorkspaceRunService._build_workspace_error_envelope(run, data),
+                        WorkspaceRunService._build_run_event_stream_envelope(error_event),
+                    ):
+                        WorkspaceRunService._update_build_stream_state_for_envelope(state, envelope)
+                        yield envelope
+                    break
+                elif event_type in {"cancel", "cancelled", "canceled"}:
+                    state.cancelled_seen = True
+                    async for envelope in WorkspaceRunService._fail_workspace_build_without_visible_output(
+                        session,
+                        run,
+                        state=state,
+                        job_id=job_id,
+                        reason="build_cancelled",
+                        error="Workspace build was cancelled before producing a visible assistant response",
+                    ):
+                        yield envelope
+                    break
+                elif event_type in {"end", "build_end"}:
+                    state.build_end_seen = True
+                    if state.visible_assistant_output_seen:
+                        completion_event = await WorkspaceRunService._mark_run_completed(session, run)
+                        envelope = WorkspaceRunService._build_run_event_stream_envelope(completion_event)
+                        WorkspaceRunService._update_build_stream_state_for_envelope(state, envelope)
+                        yield envelope
+                    else:
+                        async for envelope in WorkspaceRunService._fail_workspace_build_without_visible_output(
+                            session,
+                            run,
+                            state=state,
+                            job_id=job_id,
+                            reason="no_visible_assistant_response",
+                            error="Workspace build ended without a visible assistant response",
+                        ):
+                            yield envelope
+                    break
+                if event_task is not None and event_task.done() and main_queue.empty():
+                    if event_task.cancelled() and not state.visible_assistant_output_seen:
+                        state.cancelled_seen = True
+                        async for envelope in WorkspaceRunService._fail_workspace_build_without_visible_output(
+                            session,
+                            run,
+                            state=state,
+                            job_id=job_id,
+                            reason="build_cancelled",
+                            error="Workspace build was cancelled before producing a visible assistant response",
+                        ):
+                            yield envelope
+                    break
+        finally:
+            if heartbeat_task is not None:
+                heartbeat_task.cancel()
+
+    @staticmethod
+    def _start_workspace_build_heartbeat(queue_service: Any, job_id: str | None) -> asyncio.Task | None:
+        """Refresh queue activity while the workspace stream waits for quiet build output."""
+        touch_activity = getattr(queue_service, "touch_activity", None)
+        if job_id is None or touch_activity is None:
+            return None
+
+        async def heartbeat() -> None:
+            from langflow.api.build import STREAMING_ACTIVITY_REFRESH_S
+
+            try:
+                await touch_activity(job_id)
+            except Exception:  # noqa: BLE001
+                await logger.adebug(f"Workspace build heartbeat touch failed for job_id {job_id}", exc_info=True)
+            while True:
+                await asyncio.sleep(STREAMING_ACTIVITY_REFRESH_S)
+                try:
+                    await touch_activity(job_id)
+                except Exception:  # noqa: BLE001
+                    await logger.awarning(f"Workspace build heartbeat touch failed for job_id {job_id}", exc_info=True)
+
+        return asyncio.create_task(heartbeat())
+
+    @staticmethod
+    def _is_assistant_message_envelope(envelope: dict[str, Any]) -> bool:
+        payload = envelope.get("payload")
+        if not isinstance(payload, dict):
+            return False
+        actor = payload.get("actor")
+        if isinstance(actor, str) and actor.strip().lower() == "assistant":
+            return True
+        sender = payload.get("sender") or payload.get("sender_name") or payload.get("senderName")
+        return isinstance(sender, str) and sender.strip().lower() in {"machine", "ai", "assistant"}
+
+    @staticmethod
+    def _envelope_has_visible_assistant_output(envelope: dict[str, Any]) -> bool:
+        event = envelope.get("event")
+        payload = envelope.get("payload")
+        if event == "message.delta":
+            return isinstance(payload, dict) and bool(str(payload.get("delta") or "").strip())
+        if event not in {"message.created", "message.completed"}:
+            return False
+        if not WorkspaceRunService._is_assistant_message_envelope(envelope):
+            return False
+        if not isinstance(payload, dict):
+            return False
+        if payload.get("workspaceHidden") is True or payload.get("workspace_hidden") is True:
+            return False
+        return bool(WorkspaceRunService._extract_renderable_message_text(payload))
+
+    @staticmethod
+    def _update_build_stream_state_for_envelope(state: WorkspaceBuildStreamState, envelope: dict[str, Any]) -> None:
+        event = str(envelope.get("event") or "")
+        state.event_counts[event] = state.event_counts.get(event, 0) + 1
+        if event == "message.delta" and WorkspaceRunService._envelope_has_visible_assistant_output(envelope):
+            state.visible_assistant_output_seen = True
+            state.message_delta_count += 1
+        elif event == "message.created" and WorkspaceRunService._is_assistant_message_envelope(envelope):
+            if WorkspaceRunService._envelope_has_visible_assistant_output(envelope):
+                state.visible_assistant_output_seen = True
+                state.assistant_message_created_count += 1
+            else:
+                state.hidden_add_message_count += 1
+        elif event == "message.completed" and WorkspaceRunService._is_assistant_message_envelope(envelope):
+            if state.visible_assistant_output_seen:
+                state.assistant_message_completed_count += 1
+        elif event == "trace.event.created":
+            state.trace_event_count += 1
+            payload = envelope.get("payload")
+            summary = payload.get("summary") if isinstance(payload, dict) else None
+            if isinstance(summary, str) and "add_message" in summary:
+                state.hidden_add_message_count += 1
+        elif event == "workspace.error":
+            state.error_seen = True
+        elif event in {"end", "build_end"}:
+            state.build_end_seen = True
+
+    @staticmethod
+    def _safe_build_stream_state_payload(state: WorkspaceBuildStreamState) -> dict[str, Any]:
+        return {
+            "visible_assistant_output_seen": state.visible_assistant_output_seen,
+            "message_delta_count": state.message_delta_count,
+            "assistant_message_created_count": state.assistant_message_created_count,
+            "assistant_message_completed_count": state.assistant_message_completed_count,
+            "hidden_add_message_count": state.hidden_add_message_count,
+            "trace_event_count": state.trace_event_count,
+            "error_seen": state.error_seen,
+            "build_end_seen": state.build_end_seen,
+            "cancelled_seen": state.cancelled_seen,
+            "event_counts": dict(state.event_counts),
+        }
+
+    @staticmethod
+    async def _fail_workspace_build_without_visible_output(
+        session: AsyncSession,
+        run: WorkspaceRun,
+        *,
+        state: WorkspaceBuildStreamState,
+        job_id: str | None,
+        reason: str,
+        error: str,
+    ) -> AsyncIterator[dict[str, Any]]:
+        diagnostic_payload = {
+            "reason": reason,
+            "state": WorkspaceRunService._safe_build_stream_state_payload(state),
+            "job_id": job_id,
+            "run_id": str(run.id),
+            "session_id": run.session_id,
+        }
+        diagnostic_event = await WorkspaceRunService._append_raw_build_trace_event(
+            session,
+            run,
+            source_event="workspace_build_stream",
+            payload=diagnostic_payload,
+            summary=reason,
+        )
+        status_event = await WorkspaceRunService._mark_run_failed(
+            session,
+            run,
+            summary=error,
+            error_payload={"error": error, "reason": reason},
+        )
+        for envelope in (
+            WorkspaceRunService._build_workspace_error_envelope(run, {"error": error, "reason": reason}),
+            WorkspaceRunService._build_run_event_stream_envelope(diagnostic_event),
+            WorkspaceRunService._build_run_event_stream_envelope(status_event),
+        ):
+            WorkspaceRunService._update_build_stream_state_for_envelope(state, envelope)
+            yield envelope
 
     @staticmethod
     def _is_user_build_message(data: dict[str, Any]) -> bool:
@@ -5719,7 +5947,7 @@ class WorkspaceRunService:
     def _build_message_created_envelope_from_build_data(
         run: WorkspaceRun, data: dict[str, Any]
     ) -> dict[str, Any] | None:
-        text = WorkspaceRunService._extract_text_delta(data, include_nested=False)
+        text = WorkspaceRunService._extract_renderable_message_text(data)
         if text is None:
             return None
         payload = WorkspaceRunService._sanitize_public_metadata(redact_workspace_event_payload(data))
@@ -5749,6 +5977,99 @@ class WorkspaceRunService:
                 if nested_text:
                     return nested_text
         return None
+
+    @staticmethod
+    def _extract_renderable_message_text(value: Any) -> str | None:
+        """Extract only user-visible assistant text from safe message-like fields."""
+        if isinstance(value, str):
+            return value if value.strip() else None
+        if not isinstance(value, dict):
+            return None
+        if WorkspaceRunService._payload_looks_non_conversation(value):
+            return WorkspaceRunService._extract_renderable_content_blocks_text(
+                value.get("content_blocks") or value.get("contentBlocks")
+            )
+        content_blocks_text = WorkspaceRunService._extract_renderable_content_blocks_text(
+            value.get("content_blocks") or value.get("contentBlocks")
+        )
+        if content_blocks_text:
+            return content_blocks_text
+        for key in ("text", "content", "delta", "chunk", "token"):
+            field_value = value.get(key)
+            if isinstance(field_value, str) and field_value.strip():
+                return field_value
+            if isinstance(field_value, dict) and not WorkspaceRunService._payload_looks_non_conversation(field_value):
+                nested = WorkspaceRunService._extract_renderable_message_text(field_value)
+                if nested:
+                    return nested
+        message_value = value.get("message")
+        if isinstance(message_value, dict) and WorkspaceRunService._build_data_looks_assistant_authored(value):
+            return WorkspaceRunService._extract_renderable_message_text(message_value)
+        data = value.get("data")
+        if isinstance(data, dict) and not WorkspaceRunService._payload_looks_non_conversation(data):
+            return WorkspaceRunService._extract_renderable_message_text(data)
+        return None
+
+    @staticmethod
+    def _build_data_looks_assistant_authored(value: dict[str, Any]) -> bool:
+        for key in ("actor", "sender", "sender_name", "senderName", "role"):
+            candidate = value.get(key)
+            if isinstance(candidate, str) and candidate.strip().lower() in {"assistant", "ai", "machine"}:
+                return True
+        return False
+
+    @staticmethod
+    def _extract_renderable_content_blocks_text(value: Any) -> str | None:
+        if not isinstance(value, list):
+            return None
+        texts: list[str] = []
+        for block in value:
+            if not isinstance(block, dict) or WorkspaceRunService._payload_looks_non_conversation(block):
+                continue
+            for key in ("text", "content", "markdown", "value"):
+                field_value = block.get(key)
+                if isinstance(field_value, str) and field_value.strip():
+                    texts.append(field_value)
+            contents = block.get("contents")
+            if isinstance(contents, list):
+                nested = WorkspaceRunService._extract_renderable_content_blocks_text(contents)
+                if nested:
+                    texts.append(nested)
+            for key in ("content", "message", "data"):
+                nested_value = block.get(key)
+                if isinstance(nested_value, dict):
+                    nested = WorkspaceRunService._extract_renderable_message_text(nested_value)
+                    if nested:
+                        texts.append(nested)
+        joined = "\n".join(text.strip() for text in texts if text.strip())
+        return joined or None
+
+    @staticmethod
+    def _payload_looks_non_conversation(value: dict[str, Any]) -> bool:
+        marker_candidates = [
+            value.get("type"),
+            value.get("category"),
+            value.get("title"),
+            value.get("name"),
+            value.get("role"),
+        ]
+        header = value.get("header")
+        if isinstance(header, dict):
+            marker_candidates.append(header.get("title"))
+        normalized = {
+            WorkspaceRunService._normalize_non_conversation_marker(candidate)
+            for candidate in marker_candidates
+            if isinstance(candidate, str)
+        }
+        if normalized & _NON_CONVERSATION_MESSAGE_MARKERS:
+            return True
+        if any(marker in normalized for marker in {"reasoning", "chain of thought", "chain-of-thought"}):
+            return True
+        return any(
+            sensitive in _normalize_sensitive_key(str(key))
+            for key in value
+            for sensitive in ("rawtoolinput", "rawtooloutput", "rawpayload", "reasoning", "chainofthought")
+        )
 
     @staticmethod
     async def _append_raw_build_trace_event(

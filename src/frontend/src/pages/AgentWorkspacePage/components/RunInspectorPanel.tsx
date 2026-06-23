@@ -174,7 +174,7 @@ export function RunInspectorPanel({
     }
 
     if (activeTab === "evidence") {
-      return <EvidenceSection section={sections.evidence} theme={theme} />;
+      return <EvidenceSection section={sections.evidence} theme={theme} fallbackRun={run} />;
     }
 
     if (activeTab === "trace") {
