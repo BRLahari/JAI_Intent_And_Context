@@ -3,13 +3,13 @@ from __future__ import annotations
 import inspect
 import os
 import warnings
-from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any
 
 import orjson
 from pydantic import PydanticDeprecatedSince20
 
 from lfx.custom.eval import eval_custom_component_code
+from lfx.graph.vertex.connection_input import build_connection_input_runtime_value, is_connection_input_template
 from lfx.log.logger import logger
 from lfx.schema.artifact import get_artifact_type, post_process_raw
 from lfx.schema.data import Data
@@ -81,81 +81,10 @@ async def get_instance_results(
         raise ValueError(msg)
 
 
-_CONNECTION_INPUT_SECRET_KEYS = {
-    "access_token",
-    "refresh_token",
-    "encrypted_refresh_token",
-    "client_secret",
-    "authorization_code",
-    "auth_code",
-    "code",
-    "connector_api_key",
-    "api_key",
-    "password",
-    "secret",
-    "token",
-    "headers",
-    "authorization",
-}
-_CONNECTION_INPUT_SAFE_FIELDS = {
-    "connection_slot",
-    "connection_id",
-    "resolved_connection_id",
-    "id",
-    "tenant_id",
-    "status",
-    "email",
-    "user_principal_name",
-    "granted_scopes",
-    "authorized_applications",
-    "expires_at",
-    "admin_consent",
-}
-
-
-def _is_connection_input_template(field: Any) -> bool:
-    return isinstance(field, Mapping) and (
-        field.get("_input_type") == "ConnectionInput" or field.get("type") == "connect"
-    )
-
-
-def _contains_bearer_token(value: Any) -> bool:
-    return isinstance(value, str) and ("Bearer " in value or "bearer " in value)
-
-
-def sanitize_connection_input_runtime_connection(connection: Mapping[str, Any]) -> dict[str, Any]:
-    """Return a JSON-safe runtime connection payload with secret-like fields removed."""
-    sanitized: dict[str, Any] = {}
-    for key, value in connection.items():
-        key_text = str(key)
-        if key_text.lower() in _CONNECTION_INPUT_SECRET_KEYS:
-            continue
-        if key_text not in _CONNECTION_INPUT_SAFE_FIELDS:
-            continue
-        if _contains_bearer_token(value):
-            continue
-        sanitized[key_text] = value
-    return sanitized
-
-
-def _build_connection_input_runtime_value(field: Mapping[str, Any]) -> Any:
-    value = field.get("value")
-    connection = field.get("connection")
-    if isinstance(connection, Mapping):
-        return {"value": value, "connection": sanitize_connection_input_runtime_connection(connection)}
-    return value
-
-
-def _is_template_field(value: Mapping[str, Any]) -> bool:
-    return "_input_type" in value or "type" in value or "name" in value
-
-
 def _extract_template_param_value(value: Any) -> Any:
-    if not isinstance(value, Mapping) or "value" not in value or not _is_template_field(value):
-        return value
-    if _is_connection_input_template(value):
-        return _build_connection_input_runtime_value(value)
-    return value.get("value")
+    if is_connection_input_template(value) and "value" in value:
+        return build_connection_input_runtime_value(value)
+    return value
 
 
 def get_params(vertex_params):

@@ -50,7 +50,7 @@ def test_connection_input_without_sibling_connection_preserves_legacy_value() ->
     assert result == {"connection_slot": "default"}
 
 
-def test_non_connection_input_with_sibling_connection_uses_visible_value_only() -> None:
+def test_non_connection_input_with_type_value_payload_is_preserved() -> None:
     result = get_params(
         {
             "some_str": {
@@ -62,7 +62,14 @@ def test_non_connection_input_with_sibling_connection_uses_visible_value_only() 
         }
     )
 
-    assert result == {"some_str": "abc"}
+    assert result == {
+        "some_str": {
+            "_input_type": "StrInput",
+            "type": "str",
+            "value": "abc",
+            "connection": {"connection_id": "mconn_should_not_be_preserved"},
+        }
+    }
 
 
 def test_connection_input_runtime_connection_strips_secret_fields() -> None:
@@ -101,6 +108,40 @@ def test_connection_input_runtime_connection_strips_secret_fields() -> None:
         "secret-token",
     ]:
         assert forbidden not in serialized
+
+
+def test_connection_input_composite_value_is_sanitized_without_sibling_connection() -> None:
+    result = get_params(
+        {
+            "connection_slot": {
+                "_input_type": "ConnectionInput",
+                "type": "connect",
+                "value": {
+                    "value": "default",
+                    "connection": {
+                        "connection_slot": "default",
+                        "connection_id": "mconn_composite_safe",
+                        "status": "active",
+                        "access_token": "secret-access",
+                        "headers": {"Authorization": "Bearer super-secret"},
+                    },
+                },
+            }
+        }
+    )
+
+    assert result == {
+        "connection_slot": {
+            "value": "default",
+            "connection": {
+                "connection_slot": "default",
+                "connection_id": "mconn_composite_safe",
+                "status": "active",
+            },
+        }
+    }
+    assert "secret-access" not in repr(result)
+    assert "Bearer super-secret" not in repr(result)
 
 
 def test_connection_input_runtime_connection_is_json_serializable() -> None:
