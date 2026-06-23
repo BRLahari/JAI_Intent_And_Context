@@ -5556,7 +5556,19 @@ async def test_workspace_build_queue_data_output_sql_final_answer_completes_run(
 
     message_events = [envelope for envelope in envelopes if envelope["event"].startswith("message.")]
     assert [envelope["event"] for envelope in message_events] == ["message.created", "message.completed"]
-    assert message_events[0]["payload"]["text"] == final_answer
+    created_payload = message_events[0]["payload"]
+    assert created_payload["text"] == final_answer
+    assert created_payload["actor"] == "assistant"
+    assert created_payload["id"]
+    assert created_payload["sessionId"] == workspace_run.session_id
+    assert created_payload["timestamp"]
+    assert created_payload["sender"] == "Machine"
+    assert created_payload["senderName"] == "AI"
+    assert created_payload["files"] == []
+    assert created_payload["error"] is False
+    assert created_payload["edit"] is False
+    assert created_payload["category"] == "message"
+    assert created_payload["contentBlocks"] == []
     assert envelopes[-1]["payload"]["payload"]["status"] == "COMPLETED"
 
 

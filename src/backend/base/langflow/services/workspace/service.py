@@ -159,6 +159,8 @@ _NON_CONVERSATION_MESSAGE_MARKERS = {
     "tool",
     "tool use",
     "tool_use",
+    "tool result",
+    "tool_result",
     "tools",
     "status",
     "trace",
@@ -6083,15 +6085,32 @@ class WorkspaceRunService:
         if text is None:
             return None
         payload = WorkspaceRunService._sanitize_public_metadata(redact_workspace_event_payload(data))
-        if isinstance(payload, dict):
-            payload["text"] = text
-            payload.setdefault("actor", "assistant")
-        else:
-            payload = {"text": text, "actor": "assistant"}
+        payload = payload if isinstance(payload, dict) else {}
+        timestamp = _utc_isoformat()
+        message_id = WorkspaceRunService._message_id_from_build_data(data) or uuid4()
+        payload.update(
+            {
+                "id": str(message_id),
+                "flowId": str(run.flow_id) if run.flow_id is not None else None,
+                "sessionId": run.session_id or WorkspaceRunService._make_session_id(run.id),
+                "timestamp": timestamp,
+                "actor": "assistant",
+                "sender": "Machine",
+                "senderName": "AI",
+                "text": text,
+                "files": [],
+                "error": False,
+                "edit": False,
+                "category": "message",
+                "contentBlocks": [],
+                "properties": {},
+                "sessionMetadata": {"workspace_run_id": str(run.id)},
+            }
+        )
         return {
             "event": "message.created",
             "run_id": str(run.id),
-            "timestamp": _utc_isoformat(),
+            "timestamp": timestamp,
             "payload": payload,
         }
 
@@ -6133,14 +6152,25 @@ class WorkspaceRunService:
             if isinstance(field_value, str) and field_value.strip():
                 return WorkspaceRunService._redact_renderable_text_field(key, field_value)
 
-        for key in ("content", "message"):
-            field_value = value.get(key)
-            if isinstance(field_value, str) and field_value.strip():
-                return WorkspaceRunService._redact_renderable_text_field(key, field_value)
-            if isinstance(field_value, dict) and not WorkspaceRunService._payload_looks_non_conversation(field_value):
-                nested = WorkspaceRunService._extract_renderable_message_text(field_value)
-                if nested:
-                    return nested
+        content_value = value.get("content")
+        if isinstance(content_value, str) and content_value.strip():
+            return WorkspaceRunService._redact_renderable_text_field("content", content_value)
+        if isinstance(content_value, dict) and not WorkspaceRunService._payload_looks_non_conversation(content_value):
+            nested = WorkspaceRunService._extract_renderable_message_text(content_value)
+            if nested:
+                return nested
+
+        message_value = value.get("message")
+        if isinstance(message_value, str) and message_value.strip():
+            return WorkspaceRunService._redact_renderable_text_field("message", message_value)
+        if (
+            isinstance(message_value, dict)
+            and WorkspaceRunService._build_data_looks_assistant_authored(value)
+            and not WorkspaceRunService._payload_looks_non_conversation(message_value)
+        ):
+            nested = WorkspaceRunService._extract_renderable_message_text(message_value)
+            if nested:
+                return nested
 
         data = value.get("data")
         if isinstance(data, dict) and not WorkspaceRunService._payload_looks_non_conversation(data):
