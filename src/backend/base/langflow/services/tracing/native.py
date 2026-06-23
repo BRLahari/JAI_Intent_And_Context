@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Any
 from uuid import UUID, uuid5
 
 from lfx.log.logger import logger
+from sqlmodel import select
 from typing_extensions import override
 
 from langflow.serialization.serialization import serialize
@@ -327,11 +328,34 @@ class NativeTracer(BaseTracer):
                 resolved = resolve_span_uuids(self.completed_spans, self.trace_id)
                 resolved = topological_sort_spans(resolved)
 
-                for span_data, span_uuid, parent_uuid in resolved:
+                persisted_span_ids: set[UUID] = set()
+                for span_data, span_uuid, resolved_parent_uuid in resolved:
+                    attributes = dict(span_data.get("attributes") or {})
+                    persisted_parent_uuid = resolved_parent_uuid
+                    if persisted_parent_uuid is not None and persisted_parent_uuid not in persisted_span_ids:
+                        with session.no_autoflush:
+                            parent_result = await session.exec(
+                                select(SpanTable.id).where(
+                                    SpanTable.id == persisted_parent_uuid,
+                                    SpanTable.trace_id == self.trace_id,
+                                )
+                            )
+                        if parent_result.first() is None:
+                            attributes["orphan_parent_span_id"] = str(persisted_parent_uuid)
+                            attributes["orphan_parent_span_dropped"] = True
+                            logger.warning(
+                                '[workspace-debug] event=trace.orphan_parent_span trace_id=%s '
+                                'span_id=%s missing_parent_span_id=%s action="dropped_parent_reference"',
+                                self.trace_id,
+                                span_uuid,
+                                persisted_parent_uuid,
+                            )
+                            persisted_parent_uuid = None
+
                     span = SpanTable(
                         id=span_uuid,
                         trace_id=self.trace_id,
-                        parent_span_id=parent_uuid,
+                        parent_span_id=persisted_parent_uuid,
                         name=span_data["name"],
                         span_type=span_data["span_type"],
                         status=span_data["status"],
@@ -341,15 +365,15 @@ class NativeTracer(BaseTracer):
                         inputs=span_data["inputs"],
                         outputs=span_data["outputs"],
                         error=span_data.get("error"),
-                        attributes=span_data.get("attributes") or {},
+                        attributes=attributes,
                     )
                     await session.merge(span)
+                    persisted_span_ids.add(span_uuid)
 
                 logger.debug("Flushed %d spans to database", len(self.completed_spans))
 
-        except Exception:
-            logger.exception("Error flushing trace data to database")
-            raise
+        except Exception:  # noqa: BLE001
+            logger.exception("Error flushing trace data to database; continuing without persisted native trace data")
 
     @override
     def get_langchain_callback(self) -> BaseCallbackHandler | None:
