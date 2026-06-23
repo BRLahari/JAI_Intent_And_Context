@@ -454,6 +454,7 @@ class WorkspaceBuildStreamState:
     visible_assistant_output_seen: bool = False
     message_delta_count: int = 0
     last_message_delta_text: str | None = None
+    accumulated_message_delta_text: str = ""
     assistant_message_created_count: int = 0
     assistant_message_completed_count: int = 0
     hidden_add_message_count: int = 0
@@ -5556,6 +5557,7 @@ class WorkspaceRunService:
             delta = payload.get("delta") if isinstance(payload, dict) else None
             if isinstance(delta, str) and delta.strip():
                 state.last_message_delta_text = delta
+                state.accumulated_message_delta_text += delta
         elif event == "message.created" and WorkspaceRunService._is_assistant_message_envelope(envelope):
             if WorkspaceRunService._envelope_has_visible_assistant_output(envelope):
                 state.visible_assistant_output_seen = True
@@ -5582,6 +5584,7 @@ class WorkspaceRunService:
             "visible_assistant_output_seen": state.visible_assistant_output_seen,
             "message_delta_count": state.message_delta_count,
             "last_message_delta_text": state.last_message_delta_text,
+            "accumulated_message_delta_text": state.accumulated_message_delta_text,
             "assistant_message_created_count": state.assistant_message_created_count,
             "assistant_message_completed_count": state.assistant_message_completed_count,
             "hidden_add_message_count": state.hidden_add_message_count,
@@ -5735,7 +5738,7 @@ class WorkspaceRunService:
                     and state is not None
                     and state.message_delta_count > 0
                     and state.visible_assistant_output_seen
-                    and state.last_message_delta_text == message.text
+                    and state.accumulated_message_delta_text == message.text
                     and synthetic_state in {None, "complete", "completed", "done", "final"}
                 )
                 if not is_partial_synthetic:
@@ -6299,6 +6302,11 @@ class WorkspaceRunService:
             return value if value.strip() else None
         if not isinstance(value, dict):
             return None
+
+        safe_result_output_text = WorkspaceRunService._extract_renderable_result_output_text(value)
+        if safe_result_output_text:
+            return safe_result_output_text
+
         if WorkspaceRunService._payload_looks_non_conversation(value):
             return WorkspaceRunService._extract_renderable_content_blocks_text(
                 value.get("content_blocks") or value.get("contentBlocks")
@@ -6309,7 +6317,7 @@ class WorkspaceRunService:
         if content_blocks_text:
             return content_blocks_text
 
-        for key in ("text", "result", "output"):
+        for key in ("text", "result", "output", "delta", "chunk"):
             field_value = value.get(key)
             if isinstance(field_value, str) and field_value.strip():
                 return WorkspaceRunService._redact_renderable_text_field(key, field_value)
@@ -6365,6 +6373,24 @@ class WorkspaceRunService:
             nested = WorkspaceRunService._extract_renderable_message_text(data)
             if nested:
                 return nested
+        return None
+
+    @staticmethod
+    def _extract_renderable_result_output_text(value: dict[str, Any]) -> str | None:
+        for key in ("result", "output"):
+            field_value = value.get(key)
+            if isinstance(field_value, str) and field_value.strip():
+                return WorkspaceRunService._redact_renderable_text_field(key, field_value)
+            if isinstance(field_value, dict) and not WorkspaceRunService._payload_looks_non_conversation(field_value):
+                nested = WorkspaceRunService._extract_renderable_message_text(field_value)
+                if not nested:
+                    message_value = field_value.get("message")
+                    if isinstance(message_value, dict) and not WorkspaceRunService._payload_looks_non_conversation(
+                        message_value
+                    ):
+                        nested = WorkspaceRunService._extract_renderable_message_text(message_value)
+                if nested:
+                    return nested
         return None
 
     @staticmethod

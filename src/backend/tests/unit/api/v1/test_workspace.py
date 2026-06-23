@@ -5620,15 +5620,58 @@ async def test_workspace_build_queue_streamed_delta_suppresses_anonymous_synthet
         async_session,
         workspace_run,
         [
-            {"event": "token", "data": "Streamed final"},
+            {"event": "token", "data": "Streamed "},
+            {"event": "token", "data": "final"},
             {"event": "add_message", "data": {"data": {"result": "Streamed final"}}},
             {"event": "end", "data": {}},
         ],
     )
 
     assert [envelope["event"] for envelope in envelopes if envelope["event"].startswith("message.")] == [
-        "message.delta"
+        "message.delta",
+        "message.delta",
     ]
+    assert envelopes[-1]["payload"]["payload"]["status"] == "COMPLETED"
+
+
+async def test_workspace_build_queue_data_result_with_raw_tool_metadata_still_completes(
+    async_session: AsyncSession,
+    workspace_run: WorkspaceRun,
+) -> None:
+    envelopes = await _collect_build_queue_workspace_envelopes(
+        async_session,
+        workspace_run,
+        [
+            {
+                "event": "add_message",
+                "data": {"data": {"result": "final answer", "rawToolOutput": {"token": "secret"}}},
+            },
+            {"event": "end", "data": {}},
+        ],
+    )
+
+    message_events = [envelope for envelope in envelopes if envelope["event"].startswith("message.")]
+    assert [envelope["event"] for envelope in message_events] == ["message.created", "message.completed"]
+    assert message_events[0]["payload"]["text"] == "final answer"
+    assert envelopes[-1]["payload"]["payload"]["status"] == "COMPLETED"
+
+
+async def test_workspace_build_queue_add_message_chunk_text_completes_run(
+    async_session: AsyncSession,
+    workspace_run: WorkspaceRun,
+) -> None:
+    envelopes = await _collect_build_queue_workspace_envelopes(
+        async_session,
+        workspace_run,
+        [
+            {"event": "add_message", "data": {"chunk": "final chunk text"}},
+            {"event": "end", "data": {}},
+        ],
+    )
+
+    message_events = [envelope for envelope in envelopes if envelope["event"].startswith("message.")]
+    assert [envelope["event"] for envelope in message_events] == ["message.created", "message.completed"]
+    assert message_events[0]["payload"]["text"] == "final chunk text"
     assert envelopes[-1]["payload"]["payload"]["status"] == "COMPLETED"
 
 
