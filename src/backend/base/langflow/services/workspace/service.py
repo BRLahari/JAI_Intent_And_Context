@@ -5460,19 +5460,30 @@ class WorkspaceRunService:
         message.session_metadata = metadata
 
     @staticmethod
+    def _build_data_is_terminal(build_data: dict[str, Any] | None = None) -> bool:
+        """Return whether a build event explicitly marks an assistant event as terminal."""
+        if not isinstance(build_data, dict):
+            return False
+        return (
+            build_data.get("terminal") is True
+            or build_data.get("is_terminal") is True
+            or build_data.get("isTerminal") is True
+        )
+
+    @staticmethod
     def _is_partial_assistant_message(message: MessageTable, build_data: dict[str, Any] | None = None) -> bool:
         """Return whether an empty assistant message is an in-flight agent/tool status update."""
         if not WorkspaceRunService._is_non_conversation_assistant_message(message):
             return False
+
         state = WorkspaceRunService._message_state(message, build_data)
         if state in {"partial", "streaming", "in_progress", "pending"}:
             return True
-        if state is not None:
-            return False
-        if not isinstance(build_data, dict):
+
+        if state is None and not WorkspaceRunService._build_data_is_terminal(build_data):
             return True
-        terminal = build_data.get("terminal") or build_data.get("is_terminal") or build_data.get("isTerminal")
-        return terminal is not True
+
+        return False
 
     @staticmethod
     def _is_terminal_empty_non_conversation_assistant_message(
@@ -5481,13 +5492,15 @@ class WorkspaceRunService:
         """Return whether an empty assistant status message is terminal trace-only data."""
         if not WorkspaceRunService._is_non_conversation_assistant_message(message):
             return False
+
         state = WorkspaceRunService._message_state(message, build_data)
         if state in {"complete", "completed", "done", "final"}:
             return True
-        if not isinstance(build_data, dict):
+
+        if state in {"partial", "streaming", "in_progress", "pending"}:
             return False
-        terminal = build_data.get("terminal") or build_data.get("is_terminal") or build_data.get("isTerminal")
-        return terminal is True
+
+        return WorkspaceRunService._build_data_is_terminal(build_data)
 
     @staticmethod
     def _has_non_conversation_marker(category: Any, content_blocks: Any) -> bool:
