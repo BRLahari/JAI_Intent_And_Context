@@ -9,14 +9,15 @@ import {
 } from "@/controllers/API/queries/microsoft";
 import {
   buildMicrosoftReturnPath,
-  type MicrosoftAuthorizationWindow,
-  navigateMicrosoftAuthorizationWindow,
-  openMicrosoftAuthorizationPlaceholder,
+  getDisplayableMicrosoftIdentity,
   getMicrosoftAuthorizationUrl,
   getMicrosoftAuthorizedApplications,
   getMicrosoftConnectionEmail,
   getMicrosoftFlowIdFromLocation,
   isMicrosoftConnectionConnected,
+  type MicrosoftAuthorizationWindow,
+  navigateMicrosoftAuthorizationWindow,
+  openMicrosoftAuthorizationPlaceholder,
   sanitizeMicrosoftConnectionObject,
 } from "@/utils/microsoft/connection";
 import type { InputProps } from "../../types";
@@ -165,6 +166,12 @@ export const MicrosoftGraphConnectionComponent = ({
   ).toLowerCase();
   const pending = statusValue === "pending" && !connected;
   const email = getMicrosoftConnectionEmail(status);
+  const displayableEmail = getDisplayableMicrosoftIdentity(email) ?? "";
+  const connectionStatusLabel = connected
+    ? "Connected"
+    : pending
+      ? "Connecting Microsoft..."
+      : "Not connected";
   const applications = getMicrosoftAuthorizedApplications(status);
   const authorizedApplicationsLabel = applications.length
     ? `Authorized: ${applications.join(", ")}`
@@ -373,14 +380,22 @@ export const MicrosoftGraphConnectionComponent = ({
       className="flex w-full flex-col gap-2 rounded-md border border-border p-3"
       data-testid="microsoft-graph-connection"
     >
-      <div className="text-sm font-medium">
-        {connected
-          ? email
-            ? `${email} connected`
-            : "Connected"
-          : pending
-            ? "Connecting Microsoft..."
-            : "Not connected"}
+      <div className="min-w-0">
+        <div
+          className="text-sm font-medium"
+          data-testid="microsoft-graph-connection-status"
+        >
+          {connectionStatusLabel}
+        </div>
+        {connected && displayableEmail && (
+          <div
+            className="mt-1 min-w-0 max-w-full text-xs text-muted-foreground [overflow-wrap:anywhere]"
+            data-testid="microsoft-graph-connection-identity"
+            title={displayableEmail}
+          >
+            {displayableEmail}
+          </div>
+        )}
       </div>
       <div
         className="min-w-0 break-words text-xs text-muted-foreground"

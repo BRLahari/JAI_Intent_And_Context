@@ -87,7 +87,9 @@ describe("MicrosoftGraphConnectionComponent", () => {
     expect(
       screen.getByTestId("microsoft-graph-connection"),
     ).toBeInTheDocument();
-    expect(screen.getByText("Not connected")).toBeInTheDocument();
+    expect(
+      screen.getByTestId("microsoft-graph-connection-status"),
+    ).toHaveTextContent("Not connected");
     expect(
       screen.getByTestId("microsoft-graph-connection-authorized-apps"),
     ).toHaveTextContent("No Microsoft applications authorized yet.");
@@ -151,7 +153,13 @@ describe("MicrosoftGraphConnectionComponent", () => {
       renderComponent();
 
       expect(screen.queryByText(`${email} connected`)).not.toBeInTheDocument();
-      expect(screen.getByText("Connected")).toBeInTheDocument();
+      expect(
+        screen.getByTestId("microsoft-graph-connection-status"),
+      ).toHaveTextContent("Connected");
+      expect(
+        screen.queryByTestId("microsoft-graph-connection-identity"),
+      ).not.toBeInTheDocument();
+      expect(screen.queryByText(email)).not.toBeInTheDocument();
       expect(
         screen.getByTestId("microsoft-graph-connection-authorized-apps"),
       ).toHaveTextContent(
@@ -173,7 +181,9 @@ describe("MicrosoftGraphConnectionComponent", () => {
     renderComponent();
 
     expect(screen.queryByText("pending connected")).not.toBeInTheDocument();
-    expect(screen.getByText("user@example.com connected")).toBeInTheDocument();
+    expect(
+      screen.getByTestId("microsoft-graph-connection-identity"),
+    ).toHaveTextContent("user@example.com");
   });
 
   it("renders a generic Connected label for active empty email", () => {
@@ -187,7 +197,12 @@ describe("MicrosoftGraphConnectionComponent", () => {
 
     renderComponent();
 
-    expect(screen.getByText("Connected")).toBeInTheDocument();
+    expect(
+      screen.getByTestId("microsoft-graph-connection-status"),
+    ).toHaveTextContent("Connected");
+    expect(
+      screen.queryByTestId("microsoft-graph-connection-identity"),
+    ).not.toBeInTheDocument();
     expect(screen.queryByText(" connected")).not.toBeInTheDocument();
   });
 
@@ -202,7 +217,12 @@ describe("MicrosoftGraphConnectionComponent", () => {
 
     renderComponent();
 
-    expect(screen.getByText("Connecting Microsoft...")).toBeInTheDocument();
+    expect(
+      screen.getByTestId("microsoft-graph-connection-status"),
+    ).toHaveTextContent("Connecting Microsoft...");
+    expect(
+      screen.queryByTestId("microsoft-graph-connection-identity"),
+    ).not.toBeInTheDocument();
     expect(screen.queryByText("pending connected")).not.toBeInTheDocument();
   });
 
@@ -216,7 +236,9 @@ describe("MicrosoftGraphConnectionComponent", () => {
 
     renderComponent();
 
-    expect(screen.getByText("user@example.com connected")).toBeInTheDocument();
+    expect(
+      screen.getByTestId("microsoft-graph-connection-identity"),
+    ).toHaveTextContent("user@example.com");
     expect(
       screen.getByRole("button", { name: "Refresh permissions" }),
     ).toBeInTheDocument();
@@ -227,7 +249,12 @@ describe("MicrosoftGraphConnectionComponent", () => {
 
     renderComponent();
 
-    expect(screen.getByText("Not connected")).toBeInTheDocument();
+    expect(
+      screen.getByTestId("microsoft-graph-connection-status"),
+    ).toHaveTextContent("Not connected");
+    expect(
+      screen.queryByTestId("microsoft-graph-connection-identity"),
+    ).not.toBeInTheDocument();
     expect(
       screen.getByRole("button", { name: "Connect Microsoft" }),
     ).toBeInTheDocument();
@@ -245,8 +272,14 @@ describe("MicrosoftGraphConnectionComponent", () => {
     renderComponent();
 
     expect(
-      screen.getByText("tester@example.com connected"),
-    ).toBeInTheDocument();
+      screen.getByTestId("microsoft-graph-connection-status"),
+    ).toHaveTextContent("Connected");
+    expect(
+      screen.getByTestId("microsoft-graph-connection-identity"),
+    ).toHaveTextContent("tester@example.com");
+    expect(
+      screen.queryByText("tester@example.com connected"),
+    ).not.toBeInTheDocument();
     expect(
       screen.getByTestId("microsoft-graph-connection-authorized-apps"),
     ).toHaveTextContent("Authorized: Outlook, Calendar");
@@ -265,6 +298,38 @@ describe("MicrosoftGraphConnectionComponent", () => {
     ).not.toBeInTheDocument();
   });
 
+  it("wraps a long Microsoft external-user UPN identity separately from status", () => {
+    const externalUserUpn =
+      "peter_926_live.cn#EXT#@peter926live.onmicrosoft.com";
+    slotData = {
+      ok: true,
+      status: "active",
+      connection_id: "mconn_123",
+      email: externalUserUpn,
+      authorized_applications: [],
+    };
+
+    renderComponent();
+
+    expect(
+      screen.getByTestId("microsoft-graph-connection-status"),
+    ).toHaveTextContent("Connected");
+    expect(
+      screen.getByTestId("microsoft-graph-connection-identity"),
+    ).toHaveTextContent(externalUserUpn);
+    expect(
+      screen.queryByText(`${externalUserUpn} connected`),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getByTestId("microsoft-graph-connection-identity"),
+    ).toHaveClass("[overflow-wrap:anywhere]");
+    expect(
+      screen.getByTestId("microsoft-graph-connection-authorized-apps"),
+    ).toHaveTextContent(
+      "Connected. No application-specific permissions reported yet.",
+    );
+  });
+
   it("renders a neutral connected message when no applications are reported", () => {
     slotData = {
       ok: true,
@@ -277,7 +342,7 @@ describe("MicrosoftGraphConnectionComponent", () => {
     renderComponent();
 
     expect(
-      screen.getByText("tester@example.com connected"),
+      screen.getByTestId("microsoft-graph-connection-identity"),
     ).toBeInTheDocument();
     expect(
       screen.getByTestId("microsoft-graph-connection-authorized-apps"),
@@ -354,7 +419,7 @@ describe("MicrosoftGraphConnectionComponent", () => {
     renderComponent();
 
     expect(
-      screen.getByText("legacy@example.com connected"),
+      screen.getByTestId("microsoft-graph-connection-identity"),
     ).toBeInTheDocument();
     expect(
       screen.getByText("Authorized: Outlook, Power BI, Fabric"),
@@ -844,6 +909,8 @@ describe("MicrosoftGraphConnectionComponent", () => {
 
     renderComponent();
 
-    expect(screen.getByText("Not connected")).toBeInTheDocument();
+    expect(
+      screen.getByTestId("microsoft-graph-connection-status"),
+    ).toHaveTextContent("Not connected");
   });
 });
