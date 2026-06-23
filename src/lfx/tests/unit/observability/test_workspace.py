@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from lfx.observability.workspace import (
@@ -216,7 +218,6 @@ def test_emit_evidence_source_nowait_records_from_worker_thread() -> None:
 
     asyncio.run(run())
 
-
 def test_emit_memory_entry_nowait_records_from_worker_thread() -> None:
     async def run() -> None:
         recorder = FakeRecorder()
@@ -267,6 +268,53 @@ def test_emit_memory_entry_helper_sanitizes_metadata_and_truncates_values() -> N
         assert observation.metadata == {"memoryId": "mem-1", "count": 3, "score": 0.5}
 
     asyncio.run(run())
+
+
+def test_emit_memory_entry_nowait_records_positional_key_from_sync_component_call() -> None:
+    async def run() -> None:
+        recorder = FakeRecorder()
+
+        with workspace_observation_context(run_id="run-1") as context:
+            async with set_workspace_observation_recorder(recorder):
+                emitted = emit_memory_entry_nowait(
+                    "memory_smoke_code",
+                    value="ORCHID-731",
+                    scope="run",
+                    operation="store",
+                    source="workspace_memory_probe",
+                    metadata={"component": "WorkspaceMemoryProbe"},
+                )
+                await asyncio.sleep(0.01)
+
+        assert emitted is True
+        assert len(recorder.memory) == 1
+        recorded_context, observation = recorder.memory[0]
+        assert recorded_context == context
+        assert observation.key == "memory_smoke_code"
+        assert observation.value == "ORCHID-731"
+        assert observation.scope == "run"
+        assert observation.operation == "store"
+        assert observation.source == "workspace_memory_probe"
+        assert observation.metadata == {"component": "WorkspaceMemoryProbe"}
+
+    asyncio.run(run())
+
+
+def test_emit_memory_entry_nowait_examples_do_not_use_key_keyword() -> None:
+    repo_root = Path(__file__).resolve().parents[5]
+    searched_paths = [repo_root / "docs", repo_root / "src"]
+    keyword_call_pattern = re.compile(r"emit_memory_entry_nowait\s*\([^)]*\bkey\s*=", re.DOTALL)
+
+    offenders = []
+    for base_path in searched_paths:
+        for path in base_path.rglob("*"):
+            if not path.is_file() or path.suffix not in {".md", ".py"}:
+                continue
+            text = path.read_text(encoding="utf-8")
+            if keyword_call_pattern.search(text):
+                offenders.append(path.relative_to(repo_root).as_posix())
+
+    assert offenders == []
 
 
 def test_emit_memory_entry_nowait_returns_false_without_active_recorder() -> None:
