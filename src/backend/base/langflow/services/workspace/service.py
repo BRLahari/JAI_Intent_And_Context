@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import copy
 import json
 import math
 import re
@@ -15,6 +16,7 @@ from typing import TYPE_CHECKING, Any, Literal, Protocol
 from uuid import UUID, uuid4
 
 from fastapi import BackgroundTasks, HTTPException, UploadFile, status
+from lfx.extension.migration.rewrite import migrate_flow_payload
 from lfx.log.logger import logger
 from lfx.observability.workspace import (
     EvidenceSourceObservation,
@@ -263,6 +265,10 @@ _SAFE_EVIDENCE_METADATA_KEYS = {
     "queryhash",
     "rowsscanned",
 }
+_WORKSPACE_POLICIES_GENERATE_ERROR = (
+    "Policies Generate mode is not supported in Agent Workspace runtime. "
+    "Switch to Guard mode or pre-generate guard code."
+)
 _SAFE_RUNTIME_METADATA_KEYS = _SAFE_EVIDENCE_METADATA_KEYS | {
     "sequence",
     "messageid",
@@ -5038,6 +5044,96 @@ class WorkspaceRunService:
         )
 
     @staticmethod
+    async def _workspace_runtime_preflight_error(
+        *,
+        session: AsyncSession,
+        run: WorkspaceRun,
+        execution_flow_id: UUID,
+    ) -> dict[str, Any] | None:
+        """Return a safe preflight failure payload for workspace-incompatible flow state."""
+        flow = await session.get(Flow, execution_flow_id)
+        if flow is None or not isinstance(flow.data, dict):
+            return None
+
+        payload = {"data": copy.deepcopy(flow.data)}
+        migration_report = migrate_flow_payload(payload)
+        missing_components = [
+            {
+                "component": record.legacy_value,
+                "nodeId": record.node_id,
+            }
+            for record in migration_report.records
+            if record.error is not None and record.error.code == "component-not-found-with-hint"
+        ]
+        if missing_components:
+            component_name = str(missing_components[0]["component"])
+            return {
+                "error": f"Missing component: {component_name}",
+                "trace_payload": {
+                    "reason": "workspace_flow_preflight_failed",
+                    "missingComponents": missing_components,
+                    "nodeLocations": [
+                        {"nodeId": item["nodeId"], "component": item["component"]} for item in missing_components
+                    ],
+                    "sourceFlowId": str(execution_flow_id),
+                    "runId": str(run.id),
+                },
+            }
+
+        generate_mode_nodes = WorkspaceRunService._find_policies_generate_mode_nodes(flow.data)
+        if generate_mode_nodes:
+            return {
+                "error": _WORKSPACE_POLICIES_GENERATE_ERROR,
+                "trace_payload": {
+                    "reason": "workspace_flow_preflight_failed",
+                    "missingComponents": [],
+                    "nodeLocations": generate_mode_nodes,
+                    "sourceFlowId": str(execution_flow_id),
+                    "runId": str(run.id),
+                },
+            }
+        return None
+
+    @staticmethod
+    def _find_policies_generate_mode_nodes(flow_data: dict[str, Any]) -> list[dict[str, Any]]:
+        inner = flow_data.get("data") if isinstance(flow_data.get("data"), dict) else flow_data
+        nodes = inner.get("nodes") if isinstance(inner, dict) else None
+        if not isinstance(nodes, list):
+            return []
+        generate_nodes: list[dict[str, Any]] = []
+        for index, node in enumerate(nodes):
+            if not isinstance(node, dict):
+                continue
+            data = node.get("data")
+            if not isinstance(data, dict):
+                continue
+            type_value = str(data.get("type") or "")
+            node_payload = data.get("node")
+            node_payload = node_payload if isinstance(node_payload, dict) else {}
+            display_name = str(node_payload.get("display_name") or node_payload.get("displayName") or "")
+            if "PoliciesComponent" not in type_value and type_value != "policies" and display_name != "Policies":
+                continue
+            template = node_payload.get("template")
+            template = template if isinstance(template, dict) else {}
+            mode_value = WorkspaceRunService._template_field_value(template, "mode")
+            if isinstance(mode_value, str) and "generate" in mode_value.lower():
+                generate_nodes.append(
+                    {
+                        "nodeId": str(node.get("id") or data.get("id") or f"<unindexed-{index}>"),
+                        "component": "Policies",
+                        "mode": mode_value,
+                    }
+                )
+        return generate_nodes
+
+    @staticmethod
+    def _template_field_value(template: dict[str, Any], field_name: str) -> Any:
+        field = template.get(field_name)
+        if isinstance(field, dict) and "value" in field:
+            return field["value"]
+        return field
+
+    @staticmethod
     async def stream_run_message(
         *,
         session: AsyncSession,
@@ -5126,6 +5222,41 @@ class WorkspaceRunService:
                 user_id=str(current_user.id),
             ):
                 async with set_workspace_observation_recorder(recorder):
+                    preflight_error = await WorkspaceRunService._workspace_runtime_preflight_error(
+                        session=session,
+                        run=run,
+                        execution_flow_id=execution_flow_id,
+                    )
+                    if preflight_error is not None:
+                        failed = True
+                        trace_event = await WorkspaceRunService._append_raw_build_trace_event(
+                            session,
+                            run,
+                            source_event="workspace_flow_preflight",
+                            payload=preflight_error["trace_payload"],
+                            summary="workspace_flow_preflight_failed",
+                        )
+                        status_event = await WorkspaceRunService._mark_run_failed(
+                            session,
+                            run,
+                            summary=preflight_error["error"],
+                            error_payload={
+                                "error": preflight_error["error"],
+                                "reason": "workspace_flow_preflight_failed",
+                            },
+                        )
+                        yield _workspace_sse_payload(
+                            WorkspaceRunService._build_workspace_error_envelope(
+                                run,
+                                {
+                                    "error": preflight_error["error"],
+                                    "reason": "workspace_flow_preflight_failed",
+                                },
+                            )
+                        )
+                        yield _workspace_sse_payload(WorkspaceRunService._build_run_event_stream_envelope(trace_event))
+                        yield _workspace_sse_payload(WorkspaceRunService._build_run_event_stream_envelope(status_event))
+                        return
                     job_id = await _start_workspace_flow_build(
                         flow_id=persistence_flow_id,
                         background_tasks=BackgroundTasks(),
