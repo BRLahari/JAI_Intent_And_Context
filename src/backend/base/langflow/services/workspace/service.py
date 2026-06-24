@@ -5202,12 +5202,9 @@ class WorkspaceRunService:
             }
 
         flow_data = copy.deepcopy(flow.data)
-        if WorkspaceRunService._normalize_policies_guard_result_filenames(flow_data):
-            flow.data = flow_data
-            session.add(flow)
-            await session.flush()
+        normalized_guard_result_filenames = WorkspaceRunService._normalize_policies_guard_result_filenames(flow_data)
 
-        generate_mode_nodes = WorkspaceRunService._find_policies_generate_mode_nodes(flow.data)
+        generate_mode_nodes = WorkspaceRunService._find_policies_generate_mode_nodes(flow_data)
         if generate_mode_nodes:
             return {
                 "error": _WORKSPACE_POLICIES_GENERATE_ERROR,
@@ -5219,7 +5216,7 @@ class WorkspaceRunService:
                     "runId": str(run.id),
                 },
             }
-        invalid_guard_nodes = WorkspaceRunService._find_invalid_policies_guard_artifact_nodes(flow.data)
+        invalid_guard_nodes = WorkspaceRunService._find_invalid_policies_guard_artifact_nodes(flow_data)
         if invalid_guard_nodes:
             first_reason = str(invalid_guard_nodes[0].get("reason") or _WORKSPACE_POLICIES_INVALID_GUARD_ARTIFACT_ERROR)
             return {
@@ -5232,6 +5229,11 @@ class WorkspaceRunService:
                     "runId": str(run.id),
                 },
             }
+        if normalized_guard_result_filenames:
+            flow.data = flow_data
+            session.add(flow)
+            await session.commit()
+            await session.refresh(flow)
         return None
 
     @staticmethod
@@ -5317,13 +5319,6 @@ class WorkspaceRunService:
             return _WORKSPACE_POLICIES_INVALID_GUARD_ARTIFACT_ERROR
         if not WorkspaceRunService._has_non_empty_string(result, "out_dir"):
             return _WORKSPACE_POLICIES_INVALID_GUARD_ARTIFACT_ERROR
-        test_files = result.get("test_files")
-        if not isinstance(test_files, list):
-            return _WORKSPACE_POLICIES_INVALID_GUARD_ARTIFACT_ERROR
-        for test_file in test_files:
-            if not WorkspaceRunService._valid_policies_guard_file_twin(test_file):
-                return _WORKSPACE_POLICIES_INVALID_GUARD_ARTIFACT_ERROR
-            required_files.append(test_file["file_name"])
         for field_name in ("app_api_class_name", "app_api_impl_class_name"):
             if not WorkspaceRunService._has_non_empty_string(domain, field_name):
                 return _WORKSPACE_POLICIES_INVALID_GUARD_ARTIFACT_ERROR
@@ -5341,6 +5336,15 @@ class WorkspaceRunService:
         for tool in tools.values():
             if not isinstance(tool, dict):
                 return _WORKSPACE_POLICIES_INVALID_GUARD_ARTIFACT_ERROR
+            if not isinstance(tool.get("tool"), dict):
+                return _WORKSPACE_POLICIES_INVALID_GUARD_ARTIFACT_ERROR
+            test_files = tool.get("test_files")
+            if not isinstance(test_files, list):
+                return _WORKSPACE_POLICIES_INVALID_GUARD_ARTIFACT_ERROR
+            for test_file in test_files:
+                if not WorkspaceRunService._valid_policies_guard_file_twin(test_file):
+                    return _WORKSPACE_POLICIES_INVALID_GUARD_ARTIFACT_ERROR
+                required_files.append(test_file["file_name"])
             guard_file = tool.get("guard_file")
             if not WorkspaceRunService._valid_policies_guard_file_twin(guard_file):
                 return _WORKSPACE_POLICIES_INVALID_GUARD_ARTIFACT_ERROR

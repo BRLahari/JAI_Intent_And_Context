@@ -5226,15 +5226,16 @@ def _valid_policies_guard_artifact_template() -> dict:
                     },
                     "tools": {
                         "smoke_policy_probe": {
+                            "tool": {"name": "smoke_policy_probe"},
                             "guard_fn_name": "guard_smoke_policy_probe",
                             "guard_file": {
                                 "file_name": "workspace_smoke/smoke_policy_probe_guard.py",
                                 "content": "def guard_smoke_policy_probe(args): return True",
                             },
                             "item_guard_files": [None],
+                            "test_files": [],
                         }
                     },
-                    "test_files": [],
                 }
             )
         },
@@ -5413,6 +5414,32 @@ def test_workspace_policies_guard_rejects_incomplete_result_metadata():
     assert WorkspaceRunService._find_invalid_policies_guard_artifact_nodes(flow_data) == [
         {
             "nodeId": "policies-incomplete-result",
+            "component": "Policies",
+            "mode": "🛡️ Guard",
+            "reason": "invalid_guard_artifact",
+        }
+    ]
+
+
+def test_workspace_policies_guard_rejects_missing_per_tool_metadata():
+    template = _valid_policies_guard_artifact_template()
+    result = json.loads(template["result.json"]["value"])
+    del result["tools"]["smoke_policy_probe"]["tool"]
+    template["result.json"]["value"] = json.dumps(result)
+    flow_data = {
+        "nodes": [
+            _workspace_preflight_node(
+                "policies-missing-tool-metadata",
+                "ext:models_and_agents:PoliciesComponent@official",
+                template=template,
+            )
+        ],
+        "edges": [],
+    }
+
+    assert WorkspaceRunService._find_invalid_policies_guard_artifact_nodes(flow_data) == [
+        {
+            "nodeId": "policies-missing-tool-metadata",
             "component": "Policies",
             "mode": "🛡️ Guard",
             "reason": "invalid_guard_artifact",
