@@ -1539,6 +1539,80 @@ async def test_workspace_guardrails_and_evidence_runtime_writers_round_trip_thro
     assert evidence["sources"][0]["metadata"] == {"sequence": 1, "table": "customers"}
 
 
+async def test_workspace_evidence_api_returns_empty_success_state_for_memory_only_run(
+    async_session: AsyncSession,
+    current_user: User,
+    workspace_run: WorkspaceRun,
+) -> None:
+    workspace_run.status = WorkspaceRunStatus.COMPLETED
+    async_session.add(workspace_run)
+    await async_session.commit()
+
+    app = _workspace_test_app(current_user=current_user, session=async_session)
+    client = TestClient(app)
+
+    response = client.get(
+        f"/api/v1/workspace/runs/{workspace_run.id}/evidence",
+        headers=_workspace_auth_headers(),
+    )
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["evidenceSources"] == []
+    assert payload["sources"] == []
+    assert payload["summary"] == {}
+    assert payload["confidence"] is None
+    assert payload["freshness"] is None
+
+
+async def test_workspace_evidence_api_returns_empty_failed_no_answer_state(
+    async_session: AsyncSession,
+    current_user: User,
+    workspace_run: WorkspaceRun,
+) -> None:
+    workspace_run.status = WorkspaceRunStatus.FAILED
+    async_session.add(workspace_run)
+    await async_session.commit()
+
+    app = _workspace_test_app(current_user=current_user, session=async_session)
+    client = TestClient(app)
+
+    response = client.get(
+        f"/api/v1/workspace/runs/{workspace_run.id}/evidence",
+        headers=_workspace_auth_headers(),
+    )
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["evidenceSources"] == []
+    assert payload["sources"] == []
+
+
+async def test_workspace_guardrails_api_returns_empty_success_and_failed_states(
+    async_session: AsyncSession,
+    current_user: User,
+    workspace_run: WorkspaceRun,
+) -> None:
+    app = _workspace_test_app(current_user=current_user, session=async_session)
+    client = TestClient(app)
+
+    for status_value in (WorkspaceRunStatus.COMPLETED, WorkspaceRunStatus.FAILED):
+        workspace_run.status = status_value
+        async_session.add(workspace_run)
+        await async_session.commit()
+
+        response = client.get(
+            f"/api/v1/workspace/runs/{workspace_run.id}/guardrails",
+            headers=_workspace_auth_headers(),
+        )
+
+        assert response.status_code == 200
+        payload = response.json()
+        assert payload["summary"] == {"passed": 0, "total": 0, "status": "pass"}
+        assert payload["checks"] == []
+        assert payload["events"] == []
+
+
 async def test_record_memory_entry_writes_entry_event_and_memory_api(
     async_session: AsyncSession,
     current_user: User,

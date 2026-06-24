@@ -328,7 +328,7 @@ export function GuardrailsSection({
         message={
           runStatus === "failed"
             ? "Guardrails are unavailable because the run failed before policy checks completed."
-            : "No guardrail checks or events yet"
+            : "No policies configured for this run."
         }
         theme={theme}
         testId="guardrails-section-empty"
