@@ -142,9 +142,30 @@ _DEFAULT_MESSAGE_LIST_LIMIT = 50
 _DEFAULT_EVENT_LIST_LIMIT = 100
 _WORKSPACE_PROMPT_ECHO_DEDUP_SECONDS = 5
 _SESSION_TITLE_STREAM_WAIT_SECONDS = 2
-WORKSPACE_BUILD_FIRST_EVENT_TIMEOUT_S = float(os.getenv("WORKSPACE_BUILD_FIRST_EVENT_TIMEOUT_S", "30"))
-WORKSPACE_BUILD_IDLE_TIMEOUT_S = float(os.getenv("WORKSPACE_BUILD_IDLE_TIMEOUT_S", "120"))
-WORKSPACE_BUILD_MAX_DURATION_S = float(os.getenv("WORKSPACE_BUILD_MAX_DURATION_S", "0") or 0) or None
+
+
+def _workspace_build_timeout_from_env(env_name: str, default: float, *, allow_disabled: bool = False) -> float | None:
+    raw_value = os.getenv(env_name)
+    if raw_value is None or raw_value.strip() == "":
+        return None if allow_disabled and default <= 0 else default
+    try:
+        parsed_value = float(raw_value)
+    except ValueError:
+        logger.warning(f"Invalid {env_name}={raw_value!r}; using default {default:.1f}")
+        return None if allow_disabled and default <= 0 else default
+    if parsed_value <= 0:
+        if allow_disabled:
+            return None
+        logger.warning(f"Invalid {env_name}={raw_value!r}; using default {default:.1f}")
+        return default
+    return parsed_value
+
+
+WORKSPACE_BUILD_FIRST_EVENT_TIMEOUT_S = _workspace_build_timeout_from_env("WORKSPACE_BUILD_FIRST_EVENT_TIMEOUT_S", 30)
+WORKSPACE_BUILD_IDLE_TIMEOUT_S = _workspace_build_timeout_from_env("WORKSPACE_BUILD_IDLE_TIMEOUT_S", 120)
+WORKSPACE_BUILD_MAX_DURATION_S = _workspace_build_timeout_from_env(
+    "WORKSPACE_BUILD_MAX_DURATION_S", 0, allow_disabled=True
+)
 # Backward-compatible aliases for existing tests/imports.
 _WORKSPACE_BUILD_FIRST_EVENT_TIMEOUT_SECONDS = WORKSPACE_BUILD_FIRST_EVENT_TIMEOUT_S
 _WORKSPACE_BUILD_IDLE_TIMEOUT_SECONDS = WORKSPACE_BUILD_IDLE_TIMEOUT_S
@@ -5583,13 +5604,19 @@ class WorkspaceRunService:
         raw_build_event_counts: Counter[str] = Counter()
 
         async def cancel_running_build_task() -> None:
-            cancel_job = getattr(queue_service, "cancel_job", None)
-            if cancel_job is None:
-                return
+            from langflow.api.build import cancel_flow_build
+
             try:
-                await cancel_job(job_id)
+                cancelled = await cancel_flow_build(job_id=job_id, queue_service=queue_service)
+            except asyncio.CancelledError:
+                raise
             except Exception:  # noqa: BLE001
                 await logger.awarning(f"Workspace build timeout cancellation failed for job_id {job_id}", exc_info=True)
+                return
+            if not cancelled:
+                await logger.awarning(
+                    f"Workspace build timeout cancellation could not be confirmed for job_id {job_id}"
+                )
 
         async def fail_for_build_task_state(
             default_reason: str,
@@ -5641,6 +5668,8 @@ class WorkspaceRunService:
                 timeout_seconds = (
                     WORKSPACE_BUILD_IDLE_TIMEOUT_S if first_event_seen else WORKSPACE_BUILD_FIRST_EVENT_TIMEOUT_S
                 )
+                effective_timeout_reason = timeout_reason
+                effective_timeout_error = timeout_error
                 if WORKSPACE_BUILD_MAX_DURATION_S is not None:
                     elapsed_seconds = asyncio.get_running_loop().time() - build_started_at
                     remaining_seconds = WORKSPACE_BUILD_MAX_DURATION_S - elapsed_seconds
@@ -5652,11 +5681,16 @@ class WorkspaceRunService:
                         ):
                             yield envelope
                         break
-                    timeout_seconds = min(timeout_seconds, remaining_seconds)
+                    if remaining_seconds <= timeout_seconds:
+                        timeout_seconds = remaining_seconds
+                        effective_timeout_reason = "workspace_build_max_duration_timeout"
+                        effective_timeout_error = "Workspace build exceeded the maximum duration"
                 try:
                     _event_id, value, _put_time = await asyncio.wait_for(main_queue.get(), timeout=timeout_seconds)
                 except TimeoutError:
-                    async for envelope in fail_for_build_task_state(timeout_reason, timeout_error, cancel_running=True):
+                    async for envelope in fail_for_build_task_state(
+                        effective_timeout_reason, effective_timeout_error, cancel_running=True
+                    ):
                         yield envelope
                     break
                 if value is None:

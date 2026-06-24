@@ -42,6 +42,7 @@ from langflow.services.workspace.schemas import (
 from langflow.services.workspace.service import (
     WorkspaceBuildStreamState,
     WorkspaceRunService,
+    _workspace_build_timeout_from_env,
     redact_workspace_event_payload,
 )
 from lfx.services.deps import injectable_session_scope
@@ -4467,8 +4468,6 @@ async def test_export_run_rejects_memory_when_requested_but_unauthorized(
     current_user: User,
     workspace_run_with_related_records: WorkspaceRun,
 ):
-    from langflow.services.workspace.service import WorkspaceRunService
-
     with pytest.raises(HTTPException) as exc_info:
         await WorkspaceRunService.export_run(
             async_session,
@@ -4711,6 +4710,17 @@ class _WorkspaceStreamLaggingQueueWrapper:
 
 async def _collect_workspace_stream_events(stream) -> list[dict[str, object]]:
     return [json.loads(payload["data"]) async for payload in stream]
+
+
+def test_workspace_build_timeout_env_helper_falls_back_on_invalid_values(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("WORKSPACE_BUILD_IDLE_TIMEOUT_S", "ten")
+    assert _workspace_build_timeout_from_env("WORKSPACE_BUILD_IDLE_TIMEOUT_S", 120) == 120
+
+    monkeypatch.setenv("WORKSPACE_BUILD_FIRST_EVENT_TIMEOUT_S", "-1")
+    assert _workspace_build_timeout_from_env("WORKSPACE_BUILD_FIRST_EVENT_TIMEOUT_S", 30) == 30
+
+    monkeypatch.setenv("WORKSPACE_BUILD_MAX_DURATION_S", "0")
+    assert _workspace_build_timeout_from_env("WORKSPACE_BUILD_MAX_DURATION_S", 0, allow_disabled=True) is None
 
 
 async def _collect_build_queue_workspace_envelopes(
@@ -5564,6 +5574,37 @@ async def test_workspace_build_queue_idle_timeout_fails_after_build_start(
     await async_session.refresh(workspace_run)
     assert workspace_run.status == WorkspaceRunStatus.FAILED
     assert fake_queue_service.cancelled_job_ids == ["idle-timeout-job"]
+
+
+async def test_workspace_build_queue_max_duration_timeout_preserves_reason(
+    async_session: AsyncSession,
+    workspace_run: WorkspaceRun,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    fake_queue_service = _WorkspaceStreamFakeQueueService()
+    fake_queue_service.queue = asyncio.Queue()
+    fake_queue_service.event_task = asyncio.create_task(asyncio.sleep(3600))
+    monkeypatch.setattr("langflow.services.workspace.service.WORKSPACE_BUILD_FIRST_EVENT_TIMEOUT_S", 10)
+    monkeypatch.setattr("langflow.services.workspace.service.WORKSPACE_BUILD_MAX_DURATION_S", 0.01)
+
+    try:
+        events = [
+            envelope
+            async for envelope in WorkspaceRunService._workspace_envelopes_from_build_queue(
+                session=async_session,
+                run=workspace_run,
+                queue_service=fake_queue_service,
+                job_id="max-duration-timeout-job",
+            )
+        ]
+    finally:
+        fake_queue_service.event_task.cancel()
+
+    assert events[0]["payload"]["reason"] == "workspace_build_max_duration_timeout"
+    assert events[1]["payload"]["payload"]["raw_event"]["reason"] == "workspace_build_max_duration_timeout"
+    await async_session.refresh(workspace_run)
+    assert workspace_run.status == WorkspaceRunStatus.FAILED
+    assert fake_queue_service.cancelled_job_ids == ["max-duration-timeout-job"]
 
 
 async def test_workspace_build_queue_drains_non_asyncio_queue_before_task_reconciliation(
