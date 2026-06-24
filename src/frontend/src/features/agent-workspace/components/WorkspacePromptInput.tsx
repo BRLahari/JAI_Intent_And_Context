@@ -656,10 +656,7 @@ export function WorkspacePromptInput({
     isAttachmentMutationPending || uploadInFlightCount > 0;
   const isSubmitInFlight = isSubmittingPrompt;
   const runStatus = run?.status;
-  const isRunActive =
-    runStatus === "RUNNING" ||
-    runStatus === "BLOCKED" ||
-    runStatus === "PENDING";
+  const isRunActive = runStatus === "RUNNING";
   const isRunTerminal = runStatus === "COMPLETED" || runStatus === "FAILED";
   const runStatusDisabledReason = isRunActive
     ? "This run is still running. Stop it or start a new run."

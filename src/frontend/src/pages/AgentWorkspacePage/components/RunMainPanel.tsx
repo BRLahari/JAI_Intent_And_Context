@@ -348,7 +348,7 @@ export function RunMainPanel({
         className={composerSlotClassName}
         data-testid="workspace-composer-slot"
       >
-        {run.status === "FAILED" ? (
+        {run.status === "FAILED" || run.status === "COMPLETED" ? (
           <div className="mb-2 flex items-center justify-end gap-2 px-3">
             <button
               className="rounded px-3 py-1.5 text-[12px] disabled:cursor-not-allowed disabled:opacity-60"
