@@ -226,6 +226,14 @@ describe("workspaceRunEventsReducer", () => {
       expectedTruthyFlags: ["shouldRefetchRunDetail", "shouldRefetchTopBar"],
     },
     {
+      eventType: "workspace.build.started",
+      expectedTruthyFlags: [
+        "shouldRefetchRunDetail",
+        "shouldRefetchTopBar",
+        "shouldRefetchEvents",
+      ],
+    },
+    {
       eventType: "run.completed",
       expectedTruthyFlags: ["shouldRefetchRunDetail", "shouldRefetchTopBar"],
     },

@@ -405,6 +405,13 @@ export const reduceWorkspaceRunEvent = (
         shouldRefetchRunDetail: !!runId,
         shouldRefetchTopBar: !!runId,
       };
+    case "workspace.build.started":
+      return {
+        ...base,
+        shouldRefetchRunDetail: !!runId,
+        shouldRefetchTopBar: !!runId,
+        shouldRefetchEvents: !!runId,
+      };
     case "run.status.updated":
     case "run.completed":
     case "run.failed":
