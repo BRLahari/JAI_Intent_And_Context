@@ -7,6 +7,7 @@ import base64
 import copy
 import json
 import math
+import os
 import re
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
@@ -141,8 +142,33 @@ _DEFAULT_MESSAGE_LIST_LIMIT = 50
 _DEFAULT_EVENT_LIST_LIMIT = 100
 _WORKSPACE_PROMPT_ECHO_DEDUP_SECONDS = 5
 _SESSION_TITLE_STREAM_WAIT_SECONDS = 2
-_WORKSPACE_BUILD_FIRST_EVENT_TIMEOUT_SECONDS = 30
-_WORKSPACE_BUILD_IDLE_TIMEOUT_SECONDS = 120
+
+
+def _workspace_build_timeout_from_env(env_name: str, default: float, *, allow_disabled: bool = False) -> float | None:
+    raw_value = os.getenv(env_name)
+    if raw_value is None or raw_value.strip() == "":
+        return None if allow_disabled and default <= 0 else default
+    try:
+        parsed_value = float(raw_value)
+    except ValueError:
+        logger.warning(f"Invalid {env_name}={raw_value!r}; using default {default:.1f}")
+        return None if allow_disabled and default <= 0 else default
+    if parsed_value <= 0:
+        if allow_disabled:
+            return None
+        logger.warning(f"Invalid {env_name}={raw_value!r}; using default {default:.1f}")
+        return default
+    return parsed_value
+
+
+WORKSPACE_BUILD_FIRST_EVENT_TIMEOUT_S = _workspace_build_timeout_from_env("WORKSPACE_BUILD_FIRST_EVENT_TIMEOUT_S", 30)
+WORKSPACE_BUILD_IDLE_TIMEOUT_S = _workspace_build_timeout_from_env("WORKSPACE_BUILD_IDLE_TIMEOUT_S", 120)
+WORKSPACE_BUILD_MAX_DURATION_S = _workspace_build_timeout_from_env(
+    "WORKSPACE_BUILD_MAX_DURATION_S", 0, allow_disabled=True
+)
+# Backward-compatible aliases for existing tests/imports.
+_WORKSPACE_BUILD_FIRST_EVENT_TIMEOUT_SECONDS = WORKSPACE_BUILD_FIRST_EVENT_TIMEOUT_S
+_WORKSPACE_BUILD_IDLE_TIMEOUT_SECONDS = WORKSPACE_BUILD_IDLE_TIMEOUT_S
 _MAX_WORKSPACE_LIST_LIMIT = 100
 _DEFAULT_WORKSPACE_SESSION_ID = "default-session"
 _DEFAULT_WORKSPACE_SESSION_TITLE = "Default Session"
@@ -5574,106 +5600,96 @@ class WorkspaceRunService:
         main_queue, _, event_task, _ = queue_service.get_queue_data(job_id)
         heartbeat_task = WorkspaceRunService._start_workspace_build_heartbeat(queue_service, job_id)
         first_event_seen = False
-        emitted_timeout_diagnostics: set[str] = set()
+        build_started_at = asyncio.get_running_loop().time()
+        raw_build_event_counts: Counter[str] = Counter()
+
+        async def cancel_running_build_task() -> None:
+            from langflow.api.build import cancel_flow_build
+
+            try:
+                cancelled = await cancel_flow_build(job_id=job_id, queue_service=queue_service)
+            except asyncio.CancelledError:
+                raise
+            except Exception:  # noqa: BLE001
+                await logger.awarning(f"Workspace build timeout cancellation failed for job_id {job_id}", exc_info=True)
+                return
+            if not cancelled:
+                await logger.awarning(
+                    f"Workspace build timeout cancellation could not be confirmed for job_id {job_id}"
+                )
+
+        async def fail_for_build_task_state(
+            default_reason: str,
+            default_error: str,
+            *,
+            cancel_running: bool = False,
+        ) -> AsyncIterator[dict[str, Any]]:
+            reason = default_reason
+            error = default_error
+            should_cancel_running = cancel_running
+            if event_task is not None:
+                if event_task.cancelled():
+                    state.cancelled_seen = True
+                    reason = "build_task_cancelled"
+                    error = "Workspace build task was cancelled before completing"
+                    should_cancel_running = False
+                elif event_task.done():
+                    task_exception = event_task.exception()
+                    if task_exception is not None:
+                        reason = "build_task_exception"
+                        error = "Workspace build task failed"
+                    else:
+                        reason = "build_task_completed_without_terminal_event"
+                        error = "Workspace build task completed without a terminal event"
+                    should_cancel_running = False
+            if should_cancel_running:
+                await cancel_running_build_task()
+            async for failed_envelope in WorkspaceRunService._fail_workspace_build_without_visible_output(
+                session,
+                run,
+                state=state,
+                job_id=job_id,
+                reason=reason,
+                error=error,
+                raw_build_event_counts=dict(raw_build_event_counts),
+            ):
+                yield failed_envelope
+
         try:
             while True:
-                timeout_seconds = (
-                    _WORKSPACE_BUILD_IDLE_TIMEOUT_SECONDS
-                    if first_event_seen
-                    else _WORKSPACE_BUILD_FIRST_EVENT_TIMEOUT_SECONDS
+                timeout_reason = (
+                    "workspace_build_idle_timeout" if first_event_seen else "workspace_build_first_event_timeout"
                 )
-                try:
-                    _event_id, value, _put_time = await asyncio.wait_for(main_queue.get(), timeout=timeout_seconds)
-                except TimeoutError:
-                    reason = "workspace.build.idle_timeout" if first_event_seen else "workspace.build.first_event"
-                    error = (
-                        "Workspace build stopped producing events before completing"
-                        if first_event_seen
-                        else "Workspace build did not produce an initial event"
-                    )
-                    if reason not in emitted_timeout_diagnostics:
-                        emitted_timeout_diagnostics.add(reason)
-                        diagnostic_event = await WorkspaceRunService._append_raw_build_trace_event(
-                            session,
-                            run,
-                            source_event=reason,
-                            payload={
-                                "reason": reason,
-                                "job_id": job_id,
-                                "run_id": str(run.id),
-                                "session_id": run.session_id,
-                                "timeout_seconds": timeout_seconds,
-                                "event_counts": dict(state.event_counts),
-                            },
-                            summary=reason,
-                        )
-                        WorkspaceRunService._update_build_stream_state_for_envelope(
-                            state, WorkspaceRunService._build_run_event_stream_envelope(diagnostic_event)
-                        )
-                        yield WorkspaceRunService._build_run_event_stream_envelope(diagnostic_event)
-                    if event_task is not None and not event_task.done():
-                        continue
-                    if event_task is not None and event_task.cancelled():
-                        state.cancelled_seen = True
-                        async for envelope in WorkspaceRunService._fail_workspace_build_without_visible_output(
-                            session,
-                            run,
-                            state=state,
-                            job_id=job_id,
-                            reason="build_cancelled",
-                            error="Workspace build was cancelled before producing a visible assistant response",
+                timeout_error = (
+                    "Workspace build stopped producing events before completing"
+                    if first_event_seen
+                    else "Workspace build did not produce an initial event"
+                )
+                timeout_seconds = (
+                    WORKSPACE_BUILD_IDLE_TIMEOUT_S if first_event_seen else WORKSPACE_BUILD_FIRST_EVENT_TIMEOUT_S
+                )
+                effective_timeout_reason = timeout_reason
+                effective_timeout_error = timeout_error
+                if WORKSPACE_BUILD_MAX_DURATION_S is not None:
+                    elapsed_seconds = asyncio.get_running_loop().time() - build_started_at
+                    remaining_seconds = WORKSPACE_BUILD_MAX_DURATION_S - elapsed_seconds
+                    if remaining_seconds <= 0:
+                        async for envelope in fail_for_build_task_state(
+                            "workspace_build_max_duration_timeout",
+                            "Workspace build exceeded the maximum duration",
+                            cancel_running=True,
                         ):
                             yield envelope
                         break
-                    if event_task is not None:
-                        task_exception = event_task.exception()
-                        if task_exception is not None:
-                            diagnostic_event = await WorkspaceRunService._append_raw_build_trace_event(
-                                session,
-                                run,
-                                source_event="workspace.build.task_exception",
-                                payload={
-                                    "reason": "workspace.build.task_exception",
-                                    "job_id": job_id,
-                                    "run_id": str(run.id),
-                                    "session_id": run.session_id,
-                                    "error": str(task_exception),
-                                    "event_counts": dict(state.event_counts),
-                                },
-                                summary="workspace.build.task_exception",
-                            )
-                            envelope = WorkspaceRunService._build_run_event_stream_envelope(diagnostic_event)
-                            WorkspaceRunService._update_build_stream_state_for_envelope(state, envelope)
-                            yield envelope
-                            error_event = await WorkspaceRunService._mark_run_failed(
-                                session,
-                                run,
-                                summary="Workspace build task failed",
-                                error_payload={
-                                    "error": "Workspace build task failed",
-                                    "reason": "workspace.build.task_exception",
-                                },
-                            )
-                            for envelope in (
-                                WorkspaceRunService._build_workspace_error_envelope(
-                                    run,
-                                    {
-                                        "error": "Workspace build task failed",
-                                        "reason": "workspace.build.task_exception",
-                                    },
-                                ),
-                                WorkspaceRunService._build_run_event_stream_envelope(error_event),
-                            ):
-                                WorkspaceRunService._update_build_stream_state_for_envelope(state, envelope)
-                                yield envelope
-                            break
-                    async for envelope in WorkspaceRunService._fail_workspace_build_without_visible_output(
-                        session,
-                        run,
-                        state=state,
-                        job_id=job_id,
-                        reason=reason,
-                        error=error,
+                    if remaining_seconds <= timeout_seconds:
+                        timeout_seconds = remaining_seconds
+                        effective_timeout_reason = "workspace_build_max_duration_timeout"
+                        effective_timeout_error = "Workspace build exceeded the maximum duration"
+                try:
+                    _event_id, value, _put_time = await asyncio.wait_for(main_queue.get(), timeout=timeout_seconds)
+                except TimeoutError:
+                    async for envelope in fail_for_build_task_state(
+                        effective_timeout_reason, effective_timeout_error, cancel_running=True
                     ):
                         yield envelope
                     break
@@ -5687,6 +5703,7 @@ class WorkspaceRunService:
                             job_id=job_id,
                             reason="build_cancelled",
                             error="Workspace build was cancelled before producing a visible assistant response",
+                            raw_build_event_counts=dict(raw_build_event_counts),
                         ):
                             yield envelope
                     break
@@ -5700,6 +5717,7 @@ class WorkspaceRunService:
                     yield envelope
                     continue
                 event_type = raw_event.get("event")
+                raw_build_event_counts[str(event_type)] += 1
                 if not first_event_seen:
                     first_event_seen = True
                     diagnostic_event = await WorkspaceRunService._append_raw_build_trace_event(
@@ -5770,6 +5788,7 @@ class WorkspaceRunService:
                         job_id=job_id,
                         reason="build_cancelled",
                         error="Workspace build was cancelled before producing a visible assistant response",
+                        raw_build_event_counts=dict(raw_build_event_counts),
                     ):
                         yield envelope
                     break
@@ -5788,63 +5807,21 @@ class WorkspaceRunService:
                             job_id=job_id,
                             reason="no_visible_assistant_response",
                             error="Workspace build ended without a visible assistant response",
+                            raw_build_event_counts=dict(raw_build_event_counts),
                         ):
                             yield envelope
                     break
-                if event_task is not None and event_task.done() and main_queue.empty():
-                    if not event_task.cancelled():
-                        task_exception = event_task.exception()
-                        if task_exception is not None:
-                            diagnostic_event = await WorkspaceRunService._append_raw_build_trace_event(
-                                session,
-                                run,
-                                source_event="workspace.build.task_exception",
-                                payload={
-                                    "reason": "workspace.build.task_exception",
-                                    "job_id": job_id,
-                                    "run_id": str(run.id),
-                                    "session_id": run.session_id,
-                                    "error": str(task_exception),
-                                    "event_counts": dict(state.event_counts),
-                                },
-                                summary="workspace.build.task_exception",
-                            )
-                            envelope = WorkspaceRunService._build_run_event_stream_envelope(diagnostic_event)
-                            WorkspaceRunService._update_build_stream_state_for_envelope(state, envelope)
-                            yield envelope
-                            error_event = await WorkspaceRunService._mark_run_failed(
-                                session,
-                                run,
-                                summary="Workspace build task failed",
-                                error_payload={
-                                    "error": "Workspace build task failed",
-                                    "reason": "workspace.build.task_exception",
-                                },
-                            )
-                            for failed_envelope in (
-                                WorkspaceRunService._build_workspace_error_envelope(
-                                    run,
-                                    {
-                                        "error": "Workspace build task failed",
-                                        "reason": "workspace.build.task_exception",
-                                    },
-                                ),
-                                WorkspaceRunService._build_run_event_stream_envelope(error_event),
-                            ):
-                                WorkspaceRunService._update_build_stream_state_for_envelope(state, failed_envelope)
-                                yield failed_envelope
-                            break
-                    if event_task.cancelled() and not state.visible_assistant_output_seen:
-                        state.cancelled_seen = True
-                        async for envelope in WorkspaceRunService._fail_workspace_build_without_visible_output(
-                            session,
-                            run,
-                            state=state,
-                            job_id=job_id,
-                            reason="build_cancelled",
-                            error="Workspace build was cancelled before producing a visible assistant response",
-                        ):
-                            yield envelope
+                if (
+                    event_task is not None
+                    and event_task.done()
+                    and type(main_queue) is asyncio.Queue
+                    and main_queue.empty()
+                ):
+                    async for envelope in fail_for_build_task_state(
+                        "build_task_completed_without_terminal_event",
+                        "Workspace build task completed without a terminal event",
+                    ):
+                        yield envelope
                     break
         finally:
             if heartbeat_task is not None:
@@ -5959,10 +5936,13 @@ class WorkspaceRunService:
         job_id: str | None,
         reason: str,
         error: str,
+        raw_build_event_counts: dict[str, int] | None = None,
     ) -> AsyncIterator[dict[str, Any]]:
         diagnostic_payload = {
             "reason": reason,
             "state": WorkspaceRunService._safe_build_stream_state_payload(state),
+            "event_counts": dict(raw_build_event_counts or state.event_counts),
+            "visible_assistant_output_seen": state.visible_assistant_output_seen,
             "job_id": job_id,
             "run_id": str(run.id),
             "session_id": run.session_id,
