@@ -5226,13 +5226,13 @@ def _valid_policies_guard_artifact_template() -> dict:
                     },
                     "tools": {
                         "smoke_policy_probe": {
-                            "tool": {"name": "smoke_policy_probe"},
+                            "tool": {"tool_name": "smoke_policy_probe", "policy_items": []},
                             "guard_fn_name": "guard_smoke_policy_probe",
                             "guard_file": {
                                 "file_name": "workspace_smoke/smoke_policy_probe_guard.py",
                                 "content": "def guard_smoke_policy_probe(args): return True",
                             },
-                            "item_guard_files": [None],
+                            "item_guard_files": [],
                             "test_files": [],
                         }
                     },
@@ -5466,6 +5466,27 @@ def test_workspace_policies_guard_accepts_empty_tool_map():
     assert WorkspaceRunService._find_invalid_policies_guard_artifact_nodes(flow_data) == []
 
 
+def test_workspace_policies_guard_does_not_require_test_files_as_template_inputs():
+    template = _valid_policies_guard_artifact_template()
+    result = json.loads(template["result.json"]["value"])
+    result["tools"]["smoke_policy_probe"]["test_files"] = [
+        {"file_name": "workspace_smoke/tests/test_guard.py", "content": "def test_guard(): pass"}
+    ]
+    template["result.json"]["value"] = json.dumps(result)
+    flow_data = {
+        "nodes": [
+            _workspace_preflight_node(
+                "policies-test-files",
+                "ext:models_and_agents:PoliciesComponent@official",
+                template=template,
+            )
+        ],
+        "edges": [],
+    }
+
+    assert WorkspaceRunService._find_invalid_policies_guard_artifact_nodes(flow_data) == []
+
+
 async def test_workspace_policies_guard_legacy_result_name_is_normalized_for_runtime(
     async_session: AsyncSession,
     workspace_run: WorkspaceRun,
@@ -5486,16 +5507,46 @@ async def test_workspace_policies_guard_legacy_result_name_is_normalized_for_run
     }
     await _persist(async_session, flow)
 
+    normalized_flow_data: list[dict[str, Any]] = []
     preflight_error = await WorkspaceRunService._workspace_runtime_preflight_error(
         session=async_session,
         run=workspace_run,
         execution_flow_id=flow.id,
+        normalized_flow_data_out=normalized_flow_data,
     )
 
     assert preflight_error is None
     await async_session.refresh(flow)
-    normalized_template = flow.data["nodes"][0]["data"]["node"]["template"]
+    persisted_template = flow.data["nodes"][0]["data"]["node"]["template"]
+    assert "result.json" not in persisted_template
+    normalized_template = normalized_flow_data[0]["nodes"][0]["data"]["node"]["template"]
     assert normalized_template["result.json"] == normalized_template["results.json"]
+
+
+def test_workspace_policies_guard_rejects_null_item_guard_file_until_runtime_skips_it():
+    template = _valid_policies_guard_artifact_template()
+    result = json.loads(template["result.json"]["value"])
+    result["tools"]["smoke_policy_probe"]["item_guard_files"] = [None]
+    template["result.json"]["value"] = json.dumps(result)
+    flow_data = {
+        "nodes": [
+            _workspace_preflight_node(
+                "policies-null-item-guard",
+                "ext:models_and_agents:PoliciesComponent@official",
+                template=template,
+            )
+        ],
+        "edges": [],
+    }
+
+    assert WorkspaceRunService._find_invalid_policies_guard_artifact_nodes(flow_data) == [
+        {
+            "nodeId": "policies-null-item-guard",
+            "component": "Policies",
+            "mode": "🛡️ Guard",
+            "reason": "invalid_guard_artifact",
+        }
+    ]
 
 
 async def test_workspace_policies_generate_selected_mode_preflight_fails(
