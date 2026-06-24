@@ -7,6 +7,13 @@ The **Workspace Memory Probe** component is a deterministic Agent Workspace smok
 
 Use this component to verify the Agent Workspace **Memory** inspector tab, memory redaction behavior, and deterministic store/recall outputs.
 
+
+## Use as an Agent tool
+
+Workspace Memory Probe is designed to be connected to an **Agent** component as a tool. In smoke flows, wire the component's tool output into the Agent **Tools** input and instruct the Agent to call Workspace Memory Probe for store, recall, or clear operations. This keeps the visible assistant answer on the normal Agent conversation path while still producing deterministic Memory inspector observations.
+
+Use one probe tool at a time in diagnostics flows so the expected `MEM_STORED`, `MEM_RECALLED`, or `MEM_CLEARED` text can be attributed to a single tool call. Private, sensitive, and restricted scopes remain key-only in visible output even when the Agent calls the tool.
+
 ## Inputs
 
 | Name                                  | Type         | Description                                                                                                 |
