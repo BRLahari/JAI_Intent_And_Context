@@ -128,3 +128,21 @@ def test_component_hash_lookups_include_migrated_canonical_probe_ids():
 
     assert "ext:workspace:WorkspaceMemoryProbe@official" in type_to_current_hash
     assert type_to_current_hash["ext:workspace:WorkspaceMemoryProbe@official"] == {_hash(current_code)}
+
+    policy_code = "current_smoke_policy_probe_code"
+    type_to_current_hash, _ = collect_component_hash_lookups(
+        {
+            "tools": {
+                "smoke_policy_probe": {
+                    "metadata": {
+                        "code_hash": _hash(policy_code),
+                        "module": "lfx.components.tools.smoke_policy_probe.SmokePolicyProbe",
+                    },
+                    "display_name": "Smoke Policy Probe",
+                }
+            }
+        }
+    )
+
+    assert "ext:tools:SmokePolicyProbe@official" in type_to_current_hash
+    assert type_to_current_hash["ext:tools:SmokePolicyProbe@official"] == {_hash(policy_code)}

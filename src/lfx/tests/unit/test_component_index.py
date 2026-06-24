@@ -6,6 +6,7 @@ from unittest.mock import Mock, patch
 
 import orjson
 import pytest
+from lfx.graph.flow_builder.builder import load_local_registry
 from lfx.interface.components import (
     _get_cache_path,
     _parse_dev_mode,
@@ -306,6 +307,20 @@ class TestBundledComponentIndex:
         smoke_policy_probe = entries["tools"]["smoke_policy_probe"]
         assert smoke_policy_probe["display_name"] == "Smoke Policy Probe"
         assert smoke_policy_probe["metadata"]["module"] == "lfx.components.tools.smoke_policy_probe.SmokePolicyProbe"
+
+    def test_bundled_component_index_exposes_canonical_probe_targets(self):
+        """Migration targets for smoke probes must resolve through the local registry."""
+        registry = load_local_registry()
+
+        workspace_probe = registry["ext:workspace:WorkspaceMemoryProbe@official"]
+        assert workspace_probe["display_name"] == "Workspace Memory Probe"
+        assert workspace_probe["metadata"]["module"] == (
+            "lfx.components.workspace.workspace_memory_probe.WorkspaceMemoryProbe"
+        )
+
+        policy_probe = registry["ext:tools:SmokePolicyProbe@official"]
+        assert policy_probe["display_name"] == "Smoke Policy Probe"
+        assert policy_probe["metadata"]["module"] == "lfx.components.tools.smoke_policy_probe.SmokePolicyProbe"
 
 
 class TestCachePath:
