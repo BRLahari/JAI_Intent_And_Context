@@ -5204,7 +5204,8 @@ class WorkspaceRunService:
                     .where(col(MessageTable.session_metadata)["workspace_run_id"].as_string() == str(run.id))
                 )
             ).one()
-        if run.status not in _RESUMABLE_RUN_STATUSES and (
+        stream_message_statuses = _RESUMABLE_RUN_STATUSES | {WorkspaceRunStatus.COMPLETED}
+        if run.status not in stream_message_statuses and (
             run.status != WorkspaceRunStatus.RUNNING or existing_run_message_count > 0
         ):
             error_event = await WorkspaceRunService._append_raw_build_trace_event(
@@ -5357,7 +5358,19 @@ class WorkspaceRunService:
                         )
                         register_job_owner = getattr(queue_service, "register_job_owner", None)
                         if register_job_owner is not None:
-                            await register_job_owner(job_id, current_user.id)
+                            try:
+                                await register_job_owner(job_id, current_user.id)
+                            except Exception as exc:
+                                cancel_job = getattr(queue_service, "cancel_job", None)
+                                if cancel_job is not None:
+                                    try:
+                                        await cancel_job(job_id)
+                                    except Exception as cancel_exc:  # noqa: BLE001
+                                        await logger.awarning(
+                                            "Workspace build cancellation failed after owner registration error: "
+                                            f"{cancel_exc!s}"
+                                        )
+                                raise
                     except Exception as exc:  # noqa: BLE001
                         failed = True
                         trace_event = await WorkspaceRunService._append_raw_build_trace_event(
@@ -5447,12 +5460,13 @@ class WorkspaceRunService:
                 event_task.cancel()
             if "queue_event_manager" in locals():
                 queue_event_manager.on_end(data={})
-            await WorkspaceRunService._mark_run_failed(
-                session,
-                run,
-                summary="Workspace run message stream aborted",
-                error_payload={"error": "Stream aborted"},
-            )
+            if run.status not in {WorkspaceRunStatus.COMPLETED, WorkspaceRunStatus.FAILED}:
+                await WorkspaceRunService._mark_run_failed(
+                    session,
+                    run,
+                    summary="Workspace run message stream aborted",
+                    error_payload={"error": "Stream aborted"},
+                )
             raise
         except Exception as exc:  # noqa: BLE001
             failed = True

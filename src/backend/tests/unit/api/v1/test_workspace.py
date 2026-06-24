@@ -4662,6 +4662,8 @@ class _WorkspaceStreamFakeQueueService:
         self.event_manager = _WorkspaceStreamFakeEventManager()
         self.touched_job_ids: list[str] = []
         self.registered_job_owners: list[tuple[str, UUID]] = []
+        self.cancelled_job_ids: list[str] = []
+        self.fail_register_job_owner = False
         self.fail_touch_activity = False
 
     def set_events(self, events: list[dict[str, object]]) -> None:
@@ -4682,7 +4684,15 @@ class _WorkspaceStreamFakeQueueService:
             raise RuntimeError(msg)
 
     async def register_job_owner(self, job_id: str, user_id: UUID) -> None:
+        if self.fail_register_job_owner:
+            msg = "register owner failed"
+            raise RuntimeError(msg)
         self.registered_job_owners.append((job_id, user_id))
+
+    async def cancel_job(self, job_id: str) -> None:
+        self.cancelled_job_ids.append(job_id)
+        if self.event_task is not None:
+            self.event_task.cancel()
 
 
 async def _collect_workspace_stream_events(stream) -> list[dict[str, object]]:
@@ -5397,6 +5407,126 @@ async def test_stream_workspace_run_message_cancel_after_first_yield_has_termina
     assert "workspace.build.started" in persisted_event_types
     assert workspace_run.status == WorkspaceRunStatus.FAILED
     assert fake_queue_service.registered_job_owners == [("cancel-after-first-yield-job", current_user.id)]
+
+
+async def test_stream_workspace_run_message_completed_run_accepts_followup_prompt(
+    async_session: AsyncSession,
+    current_user: User,
+    workspace_run: WorkspaceRun,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    workspace_run.status = WorkspaceRunStatus.COMPLETED
+    workspace_run.completed_at = datetime.now(timezone.utc)
+    existing_message = MessageTable(
+        text="Previous prompt",
+        sender="User",
+        sender_name="Pat",
+        session_id=workspace_run.session_id,
+        flow_id=workspace_run.flow_id,
+        files=[],
+        content_blocks=[],
+        category="message",
+        session_metadata={"workspace_run_id": str(workspace_run.id), "user_id": str(current_user.id)},
+    )
+    await _persist(async_session, workspace_run, existing_message)
+    fake_queue_service = _WorkspaceStreamFakeQueueService()
+
+    async def fake_start_flow_build(**kwargs):  # noqa: ARG001
+        fake_queue_service.set_events(
+            [{"event": "token", "data": {"chunk": "follow-up ok"}}, {"event": "end", "data": {}}]
+        )
+        return "completed-followup-job"
+
+    monkeypatch.setattr("langflow.services.workspace.service.get_queue_service", lambda: fake_queue_service)
+    monkeypatch.setattr("langflow.services.workspace.service._start_workspace_flow_build", fake_start_flow_build)
+
+    events = await _collect_workspace_stream_events(
+        WorkspaceRunService.stream_run_message(
+            session=async_session,
+            current_user=current_user,
+            run=workspace_run,
+            payload=WorkspaceRunMessageCreate(text="Follow-up prompt"),
+        )
+    )
+
+    event_names = [event["event"] for event in events]
+    assert "workspace.error" not in event_names
+    assert "workspace.build.started" in event_names
+    assert "message.delta" in event_names
+    assert fake_queue_service.registered_job_owners == [("completed-followup-job", current_user.id)]
+    assert events[-1]["payload"]["payload"]["status"] == "COMPLETED"
+
+
+async def test_stream_workspace_run_message_owner_registration_failure_cancels_started_build(
+    async_session: AsyncSession,
+    current_user: User,
+    workspace_run: WorkspaceRun,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    fake_queue_service = _WorkspaceStreamFakeQueueService()
+    fake_queue_service.fail_register_job_owner = True
+
+    async def fake_start_flow_build(**kwargs):  # noqa: ARG001
+        fake_queue_service.set_events(
+            [{"event": "token", "data": {"chunk": "should not leak"}}, {"event": "end", "data": {}}]
+        )
+        return "owner-registration-failure-job"
+
+    monkeypatch.setattr("langflow.services.workspace.service.get_queue_service", lambda: fake_queue_service)
+    monkeypatch.setattr("langflow.services.workspace.service._start_workspace_flow_build", fake_start_flow_build)
+
+    events = await _collect_workspace_stream_events(
+        WorkspaceRunService.stream_run_message(
+            session=async_session,
+            current_user=current_user,
+            run=workspace_run,
+            payload=WorkspaceRunMessageCreate(text="Registration failure"),
+        )
+    )
+
+    assert fake_queue_service.cancelled_job_ids == ["owner-registration-failure-job"]
+    assert [event["event"] for event in events] == [
+        "run.status.updated",
+        "message.created",
+        "trace.event.created",
+        "workspace.error",
+        "run.status.updated",
+    ]
+    assert events[2]["payload"]["payload"]["raw_event"]["reason"] == "workspace_build_start_failed"
+    assert events[-1]["payload"]["payload"]["status"] == "FAILED"
+
+
+async def test_stream_workspace_run_message_close_after_completed_status_preserves_completed_run(
+    async_session: AsyncSession,
+    current_user: User,
+    workspace_run: WorkspaceRun,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    fake_queue_service = _WorkspaceStreamFakeQueueService()
+
+    async def fake_start_flow_build(**kwargs):  # noqa: ARG001
+        fake_queue_service.set_events([{"event": "token", "data": {"chunk": "done"}}, {"event": "end", "data": {}}])
+        return "close-after-completed-job"
+
+    monkeypatch.setattr("langflow.services.workspace.service.get_queue_service", lambda: fake_queue_service)
+    monkeypatch.setattr("langflow.services.workspace.service._start_workspace_flow_build", fake_start_flow_build)
+
+    stream = WorkspaceRunService.stream_run_message(
+        session=async_session,
+        current_user=current_user,
+        run=workspace_run,
+        payload=WorkspaceRunMessageCreate(text="Close after complete"),
+    )
+    terminal_event = None
+    while terminal_event is None:
+        event = json.loads((await anext(stream))["data"])
+        if event["event"] == "run.status.updated" and event["payload"]["payload"]["status"] == "COMPLETED":
+            terminal_event = event
+    await stream.aclose()
+
+    await async_session.refresh(workspace_run)
+    assert terminal_event is not None
+    assert workspace_run.status == WorkspaceRunStatus.COMPLETED
 
 
 async def test_stream_workspace_run_message_installs_observation_context_before_flow_build(
