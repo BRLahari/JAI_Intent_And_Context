@@ -1,6 +1,6 @@
 import asyncio
 import json
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -14,6 +14,7 @@ from langflow.api.utils.flow_utils import compute_virtual_flow_id
 from langflow.api.v1 import workspace_router
 from langflow.services.auth.utils import get_current_active_user
 from langflow.services.database.models.flow.model import AccessTypeEnum, Flow
+from langflow.services.database.models.jobs.model import Job, JobStatus
 from langflow.services.database.models.message.model import MessageTable
 from langflow.services.database.models.user.model import User
 from langflow.services.database.models.workspace import (
@@ -4727,6 +4728,8 @@ async def _collect_build_queue_workspace_envelopes(
     session: AsyncSession,
     run: WorkspaceRun,
     events: list[dict[str, object]],
+    *,
+    job_id: str = "workspace-token-job",
 ) -> list[dict[str, object]]:
     fake_queue_service = _WorkspaceStreamFakeQueueService()
     fake_queue_service.set_events(events)
@@ -4737,7 +4740,7 @@ async def _collect_build_queue_workspace_envelopes(
                 session=session,
                 run=run,
                 queue_service=fake_queue_service,
-                job_id="workspace-token-job",
+                job_id=job_id,
             )
         ]
     finally:
@@ -5066,6 +5069,129 @@ async def test_workspace_build_queue_sentinel_without_visible_output_fails_cance
     assert any(
         envelope["event"] == "trace.event.created"
         and envelope["payload"]["payload"].get("raw_event", {}).get("reason") == "build_cancelled"
+        for envelope in envelopes
+    )
+
+
+async def test_reconcile_stale_workspace_run_without_build_started_fails(
+    async_session: AsyncSession,
+    workspace_run: WorkspaceRun,
+) -> None:
+    stale_now = datetime.now(timezone.utc)
+    workspace_run.status = WorkspaceRunStatus.RUNNING
+    workspace_run.updated_at = stale_now - timedelta(minutes=10)
+    await _persist(async_session, workspace_run)
+
+    reconciled = await WorkspaceRunService.reconcile_stale_workspace_runs(async_session, stale_now)
+
+    assert reconciled == 1
+    await async_session.refresh(workspace_run)
+    assert workspace_run.status == WorkspaceRunStatus.FAILED
+    trace_events = (
+        await async_session.exec(
+            select(WorkspaceRunEvent)
+            .where(WorkspaceRunEvent.run_id == workspace_run.id)
+            .where(WorkspaceRunEvent.event_type == "trace.event.created")
+        )
+    ).all()
+    assert trace_events[-1].payload_json["raw_event"]["reason"] == "workspace_build_timeout"
+
+
+async def test_reconcile_stale_workspace_run_with_idle_build_started_fails(
+    async_session: AsyncSession,
+    workspace_run: WorkspaceRun,
+) -> None:
+    stale_now = datetime.now(timezone.utc)
+    workspace_run.status = WorkspaceRunStatus.RUNNING
+    workspace_run.updated_at = stale_now - timedelta(minutes=10)
+    build_started = WorkspaceRunEvent(
+        run_id=workspace_run.id,
+        sequence=1,
+        event_type="workspace.build.started",
+        actor="system",
+        payload_json={"job_id": str(uuid4())},
+        created_at=stale_now - timedelta(minutes=10),
+    )
+    await _persist(async_session, workspace_run, build_started)
+
+    reconciled = await WorkspaceRunService.reconcile_stale_workspace_runs(async_session, stale_now)
+
+    assert reconciled == 1
+    await async_session.refresh(workspace_run)
+    assert workspace_run.status == WorkspaceRunStatus.FAILED
+    trace_events = (
+        await async_session.exec(
+            select(WorkspaceRunEvent)
+            .where(WorkspaceRunEvent.run_id == workspace_run.id)
+            .where(WorkspaceRunEvent.event_type == "trace.event.created")
+        )
+    ).all()
+    assert trace_events[-1].payload_json["raw_event"]["reason"] == "workspace_build_timeout"
+
+
+async def test_reconcile_stale_workspace_run_cancelled_job_fails(
+    async_session: AsyncSession,
+    workspace_run: WorkspaceRun,
+) -> None:
+    stale_now = datetime.now(timezone.utc)
+    job_id = uuid4()
+    workspace_run.status = WorkspaceRunStatus.RUNNING
+    workspace_run.updated_at = stale_now - timedelta(minutes=10)
+    job = Job(job_id=job_id, flow_id=workspace_run.flow_id, status=JobStatus.CANCELLED)
+    build_started = WorkspaceRunEvent(
+        run_id=workspace_run.id,
+        sequence=1,
+        event_type="workspace.build.started",
+        actor="system",
+        payload_json={"job_id": str(job_id)},
+        created_at=stale_now - timedelta(minutes=10),
+    )
+    await _persist(async_session, workspace_run, job, build_started)
+
+    reconciled = await WorkspaceRunService.reconcile_stale_workspace_runs(async_session, stale_now)
+
+    assert reconciled == 1
+    await async_session.refresh(workspace_run)
+    assert workspace_run.status == WorkspaceRunStatus.FAILED
+    trace_events = (
+        await async_session.exec(
+            select(WorkspaceRunEvent)
+            .where(WorkspaceRunEvent.run_id == workspace_run.id)
+            .where(WorkspaceRunEvent.event_type == "trace.event.created")
+        )
+    ).all()
+    assert trace_events[-1].payload_json["raw_event"]["reason"] == "build_cancelled"
+
+
+async def test_workspace_build_queue_completed_job_without_assistant_fails_complete_without_visible(
+    async_session: AsyncSession,
+    workspace_run: WorkspaceRun,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    job_id = uuid4()
+    await _persist(async_session, Job(job_id=job_id, flow_id=workspace_run.flow_id, status=JobStatus.COMPLETED))
+    monkeypatch.setattr("langflow.services.workspace.service.WORKSPACE_BUILD_FIRST_EVENT_TIMEOUT_S", 0.01)
+    fake_queue_service = _WorkspaceStreamFakeQueueService()
+    fake_queue_service.queue = asyncio.Queue()
+    completed_task = asyncio.create_task(asyncio.sleep(0))
+    await completed_task
+    fake_queue_service.event_task = completed_task
+
+    envelopes = [
+        envelope
+        async for envelope in WorkspaceRunService._workspace_envelopes_from_build_queue(
+            session=async_session,
+            run=workspace_run,
+            queue_service=fake_queue_service,
+            job_id=str(job_id),
+        )
+    ]
+
+    assert envelopes[-1]["payload"]["payload"]["status"] == "FAILED"
+    assert any(
+        envelope["event"] == "trace.event.created"
+        and envelope["payload"]["payload"].get("raw_event", {}).get("reason")
+        == "build_completed_without_visible_assistant_response"
         for envelope in envelopes
     )
 
