@@ -5202,17 +5202,19 @@ def _valid_policies_guard_artifact_template() -> dict:
     return {
         "enabled": {"value": True},
         "mode": {"value": "🛡️ Guard", "options": ["🛠️ Generate", "🛡️ Guard"]},
-        "results.json": {
+        "result.json": {
             "value": json.dumps(
                 {
                     "domain": {
                         "app_name": "workspace_smoke",
+                        "app_api_impl_class_name": "WorkspaceSmokeApiImpl",
                         "app_types": {"file_name": "workspace_smoke/app_types.py"},
                         "app_api": {"file_name": "workspace_smoke/app_api.py"},
                         "app_api_impl": {"file_name": "workspace_smoke/app_api_impl.py"},
                     },
                     "tools": {
                         "smoke_policy_probe": {
+                            "guard_fn_name": "guard_smoke_policy_probe",
                             "guard_file": {"file_name": "workspace_smoke/smoke_policy_probe_guard.py"},
                             "item_guard_files": [],
                         }
@@ -5357,6 +5359,49 @@ def test_workspace_policies_generate_detection_uses_selected_mode_value_only():
     assert "Generate" in json.dumps(flow_data)
     assert WorkspaceRunService._find_policies_generate_mode_nodes(flow_data) == []
     assert WorkspaceRunService._find_invalid_policies_guard_artifact_nodes(flow_data) == []
+
+
+def test_workspace_policies_guard_accepts_legacy_results_json_name():
+    template = _valid_policies_guard_artifact_template()
+    template["results.json"] = template.pop("result.json")
+    flow_data = {
+        "nodes": [
+            _workspace_preflight_node(
+                "policies-legacy-result-name",
+                "ext:models_and_agents:PoliciesComponent@official",
+                template=template,
+            )
+        ],
+        "edges": [],
+    }
+
+    assert WorkspaceRunService._find_invalid_policies_guard_artifact_nodes(flow_data) == []
+
+
+def test_workspace_policies_guard_rejects_incomplete_result_metadata():
+    template = _valid_policies_guard_artifact_template()
+    result = json.loads(template["result.json"]["value"])
+    del result["tools"]["smoke_policy_probe"]["guard_fn_name"]
+    template["result.json"]["value"] = json.dumps(result)
+    flow_data = {
+        "nodes": [
+            _workspace_preflight_node(
+                "policies-incomplete-result",
+                "ext:models_and_agents:PoliciesComponent@official",
+                template=template,
+            )
+        ],
+        "edges": [],
+    }
+
+    assert WorkspaceRunService._find_invalid_policies_guard_artifact_nodes(flow_data) == [
+        {
+            "nodeId": "policies-incomplete-result",
+            "component": "Policies",
+            "mode": "🛡️ Guard",
+            "reason": "invalid_guard_artifact",
+        }
+    ]
 
 
 async def test_workspace_policies_generate_selected_mode_preflight_fails(

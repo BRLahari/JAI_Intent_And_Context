@@ -304,6 +304,7 @@ _WORKSPACE_POLICIES_GENERATE_ERROR = (
 )
 _WORKSPACE_POLICIES_MISSING_GUARD_ARTIFACT_ERROR = "missing_guard_artifact"
 _WORKSPACE_POLICIES_INVALID_GUARD_ARTIFACT_ERROR = "invalid_guard_artifact"
+_WORKSPACE_POLICIES_GUARD_RESULT_FILENAMES = ("result.json", "results.json")
 _SAFE_RUNTIME_METADATA_KEYS = _SAFE_EVIDENCE_METADATA_KEYS | {
     "sequence",
     "messageid",
@@ -5294,7 +5295,7 @@ class WorkspaceRunService:
     @staticmethod
     def _policies_guard_artifact_error(template: dict[str, Any]) -> str | None:
         """Validate that Guard mode carries generated ToolGuard artifacts without importing ToolGuard."""
-        result_raw = WorkspaceRunService._template_field_value(template, "results.json")
+        result_raw = WorkspaceRunService._policies_guard_result_value(template)
         if not isinstance(result_raw, str) or not result_raw.strip():
             return _WORKSPACE_POLICIES_MISSING_GUARD_ARTIFACT_ERROR
         try:
@@ -5307,6 +5308,8 @@ class WorkspaceRunService:
         required_files: list[str] = []
         domain = result.get("domain")
         if not isinstance(domain, dict):
+            return _WORKSPACE_POLICIES_INVALID_GUARD_ARTIFACT_ERROR
+        if not isinstance(domain.get("app_api_impl_class_name"), str) or not domain["app_api_impl_class_name"].strip():
             return _WORKSPACE_POLICIES_INVALID_GUARD_ARTIFACT_ERROR
         for key in ("app_types", "app_api", "app_api_impl"):
             file_info = domain.get(key)
@@ -5323,6 +5326,8 @@ class WorkspaceRunService:
             guard_file = tool.get("guard_file")
             if not isinstance(guard_file, dict) or not isinstance(guard_file.get("file_name"), str):
                 return _WORKSPACE_POLICIES_INVALID_GUARD_ARTIFACT_ERROR
+            if not isinstance(tool.get("guard_fn_name"), str) or not tool["guard_fn_name"].strip():
+                return _WORKSPACE_POLICIES_INVALID_GUARD_ARTIFACT_ERROR
             required_files.append(guard_file["file_name"])
             item_guard_files = tool.get("item_guard_files", [])
             if not isinstance(item_guard_files, list):
@@ -5336,6 +5341,14 @@ class WorkspaceRunService:
             value = WorkspaceRunService._template_field_value(template, file_name)
             if not isinstance(value, str) or not value.strip():
                 return _WORKSPACE_POLICIES_MISSING_GUARD_ARTIFACT_ERROR
+        return None
+
+    @staticmethod
+    def _policies_guard_result_value(template: dict[str, Any]) -> Any:
+        for filename in _WORKSPACE_POLICIES_GUARD_RESULT_FILENAMES:
+            value = WorkspaceRunService._template_field_value(template, filename)
+            if value is not None:
+                return value
         return None
 
     @staticmethod

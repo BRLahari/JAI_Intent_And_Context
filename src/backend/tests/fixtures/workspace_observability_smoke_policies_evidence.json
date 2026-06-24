@@ -43,7 +43,7 @@
                 ]
               },
               "results.json": {
-                "value": "{\"domain\":{\"app_name\":\"workspace_observability_smoke_policies_evidence\",\"app_types\":{\"file_name\":\"workspace_observability_smoke_policies_evidence/app_types.py\"},\"app_api\":{\"file_name\":\"workspace_observability_smoke_policies_evidence/app_api.py\"},\"app_api_impl\":{\"file_name\":\"workspace_observability_smoke_policies_evidence/app_api_impl.py\"}},\"tools\":{\"smoke_policy_probe\":{\"guard_file\":{\"file_name\":\"workspace_observability_smoke_policies_evidence/smoke_policy_probe_guard.py\"},\"item_guard_files\":[]}}}"
+                "value": "{\"domain\":{\"app_name\":\"workspace_observability_smoke_policies_evidence\",\"app_types\":{\"file_name\":\"workspace_observability_smoke_policies_evidence/app_types.py\"},\"app_api\":{\"file_name\":\"workspace_observability_smoke_policies_evidence/app_api.py\"},\"app_api_impl\":{\"file_name\":\"workspace_observability_smoke_policies_evidence/app_api_impl.py\"},\"app_api_impl_class_name\":\"WorkspaceObservabilitySmokePoliciesEvidenceApiImpl\"},\"tools\":{\"smoke_policy_probe\":{\"guard_file\":{\"file_name\":\"workspace_observability_smoke_policies_evidence/smoke_policy_probe_guard.py\"},\"item_guard_files\":[],\"guard_fn_name\":\"guard_smoke_policy_probe\"}}}"
               },
               "workspace_observability_smoke_policies_evidence/app_types.py": {
                 "value": "from typing import Any\n\nSmokePolicyProbeArgs = dict[str, Any]\n"
