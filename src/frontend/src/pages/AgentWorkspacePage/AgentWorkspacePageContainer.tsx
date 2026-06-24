@@ -1470,6 +1470,8 @@ export function AgentWorkspacePageContainer() {
         status: AgentWorkspaceRun["status"];
         updatedAt?: string;
         createdAt?: string;
+        runDisplayId?: string;
+        displayId?: string;
       };
     }) => {
       // Local UI shells are intentionally ephemeral: they become persisted
@@ -1481,6 +1483,8 @@ export function AgentWorkspacePageContainer() {
                 ...session,
                 id: canonicalSessionId,
                 runId: response.id,
+                runDisplayId:
+                  response.runDisplayId ?? response.displayId ?? response.id,
                 status: response.status,
                 isLocalShell: false,
                 timeLabel: formatWorkspaceRunTimeLabel(

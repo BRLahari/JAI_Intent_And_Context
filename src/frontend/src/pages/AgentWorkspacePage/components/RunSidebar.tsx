@@ -585,6 +585,7 @@ export function RunSidebar({
                               className="flex min-w-0 flex-1 items-start gap-2 text-left"
                               aria-current={selected ? "true" : undefined}
                               data-run-id={item.runId}
+                              data-run-display-id={item.runDisplayId}
                               data-session-id={item.id}
                               data-testid="workspace-session-item"
                               onClick={() => selectSession(item)}
