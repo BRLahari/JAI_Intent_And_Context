@@ -5355,6 +5355,9 @@ class WorkspaceRunService:
                             flow_name=None,
                             source_flow_id=execution_flow_id if execution_flow_id != persistence_flow_id else None,
                         )
+                        register_job_owner = getattr(queue_service, "register_job_owner", None)
+                        if register_job_owner is not None:
+                            await register_job_owner(job_id, current_user.id)
                     except Exception as exc:  # noqa: BLE001
                         failed = True
                         trace_event = await WorkspaceRunService._append_raw_build_trace_event(
@@ -5439,7 +5442,7 @@ class WorkspaceRunService:
                                 yield _workspace_sse_payload(
                                     WorkspaceRunService._build_session_renamed_stream_envelope(run, title_event)
                                 )
-        except asyncio.CancelledError:
+        except (asyncio.CancelledError, GeneratorExit):
             if event_task is not None:
                 event_task.cancel()
             if "queue_event_manager" in locals():

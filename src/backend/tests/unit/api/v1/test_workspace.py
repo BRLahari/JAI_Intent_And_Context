@@ -4661,6 +4661,7 @@ class _WorkspaceStreamFakeQueueService:
         self.event_task: asyncio.Task | None = None
         self.event_manager = _WorkspaceStreamFakeEventManager()
         self.touched_job_ids: list[str] = []
+        self.registered_job_owners: list[tuple[str, UUID]] = []
         self.fail_touch_activity = False
 
     def set_events(self, events: list[dict[str, object]]) -> None:
@@ -4679,6 +4680,9 @@ class _WorkspaceStreamFakeQueueService:
         if self.fail_touch_activity:
             msg = "touch failed"
             raise RuntimeError(msg)
+
+    async def register_job_owner(self, job_id: str, user_id: UUID) -> None:
+        self.registered_job_owners.append((job_id, user_id))
 
 
 async def _collect_workspace_stream_events(stream) -> list[dict[str, object]]:
@@ -5312,6 +5316,7 @@ async def test_stream_workspace_run_message_valid_migrated_flow_proceeds_to_buil
         "session_id": workspace_run.session_id,
         "run_id": str(workspace_run.id),
     }
+    assert fake_queue_service.registered_job_owners == [("valid-migrated-flow-job", current_user.id)]
     assert events[-1]["payload"]["payload"]["status"] == "COMPLETED"
 
 
@@ -5355,6 +5360,7 @@ async def test_stream_workspace_run_message_starts_build_before_first_yield(
         "session_id": workspace_run.session_id,
         "run_id": str(workspace_run.id),
     }
+    assert fake_queue_service.registered_job_owners == [("build-before-yield-job", current_user.id)]
     await stream.aclose()
 
 
@@ -5388,7 +5394,9 @@ async def test_stream_workspace_run_message_cancel_after_first_yield_has_termina
             select(WorkspaceRunEvent.event_type).where(WorkspaceRunEvent.run_id == workspace_run.id)
         )
     ).all()
-    assert "workspace.build.started" in persisted_event_types or workspace_run.status == WorkspaceRunStatus.FAILED
+    assert "workspace.build.started" in persisted_event_types
+    assert workspace_run.status == WorkspaceRunStatus.FAILED
+    assert fake_queue_service.registered_job_owners == [("cancel-after-first-yield-job", current_user.id)]
 
 
 async def test_stream_workspace_run_message_installs_observation_context_before_flow_build(
