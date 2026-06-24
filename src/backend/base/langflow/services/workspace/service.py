@@ -5201,6 +5201,12 @@ class WorkspaceRunService:
                 },
             }
 
+        flow_data = copy.deepcopy(flow.data)
+        if WorkspaceRunService._normalize_policies_guard_result_filenames(flow_data):
+            flow.data = flow_data
+            session.add(flow)
+            await session.flush()
+
         generate_mode_nodes = WorkspaceRunService._find_policies_generate_mode_nodes(flow.data)
         if generate_mode_nodes:
             return {
@@ -5309,22 +5315,34 @@ class WorkspaceRunService:
         domain = result.get("domain")
         if not isinstance(domain, dict):
             return _WORKSPACE_POLICIES_INVALID_GUARD_ARTIFACT_ERROR
-        if not isinstance(domain.get("app_api_impl_class_name"), str) or not domain["app_api_impl_class_name"].strip():
+        if not WorkspaceRunService._has_non_empty_string(result, "out_dir"):
+            return _WORKSPACE_POLICIES_INVALID_GUARD_ARTIFACT_ERROR
+        test_files = result.get("test_files")
+        if not isinstance(test_files, list):
+            return _WORKSPACE_POLICIES_INVALID_GUARD_ARTIFACT_ERROR
+        for test_file in test_files:
+            if not WorkspaceRunService._valid_policies_guard_file_twin(test_file):
+                return _WORKSPACE_POLICIES_INVALID_GUARD_ARTIFACT_ERROR
+            required_files.append(test_file["file_name"])
+        for field_name in ("app_api_class_name", "app_api_impl_class_name"):
+            if not WorkspaceRunService._has_non_empty_string(domain, field_name):
+                return _WORKSPACE_POLICIES_INVALID_GUARD_ARTIFACT_ERROR
+        if not isinstance(domain.get("app_api_size"), int):
             return _WORKSPACE_POLICIES_INVALID_GUARD_ARTIFACT_ERROR
         for key in ("app_types", "app_api", "app_api_impl"):
-            file_info = domain.get(key)
-            if not isinstance(file_info, dict) or not isinstance(file_info.get("file_name"), str):
+            if not WorkspaceRunService._valid_policies_guard_file_twin(domain.get(key)):
                 return _WORKSPACE_POLICIES_INVALID_GUARD_ARTIFACT_ERROR
+            file_info = domain[key]
             required_files.append(file_info["file_name"])
 
         tools = result.get("tools")
-        if not isinstance(tools, dict) or not tools:
+        if not isinstance(tools, dict):
             return _WORKSPACE_POLICIES_INVALID_GUARD_ARTIFACT_ERROR
         for tool in tools.values():
             if not isinstance(tool, dict):
                 return _WORKSPACE_POLICIES_INVALID_GUARD_ARTIFACT_ERROR
             guard_file = tool.get("guard_file")
-            if not isinstance(guard_file, dict) or not isinstance(guard_file.get("file_name"), str):
+            if not WorkspaceRunService._valid_policies_guard_file_twin(guard_file):
                 return _WORKSPACE_POLICIES_INVALID_GUARD_ARTIFACT_ERROR
             if not isinstance(tool.get("guard_fn_name"), str) or not tool["guard_fn_name"].strip():
                 return _WORKSPACE_POLICIES_INVALID_GUARD_ARTIFACT_ERROR
@@ -5333,7 +5351,9 @@ class WorkspaceRunService:
             if not isinstance(item_guard_files, list):
                 return _WORKSPACE_POLICIES_INVALID_GUARD_ARTIFACT_ERROR
             for item_guard_file in item_guard_files:
-                if not isinstance(item_guard_file, dict) or not isinstance(item_guard_file.get("file_name"), str):
+                if item_guard_file is None:
+                    continue
+                if not WorkspaceRunService._valid_policies_guard_file_twin(item_guard_file):
                     return _WORKSPACE_POLICIES_INVALID_GUARD_ARTIFACT_ERROR
                 required_files.append(item_guard_file["file_name"])
 
@@ -5342,6 +5362,29 @@ class WorkspaceRunService:
             if not isinstance(value, str) or not value.strip():
                 return _WORKSPACE_POLICIES_MISSING_GUARD_ARTIFACT_ERROR
         return None
+
+    @staticmethod
+    def _valid_policies_guard_file_twin(value: Any) -> bool:
+        return (
+            isinstance(value, dict)
+            and isinstance(value.get("file_name"), str)
+            and bool(value["file_name"].strip())
+            and isinstance(value.get("content"), str)
+        )
+
+    @staticmethod
+    def _has_non_empty_string(value: dict[str, Any], field_name: str) -> bool:
+        field_value = value.get(field_name)
+        return isinstance(field_value, str) and bool(field_value.strip())
+
+    @staticmethod
+    def _normalize_policies_guard_result_filenames(flow_data: dict[str, Any]) -> bool:
+        normalized = False
+        for _, _, _, template in WorkspaceRunService._iter_policies_nodes(flow_data):
+            if "result.json" not in template and "results.json" in template:
+                template["result.json"] = copy.deepcopy(template["results.json"])
+                normalized = True
+        return normalized
 
     @staticmethod
     def _policies_guard_result_value(template: dict[str, Any]) -> Any:
