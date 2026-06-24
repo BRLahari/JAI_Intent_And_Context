@@ -5423,7 +5423,7 @@ async def test_stream_workspace_run_message_cancel_after_first_yield_has_termina
     assert fake_queue_service.registered_job_owners == [("cancel-after-first-yield-job", current_user.id)]
 
 
-async def test_workspace_build_queue_first_event_timeout_emits_diagnostic_and_fails(
+async def test_workspace_build_queue_first_event_timeout_keeps_live_build_running(
     async_session: AsyncSession,
     workspace_run: WorkspaceRun,
     monkeypatch: pytest.MonkeyPatch,
@@ -5433,6 +5433,15 @@ async def test_workspace_build_queue_first_event_timeout_emits_diagnostic_and_fa
     fake_queue_service.event_task = asyncio.create_task(asyncio.sleep(3600))
     monkeypatch.setattr("langflow.services.workspace.service._WORKSPACE_BUILD_FIRST_EVENT_TIMEOUT_SECONDS", 0.01)
 
+    async def delayed_build_event() -> None:
+        await asyncio.sleep(0.02)
+        assert fake_queue_service.queue is not None
+        fake_queue_service.queue.put_nowait(
+            ("token", (json.dumps({"event": "token", "data": {"chunk": "still running"}}) + "\n\n").encode(), 0.0)
+        )
+        fake_queue_service.queue.put_nowait(("end", (json.dumps({"event": "end", "data": {}}) + "\n\n").encode(), 0.0))
+
+    delayed_event_task = asyncio.create_task(delayed_build_event())
     try:
         events = [
             envelope
@@ -5444,14 +5453,57 @@ async def test_workspace_build_queue_first_event_timeout_emits_diagnostic_and_fa
             )
         ]
     finally:
+        delayed_event_task.cancel()
         fake_queue_service.event_task.cancel()
 
     event_names = [event["event"] for event in events]
-    assert event_names == ["trace.event.created", "workspace.error", "trace.event.created", "run.status.updated"]
+    assert event_names == ["trace.event.created", "trace.event.created", "message.delta", "run.status.updated"]
     assert events[0]["payload"]["summary"] == "workspace.build.first_event"
     assert events[0]["payload"]["payload"]["raw_event"]["job_id"] == "first-event-timeout-job"
     assert events[0]["payload"]["payload"]["raw_event"]["run_id"] == str(workspace_run.id)
-    assert events[1]["payload"]["reason"] == "workspace.build.first_event"
+    assert events[1]["payload"]["summary"] == "workspace.build.first_event"
+    assert events[2]["payload"] == {"delta": "still running", "message_id": ""}
+    await async_session.refresh(workspace_run)
+    assert workspace_run.status == WorkspaceRunStatus.COMPLETED
+
+
+async def test_workspace_build_queue_task_exception_fails_after_visible_output(
+    async_session: AsyncSession,
+    workspace_run: WorkspaceRun,
+):
+    fake_queue_service = _WorkspaceStreamFakeQueueService()
+    fake_queue_service.queue = asyncio.Queue()
+    fake_queue_service.queue.put_nowait(
+        ("token", (json.dumps({"event": "token", "data": {"chunk": "partial"}}) + "\n\n").encode(), 0.0)
+    )
+
+    async def failed_build_task() -> None:
+        msg = "producer crashed"
+        raise RuntimeError(msg)
+
+    fake_queue_service.event_task = asyncio.create_task(failed_build_task())
+    await asyncio.sleep(0)
+
+    events = [
+        envelope
+        async for envelope in WorkspaceRunService._workspace_envelopes_from_build_queue(
+            session=async_session,
+            run=workspace_run,
+            queue_service=fake_queue_service,
+            job_id="task-exception-job",
+        )
+    ]
+
+    event_names = [event["event"] for event in events]
+    assert event_names == [
+        "trace.event.created",
+        "message.delta",
+        "trace.event.created",
+        "workspace.error",
+        "run.status.updated",
+    ]
+    assert events[2]["payload"]["summary"] == "workspace.build.task_exception"
+    assert events[3]["payload"]["reason"] == "workspace.build.task_exception"
     await async_session.refresh(workspace_run)
     assert workspace_run.status == WorkspaceRunStatus.FAILED
 

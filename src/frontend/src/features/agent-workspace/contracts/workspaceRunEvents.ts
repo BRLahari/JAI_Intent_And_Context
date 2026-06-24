@@ -16,6 +16,7 @@ export const WORKSPACE_RUN_EVENT_TYPES = [
   "run.status.updated",
   "run.stage.updated",
   "message.created",
+  "workspace.build.started",
   "message.delta",
   "message.completed",
   "message.removed",
