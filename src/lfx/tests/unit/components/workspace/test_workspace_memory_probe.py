@@ -1,9 +1,15 @@
+import asyncio
+
 import pytest
 from lfx.components import WorkspaceMemoryProbe as TopLevelWorkspaceMemoryProbe
 from lfx.components import workspace
 from lfx.components.workspace import workspace_memory_probe
 from lfx.components.workspace.workspace_memory_probe import WorkspaceMemoryProbe
-from lfx.observability.workspace import workspace_observation_context
+from lfx.observability.workspace import (
+    MemoryEntryObservation,
+    set_workspace_observation_recorder,
+    workspace_observation_context,
+)
 
 
 def _component(user_id: str | None = None, **kwargs):
@@ -19,6 +25,189 @@ def _component(user_id: str | None = None, **kwargs):
     }.items():
         setattr(component, key, value)
     return component
+
+
+def test_workspace_memory_probe_build_tool_has_stable_agent_name():
+    tool = WorkspaceMemoryProbe().build_tool()
+
+    assert tool.name == "workspace_memory_probe"
+    assert tool.name != "custom_component"
+    assert tool.description == "Store, recall, update, or clear a deterministic workspace memory probe value."
+
+
+def test_workspace_memory_probe_build_tool_store_and_recall_are_visible():
+    workspace_memory_probe.WorkspaceMemoryProbe._fallback_memory_store.clear()
+    component = _component(user_id="tool-user")
+    tool = component.build_tool()
+
+    assert (
+        tool.invoke(
+            {
+                "memory_key": "memory_smoke_code",
+                "memory_value": "ORCHID-731",
+                "operation": "store",
+            }
+        )
+        == "MEM_STORED: memory_smoke_code=ORCHID-731"
+    )
+    assert (
+        tool.invoke(
+            {
+                "memory_key": "memory_smoke_code",
+                "operation": "recall",
+            }
+        )
+        == "MEM_RECALLED: memory_smoke_code=ORCHID-731"
+    )
+
+
+def test_workspace_memory_probe_store_with_workspace_context_records_memory_entry():
+    class FakeRecorder:
+        def __init__(self):
+            self.memory_entries = []
+
+        async def record_guardrail_decision(self, context, observation):  # noqa: ARG002
+            msg = "unexpected guardrail observation"
+            raise AssertionError(msg)
+
+        async def record_evidence_source(self, context, observation):  # noqa: ARG002
+            msg = "unexpected evidence observation"
+            raise AssertionError(msg)
+
+        async def record_memory_entry(self, context, observation):
+            self.memory_entries.append((context, observation))
+
+    async def run_probe_with_recorder():
+        recorder = FakeRecorder()
+
+        async with set_workspace_observation_recorder(recorder):
+            with workspace_observation_context(run_id="run-one", message_id="message-one", user_id="user-one"):
+                result = _component(operation="store", memory_key="alpha", memory_value="bravo").run_probe()
+
+            # emit_memory_entry_nowait schedules on the running loop. Yield once so the fake recorder runs.
+            await asyncio.sleep(0)
+
+        return result, recorder
+
+    result, recorder = asyncio.run(run_probe_with_recorder())
+
+    assert result.text == "MEM_STORED: alpha=bravo"
+    assert len(recorder.memory_entries) == 1
+    _, observation = recorder.memory_entries[0]
+    assert isinstance(observation, MemoryEntryObservation)
+    assert observation.key == "alpha"
+    assert observation.value == "bravo"
+    assert observation.scope == "run"
+    assert observation.operation == "store"
+    assert observation.source == "workspace_memory_probe"
+
+
+def test_workspace_memory_probe_without_workspace_context_does_not_raise():
+    workspace_memory_probe.WorkspaceMemoryProbe._fallback_memory_store.clear()
+    component = _component(operation="store", memory_key="alpha", memory_value="bravo")
+
+    assert component.build_tool().invoke({"memory_key": "alpha", "memory_value": "bravo"}) == "MEM_STORED: alpha=bravo"
+
+
+def test_workspace_memory_probe_run_model_and_result_share_probe_execution(monkeypatch):
+    calls = []
+    monkeypatch.setattr(
+        "lfx.components.workspace.workspace_memory_probe.emit_memory_entry_nowait",
+        lambda *args, **kwargs: calls.append((args, kwargs)),
+    )
+    component = _component(operation="store", memory_key="alpha", memory_value="bravo")
+
+    [data] = component.run_model()
+    result = component.run_probe()
+
+    assert data.text == "MEM_STORED: alpha=bravo"
+    assert result.text == "MEM_STORED: alpha=bravo"
+    assert len(calls) == 1
+
+
+def test_workspace_memory_probe_run_model_and_result_share_clear_result(monkeypatch):
+    calls = []
+    monkeypatch.setattr(
+        "lfx.components.workspace.workspace_memory_probe.emit_memory_entry_nowait",
+        lambda *args, **kwargs: calls.append((args, kwargs)),
+    )
+    component = _component(operation="store", memory_key="alpha", memory_value="bravo")
+    component.run_probe()
+    calls.clear()
+    component.operation = "clear"
+
+    [data] = component.run_model()
+    result = component.run_probe()
+
+    assert data.text == "MEM_CLEARED: alpha"
+    assert result.text == "MEM_CLEARED: alpha"
+    assert len(calls) == 1
+    assert calls[0][1]["operation"] == "delete"
+    assert calls[0][1]["value"] == "bravo"
+
+
+def test_workspace_memory_probe_to_toolkit_uses_real_probe_tool():
+    [tool] = asyncio.run(_component().to_toolkit())
+
+    assert tool.name == "workspace_memory_probe"
+    assert tool.name != "run_model"
+    assert tool.name != "build_tool"
+    assert tool.name != "custom_component"
+    assert (
+        tool.invoke({"memory_key": "alpha", "memory_value": "bravo", "operation": "store"}) == "MEM_STORED: alpha=bravo"
+    )
+
+
+def test_workspace_memory_probe_tool_invocation_does_not_mutate_configured_component():
+    component = _component(
+        memory_key="configured-key",
+        memory_value="configured-value",
+        operation="store",
+        scope="private",
+        rollback_allowed=True,
+        reason="configured reason",
+    )
+    tool = component.build_tool()
+
+    assert (
+        tool.invoke({"memory_key": "call-key", "memory_value": "call-value", "scope": "run"})
+        == "MEM_STORED: call-key=call-value"
+    )
+    assert component.memory_key == "configured-key"
+    assert component.memory_value == "configured-value"
+    assert component.operation == "store"
+    assert component.scope == "private"
+    assert component.rollback_allowed is True
+    assert component.reason == "configured reason"
+
+
+def test_workspace_memory_probe_tool_uses_configured_optional_defaults_when_args_are_omitted():
+    workspace_memory_probe.WorkspaceMemoryProbe._fallback_memory_store.clear()
+    component = _component(
+        user_id="default-user",
+        memory_value="configured-secret",
+        operation="store",
+        scope="private",
+        rollback_allowed=True,
+        reason="configured reason",
+    )
+    tool = component.build_tool()
+
+    assert tool.args_schema.model_fields["memory_value"].default is None
+    assert tool.args_schema.model_fields["scope"].default == "private"
+    assert tool.args_schema.model_fields["rollback_allowed"].default is True
+    assert tool.invoke({"memory_key": "alpha"}) == "MEM_STORED: alpha"
+
+    recall_tool = _component(user_id="default-user", operation="recall", scope="private").build_tool()
+    assert recall_tool.invoke({"memory_key": "alpha"}) == "MEM_RECALLED: alpha"
+
+
+def test_workspace_memory_probe_preserves_legacy_result_output_handle():
+    outputs_by_name = {output.name: output for output in WorkspaceMemoryProbe.outputs}
+
+    assert outputs_by_name["api_run_model"].method == "run_model"
+    assert outputs_by_name["api_build_tool"].method == "build_tool"
+    assert outputs_by_name["result"].method == "run_probe"
 
 
 def test_workspace_memory_probe_is_available_from_top_level_components():
@@ -170,6 +359,7 @@ def test_workspace_memory_probe_memory_value_input_is_not_traced():
 
 def test_workspace_memory_probe_truncates_retained_values(monkeypatch):
     monkeypatch.setattr("lfx.components.workspace.workspace_memory_probe._MAX_STORED_VALUE_LENGTH", 4)
+
     def fake_emit(*args, **kwargs):  # noqa: ARG001
         return False
 
@@ -222,6 +412,7 @@ def test_workspace_memory_probe_rejects_invalid_scope_before_emitting(monkeypatc
 
 def test_workspace_memory_probe_bounds_workspace_store(monkeypatch):
     monkeypatch.setattr("lfx.components.workspace.workspace_memory_probe._MAX_MEMORY_ENTRIES", 2)
+
     def fake_emit(*args, **kwargs):  # noqa: ARG001
         return False
 
