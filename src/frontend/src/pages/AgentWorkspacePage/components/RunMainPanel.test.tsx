@@ -58,10 +58,9 @@ describe("RunMainPanel", () => {
     expect(
       screen.getByRole("heading", { name: "Default Session" }),
     ).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /attach/i })).toHaveAttribute(
-      "aria-disabled",
-      "true",
-    );
+    expect(
+      screen.getByRole("button", { name: "Open composer tools" }),
+    ).toBeInTheDocument();
     expect(screen.getByTestId("workspace-attachment-input")).toBeDisabled();
 
     fireEvent.change(screen.getByLabelText("Continue run prompt"), {
@@ -100,7 +99,7 @@ describe("RunMainPanel", () => {
 
     render(
       <RunMainPanel
-        run={TEST_AGENT_WORKSPACE_RUN}
+        run={{ ...TEST_AGENT_WORKSPACE_RUN, status: "BLOCKED" }}
         theme={workspaceDarkTheme}
         messages={[createMessage()]}
         onBranchRun={onBranchRun}
@@ -135,7 +134,7 @@ describe("RunMainPanel", () => {
   it("does not render center workspace tab controls for persisted runs", () => {
     render(
       <RunMainPanel
-        run={TEST_AGENT_WORKSPACE_RUN}
+        run={{ ...TEST_AGENT_WORKSPACE_RUN, status: "BLOCKED" }}
         theme={workspaceDarkTheme}
         messages={[createMessage()]}
       />,
@@ -275,10 +274,14 @@ describe("RunMainPanel", () => {
 
   it("forwards prompt submissions from persisted run context with run agent selection", () => {
     const onSubmitPrompt = jest.fn();
+    const blockedRun = {
+      ...TEST_AGENT_WORKSPACE_RUN,
+      status: "BLOCKED" as const,
+    };
 
     render(
       <RunMainPanel
-        run={TEST_AGENT_WORKSPACE_RUN}
+        run={blockedRun}
         runId="persisted-run-id"
         theme={workspaceDarkTheme}
         messages={[]}

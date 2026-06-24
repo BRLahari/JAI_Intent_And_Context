@@ -6,9 +6,9 @@ import { v4 as uuid } from "uuid";
 import AlertDisplayArea from "@/alerts/displayArea";
 import { useGetConfig } from "@/controllers/API/queries/config/use-get-config";
 import {
+  useGetWorkspaceUserUsageWindow,
   type WorkspaceRunMessageListResponse,
   type WorkspaceRunSummary,
-  useGetWorkspaceUserUsageWindow,
 } from "@/controllers/API/queries/workspace";
 import type {
   WorkspaceSessionGroup,
@@ -41,8 +41,8 @@ import {
 import type { ConversationMessage } from "@/features/conversation/contracts/conversationTypes";
 import { useConversationMessages } from "@/features/conversation/hooks/useConversationMessages";
 import { clientConversationStore } from "@/features/conversation/storage/clientConversationStore";
-import { normalizeConversationMessage } from "@/features/conversation/utils/normalizeConversationMessage";
 import { summarizeConversationTokenUsage } from "@/features/conversation/utils/conversationTokenUsage";
+import { normalizeConversationMessage } from "@/features/conversation/utils/normalizeConversationMessage";
 import useAlertStore from "@/stores/alertStore";
 import { useDarkStore } from "@/stores/darkStore";
 import { useUtilityStore } from "@/stores/utilityStore";
@@ -53,7 +53,6 @@ import { RunInspectorPanel } from "./components/RunInspectorPanel";
 import { RunMainPanel } from "./components/RunMainPanel";
 import { RunSidebar } from "./components/RunSidebar";
 import { WorkspaceRunMenuDialog } from "./components/WorkspaceRunMenuDialog";
-import { upsertConversationMessage } from "./utils/workspaceConversationCache";
 import { WorkspaceTopBar } from "./components/WorkspaceTopBar";
 import {
   DEFAULT_TRACE_HEIGHT,
@@ -75,6 +74,7 @@ import {
 } from "./hooks/workspaceRunEventsReducer";
 import { workspaceDarkTheme, workspaceLightTheme } from "./theme";
 import type { AgentWorkspaceRun } from "./types";
+import { upsertConversationMessage } from "./utils/workspaceConversationCache";
 import { mergeWorkspaceRunTopBarSummary } from "./workspaceRunTopBarSummary";
 
 const isMacLikePlatform = () =>
@@ -1637,12 +1637,20 @@ export function AgentWorkspacePageContainer() {
   const handleSubmitPrompt = promptExecution.submitPrompt;
 
   const shouldBlockSharedPromptSubmit = useCallback(() => {
+    if (
+      selectedWorkspaceRun?.status === "RUNNING" ||
+      selectedWorkspaceRun?.status === "COMPLETED" ||
+      selectedWorkspaceRun?.status === "FAILED"
+    ) {
+      return true;
+    }
+
     if (!selectedSession?.isLocalShell) {
       return false;
     }
 
     return pendingPromotionSessionIdsRef.current.has(selectedSession.id);
-  }, [selectedSession]);
+  }, [selectedSession, selectedWorkspaceRun?.status]);
 
   // TopBar Run and composer Send intentionally call the same prompt execution path.
   const promptComposer = useWorkspacePromptComposer({
@@ -2008,6 +2016,7 @@ export function AgentWorkspacePageContainer() {
                 isLoadingMessages={mainPanelData.messages.loading}
                 messagesError={mainPanelData.messages.error}
                 onRetryMessages={mainPanelData.messages.retry}
+                onCreateRun={handleCreateRun}
                 bottomRawEventsLoading={
                   isConsoleWorkspaceRunEventsLoading ||
                   isConsoleWorkspaceRunEventsFetching

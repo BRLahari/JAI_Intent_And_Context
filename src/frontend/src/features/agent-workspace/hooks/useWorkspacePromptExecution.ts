@@ -205,14 +205,6 @@ export const useWorkspacePromptExecution = ({
       try {
         if (selectedSession.runId) {
           const signal = getSignal();
-          appendOptimisticUserMessage(
-            selectedConversationVirtualFlowId ??
-              selectedConversationSessionId ??
-              selectedSession.id,
-            selectedConversationSessionId ?? selectedSession.id,
-            selectedSession.runId,
-            payload,
-          );
           try {
             await streamPromptForRun(selectedSession.runId, payload, signal);
             onSelectSessionRun(selectedSession.id, selectedSession.runId);
@@ -226,6 +218,7 @@ export const useWorkspacePromptExecution = ({
             if (isIntentionalStop(error)) {
               await handlePromptStreamAbort(selectedSession.runId);
             } else {
+              await onRefreshAbortedRunData(selectedSession.runId);
               onError({
                 title: "Unable to send workspace message",
                 list: [error instanceof Error ? error.message : "Try again."],
@@ -281,12 +274,6 @@ export const useWorkspacePromptExecution = ({
             run: response,
           });
           onSelectSessionRun(canonicalSessionId, response.id);
-          appendOptimisticUserMessage(
-            selectedConversationVirtualFlowId ?? canonicalSessionId,
-            canonicalSessionId,
-            response.id,
-            payload,
-          );
 
           try {
             await streamPromptForRun(response.id, payload, getSignal());

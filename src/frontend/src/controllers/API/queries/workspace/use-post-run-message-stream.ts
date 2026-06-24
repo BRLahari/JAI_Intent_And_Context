@@ -28,6 +28,18 @@ export interface WorkspaceRunMessageStreamResponse {
   runId: string;
 }
 
+export class WorkspaceRunMessageStreamError extends Error {
+  status?: number;
+  reason?: string;
+
+  constructor(message: string, options?: { status?: number; reason?: string }) {
+    super(message);
+    this.name = "WorkspaceRunMessageStreamError";
+    this.status = options?.status;
+    this.reason = options?.reason;
+  }
+}
+
 type WorkspaceRunMessageStreamBody = {
   text: string;
   files: string[];
@@ -138,18 +150,30 @@ export async function postWorkspaceRunMessageStream({
   if (!response.ok) {
     const errorText = await response.text();
     let errorMessage = "Unable to stream workspace message";
+    let reason: string | undefined;
 
     try {
       const errorJson = JSON.parse(errorText) as {
-        detail?: string;
+        detail?: string | { message?: string; reason?: string };
         message?: string;
+        reason?: string;
       };
-      errorMessage = errorJson.detail ?? errorJson.message ?? errorMessage;
+      if (typeof errorJson.detail === "object" && errorJson.detail !== null) {
+        errorMessage =
+          errorJson.detail.message ?? errorJson.message ?? errorMessage;
+        reason = errorJson.detail.reason ?? errorJson.reason;
+      } else {
+        errorMessage = errorJson.detail ?? errorJson.message ?? errorMessage;
+        reason = errorJson.reason;
+      }
     } catch {
       errorMessage = errorText || errorMessage;
     }
 
-    throw new Error(errorMessage);
+    throw new WorkspaceRunMessageStreamError(errorMessage, {
+      status: response.status,
+      reason,
+    });
   }
 
   const reader = response.body?.getReader();

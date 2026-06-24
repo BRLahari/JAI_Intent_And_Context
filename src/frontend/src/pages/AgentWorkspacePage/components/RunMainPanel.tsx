@@ -41,6 +41,7 @@ type RunMainPanelProps = {
   isLoadingMessages?: boolean;
   messagesError?: Error | null;
   onRetryMessages?: () => void;
+  onCreateRun?: () => void;
   emptySessionTitle?: string;
   emptySessionAgentName?: string;
   onBranchRun?: () => void;
@@ -99,6 +100,7 @@ export function RunMainPanel({
   isLoadingMessages = false,
   messagesError = null,
   onRetryMessages,
+  onCreateRun,
   emptySessionTitle = "Default Session",
   emptySessionAgentName = "agent",
   onBranchRun,
@@ -346,6 +348,34 @@ export function RunMainPanel({
         className={composerSlotClassName}
         data-testid="workspace-composer-slot"
       >
+        {run.status === "FAILED" || run.status === "COMPLETED" ? (
+          <div className="mb-2 flex items-center justify-end gap-2 px-3">
+            <button
+              className="rounded px-3 py-1.5 text-[12px] disabled:cursor-not-allowed disabled:opacity-60"
+              style={{
+                border: `1px solid ${theme.panelBorder}`,
+                backgroundColor: theme.surfaceMuted,
+                color: theme.textPrimary,
+              }}
+              type="button"
+              onClick={onCreateRun}
+            >
+              New run
+            </button>
+            <button
+              className="rounded px-3 py-1.5 text-[12px] disabled:cursor-not-allowed disabled:opacity-60"
+              disabled={!onBranchRun || isBranchingRun}
+              style={{
+                backgroundColor: theme.primary,
+                color: theme.surface,
+              }}
+              type="button"
+              onClick={onBranchRun}
+            >
+              Retry as new run
+            </button>
+          </div>
+        ) : null}
         <WorkspacePromptInput
           agentName={agentName}
           availableAgents={availableAgents}
