@@ -298,11 +298,7 @@ class TestBundledComponentIndex:
         index = orjson.loads(COMPONENT_INDEX_PATH.read_bytes())
         entries = dict(index["entries"])
 
-        workspace_memory_probe = entries["workspace"]["workspace_memory_probe"]
-        assert workspace_memory_probe["display_name"] == "Workspace Memory Probe"
-        assert workspace_memory_probe["metadata"]["module"] == (
-            "lfx.components.workspace.workspace_memory_probe.WorkspaceMemoryProbe"
-        )
+        assert "workspace_memory_probe" not in entries.get("workspace", {})
 
         smoke_policy_probe = entries["tools"]["smoke_policy_probe"]
         assert smoke_policy_probe["display_name"] == "Smoke Policy Probe"
@@ -312,11 +308,7 @@ class TestBundledComponentIndex:
         """Migration targets for smoke probes must resolve through the local registry."""
         registry = load_local_registry()
 
-        workspace_probe = registry["ext:workspace:WorkspaceMemoryProbe@official"]
-        assert workspace_probe["display_name"] == "Workspace Memory Probe"
-        assert workspace_probe["metadata"]["module"] == (
-            "lfx.components.workspace.workspace_memory_probe.WorkspaceMemoryProbe"
-        )
+        assert "ext:workspace:WorkspaceMemoryProbe@official" not in registry
 
         policy_probe = registry["ext:tools:SmokePolicyProbe@official"]
         assert policy_probe["display_name"] == "Smoke Policy Probe"

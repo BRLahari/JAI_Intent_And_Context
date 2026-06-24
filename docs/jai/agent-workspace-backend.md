@@ -1431,9 +1431,9 @@ If a flow still contains a Generate-mode Policies node, Workspace marks the run 
 
 The Workspace runtime smoke flows are intentionally deterministic:
 
-- **Memory store:** `WorkspaceMemoryProbe` with a non-private scope returns `MEM_STORED: <key>=<value>` and writes a memory observation. With `private`, `sensitive`, or `restricted` scope, the visible result is key-only: `MEM_STORED: <key>`.
-- **Memory recall:** `WorkspaceMemoryProbe` returns `MEM_RECALLED: <key>=<value>` for non-private scopes and `MEM_RECALLED: <key>` for private/sensitive/restricted scopes. Recall does not write a new memory observation.
-- **Memory clear:** `WorkspaceMemoryProbe` returns `MEM_CLEARED: <key>` and writes a delete memory observation.
+- **Memory store:** the smoke flow Custom Component memory probe with a non-private scope returns `MEM_STORED: <key>=<value>` and writes a memory observation. With `private`, `sensitive`, or `restricted` scope, the visible result is key-only: `MEM_STORED: <key>`.
+- **Memory recall:** the smoke flow Custom Component memory probe returns `MEM_RECALLED: <key>=<value>` for non-private scopes and `MEM_RECALLED: <key>` for private/sensitive/restricted scopes. Recall does not write a new memory observation.
+- **Memory clear:** the smoke flow Custom Component memory probe returns `MEM_CLEARED: <key>` and writes a delete memory observation.
 - **Policies Evidence smoke:** the repository-owned smoke fixture uses a static visible answer to validate the conversation path. It is expected to include:
 
   ```text

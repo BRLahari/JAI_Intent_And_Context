@@ -485,6 +485,13 @@ class NoopWorkspaceRunContinuationAdapter:
         return False
 
 
+class WorkspaceStreamRunContinuationAdapter:
+    """Adapter for Workspace SSE messages, where a run represents a conversation thread."""
+
+    def can_continue_terminal_run(self, run: WorkspaceRun, payload: WorkspaceRunMessageCreate) -> bool:  # noqa: ARG002
+        return run.status in _TERMINAL_RUN_STATUSES
+
+
 @dataclass
 class WorkspaceBuildStreamState:
     visible_assistant_output_seen: bool = False
@@ -5043,15 +5050,6 @@ class WorkspaceRunService:
             payload=payload,
             continuation_adapter=continuation_adapter,
         )
-        terminal_continuation_allowed = False
-        if run.status in _TERMINAL_RUN_STATUSES:
-            terminal_continuation_allowed = continuation_adapter.can_continue_terminal_run(run, payload)
-            if not terminal_continuation_allowed:
-                raise HTTPException(
-                    status_code=409,
-                    detail="Cannot send messages to a completed or failed workspace run",
-                )
-
         if not run.session_id:
             run.session_id = WorkspaceRunService._make_session_id(run.id)
 
@@ -5065,8 +5063,14 @@ class WorkspaceRunService:
         )
 
         previous_status = run.status
-        if run.status in _RESUMABLE_RUN_STATUSES:
+        terminal_continuation_allowed = (
+            run.status in _TERMINAL_RUN_STATUSES and continuation_adapter.can_continue_terminal_run(run, payload)
+        )
+        if run.status in _RESUMABLE_RUN_STATUSES or terminal_continuation_allowed:
             run.status = WorkspaceRunStatus.RUNNING
+            if terminal_continuation_allowed:
+                run.completed_at = None
+                run.failed_at = None
         run.updated_at = datetime.now(timezone.utc)
 
         session.add(message)
@@ -5120,7 +5124,11 @@ class WorkspaceRunService:
         run = await WorkspaceRunService.verify_accessible_run_access(
             session, current_user, run_id, require_run_ownership=True
         )
-        WorkspaceRunService._raise_if_run_cannot_accept_message(run)
+        WorkspaceRunService._raise_if_run_cannot_accept_message(
+            run,
+            payload=payload,
+            continuation_adapter=WorkspaceStreamRunContinuationAdapter(),
+        )
         if not run.session_id:
             run.session_id = WorkspaceRunService._make_session_id(run.id)
             session.add(run)
@@ -5181,6 +5189,23 @@ class WorkspaceRunService:
 
         payload = {"data": copy.deepcopy(flow.data)}
         migration_report = migrate_flow_payload(payload)
+        migrated_flow_data = payload.get("data") if isinstance(payload.get("data"), dict) else flow.data
+
+        unresolved_custom_components = WorkspaceRunService._find_unresolved_custom_component_nodes(migrated_flow_data)
+        if unresolved_custom_components:
+            first = unresolved_custom_components[0]
+            return {
+                "error": "Custom component code is missing or could not be resolved.",
+                "trace_payload": {
+                    "reason": "custom_component_unresolved",
+                    "component": first["component"],
+                    "missingComponents": [],
+                    "nodeLocations": unresolved_custom_components,
+                    "sourceFlowId": str(execution_flow_id),
+                    "runId": str(run.id),
+                },
+            }
+
         missing_components = [
             {
                 "component": record.legacy_value,
@@ -5261,6 +5286,48 @@ class WorkspaceRunService:
             template = template if isinstance(template, dict) else {}
             policies_nodes.append((index, node, data, template))
         return policies_nodes
+
+    @staticmethod
+    def _find_unresolved_custom_component_nodes(flow_data: dict[str, Any]) -> list[dict[str, Any]]:
+        inner = flow_data.get("data") if isinstance(flow_data.get("data"), dict) else flow_data
+        nodes = inner.get("nodes") if isinstance(inner, dict) else None
+        if not isinstance(nodes, list):
+            return []
+        unresolved: list[dict[str, Any]] = []
+        for index, node in enumerate(nodes):
+            if not isinstance(node, dict):
+                continue
+            data = node.get("data")
+            data = data if isinstance(data, dict) else {}
+            type_value = str(data.get("type") or "")
+            node_payload = data.get("node")
+            node_payload = node_payload if isinstance(node_payload, dict) else {}
+            template = node_payload.get("template")
+            template = template if isinstance(template, dict) else {}
+            display_name = str(node_payload.get("display_name") or node_payload.get("displayName") or "")
+            is_custom = (
+                type_value in {
+                    "custom_component",
+                    "CustomComponent",
+                    "CustomComponent-ZYwGU",
+                    "ext:workspace:CustomComponent@ZYwGU",
+                }
+                or type_value.startswith("CustomComponent-")
+                or display_name in {"Custom Component", "CustomComponent-ZYwGU"}
+            )
+            if not is_custom:
+                continue
+            code_value = WorkspaceRunService._template_field_value(template, "code")
+            if not isinstance(code_value, str) or not code_value.strip():
+                unresolved.append(
+                    {
+                        "nodeId": str(node.get("id") or data.get("id") or f"<unindexed-{index}>"),
+                        "component": type_value or display_name or "CustomComponent",
+                        "reason": "custom_component_unresolved",
+                        "message": "Custom component code is missing or could not be resolved.",
+                    }
+                )
+        return unresolved
 
     @staticmethod
     def _find_policies_generate_mode_nodes(flow_data: dict[str, Any]) -> list[dict[str, Any]]:
@@ -5437,7 +5504,7 @@ class WorkspaceRunService:
                     .where(col(MessageTable.session_metadata)["workspace_run_id"].as_string() == str(run.id))
                 )
             ).one()
-        stream_message_statuses = _RESUMABLE_RUN_STATUSES | {WorkspaceRunStatus.COMPLETED}
+        stream_message_statuses = {WorkspaceRunStatus.PENDING, WorkspaceRunStatus.COMPLETED, WorkspaceRunStatus.FAILED}
         if run.status not in stream_message_statuses and (
             run.status != WorkspaceRunStatus.RUNNING or existing_run_message_count > 0
         ):
@@ -5473,8 +5540,12 @@ class WorkspaceRunService:
         )
         previous_status = run.status
         now = datetime.now(timezone.utc)
+        continuation = previous_status in {WorkspaceRunStatus.COMPLETED, WorkspaceRunStatus.FAILED}
         run.status = WorkspaceRunStatus.RUNNING
         run.updated_at = now
+        if continuation:
+            run.completed_at = None
+            run.failed_at = None
         if run.started_at is None:
             run.started_at = now
         session.add(message)
@@ -5485,6 +5556,10 @@ class WorkspaceRunService:
             run=run,
             previous_status=previous_status,
             status=WorkspaceRunStatus.RUNNING,
+            payload={
+                "continuation": continuation,
+                "continuation_message_id": str(message.id) if continuation else None,
+            },
         )
         message_event = WorkspaceRunEvent(
             run_id=run.id,
@@ -6070,6 +6145,7 @@ class WorkspaceRunService:
                         session,
                         run,
                         data,
+                        prompt_text=prompt_text,
                         emitted_message_ids=emitted_message_ids,
                         state=state,
                     ):
@@ -6460,6 +6536,7 @@ class WorkspaceRunService:
         run: WorkspaceRun,
         data: dict[str, Any],
         *,
+        prompt_text: str | None = None,
         emitted_message_ids: set[UUID] | None = None,
         state: WorkspaceBuildStreamState | None = None,
     ) -> AsyncIterator[dict[str, Any]]:
@@ -6479,6 +6556,19 @@ class WorkspaceRunService:
                     build_data, reason="vertex_output_not_chat_visible"
                 ),
                 summary="vertex_output_not_chat_visible",
+            )
+            yield WorkspaceRunService._build_run_event_stream_envelope(trace_event)
+            return
+        if WorkspaceRunService._is_prompt_echo(extracted_text, prompt_text):
+            trace_event = await WorkspaceRunService._append_raw_build_trace_event(
+                session,
+                run,
+                source_event="end_vertex",
+                payload={
+                    **WorkspaceRunService._safe_vertex_trace_payload(build_data, reason="vertex_output_prompt_echo"),
+                    "text_length": len(extracted_text),
+                },
+                summary="vertex_output_prompt_echo",
             )
             yield WorkspaceRunService._build_run_event_stream_envelope(trace_event)
             return
@@ -6641,10 +6731,38 @@ class WorkspaceRunService:
         return None
 
     @staticmethod
+    def _normalize_prompt_echo_text(text: str | None) -> str:
+        return re.sub(r"\s+", " ", str(text or "")).strip().lower()
+
+    @staticmethod
+    def _is_prompt_echo(candidate_text: str | None, prompt_text: str | None) -> bool:
+        candidate = WorkspaceRunService._normalize_prompt_echo_text(candidate_text)
+        prompt = WorkspaceRunService._normalize_prompt_echo_text(prompt_text)
+        if not candidate or not prompt:
+            return False
+        if candidate == prompt:
+            return True
+        if candidate in prompt and len(candidate) > 40:
+            return True
+        candidate_tokens = set(re.findall(r"\w+", candidate))
+        prompt_tokens = set(re.findall(r"\w+", prompt))
+        if len(candidate) > 40 and candidate_tokens:
+            overlap = len(candidate_tokens & prompt_tokens) / max(len(candidate_tokens), 1)
+            if overlap > 0.8:
+                return True
+        instruction_prefixes = (
+            "remember this test value",
+            "reply with",
+            "use workspace memory probe",
+            "use the sql business data",
+            "final answer format",
+        )
+        return any(candidate.startswith(prefix) and prompt.startswith(prefix) for prefix in instruction_prefixes)
+
+    @staticmethod
     def _vertex_build_data_is_chat_visible(build_data: dict[str, Any]) -> bool:
         component_name = WorkspaceRunService._vertex_component_name(build_data).lower()
         visible_names = {
-            "workspacememoryprobe",
             "smokepolicyprobe",
             "chatoutput",
         }
@@ -6741,16 +6859,9 @@ class WorkspaceRunService:
 
     @staticmethod
     def _text_contains_safe_workspace_marker(text: str) -> bool:
-        return any(
-            marker in text
-            for marker in (
-                "MEM_STORED:",
-                "MEM_RECALLED:",
-                "MEM_CLEARED:",
-                "Active customers by support plan:",
-                "Company data used:",
-            )
-        )
+        if any(marker in text for marker in ("MEM_STORED:", "MEM_RECALLED:", "MEM_CLEARED:")):
+            return True
+        return "Active customers by support plan:" in text and ("Business" in text or "Enterprise" in text)
 
     @staticmethod
     def _safe_vertex_text_can_be_visible(text: str) -> bool:

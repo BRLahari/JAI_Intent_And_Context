@@ -656,13 +656,10 @@ export function WorkspacePromptInput({
     isAttachmentMutationPending || uploadInFlightCount > 0;
   const isSubmitInFlight = isSubmittingPrompt;
   const runStatus = run?.status;
-  const isRunActive = runStatus === "RUNNING";
-  const isRunTerminal = runStatus === "COMPLETED" || runStatus === "FAILED";
+  const isRunActive = runStatus === "RUNNING" || runStatus === "BLOCKED";
   const runStatusDisabledReason = isRunActive
-    ? "This run is still running. Stop it or start a new run."
-    : isRunTerminal
-      ? "This run has finished. Start a new run or retry as a new run."
-      : undefined;
+    ? "This run is still active. Stop it or wait for it to continue."
+    : undefined;
   const shouldShowStopPrompt = isPromptCancellable || isStopLoading;
   const isStopPromptDisabled = !isPromptCancellable || isStopLoading;
   const stopPromptLabel = isStopLoading ? "Stopping…" : "Stop";

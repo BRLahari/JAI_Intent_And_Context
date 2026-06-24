@@ -4213,7 +4213,7 @@ async def test_send_workspace_run_message_rejects_terminal_run_without_continuat
     )
 
     assert response.status_code == 409
-    assert response.json() == {"detail": "Cannot send messages to a completed or failed workspace run"}
+    assert response.json() == {"detail": {"message": "Cannot send messages to a completed or failed workspace run.", "reason": "workspace_run_terminal"}}
     messages = (
         await async_session.exec(select(MessageTable).where(MessageTable.session_id == workspace_run.session_id))
     ).all()
@@ -5388,7 +5388,7 @@ async def _run_workspace_preflight_stream(
     )
 
 
-@pytest.mark.parametrize("component_name", ["WorkspaceMemoryProbe", "SmokePolicyProbe"])
+@pytest.mark.parametrize("component_name", ["RemovedWorkspaceMemoryProbe", "SmokePolicyProbe"])
 async def test_stream_workspace_run_message_missing_component_preflight_fails_before_build(
     async_session: AsyncSession,
     current_user: User,
@@ -5767,7 +5767,7 @@ async def test_stream_workspace_run_message_valid_migrated_flow_proceeds_to_buil
 ):
     flow = await async_session.get(Flow, workspace_run.flow_id)
     assert flow is not None
-    flow.data = {"nodes": [_workspace_preflight_node("memory-1", "WorkspaceMemoryProbe")], "edges": []}
+    flow.data = {"nodes": [_workspace_preflight_node("memory-1", "SmokePolicyProbe")], "edges": []}
     await _persist(async_session, flow)
     fake_queue_service = _WorkspaceStreamFakeQueueService()
     build_started = False
@@ -7045,7 +7045,7 @@ async def test_workspace_build_queue_end_vertex_workspace_memory_probe_output_co
                 "event": "end_vertex",
                 "data": {
                     "build_data": {
-                        "component_name": "WorkspaceMemoryProbe",
+                        "component_name": "CustomComponent",
                         "data": {"outputs": {"result": {"message": text}}},
                     }
                 },
@@ -7240,7 +7240,7 @@ async def test_workspace_build_queue_end_vertex_old_same_text_does_not_dedupe_cu
                 "event": "end_vertex",
                 "data": {
                     "build_data": {
-                        "component_name": "WorkspaceMemoryProbe",
+                        "component_name": "CustomComponent",
                         "data": {"outputs": {"result": {"text": text}}},
                     }
                 },
@@ -7400,7 +7400,7 @@ async def test_workspace_build_queue_add_message_and_end_vertex_same_text_dedupl
                 "event": "end_vertex",
                 "data": {
                     "build_data": {
-                        "component_name": "WorkspaceMemoryProbe",
+                        "component_name": "CustomComponent",
                         "data": {"outputs": {"result": {"text": text}}},
                     }
                 },

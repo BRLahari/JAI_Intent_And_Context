@@ -14,8 +14,8 @@ from lfx.extension.migration.schema import (
     MigrationTable,
 )
 
-WORKSPACE_MEMORY_PROBE_REF = "ext:workspace:WorkspaceMemoryProbe@official"
 SMOKE_POLICY_PROBE_REF = "ext:tools:SmokePolicyProbe@official"
+WORKSPACE_MEMORY_PROBE_REF = "ext:workspace:WorkspaceMemoryProbe@official"
 
 
 def _node(node_id: str, type_value: str) -> dict:
@@ -423,8 +423,6 @@ def _bundled_table() -> MigrationTable:
 @pytest.mark.parametrize(
     ("legacy_value", "canonical_ref"),
     [
-        ("WorkspaceMemoryProbe", WORKSPACE_MEMORY_PROBE_REF),
-        ("Workspace Memory Probe", WORKSPACE_MEMORY_PROBE_REF),
         ("SmokePolicyProbe", SMOKE_POLICY_PROBE_REF),
         ("Smoke Policy Probe", SMOKE_POLICY_PROBE_REF),
     ],
@@ -446,7 +444,6 @@ def test_probe_bare_and_display_names_rewrite_to_canonical_ref(legacy_value: str
 @pytest.mark.parametrize(
     "canonical_ref",
     [
-        WORKSPACE_MEMORY_PROBE_REF,
         SMOKE_POLICY_PROBE_REF,
     ],
 )
@@ -477,20 +474,27 @@ def test_unknown_unrelated_component_still_produces_component_not_found_with_hin
 
 @pytest.mark.unit
 @pytest.mark.parametrize(
+    "legacy_value",
+    ["WorkspaceMemoryProbe", "Workspace Memory Probe", "CustomComponent-ZYwGU", WORKSPACE_MEMORY_PROBE_REF],
+)
+def test_removed_workspace_memory_probe_migration_entries_are_tombstones(legacy_value: str) -> None:
+    payload = _payload(_node("probe-1", legacy_value))
+
+    report = migrate_flow_payload(payload, table=_bundled_table(), known_current_types=set())
+
+    assert report.rewritten_count == 0
+    [record] = report.records
+    assert record.outcome == "unmapped"
+    assert record.new_value is None
+    assert record.error is not None
+    assert record.error.code == "component-not-found-with-hint"
+    assert payload["data"]["nodes"][0]["data"]["type"] == legacy_value
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
     ("flow_name", "payload", "expected_types"),
     [
-        (
-            "memory evidence",
-            _payload(
-                _node("CustomComponent-ZYwGU", "CustomComponent-ZYwGU"),
-                _node(
-                    "WorkspaceMemoryProbe-import",
-                    "lfx.components.workspace.workspace_memory_probe.WorkspaceMemoryProbe",
-                ),
-                _node("WorkspaceMemoryProbe-display", "Workspace Memory Probe"),
-            ),
-            [WORKSPACE_MEMORY_PROBE_REF, WORKSPACE_MEMORY_PROBE_REF, WORKSPACE_MEMORY_PROBE_REF],
-        ),
         (
             "policies evidence",
             _payload(
