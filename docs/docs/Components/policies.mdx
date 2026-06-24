@@ -38,3 +38,24 @@ The **Policies** component uses ToolGuard to validate tool execution against the
 When a guarded tool runs inside Agent Workspace, each runtime policy pass/fail decision is recorded as a Guardrails observation for the right-side inspector. The tab shows runtime checks and events, including the guarded tool name, check status, and a safe reason such as the policy exception type for violations. Successful ToolGuard checks are recorded as passing policy checks, and policy violations are recorded as failed checks while preserving the existing tool error response.
 
 Guardrails observations are intentionally sanitized. They do not expose raw tool input or output, prompts, credentials, API keys, secrets, tokens, or raw tool payloads.
+
+## Agent Workspace runtime mode
+
+Agent Workspace supports Policies runtime enforcement in **Guard** mode. Generate guard code before running the flow in Workspace, save the generated artifacts with the Policies project, and set the component activity to **Guard** for Workspace sessions.
+
+**Generate** mode is treated as a buildtime operation. Workspace runtime preflight blocks flows that still contain Generate-mode Policies nodes, fails the run before build start, emits a `workspace.error`, and records a Trace diagnostic with `reason="workspace_flow_preflight_failed"`. The diagnostic identifies the Policies node location but does not include raw prompts, SQL, tool payloads, secrets, credentials, tokens, or API keys.
+
+In **Guard** mode, previously generated ToolGuard code wraps the input tools. Runtime policy pass/fail decisions are recorded as Guardrails observations for Agent Workspace. A successful smoke check for `smoke_policy_probe` appears as a passing policy check; a policy violation appears as a failed check and preserves the tool error behavior.
+
+### Workspace smoke expectations
+
+A deterministic Policies/Evidence smoke flow should produce a visible assistant answer like:
+
+```text
+Active customers by support plan:
+- Business: 2
+- Enterprise: 2
+Company data used: yes
+```
+
+The corresponding Evidence SQL path should expose sanitized source metadata, for example a query hash or safe source name, and must not expose raw SQL, row payloads, prompts, secrets, credentials, tokens, or API keys in frontend-facing Evidence or Guardrails records.
