@@ -368,7 +368,6 @@ module.exports = {
                 "Components/file-system",
                 "Components/knowledge-base",
                 "Components/memory-base",
-                "Components/workspace-memory-probe",
                 "Components/read-file",
                 "Components/write-file",
               ]

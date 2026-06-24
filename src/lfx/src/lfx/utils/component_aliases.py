@@ -10,7 +10,6 @@ LEGACY_TYPE_ALIASES: dict[str, str] = {
     "Prompt": "Prompt Template",
     "parser": "ParserComponent",
     "SmokePolicyProbe": "smoke_policy_probe",
-    "WorkspaceMemoryProbe": "workspace_memory_probe",
 }
 
 

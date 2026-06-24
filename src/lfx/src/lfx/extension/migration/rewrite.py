@@ -46,6 +46,7 @@ from lfx.extension.migration.schema import (
 # ---------------------------------------------------------------------------
 
 RewriteOutcome = Literal["rewritten", "already_canonical", "known_current_component", "unmapped", "ambiguous"]
+_REMOVED_MIGRATION_TARGETS = frozenset({"ext:workspace:WorkspaceMemoryProbe@official"})
 
 
 @dataclass(frozen=True)
@@ -94,6 +95,29 @@ class MigrationReport:
 def _is_canonical(value: str) -> bool:
     """Return True if ``value`` is already in ``ext:<bundle>:<Class>@<slot>`` shape."""
     return bool(_NAMESPACED_ID_RE.fullmatch(value))
+
+
+def _removed_component_record(node_id: str, legacy_value: str, legacy_form_kind: str | None = None) -> NodeRewriteRecord:
+    """Return the tombstone record for a legacy reference to a removed component."""
+    err = ExtensionError(
+        code="component-not-found-with-hint",
+        message=f"Legacy reference {legacy_value!r} maps to a removed component.",
+        location=node_id,
+        content=legacy_value,
+        hint=(
+            "This legacy migration target is kept as an append-only tombstone, "
+            "but the component is no longer built in. Replace the node with a "
+            "Custom Component that includes inline code."
+        ),
+    )
+    return NodeRewriteRecord(
+        node_id=node_id,
+        legacy_value=legacy_value,
+        new_value=None,
+        legacy_form_kind=legacy_form_kind,
+        outcome="unmapped",
+        error=err,
+    )
 
 
 def _resolve_legacy_reference(
@@ -287,6 +311,9 @@ def _rewrite_one_node(
     else:
         node_id = f"<unindexed-{node_index}>"
 
+    if legacy_value in _REMOVED_MIGRATION_TARGETS:
+        return _removed_component_record(node_id, legacy_value)
+
     if _is_canonical(legacy_value):
         return NodeRewriteRecord(
             node_id=node_id,
@@ -397,6 +424,9 @@ def _rewrite_one_node(
             outcome="unmapped",
             error=err,
         )
+
+    if winner.target in _REMOVED_MIGRATION_TARGETS:
+        return _removed_component_record(node_id, legacy_value, winner.legacy_form_kind)
 
     # Successful rewrite.  Mutate the node in place at data.type so the
     # downstream graph builder sees the canonical form.

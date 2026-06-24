@@ -97,8 +97,8 @@ def test_legacy_name_addition_passes(tmp_path: Path) -> None:
         current,
         [
             {
-                "legacy_name": "Workspace Memory Probe",
-                "target": "ext:workspace:WorkspaceMemoryProbe@official",
+                "legacy_name": "Legacy Display Name",
+                "target": "ext:tools:LegacyProbe@official",
                 "added_in": "1.10.0",
             }
         ],
