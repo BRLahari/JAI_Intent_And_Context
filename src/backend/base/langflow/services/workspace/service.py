@@ -5760,6 +5760,16 @@ class WorkspaceRunService:
                     ):
                         WorkspaceRunService._update_build_stream_state_for_envelope(state, envelope)
                         yield envelope
+                elif event_type in {"end_vertex", "vertex.end", "vertex.completed", "endVertex"}:
+                    async for envelope in WorkspaceRunService._build_message_envelopes_from_end_vertex(
+                        session,
+                        run,
+                        data,
+                        emitted_message_ids=emitted_message_ids,
+                        state=state,
+                    ):
+                        WorkspaceRunService._update_build_stream_state_for_envelope(state, envelope)
+                        yield envelope
                 elif event_type == "remove_message":
                     envelope = WorkspaceRunService._build_message_removed_envelope(run, data)
                     WorkspaceRunService._update_build_stream_state_for_envelope(state, envelope)
@@ -6138,6 +6148,230 @@ class WorkspaceRunService:
         state = WorkspaceRunService._message_state(message, data)
         if actor == "assistant" and state in {None, "complete", "completed", "done", "final"}:
             yield WorkspaceRunService._build_message_stream_envelope("message.completed", run, message)
+
+    @staticmethod
+    async def _build_message_envelopes_from_end_vertex(
+        session: AsyncSession,
+        run: WorkspaceRun,
+        data: dict[str, Any],
+        *,
+        emitted_message_ids: set[UUID] | None = None,
+        state: WorkspaceBuildStreamState | None = None,
+    ) -> AsyncIterator[dict[str, Any]]:
+        """Map EventManager vertex completion build_data into safe workspace-visible output."""
+        emitted_message_ids = emitted_message_ids if emitted_message_ids is not None else set()
+        build_data = data.get("build_data") if isinstance(data.get("build_data"), dict) else data
+        if not isinstance(build_data, dict):
+            return
+
+        extracted_text = WorkspaceRunService._extract_safe_visible_text_from_vertex_build_data(build_data)
+        if not extracted_text:
+            trace_event = await WorkspaceRunService._append_raw_build_trace_event(
+                session,
+                run,
+                source_event="end_vertex",
+                payload=WorkspaceRunService._safe_vertex_trace_payload(
+                    build_data, reason="vertex_output_not_chat_visible"
+                ),
+                summary="vertex_output_not_chat_visible",
+            )
+            yield WorkspaceRunService._build_run_event_stream_envelope(trace_event)
+            return
+
+        existing = await WorkspaceRunService._find_existing_assistant_message_by_text(session, run, extracted_text)
+        if existing is not None:
+            emitted_message_ids.add(existing.id)
+            return
+
+        message = await WorkspaceRunService._persist_synthetic_message_from_build_data(
+            session,
+            run,
+            {
+                "text": extracted_text,
+                "sender": "Machine",
+                "sender_name": "AI",
+                "properties": {"state": "complete", "source_event": "end_vertex"},
+            },
+        )
+        if message is None:
+            return
+        emitted_message_ids.add(message.id)
+        if state is not None:
+            state.visible_assistant_output_seen = True
+        yield WorkspaceRunService._build_message_stream_envelope("message.created", run, message)
+        yield WorkspaceRunService._build_message_stream_envelope("message.completed", run, message)
+
+    @staticmethod
+    async def _find_existing_assistant_message_by_text(
+        session: AsyncSession, run: WorkspaceRun, text: str
+    ) -> MessageTable | None:
+        stmt = (
+            select(MessageTable)
+            .where(MessageTable.flow_id == run.flow_id)
+            .where(MessageTable.session_id == (run.session_id or WorkspaceRunService._make_session_id(run.id)))
+            .where(MessageTable.text == text)
+            .order_by(col(MessageTable.timestamp).desc(), col(MessageTable.id).desc())
+            .limit(10)
+        )
+        for message in (await session.exec(stmt)).all():
+            if WorkspaceRunService._derive_message_actor(message.sender, message.sender_name) == "assistant":
+                return message
+        return None
+
+    @staticmethod
+    def _safe_vertex_trace_payload(build_data: dict[str, Any], *, reason: str) -> dict[str, Any]:
+        return {
+            "reason": reason,
+            "component_name": WorkspaceRunService._vertex_component_name(build_data),
+            "output_names": WorkspaceRunService._vertex_mapping_keys(build_data, "outputs"),
+            "result_names": WorkspaceRunService._vertex_mapping_keys(build_data, "results"),
+        }
+
+    @staticmethod
+    def _vertex_mapping_keys(build_data: dict[str, Any], key: str) -> list[str]:
+        container = build_data.get("data") if isinstance(build_data.get("data"), dict) else build_data
+        value = container.get(key) if isinstance(container, dict) else None
+        return [str(item) for item in value.keys()] if isinstance(value, dict) else []
+
+    @staticmethod
+    def _extract_safe_visible_text_from_vertex_build_data(build_data: dict[str, Any]) -> str | None:
+        if not WorkspaceRunService._vertex_build_data_is_chat_visible(build_data):
+            marker_text = WorkspaceRunService._find_safe_marker_text(build_data)
+            return marker_text
+        candidates: list[str] = []
+        WorkspaceRunService._collect_vertex_text_candidates(build_data.get("data", build_data), candidates)
+        for candidate in candidates:
+            text = WorkspaceRunService._redact_renderable_text_field("text", candidate).strip()
+            if text and WorkspaceRunService._safe_vertex_text_can_be_visible(text):
+                return text
+        return None
+
+    @staticmethod
+    def _vertex_build_data_is_chat_visible(build_data: dict[str, Any]) -> bool:
+        component_name = WorkspaceRunService._vertex_component_name(build_data).lower()
+        visible_names = {
+            "workspacememoryprobe",
+            "smokepolicyprobe",
+            "chatoutput",
+            "outputparser",
+        }
+        if any(name in component_name for name in visible_names):
+            return True
+        for key in ("is_chat_output", "chat_visible", "chatVisible", "final", "terminal", "is_final", "isFinal"):
+            if build_data.get(key) is True:
+                return True
+            data = build_data.get("data")
+            if isinstance(data, dict) and data.get(key) is True:
+                return True
+        if "agent" in component_name:
+            return False
+        return WorkspaceRunService._find_safe_marker_text(build_data) is not None
+
+    @staticmethod
+    def _vertex_component_name(build_data: dict[str, Any]) -> str:
+        candidates: list[Any] = []
+        for container in (build_data, build_data.get("data") if isinstance(build_data.get("data"), dict) else {}):
+            if not isinstance(container, dict):
+                continue
+            candidates.extend(
+                container.get(key)
+                for key in (
+                    "component_name",
+                    "componentName",
+                    "component_type",
+                    "componentType",
+                    "type",
+                    "name",
+                    "display_name",
+                    "displayName",
+                    "vertex_name",
+                    "vertexName",
+                )
+            )
+        return " ".join(str(candidate) for candidate in candidates if isinstance(candidate, str))
+
+    @staticmethod
+    def _find_safe_marker_text(value: Any) -> str | None:
+        candidates: list[str] = []
+        WorkspaceRunService._collect_vertex_text_candidates(value, candidates)
+        for candidate in candidates:
+            text = candidate.strip()
+            if (
+                WorkspaceRunService._text_contains_safe_workspace_marker(text)
+                and WorkspaceRunService._safe_vertex_text_can_be_visible(text)
+            ):
+                return WorkspaceRunService._redact_renderable_text_field("text", text).strip()
+        return None
+
+    @staticmethod
+    def _collect_vertex_text_candidates(value: Any, candidates: list[str]) -> None:
+        if isinstance(value, str):
+            if value.strip():
+                candidates.append(value)
+            return
+        if isinstance(value, list):
+            for item in value:
+                WorkspaceRunService._collect_vertex_text_candidates(item, candidates)
+            return
+        if not isinstance(value, dict) or WorkspaceRunService._payload_looks_non_conversation(value):
+            return
+        for key in ("outputs", "results"):
+            child = value.get(key)
+            if isinstance(child, dict):
+                for item in child.values():
+                    WorkspaceRunService._collect_vertex_text_candidates(item, candidates)
+        for key in ("message", "value", "text"):
+            child = value.get(key)
+            if isinstance(child, str) and child.strip():
+                candidates.append(child)
+            elif isinstance(child, dict):
+                WorkspaceRunService._collect_vertex_text_candidates(child, candidates)
+        data = value.get("data")
+        if isinstance(data, dict):
+            text = data.get("text")
+            if isinstance(text, str) and text.strip():
+                candidates.append(text)
+            else:
+                WorkspaceRunService._collect_vertex_text_candidates(data, candidates)
+        artifacts = value.get("artifacts")
+        if isinstance(artifacts, dict) and (artifacts.get("chat_visible") is True or artifacts.get("final") is True):
+            WorkspaceRunService._collect_vertex_text_candidates(artifacts, candidates)
+
+    @staticmethod
+    def _text_contains_safe_workspace_marker(text: str) -> bool:
+        return any(
+            marker in text
+            for marker in (
+                "MEM_STORED:",
+                "MEM_RECALLED:",
+                "MEM_CLEARED:",
+                "Active customers by support plan:",
+                "Company data used:",
+            )
+        )
+
+    @staticmethod
+    def _safe_vertex_text_can_be_visible(text: str) -> bool:
+        normalized = text.lower()
+        forbidden = (
+            "raw sql",
+            "select ",
+            "insert ",
+            "update ",
+            "delete ",
+            " raw_tool",
+            "raw tool",
+            "raw payload",
+            "password",
+            "credential",
+            "secret",
+            "token=",
+            "api_key",
+            "chain-of-thought",
+            "chain of thought",
+            "reasoning:",
+        )
+        return not any(item in normalized for item in forbidden)
 
     @staticmethod
     def _is_existing_message_stream_chunk(message: MessageTable, data: dict[str, Any]) -> bool:
