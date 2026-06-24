@@ -6178,10 +6178,31 @@ class WorkspaceRunService:
             yield WorkspaceRunService._build_run_event_stream_envelope(trace_event)
             return
 
+        vertex_message_metadata = WorkspaceRunService._vertex_message_metadata_for_text(build_data, extracted_text)
+        if WorkspaceRunService._is_user_build_message(vertex_message_metadata):
+            trace_event = await WorkspaceRunService._append_raw_build_trace_event(
+                session,
+                run,
+                source_event="end_vertex",
+                payload=WorkspaceRunService._safe_vertex_trace_payload(
+                    build_data, reason="vertex_output_user_authored"
+                ),
+                summary="vertex_output_user_authored",
+            )
+            yield WorkspaceRunService._build_run_event_stream_envelope(trace_event)
+            return
+
         existing = await WorkspaceRunService._find_emitted_current_run_assistant_message_by_text(
             session, run, extracted_text, emitted_message_ids
         )
         if existing is not None:
+            return
+
+        if (
+            state is not None
+            and state.message_delta_count > 0
+            and state.accumulated_message_delta_text == extracted_text
+        ):
             return
 
         message = await WorkspaceRunService._persist_synthetic_message_from_build_data(
@@ -6189,8 +6210,13 @@ class WorkspaceRunService:
             run,
             {
                 "text": extracted_text,
-                "sender": "Machine",
-                "sender_name": "AI",
+                "sender": WorkspaceRunService._synthetic_message_text_field(
+                    vertex_message_metadata, "sender", fallback="Machine"
+                ),
+                "sender_name": WorkspaceRunService._synthetic_message_text_field(
+                    vertex_message_metadata, "sender_name", "senderName", fallback="AI"
+                ),
+                "files": WorkspaceRunService._safe_vertex_message_files(vertex_message_metadata),
                 "properties": {"state": "complete", "source_event": "end_vertex"},
             },
         )
@@ -6236,6 +6262,61 @@ class WorkspaceRunService:
         }
 
     @staticmethod
+    def _vertex_message_metadata_for_text(build_data: dict[str, Any], text: str) -> dict[str, Any]:
+        matched = WorkspaceRunService._find_vertex_message_payload_for_text(build_data, text)
+        return matched if isinstance(matched, dict) else {}
+
+    @staticmethod
+    def _find_vertex_message_payload_for_text(value: Any, text: str) -> dict[str, Any] | None:
+        if isinstance(value, list):
+            for item in value:
+                matched = WorkspaceRunService._find_vertex_message_payload_for_text(item, text)
+                if matched is not None:
+                    return matched
+            return None
+        if not isinstance(value, dict):
+            return None
+
+        for key in ("outputs", "results"):
+            child = value.get(key)
+            if isinstance(child, dict):
+                for item in child.values():
+                    matched = WorkspaceRunService._find_vertex_message_payload_for_text(item, text)
+                    if matched is not None:
+                        return matched
+        for child_key, child in value.items():
+            if child_key in {"outputs", "results"}:
+                continue
+            if isinstance(child, dict | list):
+                matched = WorkspaceRunService._find_vertex_message_payload_for_text(child, text)
+                if matched is not None:
+                    return matched
+
+        renderable_text = WorkspaceRunService._extract_renderable_message_text(value)
+        content_blocks_text = WorkspaceRunService._extract_renderable_content_blocks_text(
+            value.get("content_blocks") or value.get("contentBlocks")
+        )
+        direct_text_matches = any(value.get(key) == text for key in ("message", "value", "text"))
+        if renderable_text == text or content_blocks_text == text or direct_text_matches:
+            return value
+
+        return None
+
+    @staticmethod
+    def _safe_vertex_message_files(data: dict[str, Any]) -> list[str]:
+        raw_files = data.get("files")
+        if not isinstance(raw_files, list):
+            return []
+        sanitized_files = WorkspaceRunService._sanitize_public_metadata(redact_workspace_event_payload(raw_files))
+        if not isinstance(sanitized_files, list):
+            return []
+        safe_files: list[str] = []
+        for item in sanitized_files:
+            if isinstance(item, str) and item.strip() and not WorkspaceRunService._vertex_text_contains_sensitive_value(item):
+                safe_files.append(item)
+        return safe_files
+
+    @staticmethod
     def _vertex_mapping_keys(build_data: dict[str, Any], key: str) -> list[str]:
         container = build_data.get("data") if isinstance(build_data.get("data"), dict) else build_data
         value = container.get(key) if isinstance(container, dict) else None
@@ -6261,7 +6342,6 @@ class WorkspaceRunService:
             "workspacememoryprobe",
             "smokepolicyprobe",
             "chatoutput",
-            "outputparser",
         }
         if any(name in component_name for name in visible_names):
             return True
@@ -6271,6 +6351,8 @@ class WorkspaceRunService:
             data = build_data.get("data")
             if isinstance(data, dict) and data.get(key) is True:
                 return True
+        if "outputparser" in component_name:
+            return False
         return False
 
     @staticmethod
@@ -6373,11 +6455,6 @@ class WorkspaceRunService:
             " raw_tool",
             "raw tool",
             "raw payload",
-            "password",
-            "credential",
-            "secret",
-            "token=",
-            "api_key",
             "chain-of-thought",
             "chain of thought",
             "reasoning:",
@@ -6505,6 +6582,9 @@ class WorkspaceRunService:
         sanitized_properties = WorkspaceRunService._sanitize_public_metadata(redact_workspace_event_payload(properties))
         if not isinstance(sanitized_properties, dict):
             sanitized_properties = {}
+        raw_files = data.get("files")
+        sanitized_files = WorkspaceRunService._sanitize_public_metadata(redact_workspace_event_payload(raw_files))
+        files = sanitized_files if isinstance(sanitized_files, list) else []
 
         message = MessageTable(
             id=message_id,
@@ -6514,7 +6594,7 @@ class WorkspaceRunService:
             sender=sender,
             sender_name=sender_name,
             text=text,
-            files=[],
+            files=files,
             error=False,
             edit=False,
             category="message",

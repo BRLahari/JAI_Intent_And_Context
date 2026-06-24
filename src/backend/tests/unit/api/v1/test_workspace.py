@@ -6823,6 +6823,118 @@ def test_workspace_vertex_text_rejects_sql_and_credential_content() -> None:
     assert not WorkspaceRunService._safe_vertex_text_can_be_visible("access_key: abcdefghijklmnop")
 
 
+async def test_workspace_build_queue_end_vertex_suppresses_final_matching_streamed_deltas(
+    async_session: AsyncSession,
+    workspace_run: WorkspaceRun,
+) -> None:
+    text = "Streamed final answer"
+
+    envelopes = await _collect_build_queue_workspace_envelopes(
+        async_session,
+        workspace_run,
+        [
+            {"event": "token", "data": "Streamed "},
+            {"event": "token", "data": "final answer"},
+            {
+                "event": "end_vertex",
+                "data": {"build_data": {"id": "ChatOutput-abc", "data": {"outputs": {"result": {"text": text}}}}},
+            },
+            {"event": "end", "data": {}},
+        ],
+    )
+
+    assert [envelope["event"] for envelope in envelopes if envelope["event"] == "message.delta"] == [
+        "message.delta",
+        "message.delta",
+    ]
+    assert all(envelope["event"] != "message.created" for envelope in envelopes)
+    assert envelopes[-1]["payload"]["payload"]["status"] == "COMPLETED"
+
+
+async def test_workspace_build_queue_end_vertex_user_authored_chat_output_is_trace_only(
+    async_session: AsyncSession,
+    workspace_run: WorkspaceRun,
+) -> None:
+    envelopes = await _collect_build_queue_workspace_envelopes(
+        async_session,
+        workspace_run,
+        [
+            {
+                "event": "end_vertex",
+                "data": {
+                    "build_data": {
+                        "id": "ChatOutput-abc",
+                        "data": {"outputs": {"result": {"text": "user echo", "sender": "User", "senderName": "User"}}},
+                    }
+                },
+            },
+            {"event": "end", "data": {}},
+        ],
+    )
+
+    assert all(envelope["event"] != "message.created" for envelope in envelopes)
+    assert any(
+        envelope["event"] == "trace.event.created"
+        and envelope["payload"]["payload"].get("raw_event", {}).get("reason") == "vertex_output_user_authored"
+        for envelope in envelopes
+    )
+    assert envelopes[-1]["payload"]["payload"]["status"] == "FAILED"
+
+
+async def test_workspace_build_queue_end_vertex_preserves_safe_files(
+    async_session: AsyncSession,
+    workspace_run: WorkspaceRun,
+) -> None:
+    text = "Final answer with file"
+
+    envelopes = await _collect_build_queue_workspace_envelopes(
+        async_session,
+        workspace_run,
+        [
+            {
+                "event": "end_vertex",
+                "data": {
+                    "build_data": {
+                        "id": "ChatOutput-abc",
+                        "data": {"outputs": {"result": {"text": text, "files": ["safe-report.csv"]}}},
+                    }
+                },
+            },
+            {"event": "end", "data": {}},
+        ],
+    )
+
+    created = next(envelope for envelope in envelopes if envelope["event"] == "message.created")
+    persisted = await async_session.get(MessageTable, UUID(str(created["payload"]["id"])))
+    assert persisted is not None
+    assert persisted.files == ["safe-report.csv"]
+    assert envelopes[-1]["payload"]["payload"]["status"] == "COMPLETED"
+
+
+async def test_workspace_build_queue_end_vertex_output_parser_requires_terminal_signal(
+    async_session: AsyncSession,
+    workspace_run: WorkspaceRun,
+) -> None:
+    envelopes = await _collect_build_queue_workspace_envelopes(
+        async_session,
+        workspace_run,
+        [
+            {
+                "event": "end_vertex",
+                "data": {"build_data": {"id": "OutputParser-abc", "data": {"outputs": {"result": {"text": "format instructions"}}}}},
+            },
+            {"event": "end", "data": {}},
+        ],
+    )
+
+    assert all(envelope["event"] != "message.created" for envelope in envelopes)
+    assert envelopes[-1]["payload"]["payload"]["status"] == "FAILED"
+
+
+def test_workspace_vertex_text_allows_benign_security_vocabulary() -> None:
+    assert WorkspaceRunService._safe_vertex_text_can_be_visible("Reset your password and keep the secret safe.")
+
+
 async def test_workspace_build_queue_add_message_and_end_vertex_same_text_deduplicates_assistant_row(
     async_session: AsyncSession,
     workspace_run: WorkspaceRun,
