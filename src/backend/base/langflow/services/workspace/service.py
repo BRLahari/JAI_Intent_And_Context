@@ -37,6 +37,7 @@ from langflow.api.v1.schemas import FlowDataRequest
 from langflow.api.utils.flow_utils import compute_virtual_flow_id
 from langflow.memory import aadd_messagetables
 from langflow.services.database.models.flow.model import AccessTypeEnum, Flow
+from langflow.services.database.models.jobs.model import Job, JobStatus
 from langflow.services.database.models.message.model import MessageTable
 from langflow.services.database.models.traces.model import SpanTable, TraceTable
 from langflow.services.database.models.workspace import (
@@ -5740,6 +5741,131 @@ class WorkspaceRunService:
                     yield _workspace_sse_payload(envelope)
 
     @staticmethod
+    async def _workspace_job_failure_reason(
+        *,
+        session: AsyncSession,
+        job_id: str | None,
+        visible_assistant_output_seen: bool,
+    ) -> tuple[str, str] | None:
+        """Return a workspace-safe failure reason when the backing job has reached a terminal state."""
+        if not job_id:
+            return None
+        try:
+            job_uuid = UUID(str(job_id))
+        except ValueError:
+            return None
+        job = await session.get(Job, job_uuid)
+        if job is None:
+            return None
+        if job.status == JobStatus.CANCELLED:
+            return "build_cancelled", "Workspace build job was cancelled"
+        if job.status == JobStatus.TIMED_OUT:
+            return "workspace_build_timeout", "Workspace build job timed out"
+        if job.status == JobStatus.FAILED:
+            return "build_job_failed", "Workspace build job failed"
+        if job.status == JobStatus.COMPLETED and not visible_assistant_output_seen:
+            return (
+                "build_completed_without_visible_assistant_response",
+                "Workspace build completed without a visible assistant response",
+            )
+        return None
+
+    @staticmethod
+    def _workspace_run_staleness_thresholds() -> tuple[timedelta, timedelta]:
+        """Return no-start and idle thresholds for stale workspace run reconciliation."""
+        first_event_timeout = WORKSPACE_BUILD_FIRST_EVENT_TIMEOUT_S or 30
+        idle_timeout = WORKSPACE_BUILD_IDLE_TIMEOUT_S or 120
+        return timedelta(seconds=first_event_timeout), timedelta(seconds=idle_timeout)
+
+    @staticmethod
+    async def reconcile_stale_workspace_runs(session: AsyncSession, now: datetime | None = None) -> int:
+        """Fail stale RUNNING workspace runs that no longer have an active stream to finish them.
+
+        A RUNNING run is stale when it never recorded ``workspace.build.started`` before the first-event timeout,
+        or when build activity started but no workspace event has been recorded past the idle timeout. The method
+        appends a trace event before marking each run FAILED so diagnostics can explain the terminal transition.
+        """
+        now = WorkspaceRunService._normalize_datetime(now or datetime.now(timezone.utc))
+        no_start_threshold, idle_threshold = WorkspaceRunService._workspace_run_staleness_thresholds()
+        running_runs = (
+            await session.exec(select(WorkspaceRun).where(WorkspaceRun.status == WorkspaceRunStatus.RUNNING))
+        ).all()
+        reconciled = 0
+        for run in running_runs:
+            run_updated_at = WorkspaceRunService._normalize_datetime(run.updated_at)
+            if now - run_updated_at < min(no_start_threshold, idle_threshold):
+                continue
+            events = (
+                await session.exec(
+                    select(WorkspaceRunEvent)
+                    .where(WorkspaceRunEvent.run_id == run.id)
+                    .order_by(WorkspaceRunEvent.sequence.desc(), WorkspaceRunEvent.created_at.desc())
+                )
+            ).all()
+            build_started_event = next(
+                (event for event in events if event.event_type == "workspace.build.started"),
+                None,
+            )
+            if build_started_event is None:
+                if now - run_updated_at < no_start_threshold:
+                    continue
+                reason = "workspace_build_timeout"
+                error = "Workspace build did not start before the timeout"
+            else:
+                last_event_at = max(WorkspaceRunService._normalize_datetime(event.created_at) for event in events)
+                if now - last_event_at < idle_threshold:
+                    continue
+                payload = build_started_event.payload_json or {}
+                raw_payload = payload.get("payload") if isinstance(payload.get("payload"), dict) else payload
+                job_failure = await WorkspaceRunService._workspace_job_failure_reason(
+                    session=session,
+                    job_id=str(raw_payload.get("job_id")) if isinstance(raw_payload, dict) else None,
+                    visible_assistant_output_seen=await WorkspaceRunService._run_has_visible_assistant_output(
+                        session, run
+                    ),
+                )
+                if job_failure is not None:
+                    reason, error = job_failure
+                else:
+                    reason = "workspace_build_timeout"
+                    error = "Workspace build stopped producing events before completing"
+
+            await WorkspaceRunService._append_raw_build_trace_event(
+                session,
+                run,
+                source_event="workspace_run_reconcile",
+                payload={"reason": reason, "run_id": str(run.id)},
+                summary=reason,
+            )
+            await WorkspaceRunService._mark_run_failed(
+                session,
+                run,
+                summary=error,
+                error_payload={"error": error, "reason": reason},
+            )
+            reconciled += 1
+        return reconciled
+
+    @staticmethod
+    async def _run_has_visible_assistant_output(session: AsyncSession, run: WorkspaceRun) -> bool:
+        messages = (
+            await session.exec(
+                select(MessageTable).where(
+                    col(MessageTable.session_metadata)["workspace_run_id"].as_string() == str(run.id)
+                )
+            )
+        ).all()
+        for message in messages:
+            if WorkspaceRunService._derive_message_actor(message.sender, message.sender_name) != "assistant":
+                continue
+            metadata = message.session_metadata or {}
+            if metadata.get("workspace_hidden") is True or metadata.get("workspaceHidden") is True:
+                continue
+            if message.text and message.text.strip():
+                return True
+        return False
+
+    @staticmethod
     def _workspace_run_flow_ids(run: WorkspaceRun) -> tuple[UUID, UUID]:
         """Return the execution and persistence flow IDs for a workspace run."""
         metadata = run.metadata_json or {}
@@ -5796,20 +5922,30 @@ class WorkspaceRunService:
             reason = default_reason
             error = default_error
             should_cancel_running = cancel_running
+            job_failure = await WorkspaceRunService._workspace_job_failure_reason(
+                session=session,
+                job_id=job_id,
+                visible_assistant_output_seen=state.visible_assistant_output_seen,
+            )
+            if job_failure is not None:
+                reason, error = job_failure
+                should_cancel_running = False
             if event_task is not None:
                 if event_task.cancelled():
                     state.cancelled_seen = True
-                    reason = "build_task_cancelled"
-                    error = "Workspace build task was cancelled before completing"
+                    if job_failure is None:
+                        reason = "build_task_cancelled"
+                        error = "Workspace build task was cancelled before completing"
                     should_cancel_running = False
                 elif event_task.done():
                     task_exception = event_task.exception()
-                    if task_exception is not None:
-                        reason = "build_task_exception"
-                        error = "Workspace build task failed"
-                    else:
-                        reason = "build_task_completed_without_terminal_event"
-                        error = "Workspace build task completed without a terminal event"
+                    if job_failure is None:
+                        if task_exception is not None:
+                            reason = "build_task_exception"
+                            error = "Workspace build task failed"
+                        else:
+                            reason = "build_completed_without_visible_assistant_response"
+                            error = "Workspace build completed without a visible assistant response"
                     should_cancel_running = False
             if should_cancel_running:
                 await cancel_running_build_task()
