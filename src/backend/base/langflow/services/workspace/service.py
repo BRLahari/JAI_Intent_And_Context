@@ -179,6 +179,7 @@ _SUPPORTED_WORKSPACE_STREAM_EVENTS = {
     "run.status.updated",
     "run.stage.updated",
     "message.created",
+    "workspace.build.started",
     "session.promoted",
     "session.renamed",
     "session.deleted",
@@ -5194,6 +5195,41 @@ class WorkspaceRunService:
         payload: WorkspaceRunMessageCreate,
     ) -> AsyncIterator[dict[str, str]]:
         """Persist the user message, execute the flow, and map build events to workspace SSE envelopes."""
+        existing_run_message_count = 0
+        if run.status == WorkspaceRunStatus.RUNNING:
+            existing_run_message_count = (
+                await session.exec(
+                    select(func.count())
+                    .select_from(MessageTable)
+                    .where(col(MessageTable.session_metadata)["workspace_run_id"].as_string() == str(run.id))
+                )
+            ).one()
+        stream_message_statuses = _RESUMABLE_RUN_STATUSES | {WorkspaceRunStatus.COMPLETED}
+        if run.status not in stream_message_statuses and (
+            run.status != WorkspaceRunStatus.RUNNING or existing_run_message_count > 0
+        ):
+            error_event = await WorkspaceRunService._append_raw_build_trace_event(
+                session,
+                run,
+                source_event="workspace_run_message",
+                payload={
+                    "reason": "workspace_run_not_resumable",
+                    "status": run.status.value,
+                    "runId": str(run.id),
+                },
+                summary="workspace_run_not_resumable",
+            )
+            yield _workspace_sse_payload(
+                WorkspaceRunService._build_workspace_error_envelope(
+                    run,
+                    {
+                        "error": f"Workspace run cannot accept a message while {run.status.value}",
+                        "reason": "workspace_run_not_resumable",
+                    },
+                )
+            )
+            yield _workspace_sse_payload(WorkspaceRunService._build_run_event_stream_envelope(error_event))
+            return
         message = WorkspaceRunService._build_workspace_message(
             current_user=current_user,
             run=run,
@@ -5244,18 +5280,10 @@ class WorkspaceRunService:
         title_event_emitted = False
 
         emitted_message_ids: set[UUID] = {message.id}
-
-        yield _workspace_sse_payload(WorkspaceRunService._build_run_event_stream_envelope(status_event))
-        yield _workspace_sse_payload(
-            WorkspaceRunService._build_message_stream_envelope("message.created", run, message)
-        )
-        if title_event_task is not None and title_event_task.done():
-            title_event = await WorkspaceRunService._completed_session_title_generation_event(title_event_task)
-            title_event_emitted = True
-            if title_event is not None:
-                yield _workspace_sse_payload(
-                    WorkspaceRunService._build_session_renamed_stream_envelope(run, title_event)
-                )
+        initial_envelopes: list[dict[str, Any]] = [
+            WorkspaceRunService._build_run_event_stream_envelope(status_event),
+            WorkspaceRunService._build_message_stream_envelope("message.created", run, message),
+        ]
 
         queue_service = get_queue_service()
         execution_flow_id, persistence_flow_id = WorkspaceRunService._workspace_run_flow_ids(run)
@@ -5297,33 +5325,109 @@ class WorkspaceRunService:
                                 "reason": "workspace_flow_preflight_failed",
                             },
                         )
-                        yield _workspace_sse_payload(
-                            WorkspaceRunService._build_workspace_error_envelope(
-                                run,
-                                {
-                                    "error": preflight_error["error"],
-                                    "reason": "workspace_flow_preflight_failed",
-                                },
-                            )
+                        initial_envelopes.extend(
+                            [
+                                WorkspaceRunService._build_run_event_stream_envelope(trace_event),
+                                WorkspaceRunService._build_workspace_error_envelope(
+                                    run,
+                                    {
+                                        "error": preflight_error["error"],
+                                        "reason": "workspace_flow_preflight_failed",
+                                    },
+                                ),
+                                WorkspaceRunService._build_run_event_stream_envelope(status_event),
+                            ]
                         )
-                        yield _workspace_sse_payload(WorkspaceRunService._build_run_event_stream_envelope(trace_event))
-                        yield _workspace_sse_payload(WorkspaceRunService._build_run_event_stream_envelope(status_event))
+                        for envelope in initial_envelopes:
+                            yield _workspace_sse_payload(envelope)
                         return
-                    job_id = await _start_workspace_flow_build(
-                        flow_id=persistence_flow_id,
-                        background_tasks=BackgroundTasks(),
-                        inputs=InputValueRequest(input_value=payload.text, session=run.session_id, type="chat"),
-                        data=None,
-                        files=payload.files or None,
-                        stop_component_id=None,
-                        start_component_id=None,
-                        log_builds=True,
-                        current_user=current_user,
-                        queue_service=queue_service,
-                        flow_name=None,
-                        source_flow_id=execution_flow_id if execution_flow_id != persistence_flow_id else None,
-                    )
+                    try:
+                        job_id = await _start_workspace_flow_build(
+                            flow_id=persistence_flow_id,
+                            background_tasks=BackgroundTasks(),
+                            inputs=InputValueRequest(input_value=payload.text, session=run.session_id, type="chat"),
+                            data=None,
+                            files=payload.files or None,
+                            stop_component_id=None,
+                            start_component_id=None,
+                            log_builds=True,
+                            current_user=current_user,
+                            queue_service=queue_service,
+                            flow_name=None,
+                            source_flow_id=execution_flow_id if execution_flow_id != persistence_flow_id else None,
+                        )
+                        register_job_owner = getattr(queue_service, "register_job_owner", None)
+                        if register_job_owner is not None:
+                            try:
+                                await register_job_owner(job_id, current_user.id)
+                            except Exception as exc:
+                                cancel_job = getattr(queue_service, "cancel_job", None)
+                                if cancel_job is not None:
+                                    try:
+                                        await cancel_job(job_id)
+                                    except Exception as cancel_exc:  # noqa: BLE001
+                                        await logger.awarning(
+                                            "Workspace build cancellation failed after owner registration error: "
+                                            f"{cancel_exc!s}"
+                                        )
+                                raise
+                    except Exception as exc:  # noqa: BLE001
+                        failed = True
+                        trace_event = await WorkspaceRunService._append_raw_build_trace_event(
+                            session,
+                            run,
+                            source_event="workspace_build_start",
+                            payload={"reason": "workspace_build_start_failed", "error": str(exc), "runId": str(run.id)},
+                            summary="workspace_build_start_failed",
+                        )
+                        status_event = await WorkspaceRunService._mark_run_failed(
+                            session,
+                            run,
+                            summary="Workspace build failed to start",
+                            error_payload={"error": str(exc), "reason": "workspace_build_start_failed"},
+                        )
+                        initial_envelopes.extend(
+                            [
+                                WorkspaceRunService._build_run_event_stream_envelope(trace_event),
+                                WorkspaceRunService._build_workspace_error_envelope(
+                                    run, {"error": str(exc), "reason": "workspace_build_start_failed"}
+                                ),
+                                WorkspaceRunService._build_run_event_stream_envelope(status_event),
+                            ]
+                        )
+                        for envelope in initial_envelopes:
+                            yield _workspace_sse_payload(envelope)
+                        return
                     _, queue_event_manager, event_task, _ = queue_service.get_queue_data(job_id)
+                    build_started_event = WorkspaceRunEvent(
+                        run_id=run.id,
+                        sequence=await WorkspaceRunService._next_event_sequence(session, run.id),
+                        event_type="workspace.build.started",
+                        actor="system",
+                        summary="Workspace build started",
+                        payload_json={
+                            "job_id": job_id,
+                            "source_flow_id": source_flow_id,
+                            "virtual_flow_id": str(persistence_flow_id),
+                            "session_id": run.session_id,
+                            "run_id": str(run.id),
+                        },
+                    )
+                    session.add(build_started_event)
+                    await session.commit()
+                    await session.refresh(build_started_event)
+                    initial_envelopes.append(WorkspaceRunService._build_run_event_stream_envelope(build_started_event))
+                    for envelope in initial_envelopes:
+                        yield _workspace_sse_payload(envelope)
+                    if title_event_task is not None and title_event_task.done():
+                        title_event = await WorkspaceRunService._completed_session_title_generation_event(
+                            title_event_task
+                        )
+                        title_event_emitted = True
+                        if title_event is not None:
+                            yield _workspace_sse_payload(
+                                WorkspaceRunService._build_session_renamed_stream_envelope(run, title_event)
+                            )
                     async for envelope in WorkspaceRunService._workspace_envelopes_from_build_queue(
                         session=session,
                         run=run,
@@ -5351,17 +5455,18 @@ class WorkspaceRunService:
                                 yield _workspace_sse_payload(
                                     WorkspaceRunService._build_session_renamed_stream_envelope(run, title_event)
                                 )
-        except asyncio.CancelledError:
+        except (asyncio.CancelledError, GeneratorExit):
             if event_task is not None:
                 event_task.cancel()
             if "queue_event_manager" in locals():
                 queue_event_manager.on_end(data={})
-            await WorkspaceRunService._mark_run_failed(
-                session,
-                run,
-                summary="Workspace run message stream aborted",
-                error_payload={"error": "Stream aborted"},
-            )
+            if run.status not in {WorkspaceRunStatus.COMPLETED, WorkspaceRunStatus.FAILED}:
+                await WorkspaceRunService._mark_run_failed(
+                    session,
+                    run,
+                    summary="Workspace run message stream aborted",
+                    error_payload={"error": "Stream aborted"},
+                )
             raise
         except Exception as exc:  # noqa: BLE001
             failed = True
