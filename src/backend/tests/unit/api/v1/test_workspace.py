@@ -5328,7 +5328,7 @@ def _inline_custom_workspace_preflight_node(
     node_id: str = "CustomComponent-J1CUM",
     *,
     type_value: str = "workspace_smoke_policy_probe",
-    code: str = "from langflow.custom import Component\n\nclass WorkspaceSmokePolicyProbe(Component):\n    pass\n",
+    code: str | list[str] = "from langflow.custom import Component\n\nclass WorkspaceSmokePolicyProbe(Component):\n    pass\n",
 ) -> dict:
     return {
         "id": node_id,
@@ -5620,7 +5620,7 @@ async def test_workspace_inline_custom_component_compile_error_is_sanitized(
     mapped = await WorkspaceRunService._map_inline_custom_component_error(
         session=async_session,
         run=workspace_run,
-        error_payload={"error": "SyntaxError: invalid syntax"},
+        error_payload={"nodeId": "CustomComponent-J1CUM", "error": "SyntaxError: invalid syntax"},
     )
 
     assert mapped["reason"] == "custom_component_compile_failed"
@@ -5642,12 +5642,125 @@ async def test_workspace_inline_custom_component_runtime_error_is_sanitized(
     mapped = await WorkspaceRunService._map_inline_custom_component_error(
         session=async_session,
         run=workspace_run,
-        error_payload={"error": "ValueError: boom secret token ABC12345678901234567890"},
+        error_payload={
+            "nodeId": "CustomComponent-J1CUM",
+            "error": "ValueError: boom secret token ABC12345678901234567890",
+        },
     )
 
     assert mapped["reason"] == "custom_component_runtime_failed"
     assert "ABC12345678901234567890" not in mapped["message"]
     assert "secret token" not in mapped["message"].lower()
+
+
+async def test_workspace_inline_custom_component_list_code_counts_as_inline(
+    async_session: AsyncSession,
+    workspace_run: WorkspaceRun,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    flow = await async_session.get(Flow, workspace_run.flow_id)
+    assert flow is not None
+    flow.data = {
+        "nodes": [
+            _inline_custom_workspace_preflight_node(
+                code=[
+                    "from langflow.custom import Component",
+                    "class WorkspaceSmokePolicyProbe(Component):",
+                    "    pass",
+                ]
+            )
+        ],
+        "edges": [],
+    }
+    await _persist(async_session, flow)
+
+    def fake_migrate_flow_payload(payload):  # noqa: ARG001
+        return SimpleNamespace(
+            records=[
+                SimpleNamespace(
+                    legacy_value="workspace_smoke_policy_probe",
+                    node_id="CustomComponent-J1CUM",
+                    error=SimpleNamespace(code="component-not-found-with-hint"),
+                )
+            ]
+        )
+
+    monkeypatch.setattr("langflow.services.workspace.service.migrate_flow_payload", fake_migrate_flow_payload)
+
+    preflight_error = await WorkspaceRunService._workspace_runtime_preflight_error(
+        session=async_session,
+        run=workspace_run,
+        execution_flow_id=flow.id,
+    )
+
+    assert preflight_error is None
+
+
+async def test_workspace_inline_custom_error_uses_text_before_boolean_error(
+    async_session: AsyncSession,
+    workspace_run: WorkspaceRun,
+):
+    flow = await async_session.get(Flow, workspace_run.flow_id)
+    assert flow is not None
+    flow.data = {"nodes": [_inline_custom_workspace_preflight_node()], "edges": []}
+    await _persist(async_session, flow)
+
+    mapped = await WorkspaceRunService._map_inline_custom_component_error(
+        session=async_session,
+        run=workspace_run,
+        error_payload={
+            "nodeId": "CustomComponent-J1CUM",
+            "error": True,
+            "message": "SyntaxError: invalid syntax in inline component",
+        },
+    )
+
+    assert mapped["reason"] == "custom_component_compile_failed"
+    assert mapped["message"] == "SyntaxError: invalid syntax in inline component"
+
+
+async def test_workspace_inline_custom_error_requires_payload_correlation(
+    async_session: AsyncSession,
+    workspace_run: WorkspaceRun,
+):
+    flow = await async_session.get(Flow, workspace_run.flow_id)
+    assert flow is not None
+    flow.data = {"nodes": [_inline_custom_workspace_preflight_node()], "edges": []}
+    await _persist(async_session, flow)
+
+    original_payload = {"component": "OtherComponent", "error": "ValueError: unrelated failure"}
+    mapped = await WorkspaceRunService._map_inline_custom_component_error(
+        session=async_session,
+        run=workspace_run,
+        error_payload=original_payload,
+    )
+
+    assert mapped is original_payload
+
+
+async def test_workspace_inline_custom_invalid_end_vertex_maps_to_custom_error(
+    async_session: AsyncSession,
+    workspace_run: WorkspaceRun,
+):
+    flow = await async_session.get(Flow, workspace_run.flow_id)
+    assert flow is not None
+    flow.data = {"nodes": [_inline_custom_workspace_preflight_node()], "edges": []}
+    await _persist(async_session, flow)
+
+    mapped = await WorkspaceRunService._map_inline_custom_component_end_vertex_error(
+        session=async_session,
+        run=workspace_run,
+        build_data={
+            "id": "CustomComponent-J1CUM",
+            "valid": False,
+            "error": True,
+            "message": "SyntaxError: invalid syntax in inline component",
+        },
+    )
+
+    assert mapped is not None
+    assert mapped["reason"] == "custom_component_compile_failed"
+    assert mapped["node_id"] == "CustomComponent-J1CUM"
 
 
 async def test_stream_workspace_run_message_policies_generate_mode_preflight_fails_before_build(

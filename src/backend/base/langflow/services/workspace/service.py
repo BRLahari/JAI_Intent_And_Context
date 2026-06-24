@@ -5379,7 +5379,11 @@ class WorkspaceRunService:
         template = node_payload.get("template")
         template = template if isinstance(template, dict) else {}
         code_value = WorkspaceRunService._template_field_value(template, "code")
-        return code_value if isinstance(code_value, str) else ""
+        if isinstance(code_value, str):
+            return code_value
+        if isinstance(code_value, list):
+            return "\n".join(item for item in code_value if isinstance(item, str))
+        return ""
 
     @staticmethod
     def _node_metadata_module(node: dict[str, Any] | None) -> str:
@@ -5550,16 +5554,56 @@ class WorkspaceRunService:
         ]
         if not inline_nodes:
             return error_payload
-        message = str(
-            error_payload.get("error")
-            or error_payload.get("message")
-            or error_payload.get("detail")
-            or error_payload.get("exception")
-            or ""
-        )
+        node = WorkspaceRunService._inline_custom_component_node_for_payload(error_payload, inline_nodes)
+        if node is None:
+            return error_payload
+        message = WorkspaceRunService._inline_custom_component_error_text(error_payload)
         if not message:
             return error_payload
-        node = inline_nodes[0]
+        return WorkspaceRunService._inline_custom_component_error_payload(
+            node,
+            error_payload=error_payload,
+            message=message,
+        )
+
+    @staticmethod
+    async def _map_inline_custom_component_end_vertex_error(
+        *,
+        session: AsyncSession,
+        run: WorkspaceRun,
+        build_data: dict[str, Any],
+    ) -> dict[str, Any] | None:
+        if WorkspaceRunService._vertex_build_data_is_valid(build_data) is not False:
+            return None
+        execution_flow_id, _ = WorkspaceRunService._workspace_run_flow_ids(run)
+        flow = await session.get(Flow, execution_flow_id)
+        flow_data = flow.data if flow is not None and isinstance(flow.data, dict) else {}
+        inner = flow_data.get("data") if isinstance(flow_data.get("data"), dict) else flow_data
+        nodes = inner.get("nodes") if isinstance(inner, dict) else []
+        inline_nodes = [
+            node
+            for node in nodes
+            if isinstance(node, dict) and WorkspaceRunService._is_inline_custom_component_node(node)
+        ]
+        node = WorkspaceRunService._inline_custom_component_node_for_payload(build_data, inline_nodes)
+        if node is None:
+            return None
+        message = WorkspaceRunService._inline_custom_component_error_text(build_data)
+        if not message:
+            message = "Inline custom component vertex failed before producing output."
+        return WorkspaceRunService._inline_custom_component_error_payload(
+            node,
+            error_payload=build_data,
+            message=message,
+        )
+
+    @staticmethod
+    def _inline_custom_component_error_payload(
+        node: dict[str, Any],
+        *,
+        error_payload: dict[str, Any],
+        message: str,
+    ) -> dict[str, Any]:
         component_type = WorkspaceRunService._node_component_type(node)
         data = node.get("data") if isinstance(node.get("data"), dict) else {}
         node_payload = data.get("node") if isinstance(data.get("node"), dict) else {}
@@ -5576,6 +5620,99 @@ class WorkspaceRunService:
             "error_type": str(error_payload.get("error_type") or error_payload.get("type") or "Exception"),
             "message": WorkspaceRunService._sanitize_inline_custom_component_error_message(message),
         }
+
+    @staticmethod
+    def _inline_custom_component_error_text(payload: dict[str, Any]) -> str:
+        for key in ("message", "detail", "exception", "text"):
+            value = payload.get(key)
+            if isinstance(value, str) and value.strip():
+                return value
+        error_value = payload.get("error")
+        if isinstance(error_value, str) and error_value.strip():
+            return error_value
+        for key in ("errors", "messages"):
+            value = payload.get(key)
+            if isinstance(value, list):
+                for item in value:
+                    if isinstance(item, str) and item.strip():
+                        return item
+                    if isinstance(item, dict):
+                        nested = WorkspaceRunService._inline_custom_component_error_text(item)
+                        if nested:
+                            return nested
+        return ""
+
+    @staticmethod
+    def _inline_custom_component_node_for_payload(
+        payload: dict[str, Any], inline_nodes: list[dict[str, Any]]
+    ) -> dict[str, Any] | None:
+        payload_identifiers = WorkspaceRunService._inline_custom_component_payload_identifiers(payload)
+        if not payload_identifiers:
+            return None
+        for node in inline_nodes:
+            node_identifiers = WorkspaceRunService._inline_custom_component_node_identifiers(node)
+            if payload_identifiers & node_identifiers:
+                return node
+        return None
+
+    @staticmethod
+    def _inline_custom_component_node_identifiers(node: dict[str, Any]) -> set[str]:
+        data = node.get("data") if isinstance(node.get("data"), dict) else {}
+        node_payload = data.get("node") if isinstance(data.get("node"), dict) else {}
+        identifiers = {
+            str(node.get("id") or ""),
+            str(data.get("id") or ""),
+            str(node_payload.get("id") or ""),
+            WorkspaceRunService._node_component_type(node),
+            WorkspaceRunService._node_display_name(node),
+            WorkspaceRunService._node_metadata_module(node),
+        }
+        return {identifier.lower() for identifier in identifiers if identifier}
+
+    @staticmethod
+    def _inline_custom_component_payload_identifiers(payload: Any) -> set[str]:
+        identifier_keys = {
+            "component",
+            "component_name",
+            "componentName",
+            "component_type",
+            "componentType",
+            "display_name",
+            "displayName",
+            "id",
+            "metadata_module",
+            "module",
+            "name",
+            "node_id",
+            "nodeId",
+            "type",
+            "vertex_id",
+            "vertexId",
+            "vertex_name",
+            "vertexName",
+        }
+        identifiers: set[str] = set()
+        if isinstance(payload, dict):
+            for key, value in payload.items():
+                if key in identifier_keys and isinstance(value, str) and value:
+                    identifiers.add(value.lower())
+                elif isinstance(value, dict | list):
+                    identifiers.update(WorkspaceRunService._inline_custom_component_payload_identifiers(value))
+        elif isinstance(payload, list):
+            for item in payload:
+                identifiers.update(WorkspaceRunService._inline_custom_component_payload_identifiers(item))
+        return identifiers
+
+    @staticmethod
+    def _vertex_build_data_is_valid(build_data: dict[str, Any]) -> bool | None:
+        for container in (build_data, build_data.get("data") if isinstance(build_data.get("data"), dict) else {}):
+            if not isinstance(container, dict):
+                continue
+            for key in ("valid", "success", "ok"):
+                value = container.get(key)
+                if isinstance(value, bool):
+                    return value
+        return None
 
     @staticmethod
     def _find_policies_generate_mode_nodes(flow_data: dict[str, Any]) -> list[dict[str, Any]]:
@@ -6389,6 +6526,34 @@ class WorkspaceRunService:
                         WorkspaceRunService._update_build_stream_state_for_envelope(state, envelope)
                         yield envelope
                 elif event_type in {"end_vertex", "vertex.end", "vertex.completed", "endVertex"}:
+                    inline_custom_error = await WorkspaceRunService._map_inline_custom_component_end_vertex_error(
+                        session=session,
+                        run=run,
+                        build_data=data.get("build_data") if isinstance(data.get("build_data"), dict) else data,
+                    )
+                    if inline_custom_error is not None:
+                        state.error_seen = True
+                        trace_event = await WorkspaceRunService._append_raw_build_trace_event(
+                            session,
+                            run,
+                            source_event="workspace_inline_custom_component_error",
+                            payload=inline_custom_error,
+                            summary=str(inline_custom_error["reason"]),
+                        )
+                        error_event = await WorkspaceRunService._mark_run_failed(
+                            session,
+                            run,
+                            summary="Workspace run message build failed",
+                            error_payload=inline_custom_error,
+                        )
+                        for envelope in (
+                            WorkspaceRunService._build_workspace_error_envelope(run, inline_custom_error),
+                            WorkspaceRunService._build_run_event_stream_envelope(trace_event),
+                            WorkspaceRunService._build_run_event_stream_envelope(error_event),
+                        ):
+                            WorkspaceRunService._update_build_stream_state_for_envelope(state, envelope)
+                            yield envelope
+                        break
                     async for envelope in WorkspaceRunService._build_message_envelopes_from_end_vertex(
                         session,
                         run,
