@@ -33,6 +33,7 @@ from sqlalchemy import delete, func, or_
 from sqlmodel import col, select
 from sse_starlette.sse import EventSourceResponse
 
+from langflow.api.v1.schemas import FlowDataRequest
 from langflow.api.utils.flow_utils import compute_virtual_flow_id
 from langflow.memory import aadd_messagetables
 from langflow.services.database.models.flow.model import AccessTypeEnum, Flow
@@ -302,6 +303,9 @@ _WORKSPACE_POLICIES_GENERATE_ERROR = (
     "Policies Generate mode is not supported in Agent Workspace runtime. "
     "Switch to Guard mode or pre-generate guard code."
 )
+_WORKSPACE_POLICIES_MISSING_GUARD_ARTIFACT_ERROR = "missing_guard_artifact"
+_WORKSPACE_POLICIES_INVALID_GUARD_ARTIFACT_ERROR = "invalid_guard_artifact"
+_WORKSPACE_POLICIES_GUARD_RESULT_FILENAMES = ("result.json", "results.json")
 _SAFE_RUNTIME_METADATA_KEYS = _SAFE_EVIDENCE_METADATA_KEYS | {
     "sequence",
     "messageid",
@@ -5167,6 +5171,7 @@ class WorkspaceRunService:
         session: AsyncSession,
         run: WorkspaceRun,
         execution_flow_id: UUID,
+        normalized_flow_data_out: list[dict[str, Any]] | None = None,
     ) -> dict[str, Any] | None:
         """Return a safe preflight failure payload for workspace-incompatible flow state."""
         flow = await session.get(Flow, execution_flow_id)
@@ -5198,7 +5203,10 @@ class WorkspaceRunService:
                 },
             }
 
-        generate_mode_nodes = WorkspaceRunService._find_policies_generate_mode_nodes(flow.data)
+        flow_data = copy.deepcopy(flow.data)
+        normalized_guard_result_filenames = WorkspaceRunService._normalize_policies_guard_result_filenames(flow_data)
+
+        generate_mode_nodes = WorkspaceRunService._find_policies_generate_mode_nodes(flow_data)
         if generate_mode_nodes:
             return {
                 "error": _WORKSPACE_POLICIES_GENERATE_ERROR,
@@ -5210,15 +5218,32 @@ class WorkspaceRunService:
                     "runId": str(run.id),
                 },
             }
+        invalid_guard_nodes = WorkspaceRunService._find_invalid_policies_guard_artifact_nodes(flow_data)
+        if invalid_guard_nodes:
+            first_reason = str(invalid_guard_nodes[0].get("reason") or _WORKSPACE_POLICIES_INVALID_GUARD_ARTIFACT_ERROR)
+            return {
+                "error": first_reason,
+                "trace_payload": {
+                    "reason": first_reason,
+                    "missingComponents": [],
+                    "nodeLocations": invalid_guard_nodes,
+                    "sourceFlowId": str(execution_flow_id),
+                    "runId": str(run.id),
+                },
+            }
+        if normalized_guard_result_filenames and normalized_flow_data_out is not None:
+            normalized_flow_data_out.append(flow_data)
         return None
 
     @staticmethod
-    def _find_policies_generate_mode_nodes(flow_data: dict[str, Any]) -> list[dict[str, Any]]:
+    def _iter_policies_nodes(
+        flow_data: dict[str, Any],
+    ) -> list[tuple[int, dict[str, Any], dict[str, Any], dict[str, Any]]]:
         inner = flow_data.get("data") if isinstance(flow_data.get("data"), dict) else flow_data
         nodes = inner.get("nodes") if isinstance(inner, dict) else None
         if not isinstance(nodes, list):
             return []
-        generate_nodes: list[dict[str, Any]] = []
+        policies_nodes: list[tuple[int, dict[str, Any], dict[str, Any], dict[str, Any]]] = []
         for index, node in enumerate(nodes):
             if not isinstance(node, dict):
                 continue
@@ -5233,8 +5258,15 @@ class WorkspaceRunService:
                 continue
             template = node_payload.get("template")
             template = template if isinstance(template, dict) else {}
+            policies_nodes.append((index, node, data, template))
+        return policies_nodes
+
+    @staticmethod
+    def _find_policies_generate_mode_nodes(flow_data: dict[str, Any]) -> list[dict[str, Any]]:
+        generate_nodes: list[dict[str, Any]] = []
+        for index, node, data, template in WorkspaceRunService._iter_policies_nodes(flow_data):
             mode_value = WorkspaceRunService._template_field_value(template, "mode")
-            if isinstance(mode_value, str) and "generate" in mode_value.lower():
+            if mode_value == "🛠️ Generate":
                 generate_nodes.append(
                     {
                         "nodeId": str(node.get("id") or data.get("id") or f"<unindexed-{index}>"),
@@ -5243,6 +5275,141 @@ class WorkspaceRunService:
                     }
                 )
         return generate_nodes
+
+    @staticmethod
+    def _find_invalid_policies_guard_artifact_nodes(flow_data: dict[str, Any]) -> list[dict[str, Any]]:
+        invalid_nodes: list[dict[str, Any]] = []
+        for index, node, data, template in WorkspaceRunService._iter_policies_nodes(flow_data):
+            mode_value = WorkspaceRunService._template_field_value(template, "mode")
+            if mode_value != "🛡️ Guard":
+                continue
+            enabled = WorkspaceRunService._template_field_value(template, "enabled")
+            if enabled is False:
+                continue
+            artifact_error = WorkspaceRunService._policies_guard_artifact_error(template)
+            if artifact_error is None:
+                continue
+            invalid_nodes.append(
+                {
+                    "nodeId": str(node.get("id") or data.get("id") or f"<unindexed-{index}>"),
+                    "component": "Policies",
+                    "mode": mode_value,
+                    "reason": artifact_error,
+                }
+            )
+        return invalid_nodes
+
+    @staticmethod
+    def _policies_guard_artifact_error(template: dict[str, Any]) -> str | None:
+        """Validate that Guard mode carries generated ToolGuard artifacts without importing ToolGuard."""
+        result_raw = WorkspaceRunService._policies_guard_result_value(template)
+        if not isinstance(result_raw, str) or not result_raw.strip():
+            return _WORKSPACE_POLICIES_MISSING_GUARD_ARTIFACT_ERROR
+        try:
+            result = json.loads(result_raw)
+        except json.JSONDecodeError:
+            return _WORKSPACE_POLICIES_INVALID_GUARD_ARTIFACT_ERROR
+        if not isinstance(result, dict):
+            return _WORKSPACE_POLICIES_INVALID_GUARD_ARTIFACT_ERROR
+
+        required_files: list[str] = []
+        domain = result.get("domain")
+        if not isinstance(domain, dict):
+            return _WORKSPACE_POLICIES_INVALID_GUARD_ARTIFACT_ERROR
+        if not WorkspaceRunService._has_non_empty_string(result, "out_dir"):
+            return _WORKSPACE_POLICIES_INVALID_GUARD_ARTIFACT_ERROR
+        for field_name in ("app_api_class_name", "app_api_impl_class_name"):
+            if not WorkspaceRunService._has_non_empty_string(domain, field_name):
+                return _WORKSPACE_POLICIES_INVALID_GUARD_ARTIFACT_ERROR
+        if not isinstance(domain.get("app_api_size"), int):
+            return _WORKSPACE_POLICIES_INVALID_GUARD_ARTIFACT_ERROR
+        for key in ("app_types", "app_api", "app_api_impl"):
+            if not WorkspaceRunService._valid_policies_guard_file_twin(domain.get(key)):
+                return _WORKSPACE_POLICIES_INVALID_GUARD_ARTIFACT_ERROR
+            file_info = domain[key]
+            required_files.append(file_info["file_name"])
+
+        tools = result.get("tools")
+        if not isinstance(tools, dict):
+            return _WORKSPACE_POLICIES_INVALID_GUARD_ARTIFACT_ERROR
+        for tool in tools.values():
+            if not isinstance(tool, dict):
+                return _WORKSPACE_POLICIES_INVALID_GUARD_ARTIFACT_ERROR
+            tool_spec = tool.get("tool")
+            if not WorkspaceRunService._valid_policies_guard_tool_spec(tool_spec):
+                return _WORKSPACE_POLICIES_INVALID_GUARD_ARTIFACT_ERROR
+            test_files = tool.get("test_files")
+            if not isinstance(test_files, list):
+                return _WORKSPACE_POLICIES_INVALID_GUARD_ARTIFACT_ERROR
+            for test_file in test_files:
+                if not WorkspaceRunService._valid_policies_guard_file_twin(test_file):
+                    return _WORKSPACE_POLICIES_INVALID_GUARD_ARTIFACT_ERROR
+            guard_file = tool.get("guard_file")
+            if not WorkspaceRunService._valid_policies_guard_file_twin(guard_file):
+                return _WORKSPACE_POLICIES_INVALID_GUARD_ARTIFACT_ERROR
+            if not isinstance(tool.get("guard_fn_name"), str) or not tool["guard_fn_name"].strip():
+                return _WORKSPACE_POLICIES_INVALID_GUARD_ARTIFACT_ERROR
+            required_files.append(guard_file["file_name"])
+            item_guard_files = tool.get("item_guard_files", [])
+            if not isinstance(item_guard_files, list):
+                return _WORKSPACE_POLICIES_INVALID_GUARD_ARTIFACT_ERROR
+            for item_guard_file in item_guard_files:
+                if not WorkspaceRunService._valid_policies_guard_file_twin(item_guard_file):
+                    return _WORKSPACE_POLICIES_INVALID_GUARD_ARTIFACT_ERROR
+                required_files.append(item_guard_file["file_name"])
+
+        for file_name in required_files:
+            value = WorkspaceRunService._template_field_value(template, file_name)
+            if not isinstance(value, str) or not value.strip():
+                return _WORKSPACE_POLICIES_MISSING_GUARD_ARTIFACT_ERROR
+        return None
+
+    @staticmethod
+    def _valid_policies_guard_file_twin(value: Any) -> bool:
+        return (
+            isinstance(value, dict)
+            and isinstance(value.get("file_name"), str)
+            and bool(value["file_name"].strip())
+            and isinstance(value.get("content"), str)
+        )
+
+    @staticmethod
+    def _valid_policies_guard_tool_spec(value: Any) -> bool:
+        return (
+            isinstance(value, dict)
+            and WorkspaceRunService._has_non_empty_string(value, "tool_name")
+            and isinstance(value.get("policy_items"), list)
+        )
+
+    @staticmethod
+    def _has_non_empty_string(value: dict[str, Any], field_name: str) -> bool:
+        field_value = value.get(field_name)
+        return isinstance(field_value, str) and bool(field_value.strip())
+
+    @staticmethod
+    def _normalize_policies_guard_result_filenames(flow_data: dict[str, Any]) -> bool:
+        normalized = False
+        for _, _, _, template in WorkspaceRunService._iter_policies_nodes(flow_data):
+            if "result.json" not in template and "results.json" in template:
+                template["result.json"] = copy.deepcopy(template["results.json"])
+                normalized = True
+        return normalized
+
+    @staticmethod
+    def _workspace_build_data_request(normalized_flow_data: list[dict[str, Any]]) -> FlowDataRequest | None:
+        if not normalized_flow_data:
+            return None
+        flow_data = normalized_flow_data[-1]
+        inner = flow_data.get("data") if isinstance(flow_data.get("data"), dict) else flow_data
+        return FlowDataRequest.model_validate(inner)
+
+    @staticmethod
+    def _policies_guard_result_value(template: dict[str, Any]) -> Any:
+        for filename in _WORKSPACE_POLICIES_GUARD_RESULT_FILENAMES:
+            value = WorkspaceRunService._template_field_value(template, filename)
+            if value is not None:
+                return value
+        return None
 
     @staticmethod
     def _template_field_value(template: dict[str, Any], field_name: str) -> Any:
@@ -5358,6 +5525,7 @@ class WorkspaceRunService:
         failed = False
         build_stream_state = WorkspaceBuildStreamState()
         event_task = None
+        normalized_flow_data: list[dict[str, Any]] = []
         try:
             with workspace_observation_context(
                 run_id=str(run.id),
@@ -5371,6 +5539,7 @@ class WorkspaceRunService:
                         session=session,
                         run=run,
                         execution_flow_id=execution_flow_id,
+                        normalized_flow_data_out=normalized_flow_data,
                     )
                     if preflight_error is not None:
                         failed = True
@@ -5411,7 +5580,7 @@ class WorkspaceRunService:
                             flow_id=persistence_flow_id,
                             background_tasks=BackgroundTasks(),
                             inputs=InputValueRequest(input_value=payload.text, session=run.session_id, type="chat"),
-                            data=None,
+                            data=WorkspaceRunService._workspace_build_data_request(normalized_flow_data),
                             files=payload.files or None,
                             stop_component_id=None,
                             start_component_id=None,
