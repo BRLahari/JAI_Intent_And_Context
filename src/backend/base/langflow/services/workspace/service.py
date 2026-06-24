@@ -302,6 +302,8 @@ _WORKSPACE_POLICIES_GENERATE_ERROR = (
     "Policies Generate mode is not supported in Agent Workspace runtime. "
     "Switch to Guard mode or pre-generate guard code."
 )
+_WORKSPACE_POLICIES_MISSING_GUARD_ARTIFACT_ERROR = "missing_guard_artifact"
+_WORKSPACE_POLICIES_INVALID_GUARD_ARTIFACT_ERROR = "invalid_guard_artifact"
 _SAFE_RUNTIME_METADATA_KEYS = _SAFE_EVIDENCE_METADATA_KEYS | {
     "sequence",
     "messageid",
@@ -5210,15 +5212,30 @@ class WorkspaceRunService:
                     "runId": str(run.id),
                 },
             }
+        invalid_guard_nodes = WorkspaceRunService._find_invalid_policies_guard_artifact_nodes(flow.data)
+        if invalid_guard_nodes:
+            first_reason = str(invalid_guard_nodes[0].get("reason") or _WORKSPACE_POLICIES_INVALID_GUARD_ARTIFACT_ERROR)
+            return {
+                "error": first_reason,
+                "trace_payload": {
+                    "reason": first_reason,
+                    "missingComponents": [],
+                    "nodeLocations": invalid_guard_nodes,
+                    "sourceFlowId": str(execution_flow_id),
+                    "runId": str(run.id),
+                },
+            }
         return None
 
     @staticmethod
-    def _find_policies_generate_mode_nodes(flow_data: dict[str, Any]) -> list[dict[str, Any]]:
+    def _iter_policies_nodes(
+        flow_data: dict[str, Any],
+    ) -> list[tuple[int, dict[str, Any], dict[str, Any], dict[str, Any]]]:
         inner = flow_data.get("data") if isinstance(flow_data.get("data"), dict) else flow_data
         nodes = inner.get("nodes") if isinstance(inner, dict) else None
         if not isinstance(nodes, list):
             return []
-        generate_nodes: list[dict[str, Any]] = []
+        policies_nodes: list[tuple[int, dict[str, Any], dict[str, Any], dict[str, Any]]] = []
         for index, node in enumerate(nodes):
             if not isinstance(node, dict):
                 continue
@@ -5233,8 +5250,15 @@ class WorkspaceRunService:
                 continue
             template = node_payload.get("template")
             template = template if isinstance(template, dict) else {}
+            policies_nodes.append((index, node, data, template))
+        return policies_nodes
+
+    @staticmethod
+    def _find_policies_generate_mode_nodes(flow_data: dict[str, Any]) -> list[dict[str, Any]]:
+        generate_nodes: list[dict[str, Any]] = []
+        for index, node, data, template in WorkspaceRunService._iter_policies_nodes(flow_data):
             mode_value = WorkspaceRunService._template_field_value(template, "mode")
-            if isinstance(mode_value, str) and "generate" in mode_value.lower():
+            if mode_value == "🛠️ Generate":
                 generate_nodes.append(
                     {
                         "nodeId": str(node.get("id") or data.get("id") or f"<unindexed-{index}>"),
@@ -5243,6 +5267,76 @@ class WorkspaceRunService:
                     }
                 )
         return generate_nodes
+
+    @staticmethod
+    def _find_invalid_policies_guard_artifact_nodes(flow_data: dict[str, Any]) -> list[dict[str, Any]]:
+        invalid_nodes: list[dict[str, Any]] = []
+        for index, node, data, template in WorkspaceRunService._iter_policies_nodes(flow_data):
+            mode_value = WorkspaceRunService._template_field_value(template, "mode")
+            if mode_value != "🛡️ Guard":
+                continue
+            enabled = WorkspaceRunService._template_field_value(template, "enabled")
+            if enabled is False:
+                continue
+            artifact_error = WorkspaceRunService._policies_guard_artifact_error(template)
+            if artifact_error is None:
+                continue
+            invalid_nodes.append(
+                {
+                    "nodeId": str(node.get("id") or data.get("id") or f"<unindexed-{index}>"),
+                    "component": "Policies",
+                    "mode": mode_value,
+                    "reason": artifact_error,
+                }
+            )
+        return invalid_nodes
+
+    @staticmethod
+    def _policies_guard_artifact_error(template: dict[str, Any]) -> str | None:
+        """Validate that Guard mode carries generated ToolGuard artifacts without importing ToolGuard."""
+        result_raw = WorkspaceRunService._template_field_value(template, "results.json")
+        if not isinstance(result_raw, str) or not result_raw.strip():
+            return _WORKSPACE_POLICIES_MISSING_GUARD_ARTIFACT_ERROR
+        try:
+            result = json.loads(result_raw)
+        except json.JSONDecodeError:
+            return _WORKSPACE_POLICIES_INVALID_GUARD_ARTIFACT_ERROR
+        if not isinstance(result, dict):
+            return _WORKSPACE_POLICIES_INVALID_GUARD_ARTIFACT_ERROR
+
+        required_files: list[str] = []
+        domain = result.get("domain")
+        if not isinstance(domain, dict):
+            return _WORKSPACE_POLICIES_INVALID_GUARD_ARTIFACT_ERROR
+        for key in ("app_types", "app_api", "app_api_impl"):
+            file_info = domain.get(key)
+            if not isinstance(file_info, dict) or not isinstance(file_info.get("file_name"), str):
+                return _WORKSPACE_POLICIES_INVALID_GUARD_ARTIFACT_ERROR
+            required_files.append(file_info["file_name"])
+
+        tools = result.get("tools")
+        if not isinstance(tools, dict) or not tools:
+            return _WORKSPACE_POLICIES_INVALID_GUARD_ARTIFACT_ERROR
+        for tool in tools.values():
+            if not isinstance(tool, dict):
+                return _WORKSPACE_POLICIES_INVALID_GUARD_ARTIFACT_ERROR
+            guard_file = tool.get("guard_file")
+            if not isinstance(guard_file, dict) or not isinstance(guard_file.get("file_name"), str):
+                return _WORKSPACE_POLICIES_INVALID_GUARD_ARTIFACT_ERROR
+            required_files.append(guard_file["file_name"])
+            item_guard_files = tool.get("item_guard_files", [])
+            if not isinstance(item_guard_files, list):
+                return _WORKSPACE_POLICIES_INVALID_GUARD_ARTIFACT_ERROR
+            for item_guard_file in item_guard_files:
+                if not isinstance(item_guard_file, dict) or not isinstance(item_guard_file.get("file_name"), str):
+                    return _WORKSPACE_POLICIES_INVALID_GUARD_ARTIFACT_ERROR
+                required_files.append(item_guard_file["file_name"])
+
+        for file_name in required_files:
+            value = WorkspaceRunService._template_field_value(template, file_name)
+            if not isinstance(value, str) or not value.strip():
+                return _WORKSPACE_POLICIES_MISSING_GUARD_ARTIFACT_ERROR
+        return None
 
     @staticmethod
     def _template_field_value(template: dict[str, Any], field_name: str) -> Any:
