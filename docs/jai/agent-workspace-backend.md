@@ -144,6 +144,33 @@ Notification display counts in run detail and TopBar summaries are `notification
 
 `GET /api/v1/workspace/evidence-scopes` returns `items[]` with `id`, `scope`, `tenantId`, `runCount`, `disabled`, and `disabledReason`. The authoritative field for selecting an evidence scope is the persisted `WorkspaceEvidenceScope.id` UUID. Run-derived scopes that do not have a persisted UUID remain visible for context but are returned with `id: null`, `disabled: true`, and a `disabledReason`; clients must treat them as unavailable/context-only and must not send the textual `scope` value as `evidenceScopeId`. Shared run creation must still omit `evidenceScopeId`; only run message endpoints such as `/runs/{run_id}/messages/stream` may receive a validated UUID evidence scope id.
 
+
+## Workspace stream startup, build, and diagnostics contract
+
+`POST /api/v1/workspace/runs/{run_id}/messages/stream` has a strict startup order:
+
+1. Persist the user message and transition the run to `RUNNING`.
+2. Run workspace preflight over the saved execution flow.
+3. Start the build job and record `workspace.build.started`.
+4. Only after preflight succeeds and build startup has begun may the endpoint yield the first SSE envelope to the client.
+
+Preflight and build-start therefore happen before the first SSE yield. If preflight fails, no build starts and the stream returns the safe failure sequence instead of a partial build stream. The client should still tolerate network buffering, but backend code must not emit user-visible stream chunks before it knows whether the flow can be built.
+
+`workspace.build.started` is the canonical event that a Workspace run passed preflight and entered build execution. It should include safe identifiers such as `runId`, `sessionId`, `sourceFlowId`, and the backend build/job UUID when available. It must not include raw prompts, SQL, tool payloads, credentials, tokens, secrets, API keys, or reasoning content.
+
+Workspace enforces an active-run guard before creating or streaming another prompt for the same selected run/session. A run already in `PENDING`, `RUNNING`, or `BLOCKED` is considered active. The guard prevents duplicate build jobs and duplicate assistant output for the same run; callers should wait for completion/failure, cancel the active run, or create a new run before submitting again.
+
+The no-visible-assistant-output guard is separate from cancellation and preflight. A run is successful only after a non-empty visible assistant `message.delta` or visible assistant `message.created` is observed. Hidden assistant artifacts, empty assistant messages, build metadata, trace events, tool events, and `message.completed` alone do not count as visible output. If the build exits without visible assistant output, the run fails with `reason="no_visible_assistant_response"`.
+
+The build stream has two watchdog windows:
+
+- **First-event timeout:** after `workspace.build.started`, the runtime waits for the first build-queue event. If no event arrives before the configured first-event timeout, the run fails with a safe build-timeout diagnostic instead of hanging indefinitely.
+- **Idle timeout:** after the first build event, the runtime uses build-queue activity as the heartbeat. Long-running builds may remain quiet between SSE-visible envelopes, but they must still produce queue activity before the idle timeout. If the queue is idle beyond that timeout, the run fails with a safe idle-timeout diagnostic.
+
+Flow output mapping is intentionally conservative. `end_vertex` identifies the terminal graph vertex whose output should become assistant-visible content, while `build_data` carries the sanitized build result payload. The runtime maps `end_vertex` to `build_data` only when the vertex exists in the saved graph and the mapped output is a safe, user-visible assistant message or text value. It must not promote arbitrary component internals, hidden outputs, tool input/output payloads, raw SQL, prompts, binary/file payloads, secrets, credentials, tokens, API keys, or reasoning traces into the conversation. If mapping fails or maps only to hidden/empty content, the no-visible-assistant-output guard fails the run rather than fabricating an answer.
+
+Diagnostics and support tooling must use the canonical persisted run UUID from `WorkspaceRun.id` and workspace API routes. `RUN-*` values are display labels only; they are not stable lookup keys, authorization keys, or diagnostics identifiers.
+
 ## Rolling-window user usage summary
 
 Agent Workspace exposes read-only rolling-window usage endpoints for the TopBar usage pills:
@@ -609,7 +636,7 @@ When `initialMessage` is present, creation persists that text through the existi
 
 The update schema is `WorkspaceRunUpdate` and accepts only `title`, `scopeLocked`/`scope_locked`, `pinned`, and `metadata`. `metadata` is not a generic raw-metadata write surface: the service copies only safe display flags (`scope_locked`, `scopeLocked`, and `pinned`) into stored run metadata and ignores unrelated metadata keys. Unknown or protected top-level fields are rejected with `422`; the route does not allow arbitrary ownership, tenant, scope, status, timestamps, session, trace, parent, environment, source-flow, virtual-flow, user, or execution-context mutation. Shared/public run access is resolved from persisted run metadata and the server-derived virtual flow id for the current user; client-provided virtual/source/user/tenant identifiers are ignored for authority.
 
-### Rolling-window user usage summary
+## Rolling-window user usage summary
 
 Agent Workspace exposes read-only rolling-window usage endpoints for the TopBar usage pills:
 

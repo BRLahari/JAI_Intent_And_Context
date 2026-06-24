@@ -45,7 +45,7 @@ Agent Workspace supports Policies runtime enforcement in **Guard** mode. Generat
 
 **Generate** mode is treated as a buildtime operation. Workspace runtime preflight blocks flows that still contain Generate-mode Policies nodes, fails the run before build start, emits a `workspace.error`, and records a Trace diagnostic with `reason="workspace_flow_preflight_failed"`. The diagnostic identifies the Policies node location but does not include raw prompts, SQL, tool payloads, secrets, credentials, tokens, or API keys.
 
-In **Guard** mode, previously generated ToolGuard code wraps the input tools. Runtime policy pass/fail decisions are recorded as Guardrails observations for Agent Workspace. A successful smoke check for `smoke_policy_probe` appears as a passing policy check; a policy violation appears as a failed check and preserves the tool error behavior.
+In **Guard** mode, previously generated ToolGuard code wraps the input tools. Runtime policy pass/fail decisions are recorded as Guardrails observations for Agent Workspace. A successful smoke check for `smoke_policy_probe` appears as a passing policy check; a policy violation appears as a failed check and preserves the tool error behavior. Guard mode is the only supported Agent Workspace runtime policy mode: Generate creates artifacts ahead of time, while Guard enforces the already-generated runtime policy during tool execution.
 
 ### Workspace smoke expectations
 
