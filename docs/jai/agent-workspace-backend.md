@@ -1379,3 +1379,41 @@ A Workspace run is only marked `COMPLETED` after visible assistant output has be
 The diagnostic payload includes only safe counters, run/session/job identifiers, and event counts. It must not include raw SQL, raw tool input/output, private prompts, credentials, tokens, or reasoning content.
 
 Runtime observations for Evidence and Guardrails continue to be written through the Workspace observation recorder. Evidence sources are emitted as `evidence.source.created`; guardrail decisions are emitted as `guardrail.check.updated`. Empty-state UI distinguishes a completed answer with no evidence from a failed/no-answer run where evidence and guardrails are unavailable.
+
+## Workspace runtime preflight and smoke-flow contracts
+
+Before Agent Workspace starts a flow build, the Workspace runtime runs a safe preflight over the saved execution flow. The preflight migrates the flow payload and fails early for Workspace-incompatible state instead of starting the build and waiting for a hidden runtime exception.
+
+Preflight currently blocks these cases:
+
+- **Missing components:** if payload migration reports `component-not-found-with-hint`, the run fails before build start with `workspace.error` text `Missing component: <component>`. The trace event payload uses `reason="workspace_flow_preflight_failed"`, includes `missingComponents`, `nodeLocations`, `sourceFlowId`, and `runId`, and deliberately does not emit a later `no_visible_assistant_response` diagnostic for the same run.
+- **Policies Generate mode:** Policies nodes configured for **Generate** are blocked in Workspace runtime. The preflight failure uses the same `workspace_flow_preflight_failed` trace reason and points `nodeLocations` at the offending Policies node. Use **Guard** mode for Workspace execution.
+
+The preflight payload is safe for the Trace inspector. It contains component names, node ids, run id, and source flow id only; it must not include raw SQL, prompts, tool payloads, credentials, tokens, API keys, secrets, or reasoning content.
+
+### Policies Generate vs Guard in Workspace runtime
+
+The Policies component has two distinct activities:
+
+- **Generate** runs ToolGuard buildtime and writes guard artifacts under `tmp_toolguard/{project_name}/`. This is a development/build step and is not supported inside Agent Workspace runtime preflight.
+- **Guard** loads previously generated guard artifacts and wraps tools for runtime policy checks. Workspace smoke and production flows should use Guard mode so runtime policy decisions can be recorded in the Guardrails tab.
+
+If a flow still contains a Generate-mode Policies node, Workspace marks the run failed before build start, emits `workspace.error`, and records a `workspace_flow_preflight_failed` trace event. Generate guard artifacts outside Workspace, save the flow with Policies set to Guard, and rerun the Workspace session.
+
+### Smoke flow expected outputs
+
+The Workspace runtime smoke flows are intentionally deterministic:
+
+- **Memory store:** `WorkspaceMemoryProbe` with a non-private scope returns `MEM_STORED: <key>=<value>` and writes a memory observation. With `private`, `sensitive`, or `restricted` scope, the visible result is key-only: `MEM_STORED: <key>`.
+- **Memory recall:** `WorkspaceMemoryProbe` returns `MEM_RECALLED: <key>=<value>` for non-private scopes and `MEM_RECALLED: <key>` for private/sensitive/restricted scopes. Recall does not write a new memory observation.
+- **Memory clear:** `WorkspaceMemoryProbe` returns `MEM_CLEARED: <key>` and writes a delete memory observation.
+- **Policies Evidence SQL smoke:** the visible assistant answer is expected to include:
+
+  ```text
+  Active customers by support plan:
+  - Business: 2
+  - Enterprise: 2
+  Company data used: yes
+  ```
+
+  The SQL evidence path records sanitized Evidence source metadata such as `queryHash`; raw SQL, table row payloads, secrets, and API keys are not stored in frontend-facing evidence or guardrail records.

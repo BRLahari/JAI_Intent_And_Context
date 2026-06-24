@@ -368,6 +368,7 @@ module.exports = {
                 "Components/file-system",
                 "Components/knowledge-base",
                 "Components/memory-base",
+                "Components/workspace-memory-probe",
                 "Components/read-file",
                 "Components/write-file",
               ]
@@ -389,6 +390,7 @@ module.exports = {
                 "Components/batch-run",
                 "Components/guardrails",
                 "Components/policies",
+                "Components/smoke-policy-probe",
                 "Components/llm-selector",
                 "Components/smart-router",
                 "Components/smart-transform",

@@ -87,3 +87,23 @@ The initial low-risk integrations are deliberately narrow:
 The inspector must not imply that no company data was referenced when a run failed before producing a visible assistant answer. For a completed run with no evidence rows, Evidence shows “No company data was referenced for this answer.” For a failed/no-answer run, Evidence shows that evidence is unavailable because the run failed before producing an answer. Guardrails uses the same distinction: completed runs can show an empty checks/events state, while failed runs show a neutral unavailable state if policy checks did not run.
 
 Trace diagnostics from the Workspace build stream include `no_visible_assistant_response` and `build_cancelled` reasons so a failed run is explainable even when the only build artifacts are hidden/empty assistant `add_message` trace events.
+
+## Memory, Evidence, and Guardrails tab states
+
+The inspector distinguishes successful empty results from unavailable diagnostics:
+
+- **Success with rows:** the tab renders normalized rows/cards from the dedicated endpoint or run-detail fallback. Evidence rows show sanitized source references only; Memory rows prefer `redactedValue` and sanitized key/value display; Guardrails rows show policy check/event status, tool name, and safe reason.
+- **Empty success:** a completed run can legitimately have no rows. Evidence shows that no company data was referenced for the answer. Guardrails shows an empty checks/events state when policy checks did not run. Memory shows an empty ledger state when no memory observations were recorded.
+- **Failed or no-answer:** if a run fails before visible assistant output, the tabs must not imply successful absence of data. Evidence and Guardrails show neutral unavailable states when sources or checks did not run; Memory can still show observations that were recorded before failure, but otherwise uses an unavailable/empty distinction that matches the run status.
+
+Trace diagnostics explain failed/no-answer runs. `no_visible_assistant_response` means the build ended without any non-empty visible assistant output. Hidden or empty assistant `add_message` events are trace diagnostics only and do not count as an answer. `workspace_flow_preflight_failed` means Workspace blocked the flow before build start, for example because a component is missing or a Policies node is still in Generate mode.
+
+### Workspace runtime preflight inspector behavior
+
+When preflight fails, the stream order includes a failed run status update, the user message, `workspace.error`, a trace diagnostic, and the final failed run status. The Trace tab should surface the safe diagnostic payload; Evidence and Guardrails should show failed/unavailable states unless runtime observations already exist. The preflight diagnostic payload may include node ids and component names, but it must not display raw SQL, prompts, tool payloads, secrets, tokens, credentials, or API keys.
+
+### no_visible_assistant_response guard semantics
+
+The Workspace runtime marks a run `COMPLETED` only after observing a visible assistant response. A visible response is a non-empty assistant `message.delta` or a visible assistant `message.created`/`message.completed` event. If the build finishes with only hidden or empty assistant artifacts, Workspace marks the run `FAILED`, emits `workspace.error`, and records a safe trace diagnostic with `reason="no_visible_assistant_response"`.
+
+Preflight failures are separate: a run that fails with `workspace_flow_preflight_failed` should not also receive `no_visible_assistant_response`, because no build was started.
