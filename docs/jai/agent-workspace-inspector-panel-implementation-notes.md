@@ -100,10 +100,10 @@ Trace diagnostics explain failed/no-answer runs. `no_visible_assistant_response`
 
 ### Workspace runtime preflight inspector behavior
 
-When preflight fails, the stream order includes a failed run status update, the user message, `workspace.error`, a trace diagnostic, and the final failed run status. The Trace tab should surface the safe diagnostic payload; Evidence and Guardrails should show failed/unavailable states unless runtime observations already exist. The preflight diagnostic payload may include node ids and component names, but it must not display raw SQL, prompts, tool payloads, secrets, tokens, credentials, or API keys.
+When preflight fails, the stream starts with the initial `run.status.updated` transition to `RUNNING`, then yields the user `message.created`, `workspace.error`, a trace diagnostic, and the final `run.status.updated` transition to `FAILED`. The Trace tab should surface the safe diagnostic payload; Evidence and Guardrails should show failed/unavailable states unless runtime observations already exist. The preflight diagnostic payload may include node ids and component names, but it must not display raw SQL, prompts, tool payloads, secrets, tokens, credentials, or API keys.
 
 ### no_visible_assistant_response guard semantics
 
-The Workspace runtime marks a run `COMPLETED` only after observing a visible assistant response. A visible response is a non-empty assistant `message.delta` or a visible assistant `message.created`/`message.completed` event. If the build finishes with only hidden or empty assistant artifacts, Workspace marks the run `FAILED`, emits `workspace.error`, and records a safe trace diagnostic with `reason="no_visible_assistant_response"`.
+The Workspace runtime marks a run `COMPLETED` only after observing visible assistant output. Visible output is either a non-empty assistant `message.delta` or a visible assistant `message.created` event. A `message.completed` event does not establish visibility by itself; it only completes an answer that was already made visible by a delta or created event. If the build finishes with only hidden or empty assistant artifacts, Workspace marks the run `FAILED`, emits `workspace.error`, and records a safe trace diagnostic with `reason="no_visible_assistant_response"`.
 
 Preflight failures are separate: a run that fails with `workspace_flow_preflight_failed` should not also receive `no_visible_assistant_response`, because no build was started.

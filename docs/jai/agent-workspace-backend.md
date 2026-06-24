@@ -1374,7 +1374,7 @@ Guardrail display-message sanitization treats prompt-labeled runtime content as 
 
 Workspace run streaming consumes the build queue directly rather than using the Playground `create_flow_response()` streaming path. The Workspace stream therefore maintains its own build-queue activity heartbeat while it is waiting for queue output. This keeps quiet but valid long-running builds from being cancelled solely because no SSE-visible queue event was emitted for a watchdog interval.
 
-A Workspace run is only marked `COMPLETED` after visible assistant output has been observed, either as a non-empty `message.delta` or as a visible assistant `message.created`/`message.completed` event. Hidden or empty assistant `add_message` events remain trace-only diagnostics and do not count as an answer. If the build ends without visible assistant output, Workspace marks the run `FAILED`, emits a `workspace.error`, and records a safe trace diagnostic with `reason="no_visible_assistant_response"`. If the build is cancelled or the queue closes before an answer, Workspace records `reason="build_cancelled"` and also fails the run.
+A Workspace run is only marked `COMPLETED` after visible assistant output has been observed, either as a non-empty `message.delta` or as a visible assistant `message.created` event. A `message.completed` event does not establish visible output by itself; it only completes an answer that was already visible. Hidden or empty assistant `add_message` events remain trace-only diagnostics and do not count as an answer. If the build ends without visible assistant output, Workspace marks the run `FAILED`, emits a `workspace.error`, and records a safe trace diagnostic with `reason="no_visible_assistant_response"`. If the build is cancelled or the queue closes before an answer, Workspace records `reason="build_cancelled"` and also fails the run.
 
 The diagnostic payload includes only safe counters, run/session/job identifiers, and event counts. It must not include raw SQL, raw tool input/output, private prompts, credentials, tokens, or reasoning content.
 
@@ -1407,7 +1407,7 @@ The Workspace runtime smoke flows are intentionally deterministic:
 - **Memory store:** `WorkspaceMemoryProbe` with a non-private scope returns `MEM_STORED: <key>=<value>` and writes a memory observation. With `private`, `sensitive`, or `restricted` scope, the visible result is key-only: `MEM_STORED: <key>`.
 - **Memory recall:** `WorkspaceMemoryProbe` returns `MEM_RECALLED: <key>=<value>` for non-private scopes and `MEM_RECALLED: <key>` for private/sensitive/restricted scopes. Recall does not write a new memory observation.
 - **Memory clear:** `WorkspaceMemoryProbe` returns `MEM_CLEARED: <key>` and writes a delete memory observation.
-- **Policies Evidence SQL smoke:** the visible assistant answer is expected to include:
+- **Policies Evidence smoke:** the repository-owned smoke fixture uses a static visible answer to validate the conversation path. It is expected to include:
 
   ```text
   Active customers by support plan:
@@ -1416,4 +1416,4 @@ The Workspace runtime smoke flows are intentionally deterministic:
   Company data used: yes
   ```
 
-  The SQL evidence path records sanitized Evidence source metadata such as `queryHash`; raw SQL, table row payloads, secrets, and API keys are not stored in frontend-facing evidence or guardrail records.
+  The fixture's in-memory SQL node may not record Evidence metadata unless the runtime is wired to a seeded database or another source that emits evidence observations. Do not treat `queryHash` evidence as guaranteed for the repository-owned smoke fixture. When Evidence metadata is recorded, frontend-facing evidence and guardrail records must remain sanitized and must not store raw SQL, table row payloads, secrets, or API keys.
