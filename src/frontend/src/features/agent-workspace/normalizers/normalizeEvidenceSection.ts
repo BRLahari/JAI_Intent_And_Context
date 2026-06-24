@@ -104,6 +104,14 @@ const mapSourceToRow = (
     ? "Redacted source"
     : asString(source.name, "Evidence source");
 
+  const queryHash = asOptionalString(metadata.queryHash ?? metadata.query_hash);
+  const detailParts = [
+    sourceType,
+    `fresh ${freshnessLabel}`,
+    `conf ${confidenceLabel}`,
+    ...(queryHash ? [`queryHash ${queryHash}`] : []),
+  ];
+
   return {
     id: asString(source.id, `evidence-source-${index}`),
     name: displayName,
@@ -113,7 +121,7 @@ const mapSourceToRow = (
     freshnessLabel,
     freshnessStatus,
     confidenceLabel,
-    detail: `${sourceType} · fresh ${freshnessLabel} · conf ${confidenceLabel}`,
+    detail: detailParts.join(" · "),
     confidence: asNumericScore(source.confidence),
     freshnessScore: normalizeFreshnessScore(metadata.freshnessScore),
     metadata,
