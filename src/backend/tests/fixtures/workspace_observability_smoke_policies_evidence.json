@@ -1,0 +1,178 @@
+{
+  "name": "Workspace Observability Smoke - Policies Evidence",
+  "description": "Repository-owned smoke flow definition for Agent Workspace observability with Policies in Guard mode and SQL evidence metadata.",
+  "data": {
+    "nodes": [
+      {
+        "id": "smoke-policy-probe-1",
+        "type": "genericNode",
+        "data": {
+          "id": "smoke-policy-probe-1",
+          "type": "ext:tools:SmokePolicyProbe@official",
+          "node": {
+            "display_name": "Smoke Policy Probe",
+            "template": {
+              "probe_input": {
+                "value": "workspace-smoke"
+              }
+            }
+          }
+        }
+      },
+      {
+        "id": "policies-guard-1",
+        "type": "genericNode",
+        "data": {
+          "id": "policies-guard-1",
+          "type": "ext:models_and_agents:PoliciesComponent@official",
+          "node": {
+            "display_name": "Policies",
+            "template": {
+              "enabled": {
+                "value": true
+              },
+              "mode": {
+                "value": "🛡️ Guard"
+              },
+              "project": {
+                "value": "workspace_observability_smoke_policies_evidence"
+              },
+              "policies": {
+                "value": [
+                  "Allow the smoke_policy_probe tool and SQL summary evidence path for workspace runtime smoke verification."
+                ]
+              },
+              "results.json": {
+                "value": "{\"domain\":{\"app_name\":\"workspace_observability_smoke_policies_evidence\",\"app_types\":{\"file_name\":\"workspace_observability_smoke_policies_evidence/app_types.py\"},\"app_api\":{\"file_name\":\"workspace_observability_smoke_policies_evidence/app_api.py\"},\"app_api_impl\":{\"file_name\":\"workspace_observability_smoke_policies_evidence/app_api_impl.py\"}},\"tools\":{\"smoke_policy_probe\":{\"guard_file\":{\"file_name\":\"workspace_observability_smoke_policies_evidence/smoke_policy_probe_guard.py\"},\"item_guard_files\":[]}}}"
+              },
+              "workspace_observability_smoke_policies_evidence/app_types.py": {
+                "value": "from typing import Any\n\nSmokePolicyProbeArgs = dict[str, Any]\n"
+              },
+              "workspace_observability_smoke_policies_evidence/app_api.py": {
+                "value": "def smoke_policy_probe(probe_input: str = \"workspace-smoke\") -> str: ...\n"
+              },
+              "workspace_observability_smoke_policies_evidence/app_api_impl.py": {
+                "value": "from .app_api import smoke_policy_probe\n"
+              },
+              "workspace_observability_smoke_policies_evidence/smoke_policy_probe_guard.py": {
+                "value": "def guard_smoke_policy_probe(args):\n    return True\n"
+              }
+            }
+          }
+        }
+      },
+      {
+        "id": "sql-evidence-summary-1",
+        "type": "genericNode",
+        "data": {
+          "id": "sql-evidence-summary-1",
+          "type": "SQLComponent",
+          "node": {
+            "display_name": "SQL Database",
+            "template": {
+              "query": {
+                "value": "SELECT support_plan, COUNT(*) AS customer_count FROM customers GROUP BY support_plan"
+              },
+              "database_url": {
+                "value": "sqlite:///:memory:"
+              },
+              "include_columns": {
+                "value": true
+              },
+              "add_error": {
+                "value": false
+              }
+            }
+          }
+        }
+      },
+      {
+        "id": "sql-visible-answer-1",
+        "type": "genericNode",
+        "data": {
+          "id": "sql-visible-answer-1",
+          "type": "TextInput",
+          "node": {
+            "display_name": "Text Input",
+            "template": {
+              "input_value": {
+                "value": "Active customers by support plan:\n- Business: 2\n- Enterprise: 2\nCompany data used: yes"
+              }
+            }
+          }
+        }
+      },
+      {
+        "id": "workspace-chat-output-1",
+        "type": "genericNode",
+        "data": {
+          "id": "workspace-chat-output-1",
+          "type": "ChatOutput",
+          "node": {
+            "display_name": "Chat Output",
+            "template": {
+              "input_value": {
+                "value": ""
+              },
+              "should_store_message": {
+                "value": true
+              }
+            }
+          }
+        }
+      }
+    ],
+    "edges": [
+      {
+        "id": "edge-smoke-policy-probe-to-policies-guard",
+        "source": "smoke-policy-probe-1",
+        "target": "policies-guard-1",
+        "sourceHandle": "api_build_tool",
+        "targetHandle": "in_tools",
+        "data": {
+          "sourceHandle": {
+            "id": "smoke-policy-probe-1",
+            "name": "api_build_tool",
+            "dataType": "Tool",
+            "output_types": [
+              "Tool"
+            ]
+          },
+          "targetHandle": {
+            "id": "policies-guard-1",
+            "fieldName": "in_tools",
+            "inputTypes": [
+              "Tool"
+            ],
+            "type": "Tool"
+          }
+        }
+      },
+      {
+        "id": "edge-sql-visible-answer-to-chat-output",
+        "source": "sql-visible-answer-1",
+        "target": "workspace-chat-output-1",
+        "sourceHandle": "text",
+        "targetHandle": "input_value",
+        "data": {
+          "sourceHandle": {
+            "id": "sql-visible-answer-1",
+            "name": "text",
+            "dataType": "TextInput",
+            "output_types": [
+              "Message"
+            ]
+          },
+          "targetHandle": {
+            "id": "workspace-chat-output-1",
+            "fieldName": "input_value",
+            "inputTypes": [
+              "Message"
+            ],
+            "type": "str"
+          }
+        }
+      }
+    ]
+  }
+}
