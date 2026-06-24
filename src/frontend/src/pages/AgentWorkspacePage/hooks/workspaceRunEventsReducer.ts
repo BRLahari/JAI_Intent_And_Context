@@ -412,6 +412,13 @@ export const reduceWorkspaceRunEvent = (
         shouldRefetchTopBar: !!runId,
         shouldRefetchEvents: !!runId,
       };
+    case "workspace.error":
+      return {
+        ...base,
+        shouldRefetchRunDetail: !!runId,
+        shouldRefetchTopBar: !!runId,
+        shouldRefetchEvents: !!runId,
+      };
     case "run.status.updated":
     case "run.completed":
     case "run.failed":

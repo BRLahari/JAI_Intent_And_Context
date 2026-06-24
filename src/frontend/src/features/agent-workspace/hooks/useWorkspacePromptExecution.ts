@@ -20,6 +20,25 @@ import { normalizeConversationFiles } from "@/features/conversation/utils/normal
 
 type MaybePromise<T> = T | Promise<T>;
 
+const getWorkspaceStreamErrorMessage = (error: unknown) => {
+  const errorRecord =
+    typeof error === "object" && error !== null
+      ? (error as { message?: string; status?: number; reason?: string })
+      : undefined;
+
+  if (
+    errorRecord?.status === 409 &&
+    errorRecord.reason === "workspace_run_active"
+  ) {
+    return (
+      errorRecord.message ||
+      "This run is still running. Stop it or start a new run."
+    );
+  }
+
+  return error instanceof Error ? error.message : "Try again.";
+};
+
 type WorkspacePromptExecutionOptions = {
   sourceFlowId?: string;
   selectedSession?: WorkspaceSidebarSessionItem;
@@ -221,7 +240,7 @@ export const useWorkspacePromptExecution = ({
               await onRefreshAbortedRunData(selectedSession.runId);
               onError({
                 title: "Unable to send workspace message",
-                list: [error instanceof Error ? error.message : "Try again."],
+                list: [getWorkspaceStreamErrorMessage(error)],
               });
             }
             return false;
@@ -287,7 +306,7 @@ export const useWorkspacePromptExecution = ({
             } else {
               onError({
                 title: "Unable to send workspace message",
-                list: [error instanceof Error ? error.message : "Try again."],
+                list: [getWorkspaceStreamErrorMessage(error)],
               });
             }
             return false;
@@ -300,7 +319,7 @@ export const useWorkspacePromptExecution = ({
             onSelectSessionRun(selectedSession.id, undefined);
             onError({
               title: "Unable to start workspace run",
-              list: [error instanceof Error ? error.message : "Try again."],
+              list: [getWorkspaceStreamErrorMessage(error)],
             });
           }
           return false;

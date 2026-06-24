@@ -33,6 +33,8 @@ export function CurrentRunSection({
   return (
     <section
       className="space-y-3 rounded-md border p-4"
+      data-run-display-id={run.runDisplayId}
+      data-run-id={run.id}
       style={{
         borderColor: theme.panelBorder,
         backgroundColor: theme.surface,
@@ -48,7 +50,8 @@ export function CurrentRunSection({
       <div className="space-y-2 text-[12px]">
         <Row label="Title" value={run.title || "—"} theme={theme} />
         <Row label="Status" value={run.status || "—"} theme={theme} />
-        <Row label="Run ID" value={run.runDisplayId || "—"} theme={theme} />
+        <Row label="Run UUID" value={run.id || "—"} theme={theme} />
+        <Row label="Display ID" value={run.runDisplayId || "—"} theme={theme} />
         <Row label="Started" value={run.startedAt || "—"} theme={theme} />
         <Row label="Active agent" value={run.agentName || "—"} theme={theme} />
         <Row
