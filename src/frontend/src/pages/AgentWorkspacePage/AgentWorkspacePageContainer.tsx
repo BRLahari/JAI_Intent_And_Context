@@ -1483,7 +1483,8 @@ export function AgentWorkspacePageContainer() {
                 ...session,
                 id: canonicalSessionId,
                 runId: response.id,
-                runDisplayId: response.runDisplayId ?? response.displayId,
+                runDisplayId:
+                  response.runDisplayId ?? response.displayId ?? response.id,
                 status: response.status,
                 isLocalShell: false,
                 timeLabel: formatWorkspaceRunTimeLabel(
