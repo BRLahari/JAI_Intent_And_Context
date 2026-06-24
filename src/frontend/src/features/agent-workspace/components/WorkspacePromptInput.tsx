@@ -655,6 +655,17 @@ export function WorkspacePromptInput({
   const isUploadInFlight =
     isAttachmentMutationPending || uploadInFlightCount > 0;
   const isSubmitInFlight = isSubmittingPrompt;
+  const runStatus = run?.status;
+  const isRunActive =
+    runStatus === "RUNNING" ||
+    runStatus === "BLOCKED" ||
+    runStatus === "PENDING";
+  const isRunTerminal = runStatus === "COMPLETED" || runStatus === "FAILED";
+  const runStatusDisabledReason = isRunActive
+    ? "This run is still running. Stop it or start a new run."
+    : isRunTerminal
+      ? "This run has finished. Start a new run or retry as a new run."
+      : undefined;
   const shouldShowStopPrompt = isPromptCancellable || isStopLoading;
   const isStopPromptDisabled = !isPromptCancellable || isStopLoading;
   const stopPromptLabel = isStopLoading ? "Stopping…" : "Stop";
@@ -664,6 +675,7 @@ export function WorkspacePromptInput({
     isComposerLoading ||
     isSubmitInFlight ||
     isUploadInFlight ||
+    Boolean(runStatusDisabledReason) ||
     (!hasPersistedRunId && !canCreateInitialPersistedRun && !flowId);
   const isAttachDisabled = !hasUploadTarget;
   const attachUnavailableTitle =
@@ -1046,6 +1058,11 @@ export function WorkspacePromptInput({
         >
           <textarea
             aria-label="Continue run prompt"
+            aria-describedby={
+              runStatusDisabledReason
+                ? "workspace-send-disabled-help"
+                : undefined
+            }
             data-testid="workspace-prompt-input"
             className="min-h-[52px] w-full min-w-0 flex-1 resize-none bg-transparent text-sm leading-[1.35] outline-none"
             style={{ color: theme.textPrimary }}
@@ -1070,6 +1087,15 @@ export function WorkspacePromptInput({
           {!resolvedRunId ? (
             <span id="workspace-attach-help" className="sr-only">
               {attachUnavailableTitle}
+            </span>
+          ) : null}
+          {runStatusDisabledReason ? (
+            <span
+              id="workspace-send-disabled-help"
+              className="sr-only"
+              data-testid="workspace-send-disabled-reason"
+            >
+              {runStatusDisabledReason}
             </span>
           ) : null}
           <WorkspaceAttachmentTray
@@ -1121,6 +1147,11 @@ export function WorkspacePromptInput({
               ) : null}
               <button
                 className="rounded px-3 py-1.5 text-[12px] disabled:cursor-not-allowed disabled:opacity-60"
+                aria-describedby={
+                  runStatusDisabledReason
+                    ? "workspace-send-disabled-help"
+                    : undefined
+                }
                 data-testid="workspace-prompt-send"
                 disabled={isSendDisabled}
                 style={{ backgroundColor: theme.primary, color: theme.surface }}

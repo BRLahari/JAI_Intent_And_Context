@@ -149,6 +149,7 @@ _MIN_HANDOFF_ACTORS = 2
 _MAX_WORKSPACE_EVENT_SUMMARY_LENGTH = 160
 _WORKSPACE_EVENT_SUMMARY_ELLIPSIS_LENGTH = 157
 _TERMINAL_RUN_STATUSES = {WorkspaceRunStatus.COMPLETED, WorkspaceRunStatus.FAILED}
+_ACTIVE_RUN_STATUSES = {WorkspaceRunStatus.RUNNING, WorkspaceRunStatus.BLOCKED, WorkspaceRunStatus.PENDING}
 _P95_METRIC_NAMES = {"p95", "p95_ms", "latency_p95", "latency_p95_ms"}
 _TOKEN_METRIC_NAMES = {"tokens", "token_count", "total_tokens"}
 _COST_METRIC_NAMES = {"cost", "cost_usd", "total_cost"}
@@ -5004,6 +5005,11 @@ class WorkspaceRunService:
             session, current_user, run_id, require_run_ownership=True
         )
         continuation_adapter = continuation_adapter or NoopWorkspaceRunContinuationAdapter()
+        WorkspaceRunService._raise_if_run_cannot_accept_message(
+            run,
+            payload=payload,
+            continuation_adapter=continuation_adapter,
+        )
         terminal_continuation_allowed = False
         if run.status in _TERMINAL_RUN_STATUSES:
             terminal_continuation_allowed = continuation_adapter.can_continue_terminal_run(run, payload)
@@ -5081,6 +5087,7 @@ class WorkspaceRunService:
         run = await WorkspaceRunService.verify_accessible_run_access(
             session, current_user, run_id, require_run_ownership=True
         )
+        WorkspaceRunService._raise_if_run_cannot_accept_message(run)
         if not run.session_id:
             run.session_id = WorkspaceRunService._make_session_id(run.id)
             session.add(run)
@@ -5095,6 +5102,36 @@ class WorkspaceRunService:
             ),
             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
         )
+
+    @staticmethod
+    def _raise_if_run_cannot_accept_message(
+        run: WorkspaceRun,
+        *,
+        payload: WorkspaceRunMessageCreate | None = None,
+        continuation_adapter: WorkspaceRunContinuationAdapter | None = None,
+    ) -> None:
+        """Reject follow-up message attempts for active or terminal workspace runs."""
+        if run.status in _ACTIVE_RUN_STATUSES:
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "message": "Cannot send a new message while the workspace run is still running.",
+                    "reason": "workspace_run_active",
+                },
+            )
+
+        if run.status in _TERMINAL_RUN_STATUSES and not (
+            payload is not None
+            and continuation_adapter is not None
+            and continuation_adapter.can_continue_terminal_run(run, payload)
+        ):
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "message": "Cannot send messages to a completed or failed workspace run.",
+                    "reason": "workspace_run_terminal",
+                },
+            )
 
     @staticmethod
     async def _workspace_runtime_preflight_error(

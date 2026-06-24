@@ -13,6 +13,14 @@ export const isWorkspaceRunCancellable = (
   status !== null &&
   CANCELLABLE_WORKSPACE_RUN_STATUSES.includes(status);
 
+export const isWorkspaceRunActive = (
+  status?: WorkspaceRunStatus | null,
+): boolean => isWorkspaceRunCancellable(status);
+
+export const isWorkspaceRunTerminal = (
+  status?: WorkspaceRunStatus | null,
+): boolean => status === "COMPLETED" || status === "FAILED";
+
 export const getWorkspaceSessionStatusLabel = (
   status?: WorkspaceRunStatus | null,
 ): WorkspaceRunStatus => status ?? "PENDING";

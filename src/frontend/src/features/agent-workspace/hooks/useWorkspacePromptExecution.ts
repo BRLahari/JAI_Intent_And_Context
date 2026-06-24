@@ -5,6 +5,7 @@ import {
   usePostWorkspaceRunMessageStream,
   type WorkspaceCreateRunResponse,
   type WorkspaceRunCancelResponse,
+  WorkspaceRunMessageStreamError,
   type WorkspaceRunMessageStreamEvent,
 } from "@/controllers/API/queries/workspace";
 import type { AgentWorkspaceRun } from "@/features/agent-workspace/contracts/agentWorkspaceRun";
@@ -176,6 +177,16 @@ export const useWorkspacePromptExecution = ({
     ],
   );
 
+  const isRunMessageConflictError = (error: unknown) =>
+    error instanceof Error &&
+    "status" in error &&
+    "reason" in error &&
+    (error as WorkspaceRunMessageStreamError).status === 409 &&
+    ((error as WorkspaceRunMessageStreamError).reason ===
+      "workspace_run_active" ||
+      (error as WorkspaceRunMessageStreamError).reason ===
+        "workspace_run_terminal");
+
   const handlePromptStreamAbort = useCallback(
     async (runId: string) => {
       onMarkRunStreamingMessagesStopped(runId);
@@ -205,14 +216,6 @@ export const useWorkspacePromptExecution = ({
       try {
         if (selectedSession.runId) {
           const signal = getSignal();
-          appendOptimisticUserMessage(
-            selectedConversationVirtualFlowId ??
-              selectedConversationSessionId ??
-              selectedSession.id,
-            selectedConversationSessionId ?? selectedSession.id,
-            selectedSession.runId,
-            payload,
-          );
           try {
             await streamPromptForRun(selectedSession.runId, payload, signal);
             onSelectSessionRun(selectedSession.id, selectedSession.runId);
@@ -226,6 +229,9 @@ export const useWorkspacePromptExecution = ({
             if (isIntentionalStop(error)) {
               await handlePromptStreamAbort(selectedSession.runId);
             } else {
+              if (isRunMessageConflictError(error)) {
+                await onRefreshAbortedRunData(selectedSession.runId);
+              }
               onError({
                 title: "Unable to send workspace message",
                 list: [error instanceof Error ? error.message : "Try again."],
@@ -281,12 +287,6 @@ export const useWorkspacePromptExecution = ({
             run: response,
           });
           onSelectSessionRun(canonicalSessionId, response.id);
-          appendOptimisticUserMessage(
-            selectedConversationVirtualFlowId ?? canonicalSessionId,
-            canonicalSessionId,
-            response.id,
-            payload,
-          );
 
           try {
             await streamPromptForRun(response.id, payload, getSignal());
