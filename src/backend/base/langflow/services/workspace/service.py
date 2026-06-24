@@ -6178,9 +6178,10 @@ class WorkspaceRunService:
             yield WorkspaceRunService._build_run_event_stream_envelope(trace_event)
             return
 
-        existing = await WorkspaceRunService._find_existing_assistant_message_by_text(session, run, extracted_text)
+        existing = await WorkspaceRunService._find_emitted_current_run_assistant_message_by_text(
+            session, run, extracted_text, emitted_message_ids
+        )
         if existing is not None:
-            emitted_message_ids.add(existing.id)
             return
 
         message = await WorkspaceRunService._persist_synthetic_message_from_build_data(
@@ -6202,11 +6203,15 @@ class WorkspaceRunService:
         yield WorkspaceRunService._build_message_stream_envelope("message.completed", run, message)
 
     @staticmethod
-    async def _find_existing_assistant_message_by_text(
-        session: AsyncSession, run: WorkspaceRun, text: str
+    async def _find_emitted_current_run_assistant_message_by_text(
+        session: AsyncSession, run: WorkspaceRun, text: str, emitted_message_ids: set[UUID]
     ) -> MessageTable | None:
+        if not emitted_message_ids:
+            return None
         stmt = (
             select(MessageTable)
+            .where(col(MessageTable.id).in_(emitted_message_ids))
+            .where(MessageTable.run_id == run.id)
             .where(MessageTable.flow_id == run.flow_id)
             .where(MessageTable.session_id == (run.session_id or WorkspaceRunService._make_session_id(run.id)))
             .where(MessageTable.text == text)
@@ -6214,7 +6219,10 @@ class WorkspaceRunService:
             .limit(10)
         )
         for message in (await session.exec(stmt)).all():
-            if WorkspaceRunService._derive_message_actor(message.sender, message.sender_name) == "assistant":
+            if (
+                WorkspaceRunService._derive_message_actor(message.sender, message.sender_name) == "assistant"
+                and not _is_workspace_hidden_message(message)
+            ):
                 return message
         return None
 
@@ -6263,9 +6271,7 @@ class WorkspaceRunService:
             data = build_data.get("data")
             if isinstance(data, dict) and data.get(key) is True:
                 return True
-        if "agent" in component_name:
-            return False
-        return WorkspaceRunService._find_safe_marker_text(build_data) is not None
+        return False
 
     @staticmethod
     def _vertex_component_name(build_data: dict[str, Any]) -> str:
@@ -6280,6 +6286,7 @@ class WorkspaceRunService:
                     "componentName",
                     "component_type",
                     "componentType",
+                    "id",
                     "type",
                     "name",
                     "display_name",
@@ -6320,11 +6327,19 @@ class WorkspaceRunService:
             if isinstance(child, dict):
                 for item in child.values():
                     WorkspaceRunService._collect_vertex_text_candidates(item, candidates)
+        content_blocks_text = WorkspaceRunService._extract_renderable_content_blocks_text(
+            value.get("content_blocks") or value.get("contentBlocks")
+        )
+        if content_blocks_text:
+            candidates.append(content_blocks_text)
         for key in ("message", "value", "text"):
             child = value.get(key)
             if isinstance(child, str) and child.strip():
                 candidates.append(child)
             elif isinstance(child, dict):
+                renderable_text = WorkspaceRunService._extract_renderable_message_text(child)
+                if renderable_text:
+                    candidates.append(renderable_text)
                 WorkspaceRunService._collect_vertex_text_candidates(child, candidates)
         data = value.get("data")
         if isinstance(data, dict):
@@ -6355,10 +6370,6 @@ class WorkspaceRunService:
         normalized = text.lower()
         forbidden = (
             "raw sql",
-            "select ",
-            "insert ",
-            "update ",
-            "delete ",
             " raw_tool",
             "raw tool",
             "raw payload",
@@ -6371,7 +6382,32 @@ class WorkspaceRunService:
             "chain of thought",
             "reasoning:",
         )
-        return not any(item in normalized for item in forbidden)
+        if any(item in normalized for item in forbidden):
+            return False
+        if WorkspaceRunService._vertex_text_contains_sql_statement(text):
+            return False
+        return not WorkspaceRunService._vertex_text_contains_sensitive_value(text)
+
+    @staticmethod
+    def _vertex_text_contains_sql_statement(text: str) -> bool:
+        return bool(
+            re.search(r"\bselect\b[\s\S]{0,500}\bfrom\b", text, re.IGNORECASE)
+            or re.search(r"\b(insert\s+into|update\s+\S+\s+set|delete\s+from)\b", text, re.IGNORECASE)
+        )
+
+    @staticmethod
+    def _vertex_text_contains_sensitive_value(text: str) -> bool:
+        if _is_sensitive_workspace_event_key(text) or _source_url_has_userinfo_credentials(text):
+            return True
+        if any(pattern.search(text) for pattern in _SENSITIVE_SOURCE_VALUE_PATTERNS):
+            return True
+        return bool(
+            re.search(
+                r"\b(api[-_ ]?key|access[-_ ]?key|authorization|credential|password|secret|token)\s*[:=]\s*\S{6,}",
+                text,
+                re.IGNORECASE,
+            )
+        )
 
     @staticmethod
     def _is_existing_message_stream_chunk(message: MessageTable, data: dict[str, Any]) -> bool:
