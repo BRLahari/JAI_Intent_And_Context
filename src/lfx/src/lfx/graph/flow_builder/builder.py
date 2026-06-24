@@ -16,6 +16,7 @@ from lfx.graph.flow_builder.flow import empty_flow
 from lfx.graph.flow_builder.layout import layout_flow
 from lfx.graph.flow_builder.spec import parse_flow_spec, validate_spec_references
 from lfx.log.logger import logger
+from lfx.utils.flow_validation import _canonical_component_id
 
 _INDEX_PATH = Path(__file__).resolve().parent.parent.parent / "_assets" / "component_index.json"
 _registry_cache: dict[str, dict] | None = None
@@ -50,7 +51,11 @@ def load_local_registry() -> dict[str, dict]:
             category_name = cat[0] if isinstance(cat[0], str) else ""
             for name, comp_data in cat[1].items():
                 if isinstance(comp_data, dict) and "template" in comp_data:
-                    registry[name] = {**comp_data, "category": category_name}
+                    entry = {**comp_data, "category": category_name}
+                    registry[name] = entry
+                    canonical_id = _canonical_component_id(category_name, comp_data)
+                    if canonical_id:
+                        registry.setdefault(canonical_id, entry)
 
     if not registry:
         msg = f"Component registry at {_INDEX_PATH} contains no valid components."
