@@ -5423,7 +5423,7 @@ async def test_stream_workspace_run_message_cancel_after_first_yield_has_termina
     assert fake_queue_service.registered_job_owners == [("cancel-after-first-yield-job", current_user.id)]
 
 
-async def test_workspace_build_queue_first_event_timeout_keeps_live_build_running(
+async def test_workspace_build_queue_first_event_timeout_fails_live_build(
     async_session: AsyncSession,
     workspace_run: WorkspaceRun,
     monkeypatch: pytest.MonkeyPatch,
@@ -5431,7 +5431,7 @@ async def test_workspace_build_queue_first_event_timeout_keeps_live_build_runnin
     fake_queue_service = _WorkspaceStreamFakeQueueService()
     fake_queue_service.queue = asyncio.Queue()
     fake_queue_service.event_task = asyncio.create_task(asyncio.sleep(3600))
-    monkeypatch.setattr("langflow.services.workspace.service._WORKSPACE_BUILD_FIRST_EVENT_TIMEOUT_SECONDS", 0.01)
+    monkeypatch.setattr("langflow.services.workspace.service.WORKSPACE_BUILD_FIRST_EVENT_TIMEOUT_S", 0.01)
 
     async def delayed_build_event() -> None:
         await asyncio.sleep(0.02)
@@ -5457,14 +5457,14 @@ async def test_workspace_build_queue_first_event_timeout_keeps_live_build_runnin
         fake_queue_service.event_task.cancel()
 
     event_names = [event["event"] for event in events]
-    assert event_names == ["trace.event.created", "trace.event.created", "message.delta", "run.status.updated"]
-    assert events[0]["payload"]["summary"] == "workspace.build.first_event"
-    assert events[0]["payload"]["payload"]["raw_event"]["job_id"] == "first-event-timeout-job"
-    assert events[0]["payload"]["payload"]["raw_event"]["run_id"] == str(workspace_run.id)
-    assert events[1]["payload"]["summary"] == "workspace.build.first_event"
-    assert events[2]["payload"] == {"delta": "still running", "message_id": ""}
+    assert event_names == ["workspace.error", "trace.event.created", "run.status.updated"]
+    assert events[0]["payload"]["reason"] == "workspace_build_first_event_timeout"
+    assert events[1]["payload"]["payload"]["raw_event"]["job_id"] == "first-event-timeout-job"
+    assert events[1]["payload"]["payload"]["raw_event"]["run_id"] == str(workspace_run.id)
+    assert events[1]["payload"]["payload"]["raw_event"]["reason"] == "workspace_build_first_event_timeout"
+    assert events[1]["payload"]["payload"]["raw_event"]["visible_assistant_output_seen"] is False
     await async_session.refresh(workspace_run)
-    assert workspace_run.status == WorkspaceRunStatus.COMPLETED
+    assert workspace_run.status == WorkspaceRunStatus.FAILED
 
 
 async def test_workspace_build_queue_task_exception_fails_after_visible_output(
@@ -5498,12 +5498,92 @@ async def test_workspace_build_queue_task_exception_fails_after_visible_output(
     assert event_names == [
         "trace.event.created",
         "message.delta",
-        "trace.event.created",
         "workspace.error",
+        "trace.event.created",
         "run.status.updated",
     ]
-    assert events[2]["payload"]["summary"] == "workspace.build.task_exception"
-    assert events[3]["payload"]["reason"] == "workspace.build.task_exception"
+    assert events[2]["payload"]["reason"] == "build_task_exception"
+    assert events[3]["payload"]["summary"] == "build_task_exception"
+    await async_session.refresh(workspace_run)
+    assert workspace_run.status == WorkspaceRunStatus.FAILED
+
+
+async def test_workspace_build_queue_idle_timeout_fails_after_build_start(
+    async_session: AsyncSession,
+    workspace_run: WorkspaceRun,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    fake_queue_service = _WorkspaceStreamFakeQueueService()
+    fake_queue_service.queue = asyncio.Queue()
+    fake_queue_service.queue.put_nowait(
+        (
+            "build_start",
+            (json.dumps({"event": "build_start", "data": {"job_id": "idle-timeout-job"}}) + "\n\n").encode(),
+            0.0,
+        )
+    )
+    fake_queue_service.event_task = asyncio.create_task(asyncio.sleep(3600))
+    monkeypatch.setattr("langflow.services.workspace.service.WORKSPACE_BUILD_IDLE_TIMEOUT_S", 0.01)
+
+    try:
+        events = [
+            envelope
+            async for envelope in WorkspaceRunService._workspace_envelopes_from_build_queue(
+                session=async_session,
+                run=workspace_run,
+                queue_service=fake_queue_service,
+                job_id="idle-timeout-job",
+            )
+        ]
+    finally:
+        fake_queue_service.event_task.cancel()
+
+    assert [event["event"] for event in events] == [
+        "trace.event.created",
+        "workspace.error",
+        "trace.event.created",
+        "run.status.updated",
+    ]
+    assert events[1]["payload"]["reason"] == "workspace_build_idle_timeout"
+    assert events[2]["payload"]["payload"]["raw_event"]["event_counts"] == {"build_start": 1}
+    await async_session.refresh(workspace_run)
+    assert workspace_run.status == WorkspaceRunStatus.FAILED
+
+
+async def test_workspace_build_queue_done_clean_without_terminal_event_fails(
+    async_session: AsyncSession,
+    workspace_run: WorkspaceRun,
+):
+    fake_queue_service = _WorkspaceStreamFakeQueueService()
+    fake_queue_service.queue = asyncio.Queue()
+    fake_queue_service.queue.put_nowait(
+        ("token", (json.dumps({"event": "token", "data": {"chunk": "partial"}}) + "\n\n").encode(), 0.0)
+    )
+
+    async def completed_build_task() -> None:
+        return None
+
+    fake_queue_service.event_task = asyncio.create_task(completed_build_task())
+    await asyncio.sleep(0)
+
+    events = [
+        envelope
+        async for envelope in WorkspaceRunService._workspace_envelopes_from_build_queue(
+            session=async_session,
+            run=workspace_run,
+            queue_service=fake_queue_service,
+            job_id="clean-no-terminal-job",
+        )
+    ]
+
+    assert [event["event"] for event in events] == [
+        "trace.event.created",
+        "message.delta",
+        "workspace.error",
+        "trace.event.created",
+        "run.status.updated",
+    ]
+    assert events[2]["payload"]["reason"] == "build_task_completed_without_terminal_event"
     await async_session.refresh(workspace_run)
     assert workspace_run.status == WorkspaceRunStatus.FAILED
 
