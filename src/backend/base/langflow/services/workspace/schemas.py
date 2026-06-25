@@ -11,9 +11,11 @@ from typing import Any, Literal
 from pydantic import (
     BaseModel,
     ConfigDict,
-    Field as PydanticField,
     field_validator,
     model_validator,
+)
+from pydantic import (
+    Field as PydanticField,
 )
 from pydantic.alias_generators import to_camel
 from sqlmodel import Field, SQLModel

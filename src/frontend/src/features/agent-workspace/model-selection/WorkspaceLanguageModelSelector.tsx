@@ -1,10 +1,10 @@
 import type { ChangeEvent } from "react";
 import { Button } from "@/components/ui/button";
-import { useAvailableLanguageModels } from "./useAvailableLanguageModels";
 import type {
   WorkspaceLanguageModelOption,
   WorkspaceLanguageModelSelection,
 } from "./types";
+import { useAvailableLanguageModels } from "./useAvailableLanguageModels";
 
 type WorkspaceLanguageModelSelectorProps = {
   value?: WorkspaceLanguageModelSelection | null;

@@ -14,17 +14,6 @@ import {
   type WorkspaceTraceSummaryTimelineItem,
 } from "@/controllers/API/queries/workspace";
 import type {
-  WorkspaceSidebarSessionItem,
-  WorkspaceTab,
-} from "@/features/agent-workspace/contracts/workspaceUiTypes";
-import { isLocalShellWorkspaceSession } from "@/features/agent-workspace/utils/workspaceSessionMappers";
-import type { InspectorActionState } from "@/features/agent-workspace/inspector/inspectorTabDots";
-import { computeInspectorTabDots } from "@/features/agent-workspace/inspector/inspectorTabDots";
-import { normalizeEvidenceSection } from "@/features/agent-workspace/normalizers/normalizeEvidenceSection";
-import { normalizeGuardrailsSection } from "@/features/agent-workspace/normalizers/normalizeGuardrailsSection";
-import { normalizeMemorySection } from "@/features/agent-workspace/normalizers/normalizeMemorySection";
-import { normalizeOpsSection } from "@/features/agent-workspace/normalizers/normalizeOpsSection";
-import type {
   AgentWorkspaceRun,
   ApprovalAction,
   InspectorSectionMap,
@@ -36,6 +25,17 @@ import type {
   TraceRetryGroup,
   TraceTimelineItem,
 } from "@/features/agent-workspace/contracts/agentWorkspaceRun";
+import type {
+  WorkspaceSidebarSessionItem,
+  WorkspaceTab,
+} from "@/features/agent-workspace/contracts/workspaceUiTypes";
+import type { InspectorActionState } from "@/features/agent-workspace/inspector/inspectorTabDots";
+import { computeInspectorTabDots } from "@/features/agent-workspace/inspector/inspectorTabDots";
+import { normalizeEvidenceSection } from "@/features/agent-workspace/normalizers/normalizeEvidenceSection";
+import { normalizeGuardrailsSection } from "@/features/agent-workspace/normalizers/normalizeGuardrailsSection";
+import { normalizeMemorySection } from "@/features/agent-workspace/normalizers/normalizeMemorySection";
+import { normalizeOpsSection } from "@/features/agent-workspace/normalizers/normalizeOpsSection";
+import { isLocalShellWorkspaceSession } from "@/features/agent-workspace/utils/workspaceSessionMappers";
 
 const asError = (error: unknown) => (error instanceof Error ? error : null);
 const asNumber = (value: unknown, fallback = 0) =>

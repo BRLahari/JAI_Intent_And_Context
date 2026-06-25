@@ -817,12 +817,12 @@ def _message_workspace_run_id(message: MessageTable) -> str | None:
 
 
 def _workspace_message_timestamp_bucket(message: MessageTable) -> datetime:
-    timestamp = WorkspaceRunService._normalize_datetime(message.timestamp)
+    timestamp = WorkspaceRunService._normalize_datetime(message.timestamp)  # noqa: SLF001
     return timestamp.replace(microsecond=0)
 
 
 def _workspace_message_role_priority(message: MessageTable) -> int:
-    actor = WorkspaceRunService._derive_message_actor(message.sender, message.sender_name)
+    actor = WorkspaceRunService._derive_message_actor(message.sender, message.sender_name)  # noqa: SLF001
     if actor == "user":
         return 0
     if actor == "assistant":
@@ -7755,7 +7755,7 @@ class WorkspaceRunService:
             value.get("content_blocks") or value.get("contentBlocks")
         )
         direct_text_matches = any(value.get(key) == text for key in ("message", "value", "text"))
-        if renderable_text == text or content_blocks_text == text or direct_text_matches:
+        if text in (renderable_text, content_blocks_text) or direct_text_matches:
             return value
 
         return None
@@ -7768,27 +7768,26 @@ class WorkspaceRunService:
         sanitized_files = WorkspaceRunService._sanitize_public_metadata(redact_workspace_event_payload(raw_files))
         if not isinstance(sanitized_files, list):
             return []
-        safe_files: list[str] = []
-        for item in sanitized_files:
+        return [
+            item
+            for item in sanitized_files
             if (
                 isinstance(item, str)
                 and item.strip()
                 and not WorkspaceRunService._vertex_text_contains_sensitive_value(item)
-            ):
-                safe_files.append(item)
-        return safe_files
+            )
+        ]
 
     @staticmethod
     def _vertex_mapping_keys(build_data: dict[str, Any], key: str) -> list[str]:
         container = build_data.get("data") if isinstance(build_data.get("data"), dict) else build_data
         value = container.get(key) if isinstance(container, dict) else None
-        return [str(item) for item in value.keys()] if isinstance(value, dict) else []
+        return [str(item) for item in value] if isinstance(value, dict) else []
 
     @staticmethod
     def _extract_safe_visible_text_from_vertex_build_data(build_data: dict[str, Any]) -> str | None:
         if not WorkspaceRunService._vertex_build_data_is_chat_visible(build_data):
-            marker_text = WorkspaceRunService._find_safe_marker_text(build_data)
-            return marker_text
+            return WorkspaceRunService._find_safe_marker_text(build_data)
         candidates: list[str] = []
         WorkspaceRunService._collect_vertex_text_candidates(build_data.get("data", build_data), candidates)
         for candidate in candidates:
@@ -8251,10 +8250,7 @@ class WorkspaceRunService:
         if state in {"partial", "streaming", "in_progress", "pending"}:
             return True
 
-        if state is None and not WorkspaceRunService._build_data_is_terminal(build_data):
-            return True
-
-        return False
+        return state is None and not WorkspaceRunService._build_data_is_terminal(build_data)
 
     @staticmethod
     def _is_terminal_empty_non_conversation_assistant_message(
@@ -8966,8 +8962,8 @@ class WorkspaceRunService:
         current_user: User,
         source_flow_id: UUID,
         upload_file: UploadFile,
-        purpose: str | None,
-        evidence_scope_id: UUID | None,
+        purpose: str | None,  # noqa: ARG004 - reserved for future shared attachment metadata parity
+        evidence_scope_id: UUID | None,  # noqa: ARG004 - reserved for future scoped evidence metadata parity
     ) -> WorkspaceRunAttachmentRead:
         """Persist an uploaded shared-workspace file without creating a run audit row."""
         virtual_flow_id = await WorkspaceRunService._shared_workspace_flow_id_for_source(
