@@ -1,3 +1,8 @@
+import type {
+  RunStatus,
+  TraceTab,
+} from "@/features/agent-workspace/contracts/workspaceUiTypes";
+
 export type {
   LocalShellSessionMarker,
   RunFilter,
@@ -132,7 +137,18 @@ export type GuardrailEvent = {
 export type EvidenceSource = {
   id: string;
   name: string;
-  type: "table" | "query" | "document" | "api" | "unknown";
+  type:
+    | "table"
+    | "query"
+    | "document"
+    | "knowledge_base"
+    | "file"
+    | "api"
+    | "policy"
+    | "public_document"
+    | "web"
+    | "database"
+    | "unknown";
   freshness: string;
   confidence: number;
   freshnessScore: number;

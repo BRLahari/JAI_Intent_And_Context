@@ -315,11 +315,15 @@ describe("workspaceRunEventsReducer", () => {
 
       expect(reduction.known).toBe(true);
       expect(reduction.session?.id).toBe("session-1");
+      const lifecycleFlags = expectedLifecycleFlags as readonly string[];
+      const expectedRefetchFlags = expectedLifecycleFlags.filter(
+        (flag) =>
+          flag !== "shouldRemoveSession" && flag !== "shouldArchiveSession",
+      );
       expectRefetchFlags(reduction, [
         "shouldRefetchSharedSessions",
-        ...expectedLifecycleFlags,
+        ...expectedRefetchFlags,
       ]);
-      const lifecycleFlags = expectedLifecycleFlags as readonly string[];
       if (eventType === "session.renamed") {
         expect(reduction.sessionHasStatus).toBe(true);
       }

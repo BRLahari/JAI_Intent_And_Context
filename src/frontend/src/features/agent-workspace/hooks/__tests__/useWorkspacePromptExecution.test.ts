@@ -44,7 +44,9 @@ const runningRun = {
   status: "RUNNING" as const,
 } as AgentWorkspaceRun;
 
-const makeOptions = (overrides = {}) => ({
+const makeOptions = (
+  overrides: Partial<Parameters<typeof useWorkspacePromptExecution>[0]> = {},
+): Parameters<typeof useWorkspacePromptExecution>[0] => ({
   sourceFlowId: "flow-1",
   selectedSession: persistedSession,
   selectedRunId: "run-1",
