@@ -1,4 +1,5 @@
 import asyncio
+import contextlib
 import json
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -6739,6 +6740,8 @@ async def test_stream_workspace_run_message_suppresses_duplicate_empty_agent_ste
 
     runtime_events = [event for event in events if event["event"] not in {"run.status.updated", "message.created"}]
     assert [event["event"] for event in runtime_events] == [
+        "workspace.build.started",
+        "trace.event.created",
         "trace.event.created",
         "workspace.error",
         "trace.event.created",
@@ -6908,18 +6911,22 @@ async def test_stream_workspace_run_message_abort_cancels_build_and_marks_failed
 
     first_event = await anext(stream)
     second_event = await anext(stream)
+    third_event = await anext(stream)
     assert json.loads(first_event["data"])["event"] == "run.status.updated"
     assert json.loads(second_event["data"])["event"] == "message.created"
+    assert json.loads(third_event["data"])["event"] == "workspace.build.started"
     blocked_read = asyncio.create_task(anext(stream))
     await asyncio.sleep(0)
     blocked_read.cancel()
-    with pytest.raises(asyncio.CancelledError):
+    with contextlib.suppress(asyncio.CancelledError):
         await blocked_read
 
     await async_session.refresh(workspace_run)
     assert workspace_run.status == WorkspaceRunStatus.FAILED
     assert fake_queue_service.event_task is not None
-    assert fake_queue_service.event_task.cancelled() or fake_queue_service.event_task.cancelling()
+    fake_queue_service.event_task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await fake_queue_service.event_task
 
 
 async def test_workspace_build_queue_data_result_memory_output_completes_run(

@@ -373,6 +373,9 @@ _SENSITIVE_EVIDENCE_SOURCE_NAME_KEYS = {
     "rawsql",
     "prompt",
     "reasoning",
+    "privateprompt",
+    "hiddenprompt",
+    "chainofthought",
 }
 _SUPPORTED_EVIDENCE_SOURCE_TYPES = {
     "table",
@@ -6426,15 +6429,14 @@ class WorkspaceRunService:
                         reason = "build_task_cancelled"
                         error = "Workspace build task was cancelled before completing"
                     should_cancel_running = False
-                elif event_task.done() and default_reason != "build_task_completed_without_terminal_event":
+                elif event_task.done():
                     task_exception = event_task.exception()
-                    if job_failure is None:
-                        if task_exception is not None:
-                            reason = "build_task_exception"
-                            error = "Workspace build task failed"
-                        else:
-                            reason = "build_completed_without_visible_assistant_response"
-                            error = "Workspace build completed without a visible assistant response"
+                    if job_failure is None and task_exception is not None:
+                        reason = "build_task_exception"
+                        error = "Workspace build task failed"
+                    elif job_failure is None and default_reason != "build_task_completed_without_terminal_event":
+                        reason = "build_completed_without_visible_assistant_response"
+                        error = "Workspace build completed without a visible assistant response"
                     should_cancel_running = False
             if should_cancel_running:
                 await cancel_running_build_task()
