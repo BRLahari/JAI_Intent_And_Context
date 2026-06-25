@@ -7,6 +7,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import type { WorkspaceRunMessageRead } from "@/controllers/API/queries/workspace/use-get-run-messages";
 import type { WorkspaceRunMessageResponse } from "@/controllers/API/queries/workspace/use-post-run-message";
 import type { ConversationMessage } from "@/features/conversation/contracts/conversationTypes";
@@ -8988,19 +8989,21 @@ describe("AgentWorkspacePage", () => {
       title: "Renamed local session",
     });
 
+    const user = userEvent.setup();
     render(<AgentWorkspacePage />);
 
     await findSessionButton("Default Session");
-    fireEvent.click(screen.getByRole("button", { name: "Create new run" }));
+    await user.click(screen.getByRole("button", { name: "Create new run" }));
     await findSessionButton("New run");
-    fireEvent.click(
+    await user.click(
       screen.getByRole("button", { name: /Rename session New run/ }),
     );
-    await screen.findByTestId("workspace-session-rename-input");
-    fireEvent.change(screen.getByRole("textbox", { name: /Session title/i }), {
-      target: { value: "Renamed local session" },
-    });
-    fireEvent.click(
+    const renameInput = await screen.findByTestId(
+      "workspace-session-rename-input",
+    );
+    await user.clear(renameInput);
+    await user.type(renameInput, "Renamed local session");
+    await user.click(
       await screen.findByRole("button", { name: /Save session New run/i }),
     );
 
@@ -10777,20 +10780,22 @@ describe("AgentWorkspacePage", () => {
   });
 
   it("renames a non-default local session and updates the workspace UI", async () => {
+    const user = userEvent.setup();
     render(<AgentWorkspacePage />);
 
     await findSessionButton("Default Session");
-    fireEvent.click(screen.getByRole("button", { name: "Create new run" }));
+    await user.click(screen.getByRole("button", { name: "Create new run" }));
 
     await findSessionButton("New run");
-    fireEvent.click(
+    await user.click(
       screen.getByRole("button", { name: /Rename session New run/ }),
     );
-    await screen.findByTestId("workspace-session-rename-input");
-    fireEvent.change(screen.getByRole("textbox", { name: /Session title/i }), {
-      target: { value: "Renamed workspace run" },
-    });
-    fireEvent.click(
+    const renameInput = await screen.findByTestId(
+      "workspace-session-rename-input",
+    );
+    await user.clear(renameInput);
+    await user.type(renameInput, "Renamed workspace run");
+    await user.click(
       await screen.findByRole("button", { name: /Save session New run/i }),
     );
 
@@ -10804,21 +10809,22 @@ describe("AgentWorkspacePage", () => {
   });
 
   it("saves a typed New run rename as exactly the new title", async () => {
+    const user = userEvent.setup();
     render(<AgentWorkspacePage />);
 
     await findSessionButton("Default Session");
-    fireEvent.click(screen.getByRole("button", { name: "Create new run" }));
+    await user.click(screen.getByRole("button", { name: "Create new run" }));
 
     await findSessionButton("New run");
-    fireEvent.click(
+    await user.click(
       screen.getByRole("button", { name: /Rename session New run/ }),
     );
 
-    const input = screen.getByTestId(
+    const input = (await screen.findByTestId(
       "workspace-session-rename-input",
-    ) as HTMLInputElement;
-    fireEvent.input(input, { target: { value: "Quarterly diligence" } });
-    fireEvent.keyDown(input, { key: "Enter" });
+    )) as HTMLInputElement;
+    await user.clear(input);
+    await user.type(input, "Quarterly diligence{Enter}");
 
     expect(
       await screen.findByRole("heading", { name: "Quarterly diligence" }),
