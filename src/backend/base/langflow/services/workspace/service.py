@@ -8555,10 +8555,12 @@ class WorkspaceRunService:
             field_value = value.get(key)
             if isinstance(field_value, str) and field_value:
                 return field_value
-            if include_nested and isinstance(field_value, dict):
-                nested_text = WorkspaceRunService._extract_text_delta(field_value, include_nested=True)
-                if nested_text:
-                    return nested_text
+        content = value.get("content")
+        if include_nested and isinstance(content, dict):
+            for key in _TEXT_DELTA_KEYS:
+                field_value = content.get(key)
+                if isinstance(field_value, str) and field_value:
+                    return field_value
         return None
 
     @staticmethod
