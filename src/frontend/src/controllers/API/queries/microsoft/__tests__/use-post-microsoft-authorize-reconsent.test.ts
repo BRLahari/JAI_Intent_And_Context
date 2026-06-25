@@ -39,13 +39,19 @@ describe("Microsoft authorization mutations", () => {
       flowId: "params-flow",
     });
 
-    await mutation.mutate({ return_url: "/flow/params-flow?tab=canvas" });
+    await mutation.mutate({
+      return_url: "/flow/params-flow?tab=canvas",
+      requested_scopes: ["Mail.Read"],
+      requested_applications: ["outlook_mail"],
+    });
 
     expect(mockApiPost).toHaveBeenCalledWith(
       "/api/v1/microsoft/connection-slots/default/authorize",
       {
         flow_id: "params-flow",
         return_url: "/flow/params-flow?tab=canvas",
+        requested_scopes: ["Mail.Read"],
+        requested_applications: ["outlook_mail"],
       },
     );
     expect(mockApiPost.mock.calls[0][1]).not.toHaveProperty("return_path");
@@ -60,6 +66,8 @@ describe("Microsoft authorization mutations", () => {
     await mutation.mutate({
       flow_id: "payload-flow",
       return_url: "/flow/payload-flow#canvas",
+      requested_scopes: ["Files.ReadWrite.All"],
+      requested_applications: ["powerpoint"],
     });
 
     expect(mockApiPost).toHaveBeenCalledWith(
@@ -67,6 +75,8 @@ describe("Microsoft authorization mutations", () => {
       {
         flow_id: "payload-flow",
         return_url: "/flow/payload-flow#canvas",
+        missing_scopes: ["Files.ReadWrite.All"],
+        applications: ["powerpoint"],
       },
     );
     expect(mockApiPost.mock.calls[0][1]).not.toHaveProperty("return_path");
