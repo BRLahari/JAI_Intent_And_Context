@@ -373,15 +373,16 @@ def _effective_granted_scopes(
 ) -> list[str]:
     """Return effective granted scopes from Microsoft token scopes plus safe base scopes.
 
-    Microsoft token responses are the source of truth for issued API scopes, but
-    v2 OAuth token responses commonly omit ``offline_access`` even when a
-    refresh token was issued. Keep that requested base scope so connection
-    metadata accurately reflects refresh-token capability without adding secrets
-    or broadening app permissions beyond the token response.
+    Microsoft token responses are the source of truth for issued API scopes when
+    present. Some OAuth responses omit ``scope`` entirely, so fall back to the
+    normalized requested scopes rather than losing app permissions. Microsoft v2
+    token responses also commonly omit ``offline_access`` even when a refresh
+    token was issued; keep that requested base scope so connection metadata
+    accurately reflects refresh-token capability without adding secrets.
     """
-    effective_scopes = _normalize_scopes(token_scopes)
-    requested_scope_set = set(_normalize_scopes(requested_scopes))
-    if refresh_token_issued and "offline_access" in requested_scope_set and "offline_access" not in effective_scopes:
+    requested_scopes = _normalize_scopes(requested_scopes)
+    effective_scopes = _normalize_scopes(token_scopes) or requested_scopes.copy()
+    if refresh_token_issued and "offline_access" in requested_scopes and "offline_access" not in effective_scopes:
         effective_scopes.append("offline_access")
     return effective_scopes
 

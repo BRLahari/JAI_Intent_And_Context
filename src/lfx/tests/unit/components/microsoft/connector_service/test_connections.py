@@ -89,6 +89,13 @@ def test_effective_granted_scopes_prefers_token_scopes_and_preserves_offline_acc
     ]
 
 
+def test_effective_granted_scopes_falls_back_to_requested_scopes_when_token_scopes_are_absent() -> None:
+    assert _effective_granted_scopes(
+        ["offline_access", "User.Read", "Mail.Read", "Mail.Read"],
+        [],
+    ) == ["offline_access", "User.Read", "Mail.Read"]
+
+
 def test_effective_granted_scopes_does_not_preserve_offline_access_without_refresh_token() -> None:
     assert _effective_granted_scopes(["offline_access", "User.Read"], ["User.Read"], refresh_token_issued=False) == [
         "User.Read"
