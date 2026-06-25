@@ -8,6 +8,7 @@ from langchain_core.messages import AIMessageChunk
 from lfx.base.agents.events import (
     _append_stream_text,
     _extract_output_text,
+    _extract_tool_output_text,
     handle_on_chain_end,
     handle_on_chain_start,
     handle_on_chain_stream,
@@ -770,6 +771,19 @@ def test_extract_output_text_chatbedrockconverse_compatibility():
     assert _extract_output_text([{"text": "Hello"}, {"index": 0}]) == "Hello"
 
 
+def test_extract_tool_output_text_accepts_only_safe_text_shapes():
+    assert _extract_tool_output_text("tool answer") == "tool answer"
+    assert _extract_tool_output_text(["first", "second"]) == "first\nsecond"
+    assert _extract_tool_output_text([{"text": "first"}, {"message": "second"}]) == "first\nsecond"
+    assert _extract_tool_output_text({"content": "content answer"}) == "content answer"
+    assert _extract_tool_output_text({"output": {"result": "nested answer"}}) == "nested answer"
+    assert _extract_tool_output_text({"error": {"message": "error answer"}}) == "error answer"
+    assert _extract_tool_output_text({"status": "ok", "rows": [{"id": 1}]}) == ""
+    assert _extract_tool_output_text([{"status": "ok"}, {"rows": [1]}]) == ""
+    assert _extract_tool_output_text("api_key=secret") == ""
+    assert len(_extract_tool_output_text("x" * 10_050)) == 10_000
+
+
 @pytest.mark.asyncio
 async def test_agent_streaming_no_text_accumulation():
     """Test that agent streaming sends individual token events without accumulating text."""
@@ -1055,6 +1069,7 @@ async def test_tool_calling_stream_persists_final_answer_text():
         ("SMOKE_POLICY_ALLOWED: yes\nCompany data used: no.", "SMOKE_POLICY_ALLOWED: yes\nCompany data used: no."),
         ("SMOKE_POLICY_DENIED: yes\nCompany data used: no.", "SMOKE_POLICY_DENIED: yes\nCompany data used: no."),
         ({"ok": False, "error": {"message": "SMOKE_POLICY_DENIED: yes"}}, "SMOKE_POLICY_DENIED: yes"),
+        ({"error": {"message": "SMOKE_POLICY_DENIED: yes"}}, "SMOKE_POLICY_DENIED: yes"),
         (
             {"text": "SMOKE_POLICY_ALLOWED: yes\nCompany data used: yes."},
             "SMOKE_POLICY_ALLOWED: yes\nCompany data used: yes.",
