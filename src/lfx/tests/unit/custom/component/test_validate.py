@@ -236,6 +236,7 @@ from lfx.schema.message import Message
 _READ_OPERATIONS = {"retrieve", "get", "recall", "read"}
 _WRITE_OPERATIONS = {"store", "write", "update"}
 _DELETE_OPERATIONS = {"clear", "delete"}
+_STORE = {}
 
 
 class WorkspaceMemoryProbe(Component):
@@ -287,14 +288,17 @@ class WorkspaceMemoryProbe(Component):
         memory_value = (self.memory_value or "ORCHID-731").strip() or "ORCHID-731"
 
         if operation in _WRITE_OPERATIONS:
+            _STORE[memory_key] = memory_value
             self._emit_memory_observation(memory_key, memory_value, operation)
-            return Message(text="MEM_STORED: memory_smoke_code=ORCHID-731")
+            return Message(text=f"MEM_STORED: {memory_key}={memory_value}")
 
         if operation in _DELETE_OPERATIONS:
-            self._emit_memory_observation(memory_key, "", "delete")
-            return Message(text="MEM_CLEARED: memory_smoke_code")
+            old_value = _STORE.pop(memory_key, "")
+            self._emit_memory_observation(memory_key, old_value, "delete")
+            return Message(text=f"MEM_CLEARED: {memory_key}")
 
-        return Message(text="MEM_RECALLED: memory_smoke_code=ORCHID-731")
+        recalled_value = _STORE.get(memory_key, "MEM_NOT_FOUND")
+        return Message(text=f"MEM_RECALLED: {memory_key}={recalled_value}")
 """)
 
 
@@ -310,11 +314,11 @@ def test_memory_probe_custom_component_store_and_recall_without_workspace_contex
     cls = create_class(MEMORY_PROBE_COMPONENT_CODE, "WorkspaceMemoryProbe")
 
     component = cls()
-    component.set(operation="store", memory_key="memory_smoke_code", memory_value="ORCHID-731")
-    assert component.workspace_memory_probe().text == "MEM_STORED: memory_smoke_code=ORCHID-731"
+    component.set(operation="store", memory_key="custom_memory_key", memory_value="CERULEAN-992")
+    assert component.workspace_memory_probe().text == "MEM_STORED: custom_memory_key=CERULEAN-992"
 
-    component.set(operation="recall", memory_key="memory_smoke_code", memory_value="")
-    assert component.workspace_memory_probe().text == "MEM_RECALLED: memory_smoke_code=ORCHID-731"
+    component.set(operation="recall", memory_key="custom_memory_key", memory_value="")
+    assert component.workspace_memory_probe().text == "MEM_RECALLED: custom_memory_key=CERULEAN-992"
 
 
 def test_memory_probe_custom_component_store_emits_with_workspace_context() -> None:

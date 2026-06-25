@@ -480,10 +480,10 @@ class WorkspaceRunContinuationAdapter(Protocol):
 
 
 class NoopWorkspaceRunContinuationAdapter:
-    """Default adapter: accept terminal-run messages without pretending execution resumes."""
+    """Default adapter: reject terminal-run messages unless an execution path opts in."""
 
     def can_continue_terminal_run(self, run: WorkspaceRun, payload: WorkspaceRunMessageCreate) -> bool:  # noqa: ARG002
-        return run.status in _TERMINAL_RUN_STATUSES
+        return False
 
 
 class WorkspaceStreamRunContinuationAdapter:

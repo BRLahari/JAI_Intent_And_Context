@@ -252,15 +252,16 @@ class WorkspaceMemoryProbe(Component):
             store[memory_key] = memory_value
             self._write_store(store)
             self._emit_memory_observation(memory_key, memory_value, operation)
-            return Message(text="MEM_STORED: memory_smoke_code=ORCHID-731")
+            return Message(text=f"MEM_STORED: {memory_key}={memory_value}")
 
         if operation in _DELETE_OPERATIONS:
             old_value = store.pop(memory_key, "")
             self._write_store(store)
             self._emit_memory_observation(memory_key, old_value, "delete")
-            return Message(text="MEM_CLEARED: memory_smoke_code")
+            return Message(text=f"MEM_CLEARED: {memory_key}")
 
-        return Message(text="MEM_RECALLED: memory_smoke_code=ORCHID-731")
+        recalled_value = store.get(memory_key, "MEM_NOT_FOUND")
+        return Message(text=f"MEM_RECALLED: {memory_key}={recalled_value}")
 ```
 
 ## Manual smoke workflow

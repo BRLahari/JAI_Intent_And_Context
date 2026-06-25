@@ -4197,7 +4197,7 @@ async def test_send_workspace_run_message_creates_session_event_and_resumes_bloc
 
 
 @pytest.mark.parametrize("terminal_status", [WorkspaceRunStatus.COMPLETED, WorkspaceRunStatus.FAILED])
-async def test_send_workspace_run_message_accepts_terminal_run_as_same_run_continuation(
+async def test_send_workspace_run_message_rejects_terminal_run_without_stream_continuation(
     async_session: AsyncSession,
     current_user: User,
     workspace_run: WorkspaceRun,
@@ -4209,19 +4209,20 @@ async def test_send_workspace_run_message_accepts_terminal_run_as_same_run_conti
 
     response = TestClient(app).post(
         f"/api/v1/workspace/runs/{workspace_run.id}/messages",
-        json={"text": "Continue in the same run"},
+        json={"text": "Do not accept without execution"},
     )
 
-    assert response.status_code == 200
-    payload = response.json()
-    assert payload["text"] == "Continue in the same run"
-    assert payload["executionMetadata"]["previous_run_status"] == terminal_status.value
-    assert payload["executionMetadata"]["run_status"] == WorkspaceRunStatus.RUNNING.value
-    assert payload["executionMetadata"]["continuation_requested"] is True
+    assert response.status_code == 409
+    assert response.json() == {
+        "detail": {
+            "message": "Cannot send messages to a completed or failed workspace run.",
+            "reason": "workspace_run_terminal",
+        }
+    }
     messages = (
         await async_session.exec(select(MessageTable).where(MessageTable.session_id == workspace_run.session_id))
     ).all()
-    assert len(messages) == 1
+    assert messages == []
 
 
 async def test_send_workspace_run_message_foreign_created_by_returns_not_found_without_leaking_existence(
