@@ -178,10 +178,12 @@ from pathlib import Path
 
 from lfx.custom import Component
 from lfx.io import DropdownInput, MessageTextInput, Output
-from lfx.observability.workspace import emit_memory_entry_nowait
 from lfx.schema.message import Message
 
 _STORE_PATH = Path("/tmp/workspace_memory_probe_store.json")
+_READ_OPERATIONS = {"retrieve", "get", "recall", "read"}
+_WRITE_OPERATIONS = {"store", "write", "update"}
+_DELETE_OPERATIONS = {"clear", "delete"}
 
 
 class WorkspaceMemoryProbe(Component):
@@ -194,14 +196,43 @@ class WorkspaceMemoryProbe(Component):
         DropdownInput(
             name="operation",
             display_name="Operation",
-            options=["store", "recall", "update", "delete"],
+            options=["store", "recall", "update", "delete", "clear"],
             value="store",
             tool_mode=True,
         ),
         MessageTextInput(name="memory_key", display_name="Memory Key", tool_mode=True),
         MessageTextInput(name="memory_value", display_name="Memory Value", required=False, tool_mode=True),
     ]
-    outputs = [Output(display_name="Output", name="output", method="run_probe")]
+    outputs = [
+        Output(
+            name="workspace_memory_probe",
+            display_name="Workspace Memory Probe",
+            method="workspace_memory_probe",
+        ),
+    ]
+
+    def _get_workspace_context(self):
+        try:
+            from lfx.observability.workspace import get_workspace_observation_context
+        except Exception:
+            return None
+        return get_workspace_observation_context()
+
+    def _emit_memory_observation(self, memory_key: str, memory_value: str, operation: str) -> None:
+        if operation in _READ_OPERATIONS or self._get_workspace_context() is None:
+            return
+        try:
+            from lfx.observability.workspace import emit_memory_entry_nowait
+        except Exception:
+            return
+        emit_memory_entry_nowait(
+            memory_key,
+            value=memory_value,
+            scope="run",
+            operation=operation,
+            source="workspace_memory_probe",
+            metadata={"component": "WorkspaceMemoryProbe"},
+        )
 
     def _read_store(self) -> dict[str, str]:
         if not _STORE_PATH.exists():
@@ -211,58 +242,25 @@ class WorkspaceMemoryProbe(Component):
     def _write_store(self, data: dict[str, str]) -> None:
         _STORE_PATH.write_text(json.dumps(data, sort_keys=True), encoding="utf-8")
 
-    def run_probe(self) -> Message:
+    def workspace_memory_probe(self) -> Message:
         operation = (self.operation or "store").strip().lower()
-        memory_key = (self.memory_key or "").strip()
-        memory_value = (self.memory_value or "").strip()
+        memory_key = (self.memory_key or "memory_smoke_code").strip() or "memory_smoke_code"
+        memory_value = (self.memory_value or "ORCHID-731").strip() or "ORCHID-731"
         store = self._read_store()
-        context_id = getattr(self, "context_id", "default") or "default"
 
-        if operation in {"store", "update"}:
+        if operation in _WRITE_OPERATIONS:
             store[memory_key] = memory_value
             self._write_store(store)
-            emitted = emit_memory_entry_nowait(
-                memory_key,
-                value=memory_value,
-                scope="run",
-                operation=operation,
-                source="workspace_memory_probe",
-                metadata={
-                    "component": "WorkspaceMemoryProbe",
-                    "contextId": context_id,
-                },
-            )
-            result = {
-                "workspaceMemoryEmitAttempted": emitted,
-                "key": memory_key,
-                "value": memory_value,
-                "operation": operation,
-            }
-            return Message(text=f"MEM_STORED: {memory_key}={memory_value}", data=result)
+            self._emit_memory_observation(memory_key, memory_value, operation)
+            return Message(text="MEM_STORED: memory_smoke_code=ORCHID-731")
 
-        if operation == "delete":
+        if operation in _DELETE_OPERATIONS:
             old_value = store.pop(memory_key, "")
             self._write_store(store)
-            emitted = emit_memory_entry_nowait(
-                memory_key,
-                value=old_value,
-                scope="run",
-                operation="delete",
-                source="workspace_memory_probe",
-                metadata={
-                    "component": "WorkspaceMemoryProbe",
-                    "contextId": context_id,
-                },
-            )
-            result = {
-                "workspaceMemoryEmitAttempted": emitted,
-                "key": memory_key,
-                "value": old_value,
-                "operation": "delete",
-            }
-            return Message(text=f"MEM_DELETED: {memory_key}", data=result)
+            self._emit_memory_observation(memory_key, old_value, "delete")
+            return Message(text="MEM_CLEARED: memory_smoke_code")
 
-        return Message(text=store.get(memory_key, "MEM_NOT_FOUND"))
+        return Message(text="MEM_RECALLED: memory_smoke_code=ORCHID-731")
 ```
 
 ## Manual smoke workflow

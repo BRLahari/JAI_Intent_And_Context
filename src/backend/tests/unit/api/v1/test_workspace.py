@@ -4096,7 +4096,7 @@ async def test_list_workspace_run_messages_rejects_invalid_order_by(
     assert response.json() == {"detail": "Invalid order_by value. Allowed: timestamp"}
 
 
-async def test_send_workspace_run_message_persists_owned_run_message(
+async def test_send_workspace_run_message_rejects_running_run_concurrent_send(
     async_session: AsyncSession,
     current_user: User,
     workspace_run: WorkspaceRun,
@@ -4108,17 +4108,17 @@ async def test_send_workspace_run_message_persists_owned_run_message(
         json={"text": "Continue the investigation", "files": ["evidence.txt"]},
     )
 
-    assert response.status_code == 200
-    payload = response.json()
-    assert payload["text"] == "Continue the investigation"
-    assert payload["sender"] == "User"
-    assert payload["files"] == ["evidence.txt"]
-
-    stored = await async_session.get(MessageTable, UUID(payload["id"]))
-    assert stored is not None
-    assert stored.flow_id == workspace_run.flow_id
-    assert stored.session_id == workspace_run.session_id
-    assert stored.session_metadata["workspace_run_id"] == str(workspace_run.id)
+    assert response.status_code == 409
+    assert response.json() == {
+        "detail": {
+            "message": "Cannot send a new message while the workspace run is still running.",
+            "reason": "workspace_run_active",
+        }
+    }
+    messages = (
+        await async_session.exec(select(MessageTable).where(MessageTable.session_id == workspace_run.session_id))
+    ).all()
+    assert messages == []
 
 
 async def test_send_workspace_run_message_creates_session_event_and_resumes_blocked_run(
@@ -4197,7 +4197,7 @@ async def test_send_workspace_run_message_creates_session_event_and_resumes_bloc
 
 
 @pytest.mark.parametrize("terminal_status", [WorkspaceRunStatus.COMPLETED, WorkspaceRunStatus.FAILED])
-async def test_send_workspace_run_message_rejects_terminal_run_without_continuation(
+async def test_send_workspace_run_message_accepts_terminal_run_as_same_run_continuation(
     async_session: AsyncSession,
     current_user: User,
     workspace_run: WorkspaceRun,
@@ -4209,15 +4209,19 @@ async def test_send_workspace_run_message_rejects_terminal_run_without_continuat
 
     response = TestClient(app).post(
         f"/api/v1/workspace/runs/{workspace_run.id}/messages",
-        json={"text": "Do not accept"},
+        json={"text": "Continue in the same run"},
     )
 
-    assert response.status_code == 409
-    assert response.json() == {"detail": {"message": "Cannot send messages to a completed or failed workspace run.", "reason": "workspace_run_terminal"}}
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["text"] == "Continue in the same run"
+    assert payload["executionMetadata"]["previous_run_status"] == terminal_status.value
+    assert payload["executionMetadata"]["run_status"] == WorkspaceRunStatus.RUNNING.value
+    assert payload["executionMetadata"]["continuation_requested"] is True
     messages = (
         await async_session.exec(select(MessageTable).where(MessageTable.session_id == workspace_run.session_id))
     ).all()
-    assert messages == []
+    assert len(messages) == 1
 
 
 async def test_send_workspace_run_message_foreign_created_by_returns_not_found_without_leaking_existence(
