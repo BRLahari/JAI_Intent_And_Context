@@ -1,4 +1,5 @@
 import ast
+import asyncio
 from textwrap import dedent
 
 import pytest
@@ -10,6 +11,24 @@ from lfx.custom.validate import (
     execute_function,
     prepare_global_scope,
 )
+from lfx.observability.workspace import (
+    MemoryEntryObservation,
+    WorkspaceObservationContext,
+    set_workspace_observation_recorder,
+    workspace_observation_context,
+)
+
+
+class FakeMemoryRecorder:
+    def __init__(self) -> None:
+        self.memory: list[tuple[WorkspaceObservationContext, MemoryEntryObservation]] = []
+
+    async def record_memory_entry(
+        self,
+        context: WorkspaceObservationContext,
+        observation: MemoryEntryObservation,
+    ) -> None:
+        self.memory.append((context, observation))
 
 
 def test_importing_langflow_module_in_lfx():
@@ -155,6 +174,174 @@ class AliasedImportComponent(Component):
     cls = create_class(code, "AliasedImportComponent")
     assert cls.__name__ == "AliasedImportComponent"
     assert cls().to_url("folder name/file.txt") == "folder%20name/file.txt"
+
+
+def test_create_class_supports_top_level_try_except_import_fallback():
+    """Top-level try/except import fallbacks must be available to component methods."""
+    code = dedent("""
+from lfx.custom import Component
+from lfx.io import Output
+from lfx.schema.message import Message
+
+try:
+    from definitely_missing_workspace_module import get_workspace_observation_context
+except Exception:
+    def get_workspace_observation_context():
+        return None
+
+class TryFallbackComponent(Component):
+    outputs = [Output(name="result", method="result")]
+
+    def result(self) -> Message:
+        ctx = get_workspace_observation_context()
+        return Message(text="ok" if ctx is None else "ctx")
+""")
+    cls = create_class(code, "TryFallbackComponent")
+
+    assert cls().result().text == "ok"
+
+
+def test_create_class_supports_top_level_successful_try_import():
+    """A function imported in a successful top-level try block must remain callable."""
+    code = dedent("""
+from lfx.custom import Component
+from lfx.io import Output
+from lfx.schema.message import Message
+
+try:
+    from lfx.observability.workspace import get_workspace_observation_context
+except Exception:
+    def get_workspace_observation_context():
+        return None
+
+class TryImportComponent(Component):
+    outputs = [Output(name="result", method="result")]
+
+    def result(self) -> Message:
+        ctx = get_workspace_observation_context()
+        return Message(text="ok" if ctx is None else "ctx")
+""")
+    cls = create_class(code, "TryImportComponent")
+
+    assert cls().result().text in {"ok", "ctx"}
+
+
+MEMORY_PROBE_COMPONENT_CODE = dedent("""
+from __future__ import annotations
+
+from lfx.custom import Component
+from lfx.io import DropdownInput, MessageTextInput, Output
+from lfx.schema.message import Message
+
+_READ_OPERATIONS = {"retrieve", "get", "recall", "read"}
+_WRITE_OPERATIONS = {"store", "write", "update"}
+_DELETE_OPERATIONS = {"clear", "delete"}
+_STORE = {}
+
+
+class WorkspaceMemoryProbe(Component):
+    inputs = [
+        DropdownInput(
+            name="operation",
+            display_name="Operation",
+            options=["store", "recall", "update", "delete", "clear"],
+            value="store",
+            tool_mode=True,
+        ),
+        MessageTextInput(name="memory_key", display_name="Memory Key", tool_mode=True),
+        MessageTextInput(name="memory_value", display_name="Memory Value", required=False, tool_mode=True),
+    ]
+    outputs = [
+        Output(
+            name="workspace_memory_probe",
+            display_name="Workspace Memory Probe",
+            method="workspace_memory_probe",
+        ),
+    ]
+
+    def _get_workspace_context(self):
+        try:
+            from lfx.observability.workspace import get_workspace_observation_context
+        except Exception:
+            return None
+        return get_workspace_observation_context()
+
+    def _emit_memory_observation(self, memory_key: str, memory_value: str, operation: str) -> None:
+        if operation in _READ_OPERATIONS or self._get_workspace_context() is None:
+            return
+        try:
+            from lfx.observability.workspace import emit_memory_entry_nowait
+        except Exception:
+            return
+        emit_memory_entry_nowait(
+            memory_key,
+            value=memory_value,
+            scope="run",
+            operation=operation,
+            source="workspace_memory_probe",
+            metadata={"component": "WorkspaceMemoryProbe"},
+        )
+
+    def workspace_memory_probe(self) -> Message:
+        operation = (self.operation or "store").strip().lower()
+        memory_key = (self.memory_key or "memory_smoke_code").strip() or "memory_smoke_code"
+        memory_value = (self.memory_value or "ORCHID-731").strip() or "ORCHID-731"
+
+        if operation in _WRITE_OPERATIONS:
+            _STORE[memory_key] = memory_value
+            self._emit_memory_observation(memory_key, memory_value, operation)
+            return Message(text=f"MEM_STORED: {memory_key}={memory_value}")
+
+        if operation in _DELETE_OPERATIONS:
+            old_value = _STORE.pop(memory_key, "")
+            self._emit_memory_observation(memory_key, old_value, "delete")
+            return Message(text=f"MEM_CLEARED: {memory_key}")
+
+        recalled_value = _STORE.get(memory_key, "MEM_NOT_FOUND")
+        return Message(text=f"MEM_RECALLED: {memory_key}={recalled_value}")
+""")
+
+
+def test_memory_probe_custom_component_exposes_single_active_action() -> None:
+    cls = create_class(MEMORY_PROBE_COMPONENT_CODE, "WorkspaceMemoryProbe")
+
+    assert [output.name for output in cls.outputs] == ["workspace_memory_probe"]
+    assert {"build_tool", "run_probe", "run_model"}.isdisjoint({output.name for output in cls.outputs})
+    assert {"build_tool", "run_probe", "run_model"}.isdisjoint({output.method for output in cls.outputs})
+
+
+def test_memory_probe_custom_component_store_and_recall_without_workspace_context() -> None:
+    cls = create_class(MEMORY_PROBE_COMPONENT_CODE, "WorkspaceMemoryProbe")
+
+    component = cls()
+    component.set(operation="store", memory_key="custom_memory_key", memory_value="CERULEAN-992")
+    assert component.workspace_memory_probe().text == "MEM_STORED: custom_memory_key=CERULEAN-992"
+
+    component.set(operation="recall", memory_key="custom_memory_key", memory_value="")
+    assert component.workspace_memory_probe().text == "MEM_RECALLED: custom_memory_key=CERULEAN-992"
+
+
+def test_memory_probe_custom_component_store_emits_with_workspace_context() -> None:
+    async def run() -> None:
+        cls = create_class(MEMORY_PROBE_COMPONENT_CODE, "WorkspaceMemoryProbe")
+        component = cls()
+        component.set(operation="store", memory_key="memory_smoke_code", memory_value="ORCHID-731")
+        recorder = FakeMemoryRecorder()
+
+        with workspace_observation_context(run_id="run-1") as context:
+            async with set_workspace_observation_recorder(recorder):
+                assert component.workspace_memory_probe().text == "MEM_STORED: memory_smoke_code=ORCHID-731"
+                await asyncio.sleep(0.01)
+
+        assert len(recorder.memory) == 1
+        recorded_context, observation = recorder.memory[0]
+        assert recorded_context == context
+        assert observation.key == "memory_smoke_code"
+        assert observation.value == "ORCHID-731"
+        assert observation.operation == "store"
+        assert observation.source == "workspace_memory_probe"
+
+    asyncio.run(run())
 
 
 # ---------------------------------------------------------------------------
