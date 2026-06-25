@@ -337,6 +337,8 @@ export function GuardrailsSection({
   }
 
   const { summary, checks, events } = guardrails;
+  const showPartialFailureWarning =
+    fallbackRun?.status?.toLowerCase() === "failed";
   const statusColor =
     summary.status === "failed"
       ? theme.error
@@ -352,6 +354,19 @@ export function GuardrailsSection({
 
   return (
     <section className="space-y-3 text-xs">
+      {showPartialFailureWarning ? (
+        <div
+          className="rounded-lg border px-3 py-2 text-[12px]"
+          style={{
+            borderColor: theme.warningBorder,
+            color: theme.warning,
+            backgroundColor: theme.surface,
+          }}
+          data-testid="guardrails-section-partial-failure-warning"
+        >
+          Run failed after collecting partial observations.
+        </div>
+      ) : null}
       <article
         className="rounded-lg border p-4"
         style={{

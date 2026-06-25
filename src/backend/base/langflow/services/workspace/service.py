@@ -5334,7 +5334,8 @@ class WorkspaceRunService:
             template = template if isinstance(template, dict) else {}
             display_name = str(node_payload.get("display_name") or node_payload.get("displayName") or "")
             is_custom = (
-                type_value in {
+                type_value
+                in {
                     "custom_component",
                     "CustomComponent",
                     "CustomComponent-ZYwGU",
@@ -5406,10 +5407,7 @@ class WorkspaceRunService:
         node_payload = data.get("node")
         node_payload = node_payload if isinstance(node_payload, dict) else {}
         return str(
-            node_payload.get("display_name")
-            or node_payload.get("displayName")
-            or data.get("display_name")
-            or ""
+            node_payload.get("display_name") or node_payload.get("displayName") or data.get("display_name") or ""
         )
 
     @staticmethod
@@ -6906,6 +6904,32 @@ class WorkspaceRunService:
                     if actor == "assistant" and synthetic_state in {None, "complete", "completed", "done", "final"}:
                         yield WorkspaceRunService._build_message_stream_envelope("message.completed", run, message)
                 return
+            safe_visible_text = WorkspaceRunService._extract_safe_workspace_visible_output(data)
+            if safe_visible_text and not WorkspaceRunService._is_prompt_echo(safe_visible_text, prompt_text):
+                existing = await WorkspaceRunService._find_emitted_current_run_assistant_message_by_text(
+                    session, run, safe_visible_text, emitted_message_ids
+                )
+                if existing is None:
+                    message = await WorkspaceRunService._persist_synthetic_message_from_build_data(
+                        session,
+                        run,
+                        {
+                            "text": safe_visible_text,
+                            "sender": "Machine",
+                            "sender_name": "AI",
+                            "properties": {"state": "complete", "source_event": "add_message"},
+                            "session_metadata": {"source": "workspace_tool_result"},
+                        },
+                    )
+                    if message is not None:
+                        emitted_message_ids.add(message.id)
+                        if build_message_id is not None:
+                            emitted_message_ids.add(build_message_id)
+                        if state is not None:
+                            state.visible_assistant_output_seen = True
+                        yield WorkspaceRunService._build_message_stream_envelope("message.created", run, message)
+                        yield WorkspaceRunService._build_message_stream_envelope("message.completed", run, message)
+                        return
             if build_message_id is not None:
                 emitted_message_ids.add(build_message_id)
             raw_event = await WorkspaceRunService._append_raw_build_trace_event(
@@ -7045,6 +7069,7 @@ class WorkspaceRunService:
                 ),
                 "files": WorkspaceRunService._safe_vertex_message_files(vertex_message_metadata),
                 "properties": {"state": "complete", "source_event": "end_vertex"},
+                "session_metadata": {"source": "workspace_tool_result"},
             },
         )
         if message is None:
@@ -7072,10 +7097,9 @@ class WorkspaceRunService:
             .limit(10)
         )
         for message in (await session.exec(stmt)).all():
-            if (
-                WorkspaceRunService._derive_message_actor(message.sender, message.sender_name) == "assistant"
-                and not _is_workspace_hidden_message(message)
-            ):
+            if WorkspaceRunService._derive_message_actor(
+                message.sender, message.sender_name
+            ) == "assistant" and not _is_workspace_hidden_message(message):
                 return message
         return None
 
@@ -7139,7 +7163,11 @@ class WorkspaceRunService:
             return []
         safe_files: list[str] = []
         for item in sanitized_files:
-            if isinstance(item, str) and item.strip() and not WorkspaceRunService._vertex_text_contains_sensitive_value(item):
+            if (
+                isinstance(item, str)
+                and item.strip()
+                and not WorkspaceRunService._vertex_text_contains_sensitive_value(item)
+            ):
                 safe_files.append(item)
         return safe_files
 
@@ -7240,10 +7268,9 @@ class WorkspaceRunService:
         WorkspaceRunService._collect_vertex_text_candidates(value, candidates)
         for candidate in candidates:
             text = candidate.strip()
-            if (
-                WorkspaceRunService._text_contains_safe_workspace_marker(text)
-                and WorkspaceRunService._safe_vertex_text_can_be_visible(text)
-            ):
+            if WorkspaceRunService._text_contains_safe_workspace_marker(
+                text
+            ) and WorkspaceRunService._safe_vertex_text_can_be_visible(text):
                 return WorkspaceRunService._redact_renderable_text_field("text", text).strip()
         return None
 
@@ -7293,7 +7320,12 @@ class WorkspaceRunService:
     def _text_contains_safe_workspace_marker(text: str) -> bool:
         if any(marker in text for marker in ("MEM_STORED:", "MEM_RECALLED:", "MEM_CLEARED:")):
             return True
-        return "Active customers by support plan:" in text and ("Business" in text or "Enterprise" in text)
+        return (
+            "SMOKE_POLICY_ALLOWED" in text
+            or "SMOKE_POLICY_DENIED" in text
+            or "Company data used:" in text
+            or ("Active customers by support plan:" in text and ("Business" in text or "Enterprise" in text))
+        )
 
     @staticmethod
     def _safe_vertex_text_can_be_visible(text: str) -> bool:
@@ -7843,6 +7875,80 @@ class WorkspaceRunService:
         return None
 
     @staticmethod
+    def _extract_safe_workspace_visible_output(value: Any) -> str | None:
+        """Extract Workspace-only safe user-visible output from tool/build payloads.
+
+        This deliberately promotes only marker/final-answer text that has already been
+        shaped for users, while rejecting raw/debug/internal tool payloads and secrets.
+        """
+        candidates: list[str] = []
+        WorkspaceRunService._collect_safe_workspace_visible_candidates(value, candidates)
+        for candidate in candidates:
+            text = WorkspaceRunService._redact_renderable_text_field("text", candidate).strip()
+            if not text or not WorkspaceRunService._safe_workspace_visible_text_can_be_visible(text):
+                continue
+            if WorkspaceRunService._text_contains_safe_workspace_marker(text):
+                return text
+        return None
+
+    @staticmethod
+    def _collect_safe_workspace_visible_candidates(value: Any, candidates: list[str]) -> None:
+        if isinstance(value, str):
+            if value.strip():
+                candidates.append(value)
+            return
+        if isinstance(value, list):
+            for item in value:
+                WorkspaceRunService._collect_safe_workspace_visible_candidates(item, candidates)
+            return
+        if not isinstance(value, dict):
+            text_attr = getattr(value, "text", None)
+            if isinstance(text_attr, str) and text_attr.strip():
+                candidates.append(text_attr)
+            data_attr = getattr(value, "data", None)
+            if data_attr is not None:
+                WorkspaceRunService._collect_safe_workspace_visible_candidates(data_attr, candidates)
+            return
+        if WorkspaceRunService._payload_looks_non_conversation(
+            value
+        ) and not WorkspaceRunService._content_block_is_output(value):
+            output = value.get("output")
+            if output is not None and not WorkspaceRunService._payload_marked_raw_debug_internal(value):
+                WorkspaceRunService._collect_safe_workspace_visible_candidates(output, candidates)
+            for key in ("content_blocks", "contentBlocks", "contents"):
+                WorkspaceRunService._collect_safe_workspace_visible_candidates(value.get(key), candidates)
+            return
+        content_blocks_text = WorkspaceRunService._extract_renderable_content_blocks_text(
+            value.get("content_blocks") or value.get("contentBlocks") or value.get("contents")
+        )
+        if content_blocks_text:
+            candidates.append(content_blocks_text)
+        for key in ("text", "result", "output", "message", "value", "data", "outputs", "results", "build_data"):
+            child = value.get(key)
+            if child is not None and not (
+                key == "output" and WorkspaceRunService._payload_marked_raw_debug_internal(value)
+            ):
+                WorkspaceRunService._collect_safe_workspace_visible_candidates(child, candidates)
+
+    @staticmethod
+    def _payload_marked_raw_debug_internal(value: dict[str, Any]) -> bool:
+        marker = " ".join(
+            str(value.get(key) or "") for key in ("type", "category", "title", "name", "visibility", "mode")
+        ).lower()
+        return any(token in marker for token in ("raw", "debug", "internal"))
+
+    @staticmethod
+    def _content_block_is_output(value: dict[str, Any]) -> bool:
+        header = value.get("header")
+        title = header.get("title") if isinstance(header, dict) else value.get("title")
+        block_type = str(value.get("type") or "").lower()
+        return isinstance(title, str) and title.strip().lower() == "output" and block_type in {"", "text"}
+
+    @staticmethod
+    def _safe_workspace_visible_text_can_be_visible(text: str) -> bool:
+        return WorkspaceRunService._safe_vertex_text_can_be_visible(text)
+
+    @staticmethod
     def _extract_renderable_message_text(value: Any) -> str | None:
         """Extract only user-visible assistant text from safe message-like fields."""
         if isinstance(value, str):
@@ -7868,6 +7974,10 @@ class WorkspaceRunService:
         )
         if content_blocks_text:
             return content_blocks_text
+
+        safe_workspace_visible_text = WorkspaceRunService._extract_safe_workspace_visible_output(value)
+        if safe_workspace_visible_text:
+            return safe_workspace_visible_text
 
         for key in ("text", "result", "output", "delta", "chunk"):
             field_value = value.get(key)
@@ -8006,7 +8116,7 @@ class WorkspaceRunService:
         }
         if normalized & _NON_CONVERSATION_MESSAGE_MARKERS:
             return True
-        return any(marker in normalized for marker in {"reasoning", "chain of thought", "chain-of-thought"})
+        return any(marker in normalized for marker in ("reasoning", "chain of thought", "chain-of-thought"))
 
     @staticmethod
     def _payload_looks_non_conversation(value: dict[str, Any]) -> bool:
