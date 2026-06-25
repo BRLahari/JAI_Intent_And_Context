@@ -170,4 +170,4 @@ For security information, reporting guidance, and supported versions, see our [S
 ## 🚀 Deployment
 
 JAI is completely open source and you can deploy it to all major deployment clouds.
- 
+  
