@@ -6511,7 +6511,10 @@ class WorkspaceRunService:
                 state.event_counts[str(event_type)] = state.event_counts.get(str(event_type), 0) + 1
                 raw_data = raw_event.get("data")
                 data = raw_data if isinstance(raw_data, dict) else {}
-                if not WorkspaceRunService._is_user_build_message(data):
+                if (
+                    event_type not in {"end_vertex", "vertex.end", "vertex.completed", "endVertex"}
+                    and not WorkspaceRunService._is_user_build_message(data)
+                ):
                     WorkspaceRunService._remember_safe_tool_result(
                         state, WorkspaceRunService._extract_safe_workspace_visible_output(data)
                     )
@@ -6519,6 +6522,17 @@ class WorkspaceRunService:
                     envelope = WorkspaceRunService._build_message_delta_envelope(run, raw_data)
                     if envelope is not None:
                         WorkspaceRunService._update_build_stream_state_for_envelope(state, envelope, prompt_text)
+                        delta_text = str(envelope.get("payload", {}).get("delta") or "")
+                        if WorkspaceRunService._is_prompt_echo_text(delta_text, prompt_text):
+                            trace_event = await WorkspaceRunService._record_prompt_echo_suppressed(
+                                session,
+                                run,
+                                source_event="token",
+                                text=delta_text,
+                                state=state,
+                            )
+                            yield WorkspaceRunService._build_run_event_stream_envelope(trace_event)
+                            continue
                         yield envelope
                 elif event_type == "add_message":
                     if WorkspaceRunService._is_duplicate_prompt_build_message(data, prompt_text):
@@ -7424,6 +7438,8 @@ class WorkspaceRunService:
             yield WorkspaceRunService._build_run_event_stream_envelope(trace_event)
             return
 
+        WorkspaceRunService._remember_safe_tool_result(state, extracted_text)
+
         existing = await WorkspaceRunService._find_emitted_current_run_assistant_message_by_text(
             session, run, extracted_text, emitted_message_ids
         )
@@ -7606,7 +7622,7 @@ class WorkspaceRunService:
             "use the sql business data",
             "final answer format",
         )
-        return any(candidate.startswith(prefix) for prefix in instruction_prefixes)
+        return any(candidate.startswith(prefix) and prompt.startswith(prefix) for prefix in instruction_prefixes)
 
     @staticmethod
     def _is_prompt_echo(candidate_text: str | None, prompt_text: str | None) -> bool:
@@ -7838,6 +7854,8 @@ class WorkspaceRunService:
             WorkspaceRunService._derive_message_actor(message.sender, message.sender_name) == "assistant"
             and WorkspaceRunService._is_prompt_echo_text(text, prompt_text)
         ):
+            if isinstance(text, str) and text.strip() and message.text != text:
+                message.text = text
             WorkspaceRunService._mark_workspace_hidden_message(message)
             session.add(message)
             await session.commit()
@@ -8444,9 +8462,26 @@ class WorkspaceRunService:
                 value.get("content_blocks") or value.get("contentBlocks")
             )
 
-        safe_result_output_text = WorkspaceRunService._extract_renderable_result_output_text(value)
-        if safe_result_output_text:
-            return safe_result_output_text
+        content_blocks_text = WorkspaceRunService._extract_renderable_content_blocks_text(
+            value.get("content_blocks") or value.get("contentBlocks")
+        )
+        if content_blocks_text:
+            return content_blocks_text
+
+        for key in ("text", "result", "output", "delta", "chunk"):
+            field_value = value.get(key)
+            if isinstance(field_value, str) and field_value.strip():
+                return WorkspaceRunService._redact_renderable_text_field(key, field_value)
+            if isinstance(field_value, dict) and not WorkspaceRunService._payload_looks_non_conversation(field_value):
+                nested = WorkspaceRunService._extract_renderable_message_text(field_value)
+                if not nested:
+                    message_value = field_value.get("message")
+                    if isinstance(message_value, dict) and not WorkspaceRunService._payload_looks_non_conversation(
+                        message_value
+                    ):
+                        nested = WorkspaceRunService._extract_renderable_message_text(message_value)
+                if nested:
+                    return nested
 
         data = value.get("data")
         if (
@@ -8463,26 +8498,6 @@ class WorkspaceRunService:
             return WorkspaceRunService._extract_renderable_content_blocks_text(
                 value.get("content_blocks") or value.get("contentBlocks")
             )
-        content_blocks_text = WorkspaceRunService._extract_renderable_content_blocks_text(
-            value.get("content_blocks") or value.get("contentBlocks")
-        )
-        if content_blocks_text:
-            return content_blocks_text
-
-        for key in ("text", "result", "output"):
-            field_value = value.get(key)
-            if isinstance(field_value, str) and field_value.strip():
-                return WorkspaceRunService._redact_renderable_text_field(key, field_value)
-            if isinstance(field_value, dict) and not WorkspaceRunService._payload_looks_non_conversation(field_value):
-                nested = WorkspaceRunService._extract_renderable_message_text(field_value)
-                if not nested:
-                    message_value = field_value.get("message")
-                    if isinstance(message_value, dict) and not WorkspaceRunService._payload_looks_non_conversation(
-                        message_value
-                    ):
-                        nested = WorkspaceRunService._extract_renderable_message_text(message_value)
-                if nested:
-                    return nested
 
         content_value = value.get("content")
         if isinstance(content_value, str) and content_value.strip():
