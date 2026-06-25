@@ -7752,6 +7752,7 @@ async def test_workspace_build_queue_hidden_trace_then_visible_assistant_output_
     async_session: AsyncSession,
     workspace_run: WorkspaceRun,
 ) -> None:
+    text = "trace-only tool output"
     hidden = _agent_steps_assistant_message(workspace_run, state="complete")
     await _persist(async_session, hidden)
 
@@ -8177,3 +8178,107 @@ async def test_workspace_build_queue_existing_agent_steps_promotes_safe_tool_res
     assert persisted.session_metadata["source"] == "workspace_tool_result"
     assert await async_session.get(MessageTable, hidden.id) is None
     assert envelopes[-1]["payload"]["payload"]["status"] == "COMPLETED"
+
+
+async def test_workspace_build_queue_reuses_existing_safe_marker_assistant_message(
+    async_session: AsyncSession,
+    workspace_run: WorkspaceRun,
+) -> None:
+    text = "MEM_RECALLED: memory_smoke_code=ORCHID-731"
+    existing = MessageTable(
+        text=text,
+        sender="Machine",
+        sender_name="AI",
+        session_id=workspace_run.session_id,
+        flow_id=workspace_run.flow_id,
+        category="message",
+        properties={"state": "complete"},
+    )
+    await _persist(async_session, existing)
+
+    envelopes = await _collect_build_queue_workspace_envelopes(
+        async_session,
+        workspace_run,
+        [
+            {"event": "add_message", "data": {"id": str(existing.id), "properties": {"state": "complete"}}},
+            {"event": "end", "data": {}},
+        ],
+    )
+
+    created = [envelope for envelope in envelopes if envelope["event"] == "message.created"]
+    assert len(created) == 1
+    assert created[0]["payload"]["id"] == str(existing.id)
+    count = (
+        await async_session.exec(
+            select(func.count())
+            .select_from(MessageTable)
+            .where(MessageTable.flow_id == workspace_run.flow_id)
+            .where(MessageTable.session_id == workspace_run.session_id)
+            .where(MessageTable.text == text)
+        )
+    ).one()
+    assert count == 1
+
+
+async def test_workspace_build_queue_partial_safe_marker_does_not_block_later_final_update(
+    async_session: AsyncSession,
+    workspace_run: WorkspaceRun,
+) -> None:
+    partial_text = "SMOKE_POLICY_ALLOWED: resource=workspace_observability_customers; guardrail_scheduled=true"
+    hidden = _agent_steps_assistant_message(workspace_run, state="partial")
+    await _persist(async_session, hidden)
+
+    envelopes = await _collect_build_queue_workspace_envelopes(
+        async_session,
+        workspace_run,
+        [
+            {
+                "event": "add_message",
+                "data": {
+                    "id": str(hidden.id),
+                    "properties": {"state": "partial"},
+                    "content_blocks": [
+                        {
+                            "title": "Agent Steps",
+                            "contents": [
+                                {
+                                    "type": "tool_use",
+                                    "header": {"title": "workspace_smoke_policy_probe"},
+                                    "output": partial_text,
+                                }
+                            ],
+                        }
+                    ],
+                },
+            },
+            {
+                "event": "add_message",
+                "data": {
+                    "id": str(hidden.id),
+                    "text": "Final visible assistant answer",
+                    "sender": "Machine",
+                    "sender_name": "AI",
+                    "properties": {"state": "complete"},
+                },
+            },
+            {"event": "end", "data": {}},
+        ],
+    )
+
+    message_texts = [
+        envelope["payload"].get("text") for envelope in envelopes if envelope["event"] == "message.created"
+    ]
+    assert partial_text in message_texts
+    assert "Final visible assistant answer" in message_texts
+    assert envelopes[-1]["payload"]["payload"]["status"] == "COMPLETED"
+
+
+def test_workspace_safe_visible_output_scans_non_conversation_common_fields() -> None:
+    text = "SMOKE_POLICY_ALLOWED: resource=workspace_observability_customers; guardrail_scheduled=true"
+    payload = {
+        "role": "tool",
+        "title": "Agent Steps",
+        "data": {"result": text},
+    }
+
+    assert WorkspaceRunService._extract_safe_workspace_visible_output(payload) == text

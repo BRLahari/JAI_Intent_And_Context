@@ -6879,6 +6879,33 @@ class WorkspaceRunService:
         if build_message_id is not None and build_message_id in emitted_message_ids:
             return
 
+        existing_message = await WorkspaceRunService._message_from_build_event(
+            session, run, data, prompt_text=prompt_text
+        )
+        if existing_message is not None and not WorkspaceRunService._is_non_conversation_assistant_message(
+            existing_message
+        ):
+            existing_actor = WorkspaceRunService._derive_message_actor(
+                existing_message.sender, existing_message.sender_name
+            )
+            existing_text = existing_message.text if isinstance(existing_message.text, str) else ""
+            if (
+                existing_actor == "assistant"
+                and not WorkspaceRunService._is_user_build_message(data)
+                and WorkspaceRunService._extract_safe_workspace_visible_output({"text": existing_text})
+            ):
+                existing_message = await WorkspaceRunService._update_message_from_build_data(
+                    session, run, existing_message, data
+                )
+                emitted_message_ids.add(existing_message.id)
+                if state is not None:
+                    state.visible_assistant_output_seen = True
+                yield WorkspaceRunService._build_message_stream_envelope("message.created", run, existing_message)
+                existing_state = WorkspaceRunService._message_state(existing_message, data)
+                if existing_state in {None, "complete", "completed", "done", "final"}:
+                    yield WorkspaceRunService._build_message_stream_envelope("message.completed", run, existing_message)
+                return
+
         promoted_message = await WorkspaceRunService._promote_safe_workspace_tool_output_message(
             session,
             run,
@@ -6890,19 +6917,26 @@ class WorkspaceRunService:
         if promoted_message is not None:
             if build_message_id is not None:
                 existing_build_message = await session.get(MessageTable, build_message_id)
-                if existing_build_message is not None and WorkspaceRunService._is_non_conversation_assistant_message(
-                    existing_build_message
+                existing_is_partial = (
+                    existing_build_message is not None
+                    and WorkspaceRunService._is_partial_assistant_message(existing_build_message, data)
+                )
+                if (
+                    existing_build_message is not None
+                    and WorkspaceRunService._is_non_conversation_assistant_message(existing_build_message)
+                    and not existing_is_partial
                 ):
                     await session.delete(existing_build_message)
                     await session.commit()
-                emitted_message_ids.add(build_message_id)
+                if not existing_is_partial:
+                    emitted_message_ids.add(build_message_id)
             if state is not None:
                 state.visible_assistant_output_seen = True
             yield WorkspaceRunService._build_message_stream_envelope("message.created", run, promoted_message)
             yield WorkspaceRunService._build_message_stream_envelope("message.completed", run, promoted_message)
             return
 
-        message = await WorkspaceRunService._message_from_build_event(session, run, data, prompt_text=prompt_text)
+        message = existing_message
         if message is None:
             message = await WorkspaceRunService._persist_synthetic_message_from_build_data(session, run, data)
             if message is not None:
@@ -6961,6 +6995,27 @@ class WorkspaceRunService:
             if delta_envelope is not None:
                 yield delta_envelope
             return
+        data_visible_text = WorkspaceRunService._extract_renderable_message_text(data)
+        if (
+            data_visible_text
+            and not WorkspaceRunService._payload_looks_non_conversation(data)
+            and not WorkspaceRunService._is_user_build_message(data)
+        ):
+            message = await WorkspaceRunService._update_message_from_build_data(session, run, message, data)
+            emitted_message_ids.add(message.id)
+            if state is not None:
+                state.visible_assistant_output_seen = True
+            if _is_workspace_hidden_message(message):
+                WorkspaceRunService._clear_workspace_hidden_message(message)
+                session.add(message)
+                await session.commit()
+                await session.refresh(message)
+            yield WorkspaceRunService._build_message_stream_envelope("message.created", run, message)
+            actor = WorkspaceRunService._derive_message_actor(message.sender, message.sender_name)
+            message_state = WorkspaceRunService._message_state(message, data)
+            if actor == "assistant" and message_state in {None, "complete", "completed", "done", "final"}:
+                yield WorkspaceRunService._build_message_stream_envelope("message.completed", run, message)
+            return
         if WorkspaceRunService._is_partial_assistant_message(message, data):
             promoted_message = await WorkspaceRunService._promote_safe_workspace_tool_output_message(
                 session,
@@ -6972,9 +7027,6 @@ class WorkspaceRunService:
                 build_message=data,
             )
             if promoted_message is not None:
-                emitted_message_ids.add(message.id)
-                await session.delete(message)
-                await session.commit()
                 if state is not None:
                     state.visible_assistant_output_seen = True
                 yield WorkspaceRunService._build_message_stream_envelope("message.created", run, promoted_message)
@@ -8001,11 +8053,23 @@ class WorkspaceRunService:
         if WorkspaceRunService._payload_looks_non_conversation(
             value
         ) and not WorkspaceRunService._content_block_is_output(value):
+            for key in (
+                "text",
+                "content",
+                "message",
+                "result",
+                "data",
+                "outputs",
+                "results",
+                "build_data",
+                "content_blocks",
+                "contentBlocks",
+                "contents",
+            ):
+                WorkspaceRunService._collect_safe_workspace_visible_candidates(value.get(key), candidates)
             output = value.get("output")
             if output is not None and not WorkspaceRunService._payload_marked_raw_debug_internal(value):
                 WorkspaceRunService._collect_safe_workspace_visible_candidates(output, candidates)
-            for key in ("content_blocks", "contentBlocks", "contents"):
-                WorkspaceRunService._collect_safe_workspace_visible_candidates(value.get(key), candidates)
             return
         content_blocks_value = value.get("content_blocks") or value.get("contentBlocks") or value.get("contents")
         content_blocks_text = WorkspaceRunService._extract_renderable_content_blocks_text(content_blocks_value)
