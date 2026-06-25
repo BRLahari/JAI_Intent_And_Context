@@ -7455,8 +7455,6 @@ class WorkspaceRunService:
         text = state.accumulated_message_delta_text
         if WorkspaceRunService._is_prompt_echo_text(text, prompt_text):
             return []
-        if not WorkspaceRunService._text_contains_safe_workspace_marker(text):
-            return []
         existing = await WorkspaceRunService._find_workspace_assistant_message_for_turn(session, run, user_message)
         if existing is not None and (existing.text or "").strip():
             emitted_message_ids.add(existing.id)

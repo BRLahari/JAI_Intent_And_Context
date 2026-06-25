@@ -6803,9 +6803,13 @@ async def test_stream_workspace_run_message_recorder_failure_does_not_fail_strea
         "workspace.build.started",
         "trace.event.created",
         "message.delta",
+        "message.created",
+        "message.completed",
         "run.status.updated",
     ]
     assert events[4]["payload"] == {"delta": "ok", "message_id": ""}
+    assert events[5]["payload"]["text"] == "ok"
+    assert events[5]["payload"]["id"] == events[6]["payload"]["id"]
     assert events[-1]["payload"]["payload"]["status"] == "COMPLETED"
 
 
