@@ -2969,6 +2969,133 @@ describe("AgentWorkspacePage", () => {
     },
   );
 
+  it.each([
+    [
+      "guardrail.check.updated",
+      "Guardrail diagnostic text must stay out of conversation",
+      [
+        "useGetWorkspaceRunGuardrails",
+        "useGetWorkspaceRunDetail",
+        "useGetWorkspaceRunTopBar",
+      ],
+    ],
+    [
+      "evidence.source.created",
+      "Evidence diagnostic text must stay out of conversation",
+      ["useGetWorkspaceRunEvidence", "useGetWorkspaceRunDetail"],
+    ],
+    [
+      "memory.entry.created",
+      "Memory diagnostic text must stay out of conversation",
+      [
+        "useGetWorkspaceRunMemory",
+        "useGetWorkspaceRunDetail",
+        "useGetWorkspaceRunEvents",
+      ],
+    ],
+  ])(
+    "keeps %s secondary by invalidating inspector data without appending assistant messages",
+    async (eventType, diagnosticText, queryKeyNames) => {
+      let messageQueryData = {
+        items: [
+          buildWorkspaceRunMessage({
+            id: "persisted-visible-assistant-message",
+            text: "Persisted assistant text stays visible",
+            sender: "assistant",
+            senderName: "api_detail_agent",
+            actor: "assistant",
+          }),
+        ] as WorkspaceRunMessageRead[],
+        nextCursor: null,
+      };
+      mockUseGetWorkspaceRunMessages.mockImplementation(
+        (params: { runId?: string }, options?: { enabled?: boolean }) => ({
+          data:
+            params.runId === "run-created-1" && options?.enabled !== false
+              ? messageQueryData
+              : undefined,
+          isLoading: false,
+          error: null,
+          refetch: mockRefetchWorkspaceRunMessages,
+        }),
+      );
+      mockQueryClient.setQueriesData.mockImplementation((filters, updater) => {
+        const conversationUpdate = applyMockConversationQueryUpdate(
+          filters,
+          updater,
+        );
+        if (conversationUpdate.handled) return conversationUpdate.value;
+        messageQueryData = updater(messageQueryData) ?? messageQueryData;
+        return messageQueryData;
+      });
+
+      setMockConversationMessages([
+        buildWorkspaceRunMessage({
+          id: "persisted-visible-assistant-message",
+          sessionId: "default-session",
+          text: "Persisted assistant text stays visible",
+          sender: "assistant",
+          senderName: "api_detail_agent",
+          actor: "assistant",
+        }) as ConversationMessage,
+      ]);
+
+      const view = render(<AgentWorkspacePage />);
+
+      const mainPanel = await bindDefaultSessionToWorkspaceRun();
+      const source = await getActiveMockEventSource();
+      expectMainConversationPrimary(mainPanel);
+      expect(
+        await screen.findByText("Persisted assistant text stays visible"),
+      ).toBeInTheDocument();
+
+      clearWorkspaceStreamRefetchMocks();
+      await emitWorkspaceStreamEvent(source, eventType, {
+        runId: "run-created-1",
+        payload: {
+          message: diagnosticText,
+          text: diagnosticText,
+          actor: "assistant",
+          sender: "assistant",
+        },
+        traceEvent: {
+          id: `trace-${eventType}`,
+          level: "info",
+          message: diagnosticText,
+        },
+        guardrailCheck: {
+          id: "guardrail-secondary-check",
+          name: diagnosticText,
+          status: "pass",
+        },
+        evidenceSource: {
+          id: "evidence-secondary-source",
+          name: diagnosticText,
+          sourceType: "table",
+        },
+        memoryEntry: {
+          id: "memory-secondary-entry",
+          scope: "run",
+          operation: "store",
+          key: "secondary_memory",
+          value: diagnosticText,
+        },
+      });
+      view.rerender(<AgentWorkspacePage />);
+
+      expectWorkspaceStreamInvalidations(queryKeyNames);
+      expect(mockRefetchWorkspaceRunMessages).not.toHaveBeenCalled();
+      expectMainConversationPrimary(mainPanel);
+      expect(
+        screen.getByText("Persisted assistant text stays visible"),
+      ).toBeInTheDocument();
+      expect(screen.queryByText(diagnosticText)).not.toBeInTheDocument();
+      expect(messageQueryData.items.map((message) => message.text)).toEqual([
+        "Persisted assistant text stays visible",
+      ]);
+    },
+  );
+
   describe("Inspector stream invalidation", () => {
     it("refetches memory and events for memory stream events without resetting inspector or conversation state", async () => {
       render(<AgentWorkspacePage />);
