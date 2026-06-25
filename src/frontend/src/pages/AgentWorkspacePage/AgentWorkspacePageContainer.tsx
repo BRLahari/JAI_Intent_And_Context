@@ -1660,7 +1660,10 @@ export function AgentWorkspacePageContainer() {
   const handleSubmitPrompt = promptExecution.submitPrompt;
 
   const shouldBlockSharedPromptSubmit = useCallback(() => {
-    if (selectedWorkspaceRun?.status === "RUNNING") {
+    if (
+      selectedWorkspaceRun?.status === "RUNNING" ||
+      selectedWorkspaceRun?.status === "BLOCKED"
+    ) {
       return true;
     }
 

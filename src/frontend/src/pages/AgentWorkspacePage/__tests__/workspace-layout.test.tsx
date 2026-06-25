@@ -270,7 +270,7 @@ function SynchronizedWorkspaceHarness() {
     <div>
       <section aria-label="Main panel">
         <RunMainPanel
-          run={{ ...TEST_AGENT_WORKSPACE_RUN, status: "BLOCKED" }}
+          run={{ ...TEST_AGENT_WORKSPACE_RUN, status: "COMPLETED" }}
           theme={workspaceDarkTheme}
           messages={RUN_MESSAGES}
           traceConsoleTab={traceConsoleTab}
@@ -498,7 +498,7 @@ describe("Agent workspace header and tabs", () => {
       <RunMainPanel
         agentName="Revenue agent"
         onSubmitPrompt={onSubmitPrompt}
-        run={{ ...TEST_AGENT_WORKSPACE_RUN, status: "BLOCKED" }}
+        run={{ ...TEST_AGENT_WORKSPACE_RUN, status: "COMPLETED" }}
         theme={workspaceDarkTheme}
         messages={RUN_MESSAGES}
       />,

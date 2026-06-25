@@ -657,8 +657,8 @@ export function WorkspacePromptInput({
   const isSubmitInFlight = isSubmittingPrompt;
   const runStatus = run?.status;
   const runStatusDisabledReason =
-    runStatus === "RUNNING"
-      ? "This run is still running. Stop it or wait for it to finish before sending another message."
+    runStatus === "RUNNING" || runStatus === "BLOCKED"
+      ? "This run is not ready for another message yet. Stop it or wait for it to finish before sending another message."
       : undefined;
   const shouldShowStopPrompt = isPromptCancellable || isStopLoading;
   const isStopPromptDisabled = !isPromptCancellable || isStopLoading;
