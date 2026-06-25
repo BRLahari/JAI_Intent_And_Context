@@ -655,11 +655,6 @@ export function WorkspacePromptInput({
   const isUploadInFlight =
     isAttachmentMutationPending || uploadInFlightCount > 0;
   const isSubmitInFlight = isSubmittingPrompt;
-  const runStatus = run?.status;
-  const runStatusDisabledReason =
-    runStatus === "RUNNING" || runStatus === "BLOCKED"
-      ? "This run is not ready for another message yet. Stop it or wait for it to finish before sending another message."
-      : undefined;
   const shouldShowStopPrompt = isPromptCancellable || isStopLoading;
   const isStopPromptDisabled = !isPromptCancellable || isStopLoading;
   const stopPromptLabel = isStopLoading ? "Stopping…" : "Stop";
@@ -669,7 +664,6 @@ export function WorkspacePromptInput({
     isComposerLoading ||
     isSubmitInFlight ||
     isUploadInFlight ||
-    Boolean(runStatusDisabledReason) ||
     (!hasPersistedRunId && !canCreateInitialPersistedRun && !flowId);
   const isAttachDisabled = !hasUploadTarget;
   const attachUnavailableTitle =
@@ -1053,7 +1047,7 @@ export function WorkspacePromptInput({
           <textarea
             aria-label="Continue run prompt"
             aria-describedby={
-              runStatusDisabledReason || (isSendDisabled && isUploadInFlight)
+              isSendDisabled && isUploadInFlight
                 ? "workspace-send-disabled-help"
                 : undefined
             }
@@ -1083,14 +1077,14 @@ export function WorkspacePromptInput({
               {attachUnavailableTitle}
             </span>
           ) : null}
-          {runStatusDisabledReason || (isSendDisabled && isUploadInFlight) ? (
+          {isSendDisabled && isUploadInFlight ? (
             <span
               id="workspace-send-disabled-help"
               className="sr-only"
               data-testid="workspace-send-disabled-reason"
             >
-              {runStatusDisabledReason ??
-                "Attachments are still uploading. Wait for uploads to finish before sending."}
+              Attachments are still uploading. Wait for uploads to finish before
+              sending.
             </span>
           ) : null}
           <WorkspaceAttachmentTray
@@ -1143,8 +1137,7 @@ export function WorkspacePromptInput({
               <button
                 className="rounded px-3 py-1.5 text-[12px] disabled:cursor-not-allowed disabled:opacity-60"
                 aria-describedby={
-                  runStatusDisabledReason ||
-                  (isSendDisabled && isUploadInFlight)
+                  isSendDisabled && isUploadInFlight
                     ? "workspace-send-disabled-help"
                     : undefined
                 }
