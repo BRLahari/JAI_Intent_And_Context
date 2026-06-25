@@ -7759,7 +7759,25 @@ async def test_workspace_build_queue_hidden_trace_then_visible_assistant_output_
         async_session,
         workspace_run,
         [
-            {"event": "add_message", "data": {"id": str(hidden.id), "properties": {"state": "complete"}}},
+            {
+                "event": "add_message",
+                "data": {
+                    "id": str(hidden.id),
+                    "properties": {"state": "complete"},
+                    "content_blocks": [
+                        {
+                            "title": "Agent Steps",
+                            "contents": [
+                                {
+                                    "type": "tool_use",
+                                    "header": {"title": "workspace_smoke_policy_probe"},
+                                    "output": text,
+                                }
+                            ],
+                        }
+                    ],
+                },
+            },
             {"event": "add_message", "data": {"data": {"result": "Visible assistant answer"}}},
             {"event": "end", "data": {}},
         ],
@@ -8044,4 +8062,118 @@ async def test_workspace_build_queue_add_message_promotes_smoke_tool_result(
     assert persisted is not None
     assert persisted.text == text
     assert persisted.session_metadata["source"] == "workspace_tool_result"
+    assert envelopes[-1]["payload"]["payload"]["status"] == "COMPLETED"
+
+
+def test_workspace_safe_visible_output_rejects_raw_header_tool_output() -> None:
+    text = "SMOKE_POLICY_ALLOWED: resource=workspace_observability_customers; guardrail_scheduled=true"
+    payload = {
+        "type": "tool_use",
+        "header": {"title": "Raw Tool Output"},
+        "output": text,
+    }
+
+    assert WorkspaceRunService._extract_safe_workspace_visible_output(payload) is None
+
+
+def test_workspace_renderable_text_prefers_explicit_text_over_nested_safe_marker() -> None:
+    payload = {
+        "text": "Final assistant answer",
+        "data": {"result": "SMOKE_POLICY_ALLOWED: resource=workspace_observability_customers"},
+    }
+
+    assert WorkspaceRunService._extract_renderable_message_text(payload) == "Final assistant answer"
+
+
+async def test_workspace_build_queue_user_authored_safe_marker_remains_trace_only(
+    async_session: AsyncSession,
+    workspace_run: WorkspaceRun,
+) -> None:
+    envelopes = await _collect_build_queue_workspace_envelopes(
+        async_session,
+        workspace_run,
+        [
+            {
+                "event": "add_message",
+                "data": {
+                    "sender": "User",
+                    "role": "user",
+                    "title": "Agent Steps",
+                    "content_blocks": [
+                        {
+                            "type": "tool_use",
+                            "header": {"title": "workspace_smoke_policy_probe"},
+                            "output": "SMOKE_POLICY_ALLOWED: resource=workspace_observability_customers",
+                        }
+                    ],
+                },
+            },
+            {"event": "end", "data": {}},
+        ],
+    )
+
+    assert all(envelope["event"] != "message.created" for envelope in envelopes)
+    assert envelopes[-1]["payload"]["payload"]["status"] == "FAILED"
+
+
+async def test_workspace_build_queue_existing_agent_steps_promotes_safe_tool_result(
+    async_session: AsyncSession,
+    workspace_run: WorkspaceRun,
+) -> None:
+    text = (
+        "SMOKE_POLICY_ALLOWED: resource=workspace_observability_customers; "
+        "action=policy-only smoke validation; guardrail_scheduled=true; evidence_scheduled=false"
+    )
+    hidden = _agent_steps_assistant_message(workspace_run, state="complete")
+    hidden.content_blocks = [
+        {
+            "title": "Agent Steps",
+            "contents": [
+                {
+                    "type": "tool_use",
+                    "header": {"title": "workspace_smoke_policy_probe"},
+                    "output": text,
+                }
+            ],
+        }
+    ]
+    await _persist(async_session, hidden)
+
+    envelopes = await _collect_build_queue_workspace_envelopes(
+        async_session,
+        workspace_run,
+        [
+            {
+                "event": "add_message",
+                "data": {
+                    "id": str(hidden.id),
+                    "properties": {"state": "complete"},
+                    "content_blocks": [
+                        {
+                            "title": "Agent Steps",
+                            "contents": [
+                                {
+                                    "type": "tool_use",
+                                    "header": {"title": "workspace_smoke_policy_probe"},
+                                    "output": text,
+                                }
+                            ],
+                        }
+                    ],
+                },
+            },
+            {"event": "end", "data": {}},
+        ],
+    )
+
+    assert [envelope["event"] for envelope in envelopes if envelope["event"].startswith("message.")] == [
+        "message.created",
+        "message.completed",
+    ]
+    created = next(envelope for envelope in envelopes if envelope["event"] == "message.created")
+    persisted = await async_session.get(MessageTable, UUID(str(created["payload"]["id"])))
+    assert persisted is not None
+    assert persisted.text == text
+    assert persisted.session_metadata["source"] == "workspace_tool_result"
+    assert await async_session.get(MessageTable, hidden.id) is None
     assert envelopes[-1]["payload"]["payload"]["status"] == "COMPLETED"
