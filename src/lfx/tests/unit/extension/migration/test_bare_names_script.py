@@ -133,6 +133,25 @@ def test_ambiguous_bare_name_fails(tmp_path: Path) -> None:
 
 
 @pytest.mark.unit
+def test_removed_target_bare_name_without_component_passes(tmp_path: Path) -> None:
+    """Known tombstoned targets may keep historical bare-name entries append-only."""
+    table = tmp_path / "table.json"
+    _write_table(
+        table,
+        [
+            {
+                "bare_class_name": "WorkspaceMemoryProbe",
+                "target": "ext:workspace:WorkspaceMemoryProbe@official",
+                "added_in": "1.10.0",
+            },
+        ],
+    )
+
+    proc = _run("--table", str(table), "--components-root", str(tmp_path / "components"))
+    assert proc.returncode == 0, proc.stderr
+
+
+@pytest.mark.unit
 def test_unknown_bare_name_fails(tmp_path: Path) -> None:
     """A bare-name entry referring to a class no bundle declares is a typo or stale."""
     components = tmp_path / "components"

@@ -207,7 +207,7 @@ async def test_callback_with_mocked_token_response_stores_encrypted_refresh_toke
                 "access_token": RAW_ACCESS_TOKEN,
                 "refresh_token": RAW_REFRESH_TOKEN,
                 "expires_in": 3600,
-                "scope": "User.Read offline_access",
+                "scope": "User.Read Mail.Read Mail.Send Calendars.ReadWrite Files.ReadWrite.All openid profile email",
                 "token_type": "Bearer",
             },
         )
@@ -230,6 +230,24 @@ async def test_callback_with_mocked_token_response_stores_encrypted_refresh_toke
     assert token_record is not None
     assert token_record.encrypted_refresh_token != RAW_REFRESH_TOKEN
     assert RAW_REFRESH_TOKEN not in token_record.encrypted_refresh_token
+    assert token_record.scope_snapshot == [
+        "User.Read",
+        "Mail.Read",
+        "Mail.Send",
+        "Calendars.ReadWrite",
+        "Files.ReadWrite.All",
+        "openid",
+        "profile",
+        "email",
+    ]
+    connection = await _fetch_connection(created["connection_id"])
+    assert connection is not None
+    assert connection.granted_scopes != ["User.Read", "offline_access"]
+    assert "Mail.Read" in connection.granted_scopes
+    assert "Mail.Send" in connection.granted_scopes
+    assert "Calendars.ReadWrite" in connection.granted_scopes
+    assert "Files.ReadWrite.All" in connection.granted_scopes
+    assert "offline_access" in connection.granted_scopes
 
     status_response = await client.get(
         f"/api/v1/microsoft/connections/{created['connection_id']}",
@@ -271,7 +289,7 @@ async def test_callback_binds_slot_from_signed_connection_metadata(
                 "access_token": RAW_ACCESS_TOKEN,
                 "refresh_token": RAW_REFRESH_TOKEN,
                 "expires_in": 3600,
-                "scope": "User.Read offline_access",
+                "scope": "User.Read Mail.Read Mail.Send Calendars.ReadWrite Files.ReadWrite.All openid profile email",
                 "token_type": "Bearer",
             },
         )
@@ -293,6 +311,14 @@ async def test_callback_binds_slot_from_signed_connection_metadata(
     slot_payload = slot_response.json()
     assert slot_payload["status"] == "active"
     assert slot_payload["connection_id"] == created["connection_id"]
+    assert "Mail.Read" in slot_payload["granted_scopes"]
+    assert "Mail.Send" in slot_payload["granted_scopes"]
+    assert "Calendars.ReadWrite" in slot_payload["granted_scopes"]
+    assert "Files.ReadWrite.All" in slot_payload["granted_scopes"]
+    assert "offline_access" in slot_payload["granted_scopes"]
+    assert slot_payload["authorized_applications"]
+    _assert_no_token_fields(slot_payload)
+    _assert_raw_tokens_absent(slot_payload)
 
 
 @respx.mock

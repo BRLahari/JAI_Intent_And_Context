@@ -144,6 +144,11 @@ async def complete_oauth_callback(code: str, state: str) -> dict[str, Any]:
         if identity_connection is not None:
             connection = identity_connection
 
+    effective_granted_scopes = _effective_granted_scopes(
+        state_payload.requested_scopes,
+        token_response.scope,
+        refresh_token_issued=token_response.refresh_token is not None,
+    )
     encrypted_refresh_token = token_crypto.encrypt_refresh_token(token_response.refresh_token)
     await repository.save_refresh_token(
         connection_id,
@@ -156,6 +161,7 @@ async def complete_oauth_callback(code: str, state: str) -> dict[str, Any]:
         connection_id,
         ConnectionStatus.ACTIVE,
         expires_at=token_response.access_token_expires_at,
+        granted_scopes=effective_granted_scopes,
     )
     if updated_connection is None:
         raise MicrosoftConnectorError(
@@ -362,6 +368,25 @@ def _requested_scopes(payload: Any) -> list[str]:
     return _normalize_scopes(scopes)
 
 
+def _effective_granted_scopes(
+    requested_scopes: Sequence[str], token_scopes: Sequence[str], *, refresh_token_issued: bool = True
+) -> list[str]:
+    """Return effective granted scopes from Microsoft token scopes plus safe base scopes.
+
+    Microsoft token responses are the source of truth for issued API scopes when
+    present. Some OAuth responses omit ``scope`` entirely, so fall back to the
+    normalized requested scopes rather than losing app permissions. Microsoft v2
+    token responses also commonly omit ``offline_access`` even when a refresh
+    token was issued; keep that requested base scope so connection metadata
+    accurately reflects refresh-token capability without adding secrets.
+    """
+    requested_scopes = _normalize_scopes(requested_scopes)
+    effective_scopes = _normalize_scopes(token_scopes) or requested_scopes.copy()
+    if refresh_token_issued and "offline_access" in requested_scopes and "offline_access" not in effective_scopes:
+        effective_scopes.append("offline_access")
+    return effective_scopes
+
+
 def _normalize_scopes(scopes: Any) -> list[str]:
     if scopes is None:
         return []
@@ -437,6 +462,7 @@ def _raise_invalid_state(message: str) -> None:
 
 
 __all__ = [
+    "_effective_granted_scopes",
     "complete_oauth_callback",
     "configure_repository_factory",
     "create_connection",
